@@ -105,9 +105,38 @@ pub struct TableCellPage {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CaptionEdit {
+    BottomAsciiEnd,
     EqualLength,
     AsciiEnd,
     HangulEnd,
+}
+
+fn lower_caption_touches_own_cell(
+    caption: &ProjectedRightCaption, cell: &ProjectedTableCell, overlap: crate::Rect,
+) -> bool {
+    // An attached lower caption and its own last row can share a vertical
+    // edge whose computed positions differ by floating-point rounding.
+    let bounds = caption.bounds;
+    caption.anchor == cell.owner.anchor && caption.ancestors == cell.owner.ancestors
+        && caption.control == cell.owner.control && !cell.page_fragment
+        && cell.bounds.y < bounds.y
+        && overlap.height <= bounds.y.abs().max(1.0) * 4.0 * f64::EPSILON
+}
+
+fn lower_caption_intersects_object(node: &RenderNode, bounds: crate::Rect) -> bool {
+    if !node.visible || node.editor_only {
+        return false;
+    }
+    let object = match &node.node_type {
+        RenderNodeType::Rectangle(rectangle) => rectangle.control_index.is_some(),
+        RenderNodeType::Line(line) => line.control_index.is_some(),
+        RenderNodeType::Image(_) | RenderNodeType::Ellipse(_) | RenderNodeType::Path(_)
+        | RenderNodeType::Group(_) | RenderNodeType::TextBox | RenderNodeType::Equation(_)
+        | RenderNodeType::FormObject(_) | RenderNodeType::Placeholder(_) | RenderNodeType::RawSvg(_) => true,
+        _ => false,
+    };
+    (object && super::intersect_rects(page_rect(node.bbox), bounds).is_some())
+        || node.children.iter().any(|child| lower_caption_intersects_object(child, bounds))
 }
 
 impl EngineDocument {
@@ -134,6 +163,14 @@ impl EngineDocument {
             NestedCaptionDirection::Vertical(NestedVerticalCaption::Top), CaptionEdit::HangulEnd)
     }
 
+    pub(crate) fn change_nested_bottom_caption_end(
+        &mut self, page: u32, address: &crate::NestedCellAddress, source: &str, replacement: &str,
+    ) -> Result<bool, crate::EditDocumentError> {
+        self.replace_nested_caption_checked(page, address, source, replacement,
+            crate::NestedCaptionDirection::Vertical(crate::NestedVerticalCaption::Bottom),
+            CaptionEdit::BottomAsciiEnd)
+    }
+
     fn replace_nested_caption_checked(
         &mut self, page: u32, address: &crate::NestedCellAddress, source: &str, replacement: &str,
         direction: crate::NestedCaptionDirection, edit: CaptionEdit,
@@ -147,7 +184,7 @@ impl EngineDocument {
         let end_edit = edit == CaptionEdit::AsciiEnd;
         let matches_edit = match edit {
             CaptionEdit::EqualLength => source.chars().map(char::len_utf16).eq(replacement.chars().map(char::len_utf16)),
-            CaptionEdit::AsciiEnd => crate::is_nested_caption_end_change(source, replacement),
+            CaptionEdit::AsciiEnd | CaptionEdit::BottomAsciiEnd => crate::is_nested_caption_end_change(source, replacement),
             CaptionEdit::HangulEnd => crate::is_nested_hangul_caption_end_change(source, replacement),
         };
         if page != 0 || self.core.page_count() != 1 || source.is_empty()
@@ -161,8 +198,10 @@ impl EngineDocument {
         let [outer, (inner, _, _)] = path.as_slice() else { return Err(InvalidRange); };
         let ancestor = TableOwnerStep { control: outer.0, cell: outer.1, paragraph: outer.2 };
         let layout = |doc: &Self, text| {
-            let mut projected = doc.nested_caption_edit_layout(address.anchor, ancestor, *inner, text, end_edit, None)?;
-            if edit == CaptionEdit::HangulEnd {
+            let mut projected = doc.nested_caption_edit_layout(
+                address.anchor, ancestor, *inner, text, end_edit, edit == CaptionEdit::BottomAsciiEnd, None,
+            )?;
+            if matches!(edit, CaptionEdit::HangulEnd | CaptionEdit::BottomAsciiEnd) {
                 let bounds = projected.2.bounds;
                 let target = |run: &crate::PageTextRun| run.bounds == bounds && run.text.is_empty();
                 let text_runs = &mut projected.0.pages[0].text;
@@ -172,7 +211,10 @@ impl EngineDocument {
                     || projected.1.cells.iter().any(|cell| {
                         !(cell.owner.anchor == address.anchor && cell.owner.ancestors.is_empty()
                             && cell.owner.control == ancestor.control && cell.model_cell == ancestor.cell)
-                            && super::intersect_rects(cell.bounds, bounds).is_some()
+                            && super::intersect_rects(cell.bounds, bounds).is_some_and(|overlap| {
+                                edit != CaptionEdit::BottomAsciiEnd
+                                    || !lower_caption_touches_own_cell(&projected.2, cell, overlap)
+                            })
                     })
                 {
                     return Err(UnsupportedContent);
@@ -255,6 +297,7 @@ impl EngineDocument {
 
     fn nested_caption_edit_layout(
         &self, anchor: BodyParagraph, ancestor: TableOwnerStep, control: usize, text: &str, end_edit: bool,
+        check_lower_objects: bool,
         evidence: Option<&mut Vec<CaptionRunGeometry>>,
     ) -> Result<(crate::PageLayout, TableCellPage, ProjectedRightCaption), crate::EditDocumentError> {
         use crate::EditDocumentError::{EditFailed, UnsupportedContent};
@@ -269,6 +312,9 @@ impl EngineDocument {
             caption.anchor == anchor && caption.ancestors == [ancestor] && caption.control == control);
         let mut caption = matches.next().ok_or(UnsupportedContent)?;
         if matches.next().is_some() { return Err(UnsupportedContent); }
+        if check_lower_objects && lower_caption_intersects_object(&tree.root, caption.bounds) {
+            return Err(UnsupportedContent);
+        }
         if end_edit {
             let bounds = caption.bounds;
             let belongs_to_line = |run: &crate::PageTextRun| {
@@ -383,7 +429,7 @@ impl EngineDocument {
         }
         let resolved_format = self.resolved_paragraph_format(paragraph, &[*shape]).ok_or(UnsupportedContent)?;
         let mut runs = Vec::new();
-        self.nested_caption_edit_layout(address.anchor, ancestor, *inner, text, !hangul, Some(&mut runs))?;
+        self.nested_caption_edit_layout(address.anchor, ancestor, *inner, text, !hangul, false, Some(&mut runs))?;
         Ok(NestedTopCaptionEvidence {
             format, owner: ProjectedTableOwner { anchor: address.anchor, ancestors: vec![ancestor], control: *inner },
             text: text.to_owned(), resolved_format, runs: runs.try_into().map_err(|_| UnsupportedContent)?,
@@ -1245,32 +1291,60 @@ mod paper_boundary_tests {
                 let baseline = crate::open_document(&input).unwrap();
                 let canonical = baseline.encode(format).unwrap();
                 let bounds = before.1[0].bounds;
-                let overlaps: Vec<_> = before.0.iter().filter(|cell| {
-                    !(cell.owner.ancestors.is_empty() && cell.owner.control == outer && cell.model_cell == 0)
-                        && super::super::intersect_rects(cell.bounds, bounds).is_some()
-                }).map(|cell| (&cell.owner, cell.model_cell, cell.bounds)).collect();
-                println!("{format:?} bottom caption {bounds:?}; intersecting cells: {overlaps:?}");
-                assert!(!overlaps.is_empty());
+                let mut overlaps = before.0.iter().filter_map(|cell| {
+                    if cell.owner.ancestors.is_empty() && cell.owner.control == outer && cell.model_cell == 0 {
+                        return None;
+                    }
+                    super::super::intersect_rects(cell.bounds, bounds).map(|overlap| (cell, overlap))
+                });
+                let (cell, overlap) = overlaps.next().expect("same-table edge rounding regression");
+                assert!(super::lower_caption_touches_own_cell(owner, cell, overlap));
+                let mut foreign = cell.clone();
+                foreign.owner.control += 1;
+                assert!(!super::lower_caption_touches_own_cell(owner, &foreign, overlap));
+                let mut crossing = cell.clone();
+                crossing.bounds.height += 0.25;
+                let intersection = super::super::intersect_rects(crossing.bounds, bounds).unwrap();
+                assert!(!super::lower_caption_touches_own_cell(owner, &crossing, intersection));
+                let mut object = baseline.inner.core.build_page_render_tree(0).unwrap().root;
+                object.node_type = RenderNodeType::TextBox;
+                object.children.clear();
+                assert!(super::lower_caption_intersects_object(&object, bounds));
+                object.visible = false;
+                assert!(!super::lower_caption_intersects_object(&object, bounds));
+
+                // The zero-gap fixture also contains text extending into the
+                // caption's rectangle. Keep that real intersection rejected.
+                let mut blocked = crate::open_document(&input).unwrap();
+                assert_eq!(blocked.change_nested_bottom_caption_end(0, &address, "Nested proof", "Nested proofx"),
+                    Err(crate::EditDocumentError::UnsupportedContent));
+                assert_eq!(blocked.encode(format).unwrap(), canonical);
+
+                let mut model = baseline.inner.core.document().clone();
+                let section = &mut model.sections[0];
+                section.raw_stream = None;
+                section.raw_provenance = None;
+                let Control::Table(table) = &mut section.paragraphs[host].controls[outer] else { unreachable!() };
+                let Control::Table(table) = &mut table.cells[0].paragraphs[parent].controls[inner] else { unreachable!() };
+                table.caption.as_mut().unwrap().spacing = 180;
+                blocked.inner.core.set_document(model);
+                let clear_input = blocked.encode(format).unwrap();
+                let baseline = crate::open_document(&clear_input).unwrap();
+                let canonical = baseline.encode(format).unwrap();
+                let before = projection(&baseline);
+                let [owner] = before.1.as_slice() else { panic!("expected one spaced bottom caption"); };
+                let bounds = owner.bounds;
                 for replacement in ["Nested proofx", "Nested proo"] {
-                    let mut trial = crate::open_document(&input).unwrap();
+                    let mut trial = crate::open_document(&clear_input).unwrap();
                     let checkpoint = trial.inner.checkpoint().unwrap();
                     assert_eq!(replace(&mut trial, 0, &address, "Nested proof", replacement),
                         Err(crate::EditDocumentError::InvalidRange));
                     assert_eq!(trial.encode(format).unwrap(), canonical);
-                    let mut model = trial.inner.core.document().clone();
-                    let section = &mut model.sections[0];
-                    section.raw_stream = None;
-                    section.raw_provenance = None;
-                    let Control::Table(table) = &mut section.paragraphs[host].controls[outer] else { unreachable!() };
-                    let Control::Table(table) = &mut table.cells[0].paragraphs[parent].controls[inner] else { unreachable!() };
-                    let paragraph = &mut table.caption.as_mut().unwrap().paragraphs[0];
-                    let count = paragraph.text.chars().count();
-                    if let Some(tail) = replacement.strip_prefix(&paragraph.text) {
-                        paragraph.insert_text_at(count, tail);
-                    } else {
-                        paragraph.delete_text_at(count - 1, 1);
-                    }
-                    trial.inner.core.set_document(model);
+                    assert_eq!(trial.change_nested_bottom_caption_end(1, &address, "Nested proof", replacement),
+                        Err(crate::EditDocumentError::InvalidRange));
+                    assert_eq!(trial.encode(format).unwrap(), canonical);
+                    assert_eq!(trial.change_nested_bottom_caption_end(0, &address, "Nested proof", replacement),
+                        Ok(true), "{format:?}/{replacement}");
                     let output = crate::open_document(&trial.encode(format).unwrap()).unwrap();
                     assert_eq!(output.read_positioned_nested_caption(0, &address, side), Ok(replacement));
                     let (cells, captions) = projection(&output);

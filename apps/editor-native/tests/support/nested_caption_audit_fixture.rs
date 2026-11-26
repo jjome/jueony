@@ -16,6 +16,10 @@ pub fn nested_centered_vertical_caption(side: &str) -> Vec<u8> {
     nested_caption(side, 0, false, true, false, "Nested proof")
 }
 
+pub fn nested_spaced_bottom_caption() -> Vec<u8> {
+    nested_caption("BOTTOM", 180, false, true, false, "Nested proof")
+}
+
 pub fn nested_caption_twins(side: &str) -> Vec<u8> {
     nested_caption(side, 0, false, matches!(side, "TOP" | "BOTTOM"), true, "Nested proof")
 }

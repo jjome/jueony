@@ -2528,6 +2528,12 @@ impl Document {
         self.inner.change_nested_top_caption_end(page, address, source, replacement)
     }
 
+    pub fn change_nested_bottom_caption_end(
+        &mut self, page: u32, address: &NestedCellAddress, source: &str, replacement: &str,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.change_nested_bottom_caption_end(page, address, source, replacement)
+    }
+
     pub fn change_nested_top_caption_hangul_end(
         &mut self, page: u32, address: &NestedCellAddress, source: &str, replacement: &str,
     ) -> Result<bool, EditDocumentError> {

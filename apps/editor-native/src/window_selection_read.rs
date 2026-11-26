@@ -186,13 +186,17 @@ impl WindowState {
             && jueony_editor_native::is_nested_hangul_caption_end_change(&source, &format!("{source}가"));
         let hangul_end = |replacement: &str| hangul_end_available
             && jueony_editor_native::is_nested_hangul_caption_end_change(&source, replacement);
+        let bottom_end_available = direction == NestedCaptionDirection::Vertical(NestedVerticalCaption::Bottom);
+        let bottom_end = |replacement: &str| bottom_end_available
+            && jueony_editor_native::is_nested_caption_end_change(&source, replacement);
+        let needs_stamp = |replacement: &str| end_edit || hangul_end(replacement) || bottom_end(replacement);
         let workspace_stamp = if end_edit {
             let Some(stamp @ (Some(current), _)) = self.formatting_workspace().ok().flatten() else {
                 return self.set_notice(hwnd, "업무 상태를 확인할 수 없습니다.");
             };
             if current != workspace { return self.set_notice(hwnd, "현재 업무를 다시 선택하세요."); }
             Some(stamp)
-        } else if hangul_end_available {
+        } else if hangul_end_available || bottom_end_available {
             self.formatting_workspace().ok().flatten().filter(|stamp| stamp.0 == Some(workspace))
         } else { None };
         let workspace_still_current = |required: bool| !required || workspace_stamp.is_some_and(|stamp| {
@@ -203,17 +207,18 @@ impl WindowState {
         let input = crate::story_dialog::edit_single_line(hwnd, &format!("중첩 표 {label} 캡션 바꾸기"),
             if end_edit { "한 줄의 끝에서 영문자 한 글자를 추가하거나 삭제합니다." }
             else if hangul_end_available { "같은 길이로 바꾸거나 끝 완성형 한글 한 글자만 추가·삭제합니다." }
+            else if bottom_end_available { "같은 길이로 바꾸거나 끝 영문자 한 글자만 추가·삭제합니다." }
             else if vertical.is_some() { "가운데 정렬된 한 줄의 캡션을 같은 길이의 글자로 바꿉니다." }
             else { "한 줄의 캡션을 같은 길이의 글자로 바꿉니다." }, &source);
         let result = match input {
             Ok(Some(replacement)) if source == replacement => Err("캡션 내용이 같습니다."),
             Ok(Some(replacement)) if end_edit && !jueony_editor_native::is_nested_caption_end_change(&source, &replacement) =>
                 Err("기존 문구를 유지하고 끝 영문자 한 글자만 추가하거나 삭제하세요."),
-            Ok(Some(replacement)) if hangul_end(&replacement) && workspace_stamp.is_none() =>
+            Ok(Some(replacement)) if needs_stamp(&replacement) && workspace_stamp.is_none() =>
                 Err("업무 상태를 확인할 수 없습니다."),
             Ok(Some(replacement)) if replacement.trim() != replacement
                 || replacement.chars().any(char::is_control)
-                || !end_edit && !hangul_end(&replacement)
+                || !needs_stamp(&replacement)
                     && !source.chars().map(char::len_utf16).eq(replacement.chars().map(char::len_utf16)) =>
                 Err("캡션과 같은 길이의 한 줄을 입력하세요."),
             Ok(Some(replacement)) => {
@@ -231,7 +236,7 @@ impl WindowState {
             Err(message) => return self.set_notice(hwnd, message),
         };
         if live_scope() != Some((workspace, thread)) || self.active_document_tab() != tab
-            || !workspace_still_current(end_edit || hangul_end(&replacement)) || self.tsf_is_composing()
+            || !workspace_still_current(needs_stamp(&replacement)) || self.tsf_is_composing()
             || self.preview.borrow().view_source().ok().as_ref() != Some(&file)
         {
             return self.set_notice(hwnd, "업무·탭·원본이 바뀌어 적용하지 않았습니다.");
@@ -245,11 +250,13 @@ impl WindowState {
             if preview.view_source().ok().as_ref() != Some(&file) {
                 return preview.show_notice("원본 파일이 바뀌어 적용하지 않았습니다.");
             }
-            if !workspace_still_current(end_edit || hangul_end(&replacement)) {
+            if !workspace_still_current(needs_stamp(&replacement)) {
                 return preview.show_notice("업무가 바뀌어 적용하지 않았습니다.");
             }
             let applied = if hangul_end(&replacement) {
                 preview.apply_nested_top_caption_hangul_end(target, workspace, thread, &source, &replacement)
+            } else if bottom_end(&replacement) {
+                preview.apply_nested_bottom_caption_end(target, workspace, thread, &source, &replacement)
             } else if end_edit {
                 preview.apply_nested_top_caption_end(target, workspace, thread, &source, &replacement)
             } else {
@@ -357,6 +364,8 @@ mod tests {
                         607 => w!("Nested 🍎proo"),
                         608 => w!("과일 표 🍎 설명서용"),
                         609 => w!("과일 표 🍎 설명"),
+                        610 => w!("Nested proofx"),
+                        611 => w!("Nested proo"),
                         _ => w!("Nested porof"),
                     }
                 };
@@ -373,7 +382,7 @@ mod tests {
                     let text = String::from_utf16_lossy(&text[..size.max(0) as usize]);
                     let direction = match timer / 10 {
                         602 | 606 | 607 | 608 | 609 => "위쪽 캡션",
-                        603 => "아래쪽 캡션",
+                        603 | 610 | 611 => "아래쪽 캡션",
                         604 => "왼쪽 캡션",
                         605 => "오른쪽 캡션",
                         _ => return,
@@ -383,6 +392,8 @@ mod tests {
                         607 => ("Nested 🍎proof", "새 캡션: Nested 🍎proo"),
                         608 => ("과일 표 🍎 설명서", "새 캡션: 과일 표 🍎 설명서용"),
                         609 => ("과일 표 🍎 설명서", "새 캡션: 과일 표 🍎 설명"),
+                        610 => ("Nested proof", "새 캡션: Nested proofx"),
+                        611 => ("Nested proof", "새 캡션: Nested proo"),
                         _ => ("Nested proof", "Nested porof"),
                     };
                     if ["부모 셀", direction, before, after].iter().all(|part| text.contains(part)) {
@@ -691,10 +702,16 @@ mod tests {
                 ("HANGUL-APPEND", MenuCommand::ReplaceNestedTopCaption, 60, DocumentFormat::Hwpx, "hwpx"),
                 ("HANGUL-DELETE", MenuCommand::ReplaceNestedTopCaption, 70, DocumentFormat::Hwp, "hwp"),
                 ("HANGUL-DELETE", MenuCommand::ReplaceNestedTopCaption, 70, DocumentFormat::Hwpx, "hwpx"),
+                ("BOTTOM-APPEND", MenuCommand::ReplaceNestedBottomCaption, 80, DocumentFormat::Hwp, "hwp"),
+                ("BOTTOM-APPEND", MenuCommand::ReplaceNestedBottomCaption, 80, DocumentFormat::Hwpx, "hwpx"),
+                ("BOTTOM-DELETE", MenuCommand::ReplaceNestedBottomCaption, 90, DocumentFormat::Hwp, "hwp"),
+                ("BOTTOM-DELETE", MenuCommand::ReplaceNestedBottomCaption, 90, DocumentFormat::Hwpx, "hwpx"),
             ] {
-                let end_edit = offset >= 40;
-                let hangul = offset >= 60;
-                let fixture = if hangul { fixture::nested_top_hangul_caption() }
+                let end_edit = (40..80).contains(&offset);
+                let hangul = (60..80).contains(&offset);
+                let bottom_end = offset >= 80;
+                let fixture = if bottom_end { fixture::nested_spaced_bottom_caption() }
+                    else if hangul { fixture::nested_top_hangul_caption() }
                     else if end_edit { fixture::nested_top_emoji_caption() }
                     else if offset < 20 { fixture::nested_centered_vertical_caption(side) }
                     else { fixture::nested_side_caption(side, 0, false) };
@@ -702,7 +719,7 @@ mod tests {
                 let bytes = reader.encode_document(seed, format).unwrap();
                 let file = sources.join(format!("caption-{side}.{ext}"));
                 std::fs::write(&file, &bytes).unwrap();
-                let scenarios: &[usize] = if end_edit { &[6021, 6023, 6024, 6025, 6026, 6022] }
+                let scenarios: &[usize] = if end_edit || bottom_end { &[6021, 6023, 6024, 6025, 6026, 6022] }
                     else if offset < 20 { &[6021, 6023, 6024, 6025, 6022] }
                     else { &[6021, 6022, 6023] };
                 for &timer in scenarios {
@@ -779,6 +796,8 @@ mod tests {
                         50 => ("Nested 🍎proof", "Nested 🍎proo"),
                         60 => ("과일 표 🍎 설명서", "과일 표 🍎 설명서용"),
                         70 => ("과일 표 🍎 설명서", "과일 표 🍎 설명"),
+                        80 => ("Nested proof", "Nested proofx"),
+                        90 => ("Nested proof", "Nested proo"),
                         _ => ("Nested proof", "Nested porof"),
                     };
                     for (step, command, expected) in [

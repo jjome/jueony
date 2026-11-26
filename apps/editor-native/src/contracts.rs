@@ -444,6 +444,13 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn change_nested_bottom_caption_end(
+        &self, _document: &mut Self::Document, _page: u32, _address: &crate::NestedCellAddress,
+        _source: &str, _replacement: &str,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn change_nested_top_caption_hangul_end(
         &self, _document: &mut Self::Document, _page: u32, _address: &crate::NestedCellAddress,
         _source: &str, _replacement: &str,

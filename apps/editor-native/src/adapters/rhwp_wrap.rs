@@ -1388,6 +1388,13 @@ impl DocumentEngine for RhwpWrap {
         document.change_nested_top_caption_end(page, &engine_nested_cell(address), source, replacement).map_err(edit_error)
     }
 
+    fn change_nested_bottom_caption_end(
+        &self, document: &mut Document, page: u32, address: &crate::NestedCellAddress,
+        source: &str, replacement: &str,
+    ) -> Result<bool, DocumentError> {
+        document.change_nested_bottom_caption_end(page, &engine_nested_cell(address), source, replacement).map_err(edit_error)
+    }
+
     fn change_nested_top_caption_hangul_end(
         &self, document: &mut Document, page: u32, address: &crate::NestedCellAddress,
         source: &str, replacement: &str,

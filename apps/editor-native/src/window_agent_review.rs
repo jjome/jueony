@@ -48,6 +48,25 @@ impl WindowState {
         Some(RepeatedRowWorkspace::from_store(store.ok()?.as_ref()))
     }
 
+    pub(super) fn formula_fill_target_is_current(&self, target: &crate::preview::formula_fill_agent::FormulaFillReview) -> bool {
+        self.month_fill_workspace().as_ref() == Some(&target.workspace)
+            && self.preview.borrow().check_agent_formula_fill(self.active_document_tab().map(|tab| tab.get()), target).is_ok()
+    }
+
+    pub(super) fn capture_agent_formula_fill_request(&self, hwnd: HWND) -> Result<Option<crate::preview::formula_fill_agent::FormulaFillReview>, String> {
+        let workspace = self.month_fill_workspace().ok_or("현재 표나 업무를 편집할 수 없습니다.")?;
+        let tab = self.active_document_tab();
+        let selection = self.preview.borrow().formula_fill_target().ok_or("한 행이나 열의 셀을 선택하세요.")?;
+        let Some(template) = crate::story_dialog::edit_single_line(
+            hwnd, "AI 표 수식 채우기", "선택의 첫 셀에 넣을 수식. 입력은 전송되지 않습니다.", "",
+        ).map_err(|error| error.to_string())? else { return Ok(None); };
+        if tab != self.active_document_tab() || self.month_fill_workspace().as_ref() != Some(&workspace) {
+            return Err("현재 표나 업무가 바뀌었습니다.".into());
+        }
+        self.preview.borrow().capture_agent_formula_fill(tab.map(|id| id.get()), workspace, selection, template)
+            .map(Some).map_err(|error| error.to_string())
+    }
+
     pub(super) fn month_fill_target_is_current(&self, target: &crate::preview::month_fill_agent::MonthFillTarget) -> bool {
         self.month_fill_workspace().as_ref() == Some(&target.workspace)
             && self.preview.borrow().check_agent_month_fill(self.active_document_tab().map(|tab| tab.get()), target).is_ok()
@@ -1358,7 +1377,7 @@ impl WindowState {
             self.model_session.discard_document_review(id);
             return self.set_notice(hwnd, "검토하던 셀이나 업무가 바뀌었습니다.");
         }
-        if self.model_session.confirmed_month_fill_workspace(id)
+        if self.model_session.confirmed_table_fill_workspace(id)
             .is_some_and(|captured| self.month_fill_workspace().as_ref() != Some(&captured))
         {
             self.model_session.discard_document_review(id);

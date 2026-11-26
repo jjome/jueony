@@ -236,3 +236,7 @@ mod section_tabs_winhttp_test;
 #[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
 #[path = "window_agent_month_fill_winhttp_test.rs"]
 mod month_fill_winhttp_test;
+
+#[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+#[path = "window_agent_formula_fill_winhttp_test.rs"]
+mod formula_fill_winhttp_test;

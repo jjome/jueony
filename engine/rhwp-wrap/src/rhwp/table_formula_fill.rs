@@ -210,7 +210,7 @@ impl EngineDocument {
             Ok(true)
         })
     }
-    pub(crate) fn stored_table_formula(&self, source: CellParagraph) -> Option<&str> {
+    fn stored_formula_field(&self, source: CellParagraph) -> Option<(usize, &::rhwp::model::control::Field, &str)> {
         use ::rhwp::model::control::FieldType;
         let table = body_table(&self.core, source.table)?;
         let index = table.cell_index_at(source.row, source.column)?;
@@ -222,9 +222,21 @@ impl EngineDocument {
         let [paragraph] = cell.paragraphs.as_slice() else { return None };
         let [Control::Field(field)] = paragraph.controls.as_slice() else { return None };
         if field.field_type != FieldType::Formula { return None; }
+        Some((index, field, &paragraph.text))
+    }
+
+    pub(crate) fn stored_formula_parts(&self, source: CellParagraph) -> Option<(&str, &str, &str)> {
+        let (_, field, text) = self.stored_formula_field(source)?;
         let (expression, tail) = field.command.rsplit_once("??")?;
         let (format, stored) = tail.split_once(";;")?;
-        if stored != paragraph.text || !forward_sum_range(expression) {
+        (stored == text && expression.starts_with('=')).then_some((expression, format, stored))
+    }
+
+    pub(crate) fn stored_table_formula(&self, source: CellParagraph) -> Option<&str> {
+        let (index, field, text) = self.stored_formula_field(source)?;
+        let (expression, tail) = field.command.rsplit_once("??")?;
+        let (format, stored) = tail.split_once(";;")?;
+        if stored != text || !forward_sum_range(expression) {
             return None;
         }
         let anchor = source.table.anchor;

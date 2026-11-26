@@ -42,6 +42,7 @@ pub(crate) enum PendingDocumentEdit {
     TablePageBreak(u64, crate::agent_review::agent_table_page_break::PageBreakReview),
     JoinTables(crate::agent_review::JoinTablesReview),
     Subdivision(crate::agent_review::SubdivisionReview),
+    FormulaFill(crate::preview::formula_fill_agent::FormulaFillReview),
     MonthFill(crate::preview::month_fill_agent::MonthFillTarget),
     SectionTabs(crate::agent_review::section_tabs::SectionTabsTarget),
     SectionPaper(crate::agent_review::section_paper::SectionPaperTarget),
@@ -205,7 +206,7 @@ impl ModelSession {
             | PendingDocumentEdit::HeaderFooterDeletion(_)
             | PendingDocumentEdit::SectionMerge(..)
             | PendingDocumentEdit::JoinTables(_)
-            | PendingDocumentEdit::MonthFill(_) | PendingDocumentEdit::SectionTabs(_) | PendingDocumentEdit::SectionPaper(_) | PendingDocumentEdit::SectionColumns(_) | PendingDocumentEdit::NestedVerticalCaption(_) | PendingDocumentEdit::TableRowSplit(_) | PendingDocumentEdit::PageHide(_) | PendingDocumentEdit::SectionBreak(_) | PendingDocumentEdit::Subdivision(_) | PendingDocumentEdit::LineNumbers(_) | PendingDocumentEdit::SolidBackground(..) | PendingDocumentEdit::MasterLine(..) | PendingDocumentEdit::HeaderFooterAlignment(..) | PendingDocumentEdit::HeaderFooterBold(_) | PendingDocumentEdit::HeaderFooterText(_) | PendingDocumentEdit::StyleCreate(_) | PendingDocumentEdit::StyleRename(_) | PendingDocumentEdit::NextStyle(_) | PendingDocumentEdit::ApplyStyle(_) | PendingDocumentEdit::BodyWeight(_) | PendingDocumentEdit::BodyParagraphFormat(_) | PendingDocumentEdit::Outline(_) | PendingDocumentEdit::NumberingClear(_) | PendingDocumentEdit::ParagraphTabs(_) | PendingDocumentEdit::ParagraphDecoration(_) | PendingDocumentEdit::BasicListCreate(_) | PendingDocumentEdit::NumberingClone(_) => Ok(()),
+            | PendingDocumentEdit::FormulaFill(_) | PendingDocumentEdit::MonthFill(_) | PendingDocumentEdit::SectionTabs(_) | PendingDocumentEdit::SectionPaper(_) | PendingDocumentEdit::SectionColumns(_) | PendingDocumentEdit::NestedVerticalCaption(_) | PendingDocumentEdit::TableRowSplit(_) | PendingDocumentEdit::PageHide(_) | PendingDocumentEdit::SectionBreak(_) | PendingDocumentEdit::Subdivision(_) | PendingDocumentEdit::LineNumbers(_) | PendingDocumentEdit::SolidBackground(..) | PendingDocumentEdit::MasterLine(..) | PendingDocumentEdit::HeaderFooterAlignment(..) | PendingDocumentEdit::HeaderFooterBold(_) | PendingDocumentEdit::HeaderFooterText(_) | PendingDocumentEdit::StyleCreate(_) | PendingDocumentEdit::StyleRename(_) | PendingDocumentEdit::NextStyle(_) | PendingDocumentEdit::ApplyStyle(_) | PendingDocumentEdit::BodyWeight(_) | PendingDocumentEdit::BodyParagraphFormat(_) | PendingDocumentEdit::Outline(_) | PendingDocumentEdit::NumberingClear(_) | PendingDocumentEdit::ParagraphTabs(_) | PendingDocumentEdit::ParagraphDecoration(_) | PendingDocumentEdit::BasicListCreate(_) | PendingDocumentEdit::NumberingClone(_) => Ok(()),
         };
         Some(result.map(|()| pending.confirmed = true))
     }
@@ -218,13 +219,14 @@ impl ModelSession {
         }
     }
 
-    pub(crate) fn confirmed_month_fill_workspace(&self, id: usize)
+    pub(crate) fn confirmed_table_fill_workspace(&self, id: usize)
         -> Option<crate::window::window_agent_review::RepeatedRowWorkspace>
     {
         let slot = self.review.borrow();
         let pending = slot.as_ref().filter(|pending| pending.id == id && pending.confirmed)?;
         match &pending.review {
             PendingDocumentEdit::MonthFill(target) => Some(target.workspace.clone()),
+            PendingDocumentEdit::FormulaFill(target) => Some(target.workspace.clone()),
             _ => None,
         }
     }

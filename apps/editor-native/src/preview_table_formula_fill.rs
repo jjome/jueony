@@ -2,10 +2,10 @@ use super::*;
 use jueony_editor_native::{TableFormulaFill, TablePrecision};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) struct FormulaFillTarget(TableFillSelection);
+pub(crate) struct FormulaFillTarget(pub(super) TableFillSelection);
 
 impl FormulaFillTarget {
-    fn request(self, template: &str) -> TableFormulaFill<'_> {
+    pub(super) fn request(self, template: &str) -> TableFormulaFill<'_> {
         TableFormulaFill {
             first: self.0.first, through: self.0.through, template,
             precision: TablePrecision::TwoDecimals, group_thousands: false,

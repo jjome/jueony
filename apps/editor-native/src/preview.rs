@@ -68,6 +68,8 @@ use crate::agent_review::{AgentEditError, AgentToolPortError, WindowAgentReview}
 
 #[path = "preview_month_fill_agent.rs"]
 pub(crate) mod month_fill_agent;
+#[path = "preview_formula_fill_agent.rs"]
+pub(crate) mod formula_fill_agent;
 #[cfg(test)]
 use crate::agent_review::{AgentEditCapture, AgentEditOutcome, ApprovedAgentEdit};
 use jueony_editor_native::view_preferences::{

@@ -1729,6 +1729,11 @@ impl Document {
         self.inner.edit_nested_table_span(table, row, column, None)
     }
 
+    /// Read the expression, number format and stored display of one direct formula field.
+    pub fn stored_formula_parts(&self, source: CellParagraph) -> Option<(&str, &str, &str)> {
+        self.inner.stored_formula_parts(source)
+    }
+
     /// Read the expression of a supported stored SUM field.
     pub fn stored_table_formula(&self, source: CellParagraph) -> Option<&str> {
         self.inner.stored_table_formula(source)

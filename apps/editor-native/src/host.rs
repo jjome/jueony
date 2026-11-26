@@ -48,6 +48,10 @@ impl Host {
         self.editing.apply_stored_sum_refresh(doc, formula_cell(source), approved)
     }
 
+    pub(crate) fn stored_formula_parts(&self, version: DocumentVersion, source: CellParagraph) -> Option<(&str, &str, &str)> {
+        self.current_document(version).ok()?.engine_document().stored_formula_parts(formula_cell(source))
+    }
+
     pub(crate) fn stored_table_formula(&self, version: DocumentVersion, source: CellParagraph) -> Option<&str> {
         self.current_document(version).ok()?.engine_document().stored_table_formula(formula_cell(source))
     }

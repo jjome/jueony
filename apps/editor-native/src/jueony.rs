@@ -1501,6 +1501,11 @@ impl Jueony {
         self.host.delete_empty_table_row_with_recording(version, table, row, publish)
     }
 
+    #[doc(hidden)]
+    pub fn stored_formula_parts(&self, version: DocumentVersion, source: CellParagraph) -> Option<(&str, &str, &str)> {
+        self.host.stored_formula_parts(version, source)
+    }
+
     /// Preview the resolved expressions without writing any formula fields.
     pub fn preview_table_formulas(
         &self, version: DocumentVersion, request: crate::model::TableFormulaFill<'_>,

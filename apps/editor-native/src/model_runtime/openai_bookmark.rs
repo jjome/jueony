@@ -688,6 +688,18 @@ impl OpenAiResponses {
             "Propose applying the locally entered header or footer line at slot 0.")
     }
 
+    pub const FORMULA_FILL_PROMPT: &str = "로컬 슬롯의 표 수식 채우기를 제안하세요.";
+
+    pub fn generate_formula_fill(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::FORMULA_FILL_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "fill_table_formulas",
+            "Propose applying the locally prepared table formula fill at slot 0.")
+    }
+
     pub const MONTH_FILL_PROMPT: &str = "로컬 슬롯의 한 달 간격 날짜 채우기를 제안하세요.";
 
     pub fn generate_month_fill(

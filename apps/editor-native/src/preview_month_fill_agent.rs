@@ -47,19 +47,7 @@ impl Preview {
         if page != 0 || steps > 24 {
             return Err(AgentEditError::InvalidRange);
         }
-        let layout = self.editor.page_layout(version, 0..1).map_err(document_error)?;
-        let [page] = layout.pages.as_slice() else { return Err(AgentEditError::InvalidRange); };
-        if layout.total_pages != 1 || page.tables.len() != 1 || !page.merged_cells.is_empty()
-            || page.table_cells.iter().any(|region| region.table != first.table)
-        {
-            return Err(AgentEditError::InvalidRange);
-        }
-        // The shared cell reader rejects contained tables and other controls.
-        for region in &page.table_cells {
-            self.editor.cell_paragraph(version, CellParagraph {
-                table: first.table, row: region.row, column: region.column, paragraph: 0,
-            }).map_err(document_error)?;
-        }
+        validate_flat_table(&self.editor, version, first.table)?;
         let source = source(&self.editor, version)?;
         let format = self.preferred_format();
         let seed = checked_cell(&self.editor, version, first)?.to_owned();
@@ -129,7 +117,7 @@ impl Preview {
     }
 }
 
-fn source(editor: &Jueony, version: DocumentVersion) -> Result<Binding, AgentEditError> {
+pub(super) fn source(editor: &Jueony, version: DocumentVersion) -> Result<Binding, AgentEditError> {
     editor.check_document_edit_policy(version).map_err(document_error)?;
     let binding = editor.view_source(version).map_err(|error| match error {
         FileError::ExternalChange | FileError::NotFound => AgentEditError::SourceChanged,
@@ -140,9 +128,26 @@ fn source(editor: &Jueony, version: DocumentVersion) -> Result<Binding, AgentEdi
     Ok(binding)
 }
 
-fn checked_cell(editor: &Jueony, version: DocumentVersion, cell: CellParagraph) -> Result<&str, AgentEditError> {
+pub(super) fn checked_cell(editor: &Jueony, version: DocumentVersion, cell: CellParagraph) -> Result<&str, AgentEditError> {
     let caret = editor.cell_caret_rect(version, CellTextPosition { paragraph: cell, byte: 0 })
         .map_err(document_error)?;
     if caret.page_index != 0 { return Err(AgentEditError::ChangedContext); }
     editor.cell_paragraph(version, cell).map_err(document_error)
+}
+
+pub(super) fn validate_flat_table(editor: &Jueony, version: DocumentVersion, table: TableAddress) -> Result<(), AgentEditError> {
+    let layout = editor.page_layout(version, 0..1).map_err(document_error)?;
+    let [page] = layout.pages.as_slice() else { return Err(AgentEditError::InvalidRange); };
+    if layout.total_pages != 1 || page.tables.len() != 1 || !page.merged_cells.is_empty()
+        || page.table_cells.iter().any(|region| region.table != table)
+    {
+        return Err(AgentEditError::InvalidRange);
+    }
+    // The shared cell reader rejects contained tables and other controls.
+    for region in &page.table_cells {
+        editor.cell_paragraph(version, CellParagraph {
+            table: table, row: region.row, column: region.column, paragraph: 0,
+        }).map_err(document_error)?;
+    }
+    Ok(())
 }

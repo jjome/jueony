@@ -220,13 +220,27 @@ impl EngineDocument {
         axis: RectangleResizeAxis,
         extent: PageLength,
     ) -> Result<bool, EditDocumentError> {
+        let requested = match axis {
+            RectangleResizeAxis::Width => (Some(extent), None),
+            RectangleResizeAxis::Height => (None, Some(extent)),
+        };
+        self.resize_body_rectangle_extents(owner, expected_size, requested)
+    }
+
+    pub(crate) fn resize_body_rectangle_extents(
+        &mut self,
+        owner: BodyObjectAddress,
+        expected_size: (PageLength, PageLength),
+        requested: (Option<PageLength>, Option<PageLength>),
+    ) -> Result<bool, EditDocumentError> {
         let BodyParagraph { section, paragraph } = owner.anchor;
         let document = self.core.document();
         let source = document.sections.get(section).ok_or(EditDocumentError::ParagraphNotFound)?;
         let area = ::rhwp::model::page::PageAreas::from_page_def(&source.section_def.page_def).body_area;
-        let horizontal = axis == RectangleResizeAxis::Width;
-        let max = if horizontal { area.width() } else { area.height() };
-        if extent.0 == 0 || extent.0 > u32::try_from(max).unwrap_or(0) {
+        let invalid = |extent: PageLength, max| extent.0 == 0 || extent.0 > u32::try_from(max).unwrap_or(0);
+        if requested.0.is_some_and(|width| invalid(width, area.width()))
+            || requested.1.is_some_and(|height| invalid(height, area.height()))
+        {
             return Err(EditDocumentError::InvalidRange);
         }
         let mut expected = copy_section_model(source);
@@ -241,20 +255,30 @@ impl EngineDocument {
         if rectangle.common.horz_align != HorzAlign::Left || rectangle.common.vert_align != VertAlign::Top {
             return Err(EditDocumentError::UnsupportedContent);
         }
-        if horizontal {
-            rectangle.common.width = extent.0;
-            rectangle.drawing.shape_attr.current_width = extent.0;
-        } else {
-            rectangle.common.height = extent.0;
-            rectangle.drawing.shape_attr.current_height = extent.0;
+        if let Some(width) = requested.0 {
+            rectangle.common.width = width.0;
+            rectangle.drawing.shape_attr.current_width = width.0;
+        }
+        if let Some(height) = requested.1 {
+            rectangle.common.height = height.0;
+            rectangle.drawing.shape_attr.current_height = height.0;
         }
         let resources = document_resource_state(document);
         let neighbors = other_section_state(document, section);
         self.atomic_edit(|core| {
-            let changed = core.resize_direct_rectangle_axis_native(
-                section, paragraph, owner.control, (expected_size.0.0, expected_size.1.0),
-                horizontal, extent.0,
-            ).map_err(|_| EditDocumentError::UnsupportedContent)?;
+            let mut size = (expected_size.0.0, expected_size.1.0);
+            let mut changed = false;
+            for (horizontal, extent) in [(true, requested.0), (false, requested.1)] {
+                let Some(extent) = extent else { continue };
+                changed |= core.resize_direct_rectangle_axis_native(
+                    section, paragraph, owner.control, size, horizontal, extent.0,
+                ).map_err(|_| EditDocumentError::UnsupportedContent)?;
+                if horizontal {
+                    size.0 = extent.0;
+                } else {
+                    size.1 = extent.0;
+                }
+            }
             if !changed {
                 return Ok(false);
             }
@@ -618,6 +642,35 @@ mod tests {
                 document.restore_checkpoint(&checkpoint).unwrap();
                 assert_eq!(document.encode(format).unwrap(), before);
             }
+            let next = (PageLength(10_000), PageLength(7_000));
+            assert_eq!(
+                document.resize_body_rectangle(owner, extent, (next.0, PageLength(0))),
+                Err(EditDocumentError::InvalidRange),
+            );
+            assert!(document.resize_body_rectangle(owner, (extent.0, next.1), next).is_err());
+            assert_eq!(document.encode(format).unwrap(), before);
+            assert_eq!(document.resize_body_rectangle(owner, extent, extent), Ok(false));
+
+            let mut expected = inspect(&document);
+            expected.common.width = next.0.0;
+            expected.common.height = next.1.0;
+            expected.drawing.shape_attr.current_width = next.0.0;
+            expected.drawing.shape_attr.current_height = next.1.0;
+            assert_eq!(document.resize_body_rectangle(owner, extent, next), Ok(true), "{format:?}");
+            let after = document.encode(format).unwrap();
+            let reopened = open_document(&after).unwrap();
+            let objects = reopened.body_objects(anchor).unwrap();
+            let [object] = objects.as_slice() else { panic!("expected one body rectangle"); };
+            assert_eq!((object.address, object.width, object.height), (owner, next.0, next.1));
+            assert_eq!(serde_json::to_value(inspect(&reopened)).unwrap(), serde_json::to_value(expected).unwrap());
+            assert_eq!(reopened.paragraph_text(anchor).unwrap(), "neighbor");
+            assert_eq!(reopened.paragraph_text(adjacent).unwrap(), "other section");
+            assert_eq!(other_section_state(document.inner.core.document(), 0), neighbor);
+            let edited = document.checkpoint().unwrap();
+            document.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(document.encode(format).unwrap(), before);
+            document.restore_checkpoint(&edited).unwrap();
+            assert_eq!(document.encode(format).unwrap(), after);
         }
     }
 

@@ -2152,6 +2152,16 @@ impl Document {
         self.inner.resize_body_rectangle_axis(owner, expected, axis, extent)
     }
 
+    /// Resize both axes of one untransformed direct body rectangle atomically.
+    pub fn resize_body_rectangle(
+        &mut self,
+        owner: BodyObjectAddress,
+        expected: (PageLength, PageLength),
+        size: (PageLength, PageLength),
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.resize_body_rectangle_extents(owner, expected, (Some(size.0), Some(size.1)))
+    }
+
     /// Read one paragraph in a direct body text box at the current owner address.
     pub fn body_text_box_text(
         &self, owner: BodyObjectAddress, paragraph: usize,

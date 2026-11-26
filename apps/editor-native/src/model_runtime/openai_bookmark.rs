@@ -3,9 +3,9 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{OpenAiResponses, request_payload};
+use super::{OpenAiResponses, request_input, request_payload};
 use crate::model_runtime::{
-    ApiKey, Cancellation, GenerationRequest, ModelFailure, ProviderId, RequestBudget,
+    ApiKey, Cancellation, GenerationRequest, ModelFailure, ModelReferenceData, ProviderId, RequestBudget,
     winhttp::post_json,
 };
 
@@ -70,7 +70,7 @@ impl OpenAiResponses {
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
         tool: &str, description: &str,
     ) -> Result<String, ModelFailure> {
-        let arguments = self.send_strict_tool(request, key, cancellation, timeout, tool, description, json!({
+        let arguments = self.send_strict_tool(request, key, cancellation, timeout, None, tool, description, json!({
             "type": "object",
             "properties": {"slot":{"type":"integer","enum":[0]}, "name":{"type":"string"}},
             "required": ["slot", "name"],
@@ -101,23 +101,28 @@ impl OpenAiResponses {
     pub fn generate_replace_primary(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
     ) -> Result<String, ModelFailure> {
-        self.generate_replace_primary_bounded(request, key, cancellation, timeout, false, false)
+        self.generate_replace_primary_bounded(request, key, cancellation, timeout, None, false, false)
     }
 
     pub fn generate_replace_primary_char(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
     ) -> Result<String, ModelFailure> {
-        self.generate_replace_primary_bounded(request, key, cancellation, timeout, true, false)
+        self.generate_replace_primary_bounded(request, key, cancellation, timeout, None, true, false)
     }
 
     pub fn generate_simple_cell_text(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+        references: Option<ModelReferenceData>,
     ) -> Result<String, ModelFailure> {
-        self.generate_replace_primary_bounded(request, key, cancellation, timeout, false, true)
+        if references.as_ref().is_some_and(|data| !data.is_single_excel_cell()) {
+            return Err(ModelFailure::InvalidReferenceData);
+        }
+        self.generate_replace_primary_bounded(request, key, cancellation, timeout, references, false, true)
     }
 
     fn generate_replace_primary_bounded(
-        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration, single: bool, simple_cell: bool,
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+        references: Option<ModelReferenceData>, single: bool, simple_cell: bool,
     ) -> Result<String, ModelFailure> {
         let limit = if single { 1 } else { 4000 };
         #[derive(Deserialize)]
@@ -129,7 +134,7 @@ impl OpenAiResponses {
         let mut value = json!({"type":"string","maxLength":limit});
         if single { value["minLength"] = json!(1); }
         let arguments = self.send_strict_tool(
-            request, key, cancellation, timeout,
+            request, key, cancellation, timeout, references,
             if simple_cell { "replace_simple_cell_text" } else { "replace_primary_cell_range" },
             if simple_cell { "Propose plain replacement text for the locally selected table cell excerpt." }
             else { "Propose replacement text for the locally captured merged primary cell range." },
@@ -850,7 +855,7 @@ impl OpenAiResponses {
         tool: &str, description: &str,
     ) -> Result<(), ModelFailure> {
         let arguments = self.send_strict_tool(
-            request, key, cancellation, timeout, tool, description,
+            request, key, cancellation, timeout, None, tool, description,
             json!({
                 "type": "object", "properties": {"slot":{"type":"integer","enum":[0]}},
                 "required": ["slot"], "additionalProperties": false
@@ -864,7 +869,7 @@ impl OpenAiResponses {
 
     fn send_strict_tool(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
-        tool: &str, description: &str, parameters: Value,
+        references: Option<ModelReferenceData>, tool: &str, description: &str, parameters: Value,
     ) -> Result<String, ModelFailure> {
         let budget = RequestBudget::new(cancellation, timeout)?;
         budget.remaining()?;
@@ -872,7 +877,7 @@ impl OpenAiResponses {
         if request.selection.name() != OPENAI_BOOKMARK_MODEL {
             return Err(ModelFailure::InvalidModel);
         }
-        let mut payload = request_payload(&request, json!(request.prompt));
+        let mut payload = request_payload(&request, request_input(&request, references)?);
         payload["tools"] = json!([{
             "type": "function", "name": tool, "strict": true,
             "description": description,

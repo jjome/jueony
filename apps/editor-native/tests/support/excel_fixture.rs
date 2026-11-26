@@ -19,6 +19,12 @@ pub fn ranked_fixture(previous_sheet: &str) -> Vec<u8> {
     "#)
 }
 
+pub fn budget_cell_fixture() -> Vec<u8> {
+    package("worksheets/current.xml", "이전", "12000000", "제목", r#"
+      <row r="2"><c r="B2"><v>11000000</v></c><c r="C2"><v>14500000</v></c></row>
+    "#)
+}
+
 pub fn repeated_cells(count: usize) -> Vec<u8> {
     let rows = (2..count + 2).map(|row| format!(
         r#"<row r="{row}"><c r="C{row}" t="inlineStr"><is><t>SYNTHETIC-{row:06}</t></is></c></row>"#

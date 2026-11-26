@@ -325,7 +325,7 @@ impl NextCandidateRequest {
 impl ModelJob {
     pub(crate) fn spawn_openai_edit(
         target: OpenAiEditRequest, selection: ModelSelection,
-        prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
+        prompt: String, consent: NetworkConsent, key: Arc<ApiKey>, references: Option<ModelReferenceData>,
     ) -> io::Result<Self> {
         #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
         let provider = OpenAiResponses::loopback(crate::window::take_openai_edit_test_port()
@@ -465,7 +465,12 @@ impl ModelJob {
                     .map(|()| ModelOutput::OpenAiSubdivision(target)),
                 OpenAiEditRequest::SimpleCellText(target, expected) => {
                     if request.prompt != expected { return Err(ModelFailure::InvalidPrompt); }
-                    provider.generate_simple_cell_text(request, &key, cancellation, REQUEST_TIMEOUT)
+                    match (target.citation(), references.as_ref()) {
+                        (Some(proof), Some(_)) => drop(proof.hold().map_err(|_| ModelFailure::ReferenceApprovalMismatch)?),
+                        (None, None) => {}
+                        _ => return Err(ModelFailure::ReferenceApprovalMismatch),
+                    }
+                    provider.generate_simple_cell_text(request, &key, cancellation, REQUEST_TIMEOUT, references)
                         .map(|replacement| ModelOutput::OpenAiSimpleCellText(target, replacement))
                 }
                 OpenAiEditRequest::ReplacePrimaryChar(target, expected) => {

@@ -16,6 +16,11 @@ pub struct ModelReferenceData {
 }
 
 impl ModelReferenceData {
+    pub(super) fn is_single_excel_cell(&self) -> bool {
+        matches!(self.payload.citations.as_slice(),
+            [ReferenceRecord { location: ReferenceLocation::ExcelCell { .. }, .. }])
+    }
+
     pub fn from_approved(data: ReferenceTransferData<'_>) -> Self {
         let citations = data.entries().iter().map(|entry| ReferenceRecord {
             label: entry.label.to_owned(),

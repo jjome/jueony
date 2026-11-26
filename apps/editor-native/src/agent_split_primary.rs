@@ -48,6 +48,7 @@ pub(crate) struct SimpleCellTextTarget {
     range: jueony_editor_native::CellTextRange,
     original: String,
     workspace: Option<crate::window::window_agent_review::RepeatedRowWorkspace>,
+    citation: Option<crate::reference_citation_edit::CitationEditProof>,
 }
 
 pub(crate) struct SimpleCellTextReview(SimpleCellTextTarget, String);
@@ -85,10 +86,18 @@ impl SimpleCellTextTarget {
         copy.replace_cell_text(ReplaceCellText {
             version: copied, range: range.clone(), replacement: selected,
         }).map_err(document_error)?;
-        Ok(Self { context, tab, range, original, workspace: None })
+        Ok(Self { context, tab, range, original, workspace: None, citation: None })
     }
 
     pub(crate) fn tab(&self) -> u64 { self.tab }
+
+    pub(crate) fn bind_citation(&mut self, proof: crate::reference_citation_edit::CitationEditProof) {
+        self.citation = Some(proof);
+    }
+
+    pub(crate) fn citation(&self) -> Option<&crate::reference_citation_edit::CitationEditProof> {
+        self.citation.as_ref()
+    }
 
     pub(crate) fn bind_workspace(&mut self, workspace: crate::window::window_agent_review::RepeatedRowWorkspace) {
         self.workspace = Some(workspace);
@@ -165,6 +174,8 @@ impl SimpleCellTextReview {
             return Ok(version);
         }
         let Self(target, replacement) = self;
+        let _citation = target.citation().map(|proof| proof.hold()).transpose()
+            .map_err(|_| AgentEditError::ChangedContext)?;
         target.excerpt(editor, version, page, tab, current, format)?;
         let mut expected = target.original.clone();
         expected.replace_range(target.range.bytes.clone(), &replacement);

@@ -9,16 +9,24 @@ mod workbook_fixture;
 #[test]
 #[ignore = "requires inactive Win32 desktop and localhost WinHTTP"]
 fn native_openai_citation_rewrite_menu() {
-    exercise_citation_rewrite::<false>();
+    exercise_citation_rewrite::<false, false>();
 }
 
 #[test]
 #[ignore = "requires inactive Win32 desktop and localhost WinHTTP"]
 fn native_openai_excel_citation_rewrite_menu() {
-    exercise_citation_rewrite::<true>();
+    exercise_citation_rewrite::<true, false>();
 }
 
-fn exercise_citation_rewrite<const EXCEL: bool>() {
+#[test]
+#[ignore = "requires inactive Win32 desktop and localhost WinHTTP"]
+fn native_openai_excel_c2_citation_replaces_selected_budget_cell() {
+    exercise_citation_rewrite::<true, true>();
+}
+
+fn exercise_citation_rewrite<const EXCEL: bool, const CELL: bool>() {
+    use jueony_editor_native::{CellParagraph, CellTextPosition, CellTextRange, ReplaceCellText};
+
     on_test_desktop("CitationRewrite", |_| {
         let excel = EXCEL;
         use windows::Win32::Foundation::HANDLE;
@@ -44,6 +52,12 @@ fn exercise_citation_rewrite<const EXCEL: bool>() {
         let mut store = WorkspaceStore::open(&directory).unwrap();
         let WorkspaceChange::WorkspaceCreated(workspace) = store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무" }).unwrap()
             else { panic!("workspace") };
+        let other = if CELL {
+            let WorkspaceChange::WorkspaceCreated(other) = store.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무" }).unwrap()
+                else { panic!("workspace") };
+            store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+            Some(other)
+        } else { None };
         let mut folder = store.attach_folder(workspace, &linked).unwrap();
         let target_root = scratch.path().join("documents");
         std::fs::create_dir(&target_root).unwrap();
@@ -78,29 +92,49 @@ fn exercise_citation_rewrite<const EXCEL: bool>() {
         };
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             let reference = linked.join(if excel { "proof.xlsx".into() } else { format!("proof.{ext}") });
-            let reference_bytes = if excel {
+            let reference_bytes = if CELL {
+                workbook_fixture::budget_cell_fixture()
+            } else if excel {
                 workbook_fixture::fixture("worksheets/current.xml", "이전", "48000.00")
             } else { encode("인용 근거", format) };
             std::fs::write(&reference, &reference_bytes).unwrap();
             let label = if ext == "hwp" { "proof.hwp" } else { "proof.hwpx" };
             let scenario = if excel { pdf_driver::Scenario {
                 files: 1, hits: 1, selection: 0, expected_rows: &[], verify_stale_query: false,
-                insufficient_status: None, needle: "48000", label: "proof.xlsx",
-                location: "현행!B1", excluded: &["숨김", "이전", "미선택"],
+                insufficient_status: None, needle: if CELL { "14500000" } else { "48000" }, label: "proof.xlsx",
+                location: if CELL { "현행!C2" } else { "현행!B1" },
+                excluded: &["숨김", "이전", "미선택"],
             }} else { pdf_driver::Scenario {
                 files: 1, hits: 1, selection: 0, expected_rows: &[], verify_stale_query: false,
                 insufficient_status: None, needle: "인용 근거", label,
                 location: "1구역 본문 1번째 문단", excluded: &[],
             }};
             let mut cases = vec!["request-cancel", "transfer-cancel", "edit-cancel", "late-replace", "apply"];
-            if excel { cases.insert(4, "late-detach"); }
+            if CELL { cases.splice(4..4, ["before-transfer-roundtrip", "after-edit-roundtrip"]); }
+            else if excel { cases.insert(4, "late-detach"); }
             for case in cases {
-                if ext == "hwp" && case == "edit-cancel" {
+                if !CELL && ext == "hwp" && case == "edit-cancel" {
                     store.refresh().unwrap();
                     store.set_chat_model(workspace, thread, store.state().revision(), None).unwrap();
                 }
                 let file = target_root.join(format!("{case}.{ext}"));
-                let seed = encode("ABCD", format);
+                let old = if CELL { "12,000,000원" } else { "ABCD" };
+                let new = if CELL { "14,500,000원" } else { "REVIEWED" };
+                let (seed, target) = if CELL {
+                    let mut editor = jueony_editor_native::open();
+                    let blank = editor.create_document().unwrap();
+                    let version = editor.insert_table(blank, TextPosition { paragraph, byte: 0 }, 2, 2).unwrap();
+                    let table = editor.tables(version, paragraph).unwrap()[0];
+                    let cell = CellParagraph { table, row: 1, column: 1, paragraph: 0 };
+                    let label = CellParagraph { column: 0, ..cell };
+                    let mut version = version;
+                    for (at, replacement) in [(label, "장비비"), (cell, old)] {
+                        version = editor.replace_cell_text(ReplaceCellText {
+                            version, range: CellTextRange { paragraph: at, bytes: 0..0 }, replacement,
+                        }).unwrap().version;
+                    }
+                    (editor.encode_document(version, format).unwrap(), Some(cell))
+                } else { (encode(old, format), None) };
                 if excel {
                     let mut editor = jueony_editor_native::open();
                     let version = editor.open_document(&seed).unwrap();
@@ -121,20 +155,44 @@ fn exercise_citation_rewrite<const EXCEL: bool>() {
                     assert_eq!(baseline.len(), 1);
                     (history, id, baseline[0].id.clone())
                 });
-                select_fixture_body(state);
+                if let Some(paragraph) = target {
+                    let mut preview = state.preview.borrow_mut();
+                    preview.select_simple_cell_text_for_test(CellTextPosition { paragraph, byte: old.len() }, 0);
+                    state.sync_active_tsf(&mut preview);
+                } else { select_fixture_body(state); }
                 let start = state.preview.borrow().text_snapshot().unwrap().version;
-                let launch = || menu(owner, MenuCommand::ModelCitationRewrite);
-                let allows_wire = !matches!(case, "request-cancel" | "transfer-cancel");
+                let launch = || menu(owner, if CELL { MenuCommand::ModelSimpleCellTextWithExcel } else { MenuCommand::ModelCitationRewrite });
+                let allows_wire = !matches!(case, "request-cancel" | "transfer-cancel" | "before-transfer-roundtrip");
+                let blocked = (CELL && !allows_wire).then(|| {
+                    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                    listener.set_nonblocking(true).unwrap();
+                    OPENAI_WIRE.set(Some(listener.local_addr().unwrap().port()));
+                    listener
+                });
                 let wire = allows_wire.then(|| {
-                    let reply = json!({"status":"completed","output":[{
-                        "type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"REVIEWED"}]
-                    }]}).to_string().into_bytes();
+                    let item = if CELL { json!({
+                        "type":"function_call","status":"completed","name":"replace_simple_cell_text","call_id":"excel-c2",
+                        "arguments":json!({"slot":0,"replacement":new}).to_string()
+                    }) } else { json!({
+                        "type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":new}]
+                    }) };
+                    let reply = json!({"status":"completed","output":[item]}).to_string().into_bytes();
                     let (port, request, server) = openai_server(reply, false);
                     OPENAI_WIRE.set(Some(port));
                     (request, server)
                 });
+                let switch_profile = directory.clone();
+                let roundtrip = move || {
+                    let mut store = WorkspaceStore::open(&switch_profile).unwrap();
+                    store.apply(WorkspaceCommand::SwitchWorkspace { workspace: other.unwrap() }).unwrap();
+                    store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+                };
+                let roundtrip_before = roundtrip.clone();
                 let (_, visited) = pdf_driver::with_background_search(|| {
-                    pdf_driver::drive_reference(owner, scenario, move || case != "transfer-cancel", || {
+                    pdf_driver::drive_reference(owner, scenario, move || {
+                        if case == "before-transfer-roundtrip" { roundtrip_before(); }
+                        case != "transfer-cancel"
+                    }, || {
                         if case == "request-cancel" {
                             decline_network_review(owner, provider, model, launch);
                         } else {
@@ -147,20 +205,33 @@ fn exercise_citation_rewrite<const EXCEL: bool>() {
                     })
                 });
                 assert_eq!(visited, if case == "request-cancel" { 2 } else { 3 }, "{ext}/{case}");
+                if let Some(listener) = blocked {
+                    assert!(OPENAI_WIRE.take().is_some(), "{ext}/{case}: worker unexpectedly started");
+                    assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+                }
                 if let Some((request, server)) = wire {
                     let payload: Value = serde_json::from_slice(&request.recv_timeout(Duration::from_secs(3))
                         .unwrap_or_else(|error| panic!("{ext}/{case}: {error}, {:?}", state.preview.borrow().notice()))).unwrap();
-                    assert!(payload["input"][0]["content"][0]["text"].as_str().unwrap().ends_with("ABCD"));
+                    let prompt = payload["input"][0]["content"][0]["text"].as_str().unwrap();
+                    if CELL {
+                        assert!(prompt.ends_with(&serde_json::to_string(old).unwrap()));
+                        assert!(!prompt.contains("장비비"));
+                        assert_eq!(payload["input"][0]["role"], "user");
+                        assert_eq!(payload["tools"].as_array().unwrap().len(), 1);
+                        assert_eq!(payload["tool_choice"], json!({"type":"function","name":"replace_simple_cell_text"}));
+                        assert_eq!(payload["tools"][0]["parameters"]["properties"]["slot"]["enum"], json!([0]));
+                    } else { assert!(prompt.ends_with(old)); }
                     let excerpt = payload["input"][0]["content"][1]["text"].as_str().unwrap();
                     if excel {
                         let data: Value = serde_json::from_str(excerpt).unwrap();
                         let citations = data["citations"].as_array().unwrap();
                         assert_eq!(citations.len(), 1);
                         assert_eq!(citations[0]["label"], "proof.xlsx");
-                        assert_eq!(citations[0]["location"], json!({"kind":"excel_cell","sheet":"현행","cell":"B1"}));
-                        assert_eq!(citations[0]["excerpt"], "48000.00");
+                        assert_eq!(citations[0]["location"], json!({"kind":"excel_cell","sheet":"현행","cell":if CELL {"C2"} else {"B1"}}));
+                        assert_eq!(citations[0]["excerpt"], if CELL { "14500000" } else { "48000.00" });
+                        if CELL { assert!(!excerpt.contains("제목") && !excerpt.contains("11000000")); }
                     } else { assert!(excerpt.contains("인용 근거")); }
-                    assert!(payload.get("tools").is_none());
+                    if !CELL { assert!(payload.get("tools").is_none()); }
                     server.join().unwrap();
                     wait_for_worker(state);
                     let worker = state.model_session.test_worker().unwrap().id;
@@ -176,6 +247,7 @@ fn exercise_citation_rewrite<const EXCEL: bool>() {
                         store.refresh().unwrap();
                         store.detach_folder(workspace, folder).unwrap();
                     }
+                    if case == "after-edit-roundtrip" { roundtrip(); }
                     let mut message = MSG::default();
                     let queued = unsafe { PeekMessageW(&mut message, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
                     assert_eq!(queued, case != "edit-cancel");
@@ -189,7 +261,7 @@ fn exercise_citation_rewrite<const EXCEL: bool>() {
                     }
                 }
                 if case == "apply" {
-                    assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "REVIEWED");
+                    assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, new);
                     assert_eq!(std::fs::read(&file).unwrap(), body_bytes);
                     if let Some((history, id, baseline)) = &history {
                         let versions = history.versions(id, format).unwrap();
@@ -200,9 +272,14 @@ fn exercise_citation_rewrite<const EXCEL: bool>() {
                         assert_ne!(before, after);
                         let mut editor = jueony_editor_native::open();
                         let before = editor.open_document(&before).unwrap();
-                        assert_eq!(editor.paragraph(before, paragraph).unwrap(), "ABCD");
+                        if let Some(cell) = target { assert_eq!(editor.cell_paragraph(before, cell).unwrap(), old); }
+                        else { assert_eq!(editor.paragraph(before, paragraph).unwrap(), old); }
                         let after = editor.open_document(&after).unwrap();
-                        assert_eq!(editor.paragraph(after, paragraph).unwrap(), "REVIEWED");
+                        if let Some(cell) = target {
+                            assert_eq!(editor.cell_paragraph(after, cell).unwrap(), new);
+                            assert_eq!(editor.cell_paragraph(after, CellParagraph { column: 0, ..cell }).unwrap(), "장비비");
+                        }
+                        else { assert_eq!(editor.paragraph(after, paragraph).unwrap(), new); }
                         menu(owner, MenuCommand::Save);
                         let versions = history.versions(id, format).unwrap();
                         assert_eq!(versions.len(), 3);
@@ -212,7 +289,7 @@ fn exercise_citation_rewrite<const EXCEL: bool>() {
                         assert_eq!(history.read_version(id, format, &save.id).unwrap().unwrap(), std::fs::read(&file).unwrap());
                     }
                     menu(owner, MenuCommand::Undo);
-                    assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "ABCD");
+                    assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, old);
                 } else {
                     assert_eq!(state.preview.borrow().text_snapshot().unwrap().version, start);
                     if let Some((history, id, baseline)) = &history {

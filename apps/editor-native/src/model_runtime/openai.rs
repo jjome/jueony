@@ -206,17 +206,7 @@ impl OpenAiResponses {
         let budget = RequestBudget::new(cancellation, timeout)?;
         budget.remaining()?;
         request.validate(ProviderId::OpenAiResponses)?;
-        let input = match request.encode_references(references)? {
-            None => json!(request.prompt),
-            Some(data) => json!([{
-                "type": "message",
-                "role": "user",
-                "content": [
-                    { "type": "input_text", "text": request.prompt },
-                    { "type": "input_text", "text": data },
-                ],
-            }]),
-        };
+        let input = request_input(&request, references)?;
         let mut payload = request_payload(&request, input);
         if matches!(response, TextResponse::BodyDraft) {
             payload["instructions"] = json!("Return only one short plain-text body paragraph, at most 1024 characters. No headings, markup, or line breaks.");
@@ -239,6 +229,20 @@ impl OpenAiResponses {
         budget.remaining()?;
         Ok((GenerationOutcome { selection: request.selection.clone(), text }, usage))
     }
+}
+
+fn request_input(request: &GenerationRequest<'_>, references: Option<ModelReferenceData>) -> Result<Value, ModelFailure> {
+    Ok(match request.encode_references(references)? {
+        None => json!(request.prompt),
+        Some(data) => json!([{
+            "type": "message",
+            "role": "user",
+            "content": [
+                { "type": "input_text", "text": request.prompt },
+                { "type": "input_text", "text": data },
+            ],
+        }]),
+    })
 }
 
 fn request_payload(request: &GenerationRequest<'_>, input: Value) -> Value {

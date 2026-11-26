@@ -107,6 +107,9 @@ impl ModelSession {
     ) -> Result<(usize, AgentReviewText), String> {
         self.stage_internal_review(|| {
             preview.check_simple_cell_text(tab, &target).map_err(|error| error.to_string())?;
+            if let Some(proof) = target.citation() {
+                drop(proof.hold().map_err(|error| error.to_string())?);
+            }
             let (review, text) = target.propose(&[ReplacePrimaryCall { slot: 0, replacement }])
                 .map_err(|error| error.to_string())?;
             Ok((PendingDocumentEdit::SimpleCellText(review), text))

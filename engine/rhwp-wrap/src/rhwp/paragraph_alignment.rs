@@ -1970,10 +1970,21 @@ mod tests {
     #[test]
     #[ignore = "exports synthetic G038 inputs for the isolated HWND checks"]
     fn g038_export_flat_cell_order_fixtures() {
+        export_flat_grid_order_fixtures(1, "flat-cell-order");
+    }
+
+    #[test]
+    #[ignore = "exports separate 1×2 G038 inputs for the isolated HWND checks"]
+    fn g038_export_flat_grid_order_fixtures() {
+        export_flat_grid_order_fixtures(2, "flat-grid-order");
+    }
+
+    fn export_flat_grid_order_fixtures(columns: u16, name: &str) {
         use std::io::Write;
-        let dir = std::path::PathBuf::from(std::env::var_os("JUEONY_G038_SYNTHETIC_FIXTURES").unwrap());
+        let fixture_env = if columns == 1 { "JUEONY_G038_SYNTHETIC_FIXTURES" } else { "JUEONY_G038_GRID_FIXTURES" };
+        let dir = std::path::PathBuf::from(std::env::var_os(fixture_env).unwrap());
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
-            let (mut seed, cell_style, body_style) = g038_flat_cell_fixture(1);
+            let (mut seed, cell_style, body_style) = g038_flat_cell_fixture(columns);
             let input = seed.encode(format).unwrap();
             let mut reopened = crate::open_document(&input).unwrap();
             let (address, _) = reopened.inner.style_order_flat_table().unwrap();
@@ -1985,14 +1996,18 @@ mod tests {
             let Control::Table(table) = &mut section.paragraphs[address.anchor.paragraph]
                 .controls[address.control]
             else { unreachable!() };
-            table.common.locked = true;
+            if columns == 1 {
+                table.common.locked = true;
+            } else {
+                table.cells[1].set_cell_protect(true);
+            }
             section.raw_stream = None;
             section.raw_provenance = None;
             let protected = seed.encode(format).unwrap();
             let mut reopened = crate::open_document(&protected).unwrap();
             assert_eq!(reopened.move_paragraph_style(cell_style, body_style), Err(EditDocumentError::UnsupportedContent));
-            for (name, bytes) in [("flat-cell-order", input), ("flat-cell-order-protected", protected)] {
-                let path = dir.join(format!("{name}.{ext}"));
+            for (suffix, bytes) in [("", input), ("-protected", protected)] {
+                let path = dir.join(format!("{name}{suffix}.{ext}"));
                 let mut file = std::fs::File::create_new(&path).unwrap();
                 file.write_all(&bytes).unwrap();
                 let mut permissions = file.metadata().unwrap().permissions();

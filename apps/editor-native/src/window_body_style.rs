@@ -2625,8 +2625,46 @@ mod tests {
         on_test_desktop("G038FlatCellOrderHwpx", |desktop| exercise_g038_story_order(desktop, "hwpx", DocumentFormat::Hwpx, G038Story::FlatCell));
     }
 
+    #[test]
+    #[ignore = "requires generated G038 1×2 fixtures and a separate isolated Win32 process"]
+    fn g038_native_flat_grid_style_order_hwp() {
+        on_test_desktop("G038FlatGridOrderHwp", |desktop| exercise_g038_story_order(desktop, "hwp", DocumentFormat::Hwp, G038Story::FlatGrid));
+    }
+
+    #[test]
+    #[ignore = "requires generated G038 1×2 fixtures and a separate isolated Win32 process"]
+    fn g038_native_flat_grid_style_order_hwpx() {
+        on_test_desktop("G038FlatGridOrderHwpx", |desktop| exercise_g038_story_order(desktop, "hwpx", DocumentFormat::Hwpx, G038Story::FlatGrid));
+    }
+
     #[derive(Clone, Copy)]
-    enum G038Story { Header, Footer, Footnote, Endnote, FlatCell }
+    enum G038Story { Header, Footer, Footnote, Endnote, FlatCell, FlatGrid }
+
+    fn g038_grid_cell_references(bytes: &[u8]) -> Vec<(u16, u8)> {
+        use std::io::Read;
+        let document = rhwp_wrap::open_document(bytes).unwrap();
+        let inspection = document.encode(rhwp_wrap::DocumentFormat::Hwpx).unwrap();
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(inspection)).unwrap();
+        let mut section = String::new();
+        zip.by_name("Contents/section0.xml").unwrap().read_to_string(&mut section).unwrap();
+        let xml = roxmltree::Document::parse(&section).unwrap();
+        let tables: Vec<_> = xml.descendants().filter(|node| node.is_element() && node.tag_name().name() == "tbl").collect();
+        let [table] = tables.as_slice() else { panic!("expected one direct table") };
+        let mut references = Vec::new();
+        for cell in table.children().filter(|node| node.is_element() && node.tag_name().name() == "tr")
+            .flat_map(|row| row.children().filter(|node| node.is_element() && node.tag_name().name() == "tc"))
+        {
+            let child = |name| cell.children().find(|node| node.is_element() && node.tag_name().name() == name).unwrap();
+            let address = child("cellAddr");
+            assert_eq!(address.attribute("rowAddr"), Some("0"));
+            let column = address.attribute("colAddr").unwrap().parse().unwrap();
+            let paragraphs: Vec<_> = child("subList").children()
+                .filter(|node| node.is_element() && node.tag_name().name() == "p").collect();
+            let [paragraph] = paragraphs.as_slice() else { panic!("expected one direct cell paragraph") };
+            references.push((column, paragraph.attribute("styleIDRef").unwrap().parse().unwrap()));
+        }
+        references
+    }
 
     fn exercise_g038_story_order(desktop: usize, ext: &str, format: DocumentFormat, story: G038Story) {
         use crate::{file_dialog::modal_test::FORM_SAVE_REQUEST, profile_directory::MACRO_TEST_PROFILE, story_dialog::{STYLE_DOWN, STYLE_UP}};
@@ -2634,13 +2672,16 @@ mod tests {
         use windows::Win32::Foundation::HANDLE;
         windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
         assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut std::ffi::c_void)) }.as_bool());
-        let dir = PathBuf::from(std::env::var_os("JUEONY_G038_SYNTHETIC_FIXTURES").unwrap());
+        let flat_grid = matches!(story, G038Story::FlatGrid);
+        let fixture_env = if flat_grid { "JUEONY_G038_GRID_FIXTURES" } else { "JUEONY_G038_SYNTHETIC_FIXTURES" };
+        let dir = PathBuf::from(std::env::var_os(fixture_env).unwrap());
         let (fixture, story_name, body_name, host_text, kind, story_text) = match story {
             G038Story::Footnote => ("footnote-order", "G039 직속 각주", "G039 인접 스타일", "앞😀본문", None, ""),
             G038Story::Endnote => ("endnote-order", "G038 직속 미주", "G039 인접 스타일", "앞😀본문", None, "합성 미주"),
             G038Story::Header => ("header-order", "G039 직속 홀수", "G038 본문 이웃", "본문", Some(HeaderFooterKind::Header), "합성 머리말"),
             G038Story::Footer => ("footer-order", "G038 직속 꼬리말", "G038 본문 이웃", "본문", Some(HeaderFooterKind::Footer), "합성 꼬리말"),
             G038Story::FlatCell => ("flat-cell-order", "G038 셀 스타일", "G038 첫 스타일", "", None, "셀🙂직접 서식"),
+            G038Story::FlatGrid => ("flat-grid-order", "G038 셀 스타일", "G038 첫 스타일", "", None, "셀🙂직접 서식"),
         };
         let source = dir.join(format!("{fixture}.{ext}"));
         let bytes = std::fs::read(&source).unwrap();
@@ -2679,13 +2720,17 @@ mod tests {
         });
         let pages = if before_endnote.is_some() { 0..2 } else { 0..1 };
         let before_page = reader.page_layout(original, pages.clone()).unwrap();
-        if matches!(story, G038Story::FlatCell) {
+        if matches!(story, G038Story::FlatCell | G038Story::FlatGrid) {
             assert_eq!(before_page.total_pages, 1);
             let page = &before_page.pages[0];
-            assert_eq!(page.table_cells.len(), 1);
+            assert_eq!(page.table_cells.len(), if flat_grid { 2 } else { 1 });
             assert!(page.merged_cells.is_empty());
             let text = page.text.iter().map(|run| run.text.as_str()).collect::<String>();
             assert!(text.contains(story_text), "{text:?}");
+            if flat_grid {
+                assert!(text.contains("첫 셀"), "{text:?}");
+                assert_eq!(g038_grid_cell_references(&bytes), [(0, body_style), (1, story_style)]);
+            }
         }
         if before_endnote.is_some() {
             assert_eq!(before_page.total_pages, 2);
@@ -2706,6 +2751,9 @@ mod tests {
             assert_eq!(editor.paragraph_style(saved, body), Ok(adjacent));
             assert_eq!(editor.paragraph(saved, body), Ok("독립 본문"));
             assert_eq!(editor.paragraph(saved, host), Ok(host_text));
+            if flat_grid {
+                assert_eq!(g038_grid_cell_references(bytes), [(0, adjacent), (1, head)]);
+            }
             if let Some(header) = header {
                 assert_eq!(editor.direct_page_header_footer(saved, 0, header.kind), Ok(Some(header)));
                 if matches!(story, G038Story::Header) {
@@ -2739,8 +2787,8 @@ mod tests {
             }, 3);
         };
         let check = |moved| verify(&state.preview.borrow().serialize_for_page_approval_test(format), moved);
-        if matches!(story, G038Story::FlatCell) {
-            let protected_source = dir.join(format!("flat-cell-order-protected.{ext}"));
+        if matches!(story, G038Story::FlatCell | G038Story::FlatGrid) {
+            let protected_source = dir.join(format!("{fixture}-protected.{ext}"));
             let protected = std::fs::read(&protected_source).unwrap();
             let input = scratch.path().join(format!("protected.{ext}"));
             std::fs::write(&input, &protected).unwrap();

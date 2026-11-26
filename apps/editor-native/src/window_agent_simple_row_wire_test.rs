@@ -33,9 +33,30 @@ fn native_openai_n007_delete_first_body_row_hwp() {
 }
 
 fn run_row_menu(repeated_format: Option<DocumentFormat>, deleting: bool) {
+    run_row_menu_with_merge(repeated_format, deleting, false);
+}
+
+#[test]
+fn native_openai_n007_vertical_merge_row_hwp() {
+    window_tabs_test::on_worker_desktop("native_openai_n007_vertical_merge_row_hwp", || {
+        run_row_menu_with_merge(Some(DocumentFormat::Hwp), false, true);
+    });
+}
+
+#[test]
+fn native_openai_n007_vertical_merge_row_hwpx() {
+    window_tabs_test::on_worker_desktop("native_openai_n007_vertical_merge_row_hwpx", || {
+        run_row_menu_with_merge(Some(DocumentFormat::Hwpx), false, true);
+    });
+}
+
+fn run_row_menu_with_merge(repeated_format: Option<DocumentFormat>, deleting: bool, vertical: bool) {
     let repeated = repeated_format.is_some();
     use jueony_editor_native::{TablePageBreak, TablePagination};
-    let (command, tool, prompt, selected_row) = if deleting {
+    let (command, tool, prompt, selected_row) = if vertical {
+        (MenuCommand::ModelInsertVerticalMergeRow, "insert_vertical_merge_row",
+         "로컬에서 지정한 세로 병합 경계에 빈 행 삽입을 제안하세요.", 1)
+    } else if deleting {
         (MenuCommand::ModelDeleteRepeatedBodyRow, "delete_repeated_table_first_body_row",
          "반복 제목 표에서 로컬로 지정한 첫 본문 행 삭제를 제안하세요.", 2)
     } else if repeated {
@@ -81,7 +102,9 @@ fn run_row_menu(repeated_format: Option<DocumentFormat>, deleting: bool) {
         "provider":"open_ai","model":MODEL,"destination":destination,"uploads":["prompt"]
     }]}).to_string()).unwrap();
     let mut editor = jueony_editor_native::open();
-    let parsed = if repeated {
+    let parsed = if vertical {
+        editor.open_document(include_bytes!("../tests/fixtures/g098-vertical-row.hwpx")).unwrap()
+    } else if repeated {
         use jueony_editor_native::{PageLength, Paragraph, TextPosition};
         let blank = editor.create_document().unwrap();
         let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
@@ -102,14 +125,14 @@ fn run_row_menu(repeated_format: Option<DocumentFormat>, deleting: bool) {
         editor.open_document(&fixture::fixture(3500, false)).unwrap()
     };
     let seed_table = editor.tables(parsed, fixture::BODY).unwrap()[0];
-    let parsed = editor.replace_cell_text(jueony_editor_native::ReplaceCellText {
+    let parsed = if vertical { parsed } else { editor.replace_cell_text(jueony_editor_native::ReplaceCellText {
         version: parsed,
         range: jueony_editor_native::CellTextRange {
             paragraph: jueony_editor_native::CellParagraph { table: seed_table, row: if repeated { 2 } else { 1 }, column: 1, paragraph: 0 },
             bytes: 0..0,
         },
         replacement: "아래 이웃",
-    }).unwrap().version;
+    }).unwrap().version };
     let simple_cases = [
         ("deny", DocumentFormat::Hwpx, "hwpx"), ("policy", DocumentFormat::Hwpx, "hwpx"),
         ("coordinates", DocumentFormat::Hwpx, "hwpx"), ("revision", DocumentFormat::Hwpx, "hwpx"),
@@ -143,7 +166,9 @@ fn run_row_menu(repeated_format: Option<DocumentFormat>, deleting: bool) {
             let version = probe.open_document(&encoded).unwrap();
             let table = probe.tables(version, fixture::BODY).unwrap()[0];
             let layout = probe.page_layout(version, 0..1).unwrap();
-            if deleting {
+            if vertical {
+                assert!(probe.insert_table_row(version, table, selected_row).is_err());
+            } else if deleting {
                 assert!(probe.delete_repeated_first_body_row(version, table, selected_row).is_err());
             } else {
                 assert!(probe.insert_simple_table_row(version, table, 1).is_err());
@@ -151,6 +176,12 @@ fn run_row_menu(repeated_format: Option<DocumentFormat>, deleting: bool) {
             assert!(probe.undo(version).is_err());
             assert_eq!(probe.page_layout(version, 0..1).unwrap(), layout);
             encoded
+        } else if vertical {
+            if format == DocumentFormat::Hwp {
+                include_bytes!("../tests/fixtures/g098-vertical-row.hwp").to_vec()
+            } else {
+                include_bytes!("../tests/fixtures/g098-vertical-row.hwpx").to_vec()
+            }
         } else {
             editor.encode_document(parsed, format).unwrap()
         };
@@ -158,8 +189,9 @@ fn run_row_menu(repeated_format: Option<DocumentFormat>, deleting: bool) {
         let path = work.join(&name);
         std::fs::write(&path, &original).unwrap();
         assert!(state.create_document_tab(owner, Some(path.clone())));
-        let row = match case { "wrong-boundary" => 1, "later-body" => 3, _ => selected_row };
-        window_tabs_test::click_table_cell(&window, row, u16::from(grid_protected), false);
+        if vertical && case == "later-body" { continue; }
+        let row = match case { "wrong-boundary" if vertical => 0, "wrong-boundary" => 1, "later-body" => 3, _ => selected_row };
+        window_tabs_test::click_table_cell(&window, row, u16::from(vertical || grid_protected), false);
         let invoke = || menu(owner, command);
         let stamp = || state.preview.borrow().page_with_version().unwrap().0;
         let before = stamp();
@@ -191,7 +223,9 @@ fn run_row_menu(repeated_format: Option<DocumentFormat>, deleting: bool) {
                 assert!(prepared.is_ok(), "{ext}: local delete preparation failed: {:?}", prepared.err());
             } else if repeated {
                 let prepared = state.preview.borrow().prepare_agent_simple_row(
-                    state.active_document_tab(), crate::agent_review::agent_simple_row::RowInsertion::BeforeFirstRepeatedTableBodyRow,
+                    state.active_document_tab(), if vertical {
+                        crate::agent_review::agent_simple_row::RowInsertion::InsideVerticalMerge
+                    } else { crate::agent_review::agent_simple_row::RowInsertion::BeforeFirstRepeatedTableBodyRow },
                 );
                 assert!(prepared.is_ok(), "{ext}: local preparation failed: {:?}", prepared.err());
             }
@@ -231,7 +265,7 @@ fn run_row_menu(repeated_format: Option<DocumentFormat>, deleting: bool) {
         assert!(state.model_session.has_request());
         let sent: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
         if case == "stale" {
-            window_tabs_test::click_table_cell(&window, selected_row, 1, false);
+            window_tabs_test::click_table_cell(&window, if vertical { 0 } else { selected_row }, 1, false);
         }
         if case == "tab" {
             let replacement = scratch.path().join(format!("another-document.{ext}"));
@@ -270,6 +304,10 @@ fn run_row_menu(repeated_format: Option<DocumentFormat>, deleting: bool) {
         wait_for_worker(state);
         let worker = state.model_session.test_worker().unwrap().id;
         assert_eq!(sent["input"], prompt);
+        if vertical {
+            let wire = sent.to_string();
+            assert!(!wire.contains(&name) && !wire.contains("4800") && !wire.contains("7600") && !wire.contains("2800"));
+        }
         if deleting {
             let wire = sent.to_string();
             assert!(!wire.contains("본문 첫 행") && !wire.contains("아래 이웃") && !wire.contains(&name));
@@ -313,10 +351,40 @@ fn run_row_menu(repeated_format: Option<DocumentFormat>, deleting: bool) {
                 assert!(old.contains("1열 [셀 값 시작]본문 첫 행[셀 값 끝]"));
                 assert!(old.contains("2열 [셀 값 시작]아래 이웃[셀 값 끝]"));
             }
-            let expected = if deleting { "반복 제목 유지 · 첫 본문 행 삭제 (3행)" } else if repeated { "첫 본문 행 앞에 빈 행 하나 삽입 (3행)" } else { "바로 아래에 빈 행 하나 삽입 (2행)" };
+            let expected = if vertical {
+                assert!(old.contains("1–2행 병합 · 4800 HWPUNIT"));
+                "1–3행 병합 · 7600 HWPUNIT · 추가 행 2800 HWPUNIT"
+            } else if deleting { "반복 제목 유지 · 첫 본문 행 삭제 (3행)" } else if repeated { "첫 본문 행 앞에 빈 행 하나 삽입 (3행)" } else { "바로 아래에 빈 행 하나 삽입 (2행)" };
             assert!(proposed.contains(expected));
         }
-        if case == "apply" {
+        if case == "apply" && vertical {
+            assert_eq!(stamp().revision, before.revision + 1);
+            let version = editor.open_document(&original).unwrap();
+            let baseline = editor.page_layout(version, 0..1).unwrap();
+            let output = scratch.path().join(format!("vertical-saved.{ext}"));
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let saved = editor.open_file(output).unwrap();
+            let layout = editor.page_layout(saved, 0..1).unwrap();
+            let page = &layout.pages[0];
+            let old = &baseline.pages[0];
+            let units = |height: f64| (height * 75.0).round() as u32;
+            assert_eq!(layout.total_pages, 1);
+            assert_eq!(page.table_cells.iter().map(|part| units(part.bounds.height)).collect::<Vec<_>>(), [2000, 2800, 2800]);
+            assert_eq!(units(page.merged_cells[0].bounds.height), 7600);
+            assert_eq!((page.tables[0].x, page.tables[0].y, page.tables[0].width), (old.tables[0].x, old.tables[0].y, old.tables[0].width));
+            let lower = jueony_editor_native::CellParagraph { table: page.table_cells[0].table, row: 2, column: 1, paragraph: 0 };
+            assert_eq!(editor.cell_paragraph(saved, lower), editor.cell_paragraph(version, jueony_editor_native::CellParagraph { row: 1, ..lower }));
+            assert_eq!(editor.cell_paragraph(saved, jueony_editor_native::CellParagraph { row: 1, ..lower }), Ok(""));
+            let content = |page: &jueony_editor_native::DocumentPage| page.text.iter()
+                .map(|run| (run.text.clone(), run.font_family.clone(), run.font_size, run.font_weight, run.font_slant, run.underline))
+                .collect::<Vec<_>>();
+            assert_eq!(content(page), content(old));
+            menu(owner, MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().page().unwrap(), old);
+            let undone = stamp();
+            menu(owner, MenuCommand::Undo);
+            assert_eq!(stamp(), undone);
+        } else if case == "apply" {
             assert_eq!(stamp().revision, before.revision + 1);
             let initial = editor.open_document(&original).unwrap();
             let table = editor.tables(initial, fixture::BODY).unwrap()[0];
@@ -399,6 +467,11 @@ fn run_row_menu(repeated_format: Option<DocumentFormat>, deleting: bool) {
             assert_eq!(stamp(), undone);
         } else {
             assert_eq!(stamp(), active);
+            if vertical && matches!(case, "stale" | "tab") {
+                menu(owner, MenuCommand::Undo);
+                assert_eq!(stamp(), active);
+                assert!(!state.preview.borrow().has_unsaved_changes());
+            }
         }
         if matches!(case, "readonly-late" | "identity" | "workspace-late" | "workspace-switch" | "file-lock" | "tsf" | "decline") {
             menu(owner, MenuCommand::Undo);

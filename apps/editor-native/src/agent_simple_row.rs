@@ -7,6 +7,7 @@ use super::{AgentEditError, AgentReviewText, SplitPrimaryTarget, document_error,
 pub(crate) enum RowInsertion {
     BelowSelection,
     BeforeFirstRepeatedTableBodyRow,
+    InsideVerticalMerge,
 }
 
 impl RowInsertion {
@@ -17,6 +18,7 @@ impl RowInsertion {
         let result = match self {
             Self::BelowSelection => editor.insert_simple_table_row(version, table, row),
             Self::BeforeFirstRepeatedTableBodyRow => editor.insert_repeated_first_body_row(version, table, row),
+            Self::InsideVerticalMerge => editor.insert_table_row(version, table, row),
         };
         result.map(|receipt| receipt.version).map_err(document_error)
     }
@@ -29,11 +31,32 @@ pub(crate) struct SimpleRowReview {
 }
 
 impl SimpleRowReview {
+    pub(crate) fn inserts_inside_vertical_merge(&self) -> bool {
+        self.insertion == RowInsertion::InsideVerticalMerge
+    }
+
     pub(crate) fn prepare(editor: &Jueony, selection: Selection, insertion: RowInsertion) -> Result<(Self, AgentReviewText), AgentEditError> {
         let Selection { version, page, cell, format } = selection;
         let row = match insertion {
             RowInsertion::BelowSelection => cell.row.checked_add(1).ok_or(AgentEditError::InvalidRange)?,
-            RowInsertion::BeforeFirstRepeatedTableBodyRow => cell.row,
+            RowInsertion::BeforeFirstRepeatedTableBodyRow | RowInsertion::InsideVerticalMerge => cell.row,
+        };
+        let vertical = if insertion == RowInsertion::InsideVerticalMerge {
+            let layout = editor.page_layout(version, 0..1).map_err(document_error)?;
+            let [shown] = layout.pages.as_slice() else { return Err(AgentEditError::ProtectedRange) };
+            let [merged] = shown.merged_cells.as_slice() else { return Err(AgentEditError::ProtectedRange) };
+            if (page, cell.row, cell.column, cell.paragraph) != (0, 1, 1, 0)
+                || layout.total_pages != 1 || shown.tables.len() != 1
+                || (merged.table, merged.row, merged.column) != (cell.table, 0, 0)
+                || shown.table_cells.len() != 2
+            {
+                return Err(AgentEditError::ProtectedRange);
+            }
+            let lower = shown.table_cells.iter().find(|item| (item.table, item.row, item.column) == (cell.table, 1, 1))
+                .ok_or(AgentEditError::ProtectedRange)?;
+            Some(((merged.bounds.height * 75.0).round() as u32, (lower.bounds.height * 75.0).round() as u32))
+        } else {
+            None
         };
         let owner = SplitPrimaryTarget::seal(editor, version, page, cell, format)?;
         owner.verify_writable_source()?;
@@ -42,14 +65,19 @@ impl SimpleRowReview {
         }, |copy, version, path| {
             copy.save_new_file(version, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave)
         }, verify_copy)?;
-        let review = AgentReviewText {
+        let mut review = AgentReviewText {
             before: format!("{}쪽 · {}행 {}열", u64::from(page) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1),
             after: match insertion {
                 RowInsertion::BelowSelection => format!("선택 행 바로 아래에 빈 행 하나 삽입 ({}행)", u32::from(row) + 1),
                 RowInsertion::BeforeFirstRepeatedTableBodyRow => format!("반복 제목을 유지하고 첫 본문 행 앞에 빈 행 하나 삽입 ({}행)", u32::from(row) + 1),
+                RowInsertion::InsideVerticalMerge => "두 행 사이에 빈 행을 삽입하고 왼쪽 병합을 한 행 늘림".into(),
             },
             changed: 1,
         };
+        if let Some((height, added)) = vertical {
+            review.before.push_str(&format!("\r\n왼쪽 열 1–2행 병합 · {height} HWPUNIT"));
+            review.after.push_str(&format!("\r\n왼쪽 열 1–3행 병합 · {} HWPUNIT · 추가 행 {added} HWPUNIT", u64::from(height) + u64::from(added)));
+        }
         Ok((Self { owner, row, insertion }, review))
     }
 

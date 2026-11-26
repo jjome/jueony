@@ -237,8 +237,15 @@ fn explicit_single_decimal_label_reopens_as_text_and_override_falls_back() {
         fs::write(&source, &bytes).unwrap();
         let review = docx_copy::Reviewed::load(&source).unwrap();
         assert_eq!(review.report()["preserved_decimal_prefix"].as_u64(), expected_label);
+        let losses = review.detailed_losses();
+        if expected_label.is_some() {
+            assert!(losses.iter().any(|loss| loss.contains("7. is retained as plain text")));
+        } else {
+            assert!(losses.iter().any(|loss| loss.contains("on 1 top-level body paragraph(s) will be omitted")));
+        }
         assert_eq!(docx_copy::save(&source, &target, &"0".repeat(64)), Err(docx_copy::DocxCopyError::SourceChanged));
         assert!(!target.exists());
+        assert_eq!(fs::read(&source).unwrap(), bytes);
         docx_copy::save(&source, &target, review.source_hash()).unwrap();
         let mut editor = open();
         let version = editor.open_file(target).unwrap();

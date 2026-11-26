@@ -115,8 +115,62 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                     SetDlgItemTextW(popup, 592, value).unwrap();
                 });
             }
-            let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(command)), Some(LPARAM(0)));
+            if command == 1643 {
+                click_institution_button(popup);
+            } else {
+                let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(command)), Some(LPARAM(0)));
+            }
         }
+    }
+}
+
+fn click_institution_button(dialog: HWND) {
+    use windows::Win32::{
+        Foundation::{RECT, SIZE},
+        Graphics::Gdi::{GetDC, GetTextExtentPoint32W, HGDIOBJ, ReleaseDC, SelectObject},
+        UI::{Input::KeyboardAndMouse::GetFocus, WindowsAndMessaging::{
+            BM_CLICK, GetNextDlgTabItem, GetWindowRect, GetWindowTextW, WM_GETFONT, WM_NEXTDLGCTL,
+        }},
+    };
+    unsafe {
+        let list = GetDlgItem(Some(dialog), 611).unwrap();
+        let replacement = GetDlgItem(Some(dialog), 614).unwrap();
+        let status = GetDlgItem(Some(dialog), 615).unwrap();
+        let button = GetDlgItem(Some(dialog), 1643).unwrap();
+        let mut window = RECT::default();
+        let mut list_bounds = RECT::default();
+        let mut replacement_bounds = RECT::default();
+        let mut status_bounds = RECT::default();
+        let mut button_bounds = RECT::default();
+        GetWindowRect(dialog, &mut window).unwrap();
+        GetWindowRect(list, &mut list_bounds).unwrap();
+        GetWindowRect(replacement, &mut replacement_bounds).unwrap();
+        GetWindowRect(status, &mut status_bounds).unwrap();
+        GetWindowRect(button, &mut button_bounds).unwrap();
+        assert!(window.left < button_bounds.left && button_bounds.right < window.right);
+        assert!(window.top < button_bounds.top && button_bounds.bottom < window.bottom);
+        assert!(list_bounds.bottom < button_bounds.top && button_bounds.right <= list_bounds.right);
+        assert!(button_bounds.right < replacement_bounds.left && button_bounds.bottom < status_bounds.top);
+
+        let mut caption = [0; 64];
+        let len = GetWindowTextW(button, &mut caption) as usize;
+        assert_eq!(String::from_utf16_lossy(&caption[..len]), "바탕쪽 기관 값으로 실행");
+        let dc = GetDC(Some(button));
+        let font = SendMessageW(button, WM_GETFONT, None, None);
+        assert_ne!(font.0, 0);
+        let previous = SelectObject(dc, HGDIOBJ(font.0 as _));
+        let mut extent = SIZE::default();
+        let measured = GetTextExtentPoint32W(dc, &caption[..len], &mut extent);
+        SelectObject(dc, previous);
+        ReleaseDC(Some(button), dc);
+        assert!(measured.as_bool());
+        assert!(extent.cx + 12 <= button_bounds.right - button_bounds.left);
+
+        assert_eq!(GetNextDlgTabItem(dialog, Some(list), false).unwrap(), button);
+        SendMessageW(dialog, WM_NEXTDLGCTL, Some(WPARAM(list.0 as usize)), Some(LPARAM(1)));
+        SendMessageW(dialog, WM_NEXTDLGCTL, None, None);
+        assert_eq!(GetFocus(), button);
+        SendMessageW(button, BM_CLICK, None, None);
     }
 }
 

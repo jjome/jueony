@@ -507,7 +507,8 @@ fn native_template() -> Vec<u32> {
         (LABEL, STATIC, [12, 13, 35, 12], 0, "업무"),
         (WORKSPACE, EDIT, [52, 10, 318, 15], LINE, ""),
         (LABEL, STATIC, [12, 37, 120, 12], 0, "저장된 정의"),
-        (DEFINITIONS, LIST, [12, 54, 120, 145], LIST_STYLE, ""),
+        (DEFINITIONS, LIST, [12, 54, 120, 122], LIST_STYLE, ""),
+        (RUN_MASTER_LINE_INSTITUTION, BUTTON, [12, 180, 120, 18], TAB, "바탕쪽 기관 값으로 실행"),
         (LABEL, STATIC, [145, 37, 66, 12], 0, "선택한 이름"),
         (NAME, EDIT, [214, 34, 156, 15], LINE, ""),
         (LABEL, STATIC, [145, 55, 225, 12], 0, "찾을 템플릿"),
@@ -569,7 +570,6 @@ fn native_template() -> Vec<u32> {
         (RUN_SECTION_LINE_NUMBERS, BUTTON, [278, 601, 92, 18], TAB, "줄 번호 기록 실행"),
         (RECORD_MASTER_LINE, BUTTON, [278, 647, 92, 18], TAB, "바탕쪽 편집 기록"),
         (RUN_MASTER_LINE, BUTTON, [278, 670, 92, 18], TAB, "바탕쪽 기록 실행"),
-        (RUN_MASTER_LINE_INSTITUTION, BUTTON, [12, 693, 160, 18], TAB, "바탕쪽 기관 값으로 실행"),
         (RECORD_FIXED_COLUMNS, BUTTON, [12, 670, 124, 18], TAB, "구역 1·2단 전환 기록"),
         (RUN_FIXED_COLUMNS, BUTTON, [145, 670, 124, 18], TAB, "구역 단 전환 실행"),
         (REQUEST_MANUAL_MODEL_COLUMNS_REMAP, BUTTON, [278, 348, 92, 18], TAB, "다른 구역 단 재생(AI)"),
@@ -579,7 +579,7 @@ fn native_template() -> Vec<u32> {
         (IMPORT_DEFINITION, BUTTON, [12, 279, 130, 18], TAB, "이전 정의 가져오기"),
     ];
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
-    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, controls.len() as u16, 0, 0, 383, 722, 0, 0];
+    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, controls.len() as u16, 0, 0, 383, 699, 0, 0];
     units.extend("저장된 반복 치환".encode_utf16().chain([0, 9]));
     units.extend("Segoe UI".encode_utf16().chain([0]));
     for (id, class, bounds, style, text) in controls {

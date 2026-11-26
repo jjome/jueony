@@ -5,11 +5,12 @@ use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 
 use crate::macro_recipe::{BodyReplacementRecipe, MacroRecipeError};
 use crate::macro_replay::DocumentMacro;
-use crate::workspaces::{CheckedDirectory, LinkedFolderError, WorkspaceId};
+use crate::workspaces::{CheckedDirectory, LinkedFileIdentity, LinkedFolderError, WorkspaceId};
 
 #[path = "final_two_line_store.rs"]
 pub mod final_two_line;
@@ -115,6 +116,19 @@ fn diagnose_io<T, E: Into<MacroStoreError>>(
 pub struct MacroDefinition {
     workspace: WorkspaceId,
     entry: Entry,
+    snapshot: DefinitionSnapshot,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+struct DefinitionSnapshot {
+    identity: LinkedFileIdentity,
+    digest: [u8; 32],
+}
+
+impl DefinitionSnapshot {
+    fn capture(file: &File, bytes: &[u8]) -> Result<Self, MacroStoreError> {
+        Ok(Self { identity: LinkedFileIdentity::read(file)?, digest: Sha256::digest(bytes).into() })
+    }
 }
 
 impl MacroDefinition {
@@ -256,9 +270,9 @@ impl MacroStore {
     pub fn list(&self, workspace: WorkspaceId) -> Result<Vec<MacroDefinition>, MacroStoreError> {
         let path = self.workspace_path(workspace, "json")?;
         let _directory = diagnose_io("directory", CheckedDirectory::open_for_store(&self.directory))?;
-        let bytes = snapshot_bytes(&path)?;
-        Ok(decode_snapshot(bytes.as_deref(), workspace)?.into_iter()
-            .map(|entry| MacroDefinition { workspace, entry }).collect())
+        let Some((snapshot, bytes)) = read_definition_snapshot(&path)? else { return Ok(Vec::new()) };
+        Ok(decode_snapshot(Some(&bytes), workspace)?.into_iter()
+            .map(|entry| MacroDefinition { workspace, entry, snapshot }).collect())
     }
 
     /// Stores templates with no variable bindings. A name can only be reused with identical templates.
@@ -269,14 +283,14 @@ impl MacroStore {
             return Err(MacroStoreError::InvalidName);
         }
         BodyReplacementRecipe::new(needle_template, replacement_template).map_err(MacroStoreError::InvalidDefinition)?;
-        self.update(workspace, |definitions| {
+        let (entry, snapshot) = self.update(workspace, |definitions, _| {
             let insertion = match definitions.binary_search_by(|entry| entry.name.as_str().cmp(name)) {
                 Ok(index) => {
                     let entry = &definitions[index];
                     if entry.needle_template != needle_template || entry.replacement_template != replacement_template {
                         return Err(MacroStoreError::NameInUse);
                     }
-                    return Ok((MacroDefinition { workspace, entry: entry.clone() }, false));
+                    return Ok((entry.clone(), false));
                 }
                 Err(index) => index,
             };
@@ -286,8 +300,9 @@ impl MacroStore {
             let entry = Entry { name: name.into(), needle_template: needle_template.into(),
                 replacement_template: replacement_template.into() };
             definitions.insert(insertion, entry.clone());
-            Ok((MacroDefinition { workspace, entry }, true))
-        })
+            Ok((entry, true))
+        })?;
+        Ok(MacroDefinition { workspace, entry, snapshot: snapshot.ok_or(MacroStoreError::ChangedSnapshot)? })
     }
 
     /// Rename a definition with no recording attached to either name.
@@ -301,14 +316,14 @@ impl MacroStore {
             return Err(MacroStoreError::InvalidName);
         }
         // Keep the recording gate alive until update has published the definition snapshot.
-        let (renamed, _recordings) = self.update(workspace, |definitions| {
+        let ((entry, _recordings), snapshot) = self.update(workspace, |definitions, snapshot| {
             let source = definitions.binary_search_by(|entry| entry.name.as_str().cmp(selected.name()))
                 .map_err(|_| MacroStoreError::ChangedDefinition)?;
-            if definitions[source] != selected.entry {
+            if definitions[source] != selected.entry || snapshot != Some(selected.snapshot) {
                 return Err(MacroStoreError::ChangedDefinition);
             }
             if selected.name() == name {
-                return Ok(((selected.clone(), None), false));
+                return Ok(((selected.entry.clone(), None), false));
             }
             let destination = definitions.binary_search_by(|entry| entry.name.as_str().cmp(name))
                 .err().ok_or(MacroStoreError::NameInUse)?;
@@ -323,9 +338,9 @@ impl MacroStore {
             let mut entry = definitions.remove(source);
             entry.name = name.into();
             definitions.insert(destination - usize::from(source < destination), entry.clone());
-            Ok(((MacroDefinition { workspace, entry }, Some(recordings)), true))
+            Ok(((entry, Some(recordings)), true))
         })?;
-        Ok(renamed)
+        Ok(MacroDefinition { workspace, entry, snapshot: snapshot.ok_or(MacroStoreError::ChangedSnapshot)? })
     }
 
     /// Removes the exact selected definition if it is still present in this workspace.
@@ -333,16 +348,17 @@ impl MacroStore {
         if selected.workspace() != workspace {
             return Err(MacroStoreError::WrongWorkspace);
         }
-        self.update(workspace, |definitions| {
+        let (removed, _) = self.update(workspace, |definitions, snapshot| {
             let Ok(index) = definitions.binary_search_by(|entry| entry.name.as_str().cmp(selected.name())) else {
                 return Ok((false, false));
             };
-            if definitions[index] != selected.entry {
+            if definitions[index] != selected.entry || snapshot != Some(selected.snapshot) {
                 return Err(MacroStoreError::ChangedDefinition);
             }
             definitions.remove(index);
             Ok((true, true))
-        })
+        })?;
+        Ok(removed)
     }
 
     pub fn load_recording(
@@ -374,6 +390,12 @@ impl MacroStore {
         &self, destination: &MacroDefinition, recipe: &DocumentMacro,
     ) -> Result<(), MacroStoreError> {
         self.write_recording_for_reviewed_definition(destination, recipe, RecordingWrite::Insert)
+    }
+
+    pub fn save_recording_for_reviewed_definition(
+        &self, destination: &MacroDefinition, recipe: &DocumentMacro,
+    ) -> Result<(), MacroStoreError> {
+        self.write_recording_for_reviewed_definition(destination, recipe, RecordingWrite::AllowIdentical)
     }
 
     /// Publishes a manual re-recording only while its reviewed definition and recipe still match.
@@ -430,25 +452,42 @@ impl MacroStore {
 
     fn update<T>(
         &self, workspace: WorkspaceId,
-        edit: impl FnOnce(&mut Vec<Entry>) -> Result<(T, bool), MacroStoreError>,
-    ) -> Result<T, MacroStoreError> {
+        edit: impl FnOnce(&mut Vec<Entry>, Option<DefinitionSnapshot>) -> Result<(T, bool), MacroStoreError>,
+    ) -> Result<(T, Option<DefinitionSnapshot>), MacroStoreError> {
         let path = self.workspace_path(workspace, "json")?;
         let lock = self.workspace_path(workspace, "lock")?;
         let _directory = CheckedDirectory::open_for_store(&self.directory)?;
         let _writer = lock_writers(&lock)?;
-        let previous = snapshot_bytes(&path)?;
-        let mut definitions = decode_snapshot(previous.as_deref(), workspace)?;
-        let (result, changed) = edit(&mut definitions)?;
-        if changed {
-            self.publish(&path, previous.as_deref(), workspace, SCHEMA, &definitions, decode_snapshot)?;
-        }
-        Ok(result)
+        let previous = read_definition_snapshot(&path)?;
+        let snapshot = previous.as_ref().map(|(stamp, _)| *stamp);
+        let bytes = previous.as_ref().map(|(_, bytes)| bytes.as_slice());
+        let mut definitions = decode_snapshot(bytes, workspace)?;
+        let (result, changed) = edit(&mut definitions, snapshot)?;
+        let snapshot = if changed {
+            Some(self.publish_with(&path, bytes, workspace, SCHEMA, &definitions, decode_snapshot, |file, bytes| {
+                if read_definition_snapshot(&path)?.map(|(stamp, _)| stamp) != snapshot {
+                    return Err(MacroStoreError::ChangedSnapshot);
+                }
+                DefinitionSnapshot::capture(file, bytes)
+            })?)
+        } else {
+            snapshot
+        };
+        Ok((result, snapshot))
     }
 
     fn publish<T: Serialize + PartialEq>(
         &self, path: &Path, previous: Option<&[u8]>, workspace: WorkspaceId, schema: u32, definitions: &[T],
         decode: impl FnOnce(Option<&[u8]>, WorkspaceId) -> Result<Vec<T>, MacroStoreError>,
     ) -> Result<(), MacroStoreError> {
+        self.publish_with(path, previous, workspace, schema, definitions, decode, |_, _| Ok(()))
+    }
+
+    fn publish_with<T: Serialize + PartialEq, S>(
+        &self, path: &Path, previous: Option<&[u8]>, workspace: WorkspaceId, schema: u32, definitions: &[T],
+        decode: impl FnOnce(Option<&[u8]>, WorkspaceId) -> Result<Vec<T>, MacroStoreError>,
+        inspect: impl FnOnce(&File, &[u8]) -> Result<S, MacroStoreError>,
+    ) -> Result<S, MacroStoreError> {
         let data = serde_json::to_vec(&Snapshot { schema, workspace, definitions })
             .map_err(|_| MacroStoreError::CorruptSnapshot)?;
         if data.len() > MAX_SNAPSHOT_BYTES {
@@ -467,12 +506,13 @@ impl MacroStore {
             return Err(MacroStoreError::ChangedSnapshot);
         }
         // Cooperating writers are serialized by the gate throughout the replacement.
+        let inspected = inspect(staged.as_file(), &staged_bytes)?;
         let published = match previous {
             Some(_) => staged.persist(path),
             None => staged.persist_noclobber(path),
         };
         diagnose_io("publish", published.map_err(|error| error.error))?;
-        Ok(())
+        Ok(inspected)
     }
 
     fn workspace_path(&self, workspace: WorkspaceId, extension: &str) -> Result<PathBuf, MacroStoreError> {
@@ -540,17 +580,23 @@ fn open_writer_lock(path: &Path) -> Result<File, MacroStoreError> {
     }
 }
 
-fn snapshot_bytes(path: &Path) -> Result<Option<Vec<u8>>, MacroStoreError> {
-    diagnose_io("snapshot", read_snapshot(path))
+fn read_definition_snapshot(path: &Path) -> Result<Option<(DefinitionSnapshot, Vec<u8>)>, MacroStoreError> {
+    let Some(mut file) = open_snapshot(path)? else { return Ok(None) };
+    let bytes = read_bounded(&mut file)?;
+    Ok(Some((DefinitionSnapshot::capture(&file, &bytes)?, bytes)))
 }
 
-fn read_snapshot(path: &Path) -> Result<Option<Vec<u8>>, MacroStoreError> {
+fn snapshot_bytes(path: &Path) -> Result<Option<Vec<u8>>, MacroStoreError> {
+    diagnose_io("snapshot", open_snapshot(path).and_then(|file| file.map(read_bounded).transpose()))
+}
+
+fn open_snapshot(path: &Path) -> Result<Option<File>, MacroStoreError> {
     match OpenOptions::new().read(true).share_mode(SHARE_READ | SHARE_DELETE)
         .custom_flags(OPEN_REPARSE_POINT | BACKUP_SEMANTICS).open(path)
     {
         Ok(file) => {
             verify_regular(&file)?;
-            read_bounded(file).map(Some)
+            Ok(Some(file))
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error.into()),

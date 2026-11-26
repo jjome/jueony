@@ -20,6 +20,7 @@ fn r11_rename_definition_is_atomic_and_workspace_scoped() {
     let original = store.save(a, "원래 이름", "${term}", "새 값").unwrap();
     let peer = store.save(b, original.name(), "별도", "정의").unwrap();
     store.save(a, "사용 중", "전", "후").unwrap();
+    let original = store.list(a).unwrap().into_iter().find(|item| item.name() == original.name()).unwrap();
     assert!(matches!(store.rename_definition(a, &peer, "다른 이름"), Err(MacroStoreError::WrongWorkspace)));
     assert!(matches!(store.rename_definition(a, &original, "사용 중"), Err(MacroStoreError::NameInUse)));
 
@@ -35,6 +36,7 @@ fn r11_rename_definition_is_atomic_and_workspace_scoped() {
     let recording_with_bound = std::fs::read(&record_path).unwrap();
     assert_ne!(recording_with_bound, recording);
     assert!(matches!(store.rename_definition(a, &bound, "새 연결"), Err(MacroStoreError::RecordingNameReserved)));
+    let original = store.list(a).unwrap().into_iter().find(|item| item.name() == original.name()).unwrap();
 
     let definitions = dir.path().join(format!("macro-definitions-{}.json", a.get()));
     let before = std::fs::read(&definitions).unwrap();
@@ -53,4 +55,41 @@ fn r11_rename_definition_is_atomic_and_workspace_scoped() {
     let after = std::fs::read(&definitions).unwrap();
     store.rename_definition(a, &renamed, renamed.name()).unwrap();
     assert_eq!(std::fs::read(&definitions).unwrap(), after);
+}
+
+#[test]
+fn r11_identical_v1_recreation_rejects_the_old_definition_selection() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = MacroStore::open(dir.path()).unwrap();
+    let WorkspaceChange::WorkspaceCreated(workspace) = WorkspaceStore::open(dir.path()).unwrap()
+        .apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무" }).unwrap()
+    else { panic!("workspace creation") };
+    let selected = store.save(workspace, "정의", "이전", "이후").unwrap();
+    let mut recipe = DocumentMacro::default();
+    recipe.add_replacement("이전", "이후").unwrap();
+    store.save_reviewed_recording(&selected, None, &recipe).unwrap();
+
+    let filename = format!("macro-definitions-{}", workspace.get());
+    let definition_path = dir.path().join(format!("{filename}.json"));
+    let recording_path = dir.path().join(format!("{filename}.recordings.json"));
+    let definition_bytes = std::fs::read(&definition_path).unwrap();
+    let recording_bytes = std::fs::read(&recording_path).unwrap();
+    assert!(store.remove(workspace, &selected).unwrap());
+    let fresh = store.save(workspace, selected.name(), selected.needle_template(), selected.replacement_template()).unwrap();
+    assert_eq!(std::fs::read(&definition_path).unwrap(), definition_bytes);
+    assert!(fresh != selected);
+
+    assert!(matches!(store.remove(workspace, &selected), Err(MacroStoreError::ChangedDefinition)));
+    assert!(matches!(store.rename_definition(workspace, &selected, "오래된 이름"), Err(MacroStoreError::ChangedDefinition)));
+    assert!(matches!(store.save_reviewed_recording(&selected, Some(&recipe), &recipe), Err(MacroStoreError::ChangedDefinition)));
+    assert!(matches!(store.save_recording_for_reviewed_definition(&selected, &recipe), Err(MacroStoreError::ChangedDefinition)));
+    assert!(matches!(store.insert_recording_for_reviewed_definition(&selected, &recipe), Err(MacroStoreError::ChangedDefinition)));
+
+    let reopened = MacroStore::open(dir.path()).unwrap();
+    let listed = reopened.list(workspace).unwrap().remove(0);
+    assert!(listed == fresh);
+    reopened.save_reviewed_recording(&listed, Some(&recipe), &recipe).unwrap();
+    assert_eq!(reopened.load_recording(workspace, listed.name()).unwrap(), Some(recipe));
+    assert_eq!(std::fs::read(recording_path).unwrap(), recording_bytes);
+    MacroStore::preview_definition_export(&definition_path, workspace).unwrap();
 }

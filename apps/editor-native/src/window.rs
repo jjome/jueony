@@ -6018,7 +6018,7 @@ impl WindowState {
                         .map_err(|_| "선택 또는 문서가 바뀌었거나 편집할 수 없습니다.")?;
                     self.sync_active_tsf(&mut self.preview.borrow_mut());
                     self.refresh_file_view(hwnd);
-                    if record && store.save_recording(workspace, definition.name(), &recording).is_err() {
+                    if record && store.save_recording_for_reviewed_definition(definition, &recording).is_err() {
                         return Ok(Some("본문을 바꿨지만 업무에 기록을 저장하지 못했습니다."));
                     }
                     Ok(Some(if record { "본문을 바꾸고 업무에 기록했습니다." } else { "본문 선택 기록을 실행했습니다." }))
@@ -6106,7 +6106,7 @@ impl WindowState {
                     }
                     current_macro_workspace(&mut workspaces, workspace, revision)?;
                     if record {
-                        store.save_recording(workspace, definition.name(), &recipe)?;
+                        store.save_recording_for_reviewed_definition(definition, &recipe)?;
                         return Ok(Some("문단 정렬 기록을 저장했습니다. 목록에서 실행할 수 있습니다."));
                     }
                     self.preview.borrow_mut().apply_center_paragraph(proposal.approve())
@@ -6124,7 +6124,7 @@ impl WindowState {
                     let recipe = self.preview.borrow().blank_table_recipe(captured, options.dimensions, options.width)
                         .map_err(|_| "빈 본문 문단과 표 크기를 확인하세요.")?;
                     current_macro_workspace(&mut workspaces, workspace, revision)?;
-                    store.save_recording(workspace, definition.name(), &recipe)?;
+                    store.save_recording_for_reviewed_definition(definition, &recipe)?;
                     Ok(Some("빈 표 레시피를 저장했습니다. 목록에서 실행할 수 있습니다."))
                 }
                 MacroLibraryAction::RunBlankTable(index) => {
@@ -6189,7 +6189,7 @@ impl WindowState {
                         return Ok(Some("문서 탭, 형식 또는 업무 기록이 바뀌었습니다. 다시 검토하세요."));
                     }
                     let publish = record.then_some(|recipe: &jueony_editor_native::macro_replay::DocumentMacro| {
-                        store.insert_recording(workspace, definition.name(), recipe)
+                        store.insert_recording_for_reviewed_definition(definition, recipe)
                     });
                     let result = self.preview.borrow_mut().apply_paragraph_style_macro(target, proposal.approve(), publish)
                         .map_err(|_| "대상 문단 또는 스타일이 변경됐거나 적용할 수 없습니다.")?;
@@ -6275,11 +6275,7 @@ impl WindowState {
                         return Ok(Some("문서 보호 또는 입력 상태가 바뀌어 적용하지 않았습니다."));
                     }
                     let publish = record.then_some(|recipe: &jueony_editor_native::macro_replay::DocumentMacro| {
-                        if both {
-                            store.insert_recording_for_reviewed_definition(definition, recipe)
-                        } else {
-                            store.insert_recording(workspace, definition.name(), recipe)
-                        }
+                        store.insert_recording_for_reviewed_definition(definition, recipe)
                     });
                     let result = self.preview.borrow_mut().apply_rectangle_macro(selection, proposal, publish)
                         .map_err(|_| "선택한 사각형이 바뀌었거나 크기를 적용할 수 없습니다.")?;
@@ -6336,7 +6332,7 @@ impl WindowState {
                         return Ok(Some("문서 탭, 형식 또는 업무 기록이 바뀌었습니다. 다시 검토하세요."));
                     }
                     let publish = record.then_some(|recipe: &jueony_editor_native::macro_replay::DocumentMacro| {
-                        store.insert_recording(workspace, definition.name(), recipe)
+                        store.insert_recording_for_reviewed_definition(definition, recipe)
                     });
                     let result = self.preview.borrow_mut().apply_png_resize_macro(capture, proposal.approve(), publish)
                         .map_err(|_| "선택한 PNG가 바뀌었거나 크기를 적용할 수 없습니다.")?;
@@ -6378,7 +6374,7 @@ impl WindowState {
                         return Ok(Some("문서 탭 또는 업무 기록이 바뀌었습니다. 다시 검토하세요."));
                     }
                     let publish = record.then_some(|recipe: &jueony_editor_native::macro_replay::DocumentMacro| {
-                        store.insert_recording(workspace, definition.name(), recipe)
+                        store.insert_recording_for_reviewed_definition(definition, recipe)
                     });
                     self.preview.borrow_mut().apply_simple_row_macro(version, cell, review.approve(), publish)
                         .map_err(|_| "선택한 표가 바뀌었거나 빈 행을 삽입할 수 없습니다.")??;
@@ -6434,11 +6430,7 @@ impl WindowState {
                         return Ok(Some("문서 보호 상태가 바뀌어 적용하지 않았습니다."));
                     }
                     let publish = record.then_some(|recipe: &jueony_editor_native::macro_replay::DocumentMacro| {
-                        if left {
-                            store.insert_recording_for_reviewed_definition(definition, recipe)
-                        } else {
-                            store.insert_recording(workspace, definition.name(), recipe)
-                        }
+                        store.insert_recording_for_reviewed_definition(definition, recipe)
                     });
                     self.preview.borrow_mut().apply_simple_column_macro(version, cell, review.approve(), delete, publish)
                         .map_err(|_| "선택한 표가 바뀌었거나 빈 열 편집을 완료할 수 없습니다.")??;
@@ -6483,7 +6475,7 @@ impl WindowState {
                         return Ok(Some("한글 입력이 반영된 뒤 빈 행을 다시 검토하세요."));
                     }
                     let publish = record.then_some(|recipe: &jueony_editor_native::macro_replay::DocumentMacro| {
-                        store.insert_recording(workspace, definition.name(), recipe)
+                        store.insert_recording_for_reviewed_definition(definition, recipe)
                     });
                     self.preview.borrow_mut().apply_empty_row_delete_macro(version, cell, review.approve(), publish)
                         .map_err(|_| "선택한 표가 바뀌었거나 빈 행 편집을 완료할 수 없습니다.")??;
@@ -6563,7 +6555,7 @@ impl WindowState {
                         return Ok(Some("선택한 업무 정의나 기록이 변경되었습니다. 목록을 다시 여세요."));
                     }
                     let publish = record.then_some(|recipe: &jueony_editor_native::macro_replay::DocumentMacro| {
-                        store.insert_recording(workspace, definition.name(), recipe)
+                        store.insert_recording_for_reviewed_definition(definition, recipe)
                     });
                     let result = self.preview.borrow_mut().apply_heading_repeat_macro(version, cell, proposal.approve(), publish)
                         .map_err(|_| "선택한 셀이 변경됐거나 제목 행 반복을 적용할 수 없습니다.")?;
@@ -6603,7 +6595,7 @@ impl WindowState {
                         return Ok(Some("선택한 업무 정의나 기록이 변경되었습니다. 목록을 다시 여세요."));
                     }
                     let publish = record.then_some(|recipe: &jueony_editor_native::macro_replay::DocumentMacro| {
-                        store.insert_recording(workspace, definition.name(), recipe)
+                        store.insert_recording_for_reviewed_definition(definition, recipe)
                     });
                     let result = self.preview.borrow_mut().apply_table_row_break_macro(version, cell, proposal.approve(), publish)
                         .map_err(|_| "선택한 셀이 변경됐거나 쪽 나눔을 적용할 수 없습니다.")?;

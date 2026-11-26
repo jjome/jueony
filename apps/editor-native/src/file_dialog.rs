@@ -63,6 +63,10 @@ impl From<Error> for FileDialogError {
 pub(crate) fn open_document(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
     let _apartment = DialogApartment::enter()?;
     let dialog = configured_open_dialog()?;
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if let Some(path) = modal_test::DOCUMENT_OPEN_REQUEST.take() {
+        return Ok(modal_test::drive_form_save(&dialog, owner, &path, false));
+    }
     selected_path(&dialog, owner)
 }
 

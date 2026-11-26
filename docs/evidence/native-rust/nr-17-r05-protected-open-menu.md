@@ -17,3 +17,16 @@
 문서 열기 암호, 사본 암호·확인, AI 키의 Win32 컨트롤 ID는 각각 다르다. 암호 열기 컨트롤의 초기값이 비었으며 ES_PASSWORD가 설정돼 있고 기존 키나 사본 입력 ID가 같은 템플릿에 들어오지 않는 정적 회귀를 추가했다. Zeroizing 버퍼, 컨트롤 지우기와 Undo 지우기는 공통 구현을 사용한다.
 
 양형식 파일 흐름에 평문 미등록 문서의 연결과 보호 선택 폐기·인증·교체 거절을 포함한다. git diff --check 통과. Windows 타입 및 런타임 검증은 메모리 작업 순번 전까지 보류했다. 새 빌드나 링크는 하지 않았다.
+
+## 8차 격리 HWND 검수 후보
+
+기존 테스트 전용 Shell COM 드라이버에 일반 Open 선택 경로를 추가했다. 실제 Open 대화상자의 프로세스와 소유 HWND를 확인하는 기존 경로다. 별도 호스트 타이머는 소유 암호 입력 및 결과 창에만 응답하며, 암호 컨트롤의 텍스트 대신 초기 길이와 ES_PASSWORD, AI 키 컨트롤 부재를 확인한다. 입력값은 합성 Zeroizing 버퍼로만 전달한다.
+
+형식별 독립 프로세스 정확 필터
+
+- window::window_tabs_test::window_protected_open_test::native_protected_open_menu_hwp
+- window::window_tabs_test::window_protected_open_test::native_protected_open_menu_hwpx
+
+검수 후보는 정상 형식·페이지 수 정보, 취소, 잘못된 암호, 암호 입력 중 같은 바이트의 다른 파일 ID로 교체, 원본과 활성 탭·dirty·Undo 및 기존 복구 기록을 확인한다. 현재 일반 원본을 재선택하고 확인 중 같은 경로에 저장하면, 저장한 변경은 디스크와 탭에 남고 이전 열기 선택만 거절한다. 이 경우 안내는 파일을 다시 선택하라고 명시한다.
+
+git diff --check 통과. 타입 검사, 실행 파일 링크 및 두 HWND 시험 실행은 이 차수에서 하지 않았다.

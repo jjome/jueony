@@ -33,7 +33,7 @@ use zeroize::Zeroizing;
 pub(crate) mod chat_model_win32_test;
 
 const MODEL: u16 = 100;
-const KEY: u16 = 101;
+pub(crate) const KEY: u16 = 101;
 const PROMPT: u16 = 102;
 const KEY_HINT: u16 = 103;
 const INPUT_ERROR: u16 = 104;
@@ -46,7 +46,7 @@ const COMPARISON_TARGET: u16 = 110;
 const LOCAL_PORT: u16 = 111;
 const PASSWORD_CONFIRMATION: u16 = 112;
 const COPY_PASSWORD: u16 = 113;
-const OPEN_PASSWORD: u16 = 114;
+pub(crate) const OPEN_PASSWORD: u16 = 114;
 const MAX_COPY_PASSWORD_UNITS: usize = 256;
 const ACTION: u16 = IDOK.0 as u16;
 const CANCEL: u16 = IDCANCEL.0 as u16;

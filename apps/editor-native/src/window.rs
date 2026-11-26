@@ -4711,7 +4711,11 @@ impl WindowState {
             Ok(PreparedFileOpen::Protected(selected)) => self.show_protected_file_metadata(hwnd, selected),
             Ok(PreparedFileOpen::Plain(selected)) if self.confirm_document_change(hwnd) => {
                 let result = self.document_file_session().attach_prepared_file(selected, self.document_viewport(hwnd));
-                self.finish_open_document(hwnd, result);
+                if result == Err(FileError::ExternalChange) {
+                    show_file_error(hwnd, "열기 확인 중 선택한 파일이 변경되었습니다. 파일을 다시 선택하세요.");
+                } else {
+                    self.finish_open_document(hwnd, result);
+                }
             }
             Ok(PreparedFileOpen::Plain(_)) => {}
             Err(error) => show_file_error(hwnd, file_error_message(error)),

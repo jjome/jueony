@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "window_protected_open_test.rs"]
+mod window_protected_open_test;
+
 #[path = "window_body_draft_test.rs"]
 mod window_body_draft_test;
 

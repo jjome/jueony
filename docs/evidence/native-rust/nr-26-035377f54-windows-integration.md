@@ -12,14 +12,18 @@
 
 정적 검사에서 메뉴 enum ID 290개의 유일성을 확인했다. 메뉴 로그 SHA-256 035c891fce2bce55462ddf021e3736a59bfac996c44696087e9e60bbdd2eda55. 1848 맨 위 빈 반복 제목 행 삽입의 등록·디스패치도 검사했다.
 
+준비 엔진 캐시 rlib SHA-256 840bfaed9fb78a9336b0a43684fb80714ba87b5596a4633185f5d58d0edc73b4. 이 소스에서 별도로 컴파일한 래퍼 rlib SHA-256 c25badd9044e61c4bf5a9e4d57f95c9d399136ef83c5f0ca6e1f646e1c5984b5. 격리 앱 시험 EXE SHA-256 81f095f48cf2b44ee9d9888f16350b9c7e2a74008d275530b08685929b22bfe8.
+
+작업 16의 링크 완료 확인에는 제품 035377f54c8a857992cfcb07060d5c0ed75fd1b6의 배포 영수증 SHA-256 ed052fa94959ce8203ecdfed5027e0079bdbde159831469874dccafe6e3efd81를 사용했다.
+
 | 합성 실행 표적 | 결과 | stdout SHA-256 |
 | --- | --- | --- |
-| native_n006_edits_positioned_caption_after_approval | NOT_RUN | — |
-| native_openai_n007_prepend_title_binary | NOT_RUN | — |
-| native_openai_n007_prepend_title_xml | NOT_RUN | — |
-| native_g110_shift_line_edges_preserve_body_selection_and_sources | NOT_RUN | — |
+| native_n006_edits_positioned_caption_after_approval | PASS | 235e6a66acb3c23ee466d2752fc23783b683016d62c768d428846452276cd6f2 |
+| native_openai_n007_prepend_title_binary | PASS | b11f20afab2f5299c901387b46d6e506631a321a59b87cb3392a7ffeb83b3ddb |
+| native_openai_n007_prepend_title_xml | PASS | 93f5f282eafd3909d01e0399b044cd356d593db6394f34e2f6bfda651c876b77 |
+| native_g110_shift_line_edges_preserve_body_selection_and_sources | PASS | 6e4e359934e7eef9242c56b192159d7db8a8db6c247cd865d695706e5f1807cb |
 
-Win32 표적 합계 0 통과, 0 실패, 4 미실행. 원시 자료는 독립 작업트리의 build/task17/035377f54 아래에 보관했다. check*/command.json 및 output.log는 Cargo 구성, r10-run-fresh의 명령과 approved-hwnd는 단일 Win32 앱 시험, compile-gate.jsonl은 가용 메모리와 경쟁 컴파일러·링커 확인 기록이다.
+Win32 표적 합계 4 통과, 0 실패, 0 미실행. 원시 자료는 독립 작업트리의 build/task17/035377f54 아래에 보관했다. check*/command.json 및 output.log는 Cargo 구성, r10-run-fresh의 명령과 approved-hwnd는 단일 Win32 앱 시험, compile-gate.jsonl은 가용 메모리와 경쟁 컴파일러·링커 확인 기록이다.
 
 운영 배포·설치 GUI, 한글 2024, 실제 공급자 계정, 물리 입력·프린터는 미실행이다. R10은 타입 검사만 수행했다.
 
@@ -39,4 +43,4 @@ Win32 표적 합계 0 통과, 0 실패, 4 미실행. 원시 자료는 독립 작
 | engine/rhwp-wrap/src/rhwp/table_rows.rs | 6d9abbe79278653b70805de1070e559da21595c9 | ef957dd23f976b59a55f2cec2532ba3ab5930003e3caf04a4b03ed628a123bac |
 | engine/rhwp-wrap/src/rhwp/table_projection.rs | 177cbdf17a027afe614b8df78617743d337c3d68 | 434c21cbfe8ab4fc3bef3e252551abf518d865958361dbd8468cc3bbca18ab3a |
 
-1848은 document_menu.rs의 표시 항목·숫자 등록과 window.rs의 InsertFirstRepeatedTitleRow 작업 연결까지 확인했다. N006 한글 끝 캡션, 1848 HWP/HWPX, G110 캐시 줄 끝 캐럿은 정확한 통합 소스의 타입 범위에 포함했다. 이번 기록 시점에 작업 16의 같은 제품 릴리스가 시작됐고 완료 영수증이 없었다. 경쟁을 피하기 위해 새 격리 앱 링크를 시작하지 않았다. 이전 후보의 독립 HWND 결과는 이 기준의 실행 건수에 합산하지 않았다.
+1848은 표시 항목과 ID 등록부터 InsertFirstRepeatedTitleRow 작업 연결까지 확인했다. 작업 16의 동일 제품 휴대용 릴리스 영수증을 대조한 뒤, 가용 4.494GiB와 경쟁 컴파일러·링커 부재를 확인해 격리 앱을 한 번 링크했다. 네 필터가 모두 종료 코드 0이었다. N006은 HWP/HWPX 한글 끝 캡션의 승인과 동형식 재열기, 1848은 두 형식의 빈 반복 제목 첫 행 삽입과 원복, G110은 렌더 캐시의 표시 줄 끝 캐럿과 선택을 검증했다. 앞선 후보 결과는 합산하지 않았다.

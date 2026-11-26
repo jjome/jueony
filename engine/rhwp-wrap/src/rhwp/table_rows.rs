@@ -12,6 +12,48 @@ use super::{body_paragraph, body_table, has_unmapped_annotations, intersect_rect
 use crate::{AppliedTableRowInsertion, EditDocumentError, Rect, TableAddress, TableStructureError};
 
 impl EngineDocument {
+    fn exact_vertical_reverse_heights(&self, address: TableAddress, row: u16, table: &Table) -> Option<[u32; 3]> {
+        use ::rhwp::model::{paragraph::ColumnBreakType, style::HeadType};
+        let document = self.core.document();
+        let [section] = document.sections.as_slice() else { return None };
+        let [merged, upper, blank, lower] = table.cells.as_slice() else { return None };
+        let [paragraph] = blank.paragraphs.as_slice() else { return None };
+        let heights = [upper.height, blank.height, lower.height];
+        if !matches!(self.opened_format, Some(crate::DocumentFormat::Hwp | crate::DocumentFormat::Hwpx))
+            || row != 1 || (table.row_count, table.col_count) != (3, 2)
+            || table.row_sizes != [2, 1, 1] || !table.zones.is_empty() || table.caption.is_some()
+            || table.page_break != TablePageBreak::None || table.repeat_header || table.cell_spacing != 0
+            || table.common.locked || table.common.size_protect || table.common.treat_as_char
+            || table.common.horizontal_offset != 0 || table.common.vertical_offset != 0
+            || section.paragraphs.iter().enumerate().any(|(index, p)| index != address.anchor.paragraph
+                && (!p.text.is_empty() || !p.controls.is_empty() || has_unmapped_annotations(p)))
+            || !document.bin_data_content.is_empty() || !document.doc_info.bin_data_list.is_empty()
+            || table.cells.iter().zip([(0, 0, 3), (0, 1, 1), (1, 1, 1), (2, 1, 1)]).any(|(cell, expected)| {
+                (cell.row, cell.col, cell.row_span) != expected || cell.col_span != 1
+                    || cell.cell_protect() || cell.editable_in_form() || cell.is_header
+                    || cell.field_name.is_some() || cell.text_direction != 0 || cell.line_wrap != 0
+                    || cell.paragraphs.is_empty() || cell.paragraphs.iter().any(|p|
+                        !p.controls.is_empty() || has_unmapped_annotations(p) || p.text.chars().any(char::is_control))
+            })
+            || heights.contains(&0) || blank.height != lower.height
+            || upper.width == 0 || merged.width == 0 || upper.width != blank.width || upper.width != lower.width
+            || upper.width.checked_add(merged.width) != Some(table.common.width)
+            || heights.into_iter().try_fold(0_u32, u32::checked_add) != Some(merged.height)
+            || merged.height != table.common.height || table.get_raw_row_heights() != heights
+            || !paragraph.text.is_empty() || paragraph.char_count > 1 || paragraph.control_mask != 0
+            || !paragraph.ctrl_data_records.is_empty() || !paragraph.tab_extended.is_empty()
+            || paragraph.numbering_restart.is_some() || paragraph.layout_only_fill_lines != 0
+            || paragraph.line_segs.len() > 1 || paragraph.line_segs.iter().any(|line| line.text_start != 0)
+            || paragraph.column_type != ColumnBreakType::None || paragraph.page_break_synthesized
+            || !document.doc_info.para_shapes.get(usize::from(paragraph.para_shape_id))
+                .is_some_and(|shape| shape.head_type == HeadType::None)
+        {
+            return None;
+        }
+        exact_vertical_frame(&self.core, address, &heights).ok()?;
+        Some(heights)
+    }
+
     // Only the covered second row of this exact two-row shape is supported.
     fn exact_vertical_delete(&self, address: TableAddress, index: u16, table: &Table) -> Result<bool, EditDocumentError> {
         if !matches!(self.opened_format, Some(crate::DocumentFormat::Hwpx | crate::DocumentFormat::Hwp)) || index != 1
@@ -84,7 +126,8 @@ impl EngineDocument {
             || !(if supports_simple_table(table) || repeated_row {
                 complete_table_on_one_page(&self.core, address, table.row_count, table.col_count)?
             } else {
-                by_row && self.exact_vertical_delete(address, index, table)?
+                by_row && (self.exact_vertical_delete(address, index, table)?
+                    || self.exact_vertical_reverse_heights(address, index, table).is_some())
             })
         {
             return Err(UnsupportedContent);
@@ -169,6 +212,39 @@ impl EngineDocument {
         if by_row { expected.delete_row(index) } else { expected.delete_column(index) }
             .map_err(|_| EditFailed)?;
         let (rows, columns) = (expected.row_count, expected.col_count);
+        if by_row && table.row_count == 3 && table.cells.iter().any(|cell| cell.row_span > 1) {
+            let [upper, _, lower] = self.exact_vertical_reverse_heights(address, index, table)
+                .ok_or(EditDocumentError::UnsupportedContent)?;
+            let heights = [upper, lower];
+            let before = exact_vertical_frame(&self.core, address, &[upper, lower, lower])?;
+            let mut merged = table.cells[0].clone();
+            merged.row_span = 2;
+            merged.height = upper + lower;
+            let mut shifted = table.cells[3].clone();
+            shifted.row = 1;
+            if (rows, columns) != (2, 2) || expected.row_sizes != [2, 1]
+                || expected.common.height != merged.height || expected.get_raw_row_heights() != heights
+                || table_metadata(&expected) != table_metadata(table) || expected.cells.len() != 3
+                || expected.cells.iter().zip([&merged, &table.cells[1], &shifted])
+                    .any(|(actual, wanted)| record_digest(actual) != record_digest(wanted))
+            {
+                return Err(EditDocumentError::UnsupportedContent);
+            }
+            let hwp = self.opened_format == Some(crate::DocumentFormat::Hwp);
+            self.apply_table_geometry(address, expected, |_| false, |core| {
+                core.delete_table_row_native(address.anchor.section, address.anchor.paragraph, address.control, index)
+                    .map_err(|_| EditFailed)?;
+                if !same_table_origin_and_width(before, exact_vertical_frame(core, address, &heights)?) {
+                    return Err(EditDocumentError::UnsupportedContent);
+                }
+                if hwp {
+                    verify_vertical_insert_hwp(core, address, &heights)
+                } else {
+                    verify_hwpx_table_geometry(core, &[address])
+                }
+            })?;
+            return Ok((rows, columns));
+        }
         self.apply_table_geometry(address, expected, |_| false, |core| {
             let (section, paragraph) = (address.anchor.section, address.anchor.paragraph);
             if by_row {
@@ -931,6 +1007,12 @@ fn verify_split_hwp(core: &DocumentCore, front: TableAddress, rear: TableAddress
 fn verify_horizontal_split_hwpx(core: &DocumentCore, front: TableAddress, rear: TableAddress)
     -> Result<(), EditDocumentError>
 {
+    verify_hwpx_table_geometry(core, &[front, rear])
+}
+
+fn verify_hwpx_table_geometry(core: &DocumentCore, addresses: &[TableAddress])
+    -> Result<(), EditDocumentError>
+{
     let failed = EditDocumentError::EditFailed;
     let output = core.export_hwpx_native_with_report().map_err(|_| failed)?;
     if !output.content_loss().is_empty() {
@@ -940,7 +1022,7 @@ fn verify_horizontal_split_hwpx(core: &DocumentCore, front: TableAddress, rear: 
     if saved.core.page_count() != 1 || document_resource_state(saved.core.document()) != document_resource_state(core.document()) {
         return Err(failed);
     }
-    for address in [front, rear] {
+    for &address in addresses {
         let live = body_table(core, address).ok_or(failed)?;
         let reopened = body_table(&saved.core, address).ok_or(failed)?;
         if (live.row_count, live.col_count, live.common.width, live.common.height)
@@ -1545,6 +1627,49 @@ mod tests {
             let (before, after) = (before.tables[0], saved.tables[0]);
             assert_eq!((before.x, before.y, before.width), (after.x, after.y, after.width));
             assert!((after.height - 7600.0 * 96.0 / 7200.0).abs() < 0.02);
+            let mut reverse = reopened;
+            let reverse_undo = reverse.checkpoint().unwrap();
+            let reverse_bytes = reverse.encode(format).unwrap();
+            assert!(!reverse.can_delete_table_strip(address, 0, true));
+            assert!(!reverse.can_delete_table_strip(address, 2, true));
+            for case in ["protected", "occupied", "hidden-break", "wrong-height"] {
+                let mut refused = EngineDocument::open(&reverse_bytes).unwrap();
+                let section = &mut refused.core.document_mut().sections[0];
+                let Control::Table(table) = &mut section.paragraphs[0].controls[address.control] else { panic!() };
+                match case {
+                    "protected" => table.cells[3].set_cell_protect(true),
+                    "occupied" => table.cells[2].paragraphs[0].text = "유지".into(),
+                    "hidden-break" => table.cells[2].paragraphs[0].column_type =
+                        ::rhwp::model::paragraph::ColumnBreakType::Page,
+                    "wrong-height" => table.cells[2].height += 1,
+                    _ => unreachable!(),
+                }
+                let table = body_table(&refused.core, address).unwrap();
+                assert!(refused.exact_vertical_reverse_heights(address, 1, table).is_none(), "{format:?}/{case}");
+                let before = refused.encode(format).unwrap();
+                assert_eq!(refused.delete_table_strip(address, 1, true), Err(EditDocumentError::UnsupportedContent));
+                assert_eq!(refused.encode(format).unwrap(), before, "{format:?}/{case}");
+            }
+            assert!(reverse.can_delete_table_strip(address, 1, true), "{format:?}");
+            assert_eq!(reverse.delete_empty_table_row(address, 1), Err(EditDocumentError::UnsupportedContent));
+            assert_eq!(reverse.delete_table_strip(address, 1, true), Ok((2, 2)), "{format:?}");
+            let restored_bytes = reverse.encode(format).unwrap();
+            let restored = EngineDocument::open(&restored_bytes).unwrap();
+            let restored_table = body_table(&restored.core, address).unwrap();
+            assert_eq!(restored_table.get_raw_row_heights(), [2000, 2800]);
+            assert_eq!(restored_table.cells[0].row_span, 2);
+            assert_eq!(restored_table.cells[0].height, 4800);
+            assert_eq!(restored_table.cells[0].paragraphs[0].text, "병합🙂");
+            let lower = CellParagraph { table: address, row: 1, column: 1, paragraph: 0 };
+            assert_eq!(restored.cell_paragraph_text(lower).unwrap(), "아래🗑");
+            assert_eq!(restored.layout(PageRange(0..1)).unwrap().pages,
+                reverse.layout(PageRange(0..1)).unwrap().pages);
+            let reverse_redo = reverse.checkpoint().unwrap();
+            reverse.restore_checkpoint(&reverse_undo).unwrap();
+            assert_eq!(reverse.encode(format).unwrap(), reverse_bytes);
+            reverse.restore_checkpoint(&reverse_redo).unwrap();
+            assert_eq!(reverse.encode(format).unwrap(), restored_bytes);
+            println!("{format:?}: reverse restored rows [2000, 2800], merged height 4800");
             assert_eq!(document.insert_table_row(address, 1), Err(TableStructureError::UnsupportedContent));
             assert_eq!(document.encode(format).unwrap(), bytes);
             let redo = document.checkpoint().unwrap();

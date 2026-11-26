@@ -20,3 +20,16 @@ Win32 연결 변경을 독립 `035377f54` 앱 소스에 적용하고 새 모듈�
 기존 배포 캐시를 읽기 전용 참조하고 `035377f54` 호환 앱 독립 사본에 R07 연결 및 해당 시험을 넣어 라이브러리·앱 테스트를 Windows GNU `rustc --emit=metadata`로 확인했다. 라이브러리와 앱 양쪽에 `native-isolated-desktop-tests,model-loopback-tests`를 적용했다. 종료 코드 0, 앱 오류 0, 경고 42건. 로그 `build/nr22-r07-win32/editor-local-wire-type.log` SHA-256 `01D620EC4EFF1F298FBC495D7CDE2A3CBA8C1514E2DEFB738EEA4D12A7111AAD`. 새 링크와 HWND·localhost 실행은 보류했다.
 
     cargo test --locked --offline -j 1 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --bin jueony-editor-native --features native-isolated-desktop-tests,model-loopback-tests native_local_linked_open_reference_sends_only_the_approved_dirty_revision -- --ignored --test-threads=1 --nocapture
+
+## 배치 3 실패 진단과 하니스 수정
+
+통합 제품 `24c6db6423f629e1395b7d0fa7eb2819cc0dea65`의 기존 시험 실행 파일을 폐기 프로필로 재실행했다. 일반 1819 대조 표적은 1건 통과했고, 새 표적은 종료 코드 101 및 드라이버 0/4를 재현했다. 기존 바이너리의 백트레이스 반환 위치는 각 형식의 첫 성공 요청 호출이다. 심볼 추적에서 1819 진입, 로컬 시작 및 모델 선택 함수에 걸린 중단점은 합계 15회로 다섯 번째 모델 선택 진입까지 도달했다. 첫 HWP의 네 호출 뒤 두 번째 형식 첫 호출에서 실패한 순서와 일치한다.
+
+별도 Win32 추적에서 첫 창의 `Window::drop → DestroyWindow → WM_DESTROY → PostQuitMessage`를 관측했다. 두 창을 한 시험 스레드에서 순차 생성하던 하니스가 첫 창의 종료 메시지를 두 번째 모델 선택 모달로 넘긴 것이 원인이다. 제품 모듈은 수정하지 않았다. HWP/HWPX에 각각 `on_test_desktop`으로 새 UI 스레드를 부여하고 기존 시험 필터와 단언을 유지했다.
+
+호환 소스의 수정 시험 메타데이터 검사는 두 기능 플래그를 켜고 오류 0, 경고 42로 다시 통과했다. 수정 바이너리의 링크와 실행은 대기한다.
+
+- `build/nr22-r07-win32/batch3-diagnosis/approved-backtrace.log` SHA-256 `0E7FAF4E4FFF019F0AC016DE1DAEB2A7EAA08299AE5071C67B131346ED420C92`.
+- `control.log` SHA-256 `E97CC579164946EABC5AF7EEBE898C4E10BCF41C2EB4F278C1086EE92C1EFD82`.
+- `trace-auto.log` SHA-256 `E226A32643E760A5DC52E975B8B54716559324B925D1F62B21692EBEEA9AAB76`.
+- `trace-quit.log` SHA-256 `06B0460A071CF0522D5A1A633B418F439B71DBE0A4E48286430207D5A740A011`.

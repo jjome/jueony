@@ -1280,112 +1280,115 @@ fn native_local_reference_wire_rejects_stale_sources_and_keeps_roles_separate() 
 #[test]
 #[ignore = "requires an isolated Win32 desktop and loopback sockets"]
 fn native_local_linked_open_reference_sends_only_the_approved_dirty_revision() {
-    on_test_desktop("LocalLinkedOpenReference", |_| {
+    // Destroying an editor posts WM_QUIT to its thread. Give each format a
+    // fresh GUI thread before entering its first modal loop.
+    on_test_desktop("LocalLinkedOpenReferenceHwp", |_| exercise("active.hwp", DocumentFormat::Hwp));
+    on_test_desktop("LocalLinkedOpenReferenceHwpx", |_| exercise("active.hwpx", DocumentFormat::Hwpx));
+
+    fn exercise(name: &'static str, format: DocumentFormat) {
         use serde_json::{Value, json};
 
         const SAVED: &str = "SAVED-101";
         const LIVE: &str = "LIVE-303";
         const LATE: &str = "LATE-404";
-        for (name, format) in [("active.hwp", DocumentFormat::Hwp), ("active.hwpx", DocumentFormat::Hwpx)] {
-            let scratch = tempfile::tempdir().unwrap();
-            let linked = scratch.path().join("linked");
-            std::fs::create_dir(&linked).unwrap();
-            let mut store = WorkspaceStore::open(scratch.path()).unwrap();
-            let mut create = |name| {
-                let WorkspaceChange::WorkspaceCreated(id) =
-                    store.apply(WorkspaceCommand::CreateWorkspace { name }).unwrap()
-                else { panic!("workspace") };
-                id
-            };
-            let workspace = create("합성 열린 문서");
-            let other = create("다른 합성 업무");
-            store.attach_folder(workspace, &linked).unwrap();
-            store.attach_folder(other, &linked).unwrap();
-            store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let linked = scratch.path().join("linked");
+        std::fs::create_dir(&linked).unwrap();
+        let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+        let mut create = |name| {
+            let WorkspaceChange::WorkspaceCreated(id) =
+                store.apply(WorkspaceCommand::CreateWorkspace { name }).unwrap()
+            else { panic!("workspace") };
+            id
+        };
+        let workspace = create("합성 열린 문서");
+        let other = create("다른 합성 업무");
+        store.attach_folder(workspace, &linked).unwrap();
+        store.attach_folder(other, &linked).unwrap();
+        store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
 
-            let mut editor = jueony_editor_native::open();
-            let blank = editor.create_document().unwrap();
-            let at = jueony_editor_native::TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
-            let saved = editor.paste_body(blank, at, at, "SAVED-101 PRIVATE-NEIGHBOR").unwrap().version;
-            let bytes = editor.encode_document(saved, format).unwrap();
-            let path = linked.join(name);
-            std::fs::write(&path, &bytes).unwrap();
-            let (sent, _) = mpsc::channel();
-            FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(sent), pdf_tool: None }));
-            let window = Window::create().unwrap();
-            let owner = window.hwnd;
-            let state = &window.state;
-            unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
-            state.enable_document_tabs(owner).unwrap();
-            assert!(state.create_document_tab(owner, Some(path.clone())));
-            state.preview.borrow_mut().replace_all_search_matches(SAVED, LIVE);
-            let live = state.preview.borrow().dirty_version().expect("dirty active document");
-            let scenario = |label, needle, excluded| pdf_driver::Scenario {
-                files: 1, hits: 1, selection: 0, expected_rows: &[], verify_stale_query: false,
-                insufficient_status: None, needle, label, location: "1구역 본문 1번째 문단", excluded,
-            };
-            let review = scenario(name, LIVE, &["SAVED-101", "PRIVATE-NEIGHBOR", "LATE-404"]);
-            let search = pdf_driver::Scenario { label: "열린 문서", ..review };
-            let invoke_live = |port, decide: Box<dyn FnMut() -> bool>| {
-                let (_, visited) = pdf_driver::with_refreshed_selection(|_| true, Some(review), || {
-                    pdf_driver::drive_reference(owner, search, decide, || invoke_with_reference(owner, port, true, true))
-                });
-                assert_eq!(visited, 3);
-            };
-
-            let response = json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"synthetic"}}]});
-            let (port, observed, server) = synthetic_model_server(vec![("200 OK", response.to_string().into_bytes())], false, None, true);
-            invoke_live(port, Box::new(|| true));
-            let request: Value = serde_json::from_slice(&observed.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
-            let reference = request["messages"][0]["content"][1]["text"].as_str().unwrap();
-            assert_eq!(request, json!({"model":"synthetic-local","stream":false,"messages":[{"role":"user","content":[
-                {"type":"text","text":"합성 질문"}, {"type":"text","text":reference}
-            ]}]}));
-            assert_eq!(serde_json::from_str::<Value>(reference).unwrap(), json!({
-                "type":"jueony_reference_data","citations":[{
-                    "label":name, "location":{"kind":"body","section":0,"paragraph":0},
-                    "bytes":{"start":0,"end":LIVE.len()}, "excerpt":LIVE
-                }]
-            }));
-            server.join().unwrap();
-            let (id, worker) = state.model_session.take_test_worker().unwrap();
-            unsafe { let _ = KillTimer(Some(owner), id); }
-            assert!(matches!(worker.finish().unwrap().unwrap(), ModelOutput::Text(_)));
-            assert!(state.preview.borrow().is_current_version(live));
-
-            let no_request = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-            no_request.set_nonblocking(true).unwrap();
-            let port = no_request.local_addr().unwrap().port();
-            let directory = scratch.path().to_owned();
-            invoke_live(port, Box::new(move || {
-                let mut competing = WorkspaceStore::open(&directory).unwrap();
-                competing.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
-                true
-            }));
-            assert!(!state.model_session.has_request());
-            let disk_review = scenario(name, SAVED, &["LIVE-303", "PRIVATE-NEIGHBOR"]);
-            let (_, visited) = pdf_driver::with_background_search(|| {
-                pdf_driver::drive_reference(owner, disk_review, || false, || invoke_with_reference(owner, port, true, true))
+        let mut editor = jueony_editor_native::open();
+        let blank = editor.create_document().unwrap();
+        let at = jueony_editor_native::TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        let saved = editor.paste_body(blank, at, at, "SAVED-101 PRIVATE-NEIGHBOR").unwrap().version;
+        let bytes = editor.encode_document(saved, format).unwrap();
+        let path = linked.join(name);
+        std::fs::write(&path, &bytes).unwrap();
+        let (sent, _) = mpsc::channel();
+        FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(sent), pdf_tool: None }));
+        let window = Window::create().unwrap();
+        let owner = window.hwnd;
+        let state = &window.state;
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        state.enable_document_tabs(owner).unwrap();
+        assert!(state.create_document_tab(owner, Some(path.clone())));
+        state.preview.borrow_mut().replace_all_search_matches(SAVED, LIVE);
+        let live = state.preview.borrow().dirty_version().expect("dirty active document");
+        let scenario = |label, needle, excluded| pdf_driver::Scenario {
+            files: 1, hits: 1, selection: 0, expected_rows: &[], verify_stale_query: false,
+            insufficient_status: None, needle, label, location: "1구역 본문 1번째 문단", excluded,
+        };
+        let review = scenario(name, LIVE, &["SAVED-101", "PRIVATE-NEIGHBOR", "LATE-404"]);
+        let search = pdf_driver::Scenario { label: "열린 문서", ..review };
+        let invoke_live = |port, decide: Box<dyn FnMut() -> bool>| {
+            let (_, visited) = pdf_driver::with_refreshed_selection(|_| true, Some(review), || {
+                pdf_driver::drive_reference(owner, search, decide, || invoke_with_reference(owner, port, true, true))
             });
             assert_eq!(visited, 3);
-            assert!(!state.model_session.has_request());
-            store.refresh().unwrap();
-            store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+        };
 
-            invoke_live(port, Box::new(move || {
-                let state = unsafe { (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState).as_ref() }.unwrap();
-                state.preview.borrow_mut().replace_all_search_matches(LIVE, LATE);
-                true
-            }));
-            assert!(!state.model_session.has_request());
-            assert!(matches!(no_request.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
-            let preview = state.preview.borrow();
-            assert_ne!(preview.dirty_version(), Some(live));
-            assert!(preview.text_snapshot().unwrap().text.contains(LATE));
-            assert_eq!(std::fs::read(path).unwrap(), bytes);
-            FIXTURE.take();
-        }
-    });
+        let response = json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"synthetic"}}]});
+        let (port, observed, server) = synthetic_model_server(vec![("200 OK", response.to_string().into_bytes())], false, None, true);
+        invoke_live(port, Box::new(|| true));
+        let request: Value = serde_json::from_slice(&observed.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
+        let reference = request["messages"][0]["content"][1]["text"].as_str().unwrap();
+        assert_eq!(request, json!({"model":"synthetic-local","stream":false,"messages":[{"role":"user","content":[
+            {"type":"text","text":"합성 질문"}, {"type":"text","text":reference}
+        ]}]}));
+        assert_eq!(serde_json::from_str::<Value>(reference).unwrap(), json!({
+            "type":"jueony_reference_data","citations":[{
+                "label":name, "location":{"kind":"body","section":0,"paragraph":0},
+                "bytes":{"start":0,"end":LIVE.len()}, "excerpt":LIVE
+            }]
+        }));
+        server.join().unwrap();
+        let (id, worker) = state.model_session.take_test_worker().unwrap();
+        unsafe { let _ = KillTimer(Some(owner), id); }
+        assert!(matches!(worker.finish().unwrap().unwrap(), ModelOutput::Text(_)));
+        assert!(state.preview.borrow().is_current_version(live));
+
+        let no_request = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        no_request.set_nonblocking(true).unwrap();
+        let port = no_request.local_addr().unwrap().port();
+        let directory = scratch.path().to_owned();
+        invoke_live(port, Box::new(move || {
+            let mut competing = WorkspaceStore::open(&directory).unwrap();
+            competing.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+            true
+        }));
+        assert!(!state.model_session.has_request());
+        let disk_review = scenario(name, SAVED, &["LIVE-303", "PRIVATE-NEIGHBOR"]);
+        let (_, visited) = pdf_driver::with_background_search(|| {
+            pdf_driver::drive_reference(owner, disk_review, || false, || invoke_with_reference(owner, port, true, true))
+        });
+        assert_eq!(visited, 3);
+        assert!(!state.model_session.has_request());
+        store.refresh().unwrap();
+        store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+
+        invoke_live(port, Box::new(move || {
+            let state = unsafe { (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState).as_ref() }.unwrap();
+            state.preview.borrow_mut().replace_all_search_matches(LIVE, LATE);
+            true
+        }));
+        assert!(!state.model_session.has_request());
+        assert!(matches!(no_request.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
+        let preview = state.preview.borrow();
+        assert_ne!(preview.dirty_version(), Some(live));
+        assert!(preview.text_snapshot().unwrap().text.contains(LATE));
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+        FIXTURE.take();
+    }
 }
 
 #[path = "../tests/support/excel_fixture.rs"]

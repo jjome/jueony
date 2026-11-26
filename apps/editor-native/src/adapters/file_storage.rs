@@ -101,6 +101,85 @@ impl ProtectedFileOpen {
         let bytes = source.file.read_bound().map_err(|error| map_file_error(&error, FileError::ReadFailed))?;
         ProtectedFileReadSession::from_bound(source, &bytes, password)
     }
+
+    /// Opens a separate edit session without registering a normal editor document.
+    pub fn authenticate_for_copy(self, password: &[u8]) -> Result<ProtectedCopyEditSession, FileError> {
+        let source = self.0;
+        let bytes = source.file.read_bound().map_err(|error| map_file_error(&error, FileError::ReadFailed))?;
+        let format = protected_copy_format(source.format);
+        let document = rhwp_wrap::ProtectedBodyDocument::authenticate(&bytes, format, password)
+            .map_err(|_| FileError::Document(DocumentError::ProtectedDocument))?;
+        let _verified = source.hold_verified_source()?;
+        Ok(ProtectedCopyEditSession { source, document, revision: 0 })
+    }
+}
+
+/// Body edits held outside Jueony's normal document, export and recovery ports.
+#[cfg(windows)]
+pub struct ProtectedCopyEditSession {
+    source: FileBinding,
+    document: rhwp_wrap::ProtectedBodyDocument,
+    revision: u64,
+}
+
+#[cfg(windows)]
+impl ProtectedCopyEditSession {
+    pub fn revision(&self) -> u64 { self.revision }
+
+    pub fn replace_confirmed_body_range(
+        &mut self, revision: u64, range: crate::TextRange, expected: &str, replacement: &str,
+    ) -> Result<u64, FileError> {
+        self.check_revision(revision)?;
+        self.source.verify_source()?;
+        let next = revision.checked_add(1).ok_or(FileError::Document(DocumentError::Unsupported))?;
+        let range = rhwp_wrap::TextRange {
+            paragraph: rhwp_wrap::BodyParagraph { section: range.paragraph.section, paragraph: range.paragraph.index },
+            bytes: range.bytes,
+        };
+        self.document.replace_confirmed(range, expected, replacement)
+            .map_err(|error| FileError::Document(match error {
+                rhwp_wrap::EditDocumentError::InvalidRange | rhwp_wrap::EditDocumentError::ParagraphNotFound => DocumentError::InvalidRange,
+                _ => DocumentError::EngineFailure,
+            }))?;
+        self.revision = next;
+        Ok(next)
+    }
+
+    /// Reauthenticates the source and publishes encrypted bytes to a new, same-format path.
+    pub fn save_new_copy(
+        &self, revision: u64, path: PathBuf, password: &[u8],
+    ) -> Result<PathBuf, FileError> {
+        self.check_revision(revision)?;
+        let mut target = FileBinding::new_target(path)?;
+        if target.format != self.source.format {
+            return Err(FileError::FormatMismatch);
+        }
+        let source_bytes = self.source.file.read_bound()
+            .map_err(|error| map_file_error(&error, FileError::ReadFailed))?;
+        rhwp_wrap::verify_password_protected_copy(&source_bytes, protected_copy_format(self.source.format), password)
+            .map_err(|_| FileError::Document(DocumentError::ProtectedDocument))?;
+        let bytes = self.document.encode_encrypted(password)
+            .map_err(|error| FileError::Document(match error {
+                rhwp_wrap::EncodeDocumentError::ContentLoss => DocumentError::ContentLoss,
+                rhwp_wrap::EncodeDocumentError::SerializationFailed => DocumentError::EngineFailure,
+            }))?;
+        let _verified = self.source.hold_verified_source()?;
+        target.validate_format(&bytes)?;
+        target.file.write(&bytes).map_err(|error| map_file_error(&error, FileError::WriteFailed))?;
+        Ok(target.file.path)
+    }
+
+    fn check_revision(&self, revision: u64) -> Result<(), FileError> {
+        if revision == self.revision { Ok(()) } else { Err(FileError::Document(DocumentError::StaleVersion)) }
+    }
+}
+
+#[cfg(windows)]
+fn protected_copy_format(format: DocumentFormat) -> rhwp_wrap::DocumentFormat {
+    match format {
+        DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
+        DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
+    }
 }
 
 /// Authenticated metadata for an exact protected source file.

@@ -1123,14 +1123,20 @@ pub(super) fn password_protected_page_count(
 pub(super) fn password_protected_page(
     bytes: &[u8], format: DocumentFormat, password: &[u8], index: u32,
 ) -> Result<Option<Page>, OpenDocumentError> {
-    let core = reopen_password_protected_copy(bytes, format, password)?;
-    let document = EngineDocument {
-        core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: Some(format),
-    };
+    let document = authenticated_document(bytes, format, password)?;
     if index >= document.core.page_count() {
         return Ok(None);
     }
     document.project_page(index, true).map(Some).map_err(|_| OpenDocumentError::OpenFailed)
+}
+
+pub(super) fn authenticated_document(
+    bytes: &[u8], format: DocumentFormat, password: &[u8],
+) -> Result<EngineDocument, OpenDocumentError> {
+    let core = reopen_password_protected_copy(bytes, format, password)?;
+    Ok(EngineDocument {
+        core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: Some(format),
+    })
 }
 
 fn reopen_password_protected_copy(

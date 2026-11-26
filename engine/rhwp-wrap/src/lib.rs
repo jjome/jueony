@@ -1352,6 +1352,35 @@ pub fn verify_password_protected_copy(
     rhwp::verify_password_protected_copy(bytes, format, password)
 }
 
+/// Authenticated document with one body edit surface and encrypted output only.
+pub struct ProtectedBodyDocument {
+    inner: rhwp::EngineDocument,
+    format: DocumentFormat,
+}
+
+impl ProtectedBodyDocument {
+    pub fn authenticate(
+        bytes: &[u8], format: DocumentFormat, password: &[u8],
+    ) -> Result<Self, OpenDocumentError> {
+        Ok(Self { inner: rhwp::authenticated_document(bytes, format, password)?, format })
+    }
+
+    pub fn replace_confirmed(
+        &mut self, range: TextRange, expected: &str, replacement: &str,
+    ) -> Result<(), EditDocumentError> {
+        let text = self.inner.paragraph_text(range.paragraph)
+            .map_err(|_| EditDocumentError::ParagraphNotFound)?;
+        if text.get(range.bytes.clone()) != Some(expected) {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        self.inner.apply(DocumentEdit::ReplaceText { range, replacement }).map(|_| ())
+    }
+
+    pub fn encode_encrypted(&self, password: &[u8]) -> Result<Vec<u8>, EncodeDocumentError> {
+        self.inner.encode_password_protected_copy(self.format, password)
+    }
+}
+
 impl Document {
     /// Encodes a separate password-protected HWPX copy. The caller owns publication.
     pub fn encode_password_protected_hwpx(&self, password: &[u8]) -> Result<Vec<u8>, EncodeDocumentError> {

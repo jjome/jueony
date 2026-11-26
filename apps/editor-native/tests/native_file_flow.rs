@@ -5,6 +5,74 @@ const BODY: Paragraph = Paragraph { section: 0, index: 0 };
 
 #[cfg(windows)]
 #[test]
+fn protected_edit_session_only_publishes_a_new_encrypted_copy() {
+    use jueony_editor_native::PreparedFileOpen;
+    use rhwp_wrap::{BodyParagraph, DocumentEdit, DocumentFormat, NewDocument};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let password = zeroize::Zeroizing::new([b'a'; 16]);
+    let wrong = zeroize::Zeroizing::new([b'b'; 16]);
+    let editor = open();
+    for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let path = |stem| scratch.path().join(format!("{stem}.{extension}"));
+        let source = path("source");
+        let target = path("saved");
+        let existing = path("existing");
+        let rejected = path("rejected");
+        let before = "이전 본문";
+        let after = "새 본문 𐐷";
+        let mut document = rhwp_wrap::new_document(NewDocument::A4Portrait).unwrap();
+        document.apply(DocumentEdit::ReplaceText {
+            range: rhwp_wrap::TextRange { paragraph: BodyParagraph { section: 0, paragraph: 0 }, bytes: 0..0 },
+            replacement: before,
+        }).unwrap();
+        let original = document.encode_password_protected_copy(format, &*password).unwrap();
+        fs::write(&source, &original).unwrap();
+        fs::write(&existing, b"existing").unwrap();
+        let prepare = || match editor.prepare_file_open(source.clone()).unwrap() {
+            PreparedFileOpen::Protected(ticket) => ticket,
+            PreparedFileOpen::Plain(_) => panic!("expected protected input"),
+        };
+        assert!(matches!(prepare().authenticate_for_copy(&*wrong),
+            Err(FileError::Document(DocumentError::ProtectedDocument))));
+        let mut session = prepare().authenticate_for_copy(&*password).unwrap();
+        let initial = session.revision();
+        let range = || TextRange { paragraph: BODY, bytes: 0..before.len() };
+        assert_eq!(session.replace_confirmed_body_range(initial, range(), "mismatch", after),
+            Err(FileError::Document(DocumentError::InvalidRange)));
+        let edited = session.replace_confirmed_body_range(initial, range(), before, after).unwrap();
+        assert_eq!(session.replace_confirmed_body_range(initial, range(), before, after),
+            Err(FileError::Document(DocumentError::StaleVersion)));
+        assert_eq!(session.save_new_copy(initial, rejected.clone(), &*password),
+            Err(FileError::Document(DocumentError::StaleVersion)));
+        assert_eq!(session.save_new_copy(edited, rejected.clone(), &*wrong),
+            Err(FileError::Document(DocumentError::ProtectedDocument)));
+        assert!(!rejected.exists());
+        assert_eq!(session.save_new_copy(edited, existing.clone(), &*password), Err(FileError::TargetExists));
+        assert_eq!(session.save_new_copy(edited, source.clone(), &*password), Err(FileError::TargetExists));
+        assert_eq!(fs::read(&existing).unwrap(), b"existing");
+        assert_eq!(session.save_new_copy(edited, target.clone(), &*password).unwrap(), target);
+        let saved = fs::read(&target).unwrap();
+        assert!(matches!(rhwp_wrap::open_document(&saved), Err(rhwp_wrap::OpenDocumentError::ProtectedDocument)));
+        let page = rhwp_wrap::password_protected_first_page(&saved, format, &*password).unwrap();
+        assert!(page.text.iter().any(|run| run.text.contains(after)));
+        assert_eq!(fs::read(&source).unwrap(), original);
+
+        let pending = prepare();
+        let moved = path("moved");
+        fs::rename(&source, &moved).unwrap();
+        fs::write(&source, &original).unwrap();
+        assert!(matches!(pending.authenticate_for_copy(&*password), Err(FileError::ExternalChange)));
+        assert_eq!(session.save_new_copy(edited, rejected.clone(), &*password), Err(FileError::ExternalChange));
+        assert!(!rejected.exists());
+        assert_eq!(fs::read(&source).unwrap(), original);
+        assert_eq!(fs::read(&moved).unwrap(), original);
+        assert_eq!(fs::read(&target).unwrap(), saved);
+    }
+}
+
+#[cfg(windows)]
+#[test]
 fn password_copy_preserves_bound_source_and_undo() {
     password_copy("hwpx");
 }

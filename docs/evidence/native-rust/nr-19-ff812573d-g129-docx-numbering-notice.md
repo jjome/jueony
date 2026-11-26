@@ -1,0 +1,7 @@
+# NR-19 G129 DOCX 명시 목록 번호 손실 고지
+
+기준 ff812573d3b6a96bac2ac266e7f66f6feb5811e6. DOCX 검토의 일반 손실 설명은 목록이 실제로 있는 경우를 구별하지 않았다. 승인된 DOCX의 직계 본문 문단에서 pPr/numPr/numId의 양수 Word ID를 세어 review JSON의 explicitly_numbered_body_paragraphs와 기존 손실 배열에 표시한다. 앱의 승인 창도 같은 손실 배열을 표시한다. 문단 텍스트는 그대로 옮기고 번호는 생성하지 않는다. numId=0, 스타일에서만 상속된 목록, 표 내 문단은 이 추가 수치에 포함하지 않는다. 일반 번호 손실 고지는 계속 표시한다. 승인 해시는 기존 DOCX 바이트에 묶인다.
+
+합성 DOCX의 직접 1번 목록 Item Alpha와 명시적으로 번호를 끈 Plain Beta를 기존 8b7a9784 CLI로 검토했다. 잘못된 승인 해시는 실패하고 대상이 없었다. 승인 해시에서는 HWPX를 쓰고 XML을 재열어 두 본문이 원순서로 유지되며 번호 문자열이 추가되지 않음을 확인했다. DOCX SHA-256 91691faaf263d4294c27842b663d221feb409a1337aef401402c8a072495068b는 유지됐다. build/g129-loss-ff812573d의 numbered.docx, baseline.log, failure.log와 copy.hwpx에 근거가 있다. baseline.log SHA-256 617a981fee830c5375cb1e4014f0cd6b37013b2e047f8509a659edceca829efb.
+
+후보의 번호 감지 함수는 준비된 roxmltree와 rustc --emit metadata 표적 타입 검사에서 종료 0이었다. reports_only_explicit_nonzero_top_level_list_ids 단위 시험은 등록했고 새 Rust 링크가 보류되어 미실행이다. 기존 CLI 실검사는 변환과 승인 보호의 대조이며 새 표시의 정규 CLI/GUI 실행은 대기다.

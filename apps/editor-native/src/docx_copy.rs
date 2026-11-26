@@ -55,20 +55,21 @@ pub struct Reviewed {
     hash: String,
     paragraphs: Vec<String>,
     table: Option<PlainTable>,
+    numbered_body_paragraphs: usize,
 }
 
 impl Reviewed {
     pub fn load(source: &Path) -> Result<Self, DocxCopyError> {
         let bytes = read_source(source, "docx", MAX_SOURCE)?;
         validate_package(&bytes)?;
-        let (paragraphs, table) = with_docx_body(&bytes, |body, ns| {
+        let (paragraphs, table, numbered_body_paragraphs) = with_docx_body(&bytes, |body, ns| {
             let paragraphs = extract_paragraphs(body, ns)?;
             let table = if paragraphs.iter().all(|text| text.chars().count() <= 256) {
                 plain_table(body, ns, paragraphs.len())
             } else {
                 None
             };
-            Ok((paragraphs, table))
+            Ok((paragraphs, table, numbered_body_paragraphs(body, ns)))
         })
             .map_err(|_| DocxCopyError::Import("Unsupported or malformed DOCX document."))?;
         if paragraphs.len() > MAX_PARAGRAPHS || paragraphs.iter().map(String::len).sum::<usize>() > MAX_TEXT {
@@ -80,23 +81,46 @@ impl Reviewed {
         if paragraphs.iter().any(|text| text.chars().any(char::is_control)) {
             return Err(DocxCopyError::Import("DOCX text contains tabs, line breaks or other unsupported controls."));
         }
-        Ok(Self { hash: format!("{:x}", Sha256::digest(&bytes)), paragraphs, table })
+        Ok(Self { hash: format!("{:x}", Sha256::digest(&bytes)), paragraphs, table, numbered_body_paragraphs })
     }
 
     pub fn source_hash(&self) -> &str { &self.hash }
 
     pub fn paragraph_count(&self) -> usize { self.paragraphs.len() }
 
-    pub fn losses(&self) -> &'static [&'static str] {
-        if self.table.is_some() { TABLE_LOSSES } else { TEXT_LOSSES }
+    pub fn losses(&self) -> Vec<String> {
+        let generic = if self.table.is_some() { TABLE_LOSSES } else { TEXT_LOSSES };
+        let mut losses: Vec<_> = generic.iter().map(|loss| (*loss).to_owned()).collect();
+        if self.numbered_body_paragraphs > 0 {
+            losses.push(format!(
+                "Explicit list numbering on {} top-level body paragraph(s) will be omitted; paragraph text remains.",
+                self.numbered_body_paragraphs,
+            ));
+        }
+        losses
     }
 
     pub fn report(&self) -> Value {
         json!({
             "source_format": "docx", "format": "hwpx", "source_sha256": self.hash,
-            "paragraph_count": self.paragraphs.len(), "losses": self.losses(),
+            "paragraph_count": self.paragraphs.len(), "explicitly_numbered_body_paragraphs": self.numbered_body_paragraphs,
+            "losses": self.losses(),
         })
     }
+}
+
+fn numbered_body_paragraphs(body: roxmltree::Node<'_, '_>, ns: &str) -> usize {
+    fn child<'a, 'input>(node: roxmltree::Node<'a, 'input>, ns: &str, name: &str) -> Option<roxmltree::Node<'a, 'input>> {
+        node.children().find(|node| node.has_tag_name((ns, name)))
+    }
+    body.children().filter(|paragraph| {
+        paragraph.has_tag_name((ns, "p")) && child(*paragraph, ns, "pPr")
+            .and_then(|properties| child(properties, ns, "numPr"))
+            .and_then(|numbering| child(numbering, ns, "numId"))
+            .and_then(|id| id.attribute((ns, "val")))
+            .and_then(|id| id.parse::<u32>().ok())
+            .is_some_and(|id| id != 0)
+    }).count()
 }
 
 // Preserve a small, unmerged table with at most one plain paragraph on each side.
@@ -284,4 +308,24 @@ pub fn save(source: &Path, target: &Path, approved: &str) -> Result<Value, DocxC
     }
     editor.save_new_file(version, target).map_err(DocxCopyError::SaveCopy)?;
     Ok(reviewed.report())
+}
+
+#[cfg(test)]
+#[test]
+fn reports_only_explicit_nonzero_top_level_list_ids() {
+    let xml = roxmltree::Document::parse(r#"
+        <w:body xmlns:w="urn:word">
+          <w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:p>
+          <w:p><w:pPr><w:numPr><w:numId w:val="0"/></w:numPr></w:pPr></w:p>
+          <w:p><w:pPr><w:pStyle w:val="Numbered"/></w:pPr></w:p>
+          <w:tbl><w:tr><w:tc><w:p><w:pPr><w:numPr><w:numId w:val="2"/></w:numPr></w:pPr></w:p></w:tc></w:tr></w:tbl>
+        </w:body>"#).unwrap();
+    assert_eq!(numbered_body_paragraphs(xml.root_element(), "urn:word"), 1);
+    let mut review = Reviewed {
+        hash: String::new(), paragraphs: vec![String::new()], table: None, numbered_body_paragraphs: 1,
+    };
+    assert_eq!(review.report()["explicitly_numbered_body_paragraphs"], 1);
+    assert!(review.losses().iter().any(|loss| loss.contains("on 1 top-level")));
+    review.numbered_body_paragraphs = 0;
+    assert_eq!(review.losses().len(), TEXT_LOSSES.len());
 }

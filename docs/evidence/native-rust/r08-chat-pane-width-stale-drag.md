@@ -23,3 +23,13 @@
 
 기존 고정 캐시와 합성 소스 사본으로 변경된 라이브러리 컴파일이 통과했다. 교정 Win32 실행은 링크 가드(코드 75)에서 보류됐다. 기준 310→430 재현 및 기존 복원 회귀는 위의 검증 결과다. 교정된 경합·취소·손상·재시작 동적 검사는 미실행이다.
 Link gate 3153500 KiB / 1 compilers
+
+## 교정 후속 실행
+
+제품 후보 `1cc99ac73967bd7adaa44b17d2e42790f7526cfb`의 변경된 두 소스 파일 해시를 합성 소스 사본과 대조했다. 기존 라이브러리와 의존성을 재사용하고 다른 컴파일러가 없으며 가용 메모리가 4,535,888 KiB인 시점에 테스트 실행 파일 하나를 링크했다. 제품 연결은 추가 수정하지 않았다.
+
+```powershell
+& ./build/r08-width/fixed.exe native_chat_pane_width_stale_drag_reproduction native_chat_pane_width_keyboard_mouse_and_restart --test-threads=1 --nocapture
+```
+
+격리 Win32 2건 통과, 0건 실패. 늦은 드래그의 창 폭은 430으로 유지됐고 저장 폭은 새 값 310을 보존했다. 충돌 안내, Esc 무기록, 손상 파일 보존, Enter의 명시적 기본 폭 저장 및 기존 정상 드래그·더블클릭·재시작 복원도 통과했다. 원시 로그는 `build/r08-width/fixed-win32.log`, 링크 로그는 `build/r08-width/followup-link.log`다.

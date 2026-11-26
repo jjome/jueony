@@ -1,5 +1,5 @@
 #[derive(Clone, Copy)]
-pub(crate) enum ManualTargetKind { Body, Alignment, Table, InlinePng, Rectangle, SectionPaper, SectionBackground, MasterPosition, SectionTabs, SectionLineNumbers }
+pub(crate) enum ManualTargetKind { Body, Alignment, Table, InlinePng, Rectangle, SectionPaper, SectionBackground, MasterPosition, SectionTabs, SectionLineNumbers, SectionColumns }
 
 use jueony_editor_native::macro_replay::manual_model::{
     ApprovedManualReplay, ApprovedManualTransmission, ManualContext, ManualModelError,
@@ -4052,6 +4052,7 @@ impl Preview {
             ManualTargetKind::SectionBackground => ManualTarget::SectionBackground(self.current_solid_background(None).ok()?.0.1.paragraph.section),
             ManualTargetKind::MasterPosition => ManualTarget::MasterPosition((self.current_master_position().ok()?.0).1),
             ManualTargetKind::SectionTabs => ManualTarget::SectionTabs(self.current_section_tabs().ok()?.1),
+            ManualTargetKind::SectionColumns => ManualTarget::SectionColumns(self.body_insertion().ok()?.1),
             ManualTargetKind::SectionLineNumbers => ManualTarget::SectionLineNumbers(self.current_section_line_numbers().ok()?.1),
             ManualTargetKind::Table => ManualTarget::Table(self.current_table_row_break_macro().ok()?.1),
             ManualTargetKind::Body if self.cell_focus.is_none() && !self.cell_view_active() =>
@@ -4091,7 +4092,7 @@ impl Preview {
             ManualTarget::Alignment(_) => self.refresh_formatted_body(version),
             ManualTarget::InlinePng(_) => self.refresh_picture_resize(version),
             ManualTarget::SectionPaper(_) => self.publish_page_setup(version),
-            ManualTarget::SectionBackground(_) | ManualTarget::MasterPosition(_) | ManualTarget::SectionTabs(_) | ManualTarget::SectionLineNumbers(_) => self.refresh_formatted_body(version),
+            ManualTarget::SectionBackground(_) | ManualTarget::MasterPosition(_) | ManualTarget::SectionTabs(_) | ManualTarget::SectionLineNumbers(_) | ManualTarget::SectionColumns(_) => self.refresh_formatted_body(version),
             ManualTarget::Rectangle(_) => {
                 self.refresh_story_page(version);
                 self.clear_rectangle_focus();

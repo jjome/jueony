@@ -70,12 +70,15 @@ impl Reviewed {
             } else {
                 None
             };
-            let prefix = (paragraphs.len() == 1 && !paragraphs[0].trim().is_empty()).then(|| single_decimal_prefix(&bytes, body, ns)).flatten();
+            let prefix = (matches!(paragraphs.len(), 1 | 2) && paragraphs.iter().all(|text| !text.trim().is_empty()))
+                .then(|| decimal_prefix(&bytes, body, ns, paragraphs.len())).flatten();
             Ok((paragraphs, table, numbered_body_paragraphs(body, ns), prefix))
         })
             .map_err(|_| DocxCopyError::Import("Unsupported or malformed DOCX document."))?;
         if let Some(number) = preserved_decimal_prefix {
-            paragraphs[0].insert_str(0, &format!("{number}. "));
+            for (index, paragraph) in paragraphs.iter_mut().enumerate() {
+                paragraph.insert_str(0, &format!("{}. ", number + index as u32));
+            }
         }
         if paragraphs.len() > MAX_PARAGRAPHS || paragraphs.iter().map(String::len).sum::<usize>() > MAX_TEXT {
             return Err(DocxCopyError::Import("DOCX exceeds the supported paragraph or text limit."));
@@ -101,7 +104,11 @@ impl Reviewed {
     pub fn detailed_losses(&self) -> Vec<String> {
         let mut losses: Vec<_> = self.losses().iter().map(|loss| (*loss).to_owned()).collect();
         if let Some(number) = self.preserved_decimal_prefix {
-            losses.push(format!("List label {number}. is retained as plain text; list structure is omitted."));
+            losses.push(if self.paragraphs.len() == 2 {
+                format!("List labels {number}. and {}. are retained as plain text; list structure is omitted.", number + 1)
+            } else {
+                format!("List label {number}. is retained as plain text; list structure is omitted.")
+            });
         } else if self.numbered_body_paragraphs > 0 {
             losses.push(format!(
                 "Explicit list numbering on {} top-level body paragraph(s) will be omitted; paragraph text remains.",
@@ -121,19 +128,25 @@ impl Reviewed {
     }
 }
 
-// The single-body-item scope avoids restart, continuation and inherited numbering.
-fn single_decimal_prefix(bytes: &[u8], body: roxmltree::Node<'_, '_>, ns: &str) -> Option<u32> {
+// Limit continuation to the entire body: one or two adjacent plain items.
+fn decimal_prefix(bytes: &[u8], body: roxmltree::Node<'_, '_>, ns: &str, count: usize) -> Option<u32> {
     const REL_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
     const WORD_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
     if ns != WORD_NS { return None; }
     let blocks: Vec<_> = body.children().filter(|node| node.is_element() && !node.has_tag_name((ns, "sectPr"))).collect();
-    let [paragraph] = blocks.as_slice() else { return None };
-    if !is_plain_paragraph(*paragraph, ns) { return None; }
-    let properties = exact_children(*paragraph, ns, &["pPr"], &["r"])?[0];
-    let numbering = exact_children(properties, ns, &["numPr"], &[])?[0];
-    let fields = exact_children(numbering, ns, &["ilvl", "numId"], &[])?;
-    if fields[0].attribute((ns, "val")) != Some("0") { return None; }
-    let instance_id = fields[1].attribute((ns, "val"))?.parse::<u32>().ok().filter(|id| *id != 0)?;
+    if blocks.len() != count { return None; }
+    let item_id = |paragraph| {
+        if !is_plain_paragraph(paragraph, ns) { return None; }
+        let properties = exact_children(paragraph, ns, &["pPr"], &["r"])?[0];
+        let numbering = exact_children(properties, ns, &["numPr"], &[])?[0];
+        let fields = exact_children(numbering, ns, &["ilvl", "numId"], &[])?;
+        if fields[0].attribute((ns, "val")) != Some("0") { return None; }
+        fields[1].attribute((ns, "val"))?.parse::<u32>().ok().filter(|id| *id != 0)
+    };
+    let instance_id = item_id(*blocks.first()?)?;
+    if !blocks[1..].iter().all(|&paragraph| item_id(paragraph) == Some(instance_id)) {
+        return None;
+    }
 
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).ok()?;
     let mut read = |path: &str| {
@@ -180,7 +193,9 @@ fn single_decimal_prefix(bytes: &[u8], body: roxmltree::Node<'_, '_>, ns: &str) 
         || level[2].attribute((ns, "val")) != Some("space")
         || level[3].attribute((ns, "val")) != Some("%1.")
     { return None; }
-    level[0].attribute((ns, "val"))?.parse::<u32>().ok().filter(|number| (1..=i32::MAX as u32).contains(number))
+    let start = level[0].attribute((ns, "val"))?.parse::<u32>().ok()?;
+    let last = start.checked_add((count - 1) as u32)?;
+    (start > 0 && last <= i32::MAX as u32).then_some(start)
 }
 
 fn exact_children<'a, 'input>(

@@ -215,20 +215,33 @@ fn trailing_only_paragraph_reopens_immediately_after_the_table() {
 #[test]
 fn explicit_single_decimal_label_reopens_as_text_and_override_falls_back() {
     let scratch = tempfile::tempdir().unwrap();
-    for (name, level_override, expected_label, expected_text) in [
-        ("plain", "", Some(7), "7. Item Alpha"),
-        ("override", r#"<w:lvlOverride w:ilvl="0"><w:startOverride w:val="9"/></w:lvlOverride>"#, None, "Item Alpha"),
+    const OVERRIDE: &str = r#"<w:lvlOverride w:ilvl="0"><w:startOverride w:val="9"/></w:lvlOverride>"#;
+    for (name, second, level_override, expected_label, expected_text) in [
+        ("plain", None, "", Some(7), &["7. Item Alpha"][..]),
+        ("override", None, OVERRIDE, None, &["Item Alpha"][..]),
+        ("pair", Some((4, 0)), "", Some(7), &["7. Item Alpha", "8. Item Beta"][..]),
+        ("pair-override", Some((4, 0)), OVERRIDE, None, &["Item Alpha", "Item Beta"][..]),
+        ("different-id", Some((5, 0)), "", None, &["Item Alpha", "Item Beta"][..]),
+        ("mixed-depth", Some((4, 1)), "", None, &["Item Alpha", "Item Beta"][..]),
     ] {
         let source = scratch.path().join(format!("{name}.docx"));
         let target = scratch.path().join(format!("{name}.hwpx"));
         let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         let options = zip::write::SimpleFileOptions::default();
+        let paragraph = |id, level, text| format!(
+            r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="{level}"/><w:numId w:val="{id}"/></w:numPr></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#,
+        );
+        let first = paragraph(4, 0, "Item Alpha");
+        let second = second.map(|(id, level)| paragraph(id, level, "Item Beta")).unwrap_or_default();
+        let separate_instance = if name == "different-id" {
+            r#"<w:num w:numId="5"><w:abstractNumId w:val="2"/></w:num>"#
+        } else { "" };
         for (part, xml) in [
             ("[Content_Types].xml", r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/></Types>"#.to_owned()),
             ("_rels/.rels", r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#.to_owned()),
             ("word/_rels/document.xml.rels", r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/></Relationships>"#.to_owned()),
-            ("word/document.xml", r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="4"/></w:numPr></w:pPr><w:r><w:t>Item Alpha</w:t></w:r></w:p><w:sectPr/></w:body></w:document>"#.to_owned()),
-            ("word/numbering.xml", format!(r#"<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:abstractNum w:abstractNumId="2"><w:multiLevelType w:val="singleLevel"/><w:lvl w:ilvl="0"><w:start w:val="7"/><w:numFmt w:val="decimal"/><w:suff w:val="space"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="4"><w:abstractNumId w:val="2"/>{level_override}</w:num></w:numbering>"#)),
+            ("word/document.xml", format!(r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{first}{second}<w:sectPr/></w:body></w:document>"#)),
+            ("word/numbering.xml", format!(r#"<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:abstractNum w:abstractNumId="2"><w:multiLevelType w:val="singleLevel"/><w:lvl w:ilvl="0"><w:start w:val="7"/><w:numFmt w:val="decimal"/><w:suff w:val="space"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="4"><w:abstractNumId w:val="2"/>{level_override}</w:num>{separate_instance}</w:numbering>"#)),
         ] {
             zip.start_file(part, options).unwrap();
             zip.write_all(xml.as_bytes()).unwrap();
@@ -238,18 +251,25 @@ fn explicit_single_decimal_label_reopens_as_text_and_override_falls_back() {
         let review = docx_copy::Reviewed::load(&source).unwrap();
         assert_eq!(review.report()["preserved_decimal_prefix"].as_u64(), expected_label);
         let losses = review.detailed_losses();
-        if expected_label.is_some() {
-            assert!(losses.iter().any(|loss| loss.contains("7. is retained as plain text")));
-        } else {
-            assert!(losses.iter().any(|loss| loss.contains("on 1 top-level body paragraph(s) will be omitted")));
-        }
+        assert_eq!(review.paragraph_count(), expected_text.len());
+        let notice = match (expected_label, expected_text.len()) {
+            (Some(_), 1) => "7. is retained as plain text".to_owned(),
+            (Some(_), 2) => "7. and 8. are retained as plain text".to_owned(),
+            _ => format!("on {} top-level body paragraph(s) will be omitted", expected_text.len()),
+        };
+        assert!(losses.iter().any(|loss| loss.contains(&notice)));
         assert_eq!(docx_copy::save(&source, &target, &"0".repeat(64)), Err(docx_copy::DocxCopyError::SourceChanged));
         assert!(!target.exists());
         assert_eq!(fs::read(&source).unwrap(), bytes);
         docx_copy::save(&source, &target, review.source_hash()).unwrap();
         let mut editor = open();
-        let version = editor.open_file(target).unwrap();
-        assert_eq!(editor.paragraph(version, Paragraph { section: 0, index: 0 }).unwrap(), expected_text);
+        let version = editor.open_file(target.clone()).unwrap();
+        for (index, text) in expected_text.iter().enumerate() {
+            assert_eq!(editor.paragraph(version, Paragraph { section: 0, index }).unwrap(), *text);
+        }
+        let written = fs::read(&target).unwrap();
+        assert_eq!(docx_copy::save(&source, &target, review.source_hash()), Err(docx_copy::DocxCopyError::SaveCopy(FileError::TargetExists)));
+        assert_eq!(fs::read(&target).unwrap(), written);
         assert_eq!(fs::read(source).unwrap(), bytes);
     }
 }

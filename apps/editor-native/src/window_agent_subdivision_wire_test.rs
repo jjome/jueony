@@ -110,7 +110,7 @@ fn run_subdivision_menu(thirds_shape: Option<(u16, u16)>) {
     let mut unsupported = vec![
         ("hwpx", "nested", include_bytes!("../tests/fixtures/g132-nested-span.hwpx").to_vec()),
     ];
-    if thirds_shape != Some((1, 3)) {
+    if !matches!(thirds_shape, Some((1, 3) | (3, 1))) {
         unsupported.push(("hwp", "unsupported-format", editor.encode_document(parsed, DocumentFormat::Hwp).unwrap()));
     }
     if thirds {
@@ -414,6 +414,11 @@ fn native_openai_n005_hwp_2x1() {
     window_tabs_test::on_worker_desktop("native_openai_n005_hwp_2x1", || run_hwp_subdivision(2, 1));
 }
 
+#[test]
+fn native_openai_n005_hwp_3x1() {
+    window_tabs_test::on_worker_desktop("native_openai_n005_hwp_3x1", || run_hwp_subdivision(3, 1));
+}
+
 fn run_hwp_subdivision(rows: u16, columns: u16) {
     use jueony_editor_native::{CellParagraph, CellTextRange, PageLength, Paragraph, ReplaceCellText, TextPosition};
     let window = Window::create().unwrap();
@@ -454,7 +459,7 @@ fn run_hwp_subdivision(rows: u16, columns: u16) {
     }
     let target = CellParagraph { table: first.table, row: 0, column: 0, paragraph: 0 };
     let mut vertical_rejects = Vec::new();
-    if rows == 2 {
+    if rows > 1 {
         let (width, _) = editor.table_cell_size(version, target).unwrap();
         version = editor.set_table_cell_size(version, target, (width, PageLength(1801))).unwrap();
         let short = editor.encode_document(version, DocumentFormat::Hwp).unwrap();
@@ -468,7 +473,7 @@ fn run_hwp_subdivision(rows: u16, columns: u16) {
         }).unwrap().version;
         vertical_rejects.push(("would-clip", editor.encode_document(crowded, DocumentFormat::Hwp).unwrap(), target, false));
 
-        version = editor.set_table_cell_size(version, target, (width, PageLength(9001))).unwrap();
+        version = editor.set_table_cell_size(version, target, (width, PageLength(if rows == 3 { 9000 } else { 9001 }))).unwrap();
         let centered = editor.encode_document(version, DocumentFormat::Hwp).unwrap();
         let tall = editor.open_document(&centered).unwrap();
         vertical_rejects.push(("centered-retained-text", centered, target, false));
@@ -477,7 +482,7 @@ fn run_hwp_subdivision(rows: u16, columns: u16) {
     let original = editor.encode_document(version, DocumentFormat::Hwp).unwrap();
     let initial = editor.open_document(&original).unwrap();
     let old_layout = editor.page_layout(initial, 0..1).unwrap();
-    assert_eq!(editor.subdivide_body_cell(initial, target, 3, 1), Err(jueony_editor_native::DocumentError::Unsupported));
+    assert_eq!(editor.subdivide_body_cell(initial, target, 2, 2), Err(jueony_editor_native::DocumentError::Unsupported));
     let writable = editor.open_document(&original).unwrap();
     let result = editor.subdivide_body_cell(writable, target, rows, columns);
     assert!(result.is_ok(), "guarded engine rejected the proven HWP fixture: {result:?}");
@@ -513,6 +518,7 @@ fn run_hwp_subdivision(rows: u16, columns: u16) {
     rejected.extend(vertical_rejects);
     let command = match (rows, columns) {
         (2, 1) => MenuCommand::ModelSubdivideTall,
+        (3, 1) => MenuCommand::ModelSubdivideVerticalThirds,
         (1, 3) => MenuCommand::ModelSubdivideThirds,
         _ => MenuCommand::ModelSubdivideWide,
     };
@@ -629,17 +635,21 @@ fn run_hwp_subdivision(rows: u16, columns: u16) {
                 .find(|cell| (cell.table, cell.row, cell.column) == (first.table, 0, 0)).unwrap();
             let units = |value: f64| (value * 75.0).round() as i64;
             let width = units(old_cell.bounds.width);
-            if rows == 2 {
+            if rows > 1 {
                 let part = |row| layout.pages[0].table_cells.iter()
                     .find(|cell| (cell.table, cell.row, cell.column) == (first.table, row, 0)).unwrap().bounds;
-                let (a, b) = (part(0), part(1));
-                assert_eq!((units(a.width), units(b.width)), (width, width));
-                assert_eq!(units(a.y), units(old_cell.bounds.y));
-                assert_eq!(units(a.y + a.height), units(b.y));
-                assert_eq!(units(b.y + b.height), units(old_cell.bounds.y + old_cell.bounds.height));
-                assert_eq!(editor.cell_paragraph(after, CellParagraph { row: 1, ..target }), Ok(""));
-                // The adjacent cell spans both new rows. Its rendered value and
-                // character formatting must stay at the original location.
+                let mut edge = units(old_cell.bounds.y);
+                for row in 0..rows {
+                    let bounds = part(row);
+                    assert_eq!(units(bounds.width), width);
+                    assert_eq!(units(bounds.y), edge);
+                    edge = units(bounds.y + bounds.height);
+                    if row > 0 {
+                        assert_eq!(editor.cell_paragraph(after, CellParagraph { row, ..target }), Ok(""));
+                    }
+                }
+                assert_eq!(edge, units(old_cell.bounds.y + old_cell.bounds.height));
+                // The adjacent cell spans the new rows without moving its text.
                 for value in ["한😀", "옆"] {
                     let rendered = |page: &jueony_editor_native::DocumentPage| {
                         let run = page.text.iter().find(|run| run.text == value).unwrap();
@@ -647,7 +657,7 @@ fn run_hwp_subdivision(rows: u16, columns: u16) {
                     };
                     assert_eq!(rendered(&layout.pages[0]), rendered(&old_layout.pages[0]));
                 }
-                assert_eq!(editor.cell_paragraph(after, CellParagraph { row: 2, ..target }), Ok("아래"));
+                assert_eq!(editor.cell_paragraph(after, CellParagraph { row: rows, ..target }), Ok("아래"));
             } else {
                 for column in 0..columns {
                     let part = layout.pages[0].table_cells.iter()

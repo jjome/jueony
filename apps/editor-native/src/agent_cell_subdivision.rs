@@ -132,7 +132,7 @@ impl SubdivisionSelection {
     }
 
     pub(crate) fn hwp_subdivision(self, rows: u16, columns: u16) -> Result<SubdivisionTarget, AgentEditError> {
-        if self.format != DocumentFormat::Hwp || self.scope.is_none() || !matches!((rows, columns), (1, 2 | 3) | (2, 1)) {
+        if self.format != DocumentFormat::Hwp || self.scope.is_none() || !matches!((rows, columns), (1, 2 | 3) | (2 | 3, 1)) {
             return Err(AgentEditError::InvalidRange);
         }
         Ok(SubdivisionTarget { selection: self, rows, columns })

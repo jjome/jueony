@@ -22,7 +22,7 @@ impl EngineDocument {
             .filter(|control| matches!(control, super::Control::Table(_))).count();
         let hwp = self.opened_format == Some(DocumentFormat::Hwp);
         if (!hwp && self.opened_format != Some(DocumentFormat::Hwpx))
-            || (hwp && !matches!((rows, columns), (1, 2 | 3) | (2, 1))) || document.sections.len() != 1
+            || (hwp && !matches!((rows, columns), (1, 2 | 3) | (2 | 3, 1))) || document.sections.len() != 1
             || self.core.page_count() != 1 || section.section_def.text_direction != 0
             || (if hwp { !(1..=2).contains(&table_count) } else { table_count != 1 })
             || section.paragraphs.iter().flat_map(|paragraph| &paragraph.controls)
@@ -40,7 +40,7 @@ impl EngineDocument {
         let index = source.cell_index_at(row, column).ok_or(InvalidRange)?;
         let cell = &source.cells[index];
         if (cell.row, cell.col) != (row, column) || cell.paragraphs.len() != 1
-            || (hwp && rows == 2 && cell.vertical_align != ::rhwp::model::table::VerticalAlign::Top)
+            || (hwp && rows > 1 && cell.vertical_align != ::rhwp::model::table::VerticalAlign::Top)
             || (hwp && !cell.raw_list_extra.is_empty() && !(cell.raw_list_extra.len() == 13
                 && cell.raw_list_extra[..4] == cell.width.to_le_bytes()
                 && cell.raw_list_extra[4..].iter().all(|&byte| byte == 0)))
@@ -249,16 +249,25 @@ impl HwpSubdivisionProof {
         {
             return Err(UnsupportedContent);
         }
-        if inserted.0 == 1 {
+        if inserted.0 > 0 {
             let [[left, top, right, bottom]] = self.layout.target_cells.as_slice() else { return Err(UnsupportedContent) };
-            let [first, second] = actual.target_cells.as_slice() else { return Err(UnsupportedContent) };
             // Compare rounded edges, not independently rounded heights. The stored
             // odd unit and layout rounding can put the shared edge one unit off center.
-            if first != &[*left, *top, *right, second[1]]
-                || second != &[*left, first[3], *right, *bottom]
-                || first[3] <= *top || first[3] >= *bottom
-                || ((first[3] - top) - (bottom - second[1])).abs() > 2
-            {
+            if actual.target_cells.len() != usize::from(inserted.0) + 1 {
+                return Err(UnsupportedContent);
+            }
+            let mut edge = *top;
+            let (mut shortest, mut tallest) = (i64::MAX, 0);
+            for [x, y, right_edge, next] in actual.target_cells {
+                if x != *left || right_edge != *right || y != edge || next <= y {
+                    return Err(UnsupportedContent);
+                }
+                let height = next - y;
+                shortest = shortest.min(height);
+                tallest = tallest.max(height);
+                edge = next;
+            }
+            if edge != *bottom || tallest - shortest > 2 {
                 return Err(UnsupportedContent);
             }
         }
@@ -339,4 +348,81 @@ fn hwp_subdivision_layout(
     let mut result = HwpSubdivisionLayout::default();
     visit(&tree.root, address, row, column, inserted, false, &mut result);
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{BodyParagraph, CellParagraph, CellTextRange, NewDocument, PageLength, PageRange, TextPosition};
+
+    #[test]
+    fn vertical_thirds_keep_neighbor_cells_and_round_trip_both_formats() {
+        let mut seed = crate::new_document(NewDocument::default()).unwrap();
+        let at = TextPosition { paragraph: BodyParagraph { section: 0, paragraph: 0 }, byte: 0 };
+        let address = seed.insert_table_with_width(at, 2, 2, PageLength(17001)).unwrap().table;
+        for (row, column, text) in [(0, 0, "한"), (0, 1, "옆"), (1, 0, "아래")] {
+            let paragraph = CellParagraph { table: address, row, column, paragraph: 0 };
+            seed.replace_cell_text(CellTextRange { paragraph, bytes: 0..0 }, text).unwrap();
+        }
+        let section = &mut seed.inner.core.document_mut().sections[0];
+        section.raw_stream = None;
+        let super::super::Control::Table(table) = &mut section.paragraphs[0].controls[address.control] else { panic!() };
+        let height = 9000_u32;
+        for cell in &mut table.cells {
+            if cell.row == 0 { cell.height = height; }
+        }
+        table.cells[0].vertical_align = ::rhwp::model::table::VerticalAlign::Top;
+        table.common.height = table.get_raw_row_heights().iter().sum();
+        if let Some(raw) = table.raw_ctrl_data.get_mut(16..20) {
+            raw.copy_from_slice(&table.common.height.to_le_bytes());
+        }
+
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut doc = crate::open_document(&seed.encode(format).unwrap()).unwrap();
+            let before = doc.encode(format).unwrap();
+            let original = doc.layout(PageRange(0..1)).unwrap();
+            let mut neighbor = body_table(&doc.inner.core, address).unwrap().cells[1].clone();
+            neighbor.row_span = 3;
+            let checkpoint = doc.checkpoint().unwrap();
+            if format == DocumentFormat::Hwp {
+                assert_eq!(doc.subdivide_body_cell(address, 0, 0, 2, 2), Err(EditDocumentError::UnsupportedContent));
+                assert_eq!(doc.encode(format).unwrap(), before);
+                let mut short = crate::open_document(&before).unwrap();
+                let section = &mut short.inner.core.document_mut().sections[0];
+                section.raw_stream = None;
+                let super::super::Control::Table(table) = &mut section.paragraphs[0].controls[address.control] else { panic!() };
+                for cell in &mut table.cells {
+                    if cell.row == 0 { cell.height = 1801; }
+                }
+                table.common.height = table.get_raw_row_heights().iter().sum();
+                if let Some(raw) = table.raw_ctrl_data.get_mut(16..20) {
+                    raw.copy_from_slice(&table.common.height.to_le_bytes());
+                }
+                let input = short.encode(format).unwrap();
+                let mut native = crate::open_document(&input).unwrap();
+                native.inner.core.split_cell_on_grid_native(0, 0, address.control, 0, 0, 3, 1, false).unwrap();
+                let mut guarded = crate::open_document(&input).unwrap();
+                let baseline = guarded.encode(format).unwrap();
+                let layout = guarded.layout(PageRange(0..1)).unwrap();
+                assert_eq!(guarded.subdivide_body_cell(address, 0, 0, 3, 1), Err(EditDocumentError::UnsupportedContent));
+                assert_eq!(guarded.encode(format).unwrap(), baseline);
+                assert_eq!(guarded.layout(PageRange(0..1)).unwrap(), layout);
+            }
+            doc.subdivide_body_cell(address, 0, 0, 3, 1).unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
+            let after = doc.encode(format).unwrap();
+            let saved = crate::open_document(&after).unwrap();
+            let table = body_table(&saved.inner.core, address).unwrap();
+            assert_eq!((table.row_count, table.col_count), (4, 2));
+            assert_eq!(record_digest(&table.cells[table.cell_index_at(0, 1).unwrap()]), record_digest(&neighbor));
+            for row in 0..3 {
+                let cell = &table.cells[table.cell_index_at(row, 0).unwrap()];
+                assert_eq!(cell.height, 3000);
+                assert_eq!(cell.paragraphs[0].text, if row == 0 { "한" } else { "" });
+            }
+            assert_eq!(saved.layout(PageRange(0..1)).unwrap(), doc.layout(PageRange(0..1)).unwrap());
+            doc.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(doc.encode(format).unwrap(), before);
+            assert_eq!(doc.layout(PageRange(0..1)).unwrap(), original);
+        }
+    }
 }

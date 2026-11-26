@@ -189,14 +189,47 @@ fn a001_openai_menu_sends_only_approved_prompt_and_opens_an_approved_new_tab() {
                     assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, DRAFT);
                     assert!(state.preview.borrow().has_unsaved_changes());
                     assert!(state.preview.borrow().file_path().is_none());
-                    assert_eq!(OPENAI_WIRE.take(), Some(replay_port));
-                    assert!(matches!(replay_listener.accept(),
-                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
                     assert!(!state.model_session.has_request() && !state.model_session.has_review());
                     assert_eq!(EDIT_REVIEWS.get(), 1);
                     assert_eq!(std::fs::read(&occupied).unwrap(), b"synthetic occupied destination");
                     assert_eq!(std::fs::read(&input).unwrap(), bytes);
                     println!("a001/{ext}/published-then-target-conflict: same draft tab and revision, no replay or second edit");
+
+                    // An existing file with the approved text does not prove this tab saved it.
+                    let mut foreign_editor = jueony_editor_native::open();
+                    let foreign_blank = foreign_editor.create_document().unwrap();
+                    let foreign = foreign_editor.replace_text(ReplaceText { version: foreign_blank,
+                        range: TextRange { paragraph, bytes: 0..0 }, replacement: DRAFT }).unwrap();
+                    let foreign_bytes = foreign_editor.encode_document(foreign, format).unwrap();
+                    let unverified = scratch.path().join(format!("unverified.{ext}"));
+                    std::fs::write(&unverified, &foreign_bytes).unwrap();
+                    let mut store = WorkspaceStore::open(&workspace_path).unwrap();
+                    let WorkspaceChange::WorkspaceCreated(other) = store.apply(
+                        WorkspaceCommand::CreateWorkspace { name: &format!("합성 복구 업무 {ext}") },
+                    ).unwrap() else { panic!("create recovery workspace") };
+                    for active in [workspace, other, workspace] {
+                        store.apply(WorkspaceCommand::SwitchWorkspace { workspace: active }).unwrap();
+                        assert_eq!(store.state().active_workspace(), Some(active));
+                        assert_eq!(
+                            state.preview.borrow_mut().save_new_file(unverified.clone()),
+                            Err(jueony_editor_native::FileError::TargetExists),
+                        );
+                        unsafe { let _ = SendMessageW(owner, WM_TIMER, Some(WPARAM(id)), None); }
+                        assert_eq!(state.active_document_tab(), draft_tab);
+                        assert_eq!(tab_count(), published_tabs);
+                        let preview = state.preview.borrow();
+                        assert_eq!(preview.document_version(), published);
+                        assert_eq!(preview.text_snapshot().unwrap().text, DRAFT);
+                        assert!(preview.has_unsaved_changes());
+                        assert!(preview.file_path().is_none());
+                        assert!(!state.model_session.has_request() && !state.model_session.has_review());
+                        assert_eq!(EDIT_REVIEWS.get(), 1);
+                        assert_eq!(std::fs::read(&unverified).unwrap(), foreign_bytes);
+                    }
+                    assert_eq!(OPENAI_WIRE.take(), Some(replay_port));
+                    assert!(matches!(replay_listener.accept(),
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
+                    println!("a001/{ext}/unverified-target-retry: same draft after workspace round trip");
 
                     let output = scratch.path().join(format!("draft.{ext}"));
                     let mut preview = state.preview.borrow_mut();

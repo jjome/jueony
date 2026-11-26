@@ -481,6 +481,37 @@ pub(super) mod tests {
         store.save_representative_fonts(Some(&snapshot), changed).unwrap();
     }
 
+    fn synthetic_ttf_declarations(bytes: &[u8]) -> Vec<u8> {
+        use std::io::{Cursor, Read, Write};
+        use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+        let mut source = ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mut output = ZipWriter::new(Cursor::new(Vec::new()));
+        for index in 0..source.len() {
+            let mut entry = source.by_index(index).unwrap();
+            if entry.name() != "Contents/header.xml" {
+                output.raw_copy_file(entry).unwrap();
+                continue;
+            }
+            let mut xml = String::new();
+            entry.read_to_string(&mut xml).unwrap();
+            let tree = roxmltree::Document::parse(&xml).unwrap();
+            let edits: Vec<_> = tree.descendants().filter(|node| node.tag_name().name() == "font")
+                .filter(|node| node.attribute("type") == Some("TTF"))
+                .map(|node| {
+                    let face = node.attribute_node("face").unwrap();
+                    let language = node.parent().unwrap().attribute("lang").unwrap();
+                    (face.range_value(), format!("G113 Synthetic {language} {}", node.attribute("id").unwrap()))
+                }).collect();
+            assert!(!edits.is_empty());
+            for (range, name) in edits.into_iter().rev() {
+                xml.replace_range(range, &name);
+            }
+            output.start_file(entry.name(), SimpleFileOptions::default()).unwrap();
+            output.write_all(xml.as_bytes()).unwrap();
+        }
+        output.finish().unwrap().into_inner()
+    }
+
     #[test]
     fn representative_fonts_win32_preserve_selection_and_round_trip_both_formats() {
         on_test_desktop("RepresentativeFonts", |_| {
@@ -501,12 +532,15 @@ pub(super) mod tests {
             let source = editor.replace_text(ReplaceText {
                 version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "한字あA📝끝",
             }).unwrap();
+            let source_bytes = editor.encode_document(source, DocumentFormat::Hwpx).unwrap();
+            let source_bytes = synthetic_ttf_declarations(&source_bytes);
+            let source = editor.open_document(&source_bytes).unwrap();
             let at = |byte| TextPosition { paragraph, byte };
             let original = editor.body_font_ids_at(source, at(0)).unwrap();
             let desired = std::array::from_fn(|slot| {
                 let declarations = editor.font_declarations(source, slot).unwrap();
                 declarations.iter().find(|(id, name)| *id != original[slot]
-                    && !name.trim().is_empty() && declarations.iter().filter(|(_, other)| other == name).count() == 1)
+                    && name.starts_with("G113 Synthetic ") && declarations.iter().filter(|(_, other)| other == name).count() == 1)
                     .unwrap().0
             });
             let styled = editor.set_body_font_ids(source, TextRange { paragraph, bytes: 0..14 }, desired).unwrap();
@@ -532,10 +566,8 @@ pub(super) mod tests {
             let saved_fonts = store.load_representative_fonts().unwrap().unwrap();
 
             // Rebuild the source after styling, which invalidated its earlier revision.
-            let blank = editor.create_document().unwrap();
-            let source = editor.replace_text(ReplaceText {
-                version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "한字あA📝끝",
-            }).unwrap();
+            let source = editor.open_document(&source_bytes).unwrap();
+            let declarations: [_; 7] = std::array::from_fn(|slot| editor.font_declarations(source, slot).unwrap());
             for (extension, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
                 let path = scratch.path().join(format!("source.{extension}"));
                 let bytes = editor.encode_document(source, format).unwrap();
@@ -566,6 +598,9 @@ pub(super) mod tests {
                 let saved = reopened.open_file(output).unwrap();
                 assert_eq!(reopened.body_font_ids_at(saved, at(0)).unwrap(), desired);
                 assert_eq!(reopened.body_font_ids_at(saved, at(14)).unwrap(), original);
+                for (slot, names) in declarations.iter().enumerate() {
+                    assert_eq!(&reopened.font_declarations(saved, slot).unwrap(), names);
+                }
                 assert_eq!(std::fs::read(path).unwrap(), bytes);
             }
             assert_eq!(store.load_recent_fonts().unwrap(), RecentFonts::default());

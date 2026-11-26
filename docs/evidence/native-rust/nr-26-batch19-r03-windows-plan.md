@@ -61,3 +61,9 @@ N007 양형식 첫 실패는 window_agent_simple_row_wire_test.rs:648:73의 call
 | preserved-before / after / after-optional.json | 252eaf7004763a91fbab08b74702f3d60fc30f21b642e3efd1e1bf029c9f3843 |
 
 기존 15·17·18차 및 원래 19차의 26개 기록 지문은 주 실행 및 추가 실행 후 모두 일치했다. 별도 정규 설치, 한글 2024, 물리 입출력과 운영 계정·모델은 미실행이다.
+
+## 스키마 1 추가 회귀와 통합 범위
+
+같은 `optional-lib.exe`를 SHA-256으로 대조하고 `view_preferences::text_box_view::tests::textbox_paragraph_view_preserves_schema_one_and_rejects_mixed_contexts`를 폐기 프로필에서 정확 실행했다. 1건 통과했다. 로그 `build/nr26/batch19-n014-schema-bfb50fe28c3c4048a4a4c44b1cfdb768/exact.log`의 SHA-256은 `cc06e89efe04af888ee4167991b845eb83b74cca01d56a7743586128b339c88b`다.
+
+글상자 첫 문단 `fd488cdd1`, 왼쪽 빈 열 매크로 `8ecd361d8`, 혼합 응답 거절 시험 `a541f961e`, 시작 실패 복구 `d0db221fe`를 로컬 main에 반영했다. 이 변경들의 제품·시험 파일은 고정 검수 후보와 같다. 표 병합과 셀 단축키는 추가 검증 중이다.

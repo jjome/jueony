@@ -1104,6 +1104,16 @@ impl DocumentEngine for RhwpWrap {
         Ok((inserted.inserted_column, dimensions))
     }
 
+    fn page_number_placement(&self, document: &Document) -> Result<Option<rhwp_wrap::PageNumberPlacement>, DocumentError> {
+        document.page_number_placement().map_err(edit_error)
+    }
+
+    fn set_page_number_placement(&self, document: &mut Document, anchor: Paragraph,
+        previous: Option<rhwp_wrap::PageNumberPlacement>, position: rhwp_wrap::PageNumberLocation,
+    ) -> Result<bool, DocumentError> {
+        document.set_page_number_placement(body_paragraph(anchor), previous, position).map_err(edit_error)
+    }
+
     fn section_line_numbers(&self, document: &Document, section: usize) -> Result<crate::SectionLineNumbers, DocumentError> {
         document.section_line_numbers(section).map_err(page_setup_error)
     }

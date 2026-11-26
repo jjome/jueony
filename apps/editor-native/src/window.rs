@@ -827,6 +827,7 @@ impl WindowState {
             MenuCommand::SectionRangePageSetup => self.run_file_command(hwnd, FileCommand::SectionRangePageSetup),
             MenuCommand::AllSectionsPageSetup => self.run_file_command(hwnd, FileCommand::AllSectionsPageSetup),
             MenuCommand::SectionPageBorderPolicy => self.run_file_command(hwnd, FileCommand::SectionPageBorderPolicy),
+            MenuCommand::PageNumberPlacement => self.change_page_number_placement(hwnd),
             MenuCommand::SectionLineNumbers => self.run_file_command(hwnd, FileCommand::SectionLineNumbers),
 
             MenuCommand::SectionDefaultTabs => self.change_section_tabs(hwnd),
@@ -7482,6 +7483,9 @@ mod tests {
         }
     }
 }
+
+#[path = "window_page_number_position.rs"]
+mod window_page_number_position;
 
 #[path = "window_line_numbers.rs"]
 mod window_line_numbers;

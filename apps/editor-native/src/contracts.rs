@@ -973,6 +973,16 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn page_number_placement(&self, _: &Self::Document) -> Result<Option<rhwp_wrap::PageNumberPlacement>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_page_number_placement(&self, _: &mut Self::Document, _: Paragraph,
+        _: Option<rhwp_wrap::PageNumberPlacement>, _: rhwp_wrap::PageNumberLocation,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn section_line_numbers(&self, document: &Self::Document, section: usize) -> Result<crate::SectionLineNumbers, DocumentError>;
 
     fn section_page_border_policy(&self, document: &Self::Document, section: usize) -> Result<crate::SectionPageBorderPolicy, DocumentError>;

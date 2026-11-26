@@ -594,6 +594,33 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn current_page_number_placement(
+        &self,
+    ) -> Result<(DocumentVersion, TextPosition, Option<rhwp_wrap::PageNumberPlacement>), DocumentError> {
+        let (version, caret) = self.agent_body_insert_position().map_err(|_| DocumentError::Unsupported)?;
+        self.editor.check_document_edit_policy(version)?;
+        let current = self.editor.page_number_placement(version)?;
+        if current.is_none() && self.preferred_format() == DocumentFormat::Hwpx {
+            return Err(DocumentError::Unsupported);
+        }
+        Ok((version, caret, current))
+    }
+
+    pub(crate) fn apply_page_number_placement(&mut self,
+        expected: (DocumentVersion, TextPosition, Option<rhwp_wrap::PageNumberPlacement>),
+        location: rhwp_wrap::PageNumberLocation,
+    ) -> Result<(), DocumentError> {
+        if self.current_page_number_placement()? != expected {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, caret, previous) = expected;
+        let updated = self.editor.set_page_number_placement(version, caret.paragraph, previous, location)?;
+        if updated != version {
+            self.refresh_formatted_body(updated);
+        }
+        Ok(())
+    }
+
     pub(crate) fn current_section_line_numbers(
         &self,
     ) -> Result<(DocumentVersion, usize, jueony_editor_native::SectionLineNumbers), DocumentError> {

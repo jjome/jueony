@@ -2038,6 +2038,23 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.section_page_border_policy(&document.document, section)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn page_number_placement(&self, document: &EngineDocument<E>)
+        -> Result<Option<rhwp_wrap::PageNumberPlacement>, DocumentError>
+    {
+        self.engine.page_number_placement(&document.document)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn set_page_number_placement(&self, document: &mut EngineDocument<E>, version: DocumentVersion,
+        anchor: Paragraph, previous: Option<rhwp_wrap::PageNumberPlacement>, position: rhwp_wrap::PageNumberLocation,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version { return Err(DocumentError::StaleVersion); }
+        self.record_optional_change(document, |engine, document| {
+            engine.set_page_number_placement(document, anchor, previous, position).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn set_section_line_numbers(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, settings: crate::SectionLineNumbers,
     ) -> Result<DocumentVersion, DocumentError> {

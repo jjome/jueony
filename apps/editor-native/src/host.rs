@@ -1701,6 +1701,21 @@ impl Host {
         self.editing.section_default_tab_spacing(self.current_document(version)?, section)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn page_number_placement(&self, version: DocumentVersion)
+        -> Result<Option<rhwp_wrap::PageNumberPlacement>, DocumentError>
+    {
+        self.editing.page_number_placement(self.current_document(version)?)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn set_page_number_placement(&mut self, version: DocumentVersion, anchor: Paragraph,
+        previous: Option<rhwp_wrap::PageNumberPlacement>, position: rhwp_wrap::PageNumberLocation,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_page_number_placement(document, version, anchor, previous, position)
+    }
+
     pub(crate) fn set_section_line_numbers(
         &mut self, version: DocumentVersion, section: usize, settings: crate::SectionLineNumbers,
     ) -> Result<DocumentVersion, DocumentError> {

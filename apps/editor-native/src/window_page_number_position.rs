@@ -1,0 +1,224 @@
+use super::{HWND, WindowState};
+use rhwp_wrap::PageNumberLocation::{BottomCenter, TopCenter};
+
+impl WindowState {
+    pub(super) fn change_page_number_placement(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let captured = self.preview.borrow().current_page_number_placement();
+        let Ok(captured) = captured else {
+            return self.set_notice(hwnd, "편집 가능한 한 쪽 일반 본문에서 쪽 번호 위치를 설정하세요. HWPX는 기존 번호만 변경할 수 있습니다.");
+        };
+        let Some(scope) = self.capture_formatting_target(hwnd) else { return };
+        let (current, initial) = match captured.2.map(|placement| placement.location) {
+            None => ("없음", ""),
+            Some(TopCenter) => ("위 가운데", "1"),
+            Some(BottomCenter) => ("아래 가운데", "2"),
+        };
+        let label = format!("현재 위치: {current} · 위 가운데: 1 · 아래 가운데: 2");
+        self.file_prompt.set(true);
+        let input = crate::story_dialog::edit_single_line(hwnd, "쪽 번호 위치", &label, initial);
+        self.file_prompt.set(false);
+        let input = match input {
+            Ok(Some(input)) => input,
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, "쪽 번호 위치 창을 열 수 없습니다."),
+        };
+        let position = match input.trim() {
+            "1" => TopCenter,
+            "2" => BottomCenter,
+            _ => return self.set_notice(hwnd, "위 가운데는 1, 아래 가운데는 2를 입력하세요."),
+        };
+        if self.tsf_is_composing() { return; }
+        self.run_formatting_edit(hwnd, scope, |preview| {
+            if preview.apply_page_number_placement(captured, position).is_err() {
+                preview.show_notice("현재 문서에 쪽 번호 위치를 안전하게 적용할 수 없습니다.");
+            }
+        });
+    }
+}
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+mod tests {
+    use super::*;
+    use crate::profile_directory::{MACRO_TEST_PROFILE, ProfileArea, ProfileDirectory};
+    use crate::window::{MenuCommand, Window, window_tabs_test::{drive_single_line_dialog, on_test_desktop}};
+    use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
+    use rhwp_wrap::{BodyParagraph, DocumentEdit, DocumentFormat, NewDocument, PageRange, TextRange};
+    use std::{cell::RefCell, path::{Path, PathBuf}};
+    use windows::Win32::Foundation::{HANDLE, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GWLP_USERDATA, GetWindowLongPtrW, SW_SHOWNOACTIVATE, SendMessageW, ShowWindow, WM_COMMAND,
+    };
+
+    const TITLE: &str = "쪽 번호 위치";
+    const FIRST: BodyParagraph = BodyParagraph { section: 0, paragraph: 0 };
+
+    thread_local! {
+        static CHANGE: RefCell<Option<(&'static str, PathBuf)>> = const { RefCell::new(None) };
+    }
+
+    fn command(hwnd: HWND, command: MenuCommand) {
+        unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None); }
+    }
+
+    fn set_protection(workspace_path: &Path, protected: bool) {
+        let store = WorkspaceStore::open(workspace_path).unwrap();
+        let id = store.state().active_workspace().unwrap();
+        let root = store.state().workspace(id).unwrap().work_root().unwrap();
+        WorkspaceMutations::for_workspace(root, workspace_path, id).unwrap()
+            .protect_directory(&FolderRelativePath::root(), protected).unwrap();
+    }
+
+    fn change_during_dialog(hwnd: HWND) {
+        let (case, path) = CHANGE.take().unwrap();
+        let state = unsafe { &*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState) };
+        assert!(state.file_prompt.get());
+        match case {
+            "file" => {
+                let previous = path.with_extension("displaced");
+                std::fs::rename(&path, &previous).unwrap();
+                std::fs::copy(previous, path).unwrap();
+            }
+            "tab" => assert!(state.create_document_tab(hwnd, None)),
+            "workspace" => {
+                let mut store = WorkspaceStore::open(&path).unwrap();
+                let id = store.state().active_workspace().unwrap();
+                let name = format!("변경한 합성 업무 {}", store.state().revision());
+                store.apply(WorkspaceCommand::RenameWorkspace { workspace: id, name: &name }).unwrap();
+            }
+            "protect" => set_protection(&path, true),
+            "ime" => {
+                assert!(state.tsf.borrow().as_ref().unwrap().set_test_composition(true));
+                assert!(state.tsf_is_composing());
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn fixture(format: DocumentFormat, numbered: bool) -> Vec<u8> {
+        if format == DocumentFormat::Hwpx && numbered {
+            return include_bytes!("../tests/fixtures/n021-numbered.hwpx").to_vec();
+        }
+        let mut seed = rhwp_wrap::new_document(NewDocument::default()).unwrap();
+        seed.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: FIRST, bytes: 0..0 },
+            replacement: "쪽 번호와 별도인 원문" }).unwrap();
+        if numbered {
+            let mut hwp = rhwp_wrap::open_document(&seed.encode(DocumentFormat::Hwp).unwrap()).unwrap();
+            assert!(hwp.set_page_number_placement(FIRST, None, TopCenter).unwrap());
+            return hwp.encode(format).unwrap();
+        }
+        seed.encode(format).unwrap()
+    }
+
+    #[test]
+    fn n021_menu_revalidates_and_saves_hwp_and_hwpx() {
+        on_test_desktop("N021PageNumber", |desktop| {
+            windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+            assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut std::ffi::c_void)) }.as_bool());
+            let scratch = tempfile::tempdir().unwrap();
+            MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+            let profile = ProfileDirectory::for_current_user(ProfileArea::ViewPreferences).unwrap();
+            let workspace_path = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+            let root = scratch.path().join("work");
+            std::fs::create_dir(&root).unwrap();
+            let mut store = WorkspaceStore::open(&workspace_path).unwrap();
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무" }).unwrap();
+            store.set_work_root(store.state().active_workspace().unwrap(), Some(&root)).unwrap();
+            let window = Window::create().unwrap();
+            let (hwnd, state) = (window.hwnd, &window.state);
+            state.load_view_profile(profile);
+            state.enable_document_tabs(hwnd).unwrap();
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+            let menu = MenuCommand::PageNumberPlacement;
+            assert_eq!(menu as usize, 1822);
+
+            for (format, ext, numbered) in [
+                (DocumentFormat::Hwp, "hwp", false), (DocumentFormat::Hwp, "hwp", true),
+                (DocumentFormat::Hwpx, "hwpx", true),
+            ] {
+                let original = fixture(format, numbered);
+                for case in ["cancel", "date-input", "file", "tab", "workspace", "protect", "apply"] {
+                    let path = root.join(format!("{numbered}-{case}.{ext}"));
+                    std::fs::write(&path, &original).unwrap();
+                    assert!(state.create_document_tab(hwnd, Some(path.clone())));
+                    let before = state.preview.borrow().current_page_number_placement().unwrap();
+                    assert_eq!(before.2.map(|placement| placement.location), numbered.then_some(TopCenter));
+                    let callback = if matches!(case, "file" | "tab" | "workspace" | "protect") {
+                        CHANGE.replace(Some((case, if matches!(case, "workspace" | "protect") {
+                            workspace_path.clone()
+                        } else { path.clone() })));
+                        Some(change_during_dialog as fn(HWND))
+                    } else { None };
+                    let input = match case {
+                        "cancel" => None,
+                        "date-input" => Some("2026-11-26"),
+                        _ => Some("2"),
+                    };
+                    drive_single_line_dialog(&window, menu, TITLE, input, callback);
+                    assert!(CHANGE.take().is_none());
+                    if case == "tab" { state.cycle_document_tab(hwnd, true); }
+                    if case == "protect" { set_protection(&workspace_path, false); }
+                    if case != "apply" {
+                        assert_eq!(state.preview.borrow().current_page_number_placement().unwrap(), before);
+                        command(hwnd, MenuCommand::Undo);
+                        assert_eq!(state.preview.borrow().current_page_number_placement().unwrap(), before);
+                    } else {
+                        let preview = state.preview.borrow();
+                        let after = preview.current_page_number_placement().unwrap();
+                        assert_eq!(after.0.revision, before.0.revision + 1);
+                        assert_eq!(after.2.unwrap().location, BottomCenter);
+                        assert!(preview.page().unwrap().text.iter().any(|run| run.text == "- 1 -"));
+                        drop(preview);
+                        for (label, location) in [
+                            ("applied", Some(BottomCenter)), ("undo", numbered.then_some(TopCenter)), ("redo", Some(BottomCenter)),
+                        ] {
+                            if label == "undo" { command(hwnd, MenuCommand::Undo); }
+                            if label == "redo" { command(hwnd, MenuCommand::Redo); }
+                            let output = scratch.path().join(format!("{numbered}-{label}.{ext}"));
+                            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                            let reopened = rhwp_wrap::open_document(&std::fs::read(output).unwrap()).unwrap();
+                            assert_eq!(reopened.page_number_placement().unwrap().map(|placement| placement.location), location);
+                            assert_eq!(reopened.paragraph_text(FIRST), Ok("쪽 번호와 별도인 원문"));
+                            let layout = reopened.layout(PageRange(0..1)).unwrap();
+                            let page = &layout.pages[0];
+                            let number = page.text.iter().find(|run| run.text == "- 1 -");
+                            match location {
+                                None => assert!(number.is_none()),
+                                Some(TopCenter) => assert!(number.unwrap().bounds.y < page.size.height / 4.0),
+                                Some(BottomCenter) => assert!(number.unwrap().bounds.y > page.size.height * 0.75),
+                            }
+                        }
+                    }
+                    assert_eq!(std::fs::read(path).unwrap(), original);
+                }
+            }
+
+            let path = root.join("first.hwpx");
+            std::fs::write(&path, fixture(DocumentFormat::Hwpx, false)).unwrap();
+            assert!(state.create_document_tab(hwnd, Some(path)));
+            let before = state.preview.borrow().document_version();
+            command(hwnd, menu);
+            assert_eq!(state.preview.borrow().document_version(), before);
+            assert!(state.preview.borrow().current_page_number_placement().is_err());
+
+            let path = root.join("composition.hwp");
+            std::fs::write(&path, fixture(DocumentFormat::Hwp, false)).unwrap();
+            assert!(state.create_document_tab(hwnd, Some(path)));
+            state.attach_tsf(hwnd);
+            let before = state.preview.borrow().document_version();
+            assert!(state.tsf.borrow().as_ref().unwrap().set_test_composition(true));
+            assert!(state.tsf_is_composing());
+            command(hwnd, menu);
+            assert_eq!(state.preview.borrow().document_version(), before);
+            let _ = state.tsf.borrow().as_ref().unwrap().set_test_composition(false);
+            CHANGE.replace(Some(("ime", PathBuf::new())));
+            drive_single_line_dialog(&window, menu, TITLE, Some("1"), Some(change_during_dialog));
+            assert!(CHANGE.take().is_none());
+            assert_eq!(state.preview.borrow().document_version(), before);
+            let _ = state.tsf.borrow().as_ref().unwrap().set_test_composition(false);
+            MACRO_TEST_PROFILE.take();
+        });
+    }
+}

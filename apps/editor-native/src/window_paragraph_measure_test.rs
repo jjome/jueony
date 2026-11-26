@@ -180,6 +180,8 @@ fn g021_paragraph_measure_keys_roundtrip_and_preserve_input_target() {
             }
             assert!(state.preview.borrow().has_body_span());
             let span_before = version();
+            let fragments_before = state.preview.borrow().body_span_fragments().into_owned();
+            assert!(fragments_before.len() >= 2);
             let assert_pair = |name, delta| {
                 let path = scratch.path().join(format!("pair-{name}.{ext}"));
                 state.preview.borrow_mut().save_new_file(path.clone()).unwrap();
@@ -196,6 +198,19 @@ fn g021_paragraph_measure_keys_roundtrip_and_preserve_input_target() {
             assert!(chord(hwnd, VK_F7.0, false, false, false, true));
             assert_eq!(version().revision, span_before.revision + 1);
             assert!(state.preview.borrow().has_body_span());
+            {
+                let preview = state.preview.borrow();
+                let fragments = preview.body_span_fragments();
+                assert_eq!(fragments.len(), fragments_before.len());
+                let page = preview.page().unwrap().index;
+                for (after, before) in fragments.iter().zip(&fragments_before) {
+                    assert_eq!(after.page_index, page);
+                    assert_eq!(after.utf16, before.utf16);
+                    assert!(after.bounds.x > before.bounds.x && after.bounds.y.is_finite());
+                    assert!(after.bounds.width > 0.0 && after.bounds.height > 0.0);
+                }
+                assert_eq!(preview.text_snapshot().unwrap().caret, "한🙂".len());
+            }
             assert_pair("applied", 200);
             send_command(hwnd, MenuCommand::Undo);
             assert_pair("undo", 0);

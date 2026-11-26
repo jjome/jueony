@@ -3802,6 +3802,7 @@ impl Preview {
         if self.has_body_span() && left != 0 && left == right && indent == 0
             && self.cell_focus.is_none() && !self.cell_view_active()
         {
+            let anchor = self.selection.anchor().unwrap_or(self.caret);
             let result = (|| {
                 let span = self.selection.span(self.caret).map_err(|_| DocumentError::InvalidRange)?
                     .ok_or(DocumentError::InvalidRange)?;
@@ -3823,7 +3824,16 @@ impl Preview {
                 self.editor.set_adjacent_paragraph_geometries(self.version, first, geometries)
             })();
             match result {
-                Ok(version) if version != self.version => self.refresh_formatted_body(version),
+                Ok(version) if version != self.version => {
+                    self.refresh_formatted_body(version);
+                    if self.set_body_selection(self.caret, anchor, true).is_none()
+                        || self.body_span_fragments().is_empty()
+                    {
+                        self.selection.clear();
+                        self.body_span_overlay = None;
+                        self.show_notice("여백을 바꿨지만 문단 선택 위치를 다시 표시할 수 없습니다.");
+                    }
+                }
                 Ok(_) => self.show_notice("현재 문단의 위치가 조절 한계에 있습니다."),
                 Err(_) => self.show_notice("선택한 문단의 여백을 함께 바꿀 수 없습니다."),
             }

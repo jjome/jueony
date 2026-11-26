@@ -4937,11 +4937,24 @@ impl WindowState {
     }
 
     fn open_file(&self, hwnd: HWND) {
-        let path = match file_dialog::open_document(hwnd) {
+        self.open_file_with_picker(hwnd, file_dialog::open_document);
+    }
+
+    fn open_file_with_picker(
+        &self, hwnd: HWND,
+        select: impl FnOnce(HWND) -> std::result::Result<Option<PathBuf>, file_dialog::FileDialogError>,
+    ) {
+        let tab = self.active_document_tab();
+        let version = self.preview.borrow().document_version();
+        let path = match select(hwnd) {
             Ok(Some(path)) => path,
             Ok(None) => return,
             Err(error) => return show_file_error(hwnd, &error.to_string()),
         };
+        if self.active_document_tab() != tab || !self.preview.borrow().is_current_version(version) {
+            self.set_notice(hwnd, "파일 선택 중 현재 문서가 바뀌었습니다. 파일을 다시 선택하세요.");
+            return;
+        }
         use jueony_editor_native::PreparedFileOpen;
         let prepared = self.preview.borrow().prepare_file_open(path);
         match prepared {

@@ -418,6 +418,43 @@ fn failed_first_frame_allows_startup_retry_with_the_same_profile() {
 }
 
 #[test]
+fn open_picker_result_is_rejected_after_the_target_changes() {
+    on_worker_desktop("open_picker_result_is_rejected_after_the_target_changes", || {
+        let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let selected = scratch.path().join("selected.hwpx");
+        let bytes = include_bytes!("../tests/fixtures/narrow-table.hwpx");
+        std::fs::write(&selected, bytes).unwrap();
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(hwnd).unwrap();
+        let first = state.active_document_tab();
+        let original = state.preview.borrow().document_version();
+
+        state.open_file_with_picker(hwnd, |_| {
+            state.preview.borrow_mut().new_document_with_defaults(Default::default()).unwrap();
+            Ok(Some(selected.clone()))
+        });
+        assert_eq!(state.active_document_tab(), first);
+        assert_ne!(state.preview.borrow().document_version().document, original.document);
+        assert!(state.preview.borrow().file_path().is_none());
+
+        state.open_file_with_picker(hwnd, |_| {
+            assert!(state.create_document_tab(hwnd, None));
+            Ok(Some(selected.clone()))
+        });
+        assert_ne!(state.active_document_tab(), first);
+        assert!(state.preview.borrow().file_path().is_none());
+
+        state.open_file_with_picker(hwnd, |_| Ok(Some(selected.clone())));
+        assert_eq!(state.preview.borrow().file_path(), Some(selected.as_path()));
+        assert_eq!(std::fs::read(selected).unwrap(), bytes);
+        crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+    });
+}
+
+#[test]
 fn partial_window_startup_releases_owned_menu_without_posting_quit() {
     use windows::Win32::UI::WindowsAndMessaging::{IsMenu, WM_QUIT};
 

@@ -1999,6 +1999,13 @@ impl Document {
         self.inner.delete_empty_first_title_row(table, row)
     }
 
+    /// Delete only the last blank heading when another repeated heading remains.
+    /// The one-page flat grid and same-format readback must preserve all surviving cells.
+    pub fn delete_empty_last_title_row(&mut self, table: TableAddress, row: u16) -> Result<(u16, u16), EditDocumentError> {
+        self.inner.delete_empty_last_title_row(table, row)
+    }
+
+
     /// Deletes a provably empty column before the rightmost column of a flat body table.
     pub fn delete_empty_table_column(&mut self, table: TableAddress, column: u16) -> Result<(u16, u16), EditDocumentError> {
         self.inner.delete_empty_table_column(table, column)

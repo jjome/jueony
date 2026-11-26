@@ -97,3 +97,55 @@ fn first_title_control_deletes_and_restores_in_the_same_formats() {
         println!("{format:?}: first-title control dropped exactly one row and restored original bytes");
     }
 }
+
+#[test]
+fn last_blank_repeated_title_removes_only_its_own_band_and_restores() {
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let (mut document, table) = fixture(format, 1);
+        let original = document.encode(format).unwrap();
+        let checkpoint = document.checkpoint().unwrap();
+        let before = document.project_table_cells(PageRange(0..1)).unwrap();
+        let removed_height = before[0].cells.iter().find(|cell| cell.rows.start == 1).unwrap().bounds.height;
+        assert_eq!(document.delete_empty_last_title_row(table, 0), Err(EditDocumentError::UnsupportedContent));
+        assert_eq!(document.delete_empty_last_title_row(table, 2), Err(EditDocumentError::UnsupportedContent));
+        assert_eq!(document.encode(format).unwrap(), original);
+
+        assert_eq!(document.delete_empty_last_title_row(table, 1), Ok((3, 2)), "{format:?}");
+        let edited = document.encode(format).unwrap();
+        let redo = document.checkpoint().unwrap();
+        let reopened = open_document(&edited).unwrap();
+        assert_eq!(reopened.table_pagination(table).unwrap(), TablePagination {
+            page_break: TablePageBreak::Row, header_rows: 1, repeat_header: true,
+        });
+        let layout = reopened.layout(PageRange(0..1)).unwrap();
+        assert_eq!(layout.total_pages, 1);
+        assert_eq!(layout, document.layout(PageRange(0..1)).unwrap());
+        let after = reopened.project_table_cells(PageRange(0..1)).unwrap();
+        assert_eq!(after[0].cells.len(), 6);
+        for cell in &after[0].cells {
+            let old_row = cell.rows.start + u32::from(cell.rows.start > 0);
+            let old = before[0].cells.iter().find(|old| old.rows.start == old_row && old.columns == cell.columns).unwrap();
+            let expected_y = if old_row > 1 { old.bounds.y - removed_height } else { old.bounds.y };
+            let near = |a: f64, b: f64| (a - b).abs() < 0.02;
+            assert!(near(cell.bounds.x, old.bounds.x) && near(cell.bounds.y, expected_y)
+                && near(cell.bounds.width, old.bounds.width) && near(cell.bounds.height, old.bounds.height));
+        }
+        for (row, values) in [["제목🙂", "가"], ["첫 본문", "다"], ["다음 본문", "라"]].into_iter().enumerate() {
+            for (col, text) in values.into_iter().enumerate() {
+                assert_eq!(reopened.cell_paragraph_text(cell(table, row as u16, col as u16)), Ok(text));
+            }
+        }
+        assert_eq!(document.delete_empty_last_title_row(table, 0), Err(EditDocumentError::UnsupportedContent));
+        assert_eq!(document.encode(format).unwrap(), edited);
+        document.restore_checkpoint(&checkpoint).unwrap();
+        assert_eq!(document.encode(format).unwrap(), original);
+        document.restore_checkpoint(&redo).unwrap();
+        assert_eq!(document.encode(format).unwrap(), edited);
+
+        let (mut nonempty, table) = fixture(format, 0);
+        let raw = nonempty.encode(format).unwrap();
+        assert_eq!(nonempty.delete_empty_last_title_row(table, 1), Err(EditDocumentError::UnsupportedContent));
+        assert_eq!(nonempty.encode(format).unwrap(), raw);
+        println!("{format:?}: only the last empty title band was removed; cells, page, and checkpoints verified");
+    }
+}

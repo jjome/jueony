@@ -162,7 +162,6 @@ impl EngineDocument {
     pub(crate) fn delete_empty_first_title_row(
         &mut self, address: TableAddress, index: u16,
     ) -> Result<(u16, u16), EditDocumentError> {
-        use ::rhwp::model::{paragraph::ColumnBreakType, style::HeadType};
         use EditDocumentError::{InvalidRange, UnsupportedContent};
         let table = body_table(&self.core, address).ok_or(InvalidRange)?;
         if index != 0 || self.core.page_count() != 1 || (table.row_count, table.col_count) != (4, 2)
@@ -172,21 +171,94 @@ impl EngineDocument {
         {
             return Err(UnsupportedContent);
         }
-        let shapes = &self.core.document().doc_info.para_shapes;
-        for cell in &table.cells[..2] {
-            let [paragraph] = cell.paragraphs.as_slice() else { return Err(UnsupportedContent) };
-            if cell.row != 0 || !paragraph.text.is_empty() || paragraph.char_count > 1 || paragraph.control_mask != 0
-                || !paragraph.ctrl_data_records.is_empty() || !paragraph.tab_extended.is_empty()
-                || paragraph.numbering_restart.is_some() || paragraph.page_break_synthesized
-                || paragraph.column_type != ColumnBreakType::None || paragraph.layout_only_fill_lines != 0
-                || paragraph.line_segs.len() > 1 || paragraph.line_segs.iter().any(|line| line.text_start != 0)
-                || !shapes.get(usize::from(paragraph.para_shape_id)).is_some_and(|shape| shape.head_type == HeadType::None)
-            {
-                return Err(UnsupportedContent);
-            }
+        if table.cells[..2].iter().any(|cell| cell.row != 0 || !self.is_empty_title_cell(cell)) {
+            return Err(UnsupportedContent);
         }
         self.delete_table_strip_checked(address, index, true, Some((0, 1)))
     }
+
+    pub(crate) fn delete_empty_last_title_row(
+        &mut self, address: TableAddress, index: u16,
+    ) -> Result<(u16, u16), EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
+        let format = self.opened_format.ok_or(UnsupportedContent)?;
+        let document = self.core.document();
+        let table = body_table(&self.core, address).ok_or(InvalidRange)?;
+        let headings = self.table_pagination(address).map_err(|_| UnsupportedContent)?.header_rows;
+        if headings < 2 || headings >= table.row_count || index != headings - 1
+            || self.core.page_count() != 1 || document.sections.len() != 1
+            || !simple_table_anchor(&self.core, address) || !supports_repeated_flat_grid(table)
+            || table.cells.iter().any(|cell| cell.editable_in_form() || cell.is_header != (cell.row < headings))
+        {
+            return Err(UnsupportedContent);
+        }
+        let columns = table.col_count;
+        let first = usize::from(index) * usize::from(columns);
+        let through = first + usize::from(columns);
+        if !table.cells[first..through].iter().all(|cell| self.is_empty_title_cell(cell)) {
+            return Err(UnsupportedContent);
+        }
+        let heights = table.get_raw_row_heights();
+        let raw_height = heights.iter().copied().map(u64::from).sum::<u64>();
+        let outer_height = u64::from(table.common.height);
+        // Allow exact proportional stretch only. Rounding and assigning a
+        // remainder to a different row could change the surviving bands.
+        if raw_height == 0 || heights.iter().any(|&height| u64::from(height) * outer_height % raw_height != 0) {
+            return Err(UnsupportedContent);
+        }
+        let removed_height = u64::from(heights[usize::from(index)]) * outer_height / raw_height;
+        let new_height = u32::try_from(outer_height - removed_height).map_err(|_| UnsupportedContent)?;
+        let rows = table.row_count - 1;
+        let before = flat_title_bands(&self.core, address, table.row_count, columns)?;
+        let mut expected = table.clone();
+        expected.delete_row(index).map_err(|_| EditFailed)?;
+        if expected.row_count != rows || expected.col_count != columns || expected.common.height != new_height
+            || expected.get_raw_row_heights().into_iter().ne(heights.into_iter().enumerate()
+                .filter_map(|(row, height)| (row != usize::from(index)).then_some(height)))
+            || table_metadata(&expected) != table_metadata(table)
+            || expected.cells.len() != table.cells.len() - usize::from(columns)
+        {
+            return Err(UnsupportedContent);
+        }
+        for (old, new) in table.cells[..first].iter().chain(&table.cells[through..]).zip(&expected.cells) {
+            let mut shifted = old.clone();
+            if shifted.row > index { shifted.row -= 1; }
+            if record_digest(&shifted) != record_digest(new) {
+                return Err(UnsupportedContent);
+            }
+        }
+        self.apply_table_geometry(address, expected, |_| false, |core| {
+            let anchor = address.anchor;
+            core.delete_table_row_native(anchor.section, anchor.paragraph, address.control, index)
+                .map_err(|_| EditFailed)?;
+            if core.page_count() != 1 {
+                return Err(UnsupportedContent);
+            }
+            let after = flat_title_bands(core, address, rows, columns)?;
+            verify_removed_title_bands(&before, &after, first..through)?;
+            match format {
+                crate::DocumentFormat::Hwp => {
+                    let saved = reopen_hwp_table_geometry(core, address, false)?;
+                    verify_split_page(core, &saved)
+                }
+                crate::DocumentFormat::Hwpx => verify_hwpx_table_geometry(core, &[address], false),
+            }
+        })?;
+        Ok((rows, columns))
+    }
+
+    fn is_empty_title_cell(&self, cell: &Cell) -> bool {
+        use ::rhwp::model::{paragraph::ColumnBreakType, style::HeadType};
+        let [paragraph] = cell.paragraphs.as_slice() else { return false };
+        paragraph.text.is_empty() && paragraph.char_count <= 1 && paragraph.control_mask == 0
+            && paragraph.ctrl_data_records.is_empty() && paragraph.tab_extended.is_empty()
+            && paragraph.numbering_restart.is_none() && !paragraph.page_break_synthesized
+            && paragraph.column_type == ColumnBreakType::None && paragraph.layout_only_fill_lines == 0
+            && paragraph.line_segs.len() <= 1 && paragraph.line_segs.iter().all(|line| line.text_start == 0)
+            && self.core.document().doc_info.para_shapes.get(usize::from(paragraph.para_shape_id))
+                .is_some_and(|shape| shape.head_type == HeadType::None)
+    }
+
 
     pub(crate) fn delete_empty_table_row(
         &mut self, address: TableAddress, index: u16,
@@ -682,7 +754,7 @@ impl EngineDocument {
         let template = index.min(old_table.row_count - 1);
         let append = index == old_table.row_count;
         let format = self.opened_format;
-        let title_layout = leading_title.then(|| flat_title_bands(&self.core, address, 4))
+        let title_layout = leading_title.then(|| flat_title_bands(&self.core, address, 4, 2))
             .transpose().map_err(|_| TableStructureError::UnsupportedContent)?;
         self.atomic_edit(|core| {
             core.insert_table_row_native(section_index, address.anchor.paragraph, address.control, template, append)
@@ -706,7 +778,7 @@ impl EngineDocument {
                 if table.cells.iter().enumerate().any(|(index, cell)| cell.is_header != (index < 6)) {
                     return Err(EditDocumentError::UnsupportedContent);
                 }
-                let (after, new_bands) = flat_title_bands(core, address, 5)?;
+                let (after, new_bands) = flat_title_bands(core, address, 5, 2)?;
                 let added = old_bands[0];
                 let same = |a: f64, b: f64| (a - b).abs() < 0.02;
                 if !same_table_origin_and_width(*before, after)
@@ -744,9 +816,9 @@ impl EngineDocument {
     }
 }
 
-fn flat_title_bands(core: &DocumentCore, address: TableAddress, rows: u16) -> Result<(Rect, Vec<Rect>), EditDocumentError> {
+fn flat_title_bands(core: &DocumentCore, address: TableAddress, rows: u16, columns: u16) -> Result<(Rect, Vec<Rect>), EditDocumentError> {
     let tree = core.build_page_render_tree(0).map_err(|_| EditDocumentError::EditFailed)?;
-    let fragment = complete_table_fragment(&tree.root, address, rows, 2)
+    let fragment = complete_table_fragment(&tree.root, address, rows, columns)
         .ok().flatten().ok_or(EditDocumentError::UnsupportedContent)?;
     let bands = fragment.children.iter().filter_map(|node| match node.node_type {
         RenderNodeType::TableCell(_) => Some(page_rect(node.bbox)),
@@ -754,6 +826,34 @@ fn flat_title_bands(core: &DocumentCore, address: TableAddress, rows: u16) -> Re
     }).collect();
     Ok((page_rect(fragment.bbox), bands))
 }
+
+fn verify_removed_title_bands(
+    before: &(Rect, Vec<Rect>), after: &(Rect, Vec<Rect>), removed: std::ops::Range<usize>,
+) -> Result<(), EditDocumentError> {
+    use EditDocumentError::UnsupportedContent;
+    let same = |a: f64, b: f64| (a - b).abs() < 0.02;
+    let (outer_before, cells_before) = before;
+    let (outer_after, cells_after) = after;
+    let band = cells_before.get(removed.clone()).ok_or(UnsupportedContent)?;
+    let removed_height = band.first().ok_or(UnsupportedContent)?.height;
+    if removed_height <= 0.0 || band.iter().any(|cell| !same(cell.height, removed_height))
+        || !same_table_origin_and_width(*outer_before, *outer_after)
+        || !same(outer_before.height - removed_height, outer_after.height)
+        || cells_before.len() - removed.len() != cells_after.len()
+    {
+        return Err(UnsupportedContent);
+    }
+    for (index, new) in cells_after.iter().enumerate() {
+        let shifted = index >= removed.start;
+        let old = cells_before[index + if shifted { removed.len() } else { 0 }];
+        let y = if shifted { old.y - removed_height } else { old.y };
+        if !same(old.x, new.x) || !same(y, new.y) || !same(old.width, new.width) || !same(old.height, new.height) {
+            return Err(UnsupportedContent);
+        }
+    }
+    Ok(())
+}
+
 
 pub(super) fn simple_table_anchor(core: &DocumentCore, address: TableAddress) -> bool {
     body_paragraph(core, address.anchor).is_some_and(|anchor| {
@@ -1930,6 +2030,47 @@ mod tests {
                 assert_eq!(document.delete_table_strip(missing, 1, true), Err(EditDocumentError::InvalidRange));
                 assert_eq!(document.encode(format).unwrap(), before);
             }
+        }
+    }
+
+    #[test]
+    fn trailing_title_delete_keeps_distinct_heights_and_rejects_protection() {
+        let heights = [2600, 2700, 2800, 2900, 3000];
+        let mut seed = EngineDocument::create(NewDocument::default()).unwrap();
+        seed.core.create_table_native(0, 0, 0, 5, 2).unwrap();
+        let address = seed.tables_in_paragraph(FIRST).unwrap()[0];
+        let section = &mut seed.core.document_mut().sections[0];
+        section.raw_stream = None;
+        let Control::Table(table) = &mut section.paragraphs[0].controls[address.control] else { panic!() };
+        table.repeat_header = true;
+        table.page_break = TablePageBreak::RowBreak;
+        table.common.height = heights.iter().sum();
+        if let Some(raw) = table.raw_ctrl_data.get_mut(16..20) {
+            raw.copy_from_slice(&table.common.height.to_le_bytes());
+        }
+        for cell in &mut table.cells {
+            cell.set_header(cell.row < 3);
+            cell.height = heights[usize::from(cell.row)];
+        }
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let original = seed.encode(format).unwrap();
+            let mut document = EngineDocument::open(&original).unwrap();
+            assert_eq!(document.delete_empty_last_title_row(address, 2), Ok((4, 2)), "{format:?}");
+            let saved = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
+            let table = body_table(&saved.core, address).unwrap();
+            assert_eq!(table.get_raw_row_heights(), [2600, 2700, 2900, 3000]);
+            assert_eq!(table.common.height, 11200);
+            assert_eq!(saved.table_pagination(address).unwrap().header_rows, 2);
+
+            let mut protected = EngineDocument::open(&original).unwrap();
+            for cell in [4, 0] {
+                protected.core.set_cell_properties_native(0, 0, address.control, cell, r#"{"cellProtect":true}"#).unwrap();
+                let before = protected.encode(format).unwrap();
+                assert_eq!(protected.delete_empty_last_title_row(address, 2), Err(EditDocumentError::UnsupportedContent));
+                assert_eq!(protected.encode(format).unwrap(), before);
+                protected.core.set_cell_properties_native(0, 0, address.control, cell, r#"{"cellProtect":false}"#).unwrap();
+            }
+            println!("{format:?}: three headings with distinct heights, protected target and survivor");
         }
     }
 

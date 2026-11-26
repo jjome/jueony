@@ -139,10 +139,13 @@ impl SubdivisionSelection {
     }
 
     pub(crate) fn bounded_grid(self, rows: u16, columns: u16) -> Result<SubdivisionTarget, AgentEditError> {
-        if self.format == DocumentFormat::Hwp && matches!((rows, columns), (2, 3) | (3, 2 | 3) | (4, 2)) {
+        if !supports_bounded_subdivision(rows, columns) {
+            return Err(AgentEditError::InvalidRange);
+        }
+        if self.format == DocumentFormat::Hwp {
             return self.hwp_subdivision(rows, columns);
         }
-        if self.format != DocumentFormat::Hwpx || self.scope.is_none() || !matches!((rows, columns), (2, 3) | (3, 2 | 3) | (4, 2)) {
+        if self.format != DocumentFormat::Hwpx || self.scope.is_none() {
             return Err(AgentEditError::InvalidRange);
         }
         Ok(SubdivisionTarget { selection: self, rows, columns })
@@ -165,5 +168,10 @@ impl ApprovedSubdivision {
 }
 
 pub(crate) fn supports_hwp_subdivision(rows: u16, columns: u16) -> bool {
-    matches!((rows, columns), (1, 2 | 3) | (2 | 3, 1..=3) | (4, 2))
+    matches!((rows, columns), (1..=4, 1..=4)) && (rows, columns) != (1, 1)
+}
+
+pub(crate) fn supports_bounded_subdivision(rows: u16, columns: u16) -> bool {
+    supports_hwp_subdivision(rows, columns)
+        && (rows == 4 || columns == 4 || matches!((rows, columns), (2, 3) | (3, 2 | 3)))
 }

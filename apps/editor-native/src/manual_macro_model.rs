@@ -366,6 +366,7 @@ impl ManualReplayReview {
                 section + 1, style.x, style.y, f64::from(style.font_size) / 100.0,
             );
             let (before, after) = proposal.review();
+            let after = after.ok_or(ManualModelError::InvalidPlan)?;
             return Ok((describe(before), describe(after)));
         }
         if let ManualTarget::MasterPosition(at) = self.0.context.target {

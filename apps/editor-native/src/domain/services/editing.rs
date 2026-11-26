@@ -2161,11 +2161,11 @@ impl<E: DocumentEngine> Editing<E> {
     }
 
     pub(crate) fn record_section_master_line<P>(
-        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, text: &str,
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, text: Option<&str>,
         publish: impl FnOnce() -> Result<(), P>,
     ) -> Result<Result<DocumentVersion, P>, DocumentError> {
         self.publish_recorded_edit(document, version, |engine, doc| {
-            engine.set_section_master_line(doc, section, Some(text))
+            engine.set_section_master_line(doc, section, text)
         }, publish)
     }
 

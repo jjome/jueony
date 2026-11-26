@@ -2323,7 +2323,7 @@ impl Jueony {
     }
 
     pub(crate) fn record_section_master_line<P>(
-        &mut self, version: DocumentVersion, section: usize, text: &str,
+        &mut self, version: DocumentVersion, section: usize, text: Option<&str>,
         publish: impl FnOnce() -> Result<(), P>,
     ) -> Result<Result<DocumentVersion, P>, DocumentError> {
         self.host.record_section_master_line(version, section, text, publish)

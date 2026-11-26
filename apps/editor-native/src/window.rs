@@ -5909,18 +5909,20 @@ impl WindowState {
                     let before = before.ok_or("현재 구역에 직접 저장된 한 줄 바탕쪽이 필요합니다.")?;
                     let request = if record {
                         let Some(text) = crate::story_dialog::edit_single_line(
-                            hwnd, "바탕쪽 새 문구 입력", "새 한 줄 문구", &before,
+                            hwnd, "바탕쪽 새 문구 입력", "새 한 줄 문구 (완전히 비우면 삭제 검토)", &before,
                         )? else { return Ok(None) };
                         if self.preview.borrow().preferred_format() != format || self.active_document_tab() != tab {
                             return Ok(Some("문서가 바뀌었습니다. 문구를 다시 검토하세요."));
                         }
-                        Ok(text)
+                        Ok((!text.is_empty()).then_some(text))
                     } else {
                         Err(saved.as_ref().ok_or("이 정의에 저장된 바탕쪽 문구 기록이 없습니다.")?)
                     };
                     let proposal = self.preview.borrow().preview_master_line_macro(at, request)
                         .map_err(|_| "기존 문구와 서식이 일치하고 재열기에서 다른 조판이 유지되는 한 줄 바탕쪽이 필요합니다.")?;
-                    if !crate::model_dialog::confirm_master_line_macro(hwnd, at.1.paragraph.section, proposal.review())? {
+                    let review = proposal.review();
+                    let deleting = review.1.is_none();
+                    if !crate::model_dialog::confirm_master_line_macro(hwnd, at.1.paragraph.section, review)? {
                         return Ok(None);
                     }
                     current_macro_workspace(&mut workspaces, workspace, revision)?;
@@ -5941,7 +5943,12 @@ impl WindowState {
                     }
                     self.sync_active_tsf(&mut self.preview.borrow_mut());
                     self.refresh_file_view(hwnd);
-                    Ok(Some(if record { "바탕쪽 문구를 바꾸고 업무에 기록했습니다." } else { "바탕쪽 문구 기록을 실행했습니다." }))
+                    Ok(Some(match (record, deleting) {
+                        (true, true) => "바탕쪽을 삭제하고 업무에 기록했습니다.",
+                        (false, true) => "바탕쪽 삭제 기록을 실행했습니다.",
+                        (true, false) => "바탕쪽 문구를 바꾸고 업무에 기록했습니다.",
+                        (false, false) => "바탕쪽 문구 기록을 실행했습니다.",
+                    }))
                 }
                 MacroLibraryAction::RecordMasterPosition(index) | MacroLibraryAction::RunMasterPosition(index) => {
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;

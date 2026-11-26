@@ -3228,10 +3228,20 @@ fn fixed_columns_macro_replays_both_directions_and_formats() {
 #[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
 fn master_line_macro_replaces_existing_text_and_publishes_atomically() {
+    exercise_master_line_recording::<false>("G088MasterLineRecord");
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn master_line_macro_deletes_owned_text_and_publishes_atomically() {
+    exercise_master_line_recording::<true>("G088MasterLineDelete");
+}
+
+fn exercise_master_line_recording<const DELETE: bool>(desktop: &'static str) {
     use jueony_editor_native::{TextPosition, workspaces::{FolderRelativePath, WorkspaceMutations}};
     use std::os::windows::fs::OpenOptionsExt;
 
-    on_test_desktop("G088MasterLineRecord", |_| {
+    on_test_desktop(desktop, |_| {
         let scratch = tempfile::tempdir().unwrap();
         MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
         let profiles = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
@@ -3241,6 +3251,7 @@ fn master_line_macro_replaces_existing_text_and_publishes_atomically() {
             WorkspaceCommand::CreateWorkspace { name: "별도 합성 업무" }).unwrap() else { panic!("workspace") };
         let store = MacroStore::open(&records).unwrap();
         let window = Window::create().unwrap();
+        if DELETE { window.state.enable_document_tabs(window.hwnd).unwrap(); }
         let current = || window.state.preview.borrow().current_master_line().unwrap();
         let undo = || window.state.preview.borrow_mut().restore_history(false);
         let run = |record, text: Option<&str>, approval| {
@@ -3250,12 +3261,15 @@ fn master_line_macro_replaces_existing_text_and_publishes_atomically() {
                 steps.push_back(("바탕쪽 새 문구 입력", IDOK.0 as usize));
             }
             if let Some(accepted) = approval {
-                steps.push_back(("바탕쪽 문구 기록 확인", if accepted { IDOK.0 } else { IDCANCEL.0 } as usize));
+                let title = if DELETE { "바탕쪽 삭제 기록 확인" } else { "바탕쪽 문구 기록 확인" };
+                steps.push_back((title, if accepted { IDOK.0 } else { IDCANCEL.0 } as usize));
             }
             run_macro_steps(&window, steps, None, true);
         };
         let before_text = "기존 바탕쪽";
         let after_text = "새 양쪽 바탕쪽";
+        let input_text = if DELETE { "" } else { after_text };
+        let expected_text = (!DELETE).then_some(after_text);
         let style = rhwp_wrap::MasterPageText {
             text: before_text.into(), x: rhwp_wrap::PageLength(2340), y: rhwp_wrap::PageLength(3740),
             color: [34, 71, 104], font_size: 1400, bold: true,
@@ -3283,11 +3297,21 @@ fn master_line_macro_replaces_existing_text_and_publishes_atomically() {
             legacy.add_replacement("old", "new").unwrap();
             store.insert_recording(workspace, "z-legacy", &legacy).unwrap();
             let record_path = records.join(format!("macro-definitions-{}.recordings.json", workspace.get()));
-            let previous = std::fs::read(&record_path).unwrap();
             let without_own = fixture.encode(wrap_format).unwrap();
             let mut owned = rhwp_wrap::open_document(&without_own).unwrap();
             owned.set_section_master_text(1, Some(&style)).unwrap();
             let bytes = owned.encode(wrap_format).unwrap();
+            let previous_replacement = DELETE.then(|| {
+                use jueony_editor_native::macro_replay::{DocumentMacro, MasterLineProposal};
+                let mut copy = jueony_editor_native::open();
+                let version = copy.open_document(&bytes).unwrap();
+                MasterLineProposal::preview(&copy, version, 0, format, after_text.into()).unwrap().approve()
+                    .apply(&mut copy, version, Some(|recipe: &DocumentMacro| {
+                        store.insert_recording(workspace, "b-previous-replacement", recipe)
+                    })).unwrap().unwrap();
+                store.load_recording(workspace, "b-previous-replacement").unwrap().unwrap()
+            });
+            let previous = std::fs::read(&record_path).unwrap();
             let source = root.join(format!("master-source.{ext}"));
             std::fs::write(&source, &bytes).unwrap();
             let original = editor.open_document(&bytes).unwrap();
@@ -3304,11 +3328,33 @@ fn master_line_macro_replaces_existing_text_and_publishes_atomically() {
             let second_selection = jueony_editor_native::view_preferences::StoredBodySelection::capture(
                 fingerprint, second, second, |paragraph| editor.paragraph(original, paragraph).ok(),
             ).unwrap();
+            if DELETE {
+                let twin = root.join(format!("other-tab.{ext}"));
+                std::fs::write(&twin, &bytes).unwrap();
+                let tab = window.state.active_document_tab();
+                assert!(window.state.create_document_tab(window.hwnd, Some(twin.clone())));
+                let twin_tab = window.state.active_document_tab();
+                let twin_state = current();
+                window.state.change_tab_during_test_prompt(window.hwnd);
+                assert_eq!(window.state.active_document_tab(), tab);
+                let owner = window.hwnd;
+                BEFORE_SECTION_RECORD_APPROVAL.set(Some(Box::new(move || {
+                    let state = unsafe { &*(GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState) };
+                    state.change_tab_during_test_prompt(owner);
+                })));
+                run(true, Some(input_text), Some(true));
+                assert_eq!(window.state.active_document_tab(), twin_tab);
+                assert_eq!(current(), twin_state);
+                assert_eq!(std::fs::read(&twin).unwrap(), bytes);
+                window.state.close_active_tab(window.hwnd);
+                assert_eq!(window.state.active_document_tab(), tab);
+                assert_eq!(current(), started);
+            }
             run(true, Some(before_text), None);
-            run(true, Some(after_text), Some(false));
+            run(true, Some(input_text), Some(false));
             assert_eq!(current(), started);
             REPLACE_TWO_LINE_SOURCE.set(Some(source.clone()));
-            run(true, Some(after_text), Some(true));
+            run(true, Some(input_text), Some(true));
             assert_eq!(current(), started);
             std::fs::remove_file(&source).unwrap();
             std::fs::rename(source.with_extension("original"), &source).unwrap();
@@ -3316,7 +3362,7 @@ fn master_line_macro_replaces_existing_text_and_publishes_atomically() {
             BEFORE_SECTION_RECORD_APPROVAL.set(Some(Box::new(move || {
                 WorkspaceStore::open(&profile).unwrap().apply(WorkspaceCommand::SwitchWorkspace { workspace: other_workspace }).unwrap();
             })));
-            run(true, Some(after_text), Some(true));
+            run(true, Some(input_text), Some(true));
             assert_eq!(current(), started);
             workspaces = WorkspaceStore::open(&profiles).unwrap();
             workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
@@ -3326,31 +3372,34 @@ fn master_line_macro_replaces_existing_text_and_publishes_atomically() {
                 WorkspaceMutations::for_workspace(&path, &profile, workspace).unwrap()
                     .protect_directory(&FolderRelativePath::root(), true).unwrap();
             })));
-            run(true, Some(after_text), Some(true));
+            run(true, Some(input_text), Some(true));
             assert_eq!(current(), started);
             WorkspaceMutations::for_workspace(&workspace_root, &profiles, workspace).unwrap()
                 .protect_directory(&FolderRelativePath::root(), false).unwrap();
 
             let gate = records.join(format!("macro-definitions-{}.recordings.lock", workspace.get()));
             let blocker = std::fs::OpenOptions::new().write(true).create(true).truncate(false).share_mode(0).open(gate).unwrap();
-            run(true, Some(after_text), Some(true));
+            run(true, Some(input_text), Some(true));
             drop(blocker);
             assert_eq!(current(), started);
             assert_eq!(std::fs::read(&record_path).unwrap(), previous);
             undo();
             assert_eq!(current(), started);
-            run(true, Some(after_text), Some(true));
+            run(true, Some(input_text), Some(true));
             assert_eq!(current().0.0.revision, started.0.0.revision + 1);
-            assert_eq!(current().1.as_deref(), Some(after_text));
+            assert_eq!(current().1.as_deref(), expected_text);
             assert_eq!(store.load_recording(workspace, "z-legacy").unwrap(), Some(legacy));
+            if DELETE {
+                assert_eq!(store.load_recording(workspace, "b-previous-replacement").unwrap(), previous_replacement);
+            }
             let published = std::fs::read(&record_path).unwrap();
-            assert_eq!(serde_json::from_slice::<serde_json::Value>(&published).unwrap()["schema"], 24);
+            assert_eq!(serde_json::from_slice::<serde_json::Value>(&published).unwrap()["schema"], if DELETE { 25 } else { 24 });
             let output = scratch.path().join(format!("master-approved.{ext}"));
             window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
             let saved_bytes = std::fs::read(output).unwrap();
             let saved_wrapper = rhwp_wrap::open_document(&saved_bytes).unwrap();
-            assert_eq!(saved_wrapper.section_master_text(0), Ok(Some(rhwp_wrap::MasterPageText {
-                text: after_text.into(), ..style.clone()
+            assert_eq!(saved_wrapper.section_master_text(0), Ok(expected_text.map(|text| rhwp_wrap::MasterPageText {
+                text: text.into(), ..style.clone()
             })));
             assert_eq!(saved_wrapper.section_master_text(1), Ok(Some(style.clone())));
             let reopened = editor.open_document(&saved_bytes).unwrap();
@@ -3364,6 +3413,15 @@ fn master_line_macro_replaces_existing_text_and_publishes_atomically() {
             let undone = current();
             undo();
             assert_eq!(current(), undone);
+            if DELETE {
+                window.state.preview.borrow_mut().restore_history(true);
+                assert_eq!(current().1, None);
+                let redone = current();
+                window.state.preview.borrow_mut().restore_history(true);
+                assert_eq!(current(), redone);
+                undo();
+                assert_eq!(current().1.as_deref(), Some(before_text));
+            }
             window.state.preview.borrow_mut().restore_view_selection(fingerprint, second_selection);
             assert_eq!(current().0.1.paragraph.section, 1);
             run(false, None, None);
@@ -3373,7 +3431,7 @@ fn master_line_macro_replaces_existing_text_and_publishes_atomically() {
             run(false, None, Some(false));
             assert_eq!(current().1.as_deref(), Some(before_text));
             run(false, None, Some(true));
-            assert_eq!(current().1.as_deref(), Some(after_text));
+            assert_eq!(current().1.as_deref(), expected_text);
             assert_eq!(std::fs::read(&record_path).unwrap(), published);
             assert_eq!(std::fs::read(&source).unwrap(), bytes);
 
@@ -3421,6 +3479,13 @@ fn master_line_macro_replaces_existing_text_and_publishes_atomically() {
                 let parity_path = root.join("inherited-even.hwpx");
                 std::fs::write(&parity_path, &inherited_bytes).unwrap();
                 window.state.open_document_path(window.hwnd, parity_path.clone());
+                if DELETE {
+                    let before = current();
+                    assert_eq!(before.0.1.paragraph.section, 0);
+                    run(true, Some(input_text), None);
+                    assert_eq!(current(), before);
+                    assert_eq!(std::fs::read(&parity_path).unwrap(), inherited_bytes);
+                }
                 let fingerprint = window.state.preview.borrow().view_source().unwrap().1;
                 let selected = jueony_editor_native::view_preferences::StoredBodySelection::capture(
                     fingerprint, second, second, |paragraph| editor.paragraph(inherited_version, paragraph).ok(),
@@ -3450,13 +3515,16 @@ fn master_line_macro_replaces_existing_text_and_publishes_atomically() {
 
             let wrong_format = if format == DocumentFormat::Hwp { DocumentFormat::Hwpx } else { DocumentFormat::Hwp };
             let recipe = store.load_recording(workspace, name).unwrap().unwrap();
-            assert!(recipe.preview_recorded_master_line(&editor, original, 0, wrong_format).is_err());
+            assert!(recipe.preview_recorded_master_line_edit(&editor, original, 0, wrong_format).is_err());
+            if DELETE {
+                assert!(recipe.preview_recorded_master_line(&editor, original, 0, format).is_err());
+            }
             let mut changed = rhwp_wrap::open_document(&bytes).unwrap();
             changed.set_section_master_text(0, Some(&rhwp_wrap::MasterPageText {
                 x: rhwp_wrap::PageLength(2600), ..style.clone()
             })).unwrap();
             let changed = editor.open_document(&changed.encode(wrap_format).unwrap()).unwrap();
-            assert!(recipe.preview_recorded_master_line(&editor, changed, 0, format).is_err());
+            assert!(recipe.preview_recorded_master_line_edit(&editor, changed, 0, format).is_err());
         }
         set_macro_test_input(None);
     });

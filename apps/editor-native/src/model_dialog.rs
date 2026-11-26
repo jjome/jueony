@@ -329,10 +329,14 @@ pub(crate) fn confirm_master_position_macro(
 }
 
 pub(crate) fn confirm_master_line_macro(
-    owner: HWND, section: usize, review: (&str, &str),
+    owner: HWND, section: usize, review: (&str, Option<&str>),
 ) -> Result<bool, ModelDialogError> {
     let describe = |text| format!("구역 {} · 양쪽 공통 바탕쪽\n{text}", section + 1);
-    confirm_text_change(owner, "바탕쪽 문구 기록 확인", &describe(review.0), &describe(review.1), &POSITION_AND_ROW_BREAK_CONTROLS)
+    let (title, after) = match review.1 {
+        Some(text) => ("바탕쪽 문구 기록 확인", text),
+        None => ("바탕쪽 삭제 기록 확인", "직접 설정한 바탕쪽 삭제"),
+    };
+    confirm_text_change(owner, title, &describe(review.0), &describe(after), &POSITION_AND_ROW_BREAK_CONTROLS)
 }
 
 pub(crate) fn confirm_table_row_break_macro(

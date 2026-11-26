@@ -1824,7 +1824,7 @@ impl Host {
     }
 
     pub(crate) fn record_section_master_line<P>(
-        &mut self, version: DocumentVersion, section: usize, text: &str,
+        &mut self, version: DocumentVersion, section: usize, text: Option<&str>,
         publish: impl FnOnce() -> Result<(), P>,
     ) -> Result<Result<DocumentVersion, P>, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;

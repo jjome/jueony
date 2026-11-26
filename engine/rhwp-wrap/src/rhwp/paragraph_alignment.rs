@@ -806,6 +806,96 @@ impl EngineDocument {
         })
     }
 
+    pub(crate) fn plain_body_style_alignment(
+        &self, id: u8,
+    ) -> Result<(u16, ParagraphAlignment), EditDocumentError> {
+        self.check_plain_style_references()?;
+        let document = self.core.document();
+        let unsupported = EditDocumentError::UnsupportedContent;
+        let [section] = document.sections.as_slice() else { return Err(unsupported); };
+        if !raw_section_can_rebuild(section, &copy_section_model(section)) {
+            return Err(unsupported);
+        }
+        let style = document.doc_info.styles.get(usize::from(id)).ok_or(unsupported)?;
+        if id == 0 || style.style_type != 0 || style.lock_form {
+            return Err(unsupported);
+        }
+        let shape = document.doc_info.para_shapes.get(usize::from(style.para_shape_id)).ok_or(unsupported)?;
+        if !raw_shape_can_rebuild(shape)
+            || !section.paragraphs.iter().any(|p| p.style_id == id && p.para_shape_id == style.para_shape_id)
+        {
+            return Err(unsupported);
+        }
+        Ok((style.para_shape_id, public_alignment(shape.alignment)))
+    }
+
+    pub(crate) fn set_plain_body_style_alignment(
+        &mut self, id: u8, expected_shape: u16, alignment: ParagraphAlignment,
+    ) -> Result<bool, EditDocumentError> {
+        self.check_plain_style_references()?;
+        let unsupported = EditDocumentError::UnsupportedContent;
+        let doc = self.core.document();
+        let [section] = doc.sections.as_slice() else { return Err(unsupported); };
+        let mut expected = copy_section_model(section);
+        if !raw_section_can_rebuild(section, &expected) {
+            return Err(unsupported);
+        }
+        let mut resources = doc.doc_info.clone();
+        let style = resources.styles.get(usize::from(id)).ok_or(unsupported)?;
+        if id == 0 || style.style_type != 0 || style.lock_form || style.para_shape_id != expected_shape {
+            return Err(unsupported);
+        }
+        let original = resources.para_shapes.get(usize::from(expected_shape)).ok_or(unsupported)?;
+        let alignment = native_alignment(alignment).0;
+        if !matches!(alignment, Alignment::Left | Alignment::Center | Alignment::Right)
+            || !raw_shape_can_rebuild(original)
+        {
+            return Err(unsupported);
+        }
+        let owners: Vec<_> = expected.paragraphs.iter().enumerate()
+            .filter_map(|(index, p)| (p.style_id == id && p.para_shape_id == expected_shape).then_some(index))
+            .collect();
+        if owners.is_empty() { return Err(unsupported); }
+        if original.alignment == alignment { return Ok(false); }
+        let desired = ParaShapeMods { alignment: Some(alignment), ..Default::default() }.apply_to(original);
+        let index = resources.para_shapes.iter().position(|shape| *shape == desired)
+            .unwrap_or(resources.para_shapes.len());
+        let replacement = u16::try_from(index).map_err(|_| unsupported)?;
+        if index == resources.para_shapes.len() { resources.para_shapes.push(desired); }
+        resources.styles[usize::from(id)].para_shape_id = replacement;
+        resources.styles[usize::from(id)].raw_data = None;
+        resources.raw_stream_dirty = true;
+        let expected_resources = document_resource_state_with_doc_info(doc, &resources);
+        self.atomic_edit(|core| {
+            if !core.set_plain_body_style_alignment_native(id, expected_shape, alignment)
+                .map_err(|_| unsupported)?
+            {
+                return Err(EditDocumentError::EditFailed);
+            }
+            let actual = core.document();
+            for index in owners {
+                let old = &mut expected.paragraphs[index];
+                let new = &actual.sections[0].paragraphs[index];
+                if old.line_segs.len() != new.line_segs.len()
+                    || old.line_segs.iter().zip(&new.line_segs).any(|(a, b)| {
+                        (a.text_start, a.vertical_pos, a.line_height) !=
+                        (b.text_start, b.vertical_pos, b.line_height)
+                    })
+                {
+                    return Err(EditDocumentError::EditFailed);
+                }
+                old.para_shape_id = replacement;
+                old.line_segs.clone_from(&new.line_segs);
+            }
+            if document_resource_state(actual) != expected_resources
+                || section_model_digest(&copy_section_model(&actual.sections[0])) != section_model_digest(&expected)
+            {
+                return Err(EditDocumentError::EditFailed);
+            }
+            Ok(true)
+        })
+    }
+
     pub(crate) fn create_paragraph_style(&mut self, source: u8, name: &str) -> Result<u8, EditDocumentError> {
         let (para_shape_id, char_shape_id) = style_shapes(&self.core.document().doc_info, source)?;
         if !valid_style_name(name) {
@@ -1535,6 +1625,17 @@ pub(super) fn same_target_shape(actual: &ParaShape, desired: &ParaShape) -> bool
     record_digest(&without_raw) == record_digest(desired)
 }
 
+fn public_alignment(alignment: Alignment) -> ParagraphAlignment {
+    match alignment {
+        Alignment::Justify => ParagraphAlignment::Justify,
+        Alignment::Left => ParagraphAlignment::Left,
+        Alignment::Right => ParagraphAlignment::Right,
+        Alignment::Center => ParagraphAlignment::Center,
+        Alignment::Distribute => ParagraphAlignment::Distribute,
+        Alignment::Split => ParagraphAlignment::Split,
+    }
+}
+
 pub(super) fn native_alignment(alignment: ParagraphAlignment) -> (Alignment, &'static str) {
     match alignment {
         ParagraphAlignment::Justify => (Alignment::Justify, r#"{"alignment":"justify"}"#),
@@ -2137,6 +2238,63 @@ mod tests {
             assert_eq!(reopened.body_paragraph_geometry(BODY).unwrap().indent, 1200);
             document.restore_checkpoint(&checkpoint).unwrap();
             assert_eq!(document.encode(format).unwrap(), original);
+        }
+    }
+
+    #[test]
+    fn g039_plain_style_alignment_hwp() {
+        exercise_g039_plain_style_alignment(DocumentFormat::Hwp);
+    }
+
+    #[test]
+    fn g039_plain_style_alignment_hwpx() {
+        exercise_g039_plain_style_alignment(DocumentFormat::Hwpx);
+    }
+
+    fn exercise_g039_plain_style_alignment(format: DocumentFormat) {
+        let mut seed = EngineDocument::create(NewDocument::default()).unwrap();
+        seed.core.insert_text_native(0, 0, 0, "첫째둘째셋째").unwrap();
+        seed.core.split_paragraph_native(0, 0, 2, None).unwrap();
+        seed.core.split_paragraph_native(0, 1, 2, None).unwrap();
+        let second = BodyParagraph { paragraph: 1, ..BODY };
+        let third = BodyParagraph { paragraph: 2, ..BODY };
+        let base_style = seed.body_paragraph_style(BODY).unwrap();
+        let style = seed.create_paragraph_style(base_style, "검증 스타일").unwrap();
+        let shared = seed.create_paragraph_style(base_style, "공유 스타일").unwrap();
+        seed.set_body_paragraph_style(BODY, style).unwrap();
+        seed.set_body_paragraph_style(second, style).unwrap();
+        seed.set_body_paragraph_style(third, shared).unwrap();
+        seed.set_body_paragraph_alignment(second, ParagraphAlignment::Right).unwrap();
+        // G038's shared style-owner check uses the same canonical starting point.
+        let seed = EngineDocument::open(&seed.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        {
+            let bytes = seed.encode(format).unwrap();
+            let mut doc = EngineDocument::open(&bytes).unwrap();
+            doc.check_plain_style_references().expect("G038 flat style-owner fixture");
+            let storage_state = |doc: &EngineDocument| {
+                let model = doc.core.document();
+                (
+                    model.sections[0].raw_stream.clone(),
+                    model.doc_info.raw_stream.clone(),
+                    model.sections[0].paragraphs.iter()
+                        .map(|paragraph| paragraph.line_segs.len())
+                        .collect::<Vec<_>>(),
+                )
+            };
+            let storage_before = storage_state(&doc);
+            let expected_shape = doc.core.document().doc_info.styles[usize::from(style)].para_shape_id;
+            let third_alignment = doc.body_paragraph_alignment(third).unwrap();
+            assert!(doc.core.document().sections[0].paragraphs[0].line_segs.is_empty());
+            let before = doc.encode(format).unwrap();
+            assert_eq!(doc.set_plain_body_style_alignment(style, expected_shape, ParagraphAlignment::Center),
+                Err(EditDocumentError::EditFailed), "{format:?}: refuse to materialize missing stored rows");
+            assert_eq!(doc.encode(format).unwrap(), before);
+            assert_eq!(storage_state(&doc), storage_before);
+            assert_eq!(doc.body_paragraph_alignment(second), Ok(ParagraphAlignment::Right));
+            assert_eq!(doc.body_paragraph_alignment(third), Ok(third_alignment));
+            assert_eq!(doc.body_paragraph_style(second), Ok(style));
+            assert_eq!(doc.body_paragraph_style(third), Ok(shared));
+            assert_eq!(doc.core.document().doc_info.styles[usize::from(shared)].para_shape_id, expected_shape);
         }
     }
 

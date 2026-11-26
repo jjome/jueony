@@ -1,0 +1,80 @@
+diff --git a/src/document_core/commands/style_references.rs b/src/document_core/commands/style_references.rs
+index 18b706d12..ec0ec86d7 100644
+--- a/src/document_core/commands/style_references.rs
++++ b/src/document_core/commands/style_references.rs
+@@ -83,6 +83,75 @@ fn shape(object: &mut ShapeObject, mapping: &StyleRemap) {
+     }
+ }
+ impl DocumentCore {
++    /// Replace the alignment of one plain-body paragraph style. Callers must
++    /// checkpoint and verify stored layout and resource preservation.
++    pub fn set_plain_body_style_alignment_native(
++        &mut self,
++        id: u8,
++        expected_shape: u16,
++        alignment: crate::model::style::Alignment,
++    ) -> Result<bool, crate::error::HwpError> {
++        use crate::model::style::{Alignment, ParaShapeMods};
++        let unsupported = || crate::error::HwpError::RenderError(
++            "Unsupported plain body style alignment change".to_owned(),
++        );
++        let doc = &self.document;
++        let [section] = doc.sections.as_slice() else { return Err(unsupported()); };
++        if id == 0 || doc.header.distribution || doc.header.encrypted
++            || section.section_def.text_direction != 0
++            || !section.section_def.master_pages.is_empty()
++            || !matches!(alignment, Alignment::Left | Alignment::Center | Alignment::Right)
++            || section.paragraphs.iter().any(|p| p.controls.iter().any(|control| match control {
++                Control::SectionDef(def) => !def.master_pages.is_empty(),
++                Control::ColumnDef(def) => def.column_count != 1,
++                _ => true,
++            }))
++        {
++            return Err(unsupported());
++        }
++        let style = doc.doc_info.styles.get(usize::from(id)).ok_or_else(unsupported)?;
++        if style.style_type != 0 || style.lock_form || style.para_shape_id != expected_shape {
++            return Err(unsupported());
++        }
++        let original = doc.doc_info.para_shapes.get(usize::from(expected_shape)).ok_or_else(unsupported)?;
++        let owners: Vec<_> = section.paragraphs.iter().enumerate()
++            .filter_map(|(index, p)| (p.style_id == id && p.para_shape_id == expected_shape).then_some(index))
++            .collect();
++        if owners.is_empty() {
++            return Err(unsupported());
++        }
++        if original.alignment == alignment {
++            return Ok(false);
++        }
++        let shape = ParaShapeMods { alignment: Some(alignment), ..Default::default() }.apply_to(original);
++        let resources = &mut self.document.doc_info;
++        let index = resources.para_shapes.iter().position(|entry| *entry == shape)
++            .unwrap_or(resources.para_shapes.len());
++        let replacement = u16::try_from(index).map_err(|_| unsupported())?;
++        if index == resources.para_shapes.len() {
++            resources.para_shapes.push(shape);
++        }
++        resources.styles[usize::from(id)].para_shape_id = replacement;
++        resources.styles[usize::from(id)].raw_data = None;
++        resources.raw_stream_dirty = true;
++        for index in owners {
++            let stored = self.document.sections[0].paragraphs[index].line_segs.clone();
++            self.document.sections[0].paragraphs[index].para_shape_id = replacement;
++            self.reflow_body_paragraph(0, index);
++            let lines = &mut self.document.sections[0].paragraphs[index].line_segs;
++            if lines.len() == stored.len()
++                && lines.iter().zip(&stored).all(|(new, old)| new.text_start == old.text_start)
++            {
++                for (new, old) in lines.iter_mut().zip(&stored) {
++                    new.vertical_pos = old.vertical_pos;
++                }
++            }
++        }
++        self.document.sections[0].raw_stream = None;
++        self.rebuild_section(0);
++        Ok(true)
++    }
++
+     pub(crate) fn remap_deleted_style_references(&mut self, removed: u8) {
+         self.remap_style_references(&StyleRemap::Deleted(removed));
+     }

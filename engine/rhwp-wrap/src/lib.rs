@@ -1799,6 +1799,20 @@ impl Document {
         self.inner.set_body_paragraph_alignment(paragraph, alignment)
     }
 
+    /// Read the inherited alignment and shape ID of a stored paragraph style.
+    pub fn plain_body_style_alignment(
+        &self, id: u8,
+    ) -> Result<(u16, ParagraphAlignment), EditDocumentError> {
+        self.inner.plain_body_style_alignment(id)
+    }
+
+    /// Change one existing plain-body style's inherited paragraph alignment.
+    pub fn set_plain_body_style_alignment(
+        &mut self, id: u8, expected_shape: u16, alignment: ParagraphAlignment,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.set_plain_body_style_alignment(id, expected_shape, alignment)
+    }
+
     /// List top-level tables hosted directly by this paragraph.
     pub fn tables_in_paragraph(
         &self,

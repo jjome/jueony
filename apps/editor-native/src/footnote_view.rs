@@ -74,6 +74,12 @@ impl BodyNoteView {
         address: BodyNoteAddress,
     ) -> Option<(usize, usize)> {
         let range = (self.anchor, self.focus);
+        if self.fingerprint != fingerprint || self.kind != kind_tag(address.kind)
+            || (self.section, self.paragraph, self.control)
+                != (address.anchor.section, address.anchor.index, address.control)
+        {
+            return None;
+        }
         (Self::capture_note(fingerprint, editor, version, address, range)? == self).then_some(range)
     }
 }
@@ -279,6 +285,58 @@ mod tests {
         }
     }
 
+    #[test]
+    fn endnote_view_rejects_another_supported_owner_with_the_same_fingerprint() {
+        let root = tempfile::tempdir().unwrap();
+        let mut workspaces = crate::workspaces::WorkspaceStore::open(root.path()).unwrap();
+        workspaces.apply(crate::workspaces::WorkspaceCommand::CreateWorkspace { name: "미주 소유자" }).unwrap();
+        let workspace = workspaces.state().active_workspace().unwrap();
+        let mut writer = crate::open();
+        let first = crate::Paragraph { section: 0, index: 0 };
+        let blank = writer.create_document().unwrap();
+        let body = writer.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph: first, bytes: 0..0 }, replacement: "가😀나가😀나",
+        }).unwrap();
+        let marker = "가😀".len();
+        let split = writer.split_paragraph(body, TextPosition { paragraph: first, byte: "가😀나".len() }).unwrap();
+        let second = split.caret.paragraph;
+        let mut version = split.version;
+        for paragraph in [first, second] {
+            let note = writer.add_body_note(version, TextPosition { paragraph, byte: marker }, BodyNoteKind::Endnote).unwrap();
+            let end = writer.body_note_text(note.version, note.address).unwrap().len();
+            version = writer.replace_body_note_text(ReplaceBodyNoteText {
+                version: note.version, address: note.address, bytes: end..end, replacement: "미😀끝",
+            }).unwrap().version;
+        }
+
+        for (extension, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
+            let path = root.path().join(format!("same-value.{extension}"));
+            let bytes = writer.encode_document(version, format).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            let store = ViewPreferencesStore::open_document(root.path(), workspace, &path).unwrap();
+            let fingerprint = store.cell_document_fingerprint(&bytes).unwrap();
+            let mut reader = crate::open();
+            let reopened = reader.open_document(&std::fs::read(&path).unwrap()).unwrap();
+            let [owner] = reader.body_notes(reopened, first).unwrap().try_into().unwrap();
+            let [neighbor] = reader.body_notes(reopened, second).unwrap().try_into().unwrap();
+            let reverse = ("미😀".len(), 0);
+            let saved = BodyNoteView::capture_note(fingerprint, &reader, reopened, owner, reverse).unwrap();
+            assert!(BodyNoteView::capture_note(fingerprint, &reader, reopened, neighbor, reverse).is_some());
+            assert_eq!(reader.body_note_text(reopened, owner), reader.body_note_text(reopened, neighbor));
+            assert_eq!(saved.marker_byte, marker);
+            assert_eq!(reader.body_note_return_position(reopened, neighbor).unwrap().byte, marker);
+            let snapshot = store.load_body_note_view(BodyNoteKind::Endnote).unwrap();
+            store.save_body_note_view(BodyNoteKind::Endnote, &snapshot, saved).unwrap();
+            let saved = store.load_body_note_view(BodyNoteKind::Endnote).unwrap().value().unwrap();
+
+            assert_eq!(saved.restore_note(fingerprint, &reader, reopened, owner), Some(reverse));
+            assert_eq!(saved.restore_note(fingerprint, &reader, reopened, neighbor), None);
+            assert_eq!(reader.paragraph(reopened, first).unwrap(), "가😀나");
+            assert_eq!(reader.paragraph(reopened, second).unwrap(), "가😀나");
+            assert_eq!(reader.undo(reopened), Err(crate::DocumentError::HistoryUnavailable));
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
+    }
     #[test]
     fn footnote_view_rejects_other_scope_revision_and_composite_notes_in_both_formats() {
         let root = tempfile::tempdir().unwrap();

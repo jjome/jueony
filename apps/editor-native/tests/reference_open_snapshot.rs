@@ -58,3 +58,62 @@ fn linked_file_snapshot_does_not_capture_the_open_editor_revision() {
         assert_eq!(fs::read(path).unwrap(), bytes);
     }
 }
+
+#[test]
+fn open_tab_capture_uses_the_lookup_scope_and_leaves_the_editor_untouched() {
+    use jueony_editor_native::{
+        model_runtime::ModelSelection, reference_open_snapshot::OpenReferenceSnapshot,
+    };
+
+    let scratch = tempfile::tempdir().unwrap();
+    let linked = scratch.path().join("linked");
+    fs::create_dir(&linked).unwrap();
+    let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+    let WorkspaceChange::WorkspaceCreated(workspace) = store
+        .apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무".into() }).unwrap()
+    else { panic!("expected a workspace") };
+    let folder = store.attach_folder(workspace, &linked).unwrap();
+    let paragraph = Paragraph { section: 0, index: 0 };
+    let model = ModelSelection::gemini("gemini-synthetic".into()).unwrap();
+
+    for (name, format) in [("live.hwp", DocumentFormat::Hwp), ("live.hwpx", DocumentFormat::Hwpx)] {
+        let mut editor = open();
+        let blank = editor.create_document().unwrap();
+        let saved = editor.replace_text(ReplaceText {
+            version: blank,
+            range: TextRange { paragraph, bytes: 0..0 },
+            replacement: "SAVED-101",
+        }).unwrap();
+        let bytes = editor.encode_document(saved, format).unwrap();
+        let path = linked.join(name);
+        fs::write(&path, &bytes).unwrap();
+        let relative = FolderRelativePath::parse(Path::new(name)).unwrap();
+        let opened = editor.open_file(path.clone()).unwrap();
+        let live = editor.replace_text(ReplaceText {
+            version: opened,
+            range: TextRange { paragraph, bytes: 0..9 },
+            replacement: "LIVE-303",
+        }).unwrap();
+        let lookup = |store: &mut WorkspaceStore, revision| {
+            OpenReferenceSnapshot::capture(store, workspace, revision, folder, &relative, 1, &editor, live, &path)
+        };
+        let old = store.state().revision();
+        store.apply(WorkspaceCommand::CreateThread { workspace, title: "새 채팅".into() }).unwrap();
+        assert!(lookup(&mut store, old).is_err());
+        let revision = store.state().revision();
+        let snapshot = lookup(&mut store, revision).unwrap().unwrap();
+        assert!(snapshot.find("SAVED-101").unwrap().citations.is_empty());
+        let citation = snapshot.find("LIVE-303").unwrap().citations.remove(0);
+        let approve = || snapshot.review(&model, &citation).unwrap().approve();
+        let output = snapshot.consume_approval(approve(), &mut store, 1, &editor, live, &model).unwrap();
+        assert_eq!(output.entries()[0].excerpt, "LIVE-303");
+        assert!(snapshot.consume_approval(approve(), &mut store, 2, &editor, live, &model).is_err());
+        let parked = path.with_extension("parked");
+        fs::rename(&path, &parked).unwrap();
+        fs::write(&path, &bytes).unwrap();
+        assert!(lookup(&mut store, revision).is_err());
+        assert!(snapshot.consume_approval(approve(), &mut store, 1, &editor, live, &model).is_err());
+        assert_eq!(editor.paragraph(live, paragraph).unwrap(), "LIVE-303");
+        assert_eq!(fs::read(path).unwrap(), bytes);
+    }
+}

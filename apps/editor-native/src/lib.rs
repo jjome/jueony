@@ -37,6 +37,8 @@ pub mod model_runtime;
 #[cfg(windows)]
 pub mod reference_index;
 #[cfg(windows)]
+pub mod reference_open_snapshot;
+#[cfg(windows)]
 pub mod pdf_reference;
 #[cfg(windows)]
 pub mod reference_transfer;

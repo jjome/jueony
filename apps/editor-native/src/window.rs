@@ -1640,7 +1640,24 @@ impl WindowState {
                 w!("로컬 AI 참고 자료"), MB_YESNOCANCEL | MB_DEFBUTTON2 | MB_ICONINFORMATION)
         };
         let source = if choice == IDYES {
-            match open_reference_source(hwnd) {
+            let capture = |store: &mut WorkspaceStore, workspace, revision, folder, relative: &_| {
+                let Some(active_tab) = self.active_document_tab() else { return Ok(None) };
+                let preview = self.preview.borrow();
+                if Some(active_tab) != tab || !preview.is_current_version(version) {
+                    return Err(std::io::Error::other("참고 자료 선택 중 탭 또는 문서가 바뀌었습니다."));
+                }
+                let belongs_to_workspace = self.png_tab_scope.borrow().get(&active_tab)
+                    .is_some_and(|stamp| stamp.workspace == Some(workspace) && stamp.document == version.document);
+                if !belongs_to_workspace {
+                    return Ok(None);
+                }
+                let Some(path) = preview.file_path() else { return Ok(None) };
+                jueony_editor_native::reference_open_snapshot::OpenReferenceSnapshot::capture(
+                    store, workspace, revision, folder, relative, active_tab.get(),
+                    preview.reference_editor(), version, path,
+                )
+            };
+            match open_reference_source_with_tab(hwnd, Some(&capture)) {
                 Ok(Some(source)) => Some(source),
                 Ok(None) => return,
                 Err(error) => return self.set_notice(hwnd, error.to_string()),
@@ -1660,7 +1677,21 @@ impl WindowState {
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
         let references = if let Some((mut store, source)) = source {
-            match approve_reference_request(hwnd, &mut store, &source, &selection) {
+            let result = if let SelectedReference::OpenTab { snapshot, citation } = &source {
+                (|| -> std::result::Result<_, Box<dyn std::error::Error>> {
+                    let review = snapshot.review(&selection, citation)?;
+                    let Some(approved) = confirm_reference_transfer(hwnd, review)? else { return Ok(None) };
+                    let tab = self.active_document_tab().ok_or("참고 자료를 선택한 탭이 닫혔습니다.")?;
+                    let preview = self.preview.borrow();
+                    let data = snapshot.consume_approval(
+                        approved, &mut store, tab.get(), preview.reference_editor(), preview.document_version(), &selection,
+                    )?;
+                    Ok(Some(ModelReferenceData::from_approved(data)))
+                })()
+            } else {
+                approve_reference_request(hwnd, &mut store, &source, &selection)
+            };
+            match result {
                 Ok(Some(data)) => Some(data),
                 Ok(None) => return self.set_notice(hwnd, "참고 자료 전송을 취소했습니다."),
                 Err(error) => return self.set_notice(hwnd, error.to_string()),
@@ -7321,14 +7352,24 @@ fn file_error_message(error: FileError) -> &'static str {
 fn open_reference_source(hwnd: HWND) -> std::result::Result<
     Option<crate::reference_source::ReferenceSource>, Box<dyn std::error::Error>,
 > {
+    open_reference_source_with_tab(hwnd, None)
+}
+
+fn open_reference_source_with_tab(
+    hwnd: HWND, capture: Option<&crate::reference_selection_dialog::OpenTabCapture<'_>>,
+) -> std::result::Result<Option<crate::reference_source::ReferenceSource>, Box<dyn std::error::Error>> {
+    let select = |directory: &Path, pdf: Option<&Path>| match capture {
+        Some(capture) => crate::reference_source::select_with_open_tab(hwnd, directory, pdf, capture),
+        None => crate::reference_source::select(hwnd, directory, pdf),
+    };
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     if let Some((directory, pdf_tool)) = window_model_agent_test::fixture_reference_source() {
-        return crate::reference_source::select(hwnd, &directory, pdf_tool.as_deref());
+        return select(&directory, pdf_tool.as_deref());
     }
     let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces)?;
     let directory = profile.existing()?.ok_or("먼저 참고 자료를 사용할 업무를 만드세요.")?;
     let pdf_tool = std::env::var_os("JUEONY_PDFTOTEXT").map(PathBuf::from);
-    crate::reference_source::select(hwnd, &directory, pdf_tool.as_deref())
+    select(&directory, pdf_tool.as_deref())
 }
 
 fn workspace_session_fixture() -> Option<PathBuf> {
@@ -7492,6 +7533,7 @@ fn approve_reference_request(
     use crate::reference_approval::{review_native, review_temporary};
 
     match source {
+        SelectedReference::OpenTab { .. } => Err("열린 문서의 인용은 현재 로컬 채팅에서만 확인할 수 있습니다.".into()),
         SelectedReference::Native(source) => review_native(store, source, model, |review| {
             confirm_reference_transfer(hwnd, review)
         }),

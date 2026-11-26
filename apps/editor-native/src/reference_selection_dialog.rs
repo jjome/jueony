@@ -122,6 +122,21 @@ pub(crate) fn select_workspace_citation(
     load_file: impl Fn(&WorkspaceStore, WorkspaceId, FolderId, &FolderRelativePath) -> Result<(Vec<u8>, LinkedFileIdentity), LinkedFolderError>,
     pick_file: impl FnOnce(HWND) -> Result<Option<PathBuf>, Box<dyn std::error::Error>>,
 ) -> Result<Option<SelectedReference>, ReferenceSelectionDialogError> {
+    select_workspace_citation_with_open_tab(owner, store, pdf, load_file, pick_file, &|_, _, _, _, _| Ok(None))
+}
+
+pub(crate) type OpenTabCapture<'a> = dyn Fn(
+    &mut WorkspaceStore, WorkspaceId, u64, FolderId, &FolderRelativePath,
+) -> std::io::Result<Option<jueony_editor_native::reference_open_snapshot::OpenReferenceSnapshot>> + 'a;
+
+pub(crate) fn select_workspace_citation_with_open_tab(
+    owner: HWND,
+    store: &mut WorkspaceStore,
+    pdf: Option<&PopplerPdfExtractor>,
+    load_file: impl Fn(&WorkspaceStore, WorkspaceId, FolderId, &FolderRelativePath) -> Result<(Vec<u8>, LinkedFileIdentity), LinkedFolderError>,
+    pick_file: impl FnOnce(HWND) -> Result<Option<PathBuf>, Box<dyn std::error::Error>>,
+    capture: &OpenTabCapture<'_>,
+) -> Result<Option<SelectedReference>, ReferenceSelectionDialogError> {
     use ReferenceSelectionDialogError::*;
 
     validate_owner(owner)?;
@@ -170,6 +185,28 @@ pub(crate) fn select_workspace_citation(
         return linked_file::select(owner, store, workspace, revision, &browser.selected_registered.into_inner());
     }
     let (folder, paths) = browser.selected.into_inner().ok_or_else(|| Windows(display_error()))?;
+    if let [path] = paths.as_slice()
+        && let Some(snapshot) = capture(store, workspace, revision, folder, path)
+            .map_err(|error| Windows(Error::new(E_FAIL, error.to_string())))?
+    {
+        let find = |query: &str, _| {
+            let matches = snapshot.find(query).map_err(|error| error.to_string())?;
+            let rows = matches.citations.into_iter().map(|citation| {
+                let label = format!("열린 문서 · {}", source_location(citation.location()));
+                (label, SearchCitation::Native(citation))
+            }).collect();
+            Ok((rows, matches.has_more, 0))
+        };
+        let preview = |hit: &SearchCitation| match hit {
+            SearchCitation::Native(citation) => snapshot.preview(citation).map(str::to_owned).map_err(|error| error.to_string()),
+            SearchCitation::Office(_) => Err(WrongFormat.to_string()),
+        };
+        return match search_citation(owner, 1, false, false, Some(&find), &preview, None, None)? {
+            Some(SearchCitation::Native(citation)) => Ok(Some(SelectedReference::OpenTab { snapshot, citation })),
+            Some(SearchCitation::Office(_)) => Err(WrongFormat),
+            None => Ok(None),
+        };
+    }
     if paths.iter().all(|path| is_office(path.as_path())) {
         return office::select(owner, store, folder, paths, pdf, revision);
     }

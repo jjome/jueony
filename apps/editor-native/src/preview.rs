@@ -5231,6 +5231,10 @@ impl Preview {
         self.version
     }
 
+    pub(crate) fn reference_editor(&self) -> &Jueony {
+        &self.editor
+    }
+
     pub fn is_current_version(&self, version: DocumentVersion) -> bool {
         self.version == version
     }

@@ -97,7 +97,7 @@ impl WindowState {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct PngTabScope {
-    document: jueony_editor_native::DocumentId,
+    pub(super) document: jueony_editor_native::DocumentId,
     pub(super) workspace: Option<WorkspaceId>,
 }
 

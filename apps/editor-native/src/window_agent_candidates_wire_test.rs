@@ -45,6 +45,20 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool>() {
         state.model_preferences.borrow_mut().push(ModelPreferences {
             provider, model: model.into(), key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
         });
+        use super::super::window_candidate_activity::TEST_RECORD_DECISION;
+        use jueony_editor_native::workspaces::{ActivityEditOutcome, ActivityEnd};
+        let activity_owner = BOUNDED.then(|| {
+            let directory = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+            let mut store = WorkspaceStore::open(&directory).unwrap();
+            let WorkspaceChange::WorkspaceCreated(workspace) = store.apply(
+                WorkspaceCommand::CreateWorkspace { name: "합성 후보 업무" }).unwrap() else { panic!("workspace") };
+            let WorkspaceChange::WorkspaceCreated(other) = store.apply(
+                WorkspaceCommand::CreateWorkspace { name: "다른 합성 업무" }).unwrap() else { panic!("workspace") };
+            store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+            let chat = store.state().workspace(workspace).unwrap().active_thread();
+            store.set_chat_model(workspace, chat, store.state().revision(), Some(selection.clone())).unwrap();
+            (directory, workspace, chat, other)
+        });
         let policy = scratch.path().join("policy.json");
         let denied_policy = scratch.path().join("prompt-only.json");
         std::fs::write(&denied_policy, json!({"version":1,"rules":[{
@@ -68,6 +82,38 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool>() {
             };
             let bytes = source.encode_document(original, format).unwrap();
             for &case in cases {
+                let count_activity = || activity_owner.as_ref().map_or(0, |(directory, workspace, chat, _)| {
+                    let store = WorkspaceStore::open(directory).unwrap();
+                    store.state().thread(*workspace, *chat).unwrap().activity().len()
+                });
+                let saved_before = count_activity();
+                let reviewed = std::rc::Rc::new(Cell::new(0));
+                if BOUNDED {
+                    let reviewed = std::rc::Rc::clone(&reviewed);
+                    let scope = activity_owner.as_ref().unwrap().clone();
+                    TEST_RECORD_DECISION.replace(Some(Box::new(move |record, text| {
+                        reviewed.set(reviewed.get() + 1);
+                        assert!(text.contains("실행 요약을 저장"));
+                        for private in ["zABCDq", "첫 후보", "둘째 후보", "synthetic-only"] {
+                            assert!(!text.contains(private));
+                        }
+                        match case {
+                            "cancel-wire" => assert_eq!(record.end, ActivityEnd::Cancelled),
+                            "failure" => assert_eq!(record.end, ActivityEnd::InvalidResponse),
+                            "apply" => assert_eq!(record.edit, ActivityEditOutcome::Applied),
+                            "decline" => assert_eq!(record.edit, ActivityEditOutcome::NotApplied),
+                            _ => {}
+                        }
+                        if case == "converge-decline" {
+                            let (directory, workspace, _, other) = &scope;
+                            let mut store = WorkspaceStore::open(directory).unwrap();
+                            store.apply(WorkspaceCommand::SwitchWorkspace { workspace: *other }).unwrap();
+                            store.apply(WorkspaceCommand::SwitchWorkspace { workspace: *workspace }).unwrap();
+                            return true;
+                        }
+                        matches!(case, "cancel-wire" | "failure" | "apply")
+                    })));
+                }
                 let file = scratch.path().join(format!("{case}.{ext}"));
                 std::fs::write(&file, &bytes).unwrap();
                 assert!(state.create_document_tab(owner, Some(file.clone())));
@@ -206,7 +252,11 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool>() {
                 if case == "workspace-switch" {
                     state.show_candidate_progress(owner, worker_id);
                     assert!(state.preview.borrow().notice().unwrap().contains("1/3회 시작"));
+                    let (directory, workspace, _, other) = activity_owner.as_ref().unwrap();
+                    let mut store = WorkspaceStore::open(directory).unwrap();
+                    store.apply(WorkspaceCommand::SwitchWorkspace { workspace: *other }).unwrap();
                     state.candidate_workspace_changed(owner);
+                    store.apply(WorkspaceCommand::SwitchWorkspace { workspace: *workspace }).unwrap();
                     state.show_candidate_progress(owner, worker_id);
                     assert_eq!(state.preview.borrow().notice(), Some("업무 또는 채팅이 바뀌어 AI 후보 요청을 중지했습니다."));
                 }
@@ -342,6 +392,14 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool>() {
                     let mut saved = jueony_editor_native::open();
                     let version = saved.open_file(output).unwrap();
                     assert_eq!(saved.paragraph(version, paragraph), Ok(expected));
+                }
+                if BOUNDED {
+                    unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
+                    let shown = matches!(case, "duplicate" | "converge-apply" | "converge-decline"
+                        | "cancel-wire" | "failure" | "decline" | "apply");
+                    assert_eq!(reviewed.get(), usize::from(shown), "{ext}/{case}");
+                    assert_eq!(count_activity(), saved_before + usize::from(matches!(case, "cancel-wire" | "failure" | "apply")));
+                    let _ = TEST_RECORD_DECISION.take();
                 }
                 if queued || case == "revision-race" { menu(owner, MenuCommand::Undo); }
                 assert_eq!(text(), "zABCDq");

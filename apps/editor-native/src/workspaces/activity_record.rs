@@ -76,13 +76,18 @@ impl ActivityRecord {
     }
 }
 
-/// Holds the exact record and active context presented by a separate recording review.
-pub struct ActivityRecordReview {
+/// Pins the original active chat and file across the execution.
+pub struct ActivityRecordScope {
     profile: PathBuf,
     workspace: WorkspaceId,
     thread: ThreadId,
     revision: u64,
     snapshot: (LinkedFileIdentity, [u8; 32]),
+}
+
+/// Holds the exact record presented by a separate recording review.
+pub struct ActivityRecordReview {
+    scope: ActivityRecordScope,
     record: ActivityRecord,
 }
 
@@ -91,33 +96,41 @@ pub struct ApprovedActivityRecord(ActivityRecordReview);
 impl ActivityRecordReview {
     pub fn record(&self) -> &ActivityRecord { &self.record }
 
+    pub fn verify_current(&self, store: &WorkspaceStore) -> Result<(), WorkspaceStoreError> {
+        self.scope.verify_current(store)
+    }
+
     /// Call only in response to the user's separate activity recording decision.
     pub fn approve(self) -> ApprovedActivityRecord { ApprovedActivityRecord(self) }
 }
 
 impl WorkspaceStore {
-    pub fn review_activity_record(
-        &self, workspace: WorkspaceId, thread: ThreadId, record: ActivityRecord,
-    ) -> Result<ActivityRecordReview, WorkspaceStoreError> {
-        if !record.is_valid() {
-            return Err(WorkspaceStoreError::Command(WorkspaceError::InvalidActivity));
-        }
+    pub fn capture_activity_scope(
+        &self, workspace: WorkspaceId, thread: ThreadId,
+    ) -> Result<ActivityRecordScope, WorkspaceStoreError> {
         let state = self.state();
         if state.active_workspace() != Some(workspace)
             || state.workspace(workspace).is_none_or(|owner| owner.active_thread() != thread)
         {
             return Err(WorkspaceStoreError::Command(WorkspaceError::InactiveChat));
         }
-        Ok(ActivityRecordReview {
+        Ok(ActivityRecordScope {
             profile: self.directory().to_owned(), workspace, thread, revision: state.revision(),
-            snapshot: self.activity_snapshot()?, record,
+            snapshot: self.activity_snapshot()?,
         })
+    }
+
+    pub fn review_activity_record(
+        &self, workspace: WorkspaceId, thread: ThreadId, record: ActivityRecord,
+    ) -> Result<ActivityRecordReview, WorkspaceStoreError> {
+        self.capture_activity_scope(workspace, thread)?.review(self, record)
     }
 
     pub fn append_approved_activity(
         &mut self, approved: ApprovedActivityRecord,
     ) -> Result<WorkspaceChange, WorkspaceStoreError> {
-        let ActivityRecordReview { profile, workspace, thread, revision, snapshot, record } = approved.0;
+        let ActivityRecordReview { scope, record } = approved.0;
+        let ActivityRecordScope { profile, workspace, thread, revision, snapshot } = scope;
         if self.directory() != profile {
             return Err(WorkspaceStoreError::StaleState);
         }
@@ -129,5 +142,27 @@ impl WorkspaceStore {
             let change = next.append_activity(workspace, thread, record).map_err(WorkspaceStoreError::Command)?;
             Ok((change, change != WorkspaceChange::Unchanged))
         })
+    }
+}
+
+impl ActivityRecordScope {
+    pub fn directory(&self) -> &std::path::Path { &self.profile }
+
+    pub fn review(self, store: &WorkspaceStore, record: ActivityRecord)
+        -> Result<ActivityRecordReview, WorkspaceStoreError>
+    {
+        if !record.is_valid() {
+            return Err(WorkspaceStoreError::Command(WorkspaceError::InvalidActivity));
+        }
+        self.verify_current(store)?;
+        Ok(ActivityRecordReview { scope: self, record })
+    }
+
+    fn verify_current(&self, store: &WorkspaceStore) -> Result<(), WorkspaceStoreError> {
+        let current = store.capture_activity_scope(self.workspace, self.thread)?;
+        if current.profile != self.profile || current.revision != self.revision || current.snapshot != self.snapshot {
+            return Err(WorkspaceStoreError::StaleState);
+        }
+        Ok(())
     }
 }

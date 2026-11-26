@@ -22,6 +22,7 @@ pub(crate) enum ReviewDecision {
 }
 
 pub(crate) enum ReviewApplication {
+    Unchanged,
     Ignored,
     Changed,
     ChangedWithHistoryError,
@@ -830,7 +831,7 @@ impl ModelSession {
                 };
                 if history_failed { ReviewApplication::ChangedWithHistoryError } else { ReviewApplication::Changed }
             }
-            Ok(false) => ReviewApplication::Notice("변경 전과 변경 후가 같습니다.".into()),
+            Ok(false) => ReviewApplication::Unchanged,
             Err(error) => ReviewApplication::Notice(error),
         }
     }

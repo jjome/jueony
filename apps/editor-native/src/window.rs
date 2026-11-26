@@ -100,6 +100,8 @@ mod window_body_indent_test;
 mod window_body_spacing_test;
 #[path = "window_agent_review.rs"]
 pub(crate) mod window_agent_review;
+#[path = "window_candidate_activity.rs"]
+mod window_candidate_activity;
 use window_agent_review::AGENT_APPLY_MESSAGE;
 #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
 pub(crate) fn take_openai_edit_test_port() -> Option<u16> {
@@ -514,6 +516,7 @@ struct WindowState {
     model_preferences: RefCell<Vec<ModelPreferences>>,
     last_provider: Cell<ProviderId>,
     model_session: ModelSession,
+    candidate_activity: RefCell<Option<window_candidate_activity::CandidateActivity>>,
     seed_followup: RefCell<Option<SeedFollowup>>,
     pending_read_paragraph: RefCell<Option<(usize, ReadParagraphScope)>>,
     read_paragraph_proof: RefCell<Option<ReadParagraphProof>>,
@@ -692,6 +695,7 @@ impl Window {
             model_preferences: RefCell::new(Vec::new()),
             last_provider: Cell::new(ProviderId::OpenAiResponses),
             model_session: ModelSession::default(),
+            candidate_activity: RefCell::new(None),
             seed_followup: RefCell::new(None),
             pending_read_paragraph: RefCell::new(None),
             read_paragraph_proof: RefCell::new(None),
@@ -1298,6 +1302,7 @@ impl WindowState {
         if self.file_prompt.replace(true) {
             return;
         }
+        let mut cancelled_candidate_review = None;
         self.cancel_text_drag(hwnd);
         if self.close_find_dialog() && self.drain_tsf(hwnd, false) && !self.tsf_is_composing() {
             let busy = self.model_session.has_request() || self.model_session.has_review();
@@ -1307,6 +1312,7 @@ impl WindowState {
                         w!("AI 요청 취소"), MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING)
                 };
                 if answer == IDYES {
+                    cancelled_candidate_review = self.candidate_activity_review();
                     self.cancel_agent_review();
                     if self.model_session.cancel_request() {
                         self.set_notice(hwnd, "AI 요청을 취소하는 중입니다.");
@@ -1326,6 +1332,9 @@ impl WindowState {
             self.set_notice(hwnd, "한글 입력 조합이나 열린 대화상자를 마친 뒤 AI 요청을 여세요.");
         }
         self.file_prompt.set(false);
+        if let Some(review) = cancelled_candidate_review {
+            self.finish_candidate_activity(hwnd, None, Some(review), jueony_editor_native::workspaces::ActivityEditOutcome::NotApplied);
+        }
         self.tsf_update(hwnd);
     }
 
@@ -2900,6 +2909,7 @@ impl WindowState {
                 Err(error) => return self.set_notice(hwnd, error.to_string()),
             }
         }
+        let activity_scope = candidate_rounds.and_then(|_| chat.as_ref()?.activity_scope());
         let recording = chat.filter(|_| edit.is_none() && openai_edit.is_none() && layout.is_none() && draft.is_none()).map(|chat| chat.recording(&prompt));
         let preferred = selection.name().to_owned();
         let rewrite = edit.is_some() && !citation_rewrite;
@@ -2986,6 +2996,14 @@ impl WindowState {
                 ),
                 None => spawn_window_model(selection, prompt, consent, Arc::clone(&key), references, rewrite),
             };
+            if job.is_ok() {
+                let activity = activity_scope.and_then(|scope| {
+                    let tab = self.active_document_tab()?.get();
+                    let version = self.preview.borrow().document_version();
+                    window_candidate_activity::CandidateActivity::capture(scope, id, tab, version)
+                });
+                self.candidate_activity.replace(activity);
+            }
             job.map_err(|_| {
                 let _ = unsafe { KillTimer(Some(hwnd), id) };
                 "AI 요청 작업을 시작할 수 없습니다."
@@ -3061,6 +3079,9 @@ impl WindowState {
         self.check_candidate_dispatch_target(Some(id));
         self.show_candidate_progress(hwnd, id);
         let Some(ModelCompletion { result, cancellation, edit, recording, candidate_invalidated }) = self.model_session.finish_current(id) else { return };
+        if candidate_invalidated || edit.as_ref().is_some_and(|edit| !self.body_candidate_target_is_current(edit)) {
+            self.candidate_activity.take();
+        }
         let pending = self.pending_read_paragraph.borrow_mut().take();
         if let Some((request, proof)) = pending {
             if request == id && !candidate_invalidated && !cancellation.is_cancelled()
@@ -3361,6 +3382,7 @@ impl WindowState {
             Err(_) => self.set_notice(hwnd, "AI 요청 작업이 중단됐습니다."),
         }
         self.file_prompt.set(false);
+        self.finish_candidate_activity(hwnd, Some(id), None, jueony_editor_native::workspaces::ActivityEditOutcome::NotApplied);
         self.tsf_update(hwnd);
     }
 

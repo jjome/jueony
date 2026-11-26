@@ -100,6 +100,7 @@ fn g086_activity_rejects_busy_replaced_and_stale_context() {
     assert!(matches!(store.append_approved_activity(other_review.approve()), Err(WorkspaceStoreError::StaleState)));
     assert_eq!(fs::read(&snapshot).unwrap(), replacement);
 
+    let captured_at_run = store.capture_activity_scope(workspace, thread).unwrap();
     let review = store.review_activity_record(workspace, thread, record.clone()).unwrap();
     let WorkspaceChange::WorkspaceCreated(other) = store.apply(WorkspaceCommand::CreateWorkspace { name: "Other" }).unwrap()
         else { panic!("workspace") };
@@ -107,6 +108,7 @@ fn g086_activity_rejects_busy_replaced_and_stale_context() {
     assert!(matches!(store.review_activity_record(workspace, thread, record.clone()),
         Err(WorkspaceStoreError::Command(WorkspaceError::InactiveChat))));
     store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+    assert!(matches!(captured_at_run.review(&store, record), Err(WorkspaceStoreError::StaleState)));
     let after_switch = fs::read(&snapshot).unwrap();
     assert!(matches!(store.append_approved_activity(review.approve()), Err(WorkspaceStoreError::StaleState)));
     assert_eq!(fs::read(&snapshot).unwrap(), after_switch);

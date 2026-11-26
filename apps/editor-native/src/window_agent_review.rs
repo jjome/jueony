@@ -234,6 +234,7 @@ impl WindowState {
     }
 
     pub(super) fn candidate_workspace_changed(&self, hwnd: HWND) {
+        self.candidate_activity.take();
         self.model_session.stop_candidate_for_workspace_change();
         if self.preview.borrow().notice().is_some_and(|message| message.starts_with("AI 본문 후보 요청 ")) {
             self.set_notice(hwnd, "업무 또는 채팅이 바뀌어 AI 후보 요청을 중지했습니다.");
@@ -1400,7 +1401,8 @@ impl WindowState {
                     self.model_session.discard_document_review(id);
                     finish_candidate(CandidateReviewEnd::Rejected);
                     self.set_notice(hwnd, "AI 제안 적용을 예약하지 못했습니다.");
-                } else if run.is_some() {
+                } else if let Some(run) = run {
+                    self.bind_candidate_activity_review(run, id);
                     finish_candidate(CandidateReviewEnd::Approved);
                     self.set_notice(hwnd, "AI 제안 편집을 승인했습니다. 적용을 기다립니다.");
                 }
@@ -1425,7 +1427,7 @@ impl WindowState {
             self.model_session.discard_document_review(id);
             return self.set_notice(hwnd, "검토하던 업무나 표 편집 상태가 바뀌었습니다.");
         }
-        match self.model_session.apply_document_review(id, &self.preview, self.active_document_tab().map(|tab| tab.get()), || {
+        let application = self.model_session.apply_document_review(id, &self.preview, self.active_document_tab().map(|tab| tab.get()), || {
             // OnEndComposition can queue a text commit before the document reflects it.
             self.file_prompt.get() || !self.tsf.try_borrow().is_ok_and(|slot| {
                 slot.as_ref().is_none_or(|session| !session.lock_is_active() && session.document_change_ready())
@@ -1443,8 +1445,17 @@ impl WindowState {
                 None => ProfileDirectory::for_current_user(ProfileArea::Workspaces),
             };
             directory.and_then(|directory| directory.existing()).map_err(|error| error.to_string())
-        }) {
+        });
+        use jueony_editor_native::workspaces::ActivityEditOutcome;
+        let outcome = match &application {
+            ReviewApplication::Changed | ReviewApplication::ChangedWithHistoryError => Some(ActivityEditOutcome::Applied),
+            ReviewApplication::Unchanged => Some(ActivityEditOutcome::NotApplied),
+            ReviewApplication::Notice(_) => Some(ActivityEditOutcome::Failed),
+            ReviewApplication::Ignored => None,
+        };
+        match application {
             ReviewApplication::Ignored => {}
+            ReviewApplication::Unchanged => self.set_notice(hwnd, "변경 전과 변경 후가 같습니다."),
             ReviewApplication::Notice(message) => self.set_notice(hwnd, message),
             changed @ (ReviewApplication::Changed | ReviewApplication::ChangedWithHistoryError) => {
                 let visible = {
@@ -1468,6 +1479,9 @@ impl WindowState {
                     invalidate(hwnd);
                 }
             }
+        }
+        if let Some(outcome) = outcome {
+            self.finish_candidate_activity(hwnd, None, Some(id), outcome);
         }
     }
 }

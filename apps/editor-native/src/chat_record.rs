@@ -84,6 +84,10 @@ impl ChatModelContext {
         self.store.confirm_chat_model(self.store.state().revision(), approval)
     }
 
+    pub(crate) fn activity_scope(&self) -> Option<jueony_editor_native::workspaces::ActivityRecordScope> {
+        self.store.capture_activity_scope(self.workspace, self.thread).ok()
+    }
+
     pub(crate) fn recording(self, prompt: &str) -> ChatRecording {
         ChatRecording {
             directory: self.directory, workspace: self.workspace, thread: self.thread,

@@ -282,7 +282,6 @@ mod tests {
 
         let at = TextPosition { paragraph: BodyParagraph { section: 1, paragraph: 0 }, byte: "왼쪽".len() };
         let right = TextPosition { paragraph: BodyParagraph { section: 1, paragraph: 1 }, byte: 0 };
-        let following = TextPosition { paragraph: BodyParagraph { section: 2, paragraph: 0 }, byte: 0 };
         for (format, bytes) in FORMATS.into_iter().zip(encode_both(&source)) {
             let mut live = open_document(&bytes).unwrap();
             let before = live.layout(PageRange(0..3)).unwrap();
@@ -300,7 +299,10 @@ mod tests {
                 assert_eq!(after.total_pages, 4, "{format:?}");
                 assert_eq!(document.caret_rect(at).unwrap().page_index, 1);
                 assert_eq!(document.caret_rect(right).unwrap().page_index, 2);
-                assert_eq!(document.caret_rect(following).unwrap().page_index, 3);
+                let page_info: serde_json::Value = serde_json::from_str(
+                    &document.inner.core.get_page_info_native(3).unwrap(),
+                ).unwrap();
+                assert_eq!(page_info["sectionIndex"].as_u64(), Some(2));
                 assert_eq!([0, 1, 2].map(|section| document.section_page_setup(section).unwrap()), paper);
                 assert_eq!(after.pages[1].size, before.pages[1].size);
                 assert_eq!(after.pages[2].size, before.pages[1].size);

@@ -39,22 +39,29 @@ impl EngineDocument {
         if sources.next().is_some() {
             return Err(HeaderFooterError::AmbiguousDeclaration);
         }
-        if direct_only {
-            // The render-tree root can carry a default section. Pagination owns
-            // the physical page's section independently of an inherited story.
-            let page_info = self.core.get_page_info_native(page).map_err(|_| HeaderFooterError::UnsupportedContent)?;
-            let page_info: serde_json::Value = serde_json::from_str(&page_info)
-                .map_err(|_| HeaderFooterError::UnsupportedContent)?;
-            let page_section = page_info.get("sectionIndex").and_then(serde_json::Value::as_u64)
-                .and_then(|value| usize::try_from(value).ok()).ok_or(HeaderFooterError::UnsupportedContent)?;
-            if page_section != *section {
-                return Ok(None);
-            }
+        // Pagination owns the physical page's section and displayed number.
+        let page_info = self.core.get_page_info_native(page).map_err(|_| HeaderFooterError::UnsupportedContent)?;
+        let page_info: serde_json::Value = serde_json::from_str(&page_info)
+            .map_err(|_| HeaderFooterError::UnsupportedContent)?;
+        let page_section = page_info.get("sectionIndex").and_then(serde_json::Value::as_u64)
+            .and_then(|value| usize::try_from(value).ok()).ok_or(HeaderFooterError::UnsupportedContent)?;
+        let inherited = page_section != *section;
+        if direct_only && inherited {
+            return Ok(None);
         }
         let address = self.section_header_footers(*section)?.into_iter().find(|address| {
             address.kind == kind && address.anchor.paragraph == source.outer_para_index
                 && address.control == source.outer_control_index
         }).ok_or(HeaderFooterError::UnsupportedContent)?;
+        // The renderer can fall back to the other parity when inheriting a
+        // story. It is not a valid editable or restorable owner on that page.
+        if inherited && address.pages != HeaderFooterPages::All {
+            let number = page_info.get("pageNumber").and_then(serde_json::Value::as_u64)
+                .ok_or(HeaderFooterError::UnsupportedContent)?;
+            if (number % 2 == 1) != (address.pages == HeaderFooterPages::Odd) {
+                return Ok(None);
+            }
+        }
         Ok(Some(address))
     }
 
@@ -629,6 +636,40 @@ mod tests {
     const FORMATS: [DocumentFormat; 2] = [DocumentFormat::Hwp, DocumentFormat::Hwpx];
     const FIRST: BodyParagraph = BodyParagraph { section: 0, paragraph: 0 };
     const SECOND: BodyParagraph = BodyParagraph { section: 1, paragraph: 0 };
+
+    #[test]
+    fn hidden_inherited_story_retains_source_and_wrong_parity_is_not_selectable() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let core = &mut document.inner.core;
+        core.insert_text_native(0, 0, 0, "첫째둘째셋째").unwrap();
+        core.insert_section_break_native(0, 0, 2).unwrap();
+        core.insert_section_break_native(1, 0, 2).unwrap();
+        let address = document.create_header_footer(0, HeaderFooterKind::Header, HeaderFooterPages::Odd).unwrap();
+        document.replace_header_footer_text(address, 0..0, "홀수 머리말").unwrap();
+        document.bold_header_footer(address).unwrap();
+
+        for hide in [false, true] {
+            document.inner.core.set_section_def_native(1, if hide { r#"{"hideHeader":true}"# }
+                else { r#"{"hideHeader":false}"# }).unwrap();
+            for format in FORMATS {
+                let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+                assert_eq!(reopened.inner.core.page_count(), 3);
+                assert_eq!(reopened.paragraph_text(FIRST), Ok("첫째"));
+                assert_eq!(reopened.paragraph_text(SECOND), Ok("둘째"));
+                assert_eq!(reopened.paragraph_text(BodyParagraph { section: 2, paragraph: 0 }), Ok("셋째"));
+                let declaration = reopened.section_header_footers(0).unwrap()[0];
+                assert_eq!(reopened.header_footer_text(declaration), Ok("홀수 머리말"));
+                assert_eq!(reopened.header_footer_bold(declaration), Ok(true));
+                assert!(reopened.section_header_footers(1).unwrap().is_empty());
+                assert!(reopened.section_header_footers(2).unwrap().is_empty());
+                assert_eq!(reopened.inner.core.document().sections[1].section_def.hide_header, hide);
+                assert_eq!(reopened.page_header_footer(0, HeaderFooterKind::Header), Ok(Some(declaration)));
+                assert_eq!(reopened.page_header_footer(1, HeaderFooterKind::Header), Ok(None));
+                assert_eq!(reopened.page_header_footer(2, HeaderFooterKind::Header), Ok(Some(declaration)));
+                assert_eq!(reopened.direct_page_header_footer(2, HeaderFooterKind::Header), Ok(None));
+            }
+        }
+    }
 
     #[test]
     fn rendered_page_resolves_the_exact_inherited_parity_declaration() {

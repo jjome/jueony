@@ -67,13 +67,14 @@ pub struct TableCellPage {
 }
 
 impl EngineDocument {
-    pub(crate) fn replace_nested_top_caption(
+    pub(crate) fn replace_nested_vertical_caption(
         &mut self, page: u32, address: &crate::NestedCellAddress, source: &str, replacement: &str,
+        direction: crate::NestedVerticalCaption,
     ) -> Result<bool, crate::EditDocumentError> {
         use crate::EditDocumentError::{EditFailed, InvalidRange, RecoveryFailed, UnsupportedContent};
         use super::preservation::{character_shapes, copy_section_model, document_resource_state,
             other_section_state, raw_section_can_rebuild};
-        use ::rhwp::model::{raw_provenance::section_model_digest, shape::CaptionDirection, style::Alignment};
+        use ::rhwp::model::{raw_provenance::section_model_digest, style::Alignment};
 
         let format = self.opened_format.ok_or(UnsupportedContent)?;
         if page != 0 || self.core.page_count() != 1 || source.is_empty()
@@ -103,7 +104,7 @@ impl EngineDocument {
         let caption = inner_table.caption.as_mut().ok_or(UnsupportedContent)?;
         let [paragraph] = caption.paragraphs.as_mut_slice() else { return Err(UnsupportedContent); };
         let shapes = character_shapes(paragraph).ok_or(UnsupportedContent)?;
-        if caption.direction != CaptionDirection::Top || paragraph.line_segs.len() != 1
+        if caption.direction != caption_direction(direction) || paragraph.line_segs.len() != 1
             || super::has_unmapped_annotations(paragraph)
             || shapes.first().is_none_or(|first| shapes.iter().any(|shape| shape != first))
             || document.doc_info.para_shapes.get(paragraph.para_shape_id as usize)
@@ -169,6 +170,22 @@ impl EngineDocument {
     pub(crate) fn read_nested_table_caption(
         &self, page: u32, address: &crate::NestedCellAddress,
     ) -> Result<&str, crate::EditDocumentError> {
+        self.nested_table_caption(page, address).map(|(_, text)| text)
+    }
+
+    pub(crate) fn read_nested_vertical_caption(
+        &self, page: u32, address: &crate::NestedCellAddress, direction: crate::NestedVerticalCaption,
+    ) -> Result<&str, crate::EditDocumentError> {
+        let (actual, text) = self.nested_table_caption(page, address)?;
+        if actual != caption_direction(direction) {
+            return Err(crate::EditDocumentError::UnsupportedContent);
+        }
+        Ok(text)
+    }
+
+    fn nested_table_caption(
+        &self, page: u32, address: &crate::NestedCellAddress,
+    ) -> Result<(::rhwp::model::shape::CaptionDirection, &str), crate::EditDocumentError> {
         use crate::EditDocumentError::{InvalidRange, UnsupportedContent};
         if page >= self.core.page_count() || address.path.len() != 2 {
             return Err(InvalidRange);
@@ -207,7 +224,7 @@ impl EngineDocument {
         if paragraph.text.contains(char::is_control) {
             return Err(UnsupportedContent);
         }
-        Ok(&paragraph.text)
+        Ok((caption.direction, &paragraph.text))
     }
 
     pub(crate) fn project_table_cells(&self, range: PageRange) -> Result<Vec<TableCellPage>, LayoutDocumentError> {
@@ -342,6 +359,14 @@ impl EngineDocument {
             source = table_at(source, step.control)?.cells.get(step.cell)?.paragraphs.get(step.paragraph)?;
         }
         Some((table_at(source, control)?, owner))
+    }
+}
+
+fn caption_direction(direction: crate::NestedVerticalCaption) -> ::rhwp::model::shape::CaptionDirection {
+    use ::rhwp::model::shape::CaptionDirection;
+    match direction {
+        crate::NestedVerticalCaption::Top => CaptionDirection::Top,
+        crate::NestedVerticalCaption::Bottom => CaptionDirection::Bottom,
     }
 }
 
@@ -868,7 +893,21 @@ mod paper_boundary_tests {
             collect_captions(&doc.inner, &tree.root, paper, paper, false, &page.cells, &mut captions, false);
             (page.cells, captions)
         }
-        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        for (format, direction) in [
+            (DocumentFormat::Hwp, CaptionDirection::Top), (DocumentFormat::Hwpx, CaptionDirection::Top),
+            (DocumentFormat::Hwp, CaptionDirection::Bottom), (DocumentFormat::Hwpx, CaptionDirection::Bottom),
+        ] {
+            let section = &mut seed.inner.core.document_mut().sections[0];
+            let Control::Table(table) = &mut section.paragraphs[host].controls[outer] else { unreachable!() };
+            let Control::Table(table) = &mut table.cells[0].paragraphs[parent].controls[inner] else { unreachable!() };
+            table.caption.as_mut().unwrap().direction = direction;
+            type Replace = fn(&mut crate::Document, u32, &crate::NestedCellAddress, &str, &str)
+                -> Result<bool, crate::EditDocumentError>;
+            let (replace, wrong_direction): (Replace, Replace) = if direction == CaptionDirection::Top {
+                (crate::Document::replace_nested_top_caption, crate::Document::replace_nested_bottom_caption)
+            } else {
+                (crate::Document::replace_nested_bottom_caption, crate::Document::replace_nested_top_caption)
+            };
             let input = seed.encode(format).unwrap();
             let mut doc = crate::open_document(&input).unwrap();
             let before = projection(&doc);
@@ -928,11 +967,18 @@ mod paper_boundary_tests {
                         column: inner_cell.columns.start as u16, paragraph: 0 },
                 ],
             };
-            assert!(doc.replace_nested_top_caption(0, &address, "stale", &expected.text).is_err());
-            assert!(doc.replace_nested_top_caption(0, &address, &original.text, "short").is_err());
-            assert!(doc.replace_nested_top_caption(0, &address, &original.text, "Nested qroof").is_err());
+            let side = if direction == CaptionDirection::Top { crate::NestedVerticalCaption::Top }
+                else { crate::NestedVerticalCaption::Bottom };
+            let opposite = if direction == CaptionDirection::Top { crate::NestedVerticalCaption::Bottom }
+                else { crate::NestedVerticalCaption::Top };
+            assert_eq!(doc.read_nested_vertical_caption(0, &address, side), Ok(original.text.as_str()));
+            assert!(doc.read_nested_vertical_caption(0, &address, opposite).is_err());
+            assert!(wrong_direction(&mut doc, 0, &address, &original.text, &expected.text).is_err());
+            assert!(replace(&mut doc, 0, &address, "stale", &expected.text).is_err());
+            assert!(replace(&mut doc, 0, &address, &original.text, "short").is_err());
+            assert!(replace(&mut doc, 0, &address, &original.text, "Nested qroof").is_err());
             assert_eq!(projection(&doc), before);
-            assert_eq!(doc.replace_nested_top_caption(0, &address, &original.text, &expected.text), Ok(true), "{format:?}");
+            assert_eq!(replace(&mut doc, 0, &address, &original.text, &expected.text), Ok(true), "{format:?}");
             let redo = doc.inner.checkpoint().unwrap();
             assert_eq!(doc.read_nested_table_caption(0, &address), Ok(expected.text.as_str()));
             doc.inner.restore_checkpoint(&checkpoint).unwrap();
@@ -947,9 +993,25 @@ mod paper_boundary_tests {
             section.raw_stream = None;
             section.raw_provenance = None;
             let mut protected = crate::open_document(&protected.encode(format).unwrap()).unwrap();
-            assert_eq!(protected.replace_nested_top_caption(0, &address, &original.text, &expected.text),
+            assert_eq!(replace(&mut protected, 0, &address, &original.text, &expected.text),
                 Err(crate::EditDocumentError::UnsupportedContent));
             assert_eq!(caption_at(&protected, host, &path).text, original.text);
+
+            if direction == CaptionDirection::Bottom {
+                let mut twins = crate::open_document(&input).unwrap();
+                let section = &mut twins.inner.core.document_mut().sections[0];
+                let Control::Table(table) = &mut section.paragraphs[host].controls[outer] else { unreachable!() };
+                table.cells[1].paragraphs = vec![table.cells[0].paragraphs[parent].clone()];
+                section.raw_stream = None;
+                section.raw_provenance = None;
+                let mut twins = crate::open_document(&twins.encode(format).unwrap()).unwrap();
+                let neighbor = [(outer, 1, 0), path[1]];
+                assert_eq!(caption_at(&twins, host, &neighbor).text, original.text);
+                assert_eq!(replace(&mut twins, 0, &address, &original.text, &expected.text), Ok(true), "{format:?}/twin");
+                let reopened = crate::open_document(&twins.encode(format).unwrap()).unwrap();
+                assert_eq!(caption_at(&reopened, host, &path).text, expected.text);
+                assert_eq!(caption_at(&reopened, host, &neighbor).text, original.text);
+            }
         }
     }
 

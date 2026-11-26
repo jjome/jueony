@@ -1356,11 +1356,17 @@ impl DocumentEngine for RhwpWrap {
         document.read_nested_table_caption(page, &engine_nested_cell(address)).map_err(edit_error)
     }
 
-    fn replace_nested_top_caption(
+    fn read_nested_vertical_caption<'a>(
+        &self, document: &'a Document, page: u32, address: &crate::NestedCellAddress, direction: crate::NestedVerticalCaption,
+    ) -> Result<&'a str, DocumentError> {
+        document.read_nested_vertical_caption(page, &engine_nested_cell(address), direction).map_err(edit_error)
+    }
+
+    fn replace_nested_vertical_caption(
         &self, document: &mut Document, page: u32, address: &crate::NestedCellAddress,
-        source: &str, replacement: &str,
+        source: &str, replacement: &str, direction: crate::NestedVerticalCaption,
     ) -> Result<bool, DocumentError> {
-        document.replace_nested_top_caption(page, &engine_nested_cell(address), source, replacement).map_err(edit_error)
+        document.replace_nested_vertical_caption(page, &engine_nested_cell(address), source, replacement, direction).map_err(edit_error)
     }
 
     fn delete_cell_word(

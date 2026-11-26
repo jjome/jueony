@@ -1900,7 +1900,21 @@ impl Jueony {
         &mut self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress,
         source: &str, replacement: &str,
     ) -> Result<DocumentVersion, DocumentError> {
-        self.host.replace_nested_top_caption(version, page, address, source, replacement)
+        self.replace_nested_vertical_caption(version, page, address, source, replacement, crate::NestedVerticalCaption::Top)
+    }
+
+    pub fn replace_nested_vertical_caption(
+        &mut self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress,
+        source: &str, replacement: &str, direction: crate::NestedVerticalCaption,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.replace_nested_vertical_caption(version, page, address, source, replacement, direction)
+    }
+
+    pub fn read_nested_vertical_caption(
+        &self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress,
+        direction: crate::NestedVerticalCaption,
+    ) -> Result<&str, DocumentError> {
+        self.host.read_nested_vertical_caption(version, page, address, direction)
     }
 
     /// Find literal matches within editable leaf paragraphs in nested tables.

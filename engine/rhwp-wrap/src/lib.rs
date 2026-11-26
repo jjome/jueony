@@ -34,6 +34,12 @@ pub struct NestedCellAddress {
     pub path: Vec<CellPathStep>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NestedVerticalCaption {
+    Top,
+    Bottom,
+}
+
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct CellPathStep {
     pub control: usize,
@@ -2367,7 +2373,26 @@ impl Document {
     pub fn replace_nested_top_caption(
         &mut self, page: u32, address: &NestedCellAddress, source: &str, replacement: &str,
     ) -> Result<bool, EditDocumentError> {
-        self.inner.replace_nested_top_caption(page, address, source, replacement)
+        self.replace_nested_vertical_caption(page, address, source, replacement, NestedVerticalCaption::Top)
+    }
+
+    /// Replaces a proven centered lower caption while preserving its page projection.
+    pub fn replace_nested_bottom_caption(
+        &mut self, page: u32, address: &NestedCellAddress, source: &str, replacement: &str,
+    ) -> Result<bool, EditDocumentError> {
+        self.replace_nested_vertical_caption(page, address, source, replacement, NestedVerticalCaption::Bottom)
+    }
+
+    pub fn replace_nested_vertical_caption(
+        &mut self, page: u32, address: &NestedCellAddress, source: &str, replacement: &str, direction: NestedVerticalCaption,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.replace_nested_vertical_caption(page, address, source, replacement, direction)
+    }
+
+    pub fn read_nested_vertical_caption(
+        &self, page: u32, address: &NestedCellAddress, direction: NestedVerticalCaption,
+    ) -> Result<&str, EditDocumentError> {
+        self.inner.read_nested_vertical_caption(page, address, direction)
     }
 
     pub fn delete_cell_word(

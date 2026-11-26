@@ -9,7 +9,11 @@ pub fn nested_side_caption(side: &str, gap: u32, split: bool) -> Vec<u8> {
 }
 
 pub fn nested_centered_top_caption() -> Vec<u8> {
-    nested_caption("TOP", 0, false, true)
+    nested_centered_vertical_caption("TOP")
+}
+
+pub fn nested_centered_vertical_caption(side: &str) -> Vec<u8> {
+    nested_caption(side, 0, false, true)
 }
 
 fn nested_caption(side: &str, gap: u32, split: bool, centered: bool) -> Vec<u8> {

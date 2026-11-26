@@ -3,6 +3,7 @@ use windows::{
     core::{PCWSTR, w},
 };
 use std::path::PathBuf;
+use jueony_editor_native::NestedVerticalCaption;
 use super::{WindowState, WorkspaceSession, workspace_session_fixture};
 
 impl WindowState {
@@ -115,7 +116,7 @@ impl WindowState {
         });
     }
 
-    pub(super) fn confirm_local_nested_top_caption(&self, hwnd: HWND) {
+    pub(super) fn confirm_local_nested_vertical_caption(&self, hwnd: HWND, direction: NestedVerticalCaption) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
             return;
         }
@@ -128,26 +129,30 @@ impl WindowState {
         let Some((workspace, thread)) = live_scope() else {
             return self.set_notice(hwnd, "먼저 업무와 대화를 선택하세요.");
         };
+        let label = match direction {
+            NestedVerticalCaption::Top => "위쪽",
+            NestedVerticalCaption::Bottom => "아래쪽",
+        };
         let tab = self.active_document_tab();
         let prepared = (|| {
             let preview = self.preview.borrow();
             let file = preview.view_source().ok()?;
             let target = preview.capture_nested_table_read(workspace, thread).ok()?;
-            let source = preview.read_nested_caption_target(&target, workspace, thread).ok()?;
+            let source = preview.read_nested_vertical_caption_target(&target, workspace, thread, direction).ok()?;
             (source.chars().take(257).count() <= 256).then(|| (file, target, source.to_owned()))
         })();
         let Some((file, target, source)) = prepared else {
-            return self.set_notice(hwnd, "저장된 문서에서 캡션이 보이는 중첩 표의 셀을 선택하세요.");
+            return self.set_notice(hwnd, format!("저장된 문서에서 {label} 캡션이 보이는 중첩 표의 셀을 선택하세요."));
         };
         self.file_prompt.set(true);
-        let input = crate::story_dialog::edit_single_line(hwnd, "중첩 표 위쪽 캡션 바꾸기",
+        let input = crate::story_dialog::edit_single_line(hwnd, &format!("중첩 표 {label} 캡션 바꾸기"),
             "가운데 정렬된 한 줄의 캡션을 같은 길이의 글자로 바꿉니다.", &source);
         let result = match input {
             Ok(Some(replacement)) if source != replacement && !replacement.chars().any(char::is_control)
                 && replacement.trim() == replacement
                 && source.chars().map(char::len_utf16).eq(replacement.chars().map(char::len_utf16)) =>
             {
-                let summary = format!("{}\n{}\n\n기존 캡션: {source}\n새 캡션: {replacement}",
+                let summary = format!("{}\n{}\n{label} 캡션\n\n기존 캡션: {source}\n새 캡션: {replacement}",
                     file.0.display(), target.description());
                 show(hwnd, w!("중첩 표 캡션 편집 승인"), &summary).then_some(replacement)
             }
@@ -164,8 +169,8 @@ impl WindowState {
             if preview.view_source().ok().as_ref() != Some(&file) {
                 return preview.show_notice("원본 파일이 바뀌어 적용하지 않았습니다.");
             }
-            match preview.apply_nested_top_caption(target, workspace, thread, &source, &replacement) {
-                Ok(()) => preview.show_notice("중첩 표 위쪽 캡션을 바꿨습니다."),
+            match preview.apply_nested_vertical_caption(target, workspace, thread, &source, &replacement, direction) {
+                Ok(()) => preview.show_notice(format!("중첩 표 {label} 캡션을 바꿨습니다.")),
                 Err(_) => preview.show_notice("선택이 바뀌었거나 기존 캡션 서식·배치를 보존할 수 없습니다."),
             }
         });
@@ -255,7 +260,7 @@ mod tests {
         let length = unsafe { GetWindowTextW(dialog, &mut title) };
         let title = String::from_utf16_lossy(&title[..length.max(0) as usize]);
         let button = match title.as_str() {
-            "중첩 표 위쪽 캡션 바꾸기" => {
+            "중첩 표 위쪽 캡션 바꾸기" | "중첩 표 아래쪽 캡션 바꾸기" => {
                 let Ok(edit) = (unsafe { FindWindowExW(Some(dialog), None, w!("Edit"), PCWSTR::null()) }) else { return; };
                 if unsafe { SetWindowTextW(edit, w!("Nested porof")) }.is_err() { return; }
                 unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None); }
@@ -267,17 +272,18 @@ mod tests {
                     let mut text = [0; 1024];
                     let size = unsafe { GetWindowTextW(child, &mut text) };
                     let text = String::from_utf16_lossy(&text[..size.max(0) as usize]);
-                    if ["부모 셀", "Nested proof", "Nested porof"].iter().all(|part| text.contains(part)) {
+                    let direction = if timer >= 6030 { "아래쪽 캡션" } else { "위쪽 캡션" };
+                    if ["부모 셀", direction, "Nested proof", "Nested porof"].iter().all(|part| text.contains(part)) {
                         CAPTION_TRACE.set(true);
                     }
                     current = Some(child);
                 }
-                if timer == 6023 {
+                if matches!(timer, 6023 | 6033) {
                     let state = unsafe { (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState).as_ref() };
                     CHANGED.set(state.and_then(|state| state.preview.borrow().file_path().map(PathBuf::from))
                         .is_some_and(|path| replace_bound_source_with_copy(&path).is_ok()));
                 }
-                if timer == 6021 { IDCANCEL } else { IDOK }
+                if matches!(timer, 6021 | 6031) { IDCANCEL } else { IDOK }
             }
             "중첩 셀 바꿀 단어" => {
                 let Ok(edit) = (unsafe { FindWindowExW(Some(dialog), None, w!("Edit"), PCWSTR::null()) }) else { return };
@@ -364,7 +370,7 @@ mod tests {
     }
 
     #[test]
-    fn native_n006_edits_centered_top_caption_after_approval() {
+    fn native_n006_edits_centered_vertical_caption_after_approval() {
         mod fixture {
             include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/nested_caption_audit_fixture.rs"));
         }
@@ -378,13 +384,18 @@ mod tests {
                 .apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무".into() }).unwrap();
             WORKSPACE.set(Some(work));
             let mut reader = jueony_editor_native::open();
-            let seed = reader.open_document(&fixture::nested_centered_top_caption()).unwrap();
             let window = Window::create().unwrap();
             unsafe { let _ = ShowWindow(window.hwnd, SW_SHOWNOACTIVATE); }
             window.draw_initial_frame().unwrap();
-            for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            for (side, command, offset, format, ext) in [
+                ("TOP", MenuCommand::ReplaceNestedTopCaption, 0, DocumentFormat::Hwp, "hwp"),
+                ("TOP", MenuCommand::ReplaceNestedTopCaption, 0, DocumentFormat::Hwpx, "hwpx"),
+                ("BOTTOM", MenuCommand::ReplaceNestedBottomCaption, 10, DocumentFormat::Hwp, "hwp"),
+                ("BOTTOM", MenuCommand::ReplaceNestedBottomCaption, 10, DocumentFormat::Hwpx, "hwpx"),
+            ] {
+                let seed = reader.open_document(&fixture::nested_centered_vertical_caption(side)).unwrap();
                 let bytes = reader.encode_document(seed, format).unwrap();
-                let file = temp.path().join(format!("caption.{ext}"));
+                let file = temp.path().join(format!("caption-{side}.{ext}"));
                 std::fs::write(&file, &bytes).unwrap();
                 for timer in [6021, 6022, 6023] {
                     window.state.open_document_path(window.hwnd, file.clone());
@@ -414,11 +425,11 @@ mod tests {
                     CAPTION_TRACE.set(false);
                     CHANGED.set(false);
                     unsafe {
-                        assert_ne!(SetTimer(Some(window.hwnd), timer, 15, Some(drive)), 0);
-                        SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::ReplaceNestedTopCaption as usize)), None);
-                        let _ = KillTimer(Some(window.hwnd), timer);
+                        assert_ne!(SetTimer(Some(window.hwnd), timer + offset, 15, Some(drive)), 0);
+                        SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None);
+                        let _ = KillTimer(Some(window.hwnd), timer + offset);
                     }
-                    assert!(CAPTION_TRACE.get(), "{ext}/{timer}");
+                    assert!(CAPTION_TRACE.get(), "{side}/{ext}/{timer}");
                     assert_eq!(CHANGED.get(), timer == 6023);
                     assert_eq!(std::fs::read(&file).unwrap(), bytes);
                     if timer != 6022 {
@@ -436,7 +447,7 @@ mod tests {
                             unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None); }
                             assert_eq!(stamp().revision, revision + 1);
                         }
-                        let output = temp.path().join(format!("{step}.{ext}"));
+                        let output = temp.path().join(format!("{step}-{side}.{ext}"));
                         window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
                         let reopened = reader.open_file(output).unwrap();
                         assert_eq!(reader.read_nested_table_caption(reopened, 0, &address), Ok(expected));

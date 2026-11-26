@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory)][string]$PreparedEngine,
     [Parameter(Mandatory)][string]$ReferenceEngine,
-    [string]$Repository = (Split-Path -Parent $PSScriptRoot)
+    [string]$Repository = (Split-Path -Parent $PSScriptRoot),
+    [string]$Cargo
 )
 
 $ErrorActionPreference = 'Stop'
@@ -44,6 +45,35 @@ function Get-SourceInventory([string]$Directory) {
     return $files
 }
 
+function Assert-EditorEngineDependency([string]$Root) {
+    $manifest = (Resolve-Path -LiteralPath "$Root/apps/editor-native/Cargo.toml").Path
+    $wrapper = (Resolve-Path -LiteralPath "$Root/engine/rhwp-wrap").Path
+    $program = $Cargo
+    if (!$program) {
+        $local = Join-Path $Root '.tools/cargo/bin/cargo.exe'
+        $program = if ($env:CARGO) { $env:CARGO }
+            elseif (Test-Path -LiteralPath $local -PathType Leaf) { $local }
+            else { 'cargo' }
+    }
+    $json = & $program metadata --offline --locked --no-deps --format-version 1 --manifest-path $manifest
+    if ($LASTEXITCODE -ne 0) { throw 'Could not read editor-native Cargo dependency metadata.' }
+    $metadata = $json | ConvertFrom-Json
+    $editor = @($metadata.packages | Where-Object {
+        $_.name -ceq 'jueony-editor-native' -and [IO.Path]::GetFullPath($_.manifest_path) -eq $manifest
+    })
+    if ($editor.Count -ne 1) { throw 'Expected the editor-native package in Cargo metadata.' }
+    $direct = @($editor[0].dependencies | Where-Object { $_.name -ceq 'rhwp' })
+    if ($direct.Count) {
+        throw 'editor-native directly depends on rhwp. Use the local rhwp-wrap dependency.'
+    }
+    $adapter = @($editor[0].dependencies | Where-Object {
+        $_.name -ceq 'rhwp-wrap' -and $null -eq $_.kind -and $null -eq $_.target -and
+            !$_.optional -and $_.path -and [IO.Path]::GetFullPath($_.path) -eq $wrapper
+    })
+    if ($adapter.Count -ne 1) { throw 'Expected one unconditional local rhwp-wrap dependency in editor-native.' }
+}
+
+Assert-EditorEngineDependency $Repository
 $prepared = (Resolve-Path -LiteralPath $PreparedEngine).Path
 $reference = (Resolve-Path -LiteralPath $ReferenceEngine).Path
 if ($prepared.TrimEnd('\', '/') -ieq $reference.TrimEnd('\', '/')) { throw 'Use an independent prepared reference.' }

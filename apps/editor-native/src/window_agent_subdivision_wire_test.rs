@@ -85,7 +85,7 @@ fn run_subdivision_menu(thirds_shape: Option<(u16, u16)>) {
     let thirds = thirds_shape.is_some();
     let vertical = thirds_shape == Some((3, 1));
     let exact_four_track = matches!(thirds_shape, Some((2 | 4, 4) | (4, 2)));
-    let exact_width = if thirds_shape == Some((4, 2)) { 18000 } else { 19200 };
+    let exact_width = if thirds_shape == Some((4, 2)) { 18000 } else { 24000 };
     let bounded = matches!(thirds_shape, Some((2, 3 | 4) | (3, 2 | 3) | (4, 2 | 4)));
     let thirds_menu = if bounded { MenuCommand::ModelSubdivideBoundedGrid }
         else if vertical { MenuCommand::ModelSubdivideVerticalThirds }
@@ -142,6 +142,9 @@ fn run_subdivision_menu(thirds_shape: Option<(u16, u16)>) {
             ("hwpx", "uneven-width", fixture::four_by_two_fixture(exact_width + 2, 12000)),
             ("hwpx", "uneven-height", fixture::four_by_two_fixture(exact_width, 12001)),
         ]);
+        if matches!(thirds_shape, Some((2 | 4, 4))) {
+            unsupported.push(("hwpx", "retained-text-too-wide", fixture::four_by_two_fixture(19200, 12000)));
+        }
     }
     if thirds {
         let blank = editor.create_document().unwrap();
@@ -175,7 +178,7 @@ fn run_subdivision_menu(thirds_shape: Option<(u16, u16)>) {
             assert!(preview.begin_text_drag(bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0).is_some());
         }
         let before = state.preview.borrow().page_with_version().unwrap().0;
-        if matches!(kind, "uneven-width" | "uneven-height") {
+        if matches!(kind, "uneven-width" | "uneven-height" | "retained-text-too-wide") {
             let (rows, columns) = thirds_shape.unwrap();
             assert!(with_grid_dimensions(owner, &format!("{rows}x{columns}"), true, || menu(owner, MenuCommand::SubdivideBodyCell)));
             assert_eq!(state.preview.borrow().page_with_version().unwrap().0, before);
@@ -556,7 +559,7 @@ fn run_hwp_subdivision(rows: u16, columns: u16) {
     let blank = editor.create_document().unwrap();
     let body = editor.paste_body(blank, at, at, "\n이웃 닻\n본문 증거").unwrap().version;
     let rectangle = rows > 1 && columns > 1;
-    let first = editor.insert_table_with_width(body, at, 2, 2, PageLength(if columns == 4 { 19200 } else if rectangle { 18000 } else { 17001 })).unwrap();
+    let first = editor.insert_table_with_width(body, at, 2, 2, PageLength(if columns == 4 { 24000 } else if rectangle { 18000 } else { 17001 })).unwrap();
     let anchor = (1..=8).map(|index| Paragraph { section: 0, index })
         .find(|&p| editor.paragraph(first.version, p) == Ok("이웃 닻")).unwrap();
     let second = editor.insert_table_with_width(first.version, TextPosition { paragraph: anchor, byte: 0 }, 1, 2, PageLength(14000)).unwrap();
@@ -600,7 +603,8 @@ fn run_hwp_subdivision(rows: u16, columns: u16) {
     assert_eq!(editor.subdivide_body_cell(initial, target, 5, 3), Err(jueony_editor_native::DocumentError::Unsupported));
     let writable = editor.open_document(&original).unwrap();
     let result = editor.subdivide_body_cell(writable, target, rows, columns);
-    assert!(result.is_ok(), "guarded engine rejected the proven HWP fixture: {result:?}");
+    assert!(result.is_ok(), "HWP {rows}x{columns} source {:?}, alignment {:?}, owner {:?}: {result:?}",
+        editor.table_cell_size(initial, target), editor.cell_vertical_alignment(initial, target), target.table);
     let body_end = (1..=10).map(|index| Paragraph { section: 0, index })
         .find(|&p| editor.paragraph(version, p) == Ok("본문 증거")).unwrap();
     let multi = editor.insert_page_break(version, TextPosition { paragraph: body_end, byte: 0 }).unwrap().version;

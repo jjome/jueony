@@ -13,6 +13,8 @@
 
 재현은 저장소 루트에서 build/nr25/release-7942101f의 build.ps1, check-and-zip.ps1 순서다. 프로세스에만 폐기 환경을 지정한다. 같은 경로에 원시 로그와 영수증이 있으며, 55개 보존 지문은 build/nr25/prep-next-257/preserved-inputs.json에 있다.
 
+로컬 main의 `build/nr25/release-7942101f`에도 ZIP과 `package.json`, `native-build.json`을 복사했다. 복사 전후 세 파일의 SHA-256과 ZIP의 19개 항목을 다시 확인했다. 빌드 스크립트와 원시 로그는 전용 작업트리에 있다.
+
 | 파일 | 바이트 | SHA-256 |
 | --- | ---: | --- |
 | `kit/Install-NativeEditorPortable.ps1` | 5558 | cdfd6bda7a9e9c61859f3efd13f8fd525847c06572280061f608c1d3cde68050 |

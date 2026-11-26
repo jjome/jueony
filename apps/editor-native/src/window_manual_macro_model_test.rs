@@ -1285,52 +1285,58 @@ fn exercise_model_object_save<const RECTANGLE: bool>(desktop_name: &'static str)
 #[test]
 #[ignore = "requires an isolated Win32 desktop and localhost WinHTTP"]
 fn g088_model_section_paper_replays_and_publishes_atomically() {
-    exercise_model_section_recording::<false, false, false, false, false, false, false>("G088PaperAi");
+    exercise_model_section_recording::<false, false, false, false, false, false, false, false>("G088PaperAi");
 }
 
 #[test]
 #[ignore = "requires an isolated Win32 desktop and localhost WinHTTP"]
 fn g088_model_section_background_replays_and_publishes_atomically() {
-    exercise_model_section_recording::<true, false, false, false, false, false, false>("G088BackgroundAi");
+    exercise_model_section_recording::<true, false, false, false, false, false, false, false>("G088BackgroundAi");
 }
 
 #[test]
 #[ignore = "requires an isolated Win32 desktop and localhost WinHTTP"]
 fn g088_model_master_position_replays_and_publishes_atomically() {
-    exercise_model_section_recording::<false, true, false, false, false, false, false>("G088MasterAi");
+    exercise_model_section_recording::<false, true, false, false, false, false, false, false>("G088MasterAi");
 }
 
 #[test]
 #[ignore = "requires an isolated Win32 desktop and localhost WinHTTP"]
 fn g088_model_section_tabs_replays_and_publishes_atomically() {
-    exercise_model_section_recording::<false, false, true, false, false, false, false>("G088SectionTabsAi");
+    exercise_model_section_recording::<false, false, true, false, false, false, false, false>("G088SectionTabsAi");
 }
 
 #[test]
 #[ignore = "requires an isolated Win32 desktop and localhost WinHTTP"]
 fn g088_model_line_numbers_replays_and_publishes_atomically() {
-    exercise_model_section_recording::<false, false, false, true, false, false, false>("G088LineNumbersAi");
+    exercise_model_section_recording::<false, false, false, true, false, false, false, false>("G088LineNumbersAi");
 }
 
 #[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
 fn g088_model_fixed_columns_replays_and_publishes_atomically() {
-    exercise_model_section_recording::<false, false, false, false, true, false, false>("G088FixedColumnsAi");
+    exercise_model_section_recording::<false, false, false, false, true, false, false, false>("G088FixedColumnsAi");
 }
 
 #[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
 fn g088_model_master_line_replays_and_publishes_atomically() {
-    exercise_model_section_recording::<false, false, false, false, false, true, false>("G088MasterLineAi");
+    exercise_model_section_recording::<false, false, false, false, false, true, false, false>("G088MasterLineAi");
 }
 
 #[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
 fn g088_model_master_delete_replays_and_publishes_atomically() {
-    exercise_model_section_recording::<false, false, false, false, false, true, true>("G088MasterDeleteAi");
+    exercise_model_section_recording::<false, false, false, false, false, true, true, false>("G088MasterDeleteAi");
 }
 
-fn exercise_model_section_recording<const BACKGROUND: bool, const MASTER: bool, const TABS: bool, const LINES: bool, const COLUMNS: bool, const MASTER_LINE: bool, const DELETE_MASTER: bool>(desktop_name: &'static str) {
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn g088_model_columns_remap_requires_explicit_local_approval() {
+    exercise_model_section_recording::<false, false, false, false, true, false, false, true>("G088ColumnsRemapAi");
+}
+
+fn exercise_model_section_recording<const BACKGROUND: bool, const MASTER: bool, const TABS: bool, const LINES: bool, const COLUMNS: bool, const MASTER_LINE: bool, const DELETE_MASTER: bool, const REMAP: bool>(desktop_name: &'static str) {
     use crate::window::window_form_copy_test::{run_macro_steps, set_macro_test_input};
     use super::window_institution_policy_test::set_institutional_policy_fixture;
     use jueony_editor_native::{LineNumberRestart, PageLength, ParagraphAlignment, SectionLineNumbers, TextPosition, macro_replay::{DocumentMacro, MasterLineProposal, MasterPositionProposal, SectionBackgroundProposal, SectionColumnsProposal, SectionLineNumbersProposal, SectionPageSetupProposal, SectionTabsProposal}};
@@ -1366,7 +1372,7 @@ fn exercise_model_section_recording<const BACKGROUND: bool, const MASTER: bool, 
         let paragraph = Paragraph { section: 0, index: 0 };
         let columns_text = "비공개 합성 원문 ".repeat(30);
         let original = if TABS { "가\t탭" } else if COLUMNS { columns_text.as_str() } else { "비공개 합성 원문" };
-        let other = if TABS { "나\t다음" } else { "둘째 구역 원문" };
+        let other = if TABS { "나\t다음" } else if REMAP { columns_text.as_str() } else { "둘째 구역 원문" };
         let mut editor = jueony_editor_native::open();
         let seed = if TABS {
             editor.open_document(include_bytes!("../tests/fixtures/section-default-tabs.hwpx")).unwrap()
@@ -1418,6 +1424,7 @@ fn exercise_model_section_recording<const BACKGROUND: bool, const MASTER: bool, 
                     let mut source = jueony_editor_native::open();
                     let version = source.open_document(&original_bytes).unwrap();
                     let version = source.set_section_columns(version, 0, 2, PageLength(1200)).unwrap();
+                    let version = if REMAP { source.set_section_columns(version, 1, 2, PageLength(1200)).unwrap() } else { version };
                     source.encode_document(version, format).unwrap()
                 } else { original_bytes };
                 std::fs::write(&input, &original_bytes).unwrap();
@@ -1441,6 +1448,13 @@ fn exercise_model_section_recording<const BACKGROUND: bool, const MASTER: bool, 
                 let second_selection = jueony_editor_native::view_preferences::StoredBodySelection::capture(
                     fingerprint, second, second, |paragraph| editor.paragraph(original_version, paragraph).ok(),
                 ).unwrap();
+                let (first_selection, second_selection) = if REMAP {
+                    state.preview.borrow_mut().restore_view_selection(fingerprint, second_selection);
+                    (second_selection, first_selection)
+                } else {
+                    (first_selection, second_selection)
+                };
+                let selected_section = usize::from(REMAP);
                 let name = "로컬 전용 정의 이름";
                 store.save(workspace, name, "전", "후").unwrap();
                 let before_position = MASTER.then(|| editor.section_master_position(original_version, 0).unwrap());
@@ -1514,12 +1528,38 @@ fn exercise_model_section_recording<const BACKGROUND: bool, const MASTER: bool, 
                 let active_tab = state.active_document_tab();
                 let records = macro_path.join(format!("macro-definitions-{}.recordings.json", workspace.get()));
                 let initial_records = std::fs::read(&records).unwrap();
-                assert_eq!(state.preview.borrow().current_page_setup().unwrap().1, 0);
+                assert_eq!(state.preview.borrow().current_page_setup().unwrap().1, selected_section);
                 let saved_name = "별도 업무 기록";
                 store.save(workspace, saved_name, "전", "후").unwrap();
                 let publish_gate = macro_path.join(format!("macro-definitions-{}.recordings.lock", workspace.get()));
                 let held = std::rc::Rc::new(RefCell::new(None));
+                if REMAP {
+                    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                    listener.set_nonblocking(true).unwrap();
+                    let port = listener.local_addr().unwrap().port();
+                    let before = revision();
+                    for steps in [
+                        VecDeque::from([("저장된 반복 치환", 658)]),
+                        VecDeque::from([("저장된 반복 치환", 1690), ("다른 구역에 단 기록 적용 확인", IDCANCEL.0 as usize)]),
+                    ] {
+                        OPENAI_WIRE.set(Some(port));
+                        run_macro_steps(&window, steps, None, true);
+                        assert_eq!(OPENAI_WIRE.take(), Some(port));
+                        assert!(!state.model_session.has_request());
+                        assert_eq!(revision(), before);
+                    }
+                    state.preview.borrow_mut().restore_view_selection(fingerprint, second_selection);
+                    let same_section = revision();
+                    OPENAI_WIRE.set(Some(port));
+                    run_macro_steps(&window, VecDeque::from([("저장된 반복 치환", 1690)]), None, true);
+                    assert_eq!(OPENAI_WIRE.take(), Some(port));
+                    assert!(!state.model_session.has_request());
+                    assert_eq!(revision(), same_section);
+                    state.preview.borrow_mut().restore_view_selection(fingerprint, first_selection);
+                    assert!(matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
+                }
                 for case in ["decline-send", "decline-edit", "wrong-plan", "late-selection", "late-revision", "late-section", "late-tab", "late-workspace", "late-recipe", "late-source", "late-lock", "composing", "publish-failure", "apply-without-save", "apply"] {
+                    if REMAP && case == "publish-failure" { continue; }
                     if case == "late-selection" && !(MASTER || COLUMNS || MASTER_LINE)
                         || case == "late-revision" && !(TABS || LINES || COLUMNS || MASTER_LINE)
                     {
@@ -1528,7 +1568,9 @@ fn exercise_model_section_recording<const BACKGROUND: bool, const MASTER: bool, 
                     let before = revision();
                     set_macro_test_input(Some(saved_name));
                     let launch = || {
-                        let steps = if case == "apply-without-save" {
+                        let steps = if REMAP {
+                            VecDeque::from([("저장된 반복 치환", 1690), ("다른 구역에 단 기록 적용 확인", IDOK.0 as usize)])
+                        } else if case == "apply-without-save" {
                             VecDeque::from([("저장된 반복 치환", 658)])
                         } else {
                             VecDeque::from([("저장된 반복 치환", 666), ("AI 재생 기록 저장 대상", IDOK.0 as usize)])
@@ -1605,6 +1647,17 @@ fn exercise_model_section_recording<const BACKGROUND: bool, const MASTER: bool, 
                                 }
                             })));
                         }
+                        if REMAP && case == "decline-edit" {
+                            BEFORE_EDIT_ACCEPT.set(Some(Box::new(move || {
+                                use windows::Win32::UI::WindowsAndMessaging::GetDlgItemTextW;
+                                let popup = owned_popup(owner).unwrap();
+                                let mut text = [0; 1024];
+                                let length = unsafe { GetDlgItemTextW(popup, 108, &mut text) } as usize;
+                                let before = String::from_utf16_lossy(&text[..length]);
+                                assert!(before.contains("기록된 구역 1") && before.contains("현재 선택한 구역 2"));
+                                assert!(before.contains("private-source"));
+                            })));
+                        }
                         let composition = (case == "composing").then(|| {
                             let service = std::rc::Rc::new(state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap());
                             let during_approval = service.clone();
@@ -1639,7 +1692,7 @@ fn exercise_model_section_recording<const BACKGROUND: bool, const MASTER: bool, 
                                 let state = unsafe { &*(GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState) };
                                 let mut preview = state.preview.borrow_mut();
                                 preview.restore_view_selection(fingerprint, second_selection);
-                                assert_eq!(preview.current_page_setup().unwrap().1, 1);
+                                assert_eq!(preview.current_page_setup().unwrap().1, 1 - selected_section);
                             })));
                         }
                         if case == "late-revision" {
@@ -1695,7 +1748,7 @@ fn exercise_model_section_recording<const BACKGROUND: bool, const MASTER: bool, 
                         if matches!(case, "late-section" | "late-selection") {
                             let mut preview = state.preview.borrow_mut();
                             preview.restore_view_selection(fingerprint, first_selection);
-                            assert_eq!(preview.current_page_setup().unwrap().1, 0);
+                            assert_eq!(preview.current_page_setup().unwrap().1, selected_section);
                         }
                         if case == "late-tab" {
                             assert_ne!(state.active_document_tab(), active_tab);
@@ -1740,14 +1793,18 @@ fn exercise_model_section_recording<const BACKGROUND: bool, const MASTER: bool, 
                         }
                     }
                     if matches!(case, "apply-without-save" | "late-revision") { menu(owner, MenuCommand::Undo); }
-                    assert_eq!(state.preview.borrow().current_page_setup().unwrap().1, 0);
-                    assert_eq!(store.load_recording(workspace, saved_name).unwrap().is_some(), case == "apply");
+                    assert_eq!(state.preview.borrow().current_page_setup().unwrap().1, selected_section);
+                    assert_eq!(store.load_recording(workspace, saved_name).unwrap().is_some(), !REMAP && case == "apply");
                     if (COLUMNS || MASTER_LINE) && case != "apply" {
                         assert_eq!(std::fs::read(&records).unwrap(), initial_records);
                     }
                 }
 
-                assert_eq!(store.load_recording(workspace, saved_name).unwrap(), store.load_recording(workspace, name).unwrap());
+                if REMAP {
+                    assert_eq!(std::fs::read(&records).unwrap(), initial_records);
+                } else {
+                    assert_eq!(store.load_recording(workspace, saved_name).unwrap(), store.load_recording(workspace, name).unwrap());
+                }
                 let saved = scratch.path().join(format!("approved.{ext}"));
                 state.preview.borrow_mut().save_new_file(saved.clone()).unwrap();
                 eprintln!("{ext}: synthetic source {} bytes, saved copy {} bytes", original_bytes.len(), std::fs::metadata(&saved).unwrap().len());
@@ -1759,7 +1816,7 @@ fn exercise_model_section_recording<const BACKGROUND: bool, const MASTER: bool, 
                 assert_eq!(editor.section_page_setup(saved_version, 0), Ok(if BACKGROUND || MASTER || TABS || LINES || COLUMNS || MASTER_LINE { before_setup } else { after_setup }));
                 let reopened = editor.page_layout(saved_version, 0..2).unwrap();
                 assert_eq!(reopened.total_pages, original_layout.total_pages);
-                assert_eq!(reopened.pages[1], original_layout.pages[1]);
+                assert_eq!(reopened.pages[1 - selected_section], original_layout.pages[1 - selected_section]);
                 if MASTER_LINE {
                     assert_eq!(editor.section_master_line(saved_version, 0).unwrap().as_deref(), (!DELETE_MASTER).then_some(replacement));
                     assert_eq!(editor.section_master_line(saved_version, 1).unwrap().as_deref(), Some(master_line));
@@ -1775,9 +1832,9 @@ fn exercise_model_section_recording<const BACKGROUND: bool, const MASTER: bool, 
                     }
                 }
                 if COLUMNS {
-                    assert_eq!(editor.section_columns(saved_version, 0), Ok(after_columns));
-                    assert_eq!(editor.section_columns(saved_version, 1), Ok((1, PageLength(0))));
-                    assert_ne!(reopened.pages[0].text, original_layout.pages[0].text);
+                    assert_eq!(editor.section_columns(saved_version, selected_section), Ok(after_columns));
+                    assert_eq!(editor.section_columns(saved_version, 1 - selected_section), Ok(if REMAP { before_columns } else { (1, PageLength(0)) }));
+                    assert_ne!(reopened.pages[selected_section].text, original_layout.pages[selected_section].text);
                 }
                 if LINES {
                     assert_eq!(editor.section_line_numbers(saved_version, 0), Ok(goal_lines));

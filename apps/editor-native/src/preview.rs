@@ -1,5 +1,5 @@
 #[derive(Clone, Copy)]
-pub(crate) enum ManualTargetKind { Body, Alignment, Table, InlinePng, Rectangle, SectionPaper, SectionBackground, MasterPosition, SectionTabs, SectionLineNumbers, SectionColumns, MasterLine }
+pub(crate) enum ManualTargetKind { Body, Alignment, Table, InlinePng, Rectangle, SectionPaper, SectionBackground, MasterPosition, SectionTabs, SectionLineNumbers, SectionColumns, SectionColumnsRemap, MasterLine }
 
 use jueony_editor_native::macro_replay::manual_model::{
     ApprovedManualReplay, ApprovedManualTransmission, ManualContext, ManualModelError,
@@ -4136,6 +4136,11 @@ impl Preview {
             ManualTargetKind::MasterPosition => ManualTarget::MasterPosition((self.current_master_position().ok()?.0).1),
             ManualTargetKind::SectionTabs => ManualTarget::SectionTabs(self.current_section_tabs().ok()?.1),
             ManualTargetKind::SectionColumns => ManualTarget::SectionColumns(self.body_insertion().ok()?.1),
+            ManualTargetKind::SectionColumnsRemap => {
+                let selected = self.body_insertion().ok()?;
+                if !self.fixed_columns_remap_target_is_current(selected) { return None; }
+                ManualTarget::SectionColumnsRemap(selected.1)
+            }
             ManualTargetKind::SectionLineNumbers => ManualTarget::SectionLineNumbers(self.current_section_line_numbers().ok()?.1),
             ManualTargetKind::Table => ManualTarget::Table(self.current_table_row_break_macro().ok()?.1),
             ManualTargetKind::Body if self.cell_focus.is_none() && !self.cell_view_active() =>
@@ -4147,6 +4152,12 @@ impl Preview {
 
     pub(crate) fn manual_model_review_text(&self, review: &ManualReplayReview) -> Result<(String, String), ManualModelError> {
         review.local_review(&self.editor)
+    }
+
+    pub(crate) fn manual_columns_remap_confirmation(
+        &self, prepared: &PreparedManualRequest,
+    ) -> Result<((usize, usize), [(u8, PageLength); 2]), ManualModelError> {
+        prepared.section_columns_remap_confirmation(&self.editor)
     }
 
     pub(crate) fn prepare_manual_model(&self, store: &ManualMacroStore, name: &str, context: ManualContext) -> Result<PreparedManualRequest, ManualModelError> {
@@ -4175,7 +4186,7 @@ impl Preview {
             ManualTarget::Alignment(_) => self.refresh_formatted_body(version),
             ManualTarget::InlinePng(_) => self.refresh_picture_resize(version),
             ManualTarget::SectionPaper(_) => self.publish_page_setup(version),
-            ManualTarget::SectionBackground(_) | ManualTarget::MasterPosition(_) | ManualTarget::SectionTabs(_) | ManualTarget::SectionLineNumbers(_) | ManualTarget::SectionColumns(_) | ManualTarget::MasterLine(_) => self.refresh_formatted_body(version),
+            ManualTarget::SectionBackground(_) | ManualTarget::MasterPosition(_) | ManualTarget::SectionTabs(_) | ManualTarget::SectionLineNumbers(_) | ManualTarget::SectionColumns(_) | ManualTarget::SectionColumnsRemap(_) | ManualTarget::MasterLine(_) => self.refresh_formatted_body(version),
             ManualTarget::Rectangle(_) => {
                 self.refresh_story_page(version);
                 self.clear_rectangle_focus();

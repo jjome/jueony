@@ -22,7 +22,7 @@ const CHANGED: &str = "승인한 업무, 기록, 탭 또는 문서 대상이 바
 impl WindowState {
     pub(super) fn start_manual_macro_model(
         &self, hwnd: HWND, directory: PathBuf, workspace: WorkspaceId, revision: u64,
-        store: MacroStore, definition: &MacroDefinition, save: bool,
+        store: MacroStore, definition: &MacroDefinition, save: bool, remap: bool,
     ) {
         let result = (|| -> std::result::Result<(), Box<dyn std::error::Error>> {
             if self.model_session.has_request() || self.model_session.has_review() {
@@ -30,7 +30,22 @@ impl WindowState {
             }
             let tab = self.active_document_tab().map_or(0, |tab| tab.get());
             let tab_epoch = self.manual_model_tab_epoch.get();
-            let (kind, mut prepared) = {
+            let (kind, mut prepared) = if remap {
+                let kind = ManualTargetKind::SectionColumnsRemap;
+                let (prepared, (recorded, selected), settings) = {
+                    let preview = self.preview.borrow();
+                    let context = preview.manual_model_context(workspace, tab, kind)
+                        .ok_or("다른 구역의 일반 본문에 캐럿을 놓으세요.")?;
+                    let prepared = preview.prepare_manual_model(&store, definition.name(), context)
+                        .map_err(|_| "현재 다른 구역에 적용할 수 있는 고정 단 기록을 선택하세요.")?;
+                    let (sections, settings) = preview.manual_columns_remap_confirmation(&prepared).map_err(|_| CHANGED)?;
+                    (prepared, sections, settings)
+                };
+                if !crate::model_dialog::confirm_fixed_columns_remap(hwnd, recorded, selected, settings)? {
+                    return Ok(());
+                }
+                (kind, prepared)
+            } else {
                 let preview = self.preview.borrow();
                 [ManualTargetKind::Body, ManualTargetKind::Alignment, ManualTargetKind::Table, ManualTargetKind::InlinePng, ManualTargetKind::Rectangle, ManualTargetKind::SectionPaper, ManualTargetKind::SectionBackground, ManualTargetKind::MasterPosition, ManualTargetKind::SectionTabs, ManualTargetKind::SectionLineNumbers, ManualTargetKind::SectionColumns, ManualTargetKind::MasterLine].into_iter().find_map(|kind| {
                     let context = preview.manual_model_context(workspace, tab, kind)?;
@@ -130,7 +145,7 @@ impl WindowState {
             let review = self.preview.borrow().accept_manual_model_response(request, text, &store, &current)
                 .map_err(|_| "AI 응답이 승인한 계획과 다르거나 문서 대상이 변경됐습니다.")?;
             let (mut before, mut after) = self.preview.borrow().manual_model_review_text(&review).map_err(|_| CHANGED)?;
-            if matches!(kind, ManualTargetKind::MasterLine) {
+            if matches!(kind, ManualTargetKind::MasterLine | ManualTargetKind::SectionColumnsRemap) {
                 let preview = self.preview.borrow();
                 let file = preview.file_path().map_or_else(
                     || "저장되지 않은 문서".into(),

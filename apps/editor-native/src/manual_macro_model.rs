@@ -15,6 +15,7 @@ pub enum ManualTarget {
     SectionTabs(usize),
     SectionLineNumbers(usize),
     SectionColumns(crate::TextPosition),
+    SectionColumnsRemap(crate::TextPosition),
     MasterPosition(crate::TextPosition),
     MasterLine(crate::TextPosition),
 }
@@ -144,7 +145,7 @@ impl PreparedManualRequest {
             [Command::SetSectionTabs(_)] => Step::SetSectionTabs { slot },
             [Command::SetSectionLineNumbers(_)] if context.format == DocumentFormat::Hwpx
                 && matches!(context.target, ManualTarget::SectionLineNumbers(_)) => Step::SetSectionLineNumbers { slot },
-            [Command::SetSectionColumns(_)] if matches!(context.target, ManualTarget::SectionColumns(_))
+            [Command::SetSectionColumns(_)] if matches!(context.target, ManualTarget::SectionColumns(_) | ManualTarget::SectionColumnsRemap(_))
                 => Step::SetSectionColumns { slot },
             [Command::CenterParagraph(_)] => Step::Align { slot, alignment: Alignment::Center },
             [Command::AlignParagraph { target, .. }] => Step::Align { slot, alignment: (*target).try_into()? },
@@ -163,6 +164,34 @@ impl PreparedManualRequest {
         };
         prepared.check(store, editor, &prepared.context)?;
         Ok(prepared)
+    }
+
+    pub fn section_columns_remap_confirmation(
+        &self, editor: &Jueony,
+    ) -> Result<((usize, usize), [(u8, crate::PageLength); 2]), ManualModelError> {
+        let ManualTarget::SectionColumnsRemap(at) = self.context.target else {
+            return Err(ManualModelError::InvalidPlan);
+        };
+        let selected = at.paragraph.section;
+        let proposal = self.section_columns_proposal(editor, &self.context, selected)?;
+        let recorded = proposal.remapped_from().ok_or(ManualModelError::ChangedContext)?;
+        Ok(((recorded, selected), proposal.review()))
+    }
+
+    fn section_columns_proposal(
+        &self, editor: &Jueony, context: &ManualContext, section: usize,
+    ) -> Result<SectionColumnsProposal, ManualModelError> {
+        if matches!(context.target, ManualTarget::SectionColumnsRemap(_)) {
+            let proposal = self.recipe.preview_section_columns_at_selected_section(editor, context.version, section, context.format)
+                .map_err(ManualModelError::Replay)?;
+            if proposal.remapped_from().is_none() {
+                return Err(ManualModelError::ChangedContext);
+            }
+            Ok(proposal)
+        } else {
+            self.recipe.preview_recorded_section_columns(editor, context.version, section, context.format)
+                .map_err(ManualModelError::Replay)
+        }
     }
 
     pub fn with_recording_destination(mut self, store: &MacroStore, name: &str) -> Result<Self, ManualModelError> {
@@ -276,9 +305,8 @@ impl PreparedManualRequest {
                 }
                 Ok(())
             }
-            ManualTarget::SectionColumns(at) => {
-                self.recipe.preview_recorded_section_columns(editor, current.version, at.paragraph.section, current.format)
-                    .map_err(ManualModelError::Replay)?;
+            ManualTarget::SectionColumns(at) | ManualTarget::SectionColumnsRemap(at) => {
+                self.section_columns_proposal(editor, current, at.paragraph.section)?;
                 if self.source_fingerprint != Some(document_fingerprint(editor, current)?) {
                     return Err(ManualModelError::ChangedContext);
                 }
@@ -384,16 +412,20 @@ impl ManualReplayReview {
                 format!("구역 {} · 바탕쪽 가로 위치 {} HWPUNIT\n{text}", section + 1, position.0);
             return Ok((describe(change.before), describe(change.after)));
         }
-        if let ManualTarget::SectionColumns(at) = self.0.context.target {
+        if let ManualTarget::SectionColumns(at) | ManualTarget::SectionColumnsRemap(at) = self.0.context.target {
             let section = at.paragraph.section;
-            let [before, after] = self.0.recipe.preview_recorded_section_columns(
-                editor, self.0.context.version, section, self.0.context.format,
-            ).map_err(ManualModelError::Replay)?.review();
+            let proposal = self.0.section_columns_proposal(editor, &self.0.context, section)?;
+            let [before, after] = proposal.review();
             let describe = |(count, gap): (u8, crate::PageLength)| {
                 format!("구역 {} · {} · {count}단 · 간격 {} HWPUNIT", section + 1,
                     match self.0.context.format { DocumentFormat::Hwp => "HWP", DocumentFormat::Hwpx => "HWPX" }, gap.0)
             };
-            return Ok((describe(before), describe(after)));
+            let before = if let Some(recorded) = proposal.remapped_from() {
+                format!("기록된 구역 {}\n현재 선택한 {}", recorded + 1, describe(before))
+            } else {
+                describe(before)
+            };
+            return Ok((before, describe(after)));
         }
         if let ManualTarget::SectionLineNumbers(section) = self.0.context.target {
             let version = self.0.context.version;
@@ -657,8 +689,9 @@ impl ApprovedManualReplay {
                 .and_then(|review| review.approve().apply(editor, version)).map_err(ManualModelError::Replay),
             ManualTarget::SectionTabs(section) => self.0.recipe.preview_recorded_section_tabs(editor, version, *section)
                 .and_then(|review| review.approve().apply(editor, version)).map_err(ManualModelError::Replay),
-            ManualTarget::SectionColumns(at) => self.0.recipe.preview_recorded_section_columns(editor, version, at.paragraph.section, current.format)
-                .and_then(|review| review.approve().apply(editor, version)).map_err(ManualModelError::Replay),
+            ManualTarget::SectionColumns(at) | ManualTarget::SectionColumnsRemap(at) =>
+                self.0.section_columns_proposal(editor, current, at.paragraph.section)?
+                    .approve().apply(editor, version).map_err(ManualModelError::Replay),
             ManualTarget::SectionLineNumbers(section) => self.0.recipe.preview_recorded_section_line_numbers(editor, version, *section)
                 .and_then(|review| review.approve().apply(editor, version)).map_err(ManualModelError::Replay),
             ManualTarget::Body(range) => {

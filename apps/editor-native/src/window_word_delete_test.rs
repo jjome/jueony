@@ -721,3 +721,52 @@ fn native_g110_shift_line_edges_preserve_body_selection_and_sources() {
         }
     });
 }
+
+#[test]
+fn native_g110_delete_reverse_unicode_selection_preserves_source_and_one_undo() {
+    on_test_desktop("G110DeleteSelection", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = open();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let at = |byte| TextPosition { paragraph, byte };
+        let blank = editor.create_document().unwrap();
+        let original = "앞한🙂A뒤";
+        let model = editor.paste_body(blank, at(0), at(0), original).unwrap().version;
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let source = scratch.path().join(format!("source.{ext}"));
+            let bytes = editor.encode_document(model, format).unwrap();
+            std::fs::write(&source, &bytes).unwrap();
+            state.open_document_path(hwnd, source.clone());
+            let _ = unsafe { SetFocus(Some(hwnd)) };
+            window.draw_initial_frame().unwrap();
+            for _ in 0..4 { key(&window, VK_RIGHT.0, false); }
+            for _ in 0..3 { window_tabs_test::shortcut(state, hwnd, VK_LEFT.0, false, true); }
+            let current = || {
+                let preview = state.preview.borrow();
+                let snapshot = preview.text_snapshot().unwrap();
+                (snapshot.text.to_owned(), snapshot.caret, snapshot.anchor, snapshot.version)
+            };
+            let selected = current();
+            assert_eq!((selected.1, selected.2), ("앞".len(), Some("앞한🙂A".len())));
+            key(&window, VK_DELETE.0, false);
+            let deleted = current();
+            assert_eq!((deleted.0.as_str(), deleted.1, deleted.2), ("앞뒤", "앞".len(), None));
+            assert_eq!(deleted.3.revision, selected.3.revision + 1);
+            let copy = scratch.path().join(format!("deleted.{ext}"));
+            state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
+            let reopened = editor.open_document(&std::fs::read(copy).unwrap()).unwrap();
+            assert_eq!(editor.paragraph(reopened, paragraph), Ok("앞뒤"));
+            key(&window, VK_Z.0, true);
+            assert_eq!(current().0, original);
+            key(&window, VK_Z.0, true);
+            assert_eq!(current().0, original);
+            key(&window, VK_Y.0, true);
+            assert_eq!(current().0, "앞뒤");
+            assert_eq!(std::fs::read(source).unwrap(), bytes);
+        }
+    });
+}

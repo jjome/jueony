@@ -142,7 +142,9 @@ fn mixed_legacy_imports_preserve_workspace_and_document_selection_after_restart(
     };
 
     const CHILD: &str = "JUEONY_R14_MIXED_SYNTHETIC_FIXTURE";
+    const FAKE_KEY_STORE: &[u8] = b"R14 synthetic opaque key-store marker";
     let check = |root: &Path| {
+        assert_eq!(fs::read(root.join("fake-legacy-key-store.bin")).unwrap(), FAKE_KEY_STORE);
         let workspaces = WorkspaceStore::open(&root.join("workspaces")).unwrap();
         let active = workspaces.state().active_workspace().unwrap();
         let [a, b] = workspaces.state().workspaces() else { panic!("expected two workspaces") };
@@ -185,6 +187,7 @@ fn mixed_legacy_imports_preserve_workspace_and_document_selection_after_restart(
     let root = trial.path();
     fs::write(root.join("synthetic-marker"), b"R14 test fixture").unwrap();
     for name in ["workspaces", "macros", "views"] { fs::create_dir(root.join(name)).unwrap(); }
+    fs::write(root.join("fake-legacy-key-store.bin"), FAKE_KEY_STORE).unwrap();
     let workspace_file = root.join("workspaces.json");
     fs::write(&workspace_file, EXPORT).unwrap();
     let review = json(preview(&workspace_file));
@@ -241,6 +244,21 @@ fn mixed_legacy_imports_preserve_workspace_and_document_selection_after_restart(
     assert!(matches!(views.import_startup_view(&views.load().unwrap(),
         br#"{"format":"jueony-startup-view","version":2,"view":{"mode":"fit_page"}}"#),
         Err(ViewPreferencesError::UnsupportedSchema(2))));
+    let mut unexpected: Value = serde_json::from_str(EXPORT).unwrap();
+    unexpected["state"]["credentials"] = serde_json::json!("synthetic-not-a-key");
+    let unexpected_file = root.join("workspace-extra.json");
+    fs::write(&unexpected_file, serde_json::to_vec(&unexpected).unwrap()).unwrap();
+    assert!(!preview(&unexpected_file).status.success());
+    assert!(!import(&unexpected_file, &root.join("workspaces"), review["sha256"].as_str().unwrap()).status.success());
+
+    let mut unexpected: Value = serde_json::from_slice(&macro_bytes).unwrap();
+    unexpected["definitions"][0]["credentials"] = serde_json::json!("synthetic-not-a-key");
+    let unexpected_file = root.join("macro-extra.json");
+    fs::write(&unexpected_file, serde_json::to_vec(&unexpected).unwrap()).unwrap();
+    assert!(MacroStore::preview_definition_export(&unexpected_file, a.id()).is_err());
+    assert!(views.import_startup_view(&views.load().unwrap(),
+        br#"{"format":"jueony-startup-view","version":1,"view":{"mode":"fit_page"},"credentials":"synthetic-not-a-key"}"#).is_err());
+    assert_eq!(fs::read(root.join("fake-legacy-key-store.bin")).unwrap(), FAKE_KEY_STORE);
     assert_eq!((saved("workspaces"), saved("macros"), saved("views")), before);
     assert_eq!(fs::read(workspace_file).unwrap(), EXPORT.as_bytes());
     assert_eq!(fs::read(macro_file).unwrap(), macro_bytes);

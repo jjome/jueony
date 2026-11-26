@@ -4580,6 +4580,43 @@ fn native_protected_tabs_follow_path_owner_after_workspace_switch() {
 }
 
 #[test]
+fn n021_ctrl_n_opens_a_new_document_without_arming_page_number_position() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_N, VK_P};
+    use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_CHAR};
+    use jueony_editor_native::{DocumentFormat, Paragraph, ReplaceText, TextRange};
+
+    on_test_desktop("N021NewDocumentPrefix", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let initial = editor.create_document().unwrap();
+        let initial = editor.replace_text(ReplaceText {
+            version: initial,
+            range: TextRange { paragraph: Paragraph { section: 0, index: 0 }, bytes: 0..0 },
+            replacement: "기존 문서",
+        }).unwrap();
+        let original = editor.encode_document(initial, DocumentFormat::Hwp).unwrap();
+        let path = scratch.path().join("original.hwp");
+        std::fs::write(&path, &original).unwrap();
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+        state.open_document_path(hwnd, path.clone());
+        window.draw_initial_frame().unwrap();
+        let before = state.preview.borrow().document_version();
+        shortcut(state, hwnd, VK_N.0, true, false);
+        let new_document = state.preview.borrow().document_version();
+        assert_ne!(before, new_document);
+        assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "");
+        shortcut(state, hwnd, VK_P.0, false, false);
+        unsafe { let _ = SendMessageW(hwnd, WM_CHAR, Some(WPARAM(usize::from(b'p'))), Some(LPARAM(1))); }
+        assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "p");
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        println!("Ctrl+N immediately opened an empty document; following P was ordinary input");
+    });
+}
+
+#[test]
 fn g114_whole_table_clipboard_roundtrip_with_one_undo() {
     use crate::clipboard::{ClipboardCommand, ClipboardError, TextClipboard, SYNTHETIC_TABLE_PASTE, SYNTHETIC_TABLE_WRITE, SYNTHETIC_TEXT_CUT};
     struct ReplaceSourceAfterPublication<'a> {

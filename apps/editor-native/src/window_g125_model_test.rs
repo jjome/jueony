@@ -13,6 +13,8 @@ thread_local! {
     static DIALOGS: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
     static SHOWN_TEXT: RefCell<Option<String>> = const { RefCell::new(None) };
     static BODY_APPROVE: Cell<bool> = const { Cell::new(true) };
+    static SWITCH_WORKSPACE_ON_CONFIRM: RefCell<Option<(PathBuf, WorkspaceId, WorkspaceId)>> = const { RefCell::new(None) };
+    static WORKSPACE_ROUND_TRIP: Cell<bool> = const { Cell::new(false) };
 }
 
 fn warning_description(metadata: &Value) -> String {
@@ -30,6 +32,15 @@ unsafe extern "system" fn answer_layout_dialog(owner: HWND, _: u32, _: usize, _:
         "배치 점검의 선택 본문 읽기 승인" => if BODY_APPROVE.get() { IDOK } else { IDCANCEL },
         "표 넘침 제안 확인" => {
             DIALOGS.set((confirm + 1, response));
+            if let Some((directory, other, original)) = SWITCH_WORKSPACE_ON_CONFIRM.take() {
+                let switched = (|| {
+                    let mut peer = WorkspaceStore::open(&directory).ok()?;
+                    peer.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).ok()?;
+                    peer.apply(WorkspaceCommand::SwitchWorkspace { workspace: original }).ok()?;
+                    Some(())
+                })().is_some();
+                WORKSPACE_ROUND_TRIP.set(switched);
+            }
             if APPROVE.get() { IDYES } else { IDNO }
         },
         "OpenAI 응답" => {
@@ -70,6 +81,16 @@ fn n031_combined_body_and_layout_requires_exact_dual_approval() {
         });
         let policy = scratch.path().join("prompt-only.json");
         let selection = ModelSelection::openai(model.into()).unwrap();
+        let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+        let WorkspaceChange::WorkspaceCreated(other) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "별도 합성 업무" }).unwrap()
+        else { panic!("workspace") };
+        let WorkspaceChange::WorkspaceCreated(workspace) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "본문 배치 합성 업무" }).unwrap()
+        else { panic!("workspace") };
+        let thread = store.state().workspace(workspace).unwrap().active_thread();
+        store.set_chat_model(workspace, thread, store.state().revision(), Some(selection.clone())).unwrap();
+        drop(store);
         std::fs::write(&policy, json!({"version":1,"rules":[{
             "provider":"open_ai","model":model,"destination":selection.destination(),"uploads":["prompt"]
         }]}).to_string()).unwrap();
@@ -111,7 +132,7 @@ fn n031_combined_body_and_layout_requires_exact_dual_approval() {
                     |paragraph| author.paragraph(version, paragraph).ok()).unwrap();
                 state.preview.borrow_mut().restore_view_selection(fingerprint, selection);
             };
-            for case in ["body-cancel", "send-cancel", "policy", "selection", "page", "cancel", "fake", "duplicate", "success"] {
+            for case in ["body-cancel", "send-cancel", "policy", "selection", "page", "cancel", "fake", "duplicate", "workspace-confirm", "success"] {
                 select(prefix + "🧩".len());
                 assert!(state.preview.borrow().layout_body_selection().is_some(), "{format:?}/{case}");
                 let scans = MODEL_LAYOUT_SCANS.get();
@@ -121,6 +142,7 @@ fn n031_combined_body_and_layout_requires_exact_dual_approval() {
                 APPROVE.set(true);
                 DIALOGS.set((0, 0));
                 SHOWN_TEXT.take();
+                WORKSPACE_ROUND_TRIP.set(false);
                 let timer = unsafe { SetTimer(Some(owner), 769, 20, Some(answer_layout_dialog)) };
                 assert_ne!(timer, 0);
                 set_institutional_policy_fixture((case == "policy").then(|| policy.clone().into_os_string()));
@@ -163,13 +185,24 @@ fn n031_combined_body_and_layout_requires_exact_dual_approval() {
                     server.join().unwrap();
                     wait_for_worker(state);
                     let id = state.model_session.test_worker().unwrap().id;
+                    if case == "workspace-confirm" {
+                        SWITCH_WORKSPACE_ON_CONFIRM.set(Some((scratch.path().to_owned(), other, workspace)));
+                    }
                     unsafe {
                         let _ = SendMessageW(owner, WM_TIMER, Some(WPARAM(id)), None);
                         let _ = SendMessageW(owner, WM_TIMER, Some(WPARAM(id)), None);
                     }
                 }
                 unsafe { let _ = KillTimer(Some(owner), timer); }
-                assert_eq!(DIALOGS.get(), if case == "success" { (1, 1) } else { (0, 0) });
+                assert_eq!(DIALOGS.get(), match case {
+                    "success" => (1, 1),
+                    "workspace-confirm" => (1, 0),
+                    _ => (0, 0),
+                });
+                assert_eq!(WORKSPACE_ROUND_TRIP.get(), case == "workspace-confirm");
+                if case == "workspace-confirm" {
+                    assert_eq!(state.preview.borrow().notice(), Some("검토 대상 탭, 업무, 원본 또는 표시 쪽이 바뀌었습니다."));
+                }
                 assert_eq!(SHOWN_TEXT.take().as_deref(), (case == "success").then_some(RESULT));
                 assert_eq!(MODEL_LAYOUT_SCANS.get(), scans + 1);
                 assert_eq!(MODEL_LAYOUT_BODY_READS.get(), reads + usize::from(case != "body-cancel"));

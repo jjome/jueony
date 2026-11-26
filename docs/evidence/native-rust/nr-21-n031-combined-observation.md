@@ -20,3 +20,15 @@ HWP/HWPX 각 9개 경우에서 배치 조회는 한 번, 승인한 본문 읽기
 - `build/nr21-n031-combined/build.log` SHA-256 `d3dbd0a096a1ae0659860fd849e79787e979a03d9a106b35510fddb621b8731d`
 - `build/nr21-n031-combined/run.log` SHA-256 `1344721f9bdae9d2c54e45f90696eb1978082e01afbf6c8949e0135049de4bcc`
 - `build/nr21-n031-combined/menu.log` SHA-256 `f153f5816439ba9e4a9dcba84b4d11365276353231a1bcfab0f97b88cebbcc62`
+
+## 결과 표시 승인 도중 업무 왕복
+
+기준 `420ad97d0056b93cc9431508890560b0f4ee3ded`, 공식 257패치. N032의 늦은 제안 가드와 달리 결합 N031은 이미 `review_model_layout_audit`에서 결과 표시 확인 전후에 업무·채팅·리비전, 탭과 문서 원본, 표시 쪽 및 선택을 검사한다. 제품 코드를 수정할 필요는 없었다.
+
+HWP·HWPX 각각 합성 localhost 응답의 표시 확인 창이 열린 동안 다른 저장 핸들로 원래 업무에서 다른 업무로 갔다 돌아오는 회귀를 추가했다. 정상 승인과 취소도 같은 시험에 포함한다. 추가 사례는 표시 확인 1회와 실제 결과 표시 0회, 배치 스캔 1회와 본문 관찰 1회, 편집·Undo 0회, 원본 바이트 보존을 검사한다.
+
+SHA-256 `f3f7be4320b15defa66784b62c2f1fd7627f4c82e18d85ef1e8ef5c48ab49a98`을 대조한 기존 23차 격리 EXE에서 아래 N031의 기존 사례와 `g125_regular_menu_sends_only_current_table_geometry`가 각각 통과했다. G125는 양형식에서 응답 도착 전 업무가 바뀐 경우도 확인했다. 신규 확인창 안 업무 왕복은 다음 격리 링크에서 실행해야 한다. 기존 실행 로그는 `build/rhwp-wrap/n031-owner-420ad97d/baseline.log`다.
+
+```powershell
+& $isolatedExe --exact window::window_model_agent_test::window_g125_model_test::n031_combined_body_and_layout_requires_exact_dual_approval --include-ignored --nocapture --test-threads=1
+```

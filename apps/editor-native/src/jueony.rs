@@ -2652,11 +2652,13 @@ impl Jueony {
         self.host.export_new_pdf(version, pages, path)
     }
 
+    /// Updates workspace edit protection only for the current version of a document owned by this editor.
     #[cfg(windows)]
     pub fn bind_workspace_edit_policy(&mut self, version: DocumentVersion, profile: Option<PathBuf>, path: PathBuf) {
         self.host.bind_edit_policy(version, profile, path);
     }
 
+    /// Saves the current revision of a bound document after checking that the original file still matches.
     pub fn save_document(&mut self, version: DocumentVersion) -> Result<SaveReceipt, FileError> {
         self.host.save_document(version)
     }
@@ -2748,6 +2750,7 @@ impl Jueony {
         })
     }
 
+    /// Writes to an unoccupied destination and binds the current revision to it after success.
     pub fn save_new_file(&mut self, version: DocumentVersion, path: PathBuf) -> Result<SaveReceipt, FileError> {
         self.host.save_new_file(version, path)
     }
@@ -2769,6 +2772,7 @@ impl Jueony {
         self.host.export_password_protected_copy(version, path, format, password, confirmation)
     }
 
+    /// Releases the live document and its file binding. Reopening creates a new document ID.
     pub fn close_document(&mut self, version: DocumentVersion) -> Result<(), DocumentError> {
         self.host.close_document(version)
     }

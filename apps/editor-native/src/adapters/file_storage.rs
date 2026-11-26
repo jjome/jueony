@@ -34,6 +34,7 @@ impl From<FileError> for PasswordCopyError {
     fn from(error: FileError) -> Self { Self::File(error) }
 }
 
+/// Identifies the revision, format, and destination of a successful file publication.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SaveReceipt {
     pub version: DocumentVersion,

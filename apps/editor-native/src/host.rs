@@ -2487,7 +2487,7 @@ impl Host {
 
     #[cfg(windows)]
     pub(crate) fn bind_edit_policy(&mut self, version: DocumentVersion, profile: Option<PathBuf>, path: PathBuf) {
-        if let Some(document) = self.documents.get_mut(&version.document) {
+        if let Some(document) = self.documents.get_mut(&version.document).filter(|document| document.version() == version) {
             document.edit_policy = Some((profile, path));
         }
     }

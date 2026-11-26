@@ -48,9 +48,11 @@ pub enum CharacterStyleSelection {
     NestedCell { address: crate::NestedCellAddress, anchor: usize, caret: usize },
 }
 
+/// Identifies a live document in this process. Reopening a file issues a fresh ID.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct DocumentId(pub(crate) u64);
 
+/// A live document identity and its exact in-memory revision.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DocumentVersion {
     pub document: DocumentId,
@@ -164,6 +166,7 @@ pub struct HeaderFooterReceipt {
     pub address: HeaderFooterAddress,
 }
 
+/// A zero-based paragraph address and a UTF-8 byte offset within its text.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TextPosition {
     pub paragraph: Paragraph,

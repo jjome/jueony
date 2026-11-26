@@ -52,6 +52,9 @@ fn workspace_body_edit_undo_and_approved_macro_in_both_formats() {
         let modified = editor.replace_text(direct(initial)).unwrap();
         let proposal = recipe.preview(&editor, modified, &BTreeMap::new()).unwrap();
         locks.protect_directory(&root_path, true).unwrap();
+        let unrelated = outside.join(format!("other.{ext}"));
+        fs::write(&unrelated, &original).unwrap();
+        editor.bind_workspace_edit_policy(initial, Some(profile.clone()), unrelated);
         assert_eq!(editor.replace_text(direct(modified)), Err(DocumentError::ProtectedDocument));
         assert_eq!(editor.undo(modified), Err(DocumentError::ProtectedDocument));
         assert_eq!(proposal.approve().apply(&mut editor, modified),

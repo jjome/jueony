@@ -13,6 +13,11 @@ use crate::preview::CellInputFieldFocus;
 
 use super::*;
 
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+thread_local! {
+    pub(super) static PROTECTED_ORIGINAL_UNVERIFIED_RESPONSE: Cell<bool> = const { Cell::new(false) };
+}
+
 pub(super) struct DocumentViewBinding {
     store: ViewPreferencesStore,
     snapshot: VersionedViewPreferences,
@@ -159,8 +164,9 @@ impl WindowState {
                 return show_file_error(hwnd, "사본 편집 입력 창을 열 수 없습니다.");
             }
         };
+        let save_original = replacement.save_original;
         let revision = edit.replace_unique_first_paragraph_text(
-            edit.revision(), replacement[0].as_str(), replacement[1].as_str(),
+            edit.revision(), replacement.text[0].as_str(), replacement.text[1].as_str(),
         );
         drop(replacement);
         let revision = match revision {
@@ -176,6 +182,11 @@ impl WindowState {
                 });
             }
         };
+        if save_original {
+            drop(password);
+            self.confirm_protected_original_save(hwnd, &mut edit, revision);
+            return;
+        }
         let target = match file_dialog::save_password_copy(hwnd, edit.format()) {
             Ok(Some(target)) => target,
             Ok(None) => return,
@@ -194,6 +205,53 @@ impl WindowState {
             Err(FileError::ExternalChange) =>
                 show_file_error(hwnd, "선택한 보호 문서가 변경되었습니다. 원본을 다시 선택하세요."),
             Err(error) => show_file_error(hwnd, file_error_message(error)),
+        }
+    }
+
+    fn confirm_protected_original_save(
+        &self, hwnd: HWND, edit: &mut jueony_editor_native::ProtectedCopyEditSession, revision: u64,
+    ) {
+        let original = edit.original_path().to_owned();
+        let Some(display_path) = original.to_str() else {
+            return show_file_error(hwnd, "보호 원본의 정확한 경로를 표시할 수 없습니다.");
+        };
+        let message: Vec<_> = format!("다음 보호 원본에 변경을 저장하시겠습니까? 기존 암호를 유지합니다.\n\n{display_path}")
+            .encode_utf16().chain([0]).collect();
+        if unsafe { MessageBoxW(Some(hwnd), PCWSTR(message.as_ptr()), w!("보호 원본 저장 확인"),
+            MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) } != IDYES {
+            return;
+        }
+        let password = match crate::model_dialog::reenter_protected_password(hwnd) {
+            Ok(Some(password)) => password,
+            Ok(None) => return,
+            Err(_) => return show_file_error(hwnd, "보호 원본의 암호 재입력 창을 열 수 없습니다."),
+        };
+        let result = self.document_file_session().with_file_policy(
+            &original, false,
+            || original.canonicalize().map_err(|_| FileError::ExternalChange),
+            |_, _| edit.save_original(revision, &password),
+        );
+        drop(password);
+        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+        let result = if result.is_ok() && PROTECTED_ORIGINAL_UNVERIFIED_RESPONSE.replace(false) {
+            // The real post-commit readback failure is exercised in the file-port test.
+            Err(FileError::OutcomeUnknown)
+        } else {
+            result
+        };
+        match result {
+            Ok(()) => self.set_notice(hwnd, "기존 암호를 유지하고 보호 원본을 저장했습니다."),
+            Err(error) => show_file_error(hwnd, match error {
+                FileError::Document(DocumentError::ProtectedDocument) =>
+                    "보호 원본의 현재 암호를 확인할 수 없습니다.",
+                FileError::ExternalChange | FileError::NotFound =>
+                    "선택한 보호 문서가 변경되었습니다. 원본을 다시 선택하세요.",
+                FileError::PermissionDenied | FileError::WriteFailed =>
+                    "보호 원본을 저장하지 못했습니다. 파일 잠금과 쓰기 권한을 확인하세요.",
+                FileError::OutcomeUnknown =>
+                    "보호 원본의 저장 결과를 확인할 수 없습니다. 원본을 다시 열어 변경 내용을 확인하세요.",
+                _ => file_error_message(error),
+            }),
         }
     }
 
@@ -436,12 +494,13 @@ impl DocumentFileSession<'_> {
     fn with_save_policy(
         &self, path: &Path, new_file: bool,
     ) -> std::result::Result<(), FileError> {
-        let save = |path: &Path| {
+        self.with_file_policy(path, new_file, || Ok(self.preview.borrow().view_source()?.0), |path, workspace| {
             let mut preview = self.preview.borrow_mut();
-            if new_file { preview.save_new_file(path.to_owned()) } else { preview.save_file() }
-        };
-        self.with_file_policy(path, new_file, save, |target, directory, owner| {
-            self.preview.borrow_mut().save_workspace_file(target, directory, owner)
+            match workspace {
+                Some((target, directory, owner)) => preview.save_workspace_file(target, directory, owner),
+                None if new_file => preview.save_new_file(path.to_owned()),
+                None => preview.save_file(),
+            }
         })
     }
 
@@ -454,15 +513,18 @@ impl DocumentFileSession<'_> {
     fn publish_new_password_copy(
         &self, path: &Path, publish: impl Fn(&Path) -> std::result::Result<(), FileError>,
     ) -> std::result::Result<(), FileError> {
-        self.with_file_policy(path, true, &publish, |target, _, _| {
-            publish(&target.ok_or(FileError::InvalidTarget)?)
+        self.with_file_policy(path, true, || Err(FileError::InvalidTarget), |path, workspace| {
+            match workspace {
+                Some((target, _, _)) => publish(&target.ok_or(FileError::InvalidTarget)?),
+                None => publish(path),
+            }
         })
     }
 
     fn with_file_policy(
         &self, path: &Path, new_file: bool,
-        save: impl FnOnce(&Path) -> std::result::Result<(), FileError>,
-        save_workspace: impl FnOnce(Option<PathBuf>, &Path, WorkspaceId) -> std::result::Result<(), FileError>,
+        existing_path: impl FnOnce() -> std::result::Result<PathBuf, FileError>,
+        save: impl FnOnce(&Path, Option<(Option<PathBuf>, &Path, WorkspaceId)>) -> std::result::Result<(), FileError>,
     ) -> std::result::Result<(), FileError> {
         use jueony_editor_native::workspaces::{WorkspaceMutations, save_owner};
         let denied = |_| FileError::PermissionDenied;
@@ -472,7 +534,7 @@ impl DocumentFileSession<'_> {
             let profile = self.profile.borrow();
             #[cfg(test)]
             if profile.is_none() {
-                return save(path);
+                return save(path, None);
             }
             let profile = match profile.as_ref() {
                 Some(profile) => profile.with_area(ProfileArea::Workspaces),
@@ -480,34 +542,34 @@ impl DocumentFileSession<'_> {
             };
             profile.existing().map_err(denied)?
         };
-        let Some(directory) = directory else { return save(path) };
+        let Some(directory) = directory else { return save(path, None) };
         let store = WorkspaceStore::open(&directory).map_err(|_| FileError::PermissionDenied)?;
         let workspaces = store.state().workspaces();
         if !workspaces.iter().any(|workspace| workspace.work_root().is_some()) {
-            return save(path);
+            return save(path, None);
         }
         let canonical = if new_file {
             let parent = path.parent().ok_or(FileError::InvalidTarget)?;
             let name = path.file_name().ok_or(FileError::InvalidTarget)?;
             parent.canonicalize().map_err(|_| FileError::InvalidTarget)?.join(name)
         } else {
-            self.preview.borrow().view_source()?.0
+            existing_path()?
         };
         let roots = workspaces.iter().filter_map(|workspace| Some((workspace.id(), workspace.work_root()?)));
         let Some((owner, root, relative)) = save_owner(&canonical, roots).map_err(|_| FileError::PermissionDenied)?
-            else { return save(path) };
+            else { return save(path, None) };
         let service = WorkspaceMutations::for_workspace(root, &directory, owner)
             .map_err(|_| FileError::PermissionDenied)?;
         // Preserve the existing file adapter's error once policy has allowed it.
         if new_file {
             let ticket = service.prepare_copy(relative).map_err(|_| FileError::PermissionDenied)?;
             service.commit_copy(ticket, |target| {
-                Ok(save_workspace(Some(target.to_owned()), &directory, owner))
+                Ok(save(path, Some((Some(target.to_owned()), &directory, owner))))
             }).map_err(|_| FileError::PermissionDenied)?
         } else {
             let ticket = service.prepare_edit(relative).map_err(|_| FileError::PermissionDenied)?;
             service.commit_existing(ticket, || {
-                Ok(save_workspace(None, &directory, owner))
+                Ok(save(path, Some((None, &directory, owner))))
             }).map_err(|_| FileError::PermissionDenied)?
         }
     }

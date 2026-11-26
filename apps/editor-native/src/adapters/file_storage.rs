@@ -129,6 +129,8 @@ impl ProtectedCopyEditSession {
 
     pub fn format(&self) -> DocumentFormat { self.source.format }
 
+    pub fn original_path(&self) -> &Path { self.source.path() }
+
     /// Matches exactly one occurrence in the first body paragraph of the first section.
     pub fn replace_unique_first_paragraph_text(
         &mut self, revision: u64, expected: &str, replacement: &str,

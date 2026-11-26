@@ -6,7 +6,7 @@ use crate::{
     },
     model_dialog::{
         KEY as AI_KEY_CONTROL, OPEN_PASSWORD, PROTECTED_EDIT_COPY, PROTECTED_EDIT_EXPECTED,
-        PROTECTED_EDIT_REPLACEMENT, PROTECTED_PAGE_PAINTED, PROTECTED_PAGE_FONTS,
+        PROTECTED_EDIT_REPLACEMENT, PROTECTED_SAVE_ORIGINAL, PROTECTED_PAGE_PAINTED, PROTECTED_PAGE_FONTS,
         PROTECTED_PREVIEW_CHOICE, PROTECTED_PREVIEW_NUMBER, PROTECTED_PREVIEW_SURFACE,
     },
 };
@@ -27,7 +27,9 @@ enum PasswordAction { Cancel, Wrong, Correct, Replace, Preview(u32), EditCopy { 
 enum Step {
     Password(PasswordAction),
     Preview { number: u32, replace: bool },
-    CopyReplacement { expected: Option<&'static str> },
+    CopyReplacement { expected: Option<&'static str>, original: bool },
+    OriginalApproval { path: String, accept: bool },
+    Reauthenticate(PasswordAction),
     Message { title: &'static str, expected: &'static str, button: i32 },
 }
 
@@ -42,11 +44,22 @@ impl Step {
             Self::Password(PasswordAction::EditCopy { wrong: true }) => "copy-password-wrong",
             Self::Password(PasswordAction::EditCopy { wrong: false }) => "copy-password-correct",
             Self::Preview { .. } => "preview-window",
-            Self::CopyReplacement { expected: None } => "copy-edit-cancel",
-            Self::CopyReplacement { expected: Some(_) } => "copy-edit-confirm",
+            Self::CopyReplacement { expected: None, .. } => "copy-edit-cancel",
+            Self::CopyReplacement { expected: Some(_), original: true } => "original-edit-confirm",
+            Self::CopyReplacement { expected: Some(_), original: false } => "copy-edit-confirm",
+            Self::OriginalApproval { .. } => "original-path-approval",
+            Self::Reauthenticate(_) => "original-password-reentry",
             Self::Message { button, .. } if *button == IDYES.0 => "dirty-confirmation",
             Self::Message { title: "보호 문서 정보", .. } => "metadata",
             Self::Message { .. } => "error-message",
+        }
+    }
+
+    fn message_response(&self) -> Option<(&str, i32)> {
+        match self {
+            Self::Message { expected, button, .. } => Some((expected, *button)),
+            Self::OriginalApproval { path, accept } => Some((path, if *accept { IDYES.0 } else { IDNO.0 })),
+            _ => None,
         }
     }
 }
@@ -86,7 +99,7 @@ thread_local! {
 }
 
 fn control_text(hwnd: HWND) -> String {
-    let mut text = [0u16; 256];
+    let mut text = vec![0u16; unsafe { GetWindowTextLengthW(hwnd) }.max(0) as usize + 1];
     let length = unsafe { GetWindowTextW(hwnd, &mut text) }.max(0) as usize;
     String::from_utf16_lossy(&text[..length])
 }
@@ -136,6 +149,8 @@ unsafe extern "system" fn probe_modal(dialog: HWND, context: LPARAM) -> windows:
         Step::Password(_) => "보호 문서 정보".to_owned(),
         Step::Preview { number, .. } => format!("{number}쪽 텍스트 미리보기"),
         Step::CopyReplacement { .. } => "보호 문서의 사본 편집".to_owned(),
+        Step::OriginalApproval { .. } => "보호 원본 저장 확인".to_owned(),
+        Step::Reauthenticate(_) => "보호 원본 암호 재입력".to_owned(),
         Step::Message { title, .. } => (*title).to_owned(),
     };
     if control_text(dialog) != title { return true.into(); }
@@ -144,7 +159,7 @@ unsafe extern "system" fn probe_modal(dialog: HWND, context: LPARAM) -> windows:
     probe.observation.password_id_present = password.is_some();
     probe.observation.password_edit = password.is_some_and(|field| has_class(field, "Edit"));
     match probe.step {
-        Step::Password(_) => {
+        Step::Password(_) | Step::Reauthenticate(_) => {
             if !probe.observation.password_edit { return true.into(); }
             probe.observation.expected_content = true;
         }
@@ -165,13 +180,14 @@ unsafe extern "system" fn probe_modal(dialog: HWND, context: LPARAM) -> windows:
             probe.observation.expected_content = replacement_fields && !probe.observation.password_edit;
             if !probe.observation.expected_content { return true.into(); }
         }
-        Step::Message { expected, button, .. } => {
+        Step::Message { .. } | Step::OriginalApproval { .. } => {
+            let (expected, button) = probe.step.message_response().unwrap();
             // A MessageBox can legitimately reuse a numeric ID from a different template.
             // Exclude the password dialog only when that ID actually belongs to its edit control.
             if probe.observation.password_edit { return true.into(); }
-            probe.observation.direct_response_id = unsafe { GetDlgItem(Some(dialog), *button) }.is_ok();
+            probe.observation.direct_response_id = unsafe { GetDlgItem(Some(dialog), button) }.is_ok();
             let mut controls = MessageControls {
-                expected, button_id: *button, button: None, only_button: None, buttons: 0,
+                expected, button_id: button, button: None, only_button: None, buttons: 0,
                 static_controls: 0, content_matches: false,
             };
             unsafe {
@@ -182,7 +198,7 @@ unsafe extern "system" fn probe_modal(dialog: HWND, context: LPARAM) -> windows:
             probe.observation.static_controls = controls.static_controls;
             probe.observation.expected_content = controls.content_matches;
             probe.response_control = controls.button.or_else(|| {
-                (*button == IDOK.0).then_some(controls.only_button).flatten()
+                (button == IDOK.0).then_some(controls.only_button).flatten()
             });
         }
     }
@@ -207,7 +223,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
         }
         driver.last = probe.observation;
         let dialog = probe.dialog?;
-        if matches!(step, Step::Message { .. })
+        if step.message_response().is_some()
             && !driver.last.expected_content
         {
             eprintln!("protected-open message-mismatch shell={} step={} observations={:?}",
@@ -221,7 +237,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
             driver.valid &= mismatches == 0 && (*number != 2 || bold_italic > 0);
         }
         let button = match step {
-            Step::Password(action) => {
+            Step::Password(action) | Step::Reauthenticate(action) => {
                 let field = unsafe { GetDlgItem(Some(dialog), i32::from(OPEN_PASSWORD)) }.ok()?;
                 driver.valid &= unsafe {
                     GetWindowLongPtrW(field, GWL_STYLE) & ES_PASSWORD as isize != 0
@@ -272,8 +288,14 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                 });
                 0
             }
-            Step::CopyReplacement { expected: None } => IDCANCEL.0,
-            Step::CopyReplacement { expected: Some(expected) } => {
+            Step::CopyReplacement { expected: None, .. } => IDCANCEL.0,
+            Step::CopyReplacement { expected: Some(expected), original } => {
+                let choice = unsafe { GetDlgItem(Some(dialog), i32::from(PROTECTED_SAVE_ORIGINAL)) }.ok()?;
+                driver.valid &= has_class(choice, "Button")
+                    && unsafe { SendMessageW(choice, windows::Win32::UI::WindowsAndMessaging::BM_GETCHECK, None, None) }.0 == 0;
+                if *original {
+                    unsafe { SendMessageW(choice, BM_SETCHECK, Some(WPARAM(1)), None); }
+                }
                 for (id, value) in [(PROTECTED_EDIT_EXPECTED, *expected), (PROTECTED_EDIT_REPLACEMENT, "편집 𐐷")] {
                     let text = Zeroizing::new(value.encode_utf16().chain([0]).collect::<Vec<_>>());
                     driver.valid &= unsafe { SetDlgItemTextW(dialog, i32::from(id), PCWSTR(text.as_ptr())).is_ok() };
@@ -281,9 +303,10 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                 IDOK.0
             }
             Step::Message { button, .. } => *button,
+            Step::OriginalApproval { accept, .. } => if *accept { IDYES.0 } else { IDNO.0 },
         };
         let response_control = probe.response_control;
-        let standard_message = matches!(step, Step::Message { .. });
+        let standard_message = step.message_response().is_some();
         driver.steps.pop_front();
         Some((dialog, button, response_control, standard_message))
     });
@@ -365,19 +388,29 @@ fn native_protected_selected_page_hwpx() {
 
 #[test]
 fn native_protected_edit_copy_hwp() {
-    on_worker_desktop("native_protected_edit_copy_hwp", || exercise_case(DocumentFormat::Hwp, "hwp", "", None, true));
+    on_worker_desktop("native_protected_edit_copy_hwp", || exercise_case(DocumentFormat::Hwp, "hwp", "", None, true, false));
 }
 
 #[test]
 fn native_protected_edit_copy_hwpx() {
-    on_worker_desktop("native_protected_edit_copy_hwpx", || exercise_case(DocumentFormat::Hwpx, "hwpx", "", None, true));
+    on_worker_desktop("native_protected_edit_copy_hwpx", || exercise_case(DocumentFormat::Hwpx, "hwpx", "", None, true, false));
+}
+
+#[test]
+fn native_protected_save_original_hwp() {
+    on_worker_desktop("native_protected_save_original_hwp", || exercise_case(DocumentFormat::Hwp, "hwp", "", None, true, true));
+}
+
+#[test]
+fn native_protected_save_original_hwpx() {
+    on_worker_desktop("native_protected_save_original_hwpx", || exercise_case(DocumentFormat::Hwpx, "hwpx", "", None, true, true));
 }
 
 fn exercise(format: DocumentFormat, extension: &str, expected_summary: &'static str, preview_page: Option<u32>) {
-    exercise_case(format, extension, expected_summary, preview_page, false);
+    exercise_case(format, extension, expected_summary, preview_page, false, false);
 }
 
-fn exercise_case(format: DocumentFormat, extension: &str, expected_summary: &'static str, preview_page: Option<u32>, edit_copy: bool) {
+fn exercise_case(format: DocumentFormat, extension: &str, expected_summary: &'static str, preview_page: Option<u32>, edit_copy: bool, save_original: bool) {
     let scratch = tempfile::tempdir().unwrap();
     let source = scratch.path().join(format!("source.{extension}"));
     let protected = scratch.path().join(format!("protected.{extension}"));
@@ -430,24 +463,80 @@ fn exercise_case(format: DocumentFormat, extension: &str, expected_summary: &'st
     let store = DraftRecovery::open(&profile.ensure().unwrap()).unwrap();
     let draft = state.preview.borrow().recovery_snapshot(dirty).unwrap();
     let draft_id = store.publish(None, &draft).unwrap();
-    let assert_preserved = || {
+    let assert_state = |protected_bytes: &[u8]| {
         assert_eq!(state.active_document_tab(), tab);
         let preview = state.preview.borrow();
         assert_eq!(preview.file_path(), Some(source.as_path()));
         assert_eq!(preview.dirty_version(), Some(dirty));
         assert_eq!(preview.text_snapshot().unwrap().text, "한");
         assert_eq!(fs::read(&source).unwrap(), original);
-        assert_eq!(fs::read(&protected).unwrap(), cipher);
+        assert_eq!(fs::read(&protected).unwrap(), protected_bytes);
         assert_eq!(store.drafts().unwrap(), vec![draft_id.clone()]);
         let mut restored_editor = jueony_editor_native::open();
         let restored = store.read(&draft_id).unwrap().unwrap().restore(&mut restored_editor).unwrap();
         assert_eq!(restored_editor.paragraph(restored, jueony_editor_native::Paragraph { section: 0, index: 0 }).unwrap(), "한");
     };
+    let assert_preserved = || assert_state(&cipher);
+
+    if save_original {
+        use std::os::windows::fs::OpenOptionsExt;
+        use super::super::window_document_view::PROTECTED_ORIGINAL_UNVERIFIED_RESPONSE;
+
+        let selection = || Step::Password(PasswordAction::EditCopy { wrong: false });
+        let replacement = |expected| Step::CopyReplacement { expected: Some(expected), original: true };
+        let approval = |accept| Step::OriginalApproval { path: protected.to_str().unwrap().to_owned(), accept };
+        let error = |expected| Step::Message { title: "Jueony", expected, button: IDOK.0 };
+        let run = |steps, exchange| open_menu(hwnd, protected.clone(), steps, exchange);
+        let format = match format {
+            DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
+            DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
+        };
+        let assert_encrypted_body = |expected: &str| {
+            let bytes = fs::read(&protected).unwrap();
+            assert!(matches!(rhwp_wrap::open_document(&bytes), Err(rhwp_wrap::OpenDocumentError::ProtectedDocument)));
+            let page = rhwp_wrap::password_protected_first_page(&bytes, format, &*password).unwrap();
+            assert_eq!(page.text.iter().map(|run| run.text.as_str()).collect::<String>(), expected);
+            assert_state(&bytes);
+        };
+        run(vec![selection(), replacement("미리보기"), approval(false)], None);
+        assert_preserved();
+        for (action, message) in [
+            (PasswordAction::Cancel, None),
+            (PasswordAction::Wrong, Some("보호 원본의 현재 암호를 확인할 수 없습니다.")),
+        ] {
+            let mut steps = vec![selection(), replacement("미리보기"), approval(true), Step::Reauthenticate(action)];
+            steps.extend(message.map(error));
+            run(steps, None);
+            assert_preserved();
+        }
+        let lock = fs::OpenOptions::new().read(true).share_mode(3).open(&protected).unwrap();
+        run(vec![selection(), replacement("미리보기"), approval(true), Step::Reauthenticate(PasswordAction::Correct),
+            error("파일 잠금과 쓰기 권한을 확인하세요.")], None);
+        assert_preserved();
+        drop(lock);
+
+        run(vec![selection(), replacement("미리보기"), approval(true), Step::Reauthenticate(PasswordAction::Replace),
+            error("선택한 보호 문서가 변경되었습니다")], Some((protected.clone(), displaced.clone())));
+        assert_preserved();
+        assert_eq!(fs::read(&displaced).unwrap(), cipher);
+
+        run(vec![selection(), replacement("미리보기"), approval(true), Step::Reauthenticate(PasswordAction::Correct)], None);
+        assert_encrypted_body("보호 편집 𐐷 보호");
+        PROTECTED_ORIGINAL_UNVERIFIED_RESPONSE.set(true);
+        run(vec![selection(), replacement(" 보호"), approval(true), Step::Reauthenticate(PasswordAction::Correct),
+            error("원본을 다시 열어 변경 내용을 확인하세요.")], None);
+        assert!(!PROTECTED_ORIGINAL_UNVERIFIED_RESPONSE.replace(false));
+        assert_encrypted_body("보호 편집 𐐷편집 𐐷");
+        assert_eq!(fs::read(displaced).unwrap(), cipher);
+        command(hwnd, MenuCommand::Undo);
+        assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "");
+        return;
+    }
 
     if edit_copy {
         let run = |steps| open_menu(hwnd, protected.clone(), steps, None);
         let copy_password = || Step::Password(PasswordAction::EditCopy { wrong: false });
-        let replace = || Step::CopyReplacement { expected: Some("미리보기") };
+        let replace = || Step::CopyReplacement { expected: Some("미리보기"), original: false };
         let error = |expected| Step::Message { title: "Jueony", expected, button: IDOK.0 };
         let pick = |path: &std::path::Path, cancel| {
             PASSWORD_FILTER_EXPECTED.set(Some(format));
@@ -461,8 +550,8 @@ fn exercise_case(format: DocumentFormat, extension: &str, expected_summary: &'st
         let rejected = scratch.path().join(format!("rejected.{extension}"));
         for steps in [
             vec![Step::Password(PasswordAction::EditCopy { wrong: true }), error("암호를 확인할 수 없거나")],
-            vec![copy_password(), Step::CopyReplacement { expected: None }],
-            vec![copy_password(), Step::CopyReplacement { expected: Some("보호") }, error("정확히 한 번")],
+            vec![copy_password(), Step::CopyReplacement { expected: None, original: false }],
+            vec![copy_password(), Step::CopyReplacement { expected: Some("보호"), original: false }, error("정확히 한 번")],
         ] {
             // Leave the actual Shell request queued so an unexpected picker cannot wait on input.
             pick(&rejected, true);

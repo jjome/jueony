@@ -53,6 +53,7 @@ pub(crate) const PROTECTED_PREVIEW_NUMBER: u16 = 117;
 pub(crate) const PROTECTED_EDIT_COPY: u16 = 118;
 pub(crate) const PROTECTED_EDIT_EXPECTED: u16 = 119;
 pub(crate) const PROTECTED_EDIT_REPLACEMENT: u16 = 120;
+pub(crate) const PROTECTED_SAVE_ORIGINAL: u16 = 121;
 
 #[cfg(test)]
 thread_local! {
@@ -108,14 +109,27 @@ pub(crate) fn collect_open_password(owner: HWND) -> Result<Option<ProtectedOpenI
     state.open_password.into_inner().map(Some).ok_or(ModelDialogError::TextUnavailable)
 }
 
+pub(crate) struct ProtectedReplacement {
+    pub(crate) text: [Zeroizing<String>; 2],
+    pub(crate) save_original: bool,
+}
+
 pub(crate) fn collect_protected_replacement(
     owner: HWND,
-) -> Result<Option<[Zeroizing<String>; 2]>, ModelDialogError> {
+) -> Result<Option<ProtectedReplacement>, ModelDialogError> {
     let state = DialogState::new(Stage::ProtectedEditCopy);
-    if !run_dialog(owner, &state, "보호 문서의 사본 편집", 118, &PROTECTED_EDIT_CONTROLS)? {
+    if !run_dialog(owner, &state, "보호 문서의 사본 편집", 135, &PROTECTED_EDIT_CONTROLS)? {
         return Ok(None);
     }
     state.protected_replacement.into_inner().map(Some).ok_or(ModelDialogError::TextUnavailable)
+}
+
+pub(crate) fn reenter_protected_password(owner: HWND) -> Result<Option<Zeroizing<Vec<u8>>>, ModelDialogError> {
+    let state = DialogState::new(Stage::ReauthenticateProtected);
+    if !run_dialog(owner, &state, "보호 원본 암호 재입력", 95, &REAUTHENTICATE_PROTECTED_CONTROLS)? {
+        return Ok(None);
+    }
+    state.open_password.into_inner().map(|input| Some(input.password)).ok_or(ModelDialogError::TextUnavailable)
 }
 
 pub(crate) fn show_protected_first_page(
@@ -637,6 +651,7 @@ enum Stage<'a> {
     CopyPassword,
     OpenPassword,
     ProtectedEditCopy,
+    ReauthenticateProtected,
     ProtectedPage { page: &'a jueony_editor_native::ProtectedFirstPage },
 }
 
@@ -649,7 +664,7 @@ struct DialogState<'a> {
     prompt_keys: Cell<PromptKeys>,
     copy_passwords: RefCell<Option<[Zeroizing<Vec<u8>>; 2]>>,
     open_password: RefCell<Option<ProtectedOpenInput>>,
-    protected_replacement: RefCell<Option<[Zeroizing<String>; 2]>>,
+    protected_replacement: RefCell<Option<ProtectedReplacement>>,
     page_error: Cell<Option<jueony_editor_native::FileError>>,
 }
 
@@ -804,6 +819,13 @@ unsafe extern "system" fn dialog_proc(
         },
         Stage::ProtectedEditCopy => match read_protected_replacement(window) {
             Ok(values) => *state.protected_replacement.borrow_mut() = Some(values),
+            Err(error) => {
+                show_input_failure(window, state, error);
+                return 1;
+            }
+        },
+        Stage::ReauthenticateProtected => match read_document_password(window, OPEN_PASSWORD) {
+            Ok(password) => *state.open_password.borrow_mut() = Some(ProtectedOpenInput { password, preview: None, edit_copy: false }),
             Err(error) => {
                 show_input_failure(window, state, error);
                 return 1;
@@ -1008,6 +1030,7 @@ fn initialize(window: HWND, stage: Stage<'_>) -> Result<(), ModelDialogError> {
             limit(window, PROTECTED_EDIT_EXPECTED, MAX_PROTECTED_EDIT_UNITS + 1);
             limit(window, PROTECTED_EDIT_REPLACEMENT, MAX_PROTECTED_EDIT_UNITS + 1);
         }
+        Stage::ReauthenticateProtected => limit(window, OPEN_PASSWORD, MAX_COPY_PASSWORD_UNITS + 1),
         Stage::ProtectedPage { .. } => {}
         Stage::CopyPassword => {
             limit(window, COPY_PASSWORD, MAX_COPY_PASSWORD_UNITS + 1);
@@ -1186,7 +1209,7 @@ fn read_document_password(window: HWND, id: u16) -> Result<Zeroizing<Vec<u8>>, I
     Ok(bytes)
 }
 
-fn read_protected_replacement(window: HWND) -> Result<[Zeroizing<String>; 2], InputFailure> {
+fn read_protected_replacement(window: HWND) -> Result<ProtectedReplacement, InputFailure> {
     let read = |id| {
         read_text(window, id, MAX_PROTECTED_EDIT_UNITS).map(Zeroizing::new)
             .map_err(|error| error.for_field(id, "한 줄에 1,024 UTF-16 단위까지 입력하세요."))
@@ -1195,7 +1218,12 @@ fn read_protected_replacement(window: HWND) -> Result<[Zeroizing<String>; 2], In
     if expected.is_empty() {
         return Err(InputFailure::Field(PROTECTED_EDIT_EXPECTED, "바꿀 원문을 입력하세요."));
     }
-    Ok([expected, read(PROTECTED_EDIT_REPLACEMENT)?])
+    let choice = unsafe { GetDlgItem(Some(window), i32::from(PROTECTED_SAVE_ORIGINAL)) }
+        .map_err(|error| InputFailure::Native(native_error(error)))?;
+    Ok(ProtectedReplacement {
+        text: [expected, read(PROTECTED_EDIT_REPLACEMENT)?],
+        save_original: unsafe { SendMessageW(choice, BM_GETCHECK, None, None) }.0 == 1,
+    })
 }
 
 fn read_copy_passwords(window: HWND) -> Result<[Zeroizing<Vec<u8>>; 2], InputFailure> {
@@ -1290,15 +1318,24 @@ const OPEN_PASSWORD_CONTROLS: [Control; 10] = [
     control(ACTION, BUTTON, [218, 112, 70, 15], WS_TABSTOP.0, "확인"),
 ];
 
-const PROTECTED_EDIT_CONTROLS: [Control; 8] = [
-    control(CANCEL, BUTTON, [296, 94, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
+const PROTECTED_EDIT_CONTROLS: [Control; 9] = [
+    control(CANCEL, BUTTON, [296, 111, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
     control(LABEL, STATIC, [12, 10, 354, 11], 0, "첫 본문 문단에 정확히 한 번 나오는 원문만 바꿉니다."),
     control(LABEL, STATIC, [12, 27, 354, 11], 0, "바꿀 원문"),
     control(PROTECTED_EDIT_EXPECTED, EDIT, [12, 39, 354, 14], SINGLE_LINE, ""),
     control(LABEL, STATIC, [12, 57, 354, 11], 0, "바꿀 내용 · 비우면 삭제"),
     control(PROTECTED_EDIT_REPLACEMENT, EDIT, [12, 69, 354, 14], SINGLE_LINE, ""),
-    control(INPUT_ERROR, STATIC, [12, 97, 194, 11], 0, ""),
-    control(ACTION, BUTTON, [218, 94, 70, 15], WS_TABSTOP.0, "계속"),
+    control(PROTECTED_SAVE_ORIGINAL, BUTTON, [12, 88, 354, 14], WS_TABSTOP.0 | BS_AUTOCHECKBOX as u32, "새 사본 대신 보호 원본에 저장"),
+    control(INPUT_ERROR, STATIC, [12, 114, 194, 11], 0, ""),
+    control(ACTION, BUTTON, [218, 111, 70, 15], WS_TABSTOP.0, "계속"),
+];
+
+const REAUTHENTICATE_PROTECTED_CONTROLS: [Control; 5] = [
+    control(CANCEL, BUTTON, [296, 72, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
+    control(LABEL, STATIC, [12, 13, 354, 14], 0, "보호 원본의 현재 암호를 다시 입력하세요."),
+    control(OPEN_PASSWORD, EDIT, [12, 33, 354, 14], SINGLE_LINE | ES_PASSWORD as u32, ""),
+    control(INPUT_ERROR, STATIC, [12, 51, 354, 15], 0, ""),
+    control(ACTION, BUTTON, [218, 72, 70, 15], WS_TABSTOP.0, "저장"),
 ];
 
 const COPY_PASSWORD_CONTROLS: [Control; 7] = [

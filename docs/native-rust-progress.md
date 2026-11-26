@@ -2,7 +2,7 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**전체 구현 완료율 68.3%** · 기능별 실행 작업 완료 168/246 · 부분 70
+**전체 구현 완료율 68.7%** · 기능별 실행 작업 완료 169/246 · 부분 69
 
 검증 82/246 · 부분 155 · Agent 67/121 · 부분 20
 
@@ -23,7 +23,7 @@
 | --- | ---: | ---: | ---: | ---: | --- |
 | [업무·채팅·폴더 관리](#업무채팅폴더-관리) | 0 | 4/4 | 3/4 · 부분 1 | — | [NR-18](#nr-18) |
 | [AI 연결·Agent 실행](#ai-연결agent-실행) | 0 | 10/21 · 부분 6 | 8/21 · 부분 8 | 10/20 · 부분 5 | [NR-20](#nr-20) |
-| [참고 자료·검색·RAG](#참고-자료검색rag) | 0 | 9/11 · 부분 2 | 5/11 · 부분 6 | 1/7 · 부분 4 | [NR-22](#nr-22) |
+| [참고 자료·검색·RAG](#참고-자료검색rag) | 0 | 10/11 · 부분 1 | 5/11 · 부분 6 | 1/7 · 부분 4 | [NR-22](#nr-22) |
 | [반복 작업·공무원 업무 양식](#반복-작업공무원-업무-양식) | 5 | 4/7 · 부분 3 | 3/7 · 부분 4 | 3/6 | [NR-23](#nr-23) |
 | [파일·저장·복구·형식 보존](#파일저장복구형식-보존) | 10 | 20/26 · 부분 6 | 15/26 · 부분 11 | 3/6 · 부분 1 | [NR-17](#nr-17) |
 | [본문 편집·입력·선택·찾기](#본문-편집입력선택찾기) | 20 | 13/15 · 부분 2 | 6/15 · 부분 9 | 4/4 | [NR-03](#nr-03) |
@@ -348,7 +348,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 | [G126](<features/03-references-and-rag.md#g126>) PDF·Word·Excel 참고 자료 추출 | [NR-22](#nr-22) | ☑ 완료 | ◐ 부분 | ◐ 부분 | [PDF·DOCX·XLSX 혼합 검색 및 인용 승인](evidence/native-rust/nr-20-hyperclova-mixed-citations.md) · [자료별 선택·목적지·원본 검증](evidence/native-rust/nr-22-targeted-validation.md) · [Windows 선택형 OCR의 참고 자료 경계 및 성공·실패 검증](evidence/native-rust/nr-22-g126-ocr-boundary-2606.md) · [직접 연결한 스캔 PDF 한 쪽의 로컬 OCR 인용](evidence/native-rust/nr-22-g126-linked-ocr-6d8d.md) |
 | [N033](<features/03-references-and-rag.md#n033>) 검색 순위·구본 우선 문제와 무답 판별 | [NR-22](#nr-22) | ☑ 완료 | ☑ 완료 | ◐ 부분 | [정규 설치 혼합 세 자료의 첫 인용·무답](evidence/native-rust/nr-22-n033-a3b1c564-installed-mixed-top1.md) · [정규 설치 판본·무답 5건](evidence/native-rust/nr-22-n033-a3b1c564-installed-editions.md) · [명시 구본과 무답 경계](evidence/native-rust/nr-22-n033-retired-evidence.md) · [직렬 Windows 판본·무답·인용 검증](evidence/native-rust/nr-22-n033-linked-edition-generation.md) · [현재 검색 정답·최신/구본·정답 없음 합성 검증](evidence/native-rust/nr-22-n033-top1-c13a.md) |
 | [N034](<features/03-references-and-rag.md#n034>) 표 숫자·셀/문단 좌표 기반 출처 | [NR-22](#nr-22) | ☑ 완료 | ◐ 부분 | ☑ 연결 | [정규 설치 HWP/HWPX 정확 표 셀 인용](evidence/native-rust/nr-22-n034-a3b1c564-installed-table-numbers.md) · [엔진의 유사 금액 인용 경계](evidence/native-rust/nr-22-n034-similar-table-numbers.md) · [선택 셀 좌표와 원본 변경 거절](evidence/native-rust/nr-22-n034-cell-reference-wire.md) · [한 업무 동명 세 형식과 정확한 원문 좌표](evidence/native-rust/nr-22-mixed-search-888b.md) · [정확한 시트·셀, 인용 승인 및 Git](evidence/native-rust/nr-21-nr-24-excel-citation-edit.md) |
-| [N035](<features/03-references-and-rag.md#n035>) 로컬 상시 증분 자료 색인 | [NR-22](#nr-22) | ◐ 진행 | ◐ 부분 | ◐ 부분 | [세 자료 자동 갱신 실제 설치](evidence/native-rust/nr-26-a3b1c564-installed-n035-three-sources.md) · [세 자료 읽기 예산](evidence/native-rust/nr-22-n035-three-source-read-budget.md) · [두 자료 자동 갱신 실제 설치](evidence/native-rust/nr-22-n035-712b8287-installed-mixed-refresh.md) · [변경·업무 전환 표적](evidence/native-rust/nr-22-n035-two-source-auto-refresh.md) · [기존 수동 검색 한도](evidence/native-rust/nr-22-n035-native-selection-limit-worker.md) · [혼합 참고 자료 작업자와 원본 게시 검증](evidence/native-rust/nr-22-mixed-worker-adbd.md) · [작은 혼합 검색의 XLSX 자동 갱신과 교체·읽기 한도](evidence/native-rust/nr-22-mixed-auto-2533.md) · [세 자료의 Win32 자동 증분 갱신·한도·해제](evidence/native-rust/nr-22-n035-three-source-win32.md) · [검색 서비스 재시작에서 동시각 변경·삭제·추가 해석 횟수 확인](evidence/native-rust/nr-22-n035-mixed-service-restart.md) · [Win32 폴더 알림·경로 필터·취소 경계](evidence/native-rust/nr-22-n035-observer-boundary.md) · [Windows 폴더 변경 작업자의 승인 핸들·취소·이름교체](evidence/native-rust/nr-22-n035-linked-observer-port.md) |
+| [N035](<features/03-references-and-rag.md#n035>) 로컬 상시 증분 자료 색인 | [NR-22](#nr-22) | ☑ 완료 | ◐ 부분 | ◐ 부분 | [세 자료 자동 갱신 실제 설치](evidence/native-rust/nr-26-a3b1c564-installed-n035-three-sources.md) · [세 자료 읽기 예산](evidence/native-rust/nr-22-n035-three-source-read-budget.md) · [두 자료 자동 갱신 실제 설치](evidence/native-rust/nr-22-n035-712b8287-installed-mixed-refresh.md) · [변경·업무 전환 표적](evidence/native-rust/nr-22-n035-two-source-auto-refresh.md) · [기존 수동 검색 한도](evidence/native-rust/nr-22-n035-native-selection-limit-worker.md) · [혼합 참고 자료 작업자와 원본 게시 검증](evidence/native-rust/nr-22-mixed-worker-adbd.md) · [작은 혼합 검색의 XLSX 자동 갱신과 교체·읽기 한도](evidence/native-rust/nr-22-mixed-auto-2533.md) · [세 자료의 Win32 자동 증분 갱신·한도·해제](evidence/native-rust/nr-22-n035-three-source-win32.md) · [검색 서비스 재시작에서 동시각 변경·삭제·추가 해석 횟수 확인](evidence/native-rust/nr-22-n035-mixed-service-restart.md) · [Win32 폴더 알림·경로 필터·취소 경계](evidence/native-rust/nr-22-n035-observer-boundary.md) · [Windows 폴더 변경 작업자의 승인 핸들·취소·이름교체](evidence/native-rust/nr-22-n035-linked-observer-port.md) · [연결 폴더 문서 변경 알림과 검색창 증분 갱신·타이머 복구](evidence/native-rust/nr-22-n035-observer-search-dialog.md) |
 | [N036](<features/03-references-and-rag.md#n036>) BM25·임베딩·hybrid 검색 비교 실험 | [NR-22](#nr-22) | ☑ 완료 | ☑ 완료 | ☐ 미연결 | [Windows 구현 및 검증](evidence/native-rust/nr-22-n036-embedding-runtime.md) |
 | [N037](<features/03-references-and-rag.md#n037>) 실제 모델의 근거·인용·prompt injection 평가 | [NR-22](#nr-22) · [NR-21](#nr-21) · [NR-24](#nr-24) | ◐ 진행 | ◐ 부분 | ◐ 부분 | [OpenAI 참고자료와 요청 권한 경계](evidence/native-rust/nr-22-n037-openai-reference-tool-wire.md) |
 

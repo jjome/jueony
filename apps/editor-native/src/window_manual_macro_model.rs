@@ -32,7 +32,7 @@ impl WindowState {
             let tab_epoch = self.manual_model_tab_epoch.get();
             let (kind, mut prepared) = {
                 let preview = self.preview.borrow();
-                [ManualTargetKind::Body, ManualTargetKind::Alignment, ManualTargetKind::Table, ManualTargetKind::InlinePng, ManualTargetKind::Rectangle, ManualTargetKind::SectionPaper, ManualTargetKind::SectionBackground, ManualTargetKind::MasterPosition, ManualTargetKind::SectionTabs, ManualTargetKind::SectionLineNumbers, ManualTargetKind::SectionColumns].into_iter().find_map(|kind| {
+                [ManualTargetKind::Body, ManualTargetKind::Alignment, ManualTargetKind::Table, ManualTargetKind::InlinePng, ManualTargetKind::Rectangle, ManualTargetKind::SectionPaper, ManualTargetKind::SectionBackground, ManualTargetKind::MasterPosition, ManualTargetKind::SectionTabs, ManualTargetKind::SectionLineNumbers, ManualTargetKind::SectionColumns, ManualTargetKind::MasterLine].into_iter().find_map(|kind| {
                     let context = preview.manual_model_context(workspace, tab, kind)?;
                     preview.prepare_manual_model(&store, definition.name(), context).ok().map(|request| (kind, request))
                 }).ok_or("현재 대상에서 실행할 수 있는 본문·정렬·표 편집·인라인 PNG 크기·사각형 한 축·구역 용지·단색 배경·바탕쪽 위치·구역 기본 탭 또는 줄 번호 기록을 선택하세요.")?
@@ -129,7 +129,15 @@ impl WindowState {
             let current = current_context()?;
             let review = self.preview.borrow().accept_manual_model_response(request, text, &store, &current)
                 .map_err(|_| "AI 응답이 승인한 계획과 다르거나 문서 대상이 변경됐습니다.")?;
-            let (before, mut after) = self.preview.borrow().manual_model_review_text(&review).map_err(|_| CHANGED)?;
+            let (mut before, mut after) = self.preview.borrow().manual_model_review_text(&review).map_err(|_| CHANGED)?;
+            if matches!(kind, ManualTargetKind::MasterLine) {
+                let preview = self.preview.borrow();
+                let file = preview.file_path().map_or_else(
+                    || "저장되지 않은 문서".into(),
+                    |path| path.to_string_lossy(),
+                );
+                before = format!("{file}\n\n{before}");
+            }
             if let Some(name) = &save_as {
                 after.push_str(&format!("\n\n업무 기록 저장 이름: {name}"));
             }

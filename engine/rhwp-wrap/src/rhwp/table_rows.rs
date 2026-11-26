@@ -238,10 +238,10 @@ impl EngineDocument {
             verify_removed_title_bands(&before, &after, first..through)?;
             match format {
                 crate::DocumentFormat::Hwp => {
-                    let saved = reopen_hwp_table_geometry(core, address, false)?;
+                    let saved = reopen_hwp_table_geometry(core, address, None)?;
                     verify_split_page(core, &saved)
                 }
-                crate::DocumentFormat::Hwpx => verify_hwpx_table_geometry(core, &[address], false),
+                crate::DocumentFormat::Hwpx => verify_hwpx_table_geometry(core, &[address], None),
             }
         })?;
         Ok((rows, columns))
@@ -341,7 +341,7 @@ impl EngineDocument {
                 if hwp {
                     verify_vertical_insert_hwp(core, address, &heights)
                 } else {
-                    verify_hwpx_table_geometry(core, &[address], false)
+                    verify_hwpx_table_geometry(core, &[address], None)
                 }
             })?;
             return Ok((rows, columns));
@@ -691,6 +691,18 @@ impl EngineDocument {
     pub(crate) fn insert_first_repeated_title_row(
         &mut self, address: TableAddress,
     ) -> Result<AppliedTableRowInsertion, TableStructureError> {
+        self.insert_repeated_title_row(address, 0)
+    }
+
+    pub(crate) fn insert_last_repeated_title_row(
+        &mut self, address: TableAddress,
+    ) -> Result<AppliedTableRowInsertion, TableStructureError> {
+        self.insert_repeated_title_row(address, 2)
+    }
+
+    fn insert_repeated_title_row(
+        &mut self, address: TableAddress, index: u16,
+    ) -> Result<AppliedTableRowInsertion, TableStructureError> {
         let table = body_table(&self.core, address).ok_or(TableStructureError::TableNotFound)?;
         if !matches!(self.opened_format, Some(crate::DocumentFormat::Hwp | crate::DocumentFormat::Hwpx))
             || (table.row_count, table.col_count) != (4, 2) || self.core.page_count() != 1
@@ -702,7 +714,7 @@ impl EngineDocument {
         {
             return Err(TableStructureError::UnsupportedContent);
         }
-        self.insert_table_row_checked(address, 0, true, true)
+        self.insert_table_row_checked(address, index, true, true)
     }
 
     pub(crate) fn insert_table_row(
@@ -718,7 +730,7 @@ impl EngineDocument {
         address: TableAddress,
         index: u16,
         preserve_page: bool,
-        leading_title: bool,
+        inserted_title: bool,
     ) -> Result<AppliedTableRowInsertion, TableStructureError> {
         let document = self.core.document();
         let table = body_table(&self.core, address).ok_or(TableStructureError::TableNotFound)?;
@@ -731,7 +743,7 @@ impl EngineDocument {
             return Err(TableStructureError::UnsupportedContent);
         }
         let repeated_boundary = self.is_repeated_first_body_row(address, index, table);
-        if !supports_simple_table(table) && !repeated_boundary && !leading_title {
+        if !supports_simple_table(table) && !repeated_boundary && !inserted_title {
             let table = table.clone();
             return self.insert_exact_vertical_row(address, index, &table);
         }
@@ -754,16 +766,28 @@ impl EngineDocument {
         let template = index.min(old_table.row_count - 1);
         let append = index == old_table.row_count;
         let format = self.opened_format;
-        let title_layout = leading_title.then(|| flat_title_bands(&self.core, address, 4, 2))
+        let title_layout = inserted_title.then(|| flat_title_bands(&self.core, address, 4, 2))
             .transpose().map_err(|_| TableStructureError::UnsupportedContent)?;
         self.atomic_edit(|core| {
             core.insert_table_row_native(section_index, address.anchor.paragraph, address.control, template, append)
                 .map_err(|_| EditDocumentError::EditFailed)?;
+            if inserted_title && index != 0 {
+                // Native insertion at the title/body boundary creates a body row.
+                // Promote only the new band while still inside the atomic edit.
+                core.begin_batch_native().map_err(|_| EditDocumentError::EditFailed)?;
+                let start = usize::from(index) * usize::from(columns);
+                let mark = (start..start + usize::from(columns)).try_for_each(|cell| {
+                    core.set_cell_properties_native(section_index, address.anchor.paragraph, address.control,
+                        cell, r#"{"isHeader":true}"#).map(|_| ()).map_err(|_| EditDocumentError::EditFailed)
+                });
+                let end = core.end_batch_native().map_err(|_| EditDocumentError::EditFailed);
+                mark.and(end)?;
+            }
             let document = core.document();
             let updated = document.sections.get(section_index).ok_or(EditDocumentError::EditFailed)?;
             let mut updated = copy_section_model(updated);
             let table = take_table(&mut updated, address).ok_or(EditDocumentError::EditFailed)?;
-            if !matches_inserted_row(&old_table, &table, index, template, leading_title)
+            if !matches_inserted_row(&old_table, &table, index, template, inserted_title)
                 || section_model_digest(&updated) != expected_section
                 || other_section_state(document, section_index) != neighbors
                 || document_resource_state(document) != resources
@@ -779,15 +803,20 @@ impl EngineDocument {
                     return Err(EditDocumentError::UnsupportedContent);
                 }
                 let (after, new_bands) = flat_title_bands(core, address, 5, 2)?;
-                let added = old_bands[0];
+                let split = usize::from(index) * usize::from(columns);
+                let added = old_bands[split];
                 let same = |a: f64, b: f64| (a - b).abs() < 0.02;
                 if !same_table_origin_and_width(*before, after)
                     || !same(after.height, before.height + added.height)
-                    || old_bands[..2].iter().zip(&new_bands[..2]).any(|(old, new)| {
+                    || old_bands[..split].iter().zip(&new_bands[..split]).any(|(old, new)| {
                         !same(old.x, new.x) || !same(old.y, new.y)
                             || !same(old.width, new.width) || !same(old.height, new.height)
                     })
-                    || old_bands.iter().zip(&new_bands[2..]).any(|(old, new)| {
+                    || old_bands[split..split + 2].iter().zip(&new_bands[split..split + 2]).any(|(old, new)| {
+                        !same(old.x, new.x) || !same(old.y, new.y)
+                            || !same(old.width, new.width) || !same(old.height, new.height)
+                    })
+                    || old_bands[split..].iter().zip(&new_bands[split + 2..]).any(|(old, new)| {
                         !same(old.x, new.x) || !same(old.width, new.width) || !same(old.height, new.height)
                             || !same(old.y + added.height, new.y)
                     })
@@ -795,10 +824,10 @@ impl EngineDocument {
                     return Err(EditDocumentError::UnsupportedContent);
                 }
                 if format == Some(crate::DocumentFormat::Hwp) {
-                    let saved = reopen_hwp_table_geometry(core, address, true)?;
+                    let saved = reopen_hwp_table_geometry(core, address, Some(index))?;
                     verify_split_page(core, &saved)?;
                 } else {
-                    verify_hwpx_table_geometry(core, &[address], true)?;
+                    verify_hwpx_table_geometry(core, &[address], Some(index))?;
                 }
             }
             Ok(())
@@ -1106,14 +1135,14 @@ fn exact_vertical_frame(core: &DocumentCore, address: TableAddress, heights: &[u
 }
 
 fn verify_vertical_insert_hwp(core: &DocumentCore, address: TableAddress, heights: &[u32]) -> Result<(), EditDocumentError> {
-    let saved = reopen_hwp_table_geometry(core, address, false)?;
+    let saved = reopen_hwp_table_geometry(core, address, None)?;
     if exact_vertical_frame(core, address, heights)? != exact_vertical_frame(&saved.core, address, heights)? {
         return Err(EditDocumentError::UnsupportedContent);
     }
     verify_split_page(core, &saved)
 }
 
-fn reopen_hwp_table_geometry(core: &DocumentCore, address: TableAddress, leading_title: bool) -> Result<EngineDocument, EditDocumentError> {
+fn reopen_hwp_table_geometry(core: &DocumentCore, address: TableAddress, inserted_title_row: Option<u16>) -> Result<EngineDocument, EditDocumentError> {
     use EditDocumentError::{EditFailed, UnsupportedContent};
     let output = core.export_hwp_with_adapter_snapshot_with_report().map_err(|_| EditFailed)?;
     if !output.content_loss().is_empty() {
@@ -1128,8 +1157,8 @@ fn reopen_hwp_table_geometry(core: &DocumentCore, address: TableAddress, leading
     };
     let reopened = body_table(&saved.core, address).ok_or(EditFailed)?;
     complete_hwp_table_header(live, reopened);
-    if leading_title {
-        for (expected, actual) in live.cells.iter_mut().zip(&reopened.cells).take(2) {
+    if let Some(row) = inserted_title_row {
+        for (expected, actual) in live.cells.iter_mut().zip(&reopened.cells).filter(|(cell, _)| cell.row == row) {
             let [before] = expected.paragraphs.as_mut_slice() else { return Err(UnsupportedContent) };
             let [after] = actual.paragraphs.as_slice() else { return Err(UnsupportedContent) };
             if !before.text.is_empty() || !after.text.is_empty() {
@@ -1224,10 +1253,10 @@ fn verify_split_hwp(core: &DocumentCore, front: TableAddress, rear: TableAddress
 fn verify_horizontal_split_hwpx(core: &DocumentCore, front: TableAddress, rear: TableAddress)
     -> Result<(), EditDocumentError>
 {
-    verify_hwpx_table_geometry(core, &[front, rear], false)
+    verify_hwpx_table_geometry(core, &[front, rear], None)
 }
 
-fn verify_hwpx_table_geometry(core: &DocumentCore, addresses: &[TableAddress], leading_title: bool)
+fn verify_hwpx_table_geometry(core: &DocumentCore, addresses: &[TableAddress], inserted_title_row: Option<u16>)
     -> Result<(), EditDocumentError>
 {
     let failed = EditDocumentError::EditFailed;
@@ -1251,7 +1280,7 @@ fn verify_hwpx_table_geometry(core: &DocumentCore, addresses: &[TableAddress], l
         }
         for (expected, actual) in live.cells.iter().zip(&reopened.cells) {
             let mut expected = expected.clone();
-            if leading_title && expected.row == 0 {
+            if inserted_title_row == Some(expected.row) {
                 let [before] = expected.paragraphs.as_mut_slice() else { return Err(failed) };
                 let [after] = actual.paragraphs.as_slice() else { return Err(failed) };
                 if !before.text.is_empty() || !after.text.is_empty() || after.char_count_msb {
@@ -2076,6 +2105,18 @@ mod tests {
 
     #[test]
     fn leading_title_insertion_round_trips_and_preserves_survivors() {
+        title_insertion_round_trips(false);
+    }
+
+    #[test]
+    fn trailing_title_insertion_round_trips_and_preserves_survivors() {
+        title_insertion_round_trips(true);
+    }
+
+    fn title_insertion_round_trips(trailing: bool) {
+        let insert = if trailing { EngineDocument::insert_last_repeated_title_row }
+            else { EngineDocument::insert_first_repeated_title_row };
+        let index = if trailing { 2 } else { 0 };
         let mut sample = EngineDocument::create(NewDocument::default()).unwrap();
         sample.core.create_table_native(0, 0, 0, 4, 2).unwrap();
         let address = sample.tables_in_paragraph(FIRST).unwrap()[0];
@@ -2105,18 +2146,19 @@ mod tests {
             let checkpoint = document.checkpoint().unwrap();
             assert_eq!(document.table_pagination(address).unwrap().header_rows, 2);
             assert_eq!(document.insert_table_row(address, 0), Err(TableStructureError::UnsupportedContent));
-            let applied = document.insert_first_repeated_title_row(address)
+            let applied = insert(&mut document, address)
                 .unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
-            assert_eq!((applied.inserted_row, applied.rows, applied.columns), (0, 5, 2));
+            assert_eq!((applied.inserted_row, applied.rows, applied.columns), (index, 5, 2));
             let edited = document.encode(format).unwrap();
             let reopened = EngineDocument::open(&edited).unwrap();
             assert_eq!(reopened.table_pagination(address).unwrap().header_rows, 3);
             let table = body_table(&reopened.core, address).unwrap();
-            assert_eq!(table.get_raw_row_heights(), [2600, 2600, 2700, 2800, 2900]);
+            assert_eq!(table.get_raw_row_heights(), if trailing { [2600, 2700, 2800, 2800, 2900] } else { [2600, 2600, 2700, 2800, 2900] });
             assert_eq!(table.cells.iter().map(|cell| cell.is_header).collect::<Vec<_>>(),
                 [true, true, true, true, true, true, false, false, false, false]);
             assert_eq!(table.cells.iter().map(|cell| cell.paragraphs[0].text.as_str()).collect::<Vec<_>>(),
-                ["", "", "첫 제목🙂", "가", "둘째 제목", "나", "첫 본문", "다", "둘째 본문", "라"]);
+                if trailing { ["첫 제목🙂", "가", "둘째 제목", "나", "", "", "첫 본문", "다", "둘째 본문", "라"] }
+                else { ["", "", "첫 제목🙂", "가", "둘째 제목", "나", "첫 본문", "다", "둘째 본문", "라"] });
             assert_eq!(reopened.layout(PageRange(0..1)).unwrap().pages, document.layout(PageRange(0..1)).unwrap().pages);
             let redo = document.checkpoint().unwrap();
             document.restore_checkpoint(&checkpoint).unwrap();
@@ -2127,9 +2169,9 @@ mod tests {
             let mut protected = EngineDocument::open(&original).unwrap();
             protected.core.set_cell_properties_native(0, 0, address.control, 2, r#"{"cellProtect":true}"#).unwrap();
             let before = protected.encode(format).unwrap();
-            assert_eq!(protected.insert_first_repeated_title_row(address), Err(TableStructureError::UnsupportedContent));
+            assert_eq!(insert(&mut protected, address), Err(TableStructureError::UnsupportedContent));
             assert_eq!(protected.encode(format).unwrap(), before);
-            println!("{format:?}: leading title row blank; three titles, two body rows, and checkpoints preserved");
+            println!("{format:?}: blank title at row {index}; three titles, two body rows, and checkpoints preserved");
         }
     }
 

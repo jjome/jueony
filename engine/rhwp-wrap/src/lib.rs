@@ -2072,6 +2072,14 @@ impl Document {
         self.inner.insert_first_repeated_title_row(table)
     }
 
+    /// Inserts a blank repeating heading before the first body row of a verified
+    /// one-page 4×2 table with two repeating headings and explicit row heights.
+    pub fn insert_last_repeated_title_row(
+        &mut self, table: TableAddress,
+    ) -> Result<AppliedTableRowInsertion, TableStructureError> {
+        self.inner.insert_last_repeated_title_row(table)
+    }
+
     /// Adds an empty column to the requested side of an existing column, preserving
     /// the original column widths. The table must still fit within its original body.
     pub fn insert_table_column(

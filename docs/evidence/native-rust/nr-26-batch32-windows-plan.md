@@ -30,3 +30,20 @@
 | run-core.ps1 | 397016077b0e019db4137fd9ab8e45805e01fa9b425eef6db6ad8b192a2d41e2 |
 
 실행 전에는 새 EXE가 없으므로 실제 등록 및 ignored는 미확인이다. 실행 신호 후 새 EXE의 --list와 기본 ignored 플래그를 대조해 정확히 실행한다. #16 공식 빌드 및 감독자 시작 신호 전까지 컴파일·링크·HWND는 미실행이다.
+
+## G105 Redo 추가 준비
+
+기존 확정 후보 및 근거를 보존하고 별도 ref에 5e348c1bdb612ec33e638fbb4f4b507f458f4c78만 적용했다. 고정 후보 69d0f90074b709e06ea3de860570a59ee2944d6b, 트리 f1d59ee3f479d2c9f72bb733a464474320fb1ae9. 차이는 window_tabs_test.rs의 시험 단언뿐이다. build/nr26/batch32-g105/product에 별도로 전개했다. 이전 1117개 보존 지문 재확인 후 준비 기록과 시료를 포함한 1131개를 새 영수증에 기록했다.
+
+추가 exact는 window::window_tabs_test::g105_captioned_overlap_shell_save_keeps_origins_and_one_undo다. 내장 양·음수 HWP 시료를 쓰며 추가 환경 변수는 없다. 이전 공식 257의 취소·승인·Undo 1/1은 이전 결과를 유지하고, 여기서는 Redo 재저장, 지문, 캡션·원본 보존이 추가된 시험을 실행할 예정이다. 앱 표적은 9개, 별도 N011 파일 표적은 1개다.
+
+| build/nr26/batch32-g105 입력 | SHA-256 |
+| --- | --- |
+| product.tar | a004fd4c5a9ceb8e3524e3a01862679d5f06f59c64fd6eee5d99517bc2672cae |
+| preserved-before.json | 7a5b7507fc474a0f7434e427b8447dfaf2d3963f425a05be325fa6df58d84b58 |
+| fixture-before.json | f72f3211632c52ddebb30e0900ef48c94ebb9b3de897b1c8be425c160da3760a |
+| run-core.ps1 | 6f65068c479bc0f5a1127c0a3a368cc84de165c122487c4e520038fa800f3639 |
+| run-hwnd.ps1 | dd9963737e6ac6eae870039424c1ab0ac090169578df2062ba0c11da45a0c105 |
+| run-style-file.ps1 | adb40d09e109b785172396693f32f46db9fdc13fbc778df58dbf0b0cc98cf477 |
+
+git diff --check와 실행기 구문 검사는 통과했다. #16 빌드·링크 종료 신호 전까지 컴파일·링크·실제 --list 및 테스트는 미실행이다.

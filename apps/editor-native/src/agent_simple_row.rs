@@ -67,8 +67,8 @@ impl SimpleRowReview {
             }
             RowInsertion::AfterLastRepeatedTitleRow => {
                 let options = editor.table_pagination(version, cell.table).map_err(document_error)?;
-                if page != 0 || cell.column >= heading_rows || cell.paragraph != 0 || !options.repeat_header
-                    || !matches!(heading_rows, 2 | 3) || cell.row != heading_rows
+                if page != 0 || cell.paragraph != 0 || !options.repeat_header
+                    || heading_rows == 0 || cell.row != heading_rows
                 {
                     return Err(AgentEditError::ProtectedRange);
                 }
@@ -94,6 +94,7 @@ impl SimpleRowReview {
         owner.verify_writable_source()?;
         let mut proposed_heights = None;
         let mut title_height = None;
+        let mut body_rows = None;
         preflight_document(editor, version, format, |copy, version| {
             insertion.apply(copy, version, cell.table, row)
         }, |copy, version, path| {
@@ -106,6 +107,9 @@ impl SimpleRowReview {
                 let height = shown.table_cells.iter().find(|part| (part.table, part.row, part.column) == (cell.table, row, 0))
                     .ok_or(AgentEditError::PreflightReadback)?.bounds.height;
                 title_height = Some((height * 75.0).round() as u32);
+                let last = shown.table_cells.iter().filter(|part| part.table == cell.table)
+                    .map(|part| part.row).max().ok_or(AgentEditError::PreflightReadback)?;
+                body_rows = last.checked_sub(heading_rows);
             }
             if vertical.is_some() {
                 let layout = copy.page_layout(version, 0..1).map_err(document_error)?;
@@ -150,7 +154,8 @@ impl SimpleRowReview {
             changed: 1,
         };
         if insertion.is_title() {
-            review.before.push_str(&format!("\r\n반복 제목 {heading_rows}행 · 본문 2행"));
+            let body_rows = body_rows.filter(|count| *count > 0).ok_or(AgentEditError::PreflightReadback)?;
+            review.before.push_str(&format!("\r\n반복 제목 {heading_rows}행 · 본문 {body_rows}행"));
         }
         if let Some(height) = vertical {
             let (merged, added) = proposed_heights.ok_or(AgentEditError::PreflightReadback)?;

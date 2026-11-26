@@ -691,23 +691,26 @@ impl EngineDocument {
     pub(crate) fn insert_first_repeated_title_row(
         &mut self, address: TableAddress,
     ) -> Result<AppliedTableRowInsertion, TableStructureError> {
-        self.insert_repeated_title_row(address, 0)
+        self.insert_repeated_title_row(address, 0, 2)
     }
 
     pub(crate) fn insert_last_repeated_title_row(
         &mut self, address: TableAddress,
     ) -> Result<AppliedTableRowInsertion, TableStructureError> {
-        self.insert_repeated_title_row(address, self.table_pagination(address)?.header_rows)
+        let headings = self.table_pagination(address)?.header_rows;
+        if headings == 0 {
+            return Err(TableStructureError::UnsupportedContent);
+        }
+        self.insert_repeated_title_row(address, headings, headings)
     }
 
     fn insert_repeated_title_row(
-        &mut self, address: TableAddress, index: u16,
+        &mut self, address: TableAddress, index: u16, headings: u16,
     ) -> Result<AppliedTableRowInsertion, TableStructureError> {
         let table = body_table(&self.core, address).ok_or(TableStructureError::TableNotFound)?;
-        let headings = if index == 0 { 2 } else { index };
-        let supported = matches!((index, table.row_count, table.col_count), (0 | 2, 4, 2) | (3, 5, 3));
         if !matches!(self.opened_format, Some(crate::DocumentFormat::Hwp | crate::DocumentFormat::Hwpx))
-            || !supported || self.core.page_count() != 1
+            || (index == 0 && (table.row_count, table.col_count) != (4, 2))
+            || self.core.page_count() != 1
             || self.core.document().sections.len() != 1
             || !self.is_repeated_first_body_row(address, headings, table)
             || table.cells.iter().any(Cell::editable_in_form)
@@ -2117,17 +2120,26 @@ mod tests {
 
     #[test]
     fn trailing_title_insertion_three_headings_and_columns() {
+        check_trailing_title_grid(3, 3, &[2600, 2700, 2800, 2900, 3000]);
+    }
+
+    #[test]
+    fn trailing_title_insertion_one_heading_and_one_body_row() {
+        check_trailing_title_grid(1, 1, &[2600, 3100]);
+    }
+
+    fn check_trailing_title_grid(headings: u16, columns: u16, heights: &[u32]) {
+        let rows = u16::try_from(heights.len()).unwrap();
         let mut sample = EngineDocument::create(NewDocument::default()).unwrap();
-        sample.core.create_table_native(0, 0, 0, 5, 3).unwrap();
+        sample.core.create_table_native(0, 0, 0, rows, columns).unwrap();
         let address = sample.tables_in_paragraph(FIRST).unwrap()[0];
-        for index in 0..15 {
+        for index in 0..usize::from(rows) * usize::from(columns) {
             sample.core.insert_text_in_cell_native(0, 0, address.control, index, 0, 0,
                 &format!("셀{index}")).unwrap();
         }
         let section = &mut sample.core.document_mut().sections[0];
         section.raw_stream = None;
         let Control::Table(table) = &mut section.paragraphs[0].controls[address.control] else { panic!() };
-        let heights = [2600, 2700, 2800, 2900, 3000];
         table.common.height = heights.iter().sum();
         if let Some(raw) = table.raw_ctrl_data.get_mut(16..20) {
             raw.copy_from_slice(&table.common.height.to_le_bytes());
@@ -2135,7 +2147,7 @@ mod tests {
         table.repeat_header = true;
         table.page_break = TablePageBreak::RowBreak;
         for cell in &mut table.cells {
-            cell.set_header(cell.row < 3);
+            cell.set_header(cell.row < headings);
             cell.height = heights[usize::from(cell.row)];
         }
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
@@ -2143,26 +2155,29 @@ mod tests {
             let before = doc.encode(format).unwrap();
             let checkpoint = doc.checkpoint().unwrap();
             assert_eq!(doc.insert_first_repeated_title_row(address), Err(TableStructureError::UnsupportedContent));
-            assert_eq!(doc.insert_repeated_first_body_row(address, 3), Err(TableStructureError::UnsupportedContent));
+            assert_eq!(doc.insert_repeated_first_body_row(address, headings), Err(TableStructureError::UnsupportedContent));
             assert_eq!(doc.encode(format).unwrap(), before);
             let receipt = doc.insert_last_repeated_title_row(address).unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
-            assert_eq!((receipt.inserted_row, receipt.rows, receipt.columns), (3, 6, 3));
+            assert_eq!((receipt.inserted_row, receipt.rows, receipt.columns), (headings, rows + 1, columns));
             let edited = doc.encode(format).unwrap();
             let reopened = EngineDocument::open(&edited).unwrap();
-            assert_eq!(reopened.table_pagination(address).unwrap().header_rows, 4);
+            assert_eq!(reopened.table_pagination(address).unwrap().header_rows, headings + 1);
             let table = body_table(&reopened.core, address).unwrap();
-            assert_eq!(table.get_raw_row_heights(), [2600, 2700, 2800, 2900, 2900, 3000]);
+            let mut expected_heights = heights.to_vec();
+            let first_body = usize::from(headings);
+            expected_heights.insert(first_body, heights[first_body]);
+            assert_eq!(table.get_raw_row_heights(), expected_heights);
             for (index, cell) in table.cells.iter().enumerate() {
-                assert_eq!(cell.is_header, cell.row < 4);
-                let expected = if cell.row == 3 { String::new() } else {
-                    format!("셀{}", index - if cell.row > 3 { 3 } else { 0 })
+                assert_eq!(cell.is_header, cell.row <= headings);
+                let expected = if cell.row == headings { String::new() } else {
+                    format!("셀{}", index - if cell.row > headings { usize::from(columns) } else { 0 })
                 };
                 assert_eq!(cell.paragraphs[0].text, expected);
             }
             assert_eq!(reopened.layout(PageRange(0..1)).unwrap(), doc.layout(PageRange(0..1)).unwrap());
             doc.restore_checkpoint(&checkpoint).unwrap();
             assert_eq!(doc.encode(format).unwrap(), before);
-            doc.core.set_cell_properties_native(0, 0, address.control, 2, r#"{"cellProtect":true}"#).unwrap();
+            doc.core.set_cell_properties_native(0, 0, address.control, 0, r#"{"cellProtect":true}"#).unwrap();
             let protected = doc.encode(format).unwrap();
             assert_eq!(doc.insert_last_repeated_title_row(address), Err(TableStructureError::UnsupportedContent));
             assert_eq!(doc.encode(format).unwrap(), protected);

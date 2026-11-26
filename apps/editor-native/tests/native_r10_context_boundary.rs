@@ -33,6 +33,9 @@ mod preview {
     pub(crate) enum HeaderFooterDeletionReview {}
     pub(crate) enum HeaderFooterTextReview {}
     pub(crate) enum SectionColumnsReview {}
+    pub(crate) mod nested_table_read {
+        pub(crate) enum NestedTopCaptionReview {}
+    }
     pub(crate) mod agent_layout_audit {
         pub(crate) enum LayoutAuditTarget {}
     }

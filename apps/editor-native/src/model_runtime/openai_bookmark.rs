@@ -548,6 +548,16 @@ impl OpenAiResponses {
             "Propose the locally selected stored paragraph style at slot 0.")
     }
 
+    pub const NESTED_TOP_CAPTION_PROMPT: &'static str = "로컬에서 선택한 중첩 표의 위쪽 캡션 변경을 제안하세요.";
+
+    pub fn generate_nested_top_caption(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::NESTED_TOP_CAPTION_PROMPT { return Err(ModelFailure::InvalidPrompt); }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "replace_nested_top_caption",
+            "Propose the locally configured nested table upper caption replacement at slot 0.")
+    }
+
     pub const TABLE_ROW_SPLIT_PROMPT: &'static str = "로컬에서 확인한 행 경계에서 표를 나누도록 제안하세요.";
 
     pub fn generate_table_row_split(

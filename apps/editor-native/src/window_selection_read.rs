@@ -6,6 +6,25 @@ use std::path::PathBuf;
 use super::{WindowState, WorkspaceSession, workspace_session_fixture};
 
 impl WindowState {
+    pub(super) fn capture_agent_nested_top_caption_request(&self, hwnd: HWND)
+        -> Result<Option<crate::preview::nested_table_read::NestedTopCaptionReview>, crate::agent_review::AgentEditError>
+    {
+        use crate::agent_review::AgentEditError;
+        if self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
+            return Err(AgentEditError::ChangedContext);
+        }
+        let scope = self.next_style_scope().map_err(|_| AgentEditError::ChangedContext)?;
+        let target = self.preview.borrow().capture_agent_nested_top_caption(scope)?;
+        let Some(replacement) = crate::story_dialog::edit_single_line(
+            hwnd, "AI 중첩 표 위쪽 캡션", "같은 길이의 새 캡션을 입력하세요. 입력값은 이 장치에만 남습니다.", target.source(),
+        ).map_err(|_| AgentEditError::InvalidReplacement)? else { return Ok(None); };
+        if self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
+            return Err(AgentEditError::ChangedContext);
+        }
+        let scope = self.next_style_scope().map_err(|_| AgentEditError::ChangedContext)?;
+        self.preview.borrow().prepare_agent_nested_top_caption(scope, target, replacement).map(Some)
+    }
+
     pub(super) fn approve_model_read_selection(&self, hwnd: HWND, expected: &str) -> bool {
         let Some((review, description)) = self.preview.borrow().review_local_selection_read() else { return false };
         if description.contains('\0') { return false; }

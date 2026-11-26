@@ -4,12 +4,20 @@ param(
     [Parameter(Mandatory)][string]$Directory,
     [Parameter(Mandatory,ParameterSetName='Prepare')][switch]$PrepareOnly,
     [Parameter(Mandatory,ParameterSetName='Verify')][string]$Cli,
-    [Parameter(Mandatory,ParameterSetName='Verify')][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$CliSha256
+    [Parameter(Mandatory,ParameterSetName='Verify')][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$CliSha256,
+    [switch]$Pair,
+    [Parameter(ParameterSetName='Verify')][ValidatePattern('^[0-9a-fA-F]{40}$')][string]$ProductCommit
 )
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 $product='4bde1a73077857d6b1cbd5c802e2eba786611eba'
 if (!$PrepareOnly) {
+    if ($Pair) {
+        if (!$ProductCommit) { throw 'Two-item verification requires the release product commit from the build receipt.' }
+        git merge-base --is-ancestor 389f035f531955d58ee9032127219a3af07219c1 $ProductCommit
+        if ($LASTEXITCODE) { throw 'The release product commit does not contain the two-item change.' }
+        $product=$ProductCommit
+    }
     $Cli=(Resolve-Path -LiteralPath $Cli).Path
     if ((Get-FileHash -LiteralPath $Cli).Hash -ne $CliSha256) { throw 'Unexpected release CLI SHA-256.' }
     $manifestPath=Join-Path (Split-Path -Parent $Cli) 'package.json'
@@ -33,12 +41,15 @@ $word='http://schemas.openxmlformats.org/wordprocessingml/2006/main'
 $rels='http://schemas.openxmlformats.org/package/2006/relationships'
 $relType='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 
-function New-Fixture([string]$Path,[string]$Label,[string]$Override) {
+function New-Fixture([string]$Path,[string[]]$Labels,[string]$Override) {
+    $paragraphXml=($Labels | ForEach-Object {
+        "<w:p><w:pPr><w:numPr><w:ilvl w:val='0'/><w:numId w:val='4'/></w:numPr></w:pPr><w:r><w:t>$_</w:t></w:r></w:p>"
+    }) -join ''
     $parts=[ordered]@{
         '[Content_Types].xml'='<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/></Types>'
         '_rels/.rels'="<Relationships xmlns='$rels'><Relationship Id='rId1' Type='$relType/officeDocument' Target='word/document.xml'/></Relationships>"
         'word/_rels/document.xml.rels'="<Relationships xmlns='$rels'><Relationship Id='rId1' Type='$relType/numbering' Target='numbering.xml'/></Relationships>"
-        'word/document.xml'="<w:document xmlns:w='$word'><w:body><w:p><w:pPr><w:numPr><w:ilvl w:val='0'/><w:numId w:val='4'/></w:numPr></w:pPr><w:r><w:t>$Label</w:t></w:r></w:p><w:sectPr/></w:body></w:document>"
+        'word/document.xml'="<w:document xmlns:w='$word'><w:body>$paragraphXml<w:sectPr/></w:body></w:document>"
         'word/numbering.xml'="<w:numbering xmlns:w='$word'><w:abstractNum w:abstractNumId='2'><w:multiLevelType w:val='singleLevel'/><w:lvl w:ilvl='0'><w:start w:val='7'/><w:numFmt w:val='decimal'/><w:suff w:val='space'/><w:lvlText w:val='%1.'/></w:lvl></w:abstractNum><w:num w:numId='4'><w:abstractNumId w:val='2'/>$Override</w:num></w:numbering>"
     }
     $zip=[IO.Compression.ZipFile]::Open($Path,[IO.Compression.ZipArchiveMode]::Create)
@@ -65,24 +76,31 @@ function Invoke-Release([string]$Name,[int]$ExitCode,[string[]]$Arguments) {
     if ($actual -ne $ExitCode) { throw "$Name exited $actual (expected $ExitCode)." }
     $output -join "`n"
 }
+$labels=@('Item Alpha')
+if ($Pair) { $labels += 'Item Beta' }
 foreach($override in $false,$true) {
-    $name=if($override){'start-override'}else{'single-decimal'}
+    $name=if($override){'start-override'}elseif($Pair){'pair-decimal'}else{'single-decimal'}
     $startOverride=if($override){"<w:lvlOverride w:ilvl='0'><w:startOverride w:val='9'/></w:lvlOverride>"}else{''}
     $source="$root/$name.docx"
-    New-Fixture $source 'Item Alpha' $startOverride
+    New-Fixture $source $labels $startOverride
     $sha=(Get-FileHash -LiteralPath $source).Hash
     $body=Read-Xml $source 'word/document.xml'
     $numbers=Read-Xml $source 'word/numbering.xml'
-    if ($body.SelectNodes("//*[local-name()='numId']").Count -ne 1 -or
+    $ids=@($body.SelectNodes("//*[local-name()='numId']") | ForEach-Object { $_.GetAttribute('val',$word) })
+    $levels=@($body.SelectNodes("//*[local-name()='ilvl']") | ForEach-Object { $_.GetAttribute('val',$word) })
+    if ($ids.Count -ne $labels.Count -or $levels.Count -ne $labels.Count -or
+        @($ids | Where-Object { $_ -cne '4' }).Count -or @($levels | Where-Object { $_ -cne '0' }).Count -or
         $numbers.SelectNodes("//*[local-name()='startOverride']").Count -ne [int]$override) {
         throw 'Wrong synthetic structure.'
     }
     if ($PrepareOnly) { "PASS prepared $name DOCX $sha"; continue }
     $review=Invoke-Release "$name-review" 0 @('review-docx',$source) | ConvertFrom-Json
     $prefix=if($override){$null}else{7}
-    $notice=if($override){'on 1 top-level body paragraph(s) will be omitted'}else{'List label 7. is retained as plain text'}
-    if ($review.source_sha256 -ne $sha -or $review.paragraph_count -ne 1 -or
-        $review.explicitly_numbered_body_paragraphs -ne 1 -or $review.preserved_decimal_prefix -ne $prefix -or
+    $notice=if($override){"on $($labels.Count) top-level body paragraph(s) will be omitted"}
+        elseif($Pair){'List labels 7. and 8. are retained as plain text'}
+        else{'List label 7. is retained as plain text'}
+    if ($review.source_sha256 -ne $sha -or $review.paragraph_count -ne $labels.Count -or
+        $review.explicitly_numbered_body_paragraphs -ne $labels.Count -or $review.preserved_decimal_prefix -ne $prefix -or
         !(@($review.losses | Where-Object { $_.Contains($notice) }).Count)) {
         throw "Incorrect approved review for $name."
     }
@@ -96,12 +114,18 @@ foreach($override in $false,$true) {
     if ($inspection.format -ne 'hwpx' -or $inspection.page_count -ne 1) { throw 'HWPX engine reopen failed.' }
     $section=Read-Xml $target 'Contents/section0.xml'
     $paragraphs=$section.DocumentElement.SelectNodes("*[local-name()='p']")
-    $wanted=if($override){'Item Alpha'}else{'7. Item Alpha'}
-    $actual=($section.SelectNodes("//*[local-name()='t']") | ForEach-Object InnerText) -join ''
-    if ($paragraphs.Count -ne 1 -or $actual -cne $wanted) { throw "Wrong stored sequence for $name." }
+    $actual=@(foreach($paragraph in $paragraphs) {
+        ($paragraph.SelectNodes(".//*[local-name()='t']") | ForEach-Object InnerText) -join ''
+    })
+    $wanted=@(for($i=0;$i -lt $labels.Count;$i++) {
+        if($override){$labels[$i]}else{"$(7+$i). $($labels[$i])"}
+    })
+    if ($actual.Count -ne $wanted.Count -or ($actual -join "`n") -cne ($wanted -join "`n")) {
+        throw "Wrong stored sequence for $name."
+    }
     $null=Invoke-Release "$name-occupied" 1 @('import-docx','--accept-text-loss',$source,$target,$review.source_sha256)
     if ((Get-FileHash -LiteralPath $target).Hash -ne $written -or (Get-FileHash -LiteralPath $source).Hash -ne $sha) {
         throw 'Source or existing target changed.'
     }
-    "PASS $name text='$actual' DOCX=$sha HWPX=$written"
+    "PASS $name text='$($actual -join " | ")' DOCX=$sha HWPX=$written"
 }

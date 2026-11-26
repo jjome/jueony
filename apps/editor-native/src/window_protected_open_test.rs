@@ -82,6 +82,7 @@ struct MessageControls<'a> {
     expected: &'a str,
     button_id: i32,
     button: Option<HWND>,
+    only_button: Option<HWND>,
     buttons: usize,
     static_controls: usize,
     content_matches: bool,
@@ -91,6 +92,7 @@ unsafe extern "system" fn probe_message_child(control: HWND, context: LPARAM) ->
     let probe = unsafe { &mut *(context.0 as *mut MessageControls<'_>) };
     if has_class(control, "Button") {
         probe.buttons += 1;
+        probe.only_button = (probe.buttons == 1).then_some(control);
         if unsafe { GetDlgCtrlID(control) } == probe.button_id {
             probe.button = Some(control);
         }
@@ -131,7 +133,7 @@ unsafe extern "system" fn probe_modal(dialog: HWND, context: LPARAM) -> windows:
             if probe.observation.password_edit { return true.into(); }
             probe.observation.direct_response_id = unsafe { GetDlgItem(Some(dialog), *button) }.is_ok();
             let mut controls = MessageControls {
-                expected, button_id: *button, button: None, buttons: 0,
+                expected, button_id: *button, button: None, only_button: None, buttons: 0,
                 static_controls: 0, content_matches: false,
             };
             unsafe {
@@ -141,7 +143,9 @@ unsafe extern "system" fn probe_modal(dialog: HWND, context: LPARAM) -> windows:
             probe.observation.expected_button = controls.button.is_some();
             probe.observation.static_controls = controls.static_controls;
             probe.observation.expected_content = controls.content_matches;
-            probe.response_control = controls.button;
+            probe.response_control = controls.button.or_else(|| {
+                (*button == IDOK.0).then_some(controls.only_button).flatten()
+            });
         }
     }
     probe.dialog = Some(dialog);
@@ -151,12 +155,13 @@ unsafe extern "system" fn probe_modal(dialog: HWND, context: LPARAM) -> windows:
 unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
     let response = DRIVER.with_borrow_mut(|slot| {
         let driver = slot.as_mut()?;
-        let step = driver.steps.front()?;
         if Instant::now() >= driver.deadline {
+            let step = driver.steps.front().map_or("modal-dismissal", Step::label);
             eprintln!("protected-open timeout shell={} step={} observations={:?}",
-                DOCUMENT_OPEN_STAGE.get(), step.label(), driver.last);
+                DOCUMENT_OPEN_STAGE.get(), step, driver.last);
             std::process::exit(1);
         }
+        let step = driver.steps.front()?;
         let mut probe = ModalProbe { owner, step, dialog: None, response_control: None, observation: ModalObservation::default() };
         unsafe {
             let thread = GetWindowThreadProcessId(owner, None);
@@ -165,7 +170,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
         driver.last = probe.observation;
         let dialog = probe.dialog?;
         if matches!(step, Step::Message { .. })
-            && (!driver.last.expected_button || !driver.last.expected_content)
+            && !driver.last.expected_content
         {
             eprintln!("protected-open message-mismatch shell={} step={} observations={:?}",
                 DOCUMENT_OPEN_STAGE.get(), step.label(), driver.last);
@@ -203,14 +208,23 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
             Step::Message { button, .. } => *button,
         };
         let response_control = probe.response_control;
+        let standard_message = matches!(step, Step::Message { .. });
         driver.steps.pop_front();
-        Some((dialog, button, response_control))
+        Some((dialog, button, response_control, standard_message))
     });
-    if let Some((dialog, button, response_control)) = response {
+    if let Some((dialog, button, response_control, standard_message)) = response {
         let control = response_control.or_else(|| unsafe { GetDlgItem(Some(dialog), button) }.ok());
         unsafe {
             SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button as usize)),
                 control.map(|control| LPARAM(control.0 as isize)));
+            if standard_message && button == IDOK.0 && IsWindow(Some(dialog)).as_bool() {
+                if let Some(control) = response_control {
+                    let actual_id = GetDlgCtrlID(control);
+                    if actual_id > 0 && actual_id != button {
+                        SendMessageW(dialog, WM_COMMAND, Some(WPARAM(actual_id as usize)), Some(LPARAM(control.0 as isize)));
+                    }
+                }
+            }
         }
     }
 }

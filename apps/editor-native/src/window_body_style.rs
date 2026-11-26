@@ -2613,8 +2613,20 @@ mod tests {
         on_test_desktop("G038EndnoteOrderHwpx", |desktop| exercise_g038_story_order(desktop, "hwpx", DocumentFormat::Hwpx, G038Story::Endnote));
     }
 
+    #[test]
+    #[ignore = "requires generated G038 flat cell fixtures and a separate isolated Win32 process"]
+    fn g038_native_flat_cell_style_order_hwp() {
+        on_test_desktop("G038FlatCellOrderHwp", |desktop| exercise_g038_story_order(desktop, "hwp", DocumentFormat::Hwp, G038Story::FlatCell));
+    }
+
+    #[test]
+    #[ignore = "requires generated G038 flat cell fixtures and a separate isolated Win32 process"]
+    fn g038_native_flat_cell_style_order_hwpx() {
+        on_test_desktop("G038FlatCellOrderHwpx", |desktop| exercise_g038_story_order(desktop, "hwpx", DocumentFormat::Hwpx, G038Story::FlatCell));
+    }
+
     #[derive(Clone, Copy)]
-    enum G038Story { Header, Footer, Footnote, Endnote }
+    enum G038Story { Header, Footer, Footnote, Endnote, FlatCell }
 
     fn exercise_g038_story_order(desktop: usize, ext: &str, format: DocumentFormat, story: G038Story) {
         use crate::{file_dialog::modal_test::FORM_SAVE_REQUEST, profile_directory::MACRO_TEST_PROFILE, story_dialog::{STYLE_DOWN, STYLE_UP}};
@@ -2628,6 +2640,7 @@ mod tests {
             G038Story::Endnote => ("endnote-order", "G038 직속 미주", "G039 인접 스타일", "앞😀본문", None, "합성 미주"),
             G038Story::Header => ("header-order", "G039 직속 홀수", "G038 본문 이웃", "본문", Some(HeaderFooterKind::Header), "합성 머리말"),
             G038Story::Footer => ("footer-order", "G038 직속 꼬리말", "G038 본문 이웃", "본문", Some(HeaderFooterKind::Footer), "합성 꼬리말"),
+            G038Story::FlatCell => ("flat-cell-order", "G038 셀 스타일", "G038 첫 스타일", "", None, "셀🙂직접 서식"),
         };
         let source = dir.join(format!("{fixture}.{ext}"));
         let bytes = std::fs::read(&source).unwrap();
@@ -2664,6 +2677,14 @@ mod tests {
         });
         let pages = if before_endnote.is_some() { 0..2 } else { 0..1 };
         let before_page = reader.page_layout(original, pages.clone()).unwrap();
+        if matches!(story, G038Story::FlatCell) {
+            assert_eq!(before_page.total_pages, 1);
+            let page = &before_page.pages[0];
+            assert_eq!(page.table_cells.len(), 1);
+            assert!(page.merged_cells.is_empty());
+            let text = page.text.iter().map(|run| run.text.as_str()).collect::<String>();
+            assert!(text.contains(story_text), "{text:?}");
+        }
         if before_endnote.is_some() {
             assert_eq!(before_page.total_pages, 2);
             let text = |index: usize| before_page.pages[index].text.iter().map(|run| run.text.as_str()).collect::<String>();
@@ -2716,6 +2737,23 @@ mod tests {
             }, 3);
         };
         let check = |moved| verify(&state.preview.borrow().serialize_for_page_approval_test(format), moved);
+        if matches!(story, G038Story::FlatCell) {
+            let protected_source = dir.join(format!("flat-cell-order-protected.{ext}"));
+            let protected = std::fs::read(&protected_source).unwrap();
+            let input = scratch.path().join(format!("protected.{ext}"));
+            std::fs::write(&input, &protected).unwrap();
+            state.open_document_path(hwnd, input.clone());
+            let before = version();
+            let unchanged = state.preview.borrow().serialize_for_page_approval_test(format);
+            choose(Some(STYLE_DOWN), story_style);
+            assert!(STYLE_ORDER_REJECTED.take());
+            assert_eq!(version(), before);
+            send_command(hwnd, MenuCommand::Undo);
+            assert_eq!(version(), before);
+            assert_eq!(state.preview.borrow().serialize_for_page_approval_test(format), unchanged);
+            assert_eq!(std::fs::read(input).unwrap(), protected);
+            assert_eq!(std::fs::read(protected_source).unwrap(), protected);
+        }
         for (direction, button, id) in [("up", STYLE_UP, body_style), ("down", STYLE_DOWN, story_style)] {
             let input = scratch.path().join(format!("input-{direction}.{ext}"));
             std::fs::write(&input, &bytes).unwrap();

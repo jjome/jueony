@@ -1937,16 +1937,50 @@ mod tests {
         check_flat_cell_style_order(DocumentFormat::Hwpx);
     }
 
-    fn check_flat_cell_style_order(format: DocumentFormat) {
+    #[test]
+    #[ignore = "exports synthetic G038 inputs for the isolated HWND checks"]
+    fn g038_export_flat_cell_order_fixtures() {
+        use std::io::Write;
+        let dir = std::path::PathBuf::from(std::env::var_os("JUEONY_G038_SYNTHETIC_FIXTURES").unwrap());
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let (mut seed, cell_style, body_style) = g038_flat_cell_fixture();
+            let input = seed.encode(format).unwrap();
+            let mut reopened = crate::open_document(&input).unwrap();
+            let (target, _) = reopened.inner.style_order_flat_cell_owner().unwrap();
+            assert_eq!(reopened.move_paragraph_style(cell_style, body_style), Ok(true));
+            let section = &mut seed.inner.core.document_mut().sections[0];
+            let Control::Table(table) = &mut section.paragraphs[target.table.anchor.paragraph]
+                .controls[target.table.control]
+            else { unreachable!() };
+            table.common.locked = true;
+            section.raw_stream = None;
+            section.raw_provenance = None;
+            let protected = seed.encode(format).unwrap();
+            let mut reopened = crate::open_document(&protected).unwrap();
+            assert_eq!(reopened.move_paragraph_style(cell_style, body_style), Err(EditDocumentError::UnsupportedContent));
+            for (name, bytes) in [("flat-cell-order", input), ("flat-cell-order-protected", protected)] {
+                let path = dir.join(format!("{name}.{ext}"));
+                let mut file = std::fs::File::create_new(&path).unwrap();
+                file.write_all(&bytes).unwrap();
+                let mut permissions = file.metadata().unwrap().permissions();
+                permissions.set_readonly(true);
+                file.set_permissions(permissions).unwrap();
+            }
+        }
+    }
+
+    fn g038_flat_cell_fixture() -> (crate::Document, u8, u8) {
         use crate::{DocumentEdit, TextPosition, new_document, open_document};
         let mut seed = new_document(NewDocument::default()).unwrap();
-        let first = seed.create_paragraph_style(0, "G038 첫 스타일").unwrap();
-        let second = seed.create_paragraph_style(0, "G038 셀 스타일").unwrap();
-        let (_, inherited_char) = seed.paragraph_style_shape_ids(second).unwrap();
+        let first = seed.create_paragraph_style(0, "G038 셀 스타일").unwrap();
+        let second = seed.create_paragraph_style(0, "G038 첫 스타일").unwrap();
+        let (_, inherited_char) = seed.paragraph_style_shape_ids(first).unwrap();
         let direct_char = seed.inner.core.document().doc_info.char_shapes.iter().enumerate()
             .find(|(index, _)| *index != usize::from(inherited_char)).unwrap().0 as u32;
         seed.set_next_paragraph_style(first, second).unwrap();
         seed.set_next_paragraph_style(second, first).unwrap();
+        seed.inner.core.split_paragraph_native(0, 0, 0, None).unwrap();
+        seed.inner.core.insert_text_native(0, 1, 0, "독립 본문").unwrap();
         seed.apply(DocumentEdit::InsertTable {
             at: TextPosition { paragraph: BODY, byte: 0 }, rows: 1, columns: 1,
         }).unwrap();
@@ -1954,48 +1988,55 @@ mod tests {
         let control = core.document().sections[0].paragraphs[0].controls.iter()
             .position(|node| matches!(node, Control::Table(_))).unwrap();
         core.insert_text_in_cell_native(0, 0, control, 0, 0, 0, "셀🙂직접 서식").unwrap();
-        let owner = &mut core.document_mut().sections[0].paragraphs[0];
-        owner.style_id = first;
+        let section = &mut core.document_mut().sections[0];
+        section.paragraphs[1].style_id = second;
+        let owner = &mut section.paragraphs[0];
+        owner.style_id = second;
         let Control::Table(table) = &mut owner.controls[control] else { unreachable!() };
-        table.cells[0].paragraphs[0].style_id = second;
+        table.cells[0].paragraphs[0].style_id = first;
         table.cells[0].paragraphs[0].char_shapes = vec![::rhwp::model::paragraph::CharShapeRef {
             start_pos: 0, char_shape_id: direct_char,
         }];
 
-        let canonical = open_document(&seed.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        (open_document(&seed.encode(DocumentFormat::Hwpx).unwrap()).unwrap(), first, second)
+    }
+
+    fn check_flat_cell_style_order(format: DocumentFormat) {
+        use crate::open_document;
+        let (canonical, cell_style, body_style) = g038_flat_cell_fixture();
         let mut doc = open_document(&canonical.encode(format).unwrap()).unwrap();
         let (target, id) = doc.inner.style_order_flat_cell_owner().unwrap();
-        assert_eq!(id, second);
+        assert_eq!(id, cell_style);
         let initial = super::super::resolve_cell_paragraph(&doc.inner.core, target).unwrap();
         let direct = initial.paragraph.char_shapes[0].char_shape_id;
         let before = doc.encode(format).unwrap();
         let layout = doc.inner.layout(crate::PageRange(0..1)).unwrap();
         let undo = doc.checkpoint().unwrap();
-        assert_eq!(doc.move_paragraph_style(second, first), Ok(true));
+        assert_eq!(doc.move_paragraph_style(cell_style, body_style), Ok(true));
         let after = doc.encode(format).unwrap();
         let redo = doc.checkpoint().unwrap();
         let reopened = open_document(&after).unwrap();
-        assert_eq!(reopened.inner.style_order_flat_cell_owner(), Ok((target, first)));
+        assert_eq!(reopened.inner.style_order_flat_cell_owner(), Ok((target, body_style)));
         let cell = super::super::resolve_cell_paragraph(&reopened.inner.core, target).unwrap();
         assert_eq!(cell.paragraph.text, "셀🙂직접 서식");
         assert_eq!(cell.paragraph.char_shapes[0].char_shape_id, direct);
-        assert_eq!(reopened.inner.core.document().sections[0].paragraphs[0].style_id, second);
-        assert_eq!(reopened.next_paragraph_style(first), Ok(Some(second)));
-        assert_eq!(reopened.next_paragraph_style(second), Ok(Some(first)));
+        assert_eq!(reopened.body_paragraph_style(BodyParagraph { paragraph: 1, ..BODY }), Ok(cell_style));
+        assert_eq!(reopened.next_paragraph_style(cell_style), Ok(Some(body_style)));
+        assert_eq!(reopened.next_paragraph_style(body_style), Ok(Some(cell_style)));
         assert_eq!(reopened.inner.layout(crate::PageRange(0..1)).unwrap(), layout);
         doc.restore_checkpoint(&undo).unwrap();
         assert_eq!(doc.encode(format).unwrap(), before);
         doc.restore_checkpoint(&redo).unwrap();
         assert_eq!(doc.encode(format).unwrap(), after);
-        assert_eq!(doc.move_paragraph_style(first, second), Ok(true));
-        assert_eq!(doc.inner.style_order_flat_cell_owner(), Ok((target, second)));
+        assert_eq!(doc.move_paragraph_style(body_style, cell_style), Ok(true));
+        assert_eq!(doc.inner.style_order_flat_cell_owner(), Ok((target, cell_style)));
 
         let Control::Table(table) = &mut doc.inner.core.document_mut().sections[0]
             .paragraphs[target.table.anchor.paragraph].controls[target.table.control]
         else { unreachable!() };
         table.common.locked = true;
         let protected = doc.encode(format).unwrap();
-        assert_eq!(doc.move_paragraph_style(second, first), Err(EditDocumentError::UnsupportedContent));
+        assert_eq!(doc.move_paragraph_style(cell_style, body_style), Err(EditDocumentError::UnsupportedContent));
         assert_eq!(doc.encode(format).unwrap(), protected);
     }
 

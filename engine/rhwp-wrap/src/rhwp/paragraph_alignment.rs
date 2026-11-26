@@ -609,7 +609,7 @@ impl EngineDocument {
         self.replace_paragraph_style_definition(id, updated)
     }
 
-    fn style_order_flat_cell_owner(&self) -> Result<(crate::CellParagraph, u8), EditDocumentError> {
+    fn style_order_flat_table(&self) -> Result<(crate::TableAddress, Vec<u8>), EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
         let document = self.core.document();
         let [section] = document.sections.as_slice() else { return Err(unsupported); };
@@ -637,8 +637,7 @@ impl EngineDocument {
                     Control::SectionDef(definition) if plain_section(definition) => {}
                     Control::ColumnDef(columns) if columns.column_count == 1 => {}
                     Control::Table(table) if address.is_none() && !table.common.locked
-                        && table.caption.is_none() && (table.row_count, table.col_count) == (1, 1)
-                        && table.cells.len() == 1 =>
+                        && table.caption.is_none() =>
                     {
                         address = Some(crate::TableAddress { anchor: BodyParagraph { section: 0, paragraph }, control });
                     }
@@ -647,19 +646,33 @@ impl EngineDocument {
             }
         }
         let table = address.ok_or(unsupported)?;
-        let target = crate::CellParagraph { table, row: 0, column: 0, paragraph: 0 };
-        let resolved = super::resolve_cell_paragraph(&self.core, target).map_err(|_| unsupported)?;
-        let paragraph = resolved.paragraph;
-        if resolved.cell.paragraphs.len() != 1 || !super::sources::supports_cell_source(resolved.cell)
-            || !super::sources::supports_cell_paragraph_source(paragraph)
-            || super::has_unmapped_annotations(paragraph) || paragraph.text.is_empty()
-            || paragraph.ctrl_data_records.iter().any(Option::is_some)
-            || paragraph.style_id == 0 || usize::from(paragraph.style_id) >= count
-            || super::table_rows::complete_grid_page(&self.core, table, 1, 1, &[(0, 0)])? != Some(0)
+        let model = super::body_table(&self.core, table).ok_or(unsupported)?;
+        let (rows, columns) = (model.row_count, model.col_count);
+        if rows == 0 || columns == 0 || model.cells.len() != usize::from(rows) * usize::from(columns)
         {
             return Err(unsupported);
         }
-        Ok((target, paragraph.style_id))
+        let coordinates: Vec<_> = (0..rows).flat_map(|row| (0..columns).map(move |column| (row, column))).collect();
+        let mut styles = Vec::with_capacity(coordinates.len());
+        for (expected_index, &(row, column)) in coordinates.iter().enumerate() {
+            let target = crate::CellParagraph { table, row, column, paragraph: 0 };
+            let resolved = super::resolve_cell_paragraph(&self.core, target).map_err(|_| unsupported)?;
+            let paragraph = resolved.paragraph;
+            if resolved.index != expected_index || resolved.cell.paragraphs.len() != 1
+                || !super::sources::supports_cell_source(resolved.cell)
+                || !super::sources::supports_cell_paragraph_source(paragraph)
+                || super::has_unmapped_annotations(paragraph) || paragraph.text.is_empty()
+                || paragraph.ctrl_data_records.iter().any(Option::is_some)
+                || usize::from(paragraph.style_id) >= count
+            {
+                return Err(unsupported);
+            }
+            styles.push(paragraph.style_id);
+        }
+        if super::table_rows::complete_grid_page(&self.core, table, rows, columns, &coordinates)? != Some(0) {
+            return Err(unsupported);
+        }
+        Ok((table, styles))
     }
 
     pub(crate) fn move_paragraph_style(&mut self, from: u8, to: u8) -> Result<bool, EditDocumentError> {
@@ -682,8 +695,8 @@ impl EngineDocument {
             HeaderFooter(crate::HeaderFooterAddress),
             Footnote(crate::BodyNoteAddress, crate::TextPosition),
             Endnote(crate::BodyNoteAddress, crate::TextPosition, u32, u64),
-            FlatCell(crate::CellParagraph),
         }
+        let mut flat_table = None;
         let story = match self.check_plain_style_references() {
             Ok(()) => None,
             Err(EditDocumentError::UnsupportedContent) => match self.checked_style_order_header_footer() {
@@ -697,8 +710,8 @@ impl EngineDocument {
                                     Some((Story::Endnote(address, marker, page, virtual_index), id)),
                                 Err(EditDocumentError::UnsupportedContent) => {
                                     self.check_style_reference_resources()?;
-                                    let (target, id) = self.style_order_flat_cell_owner()?;
-                                    Some((Story::FlatCell(target), id))
+                                    flat_table = Some(self.style_order_flat_table()?);
+                                    None
                                 }
                                 Err(error) => return Err(error),
                             }
@@ -727,7 +740,7 @@ impl EngineDocument {
             let new_next = new_ids[usize::from(style.next_style_id)];
             if style.next_style_id != new_next {
                 style.next_style_id = new_next;
-                style.raw_data = if story.is_some() && self.opened_format == Some(crate::DocumentFormat::Hwp) {
+                style.raw_data = if (story.is_some() || flat_table.is_some()) && self.opened_format == Some(crate::DocumentFormat::Hwp) {
                     Some(serialize_style(style))
                 } else {
                     None
@@ -736,9 +749,14 @@ impl EngineDocument {
         }
         planned.doc_info.raw_stream_dirty = true;
 
+        let flat_readback = flat_table.as_ref().map(|(address, styles)| {
+            (*address, styles.iter().map(|id| new_ids[usize::from(*id)]).collect::<Vec<_>>())
+        });
         for section in &mut planned.sections {
             let story_changes = story.is_some_and(|(_, id)| id != new_ids[usize::from(id)]);
-            if story_changes || section.paragraphs.iter().any(|para| para.style_id != new_ids[usize::from(para.style_id)]) {
+            if story_changes || flat_table != flat_readback
+                || section.paragraphs.iter().any(|para| para.style_id != new_ids[usize::from(para.style_id)])
+            {
                 let model = copy_section_model(section);
                 if !raw_section_can_rebuild(section, &model) {
                     return Err(unsupported);
@@ -763,12 +781,15 @@ impl EngineDocument {
                             Control::Endnote(note) => &mut note.paragraphs[0],
                             _ => return Err(unsupported),
                         },
-                        Story::FlatCell(target) => match &mut section.paragraphs[target.table.anchor.paragraph].controls[target.table.control] {
-                            Control::Table(table) => &mut table.cells[0].paragraphs[0],
-                            _ => return Err(unsupported),
-                        },
                     };
                     target.style_id = new_ids[usize::from(id)];
+                }
+                if let Some((address, styles)) = &flat_readback {
+                    let Control::Table(table) = &mut section.paragraphs[address.anchor.paragraph].controls[address.control]
+                    else { return Err(unsupported); };
+                    for (cell, &id) in table.cells.iter_mut().zip(styles) {
+                        cell.paragraphs[0].style_id = id;
+                    }
                 }
                 section.raw_stream = None;
                 section.raw_provenance = None;
@@ -777,7 +798,7 @@ impl EngineDocument {
 
         let expected_resources = document_resource_state(&planned);
         let expected_sections = other_section_state(&planned, usize::MAX);
-        if let Some((owner, id)) = story {
+        if story.is_some() || flat_readback.is_some() {
             let failed = EditDocumentError::EditFailed;
             let format = self.opened_format.ok_or(unsupported)?;
             let pages = 0..self.core.page_count();
@@ -802,33 +823,32 @@ impl EngineDocument {
                 {
                     return Err(failed);
                 }
-                match owner {
-                    Story::HeaderFooter(address) => {
+                if let Some(expected) = &flat_readback {
+                    if &candidate.style_order_flat_table().map_err(|_| failed)? != expected {
+                        return Err(failed);
+                    }
+                }
+                match story {
+                    Some((Story::HeaderFooter(address), _)) => {
                         if candidate.page_header_footer(0, address.kind, true).map_err(|_| failed)? != Some(address) {
                             return Err(failed);
                         }
                     }
-                    Story::Footnote(address, marker) => {
+                    Some((Story::Footnote(address, marker), id)) => {
                         if candidate.style_order_footnote_owner().map_err(|_| failed)?
                             != (address, marker, new_ids[usize::from(id)])
                         {
                             return Err(failed);
                         }
                     }
-                    Story::Endnote(address, marker, page, virtual_index) => {
+                    Some((Story::Endnote(address, marker, page, virtual_index), id)) => {
                         if candidate.style_order_endnote_owner().map_err(|_| failed)?
                             != (address, marker, new_ids[usize::from(id)], page, virtual_index)
                         {
                             return Err(failed);
                         }
                     }
-                    Story::FlatCell(target) => {
-                        if candidate.style_order_flat_cell_owner().map_err(|_| failed)?
-                            != (target, new_ids[usize::from(id)])
-                        {
-                            return Err(failed);
-                        }
-                    }
+                    None => {}
                 }
             }
         }
@@ -1929,12 +1949,22 @@ mod tests {
 
     #[test]
     fn g038_flat_cell_style_order_roundtrips_hwp() {
-        check_flat_cell_style_order(DocumentFormat::Hwp);
+        check_flat_cell_style_order(DocumentFormat::Hwp, 1);
     }
 
     #[test]
     fn g038_flat_cell_style_order_roundtrips_hwpx() {
-        check_flat_cell_style_order(DocumentFormat::Hwpx);
+        check_flat_cell_style_order(DocumentFormat::Hwpx, 1);
+    }
+
+    #[test]
+    fn g038_flat_grid_style_order_roundtrips_hwp() {
+        check_flat_cell_style_order(DocumentFormat::Hwp, 2);
+    }
+
+    #[test]
+    fn g038_flat_grid_style_order_roundtrips_hwpx() {
+        check_flat_cell_style_order(DocumentFormat::Hwpx, 2);
     }
 
     #[test]
@@ -1943,17 +1973,17 @@ mod tests {
         use std::io::Write;
         let dir = std::path::PathBuf::from(std::env::var_os("JUEONY_G038_SYNTHETIC_FIXTURES").unwrap());
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
-            let (mut seed, cell_style, body_style) = g038_flat_cell_fixture();
+            let (mut seed, cell_style, body_style) = g038_flat_cell_fixture(1);
             let input = seed.encode(format).unwrap();
             let mut reopened = crate::open_document(&input).unwrap();
-            let (target, _) = reopened.inner.style_order_flat_cell_owner().unwrap();
+            let (address, _) = reopened.inner.style_order_flat_table().unwrap();
             let body = BodyParagraph { paragraph: 1, ..BODY };
             assert_eq!(reopened.paragraph_text(body), Ok("독립 본문"));
             assert_eq!(reopened.body_paragraph_style(body), Ok(body_style));
             assert_eq!(reopened.move_paragraph_style(cell_style, body_style), Ok(true));
             let section = &mut seed.inner.core.document_mut().sections[0];
-            let Control::Table(table) = &mut section.paragraphs[target.table.anchor.paragraph]
-                .controls[target.table.control]
+            let Control::Table(table) = &mut section.paragraphs[address.anchor.paragraph]
+                .controls[address.control]
             else { unreachable!() };
             table.common.locked = true;
             section.raw_stream = None;
@@ -1972,7 +2002,7 @@ mod tests {
         }
     }
 
-    fn g038_flat_cell_fixture() -> (crate::Document, u8, u8) {
+    fn g038_flat_cell_fixture(columns: u16) -> (crate::Document, u8, u8) {
         use crate::{DocumentEdit, TextPosition, new_document, open_document};
         let mut seed = new_document(NewDocument::default()).unwrap();
         let first = seed.create_paragraph_style(0, "G038 셀 스타일").unwrap();
@@ -1983,7 +2013,7 @@ mod tests {
         seed.set_next_paragraph_style(first, second).unwrap();
         seed.set_next_paragraph_style(second, first).unwrap();
         seed.apply(DocumentEdit::InsertTable {
-            at: TextPosition { paragraph: BODY, byte: 0 }, rows: 1, columns: 1,
+            at: TextPosition { paragraph: BODY, byte: 0 }, rows: 1, columns,
         }).unwrap();
         let core = &mut seed.inner.core;
         // Table insertion already splits off a trailing body paragraph.
@@ -1991,29 +2021,35 @@ mod tests {
         core.insert_text_native(0, 1, 0, "독립 본문").unwrap();
         let control = core.document().sections[0].paragraphs[0].controls.iter()
             .position(|node| matches!(node, Control::Table(_))).unwrap();
-        core.insert_text_in_cell_native(0, 0, control, 0, 0, 0, "셀🙂직접 서식").unwrap();
+        let last = usize::from(columns - 1);
+        core.insert_text_in_cell_native(0, 0, control, last, 0, 0, "셀🙂직접 서식").unwrap();
+        if columns == 2 {
+            core.insert_text_in_cell_native(0, 0, control, 0, 0, 0, "첫 셀").unwrap();
+        }
         let section = &mut core.document_mut().sections[0];
         section.paragraphs[1].style_id = second;
         let owner = &mut section.paragraphs[0];
         owner.style_id = second;
         let Control::Table(table) = &mut owner.controls[control] else { unreachable!() };
-        table.cells[0].paragraphs[0].style_id = first;
-        table.cells[0].paragraphs[0].char_shapes = vec![::rhwp::model::paragraph::CharShapeRef {
+        table.cells[0].paragraphs[0].style_id = second;
+        table.cells[last].paragraphs[0].style_id = first;
+        table.cells[last].paragraphs[0].char_shapes = vec![::rhwp::model::paragraph::CharShapeRef {
             start_pos: 0, char_shape_id: direct_char,
         }];
 
         (open_document(&seed.encode(DocumentFormat::Hwpx).unwrap()).unwrap(), first, second)
     }
 
-    fn check_flat_cell_style_order(format: DocumentFormat) {
+    fn check_flat_cell_style_order(format: DocumentFormat, columns: u16) {
         use crate::open_document;
-        let (canonical, cell_style, body_style) = g038_flat_cell_fixture();
+        let (canonical, cell_style, body_style) = g038_flat_cell_fixture(columns);
         let mut doc = open_document(&canonical.encode(format).unwrap()).unwrap();
         let body = BodyParagraph { paragraph: 1, ..BODY };
         assert_eq!(doc.paragraph_text(body), Ok("독립 본문"));
         assert_eq!(doc.body_paragraph_style(body), Ok(body_style));
-        let (target, id) = doc.inner.style_order_flat_cell_owner().unwrap();
-        assert_eq!(id, cell_style);
+        let (table, styles) = doc.inner.style_order_flat_table().unwrap();
+        let target = crate::CellParagraph { table, row: 0, column: columns - 1, paragraph: 0 };
+        assert_eq!(styles, if columns == 1 { vec![cell_style] } else { vec![body_style, cell_style] });
         let initial = super::super::resolve_cell_paragraph(&doc.inner.core, target).unwrap();
         let direct = initial.paragraph.char_shapes[0].char_shape_id;
         let before = doc.encode(format).unwrap();
@@ -2023,10 +2059,15 @@ mod tests {
         let after = doc.encode(format).unwrap();
         let redo = doc.checkpoint().unwrap();
         let reopened = open_document(&after).unwrap();
-        assert_eq!(reopened.inner.style_order_flat_cell_owner(), Ok((target, body_style)));
+        let moved = if columns == 1 { vec![body_style] } else { vec![cell_style, body_style] };
+        assert_eq!(reopened.inner.style_order_flat_table(), Ok((table, moved)));
         let cell = super::super::resolve_cell_paragraph(&reopened.inner.core, target).unwrap();
         assert_eq!(cell.paragraph.text, "셀🙂직접 서식");
         assert_eq!(cell.paragraph.char_shapes[0].char_shape_id, direct);
+        if columns == 2 {
+            let first = crate::CellParagraph { column: 0, ..target };
+            assert_eq!(reopened.cell_paragraph_text(first), Ok("첫 셀"));
+        }
         assert_eq!(reopened.paragraph_text(body), Ok("독립 본문"));
         assert_eq!(reopened.body_paragraph_style(body), Ok(cell_style));
         assert_eq!(reopened.next_paragraph_style(cell_style), Ok(Some(body_style)));
@@ -2037,15 +2078,24 @@ mod tests {
         doc.restore_checkpoint(&redo).unwrap();
         assert_eq!(doc.encode(format).unwrap(), after);
         assert_eq!(doc.move_paragraph_style(body_style, cell_style), Ok(true));
-        assert_eq!(doc.inner.style_order_flat_cell_owner(), Ok((target, cell_style)));
+        assert_eq!(doc.inner.style_order_flat_table(), Ok((table, styles)));
 
-        let Control::Table(table) = &mut doc.inner.core.document_mut().sections[0]
-            .paragraphs[target.table.anchor.paragraph].controls[target.table.control]
+        let section = &mut doc.inner.core.document_mut().sections[0];
+        let Control::Table(table) = &mut section.paragraphs[target.table.anchor.paragraph]
+            .controls[target.table.control]
         else { unreachable!() };
-        table.common.locked = true;
+        if columns == 1 {
+            table.common.locked = true;
+        } else {
+            table.cells[1].set_cell_protect(true);
+        }
+        section.raw_stream = None;
+        section.raw_provenance = None;
         let protected = doc.encode(format).unwrap();
-        assert_eq!(doc.move_paragraph_style(cell_style, body_style), Err(EditDocumentError::UnsupportedContent));
-        assert_eq!(doc.encode(format).unwrap(), protected);
+        let mut protected = open_document(&protected).unwrap();
+        let before = protected.encode(format).unwrap();
+        assert_eq!(protected.move_paragraph_style(cell_style, body_style), Err(EditDocumentError::UnsupportedContent));
+        assert_eq!(protected.encode(format).unwrap(), before);
     }
 
     #[test]

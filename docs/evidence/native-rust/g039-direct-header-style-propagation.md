@@ -14,4 +14,4 @@ cargo test --offline --locked --manifest-path engine/rhwp-wrap/Cargo.toml --lib 
 
 Windows GNU Rust 1.93.1에서 현재 래퍼의 테스트 타입 검사는 통과했다. 전용 오프라인 명령과 로그는 `build/rhwp-wrap/nr11-g039-header/type-exact.ps1`, `type-exact.log`다. 사용한 `librhwp.rlib`의 SHA-256은 `4e551c6ae8ba8805064a74eab8f8f3729eb3e00d999d15b7e5d794857b2cf406`이다.
 
-최종 링크·실행은 R10 병행 작업과 가용 메모리 제한으로 대기 중이다. 재개할 때 같은 디렉터리의 `run-exact.ps1`로 타입 검사에 사용한 캐시를 다시 사용한다. 양형식 스냅샷·체크포인트 원복과 직접 서식 보존은 런타임 결과가 필요하다.
+가용 메모리 4,373,553,152바이트에서 같은 캐시로 `run-exact.ps1`을 실행했다. 새 머리말과 기존 각주 표적이 한 실행 파일에서 통과했다. 두 표적 모두 HWP·HWPX를 포함하며, 머리말의 직접 서식·이웃 보존과 엔진 스냅샷·래퍼 체크포인트 원복을 확인했다. 최종 결과는 `wrapper-runtime.log`에 있다. 편집기 Win32 Undo 명령은 실행 범위 밖이다.

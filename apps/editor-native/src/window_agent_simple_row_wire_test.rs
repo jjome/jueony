@@ -638,16 +638,20 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
                 let merged = &layout.pages[0].merged_cells;
                 assert_eq!(merged.len(), if two_spans { 2 } else { 1 });
                 assert_eq!(*merged, baseline.pages[0].merged_cells);
-                for (row, cell) in merged.iter().enumerate() {
+                let markers: &[&str] = if two_spans { &["검수00", "검수10"] } else { &["한😀"] };
+                for (row, (cell, &marker)) in merged.iter().zip(markers).enumerate() {
                     assert_eq!((cell.table, cell.row, cell.column), (table, row as u16, 0));
                     assert_eq!(cell.bounds.width, layout.pages[0].tables[0].width);
-                }
-                let markers: &[&str] = if two_spans { &["검수00", "검수10"] } else { &["한😀"] };
-                for &marker in markers {
-                    let text = |page: &jueony_editor_native::DocumentPage| {
-                        page.text.iter().find(|run| run.text == marker).unwrap().bounds
+                    let target = jueony_editor_native::CellParagraph { table, row: cell.row, column: cell.column, paragraph: 0 };
+                    let before = heading_frame_runs(&baseline.pages[0], cell.bounds);
+                    let after = heading_frame_runs(&layout.pages[0], cell.bounds);
+                    let text = |runs: &[&jueony_editor_native::PageTextRun]| {
+                        runs.iter().map(|run| run.text.as_str()).collect::<String>()
                     };
-                    assert_eq!(text(&layout.pages[0]), text(&baseline.pages[0]));
+                    println!("{ext}/{case}: {target:?} original={before:?} reopened={after:?}");
+                    assert_eq!(text(&before), marker);
+                    assert_eq!(text(&after), marker);
+                    assert_eq!(after, before, "text geometry and formatting in {target:?}");
                 }
             } else {
                 assert!(layout.pages[0].merged_cells.is_empty());
@@ -869,6 +873,17 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
         if repeated { println!("{ext}/{case}: passed"); }
     }
     FIXTURE.take();
+}
+
+fn heading_frame_runs(
+    page: &jueony_editor_native::DocumentPage, bounds: jueony_editor_native::PageRect,
+) -> Vec<&jueony_editor_native::PageTextRun> {
+    const TOLERANCE: f64 = 0.02;
+    page.text.iter().filter(|run| {
+        !run.text.is_empty() && run.baseline_y >= bounds.y && run.baseline_y < bounds.y + bounds.height
+            && run.bounds.x >= bounds.x - TOLERANCE
+            && run.bounds.x + run.bounds.width <= bounds.x + bounds.width + TOLERANCE
+    }).collect()
 }
 
 fn expanded_title_fixture(

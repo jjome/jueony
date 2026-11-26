@@ -153,10 +153,10 @@ pub(super) fn spawn_openai_fixture(
 ) -> std::io::Result<ModelJob> {
     let port = take_openai_loopback_port()
         .ok_or_else(|| std::io::Error::other("missing synthetic OpenAI transport"))?;
-    let key = ApiKey::new("synthetic-only".into()).map_err(std::io::Error::other)?;
-    ModelJob::spawn_tool_rewrite_with(selection, prompt, consent, move |request, cancellation| {
-        OpenAiResponses::loopback(port).generate_body_tools(request, &key, cancellation, Duration::from_secs(5))
-    })
+    let key = Arc::new(ApiKey::new("synthetic-only".into()).map_err(std::io::Error::other)?);
+    ModelJob::spawn_openai_rewrite(
+        OpenAiResponses::loopback(port), selection, prompt, consent, key, Duration::from_secs(5),
+    )
 }
 
 pub(super) fn take_openai_loopback_port() -> Option<u16> {
@@ -388,6 +388,25 @@ fn native_openai_rewrite_wire_integration() {
             replacement: "ABCD",
         }).unwrap();
         let original = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
+        #[cfg(feature = "model-loopback-tests")]
+        {
+            let input = scratch.path().join("deny-send.hwpx");
+            std::fs::write(&input, &original).unwrap();
+            state.open_document_path(owner, input.clone());
+            select_fixture_body(state);
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            OPENAI_WIRE.set(Some(port));
+            crate::model_dialog::chat_model_win32_test::decline_network_review(owner, provider, "synthetic-openai", || {
+                menu(owner, MenuCommand::ModelRewrite);
+            });
+            assert_eq!(OPENAI_WIRE.take(), Some(port));
+            assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+            assert!(!state.model_session.has_request());
+            assert!(!state.model_session.has_review());
+            assert_eq!(std::fs::read(input).unwrap(), original);
+        }
         let call = |name: &str, slot: usize, status: &str| json!({
             "type": "function_call", "call_id": "call_synthetic", "name": name, "status": status,
             "arguments": json!({"slot": slot, "replacement":"합성 변경"}).to_string(),

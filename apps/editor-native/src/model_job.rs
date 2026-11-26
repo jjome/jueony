@@ -603,6 +603,15 @@ impl ModelJob {
         Some(summary)
     }
 
+    pub(crate) fn spawn_openai_rewrite(
+        provider: OpenAiResponses, selection: ModelSelection, prompt: String,
+        consent: NetworkConsent, key: Arc<ApiKey>, timeout: Duration,
+    ) -> io::Result<Self> {
+        Self::spawn_tool_rewrite_with(selection, prompt, consent, move |request, cancellation| {
+            provider.generate_body_tools(request, &key, cancellation, timeout)
+        })
+    }
+
     pub(crate) fn spawn_anthropic_rewrite(
         provider: AnthropicMessages, selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
     ) -> io::Result<Self> {

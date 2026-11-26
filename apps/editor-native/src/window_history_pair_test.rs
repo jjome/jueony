@@ -52,6 +52,7 @@ fn exercise_approval_submission_budget_cell(agent: bool) {
     use super::super::window_model_agent_test::{budget_cell_agent_fixture, budget_cell_agent_review};
     use jueony_editor_native::{CellTextRange, DocumentSourceLocation, ReplaceCellText};
     use sha2::{Digest, Sha256};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
     use windows::Win32::UI::WindowsAndMessaging::{SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetWindowPos};
 
     const OLD: &str = "12,000,000원";
@@ -148,9 +149,19 @@ fn exercise_approval_submission_budget_cell(agent: bool) {
             run([Step::LabelFirstSave(submitted.name.clone(), format), Step::Name(Some(LABEL), None), Step::First(None)].into());
             assert_eq!(history.version_by_label(&document, format, LABEL).unwrap().as_ref(), Some(submitted));
             let select_amount = || {
+                if agent {
+                    let _ = unsafe { SetFocus(Some(hwnd)) };
+                    assert_eq!(unsafe { GetFocus() }, hwnd, "{extension}: editor focus before cell selection");
+                }
                 let mut preview = state.preview.borrow_mut();
                 preview.select_simple_cell_text_for_test(CellTextPosition { paragraph: cell, byte: OLD.len() }, 0);
                 state.sync_active_tsf(&mut preview);
+                if agent {
+                    let selected = preview.tsf_text_snapshot().unwrap();
+                    assert_eq!((selected.paragraph, selected.text, selected.caret, selected.anchor),
+                        (DocumentSourceLocation::Cell(cell), OLD, OLD.len(), Some(0)),
+                        "{extension}: selected cell before opening menu 1811");
+                }
             };
             let unchanged = state.preview.borrow().document_version();
             if agent {

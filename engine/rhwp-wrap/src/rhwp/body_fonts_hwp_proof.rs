@@ -201,3 +201,157 @@ fn g113_hwp_doc_info_oracle_preserves_opaque_records_and_language_order() {
     let opaque_between_faces = write_records(&records);
     assert!(expected_doc_info(&opaque_between_faces, &faces, 1, 2, b"new-face", Some(b"new-shape")).is_none());
 }
+
+#[test]
+fn g113_hwp_single_latin_run_font_roundtrip_and_checkpoint_undo() {
+    use super::super::preservation::{copy_section_model, doc_info_can_rebuild, raw_section_can_rebuild};
+    use super::{effective_shape_ids, section_model_digest};
+    use crate::EditDocumentError;
+    use std::{fs, path::PathBuf, time::{SystemTime, UNIX_EPOCH}};
+
+    struct Scratch(PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            for name in ["original.hwp", "copy.hwp"] {
+                let _ = fs::remove_file(self.0.join(name));
+            }
+            let _ = fs::remove_dir(&self.0);
+        }
+    }
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let dir = std::env::temp_dir().join(format!("g113-hwp-{}-{nonce}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let scratch = Scratch(dir);
+    let original_path = scratch.0.join("original.hwp");
+    let copy_path = scratch.0.join("copy.hwp");
+
+    let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+    let text = "한AB끝";
+    let mut seed = new_document(NewDocument::default()).unwrap();
+    seed.apply(DocumentEdit::ReplaceText {
+        range: TextRange { paragraph, bytes: 0..0 }, replacement: text,
+    }).unwrap();
+    let original_bytes = seed.encode(DocumentFormat::Hwp).unwrap();
+    fs::write(&original_path, &original_bytes).unwrap();
+    let mut target = open_document(&fs::read(&original_path).unwrap()).unwrap();
+    let at = |byte| TextPosition { paragraph, byte };
+    let selected = &text[3..5];
+    assert_eq!(selected, "AB");
+    assert_eq!((text[..3].chars().count(), text[..5].chars().count()), (1, 3));
+
+    let model = target.inner.core.document();
+    assert!(doc_info_can_rebuild(model));
+    let [section] = model.sections.as_slice() else { panic!("expected one synthetic section") };
+    assert!(raw_section_can_rebuild(section, &copy_section_model(section)));
+    let [para] = section.paragraphs.as_slice() else { panic!("expected one synthetic paragraph") };
+    assert_eq!(para.text, text);
+    let old_ids: Vec<_> = effective_shape_ids(para).collect();
+    let [old_id, a, b, right] = old_ids.as_slice() else { panic!("expected four character IDs") };
+    assert_eq!((a, b, right), (old_id, old_id, old_id));
+    let old_id = *old_id;
+    let old_refs = target.body_font_ids_at(at(3)).unwrap();
+    let language = 1;
+    let name = "G113 HWP Latin Run TTF";
+    assert!(target.font_declarations(language).unwrap().iter().all(|(_, face)| face != name));
+    let info = &model.doc_info;
+    assert_eq!(info.font_faces.len(), 7);
+    let old_faces = font_table_state(&info.font_faces);
+    let counts = std::array::from_fn(|slot| old_faces[slot].len());
+    let mut refs = old_refs;
+    refs[language] = u16::try_from(counts[language]).unwrap();
+    let face = Font { name: name.into(), alt_type: 1, ..Font::default() };
+    let mods = CharShapeMods { font_ids: Some(refs), ..CharShapeMods::default() };
+    let mut planned = Document { doc_info: info.clone(), ..Document::default() };
+    planned.doc_info.font_faces[language].push(face.clone());
+    let new_id = planned.find_or_create_char_shape(old_id, &mods);
+    assert_eq!(new_id as usize, info.char_shapes.len());
+    let expected_doc = expected_doc_info(
+        info.raw_stream.as_deref().unwrap(), &counts, language, info.char_shapes.len(),
+        &serialize_face_name(&face), Some(&serialize_char_shape(&planned.doc_info.char_shapes[new_id as usize])),
+    ).expect("canonical input DocInfo");
+    let old_shape_digests: Vec<_> = info.char_shapes.iter().map(record_digest).collect();
+
+    // The only permitted body changes are the shape count and the run references.
+    let raw_section = section.raw_stream.as_deref().unwrap();
+    let mut records = Record::read_all(raw_section).unwrap();
+    assert_eq!(write_records(&records), raw_section);
+    let mut shape_records = 0;
+    let mut headers = 0;
+    for record in &mut records {
+        match record.tag_id {
+            tags::HWPTAG_PARA_HEADER => {
+                headers += 1;
+                assert_eq!(&record.data[12..14], &1u16.to_le_bytes());
+                record.data[12..14].copy_from_slice(&3u16.to_le_bytes());
+            }
+            tags::HWPTAG_PARA_CHAR_SHAPE => {
+                shape_records += 1;
+                assert_eq!(record.data.len(), 8);
+                assert_eq!(&record.data[4..8], &old_id.to_le_bytes());
+                for (offset, id) in [(para.char_offsets[1], new_id), (para.char_offsets[3], old_id)] {
+                    record.data.extend(offset.to_le_bytes());
+                    record.data.extend(id.to_le_bytes());
+                }
+                record.size = u32::try_from(record.data.len()).unwrap();
+            }
+            _ => {}
+        }
+    }
+    assert_eq!((headers, shape_records), (1, 1));
+    let expected_section = write_records(&records);
+
+    let snapshot = |doc: &crate::Document| {
+        let model = doc.inner.core.document();
+        (
+            doc.encode(DocumentFormat::Hwp).unwrap(),
+            model.doc_info.raw_stream.clone(),
+            model.doc_info.raw_provenance.clone(),
+            font_table_state(&model.doc_info.font_faces),
+            model.doc_info.char_shapes.iter().map(record_digest).collect::<Vec<_>>(),
+            model.sections[0].raw_stream.clone(),
+            model.sections[0].raw_provenance.clone(),
+            section_model_digest(&model.sections[0]),
+        )
+    };
+    let before = snapshot(&target);
+    let undo = target.checkpoint().unwrap();
+    target.inner.atomic_edit(|core| {
+        core.document_mut().doc_info.font_faces[language].push(face);
+        let properties = serde_json::json!({ "fontIds": refs }).to_string();
+        core.apply_char_format_native(0, 0, 1, 3, &properties)
+            .map_err(|_| EditDocumentError::EditFailed)?;
+        Ok(())
+    }).unwrap();
+    let wanted_ids = [old_id, new_id, new_id, old_id];
+    assert_eq!(effective_shape_ids(&target.inner.core.document().sections[0].paragraphs[0]).collect::<Vec<_>>(), wanted_ids);
+    let after = snapshot(&target);
+    let redo = target.checkpoint().unwrap();
+    fs::write(&copy_path, &after.0).unwrap();
+    let reopened = open_document(&fs::read(&copy_path).unwrap()).unwrap();
+    let saved = reopened.inner.core.document();
+    assert_eq!(saved.doc_info.raw_stream.as_deref().unwrap(), expected_doc);
+    assert_eq!(saved.sections[0].raw_stream.as_deref().unwrap(), expected_section);
+    let faces = font_table_state(&saved.doc_info.font_faces);
+    for slot in 0..7 {
+        assert_eq!(&faces[slot][..counts[slot]], old_faces[slot].as_slice());
+        assert_eq!(faces[slot].len(), counts[slot] + usize::from(slot == language));
+    }
+    assert_eq!(reopened.font_declarations(language).unwrap().last(), Some(&(refs[language], name.to_owned())));
+    assert!(reopened.is_plain_ttf_font(language, refs[language]).unwrap());
+    assert_eq!(saved.doc_info.char_shapes.len(), old_shape_digests.len() + 1);
+    assert_eq!(saved.doc_info.char_shapes[new_id as usize].font_ids, refs);
+    for (shape, digest) in saved.doc_info.char_shapes.iter().zip(&old_shape_digests) {
+        assert_eq!(&record_digest(shape), digest);
+    }
+    assert_eq!(reopened.paragraph_text(paragraph).unwrap(), text);
+    assert_eq!(effective_shape_ids(&saved.sections[0].paragraphs[0]).collect::<Vec<_>>(), wanted_ids);
+    for (byte, expected) in [(0, old_refs), (3, refs), (4, refs), (5, old_refs)] {
+        assert_eq!(reopened.body_font_ids_at(at(byte)).unwrap(), expected);
+    }
+
+    target.restore_checkpoint(&undo).unwrap();
+    assert!(snapshot(&target) == before, "Undo changed the original model or bytes");
+    target.restore_checkpoint(&redo).unwrap();
+    assert!(snapshot(&target) == after, "Redo changed the edited model or bytes");
+    assert_eq!(fs::read(&original_path).unwrap(), original_bytes);
+}

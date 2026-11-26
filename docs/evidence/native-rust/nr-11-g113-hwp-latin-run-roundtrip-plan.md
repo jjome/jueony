@@ -16,3 +16,13 @@
 4. 원래 열린 문서에서 `restore_checkpoint`를 한 번 호출한다. 이전 본문·유효 ID·원시/모델 지문과 동일 형식 직렬화에 정확히 돌아와야 한다. 원본 폐기 파일은 별도 경로에서 전후 바이트가 같아야 한다. 이 단계는 래퍼 체크포인트 복원을 확인하며 Win32 Undo 메뉴 확인은 후속이다.
 
 이번에는 설계만 검토했다. 새 Rust 컴파일, 실행, 제품 메뉴 배선은 진행하지 않았다.
+
+## 47차 시험 후보
+
+감독 보고 기준으로 46차의 DocInfo 실제 writer 및 opaque/언어 순서 표적이 통과했다. 47차 후보는 시험 코드에서만 실제 CharShape를 적용하고, 별도 폐기 파일로 저장·재열기한다. 기존 `PARA_HEADER`의 CharShape 개수와 `PARA_CHAR_SHAPE`의 두 경계만 허용하며 나머지 본문 레코드는 전수 비교한다. 편집 전후 체크포인트를 각각 한 번 복원해 Undo와 Redo의 원시·모델 상태 및 직렬화를 비교한다. 예상 밖 레이아웃 변경이 나오면 실패를 그대로 보존한다.
+
+```powershell
+cargo test --offline --manifest-path engine/rhwp-wrap/Cargo.toml --lib rhwp::body_fonts::hwp_proof::g113_hwp_single_latin_run_font_roundtrip_and_checkpoint_undo -- --exact --test-threads=1
+```
+
+47차 후보를 작성한 작업트리에서는 컴파일하거나 실행하지 않았다.

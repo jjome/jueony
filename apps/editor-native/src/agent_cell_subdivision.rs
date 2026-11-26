@@ -168,10 +168,10 @@ impl ApprovedSubdivision {
 }
 
 pub(crate) fn supports_hwp_subdivision(rows: u16, columns: u16) -> bool {
-    matches!((rows, columns), (1..=4, 1..=4)) && (rows, columns) != (1, 1)
+    rhwp_wrap::supports_body_cell_subdivision_dimensions(rows, columns)
 }
 
 pub(crate) fn supports_bounded_subdivision(rows: u16, columns: u16) -> bool {
     supports_hwp_subdivision(rows, columns)
-        && (rows == 4 || columns == 4 || matches!((rows, columns), (2, 3) | (3, 2 | 3)))
+        && (rows >= 4 || columns >= 4 || matches!((rows, columns), (2, 3) | (3, 2 | 3)))
 }

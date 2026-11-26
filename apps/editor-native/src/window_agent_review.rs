@@ -1039,7 +1039,7 @@ impl WindowState {
         let scope = self.subdivision_thirds_scope().ok_or("편집 가능한 문서 탭에서 셀을 선택하세요.")?;
         let selection = self.preview.borrow().capture_agent_subdivision_selection(scope.clone())
             .map_err(|error| error.to_string())?;
-        let choices = "1x4, 2x3, 2x4, 3x2, 3x3, 3x4, 4x1, 4x2, 4x3, 4x4 중 하나를 입력하세요.";
+        let choices = "행×열을 입력하세요. 각 축은 1~8이며, 예를 들어 2x3 또는 5x5를 입력할 수 있습니다.";
         let choice = crate::story_dialog::edit_single_line(hwnd, "OpenAI 셀 행·열 지정 분할",
             choices, "");
         let Some(choice) = choice.map_err(|error| error.to_string())? else { return Ok(None) };

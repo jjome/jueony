@@ -6,27 +6,14 @@ const TITLE: &str = "표·셀 크기";
 const MERGED_NUMBER: &str = "병합 셀 문단 선택";
 const MERGED_REPLACE: &str = "병합 셀 문단 교체";
 const MERGED_STALE: &str = "병합 셀 문단을 선택했을 때의 대상이 변경되었습니다.";
-const MANUAL_SUBDIVISION_CHOICES: &str = "행×열을 입력하세요. 1x2, 1x3, 1x4, 2x1, 2x2, 2x3, 2x4, 3x1, 3x2, 3x3, 3x4, 4x1, 4x2, 4x3, 4x4 중 하나를 선택할 수 있습니다.";
+const MANUAL_SUBDIVISION_CHOICES: &str = "행×열을 입력하세요. 각 축은 1~8이며, 1x1은 제외합니다.";
 
 pub(super) fn parse_manual_subdivision(choice: &str) -> Option<(u16, u16)> {
-    match choice.trim() {
-        "1x2" => Some((1, 2)),
-        "1x3" => Some((1, 3)),
-        "2x1" => Some((2, 1)),
-        "2x2" => Some((2, 2)),
-        "2x3" => Some((2, 3)),
-        "2x4" => Some((2, 4)),
-        "3x1" => Some((3, 1)),
-        "3x2" => Some((3, 2)),
-        "3x3" => Some((3, 3)),
-        "1x4" => Some((1, 4)),
-        "3x4" => Some((3, 4)),
-        "4x1" => Some((4, 1)),
-        "4x2" => Some((4, 2)),
-        "4x3" => Some((4, 3)),
-        "4x4" => Some((4, 4)),
-        _ => None,
-    }
+    let [rows @ b'1'..=b'9', b'x', columns @ b'1'..=b'9'] = choice.trim().as_bytes() else {
+        return None;
+    };
+    let (rows, columns) = (u16::from(*rows - b'0'), u16::from(*columns - b'0'));
+    rhwp_wrap::supports_body_cell_subdivision_dimensions(rows, columns).then_some((rows, columns))
 }
 
 impl WindowState {

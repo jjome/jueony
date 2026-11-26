@@ -5,7 +5,10 @@ use ::rhwp::DocumentCore;
 use super::preservation::{copy_section_model, document_resource_state, raw_section_can_rebuild};
 use super::table_rows::{complete_grid_on_one_page, simple_table_anchor, supports_simple_table, take_table};
 use super::{body_table, EngineDocument};
-use crate::{DocumentFormat, EditDocumentError, TableAddress};
+use crate::{DocumentFormat, EditDocumentError, TableAddress, supports_body_cell_subdivision_dimensions};
+
+// Pinned subdivision_grid.rs caps row_count * col_count, including covered positions.
+const MAX_SUBDIVISION_GRID_POSITIONS: u64 = 200;
 
 impl EngineDocument {
     pub(crate) fn subdivide_body_cell(
@@ -15,10 +18,16 @@ impl EngineDocument {
         let hwp = self.opened_format == Some(DocumentFormat::Hwp);
         let expanded_grid = rows == 4 || columns == 4;
         let hwpx_expanded_grid = !hwp && expanded_grid;
-        if !matches!((rows, columns), (1..=4, 1..=4)) || (rows, columns) == (1, 1) {
+        if !supports_body_cell_subdivision_dimensions(rows, columns) {
             return Err(UnsupportedContent);
         }
         let source = body_table(&self.core, address).ok_or(InvalidRange)?;
+        // The engine budgets grid positions, including those covered by a span.
+        if (u64::from(source.row_count) + u64::from(rows) - 1)
+            * (u64::from(source.col_count) + u64::from(columns) - 1) > MAX_SUBDIVISION_GRID_POSITIONS
+        {
+            return Err(UnsupportedContent);
+        }
         let document = self.core.document();
         let section = &document.sections[address.anchor.section];
         let table_count = section.paragraphs.iter().flat_map(|paragraph| &paragraph.controls)
@@ -478,6 +487,25 @@ mod tests {
     }
 
     #[test]
+    fn five_track_probe_preserves_both_formats_under_existing_proofs() {
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            for (rows, columns) in [(1, 5), (2, 5), (3, 5), (4, 5), (5, 5), (5, 1), (5, 2), (5, 3), (5, 4)] {
+                println!("five-track probe {format:?} {rows}x{columns}");
+                subdivision_keeps_neighbor_cells_and_round_trips(rows, columns, format);
+            }
+            for (width, height) in [(24002, 12000), (24000, 12001), (12000, 12000)] {
+                let (mut doc, address) = subdivision_seed(width, height, format);
+                let bytes = doc.encode(format).unwrap();
+                let layout = doc.layout(PageRange(0..1)).unwrap();
+                assert_eq!(doc.subdivide_body_cell(address, 0, 0, 5, 5),
+                    Err(EditDocumentError::UnsupportedContent), "{format:?}, {width}x{height}");
+                assert_eq!(doc.encode(format).unwrap(), bytes);
+                assert_eq!(doc.layout(PageRange(0..1)).unwrap(), layout);
+            }
+        }
+    }
+
+    #[test]
     fn hwp_four_by_two_preserves_grid_and_round_trips() {
         subdivision_keeps_neighbor_cells_and_round_trips(4, 2, DocumentFormat::Hwp);
     }
@@ -600,7 +628,7 @@ mod tests {
         neighbor.col = columns;
         let checkpoint = doc.checkpoint().unwrap();
         if format == DocumentFormat::Hwp {
-            for (rows, columns) in [(1, 1), (5, 3), (3, 5)] {
+            for (rows, columns) in [(1, 1), (9, 3), (3, 9)] {
                 assert_eq!(doc.subdivide_body_cell(address, 0, 0, rows, columns), Err(EditDocumentError::UnsupportedContent));
             }
             assert_eq!(doc.encode(format).unwrap(), before);
@@ -627,7 +655,8 @@ mod tests {
             assert_eq!(guarded.encode(format).unwrap(), baseline);
             assert_eq!(guarded.layout(PageRange(0..1)).unwrap(), layout);
         }
-        doc.subdivide_body_cell(address, 0, 0, rows, columns).unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
+        let result = doc.subdivide_body_cell(address, 0, 0, rows, columns);
+        result.unwrap_or_else(|error| panic!("{format:?} {rows}x{columns}: {error:?}"));
         let live = body_table(&doc.inner.core, address).unwrap();
         let live_neighbor = &live.cells[live.cell_index_at(0, columns).unwrap()];
         assert_eq!(record_digest(live_neighbor), record_digest(&neighbor), "{format:?}: live neighbor (0,{columns})");

@@ -124,6 +124,15 @@ pub struct Document {
     inner: rhwp::EngineDocument,
 }
 
+/// The prepared engine's per-axis limit for subdividing a body cell.
+pub const MAX_BODY_CELL_SUBDIVISION_AXIS: u16 = 8;
+
+pub fn supports_body_cell_subdivision_dimensions(rows: u16, columns: u16) -> bool {
+    (1..=MAX_BODY_CELL_SUBDIVISION_AXIS).contains(&rows)
+        && (1..=MAX_BODY_CELL_SUBDIVISION_AXIS).contains(&columns)
+        && (rows, columns) != (1, 1)
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CellViewPosition {
     pub root: TableAddress,

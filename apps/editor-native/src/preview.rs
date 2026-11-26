@@ -3274,6 +3274,27 @@ impl Preview {
         Ok(target)
     }
 
+    pub(crate) fn capture_agent_horizontal_thirds(
+        &self, scope: crate::agent_review::agent_cell_subdivision::SubdivisionScope,
+    ) -> Result<crate::agent_review::SubdivisionTarget, AgentEditError> {
+        let target = self.body_cell_subdivision_target().ok_or(AgentEditError::ProtectedRange)?;
+        let page = self.page().ok_or(AgentEditError::ChangedContext)?.index;
+        if self.file_path().is_none() {
+            return Err(AgentEditError::SourceUnavailable);
+        }
+        let sealed = crate::agent_review::SubdivisionTarget::capture_horizontal_thirds(&self.editor, target, page, scope)?;
+        sealed.check_supported(&self.editor, self.version)?;
+        Ok(sealed)
+    }
+
+    pub(crate) fn verify_agent_subdivision_target(
+        &self, sealed: &crate::agent_review::SubdivisionTarget,
+    ) -> Result<(), AgentEditError> {
+        let target = self.body_cell_subdivision_target().ok_or(AgentEditError::ChangedContext)?;
+        let page = self.page().ok_or(AgentEditError::ChangedContext)?.index;
+        sealed.verify(&self.editor, target, page)
+    }
+
     pub(crate) fn propose_agent_subdivision(
         &self, sealed: crate::agent_review::SubdivisionTarget, calls: Option<&[crate::agent_review::SubdivisionCall]>,
     ) -> Result<(crate::agent_review::SubdivisionReview, crate::agent_review::AgentReviewText), AgentEditError> {

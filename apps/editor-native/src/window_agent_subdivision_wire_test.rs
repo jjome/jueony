@@ -9,150 +9,305 @@ const PROMPT: &str = "로컬에서 지정한 셀 분할을 제안하세요.";
 
 #[test]
 fn native_openai_a051_subdivision_release_menu() {
-    window_tabs_test::on_worker_desktop("native_openai_a051_subdivision_release_menu", || {
-        let window = Window::create().unwrap();
-        let owner = window.hwnd;
-        let state = &window.state;
-        state.enable_document_tabs(owner).unwrap();
-        unsafe { let _ = ShowWindow(owner, SW_SHOW); }
-        let scratch = tempfile::tempdir().unwrap();
-        let (fallback, _) = mpsc::channel();
-        FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
-        state.last_provider.set(ProviderId::OpenAiResponses);
-        state.model_preferences.borrow_mut().push(ModelPreferences {
-            provider: ProviderId::OpenAiResponses, model: MODEL.into(),
-            key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
-        });
-        let policy = scratch.path().join("policy.json");
-        let destination = ModelSelection::openai(MODEL.into()).unwrap().destination();
-        std::fs::write(&policy, json!({"version":1,"rules":[{
-            "provider":"open_ai","model":MODEL,"destination":destination,"uploads":["prompt"]
-        }]}).to_string()).unwrap();
-        let original = fixture::fixture(3500, false);
-        let mut editor = jueony_editor_native::open();
-        let parsed = editor.open_document(&original).unwrap();
-        for (extension, bytes) in [
-            ("hwp", editor.encode_document(parsed, DocumentFormat::Hwp).unwrap()),
-            ("hwpx", include_bytes!("../tests/fixtures/g132-nested-span.hwpx").to_vec()),
-        ] {
-            let path = scratch.path().join(format!("protected.{extension}"));
-            std::fs::write(&path, &bytes).unwrap();
-            assert!(state.create_document_tab(owner, Some(path.clone())));
-            if extension == "hwp" {
-                window_tabs_test::click_table_cell(&window, 0, 0, false);
-            } else {
-                let mut preview = state.preview.borrow_mut();
-                let bounds = preview.page().unwrap().text.iter().find(|run| run.text == "왼쪽").unwrap().bounds;
-                assert!(preview.begin_text_drag(bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0).is_some());
-            }
-            assert!(state.preview.borrow().capture_agent_subdivision(2, 2).is_err());
-            menu(owner, MenuCommand::ModelSubdivideGrid);
-            assert!(!state.model_session.has_request());
-            assert!(std::fs::read(path).unwrap() == bytes);
-        }
-        for (case, rows, columns) in [
-            ("deny", 2u16, 2u16), ("policy", 2, 2), ("coordinates", 2, 2), ("duplicate", 2, 2),
-            ("stale", 2, 2), ("decline", 2, 2), ("wide", 1, 2), ("tall", 2, 1), ("grid", 2, 2),
-        ] {
-            let path = scratch.path().join(format!("{case}.hwpx"));
-            std::fs::write(&path, &original).unwrap();
-            assert!(state.create_document_tab(owner, Some(path.clone())));
+    window_tabs_test::on_worker_desktop("native_openai_a051_subdivision_release_menu", || run_subdivision_menu(false));
+}
+
+#[test]
+fn native_openai_n005_horizontal_thirds_release_menu() {
+    window_tabs_test::on_worker_desktop("native_openai_n005_horizontal_thirds_release_menu", || run_subdivision_menu(true));
+}
+
+fn run_subdivision_menu(thirds: bool) {
+    use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
+    let window = Window::create().unwrap();
+    let owner = window.hwnd;
+    let state = &window.state;
+    state.enable_document_tabs(owner).unwrap();
+    unsafe { let _ = ShowWindow(owner, SW_SHOW); }
+    let scratch = tempfile::tempdir().unwrap();
+    let (fallback, _) = mpsc::channel();
+    let profile = scratch.path().join("profile");
+    let work = scratch.path().join("documents");
+    std::fs::create_dir(&profile).unwrap();
+    std::fs::create_dir(&work).unwrap();
+    let mut store = WorkspaceStore::open(&profile).unwrap();
+    store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 표 작업" }).unwrap();
+    let workspace = store.state().active_workspace().unwrap();
+    store.set_work_root(workspace, Some(&work)).unwrap();
+    let thread = store.state().workspace(workspace).unwrap().active_thread();
+    store.set_chat_model(workspace, thread, store.state().revision(), Some(ModelSelection::openai(MODEL.into()).unwrap())).unwrap();
+    let root = store.state().workspace(workspace).unwrap().work_root().unwrap();
+    let mutations = WorkspaceMutations::for_workspace(root, store.directory(), workspace).unwrap();
+    FIXTURE.set(Some(Fixture { directory: if thirds { profile.clone() } else { scratch.path().to_owned() }, port: SyntheticPort(fallback), pdf_tool: None }));
+    state.last_provider.set(ProviderId::OpenAiResponses);
+    state.model_preferences.borrow_mut().push(ModelPreferences {
+        provider: ProviderId::OpenAiResponses, model: MODEL.into(),
+        key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+    });
+    let policy = scratch.path().join("policy.json");
+    let destination = ModelSelection::openai(MODEL.into()).unwrap().destination();
+    std::fs::write(&policy, json!({"version":1,"rules":[{
+        "provider":"open_ai","model":MODEL,"destination":destination,"uploads":["prompt"]
+    }]}).to_string()).unwrap();
+    let original = fixture::fixture(3500, false);
+    let mut editor = jueony_editor_native::open();
+    let parsed = editor.open_document(&original).unwrap();
+    let mut unsupported = vec![
+        ("hwp", "unsupported-format", editor.encode_document(parsed, DocumentFormat::Hwp).unwrap()),
+        ("hwpx", "nested", include_bytes!("../tests/fixtures/g132-nested-span.hwpx").to_vec()),
+    ];
+    if thirds {
+        let blank = editor.create_document().unwrap();
+        let at = jueony_editor_native::TextPosition { paragraph: fixture::BODY, byte: 0 };
+        let body = editor.paste_body(blank, at, at, "\n다음 쪽").unwrap().version;
+        let table = editor.insert_table(body, at, 2, 2).unwrap();
+        let second = (1..=4).map(|index| jueony_editor_native::Paragraph { index, ..fixture::BODY })
+            .find(|&position| editor.paragraph(table, position) == Ok("다음 쪽")).unwrap();
+        let multi = editor.insert_page_break(table, jueony_editor_native::TextPosition { paragraph: second, byte: 0 }).unwrap().version;
+        assert_eq!(editor.page_layout(multi, 0..1).unwrap().total_pages, 2);
+        let multi = editor.encode_document(multi, DocumentFormat::Hwpx).unwrap();
+        unsupported.extend([
+            ("hwpx", "multi-page", multi),
+            ("hwpx", "zone", fixture::fixture(3500, true)),
+            ("hwpx", "protected", fixture::protect_first_cell(&original)),
+            ("hwpx", "table-lock", fixture::set_first_grid_flag(&original, "tbl", "lock")),
+        ]);
+    }
+    for (extension, kind, bytes) in unsupported {
+        let path = work.join(format!("{kind}.{extension}"));
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(state.create_document_tab(owner, Some(path.clone())));
+        if kind != "nested" {
             window_tabs_test::click_table_cell(&window, 0, 0, false);
-            let command = match (rows, columns) {
-                (1, 2) => MenuCommand::ModelSubdivideWide,
-                (2, 1) => MenuCommand::ModelSubdivideTall,
-                _ => MenuCommand::ModelSubdivideGrid,
-            };
-            let stamp = || state.preview.borrow().page_with_version().unwrap().0;
-            let before = stamp();
-            if case == "deny" {
-                decline_network_review(owner, ProviderId::OpenAiResponses, MODEL, || menu(owner, command));
-                assert!(!state.model_session.has_request());
-                assert_eq!(stamp(), before);
-                continue;
+        } else {
+            let mut preview = state.preview.borrow_mut();
+            let bounds = preview.page().unwrap().text.iter().find(|run| run.text == "왼쪽").unwrap().bounds;
+            assert!(preview.begin_text_drag(bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0).is_some());
+        }
+        let before = state.preview.borrow().page_with_version().unwrap().0;
+        if thirds {
+            let scope = state.horizontal_thirds_scope().unwrap();
+            assert!(state.preview.borrow().capture_agent_horizontal_thirds(scope).is_err(), "{kind}");
+        } else {
+            assert!(state.preview.borrow().capture_agent_subdivision(2, 2).is_err());
+        }
+        menu(owner, if thirds { MenuCommand::ModelSubdivideThirds } else { MenuCommand::ModelSubdivideGrid });
+        assert!(!state.model_session.has_request());
+        menu(owner, MenuCommand::Undo);
+        assert_eq!(state.preview.borrow().page_with_version().unwrap().0, before);
+        if thirds { println!("{kind}: refused before transmission; original and Undo preserved"); }
+        assert!(std::fs::read(path).unwrap() == bytes);
+    }
+    let cases: Vec<(&str, u16, u16)> = if thirds {
+        ["deny", "policy", "coordinates", "slot", "duplicate", "stale", "decline", "thirds",
+         "queued-cell", "tab", "workspace", "work-protected", "identity", "lock", "readonly", "tsf"]
+            .into_iter().map(|case| (case, 1, 3)).collect::<Vec<_>>()
+    } else {
+        vec![("deny", 2, 2), ("policy", 2, 2), ("coordinates", 2, 2), ("duplicate", 2, 2),
+             ("stale", 2, 2), ("decline", 2, 2), ("wide", 1, 2), ("tall", 2, 1), ("grid", 2, 2)]
+    };
+    for (case, rows, columns) in cases {
+        let name = format!("{case}.hwpx");
+        let path = work.join(&name);
+        std::fs::write(&path, &original).unwrap();
+        assert!(state.create_document_tab(owner, Some(path.clone())));
+        window_tabs_test::click_table_cell(&window, 0, 0, false);
+        let command = match (rows, columns) {
+            (1, 3) => MenuCommand::ModelSubdivideThirds,
+            (1, 2) => MenuCommand::ModelSubdivideWide,
+            (2, 1) => MenuCommand::ModelSubdivideTall,
+            _ => MenuCommand::ModelSubdivideGrid,
+        };
+        let stamp = || state.preview.borrow().page_with_version().unwrap().0;
+        let before = stamp();
+        if case == "deny" {
+            if thirds {
+                assert!(matches!(state.preview.borrow().capture_agent_subdivision(1, 3),
+                    Err(crate::agent_review::AgentEditError::InvalidRange)));
             }
-            if case == "policy" {
-                let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-                listener.set_nonblocking(true).unwrap();
-                let port = listener.local_addr().unwrap().port();
-                OPENAI_WIRE.set(Some(port));
-                set_institutional_policy_fixture(Some(scratch.path().join("missing.json").into_os_string()));
-                with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None, || menu(owner, command));
-                set_institutional_policy_fixture(None);
-                assert_eq!(OPENAI_WIRE.take(), Some(port));
-                assert!(listener.accept().is_err());
-                assert!(!state.model_session.has_request());
-                assert_eq!(state.preview.borrow().notice(), Some(jueony_editor_native::model_runtime::institutional_policy::PolicyError::Read.to_string().as_str()));
-                assert_eq!(stamp(), before);
-                continue;
-            }
-            let args = if case == "coordinates" { json!({"slot":0,"row":1,"columns":2}) } else { json!({"slot":0}) };
-            let call = json!({"type":"function_call","status":"completed","call_id":"call_grid","name":TOOL,"arguments":args.to_string()});
-            let output = if case == "duplicate" { vec![call.clone(), call] } else { vec![call] };
-            let payload = serde_json::to_vec(&json!({"status":"completed","output":output})).unwrap();
-            let (release, gate) = mpsc::channel();
-            let (port, wire, server) = openai_server_with_response_gate(payload, false, Some(gate));
+            decline_network_review(owner, ProviderId::OpenAiResponses, MODEL, || menu(owner, command));
+            assert!(!state.model_session.has_request());
+            assert_eq!(stamp(), before);
+            continue;
+        }
+        if case == "policy" {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let port = listener.local_addr().unwrap().port();
             OPENAI_WIRE.set(Some(port));
-            set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
+            set_institutional_policy_fixture(Some(scratch.path().join("missing.json").into_os_string()));
             with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None, || menu(owner, command));
             set_institutional_policy_fixture(None);
-            assert!(state.model_session.has_request());
-            let sent: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
-            if case == "stale" {
+            assert_eq!(OPENAI_WIRE.take(), Some(port));
+            assert!(listener.accept().is_err());
+            assert!(!state.model_session.has_request());
+            assert_eq!(state.preview.borrow().notice(), Some(jueony_editor_native::model_runtime::institutional_policy::PolicyError::Read.to_string().as_str()));
+            assert_eq!(stamp(), before);
+            continue;
+        }
+        let args = match case {
+            "coordinates" => json!({"slot":0,"row":1,"columns":2}),
+            "slot" => json!({"slot":1}),
+            _ => json!({"slot":0}),
+        };
+        let call = json!({"type":"function_call","status":"completed","call_id":"call_grid","name":TOOL,"arguments":args.to_string()});
+        let output = if case == "duplicate" { vec![call.clone(), call] } else { vec![call] };
+        let payload = serde_json::to_vec(&json!({"status":"completed","output":output})).unwrap();
+        let (release, gate) = mpsc::channel();
+        let (port, wire, server) = openai_server_with_response_gate(payload, false, Some(gate));
+        OPENAI_WIRE.set(Some(port));
+        set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
+        with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None, || menu(owner, command));
+        set_institutional_policy_fixture(None);
+        assert!(state.model_session.has_request());
+        let sent: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
+        if case == "stale" {
+            window_tabs_test::click_table_cell(&window, 0, 1, false);
+        }
+        release.send(()).unwrap();
+        server.join().unwrap();
+        wait_for_worker(state);
+        let worker = state.model_session.test_worker().unwrap().id;
+        assert_eq!(sent["input"], PROMPT);
+        if thirds {
+            let wire = sent.to_string();
+            assert!(!wire.contains("한😀") && !wire.contains(&name));
+        }
+        assert_eq!(sent["tools"].as_array().unwrap().len(), 1);
+        assert_eq!(sent["tool_choice"], json!({"type":"function","name":TOOL}));
+        assert_eq!(sent["tools"][0]["parameters"], json!({
+            "type":"object","properties":{"slot":{"type":"integer","enum":[0]}},
+            "required":["slot"],"additionalProperties":false
+        }));
+        if matches!(case, "duplicate" | "coordinates" | "slot") {
+            unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
+            assert_eq!(state.preview.borrow().notice(), Some(ModelFailure::InvalidResponse.to_string().as_str()));
+            assert_eq!(stamp(), before);
+            continue;
+        }
+        let apply = !matches!(case, "decline" | "stale");
+        REVIEW_ACTION.set(Some((apply, Instant::now() + Duration::from_secs(5))));
+        assert_ne!(unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) }, 0);
+        unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
+        unsafe { let _ = KillTimer(Some(owner), 127); }
+        assert_eq!(REVIEW_ACTION.take().is_some(), case == "stale");
+        if case != "stale" {
+            let [_, _, summary] = OBSERVED.take().unwrap();
+            assert!(summary.contains(&format!("{rows}행 × {columns}열")));
+        }
+        assert_eq!(stamp(), before);
+        let mut message = MSG::default();
+        let queued = unsafe { PeekMessageW(&mut message, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
+        assert_eq!(queued, apply);
+        if apply {
+            let permissions = std::fs::metadata(&path).unwrap().permissions();
+            let relative = FolderRelativePath::parse(std::path::Path::new(&name)).unwrap();
+            if case == "queued-cell" {
                 window_tabs_test::click_table_cell(&window, 0, 1, false);
             }
-            release.send(()).unwrap();
-            server.join().unwrap();
-            wait_for_worker(state);
-            let worker = state.model_session.test_worker().unwrap().id;
-            assert_eq!(sent["input"], PROMPT);
-            assert_eq!(sent["tools"].as_array().unwrap().len(), 1);
-            assert_eq!(sent["tool_choice"], json!({"type":"function","name":TOOL}));
-            assert_eq!(sent["tools"][0]["parameters"], json!({
-                "type":"object","properties":{"slot":{"type":"integer","enum":[0]}},
-                "required":["slot"],"additionalProperties":false
-            }));
-            if matches!(case, "duplicate" | "coordinates") {
-                unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
-                assert_eq!(state.preview.borrow().notice(), Some(ModelFailure::InvalidResponse.to_string().as_str()));
-                assert_eq!(stamp(), before);
+            if case == "tab" {
+                let another = work.join("another.hwpx");
+                std::fs::write(&another, &original).unwrap();
+                assert!(state.create_document_tab(owner, Some(another)));
+            }
+            if case == "workspace" {
+                WorkspaceStore::open(&profile).unwrap()
+                    .apply(WorkspaceCommand::CreateWorkspace { name: "다른 합성 업무" }).unwrap();
+            }
+            if case == "work-protected" {
+                mutations.protect_file(&relative, true).unwrap();
+                assert!(!state.active_document_allows_cell_edit());
+            }
+            if case == "identity" {
+                let displaced = work.join("displaced.hwpx");
+                std::fs::rename(&path, &displaced).unwrap();
+                std::fs::copy(&displaced, &path).unwrap();
+            }
+            if case == "readonly" {
+                let mut readonly = permissions.clone();
+                readonly.set_readonly(true);
+                std::fs::set_permissions(&path, readonly).unwrap();
+            }
+            if case == "tsf" {
+                assert!(state.tsf.borrow().as_ref().unwrap().set_test_composition(true));
+            }
+            let lock = if case == "lock" {
+                use std::os::windows::fs::OpenOptionsExt;
+                Some(std::fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap())
+            } else { None };
+            let active = stamp();
+            unsafe { DispatchMessageW(&message); }
+            drop(lock);
+            if case == "tsf" {
+                let _ = state.tsf.borrow().as_ref().unwrap().set_test_composition(false);
+            }
+            if case == "readonly" { std::fs::set_permissions(&path, permissions).unwrap(); }
+            if case == "work-protected" { mutations.protect_file(&relative, false).unwrap(); }
+            if case == "workspace" {
+                WorkspaceStore::open(&profile).unwrap().apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+            }
+            if matches!(case, "queued-cell" | "tab" | "workspace" | "work-protected" | "identity" | "lock" | "readonly" | "tsf") {
+                assert_eq!(stamp(), active, "{case}: {:?}", state.preview.borrow().notice());
+                menu(owner, MenuCommand::Undo);
+                assert_eq!(stamp(), active);
+                assert_eq!(std::fs::read(&path).unwrap(), original);
+                println!("{case}: late change rejected; original and Undo preserved");
                 continue;
             }
-            let apply = matches!(case, "wide" | "tall" | "grid");
-            REVIEW_ACTION.set(Some((apply, Instant::now() + Duration::from_secs(5))));
-            assert_ne!(unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) }, 0);
-            unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
-            unsafe { let _ = KillTimer(Some(owner), 127); }
-            assert_eq!(REVIEW_ACTION.take().is_some(), case == "stale");
-            if case != "stale" {
-                let [_, _, summary] = OBSERVED.take().unwrap();
-                assert!(summary.contains(&format!("{rows}행 × {columns}열")));
-            }
-            assert_eq!(stamp(), before);
-            let mut message = MSG::default();
-            let queued = unsafe { PeekMessageW(&mut message, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
-            assert_eq!(queued, apply);
-            if apply {
-                unsafe { DispatchMessageW(&message); }
-                assert_eq!(stamp().revision, before.revision + 1);
-                for (phase, expected) in [("changed", usize::from(rows * columns) + 3), ("undo", 4)] {
-                    if phase == "undo" { menu(owner, MenuCommand::Undo); }
-                    let output = scratch.path().join(format!("{case}-{phase}.hwpx"));
-                    state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
-                    let version = editor.open_file(output).unwrap();
-                    let page = &editor.page_layout(version, 0..1).unwrap().pages[0];
-                    assert_eq!(page.table_cells.len() + page.merged_cells.len(), expected);
-                    let table = editor.tables(version, fixture::BODY).unwrap()[0];
-                    assert_eq!(editor.cell_paragraph(version, jueony_editor_native::CellParagraph {
-                        table, row: 0, column: 0, paragraph: 0,
-                    }), Ok("한😀"));
+            assert_eq!(stamp().revision, before.revision + 1);
+            let divided = usize::from(rows * columns) + 3;
+            let phases = if thirds { vec![("changed", divided), ("undo", 4), ("redo", divided), ("restored", 4)] }
+                else { vec![("changed", divided), ("undo", 4)] };
+            let source = editor.page_layout(parsed, 0..1).unwrap();
+            for (phase, expected) in phases {
+                match phase {
+                    "undo" | "restored" => menu(owner, MenuCommand::Undo),
+                    "redo" => menu(owner, MenuCommand::Redo),
+                    _ => {}
                 }
-                let undone = stamp();
-                menu(owner, MenuCommand::Undo);
-                assert_eq!(stamp(), undone);
+                let output = scratch.path().join(format!("{case}-{phase}.hwpx"));
+                state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                let version = editor.open_file(output).unwrap();
+                let page = &editor.page_layout(version, 0..1).unwrap().pages[0];
+                assert_eq!(page.table_cells.len() + page.merged_cells.len(), expected);
+                let table = editor.tables(version, fixture::BODY).unwrap()[0];
+                let cell = jueony_editor_native::CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+                assert_eq!(editor.cell_paragraph(version, cell), Ok("한😀"));
+                if thirds {
+                    assert_eq!(page.tables, source.pages[0].tables);
+                    if expected == divided {
+                        let source_cell = source.pages[0].table_cells.iter().find(|cell| (cell.row, cell.column) == (0, 0)).unwrap();
+                        let units = |length: f64| (length * 75.0).round() as i64;
+                        let original_run = source.pages[0].text.iter().find(|run| run.text.contains('한')).unwrap();
+                        let saved_run = page.text.iter().find(|run| run.text.contains('한')).unwrap();
+                        assert_eq!((saved_run.font_weight, saved_run.font_size), (original_run.font_weight, original_run.font_size));
+                        for neighbor in source.pages[0].table_cells.iter().filter(|cell| (cell.row, cell.column) != (0, 0)) {
+                            let column = if neighbor.column == 0 { 0 } else { neighbor.column + 2 };
+                            let saved = page.table_cells.iter().chain(&page.merged_cells)
+                                .find(|cell| (cell.row, cell.column) == (neighbor.row, column)).unwrap();
+                            assert_eq!(saved.bounds, neighbor.bounds);
+                        }
+                        let mut widths = Vec::new();
+                        for column in 0..3 {
+                            let segment = page.table_cells.iter().find(|cell| (cell.row, cell.column) == (0, column)).unwrap();
+                            widths.push(units(segment.bounds.width));
+                            assert_eq!(units(segment.bounds.height), units(source_cell.bounds.height));
+                            if column != 0 {
+                                assert_eq!(editor.cell_paragraph(version, jueony_editor_native::CellParagraph { column, ..cell }), Ok(""));
+                            }
+                        }
+                        let width = units(source_cell.bounds.width);
+                        assert_eq!(widths, [width / 3 + width % 3, width / 3, width / 3]);
+                    } else {
+                        assert_eq!(page, &source.pages[0]);
+                    }
+                }
             }
-            assert!(std::fs::read(path).unwrap() == original);
+            let undone = stamp();
+            menu(owner, MenuCommand::Undo);
+            assert_eq!(stamp(), undone);
         }
-        FIXTURE.take();
-    });
+        assert!(std::fs::read(path).unwrap() == original);
+    }
+    FIXTURE.take();
 }

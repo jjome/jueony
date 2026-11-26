@@ -176,6 +176,17 @@ impl ModelSession {
         self.review.borrow().as_ref().is_some_and(|pending| pending.id == id)
     }
 
+    pub(crate) fn confirmed_subdivision_scope(
+        &self, id: usize,
+    ) -> Option<crate::agent_review::agent_cell_subdivision::SubdivisionScope> {
+        let slot = self.review.borrow();
+        let pending = slot.as_ref().filter(|pending| pending.id == id && pending.confirmed)?;
+        match &pending.review {
+            PendingDocumentEdit::Subdivision(review) => review.scope().cloned(),
+            _ => None,
+        }
+    }
+
     pub(crate) fn confirm_review(&self, id: usize) -> Option<Result<(), AgentToolPortError>> {
         let mut slot = self.review.borrow_mut();
         let pending = slot.as_mut().filter(|pending| pending.id == id)?;

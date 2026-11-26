@@ -27,7 +27,7 @@ pub(crate) mod blank_table;
 mod agent_table_join;
 pub(crate) use agent_table_join::{ApprovedJoinTables, JoinTablesContext, JoinTablesReview, JoinTablesTarget};
 #[path = "agent_cell_subdivision.rs"]
-mod agent_cell_subdivision;
+pub(crate) mod agent_cell_subdivision;
 #[path = "agent_page_hide.rs"]
 mod agent_page_hide;
 pub(crate) use agent_page_hide::PageHideTarget;

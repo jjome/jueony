@@ -6,7 +6,14 @@ pub(crate) struct SubdivisionCall {
     pub(crate) slot: usize,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct SubdivisionScope {
+    pub(crate) tab: u64,
+    pub(crate) workspace: Option<(std::path::PathBuf, Option<jueony_editor_native::workspaces::WorkspaceId>, u64)>,
+}
+
 pub(crate) struct SubdivisionTarget {
+    scope: Option<SubdivisionScope>,
     owner: SplitPrimaryTarget,
     caret: CellTextPosition,
     rows: u16,
@@ -23,10 +30,27 @@ impl SubdivisionTarget {
         if !matches!((rows, columns), (1, 2) | (2, 1) | (2, 2)) {
             return Err(AgentEditError::InvalidRange);
         }
+        Self::capture_dimensions(editor, target, page, rows, columns, None)
+    }
+
+    pub(crate) fn capture_horizontal_thirds(
+        editor: &Jueony, target: (DocumentVersion, CellTextPosition), page: u32, scope: SubdivisionScope,
+    ) -> Result<Self, AgentEditError> {
+        let target = Self::capture_dimensions(editor, target, page, 1, 3, Some(scope))?;
+        target.owner.verify_writable_source()?;
+        Ok(target)
+    }
+
+    fn capture_dimensions(
+        editor: &Jueony, target: (DocumentVersion, CellTextPosition), page: u32, rows: u16, columns: u16,
+        scope: Option<SubdivisionScope>,
+    ) -> Result<Self, AgentEditError> {
         let (version, caret) = target;
         let owner = SplitPrimaryTarget::seal(editor, version, page, caret.paragraph, DocumentFormat::Hwpx)?;
-        Ok(Self { owner, caret, rows, columns })
+        Ok(Self { owner, caret, rows, columns, scope })
     }
+
+    pub(crate) fn scope(&self) -> Option<&SubdivisionScope> { self.scope.as_ref() }
 
     pub(crate) fn verify(
         &self, editor: &Jueony, target: (DocumentVersion, CellTextPosition), page: u32,
@@ -34,7 +58,11 @@ impl SubdivisionTarget {
         if target.1 != self.caret {
             return Err(AgentEditError::ChangedContext);
         }
-        self.owner.verify(editor, target.0, page, Some(target.1.paragraph), DocumentFormat::Hwpx)
+        self.owner.verify(editor, target.0, page, Some(target.1.paragraph), DocumentFormat::Hwpx)?;
+        if self.scope.is_some() {
+            self.owner.verify_writable_source()?;
+        }
+        Ok(())
     }
 
     pub(crate) fn propose(
@@ -73,6 +101,7 @@ impl SubdivisionTarget {
 }
 
 impl SubdivisionReview {
+    pub(crate) fn scope(&self) -> Option<&SubdivisionScope> { self.0.scope() }
     pub(crate) fn approve(self) -> ApprovedSubdivision { ApprovedSubdivision(self.0) }
 }
 

@@ -529,7 +529,7 @@ impl WindowState {
         if !self.active_document_allows_cell_edit() {
             return Err("현재 문서의 편집 잠금을 확인하세요.".into());
         }
-        let (target, _) = self.preview.borrow().table_cell_size_target()
+        let target = self.preview.borrow().single_table_cell_target()
             .ok_or("일반 본문 표의 셀 하나를 선택하세요.")?;
         let choice = crate::story_dialog::edit_single_line(hwnd, "OpenAI 셀 글자 서식 제안",
             "굵게, 보통, 글자 크기(1–200pt 정수), 또는 글자색(#RRGGBB)을 입력하세요.", "");

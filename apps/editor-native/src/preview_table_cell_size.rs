@@ -636,7 +636,7 @@ impl Preview {
         }
     }
 
-    fn single_table_cell_target(&self) -> Option<TableCellTarget> {
+    pub(crate) fn single_table_cell_target(&self) -> Option<TableCellTarget> {
         let (path, location) = self.cell_view_location()?;
         let page = self.page()?.index;
         if !path.owners().is_empty() {

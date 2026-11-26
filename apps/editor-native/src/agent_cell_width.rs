@@ -22,9 +22,19 @@ pub(crate) struct CellWidthReview {
 pub(crate) struct ApprovedCellWidth(CellWidthReview);
 
 pub(super) fn sizes(editor: &Jueony, selection: Selection) -> Result<Grid, AgentEditError> {
+    simple_grid(editor, selection)?;
+    let Selection { version, cell, .. } = selection;
+    let mut result = [(PageLength(0), PageLength(0)); 4];
+    for ((row, column), size) in [(0, 0), (0, 1), (1, 0), (1, 1)].into_iter().zip(&mut result) {
+        *size = editor.table_cell_size(version, CellParagraph { row, column, ..cell }).map_err(document_error)?;
+    }
+    Ok(result)
+}
+
+pub(super) fn simple_grid(editor: &Jueony, selection: Selection) -> Result<jueony_editor_native::DocumentPage, AgentEditError> {
     let Selection { version, page, cell, .. } = selection;
     let layout = editor.page_layout(version, page..page.saturating_add(1)).map_err(document_error)?;
-    let [layout_page] = layout.pages.as_slice() else { return Err(AgentEditError::ProtectedRange) };
+    let Ok([layout_page]) = <[_; 1]>::try_from(layout.pages) else { return Err(AgentEditError::ProtectedRange) };
     let coordinates = [(0, 0), (0, 1), (1, 0), (1, 1)];
     if layout.total_pages != 1 || layout_page.tables.len() != 1 || !layout_page.merged_cells.is_empty()
         || layout_page.table_cells.len() != coordinates.len() || cell.paragraph != 0
@@ -34,11 +44,7 @@ pub(super) fn sizes(editor: &Jueony, selection: Selection) -> Result<Grid, Agent
     {
         return Err(AgentEditError::ProtectedRange);
     }
-    let mut result = [(PageLength(0), PageLength(0)); 4];
-    for ((row, column), size) in coordinates.into_iter().zip(&mut result) {
-        *size = editor.table_cell_size(version, CellParagraph { row, column, ..cell }).map_err(document_error)?;
-    }
-    Ok(result)
+    Ok(layout_page)
 }
 
 impl CellWidthReview {

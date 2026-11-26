@@ -4,6 +4,9 @@ use super::super::super::window_institution_policy_test::set_institutional_polic
 use jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL as MODEL;
 use serde_json::{Value, json};
 
+#[path = "../tests/support/cell_subdivision_fixture.rs"]
+mod fixture;
+
 const TOOL: &str = "set_simple_cell_bold";
 const PROMPT: &str = "로컬에서 확정한 셀 굵기 변경을 제안하세요.";
 
@@ -41,7 +44,17 @@ fn native_openai_a033_cell_bold_release_menu() {
                 version: parsed, range: CellTextRange { paragraph, bytes: 0..0 }, replacement,
             }).unwrap().version;
         }
+        let hwpx = editor.encode_document(parsed, DocumentFormat::Hwpx).unwrap();
+        let protected_hwpx = fixture::protect_first_cell(&hwpx);
+        let protected = editor.open_document(&protected_hwpx).unwrap();
+        let locked_hwpx = fixture::set_first_grid_flag(&hwpx, "tbl", "lock");
+        let locked = editor.open_document(&locked_hwpx).unwrap();
         for (case, format, ext) in [
+            ("apply-protected-neighbor", DocumentFormat::Hwpx, "hwpx"), ("apply-protected-neighbor", DocumentFormat::Hwp, "hwp"),
+            ("protected-target", DocumentFormat::Hwpx, "hwpx"), ("protected-target", DocumentFormat::Hwp, "hwp"),
+            ("locked-table", DocumentFormat::Hwpx, "hwpx"), ("locked-table", DocumentFormat::Hwp, "hwp"),
+            ("readonly", DocumentFormat::Hwpx, "hwpx"), ("readonly", DocumentFormat::Hwp, "hwp"),
+            ("tab", DocumentFormat::Hwp, "hwp"), ("coordinates", DocumentFormat::Hwp, "hwp"),
             ("deny", DocumentFormat::Hwpx, "hwpx"), ("policy", DocumentFormat::Hwpx, "hwpx"),
             ("coordinates", DocumentFormat::Hwpx, "hwpx"), ("color", DocumentFormat::Hwpx, "hwpx"),
             ("bold", DocumentFormat::Hwpx, "hwpx"), ("missing", DocumentFormat::Hwpx, "hwpx"), ("duplicate", DocumentFormat::Hwpx, "hwpx"),
@@ -55,11 +68,19 @@ fn native_openai_a033_cell_bold_release_menu() {
             ("decline-size", DocumentFormat::Hwpx, "hwpx"), ("decline-size", DocumentFormat::Hwp, "hwp"),
             ("decline-color", DocumentFormat::Hwpx, "hwpx"), ("decline-color", DocumentFormat::Hwp, "hwp"),
         ] {
-            let original = editor.encode_document(parsed, format).unwrap();
+            let has_protection = matches!(case, "apply-protected-neighbor" | "protected-target");
+            let original = match (case, format) {
+                ("locked-table", DocumentFormat::Hwpx) => locked_hwpx.clone(),
+                ("locked-table", _) => editor.encode_document(locked, format).unwrap(),
+                (_, DocumentFormat::Hwpx) if has_protection => protected_hwpx.clone(),
+                _ if has_protection => editor.encode_document(protected, format).unwrap(),
+                _ => editor.encode_document(parsed, format).unwrap(),
+            };
             let path = scratch.path().join(format!("{case}.{ext}"));
             std::fs::write(&path, &original).unwrap();
             assert!(state.create_document_tab(owner, Some(path.clone())));
-            window_tabs_test::click_table_cell(&window, 0, 0, false);
+            let column = u16::from(case == "apply-protected-neighbor");
+            window_tabs_test::click_table_cell(&window, 0, column, false);
             let command = MenuCommand::ModelCellBold;
             let (input, property, suffix) = match case {
                 "apply-size" | "reject-size" | "decline-size" | "stale" => ("9", CellCharacterFormat::FontSize(900), "9.00 pt"),
@@ -73,11 +94,34 @@ fn native_openai_a033_cell_bold_release_menu() {
             let invoke = || window_tabs_test::drive_single_line_dialog(&window, command, "OpenAI 셀 글자 서식 제안", Some(input), None);
             let stamp = || state.preview.borrow().page_with_version().unwrap().0;
             let before = stamp();
-            if case.starts_with("invalid-") {
+            if case == "readonly" {
+                let original_permissions = std::fs::metadata(&path).unwrap().permissions();
+                let mut readonly = original_permissions.clone();
+                readonly.set_readonly(true);
+                let (target, review, _) = state.preview.borrow().prepare_agent_cell_bold(Some(property)).unwrap();
+                std::fs::set_permissions(&path, readonly).unwrap();
                 invoke();
                 assert!(!state.model_session.has_request());
+                assert!(state.preview.borrow_mut().apply_agent_cell_bold(target, review).is_err());
+                std::fs::set_permissions(&path, original_permissions).unwrap();
+                menu(owner, MenuCommand::Undo);
                 assert_eq!(stamp(), before);
                 assert_eq!(std::fs::read(path).unwrap(), original);
+                println!("{ext}/{case}: refused");
+                continue;
+            }
+            if matches!(case, "protected-target" | "locked-table") || case.starts_with("invalid-") {
+                if state.preview.borrow().single_table_cell_target().is_some() {
+                    invoke();
+                } else {
+                    assert!(matches!(case, "protected-target" | "locked-table"));
+                    menu(owner, command);
+                }
+                assert!(!state.model_session.has_request());
+                menu(owner, MenuCommand::Undo);
+                assert_eq!(stamp(), before);
+                assert_eq!(std::fs::read(path).unwrap(), original);
+                println!("{ext}/{case}: refused");
                 continue;
             }
             if case == "deny" {
@@ -117,9 +161,16 @@ fn native_openai_a033_cell_bold_release_menu() {
                 window_tabs_test::click_table_cell(&window, 0, 1, false);
             }
             if case == "tab" {
-                let replacement = scratch.path().join("another-document.hwpx");
+                let (target, review, _) = state.preview.borrow().prepare_agent_cell_bold(Some(property)).unwrap();
+                let replacement = scratch.path().join(format!("another-document.{ext}"));
                 std::fs::write(&replacement, &original).unwrap();
-                assert!(state.create_document_tab(owner, Some(replacement)));
+                assert!(state.create_document_tab(owner, Some(replacement.clone())));
+                window_tabs_test::click_table_cell(&window, 0, 0, false);
+                let foreign = stamp();
+                assert!(state.preview.borrow().verify_agent_cell_bold(&target, &review).is_err());
+                assert!(state.preview.borrow_mut().apply_agent_cell_bold(target, review).is_err());
+                assert_eq!(stamp(), foreign);
+                assert_eq!(std::fs::read(replacement).unwrap(), original);
             }
             let active = stamp();
             release.send(()).unwrap();
@@ -140,6 +191,7 @@ fn native_openai_a033_cell_bold_release_menu() {
                 menu(owner, MenuCommand::Undo);
                 assert_eq!(stamp(), before);
                 assert_eq!(std::fs::read(path).unwrap(), original);
+                println!("{ext}/{case}: refused");
                 continue;
             }
             let apply = case.starts_with("apply");
@@ -160,18 +212,29 @@ fn native_openai_a033_cell_bold_release_menu() {
                 assert_eq!(stamp().revision, before.revision + 1);
                 let initial = editor.open_document(&original).unwrap();
                 let table = editor.tables(initial, anchor).unwrap()[0];
-                let cell = jueony_editor_native::CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+                let cell = jueony_editor_native::CellParagraph { table, row: 0, column, paragraph: 0 };
 
                 for phase in ["changed", "undo"] {
                     if phase == "undo" { menu(owner, MenuCommand::Undo); }
                     let output = scratch.path().join(format!("{case}-{phase}.{ext}"));
                     state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
                     let version = editor.open_file(output).unwrap();
+                    if has_protection {
+                        let protected_neighbor = CellParagraph { column: 0, ..cell };
+                        assert!(editor.set_cell_bold(version, protected_neighbor, true).is_err());
+                        let before = editor.page_layout(initial, 0..1).unwrap();
+                        let after = editor.page_layout(version, 0..1).unwrap();
+                        let retained_run = |page: &jueony_editor_native::DocumentPage| {
+                            page.text.iter().find(|run| run.text == "한🙂").unwrap().clone()
+                        };
+                        assert_eq!(retained_run(&after.pages[0]), retained_run(&before.pages[0]));
+                        assert_eq!(after.pages[0].table_cells, before.pages[0].table_cells);
+                    }
                     for row in 0..2 {
                         for column in 0..2 {
                             let target = jueony_editor_native::CellParagraph { row, column, ..cell };
                             for probe in [CellCharacterFormat::Bold(false), CellCharacterFormat::FontSize(0), CellCharacterFormat::TextColor([0; 3])] {
-                                let edited = row == 0 && column == 0 && phase == "changed"
+                                let edited = row == 0 && column == cell.column && phase == "changed"
                                     && std::mem::discriminant(&probe) == std::mem::discriminant(&property);
                                 let expected = if edited { Ok(property) } else { editor.cell_character_format(initial, target, probe) };
                                 assert_eq!(editor.cell_character_format(version, target, probe), expected);
@@ -191,6 +254,7 @@ fn native_openai_a033_cell_bold_release_menu() {
                 assert_eq!(stamp(), active);
             }
             assert!(std::fs::read(path).unwrap() == original);
+            println!("{ext}/{case}: verified");
         }
         FIXTURE.take();
     });

@@ -1,6 +1,6 @@
 use jueony_editor_native::{CellCharacterFormat, DocumentVersion, Jueony};
 
-use super::agent_cell_width::{Selection, sizes};
+use super::agent_cell_width::{Selection, simple_grid};
 use super::{AgentEditError, AgentReviewText, SplitPrimaryTarget, document_error, preflight_document, verify_copy};
 
 pub(crate) struct CellBoldReview {
@@ -17,7 +17,7 @@ impl CellBoldReview {
         editor: &Jueony, selection: Selection, requested: Option<CellCharacterFormat>,
     ) -> Result<(Self, AgentReviewText), AgentEditError> {
         let Selection { version, page, cell, format } = selection;
-        let original_sizes = sizes(editor, selection)?;
+        let original_grid = simple_grid(editor, selection)?;
         let original = editor.cell_character_format(version, cell, requested.unwrap_or(CellCharacterFormat::Bold(false)))
             .map_err(document_error)?;
         let value = requested.unwrap_or_else(|| CellCharacterFormat::Bold(original == CellCharacterFormat::Bold(false)));
@@ -25,10 +25,12 @@ impl CellBoldReview {
             return Err(AgentEditError::InvalidRange);
         }
         let owner = SplitPrimaryTarget::seal(editor, version, page, cell, format)?;
+        owner.verify_writable_source()?;
         preflight_document(editor, version, format, |copy, version| {
             let changed = copy.set_cell_character_format(version, cell, value).map_err(document_error)?;
+            let changed_grid = simple_grid(copy, Selection { version: changed, ..selection })?;
             if copy.cell_character_format(changed, cell, value).map_err(document_error)? != value
-                || sizes(copy, Selection { version: changed, ..selection })? != original_sizes
+                || changed_grid.tables != original_grid.tables || changed_grid.table_cells != original_grid.table_cells
             {
                 return Err(AgentEditError::PreflightReadback);
             }
@@ -59,17 +61,18 @@ impl CellBoldReview {
     pub(crate) fn is_bold_change(&self) -> bool { matches!(self.value, CellCharacterFormat::Bold(_)) }
 
     pub(crate) fn verify(&self, editor: &Jueony, selection: Selection) -> Result<(), AgentEditError> {
-        self.owner.verify(editor, selection.version, selection.page, Some(selection.cell), selection.format)
+        self.owner.verify(editor, selection.version, selection.page, Some(selection.cell), selection.format)?;
+        self.owner.verify_writable_source()
     }
 
     pub(crate) fn apply_after_confirmation(
         self, confirmed: bool, editor: &mut Jueony, selection: Selection,
     ) -> Result<DocumentVersion, AgentEditError> {
-        let Selection { version, page, cell, format } = selection;
+        let Selection { version, cell, .. } = selection;
         if !confirmed {
             return Ok(version);
         }
-        self.owner.verify(editor, version, page, Some(cell), format)?;
+        self.verify(editor, selection)?;
         editor.set_cell_character_format(version, cell, self.value).map_err(document_error)
     }
 }

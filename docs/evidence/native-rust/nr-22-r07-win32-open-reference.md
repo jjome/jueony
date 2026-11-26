@@ -12,3 +12,11 @@ Win32 연결 변경을 독립 `035377f54` 앱 소스에 적용하고 새 모듈�
 - Win32 타입 검사 로그 `build/nr22-r07-win32/editor-type.log` SHA-256 `746D64263E662573D6444427E9E33171C531DC523145C2DEFFC1A2B81D206F51`.
 
     cargo test --locked --offline -j 1 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --test reference_open_snapshot -- --test-threads=1
+
+## 1819 HWND·localhost 시험 후보
+
+기존 로컬 참고자료 하니스에 `native_local_linked_open_reference_sends_only_the_approved_dirty_revision`을 추가했다. 두 형식에서 활성 연결 파일의 저장값을 미저장 값으로 바꾸고 메뉴 1819의 실제 선택·검토를 구동한다. 성공 경로는 한 개의 승인된 본문 발췌와 정확한 좌표·UTF-8 범위만 localhost JSON에 있는지 대조한다. 다른 업무로 바뀐 승인, 다른 업무에서 저장본만 찾은 뒤 취소, 동의 도중 늦은 리비전 변경은 요청이 시작되지 않아야 한다. 디스크 원본 및 늦은 사용자 편집도 대조한다.
+
+기존 배포 캐시를 읽기 전용 참조하고 `035377f54` 호환 앱 독립 사본에 R07 연결 및 해당 시험을 넣어 라이브러리·앱 테스트를 Windows GNU `rustc --emit=metadata`로 확인했다. 라이브러리와 앱 양쪽에 `native-isolated-desktop-tests,model-loopback-tests`를 적용했다. 종료 코드 0, 앱 오류 0, 경고 42건. 로그 `build/nr22-r07-win32/editor-local-wire-type.log` SHA-256 `01D620EC4EFF1F298FBC495D7CDE2A3CBA8C1514E2DEFB738EEA4D12A7111AAD`. 새 링크와 HWND·localhost 실행은 보류했다.
+
+    cargo test --locked --offline -j 1 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --bin jueony-editor-native --features native-isolated-desktop-tests,model-loopback-tests native_local_linked_open_reference_sends_only_the_approved_dirty_revision -- --ignored --test-threads=1 --nocapture

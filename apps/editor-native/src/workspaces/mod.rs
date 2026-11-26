@@ -20,7 +20,7 @@ pub use model::{
     ChatMessage, ChatThread, MessageRole, ThreadId, Workspace, WorkspaceChange, WorkspaceCommand,
     WorkspaceError, WorkspaceId, WorkspaceState,
 };
-pub use store::{ImportedWorkspaceSummary, LegacyProfilePreview, WorkspaceStore, WorkspaceStoreError};
+pub use store::{ImportedWorkspaceSummary, LegacyProfilePreview, ProtectedOriginalSaveApproval, WorkspaceStore, WorkspaceStoreError};
 
 mod linked_original;
 pub use linked_original::{LinkedOriginal, OpenedLinkedOriginal};

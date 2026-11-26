@@ -548,14 +548,17 @@ fn exercise_case(format: DocumentFormat, extension: &str, expected_summary: &'st
         workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "합성 보호 원본 업무" }).unwrap();
         let owner = workspaces.state().active_workspace().unwrap();
         workspaces.set_work_root(owner, Some(&protected_root)).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "합성 인수 업무" }).unwrap();
+        let other = workspaces.state().active_workspace().unwrap();
         let root = workspaces.state().workspace(owner).unwrap().work_root().unwrap();
         let policy = WorkspaceMutations::for_workspace(root, &directory, owner).unwrap();
         assert!(!policy.directory_is_protected(&FolderRelativePath::root()).unwrap());
         let before_policy_denial = fs::read(&protected).unwrap();
+        let profile_path = directory.clone();
         BEFORE_ORIGINAL_PASSWORD_RESPONSE.set(Some(Box::new(move || {
-            let workspaces = WorkspaceStore::open(&directory).unwrap();
+            let workspaces = WorkspaceStore::open(&profile_path).unwrap();
             let root = workspaces.state().workspace(owner).unwrap().work_root().unwrap();
-            WorkspaceMutations::for_workspace(root, &directory, owner).unwrap()
+            WorkspaceMutations::for_workspace(root, &profile_path, owner).unwrap()
                 .protect_directory(&FolderRelativePath::root(), true).unwrap();
             eprintln!("protected-open stage=synthetic-workspace-write-denied-after-approval");
         })));
@@ -564,6 +567,45 @@ fn exercise_case(format: DocumentFormat, extension: &str, expected_summary: &'st
         assert!(BEFORE_ORIGINAL_PASSWORD_RESPONSE.take().is_none());
         assert!(policy.directory_is_protected(&FolderRelativePath::root()).unwrap());
         assert_state(&before_policy_denial);
+        run(vec![selection(), replacement("보호"), error("파일 잠금과 쓰기 권한을 확인하세요.")], None);
+        assert_state(&before_policy_denial);
+        policy.protect_directory(&FolderRelativePath::root(), false).unwrap();
+
+        for new_owner in [None, Some(other)] {
+            let profile_path = directory.clone();
+            let root_path = protected_root.clone();
+            BEFORE_ORIGINAL_PASSWORD_RESPONSE.set(Some(Box::new(move || {
+                let mut workspaces = WorkspaceStore::open(&profile_path).unwrap();
+                workspaces.set_work_root(owner, None).unwrap();
+                if let Some(new_owner) = new_owner {
+                    workspaces.set_work_root(new_owner, Some(&root_path)).unwrap();
+                }
+                eprintln!("protected-open stage=synthetic-owner-changed-after-approval");
+            })));
+            run(vec![selection(), replacement("보호"), approval(true), Step::Reauthenticate(PasswordAction::Correct),
+                error("원본과 업무 소유를 다시 확인하세요.")], None);
+            assert!(BEFORE_ORIGINAL_PASSWORD_RESPONSE.take().is_none());
+            assert_state(&before_policy_denial);
+            let mut workspaces = WorkspaceStore::open(&directory).unwrap();
+            if let Some(new_owner) = new_owner {
+                workspaces.set_work_root(new_owner, None).unwrap();
+            }
+            workspaces.set_work_root(owner, Some(&protected_root)).unwrap();
+        }
+
+        let profile_path = directory.clone();
+        let root_path = protected_root.clone();
+        BEFORE_ORIGINAL_PASSWORD_RESPONSE.set(Some(Box::new(move || {
+            let mut workspaces = WorkspaceStore::open(&profile_path).unwrap();
+            workspaces.set_work_root(owner, None).unwrap();
+            workspaces.set_work_root(owner, Some(&root_path)).unwrap();
+            workspaces.apply(WorkspaceCommand::CreateThread { workspace: other, title: "무관한 합성 채팅" }).unwrap();
+            eprintln!("protected-open stage=synthetic-same-owner-restored-after-approval");
+        })));
+        run(vec![selection(), replacement("보호"), approval(true), Step::Reauthenticate(PasswordAction::Correct)], None);
+        assert!(BEFORE_ORIGINAL_PASSWORD_RESPONSE.take().is_none());
+        assert_ne!(fs::read(&protected).unwrap(), before_policy_denial);
+        assert_encrypted_body("편집 𐐷 편집 𐐷편집 𐐷");
         assert_eq!(fs::read(displaced).unwrap(), cipher);
         command(hwnd, MenuCommand::Undo);
         assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "");

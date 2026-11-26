@@ -15,12 +15,23 @@ use super::{LinkedFileId, LinkedFileIdentity, LinkedReferenceFile};
 use super::model::{ThreadId, WorkspaceChange, WorkspaceCommand, WorkspaceError, WorkspaceId, WorkspaceState};
 
 use super::work_root::{OpenedWorkspaceFile, ResolvedWorkspaceDirectory, WorkspaceRoot, WorkspaceRootError};
+use super::mutation_service::{PreparedWorkspaceEdit, WorkspaceMutations, save_owner};
+use crate::FileError;
 
 const LEGACY_SCHEMA_VERSION: u32 = 1;
 const ACTIVITY_SCHEMA_VERSION: u32 = 2;
 const SNAPSHOT_FILE: &str = "workspaces.json";
 const LOCK_FILE: &str = "workspaces.lock";
 const MAX_SNAPSHOT_BYTES: usize = 4 * 1024 * 1024;
+
+/// Owner and existing-file policy validated before confirming a protected original save.
+pub struct ProtectedOriginalSaveApproval {
+    profile: PathBuf,
+    owner: WorkspaceId,
+    root: WorkspaceRoot,
+    canonical: PathBuf,
+    edit: PreparedWorkspaceEdit,
+}
 
 #[derive(Debug)]
 pub enum WorkspaceStoreError {
@@ -146,6 +157,54 @@ impl WorkspaceStore {
             return Err(WorkspaceStoreError::StaleState);
         }
         Ok(guard)
+    }
+
+    pub fn prepare_protected_original_save(
+        &mut self, canonical: &Path,
+    ) -> Result<Option<ProtectedOriginalSaveApproval>, FileError> {
+        let denied = |_| FileError::PermissionDenied;
+        let _guard = self.lock_for_write().map_err(denied)?;
+        self.refresh().map_err(denied)?;
+        let Some((owner, root, relative)) = self.protected_original_owner(canonical)? else {
+            return Ok(None);
+        };
+        let service = WorkspaceMutations::for_workspace(root, &self.directory, owner)
+            .map_err(|_| FileError::PermissionDenied)?;
+        let edit = service.prepare_edit(relative).map_err(|_| FileError::PermissionDenied)?;
+        Ok(Some(ProtectedOriginalSaveApproval {
+            profile: self.directory.clone(), owner, root: root.clone(), canonical: canonical.to_owned(), edit,
+        }))
+    }
+
+    pub fn commit_protected_original_save(
+        &mut self, canonical: &Path, approval: Option<ProtectedOriginalSaveApproval>,
+        save: impl FnOnce() -> Result<(), FileError>,
+    ) -> Result<(), FileError> {
+        let denied = |_| FileError::PermissionDenied;
+        // Keep the owner classification stable through the file write, independently
+        // of chat/activation revisions. commit_existing holds the mutation-policy lock.
+        let _guard = self.lock_for_write().map_err(denied)?;
+        self.refresh().map_err(denied)?;
+        match (approval, self.protected_original_owner(canonical)?) {
+            (None, None) => save(),
+            (Some(approval), Some((owner, root, _)))
+                if approval.owner == owner && &approval.root == root && approval.profile == self.directory
+                    && approval.canonical == canonical =>
+            {
+                WorkspaceMutations::for_workspace(root, &self.directory, owner)
+                    .and_then(|service| service.commit_existing(approval.edit, || Ok(save())))
+                    .map_err(|_| FileError::PermissionDenied)?
+            }
+            _ => Err(FileError::ExternalChange),
+        }
+    }
+
+    fn protected_original_owner(
+        &self, canonical: &Path,
+    ) -> Result<Option<(WorkspaceId, &WorkspaceRoot, FolderRelativePath)>, FileError> {
+        let roots = self.state.workspaces().iter()
+            .filter_map(|workspace| Some((workspace.id(), workspace.work_root()?)));
+        save_owner(canonical, roots).map_err(|_| FileError::PermissionDenied)
     }
 
     /// Canonical directory of the active profile store.

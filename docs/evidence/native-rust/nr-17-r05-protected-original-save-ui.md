@@ -10,3 +10,11 @@
 
 - `window::window_tabs_test::window_protected_open_test::native_protected_save_original_hwp`
 - `window::window_tabs_test::window_protected_open_test::native_protected_save_original_hwpx`
+
+## 승인 중 업무 소유·쓰기 보호 변경
+
+경로 확인창 전에 정규화된 원본 경로의 업무 소유자와 루트 신원을 확인하고, 소유자가 있으면 기존 `PreparedWorkspaceEdit`를 발급한다. 재인증 뒤 현재 소유·루트가 일치할 때만 기존 증표를 소비하며, 업무 저장소가 있으면 소유 조회와 게시 사이에 해당 저장소의 writer 잠금을 유지한다. 소유 없음이 유지되면 비업무 파일 저장을 허용한다.
+
+기존 `guard_workspace_activation`은 활성 업무와 업무 전체 revision에 묶여 있어 채팅 변경도 거절 조건이 된다. 보호 원본 승인에는 대신 파일·경로·루트 신원과 기존 쓰기 정책 증표를 사용한다. 중간에 루트가 분리됐다가 동일 업무·루트 신원과 정책으로 복귀한 이력은 기존 증표가 구분하지 않는다. 그 경우에는 저장을 허용한다. 업무 저장소 자체가 없을 때는 소유 없음 판정 직후 처음 생기는 저장소를 잠글 수 없다.
+
+라이브러리 표적 `workspaces::store::tests::protected_original_approval_rechecks_owner_and_permission_without_chat_revision`은 소유 없음 유지, 신규 소유, 분리·이관, 승인 전후 잠금, 같은 바인딩 복귀 및 채팅 갱신을 대조한다. 양형식 HWND 표적에는 원본 암호 바이트와 일반 탭·복구본의 보존 단언을 추가했다.

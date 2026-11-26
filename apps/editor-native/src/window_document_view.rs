@@ -18,6 +18,20 @@ thread_local! {
     pub(super) static PROTECTED_ORIGINAL_UNVERIFIED_RESPONSE: Cell<bool> = const { Cell::new(false) };
 }
 
+fn protected_original_error(error: FileError) -> &'static str {
+    match error {
+        FileError::Document(DocumentError::ProtectedDocument) =>
+            "보호 원본의 현재 암호를 확인할 수 없습니다.",
+        FileError::ExternalChange | FileError::NotFound =>
+            "선택한 보호 문서가 변경되었습니다. 원본과 업무 소유를 다시 확인하세요.",
+        FileError::PermissionDenied | FileError::WriteFailed =>
+            "보호 원본을 저장하지 못했습니다. 파일 잠금과 쓰기 권한을 확인하세요.",
+        FileError::OutcomeUnknown =>
+            "보호 원본의 저장 결과를 확인할 수 없습니다. 원본을 다시 열어 변경 내용을 확인하세요.",
+        _ => file_error_message(error),
+    }
+}
+
 pub(super) struct DocumentViewBinding {
     store: ViewPreferencesStore,
     snapshot: VersionedViewPreferences,
@@ -215,6 +229,20 @@ impl WindowState {
         let Some(display_path) = original.to_str() else {
             return show_file_error(hwnd, "보호 원본의 정확한 경로를 표시할 수 없습니다.");
         };
+        let check_path = || original.canonicalize().map_err(|_| FileError::ExternalChange);
+        let prepare = || {
+            let canonical = check_path()?;
+            let approval = match self.document_file_session().file_policy_directory()? {
+                Some(directory) => WorkspaceStore::open(&directory).map_err(|_| FileError::PermissionDenied)?
+                    .prepare_protected_original_save(&canonical)?,
+                None => None,
+            };
+            Ok((canonical, approval))
+        };
+        let (canonical, approval) = match prepare() {
+            Ok(prepared) => prepared,
+            Err(error) => return show_file_error(hwnd, protected_original_error(error)),
+        };
         let message: Vec<_> = format!("다음 보호 원본에 변경을 저장하시겠습니까? 기존 암호를 유지합니다.\n\n{display_path}")
             .encode_utf16().chain([0]).collect();
         if unsafe { MessageBoxW(Some(hwnd), PCWSTR(message.as_ptr()), w!("보호 원본 저장 확인"),
@@ -226,11 +254,17 @@ impl WindowState {
             Ok(None) => return,
             Err(_) => return show_file_error(hwnd, "보호 원본의 암호 재입력 창을 열 수 없습니다."),
         };
-        let result = self.document_file_session().with_file_policy(
-            &original, false,
-            || original.canonicalize().map_err(|_| FileError::ExternalChange),
-            |_, _| edit.save_original(revision, &password),
-        );
+        let result = (|| {
+            if check_path()? != canonical {
+                return Err(FileError::ExternalChange);
+            }
+            match self.document_file_session().file_policy_directory()? {
+                Some(directory) => WorkspaceStore::open(&directory).map_err(|_| FileError::PermissionDenied)?
+                    .commit_protected_original_save(&canonical, approval, || edit.save_original(revision, &password)),
+                None if approval.is_none() => edit.save_original(revision, &password),
+                None => Err(FileError::ExternalChange),
+            }
+        })();
         drop(password);
         #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
         let result = if result.is_ok() && PROTECTED_ORIGINAL_UNVERIFIED_RESPONSE.replace(false) {
@@ -241,17 +275,7 @@ impl WindowState {
         };
         match result {
             Ok(()) => self.set_notice(hwnd, "기존 암호를 유지하고 보호 원본을 저장했습니다."),
-            Err(error) => show_file_error(hwnd, match error {
-                FileError::Document(DocumentError::ProtectedDocument) =>
-                    "보호 원본의 현재 암호를 확인할 수 없습니다.",
-                FileError::ExternalChange | FileError::NotFound =>
-                    "선택한 보호 문서가 변경되었습니다. 원본을 다시 선택하세요.",
-                FileError::PermissionDenied | FileError::WriteFailed =>
-                    "보호 원본을 저장하지 못했습니다. 파일 잠금과 쓰기 권한을 확인하세요.",
-                FileError::OutcomeUnknown =>
-                    "보호 원본의 저장 결과를 확인할 수 없습니다. 원본을 다시 열어 변경 내용을 확인하세요.",
-                _ => file_error_message(error),
-            }),
+            Err(error) => show_file_error(hwnd, protected_original_error(error)),
         }
     }
 
@@ -521,28 +545,30 @@ impl DocumentFileSession<'_> {
         })
     }
 
+    fn file_policy_directory(&self) -> std::result::Result<Option<PathBuf>, FileError> {
+        if let Some(directory) = super::workspace_session_fixture() {
+            return Ok(Some(directory));
+        }
+        let profile = self.profile.borrow();
+        #[cfg(test)]
+        if profile.is_none() {
+            return Ok(None);
+        }
+        let denied = |_| FileError::PermissionDenied;
+        let profile = match profile.as_ref() {
+            Some(profile) => profile.with_area(ProfileArea::Workspaces),
+            None => ProfileDirectory::for_current_user(ProfileArea::Workspaces).map_err(denied)?,
+        };
+        profile.existing().map_err(denied)
+    }
+
     fn with_file_policy(
         &self, path: &Path, new_file: bool,
         existing_path: impl FnOnce() -> std::result::Result<PathBuf, FileError>,
         save: impl FnOnce(&Path, Option<(Option<PathBuf>, &Path, WorkspaceId)>) -> std::result::Result<(), FileError>,
     ) -> std::result::Result<(), FileError> {
         use jueony_editor_native::workspaces::{WorkspaceMutations, save_owner};
-        let denied = |_| FileError::PermissionDenied;
-        let directory = if let Some(directory) = super::workspace_session_fixture() {
-            Some(directory)
-        } else {
-            let profile = self.profile.borrow();
-            #[cfg(test)]
-            if profile.is_none() {
-                return save(path, None);
-            }
-            let profile = match profile.as_ref() {
-                Some(profile) => profile.with_area(ProfileArea::Workspaces),
-                None => ProfileDirectory::for_current_user(ProfileArea::Workspaces).map_err(denied)?,
-            };
-            profile.existing().map_err(denied)?
-        };
-        let Some(directory) = directory else { return save(path, None) };
+        let Some(directory) = self.file_policy_directory()? else { return save(path, None) };
         let store = WorkspaceStore::open(&directory).map_err(|_| FileError::PermissionDenied)?;
         let workspaces = store.state().workspaces();
         if !workspaces.iter().any(|workspace| workspace.work_root().is_some()) {

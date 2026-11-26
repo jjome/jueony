@@ -6,6 +6,65 @@ use super::*;
 use crate::workspaces::{MessageRole, ThreadId, WorkspaceId};
 
 #[test]
+fn protected_original_approval_rechecks_owner_and_permission_without_chat_revision() {
+    let scratch = tempfile::tempdir().unwrap();
+    let profile = scratch.path().join("profile");
+    let root_path = scratch.path().join("root");
+    fs::create_dir(&profile).unwrap();
+    fs::create_dir(&root_path).unwrap();
+    let path = root_path.join("protected.hwpx");
+    fs::write(&path, b"fixture bytes").unwrap();
+    let path = path.canonicalize().unwrap();
+    let mut store = WorkspaceStore::open(&profile).unwrap();
+    let mut concurrent = WorkspaceStore::open(&profile).unwrap();
+    let owner = create_workspace(&mut store, "Owner");
+    let other = create_workspace(&mut store, "Other");
+    let none = store.prepare_protected_original_save(&path).unwrap();
+    assert!(none.is_none());
+    store.commit_protected_original_save(&path, none, || Ok(())).unwrap();
+    store.set_work_root(owner, Some(&root_path)).unwrap();
+    assert_eq!(store.commit_protected_original_save(&path, None, || panic!("new owner")),
+        Err(FileError::ExternalChange));
+
+    for replacement in [None, Some(other)] {
+        let approved = store.prepare_protected_original_save(&path).unwrap();
+        assert!(approved.is_some());
+        store.set_work_root(owner, None).unwrap();
+        if let Some(replacement) = replacement {
+            store.set_work_root(replacement, Some(&root_path)).unwrap();
+        }
+        assert_eq!(store.commit_protected_original_save(&path, approved, || panic!("changed owner")),
+            Err(FileError::ExternalChange));
+        if let Some(replacement) = replacement {
+            store.set_work_root(replacement, None).unwrap();
+        }
+        store.set_work_root(owner, Some(&root_path)).unwrap();
+    }
+
+    let approved = store.prepare_protected_original_save(&path).unwrap();
+    let root = store.state().workspace(owner).unwrap().work_root().unwrap();
+    let service = WorkspaceMutations::for_workspace(root, &profile, owner).unwrap();
+    service.protect_directory(&FolderRelativePath::root(), true).unwrap();
+    assert_eq!(store.commit_protected_original_save(&path, approved, || panic!("late write lock")),
+        Err(FileError::PermissionDenied));
+    assert!(matches!(store.prepare_protected_original_save(&path), Err(FileError::PermissionDenied)));
+    let root = store.state().workspace(owner).unwrap().work_root().unwrap();
+    WorkspaceMutations::for_workspace(root, &profile, owner).unwrap()
+        .protect_directory(&FolderRelativePath::root(), false).unwrap();
+
+    let approved = store.prepare_protected_original_save(&path).unwrap();
+    store.set_work_root(owner, None).unwrap();
+    store.set_work_root(owner, Some(&root_path)).unwrap();
+    store.apply(WorkspaceCommand::CreateThread { workspace: other, title: "Unrelated chat" }).unwrap();
+    concurrent.refresh().unwrap();
+    store.commit_protected_original_save(&path, approved, || {
+        assert!(matches!(concurrent.set_work_root(owner, None), Err(WorkspaceStoreError::Busy)));
+        Ok(())
+    }).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"fixture bytes");
+}
+
+#[test]
 fn workspace_dialog_split_preserves_legacy_and_rejects_overwrites() {
     let scratch = tempfile::tempdir().unwrap();
     let path = scratch.path().join(SNAPSHOT_FILE);

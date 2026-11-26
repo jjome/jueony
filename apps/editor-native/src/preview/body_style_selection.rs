@@ -504,6 +504,40 @@ impl Preview {
         Ok(())
     }
 
+    fn check_body_style_alignment_target(&self) -> Result<(), DocumentError> {
+        self.check_body_style_target()?;
+        if self.has_body_span() || self.selected_bytes()?.is_some() {
+            return Err(DocumentError::Unsupported);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn plain_body_style_alignment(
+        &self, version: DocumentVersion, id: u8,
+    ) -> Result<(u16, jueony_editor_native::ParagraphAlignment), DocumentError> {
+        if self.version != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.check_body_style_alignment_target()?;
+        self.editor.plain_body_style_alignment(version, id)
+    }
+
+    pub(crate) fn set_plain_body_style_alignment(
+        &mut self, version: DocumentVersion, id: u8, shape: u16,
+        alignment: jueony_editor_native::ParagraphAlignment,
+    ) -> Result<bool, DocumentError> {
+        if self.version != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.check_body_style_alignment_target()?;
+        let next = self.editor.set_plain_body_style_alignment(version, id, shape, alignment)?;
+        if next == version {
+            return Ok(false);
+        }
+        self.refresh_formatted_body(next);
+        Ok(true)
+    }
+
     pub(crate) fn rename_body_style(&mut self, id: u8, name: &str) -> Result<(), DocumentError> {
         let version = self.editor.rename_paragraph_style(self.version, id, name)?;
         self.refresh_formatted_body(version);

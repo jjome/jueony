@@ -508,6 +508,18 @@ impl DocumentEngine for RhwpWrap {
         doc.move_paragraph_style(from, to).map_err(edit_error)
     }
 
+    fn plain_body_style_alignment(&self, document: &Document, id: u8) -> Result<(u16, ParagraphAlignment), DocumentError> {
+        document.plain_body_style_alignment(id)
+            .map(|(shape, alignment)| (shape, app_paragraph_alignment(alignment)))
+            .map_err(edit_error)
+    }
+
+    fn set_plain_body_style_alignment(
+        &self, document: &mut Document, id: u8, shape: u16, alignment: ParagraphAlignment,
+    ) -> Result<bool, DocumentError> {
+        document.set_plain_body_style_alignment(id, shape, engine_paragraph_alignment(alignment)).map_err(edit_error)
+    }
+
     fn rename_paragraph_style(&self, document: &mut Document, id: u8, name: &str) -> Result<bool, DocumentError> {
         document.rename_paragraph_style(id, name).map_err(edit_error)
     }

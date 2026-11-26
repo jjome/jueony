@@ -182,6 +182,19 @@ impl Host {
         self.editing.move_paragraph_style(doc, version, from, to)
     }
 
+    pub(crate) fn plain_body_style_alignment(
+        &self, version: DocumentVersion, id: u8,
+    ) -> Result<(u16, crate::ParagraphAlignment), DocumentError> {
+        self.editing.plain_body_style_alignment(self.current_document(version)?, id)
+    }
+
+    pub(crate) fn set_plain_body_style_alignment(
+        &mut self, version: DocumentVersion, id: u8, shape: u16, alignment: crate::ParagraphAlignment,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_plain_body_style_alignment(document, version, id, shape, alignment)
+    }
+
     pub(crate) fn rename_paragraph_style(
         &mut self, version: DocumentVersion, id: u8, name: &str,
     ) -> Result<DocumentVersion, DocumentError> {

@@ -248,6 +248,16 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn plain_body_style_alignment(&self, _: &Self::Document, _: u8) -> Result<(u16, ParagraphAlignment), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_plain_body_style_alignment(
+        &self, _: &mut Self::Document, _: u8, _: u16, _: ParagraphAlignment,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn rename_paragraph_style(&self, _: &mut Self::Document, _: u8, _: &str) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }

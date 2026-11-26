@@ -312,6 +312,18 @@ impl Jueony {
         self.host.move_paragraph_style(version, from, to)
     }
 
+    pub fn plain_body_style_alignment(
+        &self, version: DocumentVersion, id: u8,
+    ) -> Result<(u16, crate::ParagraphAlignment), DocumentError> {
+        self.host.plain_body_style_alignment(version, id)
+    }
+
+    pub fn set_plain_body_style_alignment(
+        &mut self, version: DocumentVersion, id: u8, shape: u16, alignment: crate::ParagraphAlignment,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_plain_body_style_alignment(version, id, shape, alignment)
+    }
+
     pub fn rename_paragraph_style(
         &mut self, version: DocumentVersion, id: u8, name: &str,
     ) -> Result<DocumentVersion, DocumentError> {

@@ -316,6 +316,71 @@ impl WindowState {
         Ok(Some(keys))
     }
 
+    pub(super) fn change_style_definition_alignment(&self, hwnd: HWND) {
+        use jueony_editor_native::ParagraphAlignment::{Center, Left, Right};
+
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let Some(scope) = self.capture_formatting_target(hwnd) else { return };
+        let open = || {
+            let (version, mut styles) = self.preview.borrow().stored_body_styles()
+                .map_err(|_| "문서의 문단 스타일을 확인할 수 없습니다.")?;
+            styles.retain(|(id, _)| *id != 0);
+            if styles.is_empty() {
+                return Err("정렬을 변경할 문단 스타일이 없습니다.");
+            }
+            let point = style_menu_position()?;
+            let choose = crate::preview::body_font_menu::choose_declaration;
+            let Some(id) = choose(hwnd, point.x, point.y, &styles, None)
+                .map_err(|_| "문단 스타일 메뉴를 열 수 없습니다.")? else { return Ok(None) };
+            let name = &styles.iter().find(|(candidate, _)| *candidate == id)
+                .ok_or("선택한 문단 스타일을 찾을 수 없습니다.")?.1;
+            let (shape, current) = {
+                let preview = self.preview.borrow();
+                if !self.formatting_target_matches(&preview, &scope) {
+                    return Err("서식을 열었을 때의 대상이 변경되었습니다.");
+                }
+                preview.plain_body_style_alignment(version, id)
+                    .map_err(|_| "이 문단 스타일의 정의를 변경할 수 없습니다.")?
+            };
+            let alignments = [Left, Center, Right];
+            let options = alignments.iter().enumerate()
+                .map(|(index, alignment)| (index as u8, style_alignment_label(*alignment).to_owned()))
+                .collect::<Vec<_>>();
+            let current_item = alignments.iter().position(|alignment| *alignment == current)
+                .map(|index| index as u16);
+            let Some(choice) = choose(hwnd, point.x, point.y, &options, current_item)
+                .map_err(|_| "정렬 메뉴를 열 수 없습니다.")? else { return Ok(None) };
+            let alignment = alignments[usize::from(choice)];
+            if alignment == current {
+                return Ok(None);
+            }
+            let label = |alignment| format!("{name} (#{id}) · {}", style_alignment_label(alignment));
+            let approved = crate::model_dialog::confirm_style_alignment(hwnd, &label(current), &label(alignment))
+                .map_err(|_| "정렬 변경 확인 창을 열 수 없습니다.")?;
+            Ok(approved.then_some((version, id, shape, alignment)))
+        };
+        self.file_prompt.set(true);
+        let chosen = open();
+        self.file_prompt.set(false);
+        let (version, id, shape, alignment) = match chosen {
+            Ok(Some(edit)) => edit,
+            Ok(None) => return,
+            Err(message) => return self.set_notice(hwnd, message),
+        };
+        if self.tsf_is_composing() {
+            return;
+        }
+        self.run_formatting_edit(hwnd, scope, |preview| {
+            match preview.set_plain_body_style_alignment(version, id, shape, alignment) {
+                Ok(true) => preview.show_notice("문단 스타일 정의의 정렬을 변경했습니다."),
+                Ok(false) => {}
+                Err(_) => preview.show_notice("문서의 기존 배치를 보존할 수 없어 정렬을 변경하지 않았습니다."),
+            }
+        });
+    }
+
     pub(super) fn rename_body_style(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
@@ -655,6 +720,18 @@ fn style_gallery_text(
         text.push_str("번호 선언은 미리보기에서만 표시됩니다.\r\n");
     }
     text
+}
+
+fn style_alignment_label(alignment: jueony_editor_native::ParagraphAlignment) -> &'static str {
+    use jueony_editor_native::ParagraphAlignment::*;
+    match alignment {
+        Justify => "양쪽",
+        Left => "왼쪽",
+        Center => "가운데",
+        Right => "오른쪽",
+        Distribute => "배분",
+        Split => "나눔",
+    }
 }
 
 const IMPORT_PATH_TITLE: &str = "스타일 원본 문서";

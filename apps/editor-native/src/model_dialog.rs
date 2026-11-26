@@ -45,6 +45,8 @@ const EDIT_AFTER: u16 = 109;
 const COMPARISON_TARGET: u16 = 110;
 const LOCAL_PORT: u16 = 111;
 const PASSWORD_CONFIRMATION: u16 = 112;
+const COPY_PASSWORD: u16 = 113;
+const OPEN_PASSWORD: u16 = 114;
 const MAX_COPY_PASSWORD_UNITS: usize = 256;
 const ACTION: u16 = IDOK.0 as u16;
 const CANCEL: u16 = IDCANCEL.0 as u16;
@@ -709,7 +711,7 @@ unsafe extern "system" fn dialog_proc(
             state.comparison_target.set(Some(index));
         }
         Stage::Response { .. } => return 0,
-        Stage::OpenPassword => match read_document_password(window, KEY) {
+        Stage::OpenPassword => match read_document_password(window, OPEN_PASSWORD) {
             Ok(password) => *state.open_password.borrow_mut() = Some(password),
             Err(error) => {
                 show_input_failure(window, state, error);
@@ -857,9 +859,9 @@ fn initialize(window: HWND, stage: Stage<'_>) -> Result<(), ModelDialogError> {
             verify_display(window, DISPLAY_MODEL, MAX_MODEL_UNITS, model)?;
             verify_display(window, DISPLAY_TEXT, MAX_RESPONSE_UNITS, text)?;
         }
-        Stage::OpenPassword => limit(window, KEY, MAX_COPY_PASSWORD_UNITS + 1),
+        Stage::OpenPassword => limit(window, OPEN_PASSWORD, MAX_COPY_PASSWORD_UNITS + 1),
         Stage::CopyPassword => {
-            limit(window, KEY, MAX_COPY_PASSWORD_UNITS + 1);
+            limit(window, COPY_PASSWORD, MAX_COPY_PASSWORD_UNITS + 1);
             limit(window, PASSWORD_CONFIRMATION, MAX_COPY_PASSWORD_UNITS + 1);
         }
     }
@@ -1022,7 +1024,7 @@ fn read_document_password(window: HWND, id: u16) -> Result<Zeroizing<Vec<u8>>, I
 }
 
 fn read_copy_passwords(window: HWND) -> Result<[Zeroizing<Vec<u8>>; 2], InputFailure> {
-    let password = read_document_password(window, KEY)?;
+    let password = read_document_password(window, COPY_PASSWORD)?;
     let confirmation = read_document_password(window, PASSWORD_CONFIRMATION)?;
     if *password != *confirmation {
         return Err(InputFailure::Field(PASSWORD_CONFIRMATION, "두 암호가 일치해야 합니다."));
@@ -1049,7 +1051,7 @@ fn limit(window: HWND, id: u16, maximum: usize) {
 }
 
 fn clear_key(window: HWND) {
-    for id in [KEY, PASSWORD_CONFIRMATION] {
+    for id in [KEY, COPY_PASSWORD, PASSWORD_CONFIRMATION, OPEN_PASSWORD] {
         if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(id)) } {
             let _ = unsafe { SetDlgItemTextW(window, i32::from(id), w!("")) };
             unsafe { SendMessageW(control, EM_EMPTYUNDOBUFFER, None, None) };
@@ -1098,7 +1100,7 @@ const OPEN_PASSWORD_CONTROLS: [Control; 6] = [
     control(CANCEL, BUTTON, [296, 77, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
     control(LABEL, STATIC, [12, 11, 354, 12], 0, "암호를 입력하면 문서 형식과 페이지 수만 표시합니다."),
     control(LABEL, STATIC, [12, 31, 354, 11], 0, "문서 암호"),
-    control(KEY, EDIT, [12, 45, 354, 14], SINGLE_LINE | ES_PASSWORD as u32, ""),
+    control(OPEN_PASSWORD, EDIT, [12, 45, 354, 14], SINGLE_LINE | ES_PASSWORD as u32, ""),
     control(INPUT_ERROR, STATIC, [12, 62, 354, 11], 0, ""),
     control(ACTION, BUTTON, [218, 77, 70, 15], WS_TABSTOP.0, "확인"),
 ];
@@ -1106,7 +1108,7 @@ const OPEN_PASSWORD_CONTROLS: [Control; 6] = [
 const COPY_PASSWORD_CONTROLS: [Control; 7] = [
     control(CANCEL, BUTTON, [296, 96, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
     control(LABEL, STATIC, [12, 12, 354, 11], 0, "사본 암호"),
-    control(KEY, EDIT, [12, 25, 354, 14], SINGLE_LINE | ES_PASSWORD as u32, ""),
+    control(COPY_PASSWORD, EDIT, [12, 25, 354, 14], SINGLE_LINE | ES_PASSWORD as u32, ""),
     control(LABEL, STATIC, [12, 46, 354, 11], 0, "암호 확인"),
     control(PASSWORD_CONFIRMATION, EDIT, [12, 59, 354, 14], SINGLE_LINE | ES_PASSWORD as u32, ""),
     control(INPUT_ERROR, STATIC, [12, 78, 354, 12], 0, ""),
@@ -1262,4 +1264,15 @@ fn append_dword(units: &mut Vec<u16>, value: u32) {
 fn append_string(units: &mut Vec<u16>, value: &str) {
     units.extend(value.encode_utf16());
     units.push(0);
+}
+
+#[cfg(test)]
+#[test]
+fn protected_open_input_has_its_own_empty_masked_control() {
+    let password = OPEN_PASSWORD_CONTROLS.iter().find(|control| control.id == OPEN_PASSWORD).unwrap();
+    assert!(password.text.is_empty());
+    assert_ne!(password.style & ES_PASSWORD as u32, 0);
+    assert!(OPEN_PASSWORD_CONTROLS.iter().all(|control| ![KEY, COPY_PASSWORD, PASSWORD_CONFIRMATION].contains(&control.id)));
+    assert!(INPUT_CONTROLS.iter().all(|control| control.id != OPEN_PASSWORD));
+    assert!(COPY_PASSWORD_CONTROLS.iter().all(|control| control.id != OPEN_PASSWORD));
 }

@@ -81,10 +81,7 @@ pub struct ProtectedFileOpen(FileBinding);
 
 #[cfg(windows)]
 impl ProtectedFileOpen {
-    pub(crate) fn prepare(path: PathBuf) -> Result<Option<Self>, FileError> {
-        let (source, bytes) = FileBinding::open_existing(path)?;
-        Ok(rhwp_wrap::is_password_protected(&bytes).then_some(Self(source)))
-    }
+    pub(crate) fn from_bound(source: FileBinding) -> Self { Self(source) }
 
     /// Authenticates the same file selected before the password prompt.
     pub fn authenticate(self, password: &[u8]) -> Result<ProtectedFileReadSession, FileError> {

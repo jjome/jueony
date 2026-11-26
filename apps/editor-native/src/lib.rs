@@ -74,6 +74,8 @@ pub use file_storage::{FileError, PdfReceipt, SaveReceipt};
 #[cfg(windows)]
 pub use file_storage::{PasswordCopyError, ProtectedFileOpen, ProtectedFileReadSession};
 #[cfg(windows)]
+pub use host::{PreparedFileOpen, PreparedPlainFile};
+#[cfg(windows)]
 #[doc(hidden)]
 pub use file_storage::pdf_file::write_new_pdf;
 pub use rhwp_wrap::PageHideFlags;

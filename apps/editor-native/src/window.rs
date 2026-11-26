@@ -4705,11 +4705,15 @@ impl WindowState {
             Ok(None) => return,
             Err(error) => return show_file_error(hwnd, &error.to_string()),
         };
-        let protected = self.preview.borrow().prepare_protected_file_open(path.clone());
-        match protected {
-            Ok(Some(selected)) => self.show_protected_file_metadata(hwnd, selected),
-            Ok(None) if self.confirm_document_change(hwnd) => self.open_document_path(hwnd, path),
-            Ok(None) => {}
+        use jueony_editor_native::PreparedFileOpen;
+        let prepared = self.preview.borrow().prepare_file_open(path);
+        match prepared {
+            Ok(PreparedFileOpen::Protected(selected)) => self.show_protected_file_metadata(hwnd, selected),
+            Ok(PreparedFileOpen::Plain(selected)) if self.confirm_document_change(hwnd) => {
+                let result = self.document_file_session().attach_prepared_file(selected, self.document_viewport(hwnd));
+                self.finish_open_document(hwnd, result);
+            }
+            Ok(PreparedFileOpen::Plain(_)) => {}
             Err(error) => show_file_error(hwnd, file_error_message(error)),
         }
     }
@@ -6914,7 +6918,12 @@ impl WindowState {
     }
 
     fn open_document_path(&self, hwnd: HWND, path: PathBuf) {
-        match self.document_file_session().open(path, self.document_viewport(hwnd)) {
+        let result = self.document_file_session().open(path, self.document_viewport(hwnd));
+        self.finish_open_document(hwnd, result);
+    }
+
+    fn finish_open_document(&self, hwnd: HWND, result: std::result::Result<(), FileError>) {
+        match result {
             Ok(()) => {
                 self.stamp_png_tab_scope();
                 self.sync_active_tsf(&mut self.preview.borrow_mut());

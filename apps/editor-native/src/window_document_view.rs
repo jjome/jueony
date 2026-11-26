@@ -338,6 +338,15 @@ impl DocumentFileSession<'_> {
         Ok(())
     }
 
+    pub(super) fn attach_prepared_file(
+        &self, prepared: jueony_editor_native::PreparedPlainFile, viewport: Option<(f32, f32)>,
+    ) -> std::result::Result<(), FileError> {
+        self.persist_view();
+        self.preview.borrow_mut().attach_prepared_file(prepared)?;
+        self.replace_view(true, viewport);
+        Ok(())
+    }
+
     pub(super) fn save_dialog_format(&self, new_path: bool) -> Option<DocumentFormat> {
         let preview = self.preview.borrow();
         (new_path || preview.file_path().is_none()).then(|| preview.preferred_format())

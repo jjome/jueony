@@ -72,13 +72,21 @@ fn password_copy(extension: &str) {
     }
     assert!(matches!(editor.open_protected_file(source.clone(), &*password),
         Err(FileError::Document(DocumentError::InvalidDocument))));
-    assert!(editor.prepare_protected_file_open(source.clone()).unwrap().is_none());
-    let cancelled = editor.prepare_protected_file_open(copy.clone()).unwrap().unwrap();
+    use jueony_editor_native::PreparedFileOpen;
+    let PreparedFileOpen::Plain(plain) = editor.prepare_file_open(source.clone()).unwrap() else { panic!("plain selection") };
+    let mut independent = open();
+    let parsed = independent.attach_prepared_file(plain).unwrap();
+    assert_eq!(independent.paragraph(parsed, BODY).unwrap(), "");
+    let prepare_protected = |path| match editor.prepare_file_open(path).unwrap() {
+        PreparedFileOpen::Protected(ticket) => ticket,
+        PreparedFileOpen::Plain(_) => panic!("protected selection"),
+    };
+    let cancelled = prepare_protected(copy.clone());
     drop(cancelled);
-    let rejected = editor.prepare_protected_file_open(copy.clone()).unwrap().unwrap();
+    let rejected = prepare_protected(copy.clone());
     assert!(matches!(rejected.authenticate(&[b'b'; 16]),
         Err(FileError::Document(DocumentError::ProtectedDocument))));
-    let locked = editor.prepare_protected_file_open(copy.clone()).unwrap().unwrap()
+    let locked = prepare_protected(copy.clone())
         .authenticate(&*password).unwrap();
     assert_eq!(locked.path(), copy);
     assert_eq!(locked.format(), format);
@@ -104,7 +112,7 @@ fn password_copy(extension: &str) {
     assert_eq!(editor.paragraph(undone, BODY).unwrap(), "");
     assert_eq!(editor.save_document(undone).unwrap().path, source);
 
-    let before_swap = editor.prepare_protected_file_open(copy.clone()).unwrap().unwrap();
+    let PreparedFileOpen::Protected(before_swap) = editor.prepare_file_open(copy.clone()).unwrap() else { panic!("protected selection") };
     let displaced = directory.path().join(format!("displaced.{extension}"));
     fs::rename(&copy, &displaced).unwrap();
     fs::copy(&displaced, &copy).unwrap();

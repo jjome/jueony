@@ -56,7 +56,7 @@ pub(crate) fn with_copy_password_driver<T>(owner: HWND, mismatch: bool, invoke: 
         let mut second = Zeroizing::new(*first);
         if mismatch { second[0] = u16::from(b'b'); }
         unsafe {
-            let _ = SetDlgItemTextW(popup, i32::from(KEY), PCWSTR(first.as_ptr()));
+            let _ = SetDlgItemTextW(popup, i32::from(COPY_PASSWORD), PCWSTR(first.as_ptr()));
             let _ = SetDlgItemTextW(popup, i32::from(PASSWORD_CONFIRMATION), PCWSTR(second.as_ptr()));
             SendMessageW(popup, WM_COMMAND, Some(WPARAM(usize::from(ACTION))), None);
         }

@@ -5446,10 +5446,14 @@ impl Preview {
         self.editor.view_source(self.version)
     }
 
-    pub(crate) fn prepare_protected_file_open(
-        &self, path: PathBuf,
-    ) -> Result<Option<jueony_editor_native::ProtectedFileOpen>, FileError> {
-        self.editor.prepare_protected_file_open(path)
+    pub(crate) fn prepare_file_open(&self, path: PathBuf) -> Result<jueony_editor_native::PreparedFileOpen, FileError> {
+        self.editor.prepare_file_open(path)
+    }
+
+    pub(crate) fn attach_prepared_file(&mut self, prepared: jueony_editor_native::PreparedPlainFile) -> Result<(), FileError> {
+        let path = prepared.path().to_owned();
+        let version = self.editor.attach_prepared_file(prepared)?;
+        self.activate_open_file(version, path)
     }
 
     pub(crate) fn write_password_copy(
@@ -5514,6 +5518,10 @@ impl Preview {
 
     pub fn open_file(&mut self, path: PathBuf) -> Result<(), FileError> {
         let version = self.editor.open_file(path.clone())?;
+        self.activate_open_file(version, path)
+    }
+
+    fn activate_open_file(&mut self, version: DocumentVersion, path: PathBuf) -> Result<(), FileError> {
         self.activate_document(version).map_err(FileError::Document)?;
         self.bind_workspace_edit_policy(version, &path);
         self.saved_version = Some(version);

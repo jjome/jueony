@@ -25,6 +25,23 @@ use crate::note_editing::{BodyNoteAddress, BodyNoteCreationReceipt, BodyNoteEdit
 
 type EngineDocument = OpenDocument<<RhwpWrap as DocumentEngine>::Document, <RhwpWrap as DocumentEngine>::Checkpoint>;
 
+#[cfg(windows)]
+pub enum PreparedFileOpen {
+    Plain(PreparedPlainFile),
+    Protected(crate::ProtectedFileOpen),
+}
+
+#[cfg(windows)]
+pub struct PreparedPlainFile {
+    file: FileBinding,
+    document: rhwp_wrap::Document,
+}
+
+#[cfg(windows)]
+impl PreparedPlainFile {
+    pub fn path(&self) -> &std::path::Path { self.file.path() }
+}
+
 pub(crate) struct Host {
     editing: Editing<RhwpWrap>,
     documents: HashMap<DocumentId, EngineDocument>,
@@ -359,6 +376,26 @@ impl Host {
 
     pub(crate) fn open_document(&mut self, bytes: &[u8]) -> Result<DocumentVersion, DocumentError> {
         self.register(|editing, id| editing.open(id, bytes))
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn prepare_file_open(&self, path: PathBuf) -> Result<PreparedFileOpen, FileError> {
+        let (file, bytes) = FileBinding::open_existing(path)?;
+        match RhwpWrap.open(&bytes) {
+            Ok(document) => Ok(PreparedFileOpen::Plain(PreparedPlainFile { file, document })),
+            Err(DocumentError::ProtectedDocument) if rhwp_wrap::is_password_protected(&bytes) =>
+                Ok(PreparedFileOpen::Protected(crate::ProtectedFileOpen::from_bound(file))),
+            Err(error) => Err(FileError::Document(error)),
+        }
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn attach_prepared_file(&mut self, prepared: PreparedPlainFile) -> Result<DocumentVersion, FileError> {
+        let PreparedPlainFile { file, document } = prepared;
+        let _source = file.hold_verified_source()?;
+        let version = self.register(|editing, id| editing.create_from(id, document)).map_err(FileError::Document)?;
+        self.files.insert(version.document, file);
+        Ok(version)
     }
 
     pub(crate) fn open_file(&mut self, path: PathBuf) -> Result<DocumentVersion, FileError> {

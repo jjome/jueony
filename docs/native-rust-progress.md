@@ -2,9 +2,9 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**전체 구현 완료율 70.3%** · 기능별 실행 작업 완료 173/246 · 부분 65
+**전체 구현 완료율 70.3%** · 기능별 실행 작업 완료 173/246 · 부분 66
 
-검증 83/246 · 부분 154 · Agent 70/121 · 부분 20
+검증 83/246 · 부분 155 · Agent 70/121 · 부분 20
 
 **다음 착수 가능** [NR-04](#nr-04) · [NR-05](#nr-05)
 
@@ -33,7 +33,7 @@
 | [머리말·각주·필드·책갈피](#머리말각주필드책갈피) | 11 | 9/9 | 4/9 · 부분 5 | 6/8 · 부분 2 | [NR-14](#nr-14) |
 | [그림·도형·글상자·수식·개체](#그림도형글상자수식개체) | 18 | 1/1 | 0/1 · 부분 1 | — | [NR-15](#nr-15) |
 | [화면·메뉴·작업 창·단축키](#화면메뉴작업-창단축키) | 30 | 5/11 · 부분 4 | 4/11 · 부분 5 | 0/1 · 부분 1 | [NR-16](#nr-16) |
-| [상태 저장·환경·선택 복원](#상태-저장환경선택-복원) | 33 | 12/21 · 부분 8 | 11/21 · 부분 9 | 0/1 | [NR-17](#nr-17) |
+| [상태 저장·환경·선택 복원](#상태-저장환경선택-복원) | 33 | 12/21 · 부분 9 | 11/21 · 부분 10 | 0/1 | [NR-17](#nr-17) |
 | [보안·개인정보·검토·메모](#보안개인정보검토메모) | 11 | 1/1 | 1/1 | — | — |
 | [출력·변환·교정·외부 도구](#출력변환교정외부-도구) | 23 | 3/3 | 2/3 · 부분 1 | — | [NR-19](#nr-19) |
 | [모듈·실행 기반·배포·최종 검수](#모듈실행-기반배포최종-검수) | 0 | 5/25 · 부분 20 | 4/25 · 부분 20 | — | [NR-01](#nr-01) |
@@ -600,7 +600,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 | [N014](<features/13-state-and-preferences.md#n014>) 글상자 내부 커서·선택 복원 | [NR-18](#nr-18) · [NR-17](#nr-17) · [NR-26](#nr-26) | ◐ 진행 | ◐ 부분 | — | [실제 타이머의 세 번째 쪽 복구](evidence/native-rust/nr-18-g091-ae515396-worker-layout.md) · [저장된 HWP·HWPX 글상자의 빈 마지막 문단 캐럿 창 재생성 복원](evidence/native-rust/nr-18-n014-empty-textbox-paragraph-beea6271c.md) · [글상자 둘째 문단의 이모지 포함 방향 있는 선택 재열기](evidence/native-rust/nr-18-n014-directed-last-paragraph-26d2a88f6.md) · [글상자 두 문단 사이 선택 복원에 필요한 Win32 정규 입력 경계](evidence/native-rust/nr-18-n014-cross-paragraph-audit-503843d06.md) · [두 문단 읽기 전용 보기 1838의 양방향 선택과 양형식 창 재열기](evidence/native-rust/nr-18-n014-two-paragraph-view-ef11aee9b.md) · [중첩 글상자 그룹의 공개 렌더 주소·자식 경로 한계](evidence/native-rust/nr-18-n014-group-owner-audit-412550c2d.md) · [유일 글상자와 선의 양형식 그룹 대조 및 HWPX 위치 변경 경계](evidence/native-rust/nr-18-n014-explicit-group-probe-164a114f6.md) |
 | [N015](<features/13-state-and-preferences.md#n015>) 다중 개체·그룹 선택 복원 | [NR-18](#nr-18) · [NR-17](#nr-17) · [NR-26](#nr-26) | ◐ 진행 | ◐ 부분 | — | [세 개 후보의 한계와 스키마 호환 설계](evidence/native-rust/nr-18-n015-three-rectangle-aafb3a02.md) · [실제 임시 파일의 이름 변경 추적](evidence/native-rust/nr-26-b3d52ebc-movefile-first-publish.md) · [정규 설치의 게시 Win32 5](evidence/native-rust/nr-26-b3d52ebc-installed-publication-diagnostics.md) · [두 사각형 순서와 원자 저장](evidence/native-rust/nr-18-n015-rectangle-pair-66acd6b5.md) |
 | [N016](<features/13-state-and-preferences.md#n016>) 미주·나머지 특수 영역 선택 복원 | [NR-18](#nr-18) · [NR-17](#nr-17) · [NR-26](#nr-26) | ◐ 진행 | ◐ 부분 | — | [누름틀을 포함한 최초 이름 변경의 Win32 5](evidence/native-rust/nr-26-b3d52ebc-movefile-first-publish.md#n016-누름틀-역방향-선택-교차-확인) · [정규 설치 오류 안내와 복원 실패](evidence/native-rust/nr-26-5583959d-installed-docx-n016.md) · [작업트리 대조](evidence/native-rust/nr-26-n016-publish-worktree-control.md) · [HWP 읽기](evidence/native-rust/nr-18-n016-installed-hwp-seeded-read-26b3b61d.md) · [HWPX 읽기](evidence/native-rust/nr-18-n016-installed-seeded-read-26b3b61d.md) · [같은 문자의 셀 미주 HWP·HWPX 재열기와 공개 좌표 소유 한계](evidence/native-rust/nr-18-n016-cell-endnote-owner-79428ce9.md) |
-| [N017](<features/13-state-and-preferences.md#n017>) 전체 환경의 한글 기본값·저장 수명 실측 | [NR-18](#nr-18) | ☐ 계획 | ☐ 미검증 | — | — |
+| [N017](<features/13-state-and-preferences.md#n017>) 전체 환경의 한글 기본값·저장 수명 실측 | [NR-18](#nr-18) | ◐ 진행 | ◐ 부분 | — | [8개 환경 키 네이티브 대응 및 새 통합 검사 대기](evidence/native-rust/n017-native-defaults-lifetime.md) · [격리 HWP/HWPX 새 문서 기본값과 기존 편집·복구 분리](evidence/native-rust/nr-18-new-document-defaults.md) · [별도 Win32 프로세스의 보기 설정 재시작](evidence/native-rust/nr-18-g111-native-view-restart.md) · [대표 글꼴과 오래된 설정 거절](evidence/native-rust/nr-18-g116-representative-fonts.md) |
 | [N018](<features/13-state-and-preferences.md#n018>) undo/redo 이력의 재실행 지속 정책 | [NR-18](#nr-18) | ◐ 진행 | ◐ 부분 | — | [재시작 시 이전 편집 이력·승인 거절](evidence/native-rust/nr-17-n018-history-session-lifetime.md) |
 
 ### 보안·개인정보·검토·메모

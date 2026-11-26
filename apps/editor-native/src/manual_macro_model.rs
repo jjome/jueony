@@ -86,6 +86,7 @@ enum Step {
     SetSectionColumns { slot: u8 },
     SetMasterPosition { slot: u8 },
     ReplaceMasterLine { slot: u8 },
+    DeleteMasterLine { slot: u8 },
 }
 
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
@@ -114,7 +115,7 @@ impl PreparedManualRequest {
     ) -> Result<Self, ManualModelError> {
         let recipe = store.load_recording(context.workspace, name).map_err(ManualModelError::Store)?
             .ok_or(ManualModelError::ChangedContext)?;
-        if recipe.manual_exchange_label().is_none() && !matches!(recipe.commands.as_slice(), [Command::InsertSimpleTableRow(_) | Command::InsertSimpleTableColumn(_) | Command::DeleteEmptyTableRow(_) | Command::DeleteEmptyTableColumn(_) | Command::ReplaceCellParagraph(_) | Command::SetCellBold(_) | Command::SetTableRowBreak(_) | Command::EnableTableHeadingRepeat(_) | Command::ResizeInlinePng(_) | Command::ResizeRectangleAxis(_) | Command::SetSectionPageSetup(_) | Command::SetSectionBackground(_) | Command::SetMasterPosition(_) | Command::SetSectionTabs(_) | Command::SetSectionLineNumbers(_) | Command::SetSectionColumns(_) | Command::ReplaceMasterLine(_)]) {
+        if recipe.manual_exchange_label().is_none() && !matches!(recipe.commands.as_slice(), [Command::InsertSimpleTableRow(_) | Command::InsertSimpleTableColumn(_) | Command::DeleteEmptyTableRow(_) | Command::DeleteEmptyTableColumn(_) | Command::ReplaceCellParagraph(_) | Command::SetCellBold(_) | Command::SetTableRowBreak(_) | Command::EnableTableHeadingRepeat(_) | Command::ResizeInlinePng(_) | Command::ResizeRectangleAxis(_) | Command::SetSectionPageSetup(_) | Command::SetSectionBackground(_) | Command::SetMasterPosition(_) | Command::SetSectionTabs(_) | Command::SetSectionLineNumbers(_) | Command::SetSectionColumns(_) | Command::ReplaceMasterLine(_) | Command::DeleteMasterLine(_)]) {
             return Err(ManualModelError::InvalidPlan);
         }
         let slot = 1;
@@ -138,6 +139,8 @@ impl PreparedManualRequest {
             [Command::SetMasterPosition(_)] => Step::SetMasterPosition { slot },
             [Command::ReplaceMasterLine(_)] if matches!(context.target, ManualTarget::MasterLine(_))
                 => Step::ReplaceMasterLine { slot },
+            [Command::DeleteMasterLine(_)] if matches!(context.target, ManualTarget::MasterLine(_))
+                => Step::DeleteMasterLine { slot },
             [Command::SetSectionTabs(_)] => Step::SetSectionTabs { slot },
             [Command::SetSectionLineNumbers(_)] if context.format == DocumentFormat::Hwpx
                 && matches!(context.target, ManualTarget::SectionLineNumbers(_)) => Step::SetSectionLineNumbers { slot },
@@ -152,7 +155,7 @@ impl PreparedManualRequest {
                 let ManualTarget::Table(cell) = context.target else { return Err(ManualModelError::ChangedContext) };
                 Some(review_flat_cell(&recipe, editor, &context, cell)?)
             }
-            Step::SetTableRowBreak { .. } | Step::EnableTableHeadingRepeat { .. } | Step::SetSectionPageSetup { .. } | Step::SetSectionBackground { .. } | Step::SetMasterPosition { .. } | Step::SetSectionTabs { .. } | Step::SetSectionLineNumbers { .. } | Step::SetSectionColumns { .. } | Step::ReplaceMasterLine { .. } => Some(document_fingerprint(editor, &context)?),
+            Step::SetTableRowBreak { .. } | Step::EnableTableHeadingRepeat { .. } | Step::SetSectionPageSetup { .. } | Step::SetSectionBackground { .. } | Step::SetMasterPosition { .. } | Step::SetSectionTabs { .. } | Step::SetSectionLineNumbers { .. } | Step::SetSectionColumns { .. } | Step::ReplaceMasterLine { .. } | Step::DeleteMasterLine { .. } => Some(document_fingerprint(editor, &context)?),
             _ => None,
         };
         let prepared = Self {
@@ -250,7 +253,7 @@ impl PreparedManualRequest {
                 Ok(())
             }
             ManualTarget::MasterLine(at) => {
-                self.recipe.preview_recorded_master_line(editor, current.version, at.paragraph.section, current.format)
+                self.recipe.preview_recorded_master_line_edit(editor, current.version, at.paragraph.section, current.format)
                     .map_err(ManualModelError::Replay)?;
                 if self.source_fingerprint != Some(document_fingerprint(editor, current)?) {
                     return Err(ManualModelError::ChangedContext);
@@ -354,7 +357,7 @@ impl ManualReplayReview {
             let section = at.paragraph.section;
             let version = self.0.context.version;
             let format = self.0.context.format;
-            let proposal = self.0.recipe.preview_recorded_master_line(editor, version, section, format)
+            let proposal = self.0.recipe.preview_recorded_master_line_edit(editor, version, section, format)
                 .map_err(ManualModelError::Replay)?;
             let style = editor.section_master_line_style(version, section)
                 .map_err(|error| ManualModelError::Replay(ReplayError::Recipe(document_error(error))))?;
@@ -366,7 +369,7 @@ impl ManualReplayReview {
                 section + 1, style.x, style.y, f64::from(style.font_size) / 100.0,
             );
             let (before, after) = proposal.review();
-            let after = after.ok_or(ManualModelError::InvalidPlan)?;
+            let after = after.unwrap_or("직접 설정한 바탕쪽 삭제");
             return Ok((describe(before), describe(after)));
         }
         if let ManualTarget::MasterPosition(at) = self.0.context.target {
@@ -556,7 +559,7 @@ impl ApprovedManualReplay {
                 .map_err(ManualModelError::Replay)?.map_err(ManualModelError::Store);
         }
         if let ManualTarget::MasterLine(at) = current.target {
-            return self.0.recipe.preview_recorded_master_line(editor, version, at.paragraph.section, current.format)
+            return self.0.recipe.preview_recorded_master_line_edit(editor, version, at.paragraph.section, current.format)
                 .and_then(|review| review.approve().apply(editor, version, Some(publish)))
                 .map_err(ManualModelError::Replay)?.map_err(ManualModelError::Store);
         }
@@ -646,7 +649,7 @@ impl ApprovedManualReplay {
                 .and_then(|review| review.approve().apply(editor, version)).map_err(ManualModelError::Replay),
             ManualTarget::SectionBackground(section) => self.0.recipe.preview_recorded_background(editor, version, *section)
                 .and_then(|review| review.approve().apply(editor, version)).map_err(ManualModelError::Replay),
-            ManualTarget::MasterLine(at) => self.0.recipe.preview_recorded_master_line(editor, version, at.paragraph.section, current.format)
+            ManualTarget::MasterLine(at) => self.0.recipe.preview_recorded_master_line_edit(editor, version, at.paragraph.section, current.format)
                 .and_then(|review| review.approve().apply(
                     editor, version, None::<fn(&DocumentMacro) -> Result<(), ManualModelError>>,
                 )).map_err(ManualModelError::Replay)?,

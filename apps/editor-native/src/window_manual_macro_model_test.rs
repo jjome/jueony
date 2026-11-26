@@ -1285,46 +1285,52 @@ fn exercise_model_object_save<const RECTANGLE: bool>(desktop_name: &'static str)
 #[test]
 #[ignore = "requires an isolated Win32 desktop and localhost WinHTTP"]
 fn g088_model_section_paper_replays_and_publishes_atomically() {
-    exercise_model_section_recording::<false, false, false, false, false, false>("G088PaperAi");
+    exercise_model_section_recording::<false, false, false, false, false, false, false>("G088PaperAi");
 }
 
 #[test]
 #[ignore = "requires an isolated Win32 desktop and localhost WinHTTP"]
 fn g088_model_section_background_replays_and_publishes_atomically() {
-    exercise_model_section_recording::<true, false, false, false, false, false>("G088BackgroundAi");
+    exercise_model_section_recording::<true, false, false, false, false, false, false>("G088BackgroundAi");
 }
 
 #[test]
 #[ignore = "requires an isolated Win32 desktop and localhost WinHTTP"]
 fn g088_model_master_position_replays_and_publishes_atomically() {
-    exercise_model_section_recording::<false, true, false, false, false, false>("G088MasterAi");
+    exercise_model_section_recording::<false, true, false, false, false, false, false>("G088MasterAi");
 }
 
 #[test]
 #[ignore = "requires an isolated Win32 desktop and localhost WinHTTP"]
 fn g088_model_section_tabs_replays_and_publishes_atomically() {
-    exercise_model_section_recording::<false, false, true, false, false, false>("G088SectionTabsAi");
+    exercise_model_section_recording::<false, false, true, false, false, false, false>("G088SectionTabsAi");
 }
 
 #[test]
 #[ignore = "requires an isolated Win32 desktop and localhost WinHTTP"]
 fn g088_model_line_numbers_replays_and_publishes_atomically() {
-    exercise_model_section_recording::<false, false, false, true, false, false>("G088LineNumbersAi");
+    exercise_model_section_recording::<false, false, false, true, false, false, false>("G088LineNumbersAi");
 }
 
 #[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
 fn g088_model_fixed_columns_replays_and_publishes_atomically() {
-    exercise_model_section_recording::<false, false, false, false, true, false>("G088FixedColumnsAi");
+    exercise_model_section_recording::<false, false, false, false, true, false, false>("G088FixedColumnsAi");
 }
 
 #[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
 fn g088_model_master_line_replays_and_publishes_atomically() {
-    exercise_model_section_recording::<false, false, false, false, false, true>("G088MasterLineAi");
+    exercise_model_section_recording::<false, false, false, false, false, true, false>("G088MasterLineAi");
 }
 
-fn exercise_model_section_recording<const BACKGROUND: bool, const MASTER: bool, const TABS: bool, const LINES: bool, const COLUMNS: bool, const MASTER_LINE: bool>(desktop_name: &'static str) {
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn g088_model_master_delete_replays_and_publishes_atomically() {
+    exercise_model_section_recording::<false, false, false, false, false, true, true>("G088MasterDeleteAi");
+}
+
+fn exercise_model_section_recording<const BACKGROUND: bool, const MASTER: bool, const TABS: bool, const LINES: bool, const COLUMNS: bool, const MASTER_LINE: bool, const DELETE_MASTER: bool>(desktop_name: &'static str) {
     use crate::window::window_form_copy_test::{run_macro_steps, set_macro_test_input};
     use super::window_institution_policy_test::set_institutional_policy_fixture;
     use jueony_editor_native::{LineNumberRestart, PageLength, ParagraphAlignment, SectionLineNumbers, TextPosition, macro_replay::{DocumentMacro, MasterLineProposal, MasterPositionProposal, SectionBackgroundProposal, SectionColumnsProposal, SectionLineNumbersProposal, SectionPageSetupProposal, SectionTabsProposal}};
@@ -1386,7 +1392,8 @@ fn exercise_model_section_recording<const BACKGROUND: bool, const MASTER: bool, 
             editor.set_section_master_line(first, 1, Some(master_line)).unwrap()
         } else { seed };
         {
-            let plan = if MASTER_LINE { r#"{"steps":[{"command":"replace_master_line","slot":1}]}"# }
+            let plan = if DELETE_MASTER { r#"{"steps":[{"command":"delete_master_line","slot":1}]}"# }
+                else if MASTER_LINE { r#"{"steps":[{"command":"replace_master_line","slot":1}]}"# }
                 else if COLUMNS { r#"{"steps":[{"command":"set_section_columns","slot":1}]}"# }
                 else if LINES { r#"{"steps":[{"command":"set_section_line_numbers","slot":1}]}"# }
                 else if TABS { r#"{"steps":[{"command":"set_section_tabs","slot":1}]}"# }
@@ -1447,7 +1454,7 @@ fn exercise_model_section_recording<const BACKGROUND: bool, const MASTER: bool, 
                 let mut legacy = DocumentMacro::default();
                 let prior_lines = LINES.then(|| editor.section_line_numbers(original_version, 0).unwrap());
                 if MASTER_LINE {
-                    MasterLineProposal::preview(&editor, original_version, 0, format, replacement.into()).unwrap().approve()
+                    MasterLineProposal::preview_edit(&editor, original_version, 0, format, (!DELETE_MASTER).then(|| replacement.into())).unwrap().approve()
                         .apply(&mut editor, original_version, Some(|recipe: &DocumentMacro| store.insert_recording(workspace, name, recipe)))
                         .unwrap().unwrap();
                 } else if COLUMNS {
@@ -1541,7 +1548,9 @@ fn exercise_model_section_recording<const BACKGROUND: bool, const MASTER: bool, 
                         assert_eq!(OPENAI_WIRE.take(), Some(port));
                         assert!(matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
                     } else {
-                        let response = if case == "wrong-plan" && MASTER_LINE {
+                        let response = if case == "wrong-plan" && DELETE_MASTER {
+                            plan.replace("delete_master_line", "replace_master_line")
+                        } else if case == "wrong-plan" && MASTER_LINE {
                             plan.replace("\"slot\":1", "\"slot\":1,\"text\":\"model injected\"")
                         } else if case == "wrong-plan" && COLUMNS {
                             plan.replace("\"slot\":1", "\"slot\":1,\"count\":2")
@@ -1583,7 +1592,8 @@ fn exercise_model_section_recording<const BACKGROUND: bool, const MASTER: bool, 
                             BEFORE_EDIT_ACCEPT.set(Some(Box::new(move || {
                                 use windows::Win32::UI::WindowsAndMessaging::GetDlgItemTextW;
                                 let dialog = owned_popup(owner).unwrap();
-                                for (id, expected) in [(108, master_line), (109, replacement)] {
+                                let result = if DELETE_MASTER { "직접 설정한 바탕쪽 삭제" } else { replacement };
+                                for (id, expected) in [(108, master_line), (109, result)] {
                                     let mut text = [0; 1024];
                                     let len = unsafe { GetDlgItemTextW(dialog, id, &mut text) } as usize;
                                     let text = String::from_utf16_lossy(&text[..len]);
@@ -1751,12 +1761,18 @@ fn exercise_model_section_recording<const BACKGROUND: bool, const MASTER: bool, 
                 assert_eq!(reopened.total_pages, original_layout.total_pages);
                 assert_eq!(reopened.pages[1], original_layout.pages[1]);
                 if MASTER_LINE {
-                    assert_eq!(editor.section_master_line(saved_version, 0).unwrap().as_deref(), Some(replacement));
+                    assert_eq!(editor.section_master_line(saved_version, 0).unwrap().as_deref(), (!DELETE_MASTER).then_some(replacement));
                     assert_eq!(editor.section_master_line(saved_version, 1).unwrap().as_deref(), Some(master_line));
                     let old = original_layout.pages[0].text.iter().find(|run| run.text == master_line).unwrap();
-                    let new = reopened.pages[0].text.iter().find(|run| run.text == replacement).unwrap();
-                    assert_eq!((old.bounds.x, old.baseline_y, old.font_size, old.font_weight),
-                        (new.bounds.x, new.baseline_y, new.font_size, new.font_weight));
+                    if DELETE_MASTER {
+                        let mut expected = original_layout.pages[0].clone();
+                        expected.text.retain(|run| run != old);
+                        assert_eq!(reopened.pages[0], expected);
+                    } else {
+                        let new = reopened.pages[0].text.iter().find(|run| run.text == replacement).unwrap();
+                        assert_eq!((old.bounds.x, old.baseline_y, old.font_size, old.font_weight),
+                            (new.bounds.x, new.baseline_y, new.font_size, new.font_weight));
+                    }
                 }
                 if COLUMNS {
                     assert_eq!(editor.section_columns(saved_version, 0), Ok(after_columns));
@@ -1829,6 +1845,27 @@ fn exercise_model_section_recording<const BACKGROUND: bool, const MASTER: bool, 
                 }
                 menu(owner, MenuCommand::Undo);
                 assert_eq!(revision(), undone);
+                if DELETE_MASTER && format == DocumentFormat::Hwpx {
+                    let inherited = crate::window::window_form_copy_test::inherited_even_master_fixture(&original_bytes, master_line);
+                    let version = editor.open_document(&inherited).unwrap();
+                    let page = editor.page_layout(version, 1..2).unwrap().pages.remove(0);
+                    assert!(page.text.iter().any(|run| run.text == master_line));
+                    assert!(!page.text.iter().any(|run| run.text == "홀수 전용"));
+                    let path = root.join("inherited-even.hwpx");
+                    std::fs::write(&path, &inherited).unwrap();
+                    assert!(state.create_document_tab(owner, Some(path.clone())));
+                    let before = revision();
+                    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                    listener.set_nonblocking(true).unwrap();
+                    let port = listener.local_addr().unwrap().port();
+                    OPENAI_WIRE.set(Some(port));
+                    run_macro_steps(&window, VecDeque::from([("저장된 반복 치환", 658)]), None, true);
+                    assert_eq!(OPENAI_WIRE.take(), Some(port));
+                    assert!(matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
+                    assert!(!state.model_session.has_request());
+                    assert_eq!(revision(), before);
+                    assert_eq!(std::fs::read(path).unwrap(), inherited);
+                }
                 set_macro_test_input(None);
             }
         }

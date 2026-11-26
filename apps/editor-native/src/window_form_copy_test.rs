@@ -3451,27 +3451,7 @@ fn exercise_master_line_recording<const DELETE: bool>(desktop: &'static str) {
             assert_eq!(std::fs::read(inherited_path).unwrap(), without_own);
 
             if format == DocumentFormat::Hwpx {
-                use std::io::{Cursor, Read, Write};
-                use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
-                let mut archive = ZipArchive::new(Cursor::new(&bytes)).unwrap();
-                let mut output = ZipWriter::new(Cursor::new(Vec::new()));
-                let mut updated = false;
-                for index in 0..archive.len() {
-                    let mut entry = archive.by_index(index).unwrap();
-                    output.start_file(entry.name(), SimpleFileOptions::default().compression_method(entry.compression())).unwrap();
-                    if entry.name() == "Contents/masterpage1.xml" {
-                        let mut xml = String::new();
-                        entry.read_to_string(&mut xml).unwrap();
-                        assert!(xml.contains(r#"type="BOTH""#));
-                        let odd = xml.replacen(r#"type="BOTH""#, r#"type="ODD""#, 1).replace(before_text, "홀수 전용");
-                        output.write_all(odd.as_bytes()).unwrap();
-                        updated = true;
-                    } else {
-                        std::io::copy(&mut entry, &mut output).unwrap();
-                    }
-                }
-                assert!(updated);
-                let inherited_bytes = output.finish().unwrap().into_inner();
+                let inherited_bytes = inherited_even_master_fixture(&bytes, before_text);
                 let inherited_version = editor.open_document(&inherited_bytes).unwrap();
                 let page = editor.page_layout(inherited_version, 1..2).unwrap().pages.remove(0);
                 assert!(page.text.iter().any(|run| run.text == before_text));
@@ -3528,4 +3508,28 @@ fn exercise_master_line_recording<const DELETE: bool>(desktop: &'static str) {
         }
         set_macro_test_input(None);
     });
+}
+
+pub(super) fn inherited_even_master_fixture(bytes: &[u8], before_text: &str) -> Vec<u8> {
+    use std::io::{Cursor, Read, Write};
+    use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+    let mut archive = ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut output = ZipWriter::new(Cursor::new(Vec::new()));
+    let mut updated = false;
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).unwrap();
+        output.start_file(entry.name(), SimpleFileOptions::default().compression_method(entry.compression())).unwrap();
+        if entry.name() == "Contents/masterpage1.xml" {
+            let mut xml = String::new();
+            entry.read_to_string(&mut xml).unwrap();
+            assert!(xml.contains(r#"type="BOTH""#));
+            let odd = xml.replacen(r#"type="BOTH""#, r#"type="ODD""#, 1).replace(before_text, "홀수 전용");
+            output.write_all(odd.as_bytes()).unwrap();
+            updated = true;
+        } else {
+            std::io::copy(&mut entry, &mut output).unwrap();
+        }
+    }
+    assert!(updated);
+    output.finish().unwrap().into_inner()
 }

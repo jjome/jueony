@@ -1935,6 +1935,71 @@ fn g025_percent(value: u16) -> ViewPreferences {
     ViewPreferences::Percent(jueony_editor_native::view_preferences::ZoomPercent::new(value).unwrap())
 }
 
+#[test]
+fn s014_s015_native_zoom_limits_and_corrupt_document_view() {
+    on_worker_desktop("s014_s015_native_zoom_limits_and_corrupt_document_view", || {
+        use jueony_editor_native::workspaces::WorkspaceCommand;
+        for (extension, bytes) in [
+            ("hwp", include_bytes!("../tests/fixtures/win32-point-memo.hwp").as_slice()),
+            ("hwpx", include_bytes!("../tests/fixtures/win32-point-memo.hwpx").as_slice()),
+        ] {
+            let scratch = tempfile::tempdir().unwrap();
+            let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+            let settings = profile.ensure().unwrap();
+            let directory = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+            WorkspaceStore::open(&directory).unwrap()
+                .apply(WorkspaceCommand::CreateWorkspace { name: "보기 한계 검사" }).unwrap();
+            let workspace = WorkspaceStore::open(&directory).unwrap().state().active_workspace().unwrap();
+            let path = scratch.path().join(format!("source.{extension}"));
+            std::fs::write(&path, bytes).unwrap();
+            let window = Window::create().unwrap();
+            let (hwnd, state) = (window.hwnd, &window.state);
+            state.load_view_profile(profile.clone());
+            state.open_document_path(hwnd, path.clone());
+            let version = state.preview.borrow().document_version();
+            let wheel = |delta: i16| unsafe {
+                SendMessageW(hwnd, WM_MOUSEWHEEL, Some(WPARAM((usize::from(delta as u16) << 16) | MK_CONTROL)), None);
+            };
+            shortcut(state, hwnd, 0x31, true, false);
+            assert_eq!(state.view.get().preference(), ViewPreferences::ActualSize);
+            for _ in 0..32 { wheel(-120); }
+            g025_assert_geometry(state, g025_percent(15));
+            shortcut(state, hwnd, VK_SUBTRACT.0, true, false);
+            g025_assert_geometry(state, g025_percent(15));
+            for _ in 0..32 { shortcut(state, hwnd, VK_ADD.0, true, false); }
+            g025_assert_geometry(state, g025_percent(300));
+            wheel(120);
+            g025_assert_geometry(state, g025_percent(300));
+            assert_eq!(state.preview.borrow().document_version(), version);
+            state.persist_document_view();
+            let (canonical, _) = state.preview.borrow().view_source().unwrap();
+            let store = ViewPreferencesStore::open_document(&settings, workspace, &canonical).unwrap();
+            assert_eq!(store.load().unwrap().document_state().unwrap().view, g025_percent(300));
+            let mut snapshots = std::fs::read_dir(&settings).unwrap().map(|entry| entry.unwrap().path()).filter(|path| {
+                path.extension().is_some_and(|ext| ext == "json")
+                    && path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("document-view-"))
+            });
+            let snapshot = snapshots.next().expect("document view was not saved");
+            assert!(snapshots.next().is_none());
+            drop(window);
+
+            let corrupt = br#"{"version":1,"view":"#;
+            std::fs::write(&snapshot, corrupt).unwrap();
+            assert!(matches!(store.load(), Err(jueony_editor_native::view_preferences::ViewPreferencesError::CorruptSnapshot)));
+            let reopened = Window::create().unwrap();
+            reopened.state.load_view_profile(profile);
+            reopened.state.open_document_path(reopened.hwnd, path.clone());
+            assert_eq!(reopened.state.preview.borrow().file_path(), Some(path.as_path()));
+            g025_assert_geometry(&reopened.state, ViewPreferences::FitPage);
+            reopened.state.persist_document_view();
+            unsafe { SendMessageW(reopened.hwnd, WM_CLOSE, None, None); }
+            assert!(!unsafe { IsWindow(Some(reopened.hwnd)).as_bool() });
+            assert_eq!(std::fs::read(snapshot).unwrap(), corrupt.as_slice());
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
+    });
+}
+
 fn g025_assert_geometry(state: &WindowState, mode: ViewPreferences) {
     let view = state.view.get();
     assert_eq!(view.preference(), mode);

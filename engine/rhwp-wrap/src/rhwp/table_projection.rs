@@ -1241,6 +1241,51 @@ mod paper_boundary_tests {
                         column: inner_cell.columns.start as u16, paragraph: 0 },
                 ],
             };
+            if direction == CaptionDirection::Bottom {
+                let baseline = crate::open_document(&input).unwrap();
+                let canonical = baseline.encode(format).unwrap();
+                let bounds = before.1[0].bounds;
+                let overlaps: Vec<_> = before.0.iter().filter(|cell| {
+                    !(cell.owner.ancestors.is_empty() && cell.owner.control == outer && cell.model_cell == 0)
+                        && super::super::intersect_rects(cell.bounds, bounds).is_some()
+                }).map(|cell| (&cell.owner, cell.model_cell, cell.bounds)).collect();
+                println!("{format:?} bottom caption {bounds:?}; intersecting cells: {overlaps:?}");
+                assert!(!overlaps.is_empty());
+                for replacement in ["Nested proofx", "Nested proo"] {
+                    let mut trial = crate::open_document(&input).unwrap();
+                    let checkpoint = trial.inner.checkpoint().unwrap();
+                    assert_eq!(replace(&mut trial, 0, &address, "Nested proof", replacement),
+                        Err(crate::EditDocumentError::InvalidRange));
+                    assert_eq!(trial.encode(format).unwrap(), canonical);
+                    let mut model = trial.inner.core.document().clone();
+                    let section = &mut model.sections[0];
+                    section.raw_stream = None;
+                    section.raw_provenance = None;
+                    let Control::Table(table) = &mut section.paragraphs[host].controls[outer] else { unreachable!() };
+                    let Control::Table(table) = &mut table.cells[0].paragraphs[parent].controls[inner] else { unreachable!() };
+                    let paragraph = &mut table.caption.as_mut().unwrap().paragraphs[0];
+                    let count = paragraph.text.chars().count();
+                    if let Some(tail) = replacement.strip_prefix(&paragraph.text) {
+                        paragraph.insert_text_at(count, tail);
+                    } else {
+                        paragraph.delete_text_at(count - 1, 1);
+                    }
+                    trial.inner.core.set_document(model);
+                    let output = crate::open_document(&trial.encode(format).unwrap()).unwrap();
+                    assert_eq!(output.read_positioned_nested_caption(0, &address, side), Ok(replacement));
+                    let (cells, captions) = projection(&output);
+                    let [after] = captions.as_slice() else { panic!("expected one caption"); };
+                    assert_eq!(cells, before.0);
+                    assert_eq!((after.anchor, &after.ancestors, after.control),
+                        (owner.anchor, &owner.ancestors, owner.control));
+                    assert_eq!((after.bounds.y, after.bounds.height), (bounds.y, bounds.height));
+                    let center = |rect: crate::Rect| rect.x + rect.width / 2.0;
+                    assert!((center(after.bounds) - center(bounds)).abs() < 0.000001);
+                    println!("{format:?} bottom {replacement:?}: {:?}", after.bounds);
+                    trial.inner.restore_checkpoint(&checkpoint).unwrap();
+                    assert_eq!(trial.encode(format).unwrap(), canonical);
+                }
+            }
             if direction == CaptionDirection::Top {
                 let mutate = |doc: &mut crate::Document, change: fn(&mut Paragraph)| {
                     let mut model = doc.inner.core.document().clone();

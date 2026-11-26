@@ -286,6 +286,10 @@ mod tests {
                 ("RIGHT", DocumentFormat::Hwpx, "hwpx"),
                 ("LEFT", DocumentFormat::Hwp, "hwp"),
                 ("LEFT", DocumentFormat::Hwpx, "hwpx"),
+                ("TOP", DocumentFormat::Hwp, "hwp"),
+                ("TOP", DocumentFormat::Hwpx, "hwpx"),
+                ("BOTTOM", DocumentFormat::Hwp, "hwp"),
+                ("BOTTOM", DocumentFormat::Hwpx, "hwpx"),
             ] {
                 let seed_bytes = if side == "RIGHT" {
                     fixture::nested_right_caption(0, false)

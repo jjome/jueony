@@ -537,7 +537,7 @@ fn nested_caption(
     let caption = table.caption.as_ref()?;
     match caption.direction {
         CaptionDirection::Right => {}
-        CaptionDirection::Left if !overflow_only => {}
+        CaptionDirection::Left | CaptionDirection::Top | CaptionDirection::Bottom if !overflow_only => {}
         _ => return None,
     }
     let [paragraph] = caption.paragraphs.as_slice() else { return None; };
@@ -749,6 +749,10 @@ mod paper_boundary_tests {
                 (CaptionDirection::Right, 10500, 0, false, false),
                 (CaptionDirection::Left, 0, 0, true, false),
                 (CaptionDirection::Left, 0, 0, false, true),
+                (CaptionDirection::Top, 0, 0, true, false),
+                (CaptionDirection::Top, 0, 0, false, true),
+                (CaptionDirection::Bottom, 0, 0, true, false),
+                (CaptionDirection::Bottom, 0, 0, false, true),
             ] {
                 let mut seed = crate::open_document(source).unwrap();
                 let outer = seed.inner.core.document_mut().sections[0].paragraphs.iter_mut()
@@ -791,7 +795,7 @@ mod paper_boundary_tests {
                     assert_eq!(read, Ok("Nested proof"), "{format:?}/{direction:?}");
                     let reopened = crate::open_document(&before).unwrap();
                     assert_eq!(reopened.read_nested_table_caption(0, &address), read);
-                    if direction == CaptionDirection::Left {
+                    if direction != CaptionDirection::Right {
                         let root = document.inner.core.build_page_render_tree(0).unwrap().root;
                         let paper = page_rect(root.bbox);
                         let mut projections = Vec::new();

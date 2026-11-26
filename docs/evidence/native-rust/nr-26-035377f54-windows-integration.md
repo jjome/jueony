@@ -54,3 +54,14 @@ Win32 표적 합계 4 통과, 0 실패, 0 미실행. 원시 자료는 독립 작
 | recovery_menu_discards_only_v3_target_with_unusable_companion | 0 | 165ffddf4eb632d4408e4efa947df0ed5c14e507eda8f49b64b64109aa7403d3 | e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 |
 | saved_history_restart_starts_empty_in_both_formats | 0 | d35b5be410aee8f468a9a9eea61b799dcbe53074bd3f90d1b027b71a22e11bfb | e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 |
 | forced_editor_exit_restores_both_native_formats | 0 | 86d3b62634fbae1c3ac2718ad9e959b0ba85f4153380eff3a413d3baf1c84fe0 | 483dec65e1979b3aaf839de5f0141379791fa6f4f3101e2bfab87546ccacde2a |
+
+## R00 합성 승인·영수증·채팅 회귀
+
+동일한 격리 EXE의 지문을 다시 대조했다. 표적마다 고유 폐기 TEMP/TMP/APPDATA/LOCALAPPDATA를 두고 전용 Win32 데스크톱에서 개별 실행했다. 영수증 시험은 코드에서 합성 문서와 메모리 채널을 사용하며 로컬 검토를 직접 호출한다. 응답 이력 시험은 폐기 업무 저장소, synthetic-only 키 객체 및 SyntheticPort 채널을 사용한다. 운영 자격증명 읽기·저장, HTTP 요청, 정규 설치와 추가 링크는 없었다.
+
+영수증 시험은 HWP/HWPX 각각에서 단일·묶음 승인이 개정을 한 번만 만들고 같은 승인 메시지 재방송이 재적용되지 않음을 확인했다. 무효 묶음과 승인 뒤 파일 잠금은 기록이나 편집 없이 거절됐다. Undo/Redo, 실제 저장·재열기 및 새 선택 범위를 확인했다. 응답 이력 시험은 별도 저장 확인의 취소와 승인, 업무 또는 채팅 전환 뒤 오래된 응답 거절, 인접 채팅과 업무의 무변경 및 승인된 채팅의 메시지 두 개를 검증했다. 승인 편집과 Git 커밋의 일치 및 실제 제공자 전송은 이번 두 표적으로 검증하지 않았다.
+
+| 표적 | 종료 | stdout SHA-256 |
+| --- | ---: | --- |
+| native_agent_receipt_history_and_save | 0 | 74e1dd502b7f1b7308237df98b215d5123e284e632b8cc6eb87e00db0ba62462 |
+| native_response_history_requires_separate_save_confirmation | 0 | b63e63602c02ba7471e05fce578823dd2a82138544aa8b6e1420da2d7a5bef4b |

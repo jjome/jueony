@@ -32,9 +32,17 @@ unsafe extern "system" fn answer_n032_dialog(owner: HWND, _: u32, _: usize, _: u
 #[ignore = "requires an inactive Win32 desktop and localhost WinHTTP"]
 fn n032_regular_menu_reads_and_replans_without_document_edits() {
     use super::window_institution_policy_test::set_institutional_policy_fixture;
+    use jueony_editor_native::workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore};
     on_test_desktop("N032ReadSuggestion", |_| {
         let scratch = tempfile::tempdir().unwrap();
         crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profile = crate::profile_directory::ProfileDirectory::for_current_user(
+            crate::profile_directory::ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let mut store = WorkspaceStore::open(&profile).unwrap();
+        let WorkspaceChange::WorkspaceCreated(other) = store.apply(
+            WorkspaceCommand::CreateWorkspace { name: "다른 합성 업무" }).unwrap() else { panic!("workspace") };
+        let WorkspaceChange::WorkspaceCreated(initial) = store.apply(
+            WorkspaceCommand::CreateWorkspace { name: "원래 합성 업무" }).unwrap() else { panic!("workspace") };
         let window = Window::create().unwrap();
         let state = &window.state;
         let owner = window.hwnd;
@@ -62,7 +70,7 @@ fn n032_regular_menu_reads_and_replans_without_document_edits() {
             replacement: "zABCDq" }).unwrap();
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             let original = seed.encode_document(filled, format).unwrap();
-            for case in ["success", "second-503", "decline", "policy-replan", "cancel", "stale"] {
+            for case in ["success", "second-503", "decline", "policy-replan", "cancel", "stale", "stale-workspace"] {
                 let file = scratch.path().join(format!("menu-{case}.{ext}"));
                 std::fs::write(&file, &original).unwrap();
                 assert!(state.create_document_tab(owner, Some(file.clone())));
@@ -79,7 +87,13 @@ fn n032_regular_menu_reads_and_replans_without_document_edits() {
                 assert_ne!(timer, 0);
                 set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
                 let (release, gate) = mpsc::channel();
-                let (port, wire, server) = openai_server_with_statuses(vec![("503 Service Unavailable", Vec::new())], false, Some(gate));
+                let first_response = if case == "stale-workspace" {
+                    ("200 OK", json!({"status":"completed","output":[{
+                        "type":"message","role":"assistant","status":"completed",
+                        "content":[{"type":"output_text","text":"다른 업무에 표시하면 안 되는 합성 의견"}]
+                    }]}).to_string().into_bytes())
+                } else { ("503 Service Unavailable", Vec::new()) };
+                let (port, wire, server) = openai_server_with_statuses(vec![first_response], false, Some(gate));
                 OPENAI_WIRE.set(Some(port));
                 with_review_driver(owner, provider, Some(model), None, None, || menu(owner, MenuCommand::ModelReadSuggestion));
                 let first = wire.recv_timeout(Duration::from_secs(3)).unwrap();
@@ -89,6 +103,11 @@ fn n032_regular_menu_reads_and_replans_without_document_edits() {
                 if case == "cancel" { assert!(state.model_session.cancel_request()); }
                 if case == "stale" {
                     state.preview.borrow_mut().move_horizontal(crate::selection::Direction::Left, false);
+                }
+                if case == "stale-workspace" {
+                    let mut peer = WorkspaceStore::open(&profile).unwrap();
+                    peer.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+                    peer.apply(WorkspaceCommand::SwitchWorkspace { workspace: initial }).unwrap();
                 }
                 release.send(()).unwrap();
                 server.join().unwrap();
@@ -122,6 +141,9 @@ fn n032_regular_menu_reads_and_replans_without_document_edits() {
                     assert_eq!(state.preview.borrow().notice(), Some("기관 정책에서 이 자료 유형의 전송을 허용하지 않습니다."));
                 } else {
                     poll();
+                }
+                if case == "stale-workspace" {
+                    assert_eq!(state.preview.borrow().notice(), Some("검토 대상 문서 또는 선택 범위가 바뀌었습니다."));
                 }
                 unsafe { let _ = KillTimer(Some(owner), timer); }
                 set_institutional_policy_fixture(None);

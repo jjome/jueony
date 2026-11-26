@@ -488,6 +488,11 @@ struct ReferenceTabScope {
     editor: Arc<()>,
 }
 
+struct ReadSuggestionScope {
+    tab: Option<crate::document_tabs::DocumentTabId>,
+    workspace: Option<(PathBuf, Option<crate::model_job::BodyDraftGeneration>)>,
+}
+
 struct WindowState {
     renderer: RefCell<Renderer>,
     preview: RefCell<Preview>,
@@ -527,6 +532,7 @@ struct WindowState {
     last_provider: Cell<ProviderId>,
     model_session: ModelSession,
     candidate_activity: RefCell<Option<window_candidate_activity::CandidateActivity>>,
+    read_suggestion_scope: RefCell<Option<ReadSuggestionScope>>,
     seed_followup: RefCell<Option<SeedFollowup>>,
     pending_read_paragraph: RefCell<Option<(usize, ReadParagraphScope)>>,
     read_paragraph_proof: RefCell<Option<ReadParagraphProof>>,
@@ -720,6 +726,7 @@ impl Window {
             last_provider: Cell::new(ProviderId::OpenAiResponses),
             model_session: ModelSession::default(),
             candidate_activity: RefCell::new(None),
+            read_suggestion_scope: RefCell::new(None),
             seed_followup: RefCell::new(None),
             pending_read_paragraph: RefCell::new(None),
             read_paragraph_proof: RefCell::new(None),
@@ -2049,6 +2056,12 @@ impl WindowState {
             Some(snapshot)
         } else { None };
         let read_tab = self.active_document_tab();
+        let read_scope = if reading {
+            let Some(workspace) = self.model_workspace_environment() else {
+                return self.set_notice(hwnd, "읽기 제안의 업무를 확인할 수 없습니다.");
+            };
+            Some(ReadSuggestionScope { tab: read_tab, workspace })
+        } else { None };
         let layout = if command == ModelCommand::LayoutAudit || combined_layout {
             let Some(environment) = self.model_layout_audit_environment() else {
                 return self.set_notice(hwnd, "표 넘침을 확인할 업무 또는 원본 파일을 확인할 수 없습니다.");
@@ -3103,8 +3116,8 @@ impl WindowState {
         if candidates && edit.as_ref().is_some_and(|edit| !self.body_candidate_target_is_current(edit)) {
             return self.set_notice(hwnd, "검토 대상 문서 또는 선택 범위가 바뀌었습니다.");
         }
-        if reading && (read_tab != self.active_document_tab()
-            || edit.as_ref().is_none_or(|edit| !self.body_candidate_target_is_current(edit)))
+        if read_scope.as_ref().is_some_and(|scope|
+            edit.as_ref().is_none_or(|edit| !self.read_suggestion_is_current(scope, edit)))
         {
             return self.set_notice(hwnd, "검토 대상 문서 또는 선택 범위가 바뀌었습니다.");
         }
@@ -3184,6 +3197,7 @@ impl WindowState {
                 None => spawn_window_model(selection, prompt, consent, Arc::clone(&key), references, rewrite),
             };
             if job.is_ok() {
+                self.read_suggestion_scope.replace(read_scope);
                 let activity = activity_scope.and_then(|scope| {
                     let tab = self.active_document_tab()?.get();
                     let version = self.preview.borrow().document_version();
@@ -3213,12 +3227,25 @@ impl WindowState {
         preview.is_current_version(edit.version()) && preview.matches_agent_review_selection(edit)
     }
 
+    fn read_suggestion_is_current(
+        &self,
+        scope: &ReadSuggestionScope,
+        edit: &WindowAgentReview,
+    ) -> bool {
+        self.active_document_tab() == scope.tab && self.body_candidate_target_is_current(edit)
+            && self.model_workspace_environment().as_ref() == Some(&scope.workspace)
+    }
+
+    fn model_workspace_environment(&self) -> Option<Option<(PathBuf, Option<crate::model_job::BodyDraftGeneration>)>> {
+        Some(WorkspaceSession::existing(workspace_session_fixture()).ok()?.map(|session| {
+            (session.store().directory().to_owned(), session.active_generation())
+        }))
+    }
+
     fn model_layout_audit_environment(&self) -> Option<crate::preview::agent_layout_audit::LayoutAuditEnvironment> {
         let preview = self.preview.borrow();
         let source = preview.file_path().map(|_| preview.view_source()).transpose().ok()?;
-        let workspace = WorkspaceSession::existing(workspace_session_fixture()).ok()?.map(|session| {
-            (session.store().directory().to_owned(), session.active_generation())
-        });
+        let workspace = self.model_workspace_environment()?;
         Some(crate::preview::agent_layout_audit::LayoutAuditEnvironment { source, workspace })
     }
 
@@ -3266,6 +3293,7 @@ impl WindowState {
         self.check_candidate_dispatch_target(Some(id));
         self.show_candidate_progress(hwnd, id);
         let Some(ModelCompletion { result, cancellation, edit, recording, candidate_invalidated }) = self.model_session.finish_current(id) else { return };
+        let read_scope = self.read_suggestion_scope.borrow_mut().take();
         if candidate_invalidated || edit.as_ref().is_some_and(|edit| !self.body_candidate_target_is_current(edit)) {
             self.candidate_activity.take();
         }
@@ -3297,14 +3325,15 @@ impl WindowState {
             }
             Ok(Ok(ModelOutput::LayoutAudit(target, result))) => self.review_model_layout_audit(hwnd, &target, &result),
             Ok(Ok(ModelOutput::ReadSuggestion { retry, result })) => {
-                if let Some(edit) = edit.filter(|edit| self.body_candidate_target_is_current(edit)) {
+                if let Some((scope, edit)) = read_scope.as_ref().zip(edit.as_ref())
+                    .filter(|(scope, edit)| self.read_suggestion_is_current(scope, edit))
+                {
                     match result {
                         Err(error) if !retry && jueony_editor_native::document_read_loop::PlannerFailure::from(error)
                             == jueony_editor_native::document_read_loop::PlannerFailure::TemporarilyUnavailable => {
-                            let tab = self.active_document_tab();
                             if !self.approve_model_read_replan(hwnd) {
                                 self.set_notice(hwnd, "본문 읽기 제안 재계획을 취소했습니다.");
-                            } else if tab == self.active_document_tab() && self.body_candidate_target_is_current(&edit) {
+                            } else if self.read_suggestion_is_current(scope, edit) {
                                 self.start_model_request(hwnd, ModelCommand::ReadSuggestion { retry: true }, Some(ProviderId::OpenAiResponses));
                             } else {
                                 self.set_notice(hwnd, "검토 대상 문서 또는 선택 범위가 바뀌었습니다.");

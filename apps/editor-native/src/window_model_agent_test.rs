@@ -206,6 +206,14 @@ fn synthetic_model_server_on(
     listener: TcpListener, responses: Vec<(&'static str, Vec<u8>)>, stalled: bool,
     gate: Option<Receiver<()>>, local: bool, headers: String,
 ) -> (u16, Receiver<Vec<u8>>, JoinHandle<()>) {
+    synthetic_model_server_responding(listener, responses, stalled, gate, local, headers, |_, response| response)
+}
+
+fn synthetic_model_server_responding(
+    listener: TcpListener, responses: Vec<(&'static str, Vec<u8>)>, stalled: bool,
+    gate: Option<Receiver<()>>, local: bool, headers: String,
+    respond: impl Fn(&[u8], Vec<u8>) -> Vec<u8> + Send + 'static,
+) -> (u16, Receiver<Vec<u8>>, JoinHandle<()>) {
     listener.set_nonblocking(true).unwrap();
     let port = listener.local_addr().unwrap().port();
     let (sent, observed) = mpsc::channel();
@@ -256,6 +264,7 @@ fn synthetic_model_server_on(
             assert!(length <= 16 * 1024);
             let mut bytes = vec![0; length];
             reader.read_exact(&mut bytes).unwrap();
+            let response = respond(&bytes, response);
             let pending_request = if let Some(gate) = &gate {
                 sent.send(bytes).unwrap();
                 gate.recv_timeout(timeout).unwrap();

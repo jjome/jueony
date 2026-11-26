@@ -527,7 +527,7 @@ impl ModelJob {
         let provider = OpenAiResponses::new();
         Self::start(move |cancellation| {
             let request = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
-            provider.generate(request, &key, cancellation, REQUEST_TIMEOUT)
+            provider.generate_layout_observation(request, &key, cancellation, REQUEST_TIMEOUT)
                 .map(|result| ModelOutput::LayoutAudit(target, result))
         })
     }

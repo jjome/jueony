@@ -11,6 +11,12 @@ use super::{
 
 const MAX_OUTPUT_TOKENS: u32 = 2048;
 
+enum TextResponse {
+    General,
+    BodyDraft,
+    LayoutObservation,
+}
+
 #[path = "openai_bookmark.rs"]
 mod bookmark;
 pub use bookmark::OPENAI_BOOKMARK_MODEL;
@@ -162,7 +168,8 @@ impl ProviderPort for OpenAiResponses {
         cancellation: &Cancellation,
         timeout: Duration,
     ) -> Result<GenerationOutcome, ModelFailure> {
-        self.generate_request(request, Some(references), key, cancellation, timeout, false).map(|(outcome, _)| outcome)
+        self.generate_request(request, Some(references), key, cancellation, timeout, TextResponse::General)
+            .map(|(outcome, _)| outcome)
     }
 }
 
@@ -170,14 +177,21 @@ impl OpenAiResponses {
     pub fn generate_with_usage(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
     ) -> Result<(GenerationOutcome, super::OpenAiUsage), ModelFailure> {
-        self.generate_request(request, None, key, cancellation, timeout, false)
+        self.generate_request(request, None, key, cancellation, timeout, TextResponse::General)
     }
 
     pub fn generate_body_draft(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
     ) -> Result<String, ModelFailure> {
-        self.generate_request(request, None, key, cancellation, timeout, true)
+        self.generate_request(request, None, key, cancellation, timeout, TextResponse::BodyDraft)
             .map(|(outcome, _)| outcome.text)
+    }
+
+    pub fn generate_layout_observation(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<GenerationOutcome, ModelFailure> {
+        self.generate_request(request, None, key, cancellation, timeout, TextResponse::LayoutObservation)
+            .map(|(outcome, _)| outcome)
     }
 
     fn generate_request(
@@ -187,7 +201,7 @@ impl OpenAiResponses {
         key: &ApiKey,
         cancellation: &Cancellation,
         timeout: Duration,
-        body_draft: bool,
+        response: TextResponse,
     ) -> Result<(GenerationOutcome, super::OpenAiUsage), ModelFailure> {
         let budget = RequestBudget::new(cancellation, timeout)?;
         budget.remaining()?;
@@ -204,13 +218,23 @@ impl OpenAiResponses {
             }]),
         };
         let mut payload = request_payload(&request, input);
-        if body_draft {
+        if matches!(response, TextResponse::BodyDraft) {
             payload["instructions"] = json!("Return only one short plain-text body paragraph, at most 1024 characters. No headings, markup, or line breaks.");
         }
         let payload = serde_json::to_vec(&payload).map_err(|_| ModelFailure::InvalidPrompt)?;
-        let response = post_json(self.endpoint, request.selection, key, payload, &budget)?;
-        let json: Value = serde_json::from_slice(&response).map_err(|_| ModelFailure::InvalidResponse)?;
-        let text = if body_draft { decode_body_draft(&json)? } else { decode_text(&json)? };
+        let bytes = post_json(self.endpoint, request.selection, key, payload, &budget)?;
+        let json: Value = serde_json::from_slice(&bytes).map_err(|_| ModelFailure::InvalidResponse)?;
+        let text = match response {
+            TextResponse::General => decode_text(&json)?,
+            TextResponse::BodyDraft => decode_body_draft(&json)?,
+            TextResponse::LayoutObservation => {
+                let text = decode_body_draft(&json)?;
+                if text.trim_start().starts_with(['{', '[', '`']) {
+                    return Err(ModelFailure::InvalidResponse);
+                }
+                text
+            }
+        };
         let usage = super::OpenAiUsage::from_response(&json);
         budget.remaining()?;
         Ok((GenerationOutcome { selection: request.selection.clone(), text }, usage))

@@ -1675,8 +1675,14 @@ impl WindowState {
         let reading = matches!(command, ModelCommand::ReadSuggestion { .. });
         let read_tab = self.active_document_tab();
         let layout = if command == ModelCommand::LayoutAudit {
+            let Some(environment) = self.model_layout_audit_environment() else {
+                return self.set_notice(hwnd, "표 넘침을 확인할 업무 또는 원본 파일을 확인할 수 없습니다.");
+            };
             match self.preview.borrow().prepare_model_layout_audit(read_tab.map(|tab| tab.get())) {
-                Ok(request) => Some(request),
+                Ok((mut target, prompt)) => {
+                    target.bind_environment(environment);
+                    Some((target, prompt))
+                }
                 Err(_) => return self.set_notice(hwnd, "현재 쪽의 표 셀 넘침 경고가 정확히 한 건일 때 읽기 제안을 요청할 수 있습니다."),
             }
         } else { None };
@@ -2596,7 +2602,7 @@ impl WindowState {
             None
         };
         let before_model = chat.as_ref().map(|chat| chat.revision());
-        let (selection, consent) = match chat.as_mut().filter(|_| draft.is_none()) {
+        let (selection, consent) = match chat.as_mut().filter(|_| draft.is_none() && layout.is_none()) {
             Some(chat) => match chat.confirm(selection) {
                 Ok(verified) => verified,
                 Err(error) => return self.set_notice(hwnd, error.to_string()),
@@ -2718,15 +2724,25 @@ impl WindowState {
         preview.is_current_version(edit.version()) && preview.matches_agent_review_selection(edit)
     }
 
+    fn model_layout_audit_environment(&self) -> Option<crate::preview::agent_layout_audit::LayoutAuditEnvironment> {
+        let preview = self.preview.borrow();
+        let source = preview.file_path().map(|_| preview.view_source()).transpose().ok()?;
+        let workspace = WorkspaceSession::existing(workspace_session_fixture()).ok()?.map(|session| {
+            (session.store().directory().to_owned(), session.active_generation())
+        });
+        Some(crate::preview::agent_layout_audit::LayoutAuditEnvironment { source, workspace })
+    }
+
     fn model_layout_audit_is_current(&self, target: &crate::preview::agent_layout_audit::LayoutAuditTarget) -> bool {
         let tab = self.active_document_tab().map(|tab| tab.get());
         self.preview.borrow().model_layout_audit_is_current(tab, target)
+            && self.model_layout_audit_environment().is_some_and(|environment| target.matches_environment(&environment))
     }
 
     fn review_model_layout_audit(&self, hwnd: HWND, target: &crate::preview::agent_layout_audit::LayoutAuditTarget,
         result: &jueony_editor_native::model_runtime::GenerationOutcome,
     ) {
-        let changed = "검토 대상 탭, 문서 또는 표시 쪽이 바뀌었습니다.";
+        let changed = "검토 대상 탭, 업무, 원본 또는 표시 쪽이 바뀌었습니다.";
         if !self.model_layout_audit_is_current(target) {
             return self.set_notice(hwnd, changed);
         }

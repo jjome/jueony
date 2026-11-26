@@ -1,4 +1,5 @@
 use std::{ops::Range, sync::Arc};
+use std::path::PathBuf;
 
 use jueony_editor_native::{DocumentError, DocumentVersion};
 use jueony_editor_native::layout_audit::{LayoutIssue, projected_cells};
@@ -15,6 +16,29 @@ pub(crate) struct LayoutAuditRequest {
 pub(crate) struct LayoutAuditTarget {
     tab: Option<u64>,
     request: LayoutAuditRequest,
+    environment: Option<LayoutAuditEnvironment>,
+}
+
+#[derive(PartialEq, Eq)]
+pub(crate) struct LayoutAuditEnvironment {
+    pub(crate) source: Option<(PathBuf, jueony_editor_native::view_preferences::DocumentContentFingerprint)>,
+    pub(crate) workspace: Option<(PathBuf, Option<(jueony_editor_native::workspaces::WorkspaceId,
+        jueony_editor_native::workspaces::ThreadId, u64)>)>,
+}
+
+impl LayoutAuditTarget {
+    pub(crate) fn bind_environment(&mut self, environment: LayoutAuditEnvironment) {
+        self.environment = Some(environment);
+    }
+
+    pub(crate) fn matches_environment(&self, environment: &LayoutAuditEnvironment) -> bool {
+        self.environment.as_ref() == Some(environment)
+    }
+}
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+thread_local! {
+    pub(crate) static MODEL_LAYOUT_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[derive(Debug, PartialEq)]
@@ -44,6 +68,8 @@ impl Preview {
     pub(crate) fn prepare_model_layout_audit(&self, tab: Option<u64>) -> Result<(LayoutAuditTarget, String), DocumentError> {
         let page = self.page().ok_or(DocumentError::InvalidPageRange)?.index;
         let request = self.capture_agent_layout_audit(page..page + 1)?;
+        #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+        MODEL_LAYOUT_SCANS.set(MODEL_LAYOUT_SCANS.get() + 1);
         let warnings = self.read_agent_layout_audit(&request)?;
         let mut cells = Vec::new();
         let geometry = |rect: Rect| [rect.x, rect.y, rect.width, rect.height];
@@ -72,9 +98,9 @@ impl Preview {
         }
         let metadata = serde_json::json!({ "page_index": page, "warnings": cells });
         let prompt = format!(
-            "현재 표시 쪽의 표 셀 넘침 경고와 숫자 주소·좌표만 전송합니다. 개선 방향을 짧은 일반 텍스트로 제안하세요. 도구 호출이나 문서 수정은 요청하지 않습니다.\n\n{metadata}"
+            "현재 표시 쪽의 표 셀 넘침 경고와 숫자 주소·좌표만 전송합니다. 개선 방향을 줄바꿈 없이 1,024자 이내의 일반 텍스트로 제안하세요. 도구 호출이나 문서 수정은 요청하지 않습니다.\n\n{metadata}"
         );
-        Ok((LayoutAuditTarget { tab, request }, prompt))
+        Ok((LayoutAuditTarget { tab, request, environment: None }, prompt))
     }
 
     pub(crate) fn model_layout_audit_is_current(&self, tab: Option<u64>, target: &LayoutAuditTarget) -> bool {

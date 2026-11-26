@@ -1,6 +1,6 @@
 # NR-22 R07 네이티브 자료·검색 경계
 
-기준 `cb53826188bd14ac020b1745167634f6f68eedb8`, 공식 Windows 257패치 `ccf528d99a449241). [원래 R07](../../features/16-architecture-and-validation.md#r07)과 [네이티브 마이그레이션 행](../../native-rust-migration.csv)을 제품 포트와 대조했다.
+기준 `cb53826188bd14ac020b1745167634f6f68eedb8`, 공식 Windows 257패치 `ccf528d99a449241`. [원래 R07](../../features/16-architecture-and-validation.md#r07)과 [네이티브 마이그레이션 행](../../native-rust-migration.csv)을 제품 포트와 대조했다.
 
 | 계약 | 현재 제품 구현 | 실제 근거와 범위 |
 | --- | --- | --- |

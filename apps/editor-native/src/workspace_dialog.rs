@@ -1410,8 +1410,11 @@ mod tests {
         expect(height(threads)? < upper && height(threads)? > 0 && height(folders)? > lower, "Home did not clamp upper list")?;
 
         check_scroll("after drag and Home")?;
+        let home_heights = [height(threads)?, height(folders)?];
         let mut frame = RECT::default();
         unsafe { GetWindowRect(dialog, &mut frame) }.map_err(|error| error.to_string())?;
+        let dpi = unsafe { GetDpiForWindow(dialog) };
+        expect(dpi > 0, "missing dialog DPI")?;
         let min = &mut MINMAXINFO::default();
         send(dialog, WM_GETMINMAXINFO, 0, min as *mut MINMAXINFO as isize);
         expect(min.ptMinTrackSize.y > 0 && min.ptMinTrackSize.y < frame.bottom - frame.top, "invalid minimum frame")?;
@@ -1429,17 +1432,16 @@ mod tests {
         send(grip, WM_KEYDOWN, usize::from(VK_HOME.0), 0);
         expect(height(threads)? == min_upper && height(folders)? == max_lower, "Home did not preserve the chat minimum")?;
         check_scroll("after minimum resize")?;
-        unsafe { GetWindowRect(dialog, &mut frame) }.map_err(|error| error.to_string())?;
-        let dpi = unsafe { GetDpiForWindow(dialog) } as usize;
-        expect(dpi > 0, "missing dialog DPI")?;
-        send(dialog, WM_DPICHANGED, dpi | (dpi << 16), &frame as *const RECT as isize);
+        unsafe { MoveWindow(dialog, frame.left, frame.top, frame.right - frame.left, frame.bottom - frame.top, true) }
+            .map_err(|error| error.to_string())?;
         send(dialog, RELAYOUT, 0, 0);
-        expect(height(threads)? > 0 && height(folders)? > 0, "DPI relayout hid a list")?;
+        expect(unsafe { GetDpiForWindow(dialog) } == dpi, "unexpected OS DPI change during resize")?;
+        expect([height(threads)?, height(folders)?] == home_heights, "original frame did not restore the split")?;
         for list in [threads, folders] {
             expect(send(list, LB_GETCURSEL, 0, 0) == 4, "list selection changed")?;
 
         }
-        check_scroll("after DPI relayout")?;
+        check_scroll("after original-size relayout")?;
         expect(unsafe { GetFocus() } == grip, "separator lost focus during resize")?;
         let toggle = child(TOGGLE_INLINE_FOLDER)?;
         unsafe { let _ = SetFocus(Some(toggle)); }

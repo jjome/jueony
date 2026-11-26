@@ -22,4 +22,12 @@ git diff --check
 | `build/nr16-g014/first-stderr.log` | `f1b472560b589e2b6a98cceedcfde2e23d9c34aa43924966616243dec6194904` |
 | `build/nr16-g014/dpi-stub-stderr.log` | `55d4558e826a7646c73a420c9183550bb4b6efd2532d459576fcd0b1444fa571` |
 
-DPI를 제외한 표적의 타입 검사는 통과했다. 마지막 2분 링크 대기 내 모든 표본에서 경쟁 컴파일이 관측되어 이 재실행의 독립 종료 코드는 확보하지 못했다. 링크 부하 로그는 uild/nr16-g014/link-preflight.log에 있다. SHA-256은 4a0556850513580cb1b1e6fd5eb3847f5aaa36be579599c6c0c62bd9a4f74aaa다.
+DPI를 제외한 표적의 타입 검사는 통과했다. 마지막 2분 링크 대기 내 모든 표본에서 경쟁 컴파일이 관측되어 이 재실행의 독립 종료 코드는 확보하지 못했다. 링크 부하 로그는 build/nr16-g014/link-preflight.log에 있다. SHA-256은 4a0556850513580cb1b1e6fd5eb3847f5aaa36be579599c6c0c62bd9a4f74aaa다.
+
+## DPI 경계 후속 검수
+
+N023의 b19a59daf 검증은 합성 메시지와 실제 HWND DPI 조회를 구분하고 HWND 한정 테스트 값을 따로 대입했다. G014의 이전 실패는 현재 HWND DPI를 다시 넣어 메시지만 보낸 축소 창에서 관측됐다. 그 실행은 실제 DPI·프레임을 전후 기록하지 않았으므로 DPI 값 불변이 목록 높이 실패의 직접 원인인지는 확정할 수 없다.
+
+정규 회귀에서는 가짜 DPI 전환을 제거하고 같은 HWND를 기본 크기에서 최소 크기로 실제 축소한 뒤 원래 프레임으로 되돌린다. 복원된 상하 목록 높이, 선택, 스크롤, 구분선 포커스와 동일 OS DPI를 확인한다. 제품 DPI 처리나 공용 조판은 수정하지 않았다.
+
+기존 실제 업무 창의 컨트롤·템플릿을 사용하는 검수본에서 새 축소·복원 입력 구간은 Windows GNU 타입 검사를 통과했다. 생성 소스 `build/nr16-g014/restored-size/probe.rs` SHA-256 `b09080b74300ede7a4fd97239e360b8ec4f3dfc796ac61a0633b8dfe4d784191`. 별도 비교 하니스 `build/nr16-g014/dpi-followup.ps1`는 실제 DPI·클라이언트·프레임·목록 높이를 합성 메시지 전후와 프레임 수동 복원 후에 기록하도록 준비했다. 3GiB와 낮은 경합 조건이 동시에 충족되지 않아 두 후속 하니스의 실행 및 종료 0은 확보하지 못했다. 경쟁과 메모리 표본은 `build/nr16-g014/followup/link-preflight.log`에 있다.

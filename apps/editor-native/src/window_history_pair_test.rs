@@ -26,7 +26,181 @@ enum Step {
     Name(Option<&'static str>, Option<Switch>),
     Current(String),
     CurrentResult(&'static str),
+    BudgetResult,
     ListNotice(&'static str),
+}
+
+#[cfg(feature = "model-loopback-tests")]
+#[test]
+fn approval_submission_history_jumps_to_exact_budget_cell_in_both_formats() {
+    use crate::clipboard::{ClipboardCommand, ClipboardError, TextClipboard};
+    use jueony_editor_native::{CellTextRange, DocumentSourceLocation, ReplaceCellText};
+    use sha2::{Digest, Sha256};
+    use windows::Win32::UI::WindowsAndMessaging::{SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetWindowPos};
+
+    const OLD: &str = "12,000,000원";
+    const NEW: &str = "14,500,000원";
+    const LABEL: &str = "결재 제출본";
+    struct AmountClipboard;
+    impl TextClipboard for AmountClipboard {
+        fn read(&mut self) -> Result<Option<String>, ClipboardError> { Ok(Some(NEW.into())) }
+        fn write(&mut self, _: &str) -> Result<(), ClipboardError> { unreachable!("paste fixture") }
+    }
+
+    on_worker_desktop("approval_submission_history_jumps_to_exact_budget_cell_in_both_formats", || {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_path_buf()));
+        let profile = ProfileDirectory::for_current_user(ProfileArea::ViewPreferences).unwrap();
+        let workspace_dir = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+        let mut store = WorkspaceStore::open(&workspace_dir).unwrap();
+        let mut create = |name| {
+            let WorkspaceChange::WorkspaceCreated(workspace) = store
+                .apply(WorkspaceCommand::CreateWorkspace { name }).unwrap()
+            else { panic!("expected workspace") };
+            workspace
+        };
+        let workspace = create("장비비 결재 검수");
+        let other = create("다른 업무");
+        let root = scratch.path().join("work");
+        fs::create_dir(&root).unwrap();
+        store.set_work_root(workspace, Some(&root)).unwrap();
+        store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        state.load_view_profile(profile);
+        state.enable_document_tabs(hwnd).unwrap();
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        unsafe { SetWindowPos(hwnd, None, 0, 0, 1400, 900, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER) }.unwrap();
+        state.toggle_workspace_pane(hwnd);
+        let button = unsafe { GetDlgItem(Some(hwnd), 1706) }.unwrap();
+        assert!(unsafe { IsWindowVisible(button) }.as_bool());
+        let run = |steps| {
+            DRIVE.replace(Some(Drive { steps, deadline: Instant::now() + Duration::from_secs(12), verified: true }));
+            let timer = unsafe { SetTimer(Some(hwnd), 0x433, 20, Some(drive)) };
+            assert_ne!(timer, 0);
+            unsafe { SendMessageW(button, BM_CLICK, None, None) };
+            unsafe { KillTimer(Some(hwnd), timer) }.unwrap();
+            let completed = DRIVE.take().unwrap();
+            assert!(completed.verified && completed.steps.is_empty(), "{:?}", state.preview.borrow().notice());
+            assert!(!state.file_prompt.get());
+        };
+
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let mut editor = jueony_editor_native::open();
+        let hash = |bytes: &[u8]| <[u8; 32]>::from(Sha256::digest(bytes));
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let path = root.join("equipment-budget").with_extension(extension);
+            let blank = editor.create_document().unwrap();
+            let body = editor.replace_text(ReplaceText {
+                version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "예산",
+            }).unwrap();
+            let split = editor.split_paragraph(body, TextPosition { paragraph, byte: "예산".len() }).unwrap();
+            let table_version = editor.insert_table(split.version, split.caret, 2, 2).unwrap();
+            let table = editor.tables(table_version, split.caret.paragraph).unwrap()[0];
+            let cell = CellParagraph { table, row: 1, column: 1, paragraph: 0 };
+            let label_cell = CellParagraph { column: 0, ..cell };
+            let seeded = editor.replace_cell_text(ReplaceCellText {
+                version: table_version, range: CellTextRange { paragraph: label_cell, bytes: 0..0 }, replacement: "장비비",
+            }).unwrap().version;
+            let seeded = editor.replace_cell_text(ReplaceCellText {
+                version: seeded, range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement: OLD,
+            }).unwrap().version;
+            fs::write(&path, editor.encode_document(seeded, format).unwrap()).unwrap();
+            assert!(state.create_document_tab(hwnd, Some(path.clone())));
+            let tab = state.active_document_tab();
+            assert!(state.preview.borrow_mut().committed_unit(u16::from(b'X')));
+            state.run_file_command(hwnd, FileCommand::Save);
+            let before = fs::read(&path).unwrap();
+            let document = state.preview.borrow().workspace_history_document_id(&mut store, workspace).unwrap().unwrap();
+            let history = WorkspaceHistory::open_existing(&mut store, workspace).unwrap().unwrap();
+            let first = history.versions(&document, format).unwrap();
+            let [submitted] = first.as_slice() else { panic!("expected one history version") };
+            assert_eq!(hash(&history.read_version(&document, format, &submitted.id).unwrap().unwrap()), hash(&before));
+
+            // The label is attached to the original save before editing the amount.
+            run([Step::Label(submitted.name.clone(), None), Step::Name(Some(LABEL), None), Step::First(None)].into());
+            assert_eq!(history.version_by_label(&document, format, LABEL).unwrap().as_ref(), Some(submitted));
+            {
+                let mut preview = state.preview.borrow_mut();
+                preview.select_simple_cell_text_for_test(CellTextPosition { paragraph: cell, byte: OLD.len() }, 0);
+                preview.clipboard(ClipboardCommand::Paste, &mut AmountClipboard);
+                assert_eq!(preview.text_snapshot().unwrap().text, NEW);
+                state.sync_active_tsf(&mut preview);
+            }
+            state.run_file_command(hwnd, FileCommand::Save);
+            let after = fs::read(&path).unwrap();
+            let before_sha = hash(&before);
+            let after_sha = hash(&after);
+            assert_ne!(before_sha, after_sha);
+            let reopened = editor.open_document(&after).unwrap();
+            let expected = editor.cell_caret_rect(reopened, CellTextPosition { paragraph: cell, byte: 0 }).unwrap();
+            assert_eq!(expected.page_index, 0);
+            assert_eq!(cell.table.anchor.section, 0);
+            assert_eq!(editor.cell_paragraph(reopened, label_cell).unwrap(), "장비비");
+            assert_eq!(editor.cell_paragraph(reopened, cell).unwrap(), NEW);
+            let archived = editor.open_document(&before).unwrap();
+            assert_eq!(editor.cell_paragraph(archived, cell).unwrap(), OLD);
+            let versions = history.versions(&document, format).unwrap();
+            assert_eq!(versions.len(), 2);
+            assert_eq!(hash(&history.read_version(&document, format, &submitted.id).unwrap().unwrap()), before_sha);
+            let current = versions.iter().find(|version| version.id != submitted.id).unwrap();
+            assert_eq!(hash(&history.read_version(&document, format, &current.id).unwrap().unwrap()), after_sha);
+
+            let move_to_body = || {
+                let rect = editor.caret_rect(reopened, TextPosition { paragraph, byte: 0 }).unwrap();
+                let mut preview = state.preview.borrow_mut();
+                let _ = preview.begin_text_drag(rect.x, rect.y + rect.height / 2.0);
+                assert_eq!(preview.text_snapshot().unwrap().paragraph, DocumentSourceLocation::Body(paragraph));
+            };
+            move_to_body();
+            let revision = state.preview.borrow().document_version();
+            run([Step::Current(LABEL.into()), Step::BudgetResult].into());
+            let summary = unsafe { GetDlgItem(Some(hwnd), 1730) }.unwrap();
+            let mut units = [0; 1024];
+            let length = unsafe { GetWindowTextW(summary, &mut units) } as usize;
+            let summary = String::from_utf16_lossy(&units[..length]);
+            assert!(summary.contains("비교 저장본 · 결재 제출본") && summary.matches("2행 2열").count() == 2
+                && summary.contains(OLD) && summary.contains(NEW), "{summary}");
+            let jump = unsafe { GetDlgItem(Some(hwnd), 1732) }.unwrap();
+            assert!(unsafe { IsWindowVisible(jump) }.as_bool());
+            unsafe { SendMessageW(jump, BM_CLICK, None, None) };
+            {
+                let preview = state.preview.borrow();
+                let focused = preview.text_snapshot().unwrap();
+                assert_eq!((focused.version, focused.paragraph, focused.caret, focused.text),
+                    (revision, DocumentSourceLocation::Cell(cell), 0, NEW));
+                assert!(preview.cell_has_focus());
+                assert_eq!(preview.active_caret_at(0).unwrap(), expected);
+                assert_eq!(preview.page().unwrap().index, 0);
+            }
+            move_to_body();
+            store.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+            unsafe { SendMessageW(jump, BM_CLICK, None, None) };
+            assert!(unsafe { GetDlgItem(Some(hwnd), 1732) }.is_err());
+            assert_eq!(state.preview.borrow().text_snapshot().unwrap().paragraph, DocumentSourceLocation::Body(paragraph));
+            assert_eq!(state.active_document_tab(), tab);
+            assert_eq!(state.preview.borrow().document_version(), revision);
+            store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+
+            let mut preview = state.preview.borrow_mut();
+            assert!(!preview.has_unsaved_changes());
+            preview.restore_history(false);
+            let cell_text = |preview: &crate::preview::Preview| {
+                preview.reference_editor().cell_paragraph(preview.document_version(), cell).unwrap().to_owned()
+            };
+            assert_eq!(cell_text(&preview), OLD);
+            preview.restore_history(true);
+            assert_eq!(cell_text(&preview), NEW);
+            assert_eq!(hash(&fs::read(path).unwrap()), after_sha);
+            assert_eq!(hash(&history.read_version(&document, format, &submitted.id).unwrap().unwrap()), before_sha);
+            assert_eq!(hash(&history.read_version(&document, format, &current.id).unwrap().unwrap()), after_sha);
+            println!("{extension} section=1 page=1 row=2 column=2 submitted={:x} current={:x}",
+                Sha256::digest(&before), Sha256::digest(&after));
+        }
+        MACRO_TEST_PROFILE.take();
+    });
 }
 
 enum Switch {
@@ -57,7 +231,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                 Step::Result(..) => "두 저장본 비교",
                 Step::Label(..) | Step::Current(_) | Step::ListNotice(_) => "현재 문서의 버전 이력",
                 Step::Name(..) => "저장 버전에 이름 붙이기",
-                Step::CurrentResult(_) => "문서 본문·일반 표 비교",
+                Step::CurrentResult(_) | Step::BudgetResult => "문서 본문·일반 표 비교",
             };
             if String::from_utf16_lossy(&title[..count]) == expected {
                 return drive.steps.pop_front().map(|step| (popup, step));
@@ -110,6 +284,12 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
         Step::Name(None, _) => (IDCANCEL.0 as usize, true),
         Step::Current(name) => (IDOK.0 as usize, select(&name, 2)),
         Step::CurrentResult(name) => (IDCANCEL.0 as usize, text(109).starts_with(name)),
+        Step::BudgetResult => {
+            let current = text(108);
+            let saved = text(109);
+            (IDCANCEL.0 as usize, current.contains("2행 2열") && current.contains("14,500,000원")
+                && saved.starts_with("결재 제출본") && saved.contains("2행 2열") && saved.contains("12,000,000원"))
+        }
         Step::ListNotice(notice) => (IDCANCEL.0 as usize, text(101).contains(notice)),
         Step::Result(before, after) => {
             let baseline = text(108);

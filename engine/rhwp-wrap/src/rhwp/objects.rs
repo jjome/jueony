@@ -981,6 +981,88 @@ mod tests {
     }
 
     #[test]
+    fn b079_first_table_caption_tail_preservation_probe() {
+        use ::rhwp::model::{paragraph::CharShapeRef, style::CharShapeMods};
+        let source = include_bytes!("../../../../apps/editor-native/tests/fixtures/object-stories.hwpx");
+        let mut seed = open_document(source).unwrap();
+        let anchor = BodyParagraph { section: 0, paragraph: 1 };
+        let mut model = seed.inner.core.document().clone();
+        let bold = model.find_or_create_char_shape(0, &CharShapeMods { bold: Some(true), ..Default::default() });
+        let section = &mut model.sections[0];
+        section.raw_stream = None;
+        section.raw_provenance = None;
+        let (control, table) = section.paragraphs[anchor.paragraph].controls.iter_mut().enumerate()
+            .find_map(|(index, control)| match control { Control::Table(table) => Some((index, table)), _ => None })
+            .unwrap();
+        let owner = BodyObjectAddress { anchor, control };
+        let caption = table.caption.as_mut().unwrap();
+        let [first, second] = caption.paragraphs.as_mut_slice() else { panic!("expected two caption paragraphs"); };
+        *first = second.clone();
+        first.delete_text_at(0, first.text.chars().count());
+        first.insert_text_at(0, "A1");
+        first.char_shapes = vec![CharShapeRef { start_pos: 0, char_shape_id: bold }];
+        first.line_segs[0].vertical_pos = 0;
+        seed.inner.core.set_document(model);
+
+        fn caption_lines(node: &RenderNode, owner: BodyObjectAddress, lines: &mut Vec<Rect>) {
+            if !node.visible || node.editor_only { return; }
+            if matches!(&node.node_type, RenderNodeType::TextLine(line)
+                if line.caption_owner.is_some_and(|tag| tag.sec_idx == owner.anchor.section
+                    && tag.para_idx == owner.anchor.paragraph && tag.control_idx == owner.control))
+            {
+                lines.push(page_rect(node.bbox));
+            }
+            for child in &node.children { caption_lines(child, owner, lines); }
+        }
+        let geometry = |doc: &crate::Document| {
+            let tree = doc.inner.core.build_page_render_tree(0).unwrap();
+            let mut lines = Vec::new();
+            caption_lines(&tree.root, owner, &mut lines);
+            lines.sort_by(|a, b| a.y.total_cmp(&b.y));
+            lines
+        };
+        let caption_record = |doc: &crate::Document, paragraph| {
+            story_paragraph(body_paragraph(&doc.inner.core, anchor).unwrap(), control, ObjectStory::Caption, paragraph)
+                .unwrap().clone()
+        };
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut doc = open_document(&seed.encode(format).unwrap()).unwrap();
+            let before = doc.encode(format).unwrap();
+            let old_geometry = geometry(&doc);
+            assert_eq!(old_geometry.len(), 2, "{format:?}: {old_geometry:?}");
+            let old_second = record_digest(&caption_record(&doc, 1));
+            let old_page = doc.layout(crate::PageRange(0..1)).unwrap();
+            let checkpoint = doc.checkpoint().unwrap();
+            let wrong = BodyObjectAddress { control: usize::MAX, ..owner };
+            assert!(doc.replace_body_caption_text(wrong, 0, 2..2, "2").is_err());
+            assert_eq!(doc.encode(format).unwrap(), before);
+            let result = doc.replace_body_caption_text(owner, 0, 2..2, "2");
+            println!("{format:?} first caption tail: {result:?}");
+            if result == Err(EditDocumentError::EditFailed) {
+                assert_eq!(doc.encode(format).unwrap(), before);
+                assert_eq!(geometry(&doc), old_geometry);
+                continue;
+            }
+            assert_eq!(result, Ok(true), "{format:?}");
+            let reopened = open_document(&doc.encode(format).unwrap()).unwrap();
+            for candidate in [&doc, &reopened] {
+                assert_eq!(candidate.body_caption_text(owner, 0), Ok("A12"));
+                assert_eq!(character_shapes(&caption_record(candidate, 0)).unwrap(), [bold; 3]);
+                assert_eq!(record_digest(&caption_record(candidate, 1)), old_second);
+                let lines = geometry(candidate);
+                assert_eq!(lines.len(), 2, "{format:?}: {lines:?}");
+                assert_eq!((lines[0].y, lines[0].height, lines[1]), (old_geometry[0].y, old_geometry[0].height, old_geometry[1]));
+                let page = candidate.layout(crate::PageRange(0..1)).unwrap();
+                assert_eq!(page.total_pages, old_page.total_pages);
+                assert_eq!(page.pages[0].tables, old_page.pages[0].tables);
+                assert!(lines[0].x >= 0.0 && lines[0].x + lines[0].width <= page.pages[0].size.width);
+            }
+            doc.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(doc.encode(format).unwrap(), before);
+        }
+    }
+
+    #[test]
     fn textbox_vertical_alignment_bits_survive_native_save() {
         let anchor = BodyParagraph { section: 0, paragraph: 0 };
         let mut seed = new_document(NewDocument::default()).unwrap();

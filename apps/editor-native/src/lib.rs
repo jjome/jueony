@@ -10,6 +10,8 @@ mod contracts;
 pub mod document_compare;
 pub mod document_context;
 pub mod document_read_loop;
+#[cfg(windows)]
+pub mod document_read_seed;
 pub mod selection_read;
 #[path = "domain/services/editing.rs"]
 mod editing;

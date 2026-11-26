@@ -134,6 +134,123 @@ fn drive_review<T>(
 
 struct DummyProvider;
 
+#[cfg(feature = "native-isolated-desktop-tests")]
+#[test]
+#[ignore = "requires isolated Win32 desktop access"]
+fn n030_read_seed_scope_review_produces_only_current_body_addresses() {
+    crate::window::on_test_desktop("N030ReadSeed", |_| {
+        use jueony_editor_native::{
+            DocumentFormat, DocumentSourceLocation, Paragraph, TextPosition,
+            document_context::{ApprovedDocumentContext, ContextError},
+            document_read_seed::{ApprovedReadSeed, ReadSeedError, ReadSeedScope},
+            model_runtime::ChatModelSettings,
+        };
+        use serde_json::{Value, json};
+        use std::sync::atomic::AtomicBool;
+        thread_local! {
+            static SEED_REVIEW: Cell<Option<(bool, Instant)>> = const { Cell::new(None) };
+            static SEED_REVIEW_SEEN: Cell<bool> = const { Cell::new(false) };
+        }
+        unsafe extern "system" fn drive_seed(owner: HWND, _: u32, timer: usize, _: u32) {
+            let Some((allow, deadline)) = SEED_REVIEW.get() else { return };
+            if let Some(dialog) = unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }.ok()
+                .filter(|&dialog| dialog != owner && unsafe { GetWindow(dialog, GW_OWNER) }.ok() == Some(owner))
+            {
+                let mut title = [0u16; 64];
+                let len = unsafe { GetWindowTextW(dialog, &mut title) }.max(0) as usize;
+                if String::from_utf16_lossy(&title[..len]) == "본문 읽기 범위 확인" {
+                    let displayed = read_text(dialog, DISPLAY_TEXT, MAX_RESPONSE_UNITS).ok();
+                    let seen = displayed.is_some_and(|text| text.contains("2구역") && text.contains("40개")
+                        && text.contains("4000자") && !text.contains("IDENTICAL SECRET"));
+                    SEED_REVIEW_SEEN.set(seen);
+                    let id = if allow && seen { IDOK } else { IDCANCEL };
+                    unsafe { let _ = SendMessageW(dialog, WM_COMMAND, Some(WPARAM(id.0 as usize)), None); }
+                    return;
+                }
+            }
+            if Instant::now() >= deadline {
+                unsafe { let _ = KillTimer(Some(owner), timer); PostQuitMessage(1); }
+            }
+        }
+        let owner = unsafe {
+            CreateWindowExW(WINDOW_EX_STYLE::default(), w!("STATIC"), w!("N030 synthetic scope owner"),
+                WS_POPUP, 0, 0, 200, 100, None, None, None, None)
+        }.unwrap();
+        let approve = |allow| {
+            SEED_REVIEW_SEEN.set(false);
+            SEED_REVIEW.set(Some((allow, Instant::now() + Duration::from_secs(5))));
+            let timer = unsafe { SetTimer(Some(owner), 143, 25, Some(drive_seed)) };
+            assert_ne!(timer, 0);
+            let answer = confirm_read_seed_scope(owner, 1).unwrap();
+            unsafe { let _ = KillTimer(Some(owner), timer); }
+            SEED_REVIEW.take();
+            assert!(SEED_REVIEW_SEEN.get());
+            answer
+        };
+        let (workspace, thread, other_thread) = serde_json::from_value(json!([1, 2, 3])).unwrap();
+        let selection = ModelSelection::openai("synthetic-read-only".into()).unwrap();
+        let mut editor = jueony_editor_native::open();
+        let blank = editor.create_document().unwrap();
+        let start = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        let repeated = format!("IDENTICAL SECRET {}🧭", "가".repeat(4100));
+        let mut body = format!("{repeated}{repeated}");
+        body.push_str(&"\nUNREAD TAIL".repeat(46));
+        let authored = editor.paste_body(blank, start, start, &body).unwrap().version;
+        let authored = editor.insert_section_break(authored, TextPosition { byte: repeated.len(), ..start }).unwrap().version;
+        let authored = editor.insert_table(authored, TextPosition { paragraph: Paragraph { section: 1, index: 4 }, byte: 1 }, 1, 1).unwrap();
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let bytes = editor.encode_document(authored, format).unwrap();
+            let mut reopened = jueony_editor_native::open();
+            let version = reopened.open_document(&bytes).unwrap();
+            let before_approval = reopened.encode_document(version, format).unwrap();
+            assert!(reopened.source_locations(version).unwrap()
+                .any(|location| matches!(location, DocumentSourceLocation::Cell(_))));
+            let scope = ReadSeedScope { tab: 7, version, workspace_revision: 11,
+                chat: ChatModelSettings::new(workspace, thread, selection.clone()) };
+            let token = |allow| approve(allow).then(|| {
+                ApprovedReadSeed::after_user_approval(&reopened, scope.clone(), 1).unwrap()
+            });
+            assert!(token(false).is_none());
+            let result = token(true).unwrap().into_seed_payload(&reopened, &scope, &AtomicBool::new(false)).unwrap();
+            let addresses = reopened.source_locations(version).unwrap().filter_map(|location| match location {
+                DocumentSourceLocation::Body(address) if address.section == 1 =>
+                    Some(json!({"section":address.section,"paragraph":address.index})),
+                _ => None,
+            }).take(40).collect::<Vec<_>>();
+            assert_eq!(addresses.len(), 40);
+            assert_eq!(serde_json::from_slice::<Value>(&result).unwrap(), json!({
+                "type":"jueony_read_only_seed", "addresses":addresses,
+                "max_characters":4000, "max_paragraphs":40
+            }));
+            let changed_chat = ReadSeedScope { chat: ChatModelSettings::new(workspace, other_thread, selection.clone()), ..scope.clone() };
+            assert_eq!(token(true).unwrap().into_seed_payload(&reopened, &changed_chat, &AtomicBool::new(false)),
+                Err(ReadSeedError::ScopeChanged));
+            let changed_revision = ReadSeedScope { workspace_revision: 12, ..scope.clone() };
+            assert_eq!(token(true).unwrap().into_seed_payload(&reopened, &changed_revision, &AtomicBool::new(false)),
+                Err(ReadSeedError::ScopeChanged));
+            let changed_tab = ReadSeedScope { tab: 8, ..scope.clone() };
+            assert_eq!(token(true).unwrap().into_seed_payload(&reopened, &changed_tab, &AtomicBool::new(false)),
+                Err(ReadSeedError::ScopeChanged));
+            assert_eq!(token(true).unwrap().into_seed_payload(&reopened, &scope, &AtomicBool::new(true)),
+                Err(ReadSeedError::Cancelled));
+            let mut read = ApprovedDocumentContext::from_user_approval(&reopened, version, Vec::new()).unwrap();
+            let paragraph = read.list(&reopened, 1, 0).unwrap().paragraphs.into_iter().find(|&address| {
+                reopened.paragraph(version, address).is_ok_and(|text| text.chars().count() > 4000)
+            }).expect("long body paragraph in the approved section");
+            assert_eq!(read.read(&reopened, paragraph, 0, 4000).unwrap().text.chars().count(), 4000);
+            assert!(matches!(read.read(&reopened, paragraph, 4000, 1), Err(ContextError::BudgetExceeded)));
+            assert!(reopened.encode_document(version, format).unwrap() == before_approval,
+                "approval changed the reopened document");
+            let approved = token(true).unwrap();
+            let replacement = reopened.open_document(&bytes).unwrap();
+            let reopened_scope = ReadSeedScope { version: replacement, ..scope };
+            assert_eq!(approved.into_seed_payload(&reopened, &reopened_scope, &AtomicBool::new(false)),
+                Err(ReadSeedError::ScopeChanged));
+        }
+        unsafe { DestroyWindow(owner).unwrap(); }
+    });
+}
+
 #[test]
 fn local_model_port_requires_explicit_ascii_nonzero_u16() {
     for bad in ["", "0", "00000", "65536", "000001", "+80", "80 ", "１２３", "127.0.0.1:80", "http://localhost"] {

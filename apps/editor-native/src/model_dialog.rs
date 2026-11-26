@@ -363,6 +363,17 @@ pub(crate) fn confirm_heading_repeat_macro(owner: HWND, before: &str, after: &st
     confirm_text_change(owner, "제목 행 반복 기록 확인", before, after, &POSITION_AND_ROW_BREAK_CONTROLS)
 }
 
+/// Local scope approval only. Destination and transport approval are separate.
+pub(crate) fn confirm_read_seed_scope(owner: HWND, section: usize) -> Result<bool, ModelDialogError> {
+    use jueony_editor_native::document_context::{MAX_PARAGRAPHS, MAX_READ_CHARACTERS};
+    let section = section.checked_add(1).ok_or(ModelDialogError::TextUnavailable)?;
+    let description = format!(
+        "{section}구역의 본문 문단 주소를 초기 요청에 포함할까요?\r\n이 단계는 주소를 최대 {MAX_PARAGRAPHS}개 준비합니다. 이후 읽기 한도는 {MAX_READ_CHARACTERS}자입니다."
+    );
+    let state = DialogState::new(Stage::ReadSeedScope { description: &description });
+    run_dialog(owner, &state, "본문 읽기 범위 확인", 140, &READ_SEED_CONTROLS)
+}
+
 fn confirm_text_change(
     owner: HWND, title: &str, before: &str, after: &str, controls: &[Control],
 ) -> Result<bool, ModelDialogError> {
@@ -461,6 +472,7 @@ struct Draft {
 
 #[derive(Clone, Copy)]
 enum Stage<'a> {
+    ReadSeedScope { description: &'a str },
     LocalSelection { previous: Option<&'a ModelSelection> },
     Input {
         provider: ProviderId,
@@ -553,6 +565,12 @@ unsafe extern "system" fn dialog_proc(
     let pointer = unsafe { GetWindowLongPtrW(window, DIALOG_STATE) } as *const DialogState<'_>;
     let Some(state) = (unsafe { pointer.as_ref() }) else { return 0 };
     match state.stage {
+        Stage::ReadSeedScope { description } => {
+            if let Err(error) = verify_display(window, DISPLAY_TEXT, MAX_RESPONSE_UNITS, description) {
+                fail_dialog(window, state, error);
+                return 1;
+            }
+        }
         Stage::LocalSelection { .. } => match read_local_model(window) {
             Ok(selection) => *state.local_selection.borrow_mut() = Some(selection),
             Err(error) => {
@@ -653,6 +671,11 @@ unsafe extern "system" fn prompt_keys_proc(
 
 fn initialize(window: HWND, stage: Stage<'_>) -> Result<(), ModelDialogError> {
     match stage {
+        Stage::ReadSeedScope { description } => {
+            limit(window, DISPLAY_TEXT, MAX_RESPONSE_UNITS);
+            set_text(window, DISPLAY_TEXT, description)?;
+            verify_display(window, DISPLAY_TEXT, MAX_RESPONSE_UNITS, description)?;
+        }
         Stage::LocalSelection { previous } => {
             limit(window, MODEL, MAX_MODEL_UNITS);
             // Leave room for invalid pasted input so a long port cannot silently become a valid prefix.
@@ -978,6 +1001,12 @@ const RESPONSE_CONTROLS: [Control; 5] = [
     control(DISPLAY_MODEL, EDIT, [12, 25, 354, 14], SINGLE_LINE | ES_READONLY as u32, ""),
     control(LABEL, STATIC, [12, 47, 354, 11], 0, "응답"),
     control(DISPLAY_TEXT, EDIT, [12, 60, 354, 152], MULTILINE | ES_READONLY as u32, ""),
+];
+
+const READ_SEED_CONTROLS: [Control; 3] = [
+    control(CANCEL, BUTTON, [296, 118, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
+    control(DISPLAY_TEXT, EDIT, [12, 12, 354, 95], MULTILINE | ES_READONLY as u32, ""),
+    control(ACTION, BUTTON, [222, 118, 70, 15], WS_TABSTOP.0, "범위 승인"),
 ];
 
 const AGENT_EDIT_CONTROLS: [Control; 6] = [

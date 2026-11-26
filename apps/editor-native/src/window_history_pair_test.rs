@@ -23,6 +23,7 @@ enum Step {
     Second(Option<String>, Option<Switch>),
     Result(String, String),
     Label(String, Option<&'static str>),
+    LabelFirstSave(String, DocumentFormat),
     Name(Option<&'static str>, Option<Switch>),
     Current(String),
     CurrentResult(&'static str),
@@ -120,7 +121,7 @@ fn approval_submission_history_jumps_to_exact_budget_cell_in_both_formats() {
             assert_eq!(hash(&history.read_version(&document, format, &submitted.id).unwrap().unwrap()), hash(&before));
 
             // The label is attached to the original save before editing the amount.
-            run([Step::Label(submitted.name.clone(), None), Step::Name(Some(LABEL), None), Step::First(None)].into());
+            run([Step::LabelFirstSave(submitted.name.clone(), format), Step::Name(Some(LABEL), None), Step::First(None)].into());
             assert_eq!(history.version_by_label(&document, format, LABEL).unwrap().as_ref(), Some(submitted));
             {
                 let mut preview = state.preview.borrow_mut();
@@ -229,7 +230,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                 Step::First(_) => "현재 문서의 버전 이력",
                 Step::Second(..) => "비교 저장본 선택",
                 Step::Result(..) => "두 저장본 비교",
-                Step::Label(..) | Step::Current(_) | Step::ListNotice(_) => "현재 문서의 버전 이력",
+                Step::Label(..) | Step::LabelFirstSave(..) | Step::Current(_) | Step::ListNotice(_) => "현재 문서의 버전 이력",
                 Step::Name(..) => "저장 버전에 이름 붙이기",
                 Step::CurrentResult(_) | Step::BudgetResult => "문서 본문·일반 표 비교",
             };
@@ -276,6 +277,14 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
         Step::First(Some(name)) => (102, select(&name, 2)),
         Step::Second(Some(name), action) => (IDOK.0 as usize, change(action) && select(&name, 1)),
         Step::Label(name, status) => (103, status.is_none_or(|status| text(101).contains(status)) && select(&name, 2)),
+        Step::LabelFirstSave(name, format) => {
+            let verified = select(&name, 1);
+            if !verified {
+                let rows = unsafe { SendDlgItemMessageW(popup, 100, LB_GETCOUNT, WPARAM(0), LPARAM(0)) }.0;
+                eprintln!("{format:?}: 현재 문서의 버전 이력 / 최초 저장본 이름 선택 / expected_rows=1 actual_rows={rows} name={name:?}");
+            }
+            (103, verified)
+        }
         Step::Name(Some(name), action) => {
             let units: Vec<_> = name.encode_utf16().chain([0]).collect();
             let entered = unsafe { SetDlgItemTextW(popup, 105, windows::core::PCWSTR(units.as_ptr())) }.is_ok();

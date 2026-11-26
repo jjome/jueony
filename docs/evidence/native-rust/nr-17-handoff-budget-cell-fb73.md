@@ -9,3 +9,9 @@
 Windows GNU Rust 1.93.1에서 19차 R03의 257패치 기능 활성 라이브러리와 의존성을 읽기 전용으로 참조해 현재 후보 시험 소스를 `rustc --test --emit=metadata`로 검사했다. 종료 0, 오류 0, 경고 44. 기준과 캐시 사이 일부 비관련 시험 및 래퍼 코드가 달라 이 검사를 정확 기준 제품 실행으로 집계하지 않는다. `build/nr17-budget-history-fb73/editor-type.log` SHA-256 `08EE5428493E15B74209AC8727D4063132DDF6E3864CCD41751870D9846F8736`. 새 링크와 실제 HWND 실행은 다음 슬롯 대기이며, 장비비 파일 해시는 시험 실행 시 stdout에 기록된다. 제품 코드·설치·사용자 파일은 변경하지 않았다.
 
     cargo test --locked --offline -j 1 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --bin jueony-editor-native --features native-isolated-desktop-tests,model-loopback-tests window::history_comparison::tests::approval_submission_history_jumps_to_exact_budget_cell_in_both_formats -- --exact --include-ignored --test-threads=1 --nocapture
+
+## 22차 최초 이름 선택 실패와 수정
+
+통합 기준 e68099db2 시험은 첫 HWP의 실제 저장과 단일 Git 버전 확인을 통과한 뒤, ‘현재 문서의 버전 이력’ 모달에서 최초 저장본 이름 선택에 실패했다. 실행 코드 101, 시험 assertion의 상태는 ‘문서를 저장했습니다.’였다. 저장소는 1행을 제공했고 모달은 Git 버전마다 1행을 추가한다. 이전 하니스는 이 시점에 2행을 요구했다. 원래 로그에는 LB_GETCOUNT 숫자가 따로 출력되지 않았다. stdout SHA-256 33C8C23BCEA91EB95146A2BB576818AD1C40D8D7A415163E8AF111423D52F0D7, stderr SHA-256 4CBE690AB988B53D5A6441DC300E8F1487046F0FDCDBFBC5F25FA79C26357076.
+
+최초 저장본 이름 선택만 1행을 기대한다. 재실패 시 형식·모달·단계·실제 행 수를 기록한다. 기존 2행 이름 선택과 장비비 비교·정확한 셀 이동·업무 전환·원본 SHA·Undo 단언은 그대로다. Windows 호환 캐시 rustc 메타데이터 검사 종료 0, 오류 0, 경고 44. editor-first-save-type.log SHA-256 08EE5428493E15B74209AC8727D4063132DDF6E3864CCD41751870D9846F8736. 새 링크와 실제 실행은 23차 검증에 맡긴다.

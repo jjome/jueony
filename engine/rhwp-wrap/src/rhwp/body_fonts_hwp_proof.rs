@@ -42,8 +42,12 @@ fn expected_doc_info(
     if write_records(&records) != raw || faces.get(language).is_none_or(|count| *count == 0) {
         return None;
     }
+    let face_count: usize = faces.iter().sum();
+    let prefix_count: usize = faces[..=language].iter().sum();
     let face_at = insertion_after_contiguous(&records, tags::HWPTAG_FACE_NAME,
-        faces.iter().sum(), faces[..=language].iter().sum())?;
+        face_count, prefix_count)?;
+    let face_start = face_at.checked_sub(prefix_count)?;
+    let face_end = face_start.checked_add(face_count)?;
     let shape_at = insertion_after_contiguous(&records, tags::HWPTAG_CHAR_SHAPE, shape_count, shape_count)?;
     let shape_start = shape_at - shape_count;
     // The typed writer emits binary data, faces, borders, then character shapes.

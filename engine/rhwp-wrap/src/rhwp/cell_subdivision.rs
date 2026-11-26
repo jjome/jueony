@@ -12,7 +12,7 @@ impl EngineDocument {
         &mut self, address: TableAddress, row: u16, column: u16, rows: u16, columns: u16,
     ) -> Result<(), EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
-        if !matches!((rows, columns), (1, 2 | 3) | (2, 1 | 2) | (3, 1)) {
+        if !matches!((rows, columns), (1, 2 | 3) | (2 | 3, 1..=3)) {
             return Err(UnsupportedContent);
         }
         let source = body_table(&self.core, address).ok_or(InvalidRange)?;
@@ -37,8 +37,9 @@ impl EngineDocument {
         {
             return Err(UnsupportedContent);
         }
-        let retained = ((rows, columns) == (3, 1)).then_some((row, column, cell.paragraphs[0].text.as_str()));
-        let before_frame = subdivision_frame(&self.core, address, source, retained)?;
+        let bounded_grid = matches!((rows, columns), (2, 3) | (3, 2 | 3));
+        let retained = (rows == 3 || bounded_grid).then_some((row, column, cell.paragraphs[0].text.as_str()));
+        let before_frame = subdivision_frame(&self.core, address, source, retained, bounded_grid)?;
         let before = source.clone();
         let mut expected = copy_section_model(section);
         take_table(&mut expected, address).ok_or(InvalidRange)?;
@@ -50,7 +51,7 @@ impl EngineDocument {
             let document = core.document();
             let after = body_table(core, address).ok_or(EditFailed)?;
             if document_resource_state(document) != resources || core.page_count() != 1
-                || subdivision_frame(core, address, after, retained)? != before_frame
+                || subdivision_frame(core, address, after, retained, bounded_grid)? != before_frame
                 || !matches_division(&before, after, index, rows, columns)
             {
                 return Err(UnsupportedContent);
@@ -71,7 +72,8 @@ impl EngineDocument {
 }
 
 fn subdivision_frame(
-    core: &DocumentCore, address: TableAddress, table: &Table, retained: Option<(u16, u16, &str)>,
+    core: &DocumentCore, address: TableAddress, table: &Table,
+    retained: Option<(u16, u16, &str)>, check_width: bool,
 ) -> Result<(i64, i64, i64, i64), EditDocumentError> {
     use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
     let coordinates: Vec<_> = table.cells.iter().map(|cell| (cell.row, cell.col)).collect();
@@ -94,23 +96,25 @@ fn subdivision_frame(
             RenderNodeType::TableCell(cell) if (cell.row, cell.col) == (row, column)))
             .ok_or(EditDocumentError::UnsupportedContent)?;
         let mut visible_text = String::new();
-        let top = cell.bbox.y;
-        let bottom = top + cell.bbox.height;
-        fn text_within_cell(node: &RenderNode, top: f64, bottom: f64, text: &mut String) -> bool {
+        fn text_within_cell(node: &RenderNode, cell: &RenderNode, check_width: bool, text: &mut String) -> bool {
             if !node.visible || node.editor_only {
                 return true;
             }
             if let RenderNodeType::TextRun(run) = &node.node_type {
                 if !run.text.is_empty() {
-                    if !(node.bbox.y >= top - 0.01 && node.bbox.y + node.bbox.height <= bottom + 0.01) {
+                    let bounds = node.bbox;
+                    let cell = cell.bbox;
+                    if !(bounds.y >= cell.y - 0.01 && bounds.y + bounds.height <= cell.y + cell.height + 0.01
+                        && (!check_width || (bounds.x >= cell.x - 0.01 && bounds.x + bounds.width <= cell.x + cell.width + 0.01)))
+                    {
                         return false;
                     }
                     text.push_str(&run.text);
                 }
             }
-            node.children.iter().all(|child| text_within_cell(child, top, bottom, text))
+            node.children.iter().all(|child| text_within_cell(child, cell, check_width, text))
         }
-        if !text_within_cell(cell, top, bottom, &mut visible_text) || visible_text != text {
+        if !text_within_cell(cell, cell, check_width, &mut visible_text) || visible_text != text {
             return Err(EditDocumentError::UnsupportedContent);
         }
     }

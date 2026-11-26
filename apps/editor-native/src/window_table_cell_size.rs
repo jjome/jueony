@@ -6,7 +6,7 @@ const TITLE: &str = "표·셀 크기";
 const MERGED_NUMBER: &str = "병합 셀 문단 선택";
 const MERGED_REPLACE: &str = "병합 셀 문단 교체";
 const MERGED_STALE: &str = "병합 셀 문단을 선택했을 때의 대상이 변경되었습니다.";
-const MANUAL_SUBDIVISION_CHOICES: &str = "행×열을 입력하세요. 1x2, 1x3, 2x1, 2x2, 3x1 중 하나를 선택할 수 있습니다.";
+const MANUAL_SUBDIVISION_CHOICES: &str = "행×열을 입력하세요. 1x2, 1x3, 2x1, 2x2, 2x3, 3x1, 3x2, 3x3 중 하나를 선택할 수 있습니다.";
 
 fn parse_manual_subdivision(choice: &str) -> Option<(u16, u16)> {
     match choice.trim() {
@@ -14,7 +14,10 @@ fn parse_manual_subdivision(choice: &str) -> Option<(u16, u16)> {
         "1x3" => Some((1, 3)),
         "2x1" => Some((2, 1)),
         "2x2" => Some((2, 2)),
+        "2x3" => Some((2, 3)),
         "3x1" => Some((3, 1)),
+        "3x2" => Some((3, 2)),
+        "3x3" => Some((3, 3)),
         _ => None,
     }
 }
@@ -280,8 +283,11 @@ fn native_a051_subdivision_menu() {
                 0x513 => "1x2",
                 0x514 => "2x1",
                 0x515 | 0x511 => "1x3",
-                0x516 => "3x2",
+                0x516 => "4x2",
                 0x517 => "3x1",
+                0x518 => "2x3",
+                0x519 => "3x2",
+                0x51A => "3x3",
                 _ => "2x2",
             };
             for unit in choice.encode_utf16() {
@@ -303,7 +309,7 @@ fn native_a051_subdivision_menu() {
         };
         let state = &window.state;
         let mut editor = jueony_editor_native::open();
-        for (timer, rows, columns) in [(0x513, 1u16, 2u16), (0x514, 2, 1), (0x512, 2, 2), (0x515, 1, 3), (0x517, 3, 1)] {
+        for (timer, rows, columns) in [(0x513, 1u16, 2u16), (0x514, 2, 1), (0x512, 2, 2), (0x515, 1, 3), (0x517, 3, 1), (0x518, 2, 3), (0x519, 3, 2), (0x51A, 3, 3)] {
             let file = dir.path().join(format!("split-{rows}-{columns}.hwpx"));
             std::fs::write(&file, &source).unwrap();
             state.open_document_path(hwnd, file.clone());
@@ -333,37 +339,34 @@ fn native_a051_subdivision_menu() {
             let page = &editor.page_layout(saved, 0..1).unwrap().pages[0];
             assert_eq!(page.table_cells.len() + page.merged_cells.len(), usize::from(rows * columns) + 3);
             assert_eq!(page.tables, original_layout.pages[0].tables);
-            if rows == 3 {
+            if rows == 3 || columns == 3 {
                 let units = |length: f64| (length * 75.0).round() as i64;
-                let before = original_layout.pages[0].table_cells.iter().find(|cell| (cell.row, cell.column) == (0, 0)).unwrap();
-                for row in 0..3 {
-                    let part = page.table_cells.iter().find(|cell| (cell.row, cell.column) == (row, 0)).unwrap();
-                    let height = units(before.bounds.height);
-                    assert_eq!(units(part.bounds.height), height / 3 + if row == 0 { height % 3 } else { 0 });
-                    assert_eq!(units(part.bounds.width), units(before.bounds.width));
-                    if row != 0 {
-                        assert_eq!(editor.cell_paragraph(saved, jueony_editor_native::CellParagraph {
-                            row, ..target.1.paragraph
-                        }), Ok(""));
+                let original_page = &original_layout.pages[0];
+                let before = original_page.table_cells.iter().find(|cell| (cell.row, cell.column) == (0, 0)).unwrap();
+                let (height, width) = (units(before.bounds.height), units(before.bounds.width));
+                let (row_parts, column_parts) = (i64::from(rows), i64::from(columns));
+                for row in 0..rows {
+                    for column in 0..columns {
+                        let part = page.table_cells.iter().find(|cell| (cell.row, cell.column) == (row, column)).unwrap();
+                        assert_eq!(units(part.bounds.height), height / row_parts + if row == 0 { height % row_parts } else { 0 });
+                        assert_eq!(units(part.bounds.width), width / column_parts + if column == 0 { width % column_parts } else { 0 });
+                        if (row, column) != (0, 0) {
+                            assert_eq!(editor.cell_paragraph(saved, jueony_editor_native::CellParagraph {
+                                row, column, ..target.1.paragraph
+                            }), Ok(""));
+                        }
                     }
                 }
-                for before in original_layout.pages[0].table_cells.iter().filter(|cell| (cell.row, cell.column) != (0, 0)) {
-                    let row = if before.row == 0 { 0 } else { before.row + 2 };
+                for before in original_page.table_cells.iter().filter(|cell| (cell.row, cell.column) != (0, 0)) {
+                    let row = if before.row == 0 { 0 } else { before.row + rows - 1 };
+                    let column = if before.column == 0 { 0 } else { before.column + columns - 1 };
                     let after = page.table_cells.iter().chain(&page.merged_cells)
-                        .find(|cell| (cell.row, cell.column) == (row, before.column)).unwrap();
+                        .find(|cell| (cell.row, cell.column) == (row, column)).unwrap();
                     assert_eq!(after.bounds, before.bounds);
                 }
                 let run = |page: &jueony_editor_native::DocumentPage| page.text.iter()
-                    .find(|run| run.text.contains('한')).map(|run| (run.font_weight, run.font_size));
-                assert_eq!(run(page), run(&original_layout.pages[0]));
-            }
-            if columns == 3 {
-                let units = |width: f64| (width * 75.0).round() as i64;
-                let widths: Vec<_> = page.table_cells.iter()
-                    .filter(|cell| cell.row == 0 && cell.column < 3).map(|cell| units(cell.bounds.width)).collect();
-                assert_eq!(widths.len(), 3);
-                let original = original_layout.pages[0].table_cells.iter().find(|cell| cell.row == 0 && cell.column == 0).unwrap();
-                assert_eq!(widths.iter().sum::<i64>(), units(original.bounds.width));
+                    .find(|run| run.text.contains('한')).map(|run| (run.font_weight, run.font_size)).unwrap();
+                assert_eq!(run(page), run(original_page));
             }
             menu(MenuCommand::Undo);
             let restored = state.preview.borrow().page_with_version().unwrap().0;

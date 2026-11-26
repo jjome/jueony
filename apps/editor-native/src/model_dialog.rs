@@ -390,6 +390,22 @@ pub(crate) fn confirm_read_seed_destination(
     run_dialog(owner, &state, "본문 주소 로컬 전송 확인", 246, &controls)
 }
 
+pub(crate) fn confirm_seed_paragraph_destination(
+    owner: HWND, selection: &ModelSelection, text: &str,
+) -> Result<bool, ModelDialogError> {
+    if !matches!(selection.provider(), ProviderId::OpenAiCompatibleLoopback(_)) {
+        return Err(ModelDialogError::TextUnavailable);
+    }
+    let draft = Draft { selection: selection.clone(), prompt: text.to_owned(), replacement_key: None };
+    let state = DialogState::new(Stage::Review { draft: &draft,
+        local_scope: Some("아래 본문 한 문단을 이전 주소 요청과 같은 로컬 목적지로 보냅니다.") });
+    let mut controls = REVIEW_CONTROLS;
+    controls[2].text = "로컬 전송 주소";
+    controls[6].text = "전송할 문단 원문";
+    controls[8].text = "전송 승인";
+    run_dialog(owner, &state, "본문 한 문단 로컬 전송 확인", 246, &controls)
+}
+
 fn confirm_text_change(
     owner: HWND, title: &str, before: &str, after: &str, controls: &[Control],
 ) -> Result<bool, ModelDialogError> {

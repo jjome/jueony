@@ -6,6 +6,64 @@ thread_local! {
     static SAVE: Cell<Option<(&'static str, bool, Instant)>> = const { Cell::new(None) };
     static SEED_DIALOG: Cell<Option<(u16, u8, u8, Instant)>> = const { Cell::new(None) };
     static BEFORE_SEED_SEND: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    static FOLLOWUP: RefCell<Option<FollowupDriver>> = const { RefCell::new(None) };
+}
+
+struct FollowupDriver {
+    paragraph: usize,
+    port: u16,
+    expected: Option<&'static str>,
+    approve: bool,
+    stage: u8,
+    deadline: Instant,
+}
+
+unsafe extern "system" fn drive_seed_followup(owner: HWND, _: u32, timer: usize, _: u32) {
+    let Some(popup) = owned_popup(owner) else { return };
+    let mut title = [0u16; 128];
+    let length = unsafe { GetWindowTextW(popup, &mut title) }.max(0) as usize;
+    let command = FOLLOWUP.with_borrow_mut(|slot| {
+        let driver = slot.as_mut()?;
+        if Instant::now() >= driver.deadline {
+            unsafe { let _ = KillTimer(Some(owner), timer); }
+            return Some(IDCANCEL);
+        }
+        match (driver.stage, String::from_utf16_lossy(&title[..length]).as_str()) {
+            (0, "승인 목록의 본문 문단") => {
+                let input: Vec<_> = driver.paragraph.to_string().encode_utf16().chain([0]).collect();
+                unsafe { let _ = SetDlgItemTextW(popup, 610, PCWSTR(input.as_ptr())); }
+                driver.stage = 1;
+                Some(IDOK)
+            }
+            (1, "본문 한 문단 로컬 전송 확인") => {
+                let mut text = [0u16; 128];
+                let n = unsafe { GetDlgItemTextW(popup, 106, &mut text) } as usize;
+                if Some(String::from_utf16_lossy(&text[..n]).as_str()) != driver.expected { return None; }
+                let n = unsafe { GetDlgItemTextW(popup, 107, &mut text) } as usize;
+                if String::from_utf16_lossy(&text[..n]) != format!("http://127.0.0.1:{}/v1/chat/completions", driver.port) {
+                    return None;
+                }
+                if let Some(change) = BEFORE_SEED_SEND.take() { change(); }
+                driver.stage = 2;
+                Some(if driver.approve { IDOK } else { IDCANCEL })
+            }
+            _ => None,
+        }
+    });
+    if let Some(command) = command {
+        unsafe { let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(command.0 as usize)), None); }
+    }
+}
+
+fn invoke_seed_followup(owner: HWND, port: u16, paragraph: usize, expected: Option<&'static str>, approve: bool) {
+    FOLLOWUP.set(Some(FollowupDriver {
+        paragraph, port, expected, approve, stage: 0, deadline: Instant::now() + Duration::from_secs(6),
+    }));
+    let timer = unsafe { SetTimer(Some(owner), 142, 20, Some(drive_seed_followup)) };
+    assert_ne!(timer, 0);
+    menu(owner, MenuCommand::ModelReadParagraph);
+    unsafe { let _ = KillTimer(Some(owner), timer); }
+    assert_eq!(FOLLOWUP.take().unwrap().stage, if expected.is_some() { 2 } else { 1 });
 }
 
 unsafe extern "system" fn drive_seed_menu(owner: HWND, _: u32, timer: usize, _: u32) {
@@ -93,7 +151,7 @@ fn n030_seed_menu_sends_only_active_section_addresses_to_reviewed_loopback() {
         let blank = editor.create_document().unwrap();
         let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
         let text = "UNAPPROVED IDENTICAL BODY";
-        let body = format!("{text}{text}{}", "\nUNREAD".repeat(46));
+        let body = format!("{text}{text}\n{}", "가".repeat(4001)) + &"\nUNREAD".repeat(45);
         let doc = editor.paste_body(blank, at, at, &body).unwrap().version;
         let doc = editor.insert_section_break(doc, TextPosition { byte: text.len(), ..at }).unwrap().version;
         let doc = editor.insert_table(doc, TextPosition { paragraph: Paragraph { section: 1, index: 4 }, byte: 1 }, 1, 1).unwrap();
@@ -147,7 +205,7 @@ fn n030_seed_menu_sends_only_active_section_addresses_to_reviewed_loopback() {
         assert_eq!(state.active_document_tab(), tab);
         assert_eq!(state.preview.borrow().header_footer_target(), (version, 1));
         let reply = json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":REPLY}}]});
-        let (port, observed, server) = synthetic_model_server(vec![("200 OK", reply.to_string().into_bytes())], false, None, true);
+        let (mut port, observed, server) = synthetic_model_server(vec![("200 OK", reply.to_string().into_bytes())], false, None, true);
         invoke_seed_menu(owner, port, 3, None);
         let sent: Value = serde_json::from_slice(&observed.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
         let seed = sent["messages"][0]["content"].as_str().unwrap();
@@ -170,12 +228,82 @@ fn n030_seed_menu_sends_only_active_section_addresses_to_reviewed_loopback() {
             let _ = KillTimer(Some(owner), timer);
         }
         assert!(SAVE.take().is_some_and(|(_, seen, _)| seen));
+        assert!(state.seed_followup.borrow().is_some());
+
+        for (paragraph, expected, change) in [
+            (1, None, ""), (4, None, ""), (45, None, ""),
+            (0, Some(text), "source"), (0, Some(text), "tab"),
+            (0, Some(text), "chat"), (0, Some(text), ""),
+        ] {
+            let before: Option<Box<dyn FnOnce()>> = match change {
+                "source" => {
+                    let path = path.clone();
+                    Some(Box::new(move || fs::write(path, b"changed outside the editor").unwrap()))
+                }
+                "tab" => Some(Box::new(move || {
+                    let state = unsafe { (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState).as_ref() }.unwrap();
+                    state.change_tab_during_test_prompt(owner);
+                })),
+                "chat" => {
+                    let directory = scratch.path().to_owned();
+                    Some(Box::new(move || {
+                        WorkspaceStore::open(&directory).unwrap()
+                            .apply(WorkspaceCommand::SwitchThread { workspace, thread: second }).unwrap();
+                    }))
+                }
+                _ => None,
+            };
+            BEFORE_SEED_SEND.set(before);
+            invoke_seed_followup(owner, port, paragraph, expected, !change.is_empty());
+            assert!(!state.model_session.has_request());
+            assert!(state.seed_followup.borrow().is_none());
+            assert!(BEFORE_SEED_SEND.take().is_none());
+            if change == "source" { fs::write(&path, &bytes).unwrap(); }
+            if change == "tab" { state.change_tab_during_test_prompt(owner); }
+            if change == "chat" {
+                store.refresh().unwrap();
+                store.apply(WorkspaceCommand::SwitchThread { workspace, thread: first }).unwrap();
+            }
+            if expected.is_some() && change.is_empty() { break; }
+            // Re-establish the seed through its regular menu for each case.
+            let initial = json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":REPLY}}]});
+            let (next, traffic, server) = synthetic_model_server(vec![("200 OK", initial.to_string().into_bytes())], false, None, true);
+            invoke_seed_menu(owner, next, 3, None);
+            traffic.recv_timeout(Duration::from_secs(5)).unwrap();
+            server.join().unwrap();
+            complete_seed_text_response(state, owner, REPLY);
+            // Carry the actual approved endpoint into the next invocation.
+            port = next;
+        }
+        let initial = json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":REPLY}}]}).to_string().into_bytes();
+        let (port, traffic, server) = synthetic_model_server(vec![("200 OK", initial.clone()), ("200 OK", initial)], false, None, true);
+        invoke_seed_menu(owner, port, 3, None);
+        traffic.recv_timeout(Duration::from_secs(5)).unwrap();
+        complete_seed_text_response(state, owner, REPLY);
+        invoke_seed_followup(owner, port, 0, Some(text), true);
+        let body: Value = serde_json::from_slice(&traffic.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
+        assert_eq!(body, json!({"model":"synthetic-read-seed","stream":false,"messages":[{"role":"user","content":text}]}));
+        server.join().unwrap();
+        complete_seed_text_response(state, owner, REPLY);
+        assert!(state.seed_followup.borrow().is_none());
         assert!(state.preview.borrow().is_current_version(version));
         assert_eq!(fs::read(path).unwrap(), bytes);
         store.refresh().unwrap();
         assert!(store.state().thread(workspace, first).unwrap().messages().is_empty());
         FIXTURE.take();
     });
+}
+
+fn complete_seed_text_response(state: &WindowState, owner: HWND, reply: &'static str) {
+    wait_for_worker(state);
+    SAVE.set(Some((reply, false, Instant::now() + Duration::from_secs(5))));
+    let timer = unsafe { SetTimer(Some(owner), 133, 25, Some(drive_local_response)) };
+    assert_ne!(timer, 0);
+    unsafe {
+        let _ = SendMessageW(owner, WM_TIMER, Some(WPARAM(state.model_session.test_worker().unwrap().id)), None);
+        let _ = KillTimer(Some(owner), timer);
+    }
+    assert!(SAVE.take().is_some_and(|(_, seen, _)| seen));
 }
 
 unsafe extern "system" fn drive_local_response(owner: HWND, _: u32, timer: usize, _: u32) {

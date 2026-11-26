@@ -47,10 +47,10 @@ impl ApprovedReadSeed {
         Ok(Self { scope, context, addresses })
     }
 
-    /// Consume after rechecking the live UI state. The caller still needs a
+    /// Encode after rechecking the live UI state. The caller still needs a
     /// distinct destination approval and an actual read-only transport.
     pub fn into_seed_payload(
-        self, editor: &Jueony, current: &ReadSeedScope, cancelled: &AtomicBool,
+        &self, editor: &Jueony, current: &ReadSeedScope, cancelled: &AtomicBool,
     ) -> Result<Vec<u8>, ReadSeedError> {
         if cancelled.load(Ordering::Acquire) { return Err(ReadSeedError::Cancelled); }
         if self.scope != *current { return Err(ReadSeedError::ScopeChanged); }
@@ -58,6 +58,25 @@ impl ApprovedReadSeed {
         let bytes = self.preview_payload()?;
         if cancelled.load(Ordering::Acquire) { return Err(ReadSeedError::Cancelled); }
         Ok(bytes)
+    }
+
+    /// Read a complete paragraph from the approved first page.
+    pub fn review_paragraph(
+        &mut self, editor: &Jueony, current: &ReadSeedScope, paragraph: Paragraph,
+    ) -> Result<String, ReadSeedError> {
+        if self.scope != *current || !self.addresses.contains(&paragraph) {
+            return Err(ReadSeedError::ScopeChanged);
+        }
+        self.context.check_current(editor).map_err(ReadSeedError::Context)?;
+        let window = self.context.read(editor, paragraph, 0, MAX_READ_CHARACTERS)
+            .map_err(ReadSeedError::Context)?;
+        if window.next_offset.is_some() {
+            return Err(ReadSeedError::Context(ContextError::BudgetExceeded));
+        }
+        if window.text.trim().is_empty() || window.text.contains('\0') {
+            return Err(ReadSeedError::Context(ContextError::InvalidRange));
+        }
+        Ok(window.text.to_owned())
     }
 
     /// Exact local preview of the address data for the separate destination review.

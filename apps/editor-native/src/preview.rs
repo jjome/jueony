@@ -990,8 +990,21 @@ impl Preview {
         ApprovedReadSeed::after_user_approval(&self.editor, scope, section)
     }
 
+    pub(crate) fn review_seed_paragraph(
+        &self, seed: &mut jueony_editor_native::document_read_seed::ApprovedReadSeed,
+        scope: &jueony_editor_native::document_read_seed::ReadSeedScope, paragraph: Paragraph,
+    ) -> Result<String, jueony_editor_native::document_read_seed::ReadSeedError> {
+        use jueony_editor_native::document_read_seed::ReadSeedError;
+        if self.header_footer_target() != (scope.version, paragraph.section) {
+            return Err(ReadSeedError::ScopeChanged);
+        }
+        self.editor.check_document_edit_policy(scope.version)
+            .map_err(|error| ReadSeedError::Context(error.into()))?;
+        seed.review_paragraph(&self.editor, scope, paragraph)
+    }
+
     pub(crate) fn consume_read_seed(
-        &self, seed: jueony_editor_native::document_read_seed::ApprovedReadSeed,
+        &self, seed: &jueony_editor_native::document_read_seed::ApprovedReadSeed,
         scope: &jueony_editor_native::document_read_seed::ReadSeedScope, section: usize,
     ) -> Result<Vec<u8>, jueony_editor_native::document_read_seed::ReadSeedError> {
         use jueony_editor_native::document_read_seed::ReadSeedError;

@@ -71,3 +71,27 @@ cargo test @common --bin jueony-editor-native --no-run
 | g110-affinity-diag-native-win32_menu_ids_match_only_genuine_menu_commands.log | ba8f62b25255d1a2499d331fb78065469f729c2bd8a7d7f293140f9ef365359f |
 | g110-affinity-diag-wrapper-before.log | c03123f298c5271063870b1a07b93062c3d47ad66388f4745a4f5a4a762f2606 |
 | g110-affinity-diag-wrapper.log | d1288fb123aff3ec6b7e73a3ffe7f03ee23bf05207e5163cb3bed6eaa050fd5c |
+
+## 4a5fdc8f6 최종 하니스 재검증
+
+제품 및 탭 ID 수정 하니스 커밋 4a5fdc8f630714b4bc8f2c8ae887eded696ab31d를 그대로 실행했다. 3초 간격으로 3.75 GiB 이상과 경쟁 Cargo/Rust 링크 부재를 네 번 연속 확인했다. 마지막 가용 메모리 4,737 MiB에서 오프라인 Windows 앱 시험 실행 파일 하나를 링크했고 전체 표적 5건이 통과했다.
+
+HWP/HWPX 모두 바이트 143..286, 첫 쪽 끝 캐럿 x=680.32, y=154.2667 DIP, 같은 앵커로 반복 End→Home을 확인했다. 모달·그리기 가드, 일반 클릭·탭 복귀·실제 편집·합성 TSF 조합에서 힌트가 폐기됐다. 두 형식에서 원본 바이트와 선택만으로 Undo가 생기지 않음을 확인했고, 실제 편집 Undo 후 본문이 복원됐다. F3·Ctrl+Delete·Ctrl+T·메뉴 ID 회귀 4건도 같은 실행 파일에서 통과했다.
+
+| 형식 | Shift+Home 중앙값 / 최대 | Shift+End 중앙값 / 최대 |
+| --- | ---: | ---: |
+| HWP | 0.602 / 0.870 ms | 0.555 / 0.741 ms |
+| HWPX | 0.552 / 0.891 ms | 0.532 / 0.750 ms |
+
+동일 5쪽, 방향별 12회 실제 키 디스패치의 결과다. 제품 변경 없이 기존 1 ms 내외 범위를 재현했다. 픽셀 캡처·정규 설치·물리 IME는 미실행이다. 최종 시험 실행 파일 SHA-256은 34ff51faf7f13716681094809bb013f701bca75b377560de042a6ee9f997659a다.
+
+| 최종 원본 로그 | SHA-256 |
+| --- | --- |
+| g110-affinity-final-binary.log | 4171c72541e2d0eea4a1ae72a8b94287668d0c6a883b7044ea411adc782db4ec |
+| g110-affinity-final-build.log | 02f1ee3ed8e19bb7f75f35d15243aafd715e0c7f85459e006f277028fc2f1815 |
+| g110-affinity-final-memory.log | a1a43023e7b4865a08ff99f1190f5b8be06f404558d516c0c51ed48814847591 |
+| g110-affinity-final-native_document_tabs_isolate_document_state.log | 3c1223321238353a5daadd821b972d7255f8ed9ee6ef402c329719f3fb877a4b |
+| g110-affinity-final-native_f3_and_ctrl_delete_respect_body_section_boundaries.log | e9697b352be670b7d256c8da06fa740703da45824bcfddfdd928e622cc823f60 |
+| g110-affinity-final-native_f3_up_down_extends_only_proven_body_lines_in_both_formats.log | 840d4a15912ad71eb96349564910659b165f9aaf13186635698890b9db53c981 |
+| g110-affinity-final-native_g110_shift_line_edges_preserve_body_selection_and_sources.log | af93c7889eaf404d9dfe3935204683b5107d13553204fee01d5518f2b524ac85 |
+| g110-affinity-final-win32_menu_ids_match_only_genuine_menu_commands.log | ba8f62b25255d1a2499d331fb78065469f729c2bd8a7d7f293140f9ef365359f |

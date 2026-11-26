@@ -6827,8 +6827,20 @@ fn screen_caret(caret: DrawnCaret, viewport: RECT, dpi: u32) -> Option<CaretRect
 }
 
 fn dpi(hwnd: HWND) -> u32 {
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if let Some((owner, scale)) = TEST_WINDOW_DPI.get() {
+        if hwnd == owner {
+            return scale;
+        }
+    }
     let dpi = unsafe { GetDpiForWindow(hwnd) };
     if dpi == 0 { 96 } else { dpi }
+}
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+thread_local! {
+    // Sending WM_DPICHANGED in isolation does not update GetDpiForWindow.
+    static TEST_WINDOW_DPI: Cell<Option<(HWND, u32)>> = const { Cell::new(None) };
 }
 
 fn pressed(key: u16) -> bool {

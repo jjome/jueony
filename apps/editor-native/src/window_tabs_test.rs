@@ -4580,6 +4580,102 @@ fn native_protected_tabs_follow_path_owner_after_workspace_switch() {
 }
 
 #[test]
+fn n023_body_caret_uses_one_device_scale_in_a_narrow_hwnd() {
+    use jueony_editor_native::{DocumentFormat, Paragraph, ReplaceText, TextRange};
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, WM_DPICHANGED};
+
+    on_worker_desktop("n023_body_caret_uses_one_device_scale_in_a_narrow_hwnd", || {
+        let scratch = tempfile::tempdir().unwrap();
+        let window = Window::create().unwrap();
+        let (hwnd, state) = (window.hwnd, &window.state);
+        state.enable_document_tabs(hwnd).unwrap();
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        let mut editor = jueony_editor_native::open();
+        let original_text = "한😀글 N023 본문";
+        let make = |editor: &mut jueony_editor_native::Jueony, name: &str, text: &str, format| {
+            let version = editor.create_document().unwrap();
+            let version = editor.replace_text(ReplaceText {
+                version, range: TextRange { paragraph: Paragraph { section: 0, index: 0 }, bytes: 0..0 },
+                replacement: text,
+            }).unwrap();
+            let bytes = editor.encode_document(version, format).unwrap();
+            let path = scratch.path().join(name);
+            std::fs::write(&path, &bytes).unwrap();
+            (path, bytes)
+        };
+        let (primary, original) = make(&mut editor, "primary.hwp", original_text, DocumentFormat::Hwp);
+        let (neighbor, other) = make(&mut editor, "neighbor.hwpx", "다른 탭", DocumentFormat::Hwpx);
+        assert!(state.create_document_tab(hwnd, Some(neighbor.clone())));
+        let neighbor_tab = state.active_document_tab();
+        assert!(state.create_document_tab(hwnd, Some(primary.clone())));
+        let primary_tab = state.active_document_tab();
+        assert_ne!(primary_tab, neighbor_tab);
+        state.attach_tsf(hwnd);
+        shortcut(state, hwnd, VK_RIGHT.0, false, false);
+        shortcut(state, hwnd, VK_RIGHT.0, false, false);
+        let before = state.preview.borrow().document_version();
+        state.view.set(View::fit());
+
+        let check = |dpi: u32, width: i32, expected_tab, text: &str| {
+            let frame = RECT { left: 24, top: 36, right: 24 + width, bottom: 836 };
+            TEST_WINDOW_DPI.set(Some((hwnd, dpi)));
+            unsafe {
+                SendMessageW(hwnd, WM_DPICHANGED, Some(WPARAM((dpi | dpi << 16) as usize)),
+                    Some(LPARAM(&frame as *const RECT as isize)));
+            }
+            let mut measured = RECT::default();
+            unsafe { GetWindowRect(hwnd, &mut measured).unwrap(); }
+            assert_eq!(measured.right - measured.left, width);
+            window.draw_initial_frame().unwrap();
+            assert_eq!(state.active_document_tab(), expected_tab);
+            let preview = state.preview.borrow();
+            let snapshot = preview.text_snapshot().unwrap();
+            assert_eq!(snapshot.text, text);
+            let model = preview.active_caret_at(snapshot.caret).unwrap();
+            assert_eq!(model.page_index, preview.page().unwrap().index);
+            let position = snapshot.text[..snapshot.caret].encode_utf16().count() as i32;
+            assert_eq!(position, if expected_tab == primary_tab { 3 } else { 0 });
+            if expected_tab == primary_tab { assert_eq!(snapshot.version, before); }
+            let size = state.document_client_size(hwnd).unwrap();
+            let tabs = state.tab_height.get();
+            let scale = dpi as f32 / 96.0;
+            let page = state.view.get().page(size.width as f32 / scale, (size.height - tabs) as f32 / scale, preview.sheet());
+            let mut origin = POINT::default();
+            assert!(unsafe { ClientToScreen(hwnd, &mut origin) }.as_bool());
+            let expected = (
+                origin.x + state.document_client_left(hwnd) + ((page.left + model.x as f32 * page.zoom) * scale).round() as i32,
+                origin.y + (((page.top + tabs as f32 / scale) + model.y as f32 * page.zoom) * scale).round() as i32,
+            );
+            let (viewport, carets) = state.tsf.borrow().as_ref().unwrap().geometry_snapshot();
+            let viewport = viewport.unwrap();
+            let [caret] = carets.as_slice() else { panic!("expected one caret at {dpi} DPI, got {}", carets.len()) };
+            assert_eq!(caret.position, position);
+            assert!(!caret.clipped, "{dpi} DPI {width}px");
+            assert!(caret.screen.left >= viewport.left && caret.screen.right <= viewport.right
+                && caret.screen.top >= viewport.top && caret.screen.bottom <= viewport.bottom);
+            assert!((caret.screen.left - expected.0).abs() <= 1 && (caret.screen.top - expected.1).abs() <= 1,
+                "{dpi} DPI: actual {:?}, expected {expected:?}", caret.screen);
+            assert_eq!(viewport.top, origin.y + tabs as i32);
+            println!("synthetic DPI {dpi}, width {width}px, page {}, UTF-16 {position}, caret {:?}",
+                model.page_index, caret.screen);
+            caret.screen
+        };
+        let at_start = check(96, 1100, primary_tab, original_text);
+        check(144, 690, primary_tab, original_text);
+        check(192, 600, primary_tab, original_text);
+        state.cycle_document_tab(hwnd, true);
+        check(192, 600, neighbor_tab, "다른 탭");
+        state.cycle_document_tab(hwnd, false);
+        let restored = check(96, 1100, primary_tab, original_text);
+        assert_eq!(restored, at_start);
+        assert_eq!(state.preview.borrow().document_version(), before);
+        assert_eq!(std::fs::read(primary).unwrap(), original);
+        assert_eq!(std::fs::read(neighbor).unwrap(), other);
+        TEST_WINDOW_DPI.take();
+    });
+}
+
+#[test]
 fn n021_ctrl_n_opens_a_new_document_without_arming_page_number_position() {
     use windows::Win32::UI::Input::KeyboardAndMouse::{VK_N, VK_P};
     use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_CHAR};

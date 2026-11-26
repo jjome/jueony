@@ -606,19 +606,37 @@ mod tests {
 
     #[test]
     fn n006_sibling_hwpx_render_focus_and_word_approval_keep_exact_control() {
+        sibling_render_focus_and_word_approval(jueony_editor_native::DocumentFormat::Hwpx, "hwpx");
+    }
+
+    #[test]
+    fn n006_sibling_hwp_render_focus_and_word_approval_keep_exact_control() {
+        sibling_render_focus_and_word_approval(jueony_editor_native::DocumentFormat::Hwp, "hwp");
+    }
+
+    fn sibling_render_focus_and_word_approval(format: jueony_editor_native::DocumentFormat, extension: &str) {
         let folder = tempfile::tempdir().unwrap();
-        let source_path = folder.path().join("siblings.hwpx");
-        let bytes = equal_words_in_nested_tables(true);
+        let source_path = folder.path().join(format!("siblings.{extension}"));
+        let seed = equal_words_in_nested_tables(true);
+        let bytes = if format == jueony_editor_native::DocumentFormat::Hwp {
+            let mut author = jueony_editor_native::open();
+            let version = author.open_document(&seed).unwrap();
+            author.encode_document(version, format)
+                .expect("HWP synthesis must preserve the sibling source")
+        } else {
+            seed
+        };
         std::fs::write(&source_path, &bytes).unwrap();
         let workspace = serde_json::from_str("1").unwrap();
         let thread = serde_json::from_str("1").unwrap();
         let mut preview = Preview::new().unwrap();
         preview.open_file(source_path.clone()).unwrap();
+        assert_eq!(preview.preferred_format(), format);
         let original = preview.version;
         let page = preview.page().unwrap();
         let words: Vec<_> = page.text.iter().filter(|run| run.text == "왼쪽").map(|run| run.bounds).collect();
         let [first, second] = words.as_slice() else {
-            panic!("same-parent HWPX must render two word witnesses on the selected page, got {words:?}");
+            panic!("same-parent {format:?} must render two word witnesses on the selected page, got {words:?}");
         };
         let protected = page.text.iter().find(|run| run.text == "보호기준")
             .expect("protected sibling cell must remain visible").bounds;
@@ -658,9 +676,10 @@ mod tests {
         point(&mut preview, second);
         let target = preview.capture_nested_table_read(workspace, thread).unwrap();
         let approved = preview.review_nested_word(target, workspace, thread, "가쪽").unwrap().respond(true).unwrap();
-        preview.apply_nested_word(approved, workspace, thread).unwrap();
+        preview.apply_nested_word(approved, workspace, thread)
+            .unwrap_or_else(|error| panic!("{format:?} sibling word approval/edit preflight: {error:?}"));
         assert_eq!(preview.version.revision, original.revision + 1);
-        let output = folder.path().join("approved.hwpx");
+        let output = folder.path().join(format!("approved.{extension}"));
         preview.save_new_file(output.clone()).unwrap();
         let mut reopened = jueony_editor_native::open();
         let saved = reopened.open_file(output).unwrap();

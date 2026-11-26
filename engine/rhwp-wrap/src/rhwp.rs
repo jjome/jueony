@@ -1119,6 +1119,19 @@ pub(super) fn password_protected_page_count(
     reopen_password_protected_copy(bytes, format, password).map(|core| core.page_count())
 }
 
+pub(super) fn password_protected_first_page(
+    bytes: &[u8], format: DocumentFormat, password: &[u8],
+) -> Result<Page, OpenDocumentError> {
+    let core = reopen_password_protected_copy(bytes, format, password)?;
+    let document = EngineDocument {
+        core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: Some(format),
+    };
+    if document.core.page_count() == 0 {
+        return Err(OpenDocumentError::InvalidDocument);
+    }
+    document.project_page(0, true).map_err(|_| OpenDocumentError::OpenFailed)
+}
+
 fn reopen_password_protected_copy(
     bytes: &[u8], format: DocumentFormat, password: &[u8],
 ) -> Result<DocumentCore, OpenDocumentError> {
@@ -1160,6 +1173,9 @@ fn password_protected_copies_reopen_with_their_structure_intact() {
     assert!(crate::verify_password_protected_hwpx(&copy, &[]).is_err());
     assert!(crate::verify_password_protected_hwpx(&copy, &[b'b'; 16]).is_err());
     crate::verify_password_protected_hwpx(&copy, &password).unwrap();
+    let page = password_protected_first_page(&copy, DocumentFormat::Hwpx, &password).unwrap();
+    assert_eq!(page.index, 0);
+    assert!(page.text.iter().any(|run| run.text.contains("보존 본문")));
     let reopened = reopen_password_protected_copy(&copy, DocumentFormat::Hwpx, &password).unwrap();
     assert_eq!(body_paragraph(&reopened, paragraph).unwrap().text, text);
     let owner = body_paragraph(&reopened, table.anchor).unwrap();
@@ -1177,6 +1193,9 @@ fn password_protected_copies_reopen_with_their_structure_intact() {
     assert!(crate::verify_password_protected_copy(&copy, DocumentFormat::Hwp, &[b'b'; 16]).is_err());
     assert!(crate::verify_password_protected_hwpx(&copy, &password).is_err());
     crate::verify_password_protected_copy(&copy, DocumentFormat::Hwp, &password).unwrap();
+    let page = password_protected_first_page(&copy, DocumentFormat::Hwp, &password).unwrap();
+    assert_eq!(page.index, 0);
+    assert!(page.text.iter().any(|run| run.text.contains("보존 본문")));
     let reopened = reopen_password_protected_copy(&copy, DocumentFormat::Hwp, &password).unwrap();
     assert_eq!(body_paragraph(&reopened, paragraph).unwrap().text, text);
     let owner = body_paragraph(&reopened, table.anchor).unwrap();

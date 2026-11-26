@@ -127,6 +127,23 @@ impl ProtectedFileReadSession {
 
     pub fn format(&self) -> DocumentFormat { self.source.format() }
 
+    /// Reauthenticates the exact source for a first-page screen preview.
+    pub fn preview_first_page(&self, password: &[u8]) -> Result<crate::ProtectedFirstPage<'_>, FileError> {
+        let bytes = self.source.file.read_bound().map_err(|error| map_file_error(&error, FileError::ReadFailed))?;
+        let format = match self.format() {
+            DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
+            DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
+        };
+        let page = rhwp_wrap::password_protected_first_page(&bytes, format, password)
+            .map_err(|_| FileError::Document(DocumentError::ProtectedDocument))?;
+        let _verified = self.source.hold_verified_source()?;
+        crate::ProtectedFirstPage::new(self, page)
+    }
+
+    pub(crate) fn hold_verified_source(&self) -> Result<std::fs::File, FileError> {
+        self.source.hold_verified_source()
+    }
+
     /// Returns the authenticated metadata only while the original binding still matches.
     pub fn page_count(&self) -> Result<u32, FileError> {
         let _verified = self.source.hold_verified_source()?;

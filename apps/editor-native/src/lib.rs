@@ -51,6 +51,10 @@ pub mod pdf_copy;
 #[cfg(windows)]
 pub mod pdf_ocr_copy;
 mod recovery;
+#[cfg(windows)]
+mod protected_page;
+#[cfg(windows)]
+pub use protected_page::ProtectedFirstPage;
 #[path = "adapters/recovery_store.rs"]
 mod recovery_store;
 #[cfg(windows)]

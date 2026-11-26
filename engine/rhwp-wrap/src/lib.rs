@@ -1314,6 +1314,13 @@ pub fn is_password_protected(bytes: &[u8]) -> bool {
     rhwp::is_password_protected(bytes)
 }
 
+/// Projects the first visible page after authenticating the protected input.
+pub fn password_protected_first_page(
+    bytes: &[u8], format: DocumentFormat, password: &[u8],
+) -> Result<Page, OpenDocumentError> {
+    rhwp::password_protected_first_page(bytes, format, password)
+}
+
 /// Authenticates a password-protected file and reads only its page count.
 pub fn password_protected_page_count(
     bytes: &[u8], format: DocumentFormat, password: &[u8],

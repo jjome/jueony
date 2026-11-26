@@ -91,6 +91,11 @@ fn password_copy(extension: &str) {
     assert_eq!(locked.path(), copy);
     assert_eq!(locked.format(), format);
     assert_eq!(locked.page_count(), Ok(1));
+    assert!(matches!(locked.preview_first_page(&[b'b'; 16]),
+        Err(FileError::Document(DocumentError::ProtectedDocument))));
+    let page = locked.preview_first_page(&*password).unwrap();
+    assert_eq!(page.paint(windows::Win32::Foundation::HWND::default()), Err(FileError::InvalidTarget));
+    drop(page);
     assert_eq!(recovery.drafts().unwrap(), vec![draft_id.clone()]);
     let mut restarted = open();
     let restored = recovery.read(&draft_id).unwrap().unwrap().restore(&mut restarted).unwrap();
@@ -118,6 +123,7 @@ fn password_copy(extension: &str) {
     fs::copy(&displaced, &copy).unwrap();
     assert!(matches!(before_swap.authenticate(&*password), Err(FileError::ExternalChange)));
     assert_eq!(locked.page_count(), Err(FileError::ExternalChange));
+    assert!(matches!(locked.preview_first_page(&*password), Err(FileError::ExternalChange)));
     assert_eq!(fs::read(&copy).unwrap(), protected);
     let unlocked_again = editor.open_protected_file(copy, &*password).unwrap();
     assert_eq!(unlocked_again.page_count(), Ok(1));

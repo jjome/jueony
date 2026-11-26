@@ -326,14 +326,20 @@ fn explicit_decimal_labels_reopen_with_proven_start_override() {
 }
 
 #[test]
-fn single_direct_bold_reopens_without_changing_text_or_approval() {
+fn direct_bold_runs_reopen_without_changing_text_or_approval() {
     use jueony_editor_native::{FontWeight, TextPosition};
 
     let scratch = tempfile::tempdir().unwrap();
-    for (name, properties, expected) in [
-        ("bold", "<w:b/>", FontWeight::Bold),
-        ("disabled", r#"<w:b w:val="0"/>"#, FontWeight::Regular),
-        ("mixed", "<w:b/><w:i/>", FontWeight::Regular),
+    use FontWeight::{Bold, Regular};
+    let run = |properties: &str, text: &str| format!("<w:r>{properties}<w:t>{text}</w:t></w:r>");
+    for (name, runs, text, expected) in [
+        ("bold", run("<w:rPr><w:b/></w:rPr>", "가😀나"), "가😀나", &[Bold, Bold, Bold][..]),
+        ("disabled", run(r#"<w:rPr><w:b w:val="0"/></w:rPr>"#, "가😀나"), "가😀나", &[Regular, Regular, Regular][..]),
+        ("mixed", run("<w:rPr><w:b/><w:i/></w:rPr>", "가😀나"), "가😀나", &[Regular, Regular, Regular][..]),
+        ("alternating", [run("", "가"), run("<w:rPr><w:b/></w:rPr>", "😀나"), run("", "다"), run(r#"<w:rPr><w:b w:val="true"/></w:rPr>"#, "라")].concat(),
+            "가😀나다라", &[Regular, Bold, Bold, Regular, Bold][..]),
+        ("unsupported-after-bold", [run("<w:rPr><w:b/></w:rPr>", "😀"), run("<w:rPr><w:i/></w:rPr>", "나")].concat(),
+            "😀나", &[Regular, Regular][..]),
     ] {
         let source = scratch.path().join(format!("{name}.docx"));
         let target = scratch.path().join(format!("{name}.hwpx"));
@@ -344,21 +350,21 @@ fn single_direct_bold_reopens_without_changing_text_or_approval() {
         zip.start_file("_rels/.rels", options).unwrap();
         zip.write_all(br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#).unwrap();
         zip.start_file("word/document.xml", options).unwrap();
-        write!(zip, r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:rPr>{properties}</w:rPr><w:t>가😀나</w:t></w:r></w:p><w:sectPr/></w:body></w:document>"#).unwrap();
+        write!(zip, r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p>{runs}</w:p><w:sectPr/></w:body></w:document>"#).unwrap();
         let bytes = zip.finish().unwrap().into_inner();
         fs::write(&source, &bytes).unwrap();
         let review = docx_copy::Reviewed::load(&source).unwrap();
-        assert_eq!(review.report()["preserved_direct_bold"], expected == FontWeight::Bold);
-        assert_eq!(review.detailed_losses().iter().any(|loss| loss.contains("Explicit bold")), expected == FontWeight::Bold);
+        assert_eq!(review.report()["preserved_direct_bold"], expected.contains(&Bold));
+        assert_eq!(review.detailed_losses().iter().any(|loss| loss.contains("Explicit bold")), expected.contains(&Bold));
         assert_eq!(docx_copy::save(&source, &target, &"0".repeat(64)), Err(docx_copy::DocxCopyError::SourceChanged));
         assert!(!target.exists());
         docx_copy::save(&source, &target, review.source_hash()).unwrap();
         let mut editor = open();
         let version = editor.open_file(target.clone()).unwrap();
         let paragraph = Paragraph { section: 0, index: 0 };
-        assert_eq!(editor.paragraph(version, paragraph).unwrap(), "가😀나");
-        for (byte, _) in "가😀나".char_indices() {
-            assert_eq!(editor.body_character_format_at(version, TextPosition { paragraph, byte }).unwrap().weight, expected);
+        assert_eq!(editor.paragraph(version, paragraph).unwrap(), text);
+        for ((byte, _), &weight) in text.char_indices().zip(expected) {
+            assert_eq!(editor.body_character_format_at(version, TextPosition { paragraph, byte }).unwrap().weight, weight);
         }
         let before = fs::read(&target).unwrap();
         assert_eq!(docx_copy::save(&source, &target, review.source_hash()), Err(docx_copy::DocxCopyError::SaveCopy(FileError::TargetExists)));

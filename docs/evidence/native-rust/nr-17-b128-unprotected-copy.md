@@ -7,3 +7,11 @@
 3. 원본 파일 ID와 지문을 확인한 핸들을 새 대상의 게시와 readback이 끝날 때까지 보유한다. 기존 대상이나 도중 생성된 대상은 보존한다. 결과 미확정은 성공으로 보고하지 않고 사용자가 새 대상을 명시적으로 다시 확인하도록 한다. 원본, 탭, Undo, 복구 기록은 이 포트에서 갱신하지 않는다.
 
 합성 검증은 양형식 새 평문 재열기 및 구조 보존, 오암호, 화면 밖 책갈피, 같은 이름과 승인 뒤 선점, 동일 바이트 원본 교체, 일반 탭·복구 기록 보존을 포함한다. 별도 GUI 승인과 업무 정책 연동은 파일 포트의 실행을 확인한 뒤 준비한다.
+
+## 구현과 검증
+
+`PreparedUnprotectedCopy` 는 승인에 표시할 원본과 대상 경로를 보관한다. 호출자가 두 경로와 암호 없는 출력을 승인한 뒤에만 `publish_approved`를 호출하는 계약이다. 원본에는 쓰지 않고 기존 검증 저장이 새 대상의 스테이징·게시·읽기 확인을 담당한다. 평문 출력 버퍼는 호출 종료 때 지운다. 승인 이후 평문 스테이징을 사용하는 기존 저장 계약이 적용되며, 프로세스 강제 종료 시 스테이징 파일 정리는 이번 범위에서 검증하지 않았다.
+
+Windows GNU 소형 래퍼에서 `rhwp::unprotected_copy_preserves_two_page_table_and_reopens_without_password`가 HWP와 HWPX 모두 통과했다. 기존 암호 변경의 양형식 성공 및 책갈피 거절 회귀 2건도 통과했다. 책갈피 표적에 새 평문 사본의 거절 단언을 추가했다. 로그는 `build/b128-unprotected-copy/wrapper.log` 및 `regression.log`다.
+
+정확 파일 표적 `file_storage::password_change_tests::unprotected_copy_leaves_source_target_conflicts_and_recovery_unchanged`은 Windows GNU 타입 검사에 통과했다. 실행은 통합 검수 범위다. 별도 HWND, 업무 정책 연결과 전체 앱 링크는 수행하지 않았다.

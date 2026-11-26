@@ -1269,15 +1269,13 @@ fn protected_password_change_rejects_bookmarks_in_both_formats() {
         let opened = authenticated_document(&source, format, &old).unwrap();
         assert_eq!(opened.body_bookmarks().unwrap().len(), 1);
         assert_eq!(change_document_password(&source, format, &old, &new), Err(crate::ChangeDocumentPasswordError::ContentLoss));
+        assert_eq!(encode_unprotected_document_copy(&source, format, &old), Err(crate::UnprotectedCopyEncodingError::ContentLoss));
         verify_password_protected_copy(&source, format, &old).unwrap();
     }
 }
 
 #[cfg(test)]
-#[test]
-fn protected_password_change_preserves_each_page_and_table_in_both_formats() {
-    let old = [b'a'; 16];
-    let new = [b'b'; 16];
+fn protected_copy_table_fixture() -> (crate::Document, TableAddress) {
     let paragraph = BodyParagraph { section: 0, paragraph: 0 };
     let first = "첫째 𐐷";
     let last = "둘째 본문";
@@ -1292,6 +1290,37 @@ fn protected_password_change_preserves_each_page_and_table_in_both_formats() {
         CellTextRange { paragraph: CellParagraph { table, row: 1, column: 1, paragraph: 0 }, bytes: 0..0 },
         "표 본문",
     ).unwrap();
+    (document, table)
+}
+
+#[cfg(test)]
+#[test]
+fn unprotected_copy_preserves_two_page_table_and_reopens_without_password() {
+    let password = [b'a'; 16];
+    let (document, table) = protected_copy_table_fixture();
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let source = document.encode_password_protected_copy(format, &password).unwrap();
+        assert_eq!(encode_unprotected_document_copy(&source, format, &[b'b'; 16]),
+            Err(crate::UnprotectedCopyEncodingError::AuthenticationFailed));
+        let copied = encode_unprotected_document_copy(&source, format, &password).unwrap();
+        let before = authenticated_document(&source, format, &password).unwrap();
+        let after = EngineDocument::open(&copied).unwrap();
+        assert_eq!(after.opened_format, Some(format));
+        assert_eq!(before.layout(PageRange(0..2)).unwrap(), after.layout(PageRange(0..2)).unwrap());
+        let owner = body_paragraph(&after.core, table.anchor).unwrap();
+        let Control::Table(grid) = &owner.controls[table.control] else { panic!("missing table") };
+        assert_eq!((grid.row_count, grid.col_count), (2, 2));
+        assert!(grid.cells.iter().any(|cell| cell.row == 1 && cell.col == 1 && cell.paragraphs[0].text == "표 본문"));
+        assert!(matches!(EngineDocument::open(&source), Err(OpenDocumentError::ProtectedDocument)));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn protected_password_change_preserves_each_page_and_table_in_both_formats() {
+    let old = [b'a'; 16];
+    let new = [b'b'; 16];
+    let (document, table) = protected_copy_table_fixture();
     for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
         let source = document.encode_password_protected_copy(format, &old).unwrap();
         let changed = change_document_password(&source, format, &old, &new).unwrap();

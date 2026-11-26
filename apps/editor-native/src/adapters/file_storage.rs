@@ -587,6 +587,73 @@ mod password_change_tests {
     }
 
     #[test]
+    fn unprotected_copy_leaves_source_target_conflicts_and_recovery_unchanged() {
+        both_formats(|format, extension| {
+            let directory = tempfile::tempdir().unwrap();
+            let path = |stem: &str| directory.path().join(format!("{stem}.{extension}"));
+            let plain = path("ordinary");
+            let source = path("protected");
+            let target = path("unprotected-copy");
+            let rejected = path("rejected");
+            let taken = path("taken");
+            let moved = path("moved");
+            let recovery_path = directory.path().join("recovery");
+            fs::create_dir(&recovery_path).unwrap();
+            let password = Zeroizing::new([b'a'; 16]);
+            let wrong = Zeroizing::new([b'b'; 16]);
+            let mut editor = crate::open();
+            let blank = editor.create_document().unwrap();
+            editor.save_new_file(blank, plain.clone()).unwrap();
+            let ordinary = fs::read(&plain).unwrap();
+            let paragraph = Paragraph { section: 0, index: 0 };
+            let edited = editor.replace_text(ReplaceText {
+                version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "합성 별도 사본",
+            }).unwrap();
+            let recovery = DraftRecovery::open(&recovery_path).unwrap();
+            let id = recovery.publish(None, &DraftSnapshot::capture(&editor, edited, format).unwrap()).unwrap();
+            let snapshot_bytes = || fs::read_dir(&recovery_path).unwrap().map(|entry| {
+                let entry = entry.unwrap();
+                (entry.file_name(), fs::read(entry.path()).unwrap())
+            }).collect::<BTreeMap<_, _>>();
+            let before_drafts = snapshot_bytes();
+            editor.export_password_protected_copy(edited, source.clone(), format, &*password, &*password).unwrap();
+            let original = fs::read(&source).unwrap();
+
+            let prepare = |path| selected(&editor, &source).prepare_unprotected_copy(path);
+            assert!(matches!(prepare(source.clone()), Err(FileError::TargetExists)));
+            assert!(matches!(prepare(plain.clone()), Err(FileError::TargetExists)));
+            drop(prepare(rejected.clone()).unwrap());
+            assert_eq!(prepare(rejected.clone()).unwrap().publish_approved(&*wrong),
+                Err(FileError::Document(DocumentError::ProtectedDocument)));
+            assert!(!rejected.exists());
+            let pending = prepare(taken.clone()).unwrap();
+            fs::write(&taken, b"late target").unwrap();
+            assert_eq!(pending.publish_approved(&*password), Err(FileError::TargetExists));
+            assert_eq!(fs::read(&taken).unwrap(), b"late target");
+
+            let pending = prepare(rejected.clone()).unwrap();
+            fs::rename(&source, &moved).unwrap();
+            fs::write(&source, &original).unwrap();
+            assert_eq!(pending.publish_approved(&*password), Err(FileError::ExternalChange));
+            assert!(!rejected.exists());
+
+            let approved = prepare(target.clone()).unwrap();
+            assert_eq!(approved.source_path(), source);
+            assert_eq!(approved.destination_path(), target);
+            assert_eq!(approved.publish_approved(&*password).unwrap(), target);
+            let mut reopened = crate::open();
+            let version = reopened.open_file(target).unwrap();
+            assert_eq!(reopened.paragraph(version, paragraph).unwrap(), "합성 별도 사본");
+            assert_eq!(fs::read(&source).unwrap(), original);
+            assert_eq!(fs::read(&moved).unwrap(), original);
+            assert_eq!(fs::read(&plain).unwrap(), ordinary);
+            assert_eq!(recovery.drafts().unwrap(), vec![id]);
+            assert_eq!(snapshot_bytes(), before_drafts);
+            assert_eq!(editor.paragraph(edited, paragraph).unwrap(), "합성 별도 사본");
+        });
+    }
+
+    #[test]
     fn password_change_preserves_other_file_and_recovery_in_both_formats() {
         both_formats(|format, extension| {
             let directory = tempfile::tempdir().unwrap();

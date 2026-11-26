@@ -20,6 +20,25 @@ use std::ops::Range;
 pub(crate) struct RhwpWrap;
 
 #[cfg(windows)]
+impl RhwpWrap {
+    pub(crate) fn stored_paragraph_style_basics(
+        document: &Document, id: u8,
+    ) -> Result<crate::ParagraphStyleBasics, DocumentError> {
+        let rhwp_wrap::ParagraphStyleBasics { id, name, font_size, bold, italic, alignment } =
+            document.paragraph_style_basics(id).map_err(|_| DocumentError::Unsupported)?;
+        Ok(crate::ParagraphStyleBasics { id, name, font_size, bold, italic, alignment })
+    }
+
+    pub(crate) fn match_paragraph_style_basics(
+        document: &Document, expected: &crate::ParagraphStyleBasics, fonts: [&str; 7],
+    ) -> Result<(), DocumentError> {
+        let crate::ParagraphStyleBasics { id, name, font_size, bold, italic, alignment } = expected.clone();
+        let expected = rhwp_wrap::ParagraphStyleBasics { id, name, font_size, bold, italic, alignment };
+        document.match_paragraph_style_basics(&expected, fonts).map_err(|_| DocumentError::Unsupported)
+    }
+}
+
+#[cfg(windows)]
 #[derive(Debug, PartialEq)]
 pub(crate) struct FinalTwoLineEvidence(rhwp_wrap::FinalTwoLinePasteEvidence);
 

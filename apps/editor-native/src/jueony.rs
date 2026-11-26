@@ -279,13 +279,13 @@ impl Jueony {
     #[cfg(windows)]
     pub fn stored_paragraph_style_basics(
         &self, version: DocumentVersion, paragraph: Paragraph,
-    ) -> Result<rhwp_wrap::ParagraphStyleBasics, DocumentError> {
+    ) -> Result<crate::ParagraphStyleBasics, DocumentError> {
         self.host.stored_paragraph_style_basics(version, paragraph)
     }
 
     #[cfg(windows)]
     pub fn match_paragraph_style_basics(
-        &self, version: DocumentVersion, expected: &rhwp_wrap::ParagraphStyleBasics, fonts: [&str; 7],
+        &self, version: DocumentVersion, expected: &crate::ParagraphStyleBasics, fonts: [&str; 7],
     ) -> Result<(), DocumentError> {
         self.host.match_paragraph_style_basics(version, expected, fonts)
     }

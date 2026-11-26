@@ -2,7 +2,7 @@
 pub mod mutation_lock_store;
 pub mod mutation_policy;
 pub mod memo_editing;
-pub use model::{ParagraphTabStop, ParagraphTabs};
+pub use model::{ParagraphStyleBasics, ParagraphTabStop, ParagraphTabs};
 #[path = "adapters/rhwp_wrap.rs"]
 mod adapters;
 pub mod bookmark_editing;

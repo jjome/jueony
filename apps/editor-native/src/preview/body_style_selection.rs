@@ -112,12 +112,12 @@ impl Preview {
         Ok(())
     }
 
-    pub(crate) fn gallery_paragraph_style(&self) -> Result<rhwp_wrap::ParagraphStyleBasics, DocumentError> {
+    pub(crate) fn gallery_paragraph_style(&self) -> Result<jueony_editor_native::ParagraphStyleBasics, DocumentError> {
         self.check_body_style_target()?;
         self.editor.stored_paragraph_style_basics(self.version, self.caret.paragraph)
     }
 
-    pub(crate) fn gallery_fonts_match(&self, current: &rhwp_wrap::ParagraphStyleBasics, fonts: &[String; 7]) -> bool {
+    pub(crate) fn gallery_fonts_match(&self, current: &jueony_editor_native::ParagraphStyleBasics, fonts: &[String; 7]) -> bool {
         self.editor.match_paragraph_style_basics(self.version, current, fonts.each_ref().map(String::as_str)).is_ok()
     }
 

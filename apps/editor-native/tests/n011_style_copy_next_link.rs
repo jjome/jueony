@@ -1,7 +1,7 @@
 #![cfg(windows)]
 
 use std::{fs, io::{Cursor, Read, Write}};
-use jueony_editor_native::{DocumentError, DocumentFormat, FileError, Paragraph, open};
+use jueony_editor_native::{DocumentError, DocumentFormat, FileError, Paragraph, ParagraphStyleBasics, open};
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 // Keep the name and ID of B while making its stored paragraph shape different.
@@ -70,6 +70,14 @@ fn n011_hwpx_style_copy_reimports_only_with_matching_next_definition() {
     let reopened = editor.open_file(output).unwrap();
     assert_eq!(editor.next_paragraph_style(reopened, imported), Ok(Some(0)));
     assert_eq!(editor.paragraph_style(reopened, paragraph), Ok(0));
+    let basics: ParagraphStyleBasics = editor.stored_paragraph_style_basics(reopened, paragraph).unwrap();
+    assert_eq!(basics.id, 0);
+    assert_eq!(editor.stored_paragraph_style_basics(reopened, paragraph), Ok(basics.clone()));
+    let conflicting = ParagraphStyleBasics { bold: !basics.bold, ..basics };
+    let before_compare = editor.encode_document(reopened, DocumentFormat::Hwpx).unwrap();
+    assert_eq!(editor.match_paragraph_style_basics(reopened, &conflicting, ["합성 불일치"; 7]),
+        Err(DocumentError::Unsupported));
+    assert_eq!(editor.encode_document(reopened, DocumentFormat::Hwpx).unwrap(), before_compare);
     assert_eq!(editor.next_paragraph_style(reopened, 0), Ok(Some(0)));
     let mut expected = baseline_catalog.clone();
     expected.push((imported, "다시 가져온 A".into()));

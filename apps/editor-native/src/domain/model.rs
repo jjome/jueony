@@ -14,6 +14,17 @@ pub struct ParagraphTabs {
     pub auto_right: bool,
 }
 
+/// Basic attributes of a stored, document-local paragraph style.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParagraphStyleBasics {
+    pub id: u8,
+    pub name: String,
+    pub font_size: i32,
+    pub bold: bool,
+    pub italic: bool,
+    pub alignment: &'static str,
+}
+
 use std::ops::Range;
 
 /// A character style applies to text in one body paragraph or one nested-cell paragraph.

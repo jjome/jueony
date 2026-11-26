@@ -659,9 +659,9 @@ impl WindowState {
 fn style_gallery_text(
     workspace: &str,
     preview: &jueony_editor_native::workspaces::StyleGalleryPreview,
-    current: Option<&rhwp_wrap::ParagraphStyleBasics>,
+    current: Option<&jueony_editor_native::ParagraphStyleBasics>,
     catalog: Option<&[(u8, String)]>,
-    fonts_match: impl Fn(&rhwp_wrap::ParagraphStyleBasics, &[String; 7]) -> bool,
+    fonts_match: impl Fn(&jueony_editor_native::ParagraphStyleBasics, &[String; 7]) -> bool,
 ) -> String {
     let mut text = format!(
         "업무: {workspace} ({})\r\n프로필: {} ({})\r\n기관: {}\r\n원본 SHA-256: {}\r\n",

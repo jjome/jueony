@@ -152,18 +152,18 @@ impl Host {
     #[cfg(windows)]
     pub(crate) fn stored_paragraph_style_basics(
         &self, version: DocumentVersion, paragraph: Paragraph,
-    ) -> Result<rhwp_wrap::ParagraphStyleBasics, DocumentError> {
+    ) -> Result<crate::ParagraphStyleBasics, DocumentError> {
         let id = self.paragraph_style(version, paragraph)?;
-        self.current_document(version)?.engine_document().paragraph_style_basics(id)
-            .map_err(|_| DocumentError::Unsupported)
+        crate::adapters::RhwpWrap::stored_paragraph_style_basics(self.current_document(version)?.engine_document(), id)
     }
 
     #[cfg(windows)]
     pub(crate) fn match_paragraph_style_basics(
-        &self, version: DocumentVersion, expected: &rhwp_wrap::ParagraphStyleBasics, fonts: [&str; 7],
+        &self, version: DocumentVersion, expected: &crate::ParagraphStyleBasics, fonts: [&str; 7],
     ) -> Result<(), DocumentError> {
-        self.current_document(version)?.engine_document().match_paragraph_style_basics(expected, fonts)
-            .map_err(|_| DocumentError::Unsupported)
+        crate::adapters::RhwpWrap::match_paragraph_style_basics(
+            self.current_document(version)?.engine_document(), expected, fonts,
+        )
     }
 
     pub(crate) fn next_paragraph_style(&self, version: DocumentVersion, style: u8) -> Result<Option<u8>, DocumentError> {

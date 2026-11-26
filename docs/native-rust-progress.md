@@ -2,9 +2,9 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**전체 구현 완료율 69.9%** · 기능별 실행 작업 완료 172/246 · 부분 66
+**전체 구현 완료율 70.3%** · 기능별 실행 작업 완료 173/246 · 부분 65
 
-검증 83/246 · 부분 154 · Agent 69/121 · 부분 20
+검증 83/246 · 부분 154 · Agent 70/121 · 부분 20
 
 **다음 착수 가능** [NR-04](#nr-04) · [NR-05](#nr-05)
 
@@ -28,7 +28,7 @@
 | [파일·저장·복구·형식 보존](#파일저장복구형식-보존) | 10 | 20/26 · 부분 6 | 15/26 · 부분 11 | 3/6 · 부분 1 | [NR-17](#nr-17) |
 | [본문 편집·입력·선택·찾기](#본문-편집입력선택찾기) | 20 | 13/15 · 부분 2 | 6/15 · 부분 9 | 4/4 | [NR-03](#nr-03) |
 | [글자·문단·스타일·번호](#글자문단스타일번호) | 18 | 16/25 · 부분 9 | 2/25 · 부분 23 | 10/16 · 부분 3 | [NR-11](#nr-11) |
-| [표·셀·크기·계산](#표셀크기계산) | 24 | 35/43 · 부분 8 | 11/43 · 부분 32 | 20/35 · 부분 5 | [NR-05](#nr-05) |
+| [표·셀·크기·계산](#표셀크기계산) | 24 | 36/43 · 부분 7 | 11/43 · 부분 32 | 21/35 · 부분 5 | [NR-05](#nr-05) |
 | [쪽·구역·용지·배경](#쪽구역용지배경) | 18 | 23/23 | 3/23 · 부분 20 | 10/17 · 부분 1 | [NR-05](#nr-05) |
 | [머리말·각주·필드·책갈피](#머리말각주필드책갈피) | 11 | 9/9 | 4/9 · 부분 5 | 6/8 · 부분 2 | [NR-14](#nr-14) |
 | [그림·도형·글상자·수식·개체](#그림도형글상자수식개체) | 18 | 1/1 | 0/1 · 부분 1 | — | [NR-15](#nr-15) |
@@ -478,7 +478,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 | [G041](<features/08-tables.md#g041>) 정수 자동 채우기 | [NR-12](#nr-12) | ☑ 완료 | ☑ 완료 | — | [Windows F5 정수 채우기와 양형식 검증](evidence/native-rust/nr-12-table-integer-menu.md) |
 | [G042](<features/08-tables.md#g042>) 셀 높이/너비 수동 균등 경로 | [NR-12](#nr-12) | ☑ 완료 | ◐ 부분 | ☑ 연결 | [G042 HWP 치수와 G098 행 회귀](evidence/native-rust/nr-15-g042-prepared-engine-40319052.md) · [HWP 독립 열 균등과 행 치수·동형식 재열기 보존](evidence/native-rust/nr-12-g042-hwp-column-axis.md) · [두 형식에서 HWP/HWPX 행과 열 균등을 두 순서로 적용·재열기](evidence/native-rust/nr-12-g042-hwp-sequence.md) |
 | [G043](<features/08-tables.md#g043>) 연속 여러 제목 행과 반복 | [NR-12](#nr-12) | ☑ 완료 | ☑ 완료 | ☐ 미연결 | [격리 Windows 근거](evidence/native-rust/nr-12-table-pagination-menu.md) · [두 쪽 양형식 실제 제목행 반복](evidence/native-rust/g043-win32-repeat-heading.md) |
-| [G044](<features/08-tables.md#g044>) 표·셀 보호 상태의 Native 재확인 | [NR-12](#nr-12) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [Windows 기본 표 셀 검사](evidence/native-rust/nr-12-cell-wrapper.md) · [표·셀 크기의 양형식 Windows 늦은 파일/잠금 거절](evidence/native-rust/nr-12-g123-g044-b03e1ca7.md) · [읽기 전용·업무·표·이웃 셀 보호 아래 행 삽입](evidence/native-rust/nr-12-g044-a035-agent-protection.md) · [열 삽입·빈 행/열 삭제의 외부 파일과 편집 보호](evidence/native-rust/nr-12-g044-a036-a038-grid-protection.md) |
+| [G044](<features/08-tables.md#g044>) 표·셀 보호 상태의 Native 재확인 | [NR-12](#nr-12) | ☑ 완료 | ◐ 부분 | ☑ 연결 | [Windows 기본 표 셀 검사](evidence/native-rust/nr-12-cell-wrapper.md) · [표·셀 크기의 양형식 Windows 늦은 파일/잠금 거절](evidence/native-rust/nr-12-g123-g044-b03e1ca7.md) · [읽기 전용·업무·표·이웃 셀 보호 아래 행 삽입](evidence/native-rust/nr-12-g044-a035-agent-protection.md) · [열 삽입·빈 행/열 삭제의 외부 파일과 편집 보호](evidence/native-rust/nr-12-g044-a036-a038-grid-protection.md) · [두 형식 A033 보호 이웃·읽기 전용·위조 좌표 및 소유자 검증](evidence/native-rust/nr-12-g044-win32-protection-17ffc01ef.md) |
 | [G045](<features/08-tables.md#g045>) HWPX 셀 안 여백 네 방향·기본값 복귀 | [NR-12](#nr-12) | ☑ 완료 | ☑ 완료 | ☐ 미연결 | [HWPX 셀의 네 방향 안 여백](evidence/native-rust/nr-12-g045-hwpx-cell-padding.md) |
 | [G046](<features/08-tables.md#g046>) 표 기본 안 여백 변경 뒤 재배치 | [NR-12](#nr-12) | ☑ 완료 | ◐ 부분 | — | [Windows 구현 및 검증](evidence/native-rust/nr-12-g046-table-default-padding.md) · [HWP·HWPX 표 기본 안 여백과 상속 셀 재조판 회귀](evidence/native-rust/nr-12-g046-hwp-default-padding.md) |
 | [G047](<features/08-tables.md#g047>) HWPX 열 너비 같게·정수 나머지 | [NR-12](#nr-12) | ☑ 완료 | ☑ 완료 | ☐ 미연결 | [Windows 구현 및 검증](evidence/native-rust/nr-12-g047-equal-column-widths.md) |

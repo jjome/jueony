@@ -9,3 +9,15 @@ Windows GNU 1.93.1, 기존 오프라인 엔진 및 의존성 캐시를 읽기 �
 - type.ps1 -Metadata · 래퍼, 라이브러리, Win32 시험 구성 및 native_file_flow 메타데이터 검사 종료 0. 로그 SHA-256 3c4711dd1939aa09f9460cf03b8c02e8cedeefe4fe10b3dc2996f655e6401ad0.
 
 명령과 원시 로그는 build/b128-hwp에 있다. 실제 메뉴·Shell 대화상자, 정규 설치, 다른 편집기 호환 및 R05 평문 복구 수명은 이 실행 범위에 포함하지 않았다.
+
+## 1851 양형식 격리 HWND 후보
+
+아래 두 정확 필터를 각각 실행한다. 기존 격리 데스크톱 하니스가 각 케이스를 테스트 소유 자식 프로세스에 전달한다. 입력은 합성값이고 암호 버퍼를 출력하지 않는다.
+
+```powershell
+& $exe window::window_tabs_test::native_password_copy_menu_hwp --exact --nocapture --test-threads=1
+& $exe window::window_tabs_test::native_password_copy_menu_hwpx --exact --nocapture --test-threads=1
+```
+
+회귀는 해당 형식의 단일 필터, 기본 확장자, 실제 COM 활성 필터 인덱스와 소유 Shell 선택기 취소·승인, 암호 확인 거절, 기존 대상과 같은 원본 경로 거절, Shell 선택 직후 대상 선점과 반대 확장자 거절을 단언한다. 승인 사본은 디스크에서 다시 읽어 보호 형식과 올바른 암호를 확인한다. 원본 바이트·활성 탭·dirty 개정에 이어 Undo 한 번의 본문 복귀와 동일 바이트 외부 교체본 거절을 검사한다.
+Windows GNU 메타데이터 검사 종료 0. build/b128-hwp/window-tests-final-type.log SHA-256 18b033b48628e70b99695a1decdd82adc25f730df6d9edea0256534db04f1e3a. 새 실행 파일 링크와 HWND 실행은 하지 않았다.

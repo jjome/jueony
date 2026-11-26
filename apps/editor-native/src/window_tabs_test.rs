@@ -387,65 +387,100 @@ fn native_first_general_save_uses_active_workspace_root_and_cancel_preserves_tab
 
 
 #[test]
-fn native_password_copy_menu_preserves_source_and_dirty_revision() {
-    use crate::file_dialog::modal_test::FORM_SAVE_REQUEST;
+fn native_password_copy_menu_hwp() {
+    on_worker_desktop("native_password_copy_menu_hwp", || exercise_password_copy_menu(jueony_editor_native::DocumentFormat::Hwp));
+}
+
+#[test]
+fn native_password_copy_menu_hwpx() {
+    on_worker_desktop("native_password_copy_menu_hwpx", || exercise_password_copy_menu(jueony_editor_native::DocumentFormat::Hwpx));
+}
+
+fn exercise_password_copy_menu(format: jueony_editor_native::DocumentFormat) {
+    use jueony_editor_native::DocumentFormat;
+    use crate::file_dialog::modal_test::{FORM_SAVE_REQUEST, PASSWORD_FILTER_EXPECTED};
     use crate::model_dialog::chat_model_win32_test::with_copy_password_driver;
 
-    on_worker_desktop("native_password_copy_menu_preserves_source_and_dirty_revision", || {
-        let scratch = tempfile::tempdir().unwrap();
-        let source = scratch.path().join("source.hwpx");
-        let cancelled = scratch.path().join("cancelled.hwpx");
-        let copy = scratch.path().join("copy.hwpx");
-        let occupied = scratch.path().join("occupied.hwpx");
-        let mut editor = jueony_editor_native::open();
-        let version = editor.create_document().unwrap();
-        editor.save_new_file(version, source.clone()).unwrap();
-        let original = std::fs::read(&source).unwrap();
-        let window = Window::create().unwrap();
-        let state = &window.state;
-        let hwnd = window.hwnd;
-        state.enable_document_tabs(hwnd).unwrap();
-        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
-        state.load_view_profile(profile);
-        state.open_document_path(hwnd, source.clone());
-        write_text(hwnd, "합성 수정");
-        let dirty = state.preview.borrow().dirty_version().unwrap();
-        let tab = state.active_document_tab();
+    let (extension, wrong_extension, wire_format) = match format {
+        DocumentFormat::Hwp => ("hwp", "hwpx", rhwp_wrap::DocumentFormat::Hwp),
+        DocumentFormat::Hwpx => ("hwpx", "hwp", rhwp_wrap::DocumentFormat::Hwpx),
+    };
+    let scratch = tempfile::tempdir().unwrap();
+    let source = scratch.path().join(format!("source.{extension}"));
+    let cancelled = scratch.path().join(format!("cancelled.{extension}"));
+    let copy = scratch.path().join(format!("copy.{extension}"));
+    let occupied = scratch.path().join(format!("occupied.{extension}"));
+    let contended = scratch.path().join(format!("contended.{extension}"));
+    let wrong = scratch.path().join(format!("wrong.{wrong_extension}"));
+    let mut editor = jueony_editor_native::open();
+    let version = editor.create_document().unwrap();
+    editor.save_new_file(version, source.clone()).unwrap();
+    let original = std::fs::read(&source).unwrap();
+    let window = Window::create().unwrap();
+    let state = &window.state;
+    let hwnd = window.hwnd;
+    state.enable_document_tabs(hwnd).unwrap();
+    let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+    state.load_view_profile(profile);
+    state.open_document_path(hwnd, source.clone());
+    write_text(hwnd, "한");
+    let dirty = state.preview.borrow().dirty_version().unwrap();
+    let tab = state.active_document_tab();
 
-        with_copy_password_driver(hwnd, true, || command(hwnd, MenuCommand::SavePasswordCopy));
-        assert!(!copy.exists());
-        FORM_SAVE_REQUEST.set(Some((cancelled.clone(), true)));
-        with_copy_password_driver(hwnd, false, || command(hwnd, MenuCommand::SavePasswordCopy));
-        assert!(FORM_SAVE_REQUEST.take().is_none());
-        assert!(!cancelled.exists());
+    with_copy_password_driver(hwnd, true, || command(hwnd, MenuCommand::SavePasswordCopy));
+    assert!(!copy.exists());
+    PASSWORD_FILTER_EXPECTED.set(Some(format));
+    FORM_SAVE_REQUEST.set(Some((cancelled.clone(), true)));
+    with_copy_password_driver(hwnd, false, || command(hwnd, MenuCommand::SavePasswordCopy));
+    assert!(FORM_SAVE_REQUEST.take().is_none());
+    assert!(PASSWORD_FILTER_EXPECTED.take().is_none());
+    assert!(!cancelled.exists());
 
-        std::fs::write(&occupied, b"competing file").unwrap();
-        let password = zeroize::Zeroizing::new([b'a'; 16]);
-        for target in [&source, &occupied] {
-            assert_eq!(state.document_file_session().publish_password_copy(target, &*password, &*password),
-                Err(FileError::TargetExists));
-        }
-        FORM_SAVE_REQUEST.set(Some((copy.clone(), false)));
-        with_copy_password_driver(hwnd, false, || command(hwnd, MenuCommand::SavePasswordCopy));
-        assert!(FORM_SAVE_REQUEST.take().is_none());
-        assert!(rhwp_wrap::verify_password_protected_hwpx(&std::fs::read(copy).unwrap(), &*password).is_ok());
-        assert_eq!(std::fs::read(&source).unwrap(), original);
-        assert_eq!(std::fs::read(&occupied).unwrap(), b"competing file");
-        assert_eq!(state.active_document_tab(), tab);
-        assert_eq!(state.preview.borrow().file_path(), Some(source.as_path()));
-        assert_eq!(state.preview.borrow().dirty_version(), Some(dirty));
-        let captured = state.capture_password_copy().unwrap();
-        command(hwnd, MenuCommand::Undo);
-        assert_ne!(state.preview.borrow().document_version(), dirty);
-        assert!(!state.password_copy_capture_is_current(&captured));
+    std::fs::write(&occupied, b"competing file").unwrap();
+    let password = zeroize::Zeroizing::new([b'a'; 16]);
+    for target in [&source, &occupied] {
+        assert_eq!(state.document_file_session().publish_password_copy(target, &*password, &*password),
+            Err(FileError::TargetExists));
+    }
+    let session = state.document_file_session();
+    assert_eq!(session.publish_password_copy(&wrong, &*password, &*password), Err(FileError::FormatMismatch));
+    assert!(!wrong.exists());
 
-        let captured = state.capture_password_copy().unwrap();
-        let moved = scratch.path().join("original-id.hwpx");
-        std::fs::rename(&source, &moved).unwrap();
-        std::fs::copy(&moved, &source).unwrap();
-        assert!(!state.password_copy_capture_is_current(&captured));
-        assert_eq!(std::fs::read(moved).unwrap(), original);
-    });
+    PASSWORD_FILTER_EXPECTED.set(Some(format));
+    FORM_SAVE_REQUEST.set(Some((contended.clone(), false)));
+    let selected = crate::file_dialog::save_password_copy(hwnd, format).unwrap().unwrap();
+    assert_eq!(selected.file_name(), contended.file_name());
+    assert!(PASSWORD_FILTER_EXPECTED.take().is_none());
+    std::fs::write(&selected, b"late competitor").unwrap();
+    assert_eq!(session.publish_password_copy(&selected, &*password, &*password), Err(FileError::TargetExists));
+    assert_eq!(std::fs::read(&selected).unwrap(), b"late competitor");
+
+    PASSWORD_FILTER_EXPECTED.set(Some(format));
+    FORM_SAVE_REQUEST.set(Some((copy.clone(), false)));
+    with_copy_password_driver(hwnd, false, || command(hwnd, MenuCommand::SavePasswordCopy));
+    assert!(FORM_SAVE_REQUEST.take().is_none());
+    assert!(PASSWORD_FILTER_EXPECTED.take().is_none());
+    let published = std::fs::read(&copy).unwrap();
+    assert!(rhwp_wrap::verify_password_protected_copy(&published, wire_format, &*password).is_ok());
+    assert!(matches!(editor.open_file(copy), Err(FileError::Document(jueony_editor_native::DocumentError::ProtectedDocument))));
+    assert_eq!(std::fs::read(&source).unwrap(), original);
+    assert_eq!(std::fs::read(&occupied).unwrap(), b"competing file");
+    assert_eq!(state.active_document_tab(), tab);
+    assert_eq!(state.preview.borrow().file_path(), Some(source.as_path()));
+    assert_eq!(state.preview.borrow().dirty_version(), Some(dirty));
+    assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "한");
+    let captured = state.capture_password_copy().unwrap();
+    command(hwnd, MenuCommand::Undo);
+    assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "");
+    assert_ne!(state.preview.borrow().document_version(), dirty);
+    assert!(!state.password_copy_capture_is_current(&captured));
+
+    let captured = state.capture_password_copy().unwrap();
+    let moved = scratch.path().join(format!("original-id.{extension}"));
+    std::fs::rename(&source, &moved).unwrap();
+    std::fs::copy(&moved, &source).unwrap();
+    assert!(!state.password_copy_capture_is_current(&captured));
+    assert_eq!(std::fs::read(moved).unwrap(), original);
 }
 
 #[test]

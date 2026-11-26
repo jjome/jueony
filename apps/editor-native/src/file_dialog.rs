@@ -279,7 +279,10 @@ pub(crate) fn save_password_copy(owner: HWND, format: DocumentFormat) -> Result<
         DocumentFormat::Hwp => (COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwp)"), pszSpec: w!("*.hwp") }, w!("hwp")),
         DocumentFormat::Hwpx => (COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwpx)"), pszSpec: w!("*.hwpx") }, w!("hwpx")),
     };
-    let dialog = configured_output_dialog(&[filter], 1, extension, w!("암호 사본 저장"))?;
+    let filters = [filter];
+    let dialog = configured_output_dialog(&filters, 1, extension, w!("암호 사본 저장"))?;
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    modal_test::assert_password_save_filter(&dialog, &filters, extension);
     show_new_document_dialog(&dialog, owner)
 }
 

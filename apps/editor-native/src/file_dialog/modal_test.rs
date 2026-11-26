@@ -38,6 +38,7 @@ const EXPORT: &[u8] = br#"{"format":"jueony-webview-workspace-export","exportVer
 thread_local! {
     pub(crate) static WORKSPACE_FIRST_SAVE_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
     pub(crate) static WORKSPACE_FIRST_SAVE_RESULT: Cell<Option<Option<PathBuf>>> = const { Cell::new(None) };
+    pub(crate) static PASSWORD_FILTER_EXPECTED: Cell<Option<DocumentFormat>> = const { Cell::new(None) };
     pub(crate) static FORM_SAVE_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
     pub(crate) static WORK_IMPORT_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
     pub(crate) static DOCX_SOURCE_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
@@ -50,6 +51,24 @@ thread_local! {
     pub(crate) static REFERENCE_PICKER_OPENED: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
     pub(crate) static DOCUMENT_SAVE_FORMAT_REQUEST: Cell<Option<(DocumentFormat, DocumentFormat)>> = const { Cell::new(None) };
     pub(crate) static REENTER_SAVE_COMMAND: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+pub(super) fn assert_password_save_filter(
+    dialog: &IFileSaveDialog, filters: &[COMDLG_FILTERSPEC], extension: PCWSTR,
+) {
+    let Some(expected) = PASSWORD_FILTER_EXPECTED.take() else { return };
+    let (pattern, expected_extension) = match expected {
+        DocumentFormat::Hwp => ("*.hwp", "hwp"),
+        DocumentFormat::Hwpx => ("*.hwpx", "hwpx"),
+    };
+    assert_eq!(filters.len(), 1);
+    // These strings are static NUL-terminated Win32 filter metadata.
+    unsafe {
+        assert_eq!(filters[0].pszSpec.to_string().unwrap(), pattern);
+        assert_eq!(extension.to_string().unwrap(), expected_extension);
+        assert_eq!(dialog.GetFileTypeIndex().unwrap(), 1);
+    }
 }
 
 #[cfg(feature = "native-isolated-desktop-tests")]

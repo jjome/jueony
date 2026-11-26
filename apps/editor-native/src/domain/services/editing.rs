@@ -1890,6 +1890,24 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(version)
     }
 
+    pub(crate) fn find_merged_primary_field_tail(&self, document: &EngineDocument<E>, target: CellParagraph, selected: &str)
+        -> Result<std::ops::Range<usize>, DocumentError> {
+        self.engine.find_merged_primary_field_tail(&document.document, target, selected)
+    }
+
+    pub(crate) fn replace_merged_primary_field_tail(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion,
+        range: crate::CellTextRange, original: &str, replacement: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, ()) = self.record_change(document, |engine, document| {
+            engine.replace_merged_primary_field_tail(document, range, original, replacement)
+        })?;
+        Ok(version)
+    }
+
     pub(crate) fn replace_cell_text(
         &self,
         document: &mut EngineDocument<E>,

@@ -464,6 +464,15 @@ impl Preview {
         self.editor.merged_primary_paragraph(self.version, CellParagraph { paragraph, ..target.selection })
     }
 
+    pub(crate) fn capture_agent_field_tail(
+        &self, target: &MergedParagraphTarget, paragraph: usize, selected: &str,
+    ) -> Result<crate::agent_review::ReplacePrimaryTarget, crate::agent_review::AgentEditError> {
+        use crate::agent_review::{AgentEditError, ReplacePrimaryTarget};
+        self.verify_merged_paragraph_target(target).map_err(|_| AgentEditError::ChangedContext)?;
+        ReplacePrimaryTarget::capture_field_tail(&self.editor, self.version, target.page, target.selection,
+            self.preferred_format(), paragraph, selected)
+    }
+
     pub(crate) fn apply_merged_paragraph(
         &mut self, target: &MergedParagraphTarget, paragraph: usize, original: &str, replacement: &str,
     ) -> Result<bool, DocumentError> {

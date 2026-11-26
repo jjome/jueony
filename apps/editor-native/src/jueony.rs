@@ -1952,6 +1952,17 @@ impl Jueony {
         self.host.replace_merged_primary_paragraph(version, target, original, replacement)
     }
 
+    pub fn find_merged_primary_field_tail(&self, version: DocumentVersion, target: CellParagraph, selected: &str)
+        -> Result<std::ops::Range<usize>, DocumentError> {
+        self.host.find_merged_primary_field_tail(version, target, selected)
+    }
+
+    pub fn replace_merged_primary_field_tail(
+        &mut self, version: DocumentVersion, range: crate::CellTextRange, original: &str, replacement: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.replace_merged_primary_field_tail(version, range, original, replacement)
+    }
+
     pub fn replace_cell_text(&mut self, request: ReplaceCellText<'_>) -> Result<CellEditReceipt, DocumentError> {
         self.host.replace_cell_text(request)
     }

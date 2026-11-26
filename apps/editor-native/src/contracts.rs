@@ -911,6 +911,17 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn find_merged_primary_field_tail(&self, _document: &Self::Document, _target: CellParagraph, _selected: &str)
+        -> Result<std::ops::Range<usize>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn replace_merged_primary_field_tail(
+        &self, _document: &mut Self::Document, _range: CellTextRange, _original: &str, _replacement: &str,
+    ) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn replace_cell_text(
         &self,
         document: &mut Self::Document,

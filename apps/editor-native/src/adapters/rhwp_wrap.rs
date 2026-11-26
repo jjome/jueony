@@ -1871,6 +1871,18 @@ impl DocumentEngine for RhwpWrap {
         document.replace_merged_primary_paragraph(engine_cell(target), original, replacement).map_err(edit_error)
     }
 
+    fn find_merged_primary_field_tail(&self, document: &Document, target: CellParagraph, selected: &str)
+        -> Result<std::ops::Range<usize>, DocumentError> {
+        document.find_merged_primary_field_tail(engine_cell(target), selected).map_err(edit_error)
+    }
+
+    fn replace_merged_primary_field_tail(
+        &self, document: &mut Document, range: CellTextRange, original: &str, replacement: &str,
+    ) -> Result<(), DocumentError> {
+        document.replace_merged_primary_field_tail(engine_cell(range.paragraph), range.bytes, original, replacement)
+            .map_err(edit_error)
+    }
+
     fn replace_cell_text(
         &self,
         document: &mut Document,

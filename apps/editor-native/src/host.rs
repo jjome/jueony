@@ -1529,6 +1529,18 @@ impl Host {
         self.editing.replace_merged_primary_paragraph(document, version, target, original, replacement)
     }
 
+    pub(crate) fn find_merged_primary_field_tail(&self, version: DocumentVersion, target: CellParagraph, selected: &str)
+        -> Result<std::ops::Range<usize>, DocumentError> {
+        self.editing.find_merged_primary_field_tail(self.current_document(version)?, target, selected)
+    }
+
+    pub(crate) fn replace_merged_primary_field_tail(
+        &mut self, version: DocumentVersion, range: crate::CellTextRange, original: &str, replacement: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_merged_primary_field_tail(document, version, range, original, replacement)
+    }
+
     pub(crate) fn replace_cell_text(&mut self, request: ReplaceCellText<'_>) -> Result<CellEditReceipt, DocumentError> {
         let doc = self.documents.get_mut(&request.version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.replace_cell_text(doc, request)

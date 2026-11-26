@@ -1215,8 +1215,12 @@ impl WindowState {
         let paragraph = number.trim().parse::<usize>().ok().and_then(|number| number.checked_sub(1))
             .ok_or("문단 번호는 1부터 입력하세요.")?;
         let preview = self.preview.borrow();
-        let original = preview.merged_paragraph_original(&target, paragraph)
-            .map_err(|_| "현재 병합 셀에서 지정한 문단을 편집할 수 없습니다.")?;
+        let original = match preview.merged_paragraph_original(&target, paragraph) {
+            Ok(original) => original,
+            Err(_) if !single && !old.is_empty() => return preview.capture_agent_field_tail(&target, paragraph, old)
+                .map(|target| Some((target, old.to_owned()))).map_err(|error| error.to_string()),
+            Err(_) => return Err("현재 병합 셀에서 지정한 문단을 편집할 수 없습니다.".into()),
+        };
         if old.is_empty() {
             if !original.is_empty() {
                 return Err("문구를 생략한 입력은 빈 문단에만 사용할 수 있습니다.".into());

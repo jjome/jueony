@@ -35,6 +35,7 @@ pub(crate) struct ReplacePrimaryTarget {
     paragraph: CellParagraph,
     range: Range<usize>,
     original: String,
+    field_tail: bool,
 }
 
 pub(crate) struct ReplacePrimaryReview(ReplacePrimaryTarget, String);
@@ -275,7 +276,18 @@ impl ReplacePrimaryTarget {
         if (range.is_empty() && !original.is_empty()) || original.get(range.clone()).is_none() {
             return Err(AgentEditError::InvalidRange);
         }
-        Ok(Self { context: SplitPrimaryTarget::seal(editor, version, page, cell, format)?, paragraph, range, original: original.into() })
+        Ok(Self { context: SplitPrimaryTarget::seal(editor, version, page, cell, format)?, paragraph, range,
+            original: original.into(), field_tail: false })
+    }
+
+    pub(crate) fn capture_field_tail(
+        editor: &Jueony, version: DocumentVersion, page: u32, cell: CellParagraph,
+        format: DocumentFormat, paragraph: usize, selected: &str,
+    ) -> Result<Self, AgentEditError> {
+        let paragraph = CellParagraph { paragraph, ..cell };
+        let range = editor.find_merged_primary_field_tail(version, paragraph, selected).map_err(document_error)?;
+        Ok(Self { context: SplitPrimaryTarget::seal(editor, version, page, cell, format)?, paragraph, range,
+            original: selected.into(), field_tail: true })
     }
 
     pub(crate) fn propose(
@@ -289,9 +301,19 @@ impl ReplacePrimaryTarget {
         if replacement.len() > 4 * 4000 || replacement.chars().any(|ch| ch.is_control() || ch == '\u{fffc}') {
             return Err(AgentEditError::InvalidReplacement);
         }
-        let selected = &self.original[self.range.clone()];
-        let mut updated = self.original.clone();
-        updated.replace_range(self.range.clone(), replacement);
+        let (selected, updated) = if self.field_tail {
+            if replacement == &self.original || replacement.chars().count() != self.original.chars().count()
+                || replacement.encode_utf16().count() != self.original.encode_utf16().count()
+            {
+                return Err(AgentEditError::InvalidReplacement);
+            }
+            (self.original.as_str(), replacement.clone())
+        } else {
+            let selected = &self.original[self.range.clone()];
+            let mut updated = self.original.clone();
+            updated.replace_range(self.range.clone(), replacement);
+            (selected, updated)
+        };
         if (self.original.is_empty() && updated.is_empty()) || updated.chars().count() > 4000 {
             return Err(AgentEditError::InvalidReplacement);
         }
@@ -343,6 +365,11 @@ impl ApprovedReplacePrimaryReview {
         let Self(ReplacePrimaryReview(target, updated)) = self;
         target.context.verify(editor, version, page, Some(cell), format)?;
         let edit = |copy: &mut Jueony, version| {
+            if target.field_tail {
+                return copy.replace_merged_primary_field_tail(version, jueony_editor_native::CellTextRange {
+                    paragraph: target.paragraph, bytes: target.range.clone(),
+                }, &target.original, &updated).map_err(document_error);
+            }
             copy.replace_merged_primary_paragraph(version, target.paragraph, &target.original, &updated)
                 .map_err(document_error)
         };
@@ -350,6 +377,9 @@ impl ApprovedReplacePrimaryReview {
             copy.save_new_file(edited, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave)
         }, |copy, edited, reopened, saved| {
             verify_copy(copy, edited, reopened, saved)?;
+            if target.field_tail {
+                return Ok(());
+            }
             if copy.merged_primary_paragraph(edited, target.paragraph).map_err(document_error)?
                 != reopened.merged_primary_paragraph(saved, target.paragraph).map_err(document_error)?
             {

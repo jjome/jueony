@@ -23,6 +23,8 @@ pub struct ProtectedFirstPage {
     width: f64,
     height: f64,
     runs: Vec<rhwp_wrap::PageTextRun>,
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    paint_weights: std::cell::Cell<(usize, usize)>,
 }
 
 impl ProtectedFirstPage {
@@ -35,14 +37,24 @@ impl ProtectedFirstPage {
         {
             return Err(FileError::Document(DocumentError::Unsupported));
         }
-        Ok(Self { source, number: page.index + 1, width, height, runs: page.text })
+        Ok(Self {
+            source, number: page.index + 1, width, height, runs: page.text,
+            #[cfg(feature = "native-isolated-desktop-tests")]
+            paint_weights: std::cell::Cell::new((0, 0)),
+        })
     }
 
     pub fn page_number(&self) -> u32 { self.number }
 
+    /// The isolated HWND test receipt counts bold draws and selected-font mismatches.
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    pub fn paint_weight_receipt(&self) -> (usize, usize) { self.paint_weights.get() }
+
     /// Paint into a dedicated client window owned by the current UI thread.
     /// The original file is revalidated on every paint, including redraws.
     pub fn paint(&self, window: HWND) -> Result<usize, FileError> {
+        #[cfg(feature = "native-isolated-desktop-tests")]
+        self.paint_weights.set((0, 0));
         windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
         let mut process = 0;
         let thread = unsafe { GetWindowThreadProcessId(window, Some(&mut process)) };
@@ -94,6 +106,17 @@ impl ProtectedFirstPage {
                     if !previous.is_invalid() {
                         if TextOutW(dc, (run.bounds.x * scale).round() as i32, (run.bounds.y * scale).round() as i32, &text).as_bool() {
                             painted += 1;
+                            #[cfg(feature = "native-isolated-desktop-tests")]
+                            {
+                                use windows::Win32::Graphics::Gdi::{GetCurrentObject, GetObjectW, LOGFONTW, OBJ_FONT};
+                                let mut selected = LOGFONTW::default();
+                                let size = size_of::<LOGFONTW>() as i32;
+                                let read = GetObjectW(GetCurrentObject(dc, OBJ_FONT), size, Some((&raw mut selected).cast()));
+                                let (bold, mismatches) = self.paint_weights.get();
+                                let bold_draw = usize::from(weight == FW_BOLD && read == size && selected.lfWeight == FW_BOLD.0 as i32);
+                                let mismatch = usize::from(read != size || selected.lfWeight != weight.0 as i32);
+                                self.paint_weights.set((bold + bold_draw, mismatches + mismatch));
+                            }
                         }
                         SelectObject(dc, previous);
                     }

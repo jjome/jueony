@@ -54,6 +54,8 @@ pub(crate) const PROTECTED_PREVIEW_NUMBER: u16 = 117;
 #[cfg(test)]
 thread_local! {
     pub(crate) static PROTECTED_PAGE_PAINTED: Cell<usize> = const { Cell::new(0) };
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    pub(crate) static PROTECTED_PAGE_WEIGHTS: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
 }
 const MAX_COPY_PASSWORD_UNITS: usize = 256;
 const ACTION: u16 = IDOK.0 as u16;
@@ -107,6 +109,8 @@ pub(crate) fn show_protected_first_page(
     let state = DialogState::new(Stage::ProtectedPage { page });
     #[cfg(test)]
     PROTECTED_PAGE_PAINTED.set(0);
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    PROTECTED_PAGE_WEIGHTS.set((0, 0));
     let title = format!("{}쪽 텍스트 미리보기", page.page_number());
     run_dialog(owner, &state, &title, 375, &PROTECTED_PAGE_CONTROLS)
         .map_err(|_| jueony_editor_native::FileError::ReadFailed)?;
@@ -813,12 +817,16 @@ unsafe extern "system" fn protected_page_proc(
             Ok(painted) => {
                 #[cfg(test)]
                 PROTECTED_PAGE_PAINTED.set(painted);
+                #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+                PROTECTED_PAGE_WEIGHTS.set(page.paint_weight_receipt());
                 #[cfg(not(test))]
                 let _ = painted;
             }
             Err(error) => {
                 #[cfg(test)]
                 PROTECTED_PAGE_PAINTED.set(0);
+                #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+                PROTECTED_PAGE_WEIGHTS.set((0, 0));
                 state.page_error.set(Some(error));
                 if let Ok(dialog) = unsafe { GetParent(surface) } {
                     let _ = unsafe { PostMessageW(Some(dialog), WM_CLOSE, WPARAM(0), LPARAM(0)) };

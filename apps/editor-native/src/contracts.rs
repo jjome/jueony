@@ -381,6 +381,14 @@ pub(crate) trait DocumentEngine {
         replacement: &str,
     ) -> Result<(), DocumentError>;
 
+    fn replace_with_checkpoint(
+        &self, document: &mut Self::Document, range: TextRange, replacement: &str,
+    ) -> Result<Self::Checkpoint, DocumentError> {
+        let checkpoint = self.checkpoint(document)?;
+        self.replace(document, range, replacement)?;
+        Ok(checkpoint)
+    }
+
     // Disjoint ranges refer to the original document. On failure all ranges retain their text.
     fn replace_body_ranges(
         &self,

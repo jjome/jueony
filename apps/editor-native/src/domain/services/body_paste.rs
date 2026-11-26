@@ -49,6 +49,13 @@ impl<E: DocumentEngine> Editing<E> {
         } else {
             (caret, anchor)
         };
+        if start.paragraph == end.paragraph && !clipboard.chars().any(char::is_control) {
+            let range = TextRange { paragraph: start.paragraph, bytes: start.byte..end.byte };
+            if self.paragraph(document, range.paragraph)?[range.bytes.clone()] != *clipboard {
+                let version = self.replace(document, ReplaceText { version, range, replacement: clipboard })?;
+                return Ok(EditReceipt { version, caret: TextPosition { byte: start.byte + clipboard.len(), ..start } });
+            }
+        }
         let normalized = clipboard.replace("\r\n", "\n").replace('\r', "\n");
         let paragraphs: Vec<_> = normalized.split('\n').collect();
         let (version, caret) = self.record_optional_change(document, |engine, document| {
@@ -65,6 +72,30 @@ mod tests {
 
     fn at(index: usize, byte: usize) -> TextPosition {
         TextPosition { paragraph: Paragraph { section: 0, index }, byte }
+    }
+
+    #[test]
+    fn body_paste_single_paragraph_preserves_reverse_range_and_one_undo() {
+        for format in [crate::DocumentFormat::Hwp, crate::DocumentFormat::Hwpx] {
+            let mut editor = open();
+            let blank = editor.create_document().unwrap();
+            let source = editor.paste_body(blank, at(0, 0), at(0, 0), "앞🙂뒤").unwrap().version;
+            let bytes = editor.encode_document(source, format).unwrap();
+            let version = editor.open_document(&bytes).unwrap();
+            let anchor = at(0, "앞🙂".len());
+            let caret = at(0, "앞".len());
+            assert_eq!(editor.paste_body(version, anchor, caret, "\u{7}"), Err(DocumentError::Unsupported));
+            assert_eq!(editor.paste_body(version, anchor, caret, "🙂").unwrap().version, version);
+            let edited = editor.paste_body(version, anchor, caret, "한A").unwrap();
+            assert_eq!(edited.version.revision, version.revision + 1);
+            assert_eq!(edited.caret, at(0, "앞한A".len()));
+            assert_eq!(editor.paragraph(edited.version, caret.paragraph).unwrap(), "앞한A뒤");
+            let undone = editor.undo(edited.version).unwrap();
+            assert_eq!(editor.paragraph(undone, caret.paragraph).unwrap(), "앞🙂뒤");
+            assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+            let redone = editor.redo(undone).unwrap();
+            assert_eq!(editor.paragraph(redone, caret.paragraph).unwrap(), "앞한A뒤");
+        }
     }
 
     #[test]

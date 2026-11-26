@@ -561,9 +561,13 @@ impl<E: DocumentEngine> Editing<E> {
         if text[request.range.bytes.clone()] == *request.replacement {
             return Ok(document.version());
         }
-        self.record_change(document, |engine, document| {
-            engine.replace(document, request.range, request.replacement)
-        }).map(|(version, ())| version)
+        let next = document.version().next().ok_or(DocumentError::RevisionExhausted)?;
+        #[cfg(windows)]
+        let _policy = document.hold_edit_policy()?;
+        let previous = self.engine.replace_with_checkpoint(&mut document.document, request.range, request.replacement)?;
+        document.history.record_edit(previous);
+        document.version = next;
+        Ok(next)
     }
 
     pub(crate) fn replace_batch(

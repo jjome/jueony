@@ -475,6 +475,27 @@ impl EngineDocument {
         range: TextRange,
         replacement: &str,
     ) -> Result<AppliedEdit, EditDocumentError> {
+        self.replace_text_with_rollback(range, replacement, None)
+    }
+
+    pub(super) fn replace_body_text_recorded(
+        &mut self, range: TextRange, replacement: &str,
+    ) -> Result<(AppliedEdit, EngineCheckpoint), EditDocumentError> {
+        let checkpoint = self.checkpoint().map_err(|_| EditDocumentError::EditFailed)?;
+        // This checkpoint was captured immediately above, before any mutation.
+        let snapshot = self.checkpoints.last().expect("new checkpoint is last").snapshot;
+        match self.replace_text_with_rollback(range, replacement, Some(snapshot)) {
+            Ok(edit) => Ok((edit, checkpoint)),
+            Err(error) => {
+                self.discard_checkpoint(&checkpoint).map_err(|_| EditDocumentError::RecoveryFailed)?;
+                Err(error)
+            }
+        }
+    }
+
+    fn replace_text_with_rollback(
+        &mut self, range: TextRange, replacement: &str, snapshot: Option<u32>,
+    ) -> Result<AppliedEdit, EditDocumentError> {
         let target = range.paragraph;
         let original = editable_paragraph(&self.core, target)?.text.as_str();
         let (before, selected) = replacement_source(original, &range.bytes, replacement)?;
@@ -490,10 +511,15 @@ impl EngineDocument {
             let mut expected = original.to_owned();
             expected.replace_range(range.bytes, replacement);
 
-            self.atomic_edit(|core| {
+            let apply = |core: &mut DocumentCore| {
                 replace_body_scalars(core, target, start..start + count, replacement)?;
                 require_body_text(core, target, &expected)
-            })?;
+            };
+            if let Some(snapshot) = snapshot {
+                Self::apply_with_rollback(&mut self.core, snapshot, apply)?;
+            } else {
+                self.atomic_edit(apply)?;
+            }
         }
 
         Ok(AppliedEdit {
@@ -755,11 +781,19 @@ impl EngineDocument {
     ) -> Result<Outcome, EditDocumentError> {
         self.prune_checkpoints();
         let snapshot = self.core.save_snapshot_native();
-        let mut result = apply(&mut self.core);
-        if result.is_err() && self.core.restore_snapshot_native(snapshot).is_err() {
-            result = Err(EditDocumentError::RecoveryFailed);
-        }
+        let result = Self::apply_with_rollback(&mut self.core, snapshot, apply);
         self.core.discard_snapshot_native(snapshot);
+        result
+    }
+
+    fn apply_with_rollback<Outcome>(
+        core: &mut DocumentCore, snapshot: u32,
+        apply: impl FnOnce(&mut DocumentCore) -> Result<Outcome, EditDocumentError>,
+    ) -> Result<Outcome, EditDocumentError> {
+        let result = apply(core);
+        if result.is_err() && core.restore_snapshot_native(snapshot).is_err() {
+            return Err(EditDocumentError::RecoveryFailed);
+        }
         result
     }
 

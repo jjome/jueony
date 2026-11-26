@@ -2708,6 +2708,14 @@ impl Document {
         Ok(DocumentCheckpoint { inner })
     }
 
+    /// Replace direct body text, using the returned undo checkpoint for rollback as well.
+    pub fn replace_body_text_recorded(
+        &mut self, range: TextRange, replacement: &str,
+    ) -> Result<(AppliedEdit, DocumentCheckpoint), EditDocumentError> {
+        let (edit, inner) = self.inner.replace_body_text_recorded(range, replacement)?;
+        Ok((edit, DocumentCheckpoint { inner }))
+    }
+
     /// Restore a checkpoint without consuming it.
     pub fn restore_checkpoint(&mut self, checkpoint: &DocumentCheckpoint) -> Result<(), CheckpointError> {
         self.inner.restore_checkpoint(&checkpoint.inner)

@@ -1349,6 +1349,13 @@ impl DocumentEngine for RhwpWrap {
         Ok(fragments.into_iter().map(app_search_fragment).collect())
     }
 
+    fn replace_with_checkpoint(
+        &self, document: &mut Document, range: TextRange, replacement: &str,
+    ) -> Result<DocumentCheckpoint, DocumentError> {
+        let range = rhwp_wrap::TextRange { paragraph: body_paragraph(range.paragraph), bytes: range.bytes };
+        document.replace_body_text_recorded(range, replacement).map(|(_, checkpoint)| checkpoint).map_err(edit_error)
+    }
+
     fn cell_search_fragments(
         &self, document: &Document, location: crate::CellSearchLocation<'_>, bytes: Range<usize>,
     ) -> Result<Vec<crate::CellSearchFragment>, DocumentError> {

@@ -47,7 +47,7 @@ pub(crate) enum ModelOutput {
     OpenAiFormulaFill(crate::preview::formula_fill_agent::FormulaFillReview),
     OpenAiMonthFill(crate::preview::month_fill_agent::MonthFillTarget),
     OpenAiSectionTabs(crate::agent_review::section_tabs::SectionTabsTarget),
-    OpenAiNestedVerticalCaption(crate::preview::nested_table_read::NestedVerticalCaptionReview),
+    OpenAiPositionedNestedCaption(crate::preview::nested_table_read::PositionedNestedCaptionReview),
     OpenAiTableRowSplit(crate::preview::table_cell_size::TableRowSplitReview),
     OpenAiSectionColumns(crate::preview::SectionColumnsReview),
     OpenAiSectionPaper(crate::agent_review::section_paper::SectionPaperTarget),
@@ -115,7 +115,7 @@ pub(crate) enum OpenAiEditRequest {
     SectionPaper(crate::agent_review::section_paper::SectionPaperTarget),
     SectionMerge(u64, crate::agent_review::section_merge::SectionMergeReview),
     PageHide(crate::agent_review::PageHideTarget),
-    NestedVerticalCaption(crate::preview::nested_table_read::NestedVerticalCaptionReview),
+    PositionedNestedCaption(crate::preview::nested_table_read::PositionedNestedCaptionReview),
     TableRowSplit(crate::preview::table_cell_size::TableRowSplitReview),
     SectionColumns(crate::preview::SectionColumnsReview),
     SectionBreak(crate::agent_review::SectionBreakTarget),
@@ -172,9 +172,11 @@ impl OpenAiEditRequest {
             Self::FormulaFill(_) => OpenAiResponses::FORMULA_FILL_PROMPT,
             Self::MonthFill(_) => OpenAiResponses::MONTH_FILL_PROMPT,
             Self::SectionTabs(_) => OpenAiResponses::SECTION_TABS_PROMPT,
-            Self::NestedVerticalCaption(review) => match review.direction() {
-                jueony_editor_native::NestedVerticalCaption::Top => OpenAiResponses::NESTED_TOP_CAPTION_PROMPT,
-                jueony_editor_native::NestedVerticalCaption::Bottom => OpenAiResponses::NESTED_BOTTOM_CAPTION_PROMPT,
+            Self::PositionedNestedCaption(review) => match review.direction() {
+                jueony_editor_native::NestedCaptionDirection::Vertical(jueony_editor_native::NestedVerticalCaption::Top) => OpenAiResponses::NESTED_TOP_CAPTION_PROMPT,
+                jueony_editor_native::NestedCaptionDirection::Vertical(jueony_editor_native::NestedVerticalCaption::Bottom) => OpenAiResponses::NESTED_BOTTOM_CAPTION_PROMPT,
+                jueony_editor_native::NestedCaptionDirection::Left => OpenAiResponses::NESTED_LEFT_CAPTION_PROMPT,
+                jueony_editor_native::NestedCaptionDirection::Right => OpenAiResponses::NESTED_RIGHT_CAPTION_PROMPT,
             },
             Self::TableRowSplit(_) => OpenAiResponses::TABLE_ROW_SPLIT_PROMPT,
             Self::SectionColumns(_) => OpenAiResponses::SECTION_COLUMNS_PROMPT,
@@ -377,12 +379,13 @@ impl ModelJob {
                     .map(|()| ModelOutput::OpenAiMonthFill(target)),
                 OpenAiEditRequest::SectionTabs(target) => provider.generate_section_tabs(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiSectionTabs(target)),
-                OpenAiEditRequest::NestedVerticalCaption(review) => {
+                OpenAiEditRequest::PositionedNestedCaption(review) => {
                     let result = match review.direction() {
-                        jueony_editor_native::NestedVerticalCaption::Top => provider.generate_nested_top_caption(request, &key, cancellation, REQUEST_TIMEOUT),
-                        jueony_editor_native::NestedVerticalCaption::Bottom => provider.generate_nested_bottom_caption(request, &key, cancellation, REQUEST_TIMEOUT),
+                        jueony_editor_native::NestedCaptionDirection::Vertical(jueony_editor_native::NestedVerticalCaption::Top) => provider.generate_nested_top_caption(request, &key, cancellation, REQUEST_TIMEOUT),
+                        jueony_editor_native::NestedCaptionDirection::Vertical(jueony_editor_native::NestedVerticalCaption::Bottom) => provider.generate_nested_bottom_caption(request, &key, cancellation, REQUEST_TIMEOUT),
+                        side => provider.generate_nested_side_caption(request, &key, cancellation, REQUEST_TIMEOUT, side),
                     };
-                    result.map(|()| ModelOutput::OpenAiNestedVerticalCaption(review))
+                    result.map(|()| ModelOutput::OpenAiPositionedNestedCaption(review))
                 },
                 OpenAiEditRequest::TableRowSplit(review) => provider.generate_table_row_split(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiTableRowSplit(review)),

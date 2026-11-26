@@ -550,6 +550,23 @@ impl OpenAiResponses {
 
     pub const NESTED_TOP_CAPTION_PROMPT: &'static str = "로컬에서 선택한 중첩 표의 위쪽 캡션 변경을 제안하세요.";
     pub const NESTED_BOTTOM_CAPTION_PROMPT: &'static str = "로컬에서 선택한 중첩 표의 아래쪽 캡션 변경을 제안하세요.";
+    pub const NESTED_LEFT_CAPTION_PROMPT: &'static str = "로컬에서 선택한 중첩 표의 왼쪽 캡션 변경을 제안하세요.";
+    pub const NESTED_RIGHT_CAPTION_PROMPT: &'static str = "로컬에서 선택한 중첩 표의 오른쪽 캡션 변경을 제안하세요.";
+
+    pub fn generate_nested_side_caption(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+        direction: crate::NestedCaptionDirection,
+    ) -> Result<(), ModelFailure> {
+        let (prompt, tool, description) = match direction {
+            crate::NestedCaptionDirection::Left => (Self::NESTED_LEFT_CAPTION_PROMPT, "replace_nested_left_caption",
+                "Propose the locally configured nested table left caption replacement at slot 0."),
+            crate::NestedCaptionDirection::Right => (Self::NESTED_RIGHT_CAPTION_PROMPT, "replace_nested_right_caption",
+                "Propose the locally configured nested table right caption replacement at slot 0."),
+            crate::NestedCaptionDirection::Vertical(_) => return Err(ModelFailure::InvalidPrompt),
+        };
+        if request.prompt != prompt { return Err(ModelFailure::InvalidPrompt); }
+        self.send_single_slot_tool(request, key, cancellation, timeout, tool, description)
+    }
 
     pub fn generate_nested_bottom_caption(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,

@@ -29,8 +29,8 @@ pub(crate) struct NestedWordReview {
 
 pub(crate) struct ApprovedNestedWord(NestedWordReview);
 
-pub(crate) struct NestedVerticalCaptionTarget {
-    direction: jueony_editor_native::NestedVerticalCaption,
+pub(crate) struct PositionedNestedCaptionTarget {
+    direction: jueony_editor_native::NestedCaptionDirection,
     scope: NextStyleScope,
     owner: Arc<()>,
     version: DocumentVersion,
@@ -42,25 +42,23 @@ pub(crate) struct NestedVerticalCaptionTarget {
     source: String,
 }
 
-pub(crate) struct NestedVerticalCaptionReview {
-    target: NestedVerticalCaptionTarget,
+pub(crate) struct PositionedNestedCaptionReview {
+    target: PositionedNestedCaptionTarget,
     replacement: String,
 }
 
-impl NestedVerticalCaptionTarget {
+impl PositionedNestedCaptionTarget {
     pub(crate) fn source(&self) -> &str { &self.source }
+    pub(crate) fn direction(&self) -> jueony_editor_native::NestedCaptionDirection { self.direction }
 }
 
-impl NestedVerticalCaptionReview {
-    pub(crate) fn direction(&self) -> jueony_editor_native::NestedVerticalCaption { self.target.direction }
+impl PositionedNestedCaptionReview {
+    pub(crate) fn direction(&self) -> jueony_editor_native::NestedCaptionDirection { self.target.direction }
 
     pub(crate) fn comparison(&self) -> AgentReviewText {
         let target = &self.target;
         let [parent, cell] = target.address.path.as_slice() else { unreachable!("sealed depth-one path") };
-        let side = match target.direction {
-            jueony_editor_native::NestedVerticalCaption::Top => "위쪽",
-            jueony_editor_native::NestedVerticalCaption::Bottom => "아래쪽",
-        };
+        let side = nested_caption_label(target.direction);
         let owner = format!("{}쪽 · 구역 {} · 본문 문단 {} · 부모 셀 {}행 {}열 · 중첩 셀 {}행 {}열 · {side} 캡션",
             target.page + 1, target.address.anchor.section + 1, target.address.anchor.index + 1,
             u32::from(parent.row) + 1, u32::from(parent.column) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1);
@@ -116,20 +114,21 @@ impl Preview {
         assert_eq!(self.editor.check_document_edit_policy(self.version), Err(DocumentError::ProtectedDocument));
     }
 
-    pub(crate) fn capture_agent_nested_vertical_caption(
-        &self, scope: NextStyleScope, direction: jueony_editor_native::NestedVerticalCaption,
-    ) -> Result<NestedVerticalCaptionTarget, AgentEditError> {
+    pub(crate) fn capture_agent_positioned_nested_caption(
+        &self, scope: NextStyleScope, direction: Option<jueony_editor_native::NestedCaptionDirection>,
+    ) -> Result<PositionedNestedCaptionTarget, AgentEditError> {
         if !matches!(scope, (Some(_), Some((Some(_), _)))) {
             return Err(AgentEditError::ChangedContext);
         }
         let (page, address) = self.selected_single_nested_read_address().map_err(document_error)?;
         let focus = self.active_cell_view().ok_or(AgentEditError::ChangedContext)?;
         let (_, byte) = body_style_selection::nested_text_position(&focus.path, focus.location).ok_or(AgentEditError::ChangedContext)?;
-        let source = self.editor.read_nested_vertical_caption(self.version, page, &address, direction).map_err(document_error)?;
+        let (direction, source) = self.read_nested_caption_in_direction(self.version, page, &address, direction)
+            .map_err(document_error)?;
         if source.chars().take(257).count() > 256 { return Err(AgentEditError::ProtectedRange); }
         self.editor.check_document_edit_policy(self.version).map_err(document_error)?;
         verify_bound_source(&self.editor, self.version)?;
-        Ok(NestedVerticalCaptionTarget {
+        Ok(PositionedNestedCaptionTarget {
             direction, scope, owner: self.editor.review_identity(), version: self.version, page, address, byte,
             file: self.view_source().map_err(|_| AgentEditError::SourceUnavailable)?,
             layout: self.editor.page_layout(self.version, page..page + 1).map_err(document_error)?,
@@ -137,28 +136,28 @@ impl Preview {
         })
     }
 
-    pub(crate) fn prepare_agent_nested_vertical_caption(
-        &self, scope: NextStyleScope, target: NestedVerticalCaptionTarget, replacement: String,
-    ) -> Result<NestedVerticalCaptionReview, AgentEditError> {
+    pub(crate) fn prepare_agent_positioned_nested_caption(
+        &self, scope: NextStyleScope, target: PositionedNestedCaptionTarget, replacement: String,
+    ) -> Result<PositionedNestedCaptionReview, AgentEditError> {
         if replacement == target.source || replacement.trim() != replacement
             || replacement.chars().any(char::is_control)
             || !replacement.chars().map(char::len_utf16).eq(target.source.chars().map(char::len_utf16))
         {
             return Err(AgentEditError::InvalidReplacement);
         }
-        let review = NestedVerticalCaptionReview { target, replacement };
-        self.check_agent_nested_vertical_caption(scope, &review)?;
+        let review = PositionedNestedCaptionReview { target, replacement };
+        self.check_agent_positioned_nested_caption(scope, &review)?;
         let target = &review.target;
         let bytes = self.editor.encode_document(target.version, self.preferred_format())
             .map_err(|_| AgentEditError::PreflightSave)?;
         let mut copy = jueony_editor_native::open();
         let version = copy.open_document(&bytes).map_err(|_| AgentEditError::PreflightReadback)?;
-        copy.replace_nested_vertical_caption(version, target.page, &target.address, &target.source, &review.replacement, target.direction)
+        copy.replace_positioned_nested_caption(version, target.page, &target.address, &target.source, &review.replacement, target.direction)
             .map_err(document_error)?;
         Ok(review)
     }
 
-    pub(crate) fn check_agent_nested_vertical_caption(&self, scope: NextStyleScope, review: &NestedVerticalCaptionReview)
+    pub(crate) fn check_agent_positioned_nested_caption(&self, scope: NextStyleScope, review: &PositionedNestedCaptionReview)
         -> Result<(), AgentEditError>
     {
         let expected = &review.target;
@@ -167,7 +166,7 @@ impl Preview {
         {
             return Err(AgentEditError::ChangedContext);
         }
-        let current = self.capture_agent_nested_vertical_caption(scope, expected.direction)?;
+        let current = self.capture_agent_positioned_nested_caption(scope, Some(expected.direction))?;
         if current.page != expected.page || current.address != expected.address || current.byte != expected.byte
             || current.source != expected.source || current.layout != expected.layout || current.file != expected.file
         {
@@ -176,12 +175,12 @@ impl Preview {
         Ok(())
     }
 
-    pub(crate) fn apply_agent_nested_vertical_caption(&mut self, scope: NextStyleScope, review: NestedVerticalCaptionReview)
+    pub(crate) fn apply_agent_positioned_nested_caption(&mut self, scope: NextStyleScope, review: PositionedNestedCaptionReview)
         -> Result<bool, AgentEditError>
     {
-        self.check_agent_nested_vertical_caption(scope, &review)?;
+        self.check_agent_positioned_nested_caption(scope, &review)?;
         let target = review.target;
-        let version = self.editor.replace_nested_vertical_caption(target.version, target.page, &target.address,
+        let version = self.editor.replace_positioned_nested_caption(target.version, target.page, &target.address,
             &target.source, &review.replacement, target.direction).map_err(document_error)?;
         self.apply_edit(Ok(EditReceipt { version, caret: TextPosition { paragraph: target.address.anchor, byte: 0 } }));
         Ok(version != target.version)
@@ -334,6 +333,26 @@ impl Preview {
         self.editor.read_positioned_nested_caption(target.version, target.page, &target.address, direction)
     }
 
+    pub(crate) fn capture_nested_caption_direction(
+        &self, target: &NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId,
+        direction: Option<jueony_editor_native::NestedCaptionDirection>,
+    ) -> Result<(jueony_editor_native::NestedCaptionDirection, &str), DocumentError> {
+        self.read_nested_table_target(target, workspace, thread)?;
+        self.read_nested_caption_in_direction(target.version, target.page, &target.address, direction)
+    }
+
+    fn read_nested_caption_in_direction(
+        &self, version: DocumentVersion, page: u32, address: &NestedCellAddress, direction: Option<jueony_editor_native::NestedCaptionDirection>,
+    ) -> Result<(jueony_editor_native::NestedCaptionDirection, &str), DocumentError> {
+        use jueony_editor_native::NestedCaptionDirection;
+        let read = |direction| self.editor.read_positioned_nested_caption(version, page, address, direction)
+            .map(|text| (direction, text));
+        match direction {
+            Some(direction) => read(direction),
+            None => read(NestedCaptionDirection::Left).or_else(|_| read(NestedCaptionDirection::Right)),
+        }
+    }
+
     pub(crate) fn read_nested_caption_target(
         &self, target: &NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId,
     ) -> Result<&str, DocumentError> {
@@ -354,6 +373,16 @@ impl Preview {
             return Err(DocumentError::StaleVersion);
         }
         self.editor.nested_cell_text(self.version, &target.address)
+    }
+}
+
+pub(crate) fn nested_caption_label(direction: jueony_editor_native::NestedCaptionDirection) -> &'static str {
+    use jueony_editor_native::{NestedCaptionDirection::*, NestedVerticalCaption};
+    match direction {
+        Vertical(NestedVerticalCaption::Top) => "위쪽",
+        Vertical(NestedVerticalCaption::Bottom) => "아래쪽",
+        Left => "왼쪽",
+        Right => "오른쪽",
     }
 }
 

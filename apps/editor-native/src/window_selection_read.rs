@@ -4,30 +4,28 @@ use windows::{
 };
 use std::path::PathBuf;
 use jueony_editor_native::{NestedCaptionDirection, NestedVerticalCaption};
+use crate::preview::nested_table_read::nested_caption_label;
 use super::{WindowState, WorkspaceSession, workspace_session_fixture};
 
 impl WindowState {
-    pub(super) fn capture_agent_nested_vertical_caption_request(&self, hwnd: HWND, direction: NestedVerticalCaption)
-        -> Result<Option<crate::preview::nested_table_read::NestedVerticalCaptionReview>, crate::agent_review::AgentEditError>
+    pub(super) fn capture_agent_positioned_nested_caption_request(&self, hwnd: HWND, vertical: Option<NestedVerticalCaption>)
+        -> Result<Option<crate::preview::nested_table_read::PositionedNestedCaptionReview>, crate::agent_review::AgentEditError>
     {
         use crate::agent_review::AgentEditError;
         if self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
             return Err(AgentEditError::ChangedContext);
         }
         let scope = self.next_style_scope().map_err(|_| AgentEditError::ChangedContext)?;
-        let target = self.preview.borrow().capture_agent_nested_vertical_caption(scope, direction)?;
-        let title = match direction {
-            NestedVerticalCaption::Top => "AI 중첩 표 위쪽 캡션",
-            NestedVerticalCaption::Bottom => "AI 중첩 표 아래쪽 캡션",
-        };
+        let target = self.preview.borrow().capture_agent_positioned_nested_caption(scope, vertical.map(NestedCaptionDirection::Vertical))?;
+        let title = format!("AI 중첩 표 {} 캡션", nested_caption_label(target.direction()));
         let Some(replacement) = crate::story_dialog::edit_single_line(
-            hwnd, title, "같은 길이의 새 캡션을 입력하세요. 입력값은 이 장치에만 남습니다.", target.source(),
+            hwnd, &title, "같은 길이의 새 캡션을 입력하세요. 입력값은 이 장치에만 남습니다.", target.source(),
         ).map_err(|_| AgentEditError::InvalidReplacement)? else { return Ok(None); };
         if self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
             return Err(AgentEditError::ChangedContext);
         }
         let scope = self.next_style_scope().map_err(|_| AgentEditError::ChangedContext)?;
-        self.preview.borrow().prepare_agent_nested_vertical_caption(scope, target, replacement).map(Some)
+        self.preview.borrow().prepare_agent_positioned_nested_caption(scope, target, replacement).map(Some)
     }
 
     pub(super) fn approve_model_read_selection(&self, hwnd: HWND, expected: &str) -> bool {
@@ -156,23 +154,14 @@ impl WindowState {
             let preview = self.preview.borrow();
             let file = preview.view_source().ok()?;
             let target = preview.capture_nested_table_read(workspace, thread).ok()?;
-            let read = |direction| preview.read_positioned_nested_caption_target(&target, workspace, thread, direction)
-                .ok().map(|text| (direction, text.to_owned()));
-            let (direction, source) = match vertical {
-                Some(direction) => read(NestedCaptionDirection::Vertical(direction)),
-                None => read(NestedCaptionDirection::Left).or_else(|| read(NestedCaptionDirection::Right)),
-            }?;
-            (source.chars().take(257).count() <= 256).then_some((file, target, direction, source))
+            let (direction, source) = preview.capture_nested_caption_direction(
+                &target, workspace, thread, vertical.map(NestedCaptionDirection::Vertical)).ok()?;
+            (source.chars().take(257).count() <= 256).then(|| (file, target, direction, source.to_owned()))
         })();
         let Some((file, target, direction, source)) = prepared else {
             return self.set_notice(hwnd, "저장된 문서에서 해당 방향 캡션이 보이는 중첩 표의 셀을 선택하세요.");
         };
-        let label = match direction {
-            NestedCaptionDirection::Vertical(NestedVerticalCaption::Top) => "위쪽",
-            NestedCaptionDirection::Vertical(NestedVerticalCaption::Bottom) => "아래쪽",
-            NestedCaptionDirection::Left => "왼쪽",
-            NestedCaptionDirection::Right => "오른쪽",
-        };
+        let label = nested_caption_label(direction);
         self.file_prompt.set(true);
         let input = crate::story_dialog::edit_single_line(hwnd, &format!("중첩 표 {label} 캡션 바꾸기"),
             if vertical.is_some() { "가운데 정렬된 한 줄의 캡션을 같은 길이의 글자로 바꿉니다." }

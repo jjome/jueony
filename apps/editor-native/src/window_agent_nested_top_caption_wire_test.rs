@@ -16,7 +16,8 @@ unsafe extern "system" fn enter_caption(owner: HWND, _: u32, timer: usize, _: u3
     let Some(dialog) = owned_popup(owner) else { return };
     let mut title = [0u16; 80];
     let len = unsafe { GetWindowTextW(dialog, &mut title) }.max(0) as usize;
-    if !matches!(String::from_utf16_lossy(&title[..len]).as_str(), "AI 중첩 표 위쪽 캡션" | "AI 중첩 표 아래쪽 캡션") { return; }
+    if !matches!(String::from_utf16_lossy(&title[..len]).as_str(), "AI 중첩 표 위쪽 캡션" | "AI 중첩 표 아래쪽 캡션"
+        | "AI 중첩 표 왼쪽 캡션" | "AI 중첩 표 오른쪽 캡션") { return; }
     let Ok(input) = (unsafe { FindWindowExW(Some(dialog), None, w!("Edit"), PCWSTR::null()) }) else { return; };
     INPUT_SHOWN.set(true);
     unsafe {
@@ -58,6 +59,7 @@ fn native_openai_n006_nested_top_caption() {
         });
         assert_eq!(MenuCommand::ModelNestedTopCaption as u32, 1832);
         assert_eq!(MenuCommand::ModelNestedBottomCaption as u32, 1835);
+        assert_eq!(MenuCommand::ModelNestedSideCaption as u32, 1840);
         let stamp = || state.preview.borrow().page_with_version().unwrap().0;
         let click = |fraction: f64| {
             let (width, height) = state.document_viewport(owner).unwrap();
@@ -81,16 +83,27 @@ fn native_openai_n006_nested_top_caption() {
                 "replace_nested_top_caption", "로컬에서 선택한 중첩 표의 위쪽 캡션 변경을 제안하세요."),
             ("BOTTOM", "아래쪽", MenuCommand::ModelNestedBottomCaption, MenuCommand::ModelNestedTopCaption,
                 "replace_nested_bottom_caption", "로컬에서 선택한 중첩 표의 아래쪽 캡션 변경을 제안하세요."),
+            ("LEFT", "왼쪽", MenuCommand::ModelNestedSideCaption, MenuCommand::ModelNestedTopCaption,
+                "replace_nested_left_caption", "로컬에서 선택한 중첩 표의 왼쪽 캡션 변경을 제안하세요."),
+            ("RIGHT", "오른쪽", MenuCommand::ModelNestedSideCaption, MenuCommand::ModelNestedBottomCaption,
+                "replace_nested_right_caption", "로컬에서 선택한 중첩 표의 오른쪽 캡션 변경을 제안하세요."),
         ] {
             let invoke = || menu(owner, command);
-            let seed = reader.open_document(&fixture::nested_centered_vertical_caption(side)).unwrap();
+            let synthetic = if matches!(side, "TOP" | "BOTTOM") { fixture::nested_centered_vertical_caption(side) }
+                else { fixture::nested_side_caption(side, 0, false) };
+            let seed = reader.open_document(&synthetic).unwrap();
             for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
                 let input = reader.encode_document(seed, format).unwrap();
                 for case in ["wrong-direction", "deny-send", "wrong-tool", "injected", "duplicate", "decline", "range", "font", "tab", "workspace", "source", "policy", "locked", "tsf", "apply"] {
-                    let twins = side == "BOTTOM" && case == "apply";
+                    if matches!(side, "TOP" | "BOTTOM")
+                        && matches!(case, "font" | "tab" | "workspace" | "policy" | "locked" | "tsf")
+                    {
+                        continue;
+                    }
+                    let twins = side != "TOP" && case == "apply";
                     let twin_input;
                     let input = if twins {
-                        let version = reader.open_document(&fixture::nested_centered_bottom_caption_twins()).unwrap();
+                        let version = reader.open_document(&fixture::nested_caption_twins(side)).unwrap();
                         twin_input = reader.encode_document(version, format).unwrap();
                         twin_input.as_slice()
                     } else { input.as_slice() };
@@ -130,7 +143,12 @@ fn native_openai_n006_nested_top_caption() {
                     }
                     let args = if case == "injected" { json!({"slot":0,"replacement":"forged"}) } else { json!({"slot":0}) };
                     let reply_tool = if case == "wrong-tool" {
-                        if side == "TOP" { "replace_nested_bottom_caption" } else { "replace_nested_top_caption" }
+                        match side {
+                            "TOP" => "replace_nested_bottom_caption",
+                            "BOTTOM" => "replace_nested_top_caption",
+                            "LEFT" => "replace_nested_right_caption",
+                            _ => "replace_nested_left_caption",
+                        }
                     } else { tool_name };
                     let tool = json!({"type":"function_call","status":"completed","call_id":"call_caption",
                         "name":reply_tool,"arguments":args.to_string()});
@@ -149,9 +167,11 @@ fn native_openai_n006_nested_top_caption() {
                         "required":["slot"],"additionalProperties":false,
                     }));
                     let wire = request.to_string();
-                    for local in ["Nested proof", "Nested porof", &filename, "왼쪽", "부모 셀", "캡션 업무"] {
+                    for local in ["Nested proof", "Nested porof", &filename, "부모 셀", "캡션 업무"] {
                         assert!(!wire.contains(local), "{local} was sent");
                     }
+                    // The fixed left prompt itself uses the same word as the synthetic cell.
+                    assert_eq!(wire.matches("왼쪽").count(), usize::from(side == "LEFT"));
                     server.join().unwrap();
                     wait_for_worker(state);
                     let worker = state.model_session.test_worker().unwrap().id;

@@ -41,3 +41,9 @@ Windows GNU release cargo check --locked --offline --jobs 1 --target x86_64-pc-w
 | menu-check.log | 49aa8f3d3290c42ec09fb4eb2b5ca44c87864f7bd1da9389987047c99341326f |
 
 정규 설치, 한글 2024, 물리 입력·인쇄, 운영 프로필·계정·모델 및 외부 요청은 미실행이다.
+
+## HWPX 스타일 추가 회귀
+
+2026-11-27 KST에 같은 격리 EXE의 SHA-256을 대조하고 `window::window_body_style::g039_win32::g039_native_style_alignment_hwpx`를 별도 폐기 프로필에서 실행했다. 기본 셸은 격리 데스크톱을 만들 때 `0x80070005`로 중단됐다. 격리 데스크톱 권한을 승인한 셸에서 같은 시험이 1건 통과했고, 합성 HWPX 입력의 전후 SHA-256이 일치했다. 18차의 실제 Windows 시험은 기본 11건과 이 추가 시험을 합쳐 12건이다.
+
+추가 로그 `build/nr26/batch18-g039-hwpx-29d3281165c54bfda9b01a732f35b139/exact.log`의 SHA-256은 `b822a75c33fb15b285f2dc1862e819f5da96962e77750fd5995886ae19457993`이다.

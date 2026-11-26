@@ -143,7 +143,15 @@ impl FolderSplit {
         let (low, high) = limits.bounds();
         let upper = upper.clamp(low, high);
         if upper == limits.upper(self.share.get()) { return; }
-        self.share.set((upper * 1000 + limits.total / 2) / limits.total);
+        let share = if upper == low {
+            0
+        } else if upper == high {
+            1000
+        } else {
+            // Layout truncates the pixel height. Round the stored ratio up.
+            (upper * 1000 + limits.total - 1) / limits.total
+        };
+        self.share.set(share);
         let _ = self.layout(window);
     }
 

@@ -15,6 +15,10 @@ use crate::{CaretRect, CellParagraph, DocumentFormat, EditDocumentError, TableAd
 
 impl EngineDocument {
     fn merged_primary_source(&self, target: CellParagraph) -> Result<(&Table, usize, &Paragraph, u32), EditDocumentError> {
+        self.merged_primary_source_for(target, false)
+    }
+
+    fn merged_primary_source_for(&self, target: CellParagraph, field_tail: bool) -> Result<(&Table, usize, &Paragraph, u32), EditDocumentError> {
         use EditDocumentError::{InvalidRange, UnsupportedContent};
         let address = target.table;
         let table = body_table(&self.core, address).ok_or(InvalidRange)?;
@@ -36,7 +40,8 @@ impl EngineDocument {
         if !valid_merged_paragraph_text(&source.text)
             || has_numbering(shape) || source.numbering_restart.is_some()
             || !source.tab_extended.is_empty()
-            || !source.controls.is_empty() || super::has_unmapped_annotations(source)
+            || if field_tail { field_sibling(target, source).is_none() }
+                else { !source.controls.is_empty() || super::has_unmapped_annotations(source) }
             || cell.paragraphs.iter().enumerate().any(|(index, paragraph)| {
                 (!paragraph.controls.is_empty() || super::has_unmapped_annotations(paragraph))
                     && field_sibling(CellParagraph { paragraph: index, ..target }, paragraph).is_none()
@@ -119,6 +124,87 @@ impl EngineDocument {
                     return Err(EditFailed);
                 }
             }
+            Ok(())
+        })
+    }
+
+    pub(crate) fn merged_primary_field_tail(
+        &self, target: CellParagraph, range: std::ops::Range<usize>,
+    ) -> Result<&str, EditDocumentError> {
+        let (_, _, source, _) = self.merged_primary_source_for(target, true)?;
+        let field = field_sibling(target, source).ok_or(EditDocumentError::UnsupportedContent)?;
+        let boundary = source.text[field.bytes.end..].chars().next().ok_or(EditDocumentError::InvalidRange)?;
+        if range.is_empty() || range.start < field.bytes.end + boundary.len_utf8() {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        source.text.get(range).filter(|text| valid_merged_paragraph_text(text) && !text.contains('\u{fffc}'))
+            .ok_or(EditDocumentError::InvalidRange)
+    }
+
+    pub(crate) fn find_merged_primary_field_tail(&self, target: CellParagraph, selected: &str)
+        -> Result<std::ops::Range<usize>, EditDocumentError> {
+        let (_, _, source, _) = self.merged_primary_source_for(target, true)?;
+        if selected.is_empty() {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let start = source.text.find(selected).filter(|&start| {
+            !source.text[start + selected.chars().next().unwrap().len_utf8()..].contains(selected)
+        }).ok_or(EditDocumentError::InvalidRange)?;
+        let range = start..start + selected.len();
+        self.merged_primary_field_tail(target, range.clone())?;
+        Ok(range)
+    }
+
+    pub(crate) fn replace_merged_primary_field_tail(
+        &mut self, target: CellParagraph, range: std::ops::Range<usize>, original: &str, replacement: &str,
+    ) -> Result<(), EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
+        let selected = self.merged_primary_field_tail(target, range.clone())?;
+        if selected != original || original == replacement || !valid_merged_paragraph_text(replacement)
+            || replacement.contains('\u{fffc}') || replacement.chars().count() != original.chars().count()
+            || replacement.encode_utf16().count() != original.encode_utf16().count()
+        {
+            return Err(InvalidRange);
+        }
+        let (table, index, source, page) = self.merged_primary_source_for(target, true)?;
+        if self.core.page_count() != 1 || table.cells[index].paragraphs.iter().enumerate().any(|(i, p)| {
+            i != target.paragraph && (!p.controls.is_empty() || p.text.contains('\t'))
+        }) {
+            return Err(UnsupportedContent);
+        }
+        let start = source.text[..range.start].chars().count();
+        let count = original.chars().count();
+        let before = protected_field_tail(&self.core, target, index, page, start)?;
+        let mut expected = table.clone();
+        expected.cells[index].paragraphs[target.paragraph].text.replace_range(range, replacement);
+        let expected_text = expected.cells[index].paragraphs[target.paragraph].text.clone();
+        let address = target.table;
+        let format = self.opened_format;
+        self.apply_table_geometry(address, expected, |cell| cell == index, |core| {
+            let anchor = address.anchor;
+            core.replace_text_in_cell_native_deferred_pagination(anchor.section, anchor.paragraph,
+                address.control, index, target.paragraph, start, count, replacement).map_err(|_| EditFailed)?;
+            core.flush_deferred_pagination();
+            if protected_field_tail(core, target, index, page, start)? != before {
+                return Err(EditFailed);
+            }
+            let encoded = match format {
+                Some(DocumentFormat::Hwp) => core.export_hwp_with_adapter_snapshot_with_report(),
+                Some(DocumentFormat::Hwpx) => core.export_hwpx_native_with_report(),
+                _ => return Err(UnsupportedContent),
+            }.map_err(|_| EditFailed)?;
+            if !encoded.content_loss().is_empty() {
+                return Err(EditFailed);
+            }
+            let reopened = EngineDocument::open(&encoded.into_bytes()).map_err(|_| EditFailed)?;
+            let (table, reopened_index, source, reopened_page) = reopened.merged_primary_source_for(target, true)?;
+            if table.cells.len() != body_table(core, address).ok_or(EditFailed)?.cells.len()
+                || source.text != expected_text || reopened_page != page
+                || protected_field_tail(&reopened.core, target, reopened_index, page, start)? != before
+            {
+                return Err(EditFailed);
+            }
+            super::table_rows::verify_split_page(core, &reopened)?;
             Ok(())
         })
     }
@@ -275,6 +361,41 @@ fn field_sibling(target: CellParagraph, paragraph: &Paragraph) -> Option<crate::
         && !paragraph.text.contains('\u{fffc}')
         && paragraph.char_shapes.len() == 1 && paragraph.char_shapes[0].start_pos == 0)
         .then_some(field)
+}
+
+#[derive(PartialEq)]
+struct ProtectedFieldTail {
+    prefix: String,
+    field: [u8; 32],
+    offsets: Vec<u32>,
+    style: (u8, u16, u32),
+    carets: Vec<CaretRect>,
+}
+
+fn protected_field_tail(
+    core: &DocumentCore, target: CellParagraph, index: usize, page: u32, start: usize,
+) -> Result<ProtectedFieldTail, EditDocumentError> {
+    use EditDocumentError::UnsupportedContent;
+    let address = target.table;
+    let table = body_table(core, address).ok_or(UnsupportedContent)?;
+    if core.page_count() != 1 || grid_page(core, address, table)? != Some(page) {
+        return Err(UnsupportedContent);
+    }
+    let paragraph = table.cells.get(index).and_then(|cell| cell.paragraphs.get(target.paragraph))
+        .ok_or(UnsupportedContent)?;
+    field_sibling(target, paragraph).ok_or(UnsupportedContent)?;
+    let carets = (0..=start).map(|offset| {
+        let caret = core.get_cursor_rect_in_cell_native(address.anchor.section, address.anchor.paragraph,
+            address.control, index, target.paragraph, offset).map_err(|_| UnsupportedContent)?;
+        parse_cell_caret(&caret).filter(|caret| caret.page_index == page).ok_or(UnsupportedContent)
+    }).collect::<Result<_, _>>()?;
+    Ok(ProtectedFieldTail {
+        prefix: paragraph.text.chars().take(start).collect(),
+        field: record_digest(&(&paragraph.controls, &paragraph.field_ranges, paragraph.char_count)),
+        offsets: paragraph.char_offsets.clone(),
+        style: (paragraph.style_id, paragraph.para_shape_id, paragraph.char_shapes[0].char_shape_id),
+        carets,
+    })
 }
 
 fn has_numbering(shape: &ParaShape) -> bool {
@@ -494,6 +615,34 @@ mod tests {
     use super::*;
     use crate::{BodyParagraph, CellParagraph, CellTextRange, DocumentFormat, NewDocument, PageLength, TextPosition};
     use ::rhwp::model::control::Control;
+
+    #[test]
+    fn n004_replaces_only_equal_length_plain_field_tail() {
+        let seed = crate::open_document(include_bytes!("../../../../apps/editor-native/tests/fixtures/n004-merged-sibling-field.hwpx")).unwrap();
+        let address = seed.tables_in_paragraph(BodyParagraph { section: 0, paragraph: 0 }).unwrap()[0];
+        let target = CellParagraph { table: address, row: 0, column: 0, paragraph: 0 };
+        let end = "가😀기존나다".len();
+        let tail = "가😀기존나".len()..end;
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut doc = crate::open_document(&seed.encode(format).unwrap()).unwrap();
+            let original = doc.encode(format).unwrap();
+            assert!(doc.merged_primary_field_tail(target, "가😀".len()..end).is_err());
+            assert!(doc.merged_primary_field_tail(target, "가😀기존".len()..end).is_err());
+            assert_eq!(doc.merged_primary_field_tail(target, tail.clone()), Ok("다"));
+            for changes in ["", "두자", "😀"] {
+                assert_eq!(doc.replace_merged_primary_field_tail(target, tail.clone(), "다", changes),
+                    Err(EditDocumentError::InvalidRange));
+                assert_eq!(doc.encode(format).unwrap(), original);
+            }
+            let checkpoint = doc.inner.checkpoint().unwrap();
+            doc.replace_merged_primary_field_tail(target, tail.clone(), "다", "마")
+                .unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
+            let saved = crate::open_document(&doc.encode(format).unwrap()).unwrap();
+            assert_eq!(saved.merged_primary_field_tail(target, tail.clone()), Ok("마"));
+            doc.inner.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(doc.encode(format).unwrap(), original);
+        }
+    }
 
     #[test]
     fn n004_preserves_read_only_field_sibling_in_both_formats() {

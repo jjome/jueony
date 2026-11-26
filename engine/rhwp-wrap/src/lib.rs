@@ -1891,6 +1891,25 @@ impl Document {
         self.inner.replace_merged_primary_paragraph(target, original, replacement)
     }
 
+    /// Reads only the requested plain suffix, after a protected field and its next character.
+    pub fn merged_primary_field_tail(&self, target: CellParagraph, range: std::ops::Range<usize>)
+        -> Result<&str, EditDocumentError> {
+        self.inner.merged_primary_field_tail(target, range)
+    }
+
+    /// Locates a unique permitted suffix selection without returning field text.
+    pub fn find_merged_primary_field_tail(&self, target: CellParagraph, selected: &str)
+        -> Result<std::ops::Range<usize>, EditDocumentError> {
+        self.inner.find_merged_primary_field_tail(target, selected)
+    }
+
+    /// Replaces an equally sized plain suffix without changing the protected field.
+    pub fn replace_merged_primary_field_tail(
+        &mut self, target: CellParagraph, range: std::ops::Range<usize>, original: &str, replacement: &str,
+    ) -> Result<(), EditDocumentError> {
+        self.inner.replace_merged_primary_field_tail(target, range, original, replacement)
+    }
+
     /// Restore the grid of a merged cell, leaving its paragraphs in the primary cell.
     /// The address must identify the cell's top-left corner.
     pub fn split_table_cell(

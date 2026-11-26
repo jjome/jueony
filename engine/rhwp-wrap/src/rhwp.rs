@@ -1204,6 +1204,43 @@ fn password_protected_copies_reopen_with_their_structure_intact() {
     assert_eq!((grid.row_count, grid.col_count, grid.cells.len()), (2, 3, 6));
 }
 
+#[cfg(test)]
+#[test]
+fn authenticated_body_edit_reencodes_same_format_with_password() {
+    let password = [b'a'; 16];
+    let wrong_password = [b'b'; 16];
+    let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+    let replacement = "보호 편집 𐐷";
+    let original = crate::new_document(NewDocument::A4Portrait).unwrap();
+
+    for (format, other) in [
+        (DocumentFormat::Hwp, DocumentFormat::Hwpx),
+        (DocumentFormat::Hwpx, DocumentFormat::Hwp),
+    ] {
+        let source = original.encode_password_protected_copy(format, &password).unwrap();
+        assert!(reopen_password_protected_copy(&source, format, &wrong_password).is_err());
+        assert!(reopen_password_protected_copy(&source, other, &password).is_err());
+
+        let mut authenticated = EngineDocument {
+            core: reopen_password_protected_copy(&source, format, &password).unwrap(),
+            checkpoints: Vec::new(),
+            page_hide_identity: Arc::new(()),
+            opened_format: Some(format),
+        };
+        authenticated.apply(crate::DocumentEdit::ReplaceText {
+            range: crate::TextRange { paragraph, bytes: 0..0 },
+            replacement,
+        }).unwrap();
+        let saved = authenticated.encode_password_protected_copy(format, &password).unwrap();
+        assert!(matches!(crate::open_document(&saved), Err(OpenDocumentError::ProtectedDocument)));
+        assert!(reopen_password_protected_copy(&saved, format, &wrong_password).is_err());
+        let reopened = reopen_password_protected_copy(&saved, format, &password).unwrap();
+        assert_eq!(body_paragraph(&reopened, paragraph).unwrap().text, replacement);
+        let original = reopen_password_protected_copy(&source, format, &password).unwrap();
+        assert!(body_paragraph(&original, paragraph).unwrap().text.is_empty());
+    }
+}
+
 fn parse_body_caret_rect(response: &str) -> Option<CaretRect> {
     // The pinned body query emits exactly four ordered scalar fields. Keep this
     // decoding at the adapter boundary and fail closed on a schema change.

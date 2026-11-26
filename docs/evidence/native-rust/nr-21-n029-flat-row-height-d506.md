@@ -11,3 +11,9 @@
 ```
 
 기존 바이너리는 변경 전 편집·재열기 동작의 근거이며 확장 단언은 포함하지 않는다. 새 실행 파일 링크와 새 비교 런타임 실행은 통합 슬롯에 남아 있다.
+
+39차 기준 `2aecf3ed3`의 후속에서는 비교 표시 단언을 앱의 `comparison_text` 시험으로 옮겼다. 외부 R10 하니스와 편집기가 공유하는 A033 표적은 저장 높이·변경 범위·파일 보존을 계속 검사한다. 양형식 표시 시험은 변경된 1행의 전후 값, 이웃 2행의 미표시 및 텍스트 이동 대상이 없음을 확인한다.
+
+```powershell
+.\isolated-app-tests.exe --exact comparison_text::tests::shows_only_changed_row_height_without_a_text_jump --nocapture --test-threads=1
+```

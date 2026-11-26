@@ -81,13 +81,6 @@ fn a033_row_height_approval() {
             else { panic!("{ext}: expected a matched table") };
         assert!(changes.is_empty(), "{ext}: row resize must not report a text change");
         assert_eq!(row_heights, &[ComparedRowHeight { row: 0, before: before[0].1, after: height }], "{ext}");
-        assert!(crate::comparison_text::comparison_targets(&report).is_empty(), "{ext}: no text jump for a height change");
-        let (left, right) = crate::comparison_text::comparison_text(&report);
-        for (display, height) in [(left, before[0].1), (right, height)] {
-            assert!(display.contains("표 행 높이 변경"), "{ext}: {display}");
-            assert!(display.contains(&format!("1행 · 저장 높이 {:.3} mm", f64::from(height.0) * 25.4 / 7200.0)));
-            assert!(!display.contains("2행 · 저장 높이"), "{ext}: unchanged adjacent row");
-        }
         if format == DocumentFormat::Hwpx {
             let reopened = other_editor.page_layout(saved, 0..1).unwrap();
             assert_eq!(reopened, editor.page_layout(changed, 0..1).unwrap());

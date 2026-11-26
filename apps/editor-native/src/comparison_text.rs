@@ -222,6 +222,44 @@ mod tests {
     use jueony_editor_native::{DocumentFormat, Paragraph, ReplaceText, TextRange, open};
 
     #[test]
+    fn shows_only_changed_row_height_without_a_text_jump() {
+        use jueony_editor_native::{CellParagraph, PageLength, document_compare::compare_documents_with_flat_table};
+
+        mod fixture {
+            include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/cell_subdivision_fixture.rs"));
+        }
+
+        let mut seed = open();
+        let version = seed.open_document(&fixture::fixture(3500, false)).unwrap();
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let original = seed.encode_document(version, format).unwrap();
+            let mut before = open();
+            let mut edited = open();
+            let baseline = before.open_document(&original).unwrap();
+            let current = edited.open_document(&original).unwrap();
+            let table = edited.tables(current, fixture::BODY).unwrap()[0];
+            let cell = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+            let (width, old_height) = edited.table_cell_size(current, cell).unwrap();
+            let new_height = PageLength(8823);
+            let changed = match format {
+                DocumentFormat::Hwp => edited.set_table_cell_size(current, cell, (width, new_height)),
+                DocumentFormat::Hwpx => edited.set_exact_table_row_height(current, cell, new_height),
+            }.unwrap();
+            let revised = edited.encode_document(changed, format).unwrap();
+            let saved = edited.open_document(&revised).unwrap();
+            let report = compare_documents_with_flat_table(&before, baseline, &edited, saved).unwrap();
+
+            assert!(comparison_targets(&report).is_empty(), "{format:?}: no text jump for a height change");
+            let (left, right) = comparison_text(&report);
+            for (display, height) in [(left, old_height), (right, new_height)] {
+                assert!(display.contains("표 행 높이 변경"), "{format:?}: {display}");
+                assert!(display.contains(&format!("1행 · 저장 높이 {:.3} mm", f64::from(height.0) * 25.4 / 7200.0)));
+                assert!(!display.contains("2행 · 저장 높이"), "{format:?}: unchanged adjacent row");
+            }
+        }
+    }
+
+    #[test]
     fn table_budget_notice_keeps_body_text_and_identifies_the_limit() {
         use jueony_editor_native::document_compare::ComparisonSide;
         let mut before = "이전 😀".to_owned();

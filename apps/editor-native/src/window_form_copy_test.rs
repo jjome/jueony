@@ -57,7 +57,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
             }
         }
         unsafe {
-            if matches!(command, 617 | 619 | 620 | 621 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649 | 651 | 652 | 653 | 654 | 656 | 658 | 659 | 660 | 661 | 662 | 663 | 664 | 665 | 666 | 667 | 668 | 669 | 670 | 671 | 672 | 1511 | 1514 | 1518 | 1574 | 1643 | 1690 | 1826 | 1834) {
+            if matches!(command, 617 | 619 | 620 | 621 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649 | 651 | 652 | 653 | 654 | 656 | 658 | 659 | 660 | 661 | 662 | 663 | 664 | 665 | 666 | 667 | 668 | 669 | 670 | 671 | 672 | 673 | 1511 | 1514 | 1518 | 1574 | 1643 | 1690 | 1826 | 1834) {
                 let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(MACRO_INDEX.get()), LPARAM(0));
                 if let Some(target) = MACRO_ALIGNMENT_TARGET.get() {
                     let selected = SendDlgItemMessageW(popup, 655, 0x014e, WPARAM(target), LPARAM(0));
@@ -901,6 +901,37 @@ fn native_center_paragraph_recipe_replays_with_one_undo() {
                 MACRO_INDEX.set(0);
             }
         }
+    });
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn native_workspace_macro_rename_is_scoped_and_confirmed() {
+    on_test_desktop("WorkspaceMacroRename", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let directory = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions).unwrap().ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&profile).unwrap();
+        let WorkspaceChange::WorkspaceCreated(other) = workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무" }).unwrap()
+            else { panic!("workspace creation") };
+        let WorkspaceChange::WorkspaceCreated(active) = workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "현재 업무" }).unwrap()
+            else { panic!("workspace creation") };
+        let store = MacroStore::open(&directory).unwrap();
+        store.save(other, "원래", "다른", "업무").unwrap();
+        store.save(active, "원래", "전", "후").unwrap();
+        let window = Window::create().unwrap();
+        let run = |command| run_macro_steps(&window, VecDeque::from([
+            ("저장된 반복 치환", 673), ("업무 반복 치환 이름 변경", command),
+        ]), None, true);
+        run(IDCANCEL.0 as usize);
+        assert_eq!(store.list(active).unwrap()[0].name(), "원래");
+        set_macro_test_input(Some("바뀐 이름"));
+        run(IDOK.0 as usize);
+        set_macro_test_input(None);
+        assert_eq!(store.list(active).unwrap()[0].name(), "바뀐 이름");
+        assert_eq!(store.list(active).unwrap()[0].needle_template(), "전");
+        assert_eq!(store.list(other).unwrap()[0].name(), "원래");
     });
 }
 

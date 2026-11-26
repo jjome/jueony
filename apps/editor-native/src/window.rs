@@ -7111,6 +7111,17 @@ impl WindowState {
                     self.record_recent_document(hwnd);
                     Ok(Some("업무 양식 사본을 저장했습니다."))
                 }
+                MacroLibraryAction::Rename(index) => {
+                    let definition = definitions.get(index).ok_or("이름을 바꿀 정의를 다시 선택하세요.")?;
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    let Some(name) = crate::story_dialog::edit_single_line(
+                        hwnd, "업무 반복 치환 이름 변경", "새 정의 이름", definition.name(),
+                    )? else { return Ok(None) };
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    let store = store.ok_or("선택한 치환 정의 저장소를 찾을 수 없습니다.")?;
+                    let renamed = store.rename_definition(workspace, definition, &name)?;
+                    Ok((renamed.name() != definition.name()).then_some("업무 반복 치환 정의 이름을 변경했습니다."))
+                }
                 MacroLibraryAction::Delete(index) => {
                     let definition = definitions.get(index).ok_or("삭제할 치환 정의를 다시 선택하세요.")?;
                     let question: Vec<_> = format!("이 업무에서 선택한 반복 치환 정의를 삭제할까요?\n\n{}", definition.name())

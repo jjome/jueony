@@ -41,6 +41,7 @@ pub enum MacroStoreError {
     NameInUse,
     WrongWorkspace,
     ChangedDefinition,
+    RecordingNameReserved,
     ChangedRecording,
     UnsupportedSchema(u32),
     CorruptSnapshot,
@@ -60,6 +61,7 @@ impl fmt::Display for MacroStoreError {
             InvalidDefinition(error) => return write!(output, "{error}"),
             InvalidRecording => "기록된 명령과 변수 선언을 확인하세요.",
             NameInUse => "이 업무에 같은 이름의 반복 치환 정의가 있습니다.",
+            RecordingNameReserved => "원래 이름이나 새 이름에 저장된 업무 기록이 있습니다. 기록을 보존하기 위해 이름을 변경할 수 없습니다.",
             ChangedRecording => "승인한 업무 기록이 바뀌었습니다. 목록을 다시 확인하세요.",
             ChangedDefinition => "선택한 정의가 바뀌었습니다. 목록을 다시 확인하세요.",
             UnsupportedSchema(_) => "이 버전의 반복 치환 정의를 열 수 없습니다.",
@@ -286,6 +288,44 @@ impl MacroStore {
             definitions.insert(insertion, entry.clone());
             Ok((MacroDefinition { workspace, entry }, true))
         })
+    }
+
+    /// Rename a definition with no recording attached to either name.
+    pub fn rename_definition(
+        &self, workspace: WorkspaceId, selected: &MacroDefinition, name: &str,
+    ) -> Result<MacroDefinition, MacroStoreError> {
+        if selected.workspace() != workspace {
+            return Err(MacroStoreError::WrongWorkspace);
+        }
+        if !valid_name(name) {
+            return Err(MacroStoreError::InvalidName);
+        }
+        // Keep the recording gate alive until update has published the definition snapshot.
+        let (renamed, _recordings) = self.update(workspace, |definitions| {
+            let source = definitions.binary_search_by(|entry| entry.name.as_str().cmp(selected.name()))
+                .map_err(|_| MacroStoreError::ChangedDefinition)?;
+            if definitions[source] != selected.entry {
+                return Err(MacroStoreError::ChangedDefinition);
+            }
+            if selected.name() == name {
+                return Ok(((selected.clone(), None), false));
+            }
+            let destination = definitions.binary_search_by(|entry| entry.name.as_str().cmp(name))
+                .err().ok_or(MacroStoreError::NameInUse)?;
+            let recordings = lock_writers(&self.workspace_path(workspace, "recordings.lock")?)?;
+            for candidate in [selected.name(), name] {
+                if self.load_recording(workspace, candidate)?.is_some()
+                    || self.load_final_two_line_recording(workspace, candidate)?.is_some()
+                {
+                    return Err(MacroStoreError::RecordingNameReserved);
+                }
+            }
+            let mut entry = definitions.remove(source);
+            entry.name = name.into();
+            definitions.insert(destination - usize::from(source < destination), entry.clone());
+            Ok(((MacroDefinition { workspace, entry }, Some(recordings)), true))
+        })?;
+        Ok(renamed)
     }
 
     /// Removes the exact selected definition if it is still present in this workspace.

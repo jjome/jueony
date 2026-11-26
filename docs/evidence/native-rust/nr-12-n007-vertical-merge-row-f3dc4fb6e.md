@@ -34,3 +34,18 @@ HWP와 HWPX 모두 새 행을 적용한 사본에서 독립 행 실제 높이 2,
 | initial-combined.log | `d4e128affef6495a64c4538bf74c948f9e17b34267317f4ae5889bcc6e4770fb` |
 
 최종 run-final.ps1 종료 0. 여덟 필터에서 기존 반복 제목 삽입 1821·삭제 1823, 비병합 A035/A037, 수동 G098 및 메뉴 ID 매핑도 통과했다. final-run.log SHA-256 bc7784aee49c46df5b9846bc69bfcd34e6db5ad5eff01774bc544848212a1051.
+
+## 1842 확인창 높이 보완
+
+기준 `7422e130d4f6614a9894dca7df6c982d5b7d046e`. 확인창의 기존 병합 높이는 원본 렌더에서, 새 병합 높이와 추가 행 높이는 G098 편집을 적용한 예행 사본의 3×2 실제 렌더에서 읽는다. 동일 표의 왼쪽 병합 한 곳과 오른쪽 0–2행의 독립 셀 세 곳을 확인한다. 예행 사본 저장 후 기존 전체 페이지 대조가 같은 형식 재열기의 렌더를 확인하며, 일치하지 않으면 승인 준비를 중단한다.
+
+테스트는 실제 HWND 확인창에서 읽은 세 높이와 원본/저장된 HWP·HWPX 사본을 각각 렌더해 얻은 값을 직접 대조한다. 기존 양형식 보호·취소·Undo 및 행/메뉴 회귀와 함께 실행한다. 같은 오프라인 준비 엔진과 앱 RLIB를 재사용하며 `relink-measured.ps1`, `run-measured.ps1`을 실행한다.
+
+구현 `134aa17add6e9554b505290974c4c8ece4ae2f79`. 마지막 링크는 가용 3,531,456,512바이트에서 한 잡으로 시작해 종료 0이었다. HWP·HWPX 확인창의 기존 병합 4,800, 새 병합 7,600, 추가 행 2,800 HWPUNIT가 원본·저장 사본 실측과 각각 일치했다.
+
+최종 run-measured.ps1 종료 0. 이전 여덟 Win32 필터, 1821·1823과 비병합 행 편집, G098 수동, 메뉴 ID가 모두 통과했다.
+- n007-vertical-row-measured.exe SHA-256 f57cd5b02ef0b81f7691ad7703b2ab545baf9c0fd54194c66d2c6305c4106bd9
+- relink-measured.log SHA-256 f6717aefa19159fcf84c62b583e5c5ace0557d5cea2fe16ed852d1bce1e73258
+- measured-run.log SHA-256 bc7784aee49c46df5b9846bc69bfcd34e6db5ad5eff01774bc544848212a1051
+- measured-native_openai_n007_vertical_merge_row_hwp.log SHA-256 705f637caa7e39b54a719707edd584dbac08a13cbefe0f6732eed6aaa9551d08
+- measured-native_openai_n007_vertical_merge_row_hwpx.log SHA-256 fb339827dc87aefb66971c1dddd965c5383a8e68ea03e2df3f858511dd7f3956

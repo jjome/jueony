@@ -105,17 +105,32 @@ fn native_openai_n007_last_title_both_formats() {
     });
 }
 
+#[test]
+fn native_openai_n007_append_title_both_formats() {
+    window_tabs_test::on_worker_desktop("native_openai_n007_append_title_both_formats", || {
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            run_row_menu_case_with_title(Some(format), false, false, false, true);
+        }
+    });
+}
+
 fn run_row_menu_case(repeated_format: Option<DocumentFormat>, deleting: bool, vertical: bool, first_title: bool) {
     run_row_menu_case_with_title(repeated_format, deleting, vertical, first_title, false);
 }
 
-fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deleting: bool, vertical: bool, first_title: bool, last_title: bool) {
+fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deleting: bool, vertical: bool, first_title: bool, at_end_of_titles: bool) {
+    let last_title = at_end_of_titles && deleting;
+    let append_title = at_end_of_titles && !deleting;
     let repeated = repeated_format.is_some();
     let title_delete = deleting && (first_title || last_title);
     let reverse = vertical && deleting;
     use jueony_editor_native::{TablePageBreak, TablePagination};
     let prepend_title = first_title && !deleting;
-    let (command, tool, prompt, selected_row) = if prepend_title {
+    let insert_title = prepend_title || append_title;
+    let (command, tool, prompt, selected_row) = if append_title {
+        (MenuCommand::ModelInsertLastRepeatedTitleRow, "insert_last_repeated_title_row",
+         "로컬에서 지정한 반복 제목 표의 마지막 제목과 첫 본문 사이에 빈 제목 행 삽입을 제안하세요.", 2)
+    } else if prepend_title {
         (MenuCommand::ModelInsertFirstRepeatedTitleRow, "insert_first_repeated_title_row",
          "로컬에서 지정한 반복 제목 표의 맨 위에 빈 제목 행 삽입을 제안하세요.", 0)
     } else if last_title {
@@ -184,7 +199,7 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
         let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
         let created = editor.insert_table_with_width(blank, at, 4, 2, PageLength(18000)).unwrap();
         let mut version = created.version;
-        if prepend_title {
+        if insert_title {
             for (row, height) in [2600, 2700, 2800, 2900].into_iter().enumerate() {
                 let cell = jueony_editor_native::CellParagraph { table: created.table, row: row as u16, column: 0, paragraph: 0 };
                 let (width, _) = editor.table_cell_size(version, cell).unwrap();
@@ -224,7 +239,7 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
         },
         replacement: "아래 이웃",
     }).unwrap().version };
-    let parsed = if prepend_title {
+    let parsed = if insert_title {
         let bytes = editor.encode_document(parsed, DocumentFormat::Hwpx).unwrap();
         let exact = crate::window::window_table_cell_size::tests::rewrite_table_fixture(&bytes, |mut xml| {
             let tree = roxmltree::Document::parse(&xml).unwrap();
@@ -274,6 +289,10 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
         }
         cases.push(("tsf", format, ext));
     }
+    if append_title {
+        let (format, ext) = cases.first().map(|&(_, format, ext)| (format, ext)).unwrap();
+        cases.insert(2, ("revision", format, ext));
+    }
     for (case, format, ext) in cases {
         let grid_protected = matches!(case, "protected-cell" | "locked-table");
         let original = if grid_protected {
@@ -286,7 +305,9 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
             let version = probe.open_document(&encoded).unwrap();
             let table = probe.tables(version, fixture::BODY).unwrap()[0];
             let layout = probe.page_layout(version, 0..1).unwrap();
-            if prepend_title {
+            if append_title {
+                assert!(probe.insert_last_repeated_title_row(version, table).is_err());
+            } else if prepend_title {
                 assert!(probe.insert_first_repeated_title_row(version, table).is_err());
             } else if last_title {
                 assert!(probe.delete_empty_last_title_row(version, table, selected_row).is_err());
@@ -389,7 +410,9 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
                 assert!(prepared.is_ok(), "{ext}: local delete preparation failed: {:?}", prepared.err());
             } else if repeated {
                 let prepared = state.preview.borrow().prepare_agent_simple_row(
-                    state.active_document_tab(), if prepend_title {
+                    state.active_document_tab(), if append_title {
+                        crate::agent_review::agent_simple_row::RowInsertion::AfterLastRepeatedTitleRow
+                    } else if prepend_title {
                         crate::agent_review::agent_simple_row::RowInsertion::BeforeFirstRepeatedTitleRow
                     } else if vertical {
                         crate::agent_review::agent_simple_row::RowInsertion::InsideVerticalMerge
@@ -481,7 +504,7 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
             let wire = sent.to_string();
             assert!(!wire.contains("본문 첫 행") && !wire.contains("아래 이웃") && !wire.contains(&name));
         }
-        if prepend_title || last_title {
+        if insert_title || last_title {
             let wire = sent.to_string();
             assert!(!wire.contains(&name) && !wire.contains("제목 둘") && !wire.contains("본문 첫 행")
                 && !wire.contains("한😀") && !wire.contains("2600"));
@@ -515,7 +538,7 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
             assert!(state.tsf_is_composing());
             let _ = state.tsf.borrow().as_ref().unwrap().set_test_composition(false);
             assert!(!state.tsf_is_composing());
-            if reverse || last_title {
+            if reverse || at_end_of_titles {
                 // The composition guard defers WM_TIMER before consuming the finished
                 // worker. The harness must deliver the next timer after composition.
                 assert!(state.model_session.test_worker().unwrap().finished);
@@ -528,7 +551,7 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
                 assert!(REVIEW_ACTION.take().is_none());
                 let [title, _, _] = OBSERVED.take().unwrap();
                 assert_eq!(title, if last_title { "AI 반복 제목 표 마지막 빈 제목 행 삭제 확인" }
-                    else { "AI 세로 병합 표 가운데 빈 행 삭제 확인" });
+                    else if append_title { "AI 빈 행 추가 확인" } else { "AI 세로 병합 표 가운데 빈 행 삭제 확인" });
                 assert!(!state.model_session.has_request() && !state.model_session.has_review() && !state.file_prompt.get());
                 assert_eq!(stamp(), before);
                 println!("{ext}/tsf: deferred timer delivered, review declined, and pending state cleared");
@@ -549,10 +572,11 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
                 assert!(old.contains("1열 [셀 값 시작]본문 첫 행[셀 값 끝]"));
                 assert!(old.contains("2열 [셀 값 시작]아래 이웃[셀 값 끝]"));
             }
-            let expected = if prepend_title {
+            let expected = if insert_title {
                 assert!(old.contains("반복 제목 2행 · 본문 2행"));
                 assert!(proposed.contains("기존 제목과 본문 보존 · 원본 파일 유지"));
-                "맨 위에 빈 제목 행 삽입 · 2600 HWPUNIT · 반복 제목 3행"
+                if append_title { "마지막 제목과 첫 본문 사이에 빈 제목 행 삽입 · 2800 HWPUNIT · 반복 제목 3행" }
+                else { "맨 위에 빈 제목 행 삽입 · 2600 HWPUNIT · 반복 제목 3행" }
             } else if last_title {
                 assert!(old.contains("마지막 제목 행: 빈 셀 · 반복 제목 2행"));
                 "마지막 빈 제목 행 삭제 · 앞 제목 행 유지 · 반복 제목 1행"
@@ -571,7 +595,7 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
                 displayed_heights = Some((old, proposed));
             }
         }
-        if case == "apply" && (first_title || last_title) {
+        if case == "apply" && (first_title || at_end_of_titles) {
             assert_eq!(stamp().revision, before.revision + 1);
             let initial = editor.open_document(&original).unwrap();
             let baseline = editor.page_layout(initial, 0..1).unwrap();
@@ -582,24 +606,24 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
             let layout = editor.page_layout(saved, 0..1).unwrap();
             assert_eq!(layout.total_pages, 1);
             assert_eq!(editor.table_pagination(saved, table), Ok(TablePagination {
-                header_rows: if prepend_title { 3 } else { 1 }, ..heading
+                header_rows: if insert_title { 3 } else { 1 }, ..heading
             }));
             assert!(layout.pages[0].merged_cells.is_empty());
-            assert_eq!(layout.pages[0].table_cells.len(), if prepend_title { 10 } else { 6 });
-            if prepend_title {
+            assert_eq!(layout.pages[0].table_cells.len(), if insert_title { 10 } else { 6 });
+            if insert_title {
                 let units = |height: f64| (height * 75.0).round() as u32;
                 let heights: Vec<_> = layout.pages[0].table_cells.iter().filter(|cell| cell.column == 0)
                     .map(|cell| units(cell.bounds.height)).collect();
-                assert_eq!(heights, [2600, 2600, 2700, 2800, 2900]);
+                assert_eq!(heights, if append_title { [2600, 2700, 2800, 2800, 2900] } else { [2600, 2600, 2700, 2800, 2900] });
                 for column in 0..2 {
-                    let cell = jueony_editor_native::CellParagraph { table, row: 0, column, paragraph: 0 };
+                    let cell = jueony_editor_native::CellParagraph { table, row: selected_row, column, paragraph: 0 };
                     assert_eq!(editor.cell_paragraph(saved, cell), Ok(""));
                 }
             }
-            for row in 0..if prepend_title { 4 } else { 3 } {
+            for row in 0..if insert_title { 4 } else { 3 } {
                 for column in 0..2 {
                     let cell = jueony_editor_native::CellParagraph { table, row, column, paragraph: 0 };
-                    let (before_row, after_row) = if prepend_title { (row, row + 1) } else if last_title && row == 0 { (0, 0) } else { (row + 1, row) };
+                    let (before_row, after_row) = if insert_title { (row, row + u16::from(row >= selected_row)) } else if last_title && row == 0 { (0, 0) } else { (row + 1, row) };
                     assert_eq!(editor.cell_paragraph(saved, jueony_editor_native::CellParagraph { row: after_row, ..cell }),
                         editor.cell_paragraph(initial, jueony_editor_native::CellParagraph { row: before_row, ..cell }));
                 }
@@ -625,8 +649,8 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
             let undone = stamp();
             menu(owner, MenuCommand::Undo);
             assert_eq!(stamp(), undone);
-            if prepend_title {
-                println!("{ext}: three repeated title rows, new height 2600, all eight surviving cells and single Undo verified");
+            if insert_title {
+                println!("{ext}: three repeated title rows, all eight surviving cells and single Undo verified");
             } else {
                 println!("{ext}: two title rows became one; all six surviving cells and single Undo verified");
             }
@@ -759,7 +783,7 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
             assert_eq!(stamp(), undone);
         } else {
             assert_eq!(stamp(), active);
-            if (vertical || last_title) && matches!(case, "stale" | "tab") {
+            if (vertical || at_end_of_titles) && matches!(case, "stale" | "tab") {
                 menu(owner, MenuCommand::Undo);
                 assert_eq!(stamp(), active);
                 assert!(!state.preview.borrow().has_unsaved_changes());

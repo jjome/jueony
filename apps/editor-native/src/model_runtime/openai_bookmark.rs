@@ -347,6 +347,18 @@ impl OpenAiResponses {
             "Propose inserting the locally selected first empty repeated heading row at slot 0.")
     }
 
+    pub const LAST_REPEATED_TITLE_ROW_PROMPT: &'static str = "로컬에서 지정한 반복 제목 표의 마지막 제목과 첫 본문 사이에 빈 제목 행 삽입을 제안하세요.";
+
+    pub fn generate_last_repeated_title_row(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::LAST_REPEATED_TITLE_ROW_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "insert_last_repeated_title_row",
+            "Propose inserting a blank heading immediately before the locally selected first body row at slot 0.")
+    }
+
     pub fn generate_vertical_merge_row(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
     ) -> Result<(), ModelFailure> {

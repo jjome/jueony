@@ -96,6 +96,7 @@ pub(crate) enum OpenAiEditRequest {
     RepeatedBodyRow(crate::preview::table_cell_size::PreparedSimpleRow),
     VerticalMergeRow(crate::preview::table_cell_size::PreparedSimpleRow),
     FirstRepeatedTitleRow(crate::preview::table_cell_size::PreparedSimpleRow),
+    LastRepeatedTitleRow(crate::preview::table_cell_size::PreparedSimpleRow),
     SimpleRow(crate::preview::table_cell_size::PreparedSimpleRow),
     RepeatedBodyRowDelete(crate::preview::table_cell_size::PreparedEmptyRowDelete),
     VerticalMergeRowDelete(crate::preview::table_cell_size::PreparedEmptyRowDelete),
@@ -158,6 +159,7 @@ impl OpenAiEditRequest {
             Self::RepeatedBodyRow(_) => OpenAiResponses::REPEATED_BODY_ROW_PROMPT,
             Self::VerticalMergeRow(_) => OpenAiResponses::VERTICAL_MERGE_ROW_PROMPT,
             Self::FirstRepeatedTitleRow(_) => OpenAiResponses::FIRST_REPEATED_TITLE_ROW_PROMPT,
+            Self::LastRepeatedTitleRow(_) => OpenAiResponses::LAST_REPEATED_TITLE_ROW_PROMPT,
             Self::SimpleRow(_) => OpenAiResponses::SIMPLE_ROW_PROMPT,
             Self::RepeatedBodyRowDelete(_) => OpenAiResponses::REPEATED_BODY_ROW_DELETE_PROMPT,
             Self::VerticalMergeRowDelete(_) => OpenAiResponses::VERTICAL_MERGE_ROW_DELETE_PROMPT,
@@ -346,6 +348,8 @@ impl ModelJob {
                 OpenAiEditRequest::VerticalMergeRow(target) => provider.generate_vertical_merge_row(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiSimpleRow(target)),
                 OpenAiEditRequest::FirstRepeatedTitleRow(target) => provider.generate_first_repeated_title_row(request, &key, cancellation, REQUEST_TIMEOUT)
+                    .map(|()| ModelOutput::OpenAiSimpleRow(target)),
+                OpenAiEditRequest::LastRepeatedTitleRow(target) => provider.generate_last_repeated_title_row(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiSimpleRow(target)),
                 OpenAiEditRequest::SimpleRow(target) => provider.generate_simple_row(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiSimpleRow(target)),

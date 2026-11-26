@@ -831,6 +831,12 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn insert_last_repeated_title_row(
+        &self, _: &mut Self::Document, _: TableAddress,
+    ) -> Result<TableDimensions, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn preview_table_formulas(
         &self, document: &Self::Document, request: crate::model::TableFormulaFill<'_>,
     ) -> Result<Vec<String>, DocumentError>;

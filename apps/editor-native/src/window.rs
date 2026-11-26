@@ -4004,7 +4004,9 @@ impl WindowState {
         MenuCommand::MarkMergeStart.set_available(menu, preview.is_some_and(Preview::cell_has_focus));
         MenuCommand::MergeTableCells.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(false)));
         MenuCommand::FillTableFormulas.set_available(menu, preview.is_some_and(|preview| preview.formula_fill_target().is_some()));
-        MenuCommand::CalculateTableCell.set_available(menu, preview.is_some_and(|preview| preview.calculation_target().is_some()));
+        MenuCommand::CalculateTableCell.set_available(menu, preview.is_some_and(|preview| {
+            preview.calculation_target().is_some() && self.active_document_allows_cell_edit()
+        }));
         MenuCommand::FillTableIntegers.set_available(menu, preview.is_some_and(|preview| preview.can_fill_table(TableFillKind::Integers)));
         let date_available = preview.is_some_and(|preview| preview.can_fill_table(TableFillKind::Dates(TableDateStep::Days(1))));
         for command in [MenuCommand::FillTableDatesDaily, MenuCommand::FillTableDatesMonthly, MenuCommand::FillTableDatesYearly] {

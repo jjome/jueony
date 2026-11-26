@@ -247,6 +247,10 @@ mod tests {
     #[test]
     #[ignore = "requires permission to create an inactive Win32 desktop"]
     fn native_g122_calculation_menu_formats_and_late_source_guard() {
+        use super::super::window_tabs_test::edit_menu_enabled;
+        use crate::profile_directory::{ProfileArea, ProfileDirectory};
+        use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceChange, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
+
         on_test_desktop("G122CalculationMenu", |_| {
             let window = Window::create().unwrap();
             let owner = window.hwnd;
@@ -255,6 +259,16 @@ mod tests {
             let _ = unsafe { ShowWindow(owner, SW_SHOWNOACTIVATE) };
             window.draw_initial_frame().unwrap();
             let scratch = tempfile::tempdir().unwrap();
+            let root = scratch.path().join("work");
+            std::fs::create_dir(&root).unwrap();
+            let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::Workspaces).unwrap();
+            let directory = profile.ensure().unwrap();
+            let mut store = WorkspaceStore::open(&directory).unwrap();
+            let WorkspaceChange::WorkspaceCreated(workspace) =
+                store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무" }).unwrap() else { panic!() };
+            store.set_work_root(workspace, Some(&root)).unwrap();
+            let root_policy = store.state().workspace(workspace).unwrap().work_root().unwrap();
+            let policy = WorkspaceMutations::for_workspace(root_policy, &directory, workspace).unwrap();
             let mut editor = jueony_editor_native::open();
             let blank = editor.create_document().unwrap();
             let anchor = Paragraph { section: 0, index: 0 };
@@ -279,9 +293,28 @@ mod tests {
             let stamp = || state.preview.borrow().page_with_version().unwrap().0;
             for (extension, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
                 let bytes = editor.encode_document(seed, format).unwrap();
-                let path = scratch.path().join(format!("source.{extension}"));
+                let filename = format!("source.{extension}");
+                let path = root.join(&filename);
+                let relative = FolderRelativePath::parse(Path::new(&filename)).unwrap();
+                state.load_view_profile(profile.with_area(ProfileArea::ViewPreferences));
                 std::fs::write(&path, &bytes).unwrap();
                 state.open_document_path(owner, path.clone());
+                let command = MenuCommand::CalculateTableCell;
+                assert!(state.preview.borrow().calculation_target().is_none());
+                assert!(!edit_menu_enabled(owner, command));
+                click_table_cell(&window, 0, 1, false);
+                assert!(edit_menu_enabled(owner, command));
+                policy.protect_file(&relative, true).unwrap();
+                assert!(state.preview.borrow().calculation_target().is_some());
+                assert!(!edit_menu_enabled(owner, command));
+                let protected_version = stamp();
+                menu(command);
+                assert_eq!(state.preview.borrow().notice(), Some("보호된 문서에는 표 계산을 적용할 수 없습니다."));
+                assert_eq!(stamp(), protected_version);
+                assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                policy.protect_file(&relative, false).unwrap();
+                assert!(edit_menu_enabled(owner, command));
+                state.view_profile.replace(None);
                 for (precision, grouped, expected) in [
                     (TablePrecision::Integer, false, "1234"), (TablePrecision::Integer, true, "1,234"),
                     (TablePrecision::OneDecimal, false, "1234.5"), (TablePrecision::OneDecimal, true, "1,234.5"),

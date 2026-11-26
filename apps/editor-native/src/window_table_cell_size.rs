@@ -146,13 +146,13 @@ impl WindowState {
         let Some(scope) = self.subdivision_thirds_scope() else {
             return self.set_notice(hwnd, "편집 가능한 HWP 문서 탭에서 셀을 선택하세요.");
         };
-        let sealed = self.preview.borrow().capture_hwp_subdivision(scope.clone(), false);
+        let sealed = self.preview.borrow().capture_hwp_subdivision_selection(scope.clone());
         let Ok(sealed) = sealed else {
             return self.set_notice(hwnd, "HWP 본문의 비병합 셀에 캐럿을 놓으세요.");
         };
         self.file_prompt.set(true);
         let choice = crate::story_dialog::edit_single_line(hwnd, "셀 행·열 분할",
-            "이 HWP 셀은 1x2 분할을 선택할 수 있습니다.", "");
+            "HWP에서는 1x2 또는 1x3을 선택할 수 있습니다.", "");
         self.file_prompt.set(false);
         unsafe { let _ = SetFocus(Some(hwnd)); }
         let choice = match choice {
@@ -160,13 +160,13 @@ impl WindowState {
             Ok(None) => return,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
-        if parse_manual_subdivision(&choice) != Some((1, 2)) {
-            return self.set_notice(hwnd, "HWP에서는 1x2를 입력하세요.");
-        }
+        let Some((1, columns @ (2 | 3))) = parse_manual_subdivision(&choice) else {
+            return self.set_notice(hwnd, "HWP에서는 1x2 또는 1x3을 입력하세요.");
+        };
         if self.subdivision_thirds_scope().as_ref() != Some(&scope) {
             return self.set_notice(hwnd, "선택한 셀 또는 업무가 변경되었습니다.");
         }
-        self.run_edit_key(hwnd, |preview| match preview.apply_manual_hwp_subdivision(&sealed) {
+        self.run_edit_key(hwnd, |preview| match preview.apply_manual_hwp_subdivision(sealed, columns) {
             Ok(()) => preview.show_notice("선택한 셀을 나눴습니다."),
             Err(error) => preview.show_notice(error.to_string()),
         });

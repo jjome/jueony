@@ -399,185 +399,228 @@ fn run_subdivision_menu(thirds_shape: Option<(u16, u16)>) {
 
 #[test]
 fn native_openai_n005_hwp_1x2() {
-    window_tabs_test::on_worker_desktop("native_openai_n005_hwp_1x2", || {
-        use jueony_editor_native::{CellParagraph, CellTextRange, PageLength, Paragraph, ReplaceCellText, TextPosition};
-        let window = Window::create().unwrap();
-        let owner = window.hwnd;
-        let state = &window.state;
-        state.enable_document_tabs(owner).unwrap();
-        unsafe { let _ = ShowWindow(owner, SW_SHOW); }
-        let scratch = tempfile::tempdir().unwrap();
-        let (fallback, _) = mpsc::channel();
-        FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
-        state.last_provider.set(ProviderId::OpenAiResponses);
-        state.model_preferences.borrow_mut().push(ModelPreferences {
-            provider: ProviderId::OpenAiResponses, model: MODEL.into(),
-            key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
-        });
-        let policy = scratch.path().join("policy.json");
-        let destination = ModelSelection::openai(MODEL.into()).unwrap().destination();
-        std::fs::write(&policy, json!({"version":1,"rules":[{
-            "provider":"open_ai","model":MODEL,"destination":destination,"uploads":["prompt"]
-        }]}).to_string()).unwrap();
+    window_tabs_test::on_worker_desktop("native_openai_n005_hwp_1x2", || run_hwp_subdivision(2));
+}
 
-        let mut editor = jueony_editor_native::open();
-        let at = TextPosition { paragraph: fixture::BODY, byte: 0 };
-        let blank = editor.create_document().unwrap();
-        let body = editor.paste_body(blank, at, at, "\n이웃 닻\n본문 증거").unwrap().version;
-        let first = editor.insert_table_with_width(body, at, 2, 2, PageLength(17001)).unwrap();
-        let anchor = (1..=8).map(|index| Paragraph { section: 0, index })
-            .find(|&p| editor.paragraph(first.version, p) == Ok("이웃 닻")).unwrap();
-        let second = editor.insert_table_with_width(first.version, TextPosition { paragraph: anchor, byte: 0 }, 1, 2, PageLength(14000)).unwrap();
-        let mut version = second.version;
-        for (table, row, column, value) in [(first.table, 0, 0, "한😀"), (first.table, 0, 1, "옆"),
-            (first.table, 1, 0, "아래"), (second.table, 0, 0, "이웃 표")]
-        {
-            version = editor.replace_cell_text(ReplaceCellText {
-                version, range: CellTextRange { paragraph: CellParagraph { table, row, column, paragraph: 0 }, bytes: 0..0 },
-                replacement: value,
+#[test]
+fn native_openai_n005_hwp_1x3() {
+    window_tabs_test::on_worker_desktop("native_openai_n005_hwp_1x3", || run_hwp_subdivision(3));
+}
+
+fn run_hwp_subdivision(columns: u16) {
+    use jueony_editor_native::{CellParagraph, CellTextRange, PageLength, Paragraph, ReplaceCellText, TextPosition};
+    let window = Window::create().unwrap();
+    let owner = window.hwnd;
+    let state = &window.state;
+    state.enable_document_tabs(owner).unwrap();
+    unsafe { let _ = ShowWindow(owner, SW_SHOW); }
+    let scratch = tempfile::tempdir().unwrap();
+    let (fallback, _) = mpsc::channel();
+    FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
+    state.last_provider.set(ProviderId::OpenAiResponses);
+    state.model_preferences.borrow_mut().push(ModelPreferences {
+        provider: ProviderId::OpenAiResponses, model: MODEL.into(),
+        key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+    });
+    let policy = scratch.path().join("policy.json");
+    let destination = ModelSelection::openai(MODEL.into()).unwrap().destination();
+    std::fs::write(&policy, json!({"version":1,"rules":[{
+        "provider":"open_ai","model":MODEL,"destination":destination,"uploads":["prompt"]
+    }]}).to_string()).unwrap();
+
+    let mut editor = jueony_editor_native::open();
+    let at = TextPosition { paragraph: fixture::BODY, byte: 0 };
+    let blank = editor.create_document().unwrap();
+    let body = editor.paste_body(blank, at, at, "\n이웃 닻\n본문 증거").unwrap().version;
+    let first = editor.insert_table_with_width(body, at, 2, 2, PageLength(17001)).unwrap();
+    let anchor = (1..=8).map(|index| Paragraph { section: 0, index })
+        .find(|&p| editor.paragraph(first.version, p) == Ok("이웃 닻")).unwrap();
+    let second = editor.insert_table_with_width(first.version, TextPosition { paragraph: anchor, byte: 0 }, 1, 2, PageLength(14000)).unwrap();
+    let mut version = second.version;
+    for (table, row, column, value) in [(first.table, 0, 0, "한😀"), (first.table, 0, 1, "옆"),
+        (first.table, 1, 0, "아래"), (second.table, 0, 0, "이웃 표")]
+    {
+        version = editor.replace_cell_text(ReplaceCellText {
+            version, range: CellTextRange { paragraph: CellParagraph { table, row, column, paragraph: 0 }, bytes: 0..0 },
+            replacement: value,
+        }).unwrap().version;
+    }
+    let original = editor.encode_document(version, DocumentFormat::Hwp).unwrap();
+    let initial = editor.open_document(&original).unwrap();
+    let old_layout = editor.page_layout(initial, 0..1).unwrap();
+    let target = CellParagraph { table: first.table, row: 0, column: 0, paragraph: 0 };
+    assert_eq!(editor.subdivide_body_cell(initial, target, 2, 1), Err(jueony_editor_native::DocumentError::Unsupported));
+    let writable = editor.open_document(&original).unwrap();
+    let result = editor.subdivide_body_cell(writable, target, 1, columns);
+    assert!(result.is_ok(), "guarded engine rejected the proven HWP fixture: {result:?}");
+    let body_end = (1..=10).map(|index| Paragraph { section: 0, index })
+        .find(|&p| editor.paragraph(version, p) == Ok("본문 증거")).unwrap();
+    let multi = editor.insert_page_break(version, TextPosition { paragraph: body_end, byte: 0 }).unwrap().version;
+    let multi_bytes = editor.encode_document(multi, DocumentFormat::Hwp).unwrap();
+    let multi_opened = editor.open_document(&multi_bytes).unwrap();
+    assert_eq!(editor.page_layout(multi_opened, 0..1).unwrap().total_pages, 2);
+
+    let protected = editor.open_document(&fixture::protect_first_cell(&fixture::fixture(3500, false))).unwrap();
+    let protected_table = editor.tables(protected, fixture::BODY).unwrap()[0];
+    let protected_bytes = editor.encode_document(protected, DocumentFormat::Hwp).unwrap();
+    let (merged, merged_version, merged_cell) = crate::agent_review::split_primary_fixture();
+    let merged_bytes = merged.encode_document(merged_version, DocumentFormat::Hwp).unwrap();
+    let mut rejected = vec![
+        ("multi-page", multi_bytes, target, false),
+        ("protected-cell", protected_bytes, CellParagraph { table: protected_table, ..target }, false),
+        ("merged-cell", merged_bytes, merged_cell, true),
+    ];
+    if columns == 3 {
+        for (case, width) in [("narrow", 5001), ("would-clip", 9001)] {
+            let seed = editor.create_document().unwrap();
+            let table = editor.insert_table_with_width(seed, at, 2, 2, PageLength(width)).unwrap();
+            let cell = CellParagraph { table: table.table, ..target };
+            let set = editor.replace_cell_text(ReplaceCellText {
+                version: table.version, range: CellTextRange { paragraph: cell, bytes: 0..0 },
+                replacement: "한😀",
             }).unwrap().version;
+            rejected.push((case, editor.encode_document(set, DocumentFormat::Hwp).unwrap(), cell, false));
         }
-        let original = editor.encode_document(version, DocumentFormat::Hwp).unwrap();
-        let initial = editor.open_document(&original).unwrap();
-        let old_layout = editor.page_layout(initial, 0..1).unwrap();
-        let target = CellParagraph { table: first.table, row: 0, column: 0, paragraph: 0 };
-        assert_eq!(editor.subdivide_body_cell(initial, target, 1, 3), Err(jueony_editor_native::DocumentError::Unsupported));
-        let writable = editor.open_document(&original).unwrap();
-        let result = editor.subdivide_body_cell(writable, target, 1, 2);
-        assert!(result.is_ok(), "guarded engine rejected the proven HWP fixture: {result:?}");
-        let body_end = (1..=10).map(|index| Paragraph { section: 0, index })
-            .find(|&p| editor.paragraph(version, p) == Ok("본문 증거")).unwrap();
-        let multi = editor.insert_page_break(version, TextPosition { paragraph: body_end, byte: 0 }).unwrap().version;
-        let multi_bytes = editor.encode_document(multi, DocumentFormat::Hwp).unwrap();
-        let multi_opened = editor.open_document(&multi_bytes).unwrap();
-        assert_eq!(editor.page_layout(multi_opened, 0..1).unwrap().total_pages, 2);
-
-        let protected = editor.open_document(&fixture::protect_first_cell(&fixture::fixture(3500, false))).unwrap();
-        let protected_table = editor.tables(protected, fixture::BODY).unwrap()[0];
-        let protected_bytes = editor.encode_document(protected, DocumentFormat::Hwp).unwrap();
-        let (merged, merged_version, merged_cell) = crate::agent_review::split_primary_fixture();
-        let merged_bytes = merged.encode_document(merged_version, DocumentFormat::Hwp).unwrap();
-        for (case, bytes, cell, merged) in [
-            ("multi-page", multi_bytes, target, false),
-            ("protected-cell", protected_bytes, CellParagraph { table: protected_table, ..target }, false),
-            ("merged-cell", merged_bytes, merged_cell, true),
-        ] {
-            let path = scratch.path().join(format!("{case}.hwp"));
-            std::fs::write(&path, &bytes).unwrap();
-            assert!(state.create_document_tab(owner, Some(path.clone())));
-            if merged {
-                window_tabs_test::click_table_cell(&window, cell.row, cell.column, true);
-            } else {
-                window_tabs_test::click_owned_table_cell(&window, cell.table, cell.row, cell.column);
-            }
-            let v = state.preview.borrow().page_with_version().unwrap().0;
-            let code = editor.open_document(&bytes).unwrap();
-            assert_eq!(editor.subdivide_body_cell(code, cell, 1, 2), Err(jueony_editor_native::DocumentError::Unsupported), "{case}");
-            menu(owner, MenuCommand::ModelSubdivideWide);
-            assert!(!state.model_session.has_request());
-            menu(owner, MenuCommand::Undo);
-            assert_eq!(state.preview.borrow().page_with_version().unwrap().0, v);
-            assert_eq!(std::fs::read(path).unwrap(), bytes);
-            println!("{case}: refused; preserved original and Undo");
+    }
+    let command = if columns == 3 { MenuCommand::ModelSubdivideThirds } else { MenuCommand::ModelSubdivideWide };
+    for (case, bytes, cell, merged) in rejected {
+        let path = scratch.path().join(format!("{case}.hwp"));
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(state.create_document_tab(owner, Some(path.clone())));
+        if merged {
+            window_tabs_test::click_table_cell(&window, cell.row, cell.column, true);
+        } else {
+            window_tabs_test::click_owned_table_cell(&window, cell.table, cell.row, cell.column);
         }
-        for case in ["manual", "deny", "inject", "edit-cancel", "stale", "read-only", "apply"] {
-            let path = scratch.path().join(format!("{case}.hwp"));
-            std::fs::write(&path, &original).unwrap();
-            assert!(state.create_document_tab(owner, Some(path.clone())));
-            window_tabs_test::click_owned_table_cell(&window, first.table, 0, 0);
-            let stamp = || state.preview.borrow().page_with_version().unwrap().0;
-            let before = stamp();
-            let invoke = || menu(owner, MenuCommand::ModelSubdivideWide);
-            if case == "manual" {
-                for (value, accept) in [("1x3", true), ("1x2", false)] {
-                    assert!(with_grid_dimensions(owner, value, accept, || menu(owner, MenuCommand::SubdivideBodyCell)));
-                    assert_eq!(stamp(), before);
-                }
-                assert!(with_grid_dimensions(owner, "1x2", true, || menu(owner, MenuCommand::SubdivideBodyCell)));
-            } else if case == "deny" {
-                decline_network_review(owner, ProviderId::OpenAiResponses, MODEL, invoke);
-                assert_eq!(stamp(), before);
-                assert!(std::fs::read(path).unwrap() == original);
-                continue;
-            } else if case == "read-only" {
-                let saved = std::fs::metadata(&path).unwrap().permissions();
-                let mut flags = saved.clone();
-                flags.set_readonly(true);
-                std::fs::set_permissions(&path, flags).unwrap();
-                invoke();
+        let v = state.preview.borrow().page_with_version().unwrap().0;
+        let code = editor.open_document(&bytes).unwrap();
+        let serialized = editor.encode_document(code, DocumentFormat::Hwp).unwrap();
+        assert_eq!(editor.subdivide_body_cell(code, cell, 1, columns), Err(jueony_editor_native::DocumentError::Unsupported), "{case}");
+        assert!(matches!(editor.undo(code), Err(jueony_editor_native::DocumentError::HistoryUnavailable)));
+        assert_eq!(editor.encode_document(code, DocumentFormat::Hwp).unwrap(), serialized);
+        menu(owner, command);
+        assert!(!state.model_session.has_request());
+        menu(owner, MenuCommand::Undo);
+        assert_eq!(state.preview.borrow().page_with_version().unwrap().0, v);
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+        println!("{case}: refused; preserved original and Undo");
+    }
+    for case in ["manual", "deny", "inject", "edit-cancel", "stale", "read-only", "apply"] {
+        let path = scratch.path().join(format!("{case}.hwp"));
+        std::fs::write(&path, &original).unwrap();
+        assert!(state.create_document_tab(owner, Some(path.clone())));
+        window_tabs_test::click_owned_table_cell(&window, first.table, 0, 0);
+        let stamp = || state.preview.borrow().page_with_version().unwrap().0;
+        let before = stamp();
+        let invoke = || menu(owner, command);
+        let dimensions = format!("1x{columns}");
+        if case == "manual" {
+            for unsupported in [MenuCommand::ModelSubdivideVerticalThirds, MenuCommand::ModelSubdivideBoundedGrid] {
+                menu(owner, unsupported);
                 assert!(!state.model_session.has_request());
                 assert_eq!(stamp(), before);
-                std::fs::set_permissions(&path, saved).unwrap();
-                assert!(std::fs::read(path).unwrap() == original);
-                continue;
+            }
+            for (value, accept) in [("2x1", true), (dimensions.as_str(), false)] {
+                assert!(with_grid_dimensions(owner, value, accept, || menu(owner, MenuCommand::SubdivideBodyCell)));
+                assert_eq!(stamp(), before);
+            }
+            assert!(with_grid_dimensions(owner, &dimensions, true, || menu(owner, MenuCommand::SubdivideBodyCell)));
+        } else if case == "deny" {
+            decline_network_review(owner, ProviderId::OpenAiResponses, MODEL, invoke);
+            assert_eq!(stamp(), before);
+            assert!(std::fs::read(path).unwrap() == original);
+            continue;
+        } else if case == "read-only" {
+            let saved = std::fs::metadata(&path).unwrap().permissions();
+            let mut flags = saved.clone();
+            flags.set_readonly(true);
+            std::fs::set_permissions(&path, flags).unwrap();
+            invoke();
+            assert!(!state.model_session.has_request());
+            assert_eq!(stamp(), before);
+            std::fs::set_permissions(&path, saved).unwrap();
+            assert!(std::fs::read(path).unwrap() == original);
+            continue;
+        } else {
+            let args = if case == "inject" { json!({"slot":0,"columns":4}) } else { json!({"slot":0}) };
+            let call = json!({"type":"function_call","status":"completed","call_id":"hwp_split","name":TOOL,"arguments":args.to_string()});
+            let payload = serde_json::to_vec(&json!({"status":"completed","output":[call]})).unwrap();
+            let (release, gate) = mpsc::channel();
+            let (port, wire, server) = openai_server_with_response_gate(payload, false, Some(gate));
+            OPENAI_WIRE.set(Some(port));
+            set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
+            with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None, invoke);
+            set_institutional_policy_fixture(None);
+            assert!(state.model_session.has_request());
+            let sent: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
+            assert_eq!(sent["input"], PROMPT);
+            assert_eq!(sent["tools"][0]["parameters"], json!({
+                "type":"object","properties":{"slot":{"type":"integer","enum":[0]}},"required":["slot"],"additionalProperties":false
+            }));
+            release.send(()).unwrap();
+            server.join().unwrap();
+            wait_for_worker(state);
+            let worker = state.model_session.test_worker().unwrap().id;
+            if case == "inject" {
+                unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
+                assert_eq!(state.preview.borrow().notice(), Some(ModelFailure::InvalidResponse.to_string().as_str()));
             } else {
-                let args = if case == "inject" { json!({"slot":0,"columns":3}) } else { json!({"slot":0}) };
-                let call = json!({"type":"function_call","status":"completed","call_id":"hwp_split","name":TOOL,"arguments":args.to_string()});
-                let payload = serde_json::to_vec(&json!({"status":"completed","output":[call]})).unwrap();
-                let (release, gate) = mpsc::channel();
-                let (port, wire, server) = openai_server_with_response_gate(payload, false, Some(gate));
-                OPENAI_WIRE.set(Some(port));
-                set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
-                with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None, invoke);
-                set_institutional_policy_fixture(None);
-                assert!(state.model_session.has_request());
-                let sent: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
-                assert_eq!(sent["input"], PROMPT);
-                assert_eq!(sent["tools"][0]["parameters"], json!({
-                    "type":"object","properties":{"slot":{"type":"integer","enum":[0]}},"required":["slot"],"additionalProperties":false
-                }));
-                release.send(()).unwrap();
-                server.join().unwrap();
-                wait_for_worker(state);
-                let worker = state.model_session.test_worker().unwrap().id;
-                if case == "inject" {
-                    unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
-                    assert_eq!(state.preview.borrow().notice(), Some(ModelFailure::InvalidResponse.to_string().as_str()));
-                } else {
-                    let accept = case != "edit-cancel";
-                    REVIEW_ACTION.set(Some((accept, Instant::now() + Duration::from_secs(5))));
-                    assert_ne!(unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) }, 0);
-                    unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
-                    unsafe { let _ = KillTimer(Some(owner), 127); }
-                    assert!(REVIEW_ACTION.take().is_none());
-                    let [_, _, description] = OBSERVED.take().unwrap();
-                    assert!(description.contains("1행 × 2열"));
-                    let mut message = MSG::default();
-                    let queued = unsafe { PeekMessageW(&mut message, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
-                    assert_eq!(queued, accept);
-                    if case == "stale" { window_tabs_test::click_owned_table_cell(&window, first.table, 0, 1); }
-                    if queued { unsafe { DispatchMessageW(&message); } }
+                let accept = case != "edit-cancel";
+                REVIEW_ACTION.set(Some((accept, Instant::now() + Duration::from_secs(5))));
+                assert_ne!(unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) }, 0);
+                unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
+                unsafe { let _ = KillTimer(Some(owner), 127); }
+                assert!(REVIEW_ACTION.take().is_none());
+                let [_, _, description] = OBSERVED.take().unwrap();
+                assert!(description.contains(&format!("1행 × {columns}열")));
+                let mut message = MSG::default();
+                let queued = unsafe { PeekMessageW(&mut message, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
+                assert_eq!(queued, accept);
+                if case == "stale" { window_tabs_test::click_owned_table_cell(&window, first.table, 0, 1); }
+                if queued { unsafe { DispatchMessageW(&message); } }
+            }
+        }
+
+        if matches!(case, "manual" | "apply") {
+            assert_eq!(stamp().revision, before.revision + 1, "{case}: {:?}", state.preview.borrow().notice());
+            let saved = scratch.path().join(format!("{case}-result.hwp"));
+            state.preview.borrow_mut().save_new_file(saved.clone()).unwrap();
+            let data = std::fs::read(&saved).unwrap();
+            assert_eq!(&data[..8], &[0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1]);
+            let after = editor.open_file(saved).unwrap();
+            let layout = editor.page_layout(after, 0..1).unwrap();
+            assert_eq!(layout.total_pages, 1);
+            assert_eq!(layout.pages[0].tables, old_layout.pages[0].tables);
+            assert_eq!(editor.cell_paragraph(after, target), Ok("한😀"));
+            let old_cell = old_layout.pages[0].table_cells.iter()
+                .find(|cell| (cell.table, cell.row, cell.column) == (first.table, 0, 0)).unwrap();
+            let units = |value: f64| (value * 75.0).round() as i64;
+            let width = units(old_cell.bounds.width);
+            for column in 0..columns {
+                let part = layout.pages[0].table_cells.iter()
+                    .find(|cell| (cell.table, cell.row, cell.column) == (first.table, 0, column)).unwrap();
+                assert_eq!(units(part.bounds.width), width / i64::from(columns)
+                    + if column == 0 { width % i64::from(columns) } else { 0 });
+                assert_eq!(part.bounds.height, old_cell.bounds.height);
+                if column != 0 {
+                    assert_eq!(editor.cell_paragraph(after, CellParagraph { column, ..target }), Ok(""));
                 }
             }
-
-            if matches!(case, "manual" | "apply") {
-                assert_eq!(stamp().revision, before.revision + 1, "{case}: {:?}", state.preview.borrow().notice());
-                let saved = scratch.path().join(format!("{case}-result.hwp"));
-                state.preview.borrow_mut().save_new_file(saved.clone()).unwrap();
-                let data = std::fs::read(&saved).unwrap();
-                assert_eq!(&data[..8], &[0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1]);
-                let after = editor.open_file(saved).unwrap();
-                let layout = editor.page_layout(after, 0..1).unwrap();
-                assert_eq!(layout.total_pages, 1);
-                assert_eq!(layout.pages[0].tables, old_layout.pages[0].tables);
-                assert_eq!(editor.cell_paragraph(after, target), Ok("한😀"));
-                assert_eq!(editor.cell_paragraph(after, CellParagraph { column: 1, ..target }), Ok(""));
-                assert_eq!(editor.cell_paragraph(after, CellParagraph { column: 2, ..target }), Ok("옆"));
-                assert_eq!(editor.cell_paragraph(after, CellParagraph { table: second.table, ..target }), Ok("이웃 표"));
-                menu(owner, MenuCommand::Undo);
-                let output = scratch.path().join(format!("{case}-undo.hwp"));
-                state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
-                let restored = editor.open_file(output).unwrap();
-                assert_eq!(editor.page_layout(restored, 0..1).unwrap(), old_layout);
-            } else {
-                assert_eq!(stamp(), before, "{case}: {:?}", state.preview.borrow().notice());
-            }
-            let before_undo = stamp();
+            assert_eq!(editor.cell_paragraph(after, CellParagraph { column: columns, ..target }), Ok("옆"));
+            assert_eq!(editor.cell_paragraph(after, CellParagraph { table: second.table, ..target }), Ok("이웃 표"));
             menu(owner, MenuCommand::Undo);
-            assert_eq!(stamp(), before_undo);
-            assert!(std::fs::read(path).unwrap() == original);
-            println!("{case}: passed");
+            let output = scratch.path().join(format!("{case}-undo.hwp"));
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let restored = editor.open_file(output).unwrap();
+            assert_eq!(editor.page_layout(restored, 0..1).unwrap(), old_layout);
+        } else {
+            assert_eq!(stamp(), before, "{case}: {:?}", state.preview.borrow().notice());
         }
-        FIXTURE.take();
-    });
+        let before_undo = stamp();
+        menu(owner, MenuCommand::Undo);
+        assert_eq!(stamp(), before_undo);
+        assert!(std::fs::read(path).unwrap() == original);
+        println!("{case}: passed");
+    }
+    FIXTURE.take();
 }

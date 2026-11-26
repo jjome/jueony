@@ -38,13 +38,6 @@ impl SubdivisionTarget {
         Self::capture_dimensions(editor, target, page, rows, columns, None)
     }
 
-    pub(crate) fn capture_hwp_1x2(
-        editor: &Jueony, target: (DocumentVersion, CellTextPosition), page: u32, scope: SubdivisionScope,
-    ) -> Result<Self, AgentEditError> {
-        let selection = SubdivisionSelection::capture_in_format(editor, target, page, Some(scope), DocumentFormat::Hwp)?;
-        Ok(Self { selection, rows: 1, columns: 2 })
-    }
-
     pub(crate) fn format(&self) -> DocumentFormat { self.selection.format }
 
     pub(crate) fn capture_thirds(
@@ -115,7 +108,7 @@ impl SubdivisionSelection {
         Self::capture_in_format(editor, target, page, scope, DocumentFormat::Hwpx)
     }
 
-    fn capture_in_format(
+    pub(crate) fn capture_in_format(
         editor: &Jueony, target: (DocumentVersion, CellTextPosition), page: u32,
         scope: Option<SubdivisionScope>, format: DocumentFormat,
     ) -> Result<Self, AgentEditError> {
@@ -138,8 +131,15 @@ impl SubdivisionSelection {
         Ok(())
     }
 
+    pub(crate) fn hwp_horizontal(self, columns: u16) -> Result<SubdivisionTarget, AgentEditError> {
+        if self.format != DocumentFormat::Hwp || self.scope.is_none() || !matches!(columns, 2 | 3) {
+            return Err(AgentEditError::InvalidRange);
+        }
+        Ok(SubdivisionTarget { selection: self, rows: 1, columns })
+    }
+
     pub(crate) fn bounded_grid(self, rows: u16, columns: u16) -> Result<SubdivisionTarget, AgentEditError> {
-        if self.scope.is_none() || !matches!((rows, columns), (2, 3) | (3, 2 | 3)) {
+        if self.format != DocumentFormat::Hwpx || self.scope.is_none() || !matches!((rows, columns), (2, 3) | (3, 2 | 3)) {
             return Err(AgentEditError::InvalidRange);
         }
         Ok(SubdivisionTarget { selection: self, rows, columns })

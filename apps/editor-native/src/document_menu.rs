@@ -515,7 +515,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ModelBodyDraft, w!("OpenAI 새 문서 본문 초안…")),
         (MenuCommand::ModelReadSuggestion, w!("OpenAI 선택 본문 읽기 제안…")),
         (MenuCommand::ModelLayoutAudit, w!("OpenAI 현재 쪽 표 넘침 읽기 제안…")),
-        (MenuCommand::ModelSubdivideThirds, w!("OpenAI HWPX 셀 가로 3등분 제안…")),
+        (MenuCommand::ModelSubdivideThirds, w!("OpenAI HWP/HWPX 셀 가로 3등분 제안…")),
         (MenuCommand::ModelSubdivideVerticalThirds, w!("OpenAI HWPX 셀 세로 3등분 제안…")),
         (MenuCommand::ModelSubdivideBoundedGrid, w!("OpenAI HWPX 셀 행·열 지정 분할 제안…")),
         (MenuCommand::ModelSubdivideWide, w!("OpenAI 비병합 셀 1×2 분할 제안…")),

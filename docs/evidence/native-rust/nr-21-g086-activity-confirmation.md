@@ -11,3 +11,17 @@
 3. 조율된 단일 Win32 링크 후 `native_agent_candidate_menu_bounded_calls`를 폐기 프로필의 비활성 데스크톱에서 실행한다. 실제 완료/적용 핸들러와 파일 저장 포트는 실행하며, 별도 기록 확인 답변은 합성 콜백으로 주입한다. 완료·취소·부분 실패 재열기, 기록 거절, 이전 업무로 돌아온 뒤 stale 승인, 진행·오래된 대상·중복 메시지 무기록을 확인한다. 확인창 제목·포커스·기본 거절 버튼의 실제 HWND 검수는 별도다.
 
 현재는 소스 검토와 `git diff --check`만 수행했다. #17 메모리 게이트에 따라 새 rustc, 링크, 런타임을 시작하지 않았다. 실제 모델·사용자 프로필을 사용하지 않았다. 공유 접점은 `window.rs`, `window_agent_review.rs`, `agent_edit_controller.rs`, 업무 저장 포트의 기존 승인 타입이다.
+
+## 고정 후보 a9e333fdc의 독립 파일 검증
+
+#09 R14 종료를 확인하고 경쟁 rustc·Cargo·링커가 모두 종료될 때까지 기다렸다. 기존 256패치 래퍼·의존성 캐시와 폐기 프로필에서 라이브러리와 `native_g086_activity_store`만 순차 컴파일했다. 링크와 테스트는 각 한 스레드로 실행했다. 정확한 소스는 `a9e333fdcea9c7ca6f7fb5971fd6eddcdb2edd29`이다.
+
+```powershell
+$env:CARGO_BUILD_JOBS = '1'
+$env:RAYON_NUM_THREADS = '1'
+pwsh -File build/activity-store/recheck.ps1
+```
+
+Windows에서 2건 통과, 실패 0건, 0.11초. `g086_activity_restart_and_single_write`는 스키마 1 읽기, 취소 검토 무쓰기, 스키마 2의 취소·부분 실패·완료 레코드 재열기, 허용 필드 및 원래 채팅 메시지 보존, 중복 단회를 확인했다. `g086_activity_rejects_busy_replaced_and_stale_context`는 잠금·동일 바이트 파일 교체·다른 업무·업무 왕복에서 거절과 파일 바이트 보존을 확인했다. 업무 왕복 전 캡처한 실행 범위로는 별도 검토 객체도 발급되지 않았다.
+
+원시 로그 `build/activity-store/run-a9e333fdc.log` SHA-256 `3F3B912948F32099E2A576D59F8330D92BD0459EBDED778954793E9416E38EC4`. `activity-store.exe` SHA-256 `35B863FB272D4F5BCAABAA62844D6F3B7671BAAA4E7DCB8A5045F8D585FE5EB1`. 창 타입·GUI·모델 표적은 이 실행에서 다루지 않았다.

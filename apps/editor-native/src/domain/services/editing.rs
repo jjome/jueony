@@ -1095,6 +1095,24 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.adjacent_body_note(&document.document, from, forward)
     }
 
+    pub(crate) fn page_direct_footnote_style_alignment(
+        &self, document: &EngineDocument<E>, page: u32, id: u8,
+    ) -> Result<crate::note_editing::FootnoteStyleAlignment, DocumentError> {
+        self.engine.page_direct_footnote_style_alignment(&document.document, page, id)
+    }
+
+    pub(crate) fn set_direct_footnote_style_alignment(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, target: crate::note_editing::FootnoteStyleAlignment,
+        value: crate::ParagraphAlignment,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.set_direct_footnote_style_alignment(document, target, value).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn body_note_return_position(
         &self, document: &EngineDocument<E>, address: crate::note_editing::BodyNoteAddress,
     ) -> Result<TextPosition, DocumentError> {

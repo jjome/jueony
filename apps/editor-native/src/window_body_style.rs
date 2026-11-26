@@ -317,7 +317,12 @@ impl WindowState {
     }
 
     pub(super) fn change_style_definition_alignment(&self, hwnd: HWND) {
-        use jueony_editor_native::ParagraphAlignment::{Center, Left, Right};
+        use jueony_editor_native::{DocumentError, ParagraphAlignment::{Center, Left, Right}};
+        enum Owner {
+            Body,
+            Header(crate::preview::HeaderFooterSelection),
+            Footnote(u32, jueony_editor_native::note_editing::FootnoteStyleAlignment),
+        }
 
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
@@ -336,18 +341,22 @@ impl WindowState {
                 .map_err(|_| "문단 스타일 메뉴를 열 수 없습니다.")? else { return Ok(None) };
             let name = &styles.iter().find(|(candidate, _)| *candidate == id)
                 .ok_or("선택한 문단 스타일을 찾을 수 없습니다.")?.1;
-            let (shape, current, header) = {
+            let (shape, current, owner) = {
                 let preview = self.preview.borrow();
                 if !self.formatting_target_matches(&preview, &scope) {
                     return Err("서식을 열었을 때의 대상이 변경되었습니다.");
                 }
                 match preview.plain_body_style_alignment(version, id) {
-                    Ok((shape, current)) => (shape, current, None),
-                    Err(jueony_editor_native::DocumentError::Unsupported) => {
-                        let (shape, current, header) = preview.header_style_alignment(version, id)
-                            .map_err(|_| "이 문단 스타일의 정의를 변경할 수 없습니다.")?;
-                        (shape, current, Some(header))
-                    }
+                    Ok((shape, current)) => (shape, current, Owner::Body),
+                    Err(DocumentError::Unsupported) => match preview.header_style_alignment(version, id) {
+                        Ok((shape, current, header)) => (shape, current, Owner::Header(header)),
+                        Err(DocumentError::Unsupported) => {
+                            let (page, footnote) = preview.footnote_style_alignment(version, id)
+                                .map_err(|_| "이 문단 스타일의 정의를 변경할 수 없습니다.")?;
+                            (footnote.shape, footnote.alignment, Owner::Footnote(page, footnote))
+                        }
+                        Err(_) => return Err("이 문단 스타일의 정의를 변경할 수 없습니다."),
+                    },
                     Err(_) => return Err("이 문단 스타일의 정의를 변경할 수 없습니다."),
                 }
             };
@@ -363,16 +372,20 @@ impl WindowState {
             if alignment == current {
                 return Ok(None);
             }
-            let owner = if header.is_some() { "1구역 홀수 쪽 머리말 · " } else { "" };
-            let label = |alignment| format!("{owner}{name} (#{id}) · {}", style_alignment_label(alignment));
+            let scope_label = match &owner {
+                Owner::Body => String::new(),
+                Owner::Header(_) => "1구역 홀수 쪽 머리말 · ".to_owned(),
+                Owner::Footnote(page, note) => format!("{}쪽 본문 {}문단 각주 · ", page + 1, note.address.anchor.index + 1),
+            };
+            let label = |alignment| format!("{scope_label}{name} (#{id}) · {}", style_alignment_label(alignment));
             let approved = crate::model_dialog::confirm_style_alignment(hwnd, &label(current), &label(alignment))
                 .map_err(|_| "정렬 변경 확인 창을 열 수 없습니다.")?;
-            Ok(approved.then_some((version, id, shape, alignment, header)))
+            Ok(approved.then_some((version, id, shape, alignment, owner)))
         };
         self.file_prompt.set(true);
         let chosen = open();
         self.file_prompt.set(false);
-        let (version, id, shape, alignment, header) = match chosen {
+        let (version, id, shape, alignment, owner) = match chosen {
             Ok(Some(edit)) => edit,
             Ok(None) => return,
             Err(message) => return self.set_notice(hwnd, message),
@@ -381,9 +394,10 @@ impl WindowState {
             return;
         }
         self.run_formatting_edit(hwnd, scope, |preview| {
-            let edited = match header {
-                Some(header) => preview.set_header_style_alignment(version, header, id, shape, alignment),
-                None => preview.set_plain_body_style_alignment(version, id, shape, alignment),
+            let edited = match owner {
+                Owner::Body => preview.set_plain_body_style_alignment(version, id, shape, alignment),
+                Owner::Header(header) => preview.set_header_style_alignment(version, header, id, shape, alignment),
+                Owner::Footnote(page, footnote) => preview.set_footnote_style_alignment(version, page, footnote, alignment),
             };
             match edited {
                 Ok(true) => preview.show_notice("문단 스타일 정의의 정렬을 변경했습니다."),

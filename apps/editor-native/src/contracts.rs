@@ -95,6 +95,18 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn page_direct_footnote_style_alignment(
+        &self, _: &Self::Document, _: u32, _: u8,
+    ) -> Result<crate::note_editing::FootnoteStyleAlignment, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_direct_footnote_style_alignment(
+        &self, _: &mut Self::Document, _: crate::note_editing::FootnoteStyleAlignment, _: ParagraphAlignment,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn body_note_return_position(&self, _document: &Self::Document, _address: BodyNoteAddress) -> Result<TextPosition, DocumentError> {
         Err(DocumentError::Unsupported)
     }

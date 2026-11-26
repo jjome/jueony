@@ -1452,6 +1452,13 @@ impl Document {
         self.inner.adjacent_body_note(from, forward)
     }
 
+    /// Resolves the current page's uniquely rendered direct footnote and inherited style.
+    pub fn page_direct_footnote_style_alignment(
+        &self, page: u32, id: u8,
+    ) -> Result<(BodyNoteAddress, TextPosition, u16, ParagraphAlignment), EditDocumentError> {
+        self.inner.page_direct_footnote_style_alignment(page, id)
+    }
+
     /// Reads the inherited shape and alignment of one reviewed direct body footnote.
     pub fn direct_footnote_style_alignment(
         &self, address: BodyNoteAddress, marker: TextPosition, id: u8,

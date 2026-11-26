@@ -16,6 +16,15 @@ use super::{
 use crate::{AppliedBodyNoteEdit, BodyNoteAddress, BodyNoteError, BodyNoteKind, BodyParagraph, EditDocumentError, TextPosition};
 
 impl EngineDocument {
+    pub(crate) fn page_direct_footnote_style_alignment(
+        &self, page: u32, id: u8,
+    ) -> Result<(BodyNoteAddress, TextPosition, u16, crate::ParagraphAlignment), EditDocumentError> {
+        let address = direct_footnote_on_page(&self.core, page)?;
+        let marker = self.body_note_return_position(address).map_err(|_| UNSUPPORTED)?;
+        let (shape, alignment) = self.direct_footnote_style_alignment(address, marker, id)?;
+        Ok((address, marker, shape, alignment))
+    }
+
     pub(crate) fn direct_footnote_style_alignment(
         &self, address: BodyNoteAddress, marker: TextPosition, id: u8,
     ) -> Result<(u16, crate::ParagraphAlignment), EditDocumentError> {
@@ -312,21 +321,29 @@ impl EngineDocument {
 
 const UNSUPPORTED: EditDocumentError = EditDocumentError::UnsupportedContent;
 
+fn direct_footnote_on_page(core: &DocumentCore, page: u32) -> Result<BodyNoteAddress, EditDocumentError> {
+    if page != 0 || core.page_count() != 1 || core.get_page_footnote_info_native(page, 1).is_ok() {
+        return Err(UNSUPPORTED);
+    }
+    let raw = core.get_page_footnote_info_native(page, 0).map_err(|_| UNSUPPORTED)?;
+    let owner: serde_json::Value = serde_json::from_str(&raw).map_err(|_| UNSUPPORTED)?;
+    if owner["sourceType"].as_str() != Some("body") { return Err(UNSUPPORTED); }
+    let index = |field: &str| owner[field].as_u64()
+        .and_then(|value| usize::try_from(value).ok()).ok_or(UNSUPPORTED);
+    Ok(BodyNoteAddress {
+        anchor: BodyParagraph { section: index("sectionIdx")?, paragraph: index("paraIdx")? },
+        control: index("controlIdx")?,
+        paragraph: 0,
+        kind: BodyNoteKind::Footnote,
+    })
+}
+
 fn footnote_alignment_layout(
     document: &EngineDocument, address: BodyNoteAddress,
 ) -> Result<(crate::Page, Vec<crate::PageTextRun>), EditDocumentError> {
     use ::rhwp::renderer::render_tree::RenderNodeType;
     let core = &document.core;
-    if core.page_count() != 1 || core.get_page_footnote_info_native(0, 1).is_ok() { return Err(UNSUPPORTED); }
-    let raw = core.get_page_footnote_info_native(0, 0).map_err(|_| UNSUPPORTED)?;
-    let owner: serde_json::Value = serde_json::from_str(&raw).map_err(|_| UNSUPPORTED)?;
-    if owner["sourceType"].as_str() != Some("body")
-        || owner["sectionIdx"].as_u64() != Some(address.anchor.section as u64)
-        || owner["paraIdx"].as_u64() != Some(address.anchor.paragraph as u64)
-        || owner["controlIdx"].as_u64() != Some(address.control as u64)
-    {
-        return Err(UNSUPPORTED);
-    }
+    if direct_footnote_on_page(core, 0)? != address { return Err(UNSUPPORTED); }
     let tree = core.build_page_render_tree(0).map_err(|_| UNSUPPORTED)?;
     let mut areas = tree.root.children.iter().filter(|node| matches!(node.node_type, RenderNodeType::FootnoteArea));
     let area = areas.next().ok_or(UNSUPPORTED)?;
@@ -413,9 +430,20 @@ mod tests {
         exercise_direct_footnote_style_alignment(DocumentFormat::Hwpx);
     }
 
-    fn exercise_direct_footnote_style_alignment(format: DocumentFormat) {
-        use ::rhwp::model::{paragraph::{CharShapeRef, LineSeg}, raw_provenance::record_digest};
-        use crate::ParagraphAlignment::{Center, Left};
+    #[test]
+    #[ignore = "requires an isolated fixture directory"]
+    fn g039_export_direct_footnote_style_fixtures() {
+        use std::io::Write;
+        let directory = std::path::PathBuf::from(std::env::var_os("JUEONY_G039_SYNTHETIC_FIXTURES").unwrap());
+        let (seed, _, _, _, _, _) = direct_footnote_style_fixture();
+        for (format, name) in [(DocumentFormat::Hwp, "footnote.hwp"), (DocumentFormat::Hwpx, "footnote.hwpx")] {
+            std::fs::File::create_new(directory.join(name)).unwrap()
+                .write_all(&seed.encode(format).unwrap()).unwrap();
+        }
+    }
+
+    fn direct_footnote_style_fixture() -> (crate::Document, BodyNoteAddress, TextPosition, u8, u8, (u16, u16)) {
+        use ::rhwp::model::paragraph::{CharShapeRef, LineSeg};
 
         let mut seed = new_document(NewDocument::default()).unwrap();
         let anchor = BodyParagraph { section: 0, paragraph: 0 };
@@ -443,10 +471,21 @@ mod tests {
         owner.paragraphs[0] = target;
         section.raw_stream = None;
         let seed = open_document(&seed.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        (seed, note, marker, style, other, (shape, inherited_char))
+    }
+
+    fn exercise_direct_footnote_style_alignment(format: DocumentFormat) {
+        use ::rhwp::model::raw_provenance::record_digest;
+        use crate::ParagraphAlignment::{Center, Left};
+        let (seed, note, marker, style, other, (shape, inherited_char)) = direct_footnote_style_fixture();
+        let anchor = note.anchor;
         let mut document = open_document(&seed.encode(format).unwrap()).unwrap();
         let before = document.encode(format).unwrap();
         let mut expected_note = note_paragraph(&document.inner.core, note).unwrap().clone();
         let (expected_shape, initial) = document.direct_footnote_style_alignment(note, marker, style).unwrap();
+        assert_eq!(document.page_direct_footnote_style_alignment(0, style),
+            Ok((note, marker, expected_shape, initial)));
+        assert_eq!(document.page_direct_footnote_style_alignment(1, style), Err(UNSUPPORTED));
         let requested = if initial == Center { Left } else { Center };
         assert_eq!(document.set_direct_footnote_style_alignment(note, TextPosition { byte: 0, ..marker },
             style, expected_shape, requested), Err(UNSUPPORTED));

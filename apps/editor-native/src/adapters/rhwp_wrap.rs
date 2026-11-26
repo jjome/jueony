@@ -1864,6 +1864,31 @@ impl DocumentEngine for RhwpWrap {
         }))
     }
 
+    fn page_direct_footnote_style_alignment(
+        &self, document: &Document, page: u32, style: u8,
+    ) -> Result<crate::note_editing::FootnoteStyleAlignment, DocumentError> {
+        let (address, marker, shape, alignment) = document.page_direct_footnote_style_alignment(page, style)
+            .map_err(edit_error)?;
+        Ok(crate::note_editing::FootnoteStyleAlignment {
+            address: BodyNoteAddress {
+                anchor: Paragraph { section: address.anchor.section, index: address.anchor.paragraph },
+                control: address.control,
+                paragraph: address.paragraph,
+                kind: BodyNoteKind::Footnote,
+            },
+            marker: app_position(marker),
+            style, shape,
+            alignment: app_paragraph_alignment(alignment),
+        })
+    }
+
+    fn set_direct_footnote_style_alignment(
+        &self, document: &mut Document, target: crate::note_editing::FootnoteStyleAlignment, value: ParagraphAlignment,
+    ) -> Result<bool, DocumentError> {
+        document.set_direct_footnote_style_alignment(engine_note(target.address), engine_position(target.marker),
+            target.style, target.shape, engine_paragraph_alignment(value)).map_err(edit_error)
+    }
+
     fn body_note_return_position(&self, document: &Document, address: BodyNoteAddress) -> Result<TextPosition, DocumentError> {
         let position = document.body_note_return_position(engine_note(address)).map_err(note_error)?;
         Ok(TextPosition { paragraph: address.anchor, byte: position.byte })

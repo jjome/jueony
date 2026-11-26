@@ -1341,6 +1341,18 @@ impl Jueony {
         self.host.adjacent_body_note(version, from, forward)
     }
 
+    pub fn page_direct_footnote_style_alignment(
+        &self, version: DocumentVersion, page: u32, id: u8,
+    ) -> Result<crate::note_editing::FootnoteStyleAlignment, DocumentError> {
+        self.host.page_direct_footnote_style_alignment(version, page, id)
+    }
+
+    pub fn set_direct_footnote_style_alignment(
+        &mut self, version: DocumentVersion, target: crate::note_editing::FootnoteStyleAlignment, value: crate::ParagraphAlignment,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_direct_footnote_style_alignment(version, target, value)
+    }
+
     pub fn body_note_return_position(
         &self, version: DocumentVersion, address: crate::note_editing::BodyNoteAddress,
     ) -> Result<TextPosition, DocumentError> {

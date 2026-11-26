@@ -16,6 +16,15 @@ pub struct BodyNoteAddress {
     pub kind: BodyNoteKind,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FootnoteStyleAlignment {
+    pub address: BodyNoteAddress,
+    pub marker: TextPosition,
+    pub style: u8,
+    pub shape: u16,
+    pub alignment: crate::ParagraphAlignment,
+}
+
 pub struct ReplaceBodyNoteText<'a> {
     pub version: DocumentVersion,
     pub address: BodyNoteAddress,

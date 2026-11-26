@@ -32,6 +32,7 @@ enum Answer {
     SwitchTab,
     ChangeRevision,
     ChangeHeaderRevision { style: u8, alignment: ParagraphAlignment },
+    ChangeFootnoteRevision { style: u8, alignment: ParagraphAlignment },
 }
 
 #[derive(Clone, Copy)]
@@ -109,6 +110,13 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
             preview.set_header_style_alignment(version, target, style, shape, alignment) == Ok(true)
                 && preview.page_with_version().is_some_and(|(current, _)| current.revision == version.revision + 1)
         }
+        Answer::ChangeFootnoteRevision { style, alignment } => {
+            let mut preview = state.preview.borrow_mut();
+            let Some((version, _)) = preview.page_with_version() else { return false };
+            let Ok((page, target)) = preview.footnote_style_alignment(version, style) else { return false };
+            preview.set_footnote_style_alignment(version, page, target, alignment) == Ok(true)
+                && preview.page_with_version().is_some_and(|(current, _)| current.revision == version.revision + 1)
+        }
         _ => true,
     });
     test.phase = 3;
@@ -135,32 +143,53 @@ fn review(hwnd: HWND, answer: Answer, rows_from_end: usize, before: &str, after:
 #[test]
 #[ignore = "requires generated stored-row fixtures and a separate isolated Win32 process"]
 fn g039_native_style_alignment_hwp() {
-    on_test_desktop("G039StyleAlignmentHwp", |desktop| exercise(desktop, "hwp", DocumentFormat::Hwp, false));
+    on_test_desktop("G039StyleAlignmentHwp", |desktop| exercise(desktop, "hwp", DocumentFormat::Hwp, Fixture::Body));
 }
 
 #[test]
 #[ignore = "requires generated stored-row fixtures and a separate isolated Win32 process"]
 fn g039_native_style_alignment_hwpx() {
-    on_test_desktop("G039StyleAlignmentHwpx", |desktop| exercise(desktop, "hwpx", DocumentFormat::Hwpx, false));
+    on_test_desktop("G039StyleAlignmentHwpx", |desktop| exercise(desktop, "hwpx", DocumentFormat::Hwpx, Fixture::Body));
 }
 
 #[test]
 #[ignore = "requires generated header fixtures and a separate isolated Win32 process"]
 fn g039_native_header_style_alignment_hwp() {
-    on_test_desktop("G039HeaderHwp", |desktop| exercise(desktop, "hwp", DocumentFormat::Hwp, true));
+    on_test_desktop("G039HeaderHwp", |desktop| exercise(desktop, "hwp", DocumentFormat::Hwp, Fixture::Header));
 }
 
 #[test]
 #[ignore = "requires generated header fixtures and a separate isolated Win32 process"]
 fn g039_native_header_style_alignment_hwpx() {
-    on_test_desktop("G039HeaderHwpx", |desktop| exercise(desktop, "hwpx", DocumentFormat::Hwpx, true));
+    on_test_desktop("G039HeaderHwpx", |desktop| exercise(desktop, "hwpx", DocumentFormat::Hwpx, Fixture::Header));
 }
 
-fn exercise(desktop: usize, extension: &str, format: DocumentFormat, header: bool) {
+#[test]
+#[ignore = "requires generated footnote fixtures and a separate isolated Win32 process"]
+fn g039_native_footnote_style_alignment_hwp() {
+    on_test_desktop("G039FootnoteHwp", |desktop| exercise(desktop, "hwp", DocumentFormat::Hwp, Fixture::Footnote));
+}
+
+#[test]
+#[ignore = "requires generated footnote fixtures and a separate isolated Win32 process"]
+fn g039_native_footnote_style_alignment_hwpx() {
+    on_test_desktop("G039FootnoteHwpx", |desktop| exercise(desktop, "hwpx", DocumentFormat::Hwpx, Fixture::Footnote));
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fixture { Body, Header, Footnote }
+
+fn exercise(desktop: usize, extension: &str, format: DocumentFormat, story: Fixture) {
+    let header = story == Fixture::Header;
+    let footnote = story == Fixture::Footnote;
     windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
     assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut std::ffi::c_void)) }.as_bool());
     let fixtures = PathBuf::from(std::env::var_os("JUEONY_G039_SYNTHETIC_FIXTURES").unwrap());
-    let fixture = if header { "header" } else { "source" };
+    let (fixture, name, owner, body_text) = match story {
+        Fixture::Body => ("source", "검증 스타일", "", "첫째"),
+        Fixture::Header => ("header", "G039 직속 홀수", "1구역 홀수 쪽 머리말 · ", "본문"),
+        Fixture::Footnote => ("footnote", "G039 직속 각주", "1쪽 본문 1문단 각주 · ", "앞😀본문"),
+    };
     let bytes = std::fs::read(fixtures.join(format!("{fixture}.{extension}"))).unwrap();
     let scratch = tempfile::tempdir().unwrap();
     MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
@@ -174,7 +203,6 @@ fn exercise(desktop: usize, extension: &str, format: DocumentFormat, header: boo
     let original = reader.open_document(&bytes).unwrap();
     let declarations = reader.paragraph_style_declarations(original).unwrap();
     let editable: Vec<_> = declarations.iter().filter(|(id, _)| *id != 0).collect();
-    let name = if header { "G039 직속 홀수" } else { "검증 스타일" };
     let selected = editable.iter().position(|(_, label)| label == name).unwrap();
     let style = editable[selected].0;
     let rows_from_end = editable.len() - selected;
@@ -188,16 +216,26 @@ fn exercise(desktop: usize, extension: &str, format: DocumentFormat, header: boo
         None
     };
     assert_eq!(header_owner.is_some(), header);
-    let initial = match header_owner {
-        Some(address) => reader.direct_odd_header_style_alignment(original, address, style).unwrap().1,
-        None => reader.paragraph_alignment(original, first).unwrap(),
+    let footnote_owner = footnote.then(|| reader.page_direct_footnote_style_alignment(original, 0, style).unwrap());
+    let initial = match (header_owner, footnote_owner) {
+        (Some(address), _) => reader.direct_odd_header_style_alignment(original, address, style).unwrap().1,
+        (_, Some(note)) => note.alignment,
+        _ => reader.paragraph_alignment(original, first).unwrap(),
     };
     assert_ne!(initial, ParagraphAlignment::Center);
-    let owner = if header { "1구역 홀수 쪽 머리말 · " } else { "" };
     let expected_before = format!("{owner}{name} (#{style}) · {}", super::style_alignment_label(initial));
     let expected_after = format!("{owner}{name} (#{style}) · 가운데");
-    let body_text = if header { "본문" } else { "첫째" };
     let typed_text = format!("x{body_text}");
+    let projected_text = |editor: &jueony_editor_native::Jueony, version| {
+        let mut pages = editor.page_layout(version, 0..1).unwrap().pages;
+        let mut text = std::mem::take(&mut pages[0].text);
+        for run in &mut text { run.bounds.x = 0.0; }
+        text
+    };
+    let original_footnote = footnote_owner.map(|note| (
+        reader.body_note_text(original, note.address).unwrap().to_owned(),
+        projected_text(&reader, original),
+    ));
 
     let window = Window::create().unwrap();
     let hwnd = window.hwnd;
@@ -214,19 +252,22 @@ fn exercise(desktop: usize, extension: &str, format: DocumentFormat, header: boo
     assert_eq!(state.active_document_tab(), Some(tab));
 
     let version = || state.preview.borrow().page_with_version().unwrap().0;
-    let verify = |label: &str, expected: ParagraphAlignment, first_text: &str| {
-        let saved_path = scratch.path().join(format!("{label}.{extension}"));
-        let serialized = state.preview.borrow().serialize_for_page_approval_test(format);
-        std::fs::write(&saved_path, serialized).unwrap();
+    let verify_saved = |saved_path, expected: ParagraphAlignment, first_text: &str| {
         let mut editor = jueony_editor_native::open();
-        let saved_bytes = std::fs::read(saved_path).unwrap();
-        let saved = editor.open_document(&saved_bytes).unwrap();
+        let saved = editor.open_file(saved_path).unwrap();
         assert_eq!(editor.paragraph_style_declarations(saved).unwrap(), declarations);
         assert_eq!(editor.paragraph(saved, first), Ok(first_text));
         if let Some(address) = header_owner {
             assert_eq!(editor.header_footer_text(saved, address), Ok("합성 머리말"));
             assert_eq!(editor.header_footer_alignment(saved, address), Ok(expected));
             assert_eq!(editor.header_footer_bold(saved, address), Ok(true));
+        } else if let Some(before) = footnote_owner {
+            let (text, runs) = original_footnote.as_ref().unwrap();
+            let actual = editor.page_direct_footnote_style_alignment(saved, 0, style).unwrap();
+            assert_eq!((actual.address, actual.marker, actual.style), (before.address, before.marker, before.style));
+            assert_eq!(actual.alignment, expected);
+            assert_eq!(editor.body_note_text(saved, actual.address), Ok(text.as_str()));
+            assert_eq!(&projected_text(&editor, saved), runs);
         } else {
             assert_eq!(editor.paragraph_style(saved, first), Ok(style));
             assert_eq!(editor.paragraph_alignment(saved, first), Ok(expected));
@@ -235,6 +276,12 @@ fn exercise(desktop: usize, extension: &str, format: DocumentFormat, header: boo
         }
     };
 
+    let verify = |label: &str, expected: ParagraphAlignment, first_text: &str| {
+        let saved_path = scratch.path().join(format!("{label}.{extension}"));
+        let serialized = state.preview.borrow().serialize_for_page_approval_test(format);
+        std::fs::write(&saved_path, serialized).unwrap();
+        verify_saved(saved_path, expected, first_text);
+    };
     let run = |answer| review(hwnd, answer, rows_from_end, &expected_before, &expected_after);
     let before = version();
     run(Answer::Cancel);
@@ -247,15 +294,19 @@ fn exercise(desktop: usize, extension: &str, format: DocumentFormat, header: boo
     send_command(hwnd, MenuCommand::Undo);
     assert_eq!(version(), before);
 
-    if header {
+    if header || footnote {
         let independent = if initial == ParagraphAlignment::Right {
             ParagraphAlignment::Left
         } else {
             ParagraphAlignment::Right
         };
-        run(Answer::ChangeHeaderRevision { style, alignment: independent });
+        run(if header {
+            Answer::ChangeHeaderRevision { style, alignment: independent }
+        } else {
+            Answer::ChangeFootnoteRevision { style, alignment: independent }
+        });
         assert_eq!(version().revision, before.revision + 1);
-        verify("late-header-edit-only", independent, body_text);
+        verify("late-story-edit-only", independent, body_text);
     } else {
         run(Answer::ChangeRevision);
         assert_eq!(version().revision, before.revision + 1);
@@ -278,15 +329,12 @@ fn exercise(desktop: usize, extension: &str, format: DocumentFormat, header: boo
     send_command(hwnd, MenuCommand::Redo);
     verify("redone", ParagraphAlignment::Center, body_text);
 
-    if let Some(address) = header_owner {
-        let copy = scratch.path().join(format!("header-menu-save.{extension}"));
+    if story != Fixture::Body {
+        let copy = scratch.path().join(format!("{fixture}-menu-save.{extension}"));
         crate::file_dialog::modal_test::FORM_SAVE_REQUEST.set(Some((copy.clone(), false)));
         send_command(hwnd, MenuCommand::SaveAs);
         assert!(crate::file_dialog::modal_test::FORM_SAVE_REQUEST.take().is_none());
-        let saved = reader.open_file(copy).unwrap();
-        assert_eq!(reader.header_footer_alignment(saved, address), Ok(ParagraphAlignment::Center));
-        assert_eq!(reader.header_footer_bold(saved, address), Ok(true));
-        assert_eq!(reader.paragraph(saved, first), Ok(body_text));
+        verify_saved(copy, ParagraphAlignment::Center, body_text);
     }
     assert_eq!(std::fs::read(input).unwrap(), bytes);
     assert_eq!(std::fs::read(peer).unwrap(), bytes);

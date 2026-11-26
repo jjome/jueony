@@ -1056,6 +1056,19 @@ impl Host {
         self.editing.adjacent_body_note(self.current_document(version)?, from, forward)
     }
 
+    pub(crate) fn page_direct_footnote_style_alignment(
+        &self, version: DocumentVersion, page: u32, id: u8,
+    ) -> Result<crate::note_editing::FootnoteStyleAlignment, DocumentError> {
+        self.editing.page_direct_footnote_style_alignment(self.current_document(version)?, page, id)
+    }
+
+    pub(crate) fn set_direct_footnote_style_alignment(
+        &mut self, version: DocumentVersion, target: crate::note_editing::FootnoteStyleAlignment, value: crate::ParagraphAlignment,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_direct_footnote_style_alignment(document, version, target, value)
+    }
+
     pub(crate) fn body_note_return_position(
         &self, version: DocumentVersion, address: BodyNoteAddress,
     ) -> Result<TextPosition, DocumentError> {

@@ -565,6 +565,29 @@ impl Preview {
         Ok(true)
     }
 
+    pub(crate) fn footnote_style_alignment(
+        &self, version: DocumentVersion, id: u8,
+    ) -> Result<(u32, jueony_editor_native::note_editing::FootnoteStyleAlignment), DocumentError> {
+        if self.version != version { return Err(DocumentError::StaleVersion); }
+        self.check_body_style_alignment_target()?;
+        let page = self.page().ok_or(DocumentError::InvalidPageRange)?.index;
+        Ok((page, self.editor.page_direct_footnote_style_alignment(version, page, id)?))
+    }
+
+    pub(crate) fn set_footnote_style_alignment(
+        &mut self, version: DocumentVersion, page: u32,
+        target: jueony_editor_native::note_editing::FootnoteStyleAlignment,
+        alignment: jueony_editor_native::ParagraphAlignment,
+    ) -> Result<bool, DocumentError> {
+        if self.footnote_style_alignment(version, target.style)? != (page, target) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let next = self.editor.set_direct_footnote_style_alignment(version, target, alignment)?;
+        if next == version { return Ok(false); }
+        self.refresh_formatted_body(next);
+        Ok(true)
+    }
+
     pub(crate) fn rename_body_style(&mut self, id: u8, name: &str) -> Result<(), DocumentError> {
         let version = self.editor.rename_paragraph_style(self.version, id, name)?;
         self.refresh_formatted_body(version);

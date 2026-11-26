@@ -3477,6 +3477,142 @@ fn master_line_macro_deletes_owned_text_and_publishes_atomically() {
     exercise_master_line_recording::<true>("G088MasterLineDelete");
 }
 
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn g088_middle_section_master_line_macro_menu_round_trip() {
+    use jueony_editor_native::{TextPosition, view_preferences::StoredBodySelection};
+
+    on_test_desktop("G088MiddleMasterLine", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profiles = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let records = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions).unwrap().ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&profiles).unwrap();
+        let store = MacroStore::open(&records).unwrap();
+        let window = Window::create().unwrap();
+
+        let before = "공통 바탕쪽";
+        let after = "가운데 구역 새 바탕쪽";
+        let style = rhwp_wrap::MasterPageText {
+            text: before.into(),
+            x: rhwp_wrap::PageLength(2340),
+            y: rhwp_wrap::PageLength(3740),
+            color: [34, 71, 104],
+            font_size: 1400,
+            bold: true,
+        };
+        let mut fixture = rhwp_wrap::new_document(rhwp_wrap::NewDocument::default()).unwrap();
+        let first = rhwp_wrap::BodyParagraph { section: 0, paragraph: 0 };
+        fixture.apply(rhwp_wrap::DocumentEdit::ReplaceText {
+            range: rhwp_wrap::TextRange { paragraph: first, bytes: 0..0 },
+            replacement: "앞 본문가운데 본문뒤 본문",
+        }).unwrap();
+        for (section, prefix) in [(0, "앞 본문"), (1, "가운데 본문")] {
+            fixture.insert_section_break(rhwp_wrap::TextPosition {
+                paragraph: rhwp_wrap::BodyParagraph { section, paragraph: 0 },
+                byte: prefix.len(),
+            }).unwrap();
+        }
+        for section in 0..3 {
+            fixture.set_section_master_text(section, Some(&style)).unwrap();
+        }
+
+        let mut reader = jueony_editor_native::open();
+        for (format, ext) in [
+            (rhwp_wrap::DocumentFormat::Hwp, "hwp"),
+            (rhwp_wrap::DocumentFormat::Hwpx, "hwpx"),
+        ] {
+            let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+                WorkspaceCommand::CreateWorkspace { name: ext },
+            ).unwrap() else { panic!("workspace") };
+            let root = scratch.path().join(ext);
+            std::fs::create_dir(&root).unwrap();
+            workspaces.set_work_root(workspace, Some(&root)).unwrap();
+            let name = "middle-master";
+            store.save(workspace, name, "이전", "이후").unwrap();
+            let source = root.join(format!("source.{ext}"));
+            let bytes = fixture.encode(format).unwrap();
+            std::fs::write(&source, &bytes).unwrap();
+            let original = reader.open_document(&bytes).unwrap();
+            let layout = reader.page_layout(original, 0..3).unwrap();
+            assert_eq!(layout.total_pages, 3);
+            window.state.open_document_path(window.hwnd, source.clone());
+            let fingerprint = window.state.preview.borrow().view_source().unwrap().1;
+            let select = |section| {
+                let position = TextPosition { paragraph: Paragraph { section, index: 0 }, byte: 0 };
+                let selection = StoredBodySelection::capture(
+                    fingerprint, position, position, |paragraph| reader.paragraph(original, paragraph).ok(),
+                ).unwrap();
+                window.state.preview.borrow_mut().restore_view_selection(fingerprint, selection);
+            };
+            let current = || window.state.preview.borrow().current_master_line().unwrap();
+            select(1);
+            let started = current();
+            assert_eq!(started.0.1.paragraph.section, 1);
+            set_macro_test_input(Some(after));
+            run_macro_steps(&window, VecDeque::from([
+                ("저장된 반복 치환", 1518),
+                ("바탕쪽 새 문구 입력", IDOK.0 as usize),
+                ("바탕쪽 문구 기록 확인", IDOK.0 as usize),
+            ]), None, true);
+            set_macro_test_input(None);
+            assert_eq!(current().1.as_deref(), Some(after));
+            let record_path = records.join(format!("macro-definitions-{}.recordings.json", workspace.get()));
+            let published = std::fs::read(&record_path).unwrap();
+            assert_eq!(serde_json::from_slice::<serde_json::Value>(&published).unwrap()["schema"], 24);
+
+            let undo = || window.state.preview.borrow_mut().restore_history(false);
+            undo();
+            assert_eq!(current().1.as_deref(), Some(before));
+            for section in [0, 2] {
+                select(section);
+                let wrong = current();
+                assert_eq!(wrong.0.1.paragraph.section, section);
+                run_macro_steps(&window, VecDeque::from([("저장된 반복 치환", 1574)]), None, true);
+                assert_eq!(current(), wrong);
+            }
+            select(1);
+            let before_replay = current();
+            for accepted in [false, true] {
+                let button = if accepted { IDOK } else { IDCANCEL };
+                run_macro_steps(&window, VecDeque::from([
+                    ("저장된 반복 치환", 1574),
+                    ("바탕쪽 문구 기록 확인", button.0 as usize),
+                ]), None, true);
+                if !accepted {
+                    assert_eq!(current(), before_replay);
+                }
+            }
+            assert_eq!(current().1.as_deref(), Some(after));
+            let output = scratch.path().join(format!("replayed.{ext}"));
+            window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let saved = std::fs::read(output).unwrap();
+            let reopened = reader.open_document(&saved).unwrap();
+            let reopened_layout = reader.page_layout(reopened, 0..3).unwrap();
+            assert_eq!(reopened_layout.total_pages, 3);
+            let wrapper = rhwp_wrap::open_document(&saved).unwrap();
+            for section in 0..3 {
+                let paragraph = Paragraph { section, index: 0 };
+                assert_eq!(reader.paragraph(reopened, paragraph), reader.paragraph(original, paragraph));
+                let expected = if section == 1 {
+                    rhwp_wrap::MasterPageText { text: after.into(), ..style.clone() }
+                } else {
+                    assert_eq!(reopened_layout.pages[section], layout.pages[section]);
+                    style.clone()
+                };
+                assert_eq!(wrapper.section_master_text(section), Ok(Some(expected)));
+            }
+            undo();
+            assert_eq!(current().1.as_deref(), Some(before));
+            let undone = current();
+            undo();
+            assert_eq!(current(), undone);
+            assert_eq!(std::fs::read(source).unwrap(), bytes);
+            assert_eq!(std::fs::read(&record_path).unwrap(), published);
+        }
+    });
+}
+
 fn exercise_master_line_recording<const DELETE: bool>(desktop: &'static str) {
     use jueony_editor_native::{TextPosition, workspaces::{FolderRelativePath, WorkspaceMutations}};
     use std::os::windows::fs::OpenOptionsExt;

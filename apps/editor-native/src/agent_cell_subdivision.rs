@@ -162,5 +162,5 @@ impl ApprovedSubdivision {
 }
 
 pub(crate) fn supports_hwp_subdivision(rows: u16, columns: u16) -> bool {
-    matches!((rows, columns), (1, 2 | 3) | (2 | 3, 1))
+    matches!((rows, columns), (1 | 2, 2) | (1, 3) | (2 | 3, 1))
 }

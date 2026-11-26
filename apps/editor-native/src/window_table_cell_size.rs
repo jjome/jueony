@@ -152,7 +152,7 @@ impl WindowState {
         };
         self.file_prompt.set(true);
         let choice = crate::story_dialog::edit_single_line(hwnd, "셀 행·열 분할",
-            "HWP에서는 1x2, 1x3, 2x1 또는 3x1을 선택할 수 있습니다.", "");
+            "HWP에서는 1x2, 1x3, 2x1, 2x2 또는 3x1을 선택할 수 있습니다.", "");
         self.file_prompt.set(false);
         unsafe { let _ = SetFocus(Some(hwnd)); }
         let choice = match choice {
@@ -163,7 +163,7 @@ impl WindowState {
         let Some((rows, columns)) = parse_manual_subdivision(&choice)
             .filter(|&(rows, columns)| crate::agent_review::agent_cell_subdivision::supports_hwp_subdivision(rows, columns))
         else {
-            return self.set_notice(hwnd, "HWP에서는 1x2, 1x3, 2x1 또는 3x1을 입력하세요.");
+            return self.set_notice(hwnd, "HWP에서는 1x2, 1x3, 2x1, 2x2 또는 3x1을 입력하세요.");
         };
         if self.subdivision_thirds_scope().as_ref() != Some(&scope) {
             return self.set_notice(hwnd, "선택한 셀 또는 업무가 변경되었습니다.");

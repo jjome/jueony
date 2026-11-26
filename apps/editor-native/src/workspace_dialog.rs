@@ -287,7 +287,11 @@ fn run_command(window: HWND, state: &DialogState<'_>, command: u16) -> windows::
         };
         return match show_folder_dialog(window, &mut store, workspace, FolderPrompts::native()) {
             Ok(()) => populate_inline_folders(window, state, &store, None, None),
-            Err(_) => set_text(window, STATUS, "연결 폴더 대화상자를 표시할 수 없습니다."),
+            Err(error) => {
+                drop(store);
+                populate(window, state, Selection::default())?;
+                set_text(window, STATUS, &error.to_string())
+            }
         };
     }
     if command == REFRESH {
@@ -565,8 +569,10 @@ fn show_folder_dialog_with_selection(
     initial: Option<FolderId>,
 ) -> windows::core::Result<()> {
     store.refresh().map_err(|error| Error::new(E_FAIL, error.to_string()))?;
-    if initial.is_some_and(|folder| store.state().active_workspace() != Some(workspace)
-        || store.state().linked_folder(workspace, folder).is_none()) {
+    if store.state().active_workspace() != Some(workspace) {
+        return Err(Error::new(E_FAIL, "활성 업무가 변경됐습니다. 연결 폴더를 다시 여세요."));
+    }
+    if initial.is_some_and(|folder| store.state().linked_folder(workspace, folder).is_none()) {
         return Err(Error::new(E_FAIL, "선택한 참고 폴더 연결이 변경됐습니다."));
     }
     let name = store.state().workspace(workspace)
@@ -924,6 +930,35 @@ fn native_template_with_style(title: &str, height: u16, controls: &[ControlSpec]
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folder_manager_rejects_a_workspace_deactivated_by_another_store() {
+        let profile = tempfile::tempdir().unwrap();
+        let first_root = tempfile::tempdir().unwrap();
+        let second_root = tempfile::tempdir().unwrap();
+        let mut stale = WorkspaceStore::open(profile.path()).unwrap();
+        let second = add_workspace(&mut stale, "같은 이름");
+        let second_folder = stale.attach_folder(second, second_root.path()).unwrap();
+        let first = add_workspace(&mut stale, "같은 이름");
+        let first_folder = stale.attach_folder(first, first_root.path()).unwrap();
+        assert_eq!(stale.state().active_workspace(), Some(first));
+
+        let mut peer = WorkspaceStore::open(profile.path()).unwrap();
+        peer.apply(WorkspaceCommand::SwitchWorkspace { workspace: second }).unwrap();
+        let WorkspaceChange::ThreadCreated(thread) = peer.apply(WorkspaceCommand::CreateThread {
+            workspace: second, title: "새 활성 채팅",
+        }).unwrap() else { panic!("expected thread creation") };
+        let path = profile.path().join("workspaces.json");
+        let bytes = std::fs::read(&path).unwrap();
+        let error = show_folder_dialog(HWND(-1isize as *mut _), &mut stale, first, FolderPrompts::native())
+            .unwrap_err();
+        assert!(error.to_string().contains("활성 업무가 변경됐습니다"));
+        assert_eq!(stale.state().active_workspace(), Some(second));
+        assert_eq!(stale.state().workspace(second).unwrap().active_thread(), thread);
+        assert!(stale.state().linked_folder(first, first_folder).is_some());
+        assert!(stale.state().linked_folder(second, second_folder).is_some());
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+    }
 
     #[test]
     fn linked_folder_relink_preserves_root_and_rejects_old_citation() {

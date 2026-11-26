@@ -8,3 +8,9 @@
 - 공식 257 래퍼 등록 후보 6건. `g038_direct_endnote_style_order_{hwp,hwpx}`, `overlapping_root_table_cells_do_not_offer_a_field_selection`, `nested_caret_resolves_utf8_boundaries_in_both_formats`, `g113_hwp_single_slot_doc_info_regeneration_requires_exact_raw_delta`, `g113_hwp_doc_info_oracle_preserves_opaque_records_and_language_order`. HWP 신규 글꼴의 사용자 메뉴 연결은 해당하지 않는다.
 
 실행기 구문 검사와 `git diff --check`를 통과했다. 실제 `--list` 등록명은 승인된 링크 후 확인한다. 타입·링크·런타임은 #16 슬롯 종료 및 실행 콜 전까지 미실행이다.
+
+## G129 독립 파일 검수 추가
+
+별도 ref `codex/jueony-nr26-batch43-g129`에 `2bbdef1f8d04f7d7a753c0bbbc257896d353499e`만 추가했다. 고정 소스 `deee5b0c168f15b13ca16e469ac22c2f64afa17a`, 트리 `8ae5ee0a59b44b45e4da19f5e8fa661111d1612a`, `build/nr26/batch43-g129/product.tar` SHA-256 `a736b6cda4c4bcc7a8c21e6fb29966f92f8d070a74efb98f127a960acbe98838`. 기존 고정과 시료·로그를 포함한 2669개 경로 지문을 별도 보존 목록에 기록했다.
+
+`native_docx_table_copy.rs`는 Windows에 등록된다. 기본 기능 `--test native_docx_table_copy`에 단일 직접 굵게·혼합/명시 해제 비교 `single_direct_bold_reopens_without_changing_text_or_approval` 및 기존 일곱 사례를 준비했다. 실제 등록은 승인된 링크 후 `--list`로 확인한다. 11개 앱 및 여섯 래퍼 후보는 그대로다. 실행기 구문 검사와 Git 공백 검사 통과. 타입·링크·런타임은 #16 슬롯 종료 신호 대기 중이다.

@@ -750,7 +750,7 @@ impl ModelJob {
 
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     pub(crate) fn shutdown_probe() -> io::Result<Self> {
-        Self::start(|_| Ok(ModelOutput::Text(String::new())))
+        Self::start(|_| Err(ModelFailure::InvalidResponse))
     }
 
     pub(crate) fn cancel(&self) {

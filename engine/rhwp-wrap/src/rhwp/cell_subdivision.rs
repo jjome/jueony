@@ -12,7 +12,7 @@ impl EngineDocument {
         &mut self, address: TableAddress, row: u16, column: u16, rows: u16, columns: u16,
     ) -> Result<(), EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
-        if !matches!((rows, columns), (1, 2 | 3) | (2, 1 | 2)) {
+        if !matches!((rows, columns), (1, 2 | 3) | (2, 1 | 2) | (3, 1)) {
             return Err(UnsupportedContent);
         }
         let source = body_table(&self.core, address).ok_or(InvalidRange)?;
@@ -37,18 +37,20 @@ impl EngineDocument {
         {
             return Err(UnsupportedContent);
         }
-        let before_frame = subdivision_frame(&self.core, address, source)?;
+        let retained = ((rows, columns) == (3, 1)).then_some((row, column, cell.paragraphs[0].text.as_str()));
+        let before_frame = subdivision_frame(&self.core, address, source, retained)?;
         let before = source.clone();
         let mut expected = copy_section_model(section);
         take_table(&mut expected, address).ok_or(InvalidRange)?;
         let resources = document_resource_state(document);
+        let retained = retained.map(|(row, column, _)| (row, column, before.cells[index].paragraphs[0].text.as_str()));
         self.atomic_edit(|core| {
             core.split_cell_on_grid_native(address.anchor.section, address.anchor.paragraph, address.control,
                 row, column, rows, columns, false).map_err(|_| UnsupportedContent)?;
             let document = core.document();
             let after = body_table(core, address).ok_or(EditFailed)?;
             if document_resource_state(document) != resources || core.page_count() != 1
-                || subdivision_frame(core, address, after)? != before_frame
+                || subdivision_frame(core, address, after, retained)? != before_frame
                 || !matches_division(&before, after, index, rows, columns)
             {
                 return Err(UnsupportedContent);
@@ -68,24 +70,53 @@ impl EngineDocument {
     }
 }
 
-fn subdivision_frame(core: &DocumentCore, address: TableAddress, table: &Table) -> Result<(i64, i64, i64, i64), EditDocumentError> {
+fn subdivision_frame(
+    core: &DocumentCore, address: TableAddress, table: &Table, retained: Option<(u16, u16, &str)>,
+) -> Result<(i64, i64, i64, i64), EditDocumentError> {
     use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
     let coordinates: Vec<_> = table.cells.iter().map(|cell| (cell.row, cell.col)).collect();
     if !complete_grid_on_one_page(core, address, table.row_count, table.col_count, &coordinates)? {
         return Err(EditDocumentError::UnsupportedContent);
     }
-    fn find(node: &RenderNode, address: TableAddress) -> Option<(i64, i64, i64, i64)> {
+    fn find(node: &RenderNode, address: TableAddress) -> Option<&RenderNode> {
         if matches!(&node.node_type, RenderNodeType::Table(table) if table.cell_context.is_none()
             && table.section_index == Some(address.anchor.section)
             && table.para_index == Some(address.anchor.paragraph) && table.control_index == Some(address.control))
         {
-            let unit = |value: f64| (value * 75.0).round() as i64;
-            return Some((unit(node.bbox.x), unit(node.bbox.y), unit(node.bbox.width), unit(node.bbox.height)));
+            return Some(node);
         }
         node.children.iter().find_map(|child| find(child, address))
     }
     let tree = core.build_page_render_tree(0).map_err(|_| EditDocumentError::EditFailed)?;
-    find(&tree.root, address).ok_or(EditDocumentError::UnsupportedContent)
+    let table = find(&tree.root, address).ok_or(EditDocumentError::UnsupportedContent)?;
+    if let Some((row, column, text)) = retained {
+        let cell = table.children.iter().find(|node| matches!(&node.node_type,
+            RenderNodeType::TableCell(cell) if (cell.row, cell.col) == (row, column)))
+            .ok_or(EditDocumentError::UnsupportedContent)?;
+        let mut visible_text = String::new();
+        let top = cell.bbox.y;
+        let bottom = top + cell.bbox.height;
+        fn text_within_cell(node: &RenderNode, top: f64, bottom: f64, text: &mut String) -> bool {
+            if !node.visible || node.editor_only {
+                return true;
+            }
+            if let RenderNodeType::TextRun(run) = &node.node_type {
+                if !run.text.is_empty() {
+                    if !(node.bbox.y >= top - 0.01 && node.bbox.y + node.bbox.height <= bottom + 0.01) {
+                        return false;
+                    }
+                    text.push_str(&run.text);
+                }
+            }
+            node.children.iter().all(|child| text_within_cell(child, top, bottom, text))
+        }
+        if !text_within_cell(cell, top, bottom, &mut visible_text) || visible_text != text {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+    }
+    let unit = |value: f64| (value * 75.0).round() as i64;
+    let bounds = table.bbox;
+    Ok((unit(bounds.x), unit(bounds.y), unit(bounds.width), unit(bounds.height)))
 }
 
 fn matches_division(before: &Table, after: &Table, index: usize, rows: u16, columns: u16) -> bool {

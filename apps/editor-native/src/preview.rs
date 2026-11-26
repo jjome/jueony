@@ -2428,11 +2428,26 @@ impl Preview {
     }
 
     pub(crate) fn can_insert_page_break(&self) -> bool {
-        self.body_insertion().is_ok_and(|(version, at)| self.editor.can_insert_page_break(version, at))
+        self.page_break_position().is_ok_and(|(version, at)| self.editor.can_insert_page_break(version, at))
+    }
+
+    fn page_break_position(&self) -> Result<(DocumentVersion, TextPosition), DocumentError> {
+        if self.has_body_span() || self.cell_focus.is_some() || self.cell_view_active()
+            || self.block_selection_active() || self.picture_focus.is_some() || self.has_rectangle_focus()
+            || self.equation_focus.is_some() || self.text_box_focus.is_some() || self.pending_high_surrogate.is_some()
+        {
+            return Err(DocumentError::InvalidRange);
+        }
+        let Some(bytes) = self.selected_bytes()? else { return self.body_insertion() };
+        let at = TextPosition { paragraph: self.caret.paragraph, byte: bytes.start };
+        if !self.editor.is_editable_body_selection(self.version, TextRange { paragraph: at.paragraph, bytes }) {
+            return Err(DocumentError::InvalidRange);
+        }
+        Ok((self.version, at))
     }
 
     pub(crate) fn insert_page_break(&mut self) -> bool {
-        let Ok((version, at)) = self.body_insertion() else {
+        let Ok((version, at)) = self.page_break_position() else {
             self.show_notice("쪽을 나눌 본문 위치에 캐럿을 놓으세요.");
             return false;
         };

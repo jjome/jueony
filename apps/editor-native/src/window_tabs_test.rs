@@ -3111,7 +3111,7 @@ fn native_page_break_updates_caret_and_round_trips_both_formats() {
             std::fs::write(&input, editor.encode_document(version, format).unwrap()).unwrap();
             state.open_document_path(hwnd, input.clone());
             shortcut(state, hwnd, VK_RIGHT.0, false, true);
-            assert!(!edit_menu_enabled(hwnd, MenuCommand::InsertPageBreak));
+            assert!(edit_menu_enabled(hwnd, MenuCommand::InsertPageBreak));
             shortcut(state, hwnd, VK_RIGHT.0, false, false);
             assert!(edit_menu_enabled(hwnd, MenuCommand::InsertPageBreak));
             command(hwnd, MenuCommand::InsertPageBreak);
@@ -3143,6 +3143,61 @@ fn native_page_break_updates_caret_and_round_trips_both_formats() {
             assert_eq!(editor.page_layout(before, 0..1).unwrap().total_pages, 1);
             assert_eq!(editor.page_layout(after, 0..2).unwrap().total_pages, 2);
             assert_eq!(editor.paragraph(after, Paragraph { index: 1, ..body }).unwrap(), "📝뒤");
+        }
+    });
+}
+
+#[test]
+fn b120_selected_text_moves_intact_to_next_page_in_current_tab() {
+    on_test_desktop("B120SelectedPageBoundary", |_| {
+        use jueony_editor_native::{DocumentFormat, Paragraph, ReplaceText, TextRange};
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let mut editor = jueony_editor_native::open();
+        let body = Paragraph { section: 0, index: 0 };
+        let original = "앞📝뒤";
+        let blank = editor.create_document().unwrap();
+        let source = editor.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph: body, bytes: 0..0 }, replacement: original,
+        }).unwrap();
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let input = scratch.path().join(format!("selected.{ext}"));
+            let bytes = editor.encode_document(source, format).unwrap();
+            std::fs::write(&input, &bytes).unwrap();
+            let window = Window::create().unwrap();
+            let (hwnd, state) = (window.hwnd, &window.state);
+            state.load_view_profile(profile.clone());
+            state.enable_document_tabs(hwnd).unwrap();
+            let parked = state.active_document_tab().unwrap();
+            let untouched = state.preview.borrow().document_version();
+            assert!(state.create_document_tab(hwnd, Some(input.clone())));
+            let active = state.active_document_tab();
+            unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); let _ = SetFocus(Some(hwnd)); }
+            shortcut(state, hwnd, VK_RIGHT.0, false, false);
+            shortcut(state, hwnd, VK_RIGHT.0, false, false);
+            shortcut(state, hwnd, VK_LEFT.0, false, true);
+            let before = {
+                let preview = state.preview.borrow();
+                let selected = preview.text_snapshot().unwrap();
+                assert_eq!((selected.caret, selected.anchor), ("앞".len(), Some("앞📝".len())));
+                selected.version
+            };
+            assert!(edit_menu_enabled(hwnd, MenuCommand::InsertPageBreak));
+            command(hwnd, MenuCommand::InsertPageBreak);
+            assert_eq!(state.active_document_tab(), active);
+            assert_eq!(state.preview.borrow().document_version().revision, before.revision + 1);
+            assert_eq!(state.preview.borrow().page().unwrap().index, 1);
+            command(hwnd, MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, original);
+            command(hwnd, MenuCommand::Redo);
+            let output = scratch.path().join(format!("selected-result.{ext}"));
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let saved = editor.open_file(output).unwrap();
+            assert_eq!(editor.page_layout(saved, 0..2).unwrap().total_pages, 2);
+            assert_eq!(editor.paragraph(saved, body), Ok("앞"));
+            assert_eq!(editor.paragraph(saved, Paragraph { index: 1, ..body }), Ok("📝뒤"));
+            assert_eq!(state.tabs.borrow().as_ref().unwrap().session.parked_preview(parked).unwrap().document_version(), untouched);
+            assert_eq!(std::fs::read(input).unwrap(), bytes);
         }
     });
 }

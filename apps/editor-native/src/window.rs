@@ -4644,7 +4644,13 @@ impl WindowState {
             return self.set_notice(hwnd, "한글 조합을 마친 뒤 쪽을 나누세요.");
         }
         self.cancel_text_drag(hwnd);
-        self.run_edit_key(hwnd, |preview| {
+        self.run_body_format_shortcut(hwnd, |preview| {
+            if self.document_protection.get() != document_tab_session::TabProtection::Unprotected
+                || window_tabs::document_protection(&self.tab_protection_store(), preview.file_path())
+                    != document_tab_session::TabProtection::Unprotected
+            {
+                return;
+            }
             if preview.insert_page_break() {
                 let mut view = self.view.get();
                 view.reset_scroll();

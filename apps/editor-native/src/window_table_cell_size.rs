@@ -995,7 +995,7 @@ mod tests {
                 let output = scratch.path().join(format!("output-{inserting}.{ext}"));
                 state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
                 let mut reader = jueony_editor_native::open();
-                let saved = reader.open_file(output).unwrap();
+                let saved = reader.open_file(output.clone()).unwrap();
                 let table = reader.tables(saved, Paragraph { section: 0, index: 0 }).unwrap()[0];
                 let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
                 assert_eq!(reader.cell_paragraph(saved, cell(0, 1)), Ok("위🦀"));
@@ -1013,6 +1013,65 @@ mod tests {
                 assert_eq!(saved_page.table_cells, edited.table_cells);
                 assert_eq!(saved_page.merged_cells, edited.merged_cells);
                 assert_eq!(std::fs::read(input).unwrap(), original);
+                if inserting {
+                    let inserted_bytes = std::fs::read(&output).unwrap();
+                    state.open_document_path(hwnd, output.clone());
+                    let before_reverse = version();
+                    let inserted_page = page();
+                    for row in [0, 2] {
+                        click_table_cell(&window, row, 1, false);
+                        assert!(!edit_menu_enabled(hwnd, delete));
+                        command(hwnd, delete);
+                        shortcut(state, hwnd, VK_Z.0, true, false);
+                        assert_eq!(version(), before_reverse);
+                        assert_eq!(page(), inserted_page);
+                    }
+                    click_table_cell(&window, 1, 1, false);
+                    assert!(edit_menu_enabled(hwnd, delete));
+                    command(hwnd, delete);
+                    assert_eq!(version().revision, before_reverse.revision + 1, "{:?}", state.preview.borrow().notice());
+                    let reversed_page = page();
+                    assert_eq!(reversed_page.tables, old_page.tables);
+                    assert_eq!(reversed_page.table_cells, old_page.table_cells);
+                    assert_eq!(reversed_page.merged_cells, old_page.merged_cells);
+                    assert_eq!(reversed_page.text, old_page.text);
+                    shortcut(state, hwnd, VK_Z.0, true, false);
+                    assert_eq!(page(), inserted_page);
+                    let undone = version();
+                    shortcut(state, hwnd, VK_Z.0, true, false);
+                    assert_eq!(version(), undone);
+                    shortcut(state, hwnd, VK_Y.0, true, false);
+                    assert_eq!(page(), reversed_page);
+                    let reverse_copy = scratch.path().join(format!("reverse.{ext}"));
+                    state.preview.borrow_mut().save_new_file(reverse_copy.clone()).unwrap();
+                    let reopened = reader.open_file(reverse_copy).unwrap();
+                    let saved = reader.page_layout(reopened, 0..1).unwrap();
+                    assert_eq!(saved.total_pages, 1);
+                    assert_eq!(saved.pages[0], reversed_page);
+                    assert_eq!(reader.cell_paragraph(reopened, cell(0, 1)), Ok("위🦀"));
+                    assert_eq!(reader.cell_paragraph(reopened, cell(1, 1)), Ok("아래🗑"));
+                    assert_eq!(std::fs::read(output).unwrap(), inserted_bytes);
+                    println!("{ext}: HWND reverse, adjacent layout, same-format reopen and Undo/Redo verified");
+                }
+            }
+            let inserted = std::fs::read(scratch.path().join("output-true.hwpx")).unwrap();
+            let protected_hwpx = subdivision_fixture::protect_first_cell(&inserted);
+            let protected_doc = reader.open_document(&protected_hwpx).unwrap();
+            let protected_hwp = reader.encode_document(protected_doc, DocumentFormat::Hwp).unwrap();
+            for (ext, bytes) in [("hwp", protected_hwp), ("hwpx", protected_hwpx)] {
+                let input = scratch.path().join(format!("protected-reverse.{ext}"));
+                std::fs::write(&input, &bytes).unwrap();
+                state.open_document_path(hwnd, input.clone());
+                click_table_cell(&window, 1, 1, false);
+                let before = version();
+                let original = page();
+                assert!(!edit_menu_enabled(hwnd, delete));
+                command(hwnd, delete);
+                shortcut(state, hwnd, VK_Z.0, true, false);
+                assert_eq!(version(), before);
+                assert_eq!(page(), original);
+                assert_eq!(std::fs::read(input).unwrap(), bytes);
+                println!("{ext}: protected merged neighbor refused without edit or Undo");
             }
         });
     }

@@ -518,7 +518,8 @@ mod tests {
         assert_eq!(other, style + 1);
         seed.set_next_paragraph_style(style, other).unwrap();
         seed.set_next_paragraph_style(other, style).unwrap();
-        seed.inner.core.split_paragraph_native(0, 0, 4, None).unwrap();
+        // The inline footnote marker occupies one native logical position.
+        seed.inner.core.split_paragraph_native(0, 0, 5, None).unwrap();
         seed.inner.core.insert_text_native(0, 1, 0, "독립 본문").unwrap();
         let section = &mut seed.inner.core.document_mut().sections[0];
         section.paragraphs[note.anchor.paragraph].style_id = other;

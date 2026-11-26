@@ -28,3 +28,5 @@
 | `stdout.log` | `ecf764f8759f2a046900556d13bdefb110921801f3d380a96eab045ba302a9eb` |
 | `stderr.log` | `82fa53077aca3935bd92b4c7dceb9941f33aca229220d7ae956fcfb8fa4accaf` |
 | `receipt.json` | `487cc2c77120cf610eff05b2a25f7766fed08606eb714af5b2125bc7c14050f9` |
+
+같은 실행 파일의 지문을 다시 대조하고, 격리 데스크톱 권한을 승인한 셸에서 같은 HWND 표적을 새 폐기 프로필로 실행했다. 상위 시험과 자식 시험이 종료 0이었다. 통합 대상은 본문 두 미주의 새 라이브러리 표적과 기존 미주 다시 열기 경로다. 로그 `build/nr26/batch20-n016-hwnd-210012d456a841f8a94a4519f7afbc6f/exact.log`의 SHA-256은 `56cc34af5c317c6b825171d1280eec45774365a613aa12cd040f98c130570b5e`다.

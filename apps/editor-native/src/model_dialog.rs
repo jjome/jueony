@@ -50,6 +50,9 @@ pub(crate) const OPEN_PASSWORD: u16 = 114;
 pub(crate) const PROTECTED_PREVIEW_CHOICE: u16 = 115;
 pub(crate) const PROTECTED_PREVIEW_SURFACE: u16 = 116;
 pub(crate) const PROTECTED_PREVIEW_NUMBER: u16 = 117;
+const PROTECTED_EDIT_COPY: u16 = 118;
+const PROTECTED_EDIT_EXPECTED: u16 = 119;
+const PROTECTED_EDIT_REPLACEMENT: u16 = 120;
 
 #[cfg(test)]
 thread_local! {
@@ -58,6 +61,7 @@ thread_local! {
     pub(crate) static PROTECTED_PAGE_FONTS: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
 }
 const MAX_COPY_PASSWORD_UNITS: usize = 256;
+const MAX_PROTECTED_EDIT_UNITS: usize = 1024;
 const ACTION: u16 = IDOK.0 as u16;
 const CANCEL: u16 = IDCANCEL.0 as u16;
 
@@ -93,14 +97,25 @@ impl std::error::Error for ModelDialogError {}
 pub(crate) struct ProtectedOpenInput {
     pub(crate) password: Zeroizing<Vec<u8>>,
     pub(crate) preview: Option<std::num::NonZeroU32>,
+    pub(crate) edit_copy: bool,
 }
 
 pub(crate) fn collect_open_password(owner: HWND) -> Result<Option<ProtectedOpenInput>, ModelDialogError> {
     let state = DialogState::new(Stage::OpenPassword);
-    if !run_dialog(owner, &state, "보호 문서 정보", 119, &OPEN_PASSWORD_CONTROLS)? {
+    if !run_dialog(owner, &state, "보호 문서 정보", 135, &OPEN_PASSWORD_CONTROLS)? {
         return Ok(None);
     }
     state.open_password.into_inner().map(Some).ok_or(ModelDialogError::TextUnavailable)
+}
+
+pub(crate) fn collect_protected_replacement(
+    owner: HWND,
+) -> Result<Option<[Zeroizing<String>; 2]>, ModelDialogError> {
+    let state = DialogState::new(Stage::ProtectedEditCopy);
+    if !run_dialog(owner, &state, "보호 문서의 사본 편집", 118, &PROTECTED_EDIT_CONTROLS)? {
+        return Ok(None);
+    }
+    state.protected_replacement.into_inner().map(Some).ok_or(ModelDialogError::TextUnavailable)
 }
 
 pub(crate) fn show_protected_first_page(
@@ -621,6 +636,7 @@ enum Stage<'a> {
     Response { model: &'a str, text: &'a str },
     CopyPassword,
     OpenPassword,
+    ProtectedEditCopy,
     ProtectedPage { page: &'a jueony_editor_native::ProtectedFirstPage },
 }
 
@@ -633,6 +649,7 @@ struct DialogState<'a> {
     prompt_keys: Cell<PromptKeys>,
     copy_passwords: RefCell<Option<[Zeroizing<Vec<u8>>; 2]>>,
     open_password: RefCell<Option<ProtectedOpenInput>>,
+    protected_replacement: RefCell<Option<[Zeroizing<String>; 2]>>,
     page_error: Cell<Option<jueony_editor_native::FileError>>,
 }
 
@@ -647,7 +664,8 @@ impl<'a> DialogState<'a> {
     fn new(stage: Stage<'a>) -> Self {
         Self { stage, request: RefCell::new(None), local_selection: RefCell::new(None), comparison_target: Cell::new(None),
             failure: Cell::new(None), prompt_keys: Cell::default(), copy_passwords: RefCell::new(None),
-            open_password: RefCell::new(None), page_error: Cell::new(None) }
+            open_password: RefCell::new(None), protected_replacement: RefCell::new(None),
+            page_error: Cell::new(None) }
     }
 }
 
@@ -768,8 +786,24 @@ unsafe extern "system" fn dialog_proc(
                 } else {
                     None
                 };
-                *state.open_password.borrow_mut() = Some(ProtectedOpenInput { password, preview });
+                let Ok(edit_choice) = (unsafe { GetDlgItem(Some(window), i32::from(PROTECTED_EDIT_COPY)) }) else {
+                    fail_dialog(window, state, ModelDialogError::TextUnavailable);
+                    return 1;
+                };
+                let edit_copy = unsafe { SendMessageW(edit_choice, BM_GETCHECK, None, None) }.0 == 1;
+                if edit_copy && preview.is_some() {
+                    show_input_failure(window, state, InputFailure::Field(PROTECTED_EDIT_COPY, "미리보기와 사본 편집 중 하나만 선택하세요."));
+                    return 1;
+                }
+                *state.open_password.borrow_mut() = Some(ProtectedOpenInput { password, preview, edit_copy });
             }
+            Err(error) => {
+                show_input_failure(window, state, error);
+                return 1;
+            }
+        },
+        Stage::ProtectedEditCopy => match read_protected_replacement(window) {
+            Ok(values) => *state.protected_replacement.borrow_mut() = Some(values),
             Err(error) => {
                 show_input_failure(window, state, error);
                 return 1;
@@ -970,6 +1004,10 @@ fn initialize(window: HWND, stage: Stage<'_>) -> Result<(), ModelDialogError> {
             limit(window, OPEN_PASSWORD, MAX_COPY_PASSWORD_UNITS + 1);
             limit(window, PROTECTED_PREVIEW_NUMBER, 11);
         }
+        Stage::ProtectedEditCopy => {
+            limit(window, PROTECTED_EDIT_EXPECTED, MAX_PROTECTED_EDIT_UNITS + 1);
+            limit(window, PROTECTED_EDIT_REPLACEMENT, MAX_PROTECTED_EDIT_UNITS + 1);
+        }
         Stage::ProtectedPage { .. } => {}
         Stage::CopyPassword => {
             limit(window, COPY_PASSWORD, MAX_COPY_PASSWORD_UNITS + 1);
@@ -1148,6 +1186,18 @@ fn read_document_password(window: HWND, id: u16) -> Result<Zeroizing<Vec<u8>>, I
     Ok(bytes)
 }
 
+fn read_protected_replacement(window: HWND) -> Result<[Zeroizing<String>; 2], InputFailure> {
+    let read = |id| {
+        read_text(window, id, MAX_PROTECTED_EDIT_UNITS).map(Zeroizing::new)
+            .map_err(|error| error.for_field(id, "한 줄에 1,024 UTF-16 단위까지 입력하세요."))
+    };
+    let expected = read(PROTECTED_EDIT_EXPECTED)?;
+    if expected.is_empty() {
+        return Err(InputFailure::Field(PROTECTED_EDIT_EXPECTED, "바꿀 원문을 입력하세요."));
+    }
+    Ok([expected, read(PROTECTED_EDIT_REPLACEMENT)?])
+}
+
 fn read_copy_passwords(window: HWND) -> Result<[Zeroizing<Vec<u8>>; 2], InputFailure> {
     let password = read_document_password(window, COPY_PASSWORD)?;
     let confirmation = read_document_password(window, PASSWORD_CONFIRMATION)?;
@@ -1176,7 +1226,7 @@ fn limit(window: HWND, id: u16, maximum: usize) {
 }
 
 fn clear_key(window: HWND) {
-    for id in [KEY, COPY_PASSWORD, PASSWORD_CONFIRMATION, OPEN_PASSWORD] {
+    for id in [KEY, COPY_PASSWORD, PASSWORD_CONFIRMATION, OPEN_PASSWORD, PROTECTED_EDIT_EXPECTED, PROTECTED_EDIT_REPLACEMENT] {
         if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(id)) } {
             let _ = unsafe { SetDlgItemTextW(window, i32::from(id), w!("")) };
             unsafe { SendMessageW(control, EM_EMPTYUNDOBUFFER, None, None) };
@@ -1227,8 +1277,8 @@ const PROTECTED_PAGE_CONTROLS: [Control; 3] = [
     control(PROTECTED_PREVIEW_SURFACE, STATIC, [12, 25, 354, 315], WS_BORDER.0, ""),
 ];
 
-const OPEN_PASSWORD_CONTROLS: [Control; 9] = [
-    control(CANCEL, BUTTON, [296, 95, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
+const OPEN_PASSWORD_CONTROLS: [Control; 10] = [
+    control(CANCEL, BUTTON, [296, 112, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
     control(LABEL, STATIC, [12, 11, 354, 12], 0, "암호를 입력해 보호 문서 정보를 확인합니다."),
     control(LABEL, STATIC, [12, 31, 354, 11], 0, "문서 암호"),
     control(OPEN_PASSWORD, EDIT, [12, 45, 354, 14], SINGLE_LINE | ES_PASSWORD as u32, ""),
@@ -1236,7 +1286,19 @@ const OPEN_PASSWORD_CONTROLS: [Control; 9] = [
     control(PROTECTED_PREVIEW_CHOICE, BUTTON, [12, 77, 180, 13], WS_TABSTOP.0 | BS_AUTOCHECKBOX as u32, "텍스트 미리보기"),
     control(LABEL, STATIC, [205, 78, 30, 11], 0, "쪽 번호"),
     control(PROTECTED_PREVIEW_NUMBER, EDIT, [243, 76, 55, 14], SINGLE_LINE, "1"),
-    control(ACTION, BUTTON, [218, 95, 70, 15], WS_TABSTOP.0, "확인"),
+    control(PROTECTED_EDIT_COPY, BUTTON, [12, 94, 180, 13], WS_TABSTOP.0 | BS_AUTOCHECKBOX as u32, "암호 사본 편집"),
+    control(ACTION, BUTTON, [218, 112, 70, 15], WS_TABSTOP.0, "확인"),
+];
+
+const PROTECTED_EDIT_CONTROLS: [Control; 8] = [
+    control(CANCEL, BUTTON, [296, 94, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
+    control(LABEL, STATIC, [12, 10, 354, 11], 0, "첫 본문 문단에 정확히 한 번 나오는 원문만 바꿉니다."),
+    control(LABEL, STATIC, [12, 27, 354, 11], 0, "바꿀 원문"),
+    control(PROTECTED_EDIT_EXPECTED, EDIT, [12, 39, 354, 14], SINGLE_LINE, ""),
+    control(LABEL, STATIC, [12, 57, 354, 11], 0, "바꿀 내용 · 비우면 삭제"),
+    control(PROTECTED_EDIT_REPLACEMENT, EDIT, [12, 69, 354, 14], SINGLE_LINE, ""),
+    control(INPUT_ERROR, STATIC, [12, 97, 194, 11], 0, ""),
+    control(ACTION, BUTTON, [218, 94, 70, 15], WS_TABSTOP.0, "계속"),
 ];
 
 const COPY_PASSWORD_CONTROLS: [Control; 7] = [

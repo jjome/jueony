@@ -24,7 +24,7 @@ fn protected_edit_session_only_publishes_a_new_encrypted_copy() {
         let mut document = rhwp_wrap::new_document(NewDocument::A4Portrait).unwrap();
         document.apply(DocumentEdit::ReplaceText {
             range: rhwp_wrap::TextRange { paragraph: BodyParagraph { section: 0, paragraph: 0 }, bytes: 0..0 },
-            replacement: before,
+            replacement: "이전 본문 · ㅋㅋㅋ",
         }).unwrap();
         let original = document.encode_password_protected_copy(format, &*password).unwrap();
         fs::write(&source, &original).unwrap();
@@ -40,7 +40,11 @@ fn protected_edit_session_only_publishes_a_new_encrypted_copy() {
         let range = || TextRange { paragraph: BODY, bytes: 0..before.len() };
         assert_eq!(session.replace_confirmed_body_range(initial, range(), "mismatch", after),
             Err(FileError::Document(DocumentError::InvalidRange)));
-        let edited = session.replace_confirmed_body_range(initial, range(), before, after).unwrap();
+        assert_eq!(session.replace_unique_first_paragraph_text(initial, "ㅋㅋ", after),
+            Err(FileError::Document(DocumentError::InvalidRange)));
+        assert_eq!(session.replace_unique_first_paragraph_text(initial, "없는 원문", after),
+            Err(FileError::Document(DocumentError::InvalidRange)));
+        let edited = session.replace_unique_first_paragraph_text(initial, before, after).unwrap();
         assert_eq!(session.replace_confirmed_body_range(initial, range(), before, after),
             Err(FileError::Document(DocumentError::StaleVersion)));
         assert_eq!(session.save_new_copy(initial, rejected.clone(), &*password),

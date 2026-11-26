@@ -4965,6 +4965,10 @@ impl WindowState {
             Ok(None) => return,
             Err(_) => return show_file_error(hwnd, "문서 암호 입력 창을 열 수 없습니다."),
         };
+        if input.edit_copy {
+            self.edit_protected_file_copy(hwnd, selected, input.password);
+            return;
+        }
         if let Some(number) = input.preview {
             let page = selected.authenticate_page(input.password.as_slice(), number);
             drop(input);

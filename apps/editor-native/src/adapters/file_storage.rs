@@ -126,6 +126,21 @@ pub struct ProtectedCopyEditSession {
 impl ProtectedCopyEditSession {
     pub fn revision(&self) -> u64 { self.revision }
 
+    pub fn format(&self) -> DocumentFormat { self.source.format }
+
+    /// Matches exactly one occurrence in the first body paragraph of the first section.
+    pub fn replace_unique_first_paragraph_text(
+        &mut self, revision: u64, expected: &str, replacement: &str,
+    ) -> Result<u64, FileError> {
+        self.check_revision(revision)?;
+        let range = self.document.unique_body_range(rhwp_wrap::BodyParagraph { section: 0, paragraph: 0 }, expected)
+            .ok_or(FileError::Document(DocumentError::InvalidRange))?;
+        self.replace_confirmed_body_range(
+            revision, crate::TextRange { paragraph: crate::Paragraph { section: 0, index: 0 }, bytes: range.bytes },
+            expected, replacement,
+        )
+    }
+
     pub fn replace_confirmed_body_range(
         &mut self, revision: u64, range: crate::TextRange, expected: &str, replacement: &str,
     ) -> Result<u64, FileError> {

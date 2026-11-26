@@ -132,6 +132,71 @@ impl WindowState {
         }
     }
 
+    pub(super) fn edit_protected_file_copy(
+        &self, hwnd: HWND, selected: jueony_editor_native::ProtectedFileOpen,
+        password: zeroize::Zeroizing<Vec<u8>>,
+    ) {
+        let mut edit = match selected.authenticate_for_copy(&password) {
+            Ok(edit) => edit,
+            Err(FileError::Document(DocumentError::ProtectedDocument)) => {
+                drop(password);
+                return show_file_error(hwnd, "암호를 확인할 수 없거나 보호 문서가 손상되었습니다.");
+            }
+            Err(FileError::ExternalChange) => {
+                drop(password);
+                return show_file_error(hwnd, "선택한 보호 문서가 변경되었습니다. 원본을 다시 선택하세요.");
+            }
+            Err(error) => {
+                drop(password);
+                return show_file_error(hwnd, file_error_message(error));
+            }
+        };
+        let replacement = match crate::model_dialog::collect_protected_replacement(hwnd) {
+            Ok(Some(values)) => values,
+            Ok(None) => return,
+            Err(_) => {
+                drop(password);
+                return show_file_error(hwnd, "사본 편집 입력 창을 열 수 없습니다.");
+            }
+        };
+        let revision = edit.replace_unique_first_paragraph_text(
+            edit.revision(), replacement[0].as_str(), replacement[1].as_str(),
+        );
+        drop(replacement);
+        let revision = match revision {
+            Ok(revision) => revision,
+            Err(error) => {
+                drop(password);
+                return show_file_error(hwnd, match error {
+                    FileError::Document(DocumentError::InvalidRange) =>
+                        "바꿀 원문이 첫 본문 문단에 정확히 한 번 나오는지 확인하세요.",
+                    FileError::ExternalChange =>
+                        "선택한 보호 문서가 변경되었습니다. 원본을 다시 선택하세요.",
+                    _ => file_error_message(error),
+                });
+            }
+        };
+        let target = match file_dialog::save_password_copy(hwnd, edit.format()) {
+            Ok(Some(target)) => target,
+            Ok(None) => return,
+            Err(error) => {
+                drop(password);
+                return show_file_error(hwnd, &error.to_string());
+            }
+        };
+        let result = self.document_file_session().publish_new_password_copy(&target, |target| {
+            edit.save_new_copy(revision, target.to_owned(), &password).map(|_| ())
+        });
+        drop(password);
+        drop(edit);
+        match result {
+            Ok(()) => self.set_notice(hwnd, "편집한 별도 암호 사본을 저장했습니다."),
+            Err(FileError::ExternalChange) =>
+                show_file_error(hwnd, "선택한 보호 문서가 변경되었습니다. 원본을 다시 선택하세요."),
+            Err(error) => show_file_error(hwnd, file_error_message(error)),
+        }
+    }
+
     pub(super) fn open_text_box_view(&self, owner: BodyObjectAddress, text: &str) -> Option<OpenTextBoxView> {
         self.open_text_box_selection(false, owner, text)
     }
@@ -381,8 +446,15 @@ impl DocumentFileSession<'_> {
     }
 
     pub(super) fn publish_password_copy(&self, path: &Path, password: &[u8], confirmation: &[u8]) -> std::result::Result<(), FileError> {
-        let publish = |target: &Path| self.preview.borrow().write_password_copy(target.to_owned(), password, confirmation);
-        self.with_file_policy(path, true, publish, |target, _, _| {
+        self.publish_new_password_copy(path, |target| {
+            self.preview.borrow().write_password_copy(target.to_owned(), password, confirmation)
+        })
+    }
+
+    fn publish_new_password_copy(
+        &self, path: &Path, publish: impl Fn(&Path) -> std::result::Result<(), FileError>,
+    ) -> std::result::Result<(), FileError> {
+        self.with_file_policy(path, true, &publish, |target, _, _| {
             publish(&target.ok_or(FileError::InvalidTarget)?)
         })
     }

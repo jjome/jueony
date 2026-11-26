@@ -1365,6 +1365,21 @@ impl ProtectedBodyDocument {
         Ok(Self { inner: rhwp::authenticated_document(bytes, format, password)?, format })
     }
 
+    /// Locates a single exact occurrence without exposing the authenticated paragraph text.
+    pub fn unique_body_range(&self, paragraph: BodyParagraph, expected: &str) -> Option<TextRange> {
+        if expected.is_empty() {
+            return None;
+        }
+        let text = self.inner.paragraph_text(paragraph).ok()?;
+        let start = text.find(expected)?;
+        // Search from the next character so overlapping matches are ambiguous too.
+        let next = start + expected.chars().next()?.len_utf8();
+        (!text[next..].contains(expected)).then_some(TextRange {
+            paragraph,
+            bytes: start..start + expected.len(),
+        })
+    }
+
     pub fn replace_confirmed(
         &mut self, range: TextRange, expected: &str, replacement: &str,
     ) -> Result<(), EditDocumentError> {

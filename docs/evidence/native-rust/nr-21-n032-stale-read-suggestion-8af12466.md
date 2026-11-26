@@ -11,3 +11,9 @@ HWP·HWPX 정규 메뉴 표적에 합성 localhost 200 응답을 보류하고 �
 ```powershell
 & $isolatedExe --exact window::window_model_agent_test::n032_model_replan_test::n032_regular_menu_reads_and_replans_without_document_edits --include-ignored --nocapture --test-threads=1
 ```
+
+## 20차 최초 승인 실패
+
+`ef7693531`의 20차 `approved-hwnd` stdout에는 완료된 사례가 없고 stderr는 승인 드라이버의 모델 관측값이 `None`이라고 기록했다. 첫 HWP 성공 시나리오의 최초 요청은 합성 업무를 만들었으나 채팅에 모델을 저장하지 않았다. 활성 채팅이 있으면 제품은 채팅의 모델 설정을 사용한다. 이 시료에서는 세션에만 모델을 넣었으므로 N032의 모델 검사에서 반환했고 읽기 승인·요청 창·외부 전송 확인과 HTTP 단계에 도달하지 않았다. 503 재계획 전의 실패다. 해당 실행에서는 실패 이후의 원본 및 Undo 단언도 실행되지 않았다.
+
+후속 후보는 합성 채팅에 기대 모델을 저장하며 기존 제품 정책은 그대로 사용한다. 실제 업무가 없는 프로필과 정상 활성 채팅에서 성공하는 두 시나리오를 각각 HWP·HWPX로 준비했다. 최초 승인 및 재계획 승인 단계의 표식과 요청 전 문서 개정 단언을 추가했다. 업무 왕복 뒤 200 응답 거절, 정상 전송 범위, Undo 및 원본 바이트 단언을 유지했다. 후속 GUI 링크와 표적 실행은 다음 통합에 남아 있다.

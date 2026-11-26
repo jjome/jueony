@@ -35,6 +35,8 @@ fn n032_regular_menu_reads_and_replans_without_document_edits() {
     use jueony_editor_native::workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore};
     on_test_desktop("N032ReadSuggestion", |_| {
         let scratch = tempfile::tempdir().unwrap();
+        let without_workspace = scratch.path().join("without-workspace");
+        std::fs::create_dir(&without_workspace).unwrap();
         crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
         let profile = crate::profile_directory::ProfileDirectory::for_current_user(
             crate::profile_directory::ProfileArea::Workspaces).unwrap().ensure().unwrap();
@@ -52,6 +54,9 @@ fn n032_regular_menu_reads_and_replans_without_document_edits() {
         let provider = ProviderId::OpenAiResponses;
         let model = jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL;
         let selection = ModelSelection::openai(model.into()).unwrap();
+        // A real active chat supplies the preferred model independently of the session key.
+        let thread = store.state().workspace(initial).unwrap().active_thread();
+        store.set_chat_model(initial, thread, store.state().revision(), Some(selection.clone())).unwrap();
         state.model_preferences.borrow_mut().push(ModelPreferences {
             provider, model: model.into(), key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
         });
@@ -70,7 +75,10 @@ fn n032_regular_menu_reads_and_replans_without_document_edits() {
             replacement: "zABCDq" }).unwrap();
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             let original = seed.encode_document(filled, format).unwrap();
-            for case in ["success", "second-503", "decline", "policy-replan", "cancel", "stale", "stale-workspace"] {
+            for case in ["success", "workspace-success", "second-503", "decline", "policy-replan", "cancel", "stale", "stale-workspace"] {
+                let profile_root = if case == "success" { without_workspace.clone() }
+                    else { scratch.path().to_owned() };
+                crate::profile_directory::MACRO_TEST_PROFILE.set(Some(profile_root));
                 let file = scratch.path().join(format!("menu-{case}.{ext}"));
                 std::fs::write(&file, &original).unwrap();
                 assert!(state.create_document_tab(owner, Some(file.clone())));
@@ -81,6 +89,7 @@ fn n032_regular_menu_reads_and_replans_without_document_edits() {
                     preview.move_horizontal(Right, false);
                     for _ in 0..4 { preview.move_horizontal(Right, true); }
                 }
+                let original_version = state.preview.borrow().document_version();
                 READ_DIALOGS.set((0, 0, 0));
                 DECLINE_REPLAN.set(case == "decline");
                 let timer = unsafe { SetTimer(Some(owner), 772, 20, Some(answer_n032_dialog)) };
@@ -95,6 +104,7 @@ fn n032_regular_menu_reads_and_replans_without_document_edits() {
                 } else { ("503 Service Unavailable", Vec::new()) };
                 let (port, wire, server) = openai_server_with_statuses(vec![first_response], false, Some(gate));
                 OPENAI_WIRE.set(Some(port));
+                println!("{ext}/{case}: first approval");
                 with_review_driver(owner, provider, Some(model), None, None, || menu(owner, MenuCommand::ModelReadSuggestion));
                 let first = wire.recv_timeout(Duration::from_secs(3)).unwrap();
                 let payload: Value = serde_json::from_slice(&first).unwrap();
@@ -116,14 +126,16 @@ fn n032_regular_menu_reads_and_replans_without_document_edits() {
                     let id = state.model_session.test_worker().unwrap().id;
                     unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(id)), None); }
                 };
-                if matches!(case, "success" | "second-503") {
-                    let response = if case == "success" {
+                let successful = matches!(case, "success" | "workspace-success");
+                if successful || case == "second-503" {
+                    let response = if successful {
                         ("200 OK", json!({"status":"completed","output":[{
                             "type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"합성 읽기 의견"}]
                         }]}).to_string().into_bytes())
                     } else { ("503 Service Unavailable", Vec::new()) };
                     let (port, wire, server) = openai_server_with_statuses(vec![response], false, None);
                     OPENAI_WIRE.set(Some(port));
+                    println!("{ext}/{case}: replan approval");
                     with_review_driver(owner, provider, Some(model), None, None, poll);
                     assert_eq!(wire.recv_timeout(Duration::from_secs(3)).unwrap(), first);
                     server.join().unwrap();
@@ -135,6 +147,7 @@ fn n032_regular_menu_reads_and_replans_without_document_edits() {
                     let port = listener.local_addr().unwrap().port();
                     OPENAI_WIRE.set(Some(port));
                     set_institutional_policy_fixture(Some(denied.clone().into_os_string()));
+                    println!("{ext}/{case}: replan approval under changed policy");
                     with_review_driver(owner, provider, Some(model), None, None, poll);
                     assert_eq!(OPENAI_WIRE.take(), Some(port));
                     assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
@@ -147,11 +160,12 @@ fn n032_regular_menu_reads_and_replans_without_document_edits() {
                 }
                 unsafe { let _ = KillTimer(Some(owner), timer); }
                 set_institutional_policy_fixture(None);
-                let replans = usize::from(matches!(case, "success" | "second-503" | "decline" | "policy-replan"));
-                assert_eq!(READ_DIALOGS.get(), (1, replans, usize::from(case == "success")));
+                let replans = usize::from(successful || matches!(case, "second-503" | "decline" | "policy-replan"));
+                assert_eq!(READ_DIALOGS.get(), (1, replans, usize::from(successful)));
                 assert!(!state.model_session.has_request());
                 assert!(!state.model_session.has_review());
                 let snapshot = state.preview.borrow().text_snapshot().unwrap().version;
+                assert_eq!(snapshot, original_version);
                 assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "zABCDq");
                 menu(owner, MenuCommand::Undo);
                 assert!(state.preview.borrow().is_current_version(snapshot));

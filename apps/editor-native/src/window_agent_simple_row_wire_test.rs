@@ -304,16 +304,22 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
         cases.insert(2, ("revision", format, ext));
         cases.push(("apply-expanded", format, ext));
         cases.push(("apply-heading-span", format, ext));
+        cases.push(("apply-two-heading-spans", format, ext));
     }
     for (case, format, ext) in cases {
-        let expanded = case == "apply-expanded";
-        let heading_span = case == "apply-heading-span";
+        let two_spans = case == "apply-two-heading-spans";
+        let expanded = case == "apply-expanded" || two_spans;
+        let heading_span = case == "apply-heading-span" || two_spans;
         let selected_row = if expanded { 3 } else { selected_row };
         let grid_protected = matches!(case, "protected-cell" | "locked-table");
-        let original = if expanded {
-            expanded_title_fixture(&mut editor, format, heading)
+        let original = if two_spans {
+            let flat = expanded_title_fixture(&mut editor, DocumentFormat::Hwpx, heading, 2);
+            let source = editor.open_document(&flat).unwrap();
+            earlier_heading_span_fixture(&mut editor, source, format, 2)
+        } else if expanded {
+            expanded_title_fixture(&mut editor, format, heading, 3)
         } else if heading_span {
-            earlier_heading_span_fixture(&mut editor, parsed, format)
+            earlier_heading_span_fixture(&mut editor, parsed, format, 1)
         } else if grid_protected {
             let bytes = if reverse { reverse_hwpx.clone() } else { editor.encode_document(parsed, DocumentFormat::Hwpx).unwrap() };
             let fixture = if case == "protected-cell" { fixture::protect_first_cell(&bytes) }
@@ -546,7 +552,7 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
         if case == "tsf" {
             assert!(state.tsf.borrow().as_ref().unwrap().set_test_composition(true));
         }
-        let apply = matches!(case, "apply" | "apply-expanded" | "apply-heading-span" | "readonly-late" | "identity");
+        let apply = matches!(case, "apply" | "apply-expanded" | "apply-heading-span" | "apply-two-heading-spans" | "readonly-late" | "identity");
         let skipped_review = matches!(case, "stale" | "tab" | "revision" | "workspace-late" | "workspace-switch" | "file-lock" | "tsf");
         REVIEW_ACTION.set(Some((apply, Instant::now() + Duration::from_secs(5))));
         assert_ne!(unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) }, 0);
@@ -615,7 +621,7 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
                 displayed_heights = Some((old, proposed));
             }
         }
-        if matches!(case, "apply" | "apply-expanded" | "apply-heading-span") && (first_title || at_end_of_titles) {
+        if matches!(case, "apply" | "apply-expanded" | "apply-heading-span" | "apply-two-heading-spans") && (first_title || at_end_of_titles) {
             assert_eq!(stamp().revision, before.revision + 1);
             let initial = editor.open_document(&original).unwrap();
             let baseline = editor.page_layout(initial, 0..1).unwrap();
@@ -629,19 +635,25 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
                 header_rows: if expanded { 4 } else if insert_title { 3 } else { 1 }, ..heading
             }));
             if heading_span {
-                let [merged] = layout.pages[0].merged_cells.as_slice() else { panic!("expected one merged title"); };
-                assert_eq!((merged.table, merged.row, merged.column), (table, 0, 0));
-                assert_eq!(layout.pages[0].merged_cells, baseline.pages[0].merged_cells);
-                assert_eq!(merged.bounds.width, layout.pages[0].tables[0].width);
-                let text = |page: &jueony_editor_native::DocumentPage| {
-                    page.text.iter().find(|run| run.text == "한😀").unwrap().bounds
-                };
-                assert_eq!(text(&layout.pages[0]), text(&baseline.pages[0]));
+                let merged = &layout.pages[0].merged_cells;
+                assert_eq!(merged.len(), if two_spans { 2 } else { 1 });
+                assert_eq!(*merged, baseline.pages[0].merged_cells);
+                for (row, cell) in merged.iter().enumerate() {
+                    assert_eq!((cell.table, cell.row, cell.column), (table, row as u16, 0));
+                    assert_eq!(cell.bounds.width, layout.pages[0].tables[0].width);
+                }
+                let markers: &[&str] = if two_spans { &["검수00", "검수10"] } else { &["한😀"] };
+                for &marker in markers {
+                    let text = |page: &jueony_editor_native::DocumentPage| {
+                        page.text.iter().find(|run| run.text == marker).unwrap().bounds
+                    };
+                    assert_eq!(text(&layout.pages[0]), text(&baseline.pages[0]));
+                }
             } else {
                 assert!(layout.pages[0].merged_cells.is_empty());
             }
             assert_eq!(layout.pages[0].table_cells.len(), if heading_span { 8 } else if expanded { 18 } else if insert_title { 10 } else { 6 });
-            let columns = if expanded { 3 } else { 2 };
+            let columns = if expanded && !two_spans { 3 } else { 2 };
             if insert_title {
                 let units = |height: f64| (height * 75.0).round() as u32;
                 let heights: Vec<_> = layout.pages[0].merged_cells.iter().chain(&layout.pages[0].table_cells).filter(|cell| cell.column == 0)
@@ -657,7 +669,7 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
             }
             for row in 0..if expanded { 5 } else if insert_title { 4 } else { 3 } {
                 for column in 0..columns {
-                    if heading_span && row == 0 { continue; }
+                    if heading_span && row < if two_spans { 2 } else { 1 } { continue; }
                     let cell = jueony_editor_native::CellParagraph { table, row, column, paragraph: 0 };
                     let (before_row, after_row) = if insert_title { (row, row + u16::from(row >= selected_row)) } else if last_title && row == 0 { (0, 0) } else { (row + 1, row) };
                     assert_eq!(editor.cell_paragraph(saved, jueony_editor_native::CellParagraph { row: after_row, ..cell }),
@@ -863,18 +875,19 @@ fn expanded_title_fixture(
     editor: &mut jueony_editor_native::Jueony,
     format: DocumentFormat,
     heading: jueony_editor_native::TablePagination,
+    columns: u16,
 ) -> Vec<u8> {
     use jueony_editor_native::{CellParagraph, CellTextRange, PageLength, Paragraph, ReplaceCellText, TextPosition};
     let blank = editor.create_document().unwrap();
     let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
-    let created = editor.insert_table_with_width(blank, at, 5, 3, PageLength(18000)).unwrap();
+    let created = editor.insert_table_with_width(blank, at, 5, columns, PageLength(18000)).unwrap();
     let mut version = created.version;
     for (row, height) in [2600, 2700, 2800, 2900, 3000].into_iter().enumerate() {
         let row = row as u16;
         let cell = CellParagraph { table: created.table, row, column: 0, paragraph: 0 };
         let (width, _) = editor.table_cell_size(version, cell).unwrap();
         version = editor.set_table_cell_size(version, cell, (width, PageLength(height))).unwrap();
-        for column in 0..3 {
+        for column in 0..columns {
             version = editor.replace_cell_text(ReplaceCellText {
                 version,
                 range: CellTextRange { paragraph: CellParagraph { column, ..cell }, bytes: 0..0 },
@@ -902,27 +915,30 @@ fn earlier_heading_span_fixture(
     editor: &mut jueony_editor_native::Jueony,
     version: jueony_editor_native::DocumentVersion,
     format: DocumentFormat,
+    merged_rows: usize,
 ) -> Vec<u8> {
     let bytes = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
     let merged = crate::window::window_table_cell_size::tests::rewrite_table_fixture(&bytes, |mut xml| {
         let tree = roxmltree::Document::parse(&xml).unwrap();
         let table = tree.descendants().find(|node| node.tag_name().name() == "tbl").unwrap();
-        let row = table.children().find(|node| node.tag_name().name() == "tr").unwrap();
-        let cells = row.children().filter(|node| node.tag_name().name() == "tc").collect::<Vec<_>>();
-        let [left, right] = cells.as_slice() else { panic!("expected two title cells"); };
-        let span = left.children().find(|node| node.tag_name().name() == "cellSpan").unwrap()
-            .attribute_node("colSpan").unwrap().range_value();
-        let width = |cell: roxmltree::Node<'_, '_>| {
-            let attr = cell.children().find(|node| node.tag_name().name() == "cellSz")
-                .unwrap().attribute_node("width").unwrap();
-            (attr.range_value(), attr.value().parse::<u32>().unwrap())
-        };
-        let (left_range, left_width) = width(*left);
-        let total = (left_width + width(*right).1).to_string();
-        let mut edits = [(span, "2"), (left_range, total.as_str()), (right.range(), "")];
+        let mut edits = Vec::new();
+        for row in table.children().filter(|node| node.tag_name().name() == "tr").take(merged_rows) {
+            let cells = row.children().filter(|node| node.tag_name().name() == "tc").collect::<Vec<_>>();
+            let [left, right] = cells.as_slice() else { panic!("expected two title cells"); };
+            let span = left.children().find(|node| node.tag_name().name() == "cellSpan").unwrap()
+                .attribute_node("colSpan").unwrap().range_value();
+            let width = |cell: roxmltree::Node<'_, '_>| {
+                let attr = cell.children().find(|node| node.tag_name().name() == "cellSz")
+                    .unwrap().attribute_node("width").unwrap();
+                (attr.range_value(), attr.value().parse::<u32>().unwrap())
+            };
+            let (left_range, left_width) = width(*left);
+            let total = (left_width + width(*right).1).to_string();
+            edits.extend([(span, "2".to_owned()), (left_range, total), (right.range(), String::new())]);
+        }
         edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
         for (range, replacement) in edits {
-            xml.replace_range(range, replacement);
+            xml.replace_range(range, &replacement);
         }
         xml
     });

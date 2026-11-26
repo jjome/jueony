@@ -714,7 +714,7 @@ impl EngineDocument {
             || self.core.document().sections.len() != 1
             || headings >= table.row_count
             || !(self.is_repeated_first_body_row(address, headings, table)
-                || (index != 0 && supports_one_earlier_heading_span(table, headings)))
+                || (index != 0 && supports_earlier_heading_spans(table, headings)))
             || table.cells.iter().any(Cell::editable_in_form)
             || table.cells.iter().any(|cell| cell.is_header != (cell.row < headings))
             || table.get_raw_row_heights().into_iter().try_fold(0_u32, u32::checked_add) != Some(table.common.height)
@@ -754,7 +754,7 @@ impl EngineDocument {
             let table = table.clone();
             return self.insert_exact_vertical_row(address, index, &table);
         }
-        let heading_span = inserted_title && index != 0 && supports_one_earlier_heading_span(table, index);
+        let heading_span = inserted_title && index != 0 && supports_earlier_heading_spans(table, index);
         let grid_page = |core: &DocumentCore, table: &Table| {
             if heading_span {
                 let coordinates: Vec<_> = table.cells.iter().map(|cell| (cell.row, cell.col)).collect();
@@ -1061,29 +1061,32 @@ fn supports_repeated_flat_grid(table: &Table) -> bool {
     supports_simple_table_grid(&flat)
 }
 
-fn supports_one_earlier_heading_span(table: &Table, headings: u16) -> bool {
-    let mut spans = table.cells.iter().filter(|cell| (cell.row_span, cell.col_span) != (1, 1));
-    let Some(cell) = spans.next() else { return false };
-    if table.col_count != 2 || spans.next().is_some() || (cell.col, cell.row_span, cell.col_span) != (0, 1, 2)
-        || cell.row.checked_add(1).is_none_or(|row| row >= headings)
-        || cell.width != table.common.width || cell.cell_protect() || cell.editable_in_form()
+fn supports_earlier_heading_spans(table: &Table, headings: u16) -> bool {
+    let spans: Vec<_> = table.cells.iter().filter(|cell| (cell.row_span, cell.col_span) != (1, 1)).collect();
+    if table.col_count != 2 || !(1..=2).contains(&spans.len())
+        || spans.windows(2).any(|pair| pair[0].row >= pair[1].row)
+        || spans.iter().any(|cell| (cell.col, cell.row_span, cell.col_span) != (0, 1, 2)
+            || cell.row.checked_add(1).is_none_or(|row| row >= headings)
+            || cell.width != table.common.width || cell.cell_protect() || cell.editable_in_form())
         || table.row_sizes.len() != usize::from(table.row_count)
         || table.row_sizes.iter().enumerate().any(|(row, &count)| {
-            count != if row == usize::from(cell.row) { 1 } else { 2 }
+            count != if spans.iter().any(|cell| row == usize::from(cell.row)) { 1 } else { 2 }
         })
     {
         return false;
     }
     let mut flat = table.clone();
-    if flat.split_cell(cell.row, cell.col).is_err() {
-        return false;
+    for cell in spans {
+        if flat.split_cell(cell.row, cell.col).is_err() {
+            return false;
+        }
     }
     supports_repeated_flat_grid(&flat)
 }
 
 fn matches_inserted_row(before: &Table, after: &Table, index: u16, template: u16, inserted_title: bool, heading_span: bool) -> bool {
     let supported = if heading_span {
-        supports_one_earlier_heading_span(after, index + 1)
+        supports_earlier_heading_spans(after, index + 1)
     } else if before.repeat_header {
         supports_repeated_flat_grid(after)
     } else {
@@ -2241,61 +2244,82 @@ mod tests {
 
     #[test]
     fn trailing_title_insertion_preserves_one_earlier_horizontal_span() {
-        for merged_row in [0, 1] {
-            let mut sample = EngineDocument::create(NewDocument::default()).unwrap();
-            sample.core.create_table_native(0, 0, 0, 4, 2).unwrap();
-            let address = sample.tables_in_paragraph(FIRST).unwrap()[0];
-            for index in 0..8 {
-                sample.core.insert_text_in_cell_native(0, 0, address.control, index, 0, 0,
-                    &format!("셀{index}")).unwrap();
-            }
-            let section = &mut sample.core.document_mut().sections[0];
-            section.raw_stream = None;
-            let Control::Table(table) = &mut section.paragraphs[0].controls[address.control] else { panic!() };
-            table.merge_cells(merged_row, 0, merged_row, 1).unwrap();
-            let heights = [2600, 2700, 2800, 2900];
-            table.common.height = heights.iter().sum();
-            if let Some(raw) = table.raw_ctrl_data.get_mut(16..20) {
-                raw.copy_from_slice(&table.common.height.to_le_bytes());
-            }
-            table.repeat_header = true;
-            table.page_break = TablePageBreak::RowBreak;
-            for cell in &mut table.cells {
-                cell.set_header(cell.row < 2);
-                cell.height = heights[usize::from(cell.row)];
-            }
-            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
-                let mut doc = EngineDocument::open(&sample.encode(format).unwrap()).unwrap();
-                let before = doc.encode(format).unwrap();
-                let checkpoint = doc.checkpoint().unwrap();
-                let old = body_table(&doc.core, address).unwrap().clone();
-                let result = doc.insert_last_repeated_title_row(address);
-                if merged_row == 1 {
-                    assert_eq!(result, Err(TableStructureError::UnsupportedContent));
-                    assert_eq!(doc.encode(format).unwrap(), before);
-                    continue;
-                }
-                let receipt = result.unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
-                assert_eq!((receipt.inserted_row, receipt.rows, receipt.columns), (2, 5, 2));
-                let reopened = EngineDocument::open(&doc.encode(format).unwrap()).unwrap();
-                assert_eq!(reopened.table_pagination(address).unwrap().header_rows, 3);
-                let model = body_table(&reopened.core, address).unwrap();
-                assert_eq!(model.row_sizes, [1, 2, 2, 2, 2]);
-                assert_eq!(model.get_raw_row_heights(), [2600, 2700, 2800, 2800, 2900]);
-                assert_eq!((model.cells[0].row_span, model.cells[0].col_span, model.cells[0].width),
-                    (1, 2, old.common.width));
-                for prior in old.cells {
-                    let shifted = prior.row + u16::from(prior.row >= 2);
-                    let actual = &model.cells[model.cell_index_at(shifted, prior.col).unwrap()];
-                    assert_eq!((actual.row, actual.col, actual.width, actual.height),
-                        (shifted, prior.col, prior.width, prior.height));
-                    assert!(actual.paragraphs.iter().map(|p| p.text.as_str())
-                        .eq(prior.paragraphs.iter().map(|p| p.text.as_str())));
-                }
-                assert_eq!(reopened.layout(PageRange(0..1)).unwrap(), doc.layout(PageRange(0..1)).unwrap());
-                doc.restore_checkpoint(&checkpoint).unwrap();
+        check_earlier_horizontal_spans(2, &[2600, 2700, 2800, 2900], &[0], true);
+        check_earlier_horizontal_spans(2, &[2600, 2700, 2800, 2900], &[1], false);
+    }
+
+    #[test]
+    fn trailing_title_insertion_preserves_two_earlier_horizontal_spans() {
+        let heights = [2600, 2700, 2800, 2900, 3000];
+        check_earlier_horizontal_spans(3, &heights, &[0, 1], true);
+        check_earlier_horizontal_spans(3, &heights, &[0, 2], false);
+    }
+
+    fn check_earlier_horizontal_spans(headings: u16, heights: &[u32], merged_rows: &[u16], accepted: bool) {
+        let rows = u16::try_from(heights.len()).unwrap();
+        let mut sample = EngineDocument::create(NewDocument::default()).unwrap();
+        sample.core.create_table_native(0, 0, 0, rows, 2).unwrap();
+        let address = sample.tables_in_paragraph(FIRST).unwrap()[0];
+        for index in 0..usize::from(rows) * 2 {
+            sample.core.insert_text_in_cell_native(0, 0, address.control, index, 0, 0,
+                &format!("셀{index}")).unwrap();
+        }
+        let section = &mut sample.core.document_mut().sections[0];
+        section.raw_stream = None;
+        let Control::Table(table) = &mut section.paragraphs[0].controls[address.control] else { panic!() };
+        for &row in merged_rows {
+            table.merge_cells(row, 0, row, 1).unwrap();
+        }
+        table.common.height = heights.iter().sum();
+        if let Some(raw) = table.raw_ctrl_data.get_mut(16..20) {
+            raw.copy_from_slice(&table.common.height.to_le_bytes());
+        }
+        table.repeat_header = true;
+        table.page_break = TablePageBreak::RowBreak;
+        for cell in &mut table.cells {
+            cell.set_header(cell.row < headings);
+            cell.height = heights[usize::from(cell.row)];
+        }
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut doc = EngineDocument::open(&sample.encode(format).unwrap()).unwrap();
+            let before = doc.encode(format).unwrap();
+            let checkpoint = doc.checkpoint().unwrap();
+            let old = body_table(&doc.core, address).unwrap().clone();
+            let result = doc.insert_last_repeated_title_row(address);
+            if !accepted {
+                assert_eq!(result, Err(TableStructureError::UnsupportedContent));
                 assert_eq!(doc.encode(format).unwrap(), before);
+                continue;
             }
+            let receipt = result.unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
+            assert_eq!((receipt.inserted_row, receipt.rows, receipt.columns), (headings, rows + 1, 2));
+            let encoded = doc.encode(format).unwrap();
+            let redo = doc.checkpoint().unwrap();
+            let reopened = EngineDocument::open(&encoded).unwrap();
+            assert_eq!(reopened.table_pagination(address).unwrap().header_rows, headings + 1);
+            let model = body_table(&reopened.core, address).unwrap();
+            let counts: Vec<_> = (0..=rows).map(|row| if merged_rows.contains(&row) { 1 } else { 2 }).collect();
+            assert_eq!(model.row_sizes, counts);
+            let mut expected_heights = heights.to_vec();
+            expected_heights.insert(usize::from(headings), heights[usize::from(headings)]);
+            assert_eq!(model.get_raw_row_heights(), expected_heights);
+            for &row in merged_rows {
+                let merged = &model.cells[model.cell_index_at(row, 0).unwrap()];
+                assert_eq!((merged.row_span, merged.col_span, merged.width), (1, 2, old.common.width));
+            }
+            for prior in old.cells {
+                let shifted = prior.row + u16::from(prior.row >= headings);
+                let actual = &model.cells[model.cell_index_at(shifted, prior.col).unwrap()];
+                assert_eq!((actual.row, actual.col, actual.width, actual.height),
+                    (shifted, prior.col, prior.width, prior.height));
+                assert!(actual.paragraphs.iter().map(|p| p.text.as_str())
+                    .eq(prior.paragraphs.iter().map(|p| p.text.as_str())));
+            }
+            assert_eq!(reopened.layout(PageRange(0..1)).unwrap(), doc.layout(PageRange(0..1)).unwrap());
+            doc.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(doc.encode(format).unwrap(), before);
+            doc.restore_checkpoint(&redo).unwrap();
+            assert_eq!(doc.encode(format).unwrap(), encoded);
         }
     }
 

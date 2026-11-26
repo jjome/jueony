@@ -14,3 +14,5 @@
 | verified.log | 9b44cb6c9e92c60607e34982abd974f2f6449241569318db491b57d4ca07f9c7 |
 
 작업트리 build/g129-pdf-swap/verify.ps1 -Cli <기존 CLI 절대 경로> -PdfToText <기존 Poppler 절대 경로> -Directory <새 빈 절대 경로>로 재현한다. verified에는 원시 파일과 CLI 단계별 출력이 있다. 기존 경계가 통과해 제품 코드는 유지했다. 가장 좁은 미검증 조건은 변환이 승인된 스냅샷을 읽은 직후부터 발행 직전까지의 동시 경로 교체다. 이 검수는 검토와 import 호출 사이에 교체했다. 새 링크, GUI, OCR, 외부 자료는 사용하지 않았다.
+
+프로젝트 작업 폴더의 `build/g129-pdf-swap-7c01`에 실행기, 시료 16개와 검증 로그의 사본을 보존했다. 표의 네 SHA-256이 사본에서 모두 일치했다.

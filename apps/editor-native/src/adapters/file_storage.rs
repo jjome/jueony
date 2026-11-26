@@ -170,19 +170,39 @@ impl ProtectedCopyEditSession {
         if target.format != self.source.format {
             return Err(FileError::FormatMismatch);
         }
+        let bytes = self.reauthenticated_encrypted_bytes(password)?;
+        let _verified = self.source.hold_verified_source()?;
+        target.write_verified(&bytes, DocumentFile::write)?;
+        Ok(target.file.path)
+    }
+
+    /// Explicitly saves the current revision to its already protected source.
+    /// A failed post-publication readback requires reopening to establish a new binding.
+    pub fn save_original(&mut self, revision: u64, password: &[u8]) -> Result<(), FileError> {
+        self.save_original_with(revision, password, DocumentFile::write)
+    }
+
+    fn save_original_with(
+        &mut self, revision: u64, password: &[u8],
+        write: impl FnOnce(&mut DocumentFile, &[u8]) -> std::io::Result<()>,
+    ) -> Result<(), FileError> {
+        self.check_revision(revision)?;
+        let bytes = self.reauthenticated_encrypted_bytes(password)?;
+        // The writer checks the original baseline again before replacing it.
+        // Holding a no-delete source handle here would block the replacement itself.
+        self.source.write_verified(&bytes, write)
+    }
+
+    fn reauthenticated_encrypted_bytes(&self, password: &[u8]) -> Result<Vec<u8>, FileError> {
         let source_bytes = self.source.file.read_bound()
             .map_err(|error| map_file_error(&error, FileError::ReadFailed))?;
         rhwp_wrap::verify_password_protected_copy(&source_bytes, protected_copy_format(self.source.format), password)
             .map_err(|_| FileError::Document(DocumentError::ProtectedDocument))?;
-        let bytes = self.document.encode_encrypted(password)
+        self.document.encode_encrypted(password)
             .map_err(|error| FileError::Document(match error {
                 rhwp_wrap::EncodeDocumentError::ContentLoss => DocumentError::ContentLoss,
                 rhwp_wrap::EncodeDocumentError::SerializationFailed => DocumentError::EngineFailure,
-            }))?;
-        let _verified = self.source.hold_verified_source()?;
-        target.validate_format(&bytes)?;
-        target.file.write(&bytes).map_err(|error| map_file_error(&error, FileError::WriteFailed))?;
-        Ok(target.file.path)
+            }))
     }
 
     fn check_revision(&self, revision: u64) -> Result<(), FileError> {
@@ -383,11 +403,18 @@ impl FileBinding {
         write: impl FnOnce(&mut DocumentFile, &[u8]) -> std::io::Result<()>,
         after: impl FnOnce(&SaveReceipt, &[u8]) -> R,
     ) -> Result<(SaveReceipt, R), FileError> {
-        self.validate_format(bytes)?;
-        write(&mut self.file, bytes).map_err(|error| map_file_error(&error, FileError::WriteFailed))?;
+        self.write_verified(bytes, write)?;
         let receipt = SaveReceipt { version, format: self.format, path: self.file.path.clone() };
         let recorded = after(&receipt, bytes);
         Ok((receipt, recorded))
+    }
+
+    fn write_verified(
+        &mut self, bytes: &[u8],
+        write: impl FnOnce(&mut DocumentFile, &[u8]) -> std::io::Result<()>,
+    ) -> Result<(), FileError> {
+        self.validate_format(bytes)?;
+        write(&mut self.file, bytes).map_err(|error| map_file_error(&error, FileError::WriteFailed))
     }
 }
 
@@ -411,6 +438,85 @@ mod history_boundary_tests {
             assert_eq!(result, Err(FileError::OutcomeUnknown));
             assert_eq!(std::fs::read(path).unwrap(), bytes);
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn protected_original_save_preserves_or_reports_uncertain_commit_in_both_formats() {
+    use std::{fs, os::windows::fs::OpenOptionsExt};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let password = zeroize::Zeroizing::new([b'a'; 16]);
+    let wrong = zeroize::Zeroizing::new([b'b'; 16]);
+    let paragraph = crate::Paragraph { section: 0, index: 0 };
+    for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let directory = scratch.path().join(extension);
+        fs::create_dir(&directory).unwrap();
+        let path = directory.join(format!("source.{extension}"));
+        let moved = directory.join(format!("moved.{extension}"));
+        let format = protected_copy_format(format);
+        let original = rhwp_wrap::new_document(rhwp_wrap::NewDocument::A4Portrait).unwrap()
+            .encode_password_protected_copy(format, &*password).unwrap();
+        fs::write(&path, &original).unwrap();
+        let reopen = || {
+            let (binding, _) = FileBinding::open_existing(path.clone()).unwrap();
+            ProtectedFileOpen::from_bound(binding).authenticate_for_copy(&*password).unwrap()
+        };
+        let assert_body = |expected: &str| {
+            let bytes = fs::read(&path).unwrap();
+            assert!(matches!(rhwp_wrap::open_document(&bytes), Err(rhwp_wrap::OpenDocumentError::ProtectedDocument)));
+            assert!(rhwp_wrap::verify_password_protected_copy(&bytes, format, &*wrong).is_err());
+            let page = rhwp_wrap::password_protected_first_page(&bytes, format, &*password).unwrap();
+            assert_eq!(page.text.iter().map(|run| run.text.as_str()).collect::<String>(), expected);
+        };
+        let mut session = reopen();
+        let first = "첫 저장";
+        let revision = session.replace_confirmed_body_range(
+            0, crate::TextRange { paragraph, bytes: 0..0 }, "", first,
+        ).unwrap();
+        assert_eq!(session.save_original(0, &*password), Err(FileError::Document(DocumentError::StaleVersion)));
+        assert_eq!(session.save_original(revision, &*wrong), Err(FileError::Document(DocumentError::ProtectedDocument)));
+        let lock = fs::OpenOptions::new().read(true).share_mode(3).open(&path).unwrap();
+        assert!(matches!(session.save_original(revision, &*password), Err(FileError::PermissionDenied | FileError::WriteFailed)));
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
+        drop(lock);
+        session.save_original(revision, &*password).unwrap();
+        assert_body(first);
+
+        let second = "둘째 저장";
+        let revision = session.replace_confirmed_body_range(
+            revision, crate::TextRange { paragraph, bytes: 0..first.len() }, first, second,
+        ).unwrap();
+        let mut writer_lock = None;
+        assert_eq!(session.save_original_with(revision, &*password, |file, cipher| {
+            file.write_with_before_readback(cipher, || {
+                writer_lock = Some(fs::OpenOptions::new().write(true).share_mode(7).open(&path).unwrap());
+            })
+        }), Err(FileError::OutcomeUnknown));
+        assert_eq!(session.revision(), revision);
+        drop(writer_lock);
+        assert_body(second);
+        assert_eq!(session.save_original(revision, &*password), Err(FileError::ExternalChange));
+
+        let mut session = reopen();
+        let third = "재열기 후 저장";
+        let revision = session.replace_confirmed_body_range(
+            0, crate::TextRange { paragraph, bytes: 0..second.len() }, second, third,
+        ).unwrap();
+        let old = fs::read(&path).unwrap();
+        fs::rename(&path, &moved).unwrap();
+        fs::write(&path, &old).unwrap();
+        assert_eq!(session.save_original(revision, &*password), Err(FileError::ExternalChange));
+        assert_eq!(fs::read(&path).unwrap(), old);
+        assert_eq!(fs::read(&moved).unwrap(), old);
+        let mut session = reopen();
+        let revision = session.replace_confirmed_body_range(
+            0, crate::TextRange { paragraph, bytes: 0..second.len() }, second, third,
+        ).unwrap();
+        session.save_original(revision, &*password).unwrap();
+        assert_body(third);
     }
 }
 

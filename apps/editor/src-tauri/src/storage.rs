@@ -331,6 +331,18 @@ impl DocumentFile {
     fn write_with(
         &mut self, bytes: &[u8], write: impl FnOnce(&mut fs::File, &[u8]) -> io::Result<()>,
     ) -> io::Result<()> {
+        self.write_with_observer(bytes, write, || {})
+    }
+
+    #[cfg(all(test, windows))]
+    pub(crate) fn write_with_before_readback(&mut self, bytes: &[u8], observe: impl FnOnce()) -> io::Result<()> {
+        self.write_with_observer(bytes, Write::write_all, observe)
+    }
+
+    fn write_with_observer(
+        &mut self, bytes: &[u8], write: impl FnOnce(&mut fs::File, &[u8]) -> io::Result<()>,
+        before_readback: impl FnOnce(),
+    ) -> io::Result<()> {
         validate_write_size(bytes.len() as u64)?;
         let actual = read_optional(&self.path)?.as_ref().map(FileContents::fingerprint);
         if actual != self.fingerprint { return Err(io::Error::other(BoundDocumentSourceConflict::Changed)); }
@@ -347,6 +359,7 @@ impl DocumentFile {
         // Replacement has already committed. If verification fails, report a
         // failure without advancing the baseline or claiming the old disk bytes
         // survived. The frontend retains its dirty document in this case too.
+        before_readback();
         let committed = read_committed(&self.path);
         self.verify_committed_write(written_identity, bytes, committed)
     }

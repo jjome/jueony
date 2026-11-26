@@ -57,3 +57,31 @@ N032 로그에서 두 형식 각각 success는 업무 없음, workspace-success�
 | preserved-before / after / after-optional.json | 21a1a04dd07d4f436bb89bcbb5c2b9242f5838877174ed966cfc658821b7b280 |
 
 보존 항목 123개의 SHA-256은 주 실행 및 라이브러리 실행 뒤 모두 일치했다. 머리말·인수인계 후보, 정규 설치, 한글 2024, 물리 입출력 및 운영 계정·외부 모델은 이 기준에서 미실행이다.
+
+## 기존 EXE의 비GUI 모듈 확대 회귀
+
+제품 소스 f2524e789b806ccec1dc5967b055d4c4f452911a의 기존 build/nr26/batch21/optional-lib.exe SHA-256 85477ec8749521b5b508ebd54783934aa8fa6fdfdedf6803935a83099fd19b79를 기존 영수증과 대조했다. --list에서 정확한 모듈 접두사 등록을 확인했다. 각 모듈은 새 폐기 디렉터리를 TEMP, TMP, APPDATA, LOCALAPPDATA로 지정한 별도 프로세스에서 모듈 접두사 --test-threads=1 --nocapture로 실행했다. 기존 ignored 설정을 유지했다. 업무 ACL 사례는 tempfile 하위의 denied 폴더에만 정책을 적용하고 정리한다. 별도 빌드, 외부 모델, 운영 프로필 접근이 없었다.
+
+| 모듈 | 등록 | 통과 | 실패 | ignored | 종료 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| view_preferences:: | 25 | 24 | 0 | 1 | 0 |
+| document_history:: | 2 | 1 | 1 | 0 | 101 |
+| workspaces:: | 39 | 39 | 0 | 0 | 0 |
+| 합계 | 66 | 64 | 1 | 1 | |
+
+view_preferences의 ignored는 fixture 자식 시험이다. 소유 시험에서 실행되는 자식의 별도 1건 출력은 상위 집계에 더하지 않았다. document_history의 첫 실패는 version_compare::tests::compares_two_git_versions_in_both_formats_without_editing_live_documents_or_history의 history_version_compare_tests.rs:31:91에서 발생했다. 합성 DocumentHistory 트리의 파일 바이트를 수집하는 fs::read가 Windows OS 33 파일 영역 잠금 오류를 반환했다. 비교 로직의 단언 전까지의 실패이며 해당 파일 경로나 잠금 소유자는 로그에 없다. 새 폐기 프로필에서 동일 EXE의 정확 표적만 한 번 재실행해 같은 줄과 OS 33을 재현했다. 최초 모듈 결과를 유지했다.
+
+| build/nr26/batch21/module-regression 로그 | SHA-256 |
+| --- | --- |
+| test-list.log | 74bb5676071fff11009b2ba68c5b2ca6958ebc8e42601d5f320f3338b072f446 |
+| view_preferences.stdout.log | d4577c42275533c31cddf0e37da55fcab8571501edcd2970e89ce13c9585cc67 |
+| view_preferences.stderr.log | 642ffc1d32e5afa08ebee2bdce1370f1512afc5eae9bf5edca790ec16832d19a |
+| document_history.stdout.log | c9af36095b8c80e3ab357c5a2dfb3f960390a6bb5d1423c4a9d6d72b11d69a00 |
+| document_history.stderr.log | 197ca7ca123b7b519ebd89ed01c7d77b4b5dcffa785d9bdd48f379c7348188b4 |
+| workspaces.stdout.log | 3e9f62e3fe2ee7e26adb19f9042c8de83be93d23b8d49a23b3155604df8663bb |
+| workspaces.stderr.log | e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 |
+| history-exact-retry.stdout.log | 2a7370b2d541173aa2567bd6a7108c43da078a8e81bbc65b3389d3577686b5e9 |
+| history-exact-retry.stderr.log | 4537403e970c5a4ff79170a7f9f70e0dc3e20592ed2b9446e6dd5611f76787c7 |
+| preserved-after.json | 21a1a04dd07d4f436bb89bcbb5c2b9242f5838877174ed966cfc658821b7b280 |
+
+기존 보존 대상 123개와 라이브러리 EXE 지문은 모듈 실행 전후에 모두 일치했다.

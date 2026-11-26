@@ -19,7 +19,10 @@ mod native;
 #[path = "reference_linked_file_selection.rs"]
 mod linked_file;
 use jueony_editor_native::workspaces::LinkedFileId;
-use native::worker::{FileStamp, MAX_AUTO_SOURCES, MixedSearch, SelectionStamp, PendingProbe, PendingSearch, PreparedSearch};
+use native::worker::{
+    FileStamp, MAX_AUTO_SOURCES, MixedSearch, SelectionStamp, PendingProbe, PendingSearch,
+    PendingWatch, PreparedSearch, WatchUpdate,
+};
 use windows::{
     Win32::{
         Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, WPARAM},
@@ -69,6 +72,8 @@ const MAX_QUERY_BYTES: usize = 4 * 1024;
 const SEARCH_COMPLETION_TIMER: usize = 1;
 const AUTO_REFRESH_TIMER: usize = 2;
 const AUTO_REFRESH_INTERVAL_MS: u32 = 5_000;
+const WATCH_HINT_TIMER: usize = 3;
+const WATCH_HINT_INTERVAL_MS: u32 = 100;
 const DIALOG_STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((2 * size_of::<isize>()) as i32);
 
 #[derive(Debug)]
@@ -178,6 +183,14 @@ pub(crate) fn select_workspace_citation(
     let mixed = !excel.is_empty();
     let sources = RefCell::new(Some(native::NativeSources::new(store, workspace, revision, folder, paths.clone()).map_err(Reference)?));
     let office = RefCell::new(None);
+    let profile = store.directory().to_owned();
+    let watch_paths: Vec<_> = paths.iter().chain(&excel).cloned().collect();
+    let watch_parent = watch_paths.first().and_then(|path| path.as_path().parent());
+    let same_watch_parent = watch_parent.is_some()
+        && watch_paths.iter().all(|path| path.as_path().parent() == watch_parent);
+    let watch_start = |generation| {
+        PendingWatch::start(profile.clone(), workspace, revision, folder, watch_paths.clone(), generation)
+    };
     let store = RefCell::new(store);
     let start = |generation, query, question, stable| {
         let mut slot = sources.borrow_mut();
@@ -248,6 +261,7 @@ pub(crate) fn select_workspace_citation(
     if excel.len() <= 1 && count <= MAX_AUTO_SOURCES {
         let mut auto = AutoRefresh::new(&probe, &verify_scope);
         auto.required_workbook = mixed.then_some(paths.len());
+        if same_watch_parent { auto.watch_start = Some(&watch_start); }
         background.auto = Some(auto);
     }
     let citation = match search_citation(owner, count, !mixed, true, None, &preview, Some(original), Some(background))? {
@@ -630,6 +644,7 @@ struct BackgroundSearch<'a> {
 }
 
 type ProbeStart<'a> = dyn Fn() -> Result<(PendingProbe, SelectionStamp), String> + 'a;
+type WatchStart<'a> = dyn Fn(u64) -> std::io::Result<PendingWatch> + 'a;
 
 struct AutoRefresh<'a> {
     start: &'a ProbeStart<'a>,
@@ -639,12 +654,31 @@ struct AutoRefresh<'a> {
     observed: Cell<Option<SelectionStamp>>,
     required_workbook: Option<usize>,
     probe: RefCell<Option<(u64, PendingProbe, SelectionStamp)>>,
+    watch_start: Option<&'a WatchStart<'a>>,
+    watch: RefCell<Option<PendingWatch>>,
 }
 
 impl<'a> AutoRefresh<'a> {
     fn new(start: &'a ProbeStart<'a>, verify_scope: &'a dyn Fn() -> Result<(), String>) -> Self {
         Self { start, verify_scope, active: Cell::new(false), queued: Cell::new(false),
-            observed: Cell::new(None), required_workbook: None, probe: RefCell::new(None) }
+            observed: Cell::new(None), required_workbook: None, probe: RefCell::new(None),
+            watch_start: None, watch: RefCell::new(None) }
+    }
+
+    fn activate(&self, window: HWND, generation: u64) {
+        self.active.set(unsafe { SetTimer(Some(window), AUTO_REFRESH_TIMER, AUTO_REFRESH_INTERVAL_MS, None) } != 0);
+        if self.active.get()
+            && let Some(start) = self.watch_start
+            && let Ok(watch) = start(generation)
+            && unsafe { SetTimer(Some(window), WATCH_HINT_TIMER, WATCH_HINT_INTERVAL_MS, None) } != 0
+        {
+            self.watch.replace(Some(watch));
+        }
+    }
+
+    fn stop_watch(&self, window: HWND) {
+        self.watch.take();
+        let _ = unsafe { KillTimer(Some(window), WATCH_HINT_TIMER) };
     }
 
     fn stop(&self, window: HWND) {
@@ -652,6 +686,7 @@ impl<'a> AutoRefresh<'a> {
         self.queued.set(false);
         self.observed.set(None);
         if let Some((_, probe, _)) = self.probe.borrow().as_ref() { probe.cancel(); }
+        self.stop_watch(window);
         let _ = unsafe { KillTimer(Some(window), AUTO_REFRESH_TIMER) };
     }
 }
@@ -811,6 +846,29 @@ impl Search<'_> {
         }
     }
 
+    fn poll_watch(&self, window: HWND) -> windows::core::Result<()> {
+        let Some(background) = &self.background else { return Ok(()) };
+        let Some(auto) = &background.auto else { return Ok(()) };
+        let update = auto.watch.borrow().as_ref().map(PendingWatch::update);
+        match update {
+            Some(WatchUpdate::Hint(generation)) if generation == background.generation.get() && auto.active.get() => {
+                self.schedule_probe(window)?;
+                // A change still needs two stable observations, with at most one queued probe.
+                self.schedule_probe(window)
+            }
+            Some(WatchUpdate::ScopeLost) => {
+                background.cancel_outdated(window);
+                self.reset(window)?;
+                set_text(window, STATUS, "업무 또는 참고 자료 연결이 바뀌었습니다. 다시 선택하세요.")
+            }
+            Some(WatchUpdate::Unavailable | WatchUpdate::Hint(_)) => {
+                auto.stop_watch(window);
+                Ok(())
+            }
+            Some(WatchUpdate::Idle) | None => Ok(()),
+        }
+    }
+
     fn complete_probe(&self, window: HWND, background: &BackgroundSearch<'_>, auto: &AutoRefresh<'_>)
         -> windows::core::Result<()> {
         let (generation, indexed, result) = {
@@ -885,7 +943,7 @@ impl Search<'_> {
                 if let Some(auto) = &background.auto
                     && !auto.active.get()
                 {
-                    auto.active.set(unsafe { SetTimer(Some(window), AUTO_REFRESH_TIMER, AUTO_REFRESH_INTERVAL_MS, None) } != 0);
+                    auto.activate(window, generation);
                 }
             }
             Err(error) => {
@@ -1169,16 +1227,27 @@ unsafe extern "system" fn dialog_proc(
     }
     let id = word.0 as u16;
     if message == WM_CLOSE || (message == WM_COMMAND && id == CANCEL) {
+        let pointer = unsafe { GetWindowLongPtrW(window, DIALOG_STATE) } as *const DialogState<'_>;
+        if let Some(state) = unsafe { pointer.as_ref() }
+            && let Stage::Search(search) = &state.stage
+            && let Some(background) = &search.background
+        {
+            background.cancel_outdated(window);
+        }
         let _ = unsafe { EndDialog(window, CANCEL as isize) };
         return 1;
     }
-    if message == WM_TIMER && matches!(word.0, SEARCH_COMPLETION_TIMER | AUTO_REFRESH_TIMER) {
+    if message == WM_TIMER && matches!(word.0, SEARCH_COMPLETION_TIMER | AUTO_REFRESH_TIMER | WATCH_HINT_TIMER) {
         let pointer = unsafe { GetWindowLongPtrW(window, DIALOG_STATE) } as *const DialogState<'_>;
         if let Some(state) = unsafe { pointer.as_ref() }
             && let Stage::Search(search) = &state.stage
             && !state.busy.replace(true)
         {
-            let result = if word.0 == AUTO_REFRESH_TIMER { search.schedule_probe(window) } else { search.complete(window) };
+            let result = match word.0 {
+                AUTO_REFRESH_TIMER => search.schedule_probe(window),
+                WATCH_HINT_TIMER => search.poll_watch(window),
+                _ => search.complete(window),
+            };
             state.busy.set(false);
             finish_command(window, state, result.map(|()| false));
         }

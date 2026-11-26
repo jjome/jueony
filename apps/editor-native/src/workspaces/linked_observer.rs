@@ -4,7 +4,7 @@ use std::{
     io,
     os::windows::{ffi::OsStrExt, io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle}},
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use super::{FolderId, FolderRelativePath, LinkedFileIdentity, LinkedFolder, LinkedFolderError, WorkspaceId, WorkspaceStore};
@@ -12,6 +12,7 @@ use super::{FolderId, FolderRelativePath, LinkedFileIdentity, LinkedFolder, Link
 const WAIT_TIMEOUT: u32 = 258;
 const NOTIFY_FILTER: u32 = 0x0001 | 0x0008 | 0x0010; // file name, size, last write
 const BUFFER_WORDS: usize = 1024;
+const IDLE_SCOPE_INTERVAL: Duration = Duration::from_secs(1);
 
 #[repr(C)]
 struct Overlapped {
@@ -57,6 +58,7 @@ pub struct LinkedFolderObserver {
     names: Vec<Vec<u16>>,
     identity: LinkedFileIdentity,
     generation: u64,
+    last_scope_check: Instant,
 }
 
 impl LinkedFolderObserver {
@@ -94,6 +96,7 @@ impl LinkedFolderObserver {
             operation: Box::new(UnsafeCell::new(Overlapped { internal: 0, internal_high: 0, offset: 0, offset_high: 0, event })),
             buffer: Box::new(UnsafeCell::new([0; BUFFER_WORDS])), pending: false, profile, workspace, revision, folder,
             parent: parent.to_owned(), names, identity, generation,
+            last_scope_check: Instant::now(),
         };
         observer.arm()?;
         Ok(observer)
@@ -118,7 +121,11 @@ impl LinkedFolderObserver {
         if !self.pending || generation != self.generation || store.directory() != self.profile {
             return Err(LinkedFolderError::NotAttached);
         }
-        linked(store, self.workspace, self.revision, self.folder)?;
+        // Bound idle revocation detection without reopening the profile on each kernel wait.
+        if timeout.is_zero() || self.last_scope_check.elapsed() >= IDLE_SCOPE_INTERVAL {
+            linked(store, self.workspace, self.revision, self.folder)?;
+            self.last_scope_check = Instant::now();
+        }
         let event = self.event.as_raw_handle();
         match unsafe { WaitForSingleObject(event, timeout.as_millis().min(100) as u32) } {
             WAIT_TIMEOUT => return Ok(None),
@@ -141,9 +148,12 @@ impl LinkedFolderObserver {
         // SAFETY: successful completion ended the OS write and count was checked.
         let bytes = unsafe { std::slice::from_raw_parts(self.buffer.get().cast::<u8>(), count as usize) };
         let matched = matches_selected(bytes, &self.names)?;
-        let current = linked(store, self.workspace, self.revision, self.folder)?;
-        if current.checked_watch_parent(&self.parent)?.identity()? != self.identity {
-            return Err(LinkedFolderError::NotAttached);
+        if matched {
+            let current = linked(store, self.workspace, self.revision, self.folder)?;
+            if current.checked_watch_parent(&self.parent)?.identity()? != self.identity {
+                return Err(LinkedFolderError::NotAttached);
+            }
+            self.last_scope_check = Instant::now();
         }
         self.arm()?;
         Ok(matched.then_some(LinkedFolderChangeHint { generation }))

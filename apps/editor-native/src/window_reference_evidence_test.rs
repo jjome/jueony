@@ -215,7 +215,7 @@ fn native_linked_reference_refresh_dispatch() {
 #[ignore = "requires an isolated Win32 desktop"]
 fn native_three_source_auto_refresh_keeps_order_and_recovers_from_budget_stop() {
     on_test_desktop("ThreeSourceRefresh", |_| {
-        use std::{fs::{self, FileTimes, OpenOptions}, rc::Rc};
+        use std::{fs::{self, FileTimes, OpenOptions}, io::Write, rc::Rc};
         use windows::Win32::UI::{
             Input::KeyboardAndMouse::IsWindowEnabled,
             WindowsAndMessaging::{GetWindowTextLengthW, LBN_SELCHANGE, LB_GETCOUNT, LB_GETTEXT},
@@ -305,23 +305,66 @@ fn native_three_source_auto_refresh_keeps_order_and_recovers_from_budget_stop() 
                     assert!(start[0].starts_with("a.hwp") && start[1].starts_with("b.hwpx") && start[2].starts_with("c.xlsx"), "{start:?}");
                     assert_eq!(original(2), BEFORE);
                     let modified = fs::metadata(&paths[2]).unwrap().modified().unwrap();
-                    fs::write(&paths[2], &new).unwrap();
-                    OpenOptions::new().write(true).open(&paths[2]).unwrap()
-                        .set_times(FileTimes::new().set_modified(modified)).unwrap();
+                    // Drive the real HWND hint and completion timers, leaving the 5 s fallback idle.
+                    let deadline = Instant::now() + Duration::from_secs(8);
+                    while !rows().is_empty() {
+                        if let Ok(mut file) = OpenOptions::new().write(true).truncate(true).open(&paths[2]) {
+                            file.write_all(&new).unwrap();
+                            file.set_times(FileTimes::new().set_modified(modified)).unwrap();
+                        }
+                        tick(3);
+                        tick(1);
+                        assert!(Instant::now() < deadline, "observer did not schedule a probe: {}", text(100));
+                        std::thread::sleep(Duration::from_millis(30));
+                    }
                     assert_eq!(fs::metadata(&paths[2]).unwrap().modified().unwrap(), modified);
                     assert_eq!(fs::metadata(&paths[2]).unwrap().len(), size as u64);
                     bytes[2] = new;
-                    let started = Instant::now();
-                    tick(2);
-                    assert!(started.elapsed() < Duration::from_secs(1));
-                    wait_until(&|| rows().is_empty());
                     assert_withdrawn();
-                    tick(2);
                     wait_until(&|| rows().len() == 3);
                     assert_eq!(rows(), start);
                     assert_eq!(original(2), AFTER);
                     assert_eq!(fs::read(&paths[0]).unwrap(), bytes[0]);
                     assert_eq!(fs::read(&paths[1]).unwrap(), bytes[1]);
+
+                    let unselected = paths[0].with_file_name("outside-selection.hwp");
+                    fs::write(&unselected, &bytes[0]).unwrap();
+                    for _ in 0..10 {
+                        let started = Instant::now();
+                        tick(3);
+                        assert!(started.elapsed() < Duration::from_secs(1));
+                        tick(1);
+                        assert_eq!(rows(), start);
+                        std::thread::sleep(Duration::from_millis(25));
+                    }
+                    fs::remove_file(unselected).unwrap();
+
+                    // A relocated watched directory may still emit events. Those events
+                    // cannot refresh the replacement root. Force the fallback tick explicitly.
+                    let root = paths[0].parent().unwrap();
+                    let retired = root.with_file_name("retired-linked-directory");
+                    let deadline = Instant::now() + Duration::from_secs(8);
+                    while fs::rename(root, &retired).is_err() {
+                        tick(1);
+                        assert!(Instant::now() < deadline);
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    fs::create_dir(root).unwrap();
+                    bytes[2] = excel::fixture_with_text("worksheets/current.xml", "이전", "100", BEFORE);
+                    for (path, data) in paths.iter().zip(&bytes) { fs::write(path, data).unwrap(); }
+                    fs::write(retired.join("c.xlsx"), b"retired-directory-event").unwrap();
+                    for _ in 0..12 {
+                        tick(3);
+                        tick(1);
+                        assert_eq!(rows(), start);
+                        std::thread::sleep(Duration::from_millis(25));
+                    }
+                    tick(2);
+                    wait_until(&|| rows().is_empty());
+                    tick(2);
+                    wait_until(&|| rows().len() == 3);
+                    assert_eq!(rows(), start);
+                    assert_eq!(original(2), BEFORE);
 
                     fs::remove_file(&paths[0]).unwrap();
                     tick(2);
@@ -341,11 +384,15 @@ fn native_three_source_auto_refresh_keeps_order_and_recovers_from_budget_stop() 
                     command(116, 0);
                     wait_until(&|| rows().len() == 3);
                     assert_eq!(rows(), start);
-                    assert_eq!(original(2), AFTER);
+                    assert_eq!(original(2), BEFORE);
 
                     store.detach_folder(workspace, folder).unwrap();
-                    tick(2);
-                    wait_until(&|| rows().is_empty());
+                    let deadline = Instant::now() + Duration::from_secs(5);
+                    while !rows().is_empty() {
+                        tick(3);
+                        assert!(Instant::now() < deadline, "idle observer did not notice revocation");
+                        std::thread::sleep(Duration::from_millis(25));
+                    }
                     assert_withdrawn();
                     tick(2);
                     tick(1);
@@ -357,6 +404,20 @@ fn native_three_source_auto_refresh_keeps_order_and_recovers_from_budget_stop() 
         });
         assert_eq!(visited, 2);
         if let Err(error) = report.borrow_mut().take().unwrap() { std::panic::resume_unwind(error); }
+        let mut reopened = WorkspaceStore::open(scratch.path()).unwrap();
+        reopened.attach_folder(workspace, &linked).unwrap();
+        let close_started = Rc::new(Cell::new(None));
+        let before_close = close_started.clone();
+        let (_, visited) = pdf_driver::with_background_search(|| {
+            pdf_driver::with_selected_search(move |_| {
+                // Leave the new watcher waiting for a change while the HWND is closed.
+                std::thread::sleep(Duration::from_millis(150));
+                before_close.set(Some(Instant::now()));
+            }, || pdf_driver::drive_reference(owner, scenario, || false,
+                || menu(owner, MenuCommand::ModelWithReference)))
+        });
+        assert_eq!(visited, 2);
+        assert!(close_started.get().unwrap().elapsed() < Duration::from_secs(1));
         assert!(!window.state.model_session.has_request());
         assert!(received.try_recv().is_err());
         FIXTURE.take();

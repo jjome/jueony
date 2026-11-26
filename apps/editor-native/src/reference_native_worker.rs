@@ -1,9 +1,78 @@
 use super::*;
-use jueony_editor_native::workspaces::LinkedDocumentHold;
+use jueony_editor_native::workspaces::{LinkedDocumentHold, LinkedFolderChangeHint, LinkedFolderObserver};
 use std::{
     sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc::{self, Receiver, TryRecvError}},
     thread,
+    time::Duration,
 };
+
+pub(in super::super) struct PendingWatch {
+    receiver: Receiver<LinkedFolderChangeHint>,
+    cancelled: Arc<AtomicBool>,
+    scope_lost: Arc<AtomicBool>,
+}
+
+pub(in super::super) enum WatchUpdate {
+    Idle,
+    Hint(u64),
+    Unavailable,
+    ScopeLost,
+}
+
+impl PendingWatch {
+    pub(in super::super) fn start(
+        profile: PathBuf, workspace: WorkspaceId, revision: u64, folder: FolderId,
+        selected: Vec<FolderRelativePath>, generation: u64,
+    ) -> std::io::Result<Self> {
+        let (send, receiver) = mpsc::sync_channel(1);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let scope_lost = Arc::new(AtomicBool::new(false));
+        let stop = cancelled.clone();
+        let revoked = scope_lost.clone();
+        thread::Builder::new().name("linked-reference-watch".into()).spawn(move || {
+            if stop.load(Ordering::Acquire) { return; }
+            let Ok(mut store) = WorkspaceStore::open(&profile) else { return };
+            if stop.load(Ordering::Acquire) { return; }
+            let watch = LinkedFolderObserver::open(&mut store, workspace, revision, folder, &selected, generation);
+            if let Ok(mut watch) = watch {
+                while !stop.load(Ordering::Acquire) {
+                    match watch.wait_hint(&mut store, generation, Duration::from_millis(100)) {
+                        Ok(Some(hint)) if !stop.load(Ordering::Acquire) => {
+                            if matches!(send.try_send(hint), Err(mpsc::TrySendError::Disconnected(_))) {
+                                return;
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(_) => break,
+                    }
+                }
+            }
+            if !stop.load(Ordering::Acquire) && store.refresh().is_ok() {
+                let state = store.state();
+                revoked.store(state.revision() != revision || state.active_workspace() != Some(workspace)
+                    || state.linked_folder(workspace, folder).is_none(), Ordering::Release);
+            }
+        })?;
+        Ok(Self { receiver, cancelled, scope_lost })
+    }
+
+    pub(in super::super) fn update(&self) -> WatchUpdate {
+        if self.scope_lost.load(Ordering::Acquire) { return WatchUpdate::ScopeLost; }
+        match self.receiver.try_recv() {
+            Ok(hint) => WatchUpdate::Hint(hint.generation),
+            Err(TryRecvError::Empty) => WatchUpdate::Idle,
+            Err(TryRecvError::Disconnected) if self.scope_lost.load(Ordering::Acquire) =>
+                WatchUpdate::ScopeLost,
+            Err(TryRecvError::Disconnected) => WatchUpdate::Unavailable,
+        }
+    }
+}
+
+impl Drop for PendingWatch {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Release);
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in super::super) struct FileStamp(LinkedFileIdentity, [u8; 32]);

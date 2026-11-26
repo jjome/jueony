@@ -30,6 +30,26 @@ use workspace_layout::scale;
 use crate::work_document_tree::WorkDocumentTree;
 use jueony_editor_native::view_preferences::{ChatPaneViewSnapshot, ChatPaneWidthSnapshot, ViewPreferencesError};
 use super::window_history_summary::HistorySummaryPane;
+use windows::Win32::{
+    System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
+    UI::{Accessibility::{CAccPropServices, IAccPropServices, PROPID_ACC_NAME}, WindowsAndMessaging::OBJID_CLIENT},
+};
+
+const CHAT_SPLITTER_SUBCLASS: usize = 2;
+const CHAT_SPLITTER_NAME: PCWSTR = w!("AI 채팅 영역 너비 조절");
+
+fn annotate_chat_splitter(hwnd: HWND, name: Option<PCWSTR>) {
+    let Ok(_apartment) = crate::file_dialog::DialogApartment::enter() else { return };
+    let Ok(service) = (unsafe { CoCreateInstance::<_, IAccPropServices>(&CAccPropServices, None, CLSCTX_INPROC_SERVER) })
+        else { return };
+    unsafe {
+        if let Some(name) = name {
+            let _ = service.SetHwndPropStr(hwnd, OBJID_CLIENT.0 as u32, 0, PROPID_ACC_NAME, name);
+        } else {
+            let _ = service.ClearHwndProps(hwnd, OBJID_CLIENT.0 as u32, 0, &[PROPID_ACC_NAME]);
+        }
+    }
+}
 
 #[path = "window_work_tree.rs"]
 mod work_tree;
@@ -568,8 +588,8 @@ impl Controls {
             }
             return Err(Error::new(windows::Win32::Foundation::E_FAIL, "채팅 기록을 화면에 표시할 수 없습니다."));
         }
-        for child in [splitter, edit] {
-            if !unsafe { SetWindowSubclass(child, Some(pane_proc), 1, state as *const WindowState as usize) }.as_bool() {
+        for (child, id) in [(splitter, CHAT_SPLITTER_SUBCLASS), (edit, 1)] {
+            if !unsafe { SetWindowSubclass(child, Some(pane_proc), id, state as *const WindowState as usize) }.as_bool() {
                 unsafe {
                     let _ = DestroyWindow(edit);
                     let _ = DestroyWindow(splitter);
@@ -577,6 +597,7 @@ impl Controls {
                 return Err(Error::from_thread());
             }
         }
+        annotate_chat_splitter(splitter, Some(CHAT_SPLITTER_NAME));
         Ok(Self { splitter, transcript: edit })
     }
 }
@@ -585,6 +606,9 @@ unsafe extern "system" fn pane_proc(
     child: HWND, message: u32, word: WPARAM, parameter: LPARAM, id: usize, data: usize,
 ) -> LRESULT {
     if message == WM_NCDESTROY {
+        if id == CHAT_SPLITTER_SUBCLASS {
+            annotate_chat_splitter(child, None);
+        }
         unsafe { let _ = RemoveWindowSubclass(child, Some(pane_proc), id); }
         return unsafe { DefSubclassProc(child, message, word, parameter) };
     }
@@ -714,6 +738,28 @@ mod tests {
     use jueony_editor_native::workspaces::WorkspaceCommand;
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState};
     use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, GetWindowTextW, IsWindowVisible};
+
+    fn accessible_client(hwnd: HWND) -> (String, i32, i32) {
+        use windows::core::Interface;
+        use windows::Win32::{
+            System::Variant::{VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_I4, VariantToInt32},
+            UI::Accessibility::{AccessibleObjectFromWindow, IAccessible},
+        };
+        let _apartment = crate::file_dialog::DialogApartment::enter().unwrap();
+        let mut raw = std::ptr::null_mut();
+        let child = VARIANT { Anonymous: VARIANT_0 { Anonymous: std::mem::ManuallyDrop::new(VARIANT_0_0 {
+            vt: VT_I4, Anonymous: VARIANT_0_0_0 { lVal: 0 }, ..Default::default()
+        }) } };
+        unsafe {
+            AccessibleObjectFromWindow(hwnd, OBJID_CLIENT.0 as u32, &IAccessible::IID, &mut raw).unwrap();
+            assert!(!raw.is_null());
+            let accessible = IAccessible::from_raw(raw);
+            let name = accessible.get_accName(&child).unwrap_or_default().to_string();
+            let role = VariantToInt32(&accessible.get_accRole(&child).unwrap()).unwrap();
+            let state = VariantToInt32(&accessible.get_accState(&child).unwrap()).unwrap();
+            (name, role, state)
+        }
+    }
 
     #[test]
     fn native_workspace_pane_keeps_document_coordinates_aligned() {
@@ -857,6 +903,12 @@ mod tests {
                     active_chat(), state.chat_pane.view.get().setting(), state.preview.borrow().notice(),
                     client_size(owner).map(|size| size.width), dpi(owner), state.file_prompt.get(), state.tsf_is_composing());
             }).splitter;
+            let tree = state.chat_pane.work_tree.borrow().as_ref().unwrap().hwnd();
+            use windows::Win32::UI::{
+                Accessibility::{ROLE_SYSTEM_OUTLINE, ROLE_SYSTEM_PUSHBUTTON},
+                WindowsAndMessaging::STATE_SYSTEM_FOCUSED,
+            };
+            assert_eq!(accessible_client(tree).1, ROLE_SYSTEM_OUTLINE as i32);
             let version = state.preview.borrow().document_version();
             for dpi in [96, 144, 192] {
                 TEST_WINDOW_DPI.set(Some((owner, dpi)));
@@ -866,6 +918,11 @@ mod tests {
                 assert!(unsafe { IsWindowVisible(splitter) }.as_bool());
                 key(owner, VK_F6.0);
                 assert_eq!(unsafe { GetFocus() }, splitter);
+                let (name, role, flags) = accessible_client(splitter);
+                assert_eq!(name, "AI 채팅 영역 너비 조절");
+                assert_eq!(role, ROLE_SYSTEM_PUSHBUTTON as i32);
+                assert_ne!(flags & STATE_SYSTEM_FOCUSED as i32, 0);
+                assert_eq!(accessible_client(tree).2 & STATE_SYSTEM_FOCUSED as i32, 0);
                 let send = |message, x: i16| unsafe {
                     SendMessageW(splitter, message, Some(WPARAM(1)), Some(LPARAM(x as u16 as isize)));
                 };

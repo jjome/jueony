@@ -22,7 +22,7 @@ impl EngineDocument {
             .filter(|control| matches!(control, super::Control::Table(_))).count();
         let hwp = self.opened_format == Some(DocumentFormat::Hwp);
         if (!hwp && self.opened_format != Some(DocumentFormat::Hwpx))
-            || (hwp && !matches!((rows, columns), (1 | 2, 2 | 3) | (2 | 3, 1))) || document.sections.len() != 1
+            || (hwp && !matches!((rows, columns), (1 | 2, 2 | 3) | (2 | 3, 1) | (3, 2))) || document.sections.len() != 1
             || self.core.page_count() != 1 || section.section_def.text_direction != 0
             || (if hwp { !(1..=2).contains(&table_count) } else { table_count != 1 })
             || section.paragraphs.iter().flat_map(|paragraph| &paragraph.controls)
@@ -41,8 +41,8 @@ impl EngineDocument {
         let cell = &source.cells[index];
         if (cell.row, cell.col) != (row, column) || cell.paragraphs.len() != 1
             || (hwp && rows > 1 && cell.vertical_align != ::rhwp::model::table::VerticalAlign::Top)
-            || (hwp && rows == 2 && columns > 1
-                && (cell.width % u32::from(columns) != 0 || cell.height % 2 != 0))
+            || (hwp && rows > 1 && columns > 1
+                && (cell.width % u32::from(columns) != 0 || cell.height % u32::from(rows) != 0))
             || (hwp && !cell.raw_list_extra.is_empty() && !(cell.raw_list_extra.len() == 13
                 && cell.raw_list_extra[..4] == cell.width.to_le_bytes()
                 && cell.raw_list_extra[4..].iter().all(|&byte| byte == 0)))
@@ -251,9 +251,9 @@ impl HwpSubdivisionProof {
         {
             return Err(UnsupportedContent);
         }
-        if inserted.0 == 1 && inserted.1 > 0 {
+        if inserted.0 > 0 && inserted.1 > 0 {
             let [original] = self.layout.target_cells.as_slice() else { return Err(UnsupportedContent) };
-            if !two_row_grid_covers(*original, &actual.target_cells, usize::from(inserted.1) + 1) {
+            if !grid_covers(*original, &actual.target_cells, usize::from(inserted.0) + 1, usize::from(inserted.1) + 1) {
                 return Err(UnsupportedContent);
             }
         } else if inserted.0 > 0 {
@@ -293,28 +293,38 @@ impl HwpSubdivisionProof {
     }
 }
 
-fn two_row_grid_covers([left, top, right, bottom]: VisibleBox, cells: &[VisibleBox], columns: usize) -> bool {
-    if cells.len() != columns * 2 {
+fn grid_covers([left, top, right, bottom]: VisibleBox, cells: &[VisibleBox], rows: usize, columns: usize) -> bool {
+    if cells.len() != rows * columns {
         return false;
     }
-    let (upper, lower) = cells.split_at(columns);
-    let middle = upper[0][3];
-    if !(top < middle && middle < bottom) || ((middle - top) - (bottom - middle)).abs() > 2 {
-        return false;
-    }
-    let mut edge = left;
-    let (mut narrowest, mut widest) = (i64::MAX, 0);
-    for (&[x, y, next, end], below) in upper.iter().zip(lower) {
-        if x != edge || next <= x || y != top || end != middle
-            || *below != [x, middle, next, bottom]
-        {
+    let first_row = &cells[..columns];
+    let mut y = top;
+    let (mut shortest, mut tallest) = (i64::MAX, 0);
+    for row in cells.chunks_exact(columns) {
+        let mut x = left;
+        let end = row[0][3];
+        if end <= y {
             return false;
         }
-        narrowest = narrowest.min(next - x);
-        widest = widest.max(next - x);
-        edge = next;
+        let (mut narrowest, mut widest) = (i64::MAX, 0);
+        for (&[start, cell_top, next, cell_bottom], reference) in row.iter().zip(first_row) {
+            if start != x || next <= x || cell_top != y || cell_bottom != end
+                || (start, next) != (reference[0], reference[2])
+            {
+                return false;
+            }
+            narrowest = narrowest.min(next - x);
+            widest = widest.max(next - x);
+            x = next;
+        }
+        if x != right || widest - narrowest > 2 {
+            return false;
+        }
+        shortest = shortest.min(end - y);
+        tallest = tallest.max(end - y);
+        y = end;
     }
-    edge == right && widest - narrowest <= 2
+    y == bottom && tallest - shortest <= 2
 }
 
 fn hwp_caret(core: &DocumentCore) -> (u32, u32, u32) {
@@ -404,6 +414,26 @@ mod tests {
     }
 
     #[test]
+    fn vertical_rectangular_thirds_hwp_keeps_neighbor_cells_and_round_trips() {
+        subdivision_keeps_neighbor_cells_and_round_trips(3, 2, DocumentFormat::Hwp);
+    }
+
+    #[test]
+    fn vertical_rectangular_thirds_hwp_rejects_uneven_tracks_without_changes() {
+        for (width, height) in [(18002, 9000), (18000, 9001)] {
+            let format = DocumentFormat::Hwp;
+            let (mut doc, address) = subdivision_seed(width, height, format);
+            let cell = &body_table(&doc.inner.core, address).unwrap().cells[0];
+            assert_ne!((cell.width % 2, cell.height % 3), (0, 0));
+            let before = doc.encode(format).unwrap();
+            let layout = doc.layout(PageRange(0..1)).unwrap();
+            assert_eq!(doc.subdivide_body_cell(address, 0, 0, 3, 2), Err(EditDocumentError::UnsupportedContent));
+            assert_eq!(doc.encode(format).unwrap(), before);
+            assert_eq!(doc.layout(PageRange(0..1)).unwrap(), layout);
+        }
+    }
+
+    #[test]
     fn rectangular_halves_hwpx_keeps_neighbor_cells_and_round_trips() {
         subdivision_keeps_neighbor_cells_and_round_trips(2, 2, DocumentFormat::Hwpx);
     }
@@ -459,7 +489,7 @@ mod tests {
         neighbor.col = columns;
         let checkpoint = doc.checkpoint().unwrap();
         if format == DocumentFormat::Hwp {
-            assert_eq!(doc.subdivide_body_cell(address, 0, 0, 3, 2), Err(EditDocumentError::UnsupportedContent));
+            assert_eq!(doc.subdivide_body_cell(address, 0, 0, 3, 3), Err(EditDocumentError::UnsupportedContent));
             assert_eq!(doc.encode(format).unwrap(), before);
             let mut short = crate::open_document(&before).unwrap();
             let section = &mut short.inner.core.document_mut().sections[0];
@@ -490,8 +520,10 @@ mod tests {
         let saved = crate::open_document(&after).unwrap();
         let table = body_table(&saved.inner.core, address).unwrap();
         assert_eq!((table.row_count, table.col_count), (rows + 1, columns + 1));
-        if format == DocumentFormat::Hwp && (rows, columns) == (2, 3) {
-            assert_eq!(table.get_raw_row_heights(), [height / 2, height / 2, original_heights[1]]);
+        if format == DocumentFormat::Hwp && matches!((rows, columns), (2, 3) | (3, 2)) {
+            let mut heights = vec![height / u32::from(rows); usize::from(rows)];
+            heights.push(original_heights[1]);
+            assert_eq!(table.get_raw_row_heights(), heights);
             let input = crate::open_document(&before).unwrap();
             let section = |doc: &crate::Document| hwp_records_outside_table(&doc.inner.core.document().sections[0], 0).unwrap();
             assert_eq!(section(&saved), section(&input));

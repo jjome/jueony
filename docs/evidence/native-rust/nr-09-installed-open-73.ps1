@@ -1,10 +1,19 @@
-param([string]$OldKit,[string]$NewKit,[string]$FixtureDirectory,[string]$Output,[switch]$PreflightOnly)
+param([string]$OldKit,[string]$NewKit,[string]$FixtureDirectory,[string]$Output,[switch]$PreflightOnly,
+    [switch]$PortableE2b459cd,[switch]$FingerprintsOnly)
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path "$PSScriptRoot/../../..").Path
 $kits = @(
     @{ id='5583959d'; path=$OldKit; gui='8A431355E073372B0667F3FA60D358D5C332CCCC45D6FD9114EB928A0B46A858'; manifest='38B082A8753A0631BB33B67429F8D095FD6DF46078E65E5AC7163CCFD3838EA2' },
     @{ id='1838b81b'; path=$NewKit; gui='FEA2B585BE1ED66C77C8B7AC6984CCB08861A6EF749479E1E72A98DAC8E68680'; manifest='DF138F33E19F255C1506088695E27F2FFF2653A5309CB02E2841419A7B949260' }
 )
+$engineHash = 'F7B313C66EC97EF58B208DBF281AF11678A204301C2455F8D123234D16AE3539'
+if ($PortableE2b459cd) {
+    $kits = @(
+        @{ id='4bde1a73'; path=$OldKit; gui='9CE521B25F2AAA2BD7AA0F1A882616CA2D6FABB87AA8C876C55D612BC7C28532'; manifest='36F66A3662A552BADF00E3C0AF9B95AE4FE4E9B41C86DB3B66757AC506519177' },
+        @{ id='e2b459cd'; path=$NewKit; gui='0152303DC587D24F1FBC6ABE7FE2227B2D592C93CC05D3E359C79AA45C5B33ED'; manifest='E490C9A2D683165F05B1CAC9A6A8984E8AF382C6D00C56C1375690F0B285E516' }
+    )
+    $engineHash = 'D6DAC3BAA7E2B64CE44CFECB2E7D0C1F2A60C1C8BC2BB89E804EA3A44D2B9293'
+}
 $hashes = [ordered]@{
     hwp='B1456EA500E6BFBA439F826D952986F7A3359028161B1405FA674F217F960A7A'
     hwpx='8789FC18599CE4C5C12CB51F0A98FDF506E51CAAB51DC7318F29C2F9DAF021CF'
@@ -13,7 +22,7 @@ foreach ($kit in $kits) {
     $kit.exe = (Resolve-Path "$($kit.path)/package/jueony-editor-native.exe").Path
     if ((Get-FileHash $kit.exe).Hash -cne $kit.gui -or
         (Get-FileHash "$($kit.path)/package/package.json").Hash -cne $kit.manifest -or
-        (Get-FileHash "$($kit.path)/package/engine-source.json").Hash -cne 'F7B313C66EC97EF58B208DBF281AF11678A204301C2455F8D123234D16AE3539') {
+        (Get-FileHash "$($kit.path)/package/engine-source.json").Hash -cne $engineHash) {
         throw "Kit fingerprint mismatch: $($kit.id)"
     }
 }
@@ -21,6 +30,11 @@ $sources = @{}
 foreach ($format in $hashes.Keys) {
     $sources[$format] = (Resolve-Path "$FixtureDirectory/73-pages-$format.$format").Path
     if ((Get-FileHash $sources[$format]).Hash -cne $hashes[$format]) { throw "Fixture fingerprint mismatch: $format" }
+}
+if ($FingerprintsOnly) {
+    [pscustomobject]@{ kits=@($kits.id); engineSha256=$engineHash; fixtureSha256=$hashes } |
+        ConvertTo-Json -Compress
+    return
 }
 $ast = [scriptblock]::Create((Get-Content "$repo/scripts/test-native-editor-portable-install.ps1" -Raw)).Ast
 foreach ($name in 'Get-EffectiveLocalAppData','Initialize-TestMenu','Start-TestProcess','Stop-TestProcess') {

@@ -111,6 +111,12 @@ impl EngineDocument {
         if primary.row_span != 1 {
             return Err(UnsupportedContent);
         }
+        // A one-row table cannot witness any internal column edge hidden by
+        // this span. The native split rejects that grid even if the total
+        // width divides evenly, so reject it during availability checks too.
+        if end_column.is_none() && table.row_count == 1 {
+            return Err(UnsupportedContent);
+        }
         let end = end_column.or_else(|| column.checked_add(primary.col_span)?.checked_sub(1))
             .filter(|last| column < *last && *last < table.col_count)
             .ok_or(UnsupportedContent)?;
@@ -141,4 +147,77 @@ fn take_nested_table(section: &mut Section, address: NestedTableAddress, parent_
         return None;
     };
     Some(std::mem::take(inner))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{BodyParagraph, PageRange};
+
+    fn equal_width_seed(witness_row: bool) -> (EngineDocument, NestedTableAddress) {
+        let mut doc = EngineDocument::open(include_bytes!(
+            "../../../../apps/editor-native/tests/fixtures/g132-nested-span.hwpx"
+        )).unwrap();
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        let parent = CellParagraph {
+            table: doc.tables_in_paragraph(anchor).unwrap()[0], row: 0, column: 0, paragraph: 1,
+        };
+        let address = doc.nested_tables_in_cell(parent).unwrap()[0];
+        let section = &mut doc.core.document_mut().sections[0];
+        section.paragraphs.truncate(1);
+        section.raw_stream = None;
+        let Control::Table(outer) = &mut section.paragraphs[0].controls[parent.table.control] else { panic!() };
+        let Control::Table(inner) = &mut outer.cells[0].paragraphs[parent.paragraph].controls[address.control] else { panic!() };
+        for cell in &mut inner.cells {
+            cell.width = 9000;
+        }
+        if !witness_row {
+            inner.delete_row(1).unwrap();
+        }
+        inner.merge_cells(0, 0, 0, 1).unwrap();
+        (doc, address)
+    }
+
+    #[test]
+    fn nested_equal_width_split_requires_witnessed_columns() {
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let (seed, address) = equal_width_seed(false);
+            let mut doc = EngineDocument::open(&seed.encode(format).unwrap()).unwrap();
+            let before = doc.encode(format).unwrap();
+            let page = doc.layout(PageRange(0..1)).unwrap();
+            assert!(!doc.can_edit_nested_table_span(address, 0, 0, None));
+            assert_eq!(doc.edit_nested_table_span(address, 0, 0, None), Err(TableStructureError::UnsupportedContent));
+            assert_eq!(doc.encode(format).unwrap(), before);
+            assert_eq!(doc.layout(PageRange(0..1)).unwrap(), page);
+        }
+    }
+
+    #[test]
+    fn nested_equal_width_split_with_two_witnesses_round_trips() {
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let (seed, address) = equal_width_seed(true);
+            let mut doc = EngineDocument::open(&seed.encode(format).unwrap()).unwrap();
+            let before = doc.encode(format).unwrap();
+            let checkpoint = doc.checkpoint().unwrap();
+            let page = doc.layout(PageRange(0..1)).unwrap();
+            let neighbor = |layout: &crate::PageLayout| {
+                layout.pages[0].text.iter().find(|run| run.text == "이웃셀").unwrap().bounds
+            };
+            assert!(doc.can_edit_nested_table_span(address, 0, 0, None));
+            assert!(!doc.can_edit_nested_table_span(address, 0, 1, None));
+            doc.edit_nested_table_span(address, 0, 0, None).unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
+            let edited = doc.encode(format).unwrap();
+            let mut reopened = EngineDocument::open(&edited).unwrap();
+            let saved = reopened.layout(PageRange(0..1)).unwrap();
+            assert_eq!(saved, doc.layout(PageRange(0..1)).unwrap());
+            assert_eq!(neighbor(&saved), neighbor(&page));
+            let section = &mut reopened.core.document_mut().sections[0];
+            let table = take_nested_table(section, address, 0).unwrap();
+            let cells: Vec<_> = table.cells.iter().map(|cell| (cell.row, cell.col, cell.col_span, cell.width)).collect();
+            assert_eq!(cells, [(0, 0, 1, 9000), (0, 1, 1, 9000), (1, 0, 1, 9000), (1, 1, 1, 9000)]);
+            doc.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(doc.encode(format).unwrap(), before);
+            assert_eq!(doc.layout(PageRange(0..1)).unwrap(), page);
+        }
+    }
 }

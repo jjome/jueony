@@ -522,3 +522,75 @@ fn g019_agent_approval_does_not_apply_during_tsf_composition() {
         }
     });
 }
+
+#[test]
+fn n021_ctrl_shift_edges_stay_in_direct_cell_in_both_formats() {
+    on_test_desktop("N021DirectCellEdges", |_| {
+        let window = show_window();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        state.enable_document_tabs(hwnd).unwrap();
+        type_committed(&window, "다른 탭🚀");
+        let other = snapshot(&window);
+        let other_tab = state.active_document_tab();
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = open();
+        let body = Paragraph { section: 0, index: 0 };
+        let blank = editor.create_document().unwrap();
+        let body_edit = editor.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph: body, bytes: 0..0 }, replacement: "본문",
+        }).unwrap();
+        let version = editor.insert_table(body_edit, TextPosition { paragraph: body, byte: "본문".len() }, 1, 2).unwrap();
+        let table = editor.tables(version, Paragraph { index: 1, ..body }).unwrap()[0];
+        let cell = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+        let neighbor = CellParagraph { column: 1, ..cell };
+        let mut version = version;
+        for (paragraph, replacement) in [(cell, "한🙂글"), (neighbor, "이웃")] {
+            version = editor.replace_cell_text(ReplaceCellText {
+                version, range: CellTextRange { paragraph, bytes: 0..0 }, replacement,
+            }).unwrap().version;
+        }
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let bytes = editor.encode_document(version, format).unwrap();
+            let path = scratch.path().join(format!("n021-cell.{ext}"));
+            std::fs::write(&path, &bytes).unwrap();
+            assert!(state.create_document_tab(hwnd, Some(path.clone())));
+            let tab = state.active_document_tab();
+            let reopened = editor.open_document(&bytes).unwrap();
+            let pivot = "한🙂".len();
+            let rect = editor.cell_caret_rect(reopened, CellTextPosition { paragraph: cell, byte: pivot }).unwrap();
+            window.draw_initial_frame().unwrap();
+            click_caret(&window, rect);
+            let before = snapshot(&window);
+            assert_eq!(before.location, DocumentSourceLocation::Cell(cell));
+            assert_eq!(before.selection, (pivot, None));
+            key(&window, VK_HOME.0, true, true);
+            let reverse = snapshot(&window);
+            assert_eq!(reverse.selection, (0, Some(pivot)));
+            assert_eq!(reverse.location, before.location);
+            let service = state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
+            assert!(service.start().unwrap());
+            key(&window, VK_END.0, true, true);
+            assert_eq!(snapshot(&window), reverse);
+            service.end().unwrap();
+            state.tsf_update(hwnd);
+            key(&window, VK_END.0, true, true);
+            let forward = snapshot(&window);
+            assert_eq!(forward.selection, ("한🙂글".len(), Some(pivot)));
+            assert_eq!(forward.location, before.location);
+            assert_eq!(forward.version, before.version);
+            assert_eq!(forward.text, before.text);
+            assert!(!state.preview.borrow().has_body_span());
+            assert_eq!(state.active_document_tab(), tab);
+            assert_eq!(editor.paragraph(reopened, body), Ok("본문"));
+            assert_eq!(editor.cell_paragraph(reopened, neighbor), Ok("이웃"));
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+            for _ in 0..3 {
+                if state.active_document_tab() == other_tab { break; }
+                key(&window, VK_TAB.0, true, true);
+            }
+            assert_eq!(state.active_document_tab(), other_tab);
+            assert_eq!(snapshot(&window), other);
+        }
+    });
+}

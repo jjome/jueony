@@ -542,19 +542,8 @@ struct Window {
 
 pub fn run(launch: LaunchArguments) -> Result<()> {
     configure_dpi()?;
-    let window = Window::create()?;
-    window.state.recent_profile.replace(ProfileDirectory::for_current_user(ProfileArea::RecentDocuments).ok());
-    if let Ok(profile) = ProfileDirectory::for_current_user(ProfileArea::ViewPreferences) {
-        window.state.load_view_profile(profile);
-    }
-    if let Err(error) = window.state.enable_document_tabs(window.hwnd) {
-        window.state.set_notice(window.hwnd, error.to_string());
-    }
+    let window = Window::start(launch, Window::draw_initial_frame)?;
     unsafe {
-        let _ = ShowWindow(window.hwnd, SW_SHOW);
-        window.draw_initial_frame()?;
-        window.open_initial_document(launch);
-        window.state.restore_chat_pane_view(window.hwnd);
         let mut message = MSG::default();
         loop {
             match GetMessageW(&mut message, None, 0, 0).0 {
@@ -652,6 +641,25 @@ fn configure_dpi() -> Result<()> {
 }
 
 impl Window {
+    fn start(launch: LaunchArguments, draw_first_frame: impl FnOnce(&Self) -> Result<()>) -> Result<Self> {
+        let window = Self::create()?;
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        state.recent_profile.replace(ProfileDirectory::for_current_user(ProfileArea::RecentDocuments).ok());
+        if let Ok(profile) = ProfileDirectory::for_current_user(ProfileArea::ViewPreferences) {
+            state.load_view_profile(profile);
+        }
+        if let Err(error) = state.enable_document_tabs(hwnd) {
+            state.set_notice(hwnd, error.to_string());
+        }
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
+        // Keep the window and its services inside startup until the first frame succeeds.
+        draw_first_frame(&window)?;
+        window.open_initial_document(launch);
+        state.restore_chat_pane_view(hwnd);
+        Ok(window)
+    }
+
     fn open_initial_document(&self, launch: LaunchArguments) {
         match launch {
             LaunchArguments::Blank => self.state.restore_on_startup(self.hwnd),

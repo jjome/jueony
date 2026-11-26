@@ -341,6 +341,48 @@ use windows::Win32::UI::WindowsAndMessaging::{
 const CANCEL_TIMER_ID: usize = 112;
 
 #[test]
+fn failed_first_frame_allows_startup_retry_with_the_same_profile() {
+    use windows::Win32::UI::WindowsAndMessaging::WM_QUIT;
+
+    on_worker_desktop("failed_first_frame_allows_startup_retry_with_the_same_profile", || {
+        let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profile = ProfileDirectory::for_current_user(ProfileArea::ViewPreferences).unwrap();
+        let store = ViewPreferencesStore::open(&profile.ensure().unwrap()).unwrap();
+        store.save(&store.load().unwrap(), ViewPreferences::FitWidth).unwrap();
+        let source = scratch.path().join("startup.hwpx");
+        let bytes = include_bytes!("../tests/fixtures/narrow-table.hwpx");
+        std::fs::write(&source, bytes).unwrap();
+
+        let mut failed_hwnd = HWND::default();
+        let failed = Window::start(LaunchArguments::Open(source.clone()), |window| {
+            failed_hwnd = window.hwnd;
+            assert_eq!(window.state.startup_view.get().preference(), ViewPreferences::FitWidth);
+            assert!(window.state.active_document_tab().is_some());
+            assert!(window.state.preview.borrow().file_path().is_none());
+            assert!(window.state.recovery.borrow().is_none());
+            Err(windows::core::Error::from_hresult(windows::Win32::Foundation::E_FAIL))
+        });
+        assert!(failed.is_err());
+        assert_ne!(failed_hwnd, HWND::default());
+        assert!(!unsafe { IsWindow(Some(failed_hwnd)) }.as_bool());
+        assert!(!unsafe { PeekMessageW(&mut MSG::default(), None, WM_QUIT, WM_QUIT, PM_REMOVE) }.as_bool());
+
+        let window = Window::start(LaunchArguments::Open(source.clone()), Window::draw_initial_frame).unwrap();
+        assert_eq!(window.state.startup_view.get().preference(), ViewPreferences::FitWidth);
+        assert!(window.state.first_frame.get());
+        assert!(window.state.recovery.borrow().is_some());
+        let preview = window.state.preview.borrow();
+        assert_eq!(preview.file_path().unwrap().canonicalize().unwrap(), source.canonicalize().unwrap());
+        drop(preview);
+        drop(window);
+        assert_eq!(store.load().unwrap().value(), Some(ViewPreferences::FitWidth));
+        assert_eq!(std::fs::read(source).unwrap(), bytes);
+        crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+    });
+}
+
+#[test]
 fn partial_window_startup_releases_owned_menu_without_posting_quit() {
     use windows::Win32::UI::WindowsAndMessaging::{IsMenu, WM_QUIT};
 

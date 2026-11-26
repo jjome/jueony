@@ -56,14 +56,19 @@ pub struct Reviewed {
     paragraphs: Vec<String>,
     table: Option<PlainTable>,
     numbered_body_paragraphs: usize,
-    preserved_decimal_prefix: Option<u32>,
+    numbering: Option<NumberingPlan>,
+}
+
+enum NumberingPlan {
+    Flat(u32),
+    Nested(Vec<String>),
 }
 
 impl Reviewed {
     pub fn load(source: &Path) -> Result<Self, DocxCopyError> {
         let bytes = read_source(source, "docx", MAX_SOURCE)?;
         validate_package(&bytes)?;
-        let (mut paragraphs, table, numbered_body_paragraphs, preserved_decimal_prefix) = with_docx_body(&bytes, |body, ns| {
+        let (mut paragraphs, table, numbered_body_paragraphs, mut numbering) = with_docx_body(&bytes, |body, ns| {
             let paragraphs = extract_paragraphs(body, ns)?;
             let table = if paragraphs.iter().all(|text| text.chars().count() <= 256) {
                 plain_table(body, ns, paragraphs.len())
@@ -71,14 +76,29 @@ impl Reviewed {
                 None
             };
             let prefix = ((1..=MAX_PARAGRAPHS).contains(&paragraphs.len()) && paragraphs.iter().all(|text| !text.trim().is_empty()))
-                .then(|| decimal_prefix(&bytes, body, ns, paragraphs.len())).flatten();
+                .then(|| numbering_plan(&bytes, body, ns, paragraphs.len())).flatten();
             Ok((paragraphs, table, numbered_body_paragraphs(body, ns), prefix))
         })
             .map_err(|_| DocxCopyError::Import("Unsupported or malformed DOCX document."))?;
-        if let Some(number) = preserved_decimal_prefix {
-            for (index, paragraph) in paragraphs.iter_mut().enumerate() {
-                paragraph.insert_str(0, &format!("{}. ", number + index as u32));
+        if let Some(NumberingPlan::Nested(labels)) = &numbering {
+            let output_bytes = paragraphs.iter().map(String::len).sum::<usize>()
+                + labels.iter().map(String::len).sum::<usize>();
+            if output_bytes > MAX_TEXT {
+                numbering = None;
             }
+        }
+        match &numbering {
+            Some(NumberingPlan::Flat(number)) => {
+                for (index, paragraph) in paragraphs.iter_mut().enumerate() {
+                    paragraph.insert_str(0, &format!("{}. ", number + index as u32));
+                }
+            }
+            Some(NumberingPlan::Nested(labels)) => {
+                for (paragraph, label) in paragraphs.iter_mut().zip(labels) {
+                    paragraph.insert_str(0, label);
+                }
+            }
+            None => {}
         }
         if paragraphs.len() > MAX_PARAGRAPHS || paragraphs.iter().map(String::len).sum::<usize>() > MAX_TEXT {
             return Err(DocxCopyError::Import("DOCX exceeds the supported paragraph or text limit."));
@@ -89,7 +109,7 @@ impl Reviewed {
         if paragraphs.iter().any(|text| text.chars().any(char::is_control)) {
             return Err(DocxCopyError::Import("DOCX text contains tabs, line breaks or other unsupported controls."));
         }
-        Ok(Self { hash: format!("{:x}", Sha256::digest(&bytes)), paragraphs, table, numbered_body_paragraphs, preserved_decimal_prefix })
+        Ok(Self { hash: format!("{:x}", Sha256::digest(&bytes)), paragraphs, table, numbered_body_paragraphs, numbering })
     }
 
     pub fn source_hash(&self) -> &str { &self.hash }
@@ -103,7 +123,7 @@ impl Reviewed {
     /// Review notices for this source, including any detected numbering loss.
     pub fn detailed_losses(&self) -> Vec<String> {
         let mut losses: Vec<_> = self.losses().iter().map(|loss| (*loss).to_owned()).collect();
-        if let Some(number) = self.preserved_decimal_prefix {
+        if let Some(NumberingPlan::Flat(number)) = self.numbering {
             losses.push(match self.paragraphs.len() {
                 1 => format!("List label {number}. is retained as plain text; list structure is omitted."),
                 2 => format!("List labels {number}. and {}. are retained as plain text; list structure is omitted.", number + 1),
@@ -112,6 +132,8 @@ impl Reviewed {
                     number + count as u32 - 1,
                 ),
             });
+        } else if matches!(self.numbering, Some(NumberingPlan::Nested(_))) {
+            losses.push("Two-level list labels are retained as plain text; list structure is omitted.".to_owned());
         } else if self.numbered_body_paragraphs > 0 {
             losses.push(format!(
                 "Explicit list numbering on {} top-level body paragraph(s) will be omitted; paragraph text remains.",
@@ -125,31 +147,37 @@ impl Reviewed {
         json!({
             "source_format": "docx", "format": "hwpx", "source_sha256": self.hash,
             "paragraph_count": self.paragraphs.len(), "explicitly_numbered_body_paragraphs": self.numbered_body_paragraphs,
-            "preserved_decimal_prefix": self.preserved_decimal_prefix,
+            "preserved_decimal_prefix": match self.numbering { Some(NumberingPlan::Flat(start)) => Some(start), _ => None },
             "losses": self.detailed_losses(),
         })
     }
 }
 
 // Require one uninterrupted list across the entire body.
-fn decimal_prefix(bytes: &[u8], body: roxmltree::Node<'_, '_>, ns: &str, count: usize) -> Option<u32> {
+fn numbering_plan(bytes: &[u8], body: roxmltree::Node<'_, '_>, ns: &str, count: usize) -> Option<NumberingPlan> {
     const REL_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
     const WORD_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
     if ns != WORD_NS { return None; }
     let blocks: Vec<_> = body.children().filter(|node| node.is_element() && !node.has_tag_name((ns, "sectPr"))).collect();
     if blocks.len() != count { return None; }
-    let item_id = |paragraph| {
+    let item = |paragraph| {
         if !is_plain_paragraph(paragraph, ns) { return None; }
         let properties = exact_children(paragraph, ns, &["pPr"], &["r"])?[0];
         let numbering = exact_children(properties, ns, &["numPr"], &[])?[0];
         let fields = exact_children(numbering, ns, &["ilvl", "numId"], &[])?;
-        if fields[0].attribute((ns, "val")) != Some("0") { return None; }
-        fields[1].attribute((ns, "val"))?.parse::<u32>().ok().filter(|id| *id != 0)
+        let level = match fields[0].attribute((ns, "val"))? {
+            "0" => 0,
+            "1" => 1,
+            _ => return None,
+        };
+        let id = fields[1].attribute((ns, "val"))?.parse::<u32>().ok().filter(|id| *id != 0)?;
+        Some((id, level))
     };
-    let instance_id = item_id(*blocks.first()?)?;
-    if !blocks[1..].iter().all(|&paragraph| item_id(paragraph) == Some(instance_id)) {
-        return None;
-    }
+    let (instance_id, _) = item(*blocks.first()?)?;
+    let levels: Vec<_> = blocks.into_iter().map(|paragraph| {
+        let (id, level) = item(paragraph)?;
+        (id == instance_id).then_some(level)
+    }).collect::<Option<_>>()?;
 
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).ok()?;
     let mut read = |path: &str| {
@@ -187,17 +215,17 @@ fn decimal_prefix(bytes: &[u8], body: roxmltree::Node<'_, '_>, ns: &str, count: 
         || exact_children(definitions[1], ns, &["abstractNumId"], &["lvlOverride"])?[0]
             .attribute((ns, "val"))?.parse::<u32>().ok()? != abstract_id
     { return None; }
+    let kind = definitions[0].children().find(roxmltree::Node::is_element)?.attribute((ns, "val"))?;
+    if kind == "multilevel" {
+        exact_children(definitions[1], ns, &["abstractNumId"], &[])?;
+        let fields = exact_children(definitions[0], ns, &["multiLevelType", "lvl", "lvl"], &[])?;
+        let parent = decimal_level(fields[1], ns, "0", "%1.")?;
+        let child = decimal_level(fields[2], ns, "1", "%1.%2.")?;
+        return nested_labels(&levels, parent, child).map(NumberingPlan::Nested);
+    }
     let definition = exact_children(definitions[0], ns, &["multiLevelType", "lvl"], &[])?;
-    if definition[0].attribute((ns, "val")) != Some("singleLevel")
-        || definition[1].attribute((ns, "ilvl")) != Some("0")
-    { return None; }
-    let level = exact_children(definition[1], ns, &["start", "numFmt", "suff", "lvlText"], &[])?;
-    if level[1].attribute((ns, "val")) != Some("decimal")
-        || level[2].attribute((ns, "val")) != Some("space")
-        || level[3].attribute((ns, "val")) != Some("%1.")
-    { return None; }
-    let base = level[0].attribute((ns, "val"))?.parse::<u32>().ok()
-        .filter(|number| (1..=i32::MAX as u32).contains(number))?;
+    if kind != "singleLevel" || levels.iter().any(|&level| level != 0) { return None; }
+    let base = decimal_level(definition[1], ns, "0", "%1.")?;
     let mut overrides = definitions[1].children().filter(|node| node.has_tag_name((ns, "lvlOverride")));
     let start = match overrides.next() {
         None => base,
@@ -210,7 +238,34 @@ fn decimal_prefix(bytes: &[u8], body: roxmltree::Node<'_, '_>, ns: &str, count: 
         }
     };
     let last = start.checked_add((count - 1) as u32)?;
-    (start > 0 && last <= i32::MAX as u32).then_some(start)
+    (start > 0 && last <= i32::MAX as u32).then_some(NumberingPlan::Flat(start))
+}
+
+fn decimal_level(node: roxmltree::Node<'_, '_>, ns: &str, depth: &str, pattern: &str) -> Option<u32> {
+    let level = exact_children(node, ns, &["start", "numFmt", "suff", "lvlText"], &[])?;
+    if node.attribute((ns, "ilvl")) != Some(depth) || level[1].attribute((ns, "val")) != Some("decimal")
+        || level[2].attribute((ns, "val")) != Some("space") || level[3].attribute((ns, "val")) != Some(pattern)
+    {
+        return None;
+    }
+    level[0].attribute((ns, "val"))?.parse::<u32>().ok()
+        .filter(|number| (1..=i32::MAX as u32).contains(number))
+}
+
+fn nested_labels(levels: &[u8], parent_start: u32, child_start: u32) -> Option<Vec<String>> {
+    if levels.first() != Some(&0) || !levels.contains(&1) { return None; }
+    let mut parent = parent_start - 1;
+    let mut child = child_start - 1;
+    levels.iter().map(|&level| {
+        if level == 0 {
+            parent += 1;
+            child = child_start - 1;
+            (parent <= i32::MAX as u32).then(|| format!("{parent}. "))
+        } else {
+            child += 1;
+            (child <= i32::MAX as u32).then(|| format!("{parent}.{child}. "))
+        }
+    }).collect()
 }
 
 fn exact_children<'a, 'input>(
@@ -439,7 +494,7 @@ fn reports_only_explicit_nonzero_top_level_list_ids() {
         </w:body>"#).unwrap();
     assert_eq!(numbered_body_paragraphs(xml.root_element(), "urn:word"), 1);
     let mut review = Reviewed {
-        hash: String::new(), paragraphs: vec![String::new()], table: None, numbered_body_paragraphs: 1, preserved_decimal_prefix: None,
+        hash: String::new(), paragraphs: vec![String::new()], table: None, numbered_body_paragraphs: 1, numbering: None,
     };
     assert_eq!(review.report()["explicitly_numbered_body_paragraphs"], 1);
     let generic: &'static [&'static str] = review.losses();

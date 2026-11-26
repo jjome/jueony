@@ -232,7 +232,14 @@ fn explicit_decimal_labels_reopen_with_proven_start_override() {
         ("number-overflow", Some((4, 0)), r#"<w:lvlOverride w:ilvl="0"><w:startOverride w:val="2147483647"/></w:lvlOverride>"#, None, &["Item Alpha", "Item Beta"][..]),
         ("different-id", Some((5, 0)), "", None, &["Item Alpha", "Item Beta"][..]),
         ("mixed-depth", Some((4, 1)), "", None, &["Item Alpha", "Item Beta"][..]),
-        ("defined-nested-level", Some((4, 1)), "", None, &["Item Alpha", "Item Beta"][..]),
+        ("defined-nested-level", Some((4, 1)), "", None, &["7. Item Alpha", "7.1. Item Beta"][..]),
+        ("nested-reset", Some((4, 1)), "", None, &["7. Item Alpha", "7.1. Item Beta", "7.2. Item Gamma", "8. Item Delta", "8.1. Item Epsilon"][..]),
+        ("nested-no-reset", Some((4, 1)), "", None, &["Item Alpha", "Item Beta", "Item Gamma", "Item Delta", "Item Epsilon"][..]),
+        ("nested-override", Some((4, 1)), OVERRIDE, None, &["Item Alpha", "Item Beta"][..]),
+        ("nested-other-id", Some((5, 1)), "", None, &["Item Alpha", "Item Beta"][..]),
+        ("nested-orphan", Some((4, 1)), "", None, &["Item Alpha", "Item Beta"][..]),
+        ("nested-bullet", Some((4, 1)), "", None, &["Item Alpha", "Item Beta"][..]),
+        ("nested-table", Some((4, 1)), "", None, &["Item Alpha", "Item Beta", "Cell", "Item Gamma"][..]),
     ] {
         let source = scratch.path().join(format!("{name}.docx"));
         let target = scratch.path().join(format!("{name}.hwpx"));
@@ -241,26 +248,39 @@ fn explicit_decimal_labels_reopen_with_proven_start_override() {
         let paragraph = |id, level, text| format!(
             r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="{level}"/><w:numId w:val="{id}"/></w:numPr></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#,
         );
-        let first = paragraph(4, 0, "Item Alpha");
+        let first = paragraph(4, u16::from(name == "nested-orphan"), "Item Alpha");
         let second = second.map(|(id, level)| paragraph(id, level, "Item Beta")).unwrap_or_default();
         let third = match name {
             "plain-tail" => "<w:p><w:r><w:t>Item Gamma</w:t></w:r></w:p>".to_owned(),
             _ if expected_text.len() == 3 => paragraph(4, 0, "Item Gamma"),
             _ => String::new(),
         };
-        let separate_instance = if name == "different-id" {
+        let separate_instance = if matches!(name, "different-id" | "nested-other-id") {
             r#"<w:num w:numId="5"><w:abstractNumId w:val="2"/></w:num>"#
         } else { "" };
-        let (level_type, nested_level) = if name == "defined-nested-level" {
-            ("multilevel", r#"<w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:suff w:val="space"/><w:lvlText w:val="%1.%2."/></w:lvl>"#)
+        let nested = name.starts_with("nested-") || name == "defined-nested-level";
+        let (level_type, nested_level) = if nested {
+            let restart = if name == "nested-no-reset" { r#"<w:lvlRestart w:val="0"/>"# } else { "" };
+            let (format, pattern) = if name == "nested-bullet" { ("bullet", "•") } else { ("decimal", "%1.%2.") };
+            ("multilevel", format!(r#"<w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="{format}"/>{restart}<w:suff w:val="space"/><w:lvlText w:val="{pattern}"/></w:lvl>"#))
         } else {
-            ("singleLevel", "")
+            ("singleLevel", String::new())
+        };
+        let tail = match name {
+            "nested-reset" | "nested-no-reset" => [
+                paragraph(4, 1, "Item Gamma"), paragraph(4, 0, "Item Delta"), paragraph(4, 1, "Item Epsilon"),
+            ].concat(),
+            "nested-table" => format!(
+                "<w:tbl><w:tblPr/><w:tblGrid><w:gridCol/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>{}",
+                paragraph(4, 1, "Item Gamma"),
+            ),
+            _ => String::new(),
         };
         for (part, xml) in [
             ("[Content_Types].xml", r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/></Types>"#.to_owned()),
             ("_rels/.rels", r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#.to_owned()),
             ("word/_rels/document.xml.rels", r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/></Relationships>"#.to_owned()),
-            ("word/document.xml", format!(r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{first}{second}{third}<w:sectPr/></w:body></w:document>"#)),
+            ("word/document.xml", format!(r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{first}{second}{third}{tail}<w:sectPr/></w:body></w:document>"#)),
             ("word/numbering.xml", format!(r#"<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:abstractNum w:abstractNumId="2"><w:multiLevelType w:val="{level_type}"/><w:lvl w:ilvl="0"><w:start w:val="7"/><w:numFmt w:val="decimal"/><w:suff w:val="space"/><w:lvlText w:val="%1."/></w:lvl>{nested_level}</w:abstractNum><w:num w:numId="4"><w:abstractNumId w:val="2"/>{level_override}</w:num>{separate_instance}</w:numbering>"#)),
         ] {
             zip.start_file(part, options).unwrap();
@@ -276,6 +296,8 @@ fn explicit_decimal_labels_reopen_with_proven_start_override() {
             (Some(first), 1) => format!("{first}. is retained as plain text"),
             (Some(first), 2) => format!("{first}. and {}. are retained as plain text", first + 1),
             (Some(first), count) => format!("from {first}. through {}. are retained as plain text", first + count as u64 - 1),
+            (None, _) if matches!(name, "nested-reset" | "defined-nested-level") => "Two-level list labels are retained as plain text".to_owned(),
+            (None, _) if name == "nested-table" => "on 3 top-level body paragraph(s) will be omitted".to_owned(),
             (None, 3) if name == "plain-tail" => "on 2 top-level body paragraph(s) will be omitted".to_owned(),
             _ => format!("on {} top-level body paragraph(s) will be omitted", expected_text.len()),
         };
@@ -288,6 +310,13 @@ fn explicit_decimal_labels_reopen_with_proven_start_override() {
         let version = editor.open_file(target.clone()).unwrap();
         for (index, text) in expected_text.iter().enumerate() {
             assert_eq!(editor.paragraph(version, Paragraph { section: 0, index }).unwrap(), *text);
+        }
+        if nested {
+            let hwp = editor.encode_document(version, jueony_editor_native::DocumentFormat::Hwp).unwrap();
+            let reopened = editor.open_document(&hwp).unwrap();
+            for (index, text) in expected_text.iter().enumerate() {
+                assert_eq!(editor.paragraph(reopened, Paragraph { section: 0, index }).unwrap(), *text);
+            }
         }
         let written = fs::read(&target).unwrap();
         assert_eq!(docx_copy::save(&source, &target, review.source_hash()), Err(docx_copy::DocxCopyError::SaveCopy(FileError::TargetExists)));

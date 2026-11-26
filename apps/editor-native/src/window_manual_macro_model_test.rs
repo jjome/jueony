@@ -1285,31 +1285,37 @@ fn exercise_model_object_save<const RECTANGLE: bool>(desktop_name: &'static str)
 #[test]
 #[ignore = "requires an isolated Win32 desktop and localhost WinHTTP"]
 fn g088_model_section_paper_replays_and_publishes_atomically() {
-    exercise_model_section_recording::<false, false, false>("G088PaperAi");
+    exercise_model_section_recording::<false, false, false, false>("G088PaperAi");
 }
 
 #[test]
 #[ignore = "requires an isolated Win32 desktop and localhost WinHTTP"]
 fn g088_model_section_background_replays_and_publishes_atomically() {
-    exercise_model_section_recording::<true, false, false>("G088BackgroundAi");
+    exercise_model_section_recording::<true, false, false, false>("G088BackgroundAi");
 }
 
 #[test]
 #[ignore = "requires an isolated Win32 desktop and localhost WinHTTP"]
 fn g088_model_master_position_replays_and_publishes_atomically() {
-    exercise_model_section_recording::<false, true, false>("G088MasterAi");
+    exercise_model_section_recording::<false, true, false, false>("G088MasterAi");
 }
 
 #[test]
 #[ignore = "requires an isolated Win32 desktop and localhost WinHTTP"]
 fn g088_model_section_tabs_replays_and_publishes_atomically() {
-    exercise_model_section_recording::<false, false, true>("G088SectionTabsAi");
+    exercise_model_section_recording::<false, false, true, false>("G088SectionTabsAi");
 }
 
-fn exercise_model_section_recording<const BACKGROUND: bool, const MASTER: bool, const TABS: bool>(desktop_name: &'static str) {
+#[test]
+#[ignore = "requires an isolated Win32 desktop and localhost WinHTTP"]
+fn g088_model_line_numbers_replays_and_publishes_atomically() {
+    exercise_model_section_recording::<false, false, false, true>("G088LineNumbersAi");
+}
+
+fn exercise_model_section_recording<const BACKGROUND: bool, const MASTER: bool, const TABS: bool, const LINES: bool>(desktop_name: &'static str) {
     use crate::window::window_form_copy_test::{run_macro_steps, set_macro_test_input};
     use super::window_institution_policy_test::set_institutional_policy_fixture;
-    use jueony_editor_native::{PageLength, ParagraphAlignment, TextPosition, macro_replay::{DocumentMacro, MasterPositionProposal, SectionBackgroundProposal, SectionPageSetupProposal, SectionTabsProposal}};
+    use jueony_editor_native::{LineNumberRestart, PageLength, ParagraphAlignment, SectionLineNumbers, TextPosition, macro_replay::{DocumentMacro, MasterPositionProposal, SectionBackgroundProposal, SectionLineNumbersProposal, SectionPageSetupProposal, SectionTabsProposal}};
     on_test_desktop(desktop_name, |desktop| {
         windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
         assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut c_void)) }.as_bool());
@@ -1353,17 +1359,26 @@ fn exercise_model_section_recording<const BACKGROUND: bool, const MASTER: bool, 
             let version = editor.set_paragraph_alignment(version, paragraph, ParagraphAlignment::Center).unwrap();
             editor.insert_section_break(version, TextPosition { paragraph, byte: original.len() }).unwrap().version
         };
+        let neighbor_lines = SectionLineNumbers { enabled: true, start: 11, distance: 450, ..Default::default() };
+        let goal_lines = SectionLineNumbers { enabled: true, restart: LineNumberRestart::Page, start: 5, interval: 1, distance: 350 };
+        let seed = if LINES {
+            let bytes = editor.encode_document(seed, DocumentFormat::Hwpx).unwrap();
+            let version = editor.open_document(&bytes).unwrap();
+            editor.set_section_line_numbers(version, 1, neighbor_lines).unwrap()
+        } else { seed };
         let master_line = "로컬 바탕쪽 문구";
         let seed = if MASTER {
             let first = editor.set_section_master_line(seed, 0, Some(master_line)).unwrap();
             editor.set_section_master_line(first, 1, Some(master_line)).unwrap()
         } else { seed };
         {
-            let plan = if TABS { r#"{"steps":[{"command":"set_section_tabs","slot":1}]}"# }
+            let plan = if LINES { r#"{"steps":[{"command":"set_section_line_numbers","slot":1}]}"# }
+                else if TABS { r#"{"steps":[{"command":"set_section_tabs","slot":1}]}"# }
                 else if MASTER { r#"{"steps":[{"command":"set_master_position","slot":1}]}"# }
                 else if BACKGROUND { r#"{"steps":[{"command":"set_section_background","slot":1}]}"# }
                 else { r#"{"steps":[{"command":"set_section_page_setup","slot":1}]}"# };
             for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+                if LINES && format == DocumentFormat::Hwp { continue; }
                 let workspace_name = format!("합성 구역 {ext}");
                 let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
                     WorkspaceCommand::CreateWorkspace { name: &workspace_name }).unwrap()
@@ -1405,7 +1420,18 @@ fn exercise_model_section_recording<const BACKGROUND: bool, const MASTER: bool, 
                 let tabs_at = TextPosition { paragraph, byte: "가\t".len() };
                 let prior_x = TABS.then(|| editor.caret_rect(original_version, tabs_at).unwrap().x);
                 let mut legacy = DocumentMacro::default();
-                if TABS {
+                let prior_lines = LINES.then(|| editor.section_line_numbers(original_version, 0).unwrap());
+                if LINES {
+                    SectionLineNumbersProposal::preview(&editor, original_version, 0, goal_lines).unwrap().approve()
+                        .record(&mut editor, original_version, |recipe| store.insert_recording(workspace, name, recipe))
+                        .unwrap().unwrap();
+                    use jueony_editor_native::macro_replay::manual_model::{ManualContext, ManualTarget, PreparedManualRequest};
+                    let mut scratch_editor = jueony_editor_native::open();
+                    let version = scratch_editor.open_document(&original_bytes).unwrap();
+                    assert!(PreparedManualRequest::prepare(&store, name, &scratch_editor, ManualContext {
+                        workspace, tab: 1, version, format: DocumentFormat::Hwp, target: ManualTarget::SectionLineNumbers(0),
+                    }).is_err());
+                } else if TABS {
                     legacy.add_replacement("old", "new").unwrap();
                     store.save_recording(workspace, "legacy", &legacy).unwrap();
                     SectionTabsProposal::preview(&editor, original_version, 0, goal_tabs).unwrap().approve()
@@ -1454,7 +1480,7 @@ fn exercise_model_section_recording<const BACKGROUND: bool, const MASTER: bool, 
                 let publish_gate = macro_path.join(format!("macro-definitions-{}.recordings.lock", workspace.get()));
                 let held = std::rc::Rc::new(RefCell::new(None));
                 for case in ["decline-send", "decline-edit", "wrong-plan", "late-selection", "late-revision", "late-section", "late-tab", "late-workspace", "late-recipe", "late-source", "late-lock", "composing", "publish-failure", "apply-without-save", "apply"] {
-                    if case == "late-selection" && !MASTER || case == "late-revision" && !TABS { continue; }
+                    if case == "late-selection" && !MASTER || case == "late-revision" && !(TABS || LINES) { continue; }
                     let before = revision();
                     set_macro_test_input(Some(saved_name));
                     let launch = || {
@@ -1548,8 +1574,14 @@ fn exercise_model_section_recording<const BACKGROUND: bool, const MASTER: bool, 
                             BEFORE_EDIT_ACCEPT.set(Some(Box::new(move || {
                                 let state = unsafe { &*(GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState) };
                                 let mut preview = state.preview.borrow_mut();
-                                let captured = preview.current_section_tabs().unwrap();
-                                preview.apply_section_tabs(captured, PageLength(5500)).unwrap();
+                                if LINES {
+                                    let captured = preview.current_section_line_numbers().unwrap();
+                                    let settings = SectionLineNumbers { start: 7, ..goal_lines };
+                                    assert!(preview.apply_section_line_numbers(captured, settings).unwrap());
+                                } else {
+                                    let captured = preview.current_section_tabs().unwrap();
+                                    preview.apply_section_tabs(captured, PageLength(5500)).unwrap();
+                                }
                             })));
                         }
                         if case == "late-tab" {
@@ -1619,7 +1651,12 @@ fn exercise_model_section_recording<const BACKGROUND: bool, const MASTER: bool, 
                     assert_eq!(revision().revision, before.revision + u64::from(matches!(case, "apply" | "apply-without-save" | "late-revision")), "{ext}/{case}");
                     assert_eq!(std::fs::read(&input).unwrap(), original_bytes);
                     if case == "late-revision" {
-                        assert_eq!(state.preview.borrow().current_section_tabs().unwrap().2, PageLength(5500));
+                        let preview = state.preview.borrow();
+                        if LINES {
+                            assert_eq!(preview.current_section_line_numbers().unwrap().2.start, 7);
+                        } else {
+                            assert_eq!(preview.current_section_tabs().unwrap().2, PageLength(5500));
+                        }
                     }
                     if matches!(case, "apply-without-save" | "late-revision") { menu(owner, MenuCommand::Undo); }
                     assert_eq!(state.preview.borrow().current_page_setup().unwrap().1, 0);
@@ -1635,10 +1672,17 @@ fn exercise_model_section_recording<const BACKGROUND: bool, const MASTER: bool, 
                     assert_eq!(editor.section_solid_background(saved_version, 0), Ok(after_color));
                     assert_eq!(editor.section_solid_background(saved_version, 1), Ok(other_color));
                 }
-                assert_eq!(editor.section_page_setup(saved_version, 0), Ok(if BACKGROUND || MASTER || TABS { before_setup } else { after_setup }));
+                assert_eq!(editor.section_page_setup(saved_version, 0), Ok(if BACKGROUND || MASTER || TABS || LINES { before_setup } else { after_setup }));
                 let reopened = editor.page_layout(saved_version, 0..2).unwrap();
                 assert_eq!(reopened.total_pages, original_layout.total_pages);
                 assert_eq!(reopened.pages[1], original_layout.pages[1]);
+                if LINES {
+                    assert_eq!(editor.section_line_numbers(saved_version, 0), Ok(goal_lines));
+                    assert_eq!(editor.section_line_numbers(saved_version, 1), Ok(neighbor_lines));
+                    assert!(reopened.pages[0].text.iter().any(|run| run.text == "5"));
+                    let body: Vec<_> = reopened.pages[0].text.iter().filter(|run| run.text != "5").collect();
+                    assert_eq!(body, original_layout.pages[0].text.iter().collect::<Vec<_>>());
+                }
                 if MASTER {
                     assert_eq!(editor.section_master_position(saved_version, 0), Ok(after_position));
                     assert_eq!(editor.section_master_position(saved_version, 1), Ok(other_position.unwrap()));
@@ -1677,6 +1721,9 @@ fn exercise_model_section_recording<const BACKGROUND: bool, const MASTER: bool, 
                 menu(owner, MenuCommand::Undo);
                 let undone = revision();
                 assert_eq!(state.preview.borrow().current_page_setup().unwrap().2, before_setup);
+                if LINES {
+                    assert_eq!(state.preview.borrow().current_section_line_numbers().unwrap().2, prior_lines.unwrap());
+                }
                 if TABS {
                     assert_eq!(state.preview.borrow().current_section_tabs().unwrap().2, prior_tabs.unwrap());
                 }

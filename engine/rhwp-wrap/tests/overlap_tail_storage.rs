@@ -269,3 +269,94 @@ fn n001_caption_direction_matrix_preserves_same_format_ownership() {
         }
     }
 }
+
+#[test]
+fn g106_left_caption_positive_offset_round_trips_with_its_owner() {
+    use rhwp::{
+        model::{control::Control, document::Document, shape::CaptionDirection},
+        serializer::{serialize_hwp, serialize_hwpx, SerializeError},
+    };
+    use rhwp_wrap::{BodyParagraph, DocumentEdit, TextRange};
+
+    let original = include_bytes!("fixtures/g105-g106-caption-positive.hwp");
+    let source = DocumentCore::from_bytes(original).unwrap();
+    let mut authored = source.document().clone();
+    let Control::Table(table) = &mut authored.sections[0].paragraphs[2].controls[0] else {
+        panic!("following table");
+    };
+    let caption = table.caption.as_mut().unwrap();
+    caption.direction = CaptionDirection::Left;
+    caption.width = 6000;
+
+    let observe = |bytes: &[u8], expected_offset: u32| {
+        let core = DocumentCore::from_bytes(bytes).unwrap();
+        assert_eq!(core.page_count(), 1);
+        let paragraphs = &core.document().sections[0].paragraphs;
+        let Control::Table(table) = &paragraphs[2].controls[0] else {
+            panic!("following table");
+        };
+        if table.common.vertical_offset != expected_offset {
+            return Err(table.common.vertical_offset);
+        }
+        assert!(table.common.allow_overlap);
+        assert_eq!(table.caption.as_ref().unwrap().direction, CaptionDirection::Left);
+        let mut layout = Layout::default();
+        collect(&core.build_page_render_tree(0).unwrap().root, &mut layout, true);
+        assert_eq!(layout.tables.iter().map(|t| (t.0, t.1)).collect::<Vec<_>>(), [(1, 0), (2, 0)]);
+        let [caption] = layout.captions.as_slice() else { panic!("one caption") };
+        let owner = caption.caption.unwrap();
+        assert_eq!((owner.sec_idx, owner.para_idx, owner.control_idx), (0, 2, 0));
+        assert_eq!(owner.control_kind, CaptionControlKind::Table);
+        assert!(caption.origin[0] < layout.tables[1].2[0]);
+        assert!(layout.root.len() >= 2);
+        let mut tail = String::new();
+        for line in &layout.root {
+            for (start, run) in &line.runs {
+                assert_eq!(*start, Some(tail.chars().count()));
+                tail.push_str(run);
+            }
+        }
+        assert_eq!(tail, paragraphs[3].text);
+        let cell_text: Vec<_> = paragraphs[1..=2].iter().map(|host| {
+            let [Control::Table(table)] = host.controls.as_slice() else { panic!("single table host") };
+            table.cells.iter().map(|cell| {
+                let text: Vec<_> = cell.paragraphs.iter().map(|p| p.text.clone()).collect();
+                (cell.row, cell.col, text)
+            }).collect::<Vec<_>>()
+        }).collect();
+        Ok((layout, cell_text))
+    };
+
+    type SerializeFixture = fn(&Document) -> Result<Vec<u8>, SerializeError>;
+    for (format, serialize) in [
+        (DocumentFormat::Hwp, serialize_hwp as SerializeFixture),
+        (DocumentFormat::Hwpx, serialize_hwpx as SerializeFixture),
+    ] {
+        let input = serialize(&authored).unwrap();
+        let untouched = input.clone();
+        let before = observe(&input, 1000).unwrap();
+        let mut zero = authored.clone();
+        let Control::Table(table) = &mut zero.sections[0].paragraphs[2].controls[0] else { unreachable!() };
+        table.common.vertical_offset = 0;
+        let wrong = serialize(&zero).unwrap();
+        assert_eq!(observe(&wrong, 1000), Err(0));
+        let zero = observe(&wrong, 0).unwrap();
+        assert_eq!(before.0.tables[0], zero.0.tables[0]);
+        assert_eq!(before.1, zero.1);
+        assert!(before.0.tables[1].2[1] > zero.0.tables[1].2[1]);
+        let target = BodyParagraph { section: 0, paragraph: 0 };
+        let mut opened = open_document(&input).unwrap();
+        opened.apply(DocumentEdit::ReplaceText {
+            range: TextRange { paragraph: target, bytes: 0.."앞".len() },
+            replacement: "가",
+        }).unwrap();
+        let saved = opened.encode(format).unwrap();
+        let reopened = open_document(&saved).unwrap();
+        assert_eq!(reopened.paragraph_text(target), Ok("가 본문"));
+        assert_eq!(observe(&saved, 1000).unwrap(), before);
+        assert_eq!(observe(&reopened.encode(format).unwrap(), 1000).unwrap(), before);
+        assert_eq!(input, untouched);
+        println!("{format:?}: following table Y {} -> {} hundredths of a DIP, caption owner (0, 2, 0)",
+            zero.0.tables[1].2[1], before.0.tables[1].2[1]);
+    }
+}

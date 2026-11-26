@@ -661,6 +661,12 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn resize_rectangle(
+        &self, _: &mut Self::Document, _: crate::RectangleSelection, _: (PageLength, PageLength),
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn resize_rectangle_axis(
         &self, _document: &mut Self::Document, _selection: crate::RectangleSelection,
         _axis: crate::RectangleAxis, _extent: PageLength,

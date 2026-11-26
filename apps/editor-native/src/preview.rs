@@ -2824,6 +2824,22 @@ impl Preview {
         Ok(Ok(()))
     }
 
+    pub(crate) fn resize_rectangle(
+        &mut self, selection: jueony_editor_native::RectangleSelection, size: (PageLength, PageLength),
+    ) -> Result<bool, DocumentError> {
+        let rectangle = self.selected_rectangle().ok_or(DocumentError::StaleVersion)?.0;
+        if self.rectangle_selection(rectangle)? != selection {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.resize_rectangle(selection, size)?;
+        if updated == self.version {
+            return Ok(false);
+        }
+        self.refresh_story_page(updated);
+        self.clear_rectangle_focus();
+        Ok(true)
+    }
+
     pub(crate) fn resize_rectangle_axis(
         &mut self, selection: jueony_editor_native::RectangleSelection,
         axis: jueony_editor_native::RectangleAxis, extent: PageLength,

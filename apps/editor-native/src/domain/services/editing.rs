@@ -942,6 +942,20 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.rectangle_size(&document.document, page, owner)
     }
 
+    pub(crate) fn resize_rectangle(
+        &self, document: &mut EngineDocument<E>, selection: crate::RectangleSelection,
+        size: (PageLength, PageLength),
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.publish_recorded_edit(document, selection.version, |engine, document| {
+            let changed = engine.resize_rectangle(document, selection, size)?;
+            if changed && engine.rectangle_size(document, selection.page, selection.owner).ok() != Some(size) {
+                return Err(DocumentError::Unsupported);
+            }
+            Ok(changed)
+        }, || Ok::<(), std::convert::Infallible>(()))
+            .map(|result| result.unwrap_or_else(|never| match never {}))
+    }
+
     pub(crate) fn resize_rectangle_axis(
         &self, document: &mut EngineDocument<E>, selection: crate::RectangleSelection,
         axis: crate::RectangleAxis, extent: PageLength,

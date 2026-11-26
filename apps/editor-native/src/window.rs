@@ -4944,7 +4944,7 @@ impl WindowState {
         let (width, height) = selection.size();
         let original = format!("{}, {}", width.0, height.0);
         let edited = match crate::story_dialog::edit_single_line(
-            hwnd, "선택 사각형 정보", "너비, 높이 (HWPUNIT) 중 하나만 변경", &original,
+            hwnd, "선택 사각형 정보", "너비, 높이 (HWPUNIT)", &original,
         ) {
             Ok(Some(text)) => text,
             Ok(None) => return,
@@ -4961,14 +4961,15 @@ impl WindowState {
         {
             return self.set_notice(hwnd, "선택한 사각형이 바뀌어 크기를 적용하지 않았습니다.");
         }
-        use jueony_editor_native::RectangleAxis;
-        let (axis, extent) = match (new_width != width.0, new_height != height.0) {
-            (true, false) => (RectangleAxis::Width, new_width),
-            (false, true) => (RectangleAxis::Height, new_height),
+        use jueony_editor_native::{PageLength, RectangleAxis};
+        let mut preview = self.preview.borrow_mut();
+        let result = match (new_width != width.0, new_height != height.0) {
+            (true, false) => preview.resize_rectangle_axis(selection, RectangleAxis::Width, PageLength(new_width)),
+            (false, true) => preview.resize_rectangle_axis(selection, RectangleAxis::Height, PageLength(new_height)),
             (false, false) => return,
-            (true, true) => return self.set_notice(hwnd, "너비와 높이 중 하나만 변경하세요."),
+            (true, true) => preview.resize_rectangle(selection, (PageLength(new_width), PageLength(new_height))),
         };
-        let result = self.preview.borrow_mut().resize_rectangle_axis(selection, axis, jueony_editor_native::PageLength(extent));
+        drop(preview);
         match result {
             Ok(true) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());

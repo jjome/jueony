@@ -1253,6 +1253,13 @@ impl Jueony {
     }
 
     /// Change one axis of a captured Rectangle and create one history entry.
+    /// Apply both stored extents to the selected body rectangle as one edit.
+    pub fn resize_rectangle(
+        &mut self, selection: crate::RectangleSelection, size: (PageLength, PageLength),
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.resize_rectangle(selection, size)
+    }
+
     pub fn resize_rectangle_axis(
         &mut self, selection: crate::RectangleSelection, axis: crate::RectangleAxis, extent: PageLength,
     ) -> Result<DocumentVersion, DocumentError> {

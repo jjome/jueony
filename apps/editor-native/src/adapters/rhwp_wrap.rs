@@ -1742,6 +1742,20 @@ impl DocumentEngine for RhwpWrap {
         Ok((PageLength(object.width.0), PageLength(object.height.0)))
     }
 
+    fn resize_rectangle(
+        &self, document: &mut Document, selection: crate::RectangleSelection, size: (PageLength, PageLength),
+    ) -> Result<bool, DocumentError> {
+        if self.rectangle_size(document, selection.page, selection.owner).ok() != Some(selection.size) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let size_for_engine = |(width, height): (PageLength, PageLength)| {
+            (rhwp_wrap::PageLength(width.0), rhwp_wrap::PageLength(height.0))
+        };
+        document.resize_body_rectangle(
+            engine_body_object(selection.owner), size_for_engine(selection.size), size_for_engine(size),
+        ).map_err(edit_error)
+    }
+
     fn resize_rectangle_axis(
         &self, document: &mut Document, selection: crate::RectangleSelection,
         axis: crate::RectangleAxis, extent: PageLength,

@@ -436,10 +436,35 @@ fn native_basic_rectangle_paints_owner_bounds_in_both_formats() {
             let baseline = editor.open_document(&source).unwrap();
             assert_eq!(encoded, editor.encode_document(baseline, format).unwrap());
             assert_eq!(editor.page_layout(reopened, 0..1).unwrap().pages[0].basic_rectangle, Some(rectangle));
-            assert_eq!(std::fs::read(input).unwrap(), source);
+            assert_eq!(std::fs::read(&input).unwrap(), source);
+            let original_tab = state.active_document_tab();
+            let tab_copy = scratch.path().join(format!("other-rectangle.{ext}"));
+            std::fs::write(&tab_copy, &source).unwrap();
+            click(hwnd, point_for_bounds(&window, rectangle.bounds).0);
+            drive_object_modal(&window, Action::SwitchTab(tab_copy.clone()), Some("7800, 4200"), || {
+                assert!(state.route_object_properties_key(hwnd, &key));
+            });
+            assert_ne!(state.active_document_tab(), original_tab);
+            assert_eq!(state.preview.borrow().page().unwrap().basic_rectangle, Some(rectangle));
+            assert!(!state.preview.borrow().has_unsaved_changes());
+            state.cycle_document_tab(hwnd, false);
+            assert_eq!(state.active_document_tab(), original_tab);
+            assert!(state.preview.borrow().is_current_version(version));
+            assert_eq!(std::fs::read(tab_copy).unwrap(), source);
+
+            click(hwnd, point_for_bounds(&window, rectangle.bounds).0);
+            drive_object_modal(&window, Action::Apply, Some("7800, 0"), || {
+                assert!(state.route_object_properties_key(hwnd, &key));
+            });
+            assert_eq!(state.preview.borrow().notice(), Some("선택한 사각형의 크기를 변경할 수 없습니다."));
+            command(hwnd, MenuCommand::Undo);
+            assert!(state.preview.borrow().is_current_version(version));
+            assert_eq!(state.preview.borrow().page().unwrap().basic_rectangle, Some(rectangle));
+            let baseline_text = state.preview.borrow().page().unwrap().text.clone();
             for (text, expected_width, expected_height) in [
                 ("7500, 3600", 100.0, 48.0),
                 ("7200, 3900", 96.0, 52.0),
+                ("7800, 4200", 104.0, 56.0),
             ] {
                 let selected_at = point_for_bounds(&window, rectangle.bounds).0;
                 click(hwnd, selected_at);
@@ -452,6 +477,8 @@ fn native_basic_rectangle_paints_owner_bounds_in_both_formats() {
                 assert_eq!((changed.bounds.width, changed.bounds.height), (expected_width, expected_height));
                 assert_eq!((changed.owner, changed.fill, changed.stroke), (rectangle.owner, rectangle.fill, rectangle.stroke));
                 assert_eq!((changed.bounds.x, changed.bounds.y), (rectangle.bounds.x, rectangle.bounds.y));
+                assert_eq!(state.active_document_tab(), original_tab);
+                assert_eq!(state.preview.borrow().page().unwrap().text, baseline_text);
                 let (after_resize, _) = state.preview.borrow().page_with_version().unwrap();
                 assert_eq!(after_resize.revision, before_resize.revision + 1);
                 command(hwnd, MenuCommand::Undo);
@@ -465,6 +492,7 @@ fn native_basic_rectangle_paints_owner_bounds_in_both_formats() {
                 command(hwnd, MenuCommand::Undo);
                 assert_eq!(selected(), rectangle);
             }
+            assert_eq!(std::fs::read(input).unwrap(), source);
             state.preview.borrow_mut().save_new_file(scratch.path().join(format!("restored.{ext}"))).unwrap();
             click(hwnd, point_for_bounds(&window, rectangle.bounds).0);
             assert!(state.preview.borrow().selected_rectangle().is_some());

@@ -959,6 +959,13 @@ impl Host {
         Ok(crate::RectangleSelection { version, page, owner, size })
     }
 
+    pub(crate) fn resize_rectangle(
+        &mut self, selection: crate::RectangleSelection, size: (PageLength, PageLength),
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&selection.version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.resize_rectangle(document, selection, size)
+    }
+
     pub(crate) fn resize_rectangle_axis(
         &mut self, selection: crate::RectangleSelection, axis: crate::RectangleAxis, extent: PageLength,
     ) -> Result<DocumentVersion, DocumentError> {

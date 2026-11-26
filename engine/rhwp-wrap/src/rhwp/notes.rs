@@ -16,6 +16,24 @@ use super::{
 use crate::{AppliedBodyNoteEdit, BodyNoteAddress, BodyNoteError, BodyNoteKind, BodyParagraph, EditDocumentError, TextPosition};
 
 impl EngineDocument {
+    pub(crate) fn checked_style_order_footnote(
+        &self,
+    ) -> Result<(BodyNoteAddress, TextPosition, u8), EditDocumentError> {
+        let (address, marker, id) = self.style_order_footnote_owner()?;
+        self.direct_footnote_style_alignment(address, marker, id)?;
+        footnote_alignment_layout(self, address)?;
+        Ok((address, marker, id))
+    }
+
+    pub(crate) fn style_order_footnote_owner(
+        &self,
+    ) -> Result<(BodyNoteAddress, TextPosition, u8), EditDocumentError> {
+        let address = direct_footnote_on_page(&self.core, 0)?;
+        let marker = self.body_note_return_position(address).map_err(|_| UNSUPPORTED)?;
+        let id = note_paragraph(&self.core, address).map_err(|_| UNSUPPORTED)?.style_id;
+        Ok((address, marker, id))
+    }
+
     pub(crate) fn page_direct_footnote_style_alignment(
         &self, page: u32, id: u8,
     ) -> Result<(BodyNoteAddress, TextPosition, u16, crate::ParagraphAlignment), EditDocumentError> {
@@ -472,6 +490,54 @@ mod tests {
         section.raw_stream = None;
         let seed = open_document(&seed.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
         (seed, note, marker, style, other, (shape, inherited_char))
+    }
+
+    #[test]
+    fn g038_direct_footnote_style_order_hwp() {
+        exercise_g038_footnote_order(DocumentFormat::Hwp);
+    }
+
+    #[test]
+    fn g038_direct_footnote_style_order_hwpx() {
+        exercise_g038_footnote_order(DocumentFormat::Hwpx);
+    }
+
+    fn exercise_g038_footnote_order(format: DocumentFormat) {
+        use ::rhwp::model::raw_provenance::record_digest;
+        let (mut seed, note, marker, style, other, shapes) = direct_footnote_style_fixture();
+        assert_eq!(other, style + 1);
+        seed.set_next_paragraph_style(style, other).unwrap();
+        seed.set_next_paragraph_style(other, style).unwrap();
+        let section = &mut seed.inner.core.document_mut().sections[0];
+        section.paragraphs[note.anchor.paragraph].style_id = other;
+        section.raw_stream = None;
+        section.raw_provenance = None;
+        let seed = open_document(&seed.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        let mut doc = open_document(&seed.encode(format).unwrap()).unwrap();
+        let before = doc.encode(format).unwrap();
+        let layout = doc.inner.layout(crate::PageRange(0..1)).unwrap();
+        let mut body = doc.inner.core.document().sections[0].paragraphs[note.anchor.paragraph].clone();
+        body.style_id = style;
+        let Control::Footnote(owner) = &mut body.controls[note.control] else { unreachable!() };
+        owner.paragraphs[0].style_id = other;
+        for (from, to) in [(style, other), (other, style)] {
+            let undo = doc.checkpoint().unwrap();
+            assert_eq!(doc.move_paragraph_style(from, to), Ok(true), "{format:?}: {from}->{to}");
+            let bytes = doc.encode(format).unwrap();
+            let saved = open_document(&bytes).unwrap();
+            let list = saved.paragraph_style_declarations();
+            assert!(list.contains(&(other, "G039 직속 각주".to_owned())));
+            assert!(list.contains(&(style, "G039 인접 스타일".to_owned())));
+            assert_eq!(saved.next_paragraph_style(other), Ok(Some(style)));
+            assert_eq!(saved.next_paragraph_style(style), Ok(Some(other)));
+            assert_eq!(saved.paragraph_style_shape_ids(other).unwrap(), shapes);
+            assert_eq!(saved.inner.checked_style_order_footnote(), Ok((note, marker, other)));
+            assert_eq!(saved.inner.layout(crate::PageRange(0..1)).unwrap(), layout);
+            assert_eq!(record_digest(&saved.inner.core.document().sections[0].paragraphs[note.anchor.paragraph]),
+                record_digest(&body));
+            doc.restore_checkpoint(&undo).unwrap();
+            assert_eq!(doc.encode(format).unwrap(), before);
+        }
     }
 
     fn exercise_direct_footnote_style_alignment(format: DocumentFormat) {

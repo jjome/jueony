@@ -624,9 +624,21 @@ impl EngineDocument {
             return Ok(false);
         }
 
-        let header = match self.check_plain_style_references() {
+        #[derive(Clone, Copy)]
+        enum Story {
+            Header(crate::HeaderFooterAddress),
+            Footnote(crate::BodyNoteAddress, crate::TextPosition),
+        }
+        let story = match self.check_plain_style_references() {
             Ok(()) => None,
-            Err(EditDocumentError::UnsupportedContent) => Some(self.checked_style_order_header()?),
+            Err(EditDocumentError::UnsupportedContent) => match self.checked_style_order_header() {
+                Ok((address, id)) => Some((Story::Header(address), id)),
+                Err(EditDocumentError::UnsupportedContent) => {
+                    let (address, marker, id) = self.checked_style_order_footnote()?;
+                    Some((Story::Footnote(address, marker), id))
+                }
+                Err(error) => return Err(error),
+            },
             Err(error) => return Err(error),
         };
         let unsupported = EditDocumentError::UnsupportedContent;
@@ -646,7 +658,7 @@ impl EngineDocument {
             let new_next = new_ids[usize::from(style.next_style_id)];
             if style.next_style_id != new_next {
                 style.next_style_id = new_next;
-                style.raw_data = if header.is_some() && self.opened_format == Some(crate::DocumentFormat::Hwp) {
+                style.raw_data = if story.is_some() && self.opened_format == Some(crate::DocumentFormat::Hwp) {
                     Some(serialize_style(style))
                 } else {
                     None
@@ -656,8 +668,8 @@ impl EngineDocument {
         planned.doc_info.raw_stream_dirty = true;
 
         for section in &mut planned.sections {
-            let header_changes = header.is_some_and(|(_, id)| id != new_ids[usize::from(id)]);
-            if header_changes || section.paragraphs.iter().any(|para| para.style_id != new_ids[usize::from(para.style_id)]) {
+            let story_changes = story.is_some_and(|(_, id)| id != new_ids[usize::from(id)]);
+            if story_changes || section.paragraphs.iter().any(|para| para.style_id != new_ids[usize::from(para.style_id)]) {
                 let model = copy_section_model(section);
                 if !raw_section_can_rebuild(section, &model) {
                     return Err(unsupported);
@@ -665,11 +677,18 @@ impl EngineDocument {
                 for paragraph in &mut section.paragraphs {
                     paragraph.style_id = new_ids[usize::from(paragraph.style_id)];
                 }
-                if let Some((address, id)) = header {
-                    let Control::Header(story) = &mut section.paragraphs[address.anchor.paragraph].controls[address.control] else {
-                        return Err(unsupported);
+                if let Some((owner, id)) = story {
+                    let target = match owner {
+                        Story::Header(address) => match &mut section.paragraphs[address.anchor.paragraph].controls[address.control] {
+                            Control::Header(header) => &mut header.paragraphs[0],
+                            _ => return Err(unsupported),
+                        },
+                        Story::Footnote(address, _) => match &mut section.paragraphs[address.anchor.paragraph].controls[address.control] {
+                            Control::Footnote(note) => &mut note.paragraphs[0],
+                            _ => return Err(unsupported),
+                        },
                     };
-                    story.paragraphs[0].style_id = new_ids[usize::from(id)];
+                    target.style_id = new_ids[usize::from(id)];
                 }
                 section.raw_stream = None;
                 section.raw_provenance = None;
@@ -678,7 +697,7 @@ impl EngineDocument {
 
         let expected_resources = document_resource_state(&planned);
         let expected_sections = other_section_state(&planned, usize::MAX);
-        if header.is_some() {
+        if let Some((owner, id)) = story {
             let failed = EditDocumentError::EditFailed;
             let format = self.opened_format.ok_or(unsupported)?;
             let before = self.layout(crate::PageRange(0..1)).map_err(|_| failed)?;
@@ -701,6 +720,13 @@ impl EngineDocument {
                     || candidate.layout(crate::PageRange(0..1)).map_err(|_| failed)? != before
                 {
                     return Err(failed);
+                }
+                if let Story::Footnote(address, marker) = owner {
+                    if candidate.style_order_footnote_owner().map_err(|_| failed)?
+                        != (address, marker, new_ids[usize::from(id)])
+                    {
+                        return Err(failed);
+                    }
                 }
             }
         }

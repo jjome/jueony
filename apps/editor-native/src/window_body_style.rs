@@ -1541,6 +1541,19 @@ mod tests {
     }
 
     fn replace_default_style_label(bytes: &[u8], existing: &str, replacement: &str) -> Vec<u8> {
+        rewrite_style_header(bytes, |mut header| {
+            let xml = roxmltree::Document::parse(&header).unwrap();
+            let mut names = xml.descendants().filter(|node| node.has_tag_name("style"))
+                .filter_map(|node| node.attribute_node("name"))
+                .filter(|attribute| attribute.value() == existing);
+            let range = names.next().unwrap().range_value();
+            assert!(names.next().is_none());
+            header.replace_range(range, replacement);
+            header
+        })
+    }
+
+    fn rewrite_style_header(bytes: &[u8], rewrite: impl Fn(String) -> String) -> Vec<u8> {
         use std::io::{Cursor, Read, Write};
         use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
         let mut input = ZipArchive::new(Cursor::new(bytes)).unwrap();
@@ -1553,17 +1566,30 @@ mod tests {
             }
             let mut header = String::new();
             entry.read_to_string(&mut header).unwrap();
-            let xml = roxmltree::Document::parse(&header).unwrap();
-            let mut names = xml.descendants().filter(|node| node.has_tag_name("style"))
-                .filter_map(|node| node.attribute_node("name"))
-                .filter(|attribute| attribute.value() == existing);
-            let range = names.next().unwrap().range_value();
-            assert!(names.next().is_none());
-            header.replace_range(range, replacement);
+            let header = rewrite(header);
             output.start_file(entry.name(), SimpleFileOptions::default()).unwrap();
             output.write_all(header.as_bytes()).unwrap();
         }
         output.finish().unwrap().into_inner()
+    }
+
+    fn duplicate_character_style(bytes: &[u8]) -> Vec<u8> {
+        rewrite_style_header(bytes, |mut header| {
+            let xml = roxmltree::Document::parse(&header).unwrap();
+            let styles = xml.descendants().find(|node| node.has_tag_name("styles")).unwrap();
+            let next_id = styles.children().filter(|node| node.has_tag_name("style")).count();
+            let source = styles.children().find(|node| node.attribute("type") == Some("CHAR")).unwrap();
+            let old_id = source.attribute("id").unwrap();
+            let old_english = source.attribute("engName").unwrap();
+            let old_count = styles.attribute_node("itemCnt").unwrap().range_value();
+            let duplicate = header[source.range()]
+                .replacen(&format!("id=\"{old_id}\""), &format!("id=\"{next_id}\""), 1)
+                .replacen(&format!("engName=\"{old_english}\""), "engName=\"N012 Synthetic Alias\"", 1);
+            let end = styles.children().filter(|node| node.has_tag_name("style")).last().unwrap().range().end;
+            header.insert_str(end, &duplicate);
+            header.replace_range(old_count, &(next_id + 1).to_string());
+            header
+        })
     }
 
     fn shape_snapshot(editor: &jueony_editor_native::Jueony, version: jueony_editor_native::DocumentVersion, style_id: u8, name: &str)
@@ -1744,6 +1770,8 @@ mod tests {
             let blank = editor.create_document().unwrap();
             let text = editor.paste_body(blank, at(0), at(0), "앞한🙂끝\n이웃").unwrap().version;
             let marked = editor.set_body_underline(text, TextRange { paragraph: body, bytes: 0..13 }, true).unwrap();
+            let duplicate = duplicate_character_style(&editor.encode_document(marked, DocumentFormat::Hwpx).unwrap());
+            let marked = editor.open_document(&duplicate).unwrap();
             let revision = || state.preview.borrow().page_with_version().unwrap().0;
             let reverse = CharacterStyleSelection::Body { anchor: at(10), caret: at(3) };
 
@@ -1754,10 +1782,15 @@ mod tests {
                 let mut probe = jueony_editor_native::open();
                 let source = probe.open_file(input.clone()).unwrap();
                 let declarations = probe.character_style_declarations(source).unwrap();
-                let [(style_id, name)] = declarations.as_slice() else { panic!("{format:?}: {declarations:?}") };
+                let [(alias_id, alias_name), (style_id, name)] = declarations.as_slice()
+                    else { panic!("{format:?}: {declarations:?}") };
+                assert_ne!(alias_id, style_id);
+                assert_eq!(alias_name, name);
                 assert_eq!(name, "쪽 번호");
                 assert_eq!(probe.apply_character_style(source, reverse.clone(), 0), Err(DocumentError::InvalidRange));
                 let (style_shape, resources, original) = shape_snapshot(&probe, source, *style_id, "쪽 번호");
+                assert_eq!(shape_snapshot(&probe, source, *alias_id, "쪽 번호").0, style_shape);
+                assert!(resources[0].contains("engName=\"N012 Synthetic Alias\""));
                 let mut wanted = original.clone();
                 assert_eq!(wanted[0].iter().map(|&(character, _)| character).collect::<String>(), "앞한🙂끝");
                 assert_eq!(wanted[1].iter().map(|&(character, _)| character).collect::<String>(), "이웃");
@@ -1781,7 +1814,7 @@ mod tests {
                 assert_eq!(selection(), reverse);
                 send_command(hwnd, MenuCommand::Undo);
                 assert_eq!(revision(), before);
-                operate_popup(hwnd, MenuCommand::CharacterStyle, Some(b'1'));
+                operate_popup(hwnd, MenuCommand::CharacterStyle, Some(b'2'));
                 let applied = revision();
                 assert_eq!(applied.revision, before.revision + 1);
                 assert_eq!(selection(), reverse);

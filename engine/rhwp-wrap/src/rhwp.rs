@@ -135,6 +135,16 @@ impl EngineDocument {
         (0..self.core.document().sections.len()).flat_map(|section| self.editable_body_paragraphs_in_section(section))
     }
 
+    pub(super) fn single_section_body_edge(&self, end: bool) -> Option<TextPosition> {
+        let [section] = self.core.document().sections.as_slice() else { return None };
+        let index = if end { section.paragraphs.len().checked_sub(1)? } else { 0 };
+        let paragraph = section.paragraphs.get(index)?;
+        supports_plain_body_edit(paragraph).then_some(TextPosition {
+            paragraph: BodyParagraph { section: 0, paragraph: index },
+            byte: if end { paragraph.text.len() } else { 0 },
+        })
+    }
+
     pub(super) fn editable_body_paragraphs_in_section(&self, section: usize) -> impl Iterator<Item = EditableBodyParagraph<'_>> + '_ {
         self.core.document().sections.get(section).into_iter().flat_map(move |body| {
             body.paragraphs.iter().enumerate().filter_map(move |(paragraph, source)| {

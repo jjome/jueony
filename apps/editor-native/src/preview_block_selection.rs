@@ -173,11 +173,25 @@ impl Preview {
         }
     }
 
-    fn body_line_edge(&self, end: bool) -> Option<(TextPosition, TextPosition, Option<WrappedLineEnd>)> {
-        if self.cell_focus.is_some() || self.cell_view.is_some() || self.merged_cell.is_some()
+    pub(crate) fn extend_body_document_edge(&mut self, end: bool) {
+        if !self.body_edge_has_focus() {
+            return;
+        }
+        let Some(target) = self.editor.single_section_body_edge(self.version, end) else { return };
+        let anchor = self.selection.anchor().unwrap_or(self.caret);
+        if self.set_body_selection(target, anchor, true).is_some() {
+            self.block_selection = None;
+        }
+    }
+
+    fn body_edge_has_focus(&self) -> bool {
+        !(self.cell_focus.is_some() || self.cell_view.is_some() || self.merged_cell.is_some()
             || self.rectangle_focus.is_some() || self.rectangle_pair_focus.is_some()
-            || self.picture_focus.is_some() || self.equation_focus.is_some() || self.text_box_focus.is_some()
-        {
+            || self.picture_focus.is_some() || self.equation_focus.is_some() || self.text_box_focus.is_some())
+    }
+
+    fn body_line_edge(&self, end: bool) -> Option<(TextPosition, TextPosition, Option<WrappedLineEnd>)> {
+        if !self.body_edge_has_focus() {
             return None;
         }
         let caret = self.caret;

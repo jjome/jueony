@@ -129,6 +129,11 @@ pub struct CellViewPosition {
 }
 
 impl Document {
+    /// Returns an exact selectable body edge for single-section documents.
+    pub fn single_section_body_edge(&self, end: bool) -> Option<TextPosition> {
+        self.inner.single_section_body_edge(end)
+    }
+
     pub fn subdivide_body_cell(
         &mut self, table: TableAddress, row: u16, column: u16, rows: u16, columns: u16,
     ) -> Result<(), EditDocumentError> {

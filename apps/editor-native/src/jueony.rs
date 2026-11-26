@@ -222,6 +222,10 @@ impl Jueony {
         self.host.paragraph(version, paragraph)
     }
 
+    pub fn single_section_body_edge(&self, version: DocumentVersion, end: bool) -> Option<TextPosition> {
+        self.host.single_section_body_edge(version, end)
+    }
+
     pub fn paragraph_tabs(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<ParagraphTabs, DocumentError> {
         self.host.paragraph_tabs(version, paragraph)
     }

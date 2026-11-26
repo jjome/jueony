@@ -385,6 +385,14 @@ impl Host {
         self.editing.paragraph(doc, paragraph)
     }
 
+    pub(crate) fn single_section_body_edge(&self, version: DocumentVersion, end: bool) -> Option<TextPosition> {
+        let edge = self.current_document(version).ok()?.document().single_section_body_edge(end)?;
+        Some(TextPosition {
+            paragraph: Paragraph { section: edge.paragraph.section, index: edge.paragraph.paragraph },
+            byte: edge.byte,
+        })
+    }
+
     pub(crate) fn comparison_source_table(&self, version: DocumentVersion, max_cells: usize) -> Result<Option<rhwp_wrap::ComparisonSourceTable<'_>>, DocumentError> {
         Ok(self.editing.comparison_source_table(self.current_document(version)?, max_cells))
     }

@@ -579,8 +579,8 @@ impl Window {
     }
 }
 
-fn body_line_edge_key(key: u16, control: bool, shift: bool) -> Option<bool> {
-    if !shift || control || pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0) {
+fn body_selection_edge_key(key: u16, shift: bool) -> Option<bool> {
+    if !shift || pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0) {
         return None;
     }
     match key {
@@ -3338,7 +3338,7 @@ impl WindowState {
                 || workspace_shortcut(key, control, shift)
                 || character_shortcut(key, control, shift).is_some()
                 || page_shortcut(key, control, shift).is_some()
-                || (body_line_edge_key(key, control, shift).is_some() && !self.tsf_is_composing())
+                || (body_selection_edge_key(key, shift).is_some() && !self.tsf_is_composing())
                 || (word_delete_direction(key, control, shift).is_some() && !self.tsf_is_composing())
                 || (!control && (key == VK_UP.0 || key == VK_DOWN.0) && !self.tsf_is_composing()
                     && self.preview.try_borrow().is_ok_and(|preview| preview.block_selection_active()))
@@ -3848,9 +3848,15 @@ impl WindowState {
             }
             return true;
         }
-        if let Some(end) = body_line_edge_key(key, control, shift) {
+        if let Some(end) = body_selection_edge_key(key, shift) {
             if !self.tsf_is_composing() && self.paint_error.get().is_none() {
-                self.run_edit_key(hwnd, |preview| preview.extend_body_line_edge(end));
+                self.run_edit_key(hwnd, |preview| {
+                    if control {
+                        preview.extend_body_document_edge(end);
+                    } else {
+                        preview.extend_body_line_edge(end);
+                    }
+                });
             }
             return true;
         }

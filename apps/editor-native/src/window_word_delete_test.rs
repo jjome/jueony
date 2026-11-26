@@ -575,6 +575,23 @@ fn native_g110_shift_line_edges_preserve_body_selection_and_sources() {
                 println!("{ext} page {page}: directed Unicode range, display owner, TSF, modal, paint, Undo and source");
             }
 
+            let edge = |key| window_tabs_test::shortcut(state, hwnd, key, true, true);
+            let rect = witness.caret_rect(model, at(last, pivot)).unwrap();
+            click(&window, rect);
+            let revision = current().3;
+            edge(VK_HOME.0);
+            assert_eq!(current(), (DocumentSourceLocation::Body(first), 0, None, revision, 0), "{ext}");
+            assert!(state.preview.borrow().has_body_span());
+            state.file_prompt.set(true);
+            edge(VK_END.0);
+            state.file_prompt.set(false);
+            assert_eq!(current(), (DocumentSourceLocation::Body(first), 0, None, revision, 0), "{ext}");
+            edge(VK_END.0);
+            assert_eq!(current(), (DocumentSourceLocation::Body(last), text.len(), Some(pivot), revision, 1), "{ext}");
+            edge(VK_END.0);
+            assert_eq!(current(), (DocumentSourceLocation::Body(last), text.len(), Some(pivot), revision, 1), "{ext}");
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+
             let wrapped_text = "한🙂글자동줄바꿈경계".repeat(320);
             let wrapped_blank = witness.create_document().unwrap();
             let wrapped_doc = witness.paste_body(wrapped_blank, at(first, 0), at(first, 0),

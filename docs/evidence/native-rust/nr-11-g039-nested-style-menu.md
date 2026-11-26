@@ -11,4 +11,6 @@
 - `window::window_body_style::g039_win32::g039_native_nested_style_alignment_hwp`
 - `window::window_body_style::g039_win32::g039_native_nested_style_alignment_hwpx`
 
-HWND 시험에는 실제 좌표로 캐럿 선택, 1852 승인·취소, 다른 탭 거절, 단일 Undo/Redo, SaveAs 재열기와 원본 보호 단언이 있다. 실제 HWND 실행만 남았다. 시료 폴더는 build/g039-nested-direct/menu-fixtures이며 nested.hwp SHA-256은 c9c96755576e50f9f1755f7651881cf6f6561dcdecc940037433cd167d2ac0b3, nested.hwpx는 dae66bf1e2141b5357f690c396267f515d87e47804e0d722b5780661fd63da68이다.
+HWND 시험에는 실제 좌표로 캐럿 선택, 1852 승인·취소, 다른 탭 거절, 단일 Undo/Redo, SaveAs 재열기와 원본 보호 단언이 있다. 시료 폴더는 build/g039-nested-direct/menu-fixtures이며 nested.hwp SHA-256은 c9c96755576e50f9f1755f7651881cf6f6561dcdecc940037433cd167d2ac0b3, nested.hwpx는 dae66bf1e2141b5357f690c396267f515d87e47804e0d722b5780661fd63da68이다.
+
+`095eefb46`의 33차 Windows 검수에서 중첩 셀, 직속 각주, 머리말, 본문이 HWP와 HWPX 모두 통과했다. 전후 합성 원본의 지문은 같았다. [33차 Windows 검수](nr-26-batch33-windows-verification.md)

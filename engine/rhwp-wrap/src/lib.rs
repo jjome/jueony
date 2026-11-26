@@ -2801,3 +2801,4 @@ impl FinalTwoLinePasteEvidence {
 
 pub use rhwp::table_fragment::PlainTableFragment;
 pub use rhwp::rectangle_fragment::PlainRectangleFragment;
+pub use rhwp::page_number_position::{PageNumberLocation, PageNumberPlacement};

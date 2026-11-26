@@ -341,6 +341,33 @@ use windows::Win32::UI::WindowsAndMessaging::{
 const CANCEL_TIMER_ID: usize = 112;
 
 #[test]
+fn partial_window_startup_releases_owned_menu_without_posting_quit() {
+    use windows::Win32::UI::WindowsAndMessaging::{IsMenu, WM_QUIT};
+
+    on_worker_desktop("partial_window_startup_releases_owned_menu_without_posting_quit", || {
+        let mut hwnd = HWND::default();
+        let mut recent = windows::Win32::UI::WindowsAndMessaging::HMENU::default();
+        let result = Window::create_with_menu(|owner| {
+            hwnd = owner;
+            recent = install_document_menu(owner).unwrap();
+            Err(windows::core::Error::from_hresult(windows::Win32::Foundation::E_FAIL))
+        });
+        assert!(result.is_err());
+        assert_ne!(hwnd, HWND::default());
+        assert_ne!(recent, windows::Win32::UI::WindowsAndMessaging::HMENU::default());
+        assert!(!unsafe { IsWindow(Some(hwnd)) }.as_bool());
+        assert!(!unsafe { IsMenu(recent) }.as_bool());
+        assert!(!unsafe { PeekMessageW(&mut MSG::default(), None, WM_QUIT, WM_QUIT, PM_REMOVE) }.as_bool());
+
+        // A successful retry registers the same class and owns its controls until teardown.
+        let window = Window::create().unwrap();
+        assert!(window.state.recent_menu.get().is_some());
+        drop(window);
+        assert!(!unsafe { PeekMessageW(&mut MSG::default(), None, WM_QUIT, WM_QUIT, PM_REMOVE) }.as_bool());
+    });
+}
+
+#[test]
 fn tab_close_confirmation_rejects_a_different_document_or_revision() {
     use windows::Win32::UI::WindowsAndMessaging::{IDNO, IDYES};
 

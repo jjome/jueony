@@ -500,6 +500,7 @@ struct WindowState {
     document_protection: Cell<document_tab_session::TabProtection>,
     document_view: RefCell<Option<DocumentViewBinding>>,
     first_frame: Cell<bool>,
+    dropping_window: Cell<bool>,
     paint_error: Cell<Option<HRESULT>>,
     user_style_shortcuts: RefCell<Option<jueony_editor_native::user_style_shortcuts::UserStyleShortcuts>>,
     file_prompt: Cell<bool>,
@@ -657,6 +658,10 @@ impl Window {
     }
 
     fn create() -> Result<Self> {
+        Self::create_with_menu(install_document_menu)
+    }
+
+    fn create_with_menu(install_menu: impl FnOnce(HWND) -> Result<HMENU>) -> Result<Self> {
         let preview = Preview::new()
             .map_err(|error| Error::new(E_FAIL, format!("빈 문서를 준비할 수 없습니다. {error:?}")))?;
         let state = Box::new(WindowState {
@@ -679,6 +684,7 @@ impl Window {
             document_protection: Cell::default(),
             document_view: RefCell::new(None),
             first_frame: Cell::new(false),
+            dropping_window: Cell::new(false),
             paint_error: Cell::new(None),
             user_style_shortcuts: RefCell::new(None),
             file_prompt: Cell::new(false),
@@ -731,18 +737,12 @@ impl Window {
             );
             match hwnd {
                 Ok(hwnd) => {
-                    let recent = match install_document_menu(hwnd) {
-                        Ok(recent) => recent,
-                        Err(error) => {
-                            let _ = DestroyWindow(hwnd);
-                            let _ = UnregisterClassW(WINDOW_CLASS, Some(instance));
-                            return Err(error);
-                        }
-                    };
-                    state.recent_menu.set(Some(recent));
-                    state.attach_tsf(hwnd);
-                    state.accessibility.replace(PageAccessibility::attach(hwnd).ok());
-                    Ok(Self { hwnd, instance, state })
+                    let window = Self { hwnd, instance, state };
+                    let recent = install_menu(hwnd)?;
+                    window.state.recent_menu.set(Some(recent));
+                    window.state.attach_tsf(hwnd);
+                    window.state.accessibility.replace(PageAccessibility::attach(hwnd).ok());
+                    Ok(window)
                 }
                 Err(error) => {
                     let _ = UnregisterClassW(WINDOW_CLASS, Some(instance));
@@ -770,6 +770,7 @@ impl Drop for Window {
     fn drop(&mut self) {
         unsafe {
             if IsWindow(Some(self.hwnd)).as_bool() {
+                self.state.dropping_window.set(true);
                 let _ = DestroyWindow(self.hwnd);
             }
             let _ = UnregisterClassW(WINDOW_CLASS, Some(self.instance));
@@ -875,7 +876,12 @@ unsafe extern "system" fn window_proc(
         WM_TIMER if wparam.0 == RECOVERY_TIMER => state.poll_auto_recovery(hwnd),
         WM_TIMER if wparam.0 == window_history_summary::SUMMARY_TIMER => state.check_history_summary(hwnd, true),
         WM_TIMER => state.finish_model_if_ready(hwnd, wparam.0),
-        WM_DESTROY => unsafe { PostQuitMessage(0) },
+        WM_DESTROY => {
+            // Failed startup and owner teardown already return to their caller.
+            if !state.dropping_window.get() {
+                unsafe { PostQuitMessage(0) };
+            }
+        }
         WM_NCDESTROY => {
             state.cancel_agent_review();
             state.model_session.cancel_request();

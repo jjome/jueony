@@ -26,6 +26,28 @@ pub(super) enum BasicRectangles {
 pub(super) fn preview_basic_rectangles(
     core: &DocumentCore, root: &RenderNode, page: Rect,
 ) -> Option<BasicRectangles> {
+    let (section, clip, candidates) = basic_rectangle_candidates(root, page)?;
+    let project = |node: &RenderNode| project_basic_rectangle(core, root, section, node, clip);
+    match candidates.as_slice() {
+        [node] => Some(BasicRectangles::Single(project(node)?)),
+        [first, second] => {
+            let mut pair = [project(first)?, project(second)?];
+            match rectangle_key(&pair[0]).cmp(&rectangle_key(&pair[1])) {
+                std::cmp::Ordering::Less => {}
+                std::cmp::Ordering::Equal => return None,
+                std::cmp::Ordering::Greater => pair.swap(0, 1),
+            }
+            Some(BasicRectangles::Pair(pair))
+        }
+        _ => None,
+    }
+}
+
+fn rectangle_key(rectangle: &PageBasicRectangle) -> (usize, usize, usize) {
+    (rectangle.owner.anchor.section, rectangle.owner.anchor.paragraph, rectangle.owner.control)
+}
+
+fn basic_rectangle_candidates(root: &RenderNode, page: Rect) -> Option<(usize, Rect, Vec<&RenderNode>)> {
     let RenderNodeType::Page(info) = &root.node_type else { return None };
     let mut bodies = root.children.iter().filter(|node| matches!(node.node_type, RenderNodeType::Body { .. }));
     let body = bodies.next()?;
@@ -40,23 +62,21 @@ pub(super) fn preview_basic_rectangles(
             && node.layer.is_some_and(|layer| !layer.master_page)
     }));
     let clip = intersect_rects(page_rect(clip_rect.unwrap_or(body.bbox)), page)?;
-    let project = |node: &RenderNode| project_basic_rectangle(core, root, info.section_index, node, clip);
-    match candidates.as_slice() {
-        [node] => Some(BasicRectangles::Single(project(node)?)),
-        [first, second] => {
-            let mut pair = [project(first)?, project(second)?];
-            let key = |rectangle: PageBasicRectangle| {
-                (rectangle.owner.anchor.section, rectangle.owner.anchor.paragraph, rectangle.owner.control)
-            };
-            match key(pair[0]).cmp(&key(pair[1])) {
-                std::cmp::Ordering::Less => {}
-                std::cmp::Ordering::Equal => return None,
-                std::cmp::Ordering::Greater => pair.swap(0, 1),
-            }
-            Some(BasicRectangles::Pair(pair))
-        }
-        _ => None,
-    }
+    Some((info.section_index, clip, candidates))
+}
+
+fn preview_basic_rectangle_triple(core: &DocumentCore, root: &RenderNode) -> Option<[PageBasicRectangle; 3]> {
+    let (section, clip, candidates) = basic_rectangle_candidates(root, page_rect(root.bbox))?;
+    let [first, second, third] = candidates.as_slice() else { return None };
+    let project = |node: &RenderNode| {
+        let projected = project_basic_rectangle(core, root, section, node, clip)?;
+        let host = body_paragraph(core, projected.owner.anchor)?;
+        let Control::Shape(shape) = host.controls.get(projected.owner.control)? else { return None };
+        (!shape.common().locked && !shape.common().size_protect).then_some(projected)
+    };
+    let mut triple = [project(first)?, project(second)?, project(third)?];
+    triple.sort_by_key(rectangle_key);
+    (triple[0].owner != triple[1].owner && triple[1].owner != triple[2].owner).then_some(triple)
 }
 
 fn project_basic_rectangle(
@@ -213,6 +233,18 @@ enum ObjectStory {
 }
 
 impl EngineDocument {
+    pub(crate) fn basic_rectangle_triple(
+        &self, page: u32,
+    ) -> Result<Option<crate::PageBasicRectangleTriple>, crate::LayoutDocumentError> {
+        use crate::LayoutDocumentError::{InvalidPageRange, LayoutFailed};
+        if page >= self.core.page_count() {
+            return Err(InvalidPageRange);
+        }
+        let tree = self.core.build_page_render_tree(page).map_err(|_| LayoutFailed)?;
+        Ok(preview_basic_rectangle_triple(&self.core, &tree.root)
+            .map(|rectangles| crate::PageBasicRectangleTriple { page, rectangles }))
+    }
+
     pub(crate) fn resize_body_rectangle_axis(
         &mut self,
         owner: BodyObjectAddress,
@@ -527,6 +559,62 @@ mod tests {
         pub(super) static FAIL_AFTER_TEXT_CHANGE: std::cell::Cell<Option<String>> = const {
             std::cell::Cell::new(None)
         };
+    }
+
+    #[test]
+    fn exact_three_direct_rectangles_remain_read_only_in_both_formats() {
+        use crate::{LayoutDocumentError, PageRange};
+        for count in 1..=4 {
+            let mut seed = new_document(NewDocument::default()).unwrap();
+            for i in 0..count {
+                seed.inner.core.create_shape_control_native(
+                    0, 0, 0, 6_000, 4_000, 12_000 + i * 8_000, 18_000,
+                    false, "Square", "rectangle", false, false, &[],
+                ).unwrap();
+            }
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let bytes = seed.encode(format).unwrap();
+                let document = open_document(&bytes).unwrap();
+                let before = document.encode(format).unwrap();
+                let projection = document.layout(PageRange(0..1)).unwrap();
+                let page = &projection.pages[0];
+                assert_eq!(page.basic_rectangle.is_some(), count == 1, "{format:?}/{count}");
+                assert_eq!(page.basic_rectangle_pair.is_some(), count == 2, "{format:?}/{count}");
+                let triple = document.basic_rectangle_triple(0).unwrap();
+                assert_eq!(triple.is_some(), count == 3, "{format:?}/{count}");
+                assert_eq!(document.basic_rectangle_triple(projection.total_pages), Err(LayoutDocumentError::InvalidPageRange));
+                assert_eq!(document.encode(format).unwrap(), before);
+                let Some(triple) = triple else { continue };
+                let owners: Vec<_> = document.body_objects(BodyParagraph { section: 0, paragraph: 0 }).unwrap()
+                    .into_iter().filter(|object| object.kind == BodyObjectKind::Shape).map(|object| object.address).collect();
+                assert_eq!(triple.page, 0);
+                assert_eq!(triple.rectangles.map(|rectangle| rectangle.owner).as_slice(), owners.as_slice());
+                assert_eq!(open_document(&before).unwrap().basic_rectangle_triple(0), Ok(Some(triple)));
+
+                let last = triple.rectangles[2].owner;
+                for case in ["locked", "size-protected", "rotation", "group", "caption", "clipped", "overlap"] {
+                    let mut rejected = open_document(&before).unwrap();
+                    let mut model = rejected.inner.core.document().clone();
+                    let controls = &mut model.sections[last.anchor.section].paragraphs[last.anchor.paragraph].controls;
+                    let Control::Shape(shape) = &mut controls[last.control] else { unreachable!() };
+                    let ShapeObject::Rectangle(rectangle) = shape.as_mut() else { unreachable!() };
+                    match case {
+                        "locked" => rectangle.common.locked = true,
+                        "size-protected" => rectangle.common.size_protect = true,
+                        "rotation" => rectangle.drawing.shape_attr.rotation_angle = 15,
+                        "group" => rectangle.drawing.shape_attr.group_level = 1,
+                        "caption" => rectangle.drawing.caption = Some(Default::default()),
+                        "clipped" => rectangle.common.horizontal_offset = 5_000,
+                        "overlap" => rectangle.common.horizontal_offset = 12_000,
+                        _ => unreachable!(),
+                    }
+                    rejected.inner.core.set_document(model);
+                    let unchanged = rejected.encode(format).unwrap();
+                    assert_eq!(rejected.basic_rectangle_triple(0), Ok(None), "{format:?}/{case}");
+                    assert_eq!(rejected.encode(format).unwrap(), unchanged);
+                }
+            }
+        }
     }
 
     #[test]

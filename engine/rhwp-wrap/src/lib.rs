@@ -702,6 +702,14 @@ pub struct PageBasicRectangle {
     pub stroke: Option<([u8; 3], f64)>,
 }
 
+/// Exactly three independently selectable body rectangles on one page.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PageBasicRectangleTriple {
+    pub page: u32,
+    /// Ordered by original section, paragraph, then control address.
+    pub rectangles: [PageBasicRectangle; 3],
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PageTextBox {
     pub owner: BodyObjectAddress,
@@ -2152,6 +2160,11 @@ impl Document {
     /// List direct body objects and their stored properties in control order.
     pub fn body_objects(&self, paragraph: BodyParagraph) -> Option<Vec<BodyObject>> {
         self.inner.body_objects(paragraph)
+    }
+
+    /// Query exactly three eligible rectangles without changing ordinary page projection.
+    pub fn basic_rectangle_triple(&self, page: u32) -> Result<Option<PageBasicRectangleTriple>, LayoutDocumentError> {
+        self.inner.basic_rectangle_triple(page)
     }
 
     /// Resize one physical axis of an untransformed direct body Rectangle.

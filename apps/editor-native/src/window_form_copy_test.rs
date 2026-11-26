@@ -56,7 +56,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
             }
         }
         unsafe {
-            if matches!(command, 617 | 619 | 620 | 621 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649 | 651 | 652 | 653 | 654 | 656 | 658 | 659 | 660 | 661 | 662 | 663 | 664 | 665 | 666 | 667 | 668 | 669 | 670 | 671 | 1511 | 1514 | 1518 | 1574 | 1690) {
+            if matches!(command, 617 | 619 | 620 | 621 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649 | 651 | 652 | 653 | 654 | 656 | 658 | 659 | 660 | 661 | 662 | 663 | 664 | 665 | 666 | 667 | 668 | 669 | 670 | 671 | 1511 | 1514 | 1518 | 1574 | 1643 | 1690) {
                 let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(MACRO_INDEX.get()), LPARAM(0));
                 if let Some(target) = MACRO_ALIGNMENT_TARGET.get() {
                     let selected = SendDlgItemMessageW(popup, 655, 0x014e, WPARAM(target), LPARAM(0));
@@ -3682,5 +3682,103 @@ fn fixed_columns_macro_remaps_only_after_local_approval() {
             assert_eq!(std::fs::read(&source).unwrap(), bytes);
             assert_eq!(store.load_recording(workspace, name).unwrap(), Some(stored));
         }
+    });
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn master_line_institution_slot_is_local_and_preserves_fixed_recording() {
+    use jueony_editor_native::{TextPosition, macro_replay::{DocumentMacro, MasterLineProposal},
+        workspaces::{FolderRelativePath, WorkspaceMutations}};
+    on_test_desktop("G088MasterLineInstitution", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profiles = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let records = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions).unwrap().ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&profiles).unwrap();
+        let store = MacroStore::open(&records).unwrap();
+        let window = Window::create().unwrap();
+        let current = || window.state.preview.borrow().current_master_line().unwrap();
+        let run = |value: &str, approved: Option<bool>| {
+            set_macro_test_input(Some(value));
+            let mut steps = VecDeque::from([("저장된 반복 치환", 1643), ("바탕쪽 기관 값 입력", IDOK.0 as usize)]);
+            if let Some(accepted) = approved {
+                steps.push_back(("바탕쪽 문구 기록 확인", if accepted { IDOK.0 } else { IDCANCEL.0 } as usize));
+            }
+            run_macro_steps(&window, steps, None, true);
+        };
+        let mut editor = jueony_editor_native::open();
+        let first = Paragraph { section: 0, index: 0 };
+        let blank = editor.create_document().unwrap();
+        let content = editor.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph: first, bytes: 0..0 }, replacement: "첫 본문다음 본문",
+        }).unwrap();
+        let seed = editor.insert_section_break(content, TextPosition { paragraph: first, byte: "첫 본문".len() }).unwrap().version;
+        let seed = editor.set_section_master_line(seed, 0, Some("이전 바탕쪽")).unwrap();
+        let seed = editor.set_section_master_line(seed, 1, Some("이웃 바탕쪽")).unwrap();
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+                WorkspaceCommand::CreateWorkspace { name: ext }).unwrap() else { panic!("workspace") };
+            let root = scratch.path().join(ext);
+            std::fs::create_dir(&root).unwrap();
+            workspaces.set_work_root(workspace, Some(&root)).unwrap();
+            let source = root.join(format!("institution-source.{ext}"));
+            let bytes = editor.encode_document(seed, format).unwrap();
+            std::fs::write(&source, &bytes).unwrap();
+            let old = editor.open_document(&bytes).unwrap();
+            let layout = editor.page_layout(old, 0..2).unwrap();
+            let name = "기관식";
+            store.save(workspace, name, "이전", "이후").unwrap();
+            let mut recorder = jueony_editor_native::open();
+            let version = recorder.open_document(&bytes).unwrap();
+            let literal = "발행 기관 {{기관}}";
+            MasterLineProposal::preview(&recorder, version, 0, format, literal.into()).unwrap().approve()
+                .apply(&mut recorder, version, Some(|recipe: &DocumentMacro| store.insert_recording(workspace, name, recipe)))
+                .unwrap().unwrap();
+            let recipe = store.load_recording(workspace, name).unwrap().unwrap();
+            assert_eq!(recipe.preview_recorded_master_line(&editor, old, 0, format).unwrap().review().1, Some(literal));
+            let path = records.join(format!("macro-definitions-{}.recordings.json", workspace.get()));
+            let original_record = std::fs::read(&path).unwrap();
+            assert_eq!(serde_json::from_slice::<serde_json::Value>(&original_record).unwrap()["schema"], 24);
+            for invalid in ["", " ", "기관\n값", "다른 {{기관}}", "${other}", &"가".repeat(4001)] {
+                assert!(recipe.preview_master_line_with_institution(&editor, old, 0, format, invalid).is_err());
+            }
+            let other = if format == DocumentFormat::Hwp { DocumentFormat::Hwpx } else { DocumentFormat::Hwp };
+            assert!(recipe.preview_master_line_with_institution(&editor, old, 0, other, "새길").is_err());
+
+            window.state.open_document_path(window.hwnd, source.clone());
+            let before = current();
+            run("", None);
+            run("{{다른}}", None);
+            run("새길", Some(false));
+            assert_eq!(current(), before);
+            let review = MASTER_REVIEW.take().unwrap().1;
+            assert!(review.contains("구역 1") && review.contains("발행 기관 새길"));
+            let workspace_root = workspaces.state().workspace(workspace).unwrap().work_root().unwrap().clone();
+            let (dir, profile) = (workspace_root.clone(), profiles.clone());
+            BEFORE_SECTION_RECORD_APPROVAL.set(Some(Box::new(move || {
+                WorkspaceMutations::for_workspace(&dir, &profile, workspace).unwrap()
+                    .protect_directory(&FolderRelativePath::root(), true).unwrap();
+            })));
+            run("새길", Some(true));
+            assert_eq!(current(), before);
+            WorkspaceMutations::for_workspace(&workspace_root, &profiles, workspace).unwrap()
+                .protect_directory(&FolderRelativePath::root(), false).unwrap();
+            run("새길", Some(true));
+            assert_eq!(current().1.as_deref(), Some("발행 기관 새길"));
+            let output = scratch.path().join(format!("institution-copy.{ext}"));
+            window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let reopened = recorder.open_file(output).unwrap();
+            assert_eq!(recorder.section_master_line(reopened, 0).unwrap().as_deref(), Some("발행 기관 새길"));
+            assert_eq!(recorder.page_layout(reopened, 1..2).unwrap().pages[0], layout.pages[1]);
+            window.state.preview.borrow_mut().restore_history(false);
+            assert_eq!(current().1, before.1);
+            let undone = current();
+            window.state.preview.borrow_mut().restore_history(false);
+            assert_eq!(current(), undone);
+            assert_eq!(std::fs::read(path).unwrap(), original_record);
+            assert_eq!(std::fs::read(source).unwrap(), bytes);
+        }
+        set_macro_test_input(None);
     });
 }

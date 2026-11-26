@@ -67,6 +67,7 @@ pub struct MasterLineProposal {
     version: DocumentVersion,
     source: MasterLineSource,
     after: Option<String>,
+    local_value: bool,
 }
 
 impl MasterLineProposal {
@@ -122,7 +123,7 @@ impl MasterLineProposal {
             }
             start = end;
         }
-        Ok(Self { owner: editor.host_identity(), version, source, after })
+        Ok(Self { owner: editor.host_identity(), version, source, after, local_value: false })
     }
 
     pub fn review(&self) -> (&str, Option<&str>) {
@@ -145,6 +146,9 @@ impl ApprovedMasterLineRecording {
         self, editor: &mut Jueony, version: DocumentVersion,
         publish: Option<impl FnOnce(&DocumentMacro) -> Result<(), P>>,
     ) -> Result<Result<DocumentVersion, P>, ReplayError> {
+        if self.0.local_value && publish.is_some() {
+            return Err(ReplayError::ChangedMasterLine);
+        }
         check_approval(&self.0.owner, self.0.version, editor, version)?;
         crate::macro_recipe::check_bound_source(editor, version).map_err(ReplayError::Recipe)?;
         let MasterLineProposal { source, after, .. } = self.0;
@@ -167,6 +171,39 @@ impl ApprovedMasterLineRecording {
 }
 
 impl DocumentMacro {
+    pub fn has_master_line_institution_slot(&self) -> bool {
+        self.master_line_institution_slot().is_some()
+    }
+
+    fn master_line_institution_slot(&self) -> Option<(&MasterLineChange, &str, &str)> {
+        let [Command::ReplaceMasterLine(change)] = self.commands.as_slice() else { return None };
+        if !self.variables.is_empty() { return None; }
+        let (prefix, suffix) = change.after.split_once("{{기관}}")?;
+        (!prefix.contains(['{', '}']) && !suffix.contains(['{', '}']) && !prefix.ends_with('$'))
+            .then_some((change, prefix, suffix))
+    }
+
+    pub fn preview_master_line_with_institution(
+        &self, editor: &Jueony, version: DocumentVersion, section: usize, format: DocumentFormat, value: &str,
+    ) -> Result<MasterLineProposal, ReplayError> {
+        let (change, prefix, suffix) = self.master_line_institution_slot().ok_or(ReplayError::ChangedMasterLine)?;
+        if !supported_text(value) || contains_placeholder(value)
+            || change.section != section || change.hwpx != (format == DocumentFormat::Hwpx)
+        {
+            return Err(ReplayError::ChangedMasterLine);
+        }
+        let template = format!("{}${{institution}}{}", prefix.replace('$', "$$"), suffix.replace('$', "$$"));
+        let recipe = crate::macro_recipe::BodyReplacementRecipe::new("-", &template).map_err(ReplayError::Recipe)?;
+        let (_, resolved) = recipe.resolve(&BTreeMap::from([("institution".into(), value.into())]))
+            .map_err(ReplayError::Recipe)?;
+        let mut proposal = MasterLineProposal::preview(editor, version, section, format, resolved)?;
+        if proposal.source.before != change.before || proposal.source.style != change.style {
+            return Err(ReplayError::ChangedMasterLine);
+        }
+        proposal.local_value = true;
+        Ok(proposal)
+    }
+
     pub fn preview_recorded_master_line(
         &self, editor: &Jueony, version: DocumentVersion, section: usize, format: DocumentFormat,
     ) -> Result<MasterLineProposal, ReplayError> {
@@ -198,4 +235,8 @@ impl DocumentMacro {
         }
         Ok(proposal)
     }
+}
+
+fn contains_placeholder(text: &str) -> bool {
+    text.contains("{{") || text.contains("}}") || text.contains("${")
 }

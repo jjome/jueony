@@ -5998,7 +5998,8 @@ impl WindowState {
                     self.refresh_file_view(hwnd);
                     Ok(Some(if record { "표 행 나눔을 바꾸고 업무에 기록했습니다." } else { "표 행 나눔 기록을 실행했습니다." }))
                 }
-                MacroLibraryAction::RecordMasterLine(index) | MacroLibraryAction::RunMasterLine(index) => {
+                MacroLibraryAction::RecordMasterLine(index) | MacroLibraryAction::RunMasterLine(index)
+                | MacroLibraryAction::RunMasterLineInstitution(index) => {
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
                     let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
                     let record = matches!(action, MacroLibraryAction::RecordMasterLine(_));
@@ -6008,6 +6009,20 @@ impl WindowState {
                     let (at, before) = self.preview.borrow().current_master_line()
                         .map_err(|_| "현재 구역의 한 줄 바탕쪽을 읽을 수 없습니다.")?;
                     let before = before.ok_or("현재 구역에 직접 저장된 한 줄 바탕쪽이 필요합니다.")?;
+                    let institution = if matches!(action, MacroLibraryAction::RunMasterLineInstitution(_)) {
+                        if !saved.as_ref().is_some_and(|recipe| recipe.has_master_line_institution_slot()) {
+                            return Ok(Some("바꿀 문구에 {{기관}}이 한 번 들어 있는 바탕쪽 치환 기록을 선택하세요."));
+                        }
+                        let Some(value) = crate::story_dialog::edit_single_line(
+                            hwnd, "바탕쪽 기관 값 입력", "기관 이름을 입력하세요. 이 값은 현재 문서에만 적용합니다.", "",
+                        )? else { return Ok(None) };
+                        if self.preview.borrow().preferred_format() != format || self.active_document_tab() != tab {
+                            return Ok(Some("문서가 바뀌었습니다. 문구를 다시 검토하세요."));
+                        }
+                        Some(value)
+                    } else {
+                        None
+                    };
                     let request = if record {
                         let Some(text) = crate::story_dialog::edit_single_line(
                             hwnd, "바탕쪽 새 문구 입력", "새 한 줄 문구 (완전히 비우면 삭제 검토)", &before,
@@ -6019,7 +6034,7 @@ impl WindowState {
                     } else {
                         Err(saved.as_ref().ok_or("이 정의에 저장된 바탕쪽 문구 기록이 없습니다.")?)
                     };
-                    let proposal = self.preview.borrow().preview_master_line_macro(at, request)
+                    let proposal = self.preview.borrow().preview_master_line_macro(at, request, institution.as_deref())
                         .map_err(|_| "기존 문구와 서식이 일치하고 재열기에서 다른 조판이 유지되는 한 줄 바탕쪽이 필요합니다.")?;
                     let review = proposal.review();
                     let deleting = review.1.is_none();

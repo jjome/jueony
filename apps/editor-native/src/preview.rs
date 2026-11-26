@@ -421,7 +421,7 @@ impl Preview {
     }
 
     pub(crate) fn preview_master_line_macro(
-        &self, at: (DocumentVersion, TextPosition), request: Result<Option<String>, &DocumentMacro>,
+        &self, at: (DocumentVersion, TextPosition), request: Result<Option<String>, &DocumentMacro>, institution: Option<&str>,
     ) -> Result<jueony_editor_native::macro_replay::MasterLineProposal, ReplayError> {
         if self.body_insertion().ok() != Some(at) {
             return Err(ReplayError::ChangedMasterLine);
@@ -430,7 +430,10 @@ impl Preview {
         let format = self.preferred_format();
         match request {
             Ok(text) => jueony_editor_native::macro_replay::MasterLineProposal::preview_edit(&self.editor, at.0, section, format, text),
-            Err(recipe) => recipe.preview_recorded_master_line_edit(&self.editor, at.0, section, format),
+            Err(recipe) => match institution {
+                Some(value) => recipe.preview_master_line_with_institution(&self.editor, at.0, section, format, value),
+                None => recipe.preview_recorded_master_line_edit(&self.editor, at.0, section, format),
+            },
         }
     }
 

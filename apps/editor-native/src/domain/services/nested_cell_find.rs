@@ -70,6 +70,16 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(version)
     }
 
+    pub(crate) fn change_nested_top_caption_hangul_end(
+        &self, doc: &mut EngineDocument<E>, page: u32, address: &NestedCellAddress, source: &str, replacement: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let (version, ()) = self.record_optional_change(doc, |engine, doc| {
+            let changed = engine.change_nested_top_caption_hangul_end(doc, page, address, source, replacement)?;
+            Ok(((), changed))
+        })?;
+        Ok(version)
+    }
+
     pub(crate) fn nested_top_caption_evidence(
         &self, doc: &EngineDocument<E>, page: u32, address: &NestedCellAddress,
     ) -> Result<(crate::DocumentFormat, String, [u8; 32]), DocumentError> {

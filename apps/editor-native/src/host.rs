@@ -1538,6 +1538,15 @@ impl Host {
         self.editing.change_nested_top_caption_end(doc, page, address, source, replacement)
     }
 
+    pub(crate) fn change_nested_top_caption_hangul_end(
+        &mut self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress,
+        source: &str, replacement: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        if doc.version() != version { return Err(DocumentError::StaleVersion); }
+        self.editing.change_nested_top_caption_hangul_end(doc, page, address, source, replacement)
+    }
+
     pub(crate) fn nested_top_caption_evidence(
         &self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress,
     ) -> Result<(DocumentFormat, String, [u8; 32]), DocumentError> {

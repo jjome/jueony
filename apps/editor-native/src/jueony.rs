@@ -1971,6 +1971,13 @@ impl Jueony {
         self.host.change_nested_top_caption_end(version, page, address, source, replacement)
     }
 
+    pub fn change_nested_top_caption_hangul_end(
+        &mut self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress,
+        source: &str, replacement: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.change_nested_top_caption_hangul_end(version, page, address, source, replacement)
+    }
+
     pub(crate) fn nested_top_caption_evidence(
         &self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress,
     ) -> Result<(DocumentFormat, String, [u8; 32]), DocumentError> {

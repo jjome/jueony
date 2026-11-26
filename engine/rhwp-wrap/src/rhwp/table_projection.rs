@@ -103,12 +103,19 @@ pub struct TableCellPage {
     pub right_captions: Vec<ProjectedRightCaption>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CaptionEdit {
+    EqualLength,
+    AsciiEnd,
+    HangulEnd,
+}
+
 impl EngineDocument {
     pub(crate) fn replace_positioned_nested_caption(
         &mut self, page: u32, address: &crate::NestedCellAddress, source: &str, replacement: &str,
         direction: crate::NestedCaptionDirection,
     ) -> Result<bool, crate::EditDocumentError> {
-        self.replace_nested_caption_checked(page, address, source, replacement, direction, false)
+        self.replace_nested_caption_checked(page, address, source, replacement, direction, CaptionEdit::EqualLength)
     }
 
     pub(crate) fn change_nested_top_caption_end(
@@ -116,12 +123,20 @@ impl EngineDocument {
     ) -> Result<bool, crate::EditDocumentError> {
         use crate::{NestedCaptionDirection, NestedVerticalCaption};
         self.replace_nested_caption_checked(page, address, source, replacement,
-            NestedCaptionDirection::Vertical(NestedVerticalCaption::Top), true)
+            NestedCaptionDirection::Vertical(NestedVerticalCaption::Top), CaptionEdit::AsciiEnd)
+    }
+
+    pub(crate) fn change_nested_top_caption_hangul_end(
+        &mut self, page: u32, address: &crate::NestedCellAddress, source: &str, replacement: &str,
+    ) -> Result<bool, crate::EditDocumentError> {
+        use crate::{NestedCaptionDirection, NestedVerticalCaption};
+        self.replace_nested_caption_checked(page, address, source, replacement,
+            NestedCaptionDirection::Vertical(NestedVerticalCaption::Top), CaptionEdit::HangulEnd)
     }
 
     fn replace_nested_caption_checked(
         &mut self, page: u32, address: &crate::NestedCellAddress, source: &str, replacement: &str,
-        direction: crate::NestedCaptionDirection, end_edit: bool,
+        direction: crate::NestedCaptionDirection, edit: CaptionEdit,
     ) -> Result<bool, crate::EditDocumentError> {
         use crate::EditDocumentError::{EditFailed, InvalidRange, RecoveryFailed, UnsupportedContent};
         use super::preservation::{character_shapes, copy_section_model, document_resource_state,
@@ -129,10 +144,15 @@ impl EngineDocument {
         use ::rhwp::model::{raw_provenance::section_model_digest, style::Alignment};
 
         let format = self.opened_format.ok_or(UnsupportedContent)?;
+        let end_edit = edit == CaptionEdit::AsciiEnd;
+        let matches_edit = match edit {
+            CaptionEdit::EqualLength => source.chars().map(char::len_utf16).eq(replacement.chars().map(char::len_utf16)),
+            CaptionEdit::AsciiEnd => crate::is_nested_caption_end_change(source, replacement),
+            CaptionEdit::HangulEnd => crate::is_nested_hangul_caption_end_change(source, replacement),
+        };
         if page != 0 || self.core.page_count() != 1 || source.is_empty()
             || replacement.trim() != replacement || replacement.chars().any(char::is_control)
-            || (if end_edit { !crate::is_nested_caption_end_change(source, replacement) }
-                else { !source.chars().map(char::len_utf16).eq(replacement.chars().map(char::len_utf16)) })
+            || !matches_edit
             || self.nested_table_caption_with_mode(page, address, end_edit)?.1 != source
         {
             return Err(InvalidRange);
@@ -140,7 +160,32 @@ impl EngineDocument {
         let (_, path) = super::nested_cell::resolve_leaf_model(&self.core, address)?;
         let [outer, (inner, _, _)] = path.as_slice() else { return Err(InvalidRange); };
         let ancestor = TableOwnerStep { control: outer.0, cell: outer.1, paragraph: outer.2 };
-        let before = self.nested_caption_edit_layout(address.anchor, ancestor, *inner, source, end_edit, None)?;
+        let layout = |doc: &Self, text| {
+            let mut projected = doc.nested_caption_edit_layout(address.anchor, ancestor, *inner, text, end_edit, None)?;
+            if edit == CaptionEdit::HangulEnd {
+                let bounds = projected.2.bounds;
+                let target = |run: &crate::PageTextRun| run.bounds == bounds && run.text.is_empty();
+                let text_runs = &mut projected.0.pages[0].text;
+                if text_runs.iter().filter(|run| target(run)).count() != 1
+                    || text_runs.iter().any(|run| !target(run) && !run.text.trim().is_empty()
+                        && super::intersect_rects(run.bounds, bounds).is_some())
+                    || projected.1.cells.iter().any(|cell| {
+                        !(cell.owner.anchor == address.anchor && cell.owner.ancestors.is_empty()
+                            && cell.owner.control == ancestor.control && cell.model_cell == ancestor.cell)
+                            && super::intersect_rects(cell.bounds, bounds).is_some()
+                    })
+                {
+                    return Err(UnsupportedContent);
+                }
+                let run = text_runs.iter_mut().find(|run| target(run)).ok_or(UnsupportedContent)?;
+                let center = ((bounds.x + bounds.width / 2.0) * 1000000.0).round() / 1000000.0;
+                run.bounds.x = center;
+                run.bounds.width = 0.0;
+                projected.2.bounds = run.bounds;
+            }
+            Ok(projected)
+        };
+        let before = layout(self, source)?;
         let document = self.core.document();
         let section = &document.sections[address.anchor.section];
         if !raw_section_can_rebuild(section, &copy_section_model(section)) {
@@ -166,7 +211,7 @@ impl EngineDocument {
             return Err(UnsupportedContent);
         }
         if source == replacement { return Ok(false); }
-        if end_edit {
+        if edit != CaptionEdit::EqualLength {
             let count = source.chars().count();
             if let Some(extra) = replacement.strip_prefix(source) {
                 paragraph.insert_text_at(count, extra);
@@ -185,7 +230,7 @@ impl EngineDocument {
         let result = (|| {
             let verify = |doc: &Self| {
                 if doc.nested_table_caption_with_mode(0, address, end_edit)?.1 != replacement
-                    || doc.nested_caption_edit_layout(address.anchor, ancestor, *inner, replacement, end_edit, None)? != before
+                    || layout(doc, replacement)? != before
                     || section_model_digest(&doc.core.document().sections[address.anchor.section]) != expected
                 {
                     return Err(EditFailed);
@@ -1271,6 +1316,54 @@ mod paper_boundary_tests {
                     runs
                 };
                 let old = runs(&baseline);
+                let mut korean = crate::open_document(&input).unwrap();
+                mutate(&mut korean, |p| {
+                    p.delete_text_at(0, p.text.chars().count());
+                    p.insert_text_at(0, "과일 표 🍎 설명서");
+                });
+                let korean_bytes = korean.encode(format).unwrap();
+                let korean = crate::open_document(&korean_bytes).unwrap();
+                let korean_runs = runs(&korean);
+                let korean_page = |doc: &crate::Document, caption: &[(String, Option<usize>, Option<String>, crate::Rect)]| {
+                    let mut page = doc.inner.layout(PageRange(0..1)).unwrap();
+                    let mut font_runs = Vec::new();
+                    page.pages[0].text.retain(|run| {
+                        let owned = caption.iter().any(|(text, _, _, bounds)| *text == run.text && *bounds == run.bounds);
+                        if owned {
+                            font_runs.push((run.font_family.clone(), run.font_size, run.font_weight, run.font_slant));
+                        }
+                        !owned
+                    });
+                    (page, font_runs)
+                };
+                let before_page = korean_page(&korean, &korean_runs);
+                assert_eq!(korean.read_positioned_nested_caption(0, &address, side), Ok("과일 표 🍎 설명서"));
+                println!("{format:?} Korean original: {korean_runs:?}");
+                assert_eq!(caption_at(&korean, host, &path).text, "과일 표 🍎 설명서");
+                for (replacement, change) in [
+                    ("과일 표 🍎 설명서용", (|p: &mut Paragraph| { p.insert_text_at(p.text.chars().count(), "용"); }) as fn(&mut Paragraph)),
+                    ("과일 표 🍎 설명", (|p: &mut Paragraph| { p.delete_text_at(p.text.chars().count() - 1, 1); }) as fn(&mut Paragraph)),
+                ] {
+                    let mut candidate = crate::open_document(&korean_bytes).unwrap();
+                    mutate(&mut candidate, change);
+                    let reopened = crate::open_document(&candidate.encode(format).unwrap()).unwrap();
+                    assert_eq!(caption_at(&reopened, host, &path).text, replacement);
+                    let after_runs = runs(&reopened);
+                    assert_eq!(before_page, korean_page(&reopened, &after_runs));
+                    assert_eq!(projection(&korean).0, projection(&reopened).0);
+                    assert!(!crate::is_nested_caption_end_change("과일 표 🍎 설명서", replacement));
+                    let mut live = crate::open_document(&korean_bytes).unwrap();
+                    let undo = live.inner.checkpoint().unwrap();
+                    assert_eq!(live.change_nested_top_caption_end(0, &address, "과일 표 🍎 설명서", replacement),
+                        Err(crate::EditDocumentError::InvalidRange));
+                    assert_eq!(live.change_nested_top_caption_hangul_end(0, &address, "과일 표 🍎 설명서", replacement), Ok(true));
+                    let saved = crate::open_document(&live.encode(format).unwrap()).unwrap();
+                    assert_eq!(saved.read_positioned_nested_caption(0, &address, side), Ok(replacement));
+                    live.inner.restore_checkpoint(&undo).unwrap();
+                    assert_eq!(live.read_positioned_nested_caption(0, &address, side), Ok("과일 표 🍎 설명서"));
+                    println!("{format:?} Korean {replacement}: {after_runs:?}; neighbor geometry exact={}; page and font runs exact={}",
+                        projection(&korean).0 == projection(&reopened).0, before_page == korean_page(&reopened, &after_runs));
+                }
                 fn prove_line(node: &RenderNode, parent: Option<&RenderNode>, text: &str) -> Option<bool> {
                     if let RenderNodeType::TextLine(line) = &node.node_type {
                         if let Some(tag) = line.caption_owner {

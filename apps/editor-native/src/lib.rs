@@ -95,6 +95,7 @@ pub use model::{
 };
 pub use rhwp_wrap::{LineNumberRestart, SectionLineNumbers};
 pub use rhwp_wrap::is_nested_caption_end_change;
+pub use rhwp_wrap::is_nested_hangul_caption_end_change;
 
 pub use rhwp_wrap::{NestedCaptionDirection, NestedVerticalCaption};
 pub use rhwp_wrap::ParagraphOutline;

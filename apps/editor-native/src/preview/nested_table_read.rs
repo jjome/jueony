@@ -345,6 +345,21 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn apply_nested_top_caption_hangul_end(
+        &mut self, target: NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId, source: &str, replacement: &str,
+    ) -> Result<(), DocumentError> {
+        use jueony_editor_native::{NestedCaptionDirection, NestedVerticalCaption};
+        if self.read_positioned_nested_caption_target(&target, workspace, thread,
+            NestedCaptionDirection::Vertical(NestedVerticalCaption::Top))? != source
+        {
+            return Err(DocumentError::StaleVersion);
+        }
+        let version = self.editor.change_nested_top_caption_hangul_end(
+            target.version, target.page, &target.address, source, replacement)?;
+        self.apply_edit(Ok(EditReceipt { version, caret: TextPosition { paragraph: target.address.anchor, byte: 0 } }));
+        Ok(())
+    }
+
     pub(crate) fn preview_nested_caption_macro(
         &self, target: &NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId,
         request: Result<String, &jueony_editor_native::macro_replay::DocumentMacro>,

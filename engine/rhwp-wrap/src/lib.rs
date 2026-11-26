@@ -54,6 +54,27 @@ pub fn is_nested_caption_end_change(source: &str, replacement: &str) -> bool {
     replacement.strip_prefix(source).is_some_and(letter) || source.strip_prefix(replacement).is_some_and(letter)
 }
 
+/// Local-only edit for a single-run Korean caption with one emoji.
+pub fn is_nested_hangul_caption_end_change(source: &str, replacement: &str) -> bool {
+    let hangul = |ch| ('\u{ac00}'..='\u{d7a3}').contains(&ch);
+    let supported = |text: &str| {
+        let mut emoji = 0;
+        let allowed = text.chars().all(|ch| {
+            if ('\u{1f300}'..='\u{1faff}').contains(&ch) {
+                emoji += 1;
+                true
+            } else { hangul(ch) || ch == ' ' }
+        });
+        allowed && emoji == 1 && text.starts_with(hangul) && text.ends_with(hangul)
+    };
+    let one = |suffix: &str| {
+        let mut chars = suffix.chars();
+        chars.next().is_some_and(hangul) && chars.next().is_none()
+    };
+    supported(source) && supported(replacement)
+        && (replacement.strip_prefix(source).is_some_and(one) || source.strip_prefix(replacement).is_some_and(one))
+}
+
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct CellPathStep {
     pub control: usize,
@@ -2461,6 +2482,12 @@ impl Document {
         &mut self, page: u32, address: &NestedCellAddress, source: &str, replacement: &str,
     ) -> Result<bool, EditDocumentError> {
         self.inner.change_nested_top_caption_end(page, address, source, replacement)
+    }
+
+    pub fn change_nested_top_caption_hangul_end(
+        &mut self, page: u32, address: &NestedCellAddress, source: &str, replacement: &str,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.change_nested_top_caption_hangul_end(page, address, source, replacement)
     }
 
     pub fn delete_cell_word(

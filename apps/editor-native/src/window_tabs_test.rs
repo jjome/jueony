@@ -440,6 +440,18 @@ fn open_picker_result_is_rejected_after_the_target_changes() {
         assert_ne!(state.preview.borrow().document_version().document, original.document);
         assert!(state.preview.borrow().file_path().is_none());
 
+        let before_edit = state.preview.borrow().document_version();
+        state.open_file_with_picker(hwnd, |_| {
+            assert!(state.preview.borrow_mut().insert_character('X'));
+            Ok(Some(selected.clone()))
+        });
+        let after_edit = state.preview.borrow().document_version();
+        assert_eq!(state.active_document_tab(), first);
+        assert_eq!(after_edit.document, before_edit.document);
+        assert_eq!(after_edit.revision, before_edit.revision + 1);
+        assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "X");
+        assert!(state.preview.borrow().file_path().is_none());
+
         state.open_file_with_picker(hwnd, |_| {
             assert!(state.create_document_tab(hwnd, None));
             Ok(Some(selected.clone()))

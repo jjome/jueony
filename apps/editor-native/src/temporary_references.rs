@@ -273,6 +273,16 @@ impl TemporaryReferences {
         self.index.as_ref().ok_or(TemporaryReferenceError::Closed)
     }
 
+    fn checked_approval_index(
+        &self, store: &mut WorkspaceStore, revision: u64,
+    ) -> Result<&ReferenceIndex, TemporaryReferenceError> {
+        let index = self.checked_index(store)?;
+        if store.state().revision() != revision {
+            return Err(TemporaryReferenceError::WrongChat);
+        }
+        Ok(index)
+    }
+
     fn verify_sources(&self, selected: impl Iterator<Item = ReferenceId>) -> Result<(), TemporaryReferenceError> {
         for id in selected.collect::<BTreeSet<_>>() {
             self.verified_bytes(id)?;

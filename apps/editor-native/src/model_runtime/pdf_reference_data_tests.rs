@@ -57,10 +57,16 @@ fn pdf_only_explicitly_approved_text_crosses_the_sender_contract() {
     assert!(matches!(references.consume_pdf_approval(&mut store, &changed_model, approval),
         Err(TemporaryReferenceError::Transfer(ReferenceTransferError::ModelChanged))));
     let approval = references.capture_pdf_review(&mut store, &model, selected).unwrap().approve();
-    store.apply(WorkspaceCommand::CreateWorkspace { name: "타 업무" }).unwrap();
+    let delayed = references.capture_pdf_review(&mut store, &model, selected).unwrap().approve();
+    let mut peer = WorkspaceStore::open(scratch.path()).unwrap();
+    peer.apply(WorkspaceCommand::CreateWorkspace { name: "타 업무" }).unwrap();
     assert!(matches!(references.capture_pdf_review(&mut store, &model, selected), Err(TemporaryReferenceError::WrongChat)));
     assert!(matches!(references.consume_pdf_approval(&mut store, &model, approval), Err(TemporaryReferenceError::WrongChat)));
-    store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+    peer.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+    assert!(matches!(references.consume_pdf_approval(&mut store, &model, delayed), Err(TemporaryReferenceError::WrongChat)));
+    let fresh = references.capture_pdf_review(&mut store, &model, selected).unwrap().approve();
+    assert!(references.consume_pdf_approval(&mut store, &model, fresh).is_ok());
+    assert_eq!(fs::read(&path).unwrap(), original);
 
     let approval = references.capture_pdf_review(&mut store, &model, selected).unwrap().approve();
     let replacement = document("UNSELECTED 48,000,000", "Budget 48,000,000 NEW-TAIL");

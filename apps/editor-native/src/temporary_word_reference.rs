@@ -50,6 +50,7 @@ pub struct WordReferenceExcerpt {
 pub struct WordReferenceReview {
     model: ModelSelection,
     destination: String,
+    workspace_revision: u64,
     selected: Vec<WordCitation>,
     entries: Vec<WordReferenceExcerpt>,
 }
@@ -157,6 +158,7 @@ impl WordReference {
     ) -> Result<WordReferenceReview, TemporaryReferenceError> {
         use ReferenceTransferError::*;
         let scope = self.scope.checked_index(store)?.identity();
+        let workspace_revision = store.state().revision();
         if selected.is_empty() {
             return Err(TemporaryReferenceError::Transfer(EmptySelection));
         }
@@ -180,8 +182,10 @@ impl WordReference {
                 label: self.label.clone(), paragraph: citation.paragraph, bytes: citation.bytes(), excerpt: excerpt.to_owned(),
             });
         }
+        self.scope.checked_approval_index(store, workspace_revision)?;
         Ok(WordReferenceReview {
-            model: model.clone(), destination: model.destination(), selected: selected.to_vec(), entries,
+            model: model.clone(), destination: model.destination(), workspace_revision,
+            selected: selected.to_vec(), entries,
         })
     }
 
@@ -189,8 +193,8 @@ impl WordReference {
         &self, store: &mut WorkspaceStore, model: &ModelSelection, approved: ApprovedWordReference,
     ) -> Result<ModelReferenceData, TemporaryReferenceError> {
         use ReferenceTransferError::*;
-        let scope = self.scope.checked_index(store)?.identity();
         let review = approved.0;
+        let scope = self.scope.checked_approval_index(store, review.workspace_revision)?.identity();
         if review.model != *model {
             return Err(TemporaryReferenceError::Transfer(ModelChanged));
         }
@@ -203,6 +207,7 @@ impl WordReference {
                 return Err(TemporaryReferenceError::Transfer(ContentChanged));
             }
         }
+        self.scope.checked_approval_index(store, review.workspace_revision)?;
         Ok(ModelReferenceData::from_approved_word(ValidatedWordReference(review)))
     }
 

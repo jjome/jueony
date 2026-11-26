@@ -16,6 +16,7 @@ pub struct PdfReferenceExcerpt {
 pub struct PdfReferenceReview {
     model: ModelSelection,
     destination: String,
+    workspace_revision: u64,
     hits: Vec<MixedReferenceCitation>,
     entries: Vec<PdfReferenceExcerpt>,
 }
@@ -55,6 +56,7 @@ impl TemporaryReferences {
         &self, store: &mut WorkspaceStore, model: &ModelSelection, selected: &[MixedReferenceCitation],
     ) -> Result<PdfReferenceReview, TemporaryReferenceError> {
         self.checked_index(store)?;
+        let workspace_revision = store.state().revision();
         use ReferenceTransferError::*;
         if selected.is_empty() {
             return Err(TemporaryReferenceError::Transfer(EmptySelection));
@@ -83,16 +85,18 @@ impl TemporaryReferences {
                 excerpt: excerpt.to_owned(),
             });
         }
+        self.checked_approval_index(store, workspace_revision)?;
         Ok(PdfReferenceReview {
-            model: model.clone(), destination: model.destination(), hits: selected.to_vec(), entries,
+            model: model.clone(), destination: model.destination(), workspace_revision,
+            hits: selected.to_vec(), entries,
         })
     }
 
     pub fn consume_pdf_approval(
         &self, store: &mut WorkspaceStore, model: &ModelSelection, approved: ApprovedPdfReferences,
     ) -> Result<ModelReferenceData, TemporaryReferenceError> {
-        self.checked_index(store)?;
         let review = approved.0;
+        self.checked_approval_index(store, review.workspace_revision)?;
         use ReferenceTransferError::*;
         if review.model != *model {
             return Err(TemporaryReferenceError::Transfer(ModelChanged));
@@ -106,6 +110,7 @@ impl TemporaryReferences {
                 return Err(TemporaryReferenceError::Transfer(ContentChanged));
             }
         }
+        self.checked_approval_index(store, review.workspace_revision)?;
         Ok(ModelReferenceData::from_approved_pdf(ValidatedPdfReferences(review)))
     }
 }

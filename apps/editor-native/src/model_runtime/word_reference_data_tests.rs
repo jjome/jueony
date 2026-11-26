@@ -2,6 +2,7 @@ use std::fs;
 
 use super::*;
 use crate::{
+    reference_transfer::ReferenceTransferError,
     temporary_references::{TemporaryReferenceError, WordReference},
     workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore},
 };
@@ -38,6 +39,12 @@ fn word_reference_approval_serializes_only_the_exact_selected_paragraph_excerpt(
 
     let model = ModelSelection::gemini("gemini-synthetic".into()).unwrap();
     let selected = &hits[1..2];
+    assert!(matches!(word.capture_review(&mut store, &model, &[]),
+        Err(TemporaryReferenceError::Transfer(ReferenceTransferError::EmptySelection))));
+    let wrong_model = ModelSelection::gemini("gemini-other".into()).unwrap();
+    let review = word.capture_review(&mut store, &model, selected).unwrap().approve();
+    assert!(matches!(word.consume_approval(&mut store, &wrong_model, review),
+        Err(TemporaryReferenceError::Transfer(ReferenceTransferError::ModelChanged))));
     let review = word.capture_review(&mut store, &model, selected).unwrap();
     assert_eq!(review.entries()[0].excerpt, phrase);
     assert_eq!(review.destination(), model.destination());
@@ -55,9 +62,15 @@ fn word_reference_approval_serializes_only_the_exact_selected_paragraph_excerpt(
     assert!(matches!(word.find(&mut store, phrase), Err(TemporaryReferenceError::WrongChat)));
     assert!(matches!(word.consume_approval(&mut store, &model, approval), Err(TemporaryReferenceError::WrongChat)));
     store.apply(WorkspaceCommand::SwitchThread { workspace, thread }).unwrap();
-    store.apply(WorkspaceCommand::CreateWorkspace { name: "타 업무" }).unwrap();
+    let delayed = word.capture_review(&mut store, &model, selected).unwrap().approve();
+    let mut peer = WorkspaceStore::open(scratch.path()).unwrap();
+    peer.apply(WorkspaceCommand::CreateWorkspace { name: "타 업무" }).unwrap();
     assert!(matches!(word.load_citation(&mut store, &hits[1]), Err(TemporaryReferenceError::WrongChat)));
-    store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+    peer.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+    assert!(matches!(word.consume_approval(&mut store, &model, delayed), Err(TemporaryReferenceError::WrongChat)));
+    let fresh = word.capture_review(&mut store, &model, selected).unwrap().approve();
+    assert!(word.consume_approval(&mut store, &model, fresh).is_ok());
+    assert_eq!(fs::read(&path).unwrap(), source);
     let approval = word.capture_review(&mut store, &model, selected).unwrap().approve();
     let replacement = package(&XML.replace("미선택", "바뀜"));
     fs::write(&path, &replacement).unwrap();

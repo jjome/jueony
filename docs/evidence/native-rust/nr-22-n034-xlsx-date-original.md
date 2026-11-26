@@ -20,3 +20,11 @@ Rust 1.93.1 Windows GNU와 공식 패치 256개 엔진 `2d33cc40da36477e`의 기
 - 실행 로그 `build/nr22-n034-date-original/test.log` SHA-256 `1C57F243A9E99C7A864E2DBDCDB30C397B97BC7899D34D5D988391CD5B72FC49`.
 
 앱 시험의 `Sources::search` 및 HWND를 포함한 전체 표적은 이번에 타입 검사하거나 실행하지 않았다. 위 실행은 추가 단언과 같은 공개 원본 포트의 근거다.
+
+## 앱 테스트 소스의 타입 검사
+
+`035377f54`의 앱 소스를 독립 폴더에 펼쳐 후보 시험 파일 하나만 복사했다. 복사본 blob은 `ff9e29481d7278266ebdd4984ca9b4016fa129c5`로 후보 HEAD와 같다. 두 기준 사이 앱 소스 차이는 R08의 `view_preferences.rs`와 `window_chat_pane.rs` 두 파일이며, 패치 전 N034 시험 파일은 동일했다.
+
+해당 배포 캐시의 라이브러리와 의존성을 읽기 전용으로 재사용해 복사본 `src/main.rs`에 Windows GNU `rustc --test --emit=metadata`를 실행했다. 종료 코드 0, 오류 0, 경고 30건. 실행 파일 링크와 HWND 재실행은 하지 않았다. 이전 절의 독립 실행 검증에 더해 후보 시험의 새 단언이 호환 스냅샷의 앱 테스트 안에서 타입 검사됨을 확인했다.
+
+로그 `build/nr22-n034-date-original/editor-035377f54-type.log` SHA-256 `A2ED6E96B0A935A3C083167D4DA99BD475CC3CCE631D2C5313507243EDE5D1B1`.

@@ -25,8 +25,8 @@ pub(super) fn measure_shortcut(message: u32, input: WPARAM) -> Option<ParagraphM
         (true, false, key) if key == VK_F8.0 => Some(ParagraphMeasure::Right(-point)),
         (false, false, key) if key == VK_F5.0 => Some(ParagraphMeasure::FirstLine(-point)),
         (false, false, key) if key == VK_F6.0 => Some(ParagraphMeasure::FirstLine(point)),
-        (false, false, key) if key == VK_F7.0 => Some(ParagraphMeasure::Both(-point)),
-        (false, false, key) if key == VK_F8.0 => Some(ParagraphMeasure::Both(point)),
+        (false, false, key) if key == VK_F7.0 => Some(ParagraphMeasure::Both(point)),
+        (false, false, key) if key == VK_F8.0 => Some(ParagraphMeasure::Both(-point)),
         // Ctrl+Shift+E and Ctrl+Shift+O already belong to Export PDF and Open.
         (false, true, key) if key == VK_G.0 => Some(ParagraphMeasure::Left(point)),
         (false, true, key) if key == VK_D.0 => Some(ParagraphMeasure::Right(point)),

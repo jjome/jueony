@@ -86,11 +86,11 @@ fn g021_paragraph_measure_keys_roundtrip_and_preserve_input_target() {
             let selected = selection();
             assert_eq!((selected.start, selected.end), (1, 3));
             let before = version();
-            assert!(chord(hwnd, VK_F7.0, false, false, false, true)); // Both already zero.
+            assert!(chord(hwnd, VK_F8.0, false, false, false, true)); // Both already zero.
             assert_eq!(version(), before);
 
             state.file_prompt.set(true);
-            let recognized = chord(hwnd, VK_F8.0, false, false, false, true);
+            let recognized = chord(hwnd, VK_F7.0, false, false, false, true);
             state.file_prompt.set(false);
             assert!(recognized);
             assert_eq!(version(), before);
@@ -98,7 +98,7 @@ fn g021_paragraph_measure_keys_roundtrip_and_preserve_input_target() {
             let service = state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
             assert!(service.start().unwrap());
             service.set_text(1, 3, "가").unwrap();
-            assert!(chord(hwnd, VK_F8.0, false, false, false, true));
+            assert!(chord(hwnd, VK_F7.0, false, false, false, true));
             assert_eq!(version(), before);
             assert!(state.tsf_is_composing());
             service.set_text(1, 2, "🙂").unwrap();
@@ -119,9 +119,9 @@ fn g021_paragraph_measure_keys_roundtrip_and_preserve_input_target() {
                 (VK_F5.0, false, false, false), // First line -1
                 (VK_I.0, false, true, false),  // First line +1
                 (VK_F6.0, false, false, false), // First line +1
-                (VK_F8.0, false, false, false), // Both +1
-                (VK_F8.0, false, false, true),  // Both +1 (autorepeat)
-                (VK_F7.0, false, false, false), // Both -1
+                (VK_F7.0, false, false, false), // Both +1
+                (VK_F7.0, false, false, true),  // Both +1 (autorepeat)
+                (VK_F8.0, false, false, false), // Both -1
             ] {
                 let previous = version();
                 assert!(chord(hwnd, key, alt, shift, repeat, true));
@@ -166,7 +166,7 @@ fn g021_paragraph_measure_keys_roundtrip_and_preserve_input_target() {
             }
             assert!(state.preview.borrow().has_body_span());
             let spanned = version();
-            assert!(chord(hwnd, VK_F8.0, false, false, false, true));
+            assert!(chord(hwnd, VK_F7.0, false, false, false, true));
             assert_eq!(version(), spanned);
 
             state.open_document_path(hwnd, input);
@@ -177,7 +177,7 @@ fn g021_paragraph_measure_keys_roundtrip_and_preserve_input_target() {
             service.end().unwrap();
             assert_eq!(version(), before_commit);
             // The key drains the pending input, then drops its own stale formatting target.
-            assert!(chord(hwnd, VK_F8.0, false, false, false, true));
+            assert!(chord(hwnd, VK_F7.0, false, false, false, true));
             assert_eq!(version().revision, before_commit.revision + 1);
             assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "가🙂글");
             let path = scratch.path().join(format!("ime-only.{ext}"));
@@ -218,7 +218,7 @@ fn n022_margin_chords_preserve_table_cell_and_body() {
             let before = state.preview.borrow().page_with_version().unwrap().0;
             let caret = state.preview.borrow().cell_view_overlay().0;
             for (key, alt, shift) in [
-                (VK_F6.0, true, false), (VK_F7.0, false, false), (VK_F8.0, false, false), (VK_D.0, false, true),
+                (VK_F6.0, true, false), (VK_F8.0, false, false), (VK_F7.0, false, false), (VK_D.0, false, true),
             ] {
                 assert!(chord(hwnd, key, alt, shift, false, true));
                 assert_eq!(state.preview.borrow().page_with_version().unwrap().0, before);

@@ -26,7 +26,13 @@ use crate::{
 };
 
 #[derive(Clone, Copy, Debug)]
-enum Answer { Cancel, Approve, SwitchTab, ChangeRevision }
+enum Answer {
+    Cancel,
+    Approve,
+    SwitchTab,
+    ChangeRevision,
+    ChangeHeaderRevision { style: u8, alignment: ParagraphAlignment },
+}
 
 #[derive(Clone, Copy)]
 struct Driver {
@@ -95,6 +101,13 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
             let mut preview = state.preview.borrow_mut();
             let previous = preview.page_with_version().map(|(version, _)| version);
             preview.insert_character('x') && preview.page_with_version().map(|(version, _)| version) != previous
+        }
+        Answer::ChangeHeaderRevision { style, alignment } => {
+            let mut preview = state.preview.borrow_mut();
+            let Some((version, _)) = preview.page_with_version() else { return false };
+            let Ok((shape, _, target)) = preview.header_style_alignment(version, style) else { return false };
+            preview.set_header_style_alignment(version, target, style, shape, alignment) == Ok(true)
+                && preview.page_with_version().is_some_and(|(current, _)| current.revision == version.revision + 1)
         }
         _ => true,
     });
@@ -234,11 +247,25 @@ fn exercise(desktop: usize, extension: &str, format: DocumentFormat, header: boo
     send_command(hwnd, MenuCommand::Undo);
     assert_eq!(version(), before);
 
-    run(Answer::ChangeRevision);
-    assert_eq!(version().revision, before.revision + 1);
-    verify("late-typing-only", initial, &typed_text);
+    if header {
+        let independent = if initial == ParagraphAlignment::Right {
+            ParagraphAlignment::Left
+        } else {
+            ParagraphAlignment::Right
+        };
+        run(Answer::ChangeHeaderRevision { style, alignment: independent });
+        assert_eq!(version().revision, before.revision + 1);
+        verify("late-header-edit-only", independent, body_text);
+    } else {
+        run(Answer::ChangeRevision);
+        assert_eq!(version().revision, before.revision + 1);
+        verify("late-typing-only", initial, &typed_text);
+    }
     send_command(hwnd, MenuCommand::Undo);
-    verify("undo-late-typing", initial, body_text);
+    verify("undo-independent-edit", initial, body_text);
+    let after_independent_undo = version();
+    send_command(hwnd, MenuCommand::Undo);
+    assert_eq!(version(), after_independent_undo);
     let before_apply = version();
     run(Answer::Approve);
     assert_eq!(version().revision, before_apply.revision + 1);

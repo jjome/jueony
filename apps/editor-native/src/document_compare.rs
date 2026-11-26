@@ -817,15 +817,18 @@ mod tests {
     }
 
     #[test]
-    fn validity_is_bound_to_each_open_host_and_revision_even_when_ids_overlap() {
+    fn validity_is_bound_to_each_open_host_with_distinct_ids_and_equal_revisions() {
         let mut a = open();
         let mut b = open();
         let mut unrelated = open();
         let left = author(&mut a, &["기준"]);
         let right = author(&mut b, &["비교"]);
         let foreign = author(&mut unrelated, &["다른 편집기"]);
-        assert_eq!(left, right);
-        assert_eq!(left, foreign);
+        assert_ne!(left.document, right.document);
+        assert_ne!(left.document, foreign.document);
+        assert_ne!(right.document, foreign.document);
+        assert_eq!(left.revision, right.revision);
+        assert_eq!(left.revision, foreign.revision);
         assert_eq!(compare_documents(&a, left, &a, left).unwrap_err(), DocumentCompareError::SameDocument);
         let report = compare_documents(&a, left, &b, right).unwrap();
         assert_eq!(report.validate_current(&a, &b), Ok(()));

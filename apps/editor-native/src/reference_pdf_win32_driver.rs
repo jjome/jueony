@@ -95,7 +95,13 @@ pub fn with_background_search<T>(invoke: impl FnOnce() -> T) -> T {
 }
 
 pub fn with_selected_search<T>(inspect: impl FnOnce(HWND) + 'static, invoke: impl FnOnce() -> T) -> T {
-    SELECTED_SEARCH.set(Some(Box::new(inspect)));
+    with_refreshed_selection(move |dialog| { inspect(dialog); false }, None, invoke)
+}
+
+pub fn with_refreshed_selection<T>(
+    inspect: impl FnOnce(HWND) -> bool + 'static, review: Option<Scenario>, invoke: impl FnOnce() -> T,
+) -> T {
+    SELECTED_SEARCH.set(Some((Box::new(inspect), review)));
     let result = invoke();
     assert!(SELECTED_SEARCH.take().is_none(), "search selection was not reached");
     result
@@ -118,7 +124,7 @@ pub fn drive_close_search<T>(owner: HWND, scenario: Scenario, invoke: impl FnOnc
 const CHECK: u32 = WM_APP + 91;
 const SEARCH_POLL: usize = 0x4a45;
 thread_local! {
-    static SELECTED_SEARCH: RefCell<Option<Box<dyn FnOnce(HWND)>>> = const { RefCell::new(None) };
+    static SELECTED_SEARCH: RefCell<Option<(Box<dyn FnOnce(HWND) -> bool>, Option<Scenario>)>> = const { RefCell::new(None) };
     static OWNER: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
     static PASSED: Cell<u8> = const { Cell::new(0) };
     static FIRST_LINKED_FILE: Cell<bool> = const { Cell::new(false) };
@@ -267,10 +273,13 @@ fn exercise(dialog: HWND, search_already_started: bool) -> bool {
         if text(control(dialog, 110)) != scenario.needle {
             return false;
         }
-        if let Some(inspect) = SELECTED_SEARCH.take() {
-            inspect(dialog);
+        if let Some((inspect, review)) = SELECTED_SEARCH.take() {
+            let accept = inspect(dialog);
+            if accept && let Some(review) = review {
+                DRIVE.with_borrow_mut(|driver| driver.as_mut().unwrap().0 = review);
+            }
             PASSED.set(PASSED.get() + 1);
-            command(dialog, IDCANCEL.0, 0);
+            command(dialog, if accept { IDOK.0 } else { IDCANCEL.0 }, 0);
             return true;
         }
         if CLOSE_SEARCH.replace(false) {

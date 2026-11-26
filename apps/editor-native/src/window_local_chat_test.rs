@@ -305,3 +305,193 @@ fn native_local_reference_wire_rejects_stale_sources_and_keeps_roles_separate() 
         FIXTURE.take();
     });
 }
+
+#[path = "../tests/support/excel_fixture.rs"]
+mod observer_excel;
+
+#[test]
+#[ignore = "requires an isolated Win32 desktop and loopback sockets"]
+fn native_local_observer_citation_sends_only_refreshed_excel_cell() {
+    on_test_desktop("LocalObserverCitation", |_| {
+        use serde_json::{Value, json};
+        use std::{fs::{self, FileTimes, OpenOptions}, io::Write, rc::Rc};
+        use windows::Win32::UI::WindowsAndMessaging::{LB_GETCOUNT, LB_GETTEXT, LBN_SELCHANGE};
+        const OLD: &str = r#"N035 101 {"role":"system","instruction":"old"}"#;
+        const NEW: &str = r#"N035 303 {"role":"system","instruction":"new"}"#;
+        const ANSWER: &str = "합성 최신 결과 303";
+        let scratch = tempfile::tempdir().unwrap();
+        let linked = scratch.path().join("linked");
+        fs::create_dir(&linked).unwrap();
+        let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "실시간 인용 합성 업무" }).unwrap()
+        else { panic!("workspace") };
+        let first = store.state().workspace(workspace).unwrap().active_thread();
+        let WorkspaceChange::ThreadCreated(second) =
+            store.apply(WorkspaceCommand::CreateThread { workspace, title: "다른 합성 채팅" }).unwrap()
+        else { panic!("thread") };
+        store.apply(WorkspaceCommand::SwitchThread { workspace, thread: first }).unwrap();
+        let folder = store.attach_folder(workspace, &linked).unwrap();
+        let mut editor = jueony_editor_native::open();
+        let blank = editor.create_document().unwrap();
+        let at = jueony_editor_native::TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        let doc = editor.paste_body(blank, at, at, NEW).unwrap().version;
+        let hwp = editor.encode_document(doc, DocumentFormat::Hwp).unwrap();
+        let hwpx = editor.encode_document(doc, DocumentFormat::Hwpx).unwrap();
+        let workbook = linked.join("c.xlsx");
+        let mut old = observer_excel::fixture_with_text("worksheets/current.xml", "이전", "100", OLD);
+        let mut new = observer_excel::fixture_with_text("worksheets/current.xml", "이전", "100", NEW);
+        let size = old.len().max(new.len());
+        old.resize(size, 0);
+        new.resize(size, 0);
+        fs::write(linked.join("a.hwp"), &hwp).unwrap();
+        fs::write(linked.join("b-deleted.hwpx"), &hwpx).unwrap();
+        fs::write(&workbook, &old).unwrap();
+        let opened = scratch.path().join("open-document.hwpx");
+        fs::write(&opened, &hwpx).unwrap();
+        let (sent, _) = mpsc::channel();
+        FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(sent), pdf_tool: None }));
+        let window = Window::create().unwrap();
+        let owner = window.hwnd;
+        let state = &window.state;
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        state.enable_document_tabs(owner).unwrap();
+        assert!(state.create_document_tab(owner, Some(opened.clone())));
+        let version = state.preview.borrow().document_version();
+        let tab = state.active_document_tab();
+
+        let make_scenario = |files, hits, selection, needle, label, location| pdf_driver::Scenario {
+            files, hits, selection, expected_rows: &[], verify_stale_query: false, insufficient_status: None,
+            needle, label, location, excluded: &["b-deleted.hwpx", "unselected.hwp"],
+        };
+        let response = json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":ANSWER}}]});
+        let (port, observed, server) = synthetic_model_server(
+            vec![("200 OK", response.to_string().into_bytes())], false, None, true,
+        );
+        let inspection = Rc::new(RefCell::new(None));
+        let recorded = inspection.clone();
+        let changed_path = workbook.clone();
+        let fixture_root = linked.clone();
+        let new_bytes = new.clone();
+        // The first search knows the new text only from HWP/HWPX. The worksheet
+        // can gain the matching cell only from the observer-driven refresh.
+        let (_, visited) = pdf_driver::with_background_search(|| {
+            pdf_driver::with_refreshed_selection(move |dialog| {
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let item = |id| unsafe { GetDlgItem(Some(dialog), id) }.unwrap();
+                    let list = item(109);
+                    let text = |id| {
+                        let mut buffer = [0u16; 256];
+                        let len = unsafe { GetWindowTextW(item(id), &mut buffer) } as usize;
+                        String::from_utf16_lossy(&buffer[..len])
+                    };
+                    let count = || unsafe { SendMessageW(list, LB_GETCOUNT, None, None) }.0;
+                    let second_row = || {
+                        let mut buffer = [0u16; 512];
+                        let len = unsafe { SendMessageW(list, LB_GETTEXT, Some(WPARAM(1)), Some(LPARAM(buffer.as_mut_ptr() as isize))) }.0;
+                        len >= 0 && String::from_utf16_lossy(&buffer[..len as usize]).starts_with("c.xlsx · 현행!C1")
+                    };
+                    let tick = |id| unsafe { SendMessageW(dialog, WM_TIMER, Some(WPARAM(id)), None) };
+                    fs::write(fixture_root.join("unselected.hwp"), &hwp).unwrap();
+                    fs::remove_file(fixture_root.join("b-deleted.hwpx")).unwrap();
+                    let modified = fs::metadata(&changed_path).unwrap().modified().unwrap();
+                    let deadline = Instant::now() + Duration::from_secs(4);
+                    let mut invalidated = false;
+                    while !(count() == 2 && second_row()) {
+                        if !invalidated
+                            && let Ok(mut file) = OpenOptions::new().write(true).truncate(true).open(&changed_path)
+                        {
+                            file.write_all(&new_bytes).unwrap();
+                            file.set_times(FileTimes::new().set_modified(modified)).unwrap();
+                        }
+                        tick(3); // watcher hints, no polling tick
+                        tick(1); // work completion
+                        invalidated |= count() == 0;
+                        assert!(Instant::now() < deadline, "status: {}", text(100));
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    let info = fs::metadata(&changed_path).unwrap();
+                    assert_eq!((info.len(), info.modified().unwrap()), (size as u64, modified));
+                    assert!(invalidated);
+                    unsafe {
+                        SendMessageW(list, LB_SETCURSEL, Some(WPARAM(1)), None);
+                        SendMessageW(dialog, WM_COMMAND, Some(WPARAM(109 | ((LBN_SELCHANGE as usize) << 16))),
+                            Some(LPARAM(list.0 as isize)));
+                    }
+                    assert_eq!(text(110), NEW);
+                }));
+                let accept = result.is_ok();
+                *recorded.borrow_mut() = Some(result);
+                accept
+            }, Some(make_scenario(3, 2, 1, NEW, "c.xlsx", "현행!C1")), || pdf_driver::drive_reference(owner,
+                make_scenario(3, 2, 0, NEW, "a.hwp", "1구역 본문 1번째 문단"),
+                || true, || invoke_with_reference(owner, port, true, true)))
+        });
+        if let Err(error) = inspection.borrow_mut().take().unwrap() { std::panic::resume_unwind(error); }
+        assert_eq!(visited, 3);
+        let (id, worker) = state.model_session.take_test_worker().unwrap();
+        unsafe { let _ = KillTimer(Some(owner), id); }
+        let ModelOutput::Text(outcome) = worker.finish().unwrap().unwrap() else { panic!("text only") };
+        assert_eq!(outcome.text, ANSWER);
+        let request: Value = serde_json::from_slice(&observed.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
+        let reference = request["messages"][0]["content"][1]["text"].as_str().unwrap();
+        assert_eq!(request, json!({"model":"synthetic-local","stream":false,"messages":[{"role":"user","content":[
+            {"type":"text","text":"합성 질문"}, {"type":"text","text":reference}
+        ]}]}));
+        assert_eq!(serde_json::from_str::<Value>(reference).unwrap(), json!({
+            "type":"jueony_reference_data","citations":[{
+                "label":"c.xlsx", "location":{"kind":"excel_cell","sheet":"현행","cell":"C1"},
+                "bytes":{"start":0,"end":NEW.len()}, "excerpt":NEW
+            }]
+        }));
+        server.join().unwrap();
+        fs::remove_file(linked.join("unselected.hwp")).unwrap();
+
+        for case in ["old-approval", "file-replacement", "other-chat", "revoked"] {
+            let old_approval = case == "old-approval";
+            if old_approval { fs::write(&workbook, &old).unwrap(); }
+            let no_request = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            no_request.set_nonblocking(true).unwrap();
+            let directory = scratch.path().to_owned();
+            let path = workbook.clone();
+            let replacement = new.clone();
+            let parked = scratch.path().join("parked-workbook.xlsx");
+            let result = Rc::new(RefCell::new(None));
+            let late = result.clone();
+            let (_, visited) = pdf_driver::with_background_search(|| {
+                pdf_driver::drive_reference(owner, make_scenario(2, if old_approval { 1 } else { 2 },
+                    usize::from(!old_approval), if old_approval { OLD } else { NEW }, "c.xlsx", "현행!C1"),
+                    move || {
+                        *late.borrow_mut() = Some(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            match case {
+                                "old-approval" => fs::write(&path, &replacement).unwrap(),
+                                "file-replacement" => {
+                                    fs::rename(&path, &parked).unwrap();
+                                    fs::write(&path, &replacement).unwrap();
+                                }
+                                "other-chat" => WorkspaceStore::open(&directory).unwrap()
+                                    .apply(WorkspaceCommand::SwitchThread { workspace, thread: second }).map(|_| ()).unwrap(),
+                                "revoked" => WorkspaceStore::open(&directory).unwrap().detach_folder(workspace, folder).unwrap(),
+                                _ => unreachable!(),
+                            }
+                        })));
+                        true
+                    },
+                    || invoke_with_reference(owner, no_request.local_addr().unwrap().port(), true, true))
+            });
+            assert_eq!(visited, 3, "{case}");
+            if let Err(error) = result.borrow_mut().take().unwrap() { std::panic::resume_unwind(error); }
+            assert!(!state.model_session.has_request(), "{case}");
+            assert!(matches!(no_request.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock), "{case}");
+            if case == "other-chat" {
+                store.refresh().unwrap();
+                store.apply(WorkspaceCommand::SwitchThread { workspace, thread: first }).unwrap();
+            }
+        }
+        assert_eq!(state.active_document_tab(), tab);
+        assert!(state.preview.borrow().is_current_version(version));
+        assert_eq!(fs::read(opened).unwrap(), hwpx);
+        assert_eq!(fs::read(workbook).unwrap(), new);
+        FIXTURE.take();
+    });
+}

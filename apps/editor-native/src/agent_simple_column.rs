@@ -14,6 +14,7 @@ impl SimpleColumnReview {
         let column = cell.column;
         let owner = SplitPrimaryTarget::seal(editor, version, page, cell, format)?;
         owner.verify_writable_source()?;
+        require_flat_column_owner(editor, selection)?;
         preflight_document(editor, version, format, |copy, version| {
             copy.insert_table_column(version, cell.table, column, TableColumnSide::Right).map(|receipt| receipt.version).map_err(document_error)
         }, |copy, version, path| {
@@ -33,4 +34,19 @@ impl SimpleColumnReview {
         self.owner.verify_writable_source()?;
         editor.insert_table_column(version, cell.table, self.column, TableColumnSide::Right).map(|receipt| receipt.version).map_err(document_error)
     }
+}
+
+pub(super) fn require_flat_column_owner(editor: &Jueony, selection: Selection) -> Result<(), AgentEditError> {
+    let Selection { version, page, cell, .. } = selection;
+    let end = page.checked_add(1).ok_or(AgentEditError::InvalidRange)?;
+    let layout = editor.page_layout(version, page..end).map_err(document_error)?;
+    let [shown] = layout.pages.as_slice() else { return Err(AgentEditError::ProtectedRange) };
+    if shown.merged_cells.iter().any(|region| region.table == cell.table)
+        || !shown.table_cells.iter().any(|region| {
+            (region.table, region.row, region.column) == (cell.table, cell.row, cell.column)
+        })
+    {
+        return Err(AgentEditError::ProtectedRange);
+    }
+    Ok(())
 }

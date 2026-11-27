@@ -1,6 +1,7 @@
 use jueony_editor_native::{DocumentVersion, Jueony};
 
 use super::agent_cell_width::Selection;
+use super::agent_simple_column::require_flat_column_owner;
 use super::{AgentEditError, AgentReviewText, SplitPrimaryTarget, document_error, preflight_document, verify_copy};
 
 pub(crate) struct EmptyColumnDeleteReview {
@@ -14,6 +15,7 @@ impl EmptyColumnDeleteReview {
         let column = cell.column;
         let owner = SplitPrimaryTarget::seal(editor, version, page, cell, format)?;
         owner.verify_writable_source()?;
+        require_flat_column_owner(editor, selection)?;
         preflight_document(editor, version, format, |copy, version| {
             copy.delete_empty_table_column(version, cell.table, column).map(|(version, _)| version).map_err(document_error)
         }, |copy, version, path| {

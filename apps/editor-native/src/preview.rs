@@ -3901,6 +3901,9 @@ impl Preview {
             return self.show_notice("열을 넣을 표 셀을 선택하세요.");
         };
         let source = caret.paragraph;
+        if !matches!(self.view_source(), Ok(_) | Err(FileError::NoFileBinding)) {
+            return self.show_notice("디스크의 원본 파일이 바뀌어 열을 넣지 않았습니다.");
+        }
         let receipt = match self.editor.insert_table_column(self.version, source.table, source.column, side) {
             Ok(receipt) => receipt,
             Err(DocumentError::TableColumnWouldChangeLayout) => {

@@ -8,6 +8,110 @@ const TOOL: &str = "insert_simple_table_column";
 const PROMPT: &str = "로컬에서 지정한 빈 열 삽입을 제안하세요.";
 
 #[test]
+fn native_n007_hwp_disjoint_column_manual_menu() {
+    use jueony_editor_native::{CellParagraph, CellTextRange, PageLength, ReplaceCellText, TableSpanEdit, TextPosition};
+    use std::fs;
+
+    window_tabs_test::on_worker_desktop("native_n007_hwp_disjoint_column_manual_menu", || {
+        let window = Window::create().unwrap();
+        let owner = window.hwnd;
+        let state = &window.state;
+        let folder = tempfile::tempdir().unwrap();
+        let (fallback, _) = mpsc::channel();
+        FIXTURE.set(Some(Fixture { directory: folder.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
+        state.enable_document_tabs(owner).unwrap();
+        unsafe { let _ = ShowWindow(owner, SW_SHOW); }
+        window.draw_initial_frame().unwrap();
+
+        let mut editor = jueony_editor_native::open();
+        let blank = editor.create_document().unwrap();
+        let created = editor.insert_table_with_width(blank, TextPosition {
+            paragraph: fixture::BODY, byte: 0,
+        }, 2, 2, PageLength(18_000)).unwrap();
+        let table = created.table;
+        let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+        let mut version = created.version;
+        for (address, replacement) in [(cell(0, 0), "병합🙂"), (cell(0, 1), "위"), (cell(1, 1), "아래")] {
+            version = editor.replace_cell_text(ReplaceCellText {
+                version, range: CellTextRange { paragraph: address, bytes: 0..0 }, replacement,
+            }).unwrap().version;
+        }
+        let merged = editor.edit_table_span(version, table, TableSpanEdit::Merge { start: (0, 0), end: (1, 0) }).unwrap();
+        let xml = editor.encode_document(merged, DocumentFormat::Hwpx).unwrap();
+        let protected = editor.open_document(&fixture::protect_first_cell(&xml)).unwrap();
+        let protected = editor.encode_document(protected, DocumentFormat::Hwp).unwrap();
+        let binary = editor.encode_document(merged, DocumentFormat::Hwp).unwrap();
+        let stamp = || state.preview.borrow().page_with_version().unwrap().0;
+        let click = |column, merged| window_tabs_test::click_table_cell(&window, 0, column, merged);
+        for (name, bytes) in [("unsupported.hwpx", &xml), ("protected.hwp", &protected)] {
+            let path = folder.path().join(name);
+            fs::write(&path, bytes).unwrap();
+            assert!(state.create_document_tab(owner, Some(path.clone())));
+            click(1, false);
+            let before = stamp();
+            menu(owner, MenuCommand::InsertColumnLeft);
+            assert_eq!(stamp(), before, "{name}");
+            menu(owner, MenuCommand::Undo);
+            assert_eq!(stamp(), before, "{name}");
+            assert_eq!(&fs::read(path).unwrap(), bytes);
+        }
+
+        let source = folder.path().join("original.hwp");
+        fs::write(&source, &binary).unwrap();
+        assert!(state.create_document_tab(owner, Some(source.clone())));
+        let original = stamp();
+        let original_page = state.preview.borrow().page().unwrap().clone();
+        click(1, false);
+        menu(owner, MenuCommand::InsertColumnLeft);
+        assert_eq!(stamp().revision, original.revision + 1);
+        let added_page = state.preview.borrow().page().unwrap().clone();
+        assert_eq!(added_page.merged_cells, original_page.merged_cells);
+        assert_eq!(added_page.table_cells.len(), 4);
+        let added_file = folder.path().join("added.hwp");
+        state.preview.borrow_mut().save_new_file(added_file.clone()).unwrap();
+        let added_bytes = fs::read(&added_file).unwrap();
+        let saved = editor.open_file(added_file.clone()).unwrap();
+        assert_eq!(editor.cell_paragraph(saved, cell(0, 1)), Ok(""));
+        assert_eq!(editor.cell_paragraph(saved, cell(1, 1)), Ok(""));
+        assert_eq!(editor.cell_paragraph(saved, cell(0, 2)), Ok("위"));
+        assert_eq!(editor.cell_paragraph(saved, cell(1, 2)), Ok("아래"));
+        assert_eq!(editor.page_layout(saved, 0..1).unwrap().pages[0], added_page);
+        menu(owner, MenuCommand::Undo);
+        assert_eq!(state.preview.borrow().page().unwrap(), &original_page);
+        let undone = stamp();
+        menu(owner, MenuCommand::Undo);
+        assert_eq!(stamp(), undone);
+
+        // Open the actual saved bytes in a separate tab before reverse deletion.
+        let reopened_path = folder.path().join("reopened.hwp");
+        fs::write(&reopened_path, &added_bytes).unwrap();
+        assert!(state.create_document_tab(owner, Some(reopened_path.clone())));
+        assert_eq!(state.preview.borrow().page().unwrap(), &added_page);
+        let reopened = stamp();
+        for (column, merged) in [(0, true), (2, false)] {
+            click(column, merged);
+            menu(owner, MenuCommand::DeleteTableColumn);
+            assert_eq!(stamp(), reopened);
+        }
+        click(1, false);
+        menu(owner, MenuCommand::DeleteTableColumn);
+        assert_eq!(stamp().revision, reopened.revision + 1);
+        assert_eq!(state.preview.borrow().page().unwrap(), &original_page);
+        menu(owner, MenuCommand::Undo);
+        assert_eq!(state.preview.borrow().page().unwrap(), &added_page);
+        let undone = stamp();
+        menu(owner, MenuCommand::Undo);
+        assert_eq!(stamp(), undone);
+        menu(owner, MenuCommand::Redo);
+        assert_eq!(state.preview.borrow().page().unwrap(), &original_page);
+        assert_eq!(fs::read(reopened_path).unwrap(), added_bytes);
+        assert_eq!(fs::read(added_file).unwrap(), added_bytes);
+        assert_eq!(fs::read(source).unwrap(), binary);
+        FIXTURE.take();
+    });
+}
+
+#[test]
 fn native_openai_a036_simple_column_menu() {
     window_tabs_test::on_worker_desktop("native_openai_a036_simple_column_menu", || {
         let window = Window::create().unwrap();

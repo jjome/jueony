@@ -506,6 +506,9 @@ impl Preview {
         let Some(source) = self.deletable_table_cell(by_row) else {
             return self.show_notice("삭제할 일반 본문 표의 셀 하나를 선택하세요.");
         };
+        if !by_row && !matches!(self.view_source(), Ok(_) | Err(FileError::NoFileBinding)) {
+            return self.show_notice("디스크의 원본 파일이 바뀌어 열을 삭제하지 않았습니다.");
+        }
         let Ok((version, dimensions)) = self.editor.delete_table_strip(self.version, source, by_row) else {
             return self.show_notice("이 표에서 선택한 행 또는 열을 삭제할 수 없습니다.");
         };

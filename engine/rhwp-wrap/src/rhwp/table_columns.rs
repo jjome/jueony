@@ -1,6 +1,7 @@
 use std::ops::Range;
 
 use ::rhwp::DocumentCore;
+use ::rhwp::model::control::Control;
 use ::rhwp::model::raw_provenance::{record_digest, section_model_digest};
 use ::rhwp::model::table::{Cell, Table};
 use ::rhwp::renderer::render_tree::{NodeId, RenderNode, RenderNodeType};
@@ -9,11 +10,11 @@ use super::preservation::{
     Digest, copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild,
 };
 use super::table_rows::{
-    complete_table_fragment, simple_table_anchor, supports_simple_table, take_table,
+    complete_table_fragment, inspect_table_layout, simple_table_anchor, supports_simple_table, take_table,
 };
-use super::{EngineDocument, body_table, page_rect};
+use super::{EngineDocument, body_table, has_unmapped_annotations, page_rect};
 use crate::{
-    AppliedTableColumnInsertion, EditDocumentError, Rect, TableAddress, TableColumnInsertionError,
+    AppliedTableColumnInsertion, DocumentFormat, EditDocumentError, Rect, TableAddress, TableColumnInsertionError,
     TableColumnSide,
 };
 
@@ -32,6 +33,17 @@ impl EngineDocument {
         let table = body_table(&self.core, address).ok_or(TableNotFound)?;
         if selected >= table.col_count {
             return Err(InvalidColumnIndex);
+        }
+        if self.opened_format == Some(DocumentFormat::Hwp)
+            && has_disjoint_column_grid(table, 2)
+            && matches!((selected, side), (1, TableColumnSide::Left) | (0, TableColumnSide::Right))
+        {
+            self.edit_disjoint_hwp_column(address, true).map_err(|error| match error {
+                EditDocumentError::UnsupportedContent => UnsupportedContent,
+                EditDocumentError::RecoveryFailed => RecoveryFailed,
+                _ => UpdateFailed,
+            })?;
+            return Ok(AppliedTableColumnInsertion { table: address, inserted_column: 1, rows: 2, columns: 3 });
         }
         if table.col_count >= 256
             || !simple_table_anchor(&self.core, address)
@@ -93,6 +105,180 @@ impl EngineDocument {
         })?;
         Ok(AppliedTableColumnInsertion { table: address, inserted_column: index, rows, columns })
     }
+
+    pub(super) fn can_reverse_disjoint_hwp_column(&self, address: TableAddress, column: u16) -> bool {
+        self.opened_format == Some(DocumentFormat::Hwp) && column == 1
+            && simple_table_anchor(&self.core, address)
+            && body_table(&self.core, address).is_some_and(|table| has_disjoint_column_grid(table, 3))
+    }
+
+    pub(super) fn edit_disjoint_hwp_column(
+        &mut self, address: TableAddress, insert: bool,
+    ) -> Result<(u16, u16), EditDocumentError> {
+        use EditDocumentError::{EditFailed, UnsupportedContent};
+        let (columns, next_columns) = if insert { (2, 3) } else { (3, 2) };
+        let before = body_table(&self.core, address).filter(|table| has_disjoint_column_grid(table, columns))
+            .ok_or(UnsupportedContent)?.clone();
+        if self.opened_format != Some(DocumentFormat::Hwp) || !simple_table_anchor(&self.core, address) {
+            return Err(UnsupportedContent);
+        }
+        let anchor = address.anchor;
+        let model = self.core.document();
+        let section = &model.sections[anchor.section];
+        if !raw_section_can_rebuild(section, &copy_section_model(section)) {
+            return Err(UnsupportedContent);
+        }
+        let old_layout = disjoint_column_layout(&self.core, address, columns, None)?;
+        let outside_table = |core: &DocumentCore| {
+            let model = core.document();
+            let mut section = copy_section_model(&model.sections[anchor.section]);
+            take_table(&mut section, address).ok_or(EditFailed)?;
+            Ok((section_model_digest(&section), other_section_state(model, anchor.section), document_resource_state(model)))
+        };
+        let preserved = outside_table(&self.core)?;
+        let width = before.get_column_widths()[1];
+        if !insert {
+            let shapes = &model.doc_info.para_shapes;
+            let heights = before.get_row_heights();
+            for row in 0..2 {
+                let empty = &before.cells[before.cell_index_at(row, 1).ok_or(UnsupportedContent)?];
+                let original = &before.cells[before.cell_index_at(row, 2).ok_or(UnsupportedContent)?];
+                let template = Cell::new_from_template(1, row, width, heights[usize::from(row)], original);
+                if record_digest(empty) != record_digest(&template)
+                    || !shapes.get(usize::from(empty.paragraphs[0].para_shape_id))
+                        .is_some_and(|shape| shape.head_type == ::rhwp::model::style::HeadType::None)
+                {
+                    return Err(UnsupportedContent);
+                }
+            }
+        }
+        let new_width = if insert {
+            before.common.width.checked_add(width).filter(|width| *width <= i32::MAX as u32)
+        } else {
+            before.common.width.checked_sub(width)
+        }.ok_or(UnsupportedContent)?;
+        let mut expected = before.clone();
+        if insert {
+            expected.insert_column(1, false)
+        } else {
+            expected.delete_column(1)
+        }.map_err(|_| UnsupportedContent)?;
+        if !has_disjoint_column_grid(&expected, next_columns) {
+            return Err(UnsupportedContent);
+        }
+        for cell in &before.cells {
+            if !insert && cell.col == 1 {
+                continue;
+            }
+            let mut survivor = cell.clone();
+            if cell.col != 0 {
+                survivor.col = if insert { cell.col + 1 } else { cell.col - 1 };
+            }
+            let new = expected.cell_index_at(survivor.row, survivor.col)
+                .and_then(|index| expected.cells.get(index)).ok_or(UnsupportedContent)?;
+            if record_digest(new) != record_digest(&survivor) {
+                return Err(UnsupportedContent);
+            }
+        }
+        let expected_digest = record_digest(&expected);
+        self.atomic_edit(|core| {
+            if insert {
+                core.insert_table_column_native(anchor.section, anchor.paragraph, address.control, 1, false)
+            } else {
+                core.delete_table_column_native(anchor.section, anchor.paragraph, address.control, 1)
+            }.map_err(|_| EditFailed)?;
+            let section = &mut core.document_mut().sections[anchor.section];
+            let Control::Table(table) = &mut section.paragraphs[anchor.paragraph].controls[address.control] else {
+                return Err(EditFailed);
+            };
+            if !reseal_hwp_width(table, &before, new_width) || record_digest(table) != expected_digest
+                || outside_table(core)? != preserved
+            {
+                return Err(EditFailed);
+            }
+            let check = |core: &DocumentCore| {
+                let layout = disjoint_column_layout(core, address, next_columns, Some(old_layout.table.bounds))?;
+                if !matches_disjoint_column_layout(&old_layout, &layout, width, insert) {
+                    return Err(UnsupportedContent);
+                }
+                Ok(())
+            };
+            check(core)?;
+            let encoded = core.export_hwp_with_adapter_snapshot_with_report().map_err(|_| EditFailed)?;
+            if !encoded.content_loss().is_empty() {
+                return Err(EditFailed);
+            }
+            let reopened = EngineDocument::open(&encoded.into_bytes()).map_err(|_| EditFailed)?;
+            let saved = body_table(&reopened.core, address).ok_or(EditFailed)?;
+            if saved.raw_ctrl_seal != Some(record_digest(&saved.common))
+                || saved.raw_ctrl_data != expected.raw_ctrl_data
+                || record_digest(saved) != expected_digest || outside_table(&reopened.core)? != preserved
+            {
+                return Err(EditFailed);
+            }
+            check(&reopened.core)
+        })?;
+        Ok((2, next_columns))
+    }
+}
+
+fn has_disjoint_column_grid(table: &Table, columns: u16) -> bool {
+    if table.row_count != 2 || table.col_count != columns
+        || table.cells.len() != usize::from(columns * 2 - 1)
+        || table.page_break != ::rhwp::model::table::TablePageBreak::None
+        || table.repeat_header || table.caption.is_some() || !table.zones.is_empty()
+        || table.cell_spacing != 0 || table.common.treat_as_char || table.common.locked || table.common.size_protect
+        || table.row_sizes != [columns as i16, columns as i16 - 1]
+    {
+        return false;
+    }
+    let left = &table.cells[0];
+    let widths = table.get_column_widths();
+    if (left.row, left.col, left.row_span, left.col_span) != (0, 0, 2, 1)
+        || table.cell_index_at(0, 0) != Some(0) || table.cell_index_at(1, 0) != Some(0)
+        || widths.len() != usize::from(columns) || widths.contains(&0) || left.width != widths[0]
+        || widths.iter().map(|&width| u64::from(width)).sum::<u64>() != u64::from(table.common.width)
+        || table.common.width > i32::MAX as u32
+    {
+        return false;
+    }
+    let others = (0..2).flat_map(|row| (1..columns).map(move |col| (row, col)));
+    table.cells.iter().skip(1).zip(others).all(|(cell, (row, col))| {
+        (cell.row, cell.col, cell.row_span, cell.col_span) == (row, col, 1, 1)
+            && table.cell_index_at(row, col).and_then(|index| table.cells.get(index))
+                .is_some_and(|owner| std::ptr::eq(cell, owner))
+            && cell.width == widths[usize::from(col)]
+            && (columns == 2 || col != 1 || cell.width == widths[2]
+                && matches!(cell.paragraphs.as_slice(), [paragraph] if paragraph.text.is_empty()
+                    && paragraph.char_count <= 1 && paragraph.numbering_restart.is_none()
+                    && paragraph.tab_extended.is_empty()
+                    && paragraph.column_type == ::rhwp::model::paragraph::ColumnBreakType::None))
+    }) && table.cells.iter().all(|cell| {
+        !cell.cell_protect() && !cell.editable_in_form() && !cell.is_header && cell.field_name.is_none()
+            && cell.text_direction == 0 && cell.line_wrap == 0 && !cell.paragraphs.is_empty()
+            && cell.paragraphs.iter().all(|paragraph| paragraph.controls.is_empty()
+                && !has_unmapped_annotations(paragraph) && !paragraph.text.chars().any(char::is_control))
+    })
+}
+
+fn reseal_hwp_width(table: &mut Table, before: &Table, width: u32) -> bool {
+    let old_seal = Some(record_digest(&before.common));
+    let mut expected_raw = before.raw_ctrl_data.clone();
+    let Some(raw_width) = expected_raw.get_mut(RAW_WIDTH) else { return false };
+    if raw_width != before.common.width.to_le_bytes()
+        || before.raw_ctrl_seal != old_seal || table.raw_ctrl_seal != old_seal
+    {
+        return false;
+    }
+    raw_width.copy_from_slice(&width.to_le_bytes());
+    let mut expected_common = before.common.clone();
+    expected_common.width = width;
+    let new_seal = record_digest(&expected_common);
+    if table.raw_ctrl_data != expected_raw || record_digest(&table.common) != new_seal {
+        return false;
+    }
+    table.raw_ctrl_seal = Some(new_seal);
+    true
 }
 
 fn matches_inserted_column(before: &Table, after: &Table, index: u16, width: u32) -> bool {
@@ -191,11 +377,25 @@ fn same_rect(left: Rect, right: Rect) -> bool {
 fn layout_state(
     core: &DocumentCore, address: TableAddress, rows: u16, columns: u16, original_bounds: Option<Rect>,
 ) -> Result<Option<LayoutState>, EditDocumentError> {
+    layout_state_for_owners(core, address, rows, columns, original_bounds, None)
+}
+
+fn layout_state_for_owners(
+    core: &DocumentCore, address: TableAddress, rows: u16, columns: u16, original_bounds: Option<Rect>,
+    owners: Option<&[(u16, u16)]>,
+) -> Result<Option<LayoutState>, EditDocumentError> {
     let mut placement = None;
     let mut outside = Vec::new();
     for page in 0..core.page_count() {
         let mut tree = core.build_page_render_tree(page).map_err(|_| EditDocumentError::EditFailed)?;
-        let removed = match complete_table_fragment(&tree.root, address, rows, columns) {
+        let fragment = if let Some(owners) = owners {
+            let mut found = None;
+            inspect_table_layout(&tree.root, address, page_rect(tree.root.bbox), rows, columns, owners, &mut found)
+                .map(|()| found)
+        } else {
+            complete_table_fragment(&tree.root, address, rows, columns)
+        };
+        let removed = match fragment {
             Ok(Some(node)) if placement.is_none() => {
                 placement = Some(TablePlacement {
                     page,
@@ -222,6 +422,33 @@ fn layout_state(
         outside.push(record_digest(&tree.root));
     }
     Ok(placement.map(|table| LayoutState { table, outside }))
+}
+
+fn disjoint_column_layout(
+    core: &DocumentCore, address: TableAddress, columns: u16, original: Option<Rect>,
+) -> Result<LayoutState, EditDocumentError> {
+    let owners: &[(u16, u16)] = if columns == 2 {
+        &[(0, 0), (0, 1), (1, 1)]
+    } else {
+        &[(0, 0), (0, 1), (0, 2), (1, 1), (1, 2)]
+    };
+    layout_state_for_owners(core, address, 2, columns, original, Some(owners))?
+        .ok_or(EditDocumentError::UnsupportedContent)
+}
+
+fn matches_disjoint_column_layout(before: &LayoutState, after: &LayoutState, width: u32, insert: bool) -> bool {
+    let (narrow, wide) = if insert { (before, after) } else { (after, before) };
+    let width = f64::from(width) / 75.0;
+    let (narrow, wide) = (&narrow.table, &wide.table);
+    let ([left, upper, lower], [merged, upper_blank, upper_moved, lower_blank, lower_moved]) =
+        (narrow.cells.as_slice(), wide.cells.as_slice()) else { return false };
+    before.outside == after.outside && narrow.page == wide.page
+        && same_rect(Rect { width: narrow.bounds.width + width, ..narrow.bounds }, wide.bounds)
+        && same_rect(*left, *merged)
+        && [(upper, upper_blank, upper_moved), (lower, lower_blank, lower_moved)]
+            .into_iter().all(|(&old, &blank, &moved)| {
+                same_rect(Rect { width, ..old }, blank) && same_rect(Rect { x: old.x + width, ..old }, moved)
+            })
 }
 
 fn intersects_visible_content(node: &RenderNode, area: Rect) -> bool {
@@ -410,6 +637,193 @@ mod tests {
         println!("p@id {} previously resolved to {:?}, now resolves to {:?}; original text survives at p@id {}",
             right.0, right.1, rebound.1, survivor.0);
         assert_eq!(source.encode(format).unwrap(), baseline);
+    }
+
+    #[test]
+    #[ignore = "diagnoses HWP CTRL_HEADER preservation without opening the product boundary"]
+    fn n007_disjoint_column_hwp_preserves_short_and_explicit_ctrl_headers() {
+        check_disjoint_column_hwp_headers(false);
+    }
+
+    #[test]
+    #[ignore = "run explicitly to verify the HWP-only public column path"]
+    fn n007_disjoint_column_hwp_exact_insert_and_reverse() {
+        check_disjoint_column_hwp_headers(true);
+    }
+
+    fn check_disjoint_column_hwp_headers(check_round_trip: bool) {
+        use ::rhwp::model::control::Control;
+        use ::rhwp::parser::{cfb_reader::CfbReader, record::Record, tags};
+
+        fn raw_table_header(bytes: &[u8]) -> Vec<u8> {
+            let mut reader = CfbReader::open(bytes).unwrap();
+            let flags = reader.read_file_header().unwrap();
+            let body = reader.read_body_text_section(0, flags[36] & 1 != 0, false).unwrap();
+            let controls: Vec<_> = Record::read_all(&body).unwrap().into_iter()
+                .filter(|record| record.tag_id == tags::HWPTAG_CTRL_HEADER
+                    && record.data.starts_with(&tags::CTRL_TABLE.to_le_bytes()))
+                .collect();
+            let [header] = controls.as_slice() else { panic!("expected one table CTRL_HEADER") };
+            header.data[4..].to_vec()
+        }
+
+        let (mut fixture, address) = sample(true);
+        let anchor = address.anchor;
+        fixture.inner.core.merge_table_cells_native(anchor.section, anchor.paragraph, address.control,
+            0, 0, 1, 0).unwrap();
+        let short = fixture.encode(DocumentFormat::Hwp).unwrap();
+        let short_raw = raw_table_header(&short);
+        assert_eq!(short_raw.len(), 38);
+        assert_eq!(&short_raw[36..], &[0, 0]);
+
+        let mut alternate = open_document(&short).unwrap();
+        let section = &mut alternate.inner.core.document_mut().sections[anchor.section];
+        section.raw_stream = None;
+        let Control::Table(table) = &mut section.paragraphs[anchor.paragraph].controls[address.control] else { panic!() };
+        table.common.description = "보존".into();
+        table.common.raw_extra = vec![0xa5, 0x5a];
+        let mut explicit_raw = short_raw[..36].to_vec();
+        explicit_raw.extend_from_slice(&0_i32.to_le_bytes());
+        explicit_raw.extend_from_slice(&2_u16.to_le_bytes());
+        explicit_raw.extend("보존".encode_utf16().flat_map(u16::to_le_bytes));
+        explicit_raw.extend_from_slice(&table.common.raw_extra);
+        table.raw_ctrl_data = explicit_raw.clone();
+        table.raw_ctrl_seal = Some(record_digest(&table.common));
+        let explicit = alternate.encode(DocumentFormat::Hwp).unwrap();
+        assert_eq!(raw_table_header(&explicit), explicit_raw);
+
+        for (input, original_raw) in [(short, short_raw), (explicit, explicit_raw)] {
+            let mut document = open_document(&input).unwrap();
+            if check_round_trip {
+                check_disjoint_hwp_round_trip(&mut document, address, &raw_table_header);
+                continue;
+            }
+            let old = body_table(&document.inner.core, address).unwrap().clone();
+            assert_eq!(old.raw_ctrl_data, original_raw);
+            assert_eq!(old.raw_ctrl_seal, Some(record_digest(&old.common)));
+            document.inner.core.insert_table_column_native(
+                anchor.section, anchor.paragraph, address.control, 1, false).unwrap();
+            let updated = body_table(&document.inner.core, address).unwrap();
+            let mut expected_common = old.common.clone();
+            expected_common.width = 34000;
+            assert_eq!(record_digest(&updated.common), record_digest(&expected_common));
+            let mut expected_raw = original_raw;
+            expected_raw[RAW_WIDTH].copy_from_slice(&34000_u32.to_le_bytes());
+            assert_eq!(updated.raw_ctrl_data, expected_raw);
+            assert_eq!(updated.raw_ctrl_seal, old.raw_ctrl_seal);
+
+            let rewritten = raw_table_header(&document.encode(DocumentFormat::Hwp).unwrap());
+            if expected_raw.len() == 38 {
+                let mut regenerated = expected_raw.clone();
+                // After instance ID and before the zero-length description.
+                regenerated.splice(36..36, 0_i32.to_le_bytes());
+                assert_eq!(rewritten, regenerated);
+            } else {
+                assert_eq!(rewritten, expected_raw);
+            }
+
+            // Diagnostic only: witness that exact, width-only preservation can
+            // be tested without masking even the explicit header's opaque bytes.
+            let section = &mut document.inner.core.document_mut().sections[anchor.section];
+            let Control::Table(table) = &mut section.paragraphs[anchor.paragraph].controls[address.control] else { panic!() };
+            table.raw_ctrl_seal = Some(record_digest(&expected_common));
+            let saved = document.encode(DocumentFormat::Hwp).unwrap();
+            assert_eq!(raw_table_header(&saved), expected_raw);
+            let reopened = open_document(&saved).unwrap();
+            assert_eq!(record_digest(&body_table(&reopened.inner.core, address).unwrap().common),
+                record_digest(&expected_common));
+        }
+    }
+
+    fn check_disjoint_hwp_round_trip(
+        document: &mut Document, address: TableAddress, raw_header: &impl Fn(&[u8]) -> Vec<u8>,
+    ) {
+        let format = DocumentFormat::Hwp;
+        let anchor = address.anchor;
+        let original = document.encode(format).unwrap();
+        let baseline = document.layout(PageRange(0..2)).unwrap();
+        let old = body_table(&document.inner.core, address).unwrap().clone();
+        assert_eq!((old.row_count, old.col_count), (2, 2));
+        assert_eq!(old.get_column_widths(), [9_000, 12_500]);
+        let untouched = |doc: &Document| {
+            let model = doc.inner.core.document();
+            let mut section = copy_section_model(&model.sections[anchor.section]);
+            take_table(&mut section, address).unwrap();
+            (section_model_digest(&section), other_section_state(model, anchor.section), document_resource_state(model))
+        };
+        let protected_state = untouched(document);
+        let verify_untouched = |doc: &Document| {
+            let (section, neighbors, resources) = untouched(doc);
+            assert_eq!(section, protected_state.0, "section outside the target table");
+            assert_eq!(neighbors, protected_state.1, "other sections");
+            assert!(resources == protected_state.2, "document resources");
+        };
+        assert_eq!(document.insert_table_column(address, 1, TableColumnSide::Right),
+            Err(TableColumnInsertionError::UnsupportedContent));
+        assert_eq!(document.encode(format).unwrap(), original);
+        let undo = document.inner.checkpoint().unwrap();
+        let mut native = old.clone();
+        native.insert_column(1, false).unwrap();
+        for corrupt in [false, true] {
+            let mut candidate = native.clone();
+            if corrupt {
+                candidate.common.locked = !candidate.common.locked;
+            } else {
+                *candidate.raw_ctrl_data.last_mut().unwrap() ^= 1;
+            }
+            let seal = candidate.raw_ctrl_seal;
+            assert!(!reseal_hwp_width(&mut candidate, &old, 34_000));
+            assert_eq!(candidate.raw_ctrl_seal, seal);
+        }
+        assert_eq!(document.insert_table_column(address, 0, TableColumnSide::Right),
+            Ok(AppliedTableColumnInsertion { table: address, inserted_column: 1, rows: 2, columns: 3 }));
+        let inserted = document.encode(format).unwrap();
+        let mut expected_raw = raw_header(&original);
+        expected_raw[RAW_WIDTH].copy_from_slice(&34_000_u32.to_le_bytes());
+        assert_eq!(raw_header(&inserted), expected_raw);
+        let mut reopened = open_document(&inserted).unwrap();
+        let added = body_table(&reopened.inner.core, address).unwrap().clone();
+        verify_untouched(&reopened);
+        assert_eq!((added.row_count, added.col_count), (2, 3));
+        assert_eq!(added.row_sizes, [3, 2]);
+        assert_eq!(added.get_column_widths(), [9_000, 12_500, 12_500]);
+        assert_eq!(table_metadata(&added), table_metadata(&old));
+        for cell in &old.cells {
+            let mut expected = cell.clone();
+            expected.col += u16::from(cell.col == 1);
+            let actual = &added.cells[added.cell_index_at(expected.row, expected.col).unwrap()];
+            assert_eq!(record_digest(actual), record_digest(&expected), "survivor ({},{})", expected.row, expected.col);
+        }
+        for row in 0..2 {
+            let blank = CellParagraph { table: address, row, column: 1, paragraph: 0 };
+            assert_eq!(reopened.cell_paragraph_text(blank), Ok(""));
+        }
+        let layout = reopened.layout(PageRange(0..2)).unwrap();
+        assert_eq!(layout.pages[0].merged_cells, baseline.pages[0].merged_cells);
+        assert_eq!(layout.pages[1], baseline.pages[1]);
+        for old in &baseline.pages[0].table_cells {
+            let cell_at = |column| layout.pages[0].table_cells.iter().find(|new| {
+                (new.table, new.row, new.column) == (old.table, old.row, column)
+            }).unwrap();
+            let width = 12_500.0 / 75.0;
+            assert_eq!(old.column, 1);
+            assert!(same_rect(cell_at(1).bounds, Rect { width, ..old.bounds }));
+            assert!(same_rect(cell_at(2).bounds, Rect { x: old.bounds.x + width, ..old.bounds }));
+        }
+        assert!(reopened.delete_empty_table_column(address, 2).is_err());
+        assert_eq!(reopened.encode(format).unwrap(), inserted);
+        assert_eq!(reopened.delete_empty_table_column(address, 1), Ok((2, 2)));
+        let reversed = reopened.encode(format).unwrap();
+        assert_eq!(raw_header(&reversed), raw_header(&original));
+        let restored = open_document(&reversed).unwrap();
+        verify_untouched(&restored);
+        assert_eq!(record_digest(body_table(&restored.inner.core, address).unwrap()), record_digest(&old));
+        assert_eq!(restored.layout(PageRange(0..2)).unwrap(), baseline);
+        let redo = document.inner.checkpoint().unwrap();
+        document.inner.restore_checkpoint(&undo).unwrap();
+        assert_eq!(document.encode(format).unwrap(), original);
+        document.inner.restore_checkpoint(&redo).unwrap();
+        assert_eq!(document.encode(format).unwrap(), inserted);
     }
 
     #[test]

@@ -468,6 +468,12 @@ impl Host {
     }
 
     #[cfg(windows)]
+    pub(crate) fn hold_verified_source(&self, version: DocumentVersion) -> Result<std::fs::File, FileError> {
+        self.current_document(version).map_err(FileError::Document)?;
+        self.files.get(&version.document).ok_or(FileError::NoFileBinding)?.hold_verified_source()
+    }
+
+    #[cfg(windows)]
     pub(crate) fn verified_view_source(
         &self, version: DocumentVersion,
     ) -> Result<crate::view_preferences::VerifiedViewSource, FileError> {

@@ -245,6 +245,12 @@ impl Jueony {
         self.host.view_source(version)
     }
 
+    /// Holds a read handle to the verified source of the current document version.
+    #[cfg(windows)]
+    pub fn hold_verified_source(&self, version: DocumentVersion) -> Result<std::fs::File, FileError> {
+        self.host.hold_verified_source(version)
+    }
+
     /// Returns a fresh proof for a bound, unchanged Windows file entry.
     #[cfg(windows)]
     pub fn verified_view_source(

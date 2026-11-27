@@ -386,8 +386,18 @@ impl ApprovedReplacePrimaryReview {
     pub(crate) fn apply(
         self, editor: &mut Jueony, version: DocumentVersion, page: u32, cell: CellParagraph, format: DocumentFormat,
     ) -> Result<DocumentVersion, AgentEditError> {
+        self.apply_with_save(editor, version, page, cell, format, |copy, edited, path| {
+            copy.save_new_file(edited, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave)
+        })
+    }
+
+    fn apply_with_save(
+        self, editor: &mut Jueony, version: DocumentVersion, page: u32, cell: CellParagraph, format: DocumentFormat,
+        save: impl FnOnce(&mut Jueony, DocumentVersion, PathBuf) -> Result<(), AgentEditError>,
+    ) -> Result<DocumentVersion, AgentEditError> {
         let Self(ReplacePrimaryReview(target, updated)) = self;
         target.context.verify(editor, version, page, Some(cell), format)?;
+        target.context.verify_writable_source()?;
         let edit = |copy: &mut Jueony, version| {
             if target.field_tail {
                 return copy.replace_merged_primary_field_tail(version, jueony_editor_native::CellTextRange {
@@ -397,9 +407,7 @@ impl ApprovedReplacePrimaryReview {
             copy.replace_merged_primary_paragraph(version, target.paragraph, &target.original, &updated)
                 .map_err(document_error)
         };
-        preflight_document(editor, version, format, edit, |copy, edited, path| {
-            copy.save_new_file(edited, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave)
-        }, |copy, edited, reopened, saved| {
+        preflight_document(editor, version, format, edit, save, |copy, edited, reopened, saved| {
             verify_copy(copy, edited, reopened, saved)?;
             if target.field_tail {
                 return Ok(());
@@ -421,6 +429,21 @@ impl ApprovedReplacePrimaryReview {
             }
             Ok(())
         })?;
+        // Keep the verified source open through the live edit. Its attributes
+        // can still change, so check them after the copy preflight.
+        let _source = if target.context.source.is_some() {
+            let source = editor.hold_verified_source(version).map_err(|error| match error {
+                FileError::ExternalChange | FileError::NotFound => AgentEditError::SourceChanged,
+                _ => AgentEditError::SourceUnavailable,
+            })?;
+            let metadata = source.metadata().map_err(|_| AgentEditError::SourceUnavailable)?;
+            if metadata.permissions().readonly() {
+                return Err(AgentEditError::ProtectedRange);
+            }
+            Some(source)
+        } else {
+            None
+        };
         edit(editor, version)
     }
 }
@@ -506,6 +529,42 @@ fn split_primary_fixture_with_second(text: &str, bold: bool) -> (Jueony, Documen
 mod tests {
     use super::*;
     use jueony_editor_native::DocumentError;
+
+    #[test]
+    fn n004_source_becoming_readonly_during_preflight_blocks_live_edit() {
+        let (seed, merged, owner) = split_primary_fixture();
+        let second = CellParagraph { paragraph: 1, ..owner };
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let scratch = tempfile::tempdir().unwrap();
+            let source = scratch.path().join(format!("source.{extension}"));
+            let original = seed.encode_document(merged, format).unwrap();
+            std::fs::write(&source, &original).unwrap();
+            let mut editor = jueony_editor_native::open();
+            let version = editor.open_file(source.clone()).unwrap();
+            let before = editor.encode_document(version, format).unwrap();
+            let target = ReplacePrimaryTarget::capture(&editor, version, 0, owner, format,
+                second.paragraph, "둘".len().."둘째".len()).unwrap();
+            let (review, _) = target.propose(&editor, version, 0, Some(owner), format,
+                &[ReplacePrimaryCall { slot: 0, replacement: "레".into() }]).unwrap();
+            let writable = std::fs::metadata(&source).unwrap().permissions();
+            let mut readonly = writable.clone();
+            readonly.set_readonly(true);
+            let mut saved_copy = false;
+            let result = review.approve().apply_with_save(&mut editor, version, 0, owner, format, |copy, edited, path| {
+                assert_eq!(copy.merged_primary_paragraph(edited, second), Ok("둘레"));
+                copy.save_new_file(edited, path).unwrap();
+                std::fs::set_permissions(&source, readonly).unwrap();
+                saved_copy = true;
+                Ok(())
+            });
+            std::fs::set_permissions(&source, writable).unwrap();
+            assert!(saved_copy);
+            assert_eq!(result, Err(AgentEditError::ProtectedRange));
+            assert_eq!(std::fs::read(&source).unwrap(), original);
+            assert_eq!(editor.encode_document(version, format).unwrap(), before);
+            assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+        }
+    }
 
     #[test]
     fn a050_review_binds_second_merged_paragraph_and_utf8_range() {
@@ -681,6 +740,55 @@ mod tests {
             assert!(editor.cell_paragraph(readback, covered).is_err());
             let undone = editor.undo(updated).unwrap();
             assert_eq!(editor.encode_document(undone, format).unwrap(), before);
+        }
+    }
+
+    #[test]
+    fn n004_late_readonly_source_rejects_approved_merged_paragraph() {
+        let (seed, merged, owner) = split_primary_fixture();
+        let second = CellParagraph { paragraph: 1, ..owner };
+        let neighbor = CellParagraph { row: 1, ..owner };
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let scratch = tempfile::tempdir().unwrap();
+            let source = scratch.path().join(format!("source.{extension}"));
+            let original = seed.encode_document(merged, format).unwrap();
+            std::fs::write(&source, &original).unwrap();
+            let mut editor = jueony_editor_native::open();
+            let version = editor.open_file(source.clone()).unwrap();
+            let before = editor.encode_document(version, format).unwrap();
+            let approve = |editor: &Jueony| {
+                let range = "둘".len().."둘째".len();
+                let target = ReplacePrimaryTarget::capture(editor, version, 0, owner, format, second.paragraph, range).unwrap();
+                let (review, _) = target.propose(editor, version, 0, Some(owner), format,
+                    &[ReplacePrimaryCall { slot: 0, replacement: "레".into() }]).unwrap();
+                review.approve()
+            };
+            let approval = approve(&editor);
+            let writable = std::fs::metadata(&source).unwrap().permissions();
+            let mut readonly = writable.clone();
+            readonly.set_readonly(true);
+            std::fs::set_permissions(&source, readonly).unwrap();
+            let rejected = approval.apply(&mut editor, version, 0, owner, format);
+            std::fs::set_permissions(&source, writable).unwrap();
+
+            assert_eq!(rejected, Err(AgentEditError::ProtectedRange));
+            assert_eq!(std::fs::read(&source).unwrap(), original);
+            assert_eq!(editor.encode_document(version, format).unwrap(), before);
+            assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+
+            let changed = approve(&editor).apply(&mut editor, version, 0, owner, format).unwrap();
+            assert_eq!(changed.revision, version.revision + 1);
+            let copy = scratch.path().join(format!("copy.{extension}"));
+            editor.save_new_file(changed, copy.clone()).unwrap();
+            let mut reopened = jueony_editor_native::open();
+            let saved = reopened.open_file(copy).unwrap();
+            assert_eq!(reopened.merged_primary_paragraph(saved, owner), Ok("주 셀"));
+            assert_eq!(reopened.merged_primary_paragraph(saved, second), Ok("둘레"));
+            assert_eq!(reopened.cell_paragraph(saved, neighbor), Ok("이웃"));
+            let undone = editor.undo(changed).unwrap();
+            assert_eq!(editor.encode_document(undone, format).unwrap(), before);
+            assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+            assert_eq!(std::fs::read(&source).unwrap(), original);
         }
     }
 

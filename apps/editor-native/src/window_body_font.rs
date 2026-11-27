@@ -574,6 +574,14 @@ pub(super) mod tests {
     }
 
     #[cfg(feature = "native-isolated-desktop-tests")]
+    #[test]
+    fn g113_representative_menu_adds_verified_hwpx_latin_slot() {
+        on_test_desktop("RepresentativeHwpxLatinRun", |_| {
+            exercise_g113_representative_run(1, rhwp_wrap::DocumentFormat::Hwpx);
+        });
+    }
+
+    #[cfg(feature = "native-isolated-desktop-tests")]
     fn exercise_g113_representative_run(language: usize, format: rhwp_wrap::DocumentFormat) {
         use jueony_editor_native::view_preferences::representative_fonts::RepresentativeFonts;
         use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
@@ -634,7 +642,7 @@ pub(super) mod tests {
             let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
             window.draw_initial_frame().unwrap();
 
-            // Generate the same plain HWP paragraph as the exact wrapper proof.
+            // Use the same plain paragraph as the corresponding HWP wrapper proof.
             let mut seed = rhwp_wrap::new_document(rhwp_wrap::NewDocument::default()).unwrap();
             seed.apply(rhwp_wrap::DocumentEdit::ReplaceText {
                 range: rhwp_wrap::TextRange {

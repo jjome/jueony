@@ -108,8 +108,7 @@ fn n016_cell_endnote_menu_reads_current_owners_and_rejects_stale_sources() {
                 let other_path = root.path().join(format!("different.{ext}"));
                 std::fs::write(&other_path, &single).unwrap();
                 assert!(state.create_document_tab(hwnd, Some(other_path.clone())));
-                click(x, y);
-                assert_eq!(state.preview.borrow().notice(), Some("현재 문서에서 표 셀 미주를 하나로 확인할 수 없습니다."));
+                assert!(state.cell_endnote_read.borrow().is_none());
                 assert_eq!(std::fs::read(other_path).unwrap(), single);
                 state.open_document_path(hwnd, path.clone());
                 choose(0);

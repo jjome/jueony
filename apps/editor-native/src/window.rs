@@ -1343,7 +1343,11 @@ impl WindowState {
                         state.active_workspace().and_then(|id| state.workspace(id).map(|workspace| (id, workspace.active_thread())))
                     };
                     let before = active(store);
+                    let revision = store.state().revision();
                     let result = show_workspace_dialog(hwnd, store);
+                    if store.state().revision() != revision {
+                        self.cell_endnote_read.borrow_mut().take();
+                    }
                     if active(store) != before {
                         let mut preview = self.preview.borrow_mut();
                         preview.clear_rectangle_triple_focus();
@@ -4489,8 +4493,9 @@ impl WindowState {
 
     fn begin_text_drag(&self, hwnd: HWND, input: WPARAM, lparam: LPARAM) -> bool {
         let request = self.cell_endnote_read.borrow_mut().take();
-        if let Some(request) = request {
-            self.read_cell_endnote_at(hwnd, lparam, request);
+        if let Some(request) = request
+            && self.read_cell_endnote_at(hwnd, lparam, request)
+        {
             return true;
         }
         self.cancel_text_drag(hwnd);

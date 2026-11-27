@@ -351,6 +351,118 @@ impl ProviderPort for SyntheticPort {
 }
 
 #[test]
+fn r12_workspace_switch_and_tab_exchange_release_cell_read_click() {
+    window_tabs_test::on_worker_desktop("r12_workspace_switch_and_tab_exchange_release_cell_read_click", || {
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let directory = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+        let mut store = WorkspaceStore::open(&directory).unwrap();
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "First work" }).unwrap();
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "Second work" }).unwrap();
+        let workspaces = [store.state().workspaces()[0].id(), store.state().workspaces()[1].id()];
+        store.apply(WorkspaceCommand::SwitchWorkspace { workspace: workspaces[0] }).unwrap();
+        FIXTURE.set(Some(Fixture {
+            directory: directory.clone(), port: SyntheticPort(mpsc::channel().0), pdf_tool: None,
+        }));
+
+        let mut editor = jueony_editor_native::open();
+        let source = editor.create_document().unwrap();
+        let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        let source = editor.insert_table(source, at, 2, 3).unwrap();
+        let paths = [scratch.path().join("first.hwp"), scratch.path().join("second.hwpx")];
+        let bytes = [DocumentFormat::Hwp, DocumentFormat::Hwpx].map(|format| editor.encode_document(source, format).unwrap());
+        for (path, contents) in paths.iter().zip(&bytes) {
+            std::fs::write(path, contents).unwrap();
+        }
+
+        let window = Window::create().unwrap();
+        let (hwnd, state) = (window.hwnd, &window.state);
+        state.load_view_profile(profile);
+        state.enable_document_tabs(hwnd).unwrap();
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+        let assert_persisted_workspace = |target: usize| {
+            let persisted = WorkspaceStore::open(&directory).unwrap();
+            assert_eq!(persisted.state().active_workspace(), Some(workspaces[target]));
+        };
+        let switch = |target: usize| {
+            switch_workspace_selection(hwnd, 300, 306, target);
+            assert_persisted_workspace(target);
+        };
+        let assert_binding = |index: usize| {
+            let preview = state.preview.borrow();
+            assert_eq!(preview.file_path(), Some(paths[index].as_path()));
+            let (tab, workspace, _) = state.mixed_restore_frame_scope(&preview).unwrap();
+            assert_eq!(tab, state.active_document_tab());
+            assert_eq!(workspace, workspaces[index]);
+        };
+
+        assert_persisted_workspace(0);
+        state.open_document_path(hwnd, paths[0].clone());
+        assert_binding(0);
+        switch(1);
+        assert!(state.create_document_tab(hwnd, Some(paths[1].clone())));
+        assert_binding(1);
+        switch(0);
+        state.cycle_document_tab(hwnd, false);
+        assert_binding(0);
+
+        for index in 0..2 {
+            if index != 0 {
+                switch(index);
+            }
+            assert_binding(index);
+            let tab = state.active_document_tab();
+            let original_version = state.preview.borrow().document_version();
+            let replacement = paths[index].with_file_name(format!(
+                "replacement.{}", paths[index].extension().unwrap().to_str().unwrap(),
+            ));
+            std::fs::write(&replacement, &bytes[index]).unwrap();
+            menu(hwnd, MenuCommand::ViewDirectCellEndnote);
+            assert!(state.cell_endnote_read.borrow().is_some());
+            state.open_document_path(hwnd, replacement.clone());
+            assert_eq!(state.active_document_tab(), tab);
+            assert_eq!(state.preview.borrow().file_path(), Some(replacement.as_path()));
+            let replacement_version = state.preview.borrow().document_version();
+            assert_ne!(replacement_version.document, original_version.document);
+            assert!(state.cell_endnote_read.borrow().is_some());
+            window_tabs_test::click_table_cell(&window, 0, 0, false);
+            assert!(state.cell_endnote_read.borrow().is_none());
+            assert!(state.preview.borrow().cell_has_focus() || state.preview.borrow().cell_view_active());
+            assert_eq!(state.preview.borrow().document_version(), replacement_version);
+            assert_eq!(std::fs::read(&replacement).unwrap(), bytes[index]);
+
+            state.open_document_path(hwnd, paths[index].clone());
+            assert_binding(index);
+            let version = state.preview.borrow().document_version();
+            menu(hwnd, MenuCommand::ViewDirectCellEndnote);
+            assert!(state.cell_endnote_read.borrow().is_some());
+            switch(1 - index);
+            assert_eq!(state.active_document_tab(), tab);
+            assert_eq!(state.preview.borrow().document_version(), version);
+            assert!(state.cell_endnote_read.borrow().is_none());
+            window_tabs_test::click_table_cell(&window, 0, 0, false);
+            assert!(state.preview.borrow().cell_has_focus() || state.preview.borrow().cell_view_active());
+
+            switch(index);
+            menu(hwnd, MenuCommand::ViewDirectCellEndnote);
+            assert!(state.cell_endnote_read.borrow().is_some());
+            state.cycle_document_tab(hwnd, false);
+            assert_ne!(state.active_document_tab(), tab);
+            assert_eq!(state.preview.borrow().file_path(), Some(paths[1 - index].as_path()));
+            assert!(state.cell_endnote_read.borrow().is_none());
+            window_tabs_test::click_table_cell(&window, 0, 0, false);
+            assert!(state.preview.borrow().cell_has_focus() || state.preview.borrow().cell_view_active());
+            assert!(!state.preview.borrow().has_unsaved_changes());
+        }
+
+        for (path, contents) in paths.iter().zip(bytes) {
+            assert_eq!(std::fs::read(path).unwrap(), contents);
+        }
+        FIXTURE.set(None);
+    });
+}
+
+#[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
 fn native_model_agent_menu_integration() {
     on_test_desktop("ModelAgentMenu", |_| exercise_menu());

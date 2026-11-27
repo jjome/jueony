@@ -526,10 +526,14 @@ impl WindowState {
             else { "현재 업무에서 저장된 표 문서를 열어 주세요." });
     }
 
-    pub(super) fn read_cell_endnote_at(&self, hwnd: HWND, at: LPARAM, mut request: CellEndnoteReadRequest) {
+    /// Returns false when the armed request no longer owns this tab and document version.
+    pub(super) fn read_cell_endnote_at(&self, hwnd: HWND, at: LPARAM, mut request: CellEndnoteReadRequest) -> bool {
         let expected = request.expected.take();
+        let mut stale_owner = false;
         let value = self.update_pointer(hwnd, at, |preview, x, y| {
             if self.cell_endnote_read_request(preview).as_ref() != Some(&request) {
+                stale_owner = self.active_document_tab() != Some(request.tab)
+                    || preview.document_version() != request.version;
                 return None;
             }
             if let Some(expected) = expected {
@@ -537,17 +541,22 @@ impl WindowState {
             }
             preview.cell_endnote_read_cell(x, y).map(Err)
         });
+        if stale_owner {
+            return false;
+        }
         let value = match value {
             Some(Err(cell)) => {
                 request.expected = Some(cell);
                 self.cell_endnote_read.replace(Some(request));
-                return self.set_notice(hwnd, "선택한 셀의 미주 본문을 클릭하세요.");
+                self.set_notice(hwnd, "선택한 셀의 미주 본문을 클릭하세요.");
+                return true;
             }
             Some(Ok(text)) => Some(text),
             None => None,
         };
         let Some((expected, x, y, (address, text))) = value else {
-            return self.set_notice(hwnd, "현재 문서에서 표 셀 미주를 하나로 확인할 수 없습니다.");
+            self.set_notice(hwnd, "현재 문서에서 표 셀 미주를 하나로 확인할 수 없습니다.");
+            return true;
         };
         self.file_prompt.set(true);
         use jueony_editor_native::view_preferences::cell_endnote_selection::CellEndnoteSelection;
@@ -561,8 +570,11 @@ impl WindowState {
         let _ = unsafe { SetFocus(Some(hwnd)) };
         let range = match result {
             Ok(Some(range)) => range,
-            Ok(None) => return,
-            Err(_) => return self.set_notice(hwnd, "표 셀 미주 읽기 창을 열 수 없습니다."),
+            Ok(None) => return true,
+            Err(_) => {
+                self.set_notice(hwnd, "표 셀 미주 읽기 창을 열 수 없습니다.");
+                return true;
+            }
         };
         let approved = {
             let preview = self.preview.borrow();
@@ -573,7 +585,7 @@ impl WindowState {
                 })
         };
         if !approved {
-            return;
+            return true;
         }
         let stored = snapshot.as_ref().zip(CellEndnoteSelection::capture(
             request.fingerprint, request.generation, source, range,
@@ -584,6 +596,7 @@ impl WindowState {
         });
         self.set_notice(hwnd, if stored { "표 셀 미주 선택 범위를 확인했습니다." }
             else { "표 셀 미주 선택 범위를 저장할 수 없습니다." });
+        true
     }
 
     pub(super) fn open_body_note_view(&self, version: DocumentVersion, address: BodyNoteAddress) -> Option<OpenBodyNoteView> {

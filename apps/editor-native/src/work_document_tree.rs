@@ -255,10 +255,18 @@ impl WorkDocumentTree {
         (item != 0 && hit.flags.0 & TVHT_ONITEM.0 != 0).then_some(item)
     }
 
-    pub(crate) fn select_context_row(&self, point: POINT) -> bool {
-        let Some(item) = self.hit_item(point) else { return false };
-        item == self.send(TVM_GETNEXTITEM, WPARAM(TVGN_CARET as usize), LPARAM(0))
-            || self.send(windows::Win32::UI::Controls::TVM_SELECTITEM, WPARAM(TVGN_CARET as usize), LPARAM(item)) != 0
+    pub(crate) fn select_context_row(&self, store: &WorkspaceStore, point: POINT) -> Result<bool, WorkTreeError> {
+        self.scope(store)?;
+        if !unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(self.window) }.as_bool() {
+            return Ok(false);
+        }
+        let Some(item) = self.hit_item(point) else { return Ok(false) };
+        if item != self.send(TVM_GETNEXTITEM, WPARAM(TVGN_CARET as usize), LPARAM(0)) {
+            self.send(windows::Win32::UI::Controls::TVM_SELECTITEM, WPARAM(TVGN_CARET as usize), LPARAM(item));
+        }
+        self.scope(store)?;
+        Ok(self.hit_item(point) == Some(item)
+            && self.send(TVM_GETNEXTITEM, WPARAM(TVGN_CARET as usize), LPARAM(0)) == item)
     }
 
     pub(crate) fn protection_row(

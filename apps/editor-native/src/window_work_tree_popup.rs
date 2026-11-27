@@ -5,7 +5,7 @@ use windows::{
         Foundation::{HWND, POINT},
         UI::WindowsAndMessaging::{
             AppendMenuW, CreatePopupMenu, DestroyMenu, HMENU, MF_GRAYED, MF_STRING,
-            TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenu,
+            TPM_NONOTIFY, TPM_RETURNCMD, TPM_WORKAREA, TrackPopupMenu,
         },
     },
 };
@@ -44,7 +44,9 @@ pub(super) fn show(
     owner: HWND, point: POINT, directly_locked: bool, ancestor: Option<&Path>, document: bool, show_protection: bool,
 ) -> windows::core::Result<Option<Action>> {
     let popup = build(directly_locked, ancestor, document, show_protection)?;
-    let result = unsafe { TrackPopupMenu(popup.0, TPM_RETURNCMD | TPM_NONOTIFY, point.x, point.y, None, owner, None) };
+    let result = unsafe {
+        TrackPopupMenu(popup.0, TPM_RETURNCMD | TPM_NONOTIFY | TPM_WORKAREA, point.x, point.y, None, owner, None)
+    };
     Ok(match result.0 { 1 => Some(Action::Protect(true)), 2 => Some(Action::Protect(false)), 3 => Some(Action::Rename), 4 => Some(Action::CreateFolder), 5 => Some(Action::ImportCopy), 6 => Some(Action::Move), _ => None })
 }
 

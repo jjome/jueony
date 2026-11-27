@@ -40,7 +40,7 @@ impl WindowState {
         let row = {
             let tree = self.chat_pane.work_tree.borrow();
             let Some(tree) = tree.as_ref() else { return Ok(()) };
-            if !tree.select_context_row(point) { return Ok(()) }
+            if !tree.select_context_row(store, point)? { return Ok(()) }
             tree.protection_row(store)?
         };
         let Some((token, path, kind, held)) = row else { return Ok(()) };
@@ -373,10 +373,46 @@ mod tests {
     use jueony_editor_native::{DocumentFormat, Paragraph, ReplaceText, TextRange, open};
     use jueony_editor_native::workspaces::WorkspaceCommand;
     use windows::Win32::UI::Controls::{TVE_EXPAND, TVGN_CARET, TVGN_CHILD, TVGN_ROOT, TVM_EXPAND,
-        TVM_GETNEXTITEM, TVM_SELECTITEM};
+        TVM_ENSUREVISIBLE, TVM_GETITEMRECT, TVM_GETNEXTITEM, TVM_SELECTITEM};
 
     #[test]
     fn workspace_work_tree_opens_protected_hwp_hwpx_and_rejects_old_rows() {
+        use windows::Win32::Graphics::Gdi::{
+            GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromPoint,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{
+            EndMenu, EnumThreadWindows, GetClassNameW, GetWindowRect, GetWindowThreadProcessId,
+            IsWindowVisible,
+        };
+
+        thread_local! {
+            static MENU_RECT: Cell<Option<RECT>> = const { Cell::new(None) };
+        }
+
+        unsafe extern "system" fn find_popup(hwnd: HWND, _: LPARAM) -> windows::core::BOOL {
+            let mut class = [0u16; 24];
+            let length = unsafe { GetClassNameW(hwnd, &mut class) };
+            if length > 0 && String::from_utf16_lossy(&class[..length as usize]) == "#32768"
+                && unsafe { IsWindowVisible(hwnd) }.as_bool()
+            {
+                let mut rect = RECT::default();
+                if unsafe { GetWindowRect(hwnd, &mut rect) }.is_ok() {
+                    MENU_RECT.set(Some(rect));
+                    return false.into();
+                }
+            }
+            true.into()
+        }
+
+        unsafe extern "system" fn observe_then_cancel(owner: HWND, _: u32, timer: usize, _: u32) {
+            unsafe {
+                let _ = KillTimer(Some(owner), timer);
+                let thread = GetWindowThreadProcessId(owner, None);
+                let _ = EnumThreadWindows(thread, Some(find_popup), LPARAM(0));
+                let _ = EndMenu();
+            }
+        }
+
         window_tabs_test::on_worker_desktop("workspace_work_tree_opens_protected_hwp_hwpx_and_rejects_old_rows", || {
             let scratch = tempfile::tempdir().unwrap();
             crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
@@ -431,6 +467,53 @@ mod tests {
                 let row = message(TVM_GETNEXTITEM, TVGN_CHILD as usize, folder);
                 assert_ne!(message(TVM_SELECTITEM, TVGN_CARET as usize, row), 0);
             };
+            let context_point = || {
+                assert!(unsafe { IsWindowVisible(control) }.as_bool(), "work tree is hidden");
+                let row = message(TVM_GETNEXTITEM, TVGN_CARET as usize, 0);
+                assert_ne!(row, 0);
+                message(TVM_ENSUREVISIBLE, 0, row);
+                // TVM_GETITEMRECT reads the item handle from the start of the RECT.
+                let mut storage = [0isize; 4];
+                storage[0] = row;
+                assert_ne!(message(TVM_GETITEMRECT, 1, storage.as_mut_ptr() as isize), 0);
+                let rect = unsafe { *storage.as_ptr().cast::<RECT>() };
+                let mut client = RECT::default();
+                unsafe { GetClientRect(control, &mut client).unwrap(); }
+                let left = rect.left.max(client.left);
+                let top = rect.top.max(client.top);
+                let right = rect.right.min(client.right);
+                let bottom = rect.bottom.min(client.bottom);
+                assert!(left < right && top < bottom, "row {rect:?} is outside tree {client:?}");
+                let mut point = POINT { x: left + (right - left) / 2, y: top + (bottom - top) / 2 };
+                assert!(unsafe { ClientToScreen(control, &mut point) }.as_bool());
+                point
+            };
+            let select_context = |store: &WorkspaceStore, point| {
+                state.chat_pane.work_tree.borrow().as_ref().unwrap().select_context_row(store, point)
+            };
+            let work_area = |point| {
+                let monitor = unsafe { MonitorFromPoint(point, MONITOR_DEFAULTTONULL) };
+                let mut info = MONITORINFO {
+                    cbSize: size_of::<MONITORINFO>() as u32,
+                    ..Default::default()
+                };
+                assert!(unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool());
+                info.rcWork
+            };
+            let check_popup = |point| {
+                let work = work_area(point);
+                assert!(MENU_RECT.take().is_none());
+                let timer = unsafe { SetTimer(Some(owner), 0x936, 100, Some(observe_then_cancel)) };
+                assert_ne!(timer, 0);
+                let result = state.work_tree_protection_menu(owner, point);
+                unsafe { let _ = KillTimer(Some(owner), timer); }
+                result.unwrap();
+                let popup = MENU_RECT.take().expect("native work-tree popup was not observed");
+                assert!(popup.left < popup.right && popup.top < popup.bottom);
+                assert!(popup.left >= work.left && popup.top >= work.top
+                    && popup.right <= work.right && popup.bottom <= work.bottom,
+                    "popup {popup:?} exceeds work area {work:?}");
+            };
             let press_enter = || message(WM_KEYDOWN, VK_RETURN.0 as usize, 1);
             let check = |path: &Path, token: &str| {
                 let preview = state.preview.borrow();
@@ -448,15 +531,58 @@ mod tests {
                 assert!(preview.notice().is_some_and(|notice| notice.contains("수정 금지")));
             };
             select_first_document();
+            let mut frame = RECT::default();
+            unsafe { GetWindowRect(owner, &mut frame).unwrap(); }
+            let initial_frame = frame;
+            let work = work_area(context_point());
+            // The tree folds below 560 client DIPs. Keep the narrower frames above that
+            // threshold after scaling and accounting for the non-client frame.
+            for (dpi, width_dip) in [(96, 760), (144, 620), (192, 590), (96, 760)] {
+                let width = width_dip * dpi as i32 / 96;
+                frame.right = work.right - 4;
+                frame.bottom = work.bottom - 4;
+                frame.left = frame.right - width.min(work.right - work.left - 8);
+                frame.top = frame.bottom - 420.min(work.bottom - work.top - 8);
+                TEST_WINDOW_DPI.set(Some((owner, dpi)));
+                unsafe {
+                    SendMessageW(owner, WM_DPICHANGED, Some(WPARAM((dpi | dpi << 16) as usize)),
+                        Some(LPARAM(&frame as *const RECT as isize)));
+                }
+                let point = context_point();
+                assert!(select_context(&store, point).unwrap(), "context row at {dpi} DPI");
+                check_popup(point);
+            }
+            // The former 760px test frame at 144 DPI is intentionally too narrow.
+            let last_visible_point = context_point();
+            frame.left = frame.right - 760.min(work.right - work.left - 8);
+            TEST_WINDOW_DPI.set(Some((owner, 144)));
+            unsafe {
+                SendMessageW(owner, WM_DPICHANGED, Some(WPARAM((144 | 144 << 16) as usize)),
+                    Some(LPARAM(&frame as *const RECT as isize)));
+            }
+            assert!(!unsafe { IsWindowVisible(control) }.as_bool());
+            assert!(!select_context(&store, last_visible_point).unwrap());
+            TEST_WINDOW_DPI.take();
+            unsafe {
+                SetWindowPos(owner, None, initial_frame.left, initial_frame.top,
+                    initial_frame.right - initial_frame.left, initial_frame.bottom - initial_frame.top,
+                    SWP_NOACTIVATE | SWP_NOZORDER).unwrap();
+            }
+            let first_point = context_point();
+            assert!(select_context(&store, first_point).unwrap());
             press_enter();
             check(&first_path, "첫 문서");
             check_protection("첫 문서");
             store.apply(WorkspaceCommand::SwitchWorkspace { workspace: second }).unwrap();
+            assert!(select_context(&store, first_point).is_err());
             press_enter();
             check(&first_path, "첫 문서");
             check_protection("첫 문서");
             state.refresh_workspace_pane_label();
             select_first_document();
+            let second_point = context_point();
+            assert!(select_context(&store, second_point).unwrap());
+            check_popup(second_point);
             press_enter();
             check(&second_path, "둘째 문서");
             check_protection("둘째 문서");

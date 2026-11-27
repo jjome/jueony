@@ -7,28 +7,52 @@ $ErrorActionPreference = 'Stop'
 function Get-NextPair($Records) {
     foreach ($format in 'hwp','hwpx') {
         if (!($Records | Where-Object { $_.format -eq $format -and $_.index -eq 0 })) {
-            return @{ format=$format; index=0 }
+            $first = if ($format -eq 'hwp') { 'old' } else { 'new' }
+            return @{ format=$format; index=0; phase='first'; firstProduct=$first }
         }
     }
     $next = foreach ($format in 'hwp','hwpx') {
         $rows = @($Records | Where-Object format -eq $format)
-        if (@($rows | Where-Object { $_.index -gt 0 -and $_.status -eq 'valid' }).Count -lt 5) {
-            @{ format=$format; index=1 + ($rows | Measure-Object index -Maximum).Maximum }
+        $index = 1 + ($rows | Measure-Object index -Maximum).Maximum
+        $first = if (($format -eq 'hwp') -eq ($index % 2 -eq 0)) { 'old' } else { 'new' }
+        if (!($rows | Where-Object { $_.phase -eq 'prewarm' -and $_.status -eq 'valid' })) {
+            @{ format=$format; index=$index; phase='prewarm'; firstProduct=$first }
+            continue
         }
+        $valid = @($rows | Where-Object { $_.phase -eq 'warm' -and $_.status -eq 'valid' })
+        $oldFull = @($valid | Where-Object firstProduct -eq 'old').Count -ge 3
+        $newFull = @($valid | Where-Object firstProduct -eq 'new').Count -ge 3
+        if ($oldFull -and $newFull) { continue }
+        if ($oldFull) { $first = 'new' }
+        if ($newFull) { $first = 'old' }
+        @{ format=$format; index=$index; phase='warm'; firstProduct=$first }
     }
     $next | Sort-Object { $_.index }, { $_.format } | Select-Object -First 1
 }
 
 if ($SyntheticScheduling) {
     $rows = @()
-    $expected = @('hwp:0','hwpx:0','hwp:1','hwpx:1','hwp:2','hwpx:2','hwp:3','hwpx:3','hwp:4','hwpx:4','hwp:5','hwpx:5','hwp:6')
-    foreach ($item in $expected) {
-        $pair = Get-NextPair $rows
-        if ("$($pair.format):$($pair.index)" -cne $item) { throw "Unexpected pair order: $item" }
-        $status = if ($item -in 'hwp:1','hwpx:0') { 'invalid' } else { 'valid' }
-        $rows += [pscustomobject]@{format=$pair.format;index=$pair.index;status=$status}
+    while ($pair = Get-NextPair $rows) {
+        if ($rows.Count -ge 24) { throw 'Scheduler did not converge.' }
+        $status = 'valid'
+        if (($pair.format -eq 'hwpx' -and $pair.index -eq 0) -or
+            ($pair.format -eq 'hwp' -and $pair.index -in 1,3,5)) { $status = 'invalid' }
+        $rows += [pscustomobject]($pair + @{status=$status})
     }
-    if (Get-NextPair $rows) { throw 'Scheduler failed to stop after five valid warm pairs per format.' }
+    foreach ($format in 'hwp','hwpx') {
+        $formatRows = @($rows | Where-Object format -eq $format)
+        $valid = @($formatRows | Where-Object { $_.status -eq 'valid' })
+        $prewarm = @($valid | Where-Object phase -eq 'prewarm')
+        $warm = @($valid | Where-Object phase -eq 'warm')
+        if ($formatRows[0].phase -ne 'first' -or $prewarm.Count -ne 1 -or $prewarm[0].index -ge $warm[0].index) {
+            throw "First observation and prewarm were not kept separate: $format"
+        }
+        foreach ($first in 'old','new') {
+            if (@($warm | Where-Object firstProduct -eq $first).Count -ne 3) {
+                throw "Invalid pairs broke order balance: $format/$first"
+            }
+        }
+    }
     'Synthetic scheduling passed.'
     return
 }
@@ -43,8 +67,9 @@ $deadline = [datetimeoffset]::Parse((Get-Content $clockFile -Raw).Trim()).UtcDat
 $records = @(Get-ChildItem $Output -Filter 'pair-*.json' -File | ForEach-Object {
     Get-Content $_.FullName -Raw | ConvertFrom-Json
 })
+if ($records | Where-Object { !$_.phase -or !$_.firstProduct }) { throw 'Use a new output directory for balanced scheduling.' }
 $pair = Get-NextPair $records
-if (!$pair) { 'Complete: five valid warm pairs per format.'; return }
+if (!$pair) { 'Complete: three valid warm pairs per order and format.'; return }
 
 # Reserve the unchanged observer's two 15 s window waits, two 5 s close waits,
 # both in-run 3 s load checks and room for cleanup and a final host sample.
@@ -82,7 +107,8 @@ function Test-Coverage($Rows, [datetime]$Start, [datetime]$End) {
 $name = "pair-$($pair.format)-$($pair.index)"
 $path = Join-Path $Output "$name.json"
 $dir = Join-Path $Output $name
-$row = [ordered]@{ format=$pair.format; index=$pair.index; profileId=$profileId; status='missing'; reason='observer did not finish'; observations=0 }
+$row = [ordered]@{ format=$pair.format; index=$pair.index; phase=$pair.phase; firstProduct=$pair.firstProduct;
+    profileId=$profileId; status='missing'; reason='observer did not finish'; observations=0 }
 function Save-Pair { $row | ConvertTo-Json -Depth 6 | Set-Content $path }
 Save-Pair
 
@@ -104,6 +130,7 @@ if (!$ready -or [datetime]::UtcNow -ge $latestStart) {
 
 try {
     & "$PSScriptRoot/nr-09-installed-open-73.ps1" -PortableE2b459cd -PairFormat $pair.format -PairIndex $pair.index `
+        -FirstProduct $pair.firstProduct `
         -OldKit $OldKit -NewKit $NewKit -FixtureDirectory $FixtureDirectory -Output $dir
     $row.reason = 'host coverage unavailable'
 } catch {

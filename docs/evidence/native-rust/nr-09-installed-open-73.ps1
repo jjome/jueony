@@ -1,6 +1,7 @@
 param([string]$OldKit,[string]$NewKit,[string]$FixtureDirectory,[string]$Output,[switch]$PreflightOnly,
     [switch]$PortableE2b459cd,[switch]$FingerprintsOnly,
-    [ValidateSet('hwp','hwpx')][string]$PairFormat,[ValidateRange(0,999)][int]$PairIndex)
+    [ValidateSet('hwp','hwpx')][string]$PairFormat,[ValidateRange(0,999)][int]$PairIndex,
+    [ValidateSet('old','new')][string]$FirstProduct)
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path "$PSScriptRoot/../../..").Path
 $kits = @(
@@ -86,6 +87,7 @@ if ($PreflightOnly) {
 if ($PairFormat -and !$PSBoundParameters.ContainsKey('PairIndex')) {
     throw 'PairIndex is required with PairFormat.'
 }
+if ($FirstProduct -and !$PairFormat) { throw 'FirstProduct requires PairFormat.' }
 $pairs = if ($PairFormat) { @($PairIndex) } else { 0..5 }
 $formats = if ($PairFormat) { @($PairFormat) } else { $hashes.Keys }
 foreach ($pair in $pairs) {
@@ -93,6 +95,7 @@ foreach ($pair in $pairs) {
         $source = $sources[$format]
         $title = "$([IO.Path]::GetFileName($source)) — Jueony"
         $first = if ($format -eq 'hwp') { $pair % 2 } else { 1 - $pair % 2 }
+        if ($FirstProduct) { $first = [int]($FirstProduct -eq 'new') }
         foreach ($index in @($first,(1-$first))) {
             $kit = $kits[$index]
             $load = Get-Load

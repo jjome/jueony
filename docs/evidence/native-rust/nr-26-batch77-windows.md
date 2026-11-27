@@ -1,5 +1,7 @@
 # NR-26 77차 Windows 검수
 
+실행 소스와 일치하는 로컬 `main`에 이력의 문단 정렬 표시 `4630cdd98`, 양식 게시의 업무 결속 `5e676f06f`, 원시 HWP 계산 후보 증명 `2f79c637a`, 첫 저장 문서 세션 `5291ab562`를 반영했다. 검수 파일 99개를 작업 저장소 `build/nr26/preserved-batch77-verification`에 지문 대조 후 보관했다.
+
 승인 코드 `0c6abc31a1a86e51064034c1185660ff655db10f`, 검수 소스 `94d3242a7da8dacbd452bc54458dca4e20748fe9`, 트리 `1e456c6d7e8113f07cccaa84773ee7515f2af02b`. 공식 rhwp 257패치 `ccf528d99a449241`, Windows GNU release, offline/locked/jobs 1. 76차 캐시의 독립 사본과 폐기 프로필을 사용했다. 래퍼, 일반 lib, 일반 앱, 격리 앱을 순차 링크했으며 각각 종료 0이다. 격리 앱은 `native-isolated-desktop-tests,model-loopback-tests` 기능 조합으로 한 번 링크했다.
 
 | 실행 타깃 | 통과 | 범위 |

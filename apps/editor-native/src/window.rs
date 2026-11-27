@@ -2074,7 +2074,9 @@ impl WindowState {
         };
         let approval = ChatModelApproval::from_user_approval(&settings);
         let prompt = approved.prompt;
+        let has_references = references.is_some();
         let recording = chat.recording(&prompt);
+        let recording = if has_references { recording.require_current_revision() } else { recording };
         let mut failure = None;
         let started = self.model_session.start(None, Some(recording), |id| {
             if unsafe { SetTimer(Some(hwnd), id, 125, None) } == 0 {
@@ -3716,7 +3718,7 @@ impl WindowState {
         if let Some(destination) = &recording {
             match destination.is_active_destination() {
                 Ok(true) => {}
-                Ok(false) => return self.set_notice(hwnd, "요청을 승인한 업무 채팅이 현재 열려 있지 않습니다."),
+                Ok(false) => return self.set_notice(hwnd, destination.stale_destination_notice()),
                 Err(error) => return self.set_notice(hwnd, error.to_string()),
             }
         }

@@ -92,6 +92,7 @@ impl ChatModelContext {
         ChatRecording {
             directory: self.directory, workspace: self.workspace, thread: self.thread,
             revision: self.store.state().revision(), destination: self.destination, prompt: prompt.to_owned(),
+            require_current_revision: false,
         }
     }
 }
@@ -103,18 +104,33 @@ pub(crate) struct ChatRecording {
     revision: u64,
     destination: String,
     prompt: String,
+    require_current_revision: bool,
 }
 
 impl ChatRecording {
+    pub(crate) fn require_current_revision(mut self) -> Self {
+        self.require_current_revision = true;
+        self
+    }
+
     pub(crate) fn destination(&self) -> &str {
         &self.destination
+    }
+
+    pub(crate) fn stale_destination_notice(&self) -> &'static str {
+        if self.require_current_revision {
+            "참고 자료 요청을 승인한 업무 채팅 상태가 바뀌어 응답을 표시하지 않았습니다."
+        } else {
+            "요청을 승인한 업무 채팅이 현재 열려 있지 않습니다."
+        }
     }
 
     pub(crate) fn is_active_destination(&self) -> Result<bool, WorkspaceStoreError> {
         let store = WorkspaceStore::open(&self.directory)?;
         let state = store.state();
         Ok(state.active_workspace() == Some(self.workspace)
-            && state.workspace(self.workspace).is_some_and(|workspace| workspace.active_thread() == self.thread))
+            && state.workspace(self.workspace).is_some_and(|workspace| workspace.active_thread() == self.thread)
+            && (!self.require_current_revision || state.revision() == self.revision))
     }
 
     /// Call only after the user confirms the displayed chat destination.

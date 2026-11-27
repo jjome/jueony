@@ -1271,6 +1271,32 @@ fn native_local_reference_wire_rejects_stale_sources_and_keeps_roles_separate() 
                 assert_eq!(output.selection.destination(), format!("http://127.0.0.1:{port}/v1/chat/completions"));
             }
         }
+        let (release, gate) = mpsc::channel();
+        let (port, observed, server) = synthetic_model_server(
+            vec![("200 OK", response.to_string().into_bytes())], false, Some(gate), true,
+        );
+        invoke_reference(port, scenario(samples[1].0, HWPX), Box::new(|| true));
+        observed.recv_timeout(Duration::from_secs(5)).unwrap();
+        store.refresh().unwrap();
+        store.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+        store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+        let profile_bytes = std::fs::read(scratch.path().join("workspaces.json")).unwrap();
+        release.send(()).unwrap();
+        server.join().unwrap();
+        wait_for_worker(state);
+        SAVE.set(Some((ANSWER, false, Instant::now() + Duration::from_secs(5))));
+        let timer = unsafe { SetTimer(Some(owner), 133, 25, Some(drive_local_response)) };
+        assert_ne!(timer, 0);
+        unsafe {
+            let _ = SendMessageW(owner, WM_TIMER, Some(WPARAM(state.model_session.test_worker().unwrap().id)), None);
+            let _ = KillTimer(Some(owner), timer);
+        }
+        assert!(matches!(SAVE.take(), Some((ANSWER, false, _))));
+        assert_eq!(state.preview.borrow().notice(),
+            Some("참고 자료 요청을 승인한 업무 채팅 상태가 바뀌어 응답을 표시하지 않았습니다."));
+        assert!(!state.model_session.has_request() && !state.model_session.has_review());
+        assert_eq!(std::fs::read(scratch.path().join("workspaces.json")).unwrap(), profile_bytes);
+
         let headers = format!("Location: http://127.0.0.1:{}/v1/chat/completions\r\n", alternate.local_addr().unwrap().port());
         let (port, observed, server) = synthetic_model_server_with_headers(
             vec![("307 Temporary Redirect", Vec::new())], false, None, true, headers,

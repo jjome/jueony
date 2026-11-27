@@ -34,6 +34,12 @@ pub struct ApprovedReadSeed {
 }
 
 impl ApprovedReadSeed {
+    /// An optional suggestion carries no authority to read or send body text.
+    pub fn proposed_paragraph(&self, response: &str) -> Option<Paragraph> {
+        let paragraph = crate::document_read_loop::ScopedReadWire::proposed_whole_paragraph(response.as_bytes())?;
+        self.addresses.contains(&paragraph).then_some(paragraph)
+    }
+
     pub fn after_user_approval(
         editor: &Jueony, scope: ReadSeedScope, section: usize,
     ) -> Result<Self, ReadSeedError> {
@@ -87,6 +93,7 @@ impl ApprovedReadSeed {
         let payload = SeedPayload {
             kind: "jueony_read_only_seed", addresses,
             max_characters: MAX_READ_CHARACTERS, max_paragraphs: MAX_PARAGRAPHS,
+            proposal_instruction: "Optionally suggest one listed address as JSON only: {\"action\":\"read\",\"paragraph\":{\"section\":0,\"index\":0},\"start\":0,\"count\":4000}. Replace section and index with the listed section and paragraph.",
         };
         serde_json::to_vec(&payload).map_err(|_| ReadSeedError::Encoding)
     }
@@ -105,4 +112,5 @@ struct SeedPayload {
     addresses: Vec<SeedAddress>,
     max_characters: usize,
     max_paragraphs: usize,
+    proposal_instruction: &'static str,
 }

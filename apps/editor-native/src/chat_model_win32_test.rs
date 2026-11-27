@@ -272,7 +272,8 @@ fn n030_read_seed_scope_review_produces_only_current_body_addresses() {
             assert_eq!(addresses.len(), 40);
             assert_eq!(serde_json::from_slice::<Value>(&result).unwrap(), json!({
                 "type":"jueony_read_only_seed", "addresses":addresses,
-                "max_characters":4000, "max_paragraphs":40
+                "max_characters":4000, "max_paragraphs":40,
+                "proposal_instruction":"Optionally suggest one listed address as JSON only: {\"action\":\"read\",\"paragraph\":{\"section\":0,\"index\":0},\"start\":0,\"count\":4000}. Replace section and index with the listed section and paragraph."
             }));
             let changed_chat = ReadSeedScope { chat: ChatModelSettings::new(workspace, other_thread, selection.clone()), ..scope.clone() };
             assert_eq!(token(true).unwrap().into_seed_payload(&reopened, &changed_chat, &AtomicBool::new(false)),

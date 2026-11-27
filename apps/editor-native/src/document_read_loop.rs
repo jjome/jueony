@@ -1,8 +1,80 @@
 use std::{ops::Range, sync::atomic::{AtomicBool, Ordering}};
 
+use serde::Deserialize;
+use serde_json::json;
+
 use crate::{Jueony, Paragraph, document_context::{ApprovedDocumentContext, ContextError, ParagraphList}, model_runtime::ModelFailure};
 
 pub const MAX_TOOL_CALLS: usize = 8;
+const MAX_JSON_REPLY_BYTES: usize = 1024;
+
+/// Serializes observations and admits only read actions for one previously approved span.
+/// Transport and its per-request approval remain the responsibility of the caller.
+pub struct ScopedReadWire {
+    paragraph: Paragraph,
+    characters: Range<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum WireReply {
+    List { section: usize, offset: usize },
+    Read { paragraph: Paragraph, start: usize, count: usize },
+    Complete {},
+}
+
+impl ScopedReadWire {
+    pub fn new(paragraph: Paragraph, characters: Range<usize>) -> Option<Self> {
+        let count = characters.end.checked_sub(characters.start)?;
+        (1..=crate::document_context::MAX_READ_CHARACTERS).contains(&count)
+            .then_some(Self { paragraph, characters })
+    }
+
+    pub fn encode_observation(&self, observation: &Observation) -> Result<Vec<u8>, PlannerFailure> {
+        let observed = match observation {
+            Observation::Start => json!({"kind":"start"}),
+            Observation::Listed(list) => json!({
+                "kind":"list", "paragraphs":list.paragraphs.iter()
+                    .filter(|address| **address == self.paragraph).collect::<Vec<_>>(),
+            }),
+            Observation::Read { paragraph, text, characters, .. }
+                if *paragraph == self.paragraph && characters.start >= self.characters.start
+                    && characters.end <= self.characters.end
+                    && characters.end.checked_sub(characters.start) == Some(text.chars().count()) => json!({
+                    "kind":"read","paragraph":paragraph,"text":text,
+                    "start":characters.start,"end":characters.end,
+                }),
+            Observation::Read { .. } => return Err(PlannerFailure::Refused),
+        };
+        serde_json::to_vec(&json!({"observation":observed})).map_err(|_| PlannerFailure::InvalidResponse)
+    }
+
+    pub fn decode_action(&self, response: &[u8]) -> Result<ReadAction, PlannerFailure> {
+        match Self::decode_reply(response)? {
+            WireReply::List { section, offset } if section == self.paragraph.section && offset == 0 =>
+                Ok(ReadAction::List { section, offset }),
+            WireReply::Read { paragraph, start, count }
+                if paragraph == self.paragraph && count != 0 && start >= self.characters.start
+                    && start.checked_add(count).is_some_and(|end| end <= self.characters.end) =>
+                Ok(ReadAction::Read { paragraph, start, count }),
+            WireReply::Complete {} => Ok(ReadAction::Confirm),
+            _ => Err(PlannerFailure::Refused),
+        }
+    }
+
+    pub(crate) fn proposed_whole_paragraph(response: &[u8]) -> Option<Paragraph> {
+        let WireReply::Read { paragraph, start: 0, count: crate::document_context::MAX_READ_CHARACTERS } =
+            Self::decode_reply(response).ok()? else { return None };
+        Some(paragraph)
+    }
+
+    fn decode_reply(response: &[u8]) -> Result<WireReply, PlannerFailure> {
+        if response.len() > MAX_JSON_REPLY_BYTES {
+            return Err(PlannerFailure::InvalidResponse);
+        }
+        serde_json::from_slice(response).map_err(|_| PlannerFailure::InvalidResponse)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadAction {
@@ -212,4 +284,46 @@ impl DocumentReadLoop {
 
 fn check_cancelled(cancelled: &AtomicBool) -> Result<(), ReadLoopError> {
     if cancelled.load(Ordering::Acquire) { Err(ReadLoopError::Cancelled) } else { Ok(()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scoped_read_wire_rejects_foreign_observation_and_oversized_valid_reply() {
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let foreign = Paragraph { section: 0, index: 1 };
+        let wire = ScopedReadWire::new(paragraph, 1..3).unwrap();
+        let listed = Observation::Listed(ParagraphList { paragraphs: vec![paragraph, foreign], next_offset: None });
+        let payload: serde_json::Value = serde_json::from_slice(&wire.encode_observation(&listed).unwrap()).unwrap();
+        assert_eq!(payload, json!({"observation":{"kind":"list","paragraphs":[paragraph]}}));
+        assert_eq!(wire.encode_observation(&Observation::Read {
+            paragraph: foreign, text: "🧩".into(), characters: 1..2, next_offset: None,
+        }), Err(PlannerFailure::Refused));
+        assert_eq!(wire.encode_observation(&Observation::Read {
+            paragraph, text: "가🧩나".into(), characters: 1..3, next_offset: None,
+        }), Err(PlannerFailure::Refused));
+
+        let mut reply = br#"{"action":"complete"}"#.to_vec();
+        reply.resize(MAX_JSON_REPLY_BYTES, b' ');
+        assert_eq!(wire.decode_action(&reply), Ok(ReadAction::Confirm));
+        reply.push(b' ');
+        assert_eq!(wire.decode_action(&reply), Err(PlannerFailure::InvalidResponse));
+    }
+
+    #[test]
+    fn seed_proposal_accepts_only_a_single_whole_paragraph_read() {
+        assert_eq!(ScopedReadWire::proposed_whole_paragraph(
+            br#"{"action":"read","paragraph":{"section":1,"index":2},"start":0,"count":4000}"#,
+        ), Some(Paragraph { section: 1, index: 2 }));
+        for reply in [
+            br#"{"action":"read","paragraph":{"section":1,"index":2},"start":1,"count":4000}"#.as_slice(),
+            br#"{"action":"read","paragraph":{"section":1,"index":2},"start":0,"count":4001}"#,
+            br#"{"action":"complete"}"#,
+            br#"[{"action":"read","paragraph":{"section":1,"index":2},"start":0,"count":4000}]"#,
+        ] {
+            assert!(ScopedReadWire::proposed_whole_paragraph(reply).is_none());
+        }
+    }
 }

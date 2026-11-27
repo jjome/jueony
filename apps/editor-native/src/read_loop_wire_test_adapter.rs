@@ -2,14 +2,11 @@ use std::{ops::Range, sync::atomic::AtomicBool};
 
 use jueony_editor_native::{
     DocumentVersion, Paragraph,
-    document_read_loop::{DocumentReadLoop, Observation, PlannerFailure, Progress, ReadAction, ReadLoopError},
+    document_read_loop::{DocumentReadLoop, PlannerFailure, Progress, ReadLoopError, ScopedReadWire},
 };
-use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::preview::Preview;
-
-const MAX_REPLY_BYTES: usize = 1024;
 
 #[path = "read_loop_consent_test_adapter.rs"]
 mod consent;
@@ -24,16 +21,7 @@ pub(super) fn verify_selection_command(owner: windows::Win32::Foundation::HWND, 
 
 pub(super) struct ApprovedLocalWire {
     run: DocumentReadLoop,
-    paragraph: Paragraph,
-    characters: Range<usize>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
-enum Reply {
-    List { section: usize, offset: usize },
-    Read { paragraph: Paragraph, start: usize, count: usize },
-    Complete {},
+    wire: ScopedReadWire,
 }
 
 impl ApprovedLocalWire {
@@ -41,48 +29,18 @@ impl ApprovedLocalWire {
         preview: &Preview, paragraph: Paragraph, characters: Range<usize>,
         confirm: impl FnOnce(DocumentVersion, Paragraph, &Range<usize>) -> bool,
     ) -> Option<Self> {
-        if characters.is_empty() {
-            return None;
-        }
+        let wire = ScopedReadWire::new(paragraph, characters.clone())?;
         let run = preview.approved_test_read_loop(|version| confirm(version, paragraph, &characters))?;
-        Some(Self { run, paragraph, characters })
+        Some(Self { run, wire })
     }
 
     pub(super) fn step(
         &mut self, preview: &Preview, cancelled: &AtomicBool,
         exchange: impl FnOnce(&[u8]) -> Result<Vec<u8>, PlannerFailure>,
     ) -> Result<Progress, ReadLoopError> {
-        let paragraph = self.paragraph;
-        let scope = &self.characters;
         preview.step_test_read_loop(&mut self.run, cancelled, |observation| {
-            let observed = match observation {
-                Observation::Start => json!({"kind":"start"}),
-                Observation::Listed(list) => json!({
-                    "kind":"list", "paragraphs":list.paragraphs.iter()
-                        .filter(|address| **address == paragraph).collect::<Vec<_>>(),
-                }),
-                Observation::Read { paragraph, text, characters, .. } => json!({
-                    "kind":"read","paragraph":paragraph,"text":text,
-                    "start":characters.start,"end":characters.end,
-                }),
-            };
-            let request = serde_json::to_vec(&json!({"observation":observed}))
-                .map_err(|_| PlannerFailure::InvalidResponse)?;
-            let reply = exchange(&request)?;
-            if reply.len() > MAX_REPLY_BYTES {
-                return Err(PlannerFailure::InvalidResponse);
-            }
-            let reply = serde_json::from_slice(&reply).map_err(|_| PlannerFailure::InvalidResponse)?;
-            match reply {
-                Reply::List { section, offset } if section == paragraph.section && offset == 0 =>
-                    Ok(ReadAction::List { section, offset }),
-                Reply::Read { paragraph: address, start, count }
-                    if address == paragraph && count != 0 && start >= scope.start
-                        && start.checked_add(count).is_some_and(|end| end <= scope.end) =>
-                    Ok(ReadAction::Read { paragraph: address, start, count }),
-                Reply::Complete {} => Ok(ReadAction::Confirm),
-                _ => Err(PlannerFailure::Refused),
-            }
+            let request = self.wire.encode_observation(observation)?;
+            self.wire.decode_action(&exchange(&request)?)
         })
     }
 }
@@ -134,7 +92,9 @@ pub(super) fn verify(
     assert_eq!(early.step(preview, &cancelled, |_| Ok(br#"{"action":"complete"}"#.to_vec())),
         Err(ReadLoopError::InvalidSequence));
     let mut oversized = approve();
-    assert_eq!(oversized.step(preview, &cancelled, |_| Ok(vec![b' '; MAX_REPLY_BYTES + 1])),
+    let mut oversized_reply = br#"{"action":"complete"}"#.to_vec();
+    oversized_reply.resize(1025, b' ');
+    assert_eq!(oversized.step(preview, &cancelled, |_| Ok(oversized_reply)),
         Err(ReadLoopError::PlannerFailed(PlannerFailure::InvalidResponse)));
     let mut retry = approve();
     assert_eq!(retry.step(preview, &cancelled, |_| Err(PlannerFailure::TemporarilyUnavailable)), Ok(Progress::RetryPending));

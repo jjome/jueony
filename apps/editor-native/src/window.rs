@@ -478,6 +478,7 @@ struct SeedFollowup {
     seed: jueony_editor_native::document_read_seed::ApprovedReadSeed,
     scope: jueony_editor_native::document_read_seed::ReadSeedScope,
     section: usize,
+    suggested: Option<jueony_editor_native::Paragraph>,
     source: (std::path::PathBuf, jueony_editor_native::view_preferences::DocumentContentFingerprint),
 }
 
@@ -1536,7 +1537,7 @@ impl WindowState {
         match started {
             Ok(()) => {
                 if let Some(source) = source {
-                    self.seed_followup.replace(Some(SeedFollowup { request, seed, scope: current, section, source }));
+                    self.seed_followup.replace(Some(SeedFollowup { request, seed, scope: current, section, suggested: None, source }));
                 }
                 self.set_notice(hwnd, "본문 주소 요청의 응답을 기다립니다. Ctrl+Shift+M으로 취소할 수 있습니다.");
             }
@@ -1557,16 +1558,19 @@ impl WindowState {
         let changed = "승인한 본문 범위, 원본 또는 채팅이 바뀌어 전송하지 않았습니다.";
         let selection = followup.scope.chat.selection().clone();
         let still_current = || {
+            let preview = self.preview.borrow();
             self.active_document_tab().is_some_and(|tab| tab.get() == followup.scope.tab)
                 && chat.revision() == followup.scope.workspace_revision
                 && chat.confirm_local_settings(selection.clone()).ok().as_ref() == Some(&followup.scope.chat)
-                && self.preview.borrow().view_source().ok().as_ref() == Some(&followup.source)
+                && preview.document_version() == followup.scope.version
+                && preview.view_source().ok().as_ref() == Some(&followup.source)
         };
         if !still_current() {
             return self.set_notice(hwnd, changed);
         }
+        let suggested = followup.suggested.map(|paragraph| paragraph.index.to_string()).unwrap_or_default();
         let Ok(Some(input)) = crate::story_dialog::edit_single_line(
-            hwnd, "승인 목록의 본문 문단", "주소 목록의 paragraph 번호를 그대로 입력하세요 (0부터 시작).", "",
+            hwnd, "승인 목록의 본문 문단", "주소 목록의 문단 번호를 확인하세요 (0부터 시작). 모델 제안은 초깃값으로만 표시합니다.", &suggested,
         ) else { return; };
         let Ok(index) = input.trim().parse::<usize>() else {
             return self.set_notice(hwnd, "주소 목록의 문단 번호를 입력하세요.");
@@ -3392,17 +3396,26 @@ impl WindowState {
             self.candidate_activity.take();
         }
         let pending = self.pending_read_paragraph.borrow_mut().take();
+        let mut stale_paragraph_reply = false;
         if let Some((request, proof)) = pending {
             if request == id && !candidate_invalidated && !cancellation.is_cancelled()
-                && matches!(&result, Ok(Ok(ModelOutput::Text(_)))) && self.read_paragraph_scope_is_current(&proof)
+                && matches!(&result, Ok(Ok(ModelOutput::Text(_))))
             {
-                self.read_paragraph_proof.replace(Some(ReadParagraphProof(proof)));
+                if self.read_paragraph_scope_is_current(&proof) {
+                    self.read_paragraph_proof.replace(Some(ReadParagraphProof(proof)));
+                } else {
+                    stale_paragraph_reply = true;
+                }
             }
         }
         if candidate_invalidated || cancellation.is_cancelled() || !matches!(&result, Ok(Ok(ModelOutput::Text(_)))) {
             let mut followup = self.seed_followup.borrow_mut();
             if followup.as_ref().is_some_and(|seed| seed.request == id) {
                 followup.take();
+            }
+        } else if let Ok(Ok(ModelOutput::Text(outcome))) = &result {
+            if let Some(followup) = self.seed_followup.borrow_mut().as_mut().filter(|seed| seed.request == id) {
+                followup.suggested = followup.seed.proposed_paragraph(&outcome.text);
             }
         }
         let _ = unsafe { KillTimer(Some(hwnd), id) };
@@ -3412,6 +3425,7 @@ impl WindowState {
         match result {
             _ if candidate_invalidated => self.set_notice(hwnd, "검토 대상 문서 또는 선택 범위가 바뀌었습니다."),
             _ if cancellation.is_cancelled() => self.set_notice(hwnd, "AI 요청을 취소했습니다."),
+            _ if stale_paragraph_reply => self.set_notice(hwnd, "읽은 문단, 원본 또는 업무·채팅 범위가 바뀌어 응답을 표시하지 않았습니다."),
             Ok(Ok(ModelOutput::StaleBodyCandidates)) => self.set_notice(hwnd, "검토 대상 문서 또는 선택 범위가 바뀌었습니다."),
             Ok(Ok(ModelOutput::OpenAiBodyDraft(generation, text))) => {
                 self.file_prompt.set(false);

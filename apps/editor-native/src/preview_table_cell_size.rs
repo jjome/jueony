@@ -1,5 +1,57 @@
 use super::*;
 
+#[cfg(test)]
+pub(crate) struct A036MergedColumnOwner {
+    editor: Arc<()>,
+    version: DocumentVersion,
+    page: u32,
+    pub(crate) cell: CellParagraph,
+    source: (PathBuf, jueony_editor_native::view_preferences::DocumentContentFingerprint),
+}
+
+#[cfg(test)]
+impl Preview {
+    pub(crate) fn capture_a036_merged_column_owner_for_test(&self) -> Option<A036MergedColumnOwner> {
+        if self.preferred_format() != DocumentFormat::Hwp {
+            return None;
+        }
+        let cell = self.selected_merged_cell()?;
+        if (cell.row, cell.column, cell.paragraph) != (0, 0, 0) {
+            return None;
+        }
+        let page = self.page()?;
+        let mut merged = page.merged_cells.iter().filter(|region| region.table == cell.table);
+        if !merged.next().is_some_and(|region| (region.row, region.column) == (0, 0))
+            || merged.next().is_some()
+            || !page.table_cells.iter().filter(|region| region.table == cell.table)
+                .map(|region| (region.row, region.column)).eq([(0, 1), (1, 1)])
+        {
+            return None;
+        }
+        Some(A036MergedColumnOwner {
+            editor: self.editor.review_identity(),
+            version: self.version,
+            page: page.index,
+            cell,
+            source: self.view_source().ok()?,
+        })
+    }
+
+    pub(crate) fn verify_a036_merged_column_owner_for_test(
+        &self, captured: &A036MergedColumnOwner,
+    ) -> Result<(), crate::agent_review::AgentEditError> {
+        use crate::agent_review::AgentEditError::ChangedContext;
+        let current = self.capture_a036_merged_column_owner_for_test().ok_or(ChangedContext)?;
+        if !Arc::ptr_eq(&captured.editor, &current.editor)
+            || (captured.version, captured.page, captured.cell, &captured.source)
+                != (current.version, current.page, current.cell, &current.source)
+        {
+            return Err(ChangedContext);
+        }
+        Ok(())
+    }
+}
+
 #[path = "preview_agent_table_row_split.rs"]
 mod agent_table_row_split;
 pub(crate) use agent_table_row_split::TableRowSplitReview;

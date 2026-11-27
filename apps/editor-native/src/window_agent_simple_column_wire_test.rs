@@ -112,6 +112,67 @@ fn native_n007_hwp_disjoint_column_manual_menu() {
 }
 
 #[test]
+fn native_n007_a036_merged_owner_evidence_rejects_changed_selection() {
+    use jueony_editor_native::{Paragraph, TableSpanEdit};
+
+    window_tabs_test::on_worker_desktop("native_n007_a036_merged_owner_evidence_rejects_changed_selection", || {
+        let window = Window::create().unwrap();
+        let owner = window.hwnd;
+        let state = &window.state;
+        let scratch = tempfile::tempdir().unwrap();
+        let (fallback, _) = mpsc::channel();
+        FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
+        state.enable_document_tabs(owner).unwrap();
+        unsafe { let _ = ShowWindow(owner, SW_SHOW); }
+        window.draw_initial_frame().unwrap();
+
+        let mut editor = jueony_editor_native::open();
+        let seed = editor.open_document(include_bytes!("../tests/fixtures/narrow-table.hwpx")).unwrap();
+        let table = (0..3).find_map(|index| editor.tables(seed, Paragraph { section: 0, index }).ok()?.first().copied()).unwrap();
+        let merged = editor.edit_table_span(seed, table, TableSpanEdit::Merge { start: (0, 0), end: (1, 0) }).unwrap();
+        let open = |name, format| {
+            let bytes = editor.encode_document(merged, format).unwrap();
+            let file = scratch.path().join(name);
+            std::fs::write(&file, &bytes).unwrap();
+            assert!(state.create_document_tab(owner, Some(file.clone())));
+            (file, bytes)
+        };
+        let click = |column, merged| window_tabs_test::click_table_cell(&window, 0, column, merged);
+        let stamp = || state.preview.borrow().page_with_version().unwrap().0;
+        let (source, original) = open("owner.hwp", DocumentFormat::Hwp);
+        let version = stamp();
+        click(0, true);
+        let captured = state.preview.borrow().capture_a036_merged_column_owner_for_test().unwrap();
+        assert_eq!((captured.cell.table, captured.cell.row, captured.cell.column), (table, 0, 0));
+        assert!(state.preview.borrow().verify_a036_merged_column_owner_for_test(&captured).is_ok());
+        assert!(state.preview.borrow().prepare_agent_simple_column(state.active_document_tab()).is_err());
+        click(1, false);
+        assert!(state.preview.borrow().single_table_cell_target().is_some());
+        assert!(state.preview.borrow().capture_a036_merged_column_owner_for_test().is_none());
+        assert_eq!(state.preview.borrow().verify_a036_merged_column_owner_for_test(&captured),
+            Err(crate::agent_review::AgentEditError::ChangedContext));
+        assert!(state.preview.borrow().prepare_agent_simple_column(state.active_document_tab()).is_err());
+        assert_eq!(stamp(), version);
+        menu(owner, MenuCommand::Undo);
+        assert_eq!(stamp(), version);
+        assert_eq!(std::fs::read(&source).unwrap(), original);
+
+        let (same_path, same_bytes) = open("other.hwp", DocumentFormat::Hwp);
+        click(0, true);
+        assert!(state.preview.borrow().capture_a036_merged_column_owner_for_test().is_some());
+        assert_eq!(state.preview.borrow().verify_a036_merged_column_owner_for_test(&captured),
+            Err(crate::agent_review::AgentEditError::ChangedContext));
+        assert_eq!(same_bytes, original);
+        assert_eq!(std::fs::read(same_path).unwrap(), original);
+        let (xml_path, xml) = open("owner.hwpx", DocumentFormat::Hwpx);
+        click(0, true);
+        assert!(state.preview.borrow().capture_a036_merged_column_owner_for_test().is_none());
+        assert_eq!(std::fs::read(xml_path).unwrap(), xml);
+        FIXTURE.take();
+    });
+}
+
+#[test]
 fn native_openai_a036_simple_column_menu() {
     window_tabs_test::on_worker_desktop("native_openai_a036_simple_column_menu", || {
         let window = Window::create().unwrap();

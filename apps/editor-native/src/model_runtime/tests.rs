@@ -298,7 +298,7 @@ fn same_name_word_reference_sends_only_the_approved_workspace_excerpt() {
         assert!(observed.authorization.is_none());
         let reference_json = observed.body["messages"][0]["content"][1]["text"].as_str().unwrap();
         assert_eq!(observed.body, json!({
-            "model":"synthetic-local", "stream":false, "messages":[{"role":"user","content":[
+            "model":"synthetic-local", "stream":false, "max_tokens":2048, "messages":[{"role":"user","content":[
                 {"type":"text","text":PROMPT},{"type":"text","text":reference_json}
             ]}]
         }));
@@ -349,7 +349,7 @@ fn openai_compatible_loopback_binds_port_and_sends_only_approved_references() {
             let content = &observed.body["messages"][0]["content"];
             let reference_json = content[1]["text"].as_str().unwrap();
             assert_eq!(observed.body, json!({
-                "model":"synthetic-local", "stream":false,
+                "model":"synthetic-local", "stream":false, "max_tokens":2048,
                 "messages":[{"role":"user","content":[
                     {"type":"text","text":"합성 질문"}, {"type":"text","text":reference_json}
                 ]}],

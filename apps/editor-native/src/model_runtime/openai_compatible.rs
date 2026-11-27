@@ -7,6 +7,8 @@ use super::{
     ProviderId, RequestBudget, is_blank_model_text, winhttp::post_loopback_json,
 };
 
+const MAX_OUTPUT_TOKENS: u32 = 2048;
+
 /// Text-only Chat Completions for the exact 127.0.0.1 port in the user's approved selection.
 pub struct OpenAiCompatibleLoopback;
 
@@ -52,6 +54,7 @@ impl OpenAiCompatibleLoopback {
         let payload = json!({
             "model": request.selection.name(),
             "stream": false,
+            "max_tokens": MAX_OUTPUT_TOKENS,
             "messages": [{ "role": "user", "content": request.user_message_content(references)? }],
         });
         let body = serde_json::to_vec(&payload).map_err(|_| ModelFailure::InvalidPrompt)?;

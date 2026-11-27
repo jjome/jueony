@@ -880,7 +880,7 @@ fn n030_seed_menu_sends_only_active_section_addresses_to_reviewed_loopback() {
         invoke_seed_menu(owner, port, 3, None);
         let sent: Value = serde_json::from_slice(&observed.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
         let seed = sent["messages"][0]["content"].as_str().unwrap();
-        assert_eq!(sent, json!({"model":"synthetic-read-seed","stream":false,"messages":[{"role":"user","content":seed}]}));
+        assert_eq!(sent, json!({"model":"synthetic-read-seed","stream":false, "max_tokens":2048,"messages":[{"role":"user","content":seed}]}));
         let addresses = editor.source_locations(doc).unwrap().filter_map(|location| match location {
             DocumentSourceLocation::Body(addr) if addr.section == 1 => Some(json!({"section":addr.section,"paragraph":addr.index})),
             _ => None,
@@ -953,7 +953,7 @@ fn n030_seed_menu_sends_only_active_section_addresses_to_reviewed_loopback() {
         complete_seed_text_response(state, owner, REPLY);
         invoke_seed_followup(owner, port, 0, Some(text), true);
         let body: Value = serde_json::from_slice(&traffic.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
-        assert_eq!(body, json!({"model":"synthetic-read-seed","stream":false,"messages":[{"role":"user","content":text}]}));
+        assert_eq!(body, json!({"model":"synthetic-read-seed","stream":false, "max_tokens":2048,"messages":[{"role":"user","content":text}]}));
         server.join().unwrap();
         complete_seed_text_response(state, owner, REPLY);
         assert!(state.seed_followup.borrow().is_none());
@@ -1103,7 +1103,7 @@ fn native_local_model_menu_sends_only_after_review_and_leaves_document_intact() 
         assert_eq!(output.selection.destination(), format!("http://127.0.0.1:{port}/v1/chat/completions"));
         let sent: serde_json::Value = serde_json::from_slice(&observed.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
         assert_eq!(sent, serde_json::json!({
-            "model": "synthetic-local", "stream": false,
+            "model": "synthetic-local", "stream": false, "max_tokens":2048,
             "messages": [{"role": "user", "content": "합성 질문"}],
         }));
         server.join().unwrap();
@@ -1226,7 +1226,7 @@ fn native_local_reference_wire_rejects_stale_sources_and_keeps_roles_separate() 
             invoke_reference(port, scenario(label, excerpt), Box::new(|| true));
             let request: Value = serde_json::from_slice(&observed.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
             let reference = request["messages"][0]["content"][1]["text"].as_str().unwrap();
-            assert_eq!(request, json!({"model":"synthetic-local","stream":false,"messages":[{"role":"user","content":[
+            assert_eq!(request, json!({"model":"synthetic-local","stream":false, "max_tokens":2048,"messages":[{"role":"user","content":[
                 {"type":"text","text":"합성 질문"}, {"type":"text","text":reference}
             ]}]}));
             assert_eq!(serde_json::from_str::<Value>(reference).unwrap(), json!({
@@ -1342,7 +1342,7 @@ fn native_local_linked_open_reference_sends_only_the_approved_dirty_revision() {
         invoke_live(port, Box::new(|| true));
         let request: Value = serde_json::from_slice(&observed.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
         let reference = request["messages"][0]["content"][1]["text"].as_str().unwrap();
-        assert_eq!(request, json!({"model":"synthetic-local","stream":false,"messages":[{"role":"user","content":[
+        assert_eq!(request, json!({"model":"synthetic-local","stream":false, "max_tokens":2048,"messages":[{"role":"user","content":[
             {"type":"text","text":"합성 질문"}, {"type":"text","text":reference}
         ]}]}));
         assert_eq!(serde_json::from_str::<Value>(reference).unwrap(), json!({
@@ -1731,7 +1731,7 @@ fn native_local_mixed_pdf_approval_holds_tool_like_reply_as_text_offline() {
             assert!(crate::model_job::LOCAL_OFFLINE_REPLY.take().is_none());
             let request: Value = serde_json::from_slice(&request_observed.recv_timeout(Duration::from_secs(4)).unwrap()).unwrap();
             let reference = request["messages"][0]["content"][1]["text"].as_str().unwrap();
-            assert_eq!(request, json!({"model":"synthetic-local","stream":false,"messages":[{"role":"user","content":[
+            assert_eq!(request, json!({"model":"synthetic-local","stream":false, "max_tokens":2048,"messages":[{"role":"user","content":[
                 {"type":"text","text":"합성 질문"}, {"type":"text","text":reference}
             ]}]}));
             assert_eq!(serde_json::from_str::<Value>(reference).unwrap(), json!({
@@ -1893,7 +1893,7 @@ fn native_local_observer_citation_sends_only_refreshed_excel_cell() {
         assert_eq!(outcome.text, ANSWER);
         let request: Value = serde_json::from_slice(&observed.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
         let reference = request["messages"][0]["content"][1]["text"].as_str().unwrap();
-        assert_eq!(request, json!({"model":"synthetic-local","stream":false,"messages":[{"role":"user","content":[
+        assert_eq!(request, json!({"model":"synthetic-local","stream":false, "max_tokens":2048,"messages":[{"role":"user","content":[
             {"type":"text","text":"합성 질문"}, {"type":"text","text":reference}
         ]}]}));
         assert_eq!(serde_json::from_str::<Value>(reference).unwrap(), json!({

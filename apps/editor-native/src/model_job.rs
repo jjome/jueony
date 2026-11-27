@@ -1010,7 +1010,7 @@ mod tests {
             let mut body = vec![0; length.unwrap()];
             reader.read_exact(&mut body).unwrap();
             assert_eq!(serde_json::from_slice::<serde_json::Value>(&body).unwrap(), serde_json::json!({
-                "model": "synthetic-local", "stream": false,
+                "model": "synthetic-local", "stream": false, "max_tokens":2048,
                 "messages": [{ "role": "user", "content": "합성 질문" }],
             }));
             if cancel {

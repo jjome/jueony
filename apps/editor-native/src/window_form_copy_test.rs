@@ -1283,8 +1283,10 @@ fn native_master_position_recording_menu_round_trip() {
             let original = current();
             let competing_approval = window.state.preview.borrow()
                 .preview_master_position_macro(original.0, PageLength(2600)).unwrap().approve();
+            let definition = macros.list(workspace).unwrap().into_iter()
+                .find(|definition| definition.name() == "a-master").unwrap();
             let losing = window.state.preview.borrow_mut().apply_master_position_macro(
-                competing_approval, Some((&macros, workspace, "a-master")),
+                competing_approval, Some((&macros, &definition)),
             ).unwrap();
             assert!(matches!(losing, Err(jueony_editor_native::macro_store::MacroStoreError::NameInUse)));
             assert_eq!(current(), original);

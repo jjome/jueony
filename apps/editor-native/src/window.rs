@@ -7355,7 +7355,7 @@ impl WindowState {
                     if !store.list(workspace)?.contains(definition) || store.load_recording(workspace, definition.name())? != saved {
                         return Ok(Some("선택한 업무 정의나 기록이 변경되었습니다. 목록을 다시 여세요."));
                     }
-                    let save = record.then(|| (&store, workspace, definition.name()));
+                    let save = record.then_some((&store, definition));
                     let result = self.preview.borrow_mut().apply_master_position_macro(proposal.approve(), save)
                         .map_err(|_| "선택한 구역 또는 문서가 변경됐거나 위치를 적용할 수 없습니다.")?;
                     if result.is_err() {

@@ -542,15 +542,18 @@ impl Preview {
 
     pub(crate) fn apply_master_position_macro(
         &mut self, approval: MasterPositionApproval,
-        save: Option<(&jueony_editor_native::macro_store::MacroStore, jueony_editor_native::workspaces::WorkspaceId, &str)>,
+        save: Option<(
+            &jueony_editor_native::macro_store::MacroStore,
+            &jueony_editor_native::macro_store::MacroDefinition,
+        )>,
     ) -> Result<Result<(), jueony_editor_native::macro_store::MacroStoreError>, ReplayError> {
         let MasterPositionApproval { target, format, approved } = approval;
         if self.body_insertion().ok() != Some(target) || self.preferred_format() != format {
             return Err(ReplayError::ChangedMasterPosition);
         }
-        let updated = if let Some((store, workspace, name)) = save {
+        let updated = if let Some((store, definition)) = save {
             match approved.apply_with_recording(&mut self.editor, target.0, |recipe| {
-                store.insert_recording(workspace, name, recipe)
+                store.insert_recording_for_reviewed_definition(definition, recipe)
             })? {
                 Ok(version) => version,
                 Err(error) => return Ok(Err(error)),
@@ -6434,6 +6437,68 @@ pub(crate) fn validate_page(layout: jueony_editor_native::PageLayout, index: u32
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn master_position_recording_rejects_replaced_definition_in_both_formats() {
+        use jueony_editor_native::macro_store::{MacroStore, MacroStoreError};
+        use jueony_editor_native::workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore};
+
+        let scratch = tempfile::tempdir().unwrap();
+        let store = MacroStore::open(scratch.path()).unwrap();
+        let mut workspaces = WorkspaceStore::open(scratch.path()).unwrap();
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+                WorkspaceCommand::CreateWorkspace { name: extension },
+            ).unwrap() else { panic!("workspace creation") };
+            let name = "master-position";
+            store.save(workspace, name, "before", "after").unwrap();
+            let reviewed = store.list(workspace).unwrap().pop().unwrap();
+
+            let mut fixture_editor = jueony_editor_native::open();
+            let blank = fixture_editor.create_document().unwrap();
+            let seeded = fixture_editor.set_section_master_line(blank, 0, Some("Synthetic master")).unwrap();
+            let source = scratch.path().join(format!("source.{extension}"));
+            fixture_editor.save_new_file(seeded, source.clone()).unwrap();
+            let source_bytes = std::fs::read(&source).unwrap();
+
+            let mut preview = Preview::new().unwrap();
+            let initial = preview.document_version();
+            preview.open_file(source.clone()).unwrap();
+            assert_eq!(preview.preferred_format(), format);
+            let (target, before) = preview.current_master_position().unwrap();
+            assert_eq!(target.0, preview.document_version());
+            assert_ne!(target.0.document, initial.document);
+            let approved = preview.preview_master_position_macro(target, PageLength(2600)).unwrap().approve();
+
+            // Replace the definition after the last read preceding publication.
+            assert!(store.list(workspace).unwrap() == vec![reviewed.clone()]);
+            assert!(store.remove(workspace, &reviewed).unwrap());
+            store.save(workspace, name, "before", "different").unwrap();
+            let rejected = preview.apply_master_position_macro(approved, Some((&store, &reviewed))).unwrap();
+            assert!(matches!(rejected, Err(MacroStoreError::ChangedDefinition)));
+            assert_eq!(preview.current_master_position().unwrap(), (target, before));
+            assert_eq!(preview.editor.undo(target.0), Err(DocumentError::HistoryUnavailable));
+            assert!(store.load_recording(workspace, name).unwrap().is_none());
+
+            let replacement = store.list(workspace).unwrap().pop().unwrap();
+            let approved = preview.preview_master_position_macro(target, PageLength(2600)).unwrap().approve();
+            preview.apply_master_position_macro(approved, Some((&store, &replacement))).unwrap().unwrap();
+            assert!(store.load_recording(workspace, name).unwrap().is_some());
+            assert_eq!(preview.current_master_position().unwrap().1, PageLength(2600));
+
+            let output = scratch.path().join(format!("result.{extension}"));
+            preview.editor.save_new_file(preview.version, output.clone()).unwrap();
+            let mut reopened = jueony_editor_native::open();
+            let version = reopened.open_file(output).unwrap();
+            assert_eq!(reopened.section_master_position(version, 0), Ok(PageLength(2600)));
+            assert_eq!(std::fs::read(source).unwrap(), source_bytes);
+
+            preview.restore_history(false);
+            let (restored, position) = preview.current_master_position().unwrap();
+            assert_eq!(position, before);
+            assert_eq!(preview.editor.undo(restored.0), Err(DocumentError::HistoryUnavailable));
+        }
+    }
 
     #[test]
     fn master_position_approval_rejects_format_switch_and_other_document() {

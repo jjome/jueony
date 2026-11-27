@@ -599,6 +599,15 @@ pub(crate) fn confirm_seed_paragraph_destination(
     run_dialog(owner, &state, "본문 한 문단 로컬 전송 확인", 246, &controls)
 }
 
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+pub(crate) const SYNTHETIC_CONNECTION_TITLE: &str = "N024 synthetic connection";
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+pub(crate) fn confirm_synthetic_connection(owner: HWND) -> Result<bool, ModelDialogError> {
+    confirm_text_change(owner, SYNTHETIC_CONNECTION_TITLE, "Browser stub is idle.",
+        "Allow one browser stub invocation?", &AGENT_EDIT_CONTROLS)
+}
+
 fn confirm_text_change(
     owner: HWND, title: &str, before: &str, after: &str, controls: &[Control],
 ) -> Result<bool, ModelDialogError> {

@@ -122,6 +122,9 @@ mod window_split_table_test;
 #[path = "window_tabs_test.rs"]
 mod window_tabs_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_n024_connection_test.rs"]
+mod window_n024_connection_test;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_pdf_copy_test.rs"]
 mod window_pdf_copy_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -506,6 +509,8 @@ struct ReadSuggestionScope {
 }
 
 struct WindowState {
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    synthetic_connection: RefCell<Option<window_n024_connection_test::PendingConnection>>,
     renderer: RefCell<Renderer>,
     preview: RefCell<Preview>,
     body_page_text: Cell<Option<window_body_page_text::CapturedBodyPageText>>,
@@ -713,6 +718,8 @@ impl Window {
         let preview = Preview::new()
             .map_err(|error| Error::new(E_FAIL, format!("빈 문서를 준비할 수 없습니다. {error:?}")))?;
         let state = Box::new(WindowState {
+            #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+            synthetic_connection: RefCell::new(None),
             renderer: RefCell::new(Renderer::new()?),
             preview: RefCell::new(preview),
             body_page_text: Cell::new(None),
@@ -981,6 +988,8 @@ unsafe extern "system" fn window_proc(
             }
         }
         WM_NCDESTROY => {
+            #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+            state.synthetic_connection.take();
             if let Some(id) = state.model_session.retire_request() {
                 let _ = unsafe { KillTimer(Some(hwnd), id) };
             }

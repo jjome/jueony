@@ -302,6 +302,13 @@ fn representative(
                 paragraph(change.address), paragraph_color_label(change.before), paragraph_color_label(change.after));
         }
     }
+    let spacing_after = report.paragraph_spacing_after_changes().first();
+    if let Some(change) = spacing_after {
+        use crate::comparison_text::paragraph_spacing_after_label;
+        let _ = writeln!(text, "\n대표 문단 뒤 간격 변경\n기준 {} · {}\n비교 {} · {}",
+            paragraph(change.before_address), paragraph_spacing_after_label(change.before),
+            paragraph(change.after_address), paragraph_spacing_after_label(change.after));
+    }
     let tabs = report.paragraph_tab_changes().first();
     if let Some(change) = tabs {
         use crate::comparison_text::paragraph_tabs_label;
@@ -364,7 +371,7 @@ fn representative(
             paper_size_label(change.before), paper_size_label(change.after));
     }
     if !has_table_format_change && margins.is_empty() && orientation.is_none() && paper_size.is_none()
-        && tabs.is_none() && decorations.iter().all(|(_, change)| change.is_none()) && targets == [None; 2]
+        && spacing_after.is_none() && tabs.is_none() && decorations.iter().all(|(_, change)| change.is_none()) && targets == [None; 2]
         && report.hunks().iter().all(|hunk| hunk.kind == ParagraphChangeKind::Equal)
     {
         let _ = writeln!(text, "\n표시할 변경이 없습니다.");
@@ -809,6 +816,131 @@ mod tests {
             assert_eq!(destination.location, DocumentSourceLocation::Body(text_paragraph));
             assert!(current.undo(left).is_err());
             assert!(saved.undo(right).is_err());
+        }
+    }
+
+    #[test]
+    fn paragraph_spacing_after_comparison_text_and_summary_follow_undo_redo() {
+        use jueony_editor_native::document_compare::ParagraphSpacingAfterChange;
+
+        let target = Paragraph { section: 0, index: 1 };
+        let lines = ["앞 이웃 문단", "간격 검사 문단", "뒤 이웃 문단"];
+        let body_and_screen_text = |editor: &jueony_editor_native::Jueony, version| {
+            let body = (0..lines.len()).map(|index| {
+                editor.paragraph(version, Paragraph { section: 0, index }).unwrap().to_owned()
+            }).collect::<Vec<_>>();
+            let page = editor.page_layout(version, 0..1).unwrap();
+            let screen = page.pages[0].text.iter().map(|run| run.text.as_str()).collect::<String>();
+            (body, screen)
+        };
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let fixture = encode_history_fixture(&lines, None, None, format);
+            let (mut current, mut saved) = (open(), open());
+            let fixture_version = current.open_document(&fixture).unwrap();
+            let mut geometry = current.paragraph_geometry(fixture_version, target).unwrap();
+            geometry.spacing_after = 0;
+            let baseline = current.set_paragraph_geometry(fixture_version, target, geometry).unwrap();
+            let bytes = current.encode_document(baseline, format).unwrap();
+            let base = current.open_document(&bytes).unwrap();
+            let baseline_bytes = bytes;
+            let original_text = body_and_screen_text(&current, base);
+            assert_eq!(original_text.0.iter().map(String::as_str).collect::<Vec<_>>(), lines);
+            assert!(lines.iter().all(|line| original_text.1.contains(*line)));
+
+            // Match the Windows ParagraphSpacingAfter command.
+            let mut geometry = current.paragraph_geometry(base, target).unwrap();
+            geometry.spacing_after = 1200;
+            let edited = current.set_paragraph_geometry(base, target, geometry).unwrap();
+            let bytes = current.encode_document(edited, format).unwrap();
+            let saved_edit = saved.open_document(&bytes).unwrap();
+            assert_eq!(body_and_screen_text(&current, edited), original_text);
+            assert_eq!(body_and_screen_text(&saved, saved_edit), original_text);
+            let undone = current.undo(edited).unwrap();
+            assert_eq!(body_and_screen_text(&current, undone), original_text);
+            for index in [0, 2] {
+                let neighbor = Paragraph { section: 0, index };
+                assert_eq!(current.paragraph_geometry(undone, neighbor).unwrap(),
+                    saved.paragraph_geometry(saved_edit, neighbor).unwrap());
+            }
+
+            let report = compare_documents_with_flat_table(&current, undone, &saved, saved_edit).unwrap();
+            assert_eq!(report.paragraph_spacing_after_changes(), &[ParagraphSpacingAfterChange {
+                before_address: target, after_address: target, before: 0, after: 1200,
+            }], "{format:?}");
+            let (before, after) = crate::comparison_text::comparison_text(&report);
+            assert!(before.contains("1구역 2문단 · 0pt"));
+            assert!(after.contains("1구역 2문단 · 6pt"));
+            let (summary, _) = representative(&report, ["현재 문서", "결재 제출본"], true);
+            assert!(summary.contains("대표 문단 뒤 간격 변경\r\n기준 1구역 2문단 · 0pt\r\n비교 1구역 2문단 · 6pt"));
+            assert!(!summary.contains("표시할 변경이 없습니다."));
+
+            let redone = current.redo(undone).unwrap();
+            assert_eq!(body_and_screen_text(&current, redone), original_text);
+            let equal = compare_documents_with_flat_table(&current, redone, &saved, saved_edit).unwrap();
+            assert!(equal.paragraph_spacing_after_changes().is_empty());
+            let (summary, _) = representative(&equal, ["현재 문서", "결재 제출본"], true);
+            assert!(summary.contains("표시할 변경이 없습니다."));
+
+            let saved_base = saved.open_document(&baseline_bytes).unwrap();
+            let reversed = compare_documents_with_flat_table(&current, redone, &saved, saved_base).unwrap();
+            assert_eq!(reversed.paragraph_spacing_after_changes(), &[ParagraphSpacingAfterChange {
+                before_address: target, after_address: target, before: 1200, after: 0,
+            }], "{format:?}");
+            let (before, after) = crate::comparison_text::comparison_text(&reversed);
+            assert!(before.contains("1구역 2문단 · 6pt"));
+            assert!(after.contains("1구역 2문단 · 0pt"));
+            let (summary, _) = representative(&reversed, ["현재 문서", "기준 저장본"], true);
+            assert!(summary.contains("대표 문단 뒤 간격 변경\r\n기준 1구역 2문단 · 6pt\r\n비교 1구역 2문단 · 0pt"));
+        }
+    }
+
+    #[test]
+    fn paragraph_spacing_after_skips_ambiguous_text_and_reports_moved_unique_text() {
+        use jueony_editor_native::document_compare::ParagraphSpacingAfterChange;
+
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let fixture = |lines: &[&str], spacing: &[(usize, i32)]| {
+                let mut editor = open();
+                let bytes = encode_history_fixture(lines, None, None, format);
+                let mut version = editor.open_document(&bytes).unwrap();
+                for &(index, value) in spacing {
+                    let address = Paragraph { section: 0, index };
+                    let mut geometry = editor.paragraph_geometry(version, address).unwrap();
+                    geometry.spacing_after = value;
+                    version = editor.set_paragraph_geometry(version, address, geometry).unwrap();
+                }
+                (editor, version)
+            };
+            let (before, base) = fixture(&["앞 이웃", "A", "B", "뒤 이웃"], &[(1, 1200), (2, 0)]);
+            let (mut after, inserted) = fixture(&["앞 이웃", "A", "A", "B", "뒤 이웃"], &[(1, 0), (2, 1200), (3, 0)]);
+            for (left, l, right, r, kind) in [
+                (&before, base, &after, inserted, ParagraphChangeKind::Insert),
+                (&after, inserted, &before, base, ParagraphChangeKind::Delete),
+            ] {
+                let report = compare_documents_with_flat_table(left, l, right, r).unwrap();
+                assert!(report.paragraph_spacing_after_changes().is_empty(), "{format:?}");
+                assert_eq!(report.hunks().iter().filter(|hunk| hunk.kind != ParagraphChangeKind::Equal)
+                    .map(|hunk| hunk.kind).collect::<Vec<_>>(), [kind]);
+                let (left, right) = crate::comparison_text::comparison_text(&report);
+                let (label, text) = if kind == ParagraphChangeKind::Insert { ("추가", right) } else { ("삭제", left) };
+                assert!(text.contains(label) && text.contains('A'));
+                assert!(!text.contains("문단 뒤 간격 변경"));
+            }
+
+            let original = Paragraph { section: 0, index: 2 };
+            let moved = Paragraph { section: 0, index: 3 };
+            let mut geometry = after.paragraph_geometry(inserted, moved).unwrap();
+            geometry.spacing_after = 1200;
+            let changed = after.set_paragraph_geometry(inserted, moved, geometry).unwrap();
+            let report = compare_documents_with_flat_table(&before, base, &after, changed).unwrap();
+            assert_eq!(report.paragraph_spacing_after_changes(), &[ParagraphSpacingAfterChange {
+                before_address: original, after_address: moved, before: 0, after: 1200,
+            }], "{format:?}");
+            let (left, right) = crate::comparison_text::comparison_text(&report);
+            assert!(left.contains("1구역 3문단 · 0pt"));
+            assert!(right.contains("1구역 4문단 · 6pt"));
+            let (summary, _) = representative(&report, ["기준", "비교"], false);
+            assert!(summary.contains("대표 문단 뒤 간격 변경\r\n기준 1구역 3문단 · 0pt\r\n비교 1구역 4문단 · 6pt"));
         }
     }
 

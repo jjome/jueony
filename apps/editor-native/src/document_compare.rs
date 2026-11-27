@@ -107,6 +107,7 @@ pub struct DocumentComparison {
     paragraph_background_changes: Vec<ParagraphColorChange>,
     paragraph_border_changes: Vec<ParagraphColorChange>,
     paragraph_tab_changes: Vec<ParagraphTabsChange>,
+    paragraph_spacing_after_changes: Vec<ParagraphSpacingAfterChange>,
     first_page_setup_change: Option<FirstPageSetupChange>,
     table: Option<FlatTableComparison>,
 }
@@ -168,6 +169,15 @@ pub struct ParagraphTabsChange {
     pub address: Paragraph,
     pub before: ParagraphTabs,
     pub after: ParagraphTabs,
+}
+
+/// Body paragraph spacing after, in 200 units per point, for a matched text pair.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ParagraphSpacingAfterChange {
+    pub before_address: Paragraph,
+    pub after_address: Paragraph,
+    pub before: i32,
+    pub after: i32,
 }
 
 /// Zero-based indices into the report. A paragraph offset is relative to the
@@ -276,6 +286,12 @@ impl DocumentComparison {
     /// Uniform solid border color changes proven by both opened revisions.
     pub fn paragraph_border_changes(&self) -> &[ParagraphColorChange] {
         &self.paragraph_border_changes
+    }
+
+    /// Spacing after matched body paragraphs. When the body text sequence changes,
+    /// the matched text must be unique on both sides.
+    pub fn paragraph_spacing_after_changes(&self) -> &[ParagraphSpacingAfterChange] {
+        &self.paragraph_spacing_after_changes
     }
 
     pub fn paragraph_tab_changes(&self) -> &[ParagraphTabsChange] {
@@ -425,6 +441,7 @@ fn compare_with_text_budget(
     let before = Snapshot::capture(before_editor, before_owner, before, ComparisonSide::Before, text_budget)?;
     let after = Snapshot::capture(after_editor, after_owner, after, ComparisonSide::After, text_budget)?;
     let hunks = compare_paragraphs(&before.paragraphs, &after.paragraphs)?;
+    let paragraph_spacing_after_changes = compare_paragraph_spacing_after(before_editor, &before, after_editor, &after, &hunks);
     let paragraph_alignment_changes = compare_paragraph_alignment(before_editor, &before, after_editor, &after, &hunks);
     let paragraph_weight_changes = compare_paragraph_weight(before_editor, &before, after_editor, &after, &hunks);
     let (paragraph_background_changes, paragraph_border_changes, paragraph_tab_changes) =
@@ -437,7 +454,7 @@ fn compare_with_text_budget(
     };
     Ok(DocumentComparison {
         before, after, hunks, paragraph_alignment_changes, paragraph_weight_changes, paragraph_background_changes,
-        paragraph_border_changes, paragraph_tab_changes, first_page_setup_change, table,
+        paragraph_border_changes, paragraph_tab_changes, paragraph_spacing_after_changes, first_page_setup_change, table,
     })
 }
 
@@ -615,6 +632,40 @@ fn compare_paragraph_decoration(
         }
     }
     (backgrounds, borders, tabs)
+}
+
+fn compare_paragraph_spacing_after(
+    before_editor: &Jueony, before: &Snapshot, after_editor: &Jueony, after: &Snapshot,
+    hunks: &[ParagraphChange],
+) -> Vec<ParagraphSpacingAfterChange> {
+    let same_body_sequence = hunks.iter().all(|hunk| hunk.kind == ParagraphChangeKind::Equal);
+    let counts = (!same_body_sequence).then(|| (body_text_counts(&before.paragraphs), body_text_counts(&after.paragraphs)));
+    let mut changes = Vec::new();
+    for hunk in hunks.iter().filter(|hunk| hunk.kind == ParagraphChangeKind::Equal) {
+        for (left, right) in before.paragraphs[hunk.before.clone()].iter().zip(&after.paragraphs[hunk.after.clone()]) {
+            if let Some((before_counts, after_counts)) = &counts {
+                let text = left.text.as_str();
+                if text.is_empty() || before_counts.get(text) != Some(&1) || after_counts.get(text) != Some(&1) {
+                    continue;
+                }
+            } else if left.address != right.address {
+                continue;
+            }
+            let (Ok(old), Ok(new)) = (
+                before_editor.paragraph_geometry(before.version, left.address),
+                after_editor.paragraph_geometry(after.version, right.address),
+            ) else { continue };
+            if old.spacing_after != new.spacing_after {
+                changes.push(ParagraphSpacingAfterChange {
+                    before_address: left.address,
+                    after_address: right.address,
+                    before: old.spacing_after,
+                    after: new.spacing_after,
+                });
+            }
+        }
+    }
+    changes
 }
 
 fn compare_paragraph_alignment(

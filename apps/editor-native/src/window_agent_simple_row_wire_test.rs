@@ -282,6 +282,10 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
          "workspace-switch", "file-lock", "identity", "decline", "apply", "protected-cell", "locked-table", "readonly-late", "tsf"].into_iter().map(move |case| (case, format, ext))
     });
     let mut cases: Vec<_> = if repeated { repeated_cases.collect() } else { simple_cases.to_vec() };
+    if last_title || (repeated && !vertical && !first_title && !at_end_of_titles) {
+        let (_, format, ext) = cases[0];
+        cases.insert(1, ("stale-across-boundary", format, ext));
+    }
     if reverse {
         let format = repeated_format.unwrap();
         let ext = if format == DocumentFormat::Hwp { "hwp" } else { "hwpx" };
@@ -483,6 +487,12 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
         if case == "stale" {
             window_tabs_test::click_table_cell(&window, if vertical { 0 } else { selected_row }, 1, false);
         }
+        if case == "stale-across-boundary" {
+            // Keep the column and document fixed. Cross the title/body boundary
+            // only after the request captured the original row.
+            window_tabs_test::click_table_cell(&window, if last_title { 2 } else { 1 }, 0, false);
+            assert_eq!(stamp(), before);
+        }
         if case == "tab" {
             let replacement = scratch.path().join(format!("another-document.{ext}"));
             std::fs::write(&replacement, &original).unwrap();
@@ -553,7 +563,7 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
             assert!(state.tsf.borrow().as_ref().unwrap().set_test_composition(true));
         }
         let apply = matches!(case, "apply" | "apply-expanded" | "apply-heading-span" | "apply-two-heading-spans" | "readonly-late" | "identity");
-        let skipped_review = matches!(case, "stale" | "tab" | "revision" | "workspace-late" | "workspace-switch" | "file-lock" | "tsf");
+        let skipped_review = matches!(case, "stale" | "stale-across-boundary" | "tab" | "revision" | "workspace-late" | "workspace-switch" | "file-lock" | "tsf");
         REVIEW_ACTION.set(Some((apply, Instant::now() + Duration::from_secs(5))));
         assert_ne!(unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) }, 0);
         unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
@@ -856,7 +866,7 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
             assert_eq!(stamp(), undone);
         } else {
             assert_eq!(stamp(), active);
-            if (vertical || at_end_of_titles) && matches!(case, "stale" | "tab") {
+            if case == "stale-across-boundary" || ((vertical || at_end_of_titles) && matches!(case, "stale" | "tab")) {
                 menu(owner, MenuCommand::Undo);
                 assert_eq!(stamp(), active);
                 assert!(!state.preview.borrow().has_unsaved_changes());

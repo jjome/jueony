@@ -116,6 +116,9 @@ impl EngineDocument {
     pub(super) fn cell_input_field_in(&self, target: crate::CellParagraph) -> Option<CellInputField<'_>> {
         let table = super::body_table(&self.core, target.table)?;
         let (_, cell) = super::unmerged_cell(table, target.row, target.column).ok()?;
+        if table.common.locked || cell.cell_protect() {
+            return None;
+        }
         let paragraph = cell.paragraphs.get(target.paragraph)?;
         read_simple_cell_field(target, paragraph)
     }

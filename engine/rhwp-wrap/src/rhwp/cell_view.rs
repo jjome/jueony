@@ -300,6 +300,44 @@ mod tests {
     use crate::DocumentFormat;
 
     #[test]
+    fn n016_protected_root_cell_field_has_no_selection_source_after_reopen() {
+        let fixture = include_bytes!("../../../../apps/editor-native/tests/fixtures/n016-overlapping-fields.hwpx");
+        for table_locked in [false, true] {
+            let mut seed = EngineDocument::open(fixture).unwrap();
+            let target = seed.core.document().sections[0].paragraphs.iter().enumerate().find_map(|(paragraph, owner)| {
+                owner.controls.iter().enumerate().find_map(|(control, value)| {
+                    let Control::Table(table) = value else { return None; };
+                    let cell = table.cells.first()?;
+                    Some(CellParagraph {
+                        table: TableAddress { anchor: BodyParagraph { section: 0, paragraph }, control },
+                        row: cell.row, column: cell.col, paragraph: 0,
+                    })
+                })
+            }).unwrap();
+            let address = seed.cell_input_field_in(target).unwrap().address;
+            let control = &mut seed.core.document_mut().sections[0].paragraphs[target.table.anchor.paragraph]
+                .controls[target.table.control];
+            let Control::Table(table) = control else { unreachable!() };
+            if table_locked {
+                table.common.locked = true;
+            } else {
+                table.cells[0].set_cell_protect(true);
+            }
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let bytes = seed.encode(format).unwrap();
+                let reopened = EngineDocument::open(&bytes).unwrap();
+                let table = body_table(&reopened.core, target.table).unwrap();
+                let (_, cell) = super::super::unmerged_cell(table, target.row, target.column).unwrap();
+                assert_eq!((table.common.locked, cell.cell_protect()), (table_locked, !table_locked), "{format:?}");
+                assert_eq!(super::super::fields::read_simple_cell_field(target, &cell.paragraphs[0]).unwrap().address, address);
+                let before = reopened.encode(format).unwrap();
+                assert!(reopened.cell_input_field(address).is_none(), "{format:?}: selection source");
+                assert_eq!(reopened.encode(format).unwrap(), before);
+            }
+        }
+    }
+
+    #[test]
     fn overlapping_root_table_cells_do_not_offer_a_field_selection() {
         use sha2::{Digest, Sha256};
         let source = include_bytes!("../../../../apps/editor-native/tests/fixtures/n016-overlapping-fields.hwpx");

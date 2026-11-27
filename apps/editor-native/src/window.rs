@@ -7602,7 +7602,9 @@ impl WindowState {
                         jueony_editor_native::macro_replay::ReplayError::MissingMatch => "원본에 찾을 문구가 없습니다.",
                         _ => "양식 변수와 원본 내용을 확인하세요.",
                     })?;
-                    if !confirm_form_copy(hwnd, &needle, &replacement)? {
+                    if !crate::model_dialog::confirm_template_copy(
+                        hwnd, definition.name(), &source_path, &needle, &replacement,
+                    )? {
                         return Ok(None);
                     }
                     check_source(&mut workspaces)?;

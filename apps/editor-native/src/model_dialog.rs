@@ -414,6 +414,33 @@ pub(crate) fn confirm_form_copy(owner: HWND, before: &str, after: &str) -> Resul
     confirm_text_change(owner, "업무 양식 사본 확인", before, after, &MACRO_EDIT_CONTROLS)
 }
 
+pub(crate) fn confirm_template_copy(
+    owner: HWND, definition: &str, source: &std::path::Path, before: &str, after: &str,
+) -> Result<bool, ModelDialogError> {
+    let mut controls = MACRO_EDIT_CONTROLS;
+    controls[1].text = "업무 정의, 원본 파일 및 찾을 문구";
+    let before = template_copy_heading(definition, &source.to_string_lossy(), before);
+    confirm_text_change(owner, "업무 양식 사본 확인", &before, after, &controls)
+}
+
+fn template_copy_heading(definition: &str, source: &str, before: &str) -> String {
+    let definition = display_single_line(definition);
+    let source = display_single_line(source);
+    format!("업무 정의: {definition}\r\n원본 파일: {source}\r\n\r\n{before}")
+}
+
+#[test]
+fn template_copy_heading_keeps_metadata_on_single_lines() {
+    assert_eq!(
+        template_copy_heading(
+            "SYN-N040-001\u{202e}\u{2028}v1",
+            "C:\\합성\u{2067}양식\u{2029}.hwpx",
+            "붙임 1\r\nPLACEHOLDER",
+        ),
+        "업무 정의: SYN-N040-001��v1\r\n원본 파일: C:\\합성�양식�.hwpx\r\n\r\n붙임 1\r\nPLACEHOLDER",
+    );
+}
+
 pub(crate) fn confirm_final_two_line_macro(
     owner: HWND, before: &str, after: &str,
 ) -> Result<bool, ModelDialogError> {
@@ -597,14 +624,18 @@ pub(crate) fn show_saved_document_comparison(
 }
 
 pub(crate) fn comparison_heading(name: &str, text: &str) -> String {
-    let name: String = name.chars().map(|ch| {
+    let name = display_single_line(name);
+    format!("{name}\r\n\r\n{text}")
+}
+
+fn display_single_line(text: &str) -> String {
+    text.chars().map(|ch| {
         if ch.is_control() || matches!(ch, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}') {
             '\u{fffd}'
         } else {
             ch
         }
-    }).collect();
-    format!("{name}\r\n\r\n{text}")
+    }).collect()
 }
 
 fn show_comparison(

@@ -94,7 +94,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
             } else if GetDlgItem(Some(popup), 108).is_ok() {
                 if let Some(inject) = BEFORE_SECTION_RECORD_APPROVAL.take() { inject(); }
                 let read = |id| {
-                    let mut text = [0; 256];
+                    let mut text = [0; 1024];
                     let len = GetDlgItemTextW(popup, id, &mut text) as usize;
                     String::from_utf16_lossy(&text[..len])
                 };
@@ -418,7 +418,13 @@ fn native_business_form_menu_saves_only_approved_new_paths() {
             assert_eq!(Sha256::digest(std::fs::read(&source).unwrap()), baseline);
             assert_eq!(window.state.preview.borrow().file_path(), Some(source.as_path()));
 
+            MASTER_REVIEW.take();
             run_menu(&window, Some(false), Some((target.clone(), true)));
+            let (before, after) = MASTER_REVIEW.take().expect("양식 사본 검토 내용을 읽어야 합니다");
+            assert!(before.contains(FORM_ID));
+            assert!(before.contains(&source.display().to_string()));
+            assert!(before.ends_with(UNFILLED));
+            assert_eq!(after, FILLED);
             assert!(!target.exists());
             run_menu(&window, Some(true), Some((target.clone(), true)));
             assert!(!target.exists());

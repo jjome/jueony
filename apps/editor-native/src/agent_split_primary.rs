@@ -76,6 +76,7 @@ impl SimpleCellTextTarget {
             }
         }
         let context = SplitPrimaryTarget::seal(editor, version, page, cell, format)?;
+        context.verify_writable_source()?;
         // Check the existing edit port on a disposable copy before exposing the excerpt.
         let bytes = editor.encode_document(version, format).map_err(|_| AgentEditError::PreflightSave)?;
         let mut copy = jueony_editor_native::open();
@@ -124,6 +125,7 @@ impl SimpleCellTextTarget {
             return Err(AgentEditError::ChangedContext);
         }
         self.context.verify(editor, version, page, Some(current.paragraph), format)?;
+        self.context.verify_writable_source()?;
         Ok(&self.original[self.range.bytes.clone()])
     }
 
@@ -202,6 +204,7 @@ impl SimpleCellTextReview {
             }
             Ok(())
         })?;
+        target.context.verify_writable_source()?;
         edit(editor, version)
     }
 }

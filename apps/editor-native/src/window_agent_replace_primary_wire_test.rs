@@ -680,19 +680,62 @@ fn native_openai_a032_simple_cell_menu() {
         }
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             let original = seed.encode_document(version, format).unwrap();
-            for scenario in ["deny-send", "extra", "decline", "apply"] {
+            for scenario in ["readonly", "deny-send", "extra", "decline", "readonly-late", "apply"] {
                 let path = scratch.path().join(format!("{scenario}.{ext}"));
                 std::fs::write(&path, &original).unwrap();
                 assert!(state.create_document_tab(owner, Some(path.clone())));
                 state.preview.borrow_mut().select_simple_cell_text_for_test(
                     CellTextPosition { paragraph: cell, byte: "앞🙂".len() }, "앞".len(),
                 );
-                if scenario == "deny-send" {
+                let permissions = std::fs::metadata(&path).unwrap().permissions();
+                let set_readonly = || {
+                    let mut readonly = permissions.clone();
+                    readonly.set_readonly(true);
+                    std::fs::set_permissions(&path, readonly).unwrap();
+                };
+                let tab = state.active_document_tab().unwrap().get();
+                let blocked = matches!(scenario, "readonly" | "readonly-late");
+                let snapshot = blocked.then(|| {
+                    let preview = state.preview.borrow();
+                    let (target, excerpt) = preview.capture_simple_cell_text(tab).unwrap();
+                    assert_eq!(excerpt, "🙂");
+                    (preview.document_version(), target, preview.serialize_for_page_approval_test(format))
+                });
+                let verify_blocked = || {
+                    let (before, target, bytes) = snapshot.as_ref().unwrap();
+                    {
+                        let preview = state.preview.borrow();
+                        assert_eq!(preview.document_version(), *before);
+                        assert!(preview.check_simple_cell_text(tab, target).is_ok());
+                    }
+                    menu(owner, MenuCommand::Undo);
+                    let preview = state.preview.borrow();
+                    assert_eq!(preview.document_version(), *before);
+                    let saved = preview.serialize_for_page_approval_test(format);
+                    assert_eq!(&saved, bytes);
+                    let mut reopened = jueony_editor_native::open();
+                    let saved = reopened.open_document(&saved).unwrap();
+                    assert_eq!(reopened.cell_paragraph(saved, cell), Ok("앞🙂뒤"));
+                    assert_eq!(reopened.cell_paragraph(saved, neighbor), Ok("별도 이웃"));
+                    assert_eq!(std::fs::read(&path).unwrap(), original);
+                };
+                if matches!(scenario, "deny-send" | "readonly") {
                     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
                     listener.set_nonblocking(true).unwrap();
                     let port = listener.local_addr().unwrap().port();
                     OPENAI_WIRE.set(Some(port));
-                    decline_network_review(owner, ProviderId::OpenAiResponses, MODEL, || menu(owner, MenuCommand::ModelSimpleCellText));
+                    if scenario == "readonly" {
+                        let timer = unsafe { SetTimer(Some(owner), 139, 25, Some(drive_release_request)) };
+                        assert_ne!(timer, 0);
+                        set_readonly();
+                        menu(owner, MenuCommand::ModelSimpleCellText);
+                        std::fs::set_permissions(&path, permissions.clone()).unwrap();
+                        unsafe { let _ = KillTimer(Some(owner), timer); }
+                        assert!(!state.model_session.has_request());
+                        verify_blocked();
+                    } else {
+                        decline_network_review(owner, ProviderId::OpenAiResponses, MODEL, || menu(owner, MenuCommand::ModelSimpleCellText));
+                    }
                     assert_eq!(OPENAI_WIRE.take(), Some(port));
                     assert!(listener.accept().is_err());
                     continue;
@@ -727,14 +770,23 @@ fn native_openai_a032_simple_cell_menu() {
                     assert!(!state.model_session.has_review());
                     continue;
                 }
-                REVIEW_ACTION.set(Some((scenario == "apply", Instant::now() + Duration::from_secs(5))));
+                let apply = matches!(scenario, "apply" | "readonly-late");
+                REVIEW_ACTION.set(Some((apply, Instant::now() + Duration::from_secs(5))));
                 let review = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
                 unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); let _ = KillTimer(Some(owner), review); }
                 assert!(REVIEW_ACTION.take().is_none());
                 assert!(OBSERVED.take().unwrap()[1].ends_with("🙂"));
                 let mut msg = MSG::default();
                 let queued = unsafe { PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
-                assert_eq!(queued, scenario == "apply");
+                assert_eq!(queued, apply);
+                if scenario == "readonly-late" {
+                    set_readonly();
+                    unsafe { DispatchMessageW(&msg); }
+                    std::fs::set_permissions(&path, permissions.clone()).unwrap();
+                    assert!(!state.model_session.has_review());
+                    verify_blocked();
+                    continue;
+                }
                 if queued {
                     unsafe { DispatchMessageW(&msg); }
                     let mut reopened = jueony_editor_native::open();

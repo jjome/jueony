@@ -283,8 +283,8 @@ fn representative(
         let _ = writeln!(text, "\n대표 표 셀 변경\n기준 {location} · {}\n비교 {location} · {}", excerpt(&cell.before), excerpt(&cell.after));
         targets[1] = Some(ComparisonSelection::FlatTableCell { change: 0 });
     }
-    let mut has_table_size_change = false;
-    if let Some(FlatTableComparison::Matched { table, row_heights, column_widths, .. }) = report.flat_table() {
+    let mut has_table_format_change = false;
+    if let Some(FlatTableComparison::Matched { table, row_heights, column_widths, cell_alignments, .. }) = report.flat_table() {
         for row in row_heights {
             let _ = writeln!(text, "\n표 행 높이 변경 · {} · {}행\n기준 {:.3} mm · 비교 {:.3} mm",
                 paragraph(table.anchor), row.row + 1,
@@ -295,9 +295,15 @@ fn representative(
                 paragraph(table.anchor), column.column + 1,
                 f64::from(column.before.0) * 25.4 / 7200.0, f64::from(column.after.0) * 25.4 / 7200.0);
         }
-        has_table_size_change = !row_heights.is_empty() || !column_widths.is_empty();
+        for cell in cell_alignments {
+            use crate::comparison_text::alignment_label;
+            let _ = writeln!(text, "\n표 셀 문단 정렬 변경 · {} · {}행 {}열\n기준 {} · 비교 {}",
+                paragraph(table.anchor), cell.address.row + 1, cell.address.column + 1,
+                alignment_label(cell.before), alignment_label(cell.after));
+        }
+        has_table_format_change = !row_heights.is_empty() || !column_widths.is_empty() || !cell_alignments.is_empty();
     }
-    if !has_table_size_change && targets == [None; 2] && report.hunks().iter().all(|hunk| hunk.kind == ParagraphChangeKind::Equal) {
+    if !has_table_format_change && targets == [None; 2] && report.hunks().iter().all(|hunk| hunk.kind == ParagraphChangeKind::Equal) {
         let _ = writeln!(text, "\n표시할 변경이 없습니다.");
     }
     if matches!(report.flat_table(), Some(FlatTableComparison::Unavailable | FlatTableComparison::TextBudgetExceeded(_))) {
@@ -311,6 +317,76 @@ mod tests {
     use super::*;
     use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, PageLength, ReplaceCellText, TextPosition, open,
         document_compare::{ComparedColumnWidth, compare_documents_with_flat_table}};
+
+    #[test]
+    fn saved_cell_alignment_is_reported_only_for_a_matching_flat_table() {
+        use jueony_editor_native::document_compare::ComparedCellAlignment;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut seed = open();
+        let blank = seed.create_document().unwrap();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let inserted = seed.insert_table_with_width(blank, TextPosition { paragraph, byte: 0 },
+            2, 2, PageLength(24000)).unwrap();
+        let cell = CellParagraph { table: inserted.table, row: 0, column: 0, paragraph: 0 };
+        let neighbor = CellParagraph { column: 1, ..cell };
+        let put = |editor: &mut jueony_editor_native::Jueony, version, paragraph, replacement| {
+            editor.replace_cell_text(ReplaceCellText {
+                version, range: CellTextRange { paragraph, bytes: 0..0 }, replacement,
+            }).unwrap().version
+        };
+        let baseline = put(&mut seed, inserted.version, cell, "장비비");
+        let baseline = put(&mut seed, baseline, neighbor, "예산");
+        let encode_both = |editor: &jueony_editor_native::Jueony, version| (
+            editor.encode_document(version, DocumentFormat::Hwp).unwrap(),
+            editor.encode_document(version, DocumentFormat::Hwpx).unwrap(),
+        );
+        let baseline = seed.set_cell_alignment(baseline, cell, ParagraphAlignment::Left).unwrap();
+        let (baseline_hwp, baseline_hwpx) = encode_both(&seed, baseline);
+        let changed = seed.set_cell_alignment(baseline, cell, ParagraphAlignment::Right).unwrap();
+        let (changed_hwp, changed_hwpx) = encode_both(&seed, changed);
+        let unrelated = put(&mut seed, changed, CellParagraph { row: 1, ..cell }, "다른 표");
+        let (unrelated_hwp, unrelated_hwpx) = encode_both(&seed, unrelated);
+        for (old_bytes, new_bytes, different_bytes, original_ext, revised_ext) in [
+            (&baseline_hwp, &changed_hwpx, &unrelated_hwpx, "hwp", "hwpx"),
+            (&baseline_hwpx, &changed_hwp, &unrelated_hwp, "hwpx", "hwp"),
+        ] {
+            let mut before = open();
+            let mut after = open();
+            let input = dir.path().join(format!("before-{original_ext}.{original_ext}"));
+            let output = dir.path().join(format!("after-{revised_ext}.{revised_ext}"));
+            std::fs::write(&input, old_bytes).unwrap();
+            std::fs::write(&output, new_bytes).unwrap();
+            let left = before.open_file(input.clone()).unwrap();
+            let right = after.open_file(output.clone()).unwrap();
+            let report = compare_documents_with_flat_table(&before, left, &after, right).unwrap();
+            let Some(FlatTableComparison::Matched { changes, row_heights, column_widths, cell_alignments, .. }) = report.flat_table()
+                else { panic!("{original_ext}/{revised_ext}: expected matched table") };
+            assert!(changes.is_empty() && row_heights.is_empty() && column_widths.is_empty());
+            assert_eq!(cell_alignments, &[ComparedCellAlignment {
+                address: cell, before: ParagraphAlignment::Left, after: ParagraphAlignment::Right,
+            }]);
+            let (old, new) = crate::comparison_text::comparison_text(&report);
+            assert!(old.contains("1행 1열 · 왼쪽 정렬") && new.contains("1행 1열 · 오른쪽 정렬"));
+            assert!(!old.contains("1행 2열 ·") && !new.contains("1행 2열 ·"));
+            let (summary, targets) = representative(&report, ["결재 제출본", "비교본"], false);
+            assert!(summary.contains("결재 제출본") && summary.contains("기준 왼쪽 · 비교 오른쪽"));
+            assert_eq!(targets, [None; 2]);
+            assert!(crate::comparison_text::comparison_targets(&report).is_empty());
+
+            assert_eq!(
+                compare_documents_with_flat_table(&before, left, &before, left).unwrap_err(),
+                jueony_editor_native::document_compare::DocumentCompareError::SameDocument,
+            );
+            let right = after.open_document(different_bytes).unwrap();
+            let different = compare_documents_with_flat_table(&before, left, &after, right).unwrap();
+            assert!(matches!(different.flat_table(), Some(FlatTableComparison::Matched { cell_alignments, changes, .. })
+                if cell_alignments.is_empty() && changes.len() == 1));
+            assert_eq!(crate::comparison_text::comparison_targets(&different)[0].0, ComparisonSelection::FlatTableCell { change: 0 });
+            assert_eq!(&std::fs::read(input).unwrap(), old_bytes);
+            assert_eq!(&std::fs::read(output).unwrap(), new_bytes);
+        }
+    }
 
     #[test]
     fn width_only_change_appears_in_comparison_and_named_summary() {

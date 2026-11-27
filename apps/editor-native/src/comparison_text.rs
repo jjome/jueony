@@ -87,19 +87,22 @@ pub(crate) fn comparison_text(comparison: &DocumentComparison) -> (String, Strin
     (before, after)
 }
 
-fn append_paragraph_alignment(before: &mut String, after: &mut String, changes: &[ParagraphAlignmentChange]) {
-    let label = |alignment| match alignment {
+pub(crate) fn alignment_label(alignment: ParagraphAlignment) -> &'static str {
+    match alignment {
         ParagraphAlignment::Justify => "양쪽",
         ParagraphAlignment::Left => "왼쪽",
         ParagraphAlignment::Right => "오른쪽",
         ParagraphAlignment::Center => "가운데",
         ParagraphAlignment::Distribute => "배분",
         ParagraphAlignment::Split => "나눔",
-    };
+    }
+}
+
+fn append_paragraph_alignment(before: &mut String, after: &mut String, changes: &[ParagraphAlignmentChange]) {
     append_format_rows(before, after, "\n\n본문 문단 정렬 변경\n", "\n이후 문단 정렬 변경은 표시 한도를 넘었습니다.",
         changes.iter().enumerate().map(|(index, change)| {
             let row = |at: jueony_editor_native::Paragraph, alignment| {
-                format!("{}. {}구역 {}문단 · {} 정렬\n", index + 1, at.section + 1, at.index + 1, label(alignment))
+                format!("{}. {}구역 {}문단 · {} 정렬\n", index + 1, at.section + 1, at.index + 1, alignment_label(alignment))
             };
             (row(change.before_address, change.before_alignment), row(change.after_address, change.after_alignment))
         }));
@@ -137,7 +140,7 @@ fn append_format_rows(
 }
 
 fn append_flat_table(before: &mut String, after: &mut String, comparison: &FlatTableComparison) {
-    let FlatTableComparison::Matched { table, changes, row_heights, column_widths } = comparison else {
+    let FlatTableComparison::Matched { table, changes, row_heights, column_widths, cell_alignments } = comparison else {
         let notice = match comparison {
             FlatTableComparison::TextBudgetExceeded(side) => format!("\n\n표 셀 비교 생략 · {side}의 본문과 표 셀 텍스트 합계가 512 KiB 한도를 넘었습니다."),
             _ => "\n\n표 셀 비교 생략 · 같은 주소와 크기의 일반 평면 표 한 개가 양쪽에 필요합니다.".into(),
@@ -197,6 +200,12 @@ fn append_flat_table(before: &mut String, after: &mut String, comparison: &FlatT
                 format!("{}열 · 저장 너비 {:.3} mm\n", column.column + 1, f64::from(width.0) * 25.4 / 7200.0)
             };
             (line(column.before), line(column.after))
+        }));
+    append_format_rows(before, after, "\n\n표 셀 문단 정렬 변경\n", "\n이후 셀 정렬 변경은 표시 한도를 넘었습니다.",
+        cell_alignments.iter().map(|cell| {
+            let line = |alignment| format!("{}행 {}열 · {} 정렬\n",
+                cell.address.row + 1, cell.address.column + 1, alignment_label(alignment));
+            (line(cell.before), line(cell.after))
         }));
 }
 

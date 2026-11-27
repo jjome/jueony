@@ -155,6 +155,7 @@ pub enum FlatTableComparison {
         changes: Vec<ComparedCell>,
         row_heights: Vec<ComparedRowHeight>,
         column_widths: Vec<ComparedColumnWidth>,
+        cell_alignments: Vec<ComparedCellAlignment>,
     },
 }
 
@@ -170,6 +171,13 @@ pub struct ComparedColumnWidth {
     pub column: u16,
     pub before: crate::PageLength,
     pub after: crate::PageLength,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ComparedCellAlignment {
+    pub address: CellParagraph,
+    pub before: ParagraphAlignment,
+    pub after: ParagraphAlignment,
 }
 
 impl DocumentComparison {
@@ -481,6 +489,7 @@ fn compare_flat_table(
     }
     let mut row_heights = Vec::new();
     let mut column_widths = Vec::new();
+    let mut cell_alignments = Vec::new();
     if compare_sizes {
         let read_sizes = |editor: &Jueony, version| {
             [(0, 0), (0, 1), (1, 0), (1, 1)].map(|(row, column)| {
@@ -513,8 +522,21 @@ fn compare_flat_table(
                 column_widths.push(ComparedColumnWidth { column: index as u16, before, after });
             }
         }
+        // Require identical cell content across the matched grid before comparing formatting.
+        if changes.is_empty() {
+            for (row, column) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                let address = CellParagraph { table, row, column, paragraph: 0 };
+                if let (Ok(before), Ok(after)) = (
+                    before_editor.cell_alignment(before.version, address),
+                    after_editor.cell_alignment(after.version, address),
+                ) && before != after
+                {
+                    cell_alignments.push(ComparedCellAlignment { address, before, after });
+                }
+            }
+        }
     }
-    Ok(Matched { table, changes, row_heights, column_widths })
+    Ok(Matched { table, changes, row_heights, column_widths, cell_alignments })
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]

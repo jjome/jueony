@@ -1286,6 +1286,94 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod n016_endnote_view_tests {
+    use super::*;
+    use jueony_editor_native::note_editing::{BodyNoteKind, ReplaceBodyNoteText};
+    use jueony_editor_native::workspaces::WorkspaceCommand;
+    use jueony_editor_native::{Paragraph, ReplaceText, TextRange};
+
+    #[test]
+    fn n016_direct_endnote_reopen_restores_reverse_selection_only_for_active_document() {
+        let root = tempfile::tempdir().unwrap();
+        let mut workspaces = WorkspaceStore::open(root.path()).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "미주 보기".into() }).unwrap();
+        let workspace = workspaces.state().active_workspace().unwrap();
+        let bind = |source: &Path| {
+            let store = ViewPreferencesStore::open_document(root.path(), workspace, source).unwrap();
+            let snapshot = store.load().unwrap();
+            DocumentViewBinding {
+                store, snapshot, source: source.to_owned(), canonical: source.canonicalize().unwrap(), workspace,
+            }
+        };
+
+        let mut writer = jueony_editor_native::open();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let marker = TextPosition { paragraph, byte: "가😀".len() };
+        let blank = writer.create_document().unwrap();
+        let body = writer.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "가😀나다",
+        }).unwrap();
+        let kind = BodyNoteKind::Endnote;
+        let note = writer.add_body_note(body, marker, kind).unwrap();
+        let end = writer.body_note_text(note.version, note.address).unwrap().len();
+        let written = writer.replace_body_note_text(ReplaceBodyNoteText {
+            version: note.version, address: note.address, bytes: end..end, replacement: "미😀끝",
+        }).unwrap();
+
+        for (extension, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
+            let original = root.path().join(format!("note.{extension}"));
+            let copy = root.path().join(format!("copy.{extension}"));
+            let bytes = writer.encode_document(written.version, format).unwrap();
+            std::fs::write(&original, &bytes).unwrap();
+            std::fs::write(&copy, &bytes).unwrap();
+
+            let fingerprint;
+            let owner;
+            let reverse;
+            {
+                let mut preview = Preview::new().unwrap();
+                preview.open_file(original.clone()).unwrap();
+                preview.return_from_story(marker);
+                let binding = bind(&original);
+                fingerprint = binding.story_fingerprint(&preview).unwrap();
+                let (version, address, text) = preview.body_note_for_edit(kind).unwrap().unwrap();
+                owner = address;
+                reverse = (text.find('😀').unwrap() + '😀'.len_utf8(), 0);
+                assert_eq!(preview.body_insertion().unwrap(), (version, marker));
+                let selection = preview.capture_body_note_view(fingerprint, version, owner, reverse).unwrap();
+                let snapshot = binding.store.load_body_note_view(kind).unwrap();
+                binding.store.save_body_note_view(kind, &snapshot, selection).unwrap();
+
+                preview.open_file(copy.clone()).unwrap();
+                preview.return_from_story(marker);
+                let (other_version, other_owner, _) = preview.body_note_for_edit(kind).unwrap().unwrap();
+                assert_ne!(other_version.document, version.document);
+                assert_eq!(other_owner, owner);
+                assert!(binding.story_fingerprint(&preview).is_none());
+                let other = bind(&copy);
+                let other_fingerprint = other.story_fingerprint(&preview).unwrap();
+                assert!(other.store.load_body_note_view(kind).unwrap().value().is_none());
+                assert_eq!(preview.restore_body_note_view(selection, other_fingerprint, other_version, other_owner), None);
+            }
+
+            let mut reopened = Preview::new().unwrap();
+            reopened.open_file(original.clone()).unwrap();
+            reopened.return_from_story(marker);
+            let binding = bind(&original);
+            let reopened_fingerprint = binding.story_fingerprint(&reopened).unwrap();
+            assert_eq!(reopened_fingerprint, fingerprint);
+            let (version, address, _) = reopened.body_note_for_edit(kind).unwrap().unwrap();
+            assert_eq!(address, owner);
+            let saved = binding.store.load_body_note_view(kind).unwrap().value().unwrap();
+            assert_eq!(reopened.restore_body_note_view(saved, reopened_fingerprint, version, address), Some(reverse));
+            assert_eq!(reopened.body_insertion().unwrap(), (version, marker));
+            assert_eq!(std::fs::read(original).unwrap(), bytes);
+            assert_eq!(std::fs::read(copy).unwrap(), bytes);
+        }
+    }
+}
+
 impl DocumentViewBinding {
     fn story_fingerprint(&self, preview: &Preview) -> Option<jueony_editor_native::view_preferences::CellDocumentFingerprint> {
         if preview.has_unsaved_changes() || preview.file_path() != Some(self.source.as_path()) {

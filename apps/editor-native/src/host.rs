@@ -530,7 +530,7 @@ impl Host {
         Ok((read.plain_text(), fragments.into_iter().map(crate::adapters::app_search_fragment).collect()))
     }
 
-    pub(crate) fn comparison_source_table(&self, version: DocumentVersion, max_cells: usize) -> Result<Option<rhwp_wrap::ComparisonSourceTable<'_>>, DocumentError> {
+    pub(crate) fn comparison_source_table(&self, version: DocumentVersion, max_cells: usize) -> Result<Option<crate::model::ComparisonSourceTable<'_>>, DocumentError> {
         Ok(self.editing.comparison_source_table(self.current_document(version)?, max_cells))
     }
 

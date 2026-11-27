@@ -563,7 +563,7 @@ impl Jueony {
         self.host.set_paragraph_numbering(version, paragraph, numbering)
     }
 
-    pub(crate) fn comparison_source_table(&self, version: DocumentVersion, max_cells: usize) -> Result<Option<rhwp_wrap::ComparisonSourceTable<'_>>, DocumentError> {
+    pub(crate) fn comparison_source_table(&self, version: DocumentVersion, max_cells: usize) -> Result<Option<crate::model::ComparisonSourceTable<'_>>, DocumentError> {
         self.host.comparison_source_table(version, max_cells)
     }
 

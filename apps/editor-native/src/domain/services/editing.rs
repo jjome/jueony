@@ -512,7 +512,7 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.paragraph(&document.document, paragraph)
     }
 
-    pub(crate) fn comparison_source_table<'a>(&self, document: &'a EngineDocument<E>, max_cells: usize) -> Option<rhwp_wrap::ComparisonSourceTable<'a>> {
+    pub(crate) fn comparison_source_table<'a>(&self, document: &'a EngineDocument<E>, max_cells: usize) -> Option<crate::model::ComparisonSourceTable<'a>> {
         self.engine.comparison_source_table(&document.document, max_cells)
     }
 

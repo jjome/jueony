@@ -278,6 +278,18 @@ pub struct TableAddress {
     pub control: usize,
 }
 
+pub(crate) struct ComparisonSourceTable<'a> {
+    pub address: TableAddress,
+    pub dimensions: (u16, u16),
+    pub cells: Vec<ComparisonSourceCell<'a>>,
+}
+
+pub(crate) struct ComparisonSourceCell<'a> {
+    pub start: (u16, u16),
+    pub span: (u16, u16),
+    pub paragraphs: Vec<&'a str>,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TableDimensions {
     pub rows: u16,

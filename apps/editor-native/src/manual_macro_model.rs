@@ -241,7 +241,7 @@ impl PreparedManualRequest {
             ManualTarget::Table(cell) if matches!(self.plan.steps[0], Step::EnableTableHeadingRepeat { .. }) => {
                 let table = editor.comparison_source_table(current.version, 256)
                     .map_err(|error| ManualModelError::Replay(ReplayError::Recipe(document_error(error))))?
-                    .filter(|table| table.address == crate::adapters::engine_table(cell.table))
+                    .filter(|table| table.address == cell.table)
                     .ok_or(ManualModelError::ChangedContext)?;
                 let [before, _] = self.recipe.preview_recorded_table_heading_repeat(editor, current.version, *cell)
                     .map_err(ManualModelError::Replay)?.review();
@@ -748,7 +748,7 @@ fn review_flat_cell(recipe: &DocumentMacro, editor: &Jueony, context: &ManualCon
         return Err(ManualModelError::InvalidPlan);
     }
     let table = editor.comparison_source_table(context.version, 256).map_err(failure)?
-        .filter(|table| table.address == crate::adapters::engine_table(cell.table))
+        .filter(|table| table.address == cell.table)
         .ok_or(ManualModelError::ChangedContext)?;
     if table.cells.iter().any(|entry| entry.span != (1, 1) || entry.paragraphs.len() != 1) {
         return Err(ManualModelError::ChangedContext);

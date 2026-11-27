@@ -912,8 +912,19 @@ impl DocumentEngine for RhwpWrap {
         Ok(position.map(|at| CellTextPosition { paragraph: app_cell(at.paragraph), byte: at.byte }))
     }
 
-    fn comparison_source_table<'a>(&self, document: &'a Document, max_cells: usize) -> Option<rhwp_wrap::ComparisonSourceTable<'a>> {
-        document.comparison_source_table(max_cells)
+    fn comparison_source_table<'a>(&self, document: &'a Document, max_cells: usize) -> Option<crate::model::ComparisonSourceTable<'a>> {
+        use crate::model::{ComparisonSourceCell, ComparisonSourceTable};
+
+        let source = document.comparison_source_table(max_cells)?;
+        Some(ComparisonSourceTable {
+            address: app_table(source.address),
+            dimensions: source.dimensions,
+            cells: source.cells.into_iter().map(|cell| ComparisonSourceCell {
+                start: cell.start,
+                span: cell.span,
+                paragraphs: cell.paragraphs,
+            }).collect(),
+        })
     }
 
     fn source_locations<'a>(&self, document: &'a Document) -> impl Iterator<Item = DocumentSourceLocation> + 'a {

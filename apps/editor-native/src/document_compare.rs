@@ -611,13 +611,13 @@ fn compare_flat_table(
     let right = after_editor.comparison_source_table(after.version, MAX_BODY_PARAGRAPHS)
         .map_err(|error| DocumentCompareError::Unreadable { side: ComparisonSide::After, error })?;
     let (Some(left), Some(right)) = (left, right) else { return Ok(Unavailable) };
-    let shape = |cell: &rhwp_wrap::ComparisonSourceCell<'_>| (cell.start, cell.span, cell.paragraphs.len());
+    let shape = |cell: &crate::model::ComparisonSourceCell<'_>| (cell.start, cell.span, cell.paragraphs.len());
     if left.address != right.address || left.dimensions != right.dimensions
         || !left.cells.iter().map(shape).eq(right.cells.iter().map(shape))
     {
         return Ok(Unavailable);
     }
-    let table = crate::adapters::app_table(left.address);
+    let table = left.address;
     let compare_sizes = left.dimensions == (2, 2) && left.cells.len() == 4
         && left.cells.iter().all(|cell| cell.span == (1, 1));
     let mut remaining = [before.remaining_text_bytes, after.remaining_text_bytes];

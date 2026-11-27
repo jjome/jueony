@@ -424,7 +424,7 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
-    fn comparison_source_table<'a>(&self, _document: &'a Self::Document, _max_cells: usize) -> Option<rhwp_wrap::ComparisonSourceTable<'a>> {
+    fn comparison_source_table<'a>(&self, _document: &'a Self::Document, _max_cells: usize) -> Option<crate::model::ComparisonSourceTable<'a>> {
         None
     }
 

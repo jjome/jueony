@@ -517,9 +517,19 @@ fn n038_table_delete_model_replays_only_the_approved_slot() {
 #[test]
 #[ignore = "requires an isolated Win32 desktop and localhost WinHTTP"]
 fn n038_model_table_save_ui_publishes_edit_and_recording_together() {
+    exercise_model_table_save_ui::<false>();
+}
+
+#[test]
+#[ignore = "requires an isolated Win32 desktop and localhost WinHTTP"]
+fn n038_model_left_column_ui_replays_and_preserves_original_cell() {
+    exercise_model_table_save_ui::<true>();
+}
+
+fn exercise_model_table_save_ui<const LEFT_ONLY: bool>() {
     use crate::window::window_form_copy_test::{run_macro_steps, set_macro_test_input};
     use super::window_institution_policy_test::set_institutional_policy_fixture;
-    use jueony_editor_native::{CellParagraph, PageLength, TextPosition, macro_replay::{SimpleTableColumnRecipe, SimpleTableRowRecipe}};
+    use jueony_editor_native::{CellParagraph, CellTextRange, PageLength, ReplaceCellText, TextPosition, macro_replay::{SimpleTableColumnRecipe, SimpleTableRowRecipe}};
     on_test_desktop("N038TableSave", |desktop| {
         windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
         assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut c_void)) }.as_bool());
@@ -556,8 +566,16 @@ fn n038_model_table_save_ui_publishes_edit_and_recording_together() {
         let version = editor.replace_text(ReplaceText {
             version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: original,
         }).unwrap();
-        let seed = editor.insert_table_with_width(version, TextPosition { paragraph, byte: 0 }, 2, 2, PageLength(18000)).unwrap().version;
-        for by_row in [true, false] {
+        let mut seed = editor.insert_table_with_width(version, TextPosition { paragraph, byte: 0 }, 2, 2, PageLength(18000)).unwrap().version;
+        let marker = "선택 원문";
+        if LEFT_ONLY {
+            let table = editor.page_layout(seed, 0..1).unwrap().pages[0].table_cells[0].table;
+            let cell = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+            seed = editor.replace_cell_text(ReplaceCellText {
+                version: seed, range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement: marker,
+            }).unwrap().version;
+        }
+        for &by_row in if LEFT_ONLY { &[false][..] } else { &[true, false][..] } {
             let plan = if by_row { r#"{"steps":[{"command":"insert_empty_row","slot":1}]}"# }
                 else { r#"{"steps":[{"command":"insert_empty_column","slot":1}]}"# };
             for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
@@ -578,7 +596,9 @@ fn n038_model_table_save_ui_publishes_edit_and_recording_together() {
                     SimpleTableRowRecipe::capture(&editor, original_version, table, 1, format).unwrap().approve()
                         .apply_with_publication(&mut editor, original_version, table, format, |recipe| store.insert_recording(workspace, name, recipe)).unwrap().unwrap();
                 } else {
-                    SimpleTableColumnRecipe::capture(&editor, original_version, cell, format).unwrap().approve()
+                    let review = if LEFT_ONLY { SimpleTableColumnRecipe::capture_left(&editor, original_version, cell, format) }
+                        else { SimpleTableColumnRecipe::capture(&editor, original_version, cell, format) };
+                    review.unwrap().approve()
                         .apply_with_publication(&mut editor, original_version, cell, format, |recipe| store.insert_recording(workspace, name, recipe)).unwrap().unwrap();
                 }
                 crate::window::window_tabs_test::click_table_cell(&window, 0, 0, false);
@@ -592,7 +612,9 @@ fn n038_model_table_save_ui_publishes_edit_and_recording_together() {
                 }
                 let publish_gate = macro_path.join(format!("macro-definitions-{}.recordings.lock", workspace.get()));
                 let held = std::rc::Rc::new(RefCell::new(None));
-                for case in ["decline-send", "decline-edit", "publish-failure", "apply"] {
+                let mut cases = vec!["decline-send", "decline-edit", "publish-failure", "apply"];
+                if LEFT_ONLY { cases.insert(1, "wrong-plan"); }
+                for case in cases {
                     set_macro_test_input(Some(saved_name));
                     let launch = || {
                         let mut steps = VecDeque::from([
@@ -616,7 +638,9 @@ fn n038_model_table_save_ui_publishes_edit_and_recording_together() {
                         assert_eq!(OPENAI_WIRE.take(), Some(port));
                         assert!(matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
                     } else {
-                        let response = if case == "wrong-plan" { plan.replace("slot\":1", "slot\":2") } else { plan.into() };
+                        let response: String = if case == "wrong-plan" {
+                            r#"{"steps":[{"command":"insert_empty_column","slot":1,"direction":"right"}]}"#.into()
+                        } else { plan.into() };
                         let response = json!({"status":"completed","output":[{"type":"message","role":"assistant","status":"completed",
                             "content":[{"type":"output_text","text":response}]}]});
                         let (release, gate) = mpsc::channel();
@@ -630,6 +654,7 @@ fn n038_model_table_save_ui_publishes_edit_and_recording_together() {
                         assert!(!request.to_string().contains(name));
                         assert!(!request.to_string().contains(saved_name));
                         assert!(!request.to_string().contains(original));
+                        if LEFT_ONLY { assert!(!request.to_string().contains(marker)); }
                         assert!(!request.to_string().contains("private-source"));
                         release.send(()).unwrap();
                         server.join().unwrap();
@@ -651,12 +676,20 @@ fn n038_model_table_save_ui_publishes_edit_and_recording_together() {
                     }
                     unsafe { let _ = KillTimer(Some(owner), timer); }
                     assert!(!state.model_session.has_request(), "{ext}/{case}");
-                    assert_eq!(EDIT_REVIEWS.get(), usize::from(case != "decline-send"), "{ext}/{case}");
+                    assert_eq!(EDIT_REVIEWS.get(), usize::from(!matches!(case, "decline-send" | "wrong-plan")), "{ext}/{case}");
                     assert_eq!(revision().revision, before.revision + u64::from(case == "apply"), "{ext}/{case}");
                     assert_eq!(std::fs::read(&input).unwrap(), original_bytes);
                     assert_eq!(store.load_recording(workspace, saved_name).unwrap().is_some(), case == "apply");
                 }
 
+                if LEFT_ONLY {
+                    use jueony_editor_native::macro_replay::manual_model::ManualTarget;
+                    let active = state.preview.borrow().manual_model_context(
+                        workspace, initial_tab.get(), crate::preview::ManualTargetKind::Table,
+                    ).unwrap();
+                    assert_eq!(active.target, ManualTarget::Table(CellParagraph { column: 1, ..cell }));
+                    assert_eq!(store.load_recording(workspace, saved_name).unwrap(), store.load_recording(workspace, name).unwrap());
+                }
                 let saved = scratch.path().join(format!("approved-{by_row}.{ext}"));
                 state.preview.borrow_mut().save_new_file(saved.clone()).unwrap();
                 let saved_version = editor.open_file(saved).unwrap();
@@ -664,8 +697,16 @@ fn n038_model_table_save_ui_publishes_edit_and_recording_together() {
                 let cells = &reopened.pages[0].table_cells;
                 assert_eq!(cells.len(), 6);
                 assert!(cells.iter().any(|cell| if by_row { cell.row == 2 } else { cell.column == 2 }));
+                if LEFT_ONLY {
+                    let cell = CellParagraph { table: cells[0].table, ..cell };
+                    assert_eq!(editor.cell_paragraph(saved_version, cell), Ok(""));
+                    assert_eq!(editor.cell_paragraph(saved_version, CellParagraph { column: 1, ..cell }), Ok(marker));
+                }
                 menu(owner, MenuCommand::Undo);
                 let undone = revision();
+                if LEFT_ONLY {
+                    assert_eq!(state.preview.borrow().page_with_version().unwrap().1.table_cells.len(), 4);
+                }
                 menu(owner, MenuCommand::Undo);
                 assert_eq!(revision(), undone);
                 set_macro_test_input(None);

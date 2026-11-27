@@ -1,21 +1,27 @@
 #![cfg(windows)]
 use jueony_editor_native::{
     CellParagraph, CellTextRange, DocumentError, DocumentFormat, PageLength, Paragraph, ReplaceCellText, TextPosition,
-    macro_replay::SimpleTableColumnRecipe, macro_store::MacroStore,
+    macro_replay::{SimpleTableColumnRecipe, manual_model::{ManualContext, ManualTarget, PreparedManualRequest}},
+    macro_store::MacroStore,
     workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore},
 };
 
 #[test]
 fn column_publication_rollback_preserves_grid_text_and_undo() {
-    exercise_column_publication(false);
+    exercise_column_publication(false, false);
 }
 
 #[test]
 fn left_column_recording_replays_and_preserves_legacy_shape() {
-    exercise_column_publication(true);
+    exercise_column_publication(true, false);
 }
 
-fn exercise_column_publication(left: bool) {
+#[test]
+fn masked_left_column_replay_keeps_direction_and_publication_local() {
+    exercise_column_publication(true, true);
+}
+
+fn exercise_column_publication(left: bool, masked: bool) {
     let scratch = tempfile::tempdir().unwrap();
     let store = MacroStore::open(scratch.path()).unwrap();
     let WorkspaceChange::WorkspaceCreated(workspace) = WorkspaceStore::open(scratch.path()).unwrap()
@@ -76,17 +82,43 @@ fn exercise_column_publication(left: bool) {
             saved_recipe.preview_simple_table_column(&editor, target, source, format)
         }.unwrap();
         assert_eq!(review.review().1, if left { 0 } else { 1 });
-        let replay = review.approve().apply(&mut editor, target, source, format).unwrap();
-        assert_eq!(replay.version.revision, target.revision + 1);
-        assert_eq!((replay.dimensions.rows, replay.dimensions.columns), (2, 3));
+        let expected_dimensions = review.review().2;
+        let applied = if masked {
+            let context = ManualContext { workspace, tab: 1, version: target, format, target: ManualTarget::Table(source) };
+            let prepare = |editor: &_| PreparedManualRequest::prepare(&store, ext, editor, context.clone())
+                .unwrap().approve_transmission();
+            let wire = prepare(&editor).wire_plan(&store, &editor, &context).unwrap();
+            assert_eq!(wire, r#"{"steps":[{"command":"insert_empty_column","slot":1}]}"#);
+            assert!(prepare(&editor).accept_response(
+                r#"{"steps":[{"command":"insert_empty_column","slot":1,"direction":"right"}]}"#,
+                &store, &editor, &context,
+            ).is_err());
+            let wrong = ManualContext { target: ManualTarget::Table(right), ..context.clone() };
+            assert!(prepare(&editor).accept_response(&wire, &store, &editor, &wrong).is_err());
+            let review = prepare(&editor).accept_response(&wire, &store, &editor, &context).unwrap();
+            assert!(review.local_review(&editor).unwrap().1.contains("왼쪽 삽입"));
+            assert_eq!(editor.encode_document(target, format).unwrap(), bytes);
+            let approved = review.approve();
+            assert!(approved.inserts_left_table_column());
+            assert!(approved.apply_and_save_as(&store, &mut editor, &context, "unapproved").is_err());
+            assert_eq!(editor.undo(target), Err(DocumentError::HistoryUnavailable));
+            prepare(&editor).accept_response(&wire, &store, &editor, &context).unwrap()
+                .approve().apply(&store, &mut editor, &context).unwrap()
+        } else {
+            let replay = review.approve().apply(&mut editor, target, source, format).unwrap();
+            assert_eq!(replay.dimensions, expected_dimensions);
+            replay.version
+        };
+        assert_eq!(applied.revision, target.revision + 1);
+        assert_eq!((expected_dimensions.rows, expected_dimensions.columns), (2, 3));
         let output = scratch.path().join(format!("approved.{ext}"));
-        editor.save_new_file(replay.version, output.clone()).unwrap();
+        editor.save_new_file(applied, output.clone()).unwrap();
         let saved = editor.open_file(output).unwrap();
         let (original_cell, blank_cell) = if left { (right, source) } else { (source, right) };
         assert_eq!(editor.cell_paragraph(saved, original_cell), Ok("선택 셀"));
         assert_eq!(editor.cell_paragraph(saved, blank_cell), Ok(""));
         assert_eq!(editor.cell_paragraph(saved, CellParagraph { column: 2, ..right }), Ok("원문🙂"));
-        let restored = editor.undo(replay.version).unwrap();
+        let restored = editor.undo(applied).unwrap();
         assert_eq!(editor.encode_document(restored, format).unwrap(), bytes);
         assert_eq!(editor.undo(restored), Err(DocumentError::HistoryUnavailable));
         assert_eq!(std::fs::read(twin).unwrap(), original);

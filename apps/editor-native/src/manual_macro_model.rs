@@ -116,7 +116,7 @@ impl PreparedManualRequest {
     ) -> Result<Self, ManualModelError> {
         let recipe = store.load_recording(context.workspace, name).map_err(ManualModelError::Store)?
             .ok_or(ManualModelError::ChangedContext)?;
-        if recipe.manual_exchange_label().is_none() && !matches!(recipe.commands.as_slice(), [Command::InsertSimpleTableRow(_) | Command::InsertSimpleTableColumn(_) | Command::DeleteEmptyTableRow(_) | Command::DeleteEmptyTableColumn(_) | Command::ReplaceCellParagraph(_) | Command::SetCellBold(_) | Command::SetTableRowBreak(_) | Command::EnableTableHeadingRepeat(_) | Command::ResizeInlinePng(_) | Command::ResizeRectangleAxis(_) | Command::SetSectionPageSetup(_) | Command::SetSectionBackground(_) | Command::SetMasterPosition(_) | Command::SetSectionTabs(_) | Command::SetSectionLineNumbers(_) | Command::SetSectionColumns(_) | Command::ReplaceMasterLine(_) | Command::DeleteMasterLine(_)]) {
+        if recipe.manual_exchange_label().is_none() && !matches!(recipe.commands.as_slice(), [Command::InsertSimpleTableRow(_) | Command::InsertSimpleTableColumn(_) | Command::InsertLeftTableColumn(_) | Command::DeleteEmptyTableRow(_) | Command::DeleteEmptyTableColumn(_) | Command::ReplaceCellParagraph(_) | Command::SetCellBold(_) | Command::SetTableRowBreak(_) | Command::EnableTableHeadingRepeat(_) | Command::ResizeInlinePng(_) | Command::ResizeRectangleAxis(_) | Command::SetSectionPageSetup(_) | Command::SetSectionBackground(_) | Command::SetMasterPosition(_) | Command::SetSectionTabs(_) | Command::SetSectionLineNumbers(_) | Command::SetSectionColumns(_) | Command::ReplaceMasterLine(_) | Command::DeleteMasterLine(_)]) {
             return Err(ManualModelError::InvalidPlan);
         }
         let slot = 1;
@@ -126,7 +126,7 @@ impl PreparedManualRequest {
             [Command::Replace { replacement, .. }] if replacement.is_empty() => Step::Delete { slot },
             [Command::Replace { .. }] => Step::Replace { slot },
             [Command::InsertSimpleTableRow(_)] => Step::InsertEmptyRow { slot },
-            [Command::InsertSimpleTableColumn(_)] => Step::InsertEmptyColumn { slot },
+            [Command::InsertSimpleTableColumn(_) | Command::InsertLeftTableColumn(_)] => Step::InsertEmptyColumn { slot },
             [Command::DeleteEmptyTableRow(_)] => Step::DeleteEmptyRow { slot },
             [Command::DeleteEmptyTableColumn(_)] => Step::DeleteEmptyColumn { slot },
             [Command::ReplaceCellParagraph(_)] => Step::ReplaceCell { slot },
@@ -327,6 +327,16 @@ impl PreparedManualRequest {
         }
     }
 
+    fn preview_fixed_column_insertion(
+        &self, editor: &Jueony, context: &ManualContext, cell: CellParagraph,
+    ) -> Result<SimpleTableColumnReview, ReplayError> {
+        if self.recipe.is_left_table_column_recording() {
+            self.recipe.preview_insert_left_table_column(editor, context.version, cell, context.format)
+        } else {
+            self.recipe.preview_simple_table_column(editor, context.version, cell, context.format)
+        }
+    }
+
     fn table_review(&self, editor: &Jueony, context: &ManualContext, cell: CellParagraph)
         -> Result<(u16, crate::TableDimensions, bool, bool), ManualModelError>
     {
@@ -341,7 +351,7 @@ impl PreparedManualRequest {
                 Ok((row, dims, true, false))
             }
             Step::InsertEmptyColumn { .. } => {
-                let (_, column, dims) = self.recipe.preview_simple_table_column(editor, context.version, cell, context.format)
+                let (_, column, dims) = self.preview_fixed_column_insertion(editor, context, cell)
                     .map_err(ManualModelError::Replay)?.review();
                 Ok((column, dims, false, false))
             }
@@ -538,7 +548,9 @@ impl ManualReplayReview {
             let address = format!("구역 {} · 문단 {} · 표 {} · {}행 {}열", cell.table.anchor.section + 1,
                 cell.table.anchor.index + 1, cell.table.control + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1);
             let axis = if row { "행" } else { "열" };
-            let action = if delete { "삭제" } else { "삽입" };
+            let action = if delete { "삭제" }
+                else if self.0.recipe.is_left_table_column_recording() { "왼쪽 삽입" }
+                else { "삽입" };
             let prior = |count: u16, changed: bool| if delete { count + u16::from(changed) } else { count - u16::from(changed) };
             let (rows, columns) = (prior(dims.rows, row), prior(dims.columns, !row));
             return Ok((format!("{address}\n{rows}행 × {columns}열"), format!("{address}\n{}{axis} 위치에 빈 {axis} {action} · {}행 × {}열",
@@ -559,6 +571,10 @@ impl ManualReplayReview {
 }
 
 impl ApprovedManualReplay {
+    pub fn inserts_left_table_column(&self) -> bool {
+        self.0.recipe.is_left_table_column_recording()
+    }
+
     /// Publish a separately requested recording in the same edit transaction.
     /// Normal AI replay uses apply and does not write a new recording.
     pub fn apply_and_save_as(
@@ -619,7 +635,7 @@ impl ApprovedManualReplay {
         let result = match self.0.plan.steps[0] {
             Step::InsertEmptyRow { .. } => self.0.recipe.preview_simple_table_row(editor, version, cell.table, current.format)
                 .and_then(|review| review.approve().apply_with_publication(editor, version, cell.table, current.format, publish)),
-            Step::InsertEmptyColumn { .. } => self.0.recipe.preview_simple_table_column(editor, version, cell, current.format)
+            Step::InsertEmptyColumn { .. } => self.0.preview_fixed_column_insertion(editor, current, cell)
                 .and_then(|review| review.approve().apply_with_publication(editor, version, cell, current.format, publish)),
             Step::DeleteEmptyRow { .. } => self.0.recipe.preview_empty_table_row_delete(editor, version, cell, current.format)
                 .and_then(|review| review.approve().apply_with_publication(editor, version, cell, current.format, publish)),
@@ -651,7 +667,7 @@ impl ApprovedManualReplay {
                 Step::InsertEmptyRow { .. } => self.0.recipe.preview_simple_table_row(editor, version, cell.table, current.format)
                     .and_then(|review| review.approve().apply(editor, version, cell.table, current.format))
                     .map(|(receipt, _)| receipt.version).map_err(ManualModelError::Replay),
-                Step::InsertEmptyColumn { .. } => self.0.recipe.preview_simple_table_column(editor, version, *cell, current.format)
+                Step::InsertEmptyColumn { .. } => self.0.preview_fixed_column_insertion(editor, current, *cell)
                     .and_then(|review| review.approve().apply(editor, version, *cell, current.format))
                     .map(|receipt| receipt.version).map_err(ManualModelError::Replay),
                 Step::DeleteEmptyRow { .. } => self.0.recipe.preview_empty_table_row_delete(editor, version, *cell, current.format)

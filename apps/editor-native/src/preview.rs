@@ -4528,6 +4528,7 @@ impl Preview {
     }
 
     pub(crate) fn apply_manual_model(&mut self, approved: ApprovedManualReplay, store: &ManualMacroStore, current: &ManualContext, save_as: Option<&str>) -> Result<(), ManualModelError> {
+        let inserts_left_column = approved.inserts_left_table_column();
         let version = match save_as {
             Some(name) => approved.apply_and_save_as(store, &mut self.editor, current, name)?,
             None => approved.apply(store, &mut self.editor, current)?,
@@ -4547,7 +4548,10 @@ impl Preview {
                 self.clear_rectangle_focus();
             }
             ManualTarget::Table(cell) => {
-                let caret = self.cell_focus.map(|focus| focus.caret).unwrap_or(CellTextPosition { paragraph: *cell, byte: 0 });
+                let mut caret = self.cell_focus.map(|focus| focus.caret).unwrap_or(CellTextPosition { paragraph: *cell, byte: 0 });
+                if inserts_left_column {
+                    caret.paragraph.column += 1;
+                }
                 self.finish_table_structure(version, caret, "승인한 표 기록을 재생했습니다.");
             }
         }

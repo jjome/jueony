@@ -12,6 +12,9 @@ use sha2::{Digest, Sha256};
 
 #[path = "agent_bookmark.rs"]
 mod agent_bookmark;
+#[cfg(test)]
+#[path = "agent_empty_section_test.rs"]
+mod agent_empty_section_test;
 pub(crate) use agent_bookmark::{AddBookmarkCall, ApprovedBookmarkReview, BookmarkReview, BookmarkTarget, RenameBookmarkCall, RenameBookmarkTarget};
 pub(crate) use agent_bookmark::{ApprovedDeleteBookmarkReview, DeleteBookmarkCall, DeleteBookmarkReview, DeleteBookmarkTarget};
 #[path = "agent_split_primary.rs"]

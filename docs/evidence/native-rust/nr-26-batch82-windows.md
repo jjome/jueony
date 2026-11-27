@@ -23,3 +23,9 @@
 | 최초 A009 단위 실패 stderr | `b0ff216a20e9d81cb3aec03ea80fbcd3c818782b9debfd64088618f34063d9c9` |
 | 일반 전체 타입 로그 | `1e2b512c8fd7317764130655672a44f24385be80b970c4f0cb8fb4357286ec24` |
 | 격리 전체 타입 로그 | `4fe722157f569232c349f45aa3aa73432fea20bc3ba2dd454fcc45e53b5ad773` |
+
+## A009 일반 앱 후속
+
+같은 동결 소스의 일반 앱 `--bin jueony-editor-native`를 Windows GNU release offline/locked/jobs 1로 링크해 종료 0이었다. Cargo의 `fresh=false`, 빈 기능 목록, 82차 `product/apps/editor-native/src/main.rs` 경로를 대조했다. `agent_review::style_rename_tests::a009_synthetic_style_rename_approval_readback` 비GUI 구성을 `--exact`로 1건 실행해 종료 0과 빈 stderr를 확인했다. 최초 격리 실행 결과는 6/7이다. 격리 WinHTTP 통과와 일반 앱 승인·재읽기 통과에 근거해 문단 스타일 소유자 `803e537f8`을 로컬 `main`에 반영했다. 제품·래퍼 트리가 동결 소스와 일치한다.
+
+일반 EXE SHA-256 `8d55d8f9e746aa3150fb2b1fa36e4e6ec4fd1f61431e74923a95dd88563f89db`, `style-ordinary/result.json` SHA-256 `a043b1b28af0517c352be047ff7d0c4fc32efba2ea95615def0cdd25e2695cd4`. 최초 실행기·로그·격리 EXE를 포함한 기존 64개 파일의 SHA-256은 후속 전후 일치했다. 루트 보관본은 최초와 후속을 포함해 84개다.

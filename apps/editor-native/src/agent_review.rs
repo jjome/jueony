@@ -1556,6 +1556,22 @@ mod tests {
 
             let recovery = DraftRecovery::open(scratch.path()).unwrap();
             let id = recovery.publish(None, &DraftSnapshot::capture(&original, before, format).unwrap()).unwrap();
+            assert_eq!(fs::read(&source).unwrap(), bytes);
+            let parked = scratch.path().join(format!("parked.{extension}"));
+            fs::rename(&source, &parked).unwrap();
+            let replacement_text = "외부에서 교체한 문서";
+            let (external, external_version) = reopened_fixture(format, replacement_text);
+            let replacement = external.encode_document(external_version, format).unwrap();
+            assert_ne!(replacement, bytes);
+            fs::write(&source, &replacement).unwrap();
+            let mut replaced_editor = open();
+            let replaced = replaced_editor.open_file(source.clone()).unwrap();
+            assert_ne!(replaced_editor.view_source(replaced).unwrap(), binding);
+            assert_eq!(approval().apply(&mut replaced_editor, replaced, &ranges), Err(AgentEditError::StaleDocument));
+            assert_eq!(replaced_editor.undo(replaced), Err(DocumentError::HistoryUnavailable));
+            assert_eq!(replaced_editor.redo(replaced), Err(DocumentError::HistoryUnavailable));
+            assert_eq!(replaced_editor.paragraph(replaced, BODY), Ok(replacement_text));
+
             let snapshot = recovery.read(&id).unwrap().unwrap();
             let mut restored_editor = open();
             let restored = snapshot.restore(&mut restored_editor).unwrap();
@@ -1566,7 +1582,8 @@ mod tests {
             assert_eq!(restored_editor.undo(restored), Err(DocumentError::HistoryUnavailable));
             assert_eq!(restored_editor.redo(restored), Err(DocumentError::HistoryUnavailable));
             assert_eq!(restored_editor.paragraph(restored, BODY), Ok(BODY_TEXT));
-            assert_eq!(fs::read(&source).unwrap(), bytes);
+            assert_eq!(fs::read(&source).unwrap(), replacement);
+            assert_eq!(fs::read(&parked).unwrap(), bytes);
         }
     }
 

@@ -1590,6 +1590,8 @@ impl Drop for TestChild {
 #[cfg(feature = "native-isolated-desktop-tests")]
 const SAVED_HISTORY_ROOT: &str = "JUEONY_N018_SYNTHETIC_SAVED_ROOT";
 #[cfg(feature = "native-isolated-desktop-tests")]
+const SAVED_HISTORY_EXTERNAL: &str = "JUEONY_N018_SYNTHETIC_EXTERNAL_REPLACEMENT";
+#[cfg(feature = "native-isolated-desktop-tests")]
 const SAVED_HISTORY_PROBE: &str = "window::recovery_process_test::saved_history_restart_probe";
 
 #[cfg(feature = "native-isolated-desktop-tests")]
@@ -1647,14 +1649,30 @@ fn saved_history_restart_starts_empty_in_both_formats() {
         unsafe { SendMessageW(window.hwnd, WM_CLOSE, None, None); }
         assert!(!unsafe { IsWindow(Some(window.hwnd)).as_bool() });
         drop(window);
-        let result = Command::new(env::current_exe().unwrap())
-            .args(["--exact", SAVED_HISTORY_PROBE, "--nocapture"])
-            .env(SAVED_HISTORY_ROOT, &root).output().unwrap();
-        let stdout = String::from_utf8_lossy(&result.stdout);
-        assert!(result.status.success() && stdout.contains("1 passed"),
-            "{stdout} {}", String::from_utf8_lossy(&result.stderr));
-        for (copy, bytes) in targets {
-            assert_eq!(fs::read(copy).unwrap(), bytes);
+        let run_child = |external: bool| {
+            let result = Command::new(env::current_exe().unwrap())
+                .args(["--exact", SAVED_HISTORY_PROBE, "--nocapture"])
+                .env(SAVED_HISTORY_ROOT, &root)
+                .env(SAVED_HISTORY_EXTERNAL, if external { "1" } else { "0" })
+                .output().unwrap();
+            let stdout = String::from_utf8_lossy(&result.stdout);
+            assert!(result.status.success() && stdout.contains("1 passed"),
+                "{stdout} {}", String::from_utf8_lossy(&result.stderr));
+        };
+        run_child(false);
+        let mut replacements = Vec::new();
+        for (format, (path, saved)) in [DocumentFormat::Hwp, DocumentFormat::Hwpx].into_iter().zip(targets) {
+            assert_eq!(fs::read(&path).unwrap(), saved);
+            let parked = root.join(format!("before-restart.{}", extension(format)));
+            fs::rename(&path, &parked).unwrap();
+            let replacement = write_fixture(&path, format);
+            assert_ne!(replacement, saved);
+            replacements.push((path, replacement, parked, saved));
+        }
+        run_child(true);
+        for (path, replacement, parked, saved) in replacements {
+            assert_eq!(fs::read(path).unwrap(), replacement);
+            assert_eq!(fs::read(parked).unwrap(), saved);
         }
     });
 }
@@ -1678,6 +1696,22 @@ fn saved_history_restart_probe() {
         window.draw_initial_frame().unwrap();
         let first = restored_path(&root, DocumentFormat::Hwp);
         let second = restored_path(&root, DocumentFormat::Hwpx);
+        if matches!(env::var(SAVED_HISTORY_EXTERNAL).as_deref(), Ok("1")) {
+            for (format, path) in [(DocumentFormat::Hwp, first), (DocumentFormat::Hwpx, second)] {
+                state.open_document_path(window.hwnd, path.clone());
+                {
+                    let preview = state.preview.borrow();
+                    assert_eq!(preview.file_path(), Some(path.as_path()));
+                    assert_eq!(preview.preferred_format(), format);
+                    assert_eq!(preview.paragraph_snapshot().unwrap().text, ORIGINAL);
+                    assert!(!preview.has_unsaved_changes());
+                }
+                assert_empty_history(&window);
+            }
+            close_clean_window(&window);
+            crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+            return;
+        }
         state.open_document_path(window.hwnd, first.clone());
         let first_tab = state.active_document_tab().unwrap();
         assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, format!("{NEW_EDIT}{ORIGINAL}"));

@@ -1734,32 +1734,158 @@ const SAVED_HISTORY_PROBE: &str = "window::recovery_process_test::saved_history_
 #[cfg(feature = "native-isolated-desktop-tests")]
 #[test]
 fn n018_saved_cell_history_starts_empty_after_cold_restart() {
-    const EXACT: &str = "window::recovery_process_test::n018_saved_cell_history_starts_empty_after_cold_restart";
-    const ROOT: &str = "JUEONY_N018_SYNTHETIC_CELL_HISTORY_ROOT";
-    const ROLE: &str = "JUEONY_N018_SYNTHETIC_CELL_HISTORY_ROLE";
-    if env::var_os(ROOT).is_some() {
-        super::window_tabs_test::on_worker_desktop(EXACT, || {
-            let directory = env::var_os(ROOT).expect("synthetic cell-history root");
-            let root = isolated_child_profile(Path::new(&directory));
-            let writer = match env::var(ROLE).unwrap().as_str() {
-                "writer" => true,
-                "reader" => false,
-                _ => panic!("unknown synthetic role"),
-            };
-            exercise_n018_cell_history(&root, writer);
-        });
+    run_n018_history_processes(
+        "window::recovery_process_test::n018_saved_cell_history_starts_empty_after_cold_restart",
+        "JUEONY_N018_SYNTHETIC_CELL_HISTORY_ROOT", "JUEONY_N018_SYNTHETIC_CELL_HISTORY_ROLE",
+        || exercise_n018_child("JUEONY_N018_SYNTHETIC_CELL_HISTORY_ROOT", "JUEONY_N018_SYNTHETIC_CELL_HISTORY_ROLE",
+            exercise_n018_cell_history),
+    );
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+#[test]
+fn n018_saved_footnote_history_starts_empty_after_cold_restart() {
+    run_n018_history_processes(
+        "window::recovery_process_test::n018_saved_footnote_history_starts_empty_after_cold_restart",
+        "JUEONY_N018_SYNTHETIC_FOOTNOTE_HISTORY_ROOT", "JUEONY_N018_SYNTHETIC_FOOTNOTE_HISTORY_ROLE",
+        || exercise_n018_child("JUEONY_N018_SYNTHETIC_FOOTNOTE_HISTORY_ROOT", "JUEONY_N018_SYNTHETIC_FOOTNOTE_HISTORY_ROLE",
+            exercise_n018_footnote_history),
+    );
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+fn run_n018_history_processes(
+    exact: &'static str, root_env: &'static str, role_env: &'static str, child: fn(),
+) {
+    if env::var_os(root_env).is_some() {
+        super::window_tabs_test::on_worker_desktop(exact, child);
         return;
     }
     let scratch = tempfile::Builder::new().prefix(SCRATCH_PREFIX).tempdir().unwrap();
     let root = scratch.path().canonicalize().unwrap();
     fs::write(root.join(FIXTURE_MARKER), root.file_name().unwrap().to_str().unwrap()).unwrap();
     for role in ["writer", "reader"] {
-        let result = Command::new(env::current_exe().unwrap()).args(["--exact", EXACT, "--nocapture"])
-            .env(ROOT, &root).env(ROLE, role).output().unwrap();
+        let result = Command::new(env::current_exe().unwrap()).args(["--exact", exact, "--nocapture"])
+            .env(root_env, &root).env(role_env, role).output().unwrap();
         let stdout = String::from_utf8_lossy(&result.stdout);
         assert!(result.status.success() && stdout.contains("1 passed"), "{role}: {stdout} {}",
             String::from_utf8_lossy(&result.stderr));
     }
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+fn exercise_n018_child(root_env: &str, role_env: &str, exercise: fn(&Path, bool)) {
+    let directory = env::var_os(root_env).expect("synthetic history root");
+    let root = isolated_child_profile(Path::new(&directory));
+    let writer = match env::var(role_env).unwrap().as_str() {
+        "writer" => true,
+        "reader" => false,
+        _ => panic!("unknown synthetic role"),
+    };
+    exercise(&root, writer);
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+fn exercise_n018_footnote_history(root: &Path, writer: bool) {
+    use super::{MenuCommand, window_footnote_test::drive_edited_story_selection};
+    use jueony_editor_native::{DocumentSourceLocation, note_editing::BodyNoteKind};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{SetActiveWindow, SetFocus};
+
+    let pid = root.join("footnote-history-writer-pid");
+    if writer {
+        fs::write(&pid, std::process::id().to_string()).unwrap();
+    } else {
+        assert_ne!(fs::read_to_string(&pid).unwrap().parse::<u32>().unwrap(), std::process::id());
+    }
+    crate::profile_directory::MACRO_TEST_PROFILE.set(Some(root.to_owned()));
+    let window = show_test_window();
+    let state = &window.state;
+    state.enable_document_tabs(window.hwnd).unwrap();
+    let mut editor = open();
+    for (format, fixture) in [
+        (DocumentFormat::Hwp, include_bytes!("../tests/fixtures/win32-body-footnote.hwp").as_slice()),
+        (DocumentFormat::Hwpx, include_bytes!("../tests/fixtures/win32-body-footnote.hwpx").as_slice()),
+    ] {
+        let path = root.join(format!("footnote-history.{}", extension(format)));
+        if writer {
+            fs::write(&path, fixture).unwrap();
+        }
+        let original = editor.open_document(fixture).unwrap();
+        let owners = editor.body_notes(original, BODY).unwrap();
+        let owner = owners.iter().copied().find(|owner| owner.kind == BodyNoteKind::Footnote).unwrap();
+        let neighbor = owners.iter().copied().find(|address| *address != owner).unwrap();
+        let marker = editor.body_note_return_position(original, owner).unwrap();
+        let initial = editor.body_note_text(original, owner).unwrap().to_owned();
+        let neighbor_text = editor.body_note_text(original, neighbor).unwrap().to_owned();
+        let expected = if writer { initial.clone() } else { initial.replacen('각', "한", 1) };
+        let baseline = fs::read(&path).unwrap();
+        let verify_saved = |editor: &mut jueony_editor_native::Jueony, bytes: &[u8], text: &str| {
+            let opened = editor.open_document(bytes).unwrap();
+            assert_eq!(editor.paragraph(opened, BODY), Ok("가😀나다"));
+            assert_eq!(editor.body_notes(opened, BODY).unwrap(), owners);
+            assert_eq!(editor.body_note_return_position(opened, owner), Ok(marker));
+            assert_eq!(editor.body_note_text(opened, owner), Ok(text));
+            assert_eq!(editor.body_note_text(opened, neighbor), Ok(neighbor_text.as_str()));
+        };
+        verify_saved(&mut editor, &baseline, &expected);
+        state.open_document_path(window.hwnd, path.clone());
+        window.draw_initial_frame().unwrap();
+        unsafe {
+            let _ = SetActiveWindow(window.hwnd);
+            let _ = SetFocus(Some(window.hwnd));
+        }
+        {
+            let mut preview = state.preview.borrow_mut();
+            preview.return_from_story(marker);
+            state.sync_active_tsf(&mut preview);
+        }
+        let read = || {
+            let preview = state.preview.borrow();
+            let anchor = preview.text_snapshot().unwrap();
+            assert_eq!(anchor.paragraph, DocumentSourceLocation::Body(BODY));
+            assert_eq!(anchor.caret, marker.byte);
+            let (version, current_owner, text) = preview.body_note_for_edit(BodyNoteKind::Footnote).unwrap().unwrap();
+            assert_eq!(current_owner, owner);
+            (version, text)
+        };
+        let (before, text) = read();
+        assert_eq!(text, expected);
+        for command in [MenuCommand::Undo, MenuCommand::Redo] {
+            history_command(&window, command);
+            assert_eq!(state.preview.borrow().notice(), Some("이동할 편집 이력이 없습니다."));
+            assert_eq!(read(), (before, expected.clone()));
+        }
+        let previous = if writer { '각' } else { '한' };
+        let replacement = if writer { "한" } else { "새" };
+        let index = expected[..expected.find(previous).unwrap()].encode_utf16().count();
+        let changed = expected.replacen(previous, replacement, 1);
+        drive_edited_story_selection(&window, &changed, (index, index + 1), || {
+            history_command(&window, MenuCommand::EditFootnote);
+        });
+        let (version, text) = read();
+        assert_eq!((version.revision, text), (before.revision + 1, changed.clone()));
+        for (command, text) in [(MenuCommand::Undo, &expected), (MenuCommand::Redo, &changed)] {
+            history_command(&window, command);
+            let latest = read();
+            assert_eq!(&latest.1, text);
+            history_command(&window, command);
+            assert_eq!(state.preview.borrow().notice(), Some("이동할 편집 이력이 없습니다."));
+            assert_eq!(read(), latest);
+        }
+        assert_eq!(fs::read(&path).unwrap(), baseline);
+        if writer {
+            history_command(&window, MenuCommand::Save);
+            verify_saved(&mut editor, &fs::read(&path).unwrap(), &changed);
+        } else {
+            let copy = root.join(format!("new-footnote-history.{}", extension(format)));
+            state.document_file_session().save(Some(copy.clone())).unwrap();
+            verify_saved(&mut editor, &fs::read(copy).unwrap(), &changed);
+            assert_eq!(fs::read(path).unwrap(), baseline);
+        }
+        assert!(!state.preview.borrow().has_unsaved_changes());
+    }
+    close_clean_window(&window);
+    crate::profile_directory::MACRO_TEST_PROFILE.set(None);
 }
 
 #[cfg(feature = "native-isolated-desktop-tests")]

@@ -607,7 +607,7 @@ const FOOTNOTE_RESTART_TEST: &str = "window::window_footnote_test::footnote_view
 
 thread_local! {
     static STORY_SELECTION_APPLY: Cell<bool> = const { Cell::new(false) };
-    static TRACKED_REPLACEMENT: Cell<Option<&'static str>> = const { Cell::new(None) };
+    static TRACKED_REPLACEMENT: RefCell<Option<String>> = const { RefCell::new(None) };
     static NOTE_EXACT_REVERSE: Cell<bool> = const { Cell::new(false) };
     static NOTE_RANGE_INPUT: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
     static NOTE_KEY_TRIAL: Cell<Option<(bool, Option<(Option<char>, char)>)>> = const { Cell::new(None) };
@@ -737,9 +737,9 @@ pub(super) fn exercise_story_modal_selection(
 }
 
 pub(super) fn drive_edited_story_selection(
-    window: &Window, replacement: &'static str, range: (usize, usize), open: impl FnOnce(),
+    window: &Window, replacement: &str, range: (usize, usize), open: impl FnOnce(),
 ) -> (usize, usize) {
-    TRACKED_REPLACEMENT.set(Some(replacement));
+    TRACKED_REPLACEMENT.replace(Some(replacement.to_owned()));
     let observed = drive_story_modal_selection(window, Some(range), true, open);
     assert!(TRACKED_REPLACEMENT.take().is_none());
     observed

@@ -1151,7 +1151,7 @@ impl EngineDocument {
                 return Err(EditDocumentError::InvalidRange);
             }
         }
-        self.add_style_definition(&name, 0, para_shape_id, char_shape_id, None)
+        self.add_style_definition(&name, 0, para_shape_id, char_shape_id, None, None)
     }
 
     pub(crate) fn import_paragraph_style(
@@ -1165,7 +1165,11 @@ impl EngineDocument {
         } else {
             Some(self.resolve_imported_next_style(source, next)?)
         };
-        self.add_style_definition(name, 0, para, chars, next)
+        let verify_format = match self.core.document().doc_info.para_shapes[usize::from(para)].head_type {
+            HeadType::Outline => self.opened_format,
+            _ => None,
+        };
+        self.add_style_definition(name, 0, para, chars, next, verify_format)
     }
 
     pub(crate) fn import_character_style(&mut self, source: &Self, style: u8, name: &str) -> Result<u8, EditDocumentError> {
@@ -1182,7 +1186,7 @@ impl EngineDocument {
         }
         let cross_format = source.opened_format.zip(self.opened_format).is_some_and(|(from, to)| from != to);
         let chars = imported_character_shape(from, to, declaration.char_shape_id, cross_format)?;
-        self.add_style_definition(name, 1, 0, chars, Some(0))
+        self.add_style_definition(name, 1, 0, chars, Some(0), None)
     }
 
     fn resolve_imported_next_style(&self, source: &Self, next: u8) -> Result<u8, EditDocumentError> {
@@ -1219,10 +1223,25 @@ impl EngineDocument {
             .is_some_and(|(from, to)| from != to);
         let (para, chars) = style_shapes(from, style)?;
         let mut para = from.para_shapes[usize::from(para)].clone();
-        if para.head_type != HeadType::None || para.numbering_id != 0
+        if para.numbering_id != 0
             || !matching_border(from, to, para.border_fill_id, cross_format)
         {
             return Err(EditDocumentError::UnsupportedContent);
+        }
+        match para.head_type {
+            HeadType::None => {}
+            HeadType::Outline if self.opened_format == Some(crate::DocumentFormat::Hwp)
+                && source.opened_format == Some(crate::DocumentFormat::Hwp) && para.para_level <= 6 =>
+            {
+                let (source_id, from) = section_outline_definition(&source.core)?;
+                let (target_id, to) = section_outline_definition(&self.core)?;
+                certify_section_outline(&source.core, source_id)?;
+                certify_section_outline(&self.core, target_id)?;
+                if !same_outline_definition(from, to) {
+                    return Err(EditDocumentError::UnsupportedContent);
+                }
+            }
+            _ => return Err(EditDocumentError::UnsupportedContent),
         }
         let source_tab = from.tab_defs.get(usize::from(para.tab_def_id))
             .ok_or(EditDocumentError::UnsupportedContent)?;
@@ -1250,6 +1269,7 @@ impl EngineDocument {
 
     fn add_style_definition(
         &mut self, name: &str, style_type: u8, para_shape_id: u16, char_shape_id: u16, next: Option<u8>,
+        verify_outline_format: Option<crate::DocumentFormat>,
     ) -> Result<u8, EditDocumentError> {
         if !valid_style_name(name) {
             return Err(EditDocumentError::InvalidRange);
@@ -1286,6 +1306,7 @@ impl EngineDocument {
         let sections = other_section_state(document, usize::MAX);
         let raw = resources.raw_stream.as_deref().map(bytes_digest);
         let seal = resources.raw_provenance.clone();
+        let added_digest = record_digest(&added);
         self.atomic_edit(|core| {
             // An unused definition does not change layout. Applying it later
             // goes through the normal style command and rebuilds that section.
@@ -1299,6 +1320,34 @@ impl EngineDocument {
                 || document.doc_info.raw_provenance != seal
             {
                 return Err(EditDocumentError::EditFailed);
+            }
+            if let Some(format) = verify_outline_format {
+                let original = document;
+                let saved = match format {
+                    crate::DocumentFormat::Hwp => core.export_hwp_with_adapter_snapshot_with_report(),
+                    crate::DocumentFormat::Hwpx => core.export_hwpx_native_with_report(),
+                }.map_err(|_| EditDocumentError::UnsupportedContent)?;
+                if !saved.content_loss().is_empty() { return Err(EditDocumentError::UnsupportedContent); }
+                let reopened = Self::open(&saved.into_bytes()).map_err(|_| EditDocumentError::UnsupportedContent)?;
+                let result = reopened.core.document();
+                let (old_id, old_outline) = section_outline_definition(core)?;
+                let (new_id, new_outline) = section_outline_definition(&reopened.core)?;
+                let declared = result.doc_info.para_shapes
+                    .get(usize::from(para_shape_id)).ok_or(EditDocumentError::EditFailed)?;
+                let added = result.doc_info.styles.get(usize::from(id)).ok_or(EditDocumentError::EditFailed)?;
+                let mut added = added.clone();
+                added.raw_data = None;
+                let mut expected_shape = original.doc_info.para_shapes[usize::from(para_shape_id)].clone();
+                expected_shape.raw_data = None;
+                let expected_chars = imported_character_shape(&original.doc_info, &result.doc_info, char_shape_id, false)?;
+                if old_id != new_id || !same_outline_definition(old_outline, new_outline)
+                    || record_digest(&added) != added_digest
+                    || !same_target_shape(declared, &expected_shape)
+                    || added.char_shape_id != expected_chars
+                    || section_model_digest(&result.sections[0]) != section_model_digest(&original.sections[0])
+                {
+                    return Err(EditDocumentError::EditFailed);
+                }
             }
             Ok(id)
         })
@@ -1751,6 +1800,40 @@ fn existing_shape<T: Clone + serde::Serialize>(
     entries.iter().position(|entry| fingerprint(entry) == wanted)
         .and_then(|id| u16::try_from(id).ok())
         .ok_or(EditDocumentError::UnsupportedContent)
+}
+
+fn section_outline_definition(core: &DocumentCore) -> Result<(u16, &Numbering), EditDocumentError> {
+    let unsupported = EditDocumentError::UnsupportedContent;
+    let document = core.document();
+    let [section] = document.sections.as_slice() else { return Err(unsupported); };
+    let id = section.section_def.outline_numbering_id;
+    let index = usize::from(id.checked_sub(1).ok_or(unsupported)?);
+    let definition = document.doc_info.numberings.get(index).ok_or(unsupported)?;
+    if definition.heads.iter().any(|head| head.char_shape_id != u32::MAX
+        || head.attr & !0x1ff != 0 || head.attr & 3 == 3 || head.number_format > 14)
+        || definition.level_formats.iter().any(|format| format.is_empty()
+            || format.chars().count() > 500 || format.chars().any(char::is_control))
+        || definition.raw_para_heads.as_ref().is_some_and(|xml| xml.matches("<hh:paraHead ").count() != 7)
+    {
+        return Err(unsupported);
+    }
+    Ok((id, definition))
+}
+
+fn certify_section_outline(core: &DocumentCore, id: u16) -> Result<(), EditDocumentError> {
+    let catalog: Vec<serde_json::Value> = serde_json::from_str(&core.get_agent_numbering_definitions_native())
+        .map_err(|_| EditDocumentError::UnsupportedContent)?;
+    if !catalog.iter().any(|entry| entry["id"].as_u64() == Some(u64::from(id))
+        && entry["editable"].as_bool() == Some(true))
+    {
+        return Err(EditDocumentError::UnsupportedContent);
+    }
+    Ok(())
+}
+
+fn same_outline_definition(a: &Numbering, b: &Numbering) -> bool {
+    record_digest(a) == record_digest(b) && a.raw_data == b.raw_data
+        && a.raw_para_heads == b.raw_para_heads && a.raw_para_heads_namespaces == b.raw_para_heads_namespaces
 }
 
 fn imported_character_shape(from: &DocInfo, to: &DocInfo, shape: u16, cross_format: bool) -> Result<u16, EditDocumentError> {
@@ -2634,6 +2717,171 @@ mod tests {
         assert_eq!(seed.create_basic_numbering(BODY, BasicNumbering {
             pattern: BasicNumberingPattern::Decimal, level: 0, start: 1,
         }), Err(EditDocumentError::UnsupportedContent));
+    }
+
+    #[test]
+    fn n011_document_style_import_reuses_exact_marker_free_seven_level_outline() {
+        exercise_n011_exact_outline_import(DocumentFormat::Hwp);
+    }
+
+    #[test]
+    fn n011_document_style_import_reuses_exact_marker_free_seven_level_outline_hwpx() {
+        exercise_n011_exact_outline_import(DocumentFormat::Hwpx);
+    }
+
+    fn exercise_n011_exact_outline_import(format: DocumentFormat) {
+        fn assert_saved_section_owner(section: &Section, format: DocumentFormat, expected: u16) {
+            let mut owners = section.paragraphs.iter().enumerate().flat_map(|(index, paragraph)| {
+                paragraph.controls.iter().filter_map(move |control| match control {
+                    Control::SectionDef(owner) => Some((index, owner.outline_numbering_id)),
+                    _ => None,
+                })
+            });
+            assert_eq!(owners.next(), Some((0, expected)), "{format:?}: typed section owner");
+            assert!(owners.next().is_none(), "{format:?}: unique section owner");
+            assert_eq!(section.section_def.outline_numbering_id, expected);
+            if format == DocumentFormat::Hwp {
+                use ::rhwp::parser::{record::Record, tags};
+                let records = Record::read_all(section.raw_stream.as_deref().unwrap()).unwrap();
+                let mut headers = records.iter().filter(|record| {
+                    record.tag_id == tags::HWPTAG_CTRL_HEADER
+                        && record.data.starts_with(&tags::CTRL_SECTION_DEF.to_le_bytes())
+                });
+                let header = headers.next().unwrap();
+                assert!(headers.next().is_none(), "unique HWP secd header");
+                // Four-byte control ID followed by 14 bytes of section fields.
+                assert_eq!(u16::from_le_bytes(header.data[18..20].try_into().unwrap()), expected);
+            }
+        }
+
+        let mut seed = EngineDocument::create(NewDocument::default()).unwrap();
+        seed.replace_text(crate::TextRange { paragraph: BODY, bytes: 0..0 }, "개요 원본🙂").unwrap();
+        let pattern = BasicNumberingPattern::Parenthesized;
+        let numbering = seed.create_basic_numbering(BODY, BasicNumbering { pattern, level: 6, start: 23 }).unwrap();
+        seed.set_body_paragraph_numbering(BODY, None).unwrap();
+        // HWP writes the paragraph-owned secd; HWPX writes the section projection.
+        let section = &mut seed.core.document_mut().sections[0];
+        let mut owners = section.paragraphs[0].controls.iter_mut().filter_map(|control| match control {
+            Control::SectionDef(owner) => Some(owner),
+            _ => None,
+        });
+        let owner = owners.next().unwrap();
+        assert_eq!(owner.outline_numbering_id, section.section_def.outline_numbering_id);
+        owner.outline_numbering_id = numbering;
+        assert!(owners.next().is_none());
+        section.section_def.outline_numbering_id = numbering;
+        seed.set_body_paragraph_outline(BODY, Some(6)).unwrap();
+        let document = seed.core.document();
+        let para = document.sections[0].paragraphs[0].para_shape_id;
+        let chars = document.doc_info.styles[0].char_shape_id;
+        let style = seed.add_style_definition("합성 일곱 수준", 0, para, chars, None, None).unwrap();
+
+        {
+            let bytes = seed.encode(format).unwrap();
+            let source = EngineDocument::open(&bytes).unwrap();
+            let mut target = EngineDocument::open(&bytes).unwrap();
+            let document = source.core.document();
+            let (para, _) = style_shapes(&document.doc_info, style).unwrap();
+            let shape = &document.doc_info.para_shapes[usize::from(para)];
+            assert_eq!((shape.head_type.clone(), shape.numbering_id, shape.para_level), (HeadType::Outline, 0, 6));
+            assert_saved_section_owner(&document.sections[0], format, numbering);
+            let definition = &document.doc_info.numberings[usize::from(numbering - 1)];
+            assert_eq!(definition.level_formats, basic_numbering_formats(pattern));
+            assert_eq!(definition.level_start_numbers, [1, 1, 1, 1, 1, 1, 23]);
+
+            let before = target.encode(format).unwrap();
+            let source_before = source.encode(format).unwrap();
+            assert_eq!(
+                target.import_paragraph_style(&source, style, "가져온 개요"),
+                Err(EditDocumentError::UnsupportedContent),
+                "{format:?}",
+            );
+            assert!(source.encode(format).unwrap() == source_before);
+            assert!(target.encode(format).unwrap() == before);
+        }
+
+        let definition = &mut seed.core.document_mut().doc_info.numberings[usize::from(numbering - 1)];
+        for head in &mut definition.heads { head.char_shape_id = u32::MAX; }
+        definition.raw_data = None;
+        definition.raw_para_heads = None;
+        definition.raw_para_heads_namespaces = None;
+        {
+            let bytes = seed.encode(format).unwrap();
+            let source = EngineDocument::open(&bytes).unwrap();
+            let mut target = EngineDocument::open(&bytes).unwrap();
+            assert_saved_section_owner(&source.core.document().sections[0], format, numbering);
+            let source_info = &source.core.document().doc_info;
+            let target_info = &target.core.document().doc_info;
+            let definition = &source_info.numberings[usize::from(numbering - 1)];
+            let (source_para, source_chars) = style_shapes(source_info, style).expect("source style resources");
+            let shape = &source_info.para_shapes[usize::from(source_para)];
+            assert_eq!((shape.head_type.clone(), shape.numbering_id, shape.para_level), (HeadType::Outline, 0, 6));
+            assert_eq!(definition.level_formats, basic_numbering_formats(pattern));
+            assert_eq!(definition.level_start_numbers, [1, 1, 1, 1, 1, 1, 23]);
+            assert!(definition.heads.iter().all(|head| head.char_shape_id == u32::MAX),
+                "{format:?}: marker IDs {:?}", definition.heads.iter().map(|head| head.char_shape_id).collect::<Vec<_>>());
+            let xml_heads = definition.raw_para_heads.as_ref().map(|xml| xml.matches("<hh:paraHead ").count());
+            let catalog: serde_json::Value = serde_json::from_str(&source.core.get_agent_numbering_definitions_native()).unwrap();
+            let entry = &catalog[usize::from(numbering - 1)];
+            if format == DocumentFormat::Hwpx {
+                assert_eq!(xml_heads, Some(10), "the writer stores all ten XML heads");
+                assert_eq!(entry["id"].as_u64(), Some(u64::from(numbering)));
+                assert_eq!(entry["startNumbers"], serde_json::json!([1, 1, 1, 1, 1, 1, 23]));
+                let source_before = source.encode(format).unwrap();
+                let target_before = target.encode(format).unwrap();
+                assert_eq!(
+                    target.import_paragraph_style(&source, style, "가져온 개요"),
+                    Err(EditDocumentError::UnsupportedContent),
+                    "the stored extra HWPX levels remain outside the verified import contract",
+                );
+                assert!(source.encode(format).unwrap() == source_before);
+                assert!(target.encode(format).unwrap() == target_before);
+                let reopened = EngineDocument::open(&target_before).unwrap();
+                assert_saved_section_owner(&reopened.core.document().sections[0], format, numbering);
+                let saved = &reopened.core.document().doc_info.numberings[usize::from(numbering - 1)];
+                assert!(same_outline_definition(definition, saved), "preserve all stored HWPX heads");
+                return;
+            }
+            let (source_id, source_outline) = section_outline_definition(&source.core).unwrap_or_else(|error| {
+                panic!("{format:?}: source section proof failed: {error:?}; XML heads {xml_heads:?}; catalog {entry}");
+            });
+            let (target_id, target_outline) = section_outline_definition(&target.core).expect("target section proof");
+            assert_eq!(certify_section_outline(&source.core, source_id), Ok(()),
+                "{format:?}: engine catalog rejected source {entry}; XML heads {xml_heads:?}");
+            assert_eq!(certify_section_outline(&target.core, target_id), Ok(()), "{format:?}: target catalog");
+            assert!(same_outline_definition(source_outline, target_outline), "{format:?}: source/target definition");
+            assert!(matching_border(source_info, target_info, shape.border_fill_id, false), "{format:?}: paragraph border");
+            assert!(source_info.tab_defs.get(usize::from(shape.tab_def_id)).is_some(), "{format:?}: source tab");
+            assert!(imported_character_shape(source_info, target_info, source_chars, false).is_ok(),
+                "{format:?}: style character shape");
+            assert!(target.imported_style_shapes(&source, style).is_ok(), "{format:?}: existing paragraph shape mapping");
+            let section_before = section_model_digest(&target.core.document().sections[0]);
+            let before = target.encode(format).unwrap();
+            assert_eq!(target.import_paragraph_style(&source, style, "합성 일곱 수준"),
+                Err(EditDocumentError::InvalidRange), "{format:?}: duplicate after resource preflight");
+            assert!(target.encode(format).unwrap() == before);
+            let mut wrong = EngineDocument::open(&bytes).unwrap();
+            let wrong_definition = &mut wrong.core.document_mut().doc_info.numberings[usize::from(numbering - 1)];
+            wrong_definition.level_start_numbers[6] = 24;
+            wrong_definition.raw_data = None;
+            wrong_definition.raw_para_heads = None;
+            wrong_definition.raw_para_heads_namespaces = None;
+            assert_eq!(target.import_paragraph_style(&wrong, style, "다른 시작값"), Err(EditDocumentError::UnsupportedContent));
+            assert!(target.encode(format).unwrap() == before);
+            let added = target.import_paragraph_style(&source, style, "가져온 개요").unwrap_or_else(|error| {
+                panic!("{format:?}: positive import failed after exact resource and duplicate checks: {error:?}");
+            });
+            let reopened = EngineDocument::open(&target.encode(format).unwrap()).unwrap();
+            assert_saved_section_owner(&reopened.core.document().sections[0], format, numbering);
+            assert_eq!(reopened.paragraph_style_shape_ids(added), source.paragraph_style_shape_ids(style));
+            assert_eq!(reopened.next_paragraph_style(added), Ok(Some(added)));
+            assert_eq!(section_model_digest(&reopened.core.document().sections[0]), section_before);
+            let (source_id, original) = section_outline_definition(&source.core).unwrap();
+            let (saved_id, saved) = section_outline_definition(&reopened.core).unwrap();
+            assert_eq!(source_id, saved_id);
+            assert!(same_outline_definition(original, saved));
+            assert_eq!(saved.level_start_numbers[6], 23);
+        }
     }
 
     #[test]

@@ -23,3 +23,9 @@
 | 24회 제품 시작 결과 | `c317100e64494e09aa79c4f2d1de85421b33d969d3e319788329afb5a2df866c` |
 | 4회 HWPX 다시 그리기 결과 | `5de3a58e47f03ffb8835cc64601256d283e77e9fb9614c12ffa7c0eda4a8ab2d` |
 | 86개 원시 검토 목록 | `a9643a4bd07acf4336b1e9609c9422d9b41898b0c6ec8749c33e490ae30837b7` |
+
+## Windows 회귀 시험
+
+같은 제품 코드에 판별 확인용 시험만 더한 소스로 지정 시험 9/9를 실행했다. AMD 판별 세 건, D2D 타깃 손실 뒤 재생성과 재도장, 첫 프레임 오류 뒤 재시작, 부분 창 초기화 정리, 탭 복원, Direct2D·UIA 창 확인, HWND 타깃 선택을 통과했다. 별도 폐기 프로필에서도 실제 `AMD_DISPLAY_PRESENT=true; HWND_TARGET_SOFTWARE=true`를 기록했다.
+
+시험 소스 `27c99121d5b9e5698ce9cdaee859392efc2851d0`의 EXE SHA-256은 `35499c85f990ed78f63c2e058db2c5b1e41c91141da98a6e658fdf83e6779fac`이다. 지정 시험 결과 SHA-256은 `f7481fa70674606763953e1768b8905ead962033af7cf6f4dfd8482982807c49`다. `reviewed-tests.json`의 원시 55개 목록 SHA-256은 `5ba68905d0eac516c4af70c13aa5e1b47c07013a50e037677d90946e72f36c96`다.

@@ -355,6 +355,64 @@ mod tests {
     }
 
     #[test]
+    fn g114_n007_hwpx_disjoint_column_retargets_a_preserved_explicit_reference() {
+        // Synthetic XML p@id ownership, separate from the standard caret's body-list ordinal.
+        const PART: &str = "Scripts/n007-paragraph-reference.xml";
+        let format = DocumentFormat::Hwpx;
+        let (mut fixture, address) = sample(true);
+        let anchor = address.anchor;
+        fixture.inner.core.merge_table_cells_native(anchor.section, anchor.paragraph, address.control,
+            0, 0, 1, 0).unwrap();
+        let owners = |doc: &Document| {
+            let table = body_table(&doc.inner.core, address).unwrap();
+            table.cells.iter().flat_map(|cell| {
+                cell.paragraphs.iter().enumerate().map(move |(paragraph, model)| {
+                    let id = u32::from_le_bytes(model.raw_header_extra[6..10].try_into().unwrap());
+                    (id, (cell.row, cell.col, paragraph), model.text.clone())
+                })
+            }).collect::<Vec<_>>()
+        };
+        let mut seed = open_document(&fixture.encode(format).unwrap()).unwrap();
+        let original = owners(&seed);
+        let left = original.iter().find(|(_, owner, _)| *owner == (0, 0, 0)).unwrap();
+        let right = original.iter().find(|(_, owner, _)| *owner == (0, 1, 0)).unwrap();
+        assert_ne!(left.0, right.0);
+        let reference = format!(r#"<n:references xmlns:n="urn:jueony:test:n007"><n:stable paraIDRef="{}"/><n:shifted paraIDRef="{}"/></n:references>"#,
+            left.0, right.0).into_bytes();
+        seed.inner.core.document_mut().hwpx_aux_entries.push((PART.to_owned(), reference.clone()));
+        let input = seed.encode(format).unwrap();
+
+        let mut source = open_document(&input).unwrap();
+        assert_eq!(source.inner.core.document().hwpx_aux_entry(PART), Some(reference.as_slice()));
+        assert_eq!(owners(&source), original);
+        let baseline = source.encode(format).unwrap();
+        assert_eq!(source.insert_table_column(address, 1, TableColumnSide::Left),
+            Err(TableColumnInsertionError::UnsupportedContent));
+        assert_eq!(source.encode(format).unwrap(), baseline);
+
+        let mut scratch = open_document(&input).unwrap();
+        scratch.inner.core.insert_table_column_native(anchor.section, anchor.paragraph, address.control, 1, false).unwrap();
+        let reopened = open_document(&scratch.encode(format).unwrap()).unwrap();
+        assert_eq!(reopened.inner.core.document().hwpx_aux_entry(PART), Some(reference.as_slice()));
+        let readback = owners(&reopened);
+        for rows in [&original, &readback] {
+            for referenced in [left.0, right.0] {
+                assert_eq!(rows.iter().filter(|(id, _, _)| *id == referenced).count(), 1);
+            }
+        }
+        assert_eq!(readback.iter().find(|(id, _, _)| *id == left.0), Some(left));
+        let survivor = readback.iter().find(|(_, owner, _)| *owner == (0, 2, 0)).unwrap();
+        let rebound = readback.iter().find(|(id, _, _)| *id == right.0).unwrap();
+        assert_eq!(survivor.2, right.2);
+        assert_ne!(survivor.0, right.0);
+        assert_eq!(rebound.1, (0, 1, 0));
+        assert!(rebound.2.is_empty());
+        println!("p@id {} previously resolved to {:?}, now resolves to {:?}; original text survives at p@id {}",
+            right.0, right.1, rebound.1, survivor.0);
+        assert_eq!(source.encode(format).unwrap(), baseline);
+    }
+
+    #[test]
     fn widening_past_the_page_rolls_back_after_native_insertion() {
         let (sample, _) = sample(false);
         for format in FORMATS {

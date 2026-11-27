@@ -24,3 +24,5 @@ $slot = "$kits/opens-slot52-a43"
 ```
 
 원시 로그는 위 `$slot`에 있다. SHA-256은 `log-sha256.txt`가 `6e55a33aba8e5d93da03fc20160fb2a9d137c000ef12b10d68dacf5806225f6b`, `host.jsonl`이 `0b812e9dd358baa40b52bdee9833e2c031030ec1838acd5b8b0f6ed5481f674b`, `$kits/fingerprints-a43c59f9.json`이 `962ce3ae9a1e165a21dcf44417231389946f49d0e95d06d7428f1ad03a6d5dbc`다. 50·51차 로그에는 쓰지 않았다. 50차 호스트 파일은 당시에 기록한 바이트 지문의 접두 구간 뒤에 마지막 표본이 한 행 더 붙어 있음을 확인했다. 51차 목록 지문은 기존 기록과 같다.
+
+프로젝트 작업 폴더의 `build/nr25/nr09-52-evidence`에 목록의 파일 73개, 원래 지문 목록과 키트 지문을 보존했다. 이 위치의 `verified-sha256.txt`에는 사본의 최종 호스트 로그를 포함한 확인 지문을 기록했다.

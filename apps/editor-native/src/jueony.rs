@@ -2821,6 +2821,10 @@ pub(crate) struct TableFormulaComparison {
 #[path = "n009_formula_read_test.rs"]
 mod n009_formula_read_test;
 
+#[cfg(all(test, windows))]
+#[path = "n004_merged_paragraph_bound_test.rs"]
+mod n004_merged_paragraph_bound_test;
+
 /// A version- and editor-bound preview for one stored SUM field.
 #[derive(Debug)]
 pub struct StoredSumApproval {

@@ -12,4 +12,4 @@
 & $nativeFileFlowExe --exact closed_document_version_cannot_save_after_reopening_the_same_file --nocapture
 ```
 
-기존 근거와 소스는 공개 문서 계약의 구현을 뒷받침한다. 위 수명 조합은 신규 exact 실행 결과를 기다린다. `git diff --check`를 통과했다. Cargo·링크·HWND는 실행하지 않았다.
+66차의 동결 소스 `fa69d49d17b224d4b2951540641e9ccabd6deceb`에서 위 정규 파일 시험은 1건 통과, 종료 코드 0이었다. 같은 파일을 다시 열어 개정 번호가 같은 새 문서를 만들어도 이전 수명의 일반 저장과 다른 이름 저장은 거절됐다. 현재 버전의 영수증과 사본 재열기 결과를 대조했다. 앞서 확인한 편집기 간 소유권, 개정, 단위와 파일 결과 계약과 함께 네이티브 R01의 완료 근거로 기록한다. [66차 Windows 검수](nr-26-batch66-windows.md)

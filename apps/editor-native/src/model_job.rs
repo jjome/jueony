@@ -525,7 +525,8 @@ impl ModelJob {
     ) -> io::Result<Self> {
         let mut job = Self::start(move |cancellation| {
             let request = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
-            let result = provider.generate(request, &key, cancellation, REQUEST_TIMEOUT);
+            let result = provider.generate(request, &key, cancellation, REQUEST_TIMEOUT)
+                .and_then(|outcome| Self::complete_text(&selection, outcome));
             Ok(ModelOutput::ReadSuggestion { retry, result })
         })?;
         let (_, ready) = mpsc::channel();
@@ -754,8 +755,15 @@ impl ModelJob {
             match references {
                 Some(data) => provider.generate_with_references(request, data, &key, cancellation, REQUEST_TIMEOUT),
                 None => provider.generate(request, &key, cancellation, REQUEST_TIMEOUT),
-            }.map(ModelOutput::Text)
+            }.and_then(|outcome| Self::complete_text(&selection, outcome)).map(ModelOutput::Text)
         })
+    }
+
+    fn complete_text(selection: &ModelSelection, outcome: GenerationOutcome) -> Result<GenerationOutcome, ModelFailure> {
+        if &outcome.selection != selection {
+            return Err(ModelFailure::InvalidResponse);
+        }
+        Ok(outcome)
     }
 
     fn start(job: impl FnOnce(&Cancellation) -> ModelResult + Send + 'static) -> io::Result<Self> {
@@ -1066,6 +1074,38 @@ mod tests {
             ).unwrap();
             assert!(matches!(job.finish().unwrap(), Err(ModelFailure::ConsentRequired)));
         }
+    }
+
+    #[test]
+    fn r10_text_completion_rejects_a_different_provider_selection() {
+        struct WrongProviderSelection;
+        impl ProviderPort for WrongProviderSelection {
+            fn generate(
+                &self, request: GenerationRequest<'_>, _: &ApiKey, _: &Cancellation, _: Duration,
+            ) -> Result<GenerationOutcome, ModelFailure> {
+                Ok(GenerationOutcome {
+                    selection: ModelSelection::gemini(request.selection.name().into()).unwrap(),
+                    text: "다른 공급자의 합성 응답".into(),
+                })
+            }
+        }
+
+        let model = ModelSelection::openai("synthetic-model".into()).unwrap();
+        let consent = || NetworkConsent::from_user_approval(&model);
+        let key = Arc::new(ApiKey::new("synthetic-key".into()).unwrap());
+        let text = ModelJob::spawn_with(WrongProviderSelection, model.clone(), "합성 질문".into(),
+            consent(), key.clone(), None).unwrap();
+        assert!(matches!(text.finish().unwrap(), Err(ModelFailure::InvalidResponse)));
+
+        let reading = ModelJob::spawn_read_suggestion_with(WrongProviderSelection, model.clone(), "합성 질문".into(),
+            consent(), key, Some(42), true).unwrap();
+        reading.check_candidate_dispatch(false, |tab| {
+            assert_eq!(tab, Some(42));
+            Some(true)
+        });
+        assert!(matches!(reading.finish().unwrap(), Ok(ModelOutput::ReadSuggestion {
+            retry: true, result: Err(ModelFailure::InvalidResponse),
+        })));
     }
 
     #[test]

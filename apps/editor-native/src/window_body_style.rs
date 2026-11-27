@@ -603,7 +603,6 @@ impl WindowState {
         self.file_prompt.set(false);
         match result {
             Ok(Some(choice)) => self.run_formatting_edit(hwnd, scope, |preview| {
-                use jueony_editor_native::DocumentError;
                 if let Err(message) = choice.check_source() {
                     return preview.show_notice(message);
                 }
@@ -615,9 +614,7 @@ impl WindowState {
                 match imported {
                     Ok(()) if choice.id.character => preview.show_notice("글자 스타일을 가져왔습니다."),
                     Ok(()) => preview.show_notice("문단 스타일을 가져왔습니다."),
-                    Err(DocumentError::InvalidRange) => preview.show_notice("스타일 이름과 중복 여부를 확인하세요."),
-                    Err(DocumentError::StaleVersion) => preview.show_notice("대상 문서가 변경되었습니다."),
-                    Err(_) => preview.show_notice("대상 문서에서 원본 스타일에 맞는 리소스를 확인할 수 없습니다."),
+                    Err(error) => preview.show_notice(style_import_error_notice(error)),
                 }
             }),
             Ok(None) => {}
@@ -864,6 +861,18 @@ struct StyleImportChoice {
     name: String,
     source: jueony_editor_native::Jueony,
     version: jueony_editor_native::DocumentVersion,
+}
+
+fn style_import_error_notice(error: jueony_editor_native::DocumentError) -> &'static str {
+    use jueony_editor_native::DocumentError;
+    match error {
+        DocumentError::InvalidRange => "스타일 이름과 중복 여부를 확인하세요.",
+        DocumentError::DocumentNotFound | DocumentError::StaleVersion => "대상 문서가 변경되었습니다.",
+        DocumentError::ProtectedDocument => "보호된 대상 문서에는 스타일을 가져올 수 없습니다.",
+        DocumentError::Unsupported => "대상 문서에서 원본 스타일에 맞는 리소스 또는 다음 스타일을 확인할 수 없습니다.",
+        DocumentError::ContentLoss => "대상 문서의 내용을 보존하며 스타일을 가져올 수 없습니다.",
+        _ => "스타일 가져오기를 완료할 수 없습니다.",
+    }
 }
 
 impl StyleImportChoice {

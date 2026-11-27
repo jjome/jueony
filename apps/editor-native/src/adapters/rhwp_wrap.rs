@@ -466,6 +466,13 @@ fn cell_geometry_error(error: rhwp_wrap::CellGeometryError) -> DocumentError {
     }
 }
 
+fn layout_error(error: LayoutDocumentError) -> DocumentError {
+    match error {
+        LayoutDocumentError::InvalidPageRange => DocumentError::InvalidPageRange,
+        LayoutDocumentError::LayoutFailed => DocumentError::EngineFailure,
+    }
+}
+
 fn read_error(_: ReadDocumentError) -> DocumentError {
     DocumentError::InvalidRange
 }
@@ -2096,7 +2103,7 @@ impl DocumentEngine for RhwpWrap {
     ) -> Result<(PageLength, PageLength), DocumentError> {
         let end = page.checked_add(1).ok_or(DocumentError::InvalidPageRange)?;
         let owner = engine_body_object(owner);
-        let layout = document.layout(PageRange(page..end)).map_err(|_| DocumentError::InvalidPageRange)?;
+        let layout = document.layout(PageRange(page..end)).map_err(layout_error)?;
         if layout.pages.first().and_then(|page| page.basic_rectangle).map(|shape| shape.owner) != Some(owner) {
             return Err(DocumentError::Unsupported);
         }
@@ -2500,20 +2507,14 @@ impl DocumentEngine for RhwpWrap {
     }
 
     fn layout(&self, document: &Document, pages: Range<u32>) -> Result<PageLayout, DocumentError> {
-        let layout = document.layout(PageRange(pages)).map_err(|error| match error {
-            LayoutDocumentError::InvalidPageRange => DocumentError::InvalidPageRange,
-            LayoutDocumentError::LayoutFailed => DocumentError::EngineFailure,
-        })?;
+        let layout = document.layout(PageRange(pages)).map_err(layout_error)?;
         Ok(project_layout(layout))
     }
 
     fn project_table_cells(
         &self, document: &Document, pages: Range<u32>,
     ) -> Result<Vec<rhwp_wrap::TableCellPage>, DocumentError> {
-        document.project_table_cells(PageRange(pages)).map_err(|error| match error {
-            LayoutDocumentError::InvalidPageRange => DocumentError::InvalidPageRange,
-            LayoutDocumentError::LayoutFailed => DocumentError::EngineFailure,
-        })
+        document.project_table_cells(PageRange(pages)).map_err(layout_error)
     }
 
     fn pdf(&self, document: &Document, pages: Range<u32>) -> Result<Vec<u8>, DocumentError> {
@@ -2792,10 +2793,28 @@ impl RhwpWrap {
         document: &Document, at: TextPosition, displayed: u32,
     ) -> Result<(Option<BodyCaretRect>, PageLayout), DocumentError> {
         let position = rhwp_wrap::TextPosition { paragraph: body_paragraph(at.paragraph), byte: at.byte };
-        let (caret, layout) = document.page_after_caret(position, displayed).map_err(|error| match error {
-            LayoutDocumentError::InvalidPageRange => DocumentError::InvalidPageRange,
-            LayoutDocumentError::LayoutFailed => DocumentError::EngineFailure,
-        })?;
+        let (caret, layout) = document.page_after_caret(position, displayed).map_err(layout_error)?;
         Ok((caret.map(app_caret), project_layout(layout)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rectangle_size_distinguishes_invalid_page_from_unsupported_content() {
+        let engine = RhwpWrap;
+        let document = engine.create().unwrap();
+        let owner = BodyObjectAddress { anchor: Paragraph { section: 0, index: 0 }, control: 0 };
+
+        assert_eq!(engine.rectangle_size(&document, u32::MAX, owner), Err(DocumentError::InvalidPageRange));
+        assert_eq!(engine.rectangle_size(&document, 1, owner), Err(DocumentError::InvalidPageRange));
+        assert_eq!(engine.rectangle_size(&document, 0, owner), Err(DocumentError::Unsupported));
+    }
+
+    #[test]
+    fn layout_failure_maps_to_engine_failure() {
+        assert_eq!(layout_error(LayoutDocumentError::LayoutFailed), DocumentError::EngineFailure);
     }
 }

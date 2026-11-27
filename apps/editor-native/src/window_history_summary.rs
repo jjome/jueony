@@ -291,6 +291,12 @@ fn representative(
         let _ = writeln!(text, "\n대표 표 셀 변경\n기준 {location} · {}\n비교 {location} · {}", excerpt(&cell.before), excerpt(&cell.after));
         targets[1] = Some(ComparisonSelection::FlatTableCell { change: 0 });
     }
+    let background = report.paragraph_background_changes().first();
+    if let Some(change) = background {
+        use crate::comparison_text::paragraph_background_label;
+        let _ = writeln!(text, "\n대표 문단 배경 변경 · {}\n기준 {} · 비교 {}",
+            paragraph(change.address), paragraph_background_label(change.before), paragraph_background_label(change.after));
+    }
     let mut has_table_format_change = false;
     if let Some(FlatTableComparison::Matched {
         table, row_heights, column_widths, cell_alignments, cell_vertical_alignments, page_break, ..
@@ -347,7 +353,7 @@ fn representative(
             paper_size_label(change.before), paper_size_label(change.after));
     }
     if !has_table_format_change && margins.is_empty() && orientation.is_none() && paper_size.is_none()
-        && targets == [None; 2]
+        && background.is_none() && targets == [None; 2]
         && report.hunks().iter().all(|hunk| hunk.kind == ParagraphChangeKind::Equal)
     {
         let _ = writeln!(text, "\n표시할 변경이 없습니다.");
@@ -790,6 +796,49 @@ mod tests {
             let destination = report.resolve_destination(&current, &saved, ComparisonSide::Before, target)
                 .unwrap().unwrap();
             assert_eq!(destination.location, DocumentSourceLocation::Body(text_paragraph));
+            assert!(current.undo(left).is_err());
+            assert!(saved.undo(right).is_err());
+        }
+    }
+
+    #[test]
+    fn saved_paragraph_background_is_shared_by_comparison_and_named_history() {
+        use jueony_editor_native::document_compare::ParagraphBackgroundChange;
+
+        let first = Paragraph { section: 0, index: 0 };
+        let neighbor = Paragraph { section: 0, index: 1 };
+        let color = [0x12, 0x34, 0x56];
+        let mut seed = open();
+        let blank = seed.create_document().unwrap();
+        let plain = seed.paste_body(blank, TextPosition { paragraph: first, byte: 0 },
+            TextPosition { paragraph: first, byte: 0 }, "배경 검사 문단\n인접 문단").unwrap().version;
+        let hwpx = seed.encode_document(plain, DocumentFormat::Hwpx).unwrap();
+        let plain = seed.open_document(&hwpx).unwrap();
+        let formats = [DocumentFormat::Hwp, DocumentFormat::Hwpx];
+        let unchanged = formats.map(|format| seed.encode_document(plain, format).unwrap());
+        let colored = seed.set_paragraph_solid_background(plain, first, color).unwrap();
+        let painted = formats.map(|format| seed.encode_document(colored, format).unwrap());
+
+        for ((format, left_bytes), right_bytes) in formats.into_iter().zip(unchanged).zip(painted) {
+            let (mut current, mut saved) = (open(), open());
+            let left = current.open_document(&left_bytes).unwrap();
+            let right = saved.open_document(&right_bytes).unwrap();
+            assert_eq!(saved.paragraph_solid_background(right, neighbor), Ok(None), "{format:?}");
+            let report = compare_documents_with_flat_table(&current, left, &saved, right).unwrap();
+            assert_eq!(report.paragraph_background_changes(), &[ParagraphBackgroundChange {
+                address: first, before: None, after: Some(color),
+            }], "{format:?}");
+            let (before, after) = crate::comparison_text::comparison_text(&report);
+            assert!(before.contains("1구역 1문단 · 없음"), "{format:?}");
+            assert!(after.contains("1구역 1문단 · #123456"), "{format:?}");
+            let (summary, targets) = representative(&report, ["현재 문서", "결재 제출본"], true);
+            assert!(summary.contains("대표 문단 배경 변경 · 1구역 1문단\r\n기준 없음 · 비교 #123456"), "{format:?}");
+            assert!(!summary.contains("표시할 변경이 없습니다."), "{format:?}");
+            assert_eq!(targets, [None; 2]);
+            assert!(crate::comparison_text::comparison_targets(&report).is_empty());
+            for output in [&before, &after, &summary] {
+                assert!(!output.contains("배경 검사 문단") && !output.contains("인접 문단"));
+            }
             assert!(current.undo(left).is_err());
             assert!(saved.undo(right).is_err());
         }

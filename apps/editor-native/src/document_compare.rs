@@ -104,6 +104,7 @@ pub struct DocumentComparison {
     hunks: Vec<ParagraphChange>,
     paragraph_alignment_changes: Vec<ParagraphAlignmentChange>,
     paragraph_weight_changes: Vec<ParagraphWeightChange>,
+    paragraph_background_changes: Vec<ParagraphBackgroundChange>,
     first_page_setup_change: Option<FirstPageSetupChange>,
     table: Option<FlatTableComparison>,
 }
@@ -149,6 +150,14 @@ pub struct ParagraphWeightChange {
     pub after_address: Paragraph,
     pub before_weight: FontWeight,
     pub after_weight: FontWeight,
+}
+
+/// A verified solid background difference at an unchanged body paragraph.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ParagraphBackgroundChange {
+    pub address: Paragraph,
+    pub before: Option<[u8; 3]>,
+    pub after: Option<[u8; 3]>,
 }
 
 /// Zero-based indices into the report. A paragraph offset is relative to the
@@ -247,6 +256,11 @@ impl DocumentComparison {
     /// Weight changes for uniquely matched nonempty paragraphs with one stored shape on each side.
     pub fn paragraph_weight_changes(&self) -> &[ParagraphWeightChange] {
         &self.paragraph_weight_changes
+    }
+
+    /// Solid paragraph background changes proven by both opened revisions.
+    pub fn paragraph_background_changes(&self) -> &[ParagraphBackgroundChange] {
+        &self.paragraph_background_changes
     }
 
     /// Changed edge margins on the verified first page of a single-section document.
@@ -394,6 +408,7 @@ fn compare_with_text_budget(
     let hunks = compare_paragraphs(&before.paragraphs, &after.paragraphs)?;
     let paragraph_alignment_changes = compare_paragraph_alignment(before_editor, &before, after_editor, &after, &hunks);
     let paragraph_weight_changes = compare_paragraph_weight(before_editor, &before, after_editor, &after, &hunks);
+    let paragraph_background_changes = compare_paragraph_background(before_editor, &before, after_editor, &after, &hunks);
     let first_page_setup_change = compare_first_page_setup(before_editor, &before, after_editor, &after);
     let table = if include_table {
         Some(compare_flat_table(before_editor, &before, after_editor, &after)?)
@@ -401,7 +416,8 @@ fn compare_with_text_budget(
         None
     };
     Ok(DocumentComparison {
-        before, after, hunks, paragraph_alignment_changes, paragraph_weight_changes, first_page_setup_change, table,
+        before, after, hunks, paragraph_alignment_changes, paragraph_weight_changes, paragraph_background_changes,
+        first_page_setup_change, table,
     })
 }
 
@@ -531,6 +547,34 @@ fn compare_paragraph_weight(
                 changes.push(ParagraphWeightChange {
                     before_address: left.address, after_address: right.address, before_weight, after_weight,
                 });
+            }
+        }
+    }
+    changes
+}
+
+fn compare_paragraph_background(
+    before_editor: &Jueony, before: &Snapshot, after_editor: &Jueony, after: &Snapshot,
+    hunks: &[ParagraphChange],
+) -> Vec<ParagraphBackgroundChange> {
+    let before_counts = body_text_counts(&before.paragraphs);
+    let after_counts = body_text_counts(&after.paragraphs);
+    let mut changes = Vec::new();
+    for hunk in hunks.iter().filter(|hunk| hunk.kind == ParagraphChangeKind::Equal) {
+        for (left, right) in before.paragraphs[hunk.before.clone()].iter().zip(&after.paragraphs[hunk.after.clone()]) {
+            let text = left.text.as_str();
+            let address = left.address;
+            if address != right.address || text.is_empty()
+                || before_counts.get(text) != Some(&1) || after_counts.get(text) != Some(&1)
+            {
+                continue;
+            }
+            let (Ok(before), Ok(after)) = (
+                before_editor.paragraph_solid_background(before.version, address),
+                after_editor.paragraph_solid_background(after.version, address),
+            ) else { continue };
+            if before != after {
+                changes.push(ParagraphBackgroundChange { address, before, after });
             }
         }
     }

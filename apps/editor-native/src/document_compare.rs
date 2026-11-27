@@ -111,7 +111,7 @@ pub struct DocumentComparison {
 enum FirstPageSetupChange {
     Margins(Vec<PageMarginChange>),
     Orientation(PageOrientation, PageOrientation),
-    PaperSize(PaperSizeChange),
+    PaperSize(PaperSizeChange, Option<PageMarginChange>),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -253,6 +253,7 @@ impl DocumentComparison {
     pub fn first_page_margin_changes(&self) -> &[PageMarginChange] {
         match &self.first_page_setup_change {
             Some(FirstPageSetupChange::Margins(changes)) => changes,
+            Some(FirstPageSetupChange::PaperSize(_, Some(top))) => std::slice::from_ref(top),
             _ => &[],
         }
     }
@@ -268,7 +269,7 @@ impl DocumentComparison {
     /// A paper stock size change corroborated by the rendered first page.
     pub fn first_page_paper_size_change(&self) -> Option<PaperSizeChange> {
         match &self.first_page_setup_change {
-            Some(FirstPageSetupChange::PaperSize(change)) => Some(*change),
+            Some(FirstPageSetupChange::PaperSize(change, _)) => Some(*change),
             _ => None,
         }
     }
@@ -420,11 +421,17 @@ fn compare_first_page_setup(
     };
     let orientation_only = left.orientation != right.orientation
         && (crate::SectionPageSetup { orientation: right.orientation, ..left }) == right;
-    let size_only = (left.paper_width, left.paper_height) != (right.paper_width, right.paper_height)
+    let size_with_optional_top_margin =
+        (left.paper_width, left.paper_height) != (right.paper_width, right.paper_height)
         && (crate::SectionPageSetup {
-            paper_width: right.paper_width, paper_height: right.paper_height, ..left
+            paper_width: right.paper_width,
+            paper_height: right.paper_height,
+            margins: crate::PageMargins { top: right.margins.top, ..left.margins },
+            ..left
         }) == right;
-    if left == right || (!orientation_only && !size_only && (crate::SectionPageSetup { margins, ..left }) != right) {
+    if left == right || (!orientation_only && !size_with_optional_top_margin
+        && (crate::SectionPageSetup { margins, ..left }) != right)
+    {
         return None;
     }
     let rendered_size = |editor: &Jueony, snapshot: &Snapshot, setup: crate::SectionPageSetup| {
@@ -448,7 +455,7 @@ fn compare_first_page_setup(
     };
     let (left_width, left_height) = rendered_size(before_editor, before, left)?;
     let (right_width, right_height) = rendered_size(after_editor, after, right)?;
-    if size_only {
+    if size_with_optional_top_margin {
         let matches_size = |setup: crate::SectionPageSetup, width: f64, height: f64| {
             let (expected_width, expected_height) = match setup.orientation {
                 PageOrientation::Portrait => (setup.paper_width, setup.paper_height),
@@ -458,11 +465,14 @@ fn compare_first_page_setup(
             (width * 75.0).round() == f64::from(expected_width.0)
                 && (height * 75.0).round() == f64::from(expected_height.0)
         };
+        let top = (left.margins.top != right.margins.top).then_some(PageMarginChange {
+            side: PageMarginSide::Top, before: left.margins.top, after: right.margins.top,
+        });
         return (matches_size(left, left_width, left_height) && matches_size(right, right_width, right_height))
             .then_some(FirstPageSetupChange::PaperSize(PaperSizeChange {
                 before: (left.paper_width, left.paper_height),
                 after: (right.paper_width, right.paper_height),
-            }));
+            }, top));
     }
     if orientation_only {
         let matches_orientation = |orientation, width, height| match orientation {

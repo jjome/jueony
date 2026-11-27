@@ -413,7 +413,8 @@ mod tests {
 
     #[test]
     fn saved_first_page_paper_size_is_shared_by_comparison_and_named_history() {
-        use jueony_editor_native::{ReplaceText, TextRange, document_compare::PaperSizeChange};
+        use jueony_editor_native::{ReplaceText, TextRange,
+            document_compare::{PageMarginChange, PageMarginSide, PaperSizeChange}};
 
         let scratch = tempfile::tempdir().unwrap();
         let paragraph = Paragraph { section: 0, index: 0 };
@@ -423,10 +424,10 @@ mod tests {
             let version = seed.replace_text(ReplaceText {
                 version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "같은 본문",
             }).unwrap();
-            let original = jueony_editor_native::SectionPageSetup {
-                paper_width: PageLength(59_528), paper_height: PageLength(84_186),
-                ..seed.section_page_setup(version, 0).unwrap()
-            };
+            let mut original = seed.section_page_setup(version, 0).unwrap();
+            original.paper_width = PageLength(59_528);
+            original.paper_height = PageLength(84_186);
+            original.margins.top = PageLength(5_400);
             let version = seed.set_section_page_setup(version, 0, original).unwrap();
             let saved = seed.encode_document(version, format).unwrap();
             let letter = jueony_editor_native::SectionPageSetup {
@@ -435,23 +436,34 @@ mod tests {
             let changed = seed.set_section_page_setup(version, 0, letter).unwrap();
             let revised = seed.encode_document(changed, format).unwrap();
             let mut mixed = letter;
-            mixed.margins.top = PageLength(letter.margins.top.0 + 720);
+            mixed.margins.top = PageLength(6_120);
             let changed = seed.set_section_page_setup(changed, 0, mixed).unwrap();
+            let mixed_bytes = seed.encode_document(changed, format).unwrap();
+            let mut unsupported = mixed;
+            unsupported.margins.left = PageLength(unsupported.margins.left.0 + 720);
+            let changed = seed.set_section_page_setup(changed, 0, unsupported).unwrap();
             let mut ambiguous = open();
-            let mixed_version = ambiguous.open_document(&seed.encode_document(changed, format).unwrap()).unwrap();
+            let ambiguous_version = ambiguous.open_document(&seed.encode_document(changed, format).unwrap()).unwrap();
 
             let left_path = scratch.path().join(format!("submitted.{ext}"));
             let right_path = scratch.path().join(format!("current.{ext}"));
+            let mixed_path = scratch.path().join(format!("size-and-top.{ext}"));
             std::fs::write(&left_path, &saved).unwrap();
             std::fs::write(&right_path, &revised).unwrap();
+            std::fs::write(&mixed_path, &mixed_bytes).unwrap();
             let (mut before, mut after) = (open(), open());
             let left = before.open_file(left_path.clone()).unwrap();
             let right = after.open_file(right_path.clone()).unwrap();
+            let mut combined = open();
+            let mixed_version = combined.open_file(mixed_path.clone()).unwrap();
             assert_eq!(before.section_page_setup(left, 0), Ok(original));
             assert_eq!(after.section_page_setup(right, 0), Ok(letter));
+            assert_eq!(combined.section_page_setup(mixed_version, 0), Ok(mixed));
             for (first, version_a, setup_a, second, version_b, setup_b) in [
                 (&before, left, original, &after, right, letter),
                 (&after, right, letter, &before, left, original),
+                (&before, left, original, &combined, mixed_version, mixed),
+                (&combined, mixed_version, mixed, &before, left, original),
             ] {
                 let expected = PaperSizeChange {
                     before: (setup_a.paper_width, setup_a.paper_height),
@@ -459,9 +471,14 @@ mod tests {
                 };
                 let report = compare_documents_with_flat_table(first, version_a, second, version_b).unwrap();
                 assert_eq!(report.first_page_paper_size_change(), Some(expected));
-                assert!(report.first_page_margin_changes().is_empty());
+                let top_a = setup_a.margins.top;
+                let top_b = setup_b.margins.top;
+                let expected_margin = (top_a != top_b).then_some(PageMarginChange {
+                    side: PageMarginSide::Top, before: top_a, after: top_b,
+                });
+                assert_eq!(report.first_page_margin_changes(), expected_margin.as_slice());
                 assert!(report.first_page_orientation_change().is_none());
-                let (old, new) = if setup_a == letter {
+                let (old, new) = if setup_a.paper_width == letter.paper_width {
                     ("215.900 mm × 279.400 mm", "210.002 mm × 296.989 mm")
                 } else {
                     ("210.002 mm × 296.989 mm", "215.900 mm × 279.400 mm")
@@ -471,18 +488,32 @@ mod tests {
                 assert!(new_text.contains(&format!("용지 크기 변경\n{new}")));
                 let (summary, targets) = representative(&report, ["현재 문서", "결재 제출본"], true);
                 assert!(summary.contains("결재 제출본") && summary.contains(&format!("기준 {old} · 비교 {new}")));
+                if expected_margin.is_some() {
+                    let (old_top, new_top) = if top_a == PageLength(5_400) {
+                        ("19.050 mm", "21.590 mm")
+                    } else {
+                        ("21.590 mm", "19.050 mm")
+                    };
+                    assert!(old_text.contains(&format!("위 여백 · {old_top}")));
+                    assert!(new_text.contains(&format!("위 여백 · {new_top}")));
+                    assert!(summary.contains(&format!("위 여백 · 기준 {old_top} · 비교 {new_top}")));
+                } else {
+                    assert!(!summary.contains("위 여백"));
+                }
                 assert!(!summary.contains("표시할 변경이 없습니다"));
                 assert_eq!(targets, [None; 2]);
                 assert!(crate::comparison_text::comparison_targets(&report).is_empty());
             }
-            let report = compare_documents_with_flat_table(&before, left, &ambiguous, mixed_version).unwrap();
+            let report = compare_documents_with_flat_table(&before, left, &ambiguous, ambiguous_version).unwrap();
             assert!(report.first_page_paper_size_change().is_none());
             assert!(report.first_page_margin_changes().is_empty());
             assert!(report.first_page_orientation_change().is_none());
             assert_eq!(std::fs::read(left_path).unwrap(), saved);
             assert_eq!(std::fs::read(right_path).unwrap(), revised);
+            assert_eq!(std::fs::read(mixed_path).unwrap(), mixed_bytes);
             assert!(before.undo(left).is_err());
             assert!(after.undo(right).is_err());
+            assert!(combined.undo(mixed_version).is_err());
         }
     }
 

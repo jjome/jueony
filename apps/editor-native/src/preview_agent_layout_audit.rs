@@ -1,9 +1,8 @@
 use std::{ops::Range, sync::Arc};
 use std::path::PathBuf;
 
-use jueony_editor_native::{DocumentError, DocumentVersion};
+use jueony_editor_native::{DocumentError, DocumentVersion, PageRect};
 use jueony_editor_native::layout_audit::{LayoutIssue, projected_cells};
-use rhwp_wrap::Rect;
 
 use super::Preview;
 
@@ -50,7 +49,7 @@ thread_local! {
 #[derive(Debug, PartialEq)]
 pub(crate) enum CellWarningKind {
     Overlap { other: projected_cells::Cell },
-    TextOutside { bounds: Rect },
+    TextOutside { bounds: PageRect },
 }
 
 #[derive(Debug, PartialEq)]
@@ -78,7 +77,7 @@ impl Preview {
         MODEL_LAYOUT_SCANS.set(MODEL_LAYOUT_SCANS.get() + 1);
         let warnings = self.read_agent_layout_audit(&request)?;
         let mut cells = Vec::new();
-        let geometry = |rect: Rect| [rect.x, rect.y, rect.width, rect.height];
+        let geometry = |rect: PageRect| [rect.x, rect.y, rect.width, rect.height];
         for warning in warnings.cells {
             let CellWarningKind::TextOutside { bounds } = warning.kind else { continue };
             let cell = warning.cell;
@@ -92,7 +91,7 @@ impl Preview {
             }
             cells.push(serde_json::json!({
                 "kind": "table_cell_text_overflow",
-                "section": owner.anchor.section, "paragraph": owner.anchor.paragraph,
+                "section": owner.anchor.section, "paragraph": owner.anchor.index,
                 "parents": parents, "table": owner.control, "cell": cell.model_cell,
                 "rows": [cell.rows.start, cell.rows.end],
                 "columns": [cell.columns.start, cell.columns.end],

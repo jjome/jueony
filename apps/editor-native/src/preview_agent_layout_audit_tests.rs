@@ -46,7 +46,7 @@ fn g125_agent_current_page_lookup_does_not_edit() {
         let warning = &report.cells[0];
         assert_eq!(warning.cell, gui_cells.issues[0].cell);
         assert_eq!(warning.cell.owner.anchor.section, tables[1].anchor.section);
-        assert_eq!(warning.cell.owner.anchor.paragraph, tables[1].anchor.index);
+        assert_eq!(warning.cell.owner.anchor.index, tables[1].anchor.index);
         assert_eq!(warning.cell.owner.control, tables[1].control);
         assert_eq!(warning.cell.model_cell, 0);
         assert_eq!(warning.cell.rows, 0..1);

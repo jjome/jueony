@@ -393,23 +393,24 @@ mod cli {
         result["projected_cell_issues"] = json!(projected.issues.iter().map(projected_issue_json).collect::<Vec<_>>());
         result["projected_cell_scan_limited"] = json!(projected.limited);
         result["right_table_caption_issues"] = json!(projected.right_captions.iter().map(|(page, caption)| {
+            let owner = &caption.owner;
             let mut issue = json!({
-                "page": page + 1, "section": caption.anchor.section, "paragraph": caption.anchor.paragraph,
-                "control": caption.control, "kind": "table_caption_outside_paper",
-                "first_visible_run_bounds": projected_bounds_json(caption.bounds),
+                "page": page + 1, "section": owner.anchor.section, "paragraph": owner.anchor.index,
+                "control": owner.control, "kind": "table_caption_outside_paper",
+                "first_visible_run_bounds": bounds_json(caption.bounds),
             });
-            if !caption.ancestors.is_empty() {
+            if !owner.ancestors.is_empty() {
                 issue["kind"] = json!("table_caption_outside_parent_cell");
-                issue["ancestors"] = json!(caption.ancestors.iter().map(|step| json!({
+                issue["ancestors"] = json!(owner.ancestors.iter().map(|step| json!({
                     "control": step.control, "cell": step.cell, "paragraph": step.paragraph,
                 })).collect::<Vec<_>>());
             }
             issue
         }).collect::<Vec<_>>());
         result["right_body_text_box_issues"] = json!(projected.right_text_boxes.iter().map(|(page, text_box)| json!({
-            "page": page + 1, "section": text_box.owner.anchor.section, "paragraph": text_box.owner.anchor.paragraph,
+            "page": page + 1, "section": text_box.owner.anchor.section, "paragraph": text_box.owner.anchor.index,
             "control": text_box.owner.control, "kind": "body_text_box_outside_paper",
-            "first_visible_run_bounds": projected_bounds_json(text_box.bounds),
+            "first_visible_run_bounds": bounds_json(text_box.bounds),
         })).collect::<Vec<_>>());
         Ok(result)
     }
@@ -438,13 +439,13 @@ mod cli {
             Kind::RepeatedTitleOutside { bounds } => {
                 value["kind"] = json!("repeated_title_text_outside_cell");
                 value["visible_only"] = json!(true);
-                value["first_visible_run_bounds"] = projected_bounds_json(*bounds);
+                value["first_visible_run_bounds"] = bounds_json(*bounds);
             }
             Kind::TextOutside { paragraph, characters, bounds } => {
                 value["kind"] = json!("text_outside_cell");
                 value["text"] = json!({
                     "paragraph": paragraph, "start": characters.start, "end": characters.end,
-                    "bounds": projected_bounds_json(*bounds),
+                    "bounds": bounds_json(*bounds),
                 });
             }
         }
@@ -455,7 +456,7 @@ mod cli {
         let owner = &cell.owner;
         json!({
             "table": {
-                "section": owner.anchor.section, "paragraph": owner.anchor.paragraph, "control": owner.control,
+                "section": owner.anchor.section, "paragraph": owner.anchor.index, "control": owner.control,
                 "ancestors": owner.ancestors.iter().map(|step| json!({
                     "control": step.control, "cell": step.cell, "paragraph": step.paragraph,
                 })).collect::<Vec<_>>(),
@@ -463,12 +464,8 @@ mod cli {
             "model_cell": cell.model_cell,
             "row": cell.rows.start, "row_end": cell.rows.end,
             "column": cell.columns.start, "column_end": cell.columns.end,
-            "bounds": projected_bounds_json(cell.bounds),
+            "bounds": bounds_json(cell.bounds),
         })
-    }
-
-    fn projected_bounds_json(bounds: rhwp_wrap::Rect) -> Value {
-        bounds_json(PageRect { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height })
     }
 
     fn issue_json(issue: &LayoutIssue) -> Value {

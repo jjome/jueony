@@ -403,37 +403,78 @@ mod tests {
 /// Supplemental findings for runs with a verified table and cell owner.
 /// Legacy layout findings retain their existing coordinates and cell indices.
 pub mod projected_cells {
+    use crate::adapters::page_rect;
     use super::{DocumentError, Edges, Jueony, LayoutAuditReport, MAX_PAGES,
         MAX_CELL_PAIR_CHECKS, MAX_ISSUES, MAX_OVERLAP_CELLS_PER_PAGE, PageRect};
-    use rhwp_wrap::{ProjectedTableCell, ProjectedTableOwner, Rect, TableCellPage};
+    use rhwp_wrap::{ProjectedTableCell, Rect, TableCellPage};
     use std::{collections::HashSet, ops::Range};
 
     const EDGE_TOLERANCE: f64 = 0.01;
     const MAX_RUN_CHECKS: usize = 16_384;
 
+    /// An outer-to-inner step in the projected table's model ownership.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub struct TableOwnerStep {
+        pub control: usize,
+        pub cell: usize,
+        pub paragraph: usize,
+    }
+
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    pub struct TableOwner {
+        pub anchor: crate::Paragraph,
+        pub ancestors: Vec<TableOwnerStep>,
+        pub control: usize,
+    }
+
+    impl TableOwner {
+        fn from_projection(anchor: rhwp_wrap::BodyParagraph, ancestors: &[rhwp_wrap::TableOwnerStep], control: usize) -> Self {
+            Self {
+                anchor: crate::Paragraph { section: anchor.section, index: anchor.paragraph },
+                ancestors: ancestors.iter().map(|step| TableOwnerStep {
+                    control: step.control, cell: step.cell, paragraph: step.paragraph,
+                }).collect(),
+                control,
+            }
+        }
+    }
+
     #[derive(Debug, PartialEq)]
     pub struct Cell {
-        pub owner: ProjectedTableOwner,
+        pub owner: TableOwner,
         pub model_cell: usize,
         pub rows: Range<u32>,
         pub columns: Range<u32>,
-        pub bounds: Rect,
+        pub bounds: PageRect,
     }
 
-    impl From<&ProjectedTableCell> for Cell {
-        fn from(cell: &ProjectedTableCell) -> Self {
+    impl Cell {
+        fn from_projection(cell: &ProjectedTableCell) -> Self {
             Self {
-                owner: cell.owner.clone(), model_cell: cell.model_cell,
-                rows: cell.rows.clone(), columns: cell.columns.clone(), bounds: cell.bounds,
+                owner: TableOwner::from_projection(cell.owner.anchor, &cell.owner.ancestors, cell.owner.control),
+                model_cell: cell.model_cell,
+                rows: cell.rows.clone(), columns: cell.columns.clone(), bounds: page_rect(cell.bounds),
             }
+        }
+
+        #[cfg(windows)]
+        fn matches_projection(&self, cell: &ProjectedTableCell) -> bool {
+            let owner = &cell.owner;
+            self.owner.anchor.section == owner.anchor.section
+                && self.owner.anchor.index == owner.anchor.paragraph
+                && self.owner.control == owner.control
+                && self.owner.ancestors.iter().map(|step| (step.control, step.cell, step.paragraph))
+                    .eq(owner.ancestors.iter().map(|step| (step.control, step.cell, step.paragraph)))
+                && self.model_cell == cell.model_cell && self.rows == cell.rows
+                && self.columns == cell.columns && self.bounds == page_rect(cell.bounds)
         }
     }
 
     #[derive(Debug, PartialEq)]
     pub enum Kind {
         Overlap { other: Cell },
-        RepeatedTitleOutside { bounds: Rect },
-        TextOutside { paragraph: usize, characters: Range<usize>, bounds: Rect },
+        RepeatedTitleOutside { bounds: PageRect },
+        TextOutside { paragraph: usize, characters: Range<usize>, bounds: PageRect },
     }
 
     #[derive(Debug, PartialEq)]
@@ -443,10 +484,22 @@ pub mod projected_cells {
         pub kind: Kind,
     }
 
+    #[derive(Debug, PartialEq)]
+    pub struct RightCaption {
+        pub owner: TableOwner,
+        pub bounds: PageRect,
+    }
+
+    #[derive(Debug, PartialEq)]
+    pub struct RightTextBox {
+        pub owner: crate::BodyObjectAddress,
+        pub bounds: PageRect,
+    }
+
     #[derive(Default, Debug, PartialEq)]
     pub struct Report {
-        pub right_text_boxes: Vec<(u32, rhwp_wrap::ProjectedRightTextBox)>,
-        pub right_captions: Vec<(u32, rhwp_wrap::ProjectedRightCaption)>,
+        pub right_text_boxes: Vec<(u32, RightTextBox)>,
+        pub right_captions: Vec<(u32, RightCaption)>,
         pub issues: Vec<Issue>,
         pub limited: bool,
     }
@@ -456,7 +509,7 @@ pub mod projected_cells {
             if self.issues.len() + self.right_captions.len() + self.right_text_boxes.len() >= MAX_ISSUES {
                 self.limited = true;
             } else {
-                self.issues.push(Issue { page_index, cell: cell.into(), kind });
+                self.issues.push(Issue { page_index, cell: Cell::from_projection(cell), kind });
             }
         }
     }
@@ -487,14 +540,24 @@ pub mod projected_cells {
                             result.limited = true;
                             break;
                         }
-                        result.right_captions.push((index, caption.clone()));
+                        result.right_captions.push((index, RightCaption {
+                            owner: TableOwner::from_projection(caption.anchor, &caption.ancestors, caption.control),
+                            bounds: page_rect(caption.bounds),
+                        }));
                     }
                     for text_box in &page.right_text_boxes {
                         if result.issues.len() + result.right_captions.len() + result.right_text_boxes.len() >= MAX_ISSUES {
                             result.limited = true;
                             break;
                         }
-                        result.right_text_boxes.push((index, text_box.clone()));
+                        let anchor = text_box.owner.anchor;
+                        result.right_text_boxes.push((index, RightTextBox {
+                            owner: crate::BodyObjectAddress {
+                                anchor: crate::Paragraph { section: anchor.section, index: anchor.paragraph },
+                                control: text_box.owner.control,
+                            },
+                            bounds: page_rect(text_box.bounds),
+                        }));
                     }
                 }
                 _ => return Err(DocumentError::EngineFailure),
@@ -520,7 +583,7 @@ pub mod projected_cells {
         let resolver = editor.cell_view_resolver(checked.version)?;
         let resolve = || {
             let page = pages.first().filter(|page| page.index == issue.page_index)?;
-            let cell = page.cells.iter().find(|cell| Cell::from(*cell) == issue.cell)?;
+            let cell = page.cells.iter().find(|cell| issue.cell.matches_projection(cell))?;
             let owner = &cell.owner;
             let root = TableAddress {
                 anchor: Paragraph { section: owner.anchor.section, index: owner.anchor.paragraph },
@@ -550,12 +613,12 @@ pub mod projected_cells {
                 Kind::TextOutside { paragraph, characters, bounds } => {
                     if !extended(cell) && (cell.page_fragment
                         || page.cells.iter().filter(|candidate| same_direct_cell(candidate, cell)).count() != 1
-                        || contains(edges(cell.bounds)?, edges(*bounds)?))
+                        || contains(edges(cell.bounds)?, Edges::from_rect(*bounds)?))
                     {
                         return None;
                     }
                     let run = cell.text.iter().find(|run| run.paragraph == *paragraph
-                        && run.characters == *characters && run.bounds == *bounds)?;
+                        && run.characters == *characters && page_rect(run.bounds) == *bounds)?;
                     ((*paragraph).try_into().ok()?, run.byte_start.try_into().ok()?, Some(run.bounds))
                 }
                 Kind::Overlap { .. } => (0, 0, None),
@@ -624,7 +687,7 @@ pub mod projected_cells {
                                         line.left >= other.left && line.left < other.right
                                         && line.top >= other.top && line.top < other.bottom))
                             {
-                                report.push(page.index, cell, Kind::RepeatedTitleOutside { bounds: run_bounds });
+                                report.push(page.index, cell, Kind::RepeatedTitleOutside { bounds: page_rect(run_bounds) });
                             }
                         }
                     }
@@ -636,7 +699,7 @@ pub mod projected_cells {
                         *runs -= 1;
                         if edges(run.bounds).is_some_and(|line| !contains(bounds, line)) {
                             report.push(page.index, cell, Kind::TextOutside {
-                                paragraph: run.paragraph, characters: run.characters.clone(), bounds: run.bounds,
+                                paragraph: run.paragraph, characters: run.characters.clone(), bounds: page_rect(run.bounds),
                             });
                         }
                     }
@@ -651,7 +714,7 @@ pub mod projected_cells {
                     if cell.model_cell != other.model_cell && (extended(cell) || extended(other))
                         && overlaps(bounds, other_bounds)
                     {
-                        report.push(page.index, cell, Kind::Overlap { other: other.into() });
+                        report.push(page.index, cell, Kind::Overlap { other: Cell::from_projection(other) });
                     }
                 }
             }
@@ -659,7 +722,7 @@ pub mod projected_cells {
     }
 
     fn edges(bounds: Rect) -> Option<Edges> {
-        Edges::from_rect(PageRect { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height })
+        Edges::from_rect(page_rect(bounds))
     }
 
     fn contains(cell: Edges, line: Edges) -> bool {
@@ -675,7 +738,7 @@ pub mod projected_cells {
     #[cfg(test)]
     mod tests {
         use super::*;
-        use rhwp_wrap::{BodyParagraph, ProjectedCellText, TableOwnerStep};
+        use rhwp_wrap::{BodyParagraph, ProjectedCellText, ProjectedTableOwner, TableOwnerStep};
 
         fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
             Rect { x, y, width, height }
@@ -708,14 +771,14 @@ pub mod projected_cells {
                     && !cell.text.is_empty()).unwrap();
                 let run = &cell.text[0];
                 let issue = Issue {
-                    page_index: 0, cell: cell.into(),
-                    kind: Kind::TextOutside { paragraph: run.paragraph, characters: run.characters.clone(), bounds: run.bounds },
+                    page_index: 0, cell: Cell::from_projection(cell),
+                    kind: Kind::TextOutside { paragraph: run.paragraph, characters: run.characters.clone(), bounds: page_rect(run.bounds) },
                 };
                 let (path, _, caret) = caret_target(&editor, &checked, &issue).unwrap().unwrap();
                 assert_eq!(path.owners().len(), 2);
                 assert_eq!(caret.page_index, 0);
-                let altered = Issue { page_index: 1, cell: cell.into(), kind: Kind::TextOutside {
-                    paragraph: run.paragraph, characters: run.characters.clone(), bounds: run.bounds,
+                let altered = Issue { page_index: 1, cell: Cell::from_projection(cell), kind: Kind::TextOutside {
+                    paragraph: run.paragraph, characters: run.characters.clone(), bounds: page_rect(run.bounds),
                 } };
                 assert!(caret_target(&editor, &checked, &altered).unwrap().is_none());
                 editor.close_document(version).unwrap();
@@ -762,7 +825,7 @@ pub mod projected_cells {
                     assert_eq!(report.issues.len(), 1, "{format:?}, {ordinal}: {report:?}");
                     let issue = &report.issues[0];
                     assert_eq!(issue.page_index, ordinal as u32);
-                    assert_eq!(issue.cell, Cell::from(&projected[ordinal].cells[0]));
+                    assert_eq!(issue.cell, Cell::from_projection(&projected[ordinal].cells[0]));
                     assert_eq!((issue.cell.model_cell, &issue.cell.rows, &issue.cell.columns), (0, &(0..1), &(0..2)));
                     assert!(matches!(&issue.kind, Kind::TextOutside { paragraph: 0, characters, .. }
                         if characters == &(0..1)));
@@ -799,7 +862,7 @@ pub mod projected_cells {
                     let report = audit(&editor, &checked).unwrap();
                     let [issue] = report.issues.as_slice() else { panic!("{format:?}/{narrow}: {report:?}") };
                     assert_eq!(issue.page_index, narrow as u32);
-                    assert_eq!(issue.cell.owner.anchor.paragraph, tables[narrow].anchor.index);
+                    assert_eq!(issue.cell.owner.anchor.index, tables[narrow].anchor.index);
                     assert_eq!(issue.cell.owner.control, tables[narrow].control);
                     assert!(issue.cell.owner.ancestors.is_empty());
                     assert_eq!((issue.cell.model_cell, &issue.cell.rows, &issue.cell.columns), (0, &(0..1), &(0..1)));
@@ -844,7 +907,7 @@ pub mod projected_cells {
                     assert_eq!(report.right_captions.len(), expected, "{format:?}/{gap}: {report:?}");
                     if let [(page, caption)] = report.right_captions.as_slice() {
                         let table = editor.tables(version, Paragraph { section: 0, index: 1 }).unwrap()[0];
-                        assert_eq!((*page, caption.anchor.paragraph, caption.control), (0, table.anchor.index, table.control));
+                        assert_eq!((*page, caption.owner.anchor.index, caption.owner.control), (0, table.anchor.index, table.control));
                     }
                     assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
                     assert!(editor.encode_document(version, format).unwrap() == before, "audit changed the in-memory document");
@@ -871,7 +934,7 @@ pub mod projected_cells {
             let (mut pairs, mut runs) = (MAX_CELL_PAIR_CHECKS, MAX_RUN_CHECKS);
             inspect(&page, &mut result, &mut pairs, &mut runs);
             assert_eq!(result.issues.len(), 1);
-            assert_eq!(result.issues[0].cell.owner.anchor.paragraph, 5);
+            assert_eq!(result.issues[0].cell.owner.anchor.index, 5);
         }
 
         #[test]
@@ -938,8 +1001,11 @@ pub mod projected_cells {
             } if characters == &(3..8)));
             assert!(matches!(&report.issues[1].kind, Kind::Overlap { other }
                 if other.model_cell == 2 && other.owner == report.issues[1].cell.owner));
+            let expected_owner_path = left.map(|step| super::TableOwnerStep {
+                control: step.control, cell: step.cell, paragraph: step.paragraph,
+            });
             assert!(matches!(&report.issues[2].kind, Kind::Overlap { other }
-                if other.model_cell == 1 && other.owner.ancestors == left));
+                if other.model_cell == 1 && other.owner.ancestors == expected_owner_path));
         }
     }
 

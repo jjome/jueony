@@ -3404,7 +3404,7 @@ impl Preview {
 
     pub(crate) fn caption_audit_point(
         &self, checked: &jueony_editor_native::layout_audit::LayoutAuditReport,
-        source: &AuditSource, caption: &(u32, rhwp_wrap::ProjectedRightCaption),
+        source: &AuditSource, caption: &(u32, jueony_editor_native::layout_audit::projected_cells::RightCaption),
     ) -> Option<(f32, f32)> {
         let report = self.current_audit_for_navigation(checked, source, caption.0)?;
         report.right_captions.contains(caption).then_some((caption.1.bounds.x as f32, caption.1.bounds.y as f32))
@@ -3412,7 +3412,7 @@ impl Preview {
 
     pub(crate) fn text_box_audit_point(
         &self, checked: &jueony_editor_native::layout_audit::LayoutAuditReport,
-        source: &AuditSource, text_box: &(u32, rhwp_wrap::ProjectedRightTextBox),
+        source: &AuditSource, text_box: &(u32, jueony_editor_native::layout_audit::projected_cells::RightTextBox),
     ) -> Option<(f32, f32)> {
         let report = self.current_audit_for_navigation(checked, source, text_box.0)?;
         report.right_text_boxes.contains(text_box).then_some((text_box.1.bounds.x as f32, text_box.1.bounds.y as f32))

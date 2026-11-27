@@ -27,7 +27,7 @@ pub(super) fn choose(hwnd: HWND, report: &Report) -> windows::core::Result<Optio
         labels.push(label.encode_utf16().chain([0]).collect::<Vec<_>>());
     }
     for (page, caption) in &report.right_captions {
-        let label = if caption.ancestors.is_empty() { "오른쪽 표 캡션이 종이 밖으로 넘침" }
+        let label = if caption.owner.ancestors.is_empty() { "오른쪽 표 캡션이 종이 밖으로 넘침" }
             else { "오른쪽 중첩 표 캡션이 부모 셀 밖으로 넘침" };
         labels.push(format!("{}쪽 · {label}", page + 1)
             .encode_utf16().chain([0]).collect());
@@ -112,7 +112,7 @@ fn template(title: &str) -> Vec<u32> {
 mod tests {
     use super::*;
     use jueony_editor_native::layout_audit::projected_cells::{Cell, Issue};
-    use rhwp_wrap::{BodyParagraph, ProjectedTableOwner, Rect};
+    use jueony_editor_native::{PageRect, Paragraph, layout_audit::projected_cells::TableOwner};
     use windows::core::w;
     use std::{cell::RefCell, path::PathBuf};
 
@@ -356,8 +356,8 @@ mod tests {
                 let before = state.preview.borrow().page_with_version().unwrap().0;
                 let (_, report) = state.preview.borrow().current_cell_audit().unwrap();
                 let [(_, issue)] = report.right_captions.as_slice() else { panic!("{ext}: {report:?}"); };
-                assert_eq!(issue.ancestors.len(), 1);
-                assert_eq!(issue.ancestors[0].cell, 0);
+                assert_eq!(issue.owner.ancestors.len(), 1);
+                assert_eq!(issue.owner.ancestors[0].cell, 0);
                 for stale in [false, true] {
                     state.view.set(crate::page::View::from_preference(
                         ViewPreferences::Percent(ZoomPercent::new(300).unwrap())));
@@ -499,11 +499,11 @@ mod tests {
                 WINDOW_EX_STYLE::default(), w!("STATIC"), w!("Audit test"), WS_OVERLAPPEDWINDOW,
                 0, 0, 200, 120, None, None, None, None,
             ) }.unwrap();
-            let bounds = Rect { x: 2.0, y: 3.0, width: 20.0, height: 18.0 };
+            let bounds = PageRect { x: 2.0, y: 3.0, width: 20.0, height: 18.0 };
             let issues = (0..2).map(|row| Issue {
                 page_index: 0,
                 cell: Cell {
-                    owner: ProjectedTableOwner { anchor: BodyParagraph { section: 0, paragraph: 0 },
+                    owner: TableOwner { anchor: Paragraph { section: 0, index: 0 },
                         ancestors: Vec::new(), control: 0 },
                     model_cell: row as usize, rows: row..row + 1, columns: 0..1, bounds,
                 },

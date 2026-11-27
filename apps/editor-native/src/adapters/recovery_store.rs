@@ -38,6 +38,18 @@ const HEADER_LENGTH: usize = LENGTH_OFFSET + 8;
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) struct RecoveryId(String);
 
+/// Approval for the exact snapshot bytes shown by the discard flow.
+pub(crate) struct RecoveryDiscardApproval {
+    id: RecoveryId,
+    stamp: RecoveryDiscardStamp,
+}
+
+#[derive(PartialEq, Eq)]
+struct RecoveryDiscardStamp {
+    revision: Option<u64>,
+    digest: [u8; DIGEST_LENGTH],
+}
+
 impl RecoveryId {
     fn parse(value: &str) -> Option<Self> {
         (value.len() == KEY_LENGTH && value.bytes().all(|byte| byte.is_ascii_alphanumeric()))
@@ -67,6 +79,7 @@ pub(crate) enum RecoveryErrorKind {
     MissingEntry,
     StaleRevision,
     VersionConflict,
+    DiscardChanged,
     DifferentDocument,
     Corrupt,
     UnsupportedSchema,
@@ -121,6 +134,7 @@ impl fmt::Display for RecoveryError {
             MissingEntry => "선택한 자동 복구본을 찾을 수 없습니다.",
             StaleRevision => "선택한 자동 복구본에 더 새 문서 상태가 저장되어 있습니다.",
             VersionConflict => "같은 문서 버전으로 서로 다른 자동 복구 데이터가 만들어졌습니다.",
+            DiscardChanged => "복구 초안이 갱신되어 폐기 확인이 만료됐습니다. 목록에서 다시 확인하세요.",
             DifferentDocument => "이 자동 복구본은 다른 초안에 해당합니다.",
             Corrupt => "자동 복구본의 무결성을 확인할 수 없습니다.",
             UnsupportedSchema => "이 버전의 자동 복구본을 읽을 수 없습니다.",
@@ -338,6 +352,46 @@ impl RecoveryStore {
     /// Discards exactly this entry, including a damaged entry the caller selected explicitly.
     pub(crate) fn discard(&self, id: &RecoveryId) -> Result<bool, RecoveryError> {
         let _gate = self.lock_writers()?;
+        self.remove_entry(id)
+    }
+
+    pub(crate) fn prepare_discard(&self, id: &RecoveryId) -> Result<Option<RecoveryDiscardApproval>, RecoveryError> {
+        let _gate = self.lock_writers()?;
+        Ok(self.discard_stamp(id)?.map(|stamp| RecoveryDiscardApproval { id: id.clone(), stamp }))
+    }
+
+    pub(crate) fn discard_approved(&self, approval: RecoveryDiscardApproval) -> Result<bool, RecoveryError> {
+        let _gate = self.lock_writers()?;
+        let Some(current) = self.discard_stamp(&approval.id)? else { return Ok(false) };
+        if current != approval.stamp {
+            return Err(failure(RecoveryErrorKind::DiscardChanged, &self.entry_path(&approval.id)));
+        }
+        self.remove_entry(&approval.id)
+    }
+
+    fn discard_stamp(&self, id: &RecoveryId) -> Result<Option<RecoveryDiscardStamp>, RecoveryError> {
+        let path = self.entry_path(id);
+        let Some(mut file) = open_entry(&path)? else { return Ok(None) };
+        // Hash the on-disk record, including corrupt and unsupported records that
+        // remain eligible for an explicit discard. The header is not trusted on its own.
+        let mut header = Vec::with_capacity(HEADER_LENGTH);
+        Read::by_ref(&mut file).take(HEADER_LENGTH as u64)
+            .read_to_end(&mut header).map_err(|error| file_failure(&path, error))?;
+        let revision = (header.len() == HEADER_LENGTH && header[..8] == *SIGNATURE
+            && &header[KEY_OFFSET..DOCUMENT_OFFSET] == id.0.as_bytes())
+            .then(|| u64::from_le_bytes(header[REVISION_OFFSET..LENGTH_OFFSET].try_into().unwrap()));
+        let mut hash = Sha256::new();
+        hash.update(&header);
+        let mut buffer = [0; 8192];
+        loop {
+            let count = file.read(&mut buffer).map_err(|error| file_failure(&path, error))?;
+            if count == 0 { break; }
+            hash.update(&buffer[..count]);
+        }
+        Ok(Some(RecoveryDiscardStamp { revision, digest: hash.finalize().into() }))
+    }
+
+    fn remove_entry(&self, id: &RecoveryId) -> Result<bool, RecoveryError> {
         let path = self.entry_path(id);
         match fs::remove_file(&path) {
             Ok(()) => {

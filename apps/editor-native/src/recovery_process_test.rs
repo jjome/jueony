@@ -529,6 +529,75 @@ fn exercise_failed_discard(format: DocumentFormat, acl: bool) {
 }
 
 #[cfg(feature = "native-isolated-desktop-tests")]
+#[test]
+fn n044_stale_discard_preserves_the_new_checkpoint_in_both_formats() {
+    use jueony_editor_native::DraftSnapshot;
+    use sha2::{Digest, Sha256};
+    super::window_tabs_test::on_worker_desktop("n044_stale_discard_preserves_the_new_checkpoint_in_both_formats", || {
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let scratch = tempfile::tempdir().unwrap();
+            let root = scratch.path();
+            crate::profile_directory::MACRO_TEST_PROFILE.set(Some(root.to_owned()));
+            let source = source_path(root, format);
+            let original = write_fixture(&source, format);
+            let profile = ProfileDirectory::from_local_app_data(root, ProfileArea::Recovery).unwrap();
+            let directory = profile.ensure().unwrap();
+            let store = DraftRecovery::open(&directory).unwrap();
+            let mut editor = open();
+            let initial = editor.open_file(source.clone()).unwrap();
+            let capture = DraftSnapshot::capture(&editor, initial, format).unwrap();
+            let neighbor = store.publish(None, &capture).unwrap();
+            let paths = || fs::read_dir(&directory).unwrap().map(|item| item.unwrap().path())
+                .filter(|path| path.extension().is_some_and(|ext| ext == "snapshot")).collect::<Vec<_>>();
+            let neighbor_path = paths().pop().unwrap();
+            let neighbor_bytes = fs::read(&neighbor_path).unwrap();
+            thread::sleep(POLL_INTERVAL);
+            let target = store.publish(None, &capture).unwrap();
+            assert_eq!(store.drafts().unwrap(), [target.clone(), neighbor.clone()]);
+            let target_path = paths().into_iter().find(|path| *path != neighbor_path).unwrap();
+            let before = fs::read(&target_path).unwrap();
+            let draft_edit = editor.replace_text(ReplaceText {
+                version: initial, range: TextRange { paragraph: BODY, bytes: 0..0 }, replacement: INSERTED,
+            }).unwrap();
+            let newest = DraftSnapshot::capture(&editor, draft_edit, format).unwrap();
+            let writer = DraftRecovery::open(&directory).unwrap();
+            let advancing = target.clone();
+            DISCARD_DURING_CONFIRM.replace(Some(Box::new(move || writer.publish(Some(&advancing), &newest).is_ok())));
+
+            let window = show_test_window();
+            let state = &window.state;
+            let hwnd = window.hwnd;
+            state.enable_document_tabs(hwnd).unwrap();
+            state.recovery.replace(Some(crate::auto_recovery::AutoRecovery::new(profile)));
+            state.open_document_path(hwnd, source.clone());
+            insert_new_edit(&window);
+            let tab = state.active_document_tab();
+            let revision = state.preview.borrow().dirty_version().unwrap();
+            assert_eq!(run_discard_menu_with_remaining(hwnd, false, 2), 4);
+            assert!(DISCARD_DURING_CONFIRM.take().is_none());
+            let after = fs::read(&target_path).unwrap();
+            assert_ne!(before, after);
+            let snapshot = store.read(&target).unwrap().unwrap();
+            assert_eq!(snapshot.format(), format);
+            let restored = snapshot.restore(&mut editor).unwrap();
+            assert_eq!(editor.paragraph(restored, BODY), Ok(RECOVERED));
+            assert_eq!(state.active_document_tab(), tab);
+            assert_eq!(state.preview.borrow().dirty_version(), Some(revision));
+            assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, format!("{NEW_EDIT}{ORIGINAL}"));
+            assert_eq!(fs::read(&source).unwrap(), original);
+            assert_eq!(fs::read(&neighbor_path).unwrap(), neighbor_bytes);
+            eprintln!("{format:?}: selected {:x}, retained {:x}, neighbor {:x}, source {:x}",
+                Sha256::digest(&before), Sha256::digest(&after), Sha256::digest(&neighbor_bytes), Sha256::digest(&original));
+            assert_eq!(run_discard_menu_with_remaining(hwnd, true, 1), 4);
+            assert_eq!(store.drafts().unwrap(), [neighbor]);
+            assert_eq!(fs::read(neighbor_path).unwrap(), neighbor_bytes);
+            drop(window);
+            crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+        }
+    });
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
 fn run_discard_menu(hwnd: HWND, succeeds: bool) -> u8 {
     run_discard_menu_with_remaining(hwnd, succeeds, usize::from(!succeeds) as isize)
 }
@@ -539,6 +608,7 @@ fn run_discard_menu_with_remaining(hwnd: HWND, succeeds: bool, remaining: isize)
     DISCARD_DRIVER.set((0, 0));
     DISCARD_MANAGER.set(HWND::default());
     DISCARD_SUCCEEDS.set(succeeds);
+    DISCARD_EXPECTS_EXPIRED.set(DISCARD_DURING_CONFIRM.with_borrow(Option::is_some));
     DISCARD_REMAINING.set(remaining);
     let timer = unsafe { SetTimer(Some(hwnd), 126, 25, Some(drive_failed_discard)) };
     assert_ne!(timer, 0);
@@ -559,6 +629,8 @@ thread_local! {
     static DISCARD_MANAGER: std::cell::Cell<HWND> = const { std::cell::Cell::new(HWND(std::ptr::null_mut())) };
     static DISCARD_SUCCEEDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static DISCARD_REMAINING: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+    static DISCARD_DURING_CONFIRM: std::cell::RefCell<Option<Box<dyn FnOnce() -> bool>>> = const { std::cell::RefCell::new(None) };
+    static DISCARD_EXPECTS_EXPIRED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(feature = "native-isolated-desktop-tests")]
@@ -591,6 +663,7 @@ unsafe extern "system" fn drive_failed_discard(owner: HWND, _: u32, timer: usize
             let manager = DISCARD_MANAGER.get();
             let Ok(confirm) = (unsafe { GetWindow(manager, GW_ENABLEDPOPUP) }) else { return };
             if confirm != manager && unsafe { GetDlgItem(Some(confirm), IDYES.0) }.is_ok()
+                && DISCARD_DURING_CONFIRM.take().is_none_or(|publish| publish())
                 && send(confirm, IDYES.0 as usize).is_ok()
             {
                 DISCARD_DRIVER.set((2, ticks));
@@ -601,7 +674,8 @@ unsafe extern "system" fn drive_failed_discard(owner: HWND, _: u32, timer: usize
             let mut status = [0_u16; 128];
             let count = unsafe { GetDlgItemTextW(manager, 531, &mut status) } as usize;
             let Ok(list) = (unsafe { GetDlgItem(Some(manager), 530) }) else { return };
-            let message = if DISCARD_SUCCEEDS.get() { "폐기했습니다" } else { "복구 항목은 보존했습니다" };
+            let message = if DISCARD_EXPECTS_EXPIRED.get() { "폐기 확인이 만료됐습니다" }
+                else if DISCARD_SUCCEEDS.get() { "폐기했습니다" } else { "복구 항목은 보존했습니다" };
             if String::from_utf16_lossy(&status[..count]).contains(message)
                 && unsafe { SendMessageW(list, LB_GETCOUNT, None, None) }.0 == DISCARD_REMAINING.get()
                 && send(manager, IDCANCEL.0 as usize).is_ok()

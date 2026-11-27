@@ -92,6 +92,8 @@ pub use jueony::{BodyPagePaperPastePreview, PageHidePreview, SectionBreakPreview
 
 pub use jueony::{BodyPageRemovalPreview, BodyPageTextCopyPreview, BodyPageWeightCopyPreview, Jueony, StoredSumApproval, open};
 pub use recovery::{DraftId, DraftRecovery, DraftRecoveryError, DraftRecoveryMetadata, DraftSnapshot, DraftTextBoxSelection};
+#[cfg(windows)]
+pub use recovery::DraftDiscardApproval;
 pub use model::{
     PageBasicRectangle, PageTextBox, RectangleAxis, RectangleSelection,
     PageEquation,

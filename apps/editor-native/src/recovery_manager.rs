@@ -291,16 +291,26 @@ fn discard_selected(window: HWND, state: &Manager<'_>) -> WinResult<()> {
     let Some(row) = selected(window, state)? else {
         return set_status(window, "폐기할 복구 초안을 선택하세요.");
     };
+    let approval = match state.store.prepare_discard(&row.id) {
+        Ok(Some(approval)) => approval,
+        Ok(None) => {
+            remove_row(window, state, &row.id)?;
+            return set_status(window, "선택한 초안이 더 이상 없습니다.");
+        }
+        Err(_) => return set_status(window, "선택한 복구 초안을 폐기하지 못했습니다. 복구 항목은 보존했습니다."),
+    };
     match (state.confirm)(window) {
         Ok(true) => {}
         Ok(false) => return set_status(window, "복구 초안을 유지했습니다."),
         Err(_) => return set_status(window, "복구 초안 폐기를 확인하지 못했습니다."),
     }
-    match state.store.discard(&row.id) {
+    match state.store.discard_approved(approval) {
         Ok(removed) => {
             remove_row(window, state, &row.id)?;
             set_status(window, if removed { "선택한 복구 초안을 폐기했습니다." } else { "선택한 초안이 더 이상 없습니다." })
         }
+        Err(error) if error.is_discard_changed() => set_status(window,
+            "복구 초안이 갱신되어 폐기 확인이 만료됐습니다. 목록에서 다시 확인하세요."),
         Err(_) => set_status(window, "선택한 복구 초안을 폐기하지 못했습니다. 복구 항목은 보존했습니다."),
     }
 }

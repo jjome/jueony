@@ -10,6 +10,9 @@ pub struct DraftRecovery {
 #[derive(Clone, Eq, PartialEq)]
 pub struct DraftId(RecoveryId);
 
+#[cfg(windows)]
+pub struct DraftDiscardApproval(crate::recovery_store::RecoveryDiscardApproval);
+
 impl fmt::Debug for DraftId {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
         output.write_str("DraftId(..)")
@@ -27,6 +30,11 @@ impl DraftRecoveryError {
 
     pub fn is_missing_entry(&self) -> bool {
         self.0.kind() == RecoveryErrorKind::MissingEntry
+    }
+
+    #[cfg(windows)]
+    pub fn is_discard_changed(&self) -> bool {
+        self.0.kind() == RecoveryErrorKind::DiscardChanged
     }
 
     pub fn is_corrupt(&self) -> bool {
@@ -139,6 +147,17 @@ impl DraftRecovery {
 
     pub fn discard(&self, id: &DraftId) -> Result<bool, DraftRecoveryError> {
         self.store.discard(&id.0).map_err(DraftRecoveryError)
+    }
+
+    #[cfg(windows)]
+    pub fn prepare_discard(&self, id: &DraftId) -> Result<Option<DraftDiscardApproval>, DraftRecoveryError> {
+        self.store.prepare_discard(&id.0).map(|approval| approval.map(DraftDiscardApproval))
+            .map_err(DraftRecoveryError)
+    }
+
+    #[cfg(windows)]
+    pub fn discard_approved(&self, approval: DraftDiscardApproval) -> Result<bool, DraftRecoveryError> {
+        self.store.discard_approved(approval.0).map_err(DraftRecoveryError)
     }
 
     /// Publishes only optional selection evidence. The exact v3 head must already exist.

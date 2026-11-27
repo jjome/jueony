@@ -23,3 +23,11 @@ foreach ($test in $targets) {
 ```
 
 바이너리의 기능은 `native-isolated-desktop-tests,model-loopback-tests`이다. 이 후보에서는 `git diff --check`를 통과했다. #17과 순서를 분리해 Cargo와 Windows 테스트는 실행하지 않았다. 실제 공급자, 자격증명, 운영 프로필이나 문서는 사용하지 않았다.
+
+## 후속 사용자 안내와 저장소 대조
+
+기존 안내는 기록 실패가 편집 적용 안내를 덮었고, 적용 후 기록 동의를 거절할 때는 저장 취소를 알리지 않았다. 이제 적용 후 거절은 편집 적용과 기록 취소를, 저장 실패는 편집 적용과 실패 원인을 함께 알린다. 확인 중 업무 스냅샷이 바뀌면 기존 검증으로 거절하고 저장 실패를 알린다. 대상 창·탭·문서 리비전이 달라진 경우에는 그 대상에 상태를 표시하지 않는다.
+
+같은 완료 신호는 이미 소비한 확인을 다시 열지 않는다. 기존 저장소 대조군 `g086_activity_restart_and_single_write`는 동일 token의 이전 승인 재사용을 stale로 거절하고, 새 승인으로 같은 기록을 제출하면 `Unchanged`, 같은 token의 다른 내용은 충돌로 처리하며 파일 바이트가 그대로임을 확인한다.
+
+저장소 단독 대조군은 `cargo test --locked --offline --jobs 1 --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --test native_g086_activity_store -- g086_activity_restart_and_single_write --exact`로 실행한다.

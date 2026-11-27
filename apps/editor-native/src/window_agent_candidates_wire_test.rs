@@ -495,9 +495,14 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool, cons
                     unsafe { DispatchMessageW(&msg); }
                     let expected = if converged { "z첫 후보q" } else { "z둘째 후보q" };
                     assert_eq!(text(), expected);
+                    if REAL_RECORD_MODAL && case == "converge-apply" {
+                        assert_eq!(state.preview.borrow().notice(),
+                            Some("AI 편집을 적용했습니다. 실행 요약 저장을 취소했습니다."));
+                    }
                     if RECORD_BUSY {
                         assert!(writer_lock.borrow().is_some());
-                        assert!(state.preview.borrow().notice().unwrap().starts_with("실행 요약을 저장하지 못했습니다."));
+                        let notice = "AI 편집을 적용했습니다. 실행 요약을 저장하지 못했습니다. 다른 창에서 업무를 저장하고 있습니다.";
+                        assert_eq!(state.preview.borrow().notice(), Some(notice));
                         assert_eq!(count_activity(), saved_before);
                         drop(writer_lock.borrow_mut().take());
                         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
@@ -514,6 +519,7 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool, cons
                         assert!(!state.model_session.has_request() && !state.model_session.has_review());
                         assert_eq!(state.preview.borrow().document_version(), applied);
                         assert_eq!(text(), expected);
+                        assert_eq!(state.preview.borrow().notice(), Some(notice));
                         assert_eq!(count_activity(), saved_before);
                     } else {
                         unsafe { DispatchMessageW(&msg); }

@@ -69,10 +69,28 @@ impl WindowState {
         }
         let accepted = confirm_record(hwnd, review.record());
         self.file_prompt.set(false);
-        if accepted && self.owns_activity_target(hwnd, tab, current_version) && review.verify_current(&store).is_ok() {
-            if let Err(error) = store.append_approved_activity(review.approve()) {
-                self.set_notice(hwnd, format!("실행 요약을 저장하지 못했습니다. {error}"));
+        if !self.owns_activity_target(hwnd, tab, current_version) {
+            return;
+        }
+        if !accepted {
+            if edit == ActivityEditOutcome::Applied {
+                self.set_notice(hwnd, "AI 편집을 적용했습니다. 실행 요약 저장을 취소했습니다.");
             }
+            return;
+        }
+        let saved = match review.verify_current(&store) {
+            Ok(()) => store.append_approved_activity(review.approve()),
+            Err(error) if edit == ActivityEditOutcome::Applied => Err(error),
+            // A stale approval never reached append. Preserve the existing edit outcome.
+            Err(_) => return,
+        };
+        if let Err(error) = saved {
+            let status = if edit == ActivityEditOutcome::Applied {
+                "AI 편집을 적용했습니다. 실행 요약을 저장하지 못했습니다."
+            } else {
+                "실행 요약을 저장하지 못했습니다."
+            };
+            self.set_notice(hwnd, format!("{status} {error}"));
         }
     }
 

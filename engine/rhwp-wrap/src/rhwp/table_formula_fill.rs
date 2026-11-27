@@ -100,6 +100,90 @@ mod stored_sum_probe {
         stored_sum_witness(true, Some(std::path::Path::new(&folder)));
     }
 
+    // The fixture's raw CFB oracle below deliberately recognizes only 3 -> 9.
+    fn candidate_from_stored_hwp(original: &[u8]) -> Option<Vec<u8>> {
+        let mut document = EngineDocument::open(original).ok()?;
+        if document.opened_format != Some(DocumentFormat::Hwp) || document.core.page_count() != 1 {
+            return None;
+        }
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        let addresses = document.tables_in_paragraph(anchor).ok()?;
+        let [table] = addresses.as_slice() else { return None; };
+        let target = CellParagraph { table: *table, row: 0, column: 1, paragraph: 0 };
+        let model = body_table(&document.core, *table)?;
+        if (model.row_count, model.col_count, model.cells.len()) != (2, 3, 6)
+            || model.caption.is_some() || model.repeat_header || model.common.size_protect
+            || model.cells.iter().any(|cell| (cell.row_span, cell.col_span) != (1, 1)
+                || cell.cell_protect() || cell.is_header)
+        {
+            return None;
+        }
+        let (index, field, displayed) = document.stored_formula_field(target)?;
+        let (command, sum) = ("=SUM(A1:A2)??%.0f;;3", "=SUM(A1:A2)");
+        if displayed != "3" || field.command != command || document.stored_table_formula(target) != Some(sum)
+            || document.encode(DocumentFormat::Hwp).ok()? != original
+        {
+            return None;
+        }
+        let id = field.field_id;
+        let preview = document.core.preview_table_formula_field(0, 0, table.control, index, id, command, sum, "%.0f").ok()?;
+        let preview: serde_json::Value = serde_json::from_str(&preview).ok()?;
+        if preview["value"] != "9" || preview["dependentChanges"] != serde_json::json!([]) {
+            return None;
+        }
+        let mut expected = document.layout(PageRange(0..1)).ok()?;
+        let [page] = expected.pages.as_mut_slice() else { return None; };
+        let owner = page.table_cells.iter().find(|cell| (cell.table, cell.row, cell.column) == (*table, 0, 1))?.bounds;
+        let mut cached_result = page.text.iter_mut().filter(|run| {
+            let x = run.bounds.x + run.bounds.width / 2.0;
+            let y = run.bounds.y + run.bounds.height / 2.0;
+            run.text == "3" && x >= owner.x && x < owner.x + owner.width
+                && y >= owner.y && y < owner.y + owner.height
+        });
+        let result = cached_result.next()?;
+        if cached_result.next().is_some() {
+            return None;
+        }
+        result.text = "9".into();
+        document.core.update_table_formula_field(0, 0, table.control, index, id, command, sum, "%.0f").ok()?;
+        if document.layout(PageRange(0..1)).ok()? != expected {
+            return None;
+        }
+        let candidate = document.encode(DocumentFormat::Hwp).ok()?;
+        if !compare_hwp_sum_copy(original, &candidate, true).is_empty()
+            || hwp_sum_records(original, command, "3") != hwp_sum_records(&candidate, "=SUM(A1:A2)??%.0f;;9", "9")
+        {
+            return None;
+        }
+        let reopened = EngineDocument::open(&candidate).ok()?;
+        if reopened.stored_table_formula(target) != Some(sum) || reopened.layout(PageRange(0..1)).ok()? != expected {
+            return None;
+        }
+        Some(candidate)
+    }
+
+    #[test]
+    #[ignore = "consumes source.hwp from the disposable bound-source proof directory"]
+    fn n009_hwp_input_cfbs_generate_and_reopen_verified_candidate() {
+        use std::io::Write;
+        let folder = std::env::var_os("JUEONY_N009_BOUND_SUM_PROOF").expect("disposable proof directory");
+        let folder = std::path::Path::new(&folder);
+        let source = folder.join("source.hwp");
+        let input = std::fs::read(&source).unwrap();
+        let candidate = candidate_from_stored_hwp(&input).expect("stored HWP must satisfy the exact 3 -> 9 proof");
+        assert!(candidate_from_stored_hwp(&candidate).is_none());
+        assert!(candidate_from_stored_hwp(b"invalid HWP").is_none());
+        assert_eq!(candidate, std::fs::read(folder.join("candidate.hwp")).unwrap());
+        let output = folder.join("candidate-from-source.hwp");
+        let mut file = std::fs::OpenOptions::new().create_new(true).write(true).open(&output).unwrap();
+        file.write_all(&candidate).unwrap();
+        drop(file);
+        let stored = std::fs::read(output).unwrap();
+        assert_eq!(stored, candidate);
+        assert!(EngineDocument::open(&stored).is_ok());
+        assert_eq!(std::fs::read(source).unwrap(), input);
+    }
+
     // This is a probe for the narrow 3 -> 9 fixture, not a generic HWP writer.
     // Compare the decompressed body byte-for-byte after constructing the two
     // expected substitutions. Every other CFB stream is compared as stored.

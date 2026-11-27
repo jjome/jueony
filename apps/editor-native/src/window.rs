@@ -2100,7 +2100,7 @@ impl WindowState {
         let candidates = command == ModelCommand::BodyCandidates;
         let reading = matches!(command, ModelCommand::ReadSuggestion { .. });
         let combined_layout = command == ModelCommand::CombinedLayoutAudit;
-        let combined_policy = if combined_layout {
+        let read_policy = if combined_layout || reading {
             let Some(snapshot) = read_range_policy_snapshot() else {
                 return self.set_notice(hwnd, "선택 본문의 기관 전송 정책을 확인할 수 없습니다.");
             };
@@ -3116,6 +3116,9 @@ impl WindowState {
             fixture.unwrap_or_else(|| std::env::var_os(POLICY_PATH_VARIABLE))
         };
         let generation = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
+        if reading && read_policy.as_ref().is_some_and(|captured| read_range_policy_snapshot().as_ref() != Some(captured)) {
+            return self.set_notice(hwnd, "선택 본문의 기관 전송 정책이 바뀌어 전송하지 않았습니다.");
+        }
         if let Err(error) = check_configured_request(
             policy_path.as_deref().map(Path::new), &generation, edit.is_some() || combined_layout, source.is_some(),
         ) {
@@ -3211,7 +3214,7 @@ impl WindowState {
         if layout.as_ref().is_some_and(|(target, _)| !self.model_layout_audit_is_current(target)) {
             return self.set_notice(hwnd, "확인한 탭, 문서 또는 표시 쪽이 바뀌어 전송하지 않았습니다.");
         }
-        if combined_policy.as_ref().is_some_and(|captured| read_range_policy_snapshot().as_ref() != Some(captured)) {
+        if read_policy.as_ref().is_some_and(|captured| read_range_policy_snapshot().as_ref() != Some(captured)) {
             return self.set_notice(hwnd, "선택 본문의 기관 전송 정책이 바뀌어 전송하지 않았습니다.");
         }
         if let Some(OpenAiEditRequest::SimpleCellText(target, expected)) = &mut openai_edit {

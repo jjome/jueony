@@ -75,7 +75,7 @@ fn n032_regular_menu_reads_and_replans_without_document_edits() {
             replacement: "zABCDq" }).unwrap();
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             let original = seed.encode_document(filled, format).unwrap();
-            for case in ["success", "workspace-success", "second-503", "decline", "policy-replan", "cancel", "stale", "stale-workspace"] {
+            for case in ["policy-changed-during-approval", "success", "workspace-success", "second-503", "decline", "policy-replan", "cancel", "stale", "stale-workspace"] {
                 let profile_root = if case == "success" { without_workspace.clone() }
                     else { scratch.path().to_owned() };
                 crate::profile_directory::MACRO_TEST_PROFILE.set(Some(profile_root));
@@ -95,6 +95,30 @@ fn n032_regular_menu_reads_and_replans_without_document_edits() {
                 let timer = unsafe { SetTimer(Some(owner), 772, 20, Some(answer_n032_dialog)) };
                 assert_ne!(timer, 0);
                 set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
+                if case == "policy-changed-during-approval" {
+                    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                    listener.set_nonblocking(true).unwrap();
+                    let port = listener.local_addr().unwrap().port();
+                    OPENAI_WIRE.set(Some(port));
+                    let replaced_policy = policy.clone();
+                    let mut updated = std::fs::read(&policy).unwrap();
+                    updated.push(b'\n');
+                    with_review_driver(owner, provider, Some(model), None, Some(Box::new(move || {
+                        std::fs::write(replaced_policy, updated).unwrap();
+                    })), || menu(owner, MenuCommand::ModelReadSuggestion));
+                    unsafe { let _ = KillTimer(Some(owner), timer); }
+                    set_institutional_policy_fixture(None);
+                    assert_eq!(OPENAI_WIRE.take(), Some(port));
+                    assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+                    assert_eq!(READ_DIALOGS.get(), (1, 0, 0));
+                    assert!(!state.model_session.has_request() && !state.model_session.has_review());
+                    assert_eq!(state.preview.borrow().notice(),
+                        Some("선택 본문의 기관 전송 정책이 바뀌어 전송하지 않았습니다."));
+                    menu(owner, MenuCommand::Undo);
+                    assert!(state.preview.borrow().is_current_version(original_version));
+                    assert_eq!(std::fs::read(&file).unwrap(), original);
+                    continue;
+                }
                 let (release, gate) = mpsc::channel();
                 let first_response = if case == "stale-workspace" {
                     ("200 OK", json!({"status":"completed","output":[{

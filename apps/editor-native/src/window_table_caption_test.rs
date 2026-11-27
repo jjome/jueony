@@ -709,6 +709,84 @@ fn basic_rectangle_stroke_does_not_capture_empty_interior() {
 }
 
 #[test]
+fn n015_two_direct_equations_select_in_click_order_from_one_frame_in_both_formats() {
+    on_caption_desktop("n015_two_direct_equations_select_in_click_order_from_one_frame_in_both_formats", || {
+        use crate::preview::MixedObjectOwner::Equation;
+        use jueony_editor_native::view_preferences::ViewPreferencesStore;
+        use jueony_editor_native::workspaces::{WorkspaceCommand, WorkspaceStore};
+        let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let mut workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "N015 두 수식" }).unwrap();
+        let workspace = workspaces.state().active_workspace().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let seed = editor.open_document(include_bytes!("../tests/fixtures/equation-inspector.hwpx")).unwrap();
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let path = scratch.path().join(format!("two-equations.{ext}"));
+            let bytes = editor.encode_document(seed, format).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            let window = Window::create().unwrap();
+            let state = &window.state;
+            let hwnd = window.hwnd;
+            state.enable_document_tabs(hwnd).unwrap();
+            state.load_view_profile(profile.clone());
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+            state.open_document_path(hwnd, path.clone());
+            window.draw_initial_frame().unwrap();
+            let (canonical, content) = state.preview.borrow().view_source().unwrap();
+            let store = ViewPreferencesStore::open_document(&profile.ensure().unwrap(), workspace, &canonical).unwrap();
+            let fingerprint = store.cell_fingerprint_for_content(content).unwrap();
+            let page = state.preview.borrow().page().unwrap().clone();
+            let [first, second] = page.equations.as_slice() else { panic!("expected exactly two direct equations") };
+            assert!(page.pictures.is_empty());
+            assert_ne!(first.script, second.script);
+            let owners = [first.owner, second.owner];
+            let points = [first, second].map(|equation| point_for_bounds(&window, equation.bounds).0);
+            let version = state.preview.borrow().document_version();
+            let tab = state.active_document_tab();
+            unsafe {
+                let _ = SetActiveWindow(hwnd);
+                let _ = SetFocus(Some(hwnd));
+            }
+            let extend_click = |point| unsafe {
+                SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(MK_CONTROL | MK_SHIFT | MK_LBUTTON)), Some(point));
+                SendMessageW(hwnd, WM_LBUTTONUP, Some(WPARAM(MK_CONTROL | MK_SHIFT)), Some(point));
+            };
+            assert!(state.preview.borrow().has_painted_equation_pair(owners), "{ext}: two successful draw receipts");
+            click(hwnd, points[0]);
+            window.draw_initial_frame().unwrap();
+            state.change_view(hwnd, |_, _, _, _| {});
+            assert!(!state.preview.borrow().has_painted_equation_pair(owners));
+            extend_click(points[1]);
+            assert!(state.preview.borrow().mixed_object_owners().is_none(), "{ext}: discarded frame");
+            for (a, b) in [(0, 1), (1, 0)] {
+                click(hwnd, points[a]);
+                window.draw_initial_frame().unwrap();
+                extend_click(points[b]);
+                window.draw_initial_frame().unwrap();
+                let preview = state.preview.borrow();
+                assert_eq!(preview.mixed_object_owners(), Some([Equation(owners[a]), Equation(owners[b])]));
+                assert_eq!(preview.mixed_object_highlights(), Some([page.equations[a].bounds, page.equations[b].bounds]));
+                assert!(preview.selected_equation().is_none());
+                assert!(preview.picture_pair_owners().is_none());
+                assert!(preview.capture_mixed_object_view(fingerprint).is_none());
+                drop(preview);
+                shortcut(state, hwnd, VK_ESCAPE.0, false, false);
+                assert!(state.preview.borrow().mixed_object_owners().is_none());
+            }
+            assert_eq!(state.active_document_tab(), tab);
+            assert_eq!(state.preview.borrow().document_version(), version);
+            assert!(!state.preview.borrow().has_unsaved_changes());
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+            drop(window);
+            clear_quit();
+        }
+        crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+    });
+}
+
+#[test]
 fn n015_equation_and_inline_picture_independent_owner_proofs_in_both_formats() {
     exercise_n015_equation_picture_owners::<false, false>("n015_equation_and_inline_picture_independent_owner_proofs_in_both_formats");
 }

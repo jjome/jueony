@@ -81,21 +81,22 @@ impl Preview {
             [prior, target]
         };
         let [a, b] = order;
-        let (equation, picture) = match (a, b) {
+        let notice = match (a, b) {
             (MixedObjectOwner::Equation(equation), MixedObjectOwner::InlinePicture(picture))
-            | (MixedObjectOwner::InlinePicture(picture), MixedObjectOwner::Equation(equation)) => (equation, picture),
+            | (MixedObjectOwner::InlinePicture(picture), MixedObjectOwner::Equation(equation))
+                if equation != picture && self.has_painted_equation(equation)
+                    && self.has_painted_inline_pictures(&[picture]) => "수식과 그림을 선택했습니다.",
+            (MixedObjectOwner::Equation(first), MixedObjectOwner::Equation(second))
+                if self.has_painted_equation_pair([first, second]) => "수식 두 개를 선택했습니다.",
             _ => return None,
         };
-        if equation == picture || !self.has_painted_equation(equation)
-            || !self.has_painted_inline_pictures(&[picture])
-            || rectangles_overlap(mixed_object_bounds(page, a)?, mixed_object_bounds(page, b)?)
-        {
+        if rectangles_overlap(mixed_object_bounds(page, a)?, mixed_object_bounds(page, b)?) {
             return None;
         }
         let caret = TextPosition { paragraph: target.address().anchor, byte: 0 };
         self.set_pointer_selection(caret, caret)?;
         self.mixed_object_focus.set(Some((self.version, index, order)));
-        self.show_notice("수식과 그림을 선택했습니다.");
+        self.show_notice(notice);
         Some(TextDrag { version: self.version, anchor: PointerPosition::Picture })
     }
 
@@ -131,6 +132,9 @@ impl Preview {
     }
 
     fn mixed_owners_were_painted(&self, owners: [MixedObjectOwner; 2]) -> bool {
+        if let [MixedObjectOwner::Equation(first), MixedObjectOwner::Equation(second)] = owners {
+            return self.has_painted_equation_pair([first, second]);
+        }
         owners.into_iter().all(|owner| match owner {
             MixedObjectOwner::Equation(owner) => self.has_painted_equation(owner),
             MixedObjectOwner::InlinePicture(owner) => self.has_painted_inline_pictures(&[owner]),

@@ -59,8 +59,24 @@ pub(crate) struct SelectedTextBoxFrame {
 
 #[derive(Default)]
 pub(crate) struct PaintedObjectOwners {
-    pub(crate) equations: Vec<jueony_editor_native::BodyObjectAddress>,
+    pub(crate) equations: Vec<PaintedEquation>,
     pub(crate) pictures: Vec<jueony_editor_native::BodyObjectAddress>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PaintedEquation {
+    pub(crate) owner: jueony_editor_native::BodyObjectAddress,
+    pub(crate) payload: jueony_editor_native::view_preferences::DocumentContentFingerprint,
+}
+
+impl PaintedEquation {
+    pub(crate) fn from_equation(equation: &jueony_editor_native::PageEquation) -> Option<Self> {
+        let svg = equation.svg_content.as_deref()?;
+        Some(Self {
+            owner: equation.owner,
+            payload: jueony_editor_native::view_preferences::equation_payload_fingerprint(&equation.script, svg),
+        })
+    }
 }
 
 pub struct Frame<'a> {
@@ -381,9 +397,14 @@ impl Surface {
                 .collect();
             let painted_equations = equations.iter().filter_map(|(equation, _)| {
                 let bounds = document_rect(equation.bounds, &page);
-                (draw_body && bounds.left >= viewport.left.max(paper.left)
+                if draw_body && bounds.left >= viewport.left.max(paper.left)
                     && bounds.top >= viewport.top.max(paper.top) && bounds.right <= viewport.right.min(paper.right)
-                    && bounds.bottom <= viewport.bottom.min(paper.bottom)).then_some(equation.owner)
+                    && bounds.bottom <= viewport.bottom.min(paper.bottom)
+                {
+                    PaintedEquation::from_equation(equation)
+                } else {
+                    None
+                }
             }).collect();
             let mut painted_pictures = Vec::new();
             let gradient = document_page.and_then(|document| document.gradient_background.as_ref())

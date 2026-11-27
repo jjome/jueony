@@ -34,6 +34,14 @@ const PICTURE_PAIR_STATE_SCHEMA: u32 = 9;
 const EQUATION_STATE_SCHEMA: u32 = 10;
 const MIXED_OBJECT_STATE_SCHEMA: u32 = 11;
 
+pub fn equation_payload_fingerprint(script: &str, svg: &str) -> DocumentContentFingerprint {
+    let mut digest = Sha256::new();
+    digest.update((script.len() as u64).to_le_bytes());
+    digest.update(script.as_bytes());
+    digest.update(svg.as_bytes());
+    DocumentContentFingerprint(digest.finalize().into())
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct StoredEquationSelection {
@@ -62,12 +70,8 @@ impl StoredEquationSelection {
         {
             return None;
         }
-        let mut digest = Sha256::new();
-        digest.update((equation.script.len() as u64).to_le_bytes());
-        digest.update(equation.script.as_bytes());
-        digest.update(svg.as_bytes());
         Some(Self {
-            fingerprint, page: page.index, payload: DocumentContentFingerprint(digest.finalize().into()),
+            fingerprint, page: page.index, payload: equation_payload_fingerprint(&equation.script, svg),
             owner: BodyPictureAddress {
                 section: owner.anchor.section.try_into().ok()?,
                 paragraph: owner.anchor.index.try_into().ok()?,

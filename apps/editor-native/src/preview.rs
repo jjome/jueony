@@ -2894,7 +2894,25 @@ impl Preview {
     pub(crate) fn has_painted_equation(&self, owner: BodyObjectAddress) -> bool {
         self.painted_object_owners.borrow().as_ref().is_some_and(|(version, page, painted)| {
             *version == self.version && self.page().is_some_and(|current| current.index == *page)
-                && painted.equations.iter().filter(|&&current| current == owner).count() == 1
+                && painted.equations.iter().filter(|current| current.owner == owner).count() == 1
+        })
+    }
+
+    pub(crate) fn has_painted_equation_pair(&self, owners: [BodyObjectAddress; 2]) -> bool {
+        let Some(page) = self.page() else { return false; };
+        let [first, second] = page.equations.as_slice() else { return false; };
+        if !page.pictures.is_empty() || first.owner == second.owner
+            || first.script.is_empty() || second.script.is_empty() || first.script == second.script
+            || (owners != [first.owner, second.owner] && owners != [second.owner, first.owner])
+        {
+            return false;
+        }
+        let (Some(first), Some(second)) = (crate::render::PaintedEquation::from_equation(first),
+            crate::render::PaintedEquation::from_equation(second)) else { return false; };
+        self.painted_object_owners.borrow().as_ref().is_some_and(|(version, index, painted)| {
+            *version == self.version && *index == page.index && first.payload != second.payload
+                && (painted.equations.as_slice() == [first, second]
+                    || painted.equations.as_slice() == [second, first])
         })
     }
 

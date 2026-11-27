@@ -6,20 +6,26 @@ use serde_json::{Value, json};
 #[test]
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
 fn native_openai_n010_month_fill_menu_uses_a_local_plan() {
-    verify_native_date_fill::<false>();
+    verify_native_date_fill::<false, false>();
 }
 
 #[test]
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
 fn native_openai_n010_date_interval_fill_uses_a_local_plan() {
-    verify_native_date_fill::<true>();
+    verify_native_date_fill::<true, false>();
 }
 
-fn verify_native_date_fill<const INTERVAL: bool>() {
+#[test]
+#[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
+fn native_openai_n010_two_row_month_fill_preserves_atomic_approval_in_both_formats() {
+    verify_native_date_fill::<false, true>();
+}
+
+fn verify_native_date_fill<const INTERVAL: bool, const TWO_ROWS: bool>() {
     use super::super::super::window_tabs_test::{click_table_cell, shortcut};
     use super::super::window_institution_policy_test::set_institutional_policy_fixture;
     use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, Paragraph, ReplaceCellText, TextPosition};
-    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_F5, VK_LEFT, VK_RIGHT};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_F5, VK_LEFT, VK_RIGHT, VK_UP};
     use std::{cell::Cell, fs};
     use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextW, SetDlgItemTextW};
 
@@ -47,6 +53,7 @@ fn verify_native_date_fill<const INTERVAL: bool>() {
 
     on_test_desktop(if INTERVAL { "OpenAiDateIntervalFill" } else { "OpenAiMonthFill" }, |desktop| {
         let interval = INTERVAL;
+        let two_rows = TWO_ROWS;
         use windows::Win32::Foundation::HANDLE;
         windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
         assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut _)) }.as_bool());
@@ -86,7 +93,22 @@ fn verify_native_date_fill<const INTERVAL: bool>() {
             "uploads":["prompt"],
         }]}).to_string()).unwrap();
         set_institutional_policy_fixture(Some(policy.into_os_string()));
+        let select_block = |reverse| {
+            let (row, column, horizontal, vertical) = if reverse {
+                (1, 1, VK_LEFT, VK_UP)
+            } else {
+                (0, 0, VK_RIGHT, VK_DOWN)
+            };
+            click_table_cell(&window, row, column, false);
+            for key in [VK_F5, horizontal, vertical] {
+                shortcut(state, owner, key.0, false, false);
+            }
+        };
         let select = |rectangle, reverse| {
+            if two_rows {
+                select_block(true);
+                return;
+            }
             click_table_cell(&window, 0, if reverse { 2 } else { 0 }, false);
             let horizontal = if reverse { VK_LEFT } else { VK_RIGHT };
             for key in [VK_F5, horizontal, if rectangle { VK_DOWN } else { horizontal }] {
@@ -94,12 +116,16 @@ fn verify_native_date_fill<const INTERVAL: bool>() {
             }
         };
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
-            for scenario in ["invalid", "overflow", "rectangle", "protected", "readonly", "deny-send", "decline", "forged", "duplicate",
+            let scenarios: &[&str] = if two_rows {
+                &["protected", "decline", "late-selection", "late-document-revision", "late-source", "apply"]
+            } else {
+                &["invalid", "overflow", "rectangle", "protected", "readonly", "deny-send", "decline", "forged", "duplicate",
                 "late-selection", "late-tab", "late-source", "send-workspace", "result-workspace",
                 "late-workspace", "late-revision", "late-protection", "late-lock", "late-tsf-pending", "apply",
                 "day-reverse", "year", "year-reverse", "week-reverse", "week-overflow", "week-protected", "cancel-input", "invalid-input",
                 "dotted-month-reverse", "dotted-invalid-leap", "korean-month-reverse", "weekday-month-reverse"]
-            {
+            };
+            for &scenario in scenarios {
                 let extra = matches!(scenario, "day-reverse" | "year" | "year-reverse" | "week-reverse" | "week-overflow" | "week-protected" | "cancel-input" | "invalid-input");
                 if extra && !interval { continue; }
                 if interval && matches!(scenario, "dotted-month-reverse" | "dotted-invalid-leap" | "korean-month-reverse" | "weekday-month-reverse") { continue; }
@@ -107,7 +133,10 @@ fn verify_native_date_fill<const INTERVAL: bool>() {
                 let anchor = if reverse { 2 } else { 0 };
                 let end = if reverse { 0 } else { 2 };
                 let apply = reverse || matches!(scenario, "apply" | "year");
+                let second_seed = "2023.01.30";
+                let second_before = "bottom original";
                 let (choice, start, first, last, label) = match (interval, scenario) {
+                    (false, _) if two_rows => (0, "2024년 01월 31일 (수)", "2024년 02월 29일 (목)", "2023.02.28", "한 달"),
                     (true, "invalid") => (1, "2024.02.30", "", "", "하루"),
                     (true, "overflow") => (2, "9998.12.31", "", "", "1년"),
                     (true, "day-reverse") => (1, "2024-02-28", "2024-02-29", "2024-03-01", "하루"),
@@ -145,7 +174,11 @@ fn verify_native_date_fill<const INTERVAL: bool>() {
                 let mut version = seed.insert_table(blank, at, 2, 3).unwrap();
                 let table = (0..3).find_map(|index| seed.tables(version, Paragraph { section: 0, index }).ok()?.first().copied()).unwrap();
                 let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
-                for (address, replacement) in [(cell(0, anchor), start), (cell(0, 1), "before"), (cell(1, 2), "이웃보존")] {
+                let mut inputs = vec![(cell(0, anchor), start), (cell(0, 1), "before"), (cell(1, 2), "이웃보존")];
+                if two_rows {
+                    inputs.extend([(cell(1, 0), second_seed), (cell(1, 1), second_before)]);
+                }
+                for (address, replacement) in inputs {
                     version = seed.replace_cell_text(ReplaceCellText {
                         version, range: CellTextRange { paragraph: address, bytes: 0..0 }, replacement,
                     }).unwrap().version;
@@ -153,15 +186,55 @@ fn verify_native_date_fill<const INTERVAL: bool>() {
                 let protected = matches!(scenario, "protected" | "week-protected");
                 if protected {
                     let xml = seed.encode_document(version, DocumentFormat::Hwpx).unwrap();
-                    version = seed.open_document(&protect_last_destination(&xml)).unwrap();
+                    let (row, column) = if two_rows { ("1", "1") } else { ("0", "2") };
+                    version = seed.open_document(&protect_destination(&xml, row, column)).unwrap();
                 }
                 let bytes = seed.encode_document(version, format).unwrap();
                 let path = root.join(format!("{scenario}.{ext}"));
                 fs::write(&path, &bytes).unwrap();
                 assert!(state.create_document_tab(owner, Some(path.clone())));
-                select(scenario == "rectangle", reverse);
+                if two_rows && protected {
+                    select_block(false);
+                    let preview = state.preview.borrow();
+                    let (_, block) = preview.cell_view_overlay();
+                    let page = preview.page().unwrap();
+                    let expected: Vec<_> = page.table_cells.iter()
+                        .filter(|region| region.table == table && region.row <= 1 && region.column <= 1)
+                        .map(|region| region.bounds)
+                        .collect();
+                    assert_eq!(expected.len(), 4, "{ext}: protected 2×2 fixture");
+                    assert_eq!(block.len(), expected.len(), "{ext}: protected 2×2 selection");
+                    assert!(expected.iter().all(|bounds| block.contains(bounds)),
+                        "{ext}: selection must include the protected destination");
+                    assert!(preview.can_fill_table(crate::preview::TableFillKind::Dates(
+                        jueony_editor_native::TableDateStep::Months(1),
+                    )), "{ext}: the selected rectangle must qualify for the date fill");
+                } else {
+                    select(scenario == "rectangle", reverse);
+                }
                 let current = || state.preview.borrow().page_with_version().unwrap().0;
                 let before = current();
+                let assert_two_row_cells = |top_result: &str, bottom_result: &str| {
+                    let preview = state.preview.borrow();
+                    let page = preview.page().unwrap();
+                    for (row, column, expected) in [
+                        (0, 0, start), (0, 1, top_result), (0, 2, ""),
+                        (1, 0, second_seed), (1, 1, bottom_result), (1, 2, "이웃보존"),
+                    ] {
+                        let bounds = page.table_cells.iter().find(|region| {
+                            region.table == table && (region.row, region.column) == (row, column)
+                        }).unwrap().bounds;
+                        let actual = page.text.iter().filter(|run| {
+                            let center_y = run.bounds.y + run.bounds.height / 2.0;
+                            (bounds.x..bounds.x + bounds.width).contains(&run.bounds.x)
+                                && (bounds.y..bounds.y + bounds.height).contains(&center_y)
+                        }).map(|run| run.text.as_str()).collect::<String>();
+                        assert_eq!(actual, expected, "{ext}/{scenario}: cell ({row}, {column})");
+                    }
+                };
+                if two_rows {
+                    assert_two_row_cells("before", second_before);
+                }
                 if protected || matches!(scenario, "invalid" | "dotted-invalid-leap" | "overflow" | "week-overflow" | "rectangle" | "readonly" | "deny-send" | "send-workspace" | "cancel-input" | "invalid-input") {
                     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
                     listener.set_nonblocking(true).unwrap();
@@ -194,6 +267,15 @@ fn verify_native_date_fill<const INTERVAL: bool>() {
                     }
                     menu(owner, MenuCommand::Undo);
                     assert_eq!(current(), before);
+                    if two_rows {
+                        assert_two_row_cells("before", second_before);
+                        let reopened_path = dir.path().join(format!("rejected-{scenario}.{ext}"));
+                        state.preview.borrow_mut().save_new_file(reopened_path.clone()).unwrap();
+                        let mut reopened = jueony_editor_native::open();
+                        let saved = reopened.open_file(reopened_path).unwrap();
+                        assert_eq!(reopened.cell_paragraph(saved, cell(0, 1)), Ok("before"));
+                        assert_eq!(reopened.cell_paragraph(saved, cell(1, 1)), Ok(second_before));
+                    }
                     assert_eq!(fs::read(&path).unwrap(), bytes);
                     println!("{ext}/{scenario}: blocked before transmission");
                     continue;
@@ -220,6 +302,9 @@ fn verify_native_date_fill<const INTERVAL: bool>() {
                 for local in [start, "before", "이웃보존", first, last, "1행"] {
                     assert!(!body.contains(local), "request leaked {local}");
                 }
+                if two_rows {
+                    assert!(!body.contains(second_seed) && !body.contains(second_before));
+                }
                 if interval {
                     assert!(!body.contains(label), "request leaked the selected interval");
                 }
@@ -238,6 +323,10 @@ fn verify_native_date_fill<const INTERVAL: bool>() {
                     let [_, old, new] = OBSERVED.take().unwrap();
                     assert!(old.contains(start) && old.contains("before"));
                     assert!(new.contains(first) && new.contains(last) && new.contains(label));
+                    if two_rows {
+                        assert!(old.contains(second_seed) && old.contains(second_before));
+                        assert!(new.contains(second_seed));
+                    }
                 }
                 let mut msg = MSG::default();
                 let queued = unsafe { PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
@@ -247,6 +336,15 @@ fn verify_native_date_fill<const INTERVAL: bool>() {
                         let displaced = path.with_extension(format!("{ext}.displaced"));
                         fs::rename(&path, &displaced).unwrap();
                         fs::copy(displaced, &path).unwrap();
+                    }
+                    "late-selection" if two_rows => select_block(false),
+                    "late-document-revision" => {
+                        click_table_cell(&window, 1, 2, false);
+                        assert!(state.preview.borrow_mut().insert_character('X'));
+                        assert_eq!(current().revision, before.revision + 1);
+                        menu(owner, MenuCommand::Undo);
+                        assert_ne!(current(), before);
+                        select_block(true);
                     }
                     "late-selection" => {
                         shortcut(state, owner, VK_LEFT.0, false, false);
@@ -293,30 +391,51 @@ fn verify_native_date_fill<const INTERVAL: bool>() {
                 let has = |text: &str| {
                     let preview = state.preview.borrow();
                     let runs = &preview.page().unwrap().text;
-                    if matches!(scenario, "korean-month-reverse" | "weekday-month-reverse" | "week-reverse") && text.contains("년 ") {
+                    if matches!(scenario, "korean-month-reverse" | "weekday-month-reverse" | "week-reverse")
+                        && text.contains("년 ")
+                    {
                         return runs.iter().map(|run| run.text.as_str()).collect::<String>().contains(text);
                     }
                     runs.iter().any(|run| run.text == text)
                 };
                 if apply {
                     assert_eq!(current().revision, before.revision + 1);
-                    assert!(has(first) && has(last));
+                    if two_rows {
+                        assert_two_row_cells(first, last);
+                    } else {
+                        assert!(has(first) && has(last));
+                    }
                     menu(owner, MenuCommand::Undo);
-                    assert!(has("before") && !has(first));
+                    if two_rows {
+                        assert_two_row_cells("before", second_before);
+                    } else {
+                        assert!(has("before") && !has(first));
+                    }
                     assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(jueony_editor_native::DocumentError::HistoryUnavailable));
                     menu(owner, MenuCommand::Redo);
+                    if two_rows {
+                        assert_two_row_cells(first, last);
+                    }
                     let output = dir.path().join(format!("approved-{scenario}.{ext}"));
                     state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
                     let mut reopened = jueony_editor_native::open();
                     let version = reopened.open_file(output).unwrap();
-                    for (address, expected) in [(cell(0, anchor), start), (cell(0, 1), first),
-                        (cell(0, end), last), (cell(1, 2), "이웃보존")]
-                    {
+                    let mut expected_cells = vec![(cell(0, anchor), start), (cell(0, 1), first), (cell(1, 2), "이웃보존")];
+                    if two_rows {
+                        expected_cells.extend([(cell(1, 0), second_seed), (cell(1, 1), last), (cell(0, 2), "")]);
+                    } else {
+                        expected_cells.push((cell(0, end), last));
+                    }
+                    for (address, expected) in expected_cells {
                         assert_eq!(reopened.cell_paragraph(version, address), Ok(expected));
                     }
                 } else {
                     assert_eq!(current(), captured);
-                    assert!(!has(first));
+                    if two_rows {
+                        assert_two_row_cells("before", second_before);
+                    } else {
+                        assert!(!has(first));
+                    }
                     if scenario == "late-tsf-pending" {
                         let mut update = MSG::default();
                         let mut dispatched = false;
@@ -344,7 +463,7 @@ fn verify_native_date_fill<const INTERVAL: bool>() {
     });
 }
 
-fn protect_last_destination(bytes: &[u8]) -> Vec<u8> {
+fn protect_destination(bytes: &[u8], row: &str, column: &str) -> Vec<u8> {
     use std::io::{Cursor, Read, Write};
 
     let mut input = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
@@ -361,8 +480,8 @@ fn protect_last_destination(bytes: &[u8]) -> Vec<u8> {
         entry.read_to_string(&mut xml).unwrap();
         let tree = roxmltree::Document::parse(&xml).unwrap();
         let target = tree.descendants().find(|node| {
-            node.tag_name().name() == "cellAddr" && node.attribute("colAddr") == Some("2")
-                && node.attribute("rowAddr") == Some("0")
+            node.tag_name().name() == "cellAddr" && node.attribute("colAddr") == Some(column)
+                && node.attribute("rowAddr") == Some(row)
         }).unwrap().parent_element().unwrap();
         let value = target.attribute_node("protect").unwrap().range_value();
         xml.replace_range(value, "1");

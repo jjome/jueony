@@ -12,7 +12,7 @@ pub(crate) struct MonthFillTarget {
     source: Binding,
     format: DocumentFormat,
     proposal: TableFillPreview,
-    seed: String,
+    seeds: Vec<(CellParagraph, String)>,
     targets: Vec<(CellParagraph, String)>,
     changed: usize,
 }
@@ -24,15 +24,17 @@ impl MonthFillTarget {
 
     pub(crate) fn comparison(&self) -> AgentReviewText {
         let describe = |values: Vec<&str>| {
-            let seed = self.proposal.selection.first;
             let interval = match self.proposal.kind {
                 TableFillKind::Dates(TableDateStep::Days(1)) => "하루",
                 TableFillKind::Dates(TableDateStep::Days(7)) => "한 주",
                 TableFillKind::Dates(TableDateStep::Years(1)) => "1년",
                 _ => "한 달",
             };
-            let mut lines = vec![format!("간격 · {interval}"), format!("기준 셀 · {}행 {}열 · {}",
-                u32::from(seed.row) + 1, u32::from(seed.column) + 1, self.seed)];
+            let mut lines = vec![format!("간격 · {interval}")];
+            for (seed, value) in &self.seeds {
+                lines.push(format!("기준 셀 · {}행 {}열 · {value}",
+                    u32::from(seed.row) + 1, u32::from(seed.column) + 1));
+            }
             for ((cell, _), value) in self.targets.iter().zip(values) {
                 lines.push(format!("{}행 {}열 · {}", u32::from(cell.row) + 1, u32::from(cell.column) + 1,
                     if value.is_empty() { "(빈 셀)" } else { value }));
@@ -55,7 +57,13 @@ impl Preview {
             return Err(AgentEditError::InvalidRange);
         }
         let kind = TableFillKind::Dates(step);
-        let selection = self.table_fill_selection(kind.minimum_distance()).ok_or(AgentEditError::InvalidRange)?;
+        let two_rows = if matches!(step, TableDateStep::Months(1)) {
+            self.two_row_date_selection()
+        } else {
+            None
+        };
+        let selection = two_rows.or_else(|| self.table_fill_selection(kind.minimum_distance()))
+            .ok_or(AgentEditError::InvalidRange)?;
         let TableFillSelection { version, page, first, through } = selection;
         let dr = i32::from(through.0) - i32::from(first.row);
         let dc = i32::from(through.1) - i32::from(first.column);
@@ -66,27 +74,43 @@ impl Preview {
         validate_flat_table(&self.editor, version, first.table)?;
         let source = source(&self.editor, version)?;
         let format = self.preferred_format();
-        let seed = checked_cell(&self.editor, version, first)?.to_owned();
-        let proposal = self.preview_table_fill(kind).map_err(document_error)?;
-        let targets = (1..=steps).map(|index| {
-            let cell = CellParagraph {
-                row: (i32::from(first.row) + index * dr.signum()) as u16,
-                column: (i32::from(first.column) + index * dc.signum()) as u16,
-                ..first
-            };
+        let proposal = if two_rows.is_some() {
+            self.preview_manual_table_fill(kind)
+        } else {
+            self.preview_table_fill(kind)
+        }.map_err(document_error)?;
+        let read_cell = |cell| -> Result<_, AgentEditError> {
             Ok((cell, checked_cell(&self.editor, version, cell)?.to_owned()))
-        }).collect::<Result<Vec<_>, AgentEditError>>()?;
+        };
+        let (seeds, targets) = if proposal.two_rows {
+            let top = selection.top_left();
+            let bottom = CellParagraph { row: top.row + 1, ..top };
+            let right = |cell: CellParagraph| CellParagraph { column: cell.column + 1, ..cell };
+            (vec![read_cell(top)?, read_cell(bottom)?],
+                vec![read_cell(right(top))?, read_cell(right(bottom))?])
+        } else {
+            let targets = (1..=steps).map(|index| {
+                read_cell(CellParagraph {
+                    row: (i32::from(first.row) + index * dr.signum()) as u16,
+                    column: (i32::from(first.column) + index * dc.signum()) as u16,
+                    ..first
+                })
+            }).collect::<Result<Vec<_>, AgentEditError>>()?;
+            (vec![read_cell(first)?], targets)
+        };
         let changed = targets.iter().zip(&proposal.values).filter(|((_, before), after)| before != *after).count();
         if changed == 0 { return Err(AgentEditError::InvalidRange); }
-        Ok(MonthFillTarget { tab, workspace, source, format, proposal, seed, targets, changed })
+        Ok(MonthFillTarget { tab, workspace, source, format, proposal, seeds, targets, changed })
     }
 
     pub(crate) fn check_agent_month_fill(&self, tab: Option<u64>, target: &MonthFillTarget) -> Result<(), AgentEditError> {
         let proposal = &target.proposal;
         if !Arc::ptr_eq(&proposal.editor, &self.editor.review_identity()) { return Err(AgentEditError::StaleDocument); }
         if proposal.selection.version != self.version { return Err(AgentEditError::StaleRevision); }
+        let selection = if proposal.two_rows { self.two_row_date_selection() }
+            else { self.table_fill_selection(proposal.kind.minimum_distance()) };
         if target.tab != tab || target.format != self.preferred_format()
-            || self.table_fill_selection(proposal.kind.minimum_distance()) != Some(proposal.selection)
+            || selection != Some(proposal.selection)
         {
             return Err(AgentEditError::ChangedContext);
         }
@@ -96,16 +120,25 @@ impl Preview {
 
     pub(crate) fn apply_agent_month_fill(&mut self, tab: Option<u64>, target: MonthFillTarget) -> Result<bool, AgentEditError> {
         self.check_agent_month_fill(tab, &target)?;
-        let TableFillSelection { first, through, version, .. } = target.proposal.selection;
+        let selection = target.proposal.selection;
+        let TableFillSelection { first, through, version, page } = selection;
         let TableFillKind::Dates(step) = target.proposal.kind else { return Err(AgentEditError::InvalidRange); };
         preflight_document(
             &self.editor, version, target.format,
-            |copy, version| {
-                if copy.preview_table_dates(version, first, through, step).map_err(document_error)? != target.proposal.values {
+            |copy, copy_version| {
+                let (values, edit) = if target.proposal.two_rows {
+                    let top_left = selection.top_left();
+                    (copy.preview_table_dates_two_rows(copy_version, top_left, step)
+                        .map_err(document_error)?.to_vec(),
+                        TableValueEdit::FillDatesTwoRows { top_left, step })
+                } else {
+                    (copy.preview_table_dates(copy_version, first, through, step).map_err(document_error)?,
+                        TableValueEdit::FillDates { seed: first, through, step })
+                };
+                if values != target.proposal.values {
                     return Err(AgentEditError::PreflightReadback);
                 }
-                let receipt = copy.edit_table_values(version, TableValueEdit::FillDates { seed: first, through, step })
-                    .map_err(document_error)?;
+                let receipt = copy.edit_table_values(copy_version, edit).map_err(document_error)?;
                 if !matches!(receipt.outcome, TableValueOutcome::DatesFilled(n) if n == target.changed) {
                     return Err(AgentEditError::PreflightReadback);
                 }
@@ -114,12 +147,24 @@ impl Preview {
                         return Err(AgentEditError::PreflightReadback);
                     }
                 }
+                if target.proposal.two_rows {
+                    let layout = self.editor.page_layout(version, page..page + 1).map_err(document_error)?;
+                    let [page] = layout.pages.as_slice() else { return Err(AgentEditError::PreflightReadback); };
+                    for region in &page.table_cells {
+                        let cell = CellParagraph { row: region.row, column: region.column, ..first };
+                        if !target.targets.iter().any(|(destination, _)| *destination == cell)
+                            && checked_cell(&self.editor, version, cell)? != checked_cell(copy, receipt.version, cell)?
+                        {
+                            return Err(AgentEditError::PreflightReadback);
+                        }
+                    }
+                }
                 Ok(receipt.version)
             },
             |copy, version, path| copy.save_new_file(version, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave),
             |before, version, after, reopened| {
                 verify_copy(before, version, after, reopened)?;
-                for cell in std::iter::once(&first).chain(target.targets.iter().map(|(cell, _)| cell)) {
+                for (cell, _) in target.seeds.iter().chain(&target.targets) {
                     if checked_cell(before, version, *cell)? != checked_cell(after, reopened, *cell)? {
                         return Err(AgentEditError::PreflightReadback);
                     }

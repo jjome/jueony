@@ -27,3 +27,5 @@ $slot = "$kits/opens-slot51"
 ```
 
 원시 로그는 `build/nr25/nr09-portable-e2b459cd/opens-slot51`에 있다. `log-sha256.txt`에는 각 쌍 상태 및 load/opens JSONL의 SHA-256이 들어 있다. 목록 SHA-256 `6dab1b5422ead507621a24bf4372711169644a3a13b772ba290c78ca6049e50f`, 호스트 로그 SHA-256 `26d98b8746d1f30e433dfaa7a5a31e670d59a2bdcc0e5f2635d6891f804bde12`. 50차 로그 경로는 그대로 보존했다.
+
+프로젝트 작업 폴더의 `build/nr25/nr09-50-51-evidence/opens-slot51`에 목록의 파일 55개와 원래 지문 목록을 보존했다. `verified-sha256.txt`에는 계측을 종료한 뒤의 최종 호스트 로그 지문을 포함해 사본에서 확인한 지문을 기록했다.

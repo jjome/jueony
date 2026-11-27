@@ -35,3 +35,12 @@
 | exact 결과 | `37daf6223d5a970c8e5a32524602c4ec4f0259483bf64d48afdca1cb42e1e736` |
 | PDF 비교 | `19e764b9411150f1d05cf851a829c7473f7ed6f787205a0030e7a3682fd25eaf` |
 | 정규 Windows 그래프 | `4053e3e5fbb0d4de3a5bb0a5172809718d505b8ba575f44b5222e7b876ea3fcf` |
+
+## 실제 실행 파일의 양형식 시작과 PDF
+
+101차 PDF 통합 시험을 준비할 때 함께 링크된 `jueony-editor-native.exe`와 `jueony-doc.exe`를 지문 확인 후 폐기용 경로에서 실행했다. 실제 편집기 진입점과 문서 인수를 사용했으며 해당 빌드는 검수 시간을 줄이기 위해 엔진·래퍼·앱의 최적화 수준을 0으로 설정했다.
+
+- 편집기의 합성 HWP·HWPX가 각각 기대한 창 제목으로 열리고 정상 종료했다. 두 문서의 복사본과 원본 바이트는 유지됐다.
+- 실제 `jueony-doc export-pdf` 두 실행이 종료 0이었다. 출력 PDF는 양형식 모두 100차 기준 `74022453661076bc3f1b0596cd68a3d58eeda203ba38cfe2a796005eba208d78`과 일치했다.
+
+검수 영수증 `build/nr26/b101-exe-43f84438/smoke-receipt.json` SHA-256 `f7a91e7ae0e330d887546b0ef62cf088dd924a03b7222e72ac0618e5deaabd3a`.

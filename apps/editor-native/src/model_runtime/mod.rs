@@ -19,6 +19,8 @@ mod chat_model_settings;
 mod gemini;
 #[cfg(all(windows, test, feature = "model-loopback-tests"))]
 mod google_desktop_oauth;
+#[cfg(all(windows, test, feature = "model-loopback-tests"))]
+mod google_desktop_registration;
 #[cfg(windows)]
 mod hyperclova;
 #[cfg(windows)]

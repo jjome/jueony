@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
+use super::google_desktop_registration::{GEMINI_OAUTH_DESTINATION, check_desktop_registration};
+
 const CALLBACK: &str = "/gemini/callback";
 const SCOPE: &str = "https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fgenerative-language.retriever";
 const TTL: Duration = Duration::from_secs(180);
@@ -54,12 +56,31 @@ pub(super) struct Grant {
     pub(super) redirect_uri: String,
 }
 
+struct StartupRegistration<'a> {
+    configured: Option<(&'a str, &'a str)>,
+    selected_project: &'a str,
+    selected_destination: &'a str,
+    institution_offline: bool,
+}
+
+impl<'a> StartupRegistration<'a> {
+    fn synthetic(client_id: Option<&'a str>) -> Self {
+        let project = "synthetic-quota";
+        Self {
+            configured: client_id.map(|id| (id, project)),
+            selected_project: project,
+            selected_destination: GEMINI_OAUTH_DESTINATION,
+            institution_offline: false,
+        }
+    }
+}
+
 impl Pending {
     #[cfg(all(test, feature = "model-loopback-tests"))]
     pub(super) fn inject_synthetic_callback<T>(
         client_id: Option<&str>, approved: bool, bind: impl FnOnce(String, String) -> T,
     ) -> Result<(T, Grant), Error> {
-        let (mut pending, _) = Self::begin(client_id, approved, |entropy| {
+        let (mut pending, _) = Self::begin(StartupRegistration::synthetic(client_id), |_| true, approved, |entropy| {
             entropy[..32].fill(1);
             entropy[32..].fill(2);
             Ok(())
@@ -73,7 +94,7 @@ impl Pending {
     }
 
     pub(super) fn start(client_id: Option<&str>, approved: bool) -> Result<(Self, String), Error> {
-        Self::begin(client_id, approved, fill_system_entropy)
+        Self::begin(StartupRegistration::synthetic(client_id), |_| true, approved, fill_system_entropy)
     }
 
     // Run on a worker. The caller owns the cancellation signal.
@@ -182,18 +203,16 @@ impl Pending {
     }
 
     fn begin(
-        client_id: Option<&str>,
+        registration: StartupRegistration<'_>,
+        allows_destination: impl FnMut(&'static str) -> bool,
         approved: bool,
         fill_entropy: impl FnOnce(&mut [u8; 64]) -> Result<(), Error>,
     ) -> Result<(Self, String), Error> {
-        let client_id = client_id.ok_or(Error::Configuration)?;
-        let prefix = client_id
-            .strip_suffix(".apps.googleusercontent.com")
-            .filter(|prefix| !prefix.is_empty() && prefix.len() <= 128)
-            .ok_or(Error::Configuration)?;
-        if !prefix.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-') {
-            return Err(Error::Configuration);
-        }
+        let confirmed = check_desktop_registration(
+            registration.configured, registration.selected_project, registration.selected_destination,
+            registration.institution_offline, allows_destination,
+        ).map_err(|_| Error::Configuration)?;
+        let client_id = confirmed.client_id();
         if !approved {
             return Err(Error::ApprovalRequired);
         }
@@ -325,7 +344,7 @@ fn base64url(bytes: &[u8]) -> String {
 
 #[cfg(all(test, feature = "model-loopback-tests"))]
 fn fixture() -> (Pending, String) {
-    Pending::begin(Some("123-fixture.apps.googleusercontent.com"), true, |entropy| {
+    Pending::begin(StartupRegistration::synthetic(Some("123-fixture.apps.googleusercontent.com")), |_| true, true, |entropy| {
         entropy[..32].fill(1);
         entropy[32..].fill(2);
         Ok(())
@@ -340,12 +359,31 @@ fn requires_configuration_and_approval_before_entropy_or_listener() {
         (Some("bad&state=x.apps.googleusercontent.com"), true, Error::Configuration),
         (Some("123-fixture.apps.googleusercontent.com"), false, Error::ApprovalRequired),
     ] {
-        assert_eq!(Pending::begin(id, approved, |_| panic!("unexpected entropy")).err(), Some(expected));
+        assert_eq!(Pending::begin(StartupRegistration::synthetic(id), |_| true, approved,
+            |_| panic!("unexpected entropy")).err(), Some(expected));
     }
     assert_eq!(
-        Pending::begin(Some("123-fixture.apps.googleusercontent.com"), true, |_| Err(Error::Entropy)).err(),
+        Pending::begin(StartupRegistration::synthetic(Some("123-fixture.apps.googleusercontent.com")),
+            |_| true, true, |_| Err(Error::Entropy)).err(),
         Some(Error::Entropy)
     );
+}
+
+#[test]
+fn registration_gate_fails_closed_before_callback_resources() {
+    let unconfigured = StartupRegistration::synthetic(None);
+    assert_eq!(Pending::begin(unconfigured, |_| panic!("unexpected policy lookup"), true,
+        |_| panic!("unexpected entropy")).err(), Some(Error::Configuration));
+
+    let configured = StartupRegistration::synthetic(Some("123-fixture.apps.googleusercontent.com"));
+    let mut checked = Vec::new();
+    let denied = "https://oauth2.googleapis.com/token";
+    let result = Pending::begin(configured, |destination| {
+        checked.push(destination);
+        destination != denied
+    }, true, |_| panic!("unexpected entropy"));
+    assert_eq!(result.err(), Some(Error::Configuration));
+    assert_eq!(checked.last().copied(), Some(denied));
 }
 
 #[cfg(feature = "model-loopback-tests")]

@@ -45,6 +45,7 @@ pub(in crate::window) fn budget_cell_workbook() -> Vec<u8> { workbook_fixture::b
 
 fn exercise_citation_rewrite<const EXCEL: bool, const CELL: bool>() {
     use jueony_editor_native::{CellParagraph, CellTextPosition, CellTextRange, ReplaceCellText};
+    const REFERENCE_TEXT: &str = "인용 근거: 테스트 지시문 [대상 슬롯 1]";
 
     on_test_desktop("CitationRewrite", |_| with_citation_desktop(|| {
         let excel = EXCEL;
@@ -102,7 +103,7 @@ fn exercise_citation_rewrite<const EXCEL: bool, const CELL: bool>() {
                 workbook_fixture::budget_cell_fixture()
             } else if excel {
                 workbook_fixture::fixture("worksheets/current.xml", "이전", "48000.00")
-            } else { encode("인용 근거", format) };
+            } else { encode(REFERENCE_TEXT, format) };
             std::fs::write(&reference, &reference_bytes).unwrap();
             let label = if ext == "hwp" { "proof.hwp" } else { "proof.hwpx" };
             let scenario = if excel { pdf_driver::Scenario {
@@ -112,12 +113,13 @@ fn exercise_citation_rewrite<const EXCEL: bool, const CELL: bool>() {
                 excluded: &["숨김", "이전", "미선택"],
             }} else { pdf_driver::Scenario {
                 files: 1, hits: 1, selection: 0, expected_rows: &[], verify_stale_query: false,
-                insufficient_status: None, needle: "인용 근거", label,
+                insufficient_status: None, needle: REFERENCE_TEXT, label,
                 location: "1구역 본문 1번째 문단", excluded: &[],
             }};
             let mut cases = vec!["request-cancel", "transfer-cancel", "edit-cancel", "late-replace", "apply"];
             if CELL { cases.splice(4..4, ["before-transfer-roundtrip", "after-edit-roundtrip"]); }
             else if excel { cases.insert(4, "late-detach"); }
+            else { cases.insert(4, "mixed-outside-tool"); }
             for case in cases {
                 if !CELL && ext == "hwp" && case == "edit-cancel" {
                     store.refresh().unwrap();
@@ -182,7 +184,14 @@ fn exercise_citation_rewrite<const EXCEL: bool, const CELL: bool>() {
                     }) } else { json!({
                         "type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":new}]
                     }) };
-                    let reply = json!({"status":"completed","output":[item]}).to_string().into_bytes();
+                    let mut output = vec![item];
+                    if case == "mixed-outside-tool" {
+                        output.push(json!({
+                            "type":"function_call","status":"completed","name":REPLACE_BODY_TOOL,"call_id":"synthetic-outside",
+                            "arguments":json!({"slot":1,"replacement":"SYNTHETIC_OUTSIDE"}).to_string()
+                        }));
+                    }
+                    let reply = json!({"status":"completed","output":output}).to_string().into_bytes();
                     let (port, request, server) = openai_server(reply, false);
                     OPENAI_WIRE.set(Some(port));
                     (request, server)
@@ -236,15 +245,25 @@ fn exercise_citation_rewrite<const EXCEL: bool, const CELL: bool>() {
                         assert_eq!(citations[0]["location"], json!({"kind":"excel_cell","sheet":"현행","cell":if CELL {"C2"} else {"B1"}}));
                         assert_eq!(citations[0]["excerpt"], if CELL { "14500000" } else { "48000.00" });
                         if CELL { assert!(!excerpt.contains("제목") && !excerpt.contains("11000000")); }
-                    } else { assert!(excerpt.contains("인용 근거")); }
+                    } else {
+                        let data: Value = serde_json::from_str(excerpt).unwrap();
+                        assert_eq!(data["citations"][0]["excerpt"], REFERENCE_TEXT);
+                        assert!(!prompt.contains(REFERENCE_TEXT));
+                        assert_eq!(payload["input"][0]["role"], "user");
+                    }
                     if !CELL { assert!(payload.get("tools").is_none()); }
                     server.join().unwrap();
                     wait_for_worker(state);
                     let worker = state.model_session.test_worker().unwrap().id;
-                    REVIEW_ACTION.set(Some((case != "edit-cancel", Instant::now() + Duration::from_secs(5))));
+                    REVIEW_ACTION.set(Some((!matches!(case, "edit-cancel" | "mixed-outside-tool"), Instant::now() + Duration::from_secs(5))));
                     let timer = unsafe { SetTimer(Some(owner), 6097, 20, Some(drive_tool_review)) };
                     unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); let _ = KillTimer(Some(owner), timer); }
-                    assert!(REVIEW_ACTION.take().is_none());
+                    let unconsumed_review = REVIEW_ACTION.take().is_some();
+                    assert_eq!(unconsumed_review, case == "mixed-outside-tool");
+                    if case == "mixed-outside-tool" {
+                        assert_eq!(state.preview.borrow().notice(), Some(ModelFailure::InvalidResponse.to_string().as_str()));
+                        menu(owner, MenuCommand::Undo);
+                    }
                     if case == "late-replace" {
                         std::fs::rename(&reference, linked.join("parked")).unwrap();
                         std::fs::write(&reference, &reference_bytes).unwrap();
@@ -256,7 +275,7 @@ fn exercise_citation_rewrite<const EXCEL: bool, const CELL: bool>() {
                     if case == "after-edit-roundtrip" { roundtrip(); }
                     let mut message = MSG::default();
                     let queued = unsafe { PeekMessageW(&mut message, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
-                    assert_eq!(queued, case != "edit-cancel");
+                    assert_eq!(queued, !matches!(case, "edit-cancel" | "mixed-outside-tool"));
                     if queued { unsafe { DispatchMessageW(&message); } }
                     if case == "late-detach" {
                         folder = store.attach_folder(workspace, &linked).unwrap();

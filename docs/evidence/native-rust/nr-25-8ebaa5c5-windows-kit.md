@@ -18,3 +18,5 @@ ZIP 19개 엔트리의 개별 해시가 키트와 일치했다. scratch-install/
 GUI는 CreateDesktopW에서 멈췄고 별도 권한 탐침의 Win32 값은 5였다. 편집기는 시작하지 않았다. 사용자 프로필·설치 등록·실계정·외부 네트워크는 사용하지 않았다.
 
 루트 복사용 절대 경로·크기·SHA 목록은 handoff.json에 있다. SHA-256 859F0673BEC1590D699E52FC83B8C09658B8E61191B0D36ED9BBE3A9B088C3A0. ZIP, package와 prepared 매니페스트, 빌드 영수증, ZIP·설치 인벤토리, 문서/PDF/업무 및 GUI 경계 로그를 포함한다.
+
+작업 저장소 `build/nr25/release-8ebaa5c5`에 ZIP과 배포·빌드 영수증을 복사하고, ZIP을 읽어 19개 엔트리의 SHA-256을 다시 확인했다. `verification` 하위 폴더에 원시 검수 파일 25개를 지문 대조 후 보관했다. Cargo 최적화 빌드는 14분 56초였으며, 임시 설치에서 패키지 매니페스트가 기록하는 15개 파일과 매니페스트 파일을 확인했다.

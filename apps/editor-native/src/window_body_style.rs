@@ -3205,15 +3205,37 @@ mod tests {
             assert!(std::fs::read(&copy_path).unwrap() == saved_copy);
             let copy = editor.open_file(copy_path.clone()).unwrap();
             assert_eq!(editor.paragraph(copy, paragraph), Ok(""));
-            assert_eq!(editor.paragraph_style_declarations(copy).unwrap().last().unwrap().1, NAME);
+            let paragraphs = editor.paragraph_style_declarations(copy).unwrap();
+            let (copy_id, copy_name) = paragraphs.last().unwrap();
+            assert_eq!(copy_name, NAME);
+            let characters = editor.character_style_declarations(copy).unwrap();
+            let trailing_rows = u8::try_from(characters.len() + 1).unwrap();
+            let copy_next = editor.next_paragraph_style(copy, *copy_id).unwrap();
 
-            state.open_document_path(hwnd, input_target);
+            // Use the actual published bytes and source ID independently of
+            // the popup. This separates a resource mismatch from a wrong row.
+            let target_bytes = std::fs::read(&input_target).unwrap();
+            let mut direct = jueony_editor_native::open();
+            let direct_target = direct.open_document(&target_bytes).unwrap();
+            let direct_result = direct.import_paragraph_style(direct_target, &saved_copy, *copy_id, IMPORTED);
+            eprintln!("N011 published HWPX style id={copy_id}, next={copy_next:?}, trailing character rows={}, direct HWP import={direct_result:?}",
+                characters.len());
+            let (direct_version, direct_id) = direct_result.expect("published HWPX paragraph style must reuse HWP resources");
+            let direct_next = direct.next_paragraph_style(direct_version, direct_id).unwrap();
+            if copy_next == Some(*copy_id) {
+                assert_eq!(direct_next, Some(direct_id));
+            }
+            assert_eq!(direct.paragraph(direct_version, paragraph), Ok("대상 📝"));
+
+            state.open_document_path(hwnd, input_target.clone());
             let target = revision();
             const IMPORTED: &str = "다시 가져온 문단 스타일";
+            STYLE_ORDER_ROWS_FROM_END.set(trailing_rows);
             drive_style_dialogs(hwnd, MenuCommand::ParagraphStyleImport, StyleDialogAnswers {
                 path: Some(copy_path.to_str().unwrap().to_owned()), name: Some(IMPORTED),
                 name_title: IMPORT_NAME_TITLE, popup_key: None, step: 0,
             }, 3);
+            assert_eq!(STYLE_DIALOG_INITIAL.take(), NAME, "import popup chose a different source declaration");
             assert_eq!(revision().revision, target.revision + 1, "{:?}", state.preview.borrow().notice());
             shortcut(state, hwnd, VK_RIGHT.0, false, true);
             choose_last_popup_entry(hwnd, MenuCommand::ParagraphStyle, None);
@@ -3236,6 +3258,7 @@ mod tests {
             send_command(hwnd, MenuCommand::Undo);
             verify(&mut editor, "undo-import.hwp", blank_shape, false, false);
             assert!(std::fs::read(source_path).unwrap() == source_bytes);
+            assert_eq!(std::fs::read(input_target).unwrap(), target_bytes);
         });
     }
 

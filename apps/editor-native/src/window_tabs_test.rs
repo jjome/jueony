@@ -2219,16 +2219,25 @@ fn document_focus_menu_checked(hwnd: HWND) -> bool {
 #[test]
 fn startup_view_modes_preserve_open_tabs_and_restart_after_backup() {
     on_worker_desktop("startup_view_modes_preserve_open_tabs_and_restart_after_backup", || {
-        use crate::file_dialog::VIEW_BACKUP_REQUEST;
+        use crate::file_dialog::{AFTER_VIEW_BACKUP_APPROVAL, VIEW_BACKUP_REQUEST};
         use jueony_editor_native::workspaces::WorkspaceCommand;
 
         let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
         let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
         let settings = profile.ensure().unwrap();
         let pane_settings = settings.join("chat-pane-view-v1.txt");
         let workspaces = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
-        WorkspaceStore::open(&workspaces).unwrap()
-            .apply(WorkspaceCommand::CreateWorkspace { name: "시작 보기 검사" }).unwrap();
+        let mut workspace_store = WorkspaceStore::open(&workspaces).unwrap();
+        workspace_store.apply(WorkspaceCommand::CreateWorkspace { name: "시작 보기 검사" }).unwrap();
+        let workspace = workspace_store.state().active_workspace().unwrap();
+        let chat = workspace_store.state().workspace(workspace).unwrap().active_thread();
+        workspace_store.append_exchange(workspace, chat, workspace_store.state().revision(),
+            "합성 질문", "합성 답변").unwrap();
+        let macros = profile.with_area(ProfileArea::MacroDefinitions).ensure().unwrap();
+        MacroStore::open(&macros).unwrap().save(workspace, "유지할 정의", "원문", "대체").unwrap();
+        let workspace_path = workspaces.join("workspaces.json");
+        let macro_path = macros.join(format!("macro-definitions-{}.json", workspace.get()));
         let first = scratch.path().join("first.hwp");
         let second = scratch.path().join("second.hwpx");
         let first_bytes = include_bytes!("../tests/fixtures/win32-point-memo.hwp");
@@ -2266,11 +2275,25 @@ fn startup_view_modes_preserve_open_tabs_and_restart_after_backup() {
         let startup_settings = settings.join("view-preferences.json");
         let startup_bytes = std::fs::read(&startup_settings).unwrap();
         let second_version = state.preview.borrow().page_with_version().unwrap().0;
+        let active_tab = state.active_document_tab().unwrap();
+        let workspace_bytes = std::fs::read(&workspace_path).unwrap();
+        let macro_bytes = std::fs::read(&macro_path).unwrap();
         let future = scratch.path().join("future.json");
         let future_bytes = br#"{"format":"jueony-startup-view","version":9,"view":{"mode":"spread"},"panes":["navigator"]}"#;
         std::fs::write(&future, future_bytes).unwrap();
+        AFTER_VIEW_BACKUP_APPROVAL.replace(Some(Box::new(|| {})));
         transfer(MenuCommand::ImportStartupView, &future);
+        assert!(AFTER_VIEW_BACKUP_APPROVAL.with_borrow(Option::is_none));
+        assert_eq!(state.preview.borrow().notice(), Some("이 버전의 보기 설정 파일을 열 수 없습니다."));
+        assert_eq!(state.active_document_tab(), Some(active_tab));
+        assert_eq!(state.preview.borrow().file_path(), Some(second.as_path()));
+        assert_eq!(state.preview.borrow().page_with_version().unwrap().0, second_version);
         assert_eq!(state.startup_view.get().preference(), ViewPreferences::ActualSize);
+        assert_eq!(state.view.get().preference(), ViewPreferences::ActualSize);
+        assert_eq!(std::fs::read(&startup_settings).unwrap(), startup_bytes);
+        assert_eq!(std::fs::read(&workspace_path).unwrap(), workspace_bytes);
+        assert_eq!(std::fs::read(&macro_path).unwrap(), macro_bytes);
+        assert_eq!(WorkspaceStore::open(&workspaces).unwrap().state(), workspace_store.state());
         assert_eq!(std::fs::read(&future).unwrap(), future_bytes);
         let unrelated = scratch.path().join("unrelated-view.json");
         let unrelated_bytes = br#"{"format":"jueony-startup-view","version":1,"view":{"mode":"fit_page"},"document_focus":false,"style_window":{"visible":true}}"#;
@@ -2317,6 +2340,7 @@ fn startup_view_modes_restart_probe() {
     }
     on_worker_desktop(VIEW_RESTART_PROBE, || {
         let root = PathBuf::from(std::env::var_os(VIEW_RESTART_PROFILE).unwrap());
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(root.clone()));
         let profile = ProfileDirectory::from_local_app_data(&root, ProfileArea::ViewPreferences).unwrap();
         let window = Window::create().unwrap();
         let state = &window.state;

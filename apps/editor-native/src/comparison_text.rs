@@ -108,6 +108,16 @@ fn append_paragraph_alignment(before: &mut String, after: &mut String, changes: 
         }));
 }
 
+pub(crate) fn vertical_alignment_label(alignment: jueony_editor_native::CellVerticalAlignment) -> &'static str {
+    use jueony_editor_native::CellVerticalAlignment::{Bottom, Center, Top};
+
+    match alignment {
+        Top => "위쪽",
+        Center => "가운데",
+        Bottom => "아래쪽",
+    }
+}
+
 fn append_format_rows(
     before: &mut String, after: &mut String, heading: &str, omitted: &str, rows: impl Iterator<Item = (String, String)>,
 ) {
@@ -140,7 +150,7 @@ fn append_format_rows(
 }
 
 fn append_flat_table(before: &mut String, after: &mut String, comparison: &FlatTableComparison) {
-    let FlatTableComparison::Matched { table, changes, row_heights, column_widths, cell_alignments } = comparison else {
+    let FlatTableComparison::Matched { table, changes, row_heights, column_widths, cell_alignments, cell_vertical_alignments } = comparison else {
         let notice = match comparison {
             FlatTableComparison::TextBudgetExceeded(side) => format!("\n\n표 셀 비교 생략 · {side}의 본문과 표 셀 텍스트 합계가 512 KiB 한도를 넘었습니다."),
             _ => "\n\n표 셀 비교 생략 · 같은 주소와 크기의 일반 평면 표 한 개가 양쪽에 필요합니다.".into(),
@@ -205,6 +215,12 @@ fn append_flat_table(before: &mut String, after: &mut String, comparison: &FlatT
         cell_alignments.iter().map(|cell| {
             let line = |alignment| format!("{}행 {}열 · {} 정렬\n",
                 cell.address.row + 1, cell.address.column + 1, alignment_label(alignment));
+            (line(cell.before), line(cell.after))
+        }));
+    append_format_rows(before, after, "\n\n표 셀 세로 정렬 변경\n", "\n이후 셀 세로 정렬 변경은 표시 한도를 넘었습니다.",
+        cell_vertical_alignments.iter().map(|cell| {
+            let line = |alignment| format!("{}행 {}열 · {} 정렬\n",
+                cell.address.row + 1, cell.address.column + 1, vertical_alignment_label(alignment));
             (line(cell.before), line(cell.after))
         }));
 }

@@ -2885,6 +2885,75 @@ mod tests {
     }
 
     #[test]
+    fn n011_hwpx_roundtrip_preserves_ten_section_outline_heads() {
+        let format = DocumentFormat::Hwpx;
+        let mut seed = EngineDocument::create(NewDocument::default()).unwrap();
+        seed.replace_text(crate::TextRange { paragraph: BODY, bytes: 0..0 }, "저장 개요").unwrap();
+        let pattern = BasicNumberingPattern::Parenthesized;
+        let numbering = seed.create_basic_numbering(BODY, BasicNumbering { pattern, level: 6, start: 23 }).unwrap();
+        seed.set_body_paragraph_numbering(BODY, None).unwrap();
+        let section = &mut seed.core.document_mut().sections[0];
+        section.section_def.outline_numbering_id = numbering;
+        let mut owners = section.paragraphs[0].controls.iter_mut().filter_map(|control| match control {
+            Control::SectionDef(owner) => Some(owner),
+            _ => None,
+        });
+        owners.next().unwrap().outline_numbering_id = numbering;
+        assert!(owners.next().is_none());
+        seed.set_body_paragraph_outline(BODY, Some(6)).unwrap();
+
+        let mut fixture = EngineDocument::open(&seed.encode(format).unwrap()).unwrap();
+        let index = usize::from(numbering - 1);
+        let definition = &mut fixture.core.document_mut().doc_info.numberings[index];
+        let raw = definition.raw_para_heads.as_deref().unwrap();
+        let heads: Vec<_> = raw.split_inclusive("</hh:paraHead>").collect();
+        assert_eq!(heads.len(), 10, "the generated fixture has ten heads");
+        let mut expected_raw = heads[..7].concat();
+        for (head, (level, start, label)) in heads[7..].iter().zip([
+            (8, 31, "제^8항"), (9, 42, "[^9]"), (10, 53, "부록-^10"),
+        ]) {
+            let (opening, _) = head.split_once('>').unwrap();
+            assert!(opening.contains(&format!("level=\"{level}\"")));
+            let (prefix, rest) = opening.split_once("start=\"").unwrap();
+            let (_, suffix) = rest.split_once('"').unwrap();
+            expected_raw.push_str(&format!("{prefix}start=\"{start}\"{suffix}>{label}</hh:paraHead>"));
+        }
+        let expected_namespaces = definition.raw_para_heads_namespaces.clone();
+        assert!(expected_namespaces.as_ref().unwrap().iter().any(|(prefix, uri)| {
+            prefix == "hh" && uri == "http://www.hancom.co.kr/hwpml/2011/head"
+        }));
+        definition.raw_para_heads = Some(expected_raw.clone());
+        let input = fixture.encode(format).unwrap();
+
+        let loaded = EngineDocument::open(&input).unwrap();
+        let saved = loaded.encode(format).unwrap();
+        let reopened = EngineDocument::open(&saved).unwrap();
+        for document in [&loaded, &reopened] {
+            let model = document.core.document();
+            let [section] = model.sections.as_slice() else { panic!("expected one section"); };
+            assert_eq!(section.section_def.outline_numbering_id, numbering);
+            let mut owners = section.paragraphs.iter().flat_map(|p| &p.controls).filter_map(|control| match control {
+                Control::SectionDef(owner) => Some(owner.outline_numbering_id),
+                _ => None,
+            });
+            assert_eq!(owners.next(), Some(numbering));
+            assert!(owners.next().is_none());
+            let paragraph = &section.paragraphs[0];
+            let shape = &model.doc_info.para_shapes[usize::from(paragraph.para_shape_id)];
+            assert_eq!(shape.head_type, HeadType::Outline);
+            assert_eq!(shape.para_level, 6);
+            let definition = &model.doc_info.numberings[index];
+            assert_eq!(definition.raw_para_heads.as_deref(), Some(expected_raw.as_str()));
+            assert_eq!(definition.raw_para_heads_namespaces, expected_namespaces);
+            assert_eq!(definition.level_formats, basic_numbering_formats(pattern));
+            assert_eq!(definition.level_start_numbers, [1, 1, 1, 1, 1, 1, 23]);
+        }
+        let before = &loaded.core.document().doc_info.numberings[index];
+        let after = &reopened.core.document().doc_info.numberings[index];
+        assert_eq!(record_digest(&before.heads), record_digest(&after.heads));
+    }
+
+    #[test]
     fn section_outline_level_keeps_stored_definition_in_both_formats() {
         let mut document = EngineDocument::create(crate::NewDocument::default()).unwrap();
         document.replace_text(crate::TextRange { paragraph: BODY, bytes: 0..0 }, "한🙂글").unwrap();

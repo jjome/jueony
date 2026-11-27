@@ -84,6 +84,70 @@ mod stored_sum_probe {
 
     #[test]
     fn n009_refresh_stored_sum_witness() {
+        stored_sum_witness(false);
+    }
+
+    #[test]
+    #[ignore = "strict candidate gate; run explicitly with the pinned Windows engine"]
+    fn n009_hwp_sum_exact_same_width_candidate() {
+        stored_sum_witness(true);
+    }
+
+    // This is a probe for the narrow 3 -> 9 fixture, not a generic HWP writer.
+    // Compare the decompressed body byte-for-byte after constructing the two
+    // expected substitutions. Every other CFB stream is compared as stored.
+    fn compare_hwp_sum_copy(original: &[u8], copy: &[u8], refreshed: bool) -> Vec<String> {
+        use ::rhwp::parser::cfb_reader::CfbReader;
+        let mut before = CfbReader::open(original).unwrap();
+        let mut after = CfbReader::open(copy).unwrap();
+        let mut streams = before.list_streams();
+        streams.sort();
+        let mut written = after.list_streams();
+        written.sort();
+        assert_eq!(written, streams, "CFB stream set");
+        let section = "/BodyText/Section0";
+        assert_eq!(streams.iter().filter(|name| name.starts_with("/BodyText/")).count(), 1);
+        assert!(streams.iter().any(|name| name == section));
+        let body = |reader: &mut CfbReader| {
+            let header = reader.read_file_header().unwrap();
+            reader.read_body_text_section(0, header[36] & 1 != 0, false).unwrap()
+        };
+        let mut expected = body(&mut before);
+        if refreshed {
+            let substitute = |data: &mut [u8], needle: &[u8], digit: usize| {
+                let offsets = data.windows(needle.len()).enumerate()
+                    .filter_map(|(offset, bytes)| (bytes == needle).then_some(offset)).collect::<Vec<_>>();
+                let [offset] = offsets.as_slice() else { panic!("ambiguous raw field substitution") };
+                assert_eq!(data[offset + digit], b'3');
+                data[offset + digit] = b'9';
+            };
+            let command = "=SUM(A1:A2)??%.0f;;3".encode_utf16()
+                .flat_map(u16::to_le_bytes).collect::<Vec<_>>();
+            substitute(&mut expected, &command, command.len() - 2);
+            // ASCII digit followed by the verified extended FORMULA end slot.
+            substitute(&mut expected, &[b'3', 0, 4, 0, b'u', b'm', b'f', 8], 0);
+        }
+        let actual = body(&mut after);
+        let mut differences = Vec::new();
+        let mut compare = |path: &str, expected: &[u8], actual: &[u8]| {
+            let first = expected.iter().zip(actual).position(|(left, right)| left != right);
+            if first.is_some() || expected.len() != actual.len() {
+                differences.push(format!(
+                    "{path} refreshed={refreshed}: first difference {first:?}, expected {} bytes, got {}",
+                    expected.len(), actual.len()
+                ));
+            }
+        };
+        compare(section, &expected, &actual);
+        for path in streams.iter().filter(|path| path.as_str() != section) {
+            let expected = before.read_stream_raw(path).unwrap();
+            let actual = after.read_stream_raw(path).unwrap();
+            compare(path, &expected, &actual);
+        }
+        differences
+    }
+
+    fn stored_sum_witness(exact_hwp: bool) {
         let anchor = BodyParagraph { section: 0, paragraph: 0 };
         let mut seed = EngineDocument::create(NewDocument::default()).unwrap();
         seed.core.create_table_native(0, 0, 0, 2, 3).unwrap();
@@ -105,9 +169,11 @@ mod stored_sum_probe {
             (index, field.field_id, field.field_type, field.command.clone(), paragraph.text.clone(), others)
         };
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            if exact_hwp && format != DocumentFormat::Hwp { continue; }
+            let (reference, calculated) = if exact_hwp { ("8", "9") } else { ("20", "21") };
             let mut document = EngineDocument::open(&seed.encode(format).unwrap()).unwrap();
             assert_eq!(document.stored_table_formula(cell(0, 1)), Some(sum));
-            document.replace_cell_text(CellTextRange { paragraph: cell(1, 0), bytes: 0..1 }, "20").unwrap();
+            document.replace_cell_text(CellTextRange { paragraph: cell(1, 0), bytes: 0..1 }, reference).unwrap();
             // Start from stored bytes with a stale cached result, as the product would.
             let original = document.encode(format).unwrap();
             let mut document = EngineDocument::open(&original).unwrap();
@@ -119,24 +185,26 @@ mod stored_sum_probe {
             let preview = document.core.preview_table_formula_field(0, 0, table.control, before.0, before.1,
                 &before.3, sum, "%.0f").unwrap();
             let preview: serde_json::Value = serde_json::from_str(&preview).unwrap();
-            assert_eq!(preview["value"], "21");
+            assert_eq!(preview["value"], calculated);
             assert_eq!(preview["dependentChanges"], serde_json::json!([]));
             assert_eq!(read(&document), before);
+            let mut raw_differences = Vec::new();
             let raw_original = if format == DocumentFormat::Hwp {
                 let records = hwp_sum_records(&original, &before.3, &before.4);
                 let noop = document.encode(format).unwrap();
                 assert_eq!(hwp_sum_records(&noop, &before.3, &before.4), records);
+                if exact_hwp { raw_differences.extend(compare_hwp_sum_copy(&original, &noop, false)); }
                 assert!(document.preview_stored_sum_refresh(cell(0, 1)).is_none());
                 let approved = crate::StoredSumRefresh {
                     field_id: before.1, expression: sum.to_owned(), command: before.3.clone(),
-                    stored: before.4.clone(), calculated: "21".into(),
+                    stored: before.4.clone(), calculated: calculated.into(),
                 };
                 assert_eq!(document.apply_stored_sum_refresh(cell(0, 1), &approved),
                     Err(EditDocumentError::UnsupportedContent));
                 assert_eq!(document.encode(format).unwrap(), noop);
                 Some(records)
             } else {
-                assert_eq!(document.preview_stored_sum_refresh(cell(0, 1)).unwrap().calculated, "21");
+                assert_eq!(document.preview_stored_sum_refresh(cell(0, 1)).unwrap().calculated, calculated);
                 None
             };
             assert!(document.core.update_table_formula_field(0, 0, table.control, before.0, before.1,
@@ -150,11 +218,12 @@ mod stored_sum_probe {
             }).unwrap();
             let after = read(&document);
             assert_eq!((after.0, after.1, after.2), (before.0, before.1, before.2));
-            assert_eq!(after.3, "=SUM(A1:A2)??%.0f;;21");
-            assert_eq!(after.4, "21");
+            assert_eq!(after.3, format!("=SUM(A1:A2)??%.0f;;{calculated}"));
+            assert_eq!(after.4, calculated);
             assert_eq!(after.5, before.5);
             assert_eq!(document.layout(PageRange(0..1)).unwrap().pages.remove(0).table_cells, grid);
             let updated = document.encode(format).unwrap();
+            if exact_hwp { raw_differences.extend(compare_hwp_sum_copy(&original, &updated, true)); }
             if let Some(records) = raw_original {
                 assert_eq!(hwp_sum_records(&updated, &after.3, &after.4), records);
                 assert_eq!(hwp_sum_records(&original, &before.3, &before.4), records);
@@ -181,7 +250,8 @@ mod stored_sum_probe {
             assert_eq!(reopened.layout(PageRange(0..1)).unwrap().pages.remove(0).table_cells, grid);
             document.restore_checkpoint(&checkpoint).unwrap();
             assert_eq!(read(&document), before);
-            println!("{format:?}: seed-generated field, stored 3 -> 21, stale command, other cells, reopen, checkpoint");
+            assert!(raw_differences.is_empty(), "{}", raw_differences.join("\n"));
+            println!("{format:?}: seed-generated field, stored 3 -> {calculated}, stale command, other cells, reopen, checkpoint");
         }
     }
 }

@@ -1,20 +1,34 @@
-use super::{click_table_cell, on_worker_desktop};
+use super::{click_table_cell, on_ignored_worker_desktop, on_worker_desktop};
 use super::super::Window;
 use crate::{document_menu::MenuCommand, profile_directory::MACRO_TEST_PROFILE, text_store::LocatedPendingEdit};
 use jueony_editor_native::{CellParagraph, DocumentFormat, DocumentSourceLocation, Paragraph, open};
 use std::{cell::Cell, fs, time::{Duration, Instant}};
 use windows::{
-    Win32::{Foundation::{HWND, LPARAM, WPARAM}, UI::WindowsAndMessaging::{
-        GW_ENABLEDPOPUP, GetWindow, GetWindowTextW, IDCANCEL, IDOK, KillTimer, PostQuitMessage,
-        SW_SHOWNOACTIVATE, SendMessageW, SetDlgItemTextW, SetTimer, ShowWindow, WM_CHAR, WM_COMMAND,
+    Win32::{Foundation::{HWND, LPARAM, WPARAM}, UI::{
+        Input::KeyboardAndMouse::{GetFocus, IsWindowEnabled, SetActiveWindow, SetFocus},
+        WindowsAndMessaging::{
+            GW_ENABLEDPOPUP, GW_OWNER, GetWindow, GetWindowTextW, IDCANCEL, IDOK, IsChild,
+            KillTimer, PostQuitMessage, SW_SHOW, SW_SHOWNOACTIVATE, SendMessageW, SetDlgItemTextW,
+            SetTimer, ShowWindow, WM_CHAR, WM_CLOSE, WM_COMMAND,
+        },
     }},
     core::w,
 };
 
-thread_local! { static TABLE_DIALOG: Cell<Option<(bool, Instant)>> = const { Cell::new(None) }; }
+#[derive(Clone, Copy)]
+enum TableDecision {
+    Accept,
+    Cancel,
+    Close,
+}
+
+thread_local! {
+    static TABLE_DIALOG: Cell<Option<(TableDecision, Instant)>> = const { Cell::new(None) };
+    static TABLE_DIALOG_OWNERSHIP: Cell<Option<(bool, bool, bool)>> = const { Cell::new(None) };
+}
 
 unsafe extern "system" fn choose_table(owner: HWND, _: u32, _: usize, _: u32) {
-    let Some((accepted, deadline)) = TABLE_DIALOG.get() else { return };
+    let Some((decision, deadline)) = TABLE_DIALOG.get() else { return };
     if Instant::now() > deadline {
         unsafe { PostQuitMessage(1) };
         return;
@@ -24,7 +38,15 @@ unsafe extern "system" fn choose_table(owner: HWND, _: u32, _: usize, _: u32) {
     let length = unsafe { GetWindowTextW(dialog, &mut name) }.max(0) as usize;
     if String::from_utf16_lossy(&name[..length]) != "표 만들기" { return; }
     let _ = TABLE_DIALOG.take();
-    let action = if accepted {
+    let owned = unsafe { GetWindow(dialog, GW_OWNER) }.ok() == Some(owner);
+    let disabled = !unsafe { IsWindowEnabled(owner) }.as_bool();
+    let dialog_focused = unsafe { IsChild(dialog, GetFocus()) }.as_bool();
+    TABLE_DIALOG_OWNERSHIP.set(Some((owned, disabled, dialog_focused)));
+    if matches!(decision, TableDecision::Close) {
+        let _ = unsafe { SendMessageW(dialog, WM_CLOSE, None, None) };
+        return;
+    }
+    let action = if matches!(decision, TableDecision::Accept) {
         unsafe {
             SetDlgItemTextW(dialog, 580, w!("2")).unwrap();
             SetDlgItemTextW(dialog, 581, w!("3")).unwrap();
@@ -60,7 +82,8 @@ fn a031_a032_new_table_and_cell_roundtrip_from_the_win32_menu() {
             let key = |unit: u16| unsafe { SendMessageW(hwnd, WM_CHAR, Some(WPARAM(usize::from(unit))), Some(LPARAM(1))) };
             let command = |menu: MenuCommand| unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(menu as usize)), None) };
             let insert = |accepted| {
-                TABLE_DIALOG.set(Some((accepted, Instant::now() + Duration::from_secs(12))));
+                let decision = if accepted { TableDecision::Accept } else { TableDecision::Cancel };
+                TABLE_DIALOG.set(Some((decision, Instant::now() + Duration::from_secs(12))));
                 let timer = unsafe { SetTimer(Some(hwnd), 781, 20, Some(choose_table)) };
                 assert_ne!(timer, 0);
                 command(MenuCommand::InsertTable);
@@ -155,6 +178,60 @@ fn a031_a032_new_table_and_cell_roundtrip_from_the_win32_menu() {
             assert_eq!(fs::read(baseline).unwrap(), original);
             assert_eq!(fs::read(seed).unwrap(), blank);
             println!("{extension}: modal cancel and 2×3 insert, exact cell replacement, Undo/Redo and page-2 readback");
+        }
+        MACRO_TEST_PROFILE.take();
+    });
+}
+
+const MODAL_RETURN_CASE: &str = "n020_insert_table_modal_cancel_and_close_restore_editor_tab_and_caret";
+
+#[test]
+#[ignore = "requires an isolated Windows desktop"]
+fn n020_insert_table_modal_cancel_and_close_restore_editor_tab_and_caret() {
+    on_ignored_worker_desktop(MODAL_RETURN_CASE, || {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let window = Window::create().unwrap();
+        let (hwnd, state) = (window.hwnd, &window.state);
+        state.enable_document_tabs(hwnd).unwrap();
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
+        window.draw_initial_frame().unwrap();
+
+        let first = state.active_document_tab().unwrap();
+        assert!(state.create_document_tab(hwnd, None));
+        let active = state.active_document_tab().unwrap();
+        assert_ne!(active, first);
+        let _ = unsafe { SetActiveWindow(hwnd) };
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        assert_eq!(unsafe { GetFocus() }, hwnd);
+        for unit in "합성 기준".encode_utf16() {
+            unsafe { SendMessageW(hwnd, WM_CHAR, Some(WPARAM(usize::from(unit))), Some(LPARAM(1))) };
+        }
+        let snapshot = || {
+            let preview = state.preview.borrow();
+            let (version, caret) = preview.body_insertion().unwrap();
+            let text = preview.text_snapshot().unwrap();
+            (version, caret, text.text.to_owned(), text.anchor, preview.has_unsaved_changes())
+        };
+        let before = snapshot();
+        assert_eq!(before.1.byte, "합성 기준".len());
+        assert_eq!(before.2, "합성 기준");
+
+        for decision in [TableDecision::Cancel, TableDecision::Close] {
+            TABLE_DIALOG_OWNERSHIP.set(None);
+            TABLE_DIALOG.set(Some((decision, Instant::now() + Duration::from_secs(12))));
+            let timer = unsafe { SetTimer(Some(hwnd), 781, 20, Some(choose_table)) };
+            assert_ne!(timer, 0);
+            super::command(hwnd, MenuCommand::InsertTable);
+            unsafe { KillTimer(Some(hwnd), timer) }.unwrap();
+            assert!(TABLE_DIALOG.take().is_none(), "the table modal did not receive a decision");
+            assert_eq!(TABLE_DIALOG_OWNERSHIP.take(), Some((true, true, true)),
+                "the modal must own keyboard focus and disable its editor owner");
+            assert!(unsafe { IsWindowEnabled(hwnd) }.as_bool());
+            assert_eq!(unsafe { GetFocus() }, hwnd);
+            assert_eq!(state.active_document_tab(), Some(active));
+            assert_eq!(snapshot(), before);
+            assert!(state.preview.borrow().page().unwrap().tables.is_empty());
         }
         MACRO_TEST_PROFILE.take();
     });

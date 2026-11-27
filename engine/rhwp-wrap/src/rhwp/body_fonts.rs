@@ -115,9 +115,6 @@ impl EngineDocument {
         if addition.is_none() || range.bytes.is_empty() {
             return Err(EditDocumentError::InvalidRange);
         }
-        if hwp && addition.as_ref().is_some_and(|(language, _)| *language != 1) {
-            return Err(EditDocumentError::UnsupportedContent);
-        }
         self.set_body_font_ids_with_addition(range, ids, addition)
     }
 
@@ -204,7 +201,7 @@ impl EngineDocument {
         }
         let hwp_proof = match &addition {
             Some((language, face)) if self.opened_format == Some(crate::DocumentFormat::Hwp) => {
-                Some(hwp::LatinRunProof::prepare(
+                Some(hwp::FontRunProof::prepare(
                     &self.core, target, start..end, selected, font_ids, *language, face, &planned.doc_info,
                 ).ok_or(EditDocumentError::UnsupportedContent)?)
             }

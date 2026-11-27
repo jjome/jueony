@@ -558,6 +558,23 @@ pub(super) mod tests {
     #[cfg(feature = "native-isolated-desktop-tests")]
     #[test]
     fn g113_representative_menu_adds_verified_hwp_latin_run() {
+        on_test_desktop("RepresentativeHwpLatinRun", |_| exercise_g113_representative_run(1, rhwp_wrap::DocumentFormat::Hwp));
+    }
+
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    #[test]
+    fn g113_representative_menu_adds_verified_hwp_hangul_run() {
+        on_test_desktop("RepresentativeHwpHangulRun", |_| exercise_g113_representative_run(0, rhwp_wrap::DocumentFormat::Hwp));
+    }
+
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    #[test]
+    fn g113_representative_menu_adds_verified_hwpx_hangul_slot() {
+        on_test_desktop("RepresentativeHwpxHangulRun", |_| exercise_g113_representative_run(0, rhwp_wrap::DocumentFormat::Hwpx));
+    }
+
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    fn exercise_g113_representative_run(language: usize, format: rhwp_wrap::DocumentFormat) {
         use jueony_editor_native::view_preferences::representative_fonts::RepresentativeFonts;
         use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
         use crate::profile_directory::{MACRO_TEST_PROFILE, ProfileArea, ProfileDirectory};
@@ -586,7 +603,16 @@ pub(super) mod tests {
             POPUP_LOCKED.set(locked().is_some());
         }
 
-        on_test_desktop("RepresentativeHwpLatinRun", |_| {
+        {
+            let (text, run_bytes, command) = if language == 0 {
+                ("A한글B", [1, 4, 7], MenuCommand::FontHangul)
+            } else {
+                ("한AB끝", [3, 4, 5], MenuCommand::FontLatin)
+            };
+            let ext = match format {
+                rhwp_wrap::DocumentFormat::Hwp => "hwp",
+                rhwp_wrap::DocumentFormat::Hwpx => "hwpx",
+            };
             let scratch = tempfile::tempdir().unwrap();
             let _profile = TestProfile(MACRO_TEST_PROFILE.replace(Some(scratch.path().to_owned())));
             let profile = ProfileDirectory::for_current_user(ProfileArea::ViewPreferences).unwrap();
@@ -615,11 +641,11 @@ pub(super) mod tests {
                     paragraph: rhwp_wrap::BodyParagraph { section: 0, paragraph: 0 },
                     bytes: 0..0,
                 },
-                replacement: "한AB끝",
+                replacement: text,
             }).unwrap();
-            let original = seed.encode(rhwp_wrap::DocumentFormat::Hwp).unwrap();
-            let input = work_root.join("original.hwp");
-            let partial = scratch.path().join("partial.hwp");
+            let original = seed.encode(format).unwrap();
+            let input = work_root.join(format!("original.{ext}"));
+            let partial = scratch.path().join(format!("partial.{ext}"));
             std::fs::write(&input, &original).unwrap();
             std::fs::write(&partial, &original).unwrap();
 
@@ -627,7 +653,7 @@ pub(super) mod tests {
             let paragraph = Paragraph { section: 0, index: 0 };
             let at = |byte| TextPosition { paragraph, byte };
             let baseline = inspector.open_document(&original).unwrap();
-            let old_refs = inspector.body_font_ids_at(baseline, at(3)).unwrap();
+            let old_refs = inspector.body_font_ids_at(baseline, at(run_bytes[0])).unwrap();
             let old_faces: [_; 7] = std::array::from_fn(|slot| {
                 inspector.font_declarations(baseline, slot).unwrap()
             });
@@ -636,13 +662,13 @@ pub(super) mod tests {
             });
             let hwpx = seed.encode(rhwp_wrap::DocumentFormat::Hwpx).unwrap();
             let donor = inspector.open_document(&g113_slot_fixture(&hwpx, None)).unwrap();
-            let (donor_id, donor_name) = inspector.font_declarations(donor, 1).unwrap()
+            let (donor_id, donor_name) = inspector.font_declarations(donor, language).unwrap()
                 .into_iter().find(|(_, name)| name.starts_with("G113 Plain ")).unwrap();
-            assert!(inspector.is_plain_ttf_font(donor, 1, donor_id).unwrap());
-            assert!(old_faces[1].iter().all(|(_, name)| name != &donor_name));
-            names[1] = donor_name.clone();
+            assert!(inspector.is_plain_ttf_font(donor, language, donor_id).unwrap());
+            assert!(old_faces[language].iter().all(|(_, name)| name != &donor_name));
+            names[language] = donor_name.clone();
             let mut confirmed = [false; 7];
-            confirmed[1] = true;
+            confirmed[language] = true;
             state.font_preferences_store().unwrap()
                 .save_verified_representative_fonts(None, RepresentativeFonts(names), confirmed).unwrap();
 
@@ -651,13 +677,18 @@ pub(super) mod tests {
                 let selected = state.tsf.borrow().as_ref().unwrap().staging_view().1;
                 (selected.start, selected.end)
             };
-            let choose = |key| operate_popup(hwnd, MenuCommand::FontLatin, key);
+            let choose = |key| operate_popup(hwnd, command, key);
             state.open_document_path(hwnd, partial.clone());
-            shortcut(state, hwnd, VK_RIGHT.0, false, false);
-            shortcut(state, hwnd, VK_RIGHT.0, false, true);
-            assert_eq!(selection(), (1, 2));
             let before_partial = revision();
-            choose(Some(b'a'));
+            if format == rhwp_wrap::DocumentFormat::Hwp {
+                shortcut(state, hwnd, VK_RIGHT.0, false, false);
+                shortcut(state, hwnd, VK_RIGHT.0, false, true);
+                assert_eq!(selection(), (1, 2));
+                choose(Some(b'a'));
+            } else {
+                send_command(hwnd, command);
+                assert!(state.preview.borrow().notice().unwrap().contains("본문 범위"));
+            }
             assert_eq!(revision(), before_partial);
 
             state.open_document_path(hwnd, input.clone());
@@ -681,7 +712,7 @@ pub(super) mod tests {
             assert_eq!(edit_policy(), Ok(()));
 
             POPUP_LOCKED.set(false);
-            operate_popup_with(hwnd, MenuCommand::FontLatin, Some(b'a'), Some(lock_during_popup));
+            operate_popup_with(hwnd, command, Some(b'a'), Some(lock_during_popup));
             assert!(POPUP_LOCKED.get(), "the popup callback did not publish workspace protection");
             assert!(matches!(edit_policy(), Err(jueony_editor_native::DocumentError::ProtectedDocument)));
             assert_eq!(revision(), before, "approval used the policy from before the popup");
@@ -692,30 +723,30 @@ pub(super) mod tests {
             assert_eq!(revision().revision, before.revision + 1, "{:?}", state.preview.borrow().notice());
             assert_eq!(selection(), (1, 3));
 
-            let output = scratch.path().join("edited.hwp");
+            let output = scratch.path().join(format!("edited.{ext}"));
             state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
             let edited = inspector.open_file(output).unwrap();
             let mut expected = old_refs;
-            expected[1] = u16::try_from(old_faces[1].len()).unwrap();
-            assert!(inspector.is_plain_ttf_font(edited, 1, expected[1]).unwrap());
+            expected[language] = u16::try_from(old_faces[language].len()).unwrap();
+            assert!(inspector.is_plain_ttf_font(edited, language, expected[language]).unwrap());
             for (slot, faces) in old_faces.iter().enumerate() {
                 let mut wanted = faces.clone();
-                if slot == 1 {
-                    wanted.push((expected[1], donor_name.clone()));
+                if slot == language {
+                    wanted.push((expected[language], donor_name.clone()));
                 }
                 assert_eq!(inspector.font_declarations(edited, slot).unwrap(), wanted);
             }
-            assert_eq!(inspector.paragraph(edited, paragraph).unwrap(), "한AB끝");
-            for (byte, refs) in [(0, old_refs), (3, expected), (4, expected), (5, old_refs)] {
+            assert_eq!(inspector.paragraph(edited, paragraph).unwrap(), text);
+            for (byte, refs) in [(0, old_refs), (run_bytes[0], expected), (run_bytes[1], expected), (run_bytes[2], old_refs)] {
                 assert_eq!(inspector.body_font_ids_at(edited, at(byte)).unwrap(), refs);
             }
 
             shortcut(state, hwnd, VK_Z.0, true, false);
-            let undo_file = scratch.path().join("undo.hwp");
+            let undo_file = scratch.path().join(format!("undo.{ext}"));
             state.preview.borrow_mut().save_new_file(undo_file.clone()).unwrap();
             let undone = inspector.open_file(undo_file).unwrap();
-            assert_eq!(inspector.paragraph(undone, paragraph).unwrap(), "한AB끝");
-            for byte in [0, 3, 4, 5] {
+            assert_eq!(inspector.paragraph(undone, paragraph).unwrap(), text);
+            for byte in [0, run_bytes[0], run_bytes[1], run_bytes[2]] {
                 assert_eq!(inspector.body_font_ids_at(undone, at(byte)).unwrap(), old_refs);
             }
             for (slot, faces) in old_faces.iter().enumerate() {
@@ -724,6 +755,43 @@ pub(super) mod tests {
             let after_undo = revision();
             shortcut(state, hwnd, VK_Z.0, true, false);
             assert_eq!(revision(), after_undo, "the menu created more than one undo unit");
+            if language == 0 {
+                shortcut(state, hwnd, VK_Y.0, true, false);
+                assert_eq!(revision().revision, after_undo.revision + 1);
+                let redo_file = scratch.path().join(format!("redo.{ext}"));
+                state.preview.borrow_mut().save_new_file(redo_file.clone()).unwrap();
+                let redone = inspector.open_file(redo_file).unwrap();
+                assert_eq!(inspector.paragraph(redone, paragraph), Ok(text));
+                assert_eq!(inspector.font_declarations(redone, language).unwrap().last(),
+                    Some(&(expected[language], donor_name.clone())));
+                assert_eq!(inspector.body_font_ids_at(redone, at(run_bytes[0])), Ok(expected));
+
+                let caret = || {
+                    let preview = state.preview.borrow();
+                    let snapshot = preview.text_snapshot().unwrap();
+                    assert_eq!(snapshot.paragraph, jueony_editor_native::DocumentSourceLocation::Body(paragraph));
+                    (snapshot.caret, snapshot.anchor)
+                };
+                eprintln!("G113 {ext}: caret and anchor after Redo: {:?}", caret());
+                // Unshifted End is not a body navigation binding here. Use
+                // the public horizontal key path to reach the logical end.
+                for _ in 0..=text.chars().count() {
+                    let before = caret();
+                    if before == (text.len(), None) {
+                        break;
+                    }
+                    assert!(text.is_char_boundary(before.0));
+                    shortcut(state, hwnd, VK_RIGHT.0, false, false);
+                    assert_ne!(caret(), before, "the body caret did not advance");
+                }
+                assert_eq!(caret(), (text.len(), None));
+                unsafe { SendMessageW(hwnd, WM_CHAR, Some(WPARAM(usize::from(b'Z'))), Some(LPARAM(1))); }
+                let continued = scratch.path().join(format!("continued.{ext}"));
+                state.preview.borrow_mut().save_new_file(continued.clone()).unwrap();
+                let continued = inspector.open_file(continued).unwrap();
+                assert_eq!(inspector.paragraph(continued, paragraph).unwrap(), format!("{text}Z"));
+                assert_eq!(inspector.body_font_ids_at(continued, at(run_bytes[0])), Ok(expected));
+            }
             assert_eq!(std::fs::read(input).unwrap(), original);
             assert_eq!(std::fs::read(partial).unwrap(), original);
 
@@ -792,12 +860,12 @@ pub(super) mod tests {
             assert!(state.preview.borrow().cell_has_focus(), "the direct cell must own the input caret");
             assert_eq!(state.preview.borrow().capture_cell_view(fingerprint).as_ref(), Some(&expected_cell));
             let cell_revision = revision();
-            send_command(hwnd, MenuCommand::FontLatin);
+            send_command(hwnd, command);
             assert_eq!(revision(), cell_revision);
             assert_eq!(state.preview.borrow().capture_cell_view(fingerprint).as_ref(), Some(&expected_cell));
             assert!(state.preview.borrow().notice().unwrap().contains("본문 범위"));
             assert_eq!(std::fs::read(cell_file).unwrap(), table_bytes);
-        });
+        }
     }
 
     #[test]

@@ -113,3 +113,23 @@ cargo test --offline --manifest-path engine/rhwp-wrap/Cargo.toml --lib rhwp::bod
 cargo test --offline --manifest-path engine/rhwp-wrap/Cargo.toml --lib rhwp::body_fonts::hwp_proof::g113_hwp_single_hangul_run_font_roundtrip_and_checkpoint_undo -- --exact --nocapture --test-threads=1
 cargo test --offline --manifest-path engine/rhwp-wrap/Cargo.toml --lib rhwp::body_fonts::hwp_proof::g113_hwp_single_latin_run_font_roundtrip_and_checkpoint_undo -- --exact --nocapture --test-threads=1
 ```
+
+## 한글 대표 글꼴 제품 후보
+
+기준 `7414655f3`. 56차 통과 시험 `184e25aea`와 범위 복제 보정 `c3b3ebf10`을 이식했다. 한글 HWP는 `FontContext`에서 슬롯 0에 완성형 음절 U+AC00–U+D7A3의 완전한 run 하나만 허용한다. 연결된 자모는 run 경계를 끊지 않으며 선택 안의 자모, 다른 스크립트, 부분 run은 거절한다. 기존 HWP 라틴 슬롯 1과 HWPX 지원 조건을 유지한다. 원시 DocInfo/본문 전수 비교, 태그 69 bit 31, 나머지 슬롯·원래 레코드·이웃·동형식 저장 후 재열기와 보호 흐름은 같은 검증기를 사용한다. 한글 래퍼 표적은 이번 후보부터 공개 제품 메서드를 호출한다.
+
+양형식 격리 HWND는 한글 `A한글B`의 실제 대표 메뉴, 정상 적용, 메뉴 취소, 사전/승인 중 보호, HWP 부분 run과 HWPX 선택 없음, 셀 거절, 한 Undo·Redo, 이어쓰기와 새 사본 재열기 및 원본 바이트를 대조한다. 기존 라틴 HWND 및 HWPX 대표 슬롯 표적은 그대로 남아 있다. 이번 제품 후보를 컴파일하거나 실행하지 않았다.
+
+```powershell
+cargo test --offline --manifest-path engine/rhwp-wrap/Cargo.toml --lib rhwp::body_fonts::hwp::g113_hwp_hangul_context_rejects_non_composed_letters -- --exact --test-threads=1
+cargo test --offline --manifest-path apps/editor-native/Cargo.toml --bin jueony-editor-native --features native-isolated-desktop-tests window::window_body_font::tests::g113_representative_menu_adds_verified_hwp_hangul_run -- --exact --test-threads=1
+cargo test --offline --manifest-path apps/editor-native/Cargo.toml --bin jueony-editor-native --features native-isolated-desktop-tests window::window_body_font::tests::g113_representative_menu_adds_verified_hwpx_hangul_slot -- --exact --test-threads=1
+```
+
+한글·라틴 제품 래퍼의 정확 원시 표적과 기존 HWP/HWPX 메뉴 대조 필터는 위 절에 있다.
+
+## 58차 이어쓰기 캐럿 확인
+
+기준 `9ce13f42c085d67a836e720c5dd1ba8d71dafde9`. `build/nr26/batch58-result-fix/approved-hwnd`의 HWP/HWPX Hangul 표적은 모두 스타일 적용·저장/재열기·Undo/Redo 뒤 이어쓰기에서 `A한글ZB`와 `A한글BZ`의 차이로 종료 101이었다. HWP stderr SHA-256 `b3bdafbacfae590f9730bdaf40a0f15ab7454d93248a7516dbaf82d638c12a84`, HWPX stderr SHA-256 `16b28fc664627199445d8ba370b0343a3390791141935ad1486592e132598754`.
+
+`body_selection_edge_key`는 Shift+End에서만 시각 줄 끝 선택을, Ctrl+Shift+End에서 문서 끝 선택을 처리한다. 시험에서 보낸 무수정 End는 현재 본문 이동 키가 아니다. 저장 결과는 삽입 시점이 B 앞 UTF-8 바이트 7이었음을 보여주며, Redo 직후 anchor 값은 원시 로그에 없었다. 후속은 그것을 출력한다. 공개 오른쪽 방향키 이동을 사용하고, 논리 문단 끝 UTF-8 바이트 8과 선택 anchor 없음, 같은 본문 문단을 삽입 직전에 단언한다. 기대 문자열과 보호·셀·원본·라틴 대조를 유지했다. 제품 키 동작은 변경하지 않았으며 정확한 두 메뉴 표적은 위와 같다. 이번 보정본은 컴파일하거나 실행하지 않았다.

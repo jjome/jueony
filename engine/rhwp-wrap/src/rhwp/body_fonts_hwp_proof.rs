@@ -321,21 +321,7 @@ fn single_script_run_roundtrip(
     ).is_err());
     assert!(snapshot(&target) == before);
     let undo = target.checkpoint().unwrap();
-    if language == 1 {
-        assert!(target.add_verified_ttf_to_body_fonts(range, representative, confirmed).unwrap().changed);
-    } else {
-        assert_eq!(target.add_verified_ttf_to_body_fonts(range, representative, confirmed),
-            Err(crate::EditDocumentError::UnsupportedContent));
-        assert!(snapshot(&target) == before);
-        // Probe the engine without enabling the Hangul product operation.
-        target.inner.atomic_edit(|core| {
-            core.document_mut().doc_info.font_faces[language].push(face);
-            let properties = serde_json::json!({ "fontIds": refs }).to_string();
-            core.apply_char_format_native(0, 0, start, end, &properties)
-                .map_err(|_| crate::EditDocumentError::EditFailed)?;
-            Ok(())
-        }).unwrap();
-    }
+    assert!(target.add_verified_ttf_to_body_fonts(range, representative, confirmed).unwrap().changed);
     let wanted_ids = [old_id, new_id, new_id, old_id];
     assert_eq!(effective_shape_ids(&target.inner.core.document().sections[0].paragraphs[0]).collect::<Vec<_>>(), wanted_ids);
     let after = snapshot(&target);

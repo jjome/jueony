@@ -85,19 +85,62 @@ use ::rhwp::{
 use super::{effective_shape_ids, EngineDocument, Font};
 use crate::{BodyParagraph, EditDocumentError};
 
-pub(super) struct LatinRunProof {
+enum FontContext {
+    Hangul,
+    Latin,
+}
+
+impl FontContext {
+    fn for_slot(slot: usize) -> Option<Self> {
+        match slot {
+            0 => Some(Self::Hangul),
+            1 => Some(Self::Latin),
+            _ => None,
+        }
+    }
+
+    fn accepts(&self, ch: char) -> bool {
+        match self {
+            Self::Hangul => matches!(ch, '\u{ac00}'..='\u{d7a3}'),
+            Self::Latin => ch.is_ascii_alphabetic(),
+        }
+    }
+
+    fn continues(&self, ch: char) -> bool {
+        self.accepts(ch) || matches!(self, Self::Hangul) && matches!(ch,
+            '\u{1100}'..='\u{11ff}' | '\u{3130}'..='\u{318f}' | '\u{a960}'..='\u{a97f}'
+                | '\u{d7b0}'..='\u{d7ff}' | '\u{ffa0}'..='\u{ffdc}')
+    }
+}
+
+#[test]
+fn g113_hwp_hangul_context_rejects_non_composed_letters() {
+    let hangul = FontContext::for_slot(0).unwrap();
+    for ch in ['가', '힣'] {
+        assert!(hangul.accepts(ch));
+    }
+    for ch in ['ᄀ', 'ㄱ', 'ﾡ'] {
+        assert!(!hangul.accepts(ch));
+        assert!(hangul.continues(ch));
+    }
+    for ch in ['A', '字', ' '] {
+        assert!(!hangul.continues(ch));
+    }
+}
+
+pub(super) struct FontRunProof {
     doc_info: Vec<u8>,
     section: Vec<u8>,
 }
 
-impl LatinRunProof {
+impl FontRunProof {
     pub(super) fn prepare(
         core: &DocumentCore, target: BodyParagraph, range: Range<usize>, selected: &str,
         ids: [u16; 7], language: usize, face: &Font, planned: &DocInfo,
     ) -> Option<Self> {
+        let context = FontContext::for_slot(language)?;
         if core.page_count() != 1 || target.section != 0 || target.paragraph != 0
-            || language != 1 || selected.is_empty()
-            || !selected.bytes().all(|byte| byte.is_ascii_alphabetic())
+            || selected.is_empty() || !selected.chars().all(|ch| context.accepts(ch))
         {
             return None;
         }
@@ -106,8 +149,8 @@ impl LatinRunProof {
         let [para] = section.paragraphs.as_slice() else { return None };
         let [old_run] = para.char_shapes.as_slice() else { return None };
         let before = range.start.checked_sub(1)?;
-        if para.text.chars().nth(before)?.is_ascii_alphabetic()
-            || para.text.chars().nth(range.end)?.is_ascii_alphabetic()
+        if context.continues(para.text.chars().nth(before)?)
+            || context.continues(para.text.chars().nth(range.end)?)
         {
             return None;
         }

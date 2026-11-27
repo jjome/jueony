@@ -243,7 +243,13 @@ fn representative(
     let [before, after] = names.map(|name| plain(name).collect::<String>());
     let mut text = format!("버전 비교 요약\n기준 {before_kind} · {before}\n비교 저장본 · {after}\n");
     let mut targets = [None; 2];
-    if let Some((hunk, change)) = report.hunks().iter().enumerate().find(|(_, hunk)| hunk.kind != ParagraphChangeKind::Equal) {
+    let mut body_changes = report.hunks().iter().enumerate().filter(|(_, hunk)| hunk.kind != ParagraphChangeKind::Equal);
+    let body_change = if current {
+        body_changes.clone().find(|(_, hunk)| !hunk.before.is_empty()).or_else(|| body_changes.next())
+    } else {
+        body_changes.next()
+    };
+    if let Some((hunk, change)) = body_change {
         let _ = writeln!(text, "\n대표 본문 변경");
         for (label, paragraphs, span) in [
             ("기준", report.before_paragraphs(), &change.before),
@@ -392,6 +398,52 @@ mod tests {
             }
             assert!(before.undo(left).is_err());
             assert!(after.undo(right).is_err());
+        }
+    }
+
+    #[test]
+    fn current_history_summary_can_jump_past_a_saved_only_paragraph() {
+        use jueony_editor_native::{DocumentSourceLocation, ReplaceText, TextRange,
+            document_compare::ComparisonSide};
+
+        let encode = |lines: &[&str], format| {
+            let mut editor = open();
+            let mut version = editor.create_document().unwrap();
+            for (index, &text) in lines.iter().enumerate() {
+                let paragraph = Paragraph { section: 0, index };
+                if index > 0 {
+                    version = editor.split_paragraph(version, TextPosition {
+                        paragraph: Paragraph { section: 0, index: index - 1 },
+                        byte: lines[index - 1].len(),
+                    }).unwrap().version;
+                }
+                version = editor.replace_text(ReplaceText {
+                    version, range: TextRange { paragraph, bytes: 0..0 }, replacement: text,
+                }).unwrap();
+            }
+            editor.encode_document(version, format).unwrap()
+        };
+        let target = Paragraph { section: 0, index: 1 };
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let current_bytes = encode(&["공통 문단", "현재 예산"], format);
+            let saved_bytes = encode(&["저장본 전용 문단", "공통 문단", "제출 예산"], format);
+            let (mut current, mut saved) = (open(), open());
+            let left = current.open_document(&current_bytes).unwrap();
+            let right = saved.open_document(&saved_bytes).unwrap();
+            let report = compare_documents_with_flat_table(&current, left, &saved, right).unwrap();
+
+            let (saved_only, _) = representative(&report, ["기준 저장본", "결재 제출본"], false);
+            assert!(saved_only.contains("저장본 전용 문단"));
+            let (summary, targets) = representative(&report, ["현재 문서", "결재 제출본"], true);
+            assert!(summary.contains("기준 1구역 2문단 · 현재 예산"));
+            assert!(summary.contains("비교 1구역 3문단 · 제출 예산"));
+            let selection = targets[0].expect("later current paragraph is a valid destination");
+            let destination = report.resolve_destination(&current, &saved, ComparisonSide::Before, selection)
+                .unwrap().unwrap();
+            assert_eq!(destination.location, DocumentSourceLocation::Body(target));
+            assert_eq!(targets[1], None);
+            assert_eq!(current.paragraph(left, target).unwrap(), "현재 예산");
+            assert!(current.undo(left).is_err());
         }
     }
 

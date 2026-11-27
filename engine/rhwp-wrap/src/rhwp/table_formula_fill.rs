@@ -84,13 +84,20 @@ mod stored_sum_probe {
 
     #[test]
     fn n009_refresh_stored_sum_witness() {
-        stored_sum_witness(false);
+        stored_sum_witness(false, None);
     }
 
     #[test]
     #[ignore = "strict candidate gate; run explicitly with the pinned Windows engine"]
     fn n009_hwp_sum_exact_same_width_candidate() {
-        stored_sum_witness(true);
+        stored_sum_witness(true, None);
+    }
+
+    #[test]
+    #[ignore = "writes only synthetic files into the specified disposable proof directory"]
+    fn n009_hwp_sum_write_bound_source_proof() {
+        let folder = std::env::var_os("JUEONY_N009_BOUND_SUM_PROOF").expect("disposable proof directory");
+        stored_sum_witness(true, Some(std::path::Path::new(&folder)));
     }
 
     // This is a probe for the narrow 3 -> 9 fixture, not a generic HWP writer.
@@ -147,7 +154,7 @@ mod stored_sum_probe {
         differences
     }
 
-    fn stored_sum_witness(exact_hwp: bool) {
+    fn stored_sum_witness(exact_hwp: bool, proof_directory: Option<&std::path::Path>) {
         let anchor = BodyParagraph { section: 0, paragraph: 0 };
         let mut seed = EngineDocument::create(NewDocument::default()).unwrap();
         seed.core.create_table_native(0, 0, 0, 2, 3).unwrap();
@@ -251,6 +258,25 @@ mod stored_sum_probe {
             document.restore_checkpoint(&checkpoint).unwrap();
             assert_eq!(read(&document), before);
             assert!(raw_differences.is_empty(), "{}", raw_differences.join("\n"));
+            if let Some(folder) = proof_directory {
+                use sha2::{Digest, Sha256};
+                use std::io::Write;
+                assert!(exact_hwp && format == DocumentFormat::Hwp);
+                let write_new = |name, bytes: &[u8]| {
+                    std::fs::OpenOptions::new().create_new(true).write(true)
+                        .open(folder.join(name)).unwrap().write_all(bytes).unwrap();
+                };
+                let digest = |bytes: &[u8]| -> [u8; 32] { Sha256::digest(bytes).into() };
+                let seal = serde_json::json!({
+                    "source_sha256": digest(&original),
+                    "candidate_sha256": digest(&updated),
+                    "source_field": before.3,
+                    "candidate_field": after.3
+                });
+                write_new("source.hwp", &original);
+                write_new("candidate.hwp", &updated);
+                write_new("cfb-proof.json", &serde_json::to_vec(&seal).unwrap());
+            }
             println!("{format:?}: seed-generated field, stored 3 -> {calculated}, stale command, other cells, reopen, checkpoint");
         }
     }

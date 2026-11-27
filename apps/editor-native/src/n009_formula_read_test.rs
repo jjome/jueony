@@ -351,3 +351,69 @@ fn n009_hwp_same_width_refuses_refresh_with_or_without_a_current_file_binding() 
     assert_eq!(std::fs::read(path).unwrap(), bytes);
     assert_eq!(std::fs::read(displaced).unwrap(), bytes);
 }
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires the disposable fixture and seal emitted by the wrapper proof"]
+fn n009_bound_hwp_sum_checks_raw_proof_and_same_byte_replacement() {
+    use crate::file_storage::FileBinding;
+    use crate::workspaces::LinkedFileIdentity;
+    use sha2::{Digest, Sha256};
+    use std::fs;
+
+    let proof = std::env::var_os("JUEONY_N009_BOUND_SUM_PROOF").expect("disposable proof directory");
+    let proof = std::path::Path::new(&proof);
+    let source = fs::read(proof.join("source.hwp")).unwrap();
+    let candidate = fs::read(proof.join("candidate.hwp")).unwrap();
+    let seal: serde_json::Value = serde_json::from_slice(&fs::read(proof.join("cfb-proof.json")).unwrap()).unwrap();
+    let verify_seal = |label: &str, bytes: &[u8]| {
+        let expected: [u8; 32] = serde_json::from_value(seal[label].clone()).unwrap();
+        let actual: [u8; 32] = Sha256::digest(bytes).into();
+        assert_eq!(actual, expected, "{label}");
+    };
+    assert_eq!(seal["source_field"], "=SUM(A1:A2)??%.0f;;3");
+    assert_eq!(seal["candidate_field"], "=SUM(A1:A2)??%.0f;;9");
+    verify_seal("candidate_sha256", &candidate);
+
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("bound-source.hwp");
+    fs::write(&path, &source).unwrap();
+    let identity = |file: &std::path::Path| LinkedFileIdentity::read(&fs::File::open(file).unwrap()).unwrap();
+    let original_id = identity(&path);
+    let (binding, opened) = FileBinding::open_existing(path.clone()).unwrap();
+    let mut editor = open();
+    let version = editor.open_file(path.clone()).unwrap();
+    let (receipt, bound) = binding.verified_history_source(version).unwrap();
+    assert_eq!((receipt.version, receipt.format, receipt.path), (version, DocumentFormat::Hwp, path.clone()));
+    assert_eq!(bound, opened);
+    assert_eq!(bound, source);
+    verify_seal("source_sha256", &bound);
+    let noop = editor.encode_document(version, DocumentFormat::Hwp).unwrap();
+    println!("verified source vs no-op full CFB bytes: {}", bound == noop);
+
+    let table = editor.tables(version, Paragraph { section: 0, index: 0 }).unwrap()[0];
+    let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+    let target = cell(0, 1);
+    let planned = editor.open_document(&candidate).unwrap();
+    for (document, value) in [(version, "3"), (planned, "9")] {
+        assert_eq!(editor.stored_formula_parts(document, target), Some(("=SUM(A1:A2)", "%.0f", value)));
+        assert_eq!(editor.cell_paragraph(document, cell(1, 0)), Ok("8"));
+        assert_eq!(editor.cell_paragraph(document, cell(0, 2)), Ok("이웃🙂"));
+        assert!(matches!(editor.preview_stored_sum_refresh(document, target), Err(DocumentError::Unsupported)));
+    }
+    assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+
+    let displaced = folder.path().join("displaced.hwp");
+    fs::rename(&path, &displaced).unwrap();
+    fs::copy(&displaced, &path).unwrap();
+    assert!(identity(&displaced) == original_id);
+    assert!(identity(&path) != original_id);
+    assert_eq!(fs::read(&path).unwrap(), bound);
+    assert_eq!(binding.verify_source(), Err(crate::FileError::ExternalChange));
+    assert!(binding.verified_history_source(version).is_err());
+    assert!(matches!(editor.view_source(version), Err(crate::FileError::ExternalChange)));
+    assert_eq!(fs::read(displaced).unwrap(), bound);
+    assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+    assert!(noop == bound, "the no-op writer changed the full source CFB bytes");
+    verify_seal("source_sha256", &noop);
+}

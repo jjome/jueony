@@ -38,7 +38,7 @@ impl EngineDocument {
         if first.cell.paragraphs.len() != 1 || has_unmapped_annotations(first.paragraph) {
             return Err(InvalidDate);
         }
-        let (date, separator) = Date::parse(&first.paragraph.text).ok_or(InvalidDate)?;
+        let (date, notation) = Date::parse(&first.paragraph.text).ok_or(InvalidDate)?;
         let count = dr.abs().max(dc.abs());
         (1..=count).map(|index| {
             let row = (i32::from(seed.row) + dr.signum() * index) as u16;
@@ -49,7 +49,7 @@ impl EngineDocument {
                 TableDateStep::Months(_) => date.shift_months(offset),
                 TableDateStep::Years(_) => date.shift_months(12 * offset),
             }.ok_or(InvalidDate)?;
-            Ok((CellParagraph { row, column, ..seed }, format!("{:04}{separator}{:02}{separator}{:02}", date.year, date.month, date.day)))
+            Ok((CellParagraph { row, column, ..seed }, date.format(&notation)))
         }).collect()
     }
 }
@@ -61,15 +61,27 @@ struct Date {
     day: i64,
 }
 
+enum DateNotation {
+    Separated(char),
+    Korean,
+}
+
 impl Date {
-    fn parse(text: &str) -> Option<(Self, char)> {
-        let separator = match text.as_bytes().get(4)? {
-            b'-' => '-',
-            b'.' => '.',
-            _ => return None,
+    fn parse(text: &str) -> Option<(Self, DateNotation)> {
+        let (year, month, day, notation) = if let Some(day) = text.strip_suffix('일') {
+            let (year, rest) = day.split_once("년 ")?;
+            let (month, day) = rest.split_once("월 ")?;
+            (year, month, day, DateNotation::Korean)
+        } else {
+            let separator = match text.as_bytes().get(4)? {
+                b'-' => '-',
+                b'.' => '.',
+                _ => return None,
+            };
+            let (year, rest) = text.split_once(separator)?;
+            let (month, day) = rest.split_once(separator)?;
+            (year, month, day, DateNotation::Separated(separator))
         };
-        let (year, rest) = text.split_once(separator)?;
-        let (month, day) = rest.split_once(separator)?;
         for (part, length) in [(year, 4), (month, 2), (day, 2)] {
             if part.len() != length || !part.bytes().all(|byte| byte.is_ascii_digit()) {
                 return None;
@@ -81,7 +93,15 @@ impl Date {
         {
             return None;
         }
-        Some((Self { year, month, day }, separator))
+        Some((Self { year, month, day }, notation))
+    }
+
+    fn format(self, notation: &DateNotation) -> String {
+        let Self { year, month, day } = self;
+        match notation {
+            DateNotation::Separated(separator) => format!("{year:04}{separator}{month:02}{separator}{day:02}"),
+            DateNotation::Korean => format!("{year:04}년 {month:02}월 {day:02}일"),
+        }
     }
 
     fn shift_months(self, months: i64) -> Option<Self> {
@@ -132,5 +152,32 @@ fn month_length(year: i64, month: i64) -> i64 {
         2 => 28,
         4 | 6 | 9 | 11 => 30,
         _ => 31,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn korean_date_fill_rejects_a_protected_last_cell_in_both_formats() {
+    use ::rhwp::model::control::Control;
+    use crate::{BodyParagraph, CellTextRange, DocumentFormat, EditDocumentError, NewDocument};
+
+    let mut document = EngineDocument::create(NewDocument::default()).unwrap();
+    document.core.create_table_native(0, 0, 0, 3, 2).unwrap();
+    let table = document.tables_in_paragraph(BodyParagraph { section: 0, paragraph: 0 }).unwrap()[0];
+    let seed = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+    document.replace_cell_text(CellTextRange { paragraph: seed, bytes: 0..0 }, "2024년 01월 31일").unwrap();
+    let section = &mut document.core.document_mut().sections[0];
+    section.raw_stream = None;
+    let Control::Table(model) = &mut section.paragraphs[0].controls[table.control] else { panic!() };
+    let protected = model.cell_index_at(2, 0).unwrap();
+    model.cells[protected].set_cell_protect(true);
+
+    let error = TableDateFillError::Edit(EditDocumentError::UnsupportedContent);
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let mut reopened = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
+        let before = reopened.encode(format).unwrap();
+        assert_eq!(reopened.preview_table_dates(seed, (2, 0), TableDateStep::Months(1)), Err(error));
+        assert_eq!(reopened.fill_table_dates(seed, (2, 0), TableDateStep::Months(1)), Err(error));
+        assert_eq!(reopened.encode(format).unwrap(), before);
     }
 }

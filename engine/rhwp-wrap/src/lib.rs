@@ -2052,7 +2052,7 @@ impl Document {
         self.inner.preview_table_dates(seed, through, step)
     }
 
-    /// Fill consecutive cells on one axis, starting after a YYYY-MM-DD or YYYY.MM.DD seed.
+    /// Fill consecutive cells on one axis after a YYYY-MM-DD, YYYY.MM.DD or YYYY년 MM월 DD일 seed.
     /// Month and year steps clamp to the last day of each destination month.
     /// Returns the number of cells whose text changed.
     pub fn fill_table_dates(

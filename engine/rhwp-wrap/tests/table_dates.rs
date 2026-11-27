@@ -29,6 +29,9 @@ fn date_series_cross_leap_day_month_end_and_year_boundaries() {
         ("2024.02.28", TableDateStep::Days(1), ["2024.02.29", "2024.03.01", "2024.03.02"]),
         ("2024.01.31", TableDateStep::Months(1), ["2024.02.29", "2024.03.31", "2024.04.30"]),
         ("2024.02.29", TableDateStep::Years(-1), ["2023.02.28", "2022.02.28", "2021.02.28"]),
+        ("2024년 02월 28일", TableDateStep::Days(1), ["2024년 02월 29일", "2024년 03월 01일", "2024년 03월 02일"]),
+        ("2024년 01월 31일", TableDateStep::Months(1), ["2024년 02월 29일", "2024년 03월 31일", "2024년 04월 30일"]),
+        ("2024년 02월 29일", TableDateStep::Years(-1), ["2023년 02월 28일", "2022년 02월 28일", "2021년 02월 28일"]),
     ] {
         let (mut document, seed) = sample(date);
         let checkpoint = document.checkpoint().unwrap();
@@ -64,7 +67,11 @@ fn date_fill_restores_earlier_targets_when_a_later_cell_is_merged() {
 
 #[test]
 fn invalid_date_and_out_of_range_series_are_rejected() {
-    for date in ["1900-02-29", "9999-12-31", "1900.02.29", "9999.12.31", "2024.01-31", "2024-01.31", "2024.1.31"] {
+    for date in [
+        "1900-02-29", "9999-12-31", "1900.02.29", "9999.12.31", "2024.01-31", "2024-01.31", "2024.1.31",
+        "1900년 02월 29일", "9999년 12월 31일", "2024년02월 29일", "2024년 2월 29일",
+        "2024년 02월 9일", "2024년 02월 ２９일", "2024년  02월 29일", "2024년 02월 29일 ",
+    ] {
         let (mut document, seed) = sample(date);
         let before = FORMATS.map(|format| document.encode(format).unwrap());
         assert_eq!(document.preview_table_dates(seed, (1, 0), TableDateStep::Days(1)), Err(TableDateFillError::InvalidDate));

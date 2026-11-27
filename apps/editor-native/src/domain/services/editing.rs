@@ -3354,6 +3354,8 @@ fn n010_date_fill_retains_seed_separator_in_both_formats() {
     for (seed, expected) in [
         ("2024-01-31", Some(["2024-02-29", "2024-03-31"])),
         ("2024.01.31", Some(["2024.02.29", "2024.03.31"])),
+        ("2024년 01월 31일", Some(["2024년 02월 29일", "2024년 03월 31일"])),
+        ("2024년 1월 31일", None),
         ("2024.01-31", None),
         ("9999.12.31", None),
     ] {
@@ -3402,7 +3404,10 @@ fn n010_date_fill_retains_seed_separator_in_both_formats() {
             let undone = editor.undo(filled.version).unwrap();
             assert_eq!(editor.encode_document(undone, format).unwrap(), baseline);
             assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
-            println!("{format:?} {seed}: preview, one Undo and same-format readback");
+            let redone = editor.redo(undone).unwrap();
+            assert_eq!(editor.encode_document(redone, format).unwrap(), output);
+            assert_eq!(editor.redo(redone), Err(DocumentError::HistoryUnavailable));
+            println!("{format:?} {seed}: preview, one Undo/Redo and same-format readback");
         }
     }
 }

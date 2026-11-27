@@ -4746,7 +4746,7 @@ impl WindowState {
     fn run_table_fill(&self, hwnd: HWND, kind: TableFillKind) {
         let (title, selection_help) = match kind {
             TableFillKind::Integers => (w!("정수 채우기"), "정수 두 개로 시작하는 한 행 또는 열의 셀 블록을 선택하세요."),
-            TableFillKind::Dates(_) => (w!("날짜 채우기"), "YYYY-MM-DD 또는 YYYY.MM.DD 날짜로 시작하는 한 행 또는 열과 날짜 범위를 확인하세요."),
+            TableFillKind::Dates(_) => (w!("날짜 채우기"), "YYYY-MM-DD, YYYY.MM.DD 또는 YYYY년 MM월 DD일 날짜로 시작하는 한 행 또는 열과 날짜 범위를 확인하세요."),
         };
         if self.tsf_is_composing() || self.file_prompt.get() {
             return self.set_notice(hwnd, "현재 셀 채우기를 실행할 수 없습니다.");

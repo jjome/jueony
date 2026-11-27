@@ -285,7 +285,7 @@ fn representative(
     }
     let mut has_table_format_change = false;
     if let Some(FlatTableComparison::Matched {
-        table, row_heights, column_widths, cell_alignments, cell_vertical_alignments, ..
+        table, row_heights, column_widths, cell_alignments, cell_vertical_alignments, page_break, ..
     }) = report.flat_table() {
         for row in row_heights {
             let _ = writeln!(text, "\n표 행 높이 변경 · {} · {}행\n기준 {:.3} mm · 비교 {:.3} mm",
@@ -309,8 +309,13 @@ fn representative(
                 paragraph(table.anchor), cell.address.row + 1, cell.address.column + 1,
                 vertical_alignment_label(cell.before), vertical_alignment_label(cell.after));
         }
+        if let Some((old, new)) = page_break {
+            use crate::comparison_text::table_page_break_label;
+            let _ = writeln!(text, "\n표 쪽 나눔 방식 변경 · {} · 개체 슬롯 {}\n기준 {} · 비교 {}",
+                paragraph(table.anchor), table.control + 1, table_page_break_label(*old), table_page_break_label(*new));
+        }
         has_table_format_change = !row_heights.is_empty() || !column_widths.is_empty()
-            || !cell_alignments.is_empty() || !cell_vertical_alignments.is_empty();
+            || !cell_alignments.is_empty() || !cell_vertical_alignments.is_empty() || page_break.is_some();
     }
     if !has_table_format_change && targets == [None; 2] && report.hunks().iter().all(|hunk| hunk.kind == ParagraphChangeKind::Equal) {
         let _ = writeln!(text, "\n표시할 변경이 없습니다.");
@@ -326,6 +331,69 @@ mod tests {
     use super::*;
     use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, PageLength, ReplaceCellText, TextPosition, open,
         document_compare::{ComparedColumnWidth, compare_documents_with_flat_table}};
+
+    #[test]
+    fn saved_table_page_break_is_shared_by_comparison_and_named_history() {
+        use jueony_editor_native::TablePageBreak::{None as NoBreak, Row};
+
+        let scratch = tempfile::tempdir().unwrap();
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let mut seed = open();
+            let blank = seed.create_document().unwrap();
+            let paragraph = Paragraph { section: 0, index: 0 };
+            let inserted = seed.insert_table_with_width(blank, TextPosition { paragraph, byte: 0 },
+                2, 2, PageLength(24000)).unwrap();
+            let table = inserted.table;
+            let baseline = seed.set_table_page_break(inserted.version, table, NoBreak).unwrap();
+            let original = seed.encode_document(baseline, format).unwrap();
+            let revised = seed.set_table_page_break(baseline, table, Row).unwrap();
+            let revised_bytes = seed.encode_document(revised, format).unwrap();
+            let changed_cell = seed.replace_cell_text(ReplaceCellText {
+                version: revised, range: CellTextRange {
+                    paragraph: CellParagraph { table, row: 1, column: 1, paragraph: 0 }, bytes: 0..0,
+                }, replacement: "다른 셀 문구",
+            }).unwrap().version;
+            let changed_bytes = seed.encode_document(changed_cell, format).unwrap();
+            let paths = ["before", "after", "different"].map(|folder| {
+                let directory = scratch.path().join(folder);
+                std::fs::create_dir_all(&directory).unwrap();
+                directory.join(format!("budget.{ext}"))
+            });
+            for (path, bytes) in paths.iter().zip([&original, &revised_bytes, &changed_bytes]) {
+                std::fs::write(path, bytes).unwrap();
+            }
+            let [mut before, mut after, mut different] = [open(), open(), open()];
+            let left = before.open_file(paths[0].clone()).unwrap();
+            let right = after.open_file(paths[1].clone()).unwrap();
+            let other = different.open_file(paths[2].clone()).unwrap();
+            for (first, first_version, second, second_version, old, new, old_label, new_label) in [
+                (&before, left, &after, right, NoBreak, Row, "나누지 않음", "행 단위"),
+                (&after, right, &before, left, Row, NoBreak, "행 단위", "나누지 않음"),
+            ] {
+                let report = compare_documents_with_flat_table(first, first_version, second, second_version).unwrap();
+                assert!(matches!(report.flat_table(), Some(FlatTableComparison::Matched {
+                    table: owner, changes, page_break: Some((from, to)), ..
+                }) if *owner == table && changes.is_empty() && (*from, *to) == (old, new)));
+                let (left_text, right_text) = crate::comparison_text::comparison_text(&report);
+                assert!(left_text.contains(&format!("표 쪽 나눔 방식 변경\n{old_label}")));
+                assert!(right_text.contains(&format!("표 쪽 나눔 방식 변경\n{new_label}")));
+                let (summary, targets) = representative(&report, ["결재 제출본", "대조 저장본"], false);
+                assert!(summary.contains("결재 제출본") && summary.contains(&format!("기준 {old_label} · 비교 {new_label}")));
+                assert_eq!(targets, [None; 2]);
+                assert!(crate::comparison_text::comparison_targets(&report).is_empty());
+            }
+            let report = compare_documents_with_flat_table(&before, left, &different, other).unwrap();
+            assert!(matches!(report.flat_table(), Some(FlatTableComparison::Matched {
+                page_break: None, changes, ..
+            }) if changes.len() == 1));
+            assert!(!representative(&report, ["결재 제출본", "다른 표"], false).0.contains("표 쪽 나눔 방식 변경"));
+            for (path, bytes) in paths.iter().zip([&original, &revised_bytes, &changed_bytes]) {
+                assert_eq!(&std::fs::read(path).unwrap(), bytes);
+            }
+            assert!(before.undo(left).is_err());
+            assert!(after.undo(right).is_err());
+        }
+    }
 
     #[test]
     fn saved_cell_vertical_alignment_is_shared_by_comparison_and_named_history() {

@@ -2,7 +2,7 @@ use std::{collections::HashMap, fmt, ops::Range, sync::Arc};
 
 use crate::{
     CellParagraph, DocumentError, DocumentSourceLocation, DocumentVersion, Jueony, Paragraph,
-    FontWeight, ParagraphAlignment, TableAddress, TextPosition, TextRange,
+    FontWeight, ParagraphAlignment, TableAddress, TablePageBreak, TextPosition, TextRange,
 };
 
 const MAX_BODY_PARAGRAPHS: usize = 2_048;
@@ -157,6 +157,7 @@ pub enum FlatTableComparison {
         column_widths: Vec<ComparedColumnWidth>,
         cell_alignments: Vec<ComparedCellAlignment>,
         cell_vertical_alignments: Vec<ComparedCellVerticalAlignment>,
+        page_break: Option<(TablePageBreak, TablePageBreak)>,
     },
 }
 
@@ -552,7 +553,18 @@ fn compare_flat_table(
             }
         }
     }
-    Ok(Matched { table, changes, row_heights, column_widths, cell_alignments, cell_vertical_alignments })
+    let page_break = if changes.is_empty() && before.paragraphs == after.paragraphs
+        && let (Ok(left), Ok(right)) = (
+            before_editor.table_pagination(before.version, table),
+            after_editor.table_pagination(after.version, table),
+        )
+        && left.page_break != right.page_break
+    {
+        Some((left.page_break, right.page_break))
+    } else {
+        None
+    };
+    Ok(Matched { table, changes, row_heights, column_widths, cell_alignments, cell_vertical_alignments, page_break })
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]

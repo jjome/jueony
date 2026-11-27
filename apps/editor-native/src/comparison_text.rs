@@ -149,8 +149,19 @@ fn append_format_rows(
     }
 }
 
+pub(crate) fn table_page_break_label(policy: jueony_editor_native::TablePageBreak) -> &'static str {
+    use jueony_editor_native::TablePageBreak;
+    match policy {
+        TablePageBreak::None => "나누지 않음",
+        TablePageBreak::Cell => "셀 단위",
+        TablePageBreak::Row => "행 단위",
+    }
+}
+
 fn append_flat_table(before: &mut String, after: &mut String, comparison: &FlatTableComparison) {
-    let FlatTableComparison::Matched { table, changes, row_heights, column_widths, cell_alignments, cell_vertical_alignments } = comparison else {
+    let FlatTableComparison::Matched {
+        table, changes, row_heights, column_widths, cell_alignments, cell_vertical_alignments, page_break,
+    } = comparison else {
         let notice = match comparison {
             FlatTableComparison::TextBudgetExceeded(side) => format!("\n\n표 셀 비교 생략 · {side}의 본문과 표 셀 텍스트 합계가 512 KiB 한도를 넘었습니다."),
             _ => "\n\n표 셀 비교 생략 · 같은 주소와 크기의 일반 평면 표 한 개가 양쪽에 필요합니다.".into(),
@@ -222,6 +233,10 @@ fn append_flat_table(before: &mut String, after: &mut String, comparison: &FlatT
             let line = |alignment| format!("{}행 {}열 · {} 정렬\n",
                 cell.address.row + 1, cell.address.column + 1, vertical_alignment_label(alignment));
             (line(cell.before), line(cell.after))
+        }));
+    append_format_rows(before, after, "\n\n표 쪽 나눔 방식 변경\n", "\n쪽 나눔 방식 변경은 표시 한도를 넘었습니다.",
+        page_break.iter().map(|&(old, new)| {
+            (format!("{}\n", table_page_break_label(old)), format!("{}\n", table_page_break_label(new)))
         }));
 }
 

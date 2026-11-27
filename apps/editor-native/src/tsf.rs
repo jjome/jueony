@@ -54,7 +54,7 @@ pub struct TsfSession {
 }
 
 impl TsfSession {
-    pub fn new<'a>(hwnd: HWND, snapshot: impl Into<TextSnapshot<'a>>) -> Result<Self> {
+    pub fn new<'a>(hwnd: HWND, snapshot: impl Into<TextSnapshot<'a>>, story_writes_suspended: Rc<Cell<bool>>) -> Result<Self> {
         let projection = TextStore::new(snapshot).map_err(store_error)?;
         let apartment = Apartment::initialize()?;
         let manager: ITfThreadMgr = unsafe { CoCreateInstance(&CLSID_TF_ThreadMgr, None, CLSCTX_INPROC_SERVER)? };
@@ -62,7 +62,7 @@ impl TsfSession {
         let thread = ActivatedThread(manager);
         let keystrokes = thread.0.cast::<ITfKeystrokeMgr>()?;
         let document = unsafe { thread.0.CreateDocumentMgr()? };
-        let state = Rc::new(StoreState::new(hwnd, projection));
+        let state = Rc::new(StoreState::new(hwnd, projection, story_writes_suspended));
         let store: ITextStoreACP = ComStore { state: Rc::clone(&state) }.into();
         let mut context = None;
         let mut cookie = 0;
@@ -340,6 +340,7 @@ struct StoreState {
     hwnd: HWND,
     projection: RefCell<TextStore>,
     locks: RefCell<Locks>,
+    story_writes_suspended: Rc<Cell<bool>>,
     sink: RefCell<Option<AdvisedSink>>,
     await_commit: Cell<bool>,
     composition_generation: Cell<u64>,
@@ -351,11 +352,12 @@ struct StoreState {
 }
 
 impl StoreState {
-    fn new(hwnd: HWND, projection: TextStore) -> Self {
+    fn new(hwnd: HWND, projection: TextStore, story_writes_suspended: Rc<Cell<bool>>) -> Self {
         Self {
             hwnd,
             projection: RefCell::new(projection),
             locks: RefCell::new(Locks::default()),
+            story_writes_suspended,
             sink: RefCell::new(None),
             await_commit: Cell::new(false),
             composition_generation: Cell::new(0),
@@ -376,6 +378,9 @@ impl StoreState {
     }
 
     fn require(&self, access: Access) -> Result<()> {
+        if access == Access::ReadWrite && self.story_writes_suspended.get() {
+            return Err(Error::from_hresult(TS_E_NOLOCK));
+        }
         if self.holds(access) { Ok(()) } else { Err(Error::from_hresult(TS_E_NOLOCK)) }
     }
 
@@ -500,6 +505,9 @@ impl ITextStoreACP_Impl for ComStore_Impl {
             TS_LF_READWRITE => Access::ReadWrite,
             _ => return Err(Error::from_hresult(E_INVALIDARG)),
         };
+        if access == Access::ReadWrite && self.state.story_writes_suspended.get() {
+            return Ok(TS_E_SYNCHRONOUS);
+        }
         let action = self.state.locks.borrow_mut().request(access, flags & TS_LF_SYNC != 0, self.state.await_commit.get());
         match action {
             LockAction::Grant => Ok(self.state.grant(TEXT_STORE_LOCK_FLAGS(flags))),
@@ -735,6 +743,7 @@ impl ITextStoreACP_Impl for ComStore_Impl {
 
 impl ITfContextOwnerCompositionSink_Impl for ComStore_Impl {
     fn OnStartComposition(&self, _view: Ref<ITfCompositionView>) -> Result<BOOL> {
+        if self.state.story_writes_suspended.get() { return Ok(BOOL(0)); }
         self.state.wake()?;
         self.state.redraw.set(true);
         let started = self.state.projection.borrow_mut().begin_composition();
@@ -745,11 +754,13 @@ impl ITfContextOwnerCompositionSink_Impl for ComStore_Impl {
     }
 
     fn OnUpdateComposition(&self, _view: Ref<ITfCompositionView>, _new_range: Ref<ITfRange>) -> Result<()> {
+        if self.state.story_writes_suspended.get() { return Ok(()); }
         self.state.redraw.set(true);
         self.state.wake()
     }
 
     fn OnEndComposition(&self, _view: Ref<ITfCompositionView>) -> Result<()> {
+        if self.state.story_writes_suspended.get() { return Ok(()); }
         self.state.wake()?;
         if self.state.projection.borrow_mut().end_composition() {
             self.state.selection_restored.set(true);
@@ -803,7 +814,7 @@ mod tests {
     fn the_windows_tsf_manager_accepts_the_context() {
         let window = TestWindow::new().unwrap();
         let version = open().create_document().unwrap();
-        let session = TsfSession::new(window.0, korean_snapshot(version)).unwrap();
+        let session = TsfSession::new(window.0, korean_snapshot(version), Rc::new(Cell::new(false))).unwrap();
         assert_eq!(unsafe { session.document.GetTop().unwrap() }, session.context);
         assert!(!session.is_composing());
         assert_eq!(session.staging_view().0, vec![0xd55c]);
@@ -820,7 +831,7 @@ mod tests {
         let location = DocumentSourceLocation::Cell(cell);
         let other = DocumentSourceLocation::Cell(CellParagraph { row: 1, ..cell });
         let snapshot = TextSnapshot { version, paragraph: location, text: "한", caret: 3, anchor: None };
-        let session = TsfSession::new(window.0, snapshot).unwrap();
+        let session = TsfSession::new(window.0, snapshot, Rc::new(Cell::new(false))).unwrap();
         let viewport = RECT { left: 10, top: 20, right: 300, bottom: 400 };
         let caret = CaretRect {
             position: 1, screen: RECT { left: 28, top: 37, right: 29, bottom: 53 }, clipped: false,
@@ -896,7 +907,7 @@ mod tests {
         let window = TestWindow::new().unwrap();
         let version = open().create_document().unwrap();
         let projection = TextStore::new(korean_snapshot(version)).unwrap();
-        let state = Rc::new(StoreState::new(window.0, projection));
+        let state = Rc::new(StoreState::new(window.0, projection, Rc::new(Cell::new(false))));
         let store: ITextStoreACP = ComStore { state: Rc::clone(&state) }.into();
         let composition = store.cast::<ITfContextOwnerCompositionSink>().unwrap();
         let grants = Rc::new(Cell::new(0));

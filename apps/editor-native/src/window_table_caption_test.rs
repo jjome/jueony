@@ -3984,6 +3984,20 @@ fn exercise_g091_drawn_rectangle_character<const INPUT: char, const TYPED: bool>
                 assert!(tsf.matches_published_text(body), "live TSF still owns the body projection");
                 let (viewport, carets) = tsf.geometry_snapshot();
                 assert!(viewport.is_none() && carets.is_empty(), "F2 must not publish body geometry");
+                let service = tsf.scripted_composition().unwrap();
+                assert!(!service.start().unwrap(), "F2 does not own a TSF composition target");
+                for _ in 0..2 {
+                    // The test service grants itself a lock to exercise the COM write gate.
+                    let error = service.set_text(0, 0, "한").unwrap_err();
+                    assert_eq!(error.code(), windows::Win32::UI::TextServices::TS_E_NOLOCK);
+                }
+                service.end().unwrap();
+                assert!(tsf.document_change_ready(), "a late end must not arm a commit");
+                assert!(tsf.matches_published_text(body));
+                drop(preview);
+                assert!(state.drain_tsf(hwnd, false));
+                assert_eq!(state.preview.borrow().document_version(), version);
+                assert_eq!(state.preview.borrow().selected_text_box_for_edit().unwrap().original, "가😀다");
             }
             let code_unit = |value: usize| unsafe {
                 SendMessageW(hwnd, WM_CHAR, Some(WPARAM(value)), Some(LPARAM(1)))
@@ -3995,7 +4009,19 @@ fn exercise_g091_drawn_rectangle_character<const INPUT: char, const TYPED: bool>
             }
             character('!');
             assert_eq!(state.preview.borrow().document_version(), version);
-            key(VK_ESCAPE.0);
+            if TYPED {
+                let borrowed_session = state.tsf.borrow_mut();
+                key(VK_ESCAPE.0);
+                assert!(state.rectangle_caret.get().is_none());
+                let service = borrowed_session.as_ref().unwrap().scripted_composition().unwrap();
+                assert!(service.start().unwrap(), "Escape must release the fence while the session is borrowed");
+                service.end().unwrap();
+                drop(borrowed_session);
+                assert!(state.drain_tsf(hwnd, false));
+                assert_eq!(state.preview.borrow().document_version(), version);
+            } else {
+                key(VK_ESCAPE.0);
+            }
             draw_caret(false);
             let wrong_owner = BodyObjectAddress { control: owner.control + 1, ..owner };
             state.rectangle_caret.set(Some(SelectedTextBoxFrame { owner: wrong_owner, ..scope }));
@@ -4055,16 +4081,29 @@ fn exercise_g091_drawn_rectangle_character<const INPUT: char, const TYPED: bool>
             command(hwnd, MenuCommand::Undo);
             assert_eq!(state.preview.borrow().document_version(), current.version);
             assert_eq!(select_text_box_for_view(&window), owner);
+            let service = state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
+            assert!(service.start().unwrap(), "body composition starts before F2");
+            key(VK_F2.0);
+            assert!(state.rectangle_caret.get().is_none(), "composition prevents entering F2");
+            draw_caret(false);
+            assert_eq!(state.preview.borrow().document_version(), current.version);
+            assert_eq!(state.preview.borrow().selected_text_box_for_edit().unwrap().original, "가😀다");
+            service.end().unwrap();
+            assert!(state.drain_tsf(hwnd, false));
             key(VK_F2.0);
             character(INPUT); // F2 has invalidated the canvas, but this mode has not painted yet.
             assert_eq!(state.preview.borrow().document_version(), current.version);
             draw_caret(true);
-            let service = state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
-            assert!(service.start().unwrap());
-            character(INPUT);
-            assert_eq!(state.preview.borrow().document_version(), current.version);
+            assert!(!service.start().unwrap(), "F2 rejects the body composition callback");
+            for _ in 0..2 {
+                assert_eq!(service.set_text(0, 0, "한").unwrap_err().code(),
+                    windows::Win32::UI::TextServices::TS_E_NOLOCK);
+            }
             service.end().unwrap();
+            assert!(state.tsf.borrow().as_ref().unwrap().document_change_ready());
             assert!(state.drain_tsf(hwnd, false));
+            assert_eq!(state.preview.borrow().document_version(), current.version);
+            assert_eq!(state.preview.borrow().selected_text_box_for_edit().unwrap().original, "가😀다");
             draw_caret(true);
             if TYPED {
                 use jueony_editor_native::DocumentError;

@@ -5,6 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use jueony_editor_native::reference_open_snapshot::{OpenReferencePair, OpenReferenceView};
 use std::thread::JoinHandle;
@@ -529,6 +530,7 @@ struct WindowState {
     user_style_shortcuts: RefCell<Option<jueony_editor_native::user_style_shortcuts::UserStyleShortcuts>>,
     file_prompt: Cell<bool>,
     rectangle_caret: Cell<Option<crate::render::SelectedTextBoxFrame>>,
+    story_writes_suspended: Rc<Cell<bool>>,
     rectangle_caret_painted: Cell<bool>,
     cell_endnote_read: RefCell<Option<window_document_view::CellEndnoteReadRequest>>,
     text_drag: Cell<Option<TextDrag>>,
@@ -732,6 +734,7 @@ impl Window {
             user_style_shortcuts: RefCell::new(None),
             file_prompt: Cell::new(false),
             rectangle_caret: Cell::new(None),
+            story_writes_suspended: Rc::new(Cell::new(false)),
             rectangle_caret_painted: Cell::new(false),
             cell_endnote_read: RefCell::new(None),
             text_drag: Cell::new(None),
@@ -856,7 +859,7 @@ unsafe extern "system" fn window_proc(
             invalidate(hwnd);
         }
         WM_KILLFOCUS => {
-            state.rectangle_caret.set(None);
+            state.clear_rectangle_caret();
             state.cancel_text_drag(hwnd);
             if let Ok(mut preview) = state.preview.try_borrow_mut() {
                 preview.cancel_pending_input();
@@ -867,14 +870,14 @@ unsafe extern "system" fn window_proc(
         }
         WM_ERASEBKGND => return LRESULT(1),
         WM_LBUTTONDOWN if {
-            if state.rectangle_caret.take().is_some() { invalidate(hwnd); }
+            if state.clear_rectangle_caret() { invalidate(hwnd); }
             state.begin_text_drag(hwnd, wparam, lparam)
         } => (),
         WM_MOUSEMOVE if wparam.0 & MK_LBUTTON != 0 && state.extend_text_drag(hwnd, lparam) => (),
         WM_LBUTTONUP if state.extend_text_drag(hwnd, lparam) => state.cancel_text_drag(hwnd),
         WM_CAPTURECHANGED => state.text_drag.set(None),
         WM_CANCELMODE => {
-            if state.rectangle_caret.take().is_some() { invalidate(hwnd); }
+            if state.clear_rectangle_caret() { invalidate(hwnd); }
             state.cancel_text_drag(hwnd);
             return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
         }
@@ -3809,7 +3812,9 @@ impl WindowState {
 
     fn attach_tsf(&self, hwnd: HWND) {
         let mut preview = self.preview.borrow_mut();
-        let session = preview.tsf_text_snapshot().ok().and_then(|snapshot| TsfSession::new(hwnd, snapshot).ok());
+        let session = preview.tsf_text_snapshot().ok().and_then(|snapshot| {
+            TsfSession::new(hwnd, snapshot, Rc::clone(&self.story_writes_suspended)).ok()
+        });
         if session.is_none() {
             preview.notice_tsf_error();
         }
@@ -4495,7 +4500,7 @@ impl WindowState {
         let key = input.0 as u16;
         if self.rectangle_caret.get().is_some() {
             if key == VK_ESCAPE.0 {
-                self.rectangle_caret.set(None);
+                self.clear_rectangle_caret();
                 invalidate(hwnd);
             }
             return true;
@@ -4506,11 +4511,17 @@ impl WindowState {
         let Some(target) = self.rectangle_caret_target(hwnd) else { return false };
         if flags.0 & PREVIOUS_KEY_STATE == 0 {
             self.rectangle_caret_painted.set(false);
+            self.story_writes_suspended.set(true);
             self.rectangle_caret.set(Some(target));
             self.clear_tsf_viewport();
             invalidate(hwnd);
         }
         true
+    }
+
+    fn clear_rectangle_caret(&self) -> bool {
+        self.story_writes_suspended.set(false);
+        self.rectangle_caret.take().is_some()
     }
 
     fn rectangle_caret_character(&self, hwnd: HWND, input: WPARAM, flags: LPARAM) {

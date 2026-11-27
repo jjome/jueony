@@ -84,3 +84,23 @@ fn rejects_invalid_or_empty_page_ranges_without_changing_document_bytes() {
     }
     assert_eq!(document.encode(DocumentFormat::Hwp).unwrap(), original);
 }
+
+#[test]
+fn owned_color_print_preserves_noneligible_pdf_and_page_order() {
+    let ordinary = new_document(NewDocument::default()).unwrap().encode(DocumentFormat::Hwpx).unwrap();
+    let table = include_bytes!("../../../apps/editor-native/tests/fixtures/nr17-merged-numbering.hwpx");
+    let multiple = two_pages().encode(DocumentFormat::Hwpx).unwrap();
+    for (bytes, pages) in [(&ordinary[..], &[0][..]), (&table[..], &[0][..]), (&multiple[..], &[1, 0][..])] {
+        let core = rhwp::DocumentCore::from_bytes(bytes).unwrap();
+        let document = rhwp_wrap::open_document(bytes).unwrap();
+        assert_eq!(document.preview_pdf_pages(pages).unwrap(), core.render_pages_pdf_native(pages).unwrap());
+    }
+
+    let mut linked = rhwp::DocumentCore::from_bytes(
+        include_bytes!("../../../apps/editor-native/tests/fixtures/win32-input-field.hwpx"),
+    ).unwrap();
+    let anchor = rhwp::document_core::hyperlink::HyperlinkTarget::body(0, 0);
+    linked.insert_hyperlink_native(&anchor, 0, 1, "https://example.invalid/n042").unwrap();
+    assert_eq!(linked.render_pages_pdf_native_with_owned_color_slot(&[0]).unwrap(),
+        linked.render_pages_pdf_native(&[0]).unwrap());
+}

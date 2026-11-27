@@ -1040,7 +1040,7 @@ impl EngineDocument {
     }
 
     fn render_pdf_pages(&self, pages: &[u32]) -> Result<Vec<u8>, PdfExportError> {
-        let bytes = self.core.render_pages_pdf_native(pages)
+        let bytes = self.core.render_pages_pdf_native_with_owned_color_slot(pages)
             .map_err(|_| PdfExportError::RenderFailed)?;
         // The pinned exporter skips pages for which both font-subset and outline
         // conversion fail. Do not report a shortened export as successful.

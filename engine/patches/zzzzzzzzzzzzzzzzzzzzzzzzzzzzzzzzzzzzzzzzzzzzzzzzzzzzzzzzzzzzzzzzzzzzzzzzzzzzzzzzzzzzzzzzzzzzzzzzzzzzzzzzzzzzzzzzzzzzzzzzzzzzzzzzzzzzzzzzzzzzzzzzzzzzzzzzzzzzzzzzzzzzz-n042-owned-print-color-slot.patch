@@ -1,0 +1,425 @@
+diff --git a/src/document_core/queries/rendering.rs b/src/document_core/queries/rendering.rs
+index da7dba212..1b291be85 100644
+--- a/src/document_core/queries/rendering.rs
++++ b/src/document_core/queries/rendering.rs
+@@ -1524,9 +1524,14 @@ impl DocumentCore {
+     }
+ 
+     fn render_layer_tree_svg(&self, layer_tree: &PageLayerTree) -> Result<String, HwpError> {
++        self.render_layer_tree_svg_using(layer_tree, &mut SvgLayerRenderer::new())
++    }
++
++    fn render_layer_tree_svg_using(
++        &self, layer_tree: &PageLayerTree, renderer: &mut SvgLayerRenderer,
++    ) -> Result<String, HwpError> {
+         let profile = layer_tree.profile;
+ 
+-        let mut renderer = SvgLayerRenderer::new();
+         // WASM에서도 문서 내장 face 사용량을 수집한다. 실제 CSS 생성은 아래의
+         // embedded-only 경로가 담당하므로 시스템 font file I/O는 발생하지 않는다.
+         renderer.inner_mut().font_embed_mode = crate::renderer::svg::FontEmbedMode::Style;
+@@ -1577,6 +1582,13 @@ impl DocumentCore {
+         )
+     }
+ 
++    /// Jueony PDF output for the verified single-run Print color-slot subset.
++    #[cfg(not(target_arch = "wasm32"))]
++    pub fn render_pages_pdf_native_with_owned_color_slot(&self, page_nums: &[u32]) -> Result<Vec<u8>, HwpError> {
++        let options = crate::renderer::pdf::PdfExportOptions::default();
++        self.render_pages_pdf_using(page_nums, RenderProfile::Print, &options, true)
++    }
++
+     /// PDF export for an explicit 0-based page selection with font options.
+     ///
+     /// [#7076] 프로필을 안 받는 이 갈래도 **`Print`** 로 그린다 — PDF 는 인쇄 등가
+@@ -1606,6 +1618,14 @@ impl DocumentCore {
+         page_nums: &[u32],
+         profile: RenderProfile,
+         options: &crate::renderer::pdf::PdfExportOptions,
++    ) -> Result<Vec<u8>, HwpError> {
++        self.render_pages_pdf_using(page_nums, profile, options, false)
++    }
++
++    #[cfg(not(target_arch = "wasm32"))]
++    fn render_pages_pdf_using(
++        &self, page_nums: &[u32], profile: RenderProfile,
++        options: &crate::renderer::pdf::PdfExportOptions, owned_color: bool,
+     ) -> Result<Vec<u8>, HwpError> {
+         if page_nums.is_empty() {
+             return Err(HwpError::RenderError(
+@@ -1615,15 +1635,29 @@ impl DocumentCore {
+ 
+         let mut svg_pages = Vec::with_capacity(page_nums.len());
+         let mut page_links = Vec::with_capacity(page_nums.len());
++        let eligible_request = owned_color && page_nums.len() == 1 && self.page_count() == 1;
++        let mut color_slot = None;
+         for &page_num in page_nums {
+             let tree = self.build_page_layer_tree_with_profile(page_num, profile)?;
+-            svg_pages.push(self.render_layer_tree_svg(&tree)?);
+-            page_links.push(
+-                self.hyperlinks_in_layer_tree(&tree)?
+-                    .iter()
+-                    .map(|l| l.pdf_link())
+-                    .collect(),
+-            );
++            let links: Vec<_> = self.hyperlinks_in_layer_tree(&tree)?.iter().map(|l| l.pdf_link()).collect();
++            let mut renderer = SvgLayerRenderer::new();
++            if eligible_request && links.is_empty() {
++                if let Some(candidate) = crate::renderer::svg_layer::print_color_candidate(&tree) {
++                    renderer.request_print_color_slot(candidate);
++                }
++            }
++            svg_pages.push(self.render_layer_tree_svg_using(&tree, &mut renderer)?);
++            color_slot = renderer.resolved_print_color_slot();
++            page_links.push(links);
++        }
++        if let Some(slot) = color_slot {
++            use crate::renderer::pdf::{svg2pdf_to_chunk, svgs_to_pdf_with_links_and_to_chunk};
++            return svgs_to_pdf_with_links_and_to_chunk(&svg_pages, &page_links, options, |tree, embed| {
++                if !embed { return svg2pdf_to_chunk(tree, embed); }
++                let mut conversion = svg2pdf::ConversionOptions::default();
++                conversion.n042_paint_slot = Some(slot);
++                svg2pdf::to_chunk(tree, conversion).or_else(|_| svg2pdf_to_chunk(tree, embed))
++            }).map_err(HwpError::RenderError);
+         }
+         crate::renderer::pdf::svgs_to_pdf_with_links(&svg_pages, &page_links, options)
+             .map_err(HwpError::RenderError)
+diff --git a/src/renderer/svg.rs b/src/renderer/svg.rs
+index 165df735b..af628c845 100644
+--- a/src/renderer/svg.rs
++++ b/src/renderer/svg.rs
+@@ -256,6 +256,40 @@ impl SvgRenderer {
+         &self.output
+     }
+ 
++    #[cfg(not(target_arch = "wasm32"))]
++    pub(super) fn mark_n042_cluster(
++        &mut self, start: usize, source: u32, scalar: char, [left, top, width, height]: [f64; 4],
++    ) -> Option<[f32; 3]> {
++        // The fragment contains only the bytes emitted by the selected PaintOp.
++        let fragment = format!("<root>{}</root>", &self.output[start..]);
++        let Ok(xml) = roxmltree::Document::parse(&fragment) else { return None };
++        let mut buffer = [0_u8; 4];
++        let wanted: &str = scalar.encode_utf8(&mut buffer);
++        let mut nodes = xml.descendants().filter(|node| node.has_tag_name("text") && node.text() == Some(wanted));
++        let Some(node) = nodes.next() else { return None };
++        if nodes.next().is_some() || node.parent() != Some(xml.root_element())
++            || node.attribute("id").is_some() || node.attribute("transform").is_some()
++            || node.attribute("x").is_none() || node.attribute("y").is_none()
++        {
++            return None;
++        }
++        let coordinate = |n: roxmltree::Node<'_, '_>, name| n.attribute(name)?.parse::<f64>().ok();
++        let Some(next) = node.next_sibling_element() else { return None };
++        let (Some(x), Some(y), Some(next_x)) = (coordinate(node, "x"), coordinate(node, "y"), coordinate(next, "x"))
++            else { return None };
++        if !next.has_tag_name("text") || next.attribute("transform").is_some()
++            || next.attribute("y") != node.attribute("y")
++            || !(x >= left && next_x > x && next_x <= left + width && y >= top && y <= top + height)
++        {
++            return None;
++        }
++        let tag = node.range().start;
++        if !fragment[tag..].starts_with("<text ") { return None; }
++        let at = start + tag - "<root>".len() + "<text".len();
++        self.output.insert_str(at, &format!(" id=\"n042-source-{source}\""));
++        Some([x as f32, y as f32, next_x as f32])
++    }
++
+     /// 수집된 폰트별 사용 글자 목록 반환
+     pub fn font_codepoints(
+         &self,
+diff --git a/src/renderer/svg_layer.rs b/src/renderer/svg_layer.rs
+index 924c10ba1..7385a350c 100644
+--- a/src/renderer/svg_layer.rs
++++ b/src/renderer/svg_layer.rs
+@@ -11,6 +11,77 @@ use crate::paint::{
+     PaintReplayPlane, TextVisualReplayRole,
+ };
+ 
++#[cfg(not(target_arch = "wasm32"))]
++pub(crate) type PrintColorCandidate = (crate::paint::layer_tree::TextSourceSpan, char, [f64; 4]);
++
++#[cfg(not(target_arch = "wasm32"))]
++pub(crate) fn print_color_candidate(tree: &PageLayerTree) -> Option<PrintColorCandidate> {
++    use crate::paint::{GroupKind, RenderProfile};
++    if tree.profile != RenderProfile::Print || !tree.output_options.clip_enabled
++        || tree.text_sources.entries.len() != 1
++    {
++        return None;
++    }
++    fn visit(
++        node: &LayerNode, tree: &PageLayerTree, clip: Option<[f64; 4]>,
++        found: &mut Option<PrintColorCandidate>,
++    ) -> Option<()> {
++        match &node.kind {
++            LayerNodeKind::Group { children, group_kind, .. } => {
++                if matches!(group_kind, GroupKind::Header | GroupKind::Footer) {
++                    return (children.is_empty() && clip.is_none()).then_some(());
++                }
++                if !matches!(group_kind, GroupKind::Generic | GroupKind::Body
++                    | GroupKind::Column(_) | GroupKind::TextLine(_))
++                {
++                    return None;
++                }
++                for child in children {
++                    visit(child, tree, clip, found)?;
++                }
++            }
++            LayerNodeKind::ClipRect { clip: bounds, child, clip_kind } => {
++                let values = [bounds.x, bounds.y, bounds.width, bounds.height];
++                if clip.is_some() || !matches!(clip_kind, ClipKind::Body)
++                    || !values.iter().all(|n| n.is_finite()) || bounds.width <= 0.0 || bounds.height <= 0.0
++                {
++                    return None;
++                }
++                visit(child, tree, Some(values), found)?;
++            }
++            LayerNodeKind::Leaf { ops } => {
++                for op in ops {
++                    let PaintOp::TextRun { run, source, .. } = op else {
++                        if matches!(op, PaintOp::PageBackground { .. }) { continue; }
++                        return None;
++                    };
++                    if found.is_some() || run.display_or_text() != run.text || run.text.len() > 4096
++                        || run.rotation != 0.0 || run.is_vertical || run.style.ratio != 1.0
++                        || run.style.shadow_type != 0 || run.char_overlap.is_some() || run.cell_context.is_some()
++                        || run.text.chars().any(|c| matches!(c as u32, 0x200c..=0x200d | 0xfe00..=0xfe0f))
++                    {
++                        return None;
++                    }
++                    let mut scalars = run.text.chars().filter(|c| c.len_utf16() == 2);
++                    let scalar = scalars.next()?;
++                    if scalars.next().is_some() { return None; }
++                    let source = source.as_ref()?;
++                    if !source.stable_source_key.as_deref().is_some_and(|key| key.starts_with("section:"))
++                        || !tree.text_sources.entries[0].matches_text_run(source, run)
++                    {
++                        return None;
++                    }
++                    *found = Some((source.clone(), scalar, clip?));
++                }
++            }
++        }
++        Some(())
++    }
++    let mut found = None;
++    visit(&tree.root, tree, None, &mut found)?;
++    found
++}
++
+ /// Translates the canonical `PageLayerTree` paint contract into SVG syntax.
+ ///
+ /// `LayerBuilder` has already decided visibility, output profile, paint variants, and structural
+@@ -22,6 +93,10 @@ pub struct SvgLayerRenderer {
+     next_generated_id: u32,
+     generated_node_ids: std::collections::HashMap<usize, u32>,
+     clip_enabled: bool,
++    #[cfg(not(target_arch = "wasm32"))]
++    n042_mark: Option<PrintColorCandidate>,
++    #[cfg(not(target_arch = "wasm32"))]
++    color_slot: Option<svg2pdf::N042PaintSlot>,
+ }
+ 
+ fn project_debug_overlay(root: &LayerNode) -> LayerDebugOverlayProjection {
+@@ -183,6 +258,10 @@ impl SvgLayerRenderer {
+             next_generated_id: 1_000_000,
+             generated_node_ids: std::collections::HashMap::new(),
+             clip_enabled: true,
++            #[cfg(not(target_arch = "wasm32"))]
++            n042_mark: None,
++            #[cfg(not(target_arch = "wasm32"))]
++            color_slot: None,
+         }
+     }
+ 
+@@ -190,6 +269,16 @@ impl SvgLayerRenderer {
+         self.renderer.output()
+     }
+ 
++    #[cfg(not(target_arch = "wasm32"))]
++    pub(crate) fn request_print_color_slot(&mut self, candidate: PrintColorCandidate) {
++        self.n042_mark = Some(candidate);
++    }
++
++    #[cfg(not(target_arch = "wasm32"))]
++    pub(crate) fn resolved_print_color_slot(&self) -> Option<svg2pdf::N042PaintSlot> {
++        self.color_slot
++    }
++
+     /// Configures SVG-only serialization such as font embedding. Paint decisions must enter
+     /// through `PageLayerTree`, not this escape hatch.
+     pub fn inner_mut(&mut self) -> &mut SvgRenderer {
+@@ -290,6 +379,12 @@ impl SvgLayerRenderer {
+                         // paired TextRun is metadata/fallback only and must not paint base glyphs.
+                         continue;
+                     }
++                    #[cfg(not(target_arch = "wasm32"))]
++                    let mark = match (&self.n042_mark, op) {
++                        (Some((mark, scalar, clip)), PaintOp::TextRun { source: Some(source), .. })
++                            if source == mark => Some((self.renderer.output().len(), mark.id.0, *scalar, *clip)),
++                        _ => None,
++                    };
+                     match self.renderer.render_layer_paint_op(op, node.source_node_id) {
+                         SvgPaintDisposition::Rendered => {}
+                         SvgPaintDisposition::UnsupportedTextVariant => {
+@@ -298,6 +393,11 @@ impl SvgLayerRenderer {
+                             // retaining glyph-native variants for capable CanvasKit/Skia backends.
+                         }
+                     }
++                    #[cfg(not(target_arch = "wasm32"))]
++                    if let Some((start, id, scalar, clip)) = mark {
++                        self.color_slot = self.renderer.mark_n042_cluster(start, id, scalar, clip).map(|[x, y, next_x]|
++                            svg2pdf::N042PaintSlot { source_id: id, x, y, next_x, body_clip: clip.map(|n| n as f32) });
++                    }
+                 }
+             }
+         }
+diff --git a/vendor/svg2pdf/src/lib.rs b/vendor/svg2pdf/src/lib.rs
+index 44cd88ceb..6748cc03b 100644
+--- a/vendor/svg2pdf/src/lib.rs
++++ b/vendor/svg2pdf/src/lib.rs
+@@ -133,6 +133,9 @@ type Result<T> = std::result::Result<T, ConversionError>;
+ /// Options for the PDF conversion.
+ #[derive(Copy, Clone)]
+ pub struct ConversionOptions {
++    /// Disposable Jueony experiment. Only an owned Print text node is eligible.
++    #[doc(hidden)]
++    pub n042_paint_slot: Option<N042PaintSlot>,
+     /// Whether the content streams should be compressed.
+     ///
+     /// The smaller PDFs generated by this are generally more practical, but it
+@@ -164,9 +167,20 @@ pub struct ConversionOptions {
+     pub pdfa: bool,
+ }
+ 
++#[doc(hidden)]
++#[derive(Copy, Clone)]
++pub struct N042PaintSlot {
++    pub source_id: u32,
++    pub x: f32,
++    pub y: f32,
++    pub next_x: f32,
++    pub body_clip: [f32; 4],
++}
++
+ impl Default for ConversionOptions {
+     fn default() -> Self {
+         Self {
++            n042_paint_slot: None,
+             compress: true,
+             raster_scale: 1.5,
+             embed_text: true,
+diff --git a/vendor/svg2pdf/src/render/mod.rs b/vendor/svg2pdf/src/render/mod.rs
+index 862b84422..0c8ecfcbe 100644
+--- a/vendor/svg2pdf/src/render/mod.rs
++++ b/vendor/svg2pdf/src/render/mod.rs
+@@ -115,7 +115,19 @@ impl Render for Node {
+             #[cfg(feature = "text")]
+             Node::Text(ref text) => {
+                 if ctx.options.embed_text {
+-                    text::render(text, chunk, content, ctx, rc, accumulated_transform)
++                    if let Some(fit) = n042_fit(text, ctx) {
++                        text::render(text, chunk, content, ctx, rc, accumulated_transform, true)?;
++                        content.save_state_checked()?;
++                        content.transform(fit.to_pdf_transform());
++                        group::render(
++                            text.flattened(), chunk, content, ctx,
++                            accumulated_transform.pre_concat(fit), None, rc,
++                        )?;
++                        content.restore_state();
++                        Ok(())
++                    } else {
++                        text::render(text, chunk, content, ctx, rc, accumulated_transform, false)
++                    }
+                 } else {
+                     group::render(
+                         text.flattened(),
+@@ -136,3 +148,60 @@ impl Render for Node {
+         }
+     }
+ }
++
++#[cfg(feature = "text")]
++fn n042_fit(text: &usvg::Text, ctx: &Context) -> Option<Transform> {
++    let slot = ctx.options.n042_paint_slot?;
++    if text.id().strip_prefix("n042-source-")?.parse::<u32>().ok()? != slot.source_id
++        || !text.abs_transform().is_identity()
++    {
++        return None;
++    }
++    let [span] = text.layouted() else { return None };
++    let [glyph] = span.positioned_glyphs.as_slice() else { return None };
++    if !span.visible || span.overline.is_some() || span.underline.is_some() || span.line_through.is_some() {
++        return None;
++    }
++    let transform = glyph.transform();
++    if transform.tx != slot.x || transform.ty != slot.y || transform.kx != 0.0 || transform.ky != 0.0 {
++        return None;
++    }
++    let font = ctx.font_ref(glyph.font)?;
++    let face = ttf_parser::Face::parse(&font.face_data, font.face_index).ok()?;
++    if !face.is_color_glyph(ttf_parser::GlyphId(glyph.id.0)) {
++        return None;
++    }
++    let paint = text.flattened();
++    let ink = paint.bounding_box();
++    let width = slot.next_x - slot.x;
++    let scale = width / ink.width();
++    if paint.children().is_empty() || !n042_vector_paint(paint)
++        || !scale.is_finite() || !(0.0 < scale && scale < 1.0)
++    {
++        return None;
++    }
++    // Leave a small proportional inset for anti-aliasing at the slot edges.
++    let scale = scale * 0.9;
++    let fitted_left = slot.x + width * 0.05;
++    let fitted_top = ink.top() + ink.height() * (1.0 - scale) * 0.5;
++    let [clip_x, clip_y, clip_width, clip_height] = slot.body_clip;
++    if !(slot.x >= clip_x && slot.next_x <= clip_x + clip_width
++        && fitted_top >= clip_y && fitted_top + ink.height() * scale <= clip_y + clip_height)
++    {
++        return None;
++    }
++    Some(Transform::from_row(
++        scale, 0.0, 0.0, scale, fitted_left - ink.left() * scale, fitted_top - ink.top() * scale,
++    ))
++}
++
++#[cfg(feature = "text")]
++fn n042_vector_paint(group: &usvg::Group) -> bool {
++    group.mask().is_none() && group.filters().is_empty() && group.children().iter().all(|node| {
++        match node {
++            Node::Path(_) => true,
++            Node::Group(child) => n042_vector_paint(child),
++            _ => false,
++        }
++    })
++}
+diff --git a/vendor/svg2pdf/src/render/text.rs b/vendor/svg2pdf/src/render/text.rs
+index b126ea52b..ac8cd50c0 100644
+--- a/vendor/svg2pdf/src/render/text.rs
++++ b/vendor/svg2pdf/src/render/text.rs
+@@ -219,6 +219,7 @@ pub fn render(
+     ctx: &mut Context,
+     rc: &mut ResourceContainer,
+     accumulated_transform: Transform,
++    invisible: bool,
+ ) -> Result<()> {
+     let mut font_names = HashMap::new();
+ 
+@@ -281,6 +282,14 @@ pub fn render(
+             operation(content)
+         };
+ 
++        if invisible {
++            content.save_state_checked()?;
++            content.set_text_rendering_mode(TextRenderingMode::Invisible);
++            operation(content)?;
++            content.restore_state();
++            continue;
++        }
++
+         if let Some(overline) = &span.overline {
+             path::render(overline, chunk, content, ctx, rc, accumulated_transform)?;
+         }

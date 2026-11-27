@@ -2393,6 +2393,34 @@ fn exercise_simple_column_macro(left: bool) {
             assert!(macros.load_recording(workspace, ext).unwrap().is_some());
             window.state.preview.borrow_mut().restore_history(false);
             choose();
+            if left {
+                let snapshot = || window.state.preview.borrow().serialize_for_page_approval_test(format);
+                let selected_cell = || window.state.preview.borrow().current_table_row_break_macro().unwrap().1;
+                let record_path = directory.join(format!("macro-definitions-{}.recordings.json", workspace.get()));
+                let recorded_bytes = std::fs::read(&record_path).unwrap();
+                let before_replay = version();
+                let before_bytes = snapshot();
+                let before_cell = selected_cell();
+
+                // Replace the file after review opens, keeping its contents identical.
+                REPLACE_TWO_LINE_SOURCE.set(Some(source.clone()));
+                run(false, true);
+                assert_eq!(version(), before_replay);
+                assert_eq!(snapshot(), before_bytes);
+                assert_eq!(selected_cell(), before_cell);
+                assert_eq!(std::fs::read(&record_path).unwrap(), recorded_bytes);
+                let moved = source.with_extension("original");
+                assert_eq!(std::fs::read(&source).unwrap(), bytes);
+                assert_eq!(std::fs::read(&moved).unwrap(), bytes);
+                std::fs::remove_file(&source).unwrap();
+                std::fs::rename(moved, &source).unwrap();
+
+                window.state.preview.borrow_mut().restore_history(true);
+                assert_ne!(snapshot(), before_bytes);
+                window.state.preview.borrow_mut().restore_history(false);
+                assert_eq!(snapshot(), before_bytes);
+                choose();
+            }
             let replay = version();
             run(false, false);
             assert_eq!(version(), replay);

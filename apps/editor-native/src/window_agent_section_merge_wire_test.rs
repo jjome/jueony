@@ -9,7 +9,15 @@ const PROMPT: &str = "로컬에서 확인한 인접 본문 구역 합치기를 �
 
 #[test]
 fn native_openai_a026_section_merge() {
-    window_tabs_test::on_worker_desktop("native_openai_a026_section_merge", || {
+    window_tabs_test::on_worker_desktop("native_openai_a026_section_merge", || exercise(false));
+}
+
+#[test]
+fn native_openai_r04_remove_empty_middle_section() {
+    window_tabs_test::on_worker_desktop("native_openai_r04_remove_empty_middle_section", || exercise(true));
+}
+
+fn exercise(remove: bool) {
         let scratch = tempfile::tempdir().unwrap();
         let (fallback, _) = mpsc::channel();
         FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
@@ -24,12 +32,34 @@ fn native_openai_a026_section_merge() {
             provider, model: MODEL.into(), key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
         });
         let mut author = jueony_editor_native::open();
-        let seed = author.open_document(include_bytes!("../tests/fixtures/section-merge-page-break.hwpx")).unwrap();
-        let invoke = || menu(owner, MenuCommand::ModelSectionMerge);
+        let seed = if remove {
+            use jueony_editor_native::{Paragraph, ReplaceText, TextPosition, TextRange};
+            let first = Paragraph { section: 0, index: 0 };
+            let middle = Paragraph { section: 1, index: 0 };
+            let blank = author.create_document().unwrap();
+            let authored = author.replace_text(ReplaceText {
+                version: blank, range: TextRange { paragraph: first, bytes: 0..0 }, replacement: "앞임뒤",
+            }).unwrap();
+            let first_break = author.insert_section_break(authored, TextPosition { paragraph: first, byte: "앞".len() }).unwrap();
+            let second_break = author.insert_section_break(first_break.version, TextPosition { paragraph: middle, byte: "임".len() }).unwrap();
+            author.replace_text(ReplaceText {
+                version: second_break.version,
+                range: TextRange { paragraph: middle, bytes: 0.."임".len() },
+                replacement: "",
+            }).unwrap()
+        } else {
+            author.open_document(include_bytes!("../tests/fixtures/section-merge-page-break.hwpx")).unwrap()
+        };
+        let invoke = || menu(owner, if remove { MenuCommand::ModelRemoveEmptySection } else { MenuCommand::ModelSectionMerge });
+        let (tool, prompt) = if remove {
+            ("remove_empty_body_section", "로컬에서 확인한 빈 중간 구역 삭제를 제안하세요.")
+        } else { (TOOL, PROMPT) };
         let stamp = || state.preview.borrow().page_with_version().unwrap().0;
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             let original = author.encode_document(seed, format).unwrap();
-            for case in ["first-section", "network-cancel", "edit-cancel", "inject", "stale", "apply"] {
+            for case in ["first-section", "network-cancel", "edit-cancel", "inject", "stale", "apply"]
+                .into_iter().chain(remove.then_some("same-bytes"))
+            {
                 let path = scratch.path().join(format!("{case}.{ext}"));
                 std::fs::write(&path, &original).unwrap();
                 assert!(state.create_document_tab(owner, Some(path.clone())));
@@ -40,7 +70,10 @@ fn native_openai_a026_section_merge() {
                     assert_eq!(stamp(), before);
                     continue;
                 }
-                {
+                if remove {
+                    let fixture = author.open_document(&original).unwrap();
+                    crate::window::window_remove_empty_section::tests::click_middle(&window, &author, fixture);
+                } else {
                     let mut preview = state.preview.borrow_mut();
                     preview.find_body("오른쪽", FindDirection::Forward).unwrap();
                     preview.move_horizontal(Direction::Right, false);
@@ -61,14 +94,14 @@ fn native_openai_a026_section_merge() {
                 }
                 let arguments = if case == "inject" { json!({"slot":0,"right":2}) } else { json!({"slot":0}) };
                 let response = json!({"status":"completed","output":[{"type":"function_call","status":"completed",
-                    "call_id":"call_merge","name":TOOL,"arguments":arguments.to_string()}]}).to_string().into_bytes();
+                    "call_id":"call_merge","name":tool,"arguments":arguments.to_string()}]}).to_string().into_bytes();
                 let (port, wire, server) = openai_server(response, false);
                 OPENAI_WIRE.set(Some(port));
                 with_review_driver(owner, provider, Some(MODEL), None, None, invoke);
                 let sent: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
                 server.join().unwrap();
-                assert_eq!(sent["input"], PROMPT);
-                assert_eq!(sent["tool_choice"], json!({"type":"function","name":TOOL}));
+                assert_eq!(sent["input"], prompt);
+                assert_eq!(sent["tool_choice"], json!({"type":"function","name":tool}));
                 assert_eq!(sent["tools"].as_array().unwrap().len(), 1);
                 assert_eq!(sent["tools"][0]["parameters"], json!({
                     "type":"object","properties":{"slot":{"type":"integer","enum":[0]}},
@@ -91,24 +124,51 @@ fn native_openai_a026_section_merge() {
                 assert_eq!(stamp(), before);
                 let mut queued = MSG::default();
                 let has_apply = unsafe { PeekMessageW(&mut queued, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
-                assert_eq!(has_apply, matches!(case, "stale" | "apply"));
+                assert_eq!(has_apply, matches!(case, "stale" | "apply" | "same-bytes"));
                 if case == "stale" {
-                    state.preview.borrow_mut().move_horizontal(Direction::Left, false);
+                    if remove {
+                        let replacement = scratch.path().join(format!("other.{ext}"));
+                        std::fs::write(&replacement, &original).unwrap();
+                        assert!(state.create_document_tab(owner, Some(replacement)));
+                    } else {
+                        state.preview.borrow_mut().move_horizontal(Direction::Left, false);
+                    }
                 }
+                if case == "same-bytes" {
+                    let displaced = scratch.path().join(format!("displaced.{ext}"));
+                    std::fs::rename(&path, &displaced).unwrap();
+                    std::fs::copy(displaced, &path).unwrap();
+                }
+                let active = stamp();
                 if has_apply { unsafe { DispatchMessageW(&queued); } }
                 if case == "apply" {
                     assert_eq!(stamp().revision, before.revision + 1);
-                    for (phase, pages) in [("merged", 3), ("undo", 4)] {
+                    let original_layout = if remove {
+                        let opened = author.open_document(&original).unwrap();
+                        Some(author.page_layout(opened, 0..3).unwrap())
+                    } else { None };
+                    for (phase, pages) in [("edited", if remove { 2 } else { 3 }), ("undo", if remove { 3 } else { 4 })] {
                         if phase == "undo" { menu(owner, MenuCommand::Undo); }
                         let copy = scratch.path().join(format!("{phase}.{ext}"));
                         state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
                         let saved = author.open_file(copy).unwrap();
                         let layout = author.page_layout(saved, 0..pages).unwrap();
                         assert_eq!(layout.total_pages, pages);
-                        assert!(layout.pages.iter().flat_map(|page| &page.text).any(|run| run.text == "오른쪽"));
+                        assert!(layout.pages.iter().flat_map(|page| &page.text)
+                            .any(|run| run.text == if remove { "뒤" } else { "오른쪽" }));
+                        if let Some(original) = &original_layout {
+                            if phase == "undo" {
+                                assert_eq!(&layout, original);
+                            } else {
+                                assert_eq!(layout.pages[0], original.pages[0]);
+                                let mut last = original.pages[2].clone();
+                                last.index = 1;
+                                assert_eq!(layout.pages[1], last);
+                            }
+                        }
                     }
                 } else {
-                    assert_eq!(stamp(), before);
+                    assert_eq!(stamp(), active);
                 }
                 let end = stamp();
                 menu(owner, MenuCommand::Undo);
@@ -118,5 +178,4 @@ fn native_openai_a026_section_merge() {
             }
         }
         FIXTURE.take();
-    });
 }

@@ -18,8 +18,14 @@ pub(crate) struct SectionMergeContext {
 
 pub(crate) struct SectionMergeReview {
     context: SectionMergeContext,
-    boundary: SectionMergePreview,
+    action: SectionAction,
     source: Option<(PathBuf, DocumentContentFingerprint)>,
+    workspace: Option<crate::window::window_agent_review::RepeatedRowWorkspace>,
+}
+
+enum SectionAction {
+    Merge(SectionMergePreview),
+    RemoveEmpty(jueony_editor_native::view_preferences::VerifiedViewSource),
 }
 
 impl SectionMergeReview {
@@ -32,11 +38,44 @@ impl SectionMergeReview {
             |copy, version, path| copy.save_new_file(version, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave),
             verify_copy,
         )?;
-        Ok(Self { context, boundary, source })
+        Ok(Self { context, action: SectionAction::Merge(boundary), source, workspace: None })
+    }
+
+    pub(crate) fn prepare_empty_removal(editor: &Jueony, context: SectionMergeContext) -> Result<Self, AgentEditError> {
+        let source = editor.verified_view_source(context.version).map_err(|_| AgentEditError::SourceChanged)?;
+        let review = Self { context, action: SectionAction::RemoveEmpty(source), source: None, workspace: None };
+        review.check(editor, context)?;
+        preflight_document(editor, context.version, context.format,
+            |copy, version| copy.remove_empty_section(version, context.caret).map(|receipt| receipt.version).map_err(document_error),
+            |copy, version, path| copy.save_new_file(version, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave),
+            verify_copy,
+        )?;
+        review.check(editor, context)?;
+        Ok(review)
+    }
+
+    pub(crate) fn removes_empty_section(&self) -> bool {
+        matches!(self.action, SectionAction::RemoveEmpty(_))
+    }
+
+    pub(crate) fn bind_workspace(mut self, workspace: crate::window::window_agent_review::RepeatedRowWorkspace) -> Self {
+        self.workspace = Some(workspace);
+        self
+    }
+
+    pub(crate) fn workspace(&self) -> Option<&crate::window::window_agent_review::RepeatedRowWorkspace> {
+        self.workspace.as_ref()
     }
 
     pub(crate) fn comparison(&self) -> AgentReviewText {
         let right = self.context.caret.paragraph.section;
+        if self.removes_empty_section() {
+            return AgentReviewText {
+                before: format!("{}번째 빈 구역 · {}쪽", right + 1, self.context.page + 1),
+                after: "이 구역과 빈 쪽을 삭제하고 앞뒤 구역을 보존합니다.".into(),
+                changed: 1,
+            };
+        }
         AgentReviewText {
             before: format!("{right}구역과 {}구역 사이 경계", right + 1),
             after: format!("{right}구역에 이어 붙이고 기존 쪽 나누기를 보존합니다."),
@@ -48,14 +87,34 @@ impl SectionMergeReview {
         if self.context != live {
             return Err(AgentEditError::ChangedContext);
         }
-        if self.source != bound_source(editor, live.version)? {
-            return Err(AgentEditError::SourceChanged);
+        match &self.action {
+            SectionAction::Merge(boundary) => {
+                if self.source != bound_source(editor, live.version)? {
+                    return Err(AgentEditError::SourceChanged);
+                }
+                editor.check_section_merge(boundary, live.version, live.caret.paragraph.section).map_err(document_error)
+            }
+            SectionAction::RemoveEmpty(source) => {
+                if editor.verified_view_source(live.version).map_err(|_| AgentEditError::SourceChanged)? != *source {
+                    return Err(AgentEditError::SourceChanged);
+                }
+                let metadata = std::fs::metadata(&source.path).map_err(|_| AgentEditError::SourceUnavailable)?;
+                if metadata.permissions().readonly() || !editor.can_remove_empty_section(live.version, live.caret)
+                    || editor.section_page_setup(live.version, live.caret.paragraph.section + 1).is_err()
+                    || editor.caret_rect(live.version, live.caret).map_err(document_error)?.page_index != live.page
+                {
+                    return Err(AgentEditError::ProtectedRange);
+                }
+                Ok(())
+            }
         }
-        editor.check_section_merge(&self.boundary, live.version, live.caret.paragraph.section).map_err(document_error)
     }
 
     pub(crate) fn apply(self, editor: &mut Jueony, live: SectionMergeContext) -> Result<EditReceipt, AgentEditError> {
         self.check(editor, live)?;
-        editor.apply_section_merge(self.boundary, live.version, live.caret.paragraph.section).map_err(document_error)
+        match self.action {
+            SectionAction::Merge(boundary) => editor.apply_section_merge(boundary, live.version, live.caret.paragraph.section),
+            SectionAction::RemoveEmpty(_) => editor.remove_empty_section(live.version, live.caret),
+        }.map_err(document_error)
     }
 }

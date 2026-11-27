@@ -26,7 +26,7 @@ impl WindowState {
 }
 
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
-mod tests {
+pub(in crate::window) mod tests {
     use super::*;
     use jueony_editor_native::{DocumentFormat, Paragraph, TextPosition, open};
     use rhwp_wrap::{BodyParagraph, DocumentEdit, NewDocument, TextRange};
@@ -149,7 +149,7 @@ mod tests {
         }
     }
 
-    fn click_middle(window: &Window, editor: &jueony_editor_native::Jueony, original: jueony_editor_native::DocumentVersion) {
+    pub(in crate::window) fn click_middle(window: &Window, editor: &jueony_editor_native::Jueony, original: jueony_editor_native::DocumentVersion) {
         let hwnd = window.hwnd;
         let mut preview = window.state.preview.borrow_mut();
         assert!(preview.browse_page(PageDirection::Next).unwrap());

@@ -2377,6 +2377,10 @@ impl Preview {
         crate::agent_review::section_merge::SectionMergeReview::prepare(&self.editor, self.agent_section_merge_context(tab)?)
     }
 
+    pub(crate) fn prepare_agent_empty_section_removal(&self, tab: u64) -> Result<crate::agent_review::section_merge::SectionMergeReview, AgentEditError> {
+        crate::agent_review::section_merge::SectionMergeReview::prepare_empty_removal(&self.editor, self.agent_section_merge_context(tab)?)
+    }
+
     pub(crate) fn check_agent_section_merge(&self, tab: u64, review: &crate::agent_review::section_merge::SectionMergeReview) -> Result<(), AgentEditError> {
         review.check(&self.editor, self.agent_section_merge_context(tab)?)
     }

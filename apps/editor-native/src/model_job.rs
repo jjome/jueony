@@ -198,6 +198,7 @@ impl OpenAiEditRequest {
             Self::SectionColumns(_) => OpenAiResponses::SECTION_COLUMNS_PROMPT,
             Self::SectionPaper(_) => OpenAiResponses::SECTION_PAPER_PROMPT,
             Self::SectionBreak(_) => OpenAiResponses::SECTION_BREAK_PROMPT,
+            Self::SectionMerge(_, review) if review.removes_empty_section() => OpenAiResponses::EMPTY_SECTION_REMOVAL_PROMPT,
             Self::SectionMerge(..) => OpenAiResponses::SECTION_MERGE_PROMPT,
             Self::PageHide(_) => "로컬 슬롯의 쪽 감추기 설정 적용을 제안하세요.",
             Self::HeaderFooterBold(_) => OpenAiResponses::HEADER_FOOTER_BOLD_PROMPT,
@@ -431,8 +432,14 @@ impl ModelJob {
                     .map(|()| ModelOutput::OpenAiSectionPaper(target)),
                 OpenAiEditRequest::SectionBreak(target) => provider.generate_section_break(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiSectionBreak(target)),
-                OpenAiEditRequest::SectionMerge(tab, review) => provider.generate_section_merge(request, &key, cancellation, REQUEST_TIMEOUT)
-                    .map(|()| ModelOutput::OpenAiSectionMerge(tab, review)),
+                OpenAiEditRequest::SectionMerge(tab, review) => {
+                    let result = if review.removes_empty_section() {
+                        provider.generate_empty_section_removal(request, &key, cancellation, REQUEST_TIMEOUT)
+                    } else {
+                        provider.generate_section_merge(request, &key, cancellation, REQUEST_TIMEOUT)
+                    };
+                    result.map(|()| ModelOutput::OpenAiSectionMerge(tab, review))
+                }
                 OpenAiEditRequest::PageHide(target) => provider.generate_page_hide(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiPageHide(target)),
                 OpenAiEditRequest::LineNumbers(target) => provider.generate_line_numbers(request, &key, cancellation, REQUEST_TIMEOUT)

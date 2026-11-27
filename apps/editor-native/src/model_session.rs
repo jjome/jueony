@@ -261,6 +261,7 @@ impl ModelSession {
             PendingDocumentEdit::MonthFill(target) => Some(target.workspace.clone()),
             PendingDocumentEdit::FormulaFill(target) => Some(target.workspace.clone()),
             PendingDocumentEdit::StoredSum(target) => Some(target.workspace.clone()),
+            PendingDocumentEdit::SectionMerge(_, review) => review.workspace().cloned(),
             PendingDocumentEdit::SimpleCellText(review) => review.workspace().cloned(),
             _ => None,
         }

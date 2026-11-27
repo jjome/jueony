@@ -2,7 +2,7 @@ use std::{collections::HashMap, fmt, ops::Range, sync::Arc};
 
 use crate::{
     CellParagraph, DocumentError, DocumentSourceLocation, DocumentVersion, Jueony, Paragraph,
-    FontWeight, ParagraphAlignment, TableAddress, TablePageBreak, TextPosition, TextRange,
+    FontWeight, PageLength, ParagraphAlignment, TableAddress, TablePageBreak, TextPosition, TextRange,
 };
 
 const MAX_BODY_PARAGRAPHS: usize = 2_048;
@@ -104,6 +104,7 @@ pub struct DocumentComparison {
     hunks: Vec<ParagraphChange>,
     paragraph_alignment_changes: Vec<ParagraphAlignmentChange>,
     paragraph_weight_changes: Vec<ParagraphWeightChange>,
+    first_page_top_margin_change: Option<(PageLength, PageLength)>,
     table: Option<FlatTableComparison>,
 }
 
@@ -219,6 +220,11 @@ impl DocumentComparison {
     /// Weight changes for uniquely matched nonempty paragraphs with one stored shape on each side.
     pub fn paragraph_weight_changes(&self) -> &[ParagraphWeightChange] {
         &self.paragraph_weight_changes
+    }
+
+    /// A top-margin-only difference on the verified first page of a single-section document.
+    pub fn first_page_top_margin_change(&self) -> Option<(PageLength, PageLength)> {
+        self.first_page_top_margin_change
     }
 
     pub fn flat_table(&self) -> Option<&FlatTableComparison> {
@@ -341,12 +347,45 @@ fn compare_with_text_budget(
     let hunks = compare_paragraphs(&before.paragraphs, &after.paragraphs)?;
     let paragraph_alignment_changes = compare_paragraph_alignment(before_editor, &before, after_editor, &after, &hunks);
     let paragraph_weight_changes = compare_paragraph_weight(before_editor, &before, after_editor, &after, &hunks);
+    let first_page_top_margin_change = compare_first_page_top_margin(before_editor, &before, after_editor, &after);
     let table = if include_table {
         Some(compare_flat_table(before_editor, &before, after_editor, &after)?)
     } else {
         None
     };
-    Ok(DocumentComparison { before, after, hunks, paragraph_alignment_changes, paragraph_weight_changes, table })
+    Ok(DocumentComparison {
+        before, after, hunks, paragraph_alignment_changes, paragraph_weight_changes, first_page_top_margin_change, table,
+    })
+}
+
+fn compare_first_page_top_margin(
+    before_editor: &Jueony, before: &Snapshot, after_editor: &Jueony, after: &Snapshot,
+) -> Option<(PageLength, PageLength)> {
+    if before.paragraphs.is_empty() || before.paragraphs != after.paragraphs
+        || before.paragraphs.iter().any(|paragraph| paragraph.address.section != 0)
+    {
+        return None;
+    }
+    let left = before_editor.section_page_setup(before.version, 0).ok()?;
+    let right = after_editor.section_page_setup(after.version, 0).ok()?;
+    let margins = crate::PageMargins { top: right.margins.top, ..left.margins };
+    if left.margins.top == right.margins.top || (crate::SectionPageSetup { margins, ..left }) != right {
+        return None;
+    }
+    for (editor, snapshot, setup) in [(before_editor, before, left), (after_editor, after, right)] {
+        if editor.section_page_setup(snapshot.version, 1) != Err(DocumentError::InvalidRange) {
+            return None;
+        }
+        let layout = editor.page_layout(snapshot.version, 0..1).ok()?;
+        let [page] = layout.pages.as_slice() else { return None };
+        let margin_dip = f64::from(setup.margins.top.0) * 96.0 / 7200.0;
+        if layout.total_pages != 1 || page.index != 0
+            || !page.size.height.is_finite() || margin_dip >= page.size.height
+        {
+            return None;
+        }
+    }
+    Some((left.margins.top, right.margins.top))
 }
 
 fn body_text_counts(paragraphs: &[ComparedParagraph]) -> HashMap<&str, usize> {

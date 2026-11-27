@@ -323,7 +323,15 @@ fn representative(
         has_table_format_change = !row_heights.is_empty() || !column_widths.is_empty()
             || !cell_alignments.is_empty() || !cell_vertical_alignments.is_empty() || page_break.is_some();
     }
-    if !has_table_format_change && targets == [None; 2] && report.hunks().iter().all(|hunk| hunk.kind == ParagraphChangeKind::Equal) {
+    let top_margin = report.first_page_top_margin_change();
+    if let Some((old, new)) = top_margin {
+        use crate::comparison_text::page_margin_label;
+        let _ = writeln!(text, "\n위 여백 변경 · 1구역 1쪽\n기준 {} · 비교 {}",
+            page_margin_label(old), page_margin_label(new));
+    }
+    if !has_table_format_change && top_margin.is_none() && targets == [None; 2]
+        && report.hunks().iter().all(|hunk| hunk.kind == ParagraphChangeKind::Equal)
+    {
         let _ = writeln!(text, "\n표시할 변경이 없습니다.");
     }
     if matches!(report.flat_table(), Some(FlatTableComparison::Unavailable | FlatTableComparison::TextBudgetExceeded(_))) {
@@ -337,6 +345,61 @@ mod tests {
     use super::*;
     use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, PageLength, ReplaceCellText, TextPosition, open,
         document_compare::{ComparedColumnWidth, compare_documents_with_flat_table}};
+
+    #[test]
+    fn saved_first_page_top_margin_has_no_text_jump_in_both_formats() {
+        use jueony_editor_native::{ReplaceText, TextRange};
+
+        let scratch = tempfile::tempdir().unwrap();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let mut seed = open();
+            let blank = seed.create_document().unwrap();
+            let body = "같은 본문";
+            let version = seed.replace_text(ReplaceText {
+                version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: body,
+            }).unwrap();
+            let mut paper = seed.section_page_setup(version, 0).unwrap();
+            paper.margins.top = PageLength(5400);
+            let baseline = seed.set_section_page_setup(version, 0, paper).unwrap();
+            let before_path = scratch.path().join(format!("before.{ext}"));
+            let before_bytes = seed.encode_document(baseline, format).unwrap();
+            std::fs::write(&before_path, &before_bytes).unwrap();
+
+            paper.margins.top = PageLength(6000);
+            let changed = seed.set_section_page_setup(baseline, 0, paper).unwrap();
+            let after_path = scratch.path().join(format!("after.{ext}"));
+            let after_bytes = seed.encode_document(changed, format).unwrap();
+            std::fs::write(&after_path, &after_bytes).unwrap();
+            let different = seed.replace_text(ReplaceText {
+                version: changed, range: TextRange { paragraph, bytes: 0..body.len() }, replacement: "다른 본문",
+            }).unwrap();
+            let different_bytes = seed.encode_document(different, format).unwrap();
+
+            let (mut before, mut after) = (open(), open());
+            let left = before.open_file(before_path.clone()).unwrap();
+            let right = after.open_file(after_path.clone()).unwrap();
+            let report = compare_documents_with_flat_table(&before, left, &after, right).unwrap();
+            assert_eq!(report.first_page_top_margin_change(), Some((PageLength(5400), PageLength(6000))));
+            let (left_text, right_text) = crate::comparison_text::comparison_text(&report);
+            assert!(left_text.contains("1구역 1쪽 · 위 여백 변경\n19.050 mm"));
+            assert!(right_text.contains("1구역 1쪽 · 위 여백 변경\n21.167 mm"));
+            let (summary, targets) = representative(&report, ["결재 제출본", "비교 저장본"], false);
+            assert!(summary.contains("결재 제출본") && summary.contains("기준 19.050 mm · 비교 21.167 mm"));
+            assert!(!summary.contains("표시할 변경이 없습니다"));
+            assert_eq!(targets, [None; 2]);
+            assert!(crate::comparison_text::comparison_targets(&report).is_empty());
+
+            let other = after.open_document(&different_bytes).unwrap();
+            let report = compare_documents_with_flat_table(&before, left, &after, other).unwrap();
+            assert!(report.first_page_top_margin_change().is_none());
+            assert_eq!(crate::comparison_text::comparison_targets(&report).len(), 1);
+            assert_eq!(std::fs::read(before_path).unwrap(), before_bytes);
+            assert_eq!(std::fs::read(after_path).unwrap(), after_bytes);
+            assert!(before.undo(left).is_err());
+            assert!(after.undo(right).is_err());
+        }
+    }
 
     #[test]
     fn saved_table_page_break_is_shared_by_comparison_and_named_history() {

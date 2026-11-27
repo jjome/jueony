@@ -778,7 +778,7 @@ pub(crate) mod rectangle_story_probe {
 
     pub(super) fn after_draw(
         spans: &[TextSpan], paper: &D2D_RECT_F, viewport: &D2D_RECT_F, dip_per_pixel: f32, content_left: i32,
-        selected: Option<(SelectedTextBoxFrame, rhwp_wrap::TextBoxStoryRuns)>,
+        selected: Option<(SelectedTextBoxFrame, jueony_editor_native::TextBoxStoryRuns)>,
     ) {
         let frame = FRAME.get() + 1;
         FRAME.set(frame);

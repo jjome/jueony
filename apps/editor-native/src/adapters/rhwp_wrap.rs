@@ -2668,7 +2668,11 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
                 restorable_selection: item.restorable_selection,
                 restorable_second_paragraph: item.restorable_second_paragraph,
                 restorable_middle_paragraph: item.restorable_middle_paragraph,
-                story_runs: item.story_runs,
+                story_runs: item.story_runs.map(|runs| crate::TextBoxStoryRuns {
+                    first: runs.first,
+                    count: runs.count,
+                    utf16_len: runs.utf16_len,
+                }),
             }).collect(),
             equations: page.equations.into_iter().map(|equation| crate::model::PageEquation {
                 owner: BodyObjectAddress {

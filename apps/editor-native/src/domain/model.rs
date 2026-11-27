@@ -668,6 +668,14 @@ impl PageBasicRectangle {
     }
 }
 
+/// A contiguous range of page text runs owned by a text box story.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextBoxStoryRuns {
+    pub first: usize,
+    pub count: usize,
+    pub utf16_len: u32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PageTextBox {
     pub owner: BodyObjectAddress,
@@ -675,7 +683,7 @@ pub struct PageTextBox {
     pub restorable_selection: bool,
     pub restorable_second_paragraph: bool,
     pub restorable_middle_paragraph: bool,
-    pub story_runs: Option<rhwp_wrap::TextBoxStoryRuns>,
+    pub story_runs: Option<TextBoxStoryRuns>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

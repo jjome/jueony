@@ -426,6 +426,24 @@ fn native_business_form_menu_saves_only_approved_new_paths() {
             assert_eq!(window.state.preview.borrow().notice(), Some("같은 이름의 파일이 있습니다. 새 파일 이름을 선택하세요."));
             assert_eq!(std::fs::read(occupied).unwrap(), b"existing target");
             assert!(!target.exists());
+
+            let held = std::rc::Rc::new(RefCell::new(None));
+            let capture = held.clone();
+            let workspace_path = workspaces.clone();
+            before_macro_review_response(move || {
+                let mut other_window = WorkspaceStore::open(&workspace_path).unwrap();
+                let revision = other_window.state().revision();
+                let guard = other_window.guard_workspace_activation(workspace.get(), revision).unwrap();
+                assert!(capture.replace(Some(guard)).is_none());
+            });
+            run_menu(&window, Some(true), Some((target.clone(), false)));
+            assert!(held.borrow().is_some());
+            assert_eq!(window.state.preview.borrow().notice(), Some("다른 창에서 업무를 저장하고 있습니다."));
+            assert!(!target.exists());
+            assert_eq!(window.state.preview.borrow().paragraph_snapshot().unwrap().version, original_version);
+            assert_eq!(Sha256::digest(std::fs::read(&source).unwrap()), baseline);
+            drop(held.borrow_mut().take());
+
             run_menu(&window, Some(true), Some((target.clone(), false)));
             assert_eq!(window.state.preview.borrow().file_path(), Some(target.as_path()));
             window.state.close_active_tab(window.hwnd);

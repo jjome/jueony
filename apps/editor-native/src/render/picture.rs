@@ -1,7 +1,7 @@
 use std::io::Cursor;
 use std::mem;
 
-use jueony_editor_native::{PagePicture, PagePngBackground, PageRect};
+use jueony_editor_native::{BodyObjectAddress, PagePicture, PagePngBackground, PageRect};
 use windows::Win32::Foundation::D2DERR_RECREATE_TARGET;
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT,
@@ -37,6 +37,7 @@ struct CachedBitmap {
 pub(super) struct DrawPicture {
     destination: D2D_RECT_F,
     bitmap: ID2D1Bitmap,
+    inline_owner: Option<BodyObjectAddress>,
 }
 
 pub(super) struct DrawPageBackground {
@@ -63,7 +64,7 @@ impl PictureCache {
             x: rect.x, y: rect.y, width: rect.width, height: rect.height,
         };
         let pictures = self.prepare_sources(target, page, viewport,
-            image.map(|image| (to_rect(image.bounds), image.png.as_slice())))?;
+            image.map(|image| (to_rect(image.bounds), image.png.as_slice(), None)))?;
         Ok(image.filter(|_| !pictures.is_empty()).map(|image| DrawPageBackground {
             clip: document_rect(to_rect(image.clip), page), pictures,
         }))
@@ -76,12 +77,14 @@ impl PictureCache {
         viewport: D2D_RECT_F,
         pictures: &[PagePicture],
     ) -> Result<Vec<DrawPicture>> {
-        self.prepare_sources(target, page, viewport, pictures.iter().map(|picture| (picture.bounds, picture.png.as_slice())))
+        self.prepare_sources(target, page, viewport, pictures.iter().map(|picture| {
+            (picture.bounds, picture.png.as_slice(), picture.owner.filter(|_| picture.inline))
+        }))
     }
 
     pub(super) fn prepare_sources<'a>(
         &mut self, target: &ID2D1RenderTarget, page: &Page, viewport: D2D_RECT_F,
-        sources: impl IntoIterator<Item = (PageRect, &'a [u8])>,
+        sources: impl IntoIterator<Item = (PageRect, &'a [u8], Option<BodyObjectAddress>)>,
     ) -> Result<Vec<DrawPicture>> {
         let mut previous = mem::take(&mut self.entries);
         let mut drawn = Vec::new();
@@ -89,16 +92,16 @@ impl PictureCache {
         let mut bitmap_left = MAX_FRAME_BITMAP_BYTES;
         let mut decode_left = MAX_FRAME_DECODE_BYTES;
         let max_side = unsafe { target.GetMaximumBitmapSize() }.min(MAX_SIDE);
-        let visible = sources.into_iter().filter_map(|(bounds, png)| {
-            visible_destination(bounds, page, viewport).map(|bounds| (bounds, png))
+        let visible = sources.into_iter().filter_map(|(bounds, png, inline_owner)| {
+            visible_destination(bounds, page, viewport).map(|bounds| (bounds, png, inline_owner))
         });
-        for (destination, png) in visible.take(MAX_FRAME_PICTURES) {
+        for (destination, png, inline_owner) in visible.take(MAX_FRAME_PICTURES) {
             if png.is_empty() || png.len() > MAX_PNG_BYTES || png.len() > png_left {
                 continue;
             }
             png_left -= png.len();
             if let Some(entry) = self.entries.iter().find(|entry| &entry.source == png) {
-                drawn.push(DrawPicture { destination, bitmap: entry.bitmap.clone() });
+                drawn.push(DrawPicture { destination, bitmap: entry.bitmap.clone(), inline_owner });
                 continue;
             }
 
@@ -124,7 +127,7 @@ impl PictureCache {
                 continue;
             };
             bitmap_left = remaining;
-            drawn.push(DrawPicture { destination, bitmap: entry.bitmap.clone() });
+            drawn.push(DrawPicture { destination, bitmap: entry.bitmap.clone(), inline_owner });
             self.entries.push(entry);
         }
         Ok(drawn)
@@ -132,6 +135,14 @@ impl PictureCache {
 }
 
 impl DrawPicture {
+    pub(super) fn fully_visible_inline_owner(&self, paper: D2D_RECT_F, viewport: D2D_RECT_F) -> Option<BodyObjectAddress> {
+        let bounds = self.destination;
+        self.inline_owner.filter(|_| {
+            bounds.left >= paper.left.max(viewport.left) && bounds.top >= paper.top.max(viewport.top)
+                && bounds.right <= paper.right.min(viewport.right) && bounds.bottom <= paper.bottom.min(viewport.bottom)
+        })
+    }
+
     pub(super) fn draw(&self, target: &ID2D1RenderTarget) {
         unsafe {
             target.DrawBitmap(

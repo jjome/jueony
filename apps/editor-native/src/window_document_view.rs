@@ -709,13 +709,45 @@ impl WindowState {
         self.document_file_session().persist_view();
     }
 
+    pub(super) fn persist_document_view_before_transition(&self, hwnd: HWND) {
+        self.paint_picture_pair_before_view_persist(hwnd);
+        self.persist_document_view();
+    }
+
+    pub(super) fn paint_picture_pair_before_view_persist(&self, hwnd: HWND) {
+        let needs_paint = self.preview.try_borrow().is_ok_and(|preview| {
+            preview.picture_pair_owners().is_some_and(|owners| !preview.has_painted_inline_pictures(&owners))
+        });
+        if needs_paint {
+            // Resize or DPI can invalidate a receipt just before the active
+            // page is saved. Let the normal renderer produce a fresh receipt.
+            invalidate(hwnd);
+            let _ = unsafe { UpdateWindow(hwnd) };
+        }
+    }
+
     pub(super) fn picture_pair_binding_is_current(&self, preview: &Preview, binding: Option<&DocumentViewBinding>) -> bool {
         let Some(binding) = binding else { return false };
         preview.view_source().is_ok_and(|(path, _)| path == binding.canonical)
-            && self.view_profile.borrow().as_ref()
+            && self.is_active_view_workspace(binding.workspace)
+    }
+
+    fn is_active_view_workspace(&self, workspace: WorkspaceId) -> bool {
+        self.view_profile.borrow().as_ref()
             .and_then(|profile| profile.with_area(ProfileArea::Workspaces).existing().ok().flatten())
             .and_then(|directory| WorkspaceStore::open(&directory).ok())
-            .is_some_and(|store| store.state().active_workspace() == Some(binding.workspace))
+            .is_some_and(|store| store.state().active_workspace() == Some(workspace))
+    }
+
+    pub(super) fn mixed_restore_frame_scope(
+        &self, preview: &Preview,
+    ) -> Option<(Option<crate::document_tabs::DocumentTabId>, WorkspaceId, jueony_editor_native::view_preferences::VerifiedViewSource)> {
+        let binding = self.document_view.try_borrow().ok()?;
+        let binding = binding.as_ref()?;
+        let source = preview.verified_view_source().ok()?;
+        (preview.file_path() == Some(binding.source.as_path()) && source.path == binding.canonical
+            && self.is_active_view_workspace(binding.workspace))
+            .then(|| (self.active_document_tab(), binding.workspace, source))
     }
 
     pub(super) fn document_viewport(&self, hwnd: HWND) -> Option<(f32, f32)> {
@@ -913,6 +945,10 @@ impl DocumentFileSession<'_> {
             if let Some(selection) = state.selection {
                 preview.restore_view_selection(fingerprint, selection);
             } else if let (Some(selection), Ok(fingerprint)) =
+                (snapshot.mixed_object_selection(), store.cell_fingerprint_for_content(fingerprint))
+            {
+                preview.restore_mixed_object_view(fingerprint, selection);
+            } else if let (Some(selection), Ok(fingerprint)) =
                 (snapshot.equation_selection(), store.cell_fingerprint_for_content(fingerprint))
             {
                 preview.restore_equation_view(fingerprint, selection);
@@ -982,6 +1018,7 @@ impl DocumentFileSession<'_> {
         if preview.file_path() != Some(binding.source.as_path()) || active != Some(binding.workspace) {
             return;
         }
+        if preview.pending_mixed_object_restore() { return; }
         let fingerprint = if preview.has_unsaved_changes() {
             None
         } else {
@@ -989,6 +1026,19 @@ impl DocumentFileSession<'_> {
                 .map(|(_, fingerprint)| fingerprint)
         };
         let view = self.view.get();
+        if preview.mixed_object_owners().is_some() {
+            if let Some(selection) = fingerprint.and_then(|content| binding.store.cell_fingerprint_for_content(content).ok())
+                .and_then(|fingerprint| preview.capture_mixed_object_view(fingerprint))
+            {
+                match binding.store.save_document_mixed_object_state(
+                    &binding.snapshot, view.preference(), view.saved_scroll(), selection,
+                ) {
+                    Ok(committed) => binding.snapshot = committed,
+                    Err(error) => report_view_preferences_error("N015 mixed object view", "save", &error),
+                }
+            }
+            return;
+        }
         if let Some(equation) = fingerprint.and_then(|fingerprint| binding.store.cell_fingerprint_for_content(fingerprint).ok())
             .and_then(|fingerprint| preview.capture_equation_view(fingerprint))
         {
@@ -1054,6 +1104,9 @@ impl DocumentFileSession<'_> {
             }
             return;
         }
+        if preview.picture_selection_bounds().is_some() || preview.picture_pair_owners().is_some() {
+            return;
+        }
         let cell = fingerprint.and_then(|fingerprint| binding.store.cell_fingerprint_for_content(fingerprint).ok())
             .and_then(|fingerprint| preview.capture_cell_view(fingerprint));
         if let Some(cell) = cell {
@@ -1077,6 +1130,7 @@ impl DocumentFileSession<'_> {
             && binding.snapshot.picture_selection().is_none()
             && binding.snapshot.picture_pair().is_none()
             && binding.snapshot.equation_selection().is_none()
+            && binding.snapshot.mixed_object_selection().is_none()
             && binding.snapshot.rectangle_selection().is_none()
             && binding.snapshot.rectangle_pair().is_none()
         {

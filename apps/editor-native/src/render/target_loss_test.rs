@@ -93,6 +93,7 @@ fn check_recreation() {
     view.scroll(0.5, 0.5, width, height, sheet);
     let page = view.page(width, height, sheet);
     assert!((page.zoom - 1.15).abs() < 0.001 && !page.fit && page.left < 0.0 && page.top < 0.0);
+    let painted = std::cell::RefCell::new(super::PaintedObjectOwners::default());
     let frame = Frame {
         view, sheet, document_page: Some(&document), notice: None, focused: true,
         caret: Some(TextCaret { position: BODY.encode_utf16().count() as i32, source }),
@@ -101,7 +102,7 @@ fn check_recreation() {
         selected_text_box: None,
         text_box_caret: None,
         text_box_caret_painted: None,
-        selected_equation_painted: None,
+        painted_object_owners: Some(&painted),
     };
 
     let pixel = |dip: f32| (dip * scale).floor() as i32;
@@ -126,6 +127,7 @@ fn check_recreation() {
         inject_after_draw: None, points, pixels: Vec::new(), successful_samples: 0,
     });
     let first = renderer.draw(window.0, size, DPI, &frame).unwrap();
+    let first_picture_owners = painted.borrow().pictures.clone();
     let target = &renderer.surface.as_ref().unwrap().target;
     assert_target(target, &window, size, DPI);
     unsafe { target.SetTags(TARGET_TAGS.0, TARGET_TAGS.1) };
@@ -139,12 +141,14 @@ fn check_recreation() {
     // An unrelated HRESULT completes just one drawing attempt and preserves the target.
     renderer.target_probe.as_mut().unwrap().inject_after_draw = Some(E_FAIL);
     assert_eq!(renderer.draw(window.0, size, DPI, &frame).err().unwrap().code(), E_FAIL);
+    assert!(painted.borrow().pictures.is_empty());
     assert_eq!(tags(&renderer.surface.as_ref().unwrap().target), TARGET_TAGS);
     assert_eq!(renderer.target_probe.as_ref().unwrap().successful_samples, 2);
 
     // Inject the same error seen from native EndDraw, after a successful real draw.
     renderer.target_probe.as_mut().unwrap().inject_after_draw = Some(D2DERR_RECREATE_TARGET);
     let recovered = renderer.draw(window.0, size, DPI, &frame).unwrap();
+    assert_eq!(painted.borrow().pictures, first_picture_owners);
     let rebuilt = &renderer.surface.as_ref().unwrap().target;
     assert_target(rebuilt, &window, size, DPI);
     assert_eq!(tags(rebuilt), (0, 0), "the previous target's native tags did not carry over");

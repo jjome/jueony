@@ -709,6 +709,195 @@ fn basic_rectangle_stroke_does_not_capture_empty_interior() {
 }
 
 #[test]
+fn n015_equation_and_inline_picture_independent_owner_proofs_in_both_formats() {
+    exercise_n015_equation_picture_owners::<false, false>("n015_equation_and_inline_picture_independent_owner_proofs_in_both_formats");
+}
+
+#[test]
+fn n015_mixed_equation_picture_selection_keeps_click_order_in_both_formats() {
+    exercise_n015_equation_picture_owners::<true, false>("n015_mixed_equation_picture_selection_keeps_click_order_in_both_formats");
+}
+
+#[test]
+fn n015_mixed_equation_picture_rejects_same_bytes_source_replacement_in_both_formats() {
+    exercise_n015_equation_picture_owners::<false, true>(
+        "n015_mixed_equation_picture_rejects_same_bytes_source_replacement_in_both_formats",
+    );
+}
+
+fn exercise_n015_equation_picture_owners<const MIXED: bool, const REPLACE_SOURCE: bool>(test: &'static str) {
+    on_caption_desktop(test, || {
+        use jueony_editor_native::view_preferences::ViewPreferencesStore;
+        use jueony_editor_native::workspaces::{WorkspaceCommand, WorkspaceStore};
+        use jueony_editor_native::TextPosition;
+        let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let mut workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "다른 선택 업무" }).unwrap();
+        let other_workspace = workspaces.state().active_workspace().unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "N015 합성 소유" }).unwrap();
+        let workspace = workspaces.state().active_workspace().unwrap();
+        let mut png = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut png, 1, 1);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.write_header().unwrap().write_image_data(&[255, 0, 0, 255]).unwrap();
+        }
+        let mut editor = jueony_editor_native::open();
+        let seed = editor.open_document(include_bytes!("../tests/fixtures/equation-inspector.hwpx")).unwrap();
+        let at = TextPosition { paragraph: Paragraph { section: 0, index: 2 }, byte: 0 };
+        assert_eq!(editor.paragraph(seed, at.paragraph), Ok(""));
+        let seed = editor.insert_inline_png(seed, at, PageLength(4800), PageLength(2800), &png).unwrap();
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let path = scratch.path().join(format!("mixed-source.{ext}"));
+            let bytes = editor.encode_document(seed, format).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            let window = Window::create().unwrap();
+            let state = &window.state;
+            let hwnd = window.hwnd;
+            state.enable_document_tabs(hwnd).unwrap();
+            state.load_view_profile(profile.clone());
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+            state.open_document_path(hwnd, path.clone());
+            window.draw_initial_frame().unwrap();
+            let version = state.preview.borrow().document_version();
+            let page = state.preview.borrow().page().unwrap().clone();
+            let equation = page.equations.iter().find(|item| item.script == "1 over 2").unwrap();
+            let [picture] = page.pictures.as_slice() else { panic!("expected one embedded PNG") };
+            let picture_owner = picture.owner.unwrap();
+            assert!(picture.inline && equation.owner != picture_owner);
+            let (canonical, content) = state.preview.borrow().view_source().unwrap();
+            let store = ViewPreferencesStore::open_document(&profile.ensure().unwrap(), workspace, &canonical).unwrap();
+            let fingerprint = store.cell_fingerprint_for_content(content).unwrap();
+
+            let point = point_for_bounds(&window, picture.bounds).0;
+            let pixel = (i32::from(point.0 as u16), i32::from((point.0 >> 16) as u16));
+            state.renderer.borrow_mut().sample_window_pixels(vec![pixel]);
+            window.draw_initial_frame().unwrap();
+            assert_eq!(state.renderer.borrow().sampled_window_pixels(), [255]);
+            click(hwnd, point_for_bounds(&window, equation.bounds).0);
+            window.draw_initial_frame().unwrap();
+            let equation_proof = state.preview.borrow().capture_equation_view(fingerprint).unwrap();
+            assert!(state.preview.borrow().has_painted_inline_pictures(&[picture_owner]));
+            assert_eq!(equation_proof.restore(fingerprint, &page), Some(equation.owner));
+            click(hwnd, point);
+            window.draw_initial_frame().unwrap();
+            let picture_proof = state.preview.borrow().capture_picture_view(fingerprint).unwrap();
+            assert!(state.preview.borrow().selected_equation().is_none());
+            assert_eq!(state.preview.borrow().picture_selection_bounds(), Some(picture.bounds));
+            assert_eq!(state.preview.borrow().document_version(), version);
+            state.change_view(hwnd, |_, _, _, _| {});
+            assert!(!state.preview.borrow().has_painted_inline_pictures(&[picture_owner]));
+            assert!(state.preview.borrow().capture_picture_view(fingerprint).is_none());
+            window.draw_initial_frame().unwrap();
+            assert_eq!(state.preview.borrow().capture_picture_view(fingerprint), Some(picture_proof));
+
+            let reopened = editor.open_document(&bytes).unwrap();
+            let restored_picture = picture_proof.restore(fingerprint, &editor, reopened).unwrap();
+            assert_eq!((restored_picture.section as usize, restored_picture.paragraph as usize, restored_picture.control as usize),
+                (picture_owner.anchor.section, picture_owner.anchor.index, picture_owner.control));
+            let reopened_page = editor.page_layout(reopened, page.index..page.index + 1).unwrap().pages.remove(0);
+            assert_eq!(equation_proof.restore(fingerprint, &reopened_page), Some(equation.owner));
+            let changed = store.cell_document_fingerprint(b"other synthetic source").unwrap();
+            assert!(equation_proof.restore(changed, &reopened_page).is_none());
+            assert!(picture_proof.restore(changed, &editor, reopened).is_err());
+            let equation_point = point_for_bounds(&window, equation.bounds).0;
+            let control_shift_click = |point| unsafe {
+                SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(MK_CONTROL | MK_SHIFT | MK_LBUTTON)), Some(point));
+                SendMessageW(hwnd, WM_LBUTTONUP, Some(WPARAM(MK_CONTROL | MK_SHIFT)), Some(point));
+            };
+            if MIXED {
+                use crate::preview::MixedObjectOwner::{Equation, InlinePicture};
+                control_shift_click(equation_point);
+                window.draw_initial_frame().unwrap();
+                let reverse = [InlinePicture(picture_owner), Equation(equation.owner)];
+                assert_eq!(state.preview.borrow().mixed_object_owners(), Some(reverse));
+                assert_eq!(state.preview.borrow().mixed_object_highlights(), Some([picture.bounds, equation.bounds]));
+                assert!(state.preview.borrow().picture_pair_owners().is_none());
+                assert!(state.preview.borrow().picture_selection_bounds().is_none());
+                assert!(state.preview.borrow().selected_equation().is_none());
+                unsafe { SendMessageW(hwnd, WM_CHAR, Some(WPARAM('x' as usize)), Some(LPARAM(1))); }
+                assert_eq!(state.preview.borrow().document_version(), version);
+
+                shortcut(state, hwnd, VK_ESCAPE.0, false, false);
+                assert!(state.preview.borrow().mixed_object_owners().is_none());
+                click(hwnd, equation_point);
+                window.draw_initial_frame().unwrap();
+                let edge = point_for_bounds(&window, jueony_editor_native::PageRect {
+                    width: 0.0, ..picture.bounds
+                }).0;
+                let x = i32::from(edge.0 as u16);
+                let y = i32::from((edge.0 >> 16) as u16);
+                state.renderer.borrow_mut().sample_window_pixels((-2..=2).map(|delta| (x + delta, y)).collect());
+                window.draw_initial_frame().unwrap();
+                let before = state.renderer.borrow().sampled_window_pixels().to_vec();
+                control_shift_click(point);
+                window.draw_initial_frame().unwrap();
+                let forward = [Equation(equation.owner), InlinePicture(picture_owner)];
+                assert_eq!(state.preview.borrow().mixed_object_owners(), Some(forward));
+                assert_eq!(state.preview.borrow().mixed_object_highlights(), Some([equation.bounds, picture.bounds]));
+                assert_ne!(state.renderer.borrow().sampled_window_pixels(), before.as_slice());
+                workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: other_workspace }).unwrap();
+                window.draw_initial_frame().unwrap();
+                assert!(state.preview.borrow().mixed_object_owners().is_none());
+                workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+                click(hwnd, equation_point);
+                window.draw_initial_frame().unwrap();
+                control_shift_click(point);
+                assert_eq!(state.preview.borrow().mixed_object_owners(), Some(forward));
+                state.change_view(hwnd, |_, _, _, _| {});
+                assert!(state.preview.borrow().mixed_object_owners().is_none());
+                assert_eq!(state.preview.borrow().document_version(), version);
+            }
+            if REPLACE_SOURCE {
+                use crate::preview::MixedObjectOwner::{Equation, InlinePicture};
+                click(hwnd, equation_point);
+                window.draw_initial_frame().unwrap();
+                control_shift_click(point);
+                assert_eq!(state.preview.borrow().mixed_object_owners(),
+                    Some([Equation(equation.owner), InlinePicture(picture_owner)]), "{format:?} unchanged source");
+                shortcut(state, hwnd, VK_ESCAPE.0, false, false);
+                click(hwnd, equation_point);
+                window.draw_initial_frame().unwrap();
+                let tab = state.active_document_tab();
+                {
+                    let preview = state.preview.borrow();
+                    assert!(preview.has_painted_equation(equation.owner));
+                    assert!(preview.has_painted_inline_pictures(&[picture_owner]));
+                    assert_eq!(preview.page().unwrap().index, page.index);
+                }
+
+                // Move the first file away and replace it with an independent
+                // file containing identical bytes. No repaint or tab switch
+                // occurs between the replacement and the modifier click.
+                let original = scratch.path().join(format!("held-source.{ext}"));
+                let replacement = scratch.path().join(format!("replacement.{ext}"));
+                std::fs::write(&replacement, &bytes).unwrap();
+                std::fs::rename(&path, &original).unwrap();
+                std::fs::rename(&replacement, &path).unwrap();
+                assert!(state.preview.borrow().view_source().is_err(), "{format:?} file identity");
+                control_shift_click(point);
+                let preview = state.preview.borrow();
+                assert!(preview.mixed_object_owners().is_none(), "{format:?} stale source");
+                assert_eq!(preview.document_version(), version);
+                assert_eq!(preview.page().unwrap().index, page.index);
+                assert_eq!(state.active_document_tab(), tab);
+                assert!(!preview.has_unsaved_changes());
+                drop(preview);
+                assert_eq!(std::fs::read(original).unwrap(), bytes);
+                assert!(store.load().unwrap().picture_pair().is_none());
+                assert!(store.load().unwrap().equation_selection().is_none());
+            }
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+            drop(window);
+            clear_quit();
+        }
+        crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+    });
+}
+
+#[test]
 fn n015_direct_equation_view_reopens_exact_painted_owner_in_both_formats() {
     on_caption_desktop("n015_direct_equation_view_reopens_exact_painted_owner_in_both_formats", || {
         use jueony_editor_native::view_preferences::{StoredEquationSelection, ViewPreferencesStore};
@@ -807,6 +996,199 @@ const EQUATION_RESTART_ROOT: &str = "JUEONY_N015_EQUATION_RESTART_ROOT";
 const EQUATION_RESTART_FORMAT: &str = "JUEONY_N015_EQUATION_RESTART_FORMAT";
 const EQUATION_RESTART_WRITER: &str = "window::window_tabs_test::window_table_caption_test::n015_equation_view_restart_writer";
 const EQUATION_RESTART_PROBE: &str = "window::window_tabs_test::window_table_caption_test::n015_equation_view_restart_probe";
+const MIXED_RESTART_WRITER: &str = "window::window_tabs_test::window_table_caption_test::n015_mixed_object_restart_writer";
+const MIXED_RESTART_PROBE: &str = "window::window_tabs_test::window_table_caption_test::n015_mixed_object_restart_probe";
+const MIXED_EQUATION_FIRST: &str = "JUEONY_N015_MIXED_EQUATION_FIRST";
+const MIXED_REPLACE_DURING_PAINT: &str = "JUEONY_N015_MIXED_REPLACE_DURING_PAINT";
+
+#[test]
+fn n015_mixed_object_view_survives_forced_restart_in_both_orders_and_formats() {
+    exercise_mixed_object_view_restart(&["1", "0"], false);
+}
+
+#[test]
+fn n015_mixed_restore_rejects_source_replacement_at_first_paint_in_both_formats() {
+    exercise_mixed_object_view_restart(&["1"], true);
+}
+
+fn exercise_mixed_object_view_restart(orders: &[&str], replace_during_paint: bool) {
+    for &order in orders {
+        let root = tempfile::Builder::new().prefix(EQUATION_RESTART_PREFIX).tempdir().unwrap();
+        for ext in ["hwp", "hwpx"] {
+            let writer = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", MIXED_RESTART_WRITER, "--nocapture"])
+                .env(EQUATION_RESTART_ROOT, root.path()).env(EQUATION_RESTART_FORMAT, ext)
+                .env(MIXED_EQUATION_FIRST, order).env(DESKTOP_TEST_CHILD, "1").spawn().unwrap();
+            interrupt_after_view_publication(writer, &root.path().join(ext).join("ready"), "mixed view");
+        }
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", MIXED_RESTART_PROBE, "--nocapture"])
+            .env(EQUATION_RESTART_ROOT, root.path()).env(MIXED_EQUATION_FIRST, order)
+            .env(MIXED_REPLACE_DURING_PAINT, if replace_during_paint { "1" } else { "0" })
+            .output().unwrap();
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(result.status.success() && stdout.contains("1 passed"), "{stdout} {stderr}");
+    }
+}
+
+#[test]
+fn n015_mixed_object_restart_writer() {
+    if equation_restart_root().is_none() { return; }
+    on_caption_desktop(MIXED_RESTART_WRITER, || {
+        use jueony_editor_native::view_preferences::ViewPreferencesStore;
+        use jueony_editor_native::workspaces::{WorkspaceCommand, WorkspaceStore};
+        use jueony_editor_native::TextPosition;
+        let ext = std::env::var(EQUATION_RESTART_FORMAT).unwrap();
+        let format = match ext.as_str() {
+            "hwp" => DocumentFormat::Hwp,
+            "hwpx" => DocumentFormat::Hwpx,
+            _ => panic!("unexpected fixture format"),
+        };
+        let root = equation_restart_root().unwrap().join(&ext);
+        std::fs::create_dir(&root).unwrap();
+        let (window, profile) = equation_restart_window(&root);
+        let workspace_dir = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&workspace_dir).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "다른 혼합 업무" }).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "혼합 저장 업무" }).unwrap();
+        let workspace = workspaces.state().active_workspace().unwrap();
+        let mut png = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut png, 1, 1);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.write_header().unwrap().write_image_data(&[255, 0, 0, 255]).unwrap();
+        }
+        let fixture = include_bytes!("../tests/fixtures/equation-inspector.hwpx");
+        let changed = rewrite_object_stories_section_from(fixture, |xml| {
+            assert_eq!(xml.matches(">sqrt {3}</hp:script>").count(), 1);
+            xml.replace(">sqrt {3}</hp:script>", ">sqrt {4}</hp:script>")
+        });
+        let mut editor = jueony_editor_native::open();
+        let mut build = |bytes: &[u8]| {
+            let version = editor.open_document(bytes).unwrap();
+            let at = TextPosition { paragraph: Paragraph { section: 0, index: 2 }, byte: 0 };
+            let version = editor.insert_inline_png(version, at, PageLength(4800), PageLength(2800), &png).unwrap();
+            editor.encode_document(version, format).unwrap()
+        };
+        let source = root.join(format!("source.{ext}"));
+        let bytes = build(fixture);
+        std::fs::write(&source, &bytes).unwrap();
+        std::fs::write(root.join("source-baseline"), &bytes).unwrap();
+        std::fs::write(root.join("changed-source"), build(&changed)).unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        state.open_document_path(hwnd, source.clone());
+        window.draw_initial_frame().unwrap();
+        let (owner_order, points) = mixed_restart_owners_and_points(&window);
+        click(hwnd, points[0]);
+        window.draw_initial_frame().unwrap();
+        unsafe {
+            SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(MK_CONTROL | MK_SHIFT | MK_LBUTTON)), Some(points[1]));
+            SendMessageW(hwnd, WM_LBUTTONUP, Some(WPARAM(MK_CONTROL | MK_SHIFT)), Some(points[1]));
+        }
+        window.draw_initial_frame().unwrap();
+        assert_eq!(state.preview.borrow().mixed_object_owners(), Some(owner_order));
+        let (canonical, _) = state.preview.borrow().view_source().unwrap();
+        state.persist_document_view();
+        let store = ViewPreferencesStore::open_document(&profile.ensure().unwrap(), workspace, &canonical).unwrap();
+        let snapshot = store.load().unwrap();
+        assert!(snapshot.mixed_object_selection().is_some());
+        assert!(snapshot.picture_pair().is_none() && snapshot.equation_selection().is_none());
+        assert_eq!(std::fs::read(source).unwrap(), bytes);
+        std::fs::write(root.join("ready"), std::process::id().to_le_bytes()).unwrap();
+        loop { std::thread::park(); }
+    });
+}
+
+fn mixed_restart_owners_and_points(window: &Window) -> ([crate::preview::MixedObjectOwner; 2], [LPARAM; 2]) {
+    use crate::preview::MixedObjectOwner::{Equation, InlinePicture};
+    let (equation, picture) = {
+        let preview = window.state.preview.borrow();
+        let page = preview.page().unwrap();
+        let equation = page.equations.iter().find(|item| item.script == "1 over 2").unwrap().clone();
+        let [picture] = page.pictures.as_slice() else { panic!("one inline PNG") };
+        (equation, picture.clone())
+    };
+    let mut owners = [Equation(equation.owner), InlinePicture(picture.owner.unwrap())];
+    let mut points = [point_for_bounds(window, equation.bounds).0, point_for_bounds(window, picture.bounds).0];
+    if std::env::var(MIXED_EQUATION_FIRST).unwrap() == "0" {
+        owners.reverse();
+        points.reverse();
+    }
+    (owners, points)
+}
+
+#[test]
+fn n015_mixed_object_restart_probe() {
+    if equation_restart_root().is_none() { return; }
+    on_caption_desktop(MIXED_RESTART_PROBE, || {
+        use jueony_editor_native::workspaces::{WorkspaceCommand, WorkspaceStore};
+        let root = equation_restart_root().unwrap();
+        let replace_during_paint = std::env::var(MIXED_REPLACE_DURING_PAINT).is_ok_and(|value| value == "1");
+        for ext in ["hwp", "hwpx"] {
+            let folder = root.join(ext);
+            let (window, profile) = equation_restart_window(&folder);
+            let state = &window.state;
+            let hwnd = window.hwnd;
+            let source = folder.join(format!("source.{ext}"));
+            let bytes = std::fs::read(folder.join("source-baseline")).unwrap();
+            let mut workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+            let workspace = workspaces.state().active_workspace().unwrap();
+            let other = workspaces.state().workspaces().iter().find(|item| item.id() != workspace).unwrap().id();
+            let displaced = folder.join("displaced-source");
+            if replace_during_paint {
+                let replacement = folder.join("replacement-source");
+                std::fs::write(&replacement, &bytes).unwrap();
+                let path = source.clone();
+                let displaced = displaced.clone();
+                crate::window::BEFORE_MIXED_RESTORE_PUBLICATION.replace(Some(Box::new(move || {
+                    std::fs::rename(&path, displaced).unwrap();
+                    std::fs::rename(replacement, path).unwrap();
+                })));
+            }
+            state.open_document_path(hwnd, source.clone());
+            window.draw_initial_frame().unwrap();
+            if replace_during_paint {
+                // The hook runs after a successful EndDraw and before the
+                // pending pair is published to the current Preview.
+                assert_eq!(std::fs::read(displaced).unwrap(), bytes);
+                let preview = state.preview.borrow();
+                assert!(!preview.pending_mixed_object_restore(), "{ext}: pending state");
+                assert!(preview.mixed_object_owners().is_none(), "{ext}: stale pair");
+                assert!(preview.view_source().is_err(), "{ext}: replacement file identity");
+                assert!(!preview.has_unsaved_changes());
+                assert_eq!(std::fs::read(source).unwrap(), bytes);
+                drop(preview);
+                drop(window);
+                clear_quit();
+                continue;
+            }
+            let (order, _) = mixed_restart_owners_and_points(&window);
+            assert_eq!(state.preview.borrow().mixed_object_owners(), Some(order));
+            assert_eq!(std::fs::read(&source).unwrap(), bytes);
+            workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+            state.open_document_path(hwnd, source.clone());
+            window.draw_initial_frame().unwrap();
+            assert!(state.preview.borrow().mixed_object_owners().is_none());
+            workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+            state.open_document_path(hwnd, source.clone());
+            window.draw_initial_frame().unwrap();
+            assert_eq!(state.preview.borrow().mixed_object_owners(), Some(order));
+            let changed = std::fs::read(folder.join("changed-source")).unwrap();
+            assert_ne!(changed, bytes);
+            std::fs::write(&source, &changed).unwrap();
+            state.open_document_path(hwnd, source.clone());
+            window.draw_initial_frame().unwrap();
+            assert_eq!(mixed_restart_owners_and_points(&window).0, order);
+            assert!(state.preview.borrow().mixed_object_owners().is_none());
+            assert_eq!(std::fs::read(source).unwrap(), changed);
+            drop(window);
+            clear_quit();
+        }
+        crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+    });
+}
 
 fn equation_restart_root() -> Option<PathBuf> {
     let root = PathBuf::from(std::env::var_os(EQUATION_RESTART_ROOT)?).canonicalize().unwrap();

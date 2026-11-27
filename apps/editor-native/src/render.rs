@@ -57,6 +57,12 @@ pub(crate) struct SelectedTextBoxFrame {
     pub(crate) tab: Option<crate::document_tabs::DocumentTabId>,
 }
 
+#[derive(Default)]
+pub(crate) struct PaintedObjectOwners {
+    pub(crate) equations: Vec<jueony_editor_native::BodyObjectAddress>,
+    pub(crate) pictures: Vec<jueony_editor_native::BodyObjectAddress>,
+}
+
 pub struct Frame<'a> {
     pub view: View,
     pub sheet: Sheet,
@@ -76,7 +82,7 @@ pub struct Frame<'a> {
     pub(crate) selected_text_box: Option<SelectedTextBoxFrame>,
     pub(crate) text_box_caret: Option<SelectedTextBoxFrame>,
     pub(crate) text_box_caret_painted: Option<&'a std::cell::Cell<bool>>,
-    pub(crate) selected_equation_painted: Option<&'a std::cell::Cell<bool>>,
+    pub(crate) painted_object_owners: Option<&'a std::cell::RefCell<PaintedObjectOwners>>,
 }
 
 pub struct Renderer {
@@ -153,6 +159,9 @@ impl Renderer {
         &mut self, hwnd: HWND, size: D2D_SIZE_U, dpi: u32, frame: &Frame<'_>, top_pixels: u32,
         content_left: i32, content_width: u32,
     ) -> Result<Vec<DrawnCaret>> {
+        if let Some(receipt) = frame.painted_object_owners {
+            receipt.replace(PaintedObjectOwners::default());
+        }
         if self.surface.is_none() {
             self.text_formats.clear_body_layouts();
             self.surface = Some(Surface::new(
@@ -170,6 +179,9 @@ impl Renderer {
         )?;
         #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
         if let Some(error) = self.target_probe.as_mut().and_then(|probe| probe.inject_after_draw.take()) {
+            if let Some(receipt) = frame.painted_object_owners {
+                receipt.replace(PaintedObjectOwners::default());
+            }
             return Err(windows::core::Error::from_hresult(error));
         }
         Ok(carets)
@@ -367,12 +379,13 @@ impl Surface {
                 .flat_map(|document| &document.equations)
                 .filter_map(|equation| equation::prepare(formats, &page, equation).map(|ink| (equation, ink)))
                 .collect();
-            let equation_painted = draw_body && equations.iter().any(|(equation, _)| {
+            let painted_equations = equations.iter().filter_map(|(equation, _)| {
                 let bounds = document_rect(equation.bounds, &page);
-                frame.selected_equation == Some(equation.owner) && bounds.left >= viewport.left.max(paper.left)
+                (draw_body && bounds.left >= viewport.left.max(paper.left)
                     && bounds.top >= viewport.top.max(paper.top) && bounds.right <= viewport.right.min(paper.right)
-                    && bounds.bottom <= viewport.bottom.min(paper.bottom)
-            });
+                    && bounds.bottom <= viewport.bottom.min(paper.bottom)).then_some(equation.owner)
+            }).collect();
+            let mut painted_pictures = Vec::new();
             let gradient = document_page.and_then(|document| document.gradient_background.as_ref())
                 .map(|gradient| page_gradient::prepare(&self.target, &page, gradient)).transpose()?;
             self.target.BeginDraw();
@@ -440,6 +453,9 @@ impl Surface {
                 }
                 for picture in pictures {
                     picture.draw(&self.target);
+                    if frame.painted_object_owners.is_some() {
+                        painted_pictures.extend(picture.fully_visible_inline_owner(paper, viewport));
+                    }
                 }
                 if let Some([first, active]) = frame.selected_picture_pair {
                     for (bounds, width) in [(first, 1.0), (active, 2.0)] {
@@ -546,8 +562,13 @@ impl Surface {
             let sampled = target_probe.map(|probe| probe.sample(&self.target));
             self.target.SetTransform(&Matrix3x2::identity());
             self.target.EndDraw(None, None)?;
-            if let Some(receipt) = frame.selected_equation_painted {
-                receipt.set(equation_painted);
+            #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+            sampled.transpose()?;
+            if let Some(receipt) = frame.painted_object_owners {
+                receipt.replace(PaintedObjectOwners {
+                    equations: painted_equations,
+                    pictures: painted_pictures,
+                });
             }
             if let Some(receipt) = frame.text_box_caret_painted {
                 receipt.set(canvas_caret_drawn);
@@ -556,8 +577,6 @@ impl Surface {
             rectangle_story_probe::record_selected_box(selected_text_box.map(|item| item.owner));
             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
             rectangle_story_probe::record_canvas_caret(canvas_caret_drawn);
-            #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
-            sampled.transpose()?;
             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
             rectangle_story_probe::after_draw(
                 &spans, &paper, &viewport, dip_per_pixel, content_left,

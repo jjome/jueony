@@ -130,7 +130,7 @@ impl WindowState {
         if !self.drain_tsf(hwnd, true) {
             return false;
         }
-        self.persist_document_view();
+        self.persist_document_view_before_transition(hwnd);
         self.publish_document_tab(hwnd, preview)
     }
 
@@ -271,7 +271,7 @@ impl WindowState {
         if self.active_document_tab() == Some(id) {
             return Ok(());
         }
-        self.persist_document_view();
+        self.persist_document_view_before_transition(hwnd);
         {
             let mut session = self.tabs.borrow_mut();
             let WindowTabs { strip, session } = session.as_mut().ok_or(DocumentTabsError::Unavailable)?;
@@ -296,7 +296,7 @@ impl WindowState {
         {
             return;
         }
-        self.persist_document_view();
+        self.persist_document_view_before_transition(hwnd);
         let result = (|| {
             let mut session = self.tabs.borrow_mut();
             let WindowTabs { strip, session } = session.as_mut().ok_or(DocumentTabsError::Unavailable)?;
@@ -384,8 +384,11 @@ impl WindowState {
             preview.cancel_read_only_body_span();
             preview.clear_rectangle_focus();
             preview.clear_cell_input_field_focus();
+            preview.record_painted_object_owners(None);
+            preview.clear_mixed_object_focus();
         }
         document.preview.clear_wrapped_line_end();
+        document.preview.record_painted_object_owners(None);
         if document.preview.picture_pair_owners().is_some()
             && !self.picture_pair_binding_is_current(&document.preview, document.document_view.as_ref())
         {

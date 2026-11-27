@@ -4774,11 +4774,20 @@ fn exercise_picture_boundary(pair: bool) {
                     SendMessageW(hwnd, windows::Win32::UI::WindowsAndMessaging::WM_DPICHANGED,
                         Some(WPARAM((restored_dpi | (restored_dpi << 16)) as usize)), Some(LPARAM(&frame as *const RECT as isize)));
                 }
+                // Leave the final frame queued and let tab switch/close draw it before saving.
+                state.change_view(hwnd, |_, _, _, _| {});
+                let preview = state.preview.borrow();
+                let owners = preview.picture_pair_owners().unwrap();
+                assert!(!preview.has_painted_inline_pictures(&owners), "{format:?} before transition");
             } else {
+                // Leave a viewport repaint queued before the first explicit click.
+                state.change_view(hwnd, |_, _, _, _| {});
                 picture_boundary_click(&window, first_bounds, false);
                 assert_eq!(state.preview.borrow().picture_selection_bounds(), Some(first_bounds));
+                assert!(!state.preview.borrow().has_unpainted_inline_picture_selection(), "{format:?} first click");
                 picture_boundary_click(&window, second_bounds, true);
                 assert_eq!(state.preview.borrow().picture_selection_bounds(), Some(second_bounds));
+                assert!(!state.preview.borrow().has_unpainted_inline_picture_selection(), "{format:?} last click");
             }
             assert_eq!(unsafe { GetFocus() }, hwnd);
             assert_eq!(std::fs::read(path).unwrap(), bytes);
@@ -4836,8 +4845,8 @@ fn picture_boundary_restart_probe() {
             };
             let expect_selection = |selected| {
                 let preview = state.preview.borrow();
-                assert_eq!(preview.picture_pair_highlights(), (pair && selected).then_some([last, first]));
-                assert_eq!(preview.picture_selection_bounds(), (!pair && selected).then_some(last));
+                assert_eq!(preview.picture_pair_highlights(), (pair && selected).then_some([last, first]), "{format:?} restart");
+                assert_eq!(preview.picture_selection_bounds(), (!pair && selected).then_some(last), "{format:?} restart");
                 assert!(!preview.has_rectangle_focus());
             };
             expect_selection(true);

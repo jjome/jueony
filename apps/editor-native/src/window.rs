@@ -223,6 +223,10 @@ mod window_history_summary;
 const WINDOW_CLASS: PCWSTR = w!("JueonyNativeWindow");
 // Button and modifier flags in the low word of the mouse message's WPARAM.
 const MK_LBUTTON: usize = 0x0001;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+thread_local! {
+    static BEFORE_MIXED_RESTORE_PUBLICATION: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+}
 const MK_SHIFT: usize = 0x0004;
 const MK_CONTROL: usize = 0x0008;
 const PREVIOUS_KEY_STATE: isize = 1 << 30;
@@ -839,6 +843,10 @@ unsafe extern "system" fn window_proc(
     match message {
         WM_PAINT => state.paint(hwnd),
         WM_SIZE => {
+            if let Ok(preview) = state.preview.try_borrow() {
+                preview.record_painted_object_owners(None);
+                preview.clear_mixed_object_focus();
+            }
             state.layout_chat_pane(hwnd);
         }
         WM_MOVE => invalidate(hwnd),
@@ -851,6 +859,8 @@ unsafe extern "system" fn window_proc(
             state.cancel_text_drag(hwnd);
             if let Ok(mut preview) = state.preview.try_borrow_mut() {
                 preview.cancel_pending_input();
+                preview.record_painted_object_owners(None);
+                preview.clear_mixed_object_focus();
             }
             invalidate(hwnd);
         }
@@ -868,6 +878,10 @@ unsafe extern "system" fn window_proc(
             return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
         }
         WM_DPICHANGED => {
+            if let Ok(preview) = state.preview.try_borrow() {
+                preview.record_painted_object_owners(None);
+                preview.clear_mixed_object_focus();
+            }
             let rect = unsafe { &*(lparam.0 as *const RECT) };
             let _ = unsafe {
                 SetWindowPos(
@@ -3847,7 +3861,7 @@ impl WindowState {
                     && self.preview.try_borrow().is_ok_and(|preview| preview.block_selection_active()))
                 || (!control && !shift && !self.tsf_is_composing()
                     && (key == VK_F3.0 || (key == VK_ESCAPE.0 && self.preview.try_borrow()
-                        .is_ok_and(|preview| preview.block_selection_active() || preview.picture_pair_owners().is_some()))))
+                        .is_ok_and(|preview| preview.block_selection_active() || preview.has_ordered_object_selection()))))
                 || (key == VK_F5.0 && !control && !shift)
                 || (key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F6.0 && control && shift)
                 || (self.reference_focus_key(message.message, message.wParam) && self.reference_pane_focus_available())
@@ -3858,7 +3872,7 @@ impl WindowState {
             }
         }
         !self.file_prompt.get()
-            && self.preview.try_borrow().is_ok_and(|preview| !preview.has_body_span() && preview.picture_pair_owners().is_none())
+            && self.preview.try_borrow().is_ok_and(|preview| !preview.has_body_span() && !preview.has_ordered_object_selection())
             && self.tsf.try_borrow().ok().is_some_and(|tsf| {
                 tsf.as_ref().is_some_and(|tsf| tsf.route_key(message).unwrap_or(false))
             })
@@ -4102,9 +4116,9 @@ impl WindowState {
     fn paint(&self, hwnd: HWND) {
         self.rectangle_caret_painted.set(false);
         if let Ok(preview) = self.preview.try_borrow() {
-            preview.record_selected_equation_paint(false);
+            preview.record_painted_object_owners(None);
         }
-        let equation_painted = Cell::new(false);
+        let painted_object_owners = RefCell::new(crate::render::PaintedObjectOwners::default());
         let mut paint = PAINTSTRUCT::default();
         unsafe { BeginPaint(hwnd, &mut paint) };
         if let (Some(surface), Some(size)) = (client_size(hwnd), self.document_client_size(hwnd)) {
@@ -4114,7 +4128,16 @@ impl WindowState {
                 let cell_view = preview.cell_view_active();
                 let (cell_caret, cell_block) = preview.cell_view_overlay();
                 let picture = preview.picture_selection_bounds();
-                let picture_pair = preview.picture_pair_highlights();
+                let pending_mixed = preview.pending_mixed_object_restore();
+                let restore_scope = pending_mixed.then(|| self.mixed_restore_frame_scope(&preview)).flatten();
+                if (pending_mixed && restore_scope.is_none())
+                    || (preview.mixed_object_owners().is_some() && !self.document_view.try_borrow().is_ok_and(|binding| {
+                        self.picture_pair_binding_is_current(&preview, binding.as_ref())
+                    }))
+                {
+                    preview.clear_mixed_object_focus();
+                }
+                let picture_pair = preview.picture_pair_highlights().or_else(|| preview.mixed_object_highlights());
                 let snapshot = (!cell_view && picture.is_none() && picture_pair.is_none())
                     .then(|| preview.tsf_text_snapshot().ok()).flatten();
                 let composing = self.tsf_is_composing();
@@ -4183,14 +4206,27 @@ impl WindowState {
                     selected_text_box,
                     text_box_caret,
                     text_box_caret_painted: Some(&self.rectangle_caret_painted),
-                    selected_equation_painted: Some(&equation_painted),
+                    painted_object_owners: Some(&painted_object_owners),
                 };
                 match renderer.draw_in_viewport(hwnd, surface, dpi, &frame, self.tab_height.get(), self.document_client_left(hwnd), size.width) {
                     Ok(carets) => {
-                        preview.record_selected_equation_paint(equation_painted.get());
+                        preview.record_painted_object_owners(Some(painted_object_owners.into_inner()));
+                        let restored_mixed = restore_scope.is_some_and(|before| {
+                            #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+                            if let Some(hook) = BEFORE_MIXED_RESTORE_PUBLICATION.with_borrow_mut(Option::take) { hook(); }
+                            // The page may have painted while an external process
+                            // replaced its file or switched the active workspace.
+                            if self.mixed_restore_frame_scope(&preview) != Some(before) {
+                                preview.clear_mixed_object_focus();
+                                return false;
+                            }
+                            preview.publish_painted_mixed_object_restore()
+                        });
+                        if restored_mixed || !preview.retain_painted_mixed_objects() { invalidate(hwnd); }
                         self.first_frame.set(true);
                         self.paint_error.set(None);
-                        if self.rectangle_caret.get().is_some() || cell_view || picture.is_some() || picture_pair.is_some() {
+                        if self.rectangle_caret.get().is_some() || cell_view || picture.is_some()
+                            || picture_pair.is_some() || restored_mixed {
                             self.clear_tsf_viewport();
                         } else {
                             self.publish_tsf_viewport(hwnd, size, dpi, carets);
@@ -4198,6 +4234,7 @@ impl WindowState {
                         self.publish_accessible_page(preview.page_with_version());
                     }
                     Err(error) => {
+                        preview.clear_mixed_object_focus();
                         self.paint_error.set(Some(error.code()));
                         self.clear_tsf_viewport();
                         self.publish_accessible_page(None);
@@ -4258,7 +4295,13 @@ impl WindowState {
         let extend = input.0 & MK_CONTROL != 0;
         let picture_pair = input.0 & (MK_CONTROL | MK_SHIFT) == (MK_CONTROL | MK_SHIFT);
         let Some(drag) = self.update_pointer(hwnd, lparam, |preview, x, y| {
-            preview.begin_picture_pair_drag(x, y, picture_pair)
+            let mixed = picture_pair && unsafe { GetFocus() } == hwnd
+                && !self.file_prompt.get() && !self.tsf_is_composing()
+                && self.document_view.try_borrow().is_ok_and(|binding| {
+                    self.picture_pair_binding_is_current(preview, binding.as_ref())
+                });
+            mixed.then(|| preview.begin_mixed_object_drag(x, y)).flatten()
+                .or_else(|| preview.begin_picture_pair_drag(x, y, picture_pair))
                 .or_else(|| preview.begin_rectangle_triple_drag(x, y, extend))
                 .or_else(|| preview.begin_rectangle_pair_drag(x, y, extend))
                 .or_else(|| preview.begin_text_drag(x, y))
@@ -4279,6 +4322,12 @@ impl WindowState {
             if GetCapture() == hwnd {
                 self.text_drag.set(Some(drag));
             }
+        }
+        // A following close or tab switch can save the view before a queued
+        // WM_PAINT runs. Obtain the current owner's real draw receipt now.
+        if self.preview.try_borrow().is_ok_and(|preview| preview.has_unpainted_inline_picture_selection()) {
+            invalidate(hwnd);
+            let _ = unsafe { UpdateWindow(hwnd) };
         }
         true
     }
@@ -4497,7 +4546,7 @@ impl WindowState {
             return true;
         }
         if key == VK_ESCAPE.0 && !control && !shift && !self.tsf_is_composing()
-            && self.preview.try_borrow().is_ok_and(|preview| preview.picture_pair_owners().is_some())
+            && self.preview.try_borrow().is_ok_and(|preview| preview.has_ordered_object_selection())
         {
             self.run_edit_key(hwnd, Preview::clear_picture_pair_focus);
             return true;
@@ -5104,7 +5153,7 @@ impl WindowState {
             FileCommand::DeleteStory(kind) => self.delete_header_footer(hwnd, kind),
             FileCommand::FormatStory(kind, format) => self.format_header_footer(hwnd, kind, format),
             FileCommand::Close if self.confirm_all_documents(hwnd) => {
-                self.persist_document_view();
+                self.persist_document_view_before_transition(hwnd);
                 let _ = unsafe { DestroyWindow(hwnd) };
             }
             FileCommand::Close => {}
@@ -7466,6 +7515,7 @@ impl WindowState {
     }
 
     fn open_document_path(&self, hwnd: HWND, path: PathBuf) {
+        self.paint_picture_pair_before_view_persist(hwnd);
         let result = self.document_file_session().open(path, self.document_viewport(hwnd));
         self.finish_open_document(hwnd, result);
     }
@@ -7493,7 +7543,7 @@ impl WindowState {
         if !confirm() {
             return;
         }
-        self.persist_document_view();
+        self.persist_document_view_before_transition(hwnd);
         let result = self.preview.borrow_mut().new_document_with_defaults(defaults);
         match result {
             Ok(()) => {
@@ -8219,7 +8269,8 @@ impl WindowState {
                 preview.sheet(),
             );
             self.view.set(view);
-            preview.record_selected_equation_paint(false);
+            preview.record_painted_object_owners(None);
+            preview.clear_mixed_object_focus();
             invalidate(hwnd);
         }
     }

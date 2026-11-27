@@ -10,6 +10,7 @@ use jueony_editor_native::macro_store::MacroStore as ManualMacroStore;
 mod rectangle_view;
 #[path = "preview/picture_pair_view.rs"]
 mod picture_pair_view;
+pub(crate) use picture_pair_view::MixedObjectOwner;
 #[path = "preview_agent_header_footer.rs"]
 mod agent_header_footer;
 #[path = "preview_agent_layout_audit.rs"]
@@ -173,8 +174,10 @@ pub struct Preview {
     cell_focus: Option<CellFocus>,
     picture_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     picture_pair_focus: Option<(DocumentVersion, u32, [BodyObjectAddress; 2])>,
+    mixed_object_focus: std::cell::Cell<Option<(DocumentVersion, u32, [MixedObjectOwner; 2])>>,
+    pending_mixed_object_restore: std::cell::Cell<Option<(DocumentVersion, u32, [MixedObjectOwner; 2])>>,
     equation_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
-    painted_equation_focus: std::cell::Cell<Option<(DocumentVersion, u32, BodyObjectAddress)>>,
+    painted_object_owners: std::cell::RefCell<Option<(DocumentVersion, u32, crate::render::PaintedObjectOwners)>>,
     rectangle_pair_focus: Option<(DocumentVersion, u32, usize, Option<usize>)>,
     rectangle_triple_focus: Option<(DocumentVersion, u32, Vec<usize>)>,
     rectangle_focus: Option<(DocumentVersion, u32, jueony_editor_native::PageBasicRectangle, (f64, f64))>,
@@ -367,8 +370,10 @@ impl Preview {
             cell_focus: None,
             picture_focus: None,
             picture_pair_focus: None,
+            mixed_object_focus: std::cell::Cell::new(None),
+            pending_mixed_object_restore: std::cell::Cell::new(None),
             equation_focus: None,
-            painted_equation_focus: std::cell::Cell::new(None),
+            painted_object_owners: std::cell::RefCell::new(None),
             rectangle_pair_focus: None,
             rectangle_triple_focus: None,
             rectangle_focus: None,
@@ -1614,12 +1619,18 @@ impl Preview {
     pub(crate) fn capture_picture_view(&self, fingerprint: CellDocumentFingerprint) -> Option<StoredPictureSelection> {
         self.picture_selection_bounds()?;
         let (_, _, owner) = self.picture_focus?;
+        if !self.has_painted_inline_pictures(&[owner]) { return None; }
         let address = BodyPictureAddress {
             section: owner.anchor.section.try_into().ok()?,
             paragraph: owner.anchor.index.try_into().ok()?,
             control: owner.control.try_into().ok()?,
         };
         StoredPictureSelection::capture(fingerprint, &self.editor, self.version, address).ok()
+    }
+
+    pub(crate) fn has_unpainted_inline_picture_selection(&self) -> bool {
+        self.picture_selection_bounds().is_some()
+            && self.picture_focus.is_some_and(|(_, _, owner)| !self.has_painted_inline_pictures(&[owner]))
     }
 
     pub(crate) fn restore_picture_view(&mut self, fingerprint: CellDocumentFingerprint, saved: StoredPictureSelection) {
@@ -2874,15 +2885,31 @@ impl Preview {
         page.equations.iter().find(|equation| equation.owner == owner)
     }
 
-    pub(crate) fn record_selected_equation_paint(&self, painted: bool) {
-        self.painted_equation_focus.set(self.equation_focus.filter(|_| painted));
+    pub(crate) fn record_painted_object_owners(&self, owners: Option<crate::render::PaintedObjectOwners>) {
+        self.painted_object_owners.replace(owners.and_then(|owners| {
+            Some((self.version, self.page()?.index, owners))
+        }));
+    }
+
+    pub(crate) fn has_painted_equation(&self, owner: BodyObjectAddress) -> bool {
+        self.painted_object_owners.borrow().as_ref().is_some_and(|(version, page, painted)| {
+            *version == self.version && self.page().is_some_and(|current| current.index == *page)
+                && painted.equations.iter().filter(|&&current| current == owner).count() == 1
+        })
+    }
+
+    pub(crate) fn has_painted_inline_pictures(&self, owners: &[BodyObjectAddress]) -> bool {
+        self.painted_object_owners.borrow().as_ref().is_some_and(|(version, page, painted)| {
+            *version == self.version && self.page().is_some_and(|current| current.index == *page)
+                && owners.iter().all(|owner| painted.pictures.iter().filter(|current| *current == owner).count() == 1)
+        })
     }
 
     pub(crate) fn capture_equation_view(
         &self, fingerprint: CellDocumentFingerprint,
     ) -> Option<jueony_editor_native::view_preferences::StoredEquationSelection> {
-        if self.equation_focus != self.painted_equation_focus.get() { return None; }
         let equation = self.selected_equation()?;
+        if !self.has_painted_equation(equation.owner) { return None; }
         jueony_editor_native::view_preferences::StoredEquationSelection::capture(fingerprint, self.page()?, equation.owner)
     }
 
@@ -2894,7 +2921,7 @@ impl Preview {
         let Some(owner) = saved.restore(fingerprint, &page) else { return; };
         let at = TextPosition { paragraph: owner.anchor, byte: 0 };
         if self.set_pointer_selection(at, at).is_none() { return; }
-        self.painted_equation_focus.set(None);
+        self.record_painted_object_owners(None);
         self.equation_focus = Some((self.version, page.index, owner));
         self.page = Some(page);
     }
@@ -3039,7 +3066,7 @@ impl Preview {
         }) {
             let caret = TextPosition { paragraph: owner.anchor, byte: 0 };
             self.set_pointer_selection(caret, caret)?;
-            self.painted_equation_focus.set(None);
+            self.record_painted_object_owners(None);
             self.equation_focus = Some((version, page, owner));
             self.show_notice("수식을 선택했습니다.");
             PointerPosition::Picture
@@ -5122,7 +5149,7 @@ impl Preview {
     }
 
     pub fn apply_tsf_edit(&mut self, edit: LocatedPendingEdit) {
-        if self.picture_pair_owners().is_some() {
+        if self.has_ordered_object_selection() {
             return;
         }
         if self.has_read_only_body_span() {
@@ -5929,7 +5956,7 @@ impl Preview {
     }
 
     pub fn committed_unit(&mut self, unit: u16) -> bool {
-        if self.picture_pair_owners().is_some() {
+        if self.has_ordered_object_selection() {
             return false;
         }
         if unit == 8 {

@@ -292,7 +292,7 @@ mod tests {
             selected_text_box: None,
             text_box_caret: None,
             text_box_caret_painted: None,
-            selected_equation_painted: None,
+            painted_object_owners: None,
         };
         for index in 0..8 {
             let dpi = if index < 4 { 96 } else { 144 };

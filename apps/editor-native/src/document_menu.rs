@@ -443,7 +443,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ConvertTableToSemicolonText, w!("표를 세미콜론 구분 문자열로")),
         (MenuCommand::SubdivideBodyCell, w!("셀을 지정한 행·열로 나누기…")),
         (MenuCommand::EditObjectCaption, w!("개체 캡션 마지막 문단 편집")),
-        (MenuCommand::EditFirstTableCaption, w!("표 캡션 첫 문단 한 글자 바꾸기")),
+        (MenuCommand::EditFirstTableCaption, w!("표 캡션 첫 문단 편집")),
         (MenuCommand::EditTextBox, w!("글상자 마지막 문단 편집")),
         (MenuCommand::ViewTextBoxParagraphs, w!("글상자 문단 보기")),
         (MenuCommand::MarkMergeStart, w!("병합 시작 셀 지정")),

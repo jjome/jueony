@@ -1515,7 +1515,9 @@ impl Preview {
         if self.first_table_caption_for_edit().ok().as_ref() != Some(&capture) {
             return Err(DocumentError::StaleVersion);
         }
-        if capture.original != edited {
+        let digit_tail = edited.strip_prefix(&capture.original)
+            .is_some_and(|tail| matches!(tail.as_bytes(), [digit] if digit.is_ascii_digit()));
+        if capture.original != edited && !digit_tail {
             let (range, replacement) = story_difference(&capture.original, edited);
             let mut previous = capture.original[range].chars();
             let mut next = replacement.chars();

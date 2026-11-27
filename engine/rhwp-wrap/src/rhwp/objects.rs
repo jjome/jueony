@@ -18,6 +18,9 @@ pub(super) const TABLE_CAPTION_CELL: usize = 65_534;
 #[path = "rectangle_fragment_probe.rs"]
 mod rectangle_fragment_probe;
 
+#[path = "caption_tail.rs"]
+mod caption_tail;
+
 pub(super) enum BasicRectangles {
     Single(PageBasicRectangle),
     Pair([PageBasicRectangle; 2]),
@@ -364,6 +367,13 @@ impl EngineDocument {
     pub(crate) fn replace_body_caption_text(
         &mut self, owner: BodyObjectAddress, paragraph: usize, bytes: Range<usize>, replacement: &str,
     ) -> Result<bool, EditDocumentError> {
+        if paragraph == 0 && bytes.start == bytes.end && matches!(replacement.as_bytes(), [digit] if digit.is_ascii_digit())
+            && matches!(body_paragraph(&self.core, owner.anchor).and_then(|host| host.controls.get(owner.control)),
+                Some(Control::Table(_)))
+            && self.body_caption_text(owner, 0)?.len() == bytes.start
+        {
+            return self.append_first_table_caption_digit(owner, replacement);
+        }
         self.replace_object_story_text(owner, ObjectStory::Caption, paragraph, bytes, replacement)
     }
 
@@ -982,22 +992,34 @@ mod tests {
 
     #[test]
     fn b079_first_table_caption_tail_preservation_probe() {
-        b079_first_caption_tail_probe(false);
+        b079_first_caption_tail_probe(CaptionTailProbe::Direct);
     }
 
     #[test]
     #[ignore = "staged model-write experiment; product uses the guarded caption transaction"]
     fn b079_staged_first_caption_tail_keeps_saved_second_line() {
-        b079_first_caption_tail_probe(true);
+        b079_first_caption_tail_probe(CaptionTailProbe::ModelExperiment);
     }
 
-    fn b079_first_caption_tail_probe(staged: bool) {
+    #[test]
+    fn b079_staged_first_caption_digit_append_preserves_saved_neighbor() {
+        b079_first_caption_tail_probe(CaptionTailProbe::Guarded);
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum CaptionTailProbe { Direct, ModelExperiment, Guarded }
+
+    fn b079_first_caption_tail_probe(probe: CaptionTailProbe) {
+        let staged = probe == CaptionTailProbe::Guarded;
         use ::rhwp::model::{paragraph::CharShapeRef, style::CharShapeMods};
         let source = include_bytes!("../../../../apps/editor-native/tests/fixtures/object-stories.hwpx");
         let mut seed = open_document(source).unwrap();
         let anchor = BodyParagraph { section: 0, paragraph: 1 };
         let mut model = seed.inner.core.document().clone();
         let bold = model.find_or_create_char_shape(0, &CharShapeMods { bold: Some(true), ..Default::default() });
+        if staged {
+            model.header.compressed = true;
+        }
         let section = &mut model.sections[0];
         section.raw_stream = None;
         section.raw_provenance = None;
@@ -1012,6 +1034,9 @@ mod tests {
         first.insert_text_at(0, "A1");
         first.char_shapes = vec![CharShapeRef { start_pos: 0, char_shape_id: bold }];
         first.line_segs[0].vertical_pos = 0;
+        if staged {
+            second.char_shapes = vec![CharShapeRef { start_pos: 0, char_shape_id: bold }];
+        }
         seed.inner.core.set_document(model);
 
         fn caption_lines(node: &RenderNode, owner: BodyObjectAddress, lines: &mut Vec<Rect>) {
@@ -1060,6 +1085,9 @@ mod tests {
         }
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
             let mut doc = open_document(&seed.encode(format).unwrap()).unwrap();
+            if staged && format == DocumentFormat::Hwp {
+                assert!(doc.inner.core.document().header.compressed);
+            }
             let before = doc.encode(format).unwrap();
             let old_geometry = geometry(&doc);
             assert_eq!(old_geometry.len(), 2, "{format:?}: {old_geometry:?}");
@@ -1069,7 +1097,7 @@ mod tests {
             let wrong = BodyObjectAddress { control: usize::MAX, ..owner };
             assert!(doc.replace_body_caption_text(wrong, 0, 2..2, "2").is_err());
             assert_eq!(doc.encode(format).unwrap(), before);
-            if staged {
+            if probe == CaptionTailProbe::ModelExperiment {
                 let mut locked = open_document(&before).unwrap();
                 let mut locked_model = locked.inner.core.document().clone();
                 let locked_section = &mut locked_model.sections[0];
@@ -1137,7 +1165,13 @@ mod tests {
                 assert_eq!(geometry(&doc), old_geometry);
                 continue;
             }
-            let result = doc.replace_body_caption_text(owner, 0, 2..2, "2");
+            let result = if staged {
+                let result = doc.replace_body_caption_text(owner, 0, 2..2, "2");
+                assert_eq!(result, Ok(true), "{format:?}: staged append");
+                result
+            } else {
+                doc.inner.replace_object_story_text(owner, ObjectStory::Caption, 0, 2..2, "2")
+            };
             println!("{format:?} first caption tail: {result:?}");
             if result == Err(EditDocumentError::EditFailed) {
                 assert_eq!(doc.encode(format).unwrap(), before);
@@ -1189,6 +1223,14 @@ mod tests {
                 assert_eq!(candidate.body_caption_text(owner, 0), Ok("A12"));
                 assert_eq!(character_shapes(&caption_record(candidate, 0)).unwrap(), [bold; 3]);
                 assert_eq!(record_digest(&caption_record(candidate, 1)), old_second);
+                if staged {
+                    let second = caption_record(candidate, 1);
+                    assert_eq!(second.line_segs[0].vertical_pos, 2300);
+                    assert!(character_shapes(&second).unwrap().iter().all(|&id| id == bold));
+                    if format == DocumentFormat::Hwp {
+                        assert!(candidate.inner.core.document().header.compressed);
+                    }
+                }
                 let lines = geometry(candidate);
                 assert_eq!(lines.len(), 2, "{format:?}: {lines:?}");
                 assert_eq!((lines[0].y, lines[0].height, lines[1]), (old_geometry[0].y, old_geometry[0].height, old_geometry[1]));
@@ -1196,6 +1238,9 @@ mod tests {
                 assert_eq!(page.total_pages, old_page.total_pages);
                 assert_eq!(page.pages[0].tables, old_page.pages[0].tables);
                 assert!(lines[0].x >= 0.0 && lines[0].x + lines[0].width <= page.pages[0].size.width);
+            }
+            if staged {
+                assert_eq!(reopened.encode(format).unwrap(), doc.encode(format).unwrap());
             }
             doc.restore_checkpoint(&checkpoint).unwrap();
             assert_eq!(doc.encode(format).unwrap(), before);

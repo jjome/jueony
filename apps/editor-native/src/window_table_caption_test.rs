@@ -48,12 +48,22 @@ fn native_selected_table_caption_modal_recovers_both_formats() {
 
 #[test]
 fn b079_first_table_caption_menu_edits_only_the_first_paragraph() {
-    on_caption_desktop("b079_first_table_caption_menu_edits_only_the_first_paragraph", || {
+    exercise_b079_first_table_caption::<false>("b079_first_table_caption_menu_edits_only_the_first_paragraph");
+}
+
+#[test]
+fn b079_first_table_caption_menu_appends_one_verified_digit() {
+    exercise_b079_first_table_caption::<true>("b079_first_table_caption_menu_appends_one_verified_digit");
+}
+
+fn exercise_b079_first_table_caption<const APPENDS: bool>(test_name: &'static str) {
+    on_caption_desktop(test_name, || {
+        let (initial, edited_text) = if APPENDS { ("A1", "A12") } else { ("표 1", "표 2") };
         let fixture = rewrite_object_stories_section(|mut xml| {
             let caption = xml.find("<hp:caption ").unwrap();
             let start = caption + xml[caption..].find("<hp:run ").unwrap();
             let end = start + xml[start..].find("</hp:run>").unwrap() + "</hp:run>".len();
-            xml.replace_range(start..end, r#"<hp:run charPrIDRef="0"><hp:t>표 1</hp:t></hp:run>"#);
+            xml.replace_range(start..end, &format!(r#"<hp:run charPrIDRef="0"><hp:t>{initial}</hp:t></hp:run>"#));
             xml
         });
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
@@ -68,9 +78,24 @@ fn b079_first_table_caption_menu_edits_only_the_first_paragraph() {
             let scratch = tempfile::tempdir().unwrap();
             let input = scratch.path().join(format!("first-caption.{ext}"));
             std::fs::write(&input, &original).unwrap();
+            let appends = edited_text.len() > initial.len();
+            if appends {
+                use jueony_editor_native::{DocumentError, ReplaceBodyObjectText};
+                let protected = editor.open_file(input.clone()).unwrap();
+                editor.bind_workspace_edit_policy(protected, None, input.clone());
+                assert_eq!(editor.replace_body_object_text(ReplaceBodyObjectText {
+                    version: protected, owner, story: BodyObjectStory::Caption, paragraph: 0,
+                    bytes: initial.len()..initial.len(), replacement: "2",
+                }), Err(DocumentError::ProtectedDocument));
+                assert_eq!(editor.encode_document(protected, format).unwrap(), canonical);
+                assert_eq!(std::fs::read(&input).unwrap(), original);
+            }
             let window = Window::create().unwrap();
             let hwnd = window.hwnd;
             let state = &window.state;
+            if appends {
+                state.enable_document_tabs(hwnd).unwrap();
+            }
             let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
             state.open_document_path(hwnd, input.clone());
             window.draw_initial_frame().unwrap();
@@ -80,18 +105,33 @@ fn b079_first_table_caption_menu_edits_only_the_first_paragraph() {
             send();
             assert!(state.preview.borrow().is_current_version(version));
             click(hwnd, point);
-            assert_eq!(state.preview.borrow().first_table_caption_for_edit().unwrap().original, "표 1");
-            drive_object_modal(&window, Action::InspectEditableText { initial: "표 1" }, None, send);
+            assert_eq!(state.preview.borrow().first_table_caption_for_edit().unwrap().original, initial);
+            drive_object_modal(&window, Action::InspectEditableText { initial }, None, send);
+            if appends {
+                let own_tab = state.active_document_tab();
+                let other = scratch.path().join(format!("other-caption.{ext}"));
+                std::fs::write(&other, &original).unwrap();
+                drive_object_modal(&window, Action::SwitchTab(other.clone()), Some(edited_text), send);
+                assert_ne!(state.active_document_tab(), own_tab);
+                assert!(!state.preview.borrow().has_unsaved_changes());
+                state.cycle_document_tab(hwnd, false);
+                assert_eq!(state.active_document_tab(), own_tab);
+                assert!(state.preview.borrow().is_current_version(version));
+                assert_eq!(std::fs::read(other).unwrap(), original);
+                click(hwnd, point_for(&window, table).0);
+                drive_object_modal(&window, Action::Apply, Some("A1Z"), send);
+                assert!(state.preview.borrow().is_current_version(version));
+            }
             drive_object_modal(&window, Action::Apply, Some("표 123"), send);
             command(hwnd, MenuCommand::Undo);
             assert!(state.preview.borrow().is_current_version(version));
             let before = editor.page_layout(baseline, 0..1).unwrap();
-            drive_object_modal(&window, Action::Apply, Some("표 2"), send);
+            drive_object_modal(&window, Action::Apply, Some(edited_text), send);
             assert_eq!(state.preview.borrow().document_version().revision, version.revision + 1);
             let edited = scratch.path().join(format!("edited.{ext}"));
             state.preview.borrow_mut().save_new_file(edited.clone()).unwrap();
             let saved = editor.open_file(edited).unwrap();
-            assert_eq!(editor.body_object_text(saved, owner, BodyObjectStory::Caption, 0), Ok("표 2"));
+            assert_eq!(editor.body_object_text(saved, owner, BodyObjectStory::Caption, 0), Ok(edited_text));
             assert_eq!(editor.body_object_text(saved, owner, BodyObjectStory::Caption, 1), Ok("가😀다"));
             let after = editor.page_layout(saved, 0..1).unwrap();
             assert_eq!(after.pages[0].tables, before.pages[0].tables);
@@ -1620,12 +1660,28 @@ fn exercise_png_resize(format: DocumentFormat, ext: &str) {
 }
 
 pub(in crate::window) fn on_caption_desktop(test: &'static str, exercise: fn()) {
+    run_caption_desktop(test, exercise, false);
+}
+
+pub(in crate::window) fn on_ignored_caption_desktop(test: &'static str, exercise: fn()) {
+    run_caption_desktop(test, exercise, true);
+}
+
+fn run_caption_desktop(test: &'static str, exercise: fn(), ignored: bool) {
     if std::env::var_os(DESKTOP_TEST_CHILD).is_none() {
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([test, "--test-threads=1", "--nocapture"])
-            .env(DESKTOP_TEST_CHILD, "1")
-            .status().unwrap();
-        assert!(status.success(), "isolated caption test process: {status}");
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child.args([test, "--test-threads=1", "--nocapture"]).env(DESKTOP_TEST_CHILD, "1");
+        if ignored {
+            let output = child.arg("--ignored").output().unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success() && stdout.contains("1 passed"), "{stdout}\n{stderr}");
+            print!("{stdout}");
+            eprint!("{stderr}");
+        } else {
+            let status = child.status().unwrap();
+            assert!(status.success(), "isolated caption test process: {status}");
+        }
         return;
     }
     let _window_class = TEST_WINDOWS.lock().unwrap_or_else(|error| error.into_inner());

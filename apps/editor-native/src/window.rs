@@ -5528,8 +5528,8 @@ impl WindowState {
                 else { "기존 캡션이 있는 그림이나 본문 표의 셀을 선택하세요." });
         };
         let input = if first {
-            crate::story_dialog::edit_single_line(hwnd, "표 캡션 첫 문단 한 글자 바꾸기",
-                "같은 UTF-16 길이의 글자 한 개를 바꿉니다.", &capture.original)
+            crate::story_dialog::edit_single_line(hwnd, "표 캡션 첫 문단 편집",
+                "같은 길이의 글자 하나를 바꾸거나 짧은 영문·숫자 끝에 숫자 하나를 붙입니다.", &capture.original)
         } else { crate::story_dialog::edit_object_caption(hwnd, &capture.original) };
         let edited = match input {
             Ok(Some(edited)) => edited,
@@ -5548,7 +5548,7 @@ impl WindowState {
             }
             Ok(false) => {}
             Err(DocumentError::StaleVersion) => self.set_notice(hwnd, "선택한 개체가 바뀌어 캡션 편집을 적용하지 않았습니다."),
-            Err(_) if first => self.set_notice(hwnd, "표 캡션 첫 문단에 한 글자 변경을 적용할 수 없습니다."),
+            Err(_) if first => self.set_notice(hwnd, "표 캡션 첫 문단의 한 글자 변경을 적용할 수 없습니다."),
             Err(_) => self.set_notice(hwnd, "개체 캡션의 마지막 문단에 변경을 적용할 수 없습니다."),
         }
     }

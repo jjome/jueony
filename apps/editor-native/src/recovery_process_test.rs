@@ -1733,6 +1733,147 @@ const SAVED_HISTORY_PROBE: &str = "window::recovery_process_test::saved_history_
 
 #[cfg(feature = "native-isolated-desktop-tests")]
 #[test]
+fn n018_saved_cell_history_starts_empty_after_cold_restart() {
+    const EXACT: &str = "window::recovery_process_test::n018_saved_cell_history_starts_empty_after_cold_restart";
+    const ROOT: &str = "JUEONY_N018_SYNTHETIC_CELL_HISTORY_ROOT";
+    const ROLE: &str = "JUEONY_N018_SYNTHETIC_CELL_HISTORY_ROLE";
+    if env::var_os(ROOT).is_some() {
+        super::window_tabs_test::on_worker_desktop(EXACT, || {
+            let directory = env::var_os(ROOT).expect("synthetic cell-history root");
+            let root = isolated_child_profile(Path::new(&directory));
+            let writer = match env::var(ROLE).unwrap().as_str() {
+                "writer" => true,
+                "reader" => false,
+                _ => panic!("unknown synthetic role"),
+            };
+            exercise_n018_cell_history(&root, writer);
+        });
+        return;
+    }
+    let scratch = tempfile::Builder::new().prefix(SCRATCH_PREFIX).tempdir().unwrap();
+    let root = scratch.path().canonicalize().unwrap();
+    fs::write(root.join(FIXTURE_MARKER), root.file_name().unwrap().to_str().unwrap()).unwrap();
+    for role in ["writer", "reader"] {
+        let result = Command::new(env::current_exe().unwrap()).args(["--exact", EXACT, "--nocapture"])
+            .env(ROOT, &root).env(ROLE, role).output().unwrap();
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        assert!(result.status.success() && stdout.contains("1 passed"), "{role}: {stdout} {}",
+            String::from_utf8_lossy(&result.stderr));
+    }
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+fn exercise_n018_cell_history(root: &Path, writer: bool) {
+    use super::{MenuCommand, window_tabs_test::{click_owned_table_cell, shortcut}};
+    use jueony_editor_native::{CellParagraph, CellTextRange, DocumentSourceLocation, ReplaceCellText, TextPosition};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_LEFT, VK_RIGHT};
+
+    let pid = root.join("cell-history-writer-pid");
+    if writer {
+        fs::write(&pid, std::process::id().to_string()).unwrap();
+    } else {
+        assert_ne!(fs::read_to_string(&pid).unwrap().parse::<u32>().unwrap(), std::process::id());
+    }
+    crate::profile_directory::MACRO_TEST_PROFILE.set(Some(root.to_owned()));
+    let window = show_test_window();
+    let state = &window.state;
+    state.enable_document_tabs(window.hwnd).unwrap();
+    let mut editor = open();
+    let saved_contents = |editor: &mut jueony_editor_native::Jueony, bytes: &[u8]| {
+        let document = editor.open_document(bytes).unwrap();
+        let owner = Paragraph { section: 0, index: 1 };
+        let table = editor.tables(document, owner).unwrap()[0];
+        assert_eq!(editor.paragraph(document, BODY).unwrap(), "본문");
+        let cell = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+        assert_eq!(editor.cell_paragraph(document, CellParagraph { column: 1, ..cell }).unwrap(), "이웃");
+        (cell, editor.cell_paragraph(document, cell).unwrap().to_owned())
+    };
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let path = root.join(format!("cell-history.{}", extension(format)));
+        if writer {
+            let empty = editor.create_document().unwrap();
+            let body = editor.replace_text(ReplaceText {
+                version: empty, range: TextRange { paragraph: BODY, bytes: 0..0 }, replacement: "본문",
+            }).unwrap();
+            let split = editor.split_paragraph(body, TextPosition { paragraph: BODY, byte: "본문".len() }).unwrap();
+            let mut version = editor.insert_table(split.version, split.caret, 1, 2).unwrap();
+            let table = editor.tables(version, split.caret.paragraph).unwrap()[0];
+            for (column, text) in [(0, "가나"), (1, "이웃")] {
+                version = editor.replace_cell_text(ReplaceCellText {
+                    version,
+                    range: CellTextRange { paragraph: CellParagraph { table, row: 0, column, paragraph: 0 }, bytes: 0..0 },
+                    replacement: text,
+                }).unwrap().version;
+            }
+            fs::write(&path, editor.encode_document(version, format).unwrap()).unwrap();
+        }
+        let baseline = fs::read(&path).unwrap();
+        let (cell, expected) = saved_contents(&mut editor, &baseline);
+        assert_eq!(expected, if writer { "가나" } else { "한나" });
+        state.open_document_path(window.hwnd, path.clone());
+        window.draw_initial_frame().unwrap();
+        let read = || {
+            click_owned_table_cell(&window, cell.table, cell.row, cell.column);
+            let preview = state.preview.borrow();
+            let snapshot = preview.tsf_text_snapshot().unwrap();
+            assert_eq!(snapshot.paragraph, DocumentSourceLocation::Cell(cell));
+            (snapshot.version, snapshot.text.to_owned())
+        };
+        let (before, text) = read();
+        assert_eq!(text, expected);
+        for command in [MenuCommand::Undo, MenuCommand::Redo] {
+            history_command(&window, command);
+            assert_eq!(state.preview.borrow().notice(), Some("이동할 편집 이력이 없습니다."));
+            assert_eq!(read(), (before, expected.clone()));
+        }
+        for _ in 0..2 { shortcut(state, window.hwnd, VK_LEFT.0, false, false); }
+        shortcut(state, window.hwnd, VK_RIGHT.0, false, true);
+        {
+            let preview = state.preview.borrow();
+            let selected = preview.tsf_text_snapshot().unwrap();
+            assert_eq!(selected.paragraph, DocumentSourceLocation::Cell(cell));
+            assert_eq!((selected.anchor, selected.caret), (Some(0), 3));
+            assert_eq!(&selected.text[..selected.caret], &expected[..3]);
+        }
+        let entered = if writer { '한' } else { '새' };
+        let changed = format!("{entered}나");
+        unsafe { SendMessageW(window.hwnd, WM_CHAR, Some(WPARAM(entered as usize)), Some(LPARAM(1))); }
+        let (edited, text) = read();
+        assert_eq!(edited.revision, before.revision + 1);
+        assert_eq!(text, changed);
+        history_command(&window, MenuCommand::Undo);
+        let undone = read();
+        assert_eq!(undone.1, expected);
+        history_command(&window, MenuCommand::Undo);
+        assert_eq!(state.preview.borrow().notice(), Some("이동할 편집 이력이 없습니다."));
+        assert_eq!(read(), undone);
+        history_command(&window, MenuCommand::Redo);
+        let redone = read();
+        assert_eq!(redone.1, changed);
+        history_command(&window, MenuCommand::Redo);
+        assert_eq!(state.preview.borrow().notice(), Some("이동할 편집 이력이 없습니다."));
+        assert_eq!(read(), redone);
+
+        assert_eq!(fs::read(&path).unwrap(), baseline);
+        if writer {
+            history_command(&window, MenuCommand::Save);
+            let saved = fs::read(&path).unwrap();
+            assert_ne!(saved, baseline);
+            assert_eq!(saved_contents(&mut editor, &saved), (cell, changed));
+        } else {
+            let copy = root.join(format!("new-cell-history.{}", extension(format)));
+            state.document_file_session().save(Some(copy.clone())).unwrap();
+            assert_eq!(saved_contents(&mut editor, &fs::read(copy).unwrap()), (cell, changed));
+            assert_eq!(fs::read(path).unwrap(), baseline);
+        }
+        assert!(!state.preview.borrow().has_unsaved_changes());
+    }
+    close_clean_window(&window);
+    crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+#[test]
 fn saved_history_restart_starts_empty_in_both_formats() {
     super::window_tabs_test::on_worker_desktop("saved_history_restart_starts_empty_in_both_formats", || {
         use super::MenuCommand;

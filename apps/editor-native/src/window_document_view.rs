@@ -36,6 +36,7 @@ fn protected_original_error(error: FileError) -> &'static str {
 
 struct ProtectedOriginalAuthorization {
     canonical: PathBuf,
+    policy_directory: Option<PathBuf>,
     workspace: Option<ProtectedOriginalSaveApproval>,
 }
 
@@ -877,23 +878,28 @@ impl DocumentFileSession<'_> {
 
     fn authorize_protected_original(&self, path: &Path) -> std::result::Result<ProtectedOriginalAuthorization, FileError> {
         let canonical = path.canonicalize().map_err(|_| FileError::ExternalChange)?;
-        let workspace = match self.file_policy_directory()? {
-            Some(directory) => WorkspaceStore::open(&directory).map_err(|_| FileError::PermissionDenied)?
+        let policy_directory = self.file_policy_directory()?;
+        let workspace = match policy_directory.as_ref() {
+            Some(directory) => WorkspaceStore::open(directory).map_err(|_| FileError::PermissionDenied)?
                 .prepare_protected_original_save(&canonical)?,
             None => None,
         };
-        Ok(ProtectedOriginalAuthorization { canonical, workspace })
+        Ok(ProtectedOriginalAuthorization { canonical, policy_directory, workspace })
     }
 
     fn write_authorized_protected_original(
         &self, path: &Path, approval: ProtectedOriginalAuthorization,
         write: impl FnOnce() -> std::result::Result<(), FileError>,
     ) -> std::result::Result<(), FileError> {
-        let ProtectedOriginalAuthorization { canonical, workspace } = approval;
+        let ProtectedOriginalAuthorization { canonical, policy_directory, workspace } = approval;
         if path.canonicalize().map_err(|_| FileError::ExternalChange)? != canonical {
             return Err(FileError::ExternalChange);
         }
-        match self.file_policy_directory()? {
+        let current_directory = self.file_policy_directory()?;
+        if current_directory != policy_directory {
+            return Err(FileError::ExternalChange);
+        }
+        match current_directory {
             Some(directory) => WorkspaceStore::open(&directory).map_err(|_| FileError::PermissionDenied)?
                 .commit_protected_original_save(&canonical, workspace, write),
             None if workspace.is_none() => write(),
@@ -1186,6 +1192,41 @@ impl DocumentFileSession<'_> {
         }
     }
 
+}
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn protected_original_approval_rejects_added_or_removed_policy_directory() {
+        window_tabs_test::on_worker_desktop("protected_original_approval_rejects_added_or_removed_policy_directory", || {
+            let scratch = tempfile::tempdir().unwrap();
+            let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+            let policy = profile.with_area(ProfileArea::Workspaces);
+            let source = scratch.path().join("synthetic-source.hwpx");
+            let fixture = b"synthetic scope proof";
+            std::fs::write(&source, fixture).unwrap();
+            let window = Window::create().unwrap();
+            window.state.view_profile.replace(Some(profile));
+            let session = window.state.document_file_session();
+            assert_eq!(session.file_policy_directory().unwrap(), None);
+            let without_policy = session.authorize_protected_original(&source).unwrap();
+            let directory = policy.ensure().unwrap();
+            let rejected = || -> std::result::Result<(), FileError> { panic!("changed policy source must not publish") };
+            assert_eq!(session.write_authorized_protected_original(&source, without_policy, rejected), Err(FileError::ExternalChange));
+
+            let unchanged = session.authorize_protected_original(&source).unwrap();
+            let called = Cell::new(false);
+            session.write_authorized_protected_original(&source, unchanged, || { called.set(true); Ok(()) }).unwrap();
+            assert!(called.get());
+            let with_policy = session.authorize_protected_original(&source).unwrap();
+            std::fs::rename(directory, scratch.path().join("held-workspaces")).unwrap();
+            assert_eq!(session.file_policy_directory().unwrap(), None);
+            assert_eq!(session.write_authorized_protected_original(&source, with_policy, rejected), Err(FileError::ExternalChange));
+            assert_eq!(std::fs::read(source).unwrap(), fixture);
+        });
+    }
 }
 
 impl DocumentViewBinding {

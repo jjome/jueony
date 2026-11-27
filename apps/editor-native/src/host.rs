@@ -861,7 +861,7 @@ impl Host {
 
     #[cfg(windows)]
     pub(crate) fn prepare_plain_rectangle_cut(&self, version: DocumentVersion, owner: BodyObjectAddress)
-        -> Result<rhwp_wrap::PlainRectangleFragment, DocumentError>
+        -> Result<crate::PlainRectangleFragment, DocumentError>
     {
         self.check_document_edit_policy(version)?;
         self.editing.prepare_plain_rectangle_cut(self.current_document(version)?, owner)
@@ -869,7 +869,7 @@ impl Host {
 
     #[cfg(windows)]
     pub(crate) fn remove_plain_rectangle_for_cut(&mut self, version: DocumentVersion, owner: BodyObjectAddress,
-        fragment: &rhwp_wrap::PlainRectangleFragment,
+        fragment: &crate::PlainRectangleFragment,
     ) -> Result<EditReceipt, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.remove_plain_rectangle_for_cut(doc, version, owner, fragment)
@@ -877,7 +877,7 @@ impl Host {
 
     #[cfg(windows)]
     pub(crate) fn extract_plain_rectangle_fragment(&self, version: DocumentVersion, owner: BodyObjectAddress)
-        -> Result<rhwp_wrap::PlainRectangleFragment, DocumentError>
+        -> Result<crate::PlainRectangleFragment, DocumentError>
     {
         self.check_document_edit_policy(version)?;
         self.editing.extract_plain_rectangle_fragment(self.current_document(version)?, owner)
@@ -885,7 +885,7 @@ impl Host {
 
     #[cfg(windows)]
     pub(crate) fn insert_plain_rectangle_fragment(&mut self, version: DocumentVersion, at: TextPosition,
-        fragment: &rhwp_wrap::PlainRectangleFragment,
+        fragment: &crate::PlainRectangleFragment,
     ) -> Result<EditReceipt, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.insert_plain_rectangle_fragment(doc, version, at, fragment)

@@ -2226,7 +2226,7 @@ fn native_g114_plain_rectangle_cut_checks_publication_and_reopens() {
     impl<F: FnMut()> TextClipboard for Publication<F> {
         fn read(&mut self) -> std::result::Result<Option<String>, ClipboardError> { unreachable!() }
         fn write(&mut self, _: &str) -> std::result::Result<(), ClipboardError> { unreachable!() }
-        fn write_rectangle_fragment(&mut self, _: &rhwp_wrap::PlainRectangleFragment)
+        fn write_rectangle_fragment(&mut self, _: &jueony_editor_native::PlainRectangleFragment)
             -> std::result::Result<(), ClipboardError>
         {
             (self.0)();
@@ -2428,7 +2428,7 @@ fn native_g114_plain_rectangle_copies_and_pastes_only_into_hwp() {
             assert_eq!(state.preview.borrow().body_insertion().unwrap(), (before, host.caret));
             let mut tampered = wire.clone();
             tampered.push(b' ');
-            for invalid in [tampered, vec![b' '; rhwp_wrap::PlainRectangleFragment::MAX_WIRE_BYTES + 1]] {
+            for invalid in [tampered, vec![b' '; jueony_editor_native::PlainRectangleFragment::MAX_WIRE_BYTES + 1]] {
                 SYNTHETIC_RECTANGLE_PASTE.set(Some(invalid));
                 paste();
                 assert!(SYNTHETIC_RECTANGLE_PASTE.take().is_none());

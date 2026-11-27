@@ -659,24 +659,24 @@ pub(crate) trait DocumentEngine {
     /// Creates one table and returns its current address, dimensions, and exact width.
     /// On failure the open document retains its original contents.
     fn prepare_plain_rectangle_cut(&self, _: &Self::Document, _: BodyObjectAddress)
-        -> Result<rhwp_wrap::PlainRectangleFragment, DocumentError>
+        -> Result<crate::PlainRectangleFragment, DocumentError>
     {
         Err(DocumentError::Unsupported)
     }
 
-    fn remove_plain_rectangle_for_cut(&self, _: &mut Self::Document, _: BodyObjectAddress, _: &rhwp_wrap::PlainRectangleFragment)
+    fn remove_plain_rectangle_for_cut(&self, _: &mut Self::Document, _: BodyObjectAddress, _: &crate::PlainRectangleFragment)
         -> Result<TextPosition, DocumentError>
     {
         Err(DocumentError::Unsupported)
     }
 
     fn extract_plain_rectangle_fragment(&self, _: &Self::Document, _: BodyObjectAddress)
-        -> Result<rhwp_wrap::PlainRectangleFragment, DocumentError>
+        -> Result<crate::PlainRectangleFragment, DocumentError>
     {
         Err(DocumentError::Unsupported)
     }
 
-    fn insert_plain_rectangle_fragment(&self, _: &mut Self::Document, _: TextPosition, _: &rhwp_wrap::PlainRectangleFragment)
+    fn insert_plain_rectangle_fragment(&self, _: &mut Self::Document, _: TextPosition, _: &crate::PlainRectangleFragment)
         -> Result<(), DocumentError>
     {
         Err(DocumentError::Unsupported)

@@ -846,14 +846,14 @@ impl<E: DocumentEngine> Editing<E> {
 
     #[cfg(windows)]
     pub(crate) fn prepare_plain_rectangle_cut(&self, document: &EngineDocument<E>, owner: BodyObjectAddress)
-        -> Result<rhwp_wrap::PlainRectangleFragment, DocumentError>
+        -> Result<crate::PlainRectangleFragment, DocumentError>
     {
         self.engine.prepare_plain_rectangle_cut(&document.document, owner)
     }
 
     #[cfg(windows)]
     pub(crate) fn remove_plain_rectangle_for_cut(&self, document: &mut EngineDocument<E>,
-        version: DocumentVersion, owner: BodyObjectAddress, fragment: &rhwp_wrap::PlainRectangleFragment,
+        version: DocumentVersion, owner: BodyObjectAddress, fragment: &crate::PlainRectangleFragment,
     ) -> Result<EditReceipt, DocumentError> {
         if version != document.version() { return Err(DocumentError::StaleVersion); }
         let (version, caret) = self.record_change(document, |engine, document| {
@@ -863,13 +863,13 @@ impl<E: DocumentEngine> Editing<E> {
     }
 
     pub(crate) fn extract_plain_rectangle_fragment(&self, document: &EngineDocument<E>, owner: BodyObjectAddress)
-        -> Result<rhwp_wrap::PlainRectangleFragment, DocumentError>
+        -> Result<crate::PlainRectangleFragment, DocumentError>
     {
         self.engine.extract_plain_rectangle_fragment(&document.document, owner)
     }
 
     pub(crate) fn insert_plain_rectangle_fragment(&self, document: &mut EngineDocument<E>,
-        version: DocumentVersion, at: TextPosition, fragment: &rhwp_wrap::PlainRectangleFragment,
+        version: DocumentVersion, at: TextPosition, fragment: &crate::PlainRectangleFragment,
     ) -> Result<EditReceipt, DocumentError> {
         if document.version() != version { return Err(DocumentError::StaleVersion); }
         let (version, ()) = self.record_change(document, |engine, document| {

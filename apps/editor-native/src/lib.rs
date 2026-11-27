@@ -6,7 +6,7 @@ pub use model::{ParagraphStyleBasics, ParagraphTabStop, ParagraphTabs};
 pub use model::{PageNumberLocation, PageNumberPlacement};
 #[path = "adapters/rhwp_wrap.rs"]
 mod adapters;
-pub use adapters::PlainTableFragment;
+pub use adapters::{PlainRectangleFragment, PlainTableFragment};
 pub mod bookmark_editing;
 mod contracts;
 pub mod document_compare;

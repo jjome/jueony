@@ -43,6 +43,22 @@ impl PlainTableFragment {
     }
 }
 
+/// An opaque, validated clipboard fragment for a plain body rectangle.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlainRectangleFragment(rhwp_wrap::PlainRectangleFragment);
+
+impl PlainRectangleFragment {
+    pub const MAX_WIRE_BYTES: usize = rhwp_wrap::PlainRectangleFragment::MAX_WIRE_BYTES;
+
+    pub fn encode_clipboard(&self) -> Result<Vec<u8>, DocumentError> {
+        self.0.encode_clipboard().map_err(edit_error)
+    }
+
+    pub fn decode_clipboard(bytes: &[u8]) -> Result<Self, DocumentError> {
+        rhwp_wrap::PlainRectangleFragment::decode_clipboard(bytes).map(Self).map_err(edit_error)
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct PageHideTarget(rhwp_wrap::PageHideTarget);
 
@@ -1958,28 +1974,28 @@ impl DocumentEngine for RhwpWrap {
     }
 
     fn prepare_plain_rectangle_cut(&self, document: &Document, owner: BodyObjectAddress)
-        -> Result<rhwp_wrap::PlainRectangleFragment, DocumentError>
+        -> Result<PlainRectangleFragment, DocumentError>
     {
-        document.prepare_plain_rectangle_cut(engine_body_object(owner)).map_err(edit_error)
+        document.prepare_plain_rectangle_cut(engine_body_object(owner)).map(PlainRectangleFragment).map_err(edit_error)
     }
 
-    fn remove_plain_rectangle_for_cut(&self, document: &mut Document, owner: BodyObjectAddress, fragment: &rhwp_wrap::PlainRectangleFragment)
+    fn remove_plain_rectangle_for_cut(&self, document: &mut Document, owner: BodyObjectAddress, fragment: &PlainRectangleFragment)
         -> Result<TextPosition, DocumentError>
     {
-        let at = document.remove_plain_rectangle_for_cut(engine_body_object(owner), fragment).map_err(edit_error)?;
+        let at = document.remove_plain_rectangle_for_cut(engine_body_object(owner), &fragment.0).map_err(edit_error)?;
         Ok(TextPosition { paragraph: owner.anchor, byte: at.byte })
     }
 
     fn extract_plain_rectangle_fragment(&self, document: &Document, owner: BodyObjectAddress)
-        -> Result<rhwp_wrap::PlainRectangleFragment, DocumentError>
+        -> Result<PlainRectangleFragment, DocumentError>
     {
-        document.extract_plain_rectangle_fragment(engine_body_object(owner)).map_err(edit_error)
+        document.extract_plain_rectangle_fragment(engine_body_object(owner)).map(PlainRectangleFragment).map_err(edit_error)
     }
 
-    fn insert_plain_rectangle_fragment(&self, document: &mut Document, at: TextPosition, fragment: &rhwp_wrap::PlainRectangleFragment)
+    fn insert_plain_rectangle_fragment(&self, document: &mut Document, at: TextPosition, fragment: &PlainRectangleFragment)
         -> Result<(), DocumentError>
     {
-        document.insert_plain_rectangle_fragment(engine_position(at), fragment).map(|_| ()).map_err(edit_error)
+        document.insert_plain_rectangle_fragment(engine_position(at), &fragment.0).map(|_| ()).map_err(edit_error)
     }
 
     fn extract_plain_table_fragment(&self, document: &Document, table: TableAddress)

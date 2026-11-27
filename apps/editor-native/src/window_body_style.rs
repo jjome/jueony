@@ -1331,6 +1331,7 @@ mod tests {
         thread_local! {
             static ANSWER: std::cell::Cell<(u8, u8, u8, bool)> = const { std::cell::Cell::new((0, 0, 0, false)) };
             static CONFIRMATION: RefCell<String> = const { RefCell::new(String::new()) };
+            static SWITCH_ON_CONFIRM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         }
         unsafe extern "system" fn reply(owner: HWND, _: u32, _: usize, _: u32) {
             let (step, digit, rows, confirm) = ANSWER.get();
@@ -1362,6 +1363,12 @@ mod tests {
                         CONFIRMATION.replace(String::from_utf16_lossy(&units[..count]));
                     }
                     ANSWER.set((3, digit, rows, confirm));
+                    if SWITCH_ON_CONFIRM.replace(false) {
+                        let pointer = unsafe { GetWindowLongPtrW(owner, GWLP_USERDATA) } as *const WindowState;
+                        if let Some(state) = unsafe { pointer.as_ref() } {
+                            state.change_tab_during_test_prompt(owner);
+                        }
+                    }
                     let button = if confirm { IDYES } else { IDNO };
                     unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button.0 as usize)), None); }
                 }
@@ -1506,6 +1513,62 @@ mod tests {
                 std::fs::write(&input, &changed).unwrap();
                 restart("same name and ID with changed definition is rejected", 0);
                 assert_eq!(std::fs::read(&input).unwrap(), changed);
+
+                if format == DocumentFormat::Hwpx {
+                    let first = scratch.path().join("approval-first.hwpx");
+                    let second = scratch.path().join("approval-second.hwpx");
+                    std::fs::write(&first, &bytes).unwrap();
+                    std::fs::write(&second, &changed).unwrap();
+                    let document_store = |path: &std::path::Path| {
+                        jueony_editor_native::view_preferences::ViewPreferencesStore::open_document(
+                            &view_dir, workspace, &path.canonicalize().unwrap(),
+                        ).unwrap()
+                    };
+                    let first_prefs = document_store(&first);
+                    let second_prefs = document_store(&second);
+                    state.enable_document_tabs(hwnd).unwrap();
+                    state.open_document_path(hwnd, first.clone());
+                    let first_tab = state.active_document_tab().unwrap();
+                    let first_version = version();
+                    assert!(state.create_document_tab(hwnd, Some(second.clone())));
+                    let second_tab = state.active_document_tab().unwrap();
+                    let second_version = version();
+                    assert_ne!(first_tab, second_tab);
+                    state.cycle_document_tab(hwnd, true);
+                    assert_eq!(state.active_document_tab(), Some(first_tab));
+
+                    SWITCH_ON_CONFIRM.set(true);
+                    choose(2, 2, true);
+                    let shown = CONFIRMATION.take();
+                    assert!(shown.contains(&first.display().to_string()), "{shown}");
+                    assert!(shown.contains(&format!("[{user}] N013 기업 서식")), "{shown}");
+                    assert_eq!(state.active_document_tab(), Some(second_tab));
+                    assert_eq!(version(), second_version);
+                    assert!(state.preview.borrow().notice().unwrap().contains("변경되었습니다"));
+                    assert!(first_prefs.load_style_shortcuts().unwrap().is_none());
+                    assert!(second_prefs.load_style_shortcuts().unwrap().is_none());
+                    state.cycle_document_tab(hwnd, true);
+                    assert_eq!(state.active_document_tab(), Some(first_tab));
+                    assert_eq!(version(), first_version);
+                    send_command(hwnd, MenuCommand::Undo);
+                    assert_eq!(version(), first_version, "stale approval created history");
+                    state.cycle_document_tab(hwnd, false);
+                    assert_eq!(state.active_document_tab(), Some(second_tab));
+
+                    choose(2, 2, true);
+                    assert!(CONFIRMATION.take().contains(&second.display().to_string()));
+                    assert_eq!(version(), second_version, "number assignment changed the document");
+                    assert!(second_prefs.load_style_shortcuts().unwrap().is_some());
+                    press(2);
+                    assert_eq!(state.preview.borrow().current_body_style_id(), Some(user));
+                    send_command(hwnd, MenuCommand::Undo);
+                    assert_eq!(state.preview.borrow().current_body_style_id(), Some(0));
+                    let undone = version();
+                    send_command(hwnd, MenuCommand::Undo);
+                    assert_eq!(version(), undone, "one shortcut must create one Undo unit");
+                    assert_eq!(std::fs::read(first).unwrap(), bytes);
+                    assert_eq!(std::fs::read(second).unwrap(), changed);
+                }
             }
         });
     }

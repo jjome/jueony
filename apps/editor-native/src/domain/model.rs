@@ -500,6 +500,38 @@ pub struct PageRect {
     pub height: f64,
 }
 
+/// Parity of the displayed page number used by the section's background.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackgroundParity {
+    Even,
+    Odd,
+}
+
+/// Two RGB endpoints and the HWP linear gradient angle in degrees.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PageGradient {
+    pub start: [u8; 3],
+    pub end: [u8; 3],
+    pub angle: u16,
+}
+
+/// Page-local gradient projection with DIP bounds and RGB stops.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PageGradientPaint {
+    pub bounds: PageRect,
+    pub start: (f64, f64),
+    pub end: (f64, f64),
+    pub stops: Vec<(f64, [u8; 3])>,
+}
+
+/// Page-local PNG projection with DIP bounds, clipping, and owned image bytes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PagePngBackground {
+    pub bounds: PageRect,
+    pub clip: PageRect,
+    pub png: Vec<u8>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct PageTextRun {
     pub text: String,

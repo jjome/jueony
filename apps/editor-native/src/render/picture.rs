@@ -60,13 +60,10 @@ impl PictureCache {
         &mut self, target: &ID2D1RenderTarget, page: &Page, viewport: D2D_RECT_F,
         image: Option<&PagePngBackground>,
     ) -> Result<Option<DrawPageBackground>> {
-        let to_rect = |rect: rhwp_wrap::Rect| PageRect {
-            x: rect.x, y: rect.y, width: rect.width, height: rect.height,
-        };
         let pictures = self.prepare_sources(target, page, viewport,
-            image.map(|image| (to_rect(image.bounds), image.png.as_slice(), None)))?;
+            image.map(|image| (image.bounds, image.png.as_slice(), None)))?;
         Ok(image.filter(|_| !pictures.is_empty()).map(|image| DrawPageBackground {
-            clip: document_rect(to_rect(image.clip), page), pictures,
+            clip: document_rect(image.clip, page), pictures,
         }))
     }
 

@@ -365,6 +365,13 @@ pub(crate) fn page_rect(rect: rhwp_wrap::Rect) -> PageRect {
     PageRect { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
 }
 
+fn engine_background_parity(parity: crate::BackgroundParity) -> rhwp_wrap::BackgroundParity {
+    match parity {
+        crate::BackgroundParity::Even => rhwp_wrap::BackgroundParity::Even,
+        crate::BackgroundParity::Odd => rhwp_wrap::BackgroundParity::Odd,
+    }
+}
+
 fn engine_table_date_step(step: crate::model::TableDateStep) -> rhwp_wrap::TableDateStep {
     use crate::model::TableDateStep;
     match step {
@@ -1461,23 +1468,27 @@ impl DocumentEngine for RhwpWrap {
     }
 
     fn section_parity_background(&self, doc: &Document, section: usize, parity: crate::BackgroundParity) -> Result<Option<[u8; 3]>, DocumentError> {
-        doc.section_parity_background(section, parity).map_err(page_setup_error)
+        doc.section_parity_background(section, engine_background_parity(parity)).map_err(page_setup_error)
     }
 
     fn section_page_gradient(&self, doc: &Document, section: usize, parity: Option<crate::BackgroundParity>) -> Result<Option<crate::PageGradient>, DocumentError> {
-        doc.section_page_gradient(section, parity).map_err(page_setup_error)
+        doc.section_page_gradient(section, parity.map(engine_background_parity))
+            .map(|gradient| gradient.map(|rhwp_wrap::PageGradient { start, end, angle }| crate::PageGradient { start, end, angle }))
+            .map_err(page_setup_error)
     }
 
     fn set_section_parity_background(&self, doc: &mut Document, section: usize, parity: crate::BackgroundParity, color: Option<[u8; 3]>) -> Result<bool, DocumentError> {
-        doc.set_section_parity_background(section, parity, color).map_err(page_setup_error)
+        doc.set_section_parity_background(section, engine_background_parity(parity), color).map_err(page_setup_error)
     }
 
     fn set_section_page_gradient(&self, doc: &mut Document, section: usize, parity: Option<crate::BackgroundParity>, gradient: crate::PageGradient) -> Result<bool, DocumentError> {
-        doc.set_section_page_gradient(section, parity, gradient).map_err(page_setup_error)
+        let crate::PageGradient { start, end, angle } = gradient;
+        doc.set_section_page_gradient(section, parity.map(engine_background_parity), rhwp_wrap::PageGradient { start, end, angle })
+            .map_err(page_setup_error)
     }
 
     fn replace_section_page_gradient(&self, doc: &mut Document, section: usize, parity: Option<crate::BackgroundParity>, color: Option<[u8; 3]>) -> Result<bool, DocumentError> {
-        doc.replace_section_page_gradient(section, parity, color).map_err(page_setup_error)
+        doc.replace_section_page_gradient(section, parity.map(engine_background_parity), color).map_err(page_setup_error)
     }
 
     fn section_page_setup(&self, document: &Document, section: usize) -> Result<SectionPageSetup, DocumentError> {
@@ -2544,8 +2555,12 @@ fn pdf_export_error(error: rhwp_wrap::PdfExportError) -> DocumentError {
 
 fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
         let pages = layout.pages.into_iter().map(|page| DocumentPage {
-            gradient_background: page.gradient_background,
-            png_background: page.png_background,
+            gradient_background: page.gradient_background.map(|gradient| crate::PageGradientPaint {
+                bounds: page_rect(gradient.bounds), start: gradient.start, end: gradient.end, stops: gradient.stops,
+            }),
+            png_background: page.png_background.map(|image| crate::PagePngBackground {
+                bounds: page_rect(image.bounds), clip: page_rect(image.clip), png: image.png,
+            }),
             index: page.index, solid_background: page.solid_background.map(|(bounds, color)| (page_rect(bounds), color)),
             cell_backgrounds: page.cell_backgrounds.into_iter().map(|(bounds, color)| (page_rect(bounds), color)).collect(),
             paragraph_backgrounds: page.paragraph_backgrounds.into_iter().map(|(bounds, color)| (page_rect(bounds), color)).collect(),

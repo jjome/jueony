@@ -1,4 +1,4 @@
-use super::{Page, PageRect, document_rect, rgb};
+use super::{Page, document_rect, rgb};
 use jueony_editor_native::PageGradientPaint;
 use windows::Win32::Graphics::Direct2D::{
     Common::{D2D1_GRADIENT_STOP, D2D_RECT_F},
@@ -20,8 +20,7 @@ pub(super) fn prepare(
     let axis = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
         startPoint: point(gradient.start), endPoint: point(gradient.end),
     };
-    let rect = gradient.bounds;
-    let bounds = document_rect(PageRect { x: rect.x, y: rect.y, width: rect.width, height: rect.height }, page);
+    let bounds = document_rect(gradient.bounds, page);
     unsafe {
         let stops = target.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
         let brush = target.CreateLinearGradientBrush(&axis, None, &stops)?;

@@ -118,7 +118,7 @@ pub use rhwp_wrap::ParagraphOutline;
 pub use rhwp_wrap::{BasicNumbering, BasicNumberingPattern};
 pub use model::{PageBorderInclusion, PageBorderPages, SectionPageBorderPolicy};
 
-pub use rhwp_wrap::{BackgroundParity, PageGradient, PageGradientPaint, PagePngBackground};
+pub use model::{BackgroundParity, PageGradient, PageGradientPaint, PagePngBackground};
 pub use contracts::{CellPadding, TableDelimiter, TablePageBreak, TablePagination};
 
 pub use rhwp_wrap::BodyScript;

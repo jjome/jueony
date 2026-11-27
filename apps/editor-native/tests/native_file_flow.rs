@@ -241,6 +241,42 @@ fn saves_reopens_and_guards_the_current_file_in_both_formats() {
 }
 
 #[test]
+fn closed_document_version_cannot_save_after_reopening_the_same_file() {
+    use jueony_editor_native::DocumentFormat;
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut editor = open();
+    for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let source = directory.path().join(format!("source.{extension}"));
+        let copy = directory.path().join(format!("copy.{extension}"));
+        let blank = editor.create_document().unwrap();
+        let created = editor.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph: BODY, bytes: 0..0 }, replacement: "한글 🧩",
+        }).unwrap();
+        editor.save_new_file(created, source.clone()).unwrap();
+        editor.close_document(created).unwrap();
+        let first = editor.open_file(source.clone()).unwrap();
+        editor.close_document(first).unwrap();
+        let current = editor.open_file(source.clone()).unwrap();
+        assert_eq!(first.revision, current.revision);
+        assert_ne!(first.document, current.document);
+        let before = fs::read(&source).unwrap();
+        let closed = Err(FileError::Document(DocumentError::DocumentNotFound));
+        assert_eq!(editor.save_document(first), closed);
+        assert_eq!(editor.save_new_file(first, copy.clone()), closed);
+        assert!(!copy.exists());
+        assert_eq!(fs::read(&source).unwrap(), before);
+
+        let receipt = editor.save_new_file(current, copy.clone()).unwrap();
+        assert_eq!((receipt.version, receipt.format), (current, format));
+        assert_eq!(fs::canonicalize(receipt.path).unwrap(), fs::canonicalize(&copy).unwrap());
+        let reloaded = editor.open_file(copy).unwrap();
+        assert_eq!(editor.paragraph(reloaded, BODY), Ok("한글 🧩"));
+        assert_eq!(fs::read(source).unwrap(), before);
+    }
+}
+
+#[test]
 fn a_file_with_the_wrong_extension_cannot_acquire_a_binding() {
     let folder = tempfile::tempdir().unwrap();
     let mut editor = open();

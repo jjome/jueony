@@ -1,0 +1,17 @@
+# G091 F2 직속 Rectangle의 TSF 소유 경계
+
+기준 `8ffb019a2ff98758034efda1f6038fed2a8eec55`. 56차에서 확인한 F2 완성형 한글 한 글자 경로는 합성 `WM_CHAR`와 기존 Rectangle 편집 포트를 사용한다. 실제 한글 IME의 TSF 조합과 확정 전달은 별도 `NOT_RUN`이다.
+
+## 현재 연결
+
+- [창 키 라우팅](../../../apps/editor-native/src/window.rs)의 `route_tsf_key`는 F2 전환과 Rectangle 모드의 키를 TSF에 넘기지 않는다. F2 진입의 `clear_tsf_viewport`는 geometry만 지운다. [TSF 세션](../../../apps/editor-native/src/tsf.rs)의 HWND 문서 매니저와 `ITextStoreACP` 연결은 유지된다. 이 차이 때문에 키 우회만 풀면 이전 본문·셀 스냅샷의 편집을 받을 수 있다.
+- [Preview](../../../apps/editor-native/src/preview.rs)의 `tsf_text_snapshot`과 `apply_tsf_edit`는 본문 또는 직접 셀만 다룬다. [도메인 위치](../../../apps/editor-native/src/domain/model.rs)의 `DocumentSourceLocation` 및 [텍스트 스토어](../../../apps/editor-native/src/text_store.rs)의 `TextSnapshot`, `LocatedPendingEdit`, `LocatedPreedit`에 Rectangle 소유자나 창 탭이 없다. `take_pending_edit_at`의 버전·위치 확인만으로 Rectangle과 호스트 본문을 구별할 수 없다.
+- G091의 `SelectedTextBoxFrame`과 `story_runs`는 개체·탭·버전 및 실제 그린 UTF-16 구간을 식별한다. 현재 TSF preedit·캐럿 geometry는 `tsf_text_snapshot`과 본문·셀 좌표를 쓰며 G091 증표가 그 경로에 전달되지 않는다. 기존 `insert_at_selected_text_box_start`는 허가된 개체에 대한 문서 편집과 작업공간 쓰기 검사를 제공하므로 다음 단계에서도 재사용할 수 있다.
+
+## 최소 연결에 필요한 계약
+
+1. TSF 내부 편집 대상을 본문·셀과 별도로 직속 Rectangle 문단 0까지 식별한다. F2 진입 때 이전 스토어의 잠금·조합·대기 편집이 끝났음을 확인하고, 현재 탭·개체·버전과 새 그리기 증표를 확보한 후 Rectangle 텍스트와 ACP 0을 게시한다. 모드 종료나 탭 변경에서는 늦게 도착한 Rectangle 편집을 폐기한 다음 본문·셀을 다시 게시한다.
+2. Rectangle preedit와 `GetTextExt`에 소유 렌더 런에서 계산한 위치만 사용한다. 조합 동안 문서는 그대로 두고, 하나의 확정에서 반환된 편집 대상과 새 그리기·보호를 다시 확인한다. 스토어의 공통 문자열 차분은 동일 글자가 반복될 때 실제 입력 시작점을 단독으로 증명하지 못한다. 첫 범위에서는 확정 결과가 원문 앞의 완성형 한글 한 음절 추가와만 일치해야 한다.
+3. 실제 키를 TSF가 소비한 조합과 합성 `WM_CHAR` 경로를 단회 적용 기준으로 연결한다. 확정과 뒤따르는 문자 메시지가 겹쳐도 한 이력만 남아야 한다. Windows 합성 시험은 동일 대상을 게시한 TSF 시작→preedit→종료를 구동하고, 양형식 사본 재열기·한 Undo·본문과 셀 불변·늦은 잠금/탭/리비전/그리기 거절을 검사한다. 실제 한글 IME의 키 소비, 조합 후보 창, 확정 메시지 순서는 별도로 확인한다.
+
+이번 차수에는 위 소유 계약이 없는 상태에서 키 라우팅을 바꾸지 않았다. 소스와 정적 diff만 검사했다. 기존 `g091_drawn_rectangle_committed_hangul_wm_char_roundtrip`은 WM_CHAR 대조군으로 유지한다.

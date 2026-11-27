@@ -1,3 +1,4 @@
+use windows::Win32::UI::Controls::EM_GETSEL;
 use super::*;
 use windows::Win32::UI::WindowsAndMessaging::{
     ES_READONLY, GWL_STYLE, GW_ENABLEDPOPUP, GW_OWNER, GetDlgItem, GetWindow, GetWindowTextW, IDOK,
@@ -5,6 +6,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 thread_local! {
+    static EXPECT_INITIAL: Cell<Option<(u32, u32)>> = const { Cell::new(None) };
     static CANCEL_READ: Cell<bool> = const { Cell::new(false) };
     static OBSERVED: RefCell<Option<(bool, String)>> = const { RefCell::new(None) };
 }
@@ -77,6 +79,13 @@ fn n016_cell_endnote_menu_reads_current_owners_and_rejects_stale_sources() {
                     assert_eq!(OBSERVED.take(), Some((true, "같은미주".into())));
                     assert_eq!(state.preview.borrow().notice(), Some("표 셀 미주 선택 범위를 확인했습니다."));
                     assert_eq!(state.preview.borrow().text_snapshot().unwrap().version, before);
+                    choose(column);
+                    EXPECT_INITIAL.set(Some((0, "같은미주".encode_utf16().count() as u32)));
+                    CANCEL_READ.set(true);
+                    assert_ne!(unsafe { SetTimer(Some(hwnd), 0x417, 30, Some(inspect)) }, 0);
+                    click(*x, *y);
+                    let _ = unsafe { KillTimer(Some(hwnd), 0x417) };
+                    assert_eq!(OBSERVED.take(), Some((true, "같은미주".into())));
                 }
                 choose(0);
                 CANCEL_READ.set(true);
@@ -154,6 +163,21 @@ unsafe extern "system" fn inspect(owner: HWND, _: u32, timer: usize, _: u32) {
     let count = unsafe { GetWindowTextW(edit, &mut text) }.max(0) as usize;
     let read_only = unsafe { GetWindowLongPtrW(edit, GWL_STYLE) } & ES_READONLY as isize != 0;
     unsafe { let _ = SetFocus(Some(edit)); }
+    if let Some(expected) = EXPECT_INITIAL.take() {
+        let (mut lo, mut hi) = (0u32, 0u32);
+        unsafe {
+            SendMessageW(edit, EM_GETSEL, Some(WPARAM((&raw mut lo) as usize)),
+                Some(LPARAM((&raw mut hi) as isize)));
+        }
+        if (lo, hi) != expected {
+            CANCEL_READ.set(false);
+            unsafe {
+                let _ = KillTimer(Some(owner), timer);
+                SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDCANCEL.0 as usize)), None);
+            }
+            return;
+        }
+    }
     crate::story_dialog::restore_reverse_directed_selection(edit, count, 0);
     let cancel = CANCEL_READ.replace(false);
     if !cancel {

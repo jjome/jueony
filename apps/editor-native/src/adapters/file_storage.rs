@@ -511,6 +511,17 @@ impl FileBinding {
         Ok((path, DocumentContentFingerprint::of(&bytes)))
     }
 
+    #[cfg(windows)]
+    pub(crate) fn verified_view_source(&self) -> Result<crate::view_preferences::VerifiedViewSource, FileError> {
+        use crate::view_preferences::{VerifiedViewSource, ViewSourceGeneration};
+
+        // view_source checks a fresh read against both the bound file ID and the bound hash.
+        // The immutable binding supplies the same verified baseline for the generation.
+        let (path, content) = self.view_source()?;
+        let generation = ViewSourceGeneration(self.history_stamp().ok_or(FileError::NoFileBinding)?);
+        Ok(VerifiedViewSource { path, content, generation })
+    }
+
     pub(crate) fn save(&mut self, version: DocumentVersion, bytes: &[u8]) -> Result<SaveReceipt, FileError> {
         #[cfg(all(windows, feature = "native-isolated-desktop-tests"))]
         if let Some(observer) = NEXT_SAVE_FINAL_PROBE.with_borrow_mut(Option::take) {

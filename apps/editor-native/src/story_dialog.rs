@@ -146,14 +146,14 @@ enum SelectionCapture {
 }
 
 pub(crate) fn confirm_cell_endnote_selection(
-    owner: HWND, original: &str,
+    owner: HWND, original: &str, initial: Option<(usize, usize)>,
 ) -> Result<Option<(usize, usize)>, StoryDialogError> {
     if !valid_text(original) {
         return Err(StoryDialogError::InvalidText);
     }
     let (approved, units) = show_native_text(
-        owner, "표 셀 미주 읽기", "읽기 전용 · 확인은 문서를 바꾸지 않습니다.",
-        original, true, Some((0, 0)), SelectionCapture::ConfirmReadOnly, None, false,
+        owner, "표 셀 미주 읽기", "읽기 전용 · 확인하면 선택 범위를 기억합니다.",
+        original, true, Some(initial.unwrap_or((0, 0))), SelectionCapture::ConfirmReadOnly, None, false,
     )?;
     Ok(approved.filter(|text| text == original).and_then(|_| utf16_selection(original, units)))
 }
@@ -565,7 +565,7 @@ fn native_template(
             (u16::MAX, STATIC, [10, 10, 282, 12], 0, label),
             (EDIT, FIELD, [10, 25, 282, 17], WS_TABSTOP.0 | WS_BORDER.0
                 | (ES_READONLY | ES_AUTOHSCROLL | ES_NOHIDESEL) as u32, ""),
-            (APPLY, BUTTON, [150, 48, 72, 16], WS_TABSTOP.0, "범위 확인"),
+            (APPLY, BUTTON, [150, 48, 72, 16], WS_TABSTOP.0, "범위 기억"),
             (CANCEL, BUTTON, [230, 48, 62, 16], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "닫기"),
         ])
     } else if read_only && multiline && tracked {

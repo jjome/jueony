@@ -242,6 +242,14 @@ impl Jueony {
         self.host.view_source(version)
     }
 
+    /// Returns a fresh proof for a bound, unchanged Windows file entry.
+    #[cfg(windows)]
+    pub fn verified_view_source(
+        &self, version: DocumentVersion,
+    ) -> Result<crate::view_preferences::VerifiedViewSource, FileError> {
+        self.host.verified_view_source(version)
+    }
+
     pub fn paragraph(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<&str, DocumentError> {
         self.host.paragraph(version, paragraph)
     }

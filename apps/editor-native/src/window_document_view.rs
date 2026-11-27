@@ -58,6 +58,7 @@ pub(super) struct CellEndnoteReadRequest {
     version: DocumentVersion,
     page: u32,
     workspace_revision: u64,
+    generation: jueony_editor_native::view_preferences::ViewSourceGeneration,
     fingerprint: jueony_editor_native::view_preferences::CellDocumentFingerprint,
 }
 
@@ -495,11 +496,19 @@ impl WindowState {
         if page.index != 0 || page.table_cells.is_empty() {
             return None;
         }
+        if preview.has_unsaved_changes() || preview.file_path() != Some(binding.source.as_path()) {
+            return None;
+        }
+        let source = preview.verified_view_source().ok()?;
+        if source.path != binding.canonical {
+            return None;
+        }
         Some(CellEndnoteReadRequest {
             expected: None,
             tab: self.active_document_tab()?, version: preview.text_snapshot().ok()?.version,
             page: page.index, workspace_revision: workspace.state().revision(),
-            fingerprint: binding.story_fingerprint(preview)?,
+            generation: source.generation,
+            fingerprint: binding.store.cell_fingerprint_for_content(source.content).ok()?,
         })
     }
 
@@ -538,7 +547,13 @@ impl WindowState {
             return self.set_notice(hwnd, "현재 문서에서 표 셀 미주를 하나로 확인할 수 없습니다.");
         };
         self.file_prompt.set(true);
-        let result = crate::story_dialog::confirm_cell_endnote_selection(hwnd, &text);
+        use jueony_editor_native::view_preferences::cell_endnote_selection::CellEndnoteSelection;
+        let source = rhwp_wrap::DirectCellEndnoteText { address, text: &text };
+        let snapshot = self.document_view.borrow().as_ref()
+            .and_then(|binding| binding.store.load_cell_endnote_selection().ok());
+        let initial = snapshot.as_ref().and_then(|snapshot| snapshot.value())
+            .and_then(|saved| saved.restore(request.fingerprint, request.generation, source));
+        let result = crate::story_dialog::confirm_cell_endnote_selection(hwnd, &text, initial);
         self.file_prompt.set(false);
         let _ = unsafe { SetFocus(Some(hwnd)) };
         let range = match result {
@@ -548,16 +563,24 @@ impl WindowState {
         };
         let approved = {
             let preview = self.preview.borrow();
-            let source = rhwp_wrap::DirectCellEndnoteText { address, text: &text };
             source.contains_selection(range.0, range.1)
                 && self.cell_endnote_read_request(&preview).as_ref() == Some(&request)
                 && preview.read_cell_endnote_at(x, y, expected).is_some_and(|(owner, value)| {
                     owner == address && value == text
                 })
         };
-        if approved {
-            self.set_notice(hwnd, "표 셀 미주 선택 범위를 확인했습니다.");
+        if !approved {
+            return;
         }
+        let stored = snapshot.as_ref().zip(CellEndnoteSelection::capture(
+            request.fingerprint, request.generation, source, range,
+        )).is_some_and(|(snapshot, selection)| {
+            self.document_view.borrow().as_ref().is_some_and(|binding| {
+                binding.store.save_cell_endnote_selection(snapshot, selection).is_ok()
+            })
+        });
+        self.set_notice(hwnd, if stored { "표 셀 미주 선택 범위를 확인했습니다." }
+            else { "표 셀 미주 선택 범위를 저장할 수 없습니다." });
     }
 
     pub(super) fn open_body_note_view(&self, version: DocumentVersion, address: BodyNoteAddress) -> Option<OpenBodyNoteView> {

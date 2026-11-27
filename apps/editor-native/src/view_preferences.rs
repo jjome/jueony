@@ -308,6 +308,18 @@ impl From<DocumentScroll> for [f32; 2] {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DocumentContentFingerprint([u8; 32]);
 
+/// Opaque digest of the verified file ID and exact file bytes.
+/// Keep it in scoped records that require physical source continuity.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ViewSourceGeneration(pub(crate) [u8; 32]);
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VerifiedViewSource {
+    pub path: PathBuf,
+    pub content: DocumentContentFingerprint,
+    pub generation: ViewSourceGeneration,
+}
+
 impl DocumentContentFingerprint {
     /// Fingerprint supplied as the SHA-256 digest of the exact document bytes.
     pub fn from_sha256(digest: [u8; 32]) -> Self {
@@ -1266,6 +1278,9 @@ pub mod style_shortcuts;
 
 #[path = "footnote_view.rs"]
 pub mod footnote_view;
+#[path = "cell_endnote_selection.rs"]
+pub mod cell_endnote_selection;
+
 #[path = "input_field_view.rs"]
 pub mod input_field_view;
 

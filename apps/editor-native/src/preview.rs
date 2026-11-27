@@ -5655,6 +5655,10 @@ impl Preview {
         self.active_cell_view().map(|focus| (focus.path.clone(), focus.location, focus.text_anchor))
     }
 
+    pub(crate) fn verified_view_source(&self) -> Result<jueony_editor_native::view_preferences::VerifiedViewSource, FileError> {
+        self.editor.verified_view_source(self.version)
+    }
+
     pub(crate) fn view_source(&self) -> Result<(PathBuf, jueony_editor_native::view_preferences::DocumentContentFingerprint), FileError> {
         self.editor.view_source(self.version)
     }

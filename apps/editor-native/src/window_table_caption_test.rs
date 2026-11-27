@@ -2645,16 +2645,34 @@ fn g091_selected_rectangle_outline_is_scoped_to_focused_canvas_and_tab() {
 #[test]
 fn g091_drawn_rectangle_story_run_utf16_caret_roundtrip() {
     on_caption_desktop("g091_drawn_rectangle_story_run_utf16_caret_roundtrip", || {
-        use crate::render::rectangle_story_probe;
+        use crate::render::{SelectedTextBoxFrame, rectangle_story_probe};
+        use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
 
         for (_, extension, fixture) in text_box_fixtures() {
             let scratch = tempfile::tempdir().unwrap();
-            let source = scratch.path().join(format!("rectangle.{extension}"));
+            let local = scratch.path().join("profile");
+            let root = scratch.path().join("work");
+            std::fs::create_dir(&local).unwrap();
+            std::fs::create_dir(&root).unwrap();
+            let profile = ProfileDirectory::from_local_app_data(&local, ProfileArea::Workspaces)
+                .unwrap().ensure().unwrap();
+            let mut workspaces = WorkspaceStore::open(&profile).unwrap();
+            workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "G091 합성 업무" }).unwrap();
+            let workspace = workspaces.state().active_workspace().unwrap();
+            workspaces.set_work_root(workspace, Some(&root)).unwrap();
+            let policy = WorkspaceMutations::for_workspace(
+                workspaces.state().workspace(workspace).unwrap().work_root().unwrap(), &profile, workspace,
+            ).unwrap();
+            crate::profile_directory::MACRO_TEST_PROFILE.set(Some(local));
+            assert_eq!(ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap(), profile);
+            let source = root.join(format!("rectangle.{extension}"));
             std::fs::write(&source, fixture).unwrap();
             let window = Window::create().unwrap();
             let hwnd = window.hwnd;
+            let state = &window.state;
+            state.enable_document_tabs(hwnd).unwrap();
             unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
-            window.state.open_document_path(hwnd, source.clone());
+            state.open_document_path(hwnd, source.clone());
             let owner = select_text_box_for_view(&window);
             let (run, prefix, local, end, version) = {
                 let preview = window.state.preview.borrow();
@@ -2664,27 +2682,24 @@ fn g091_drawn_rectangle_story_run_utf16_caret_roundtrip() {
                 let page = preview.page().unwrap();
                 let [textbox] = page.text_boxes.as_slice() else { panic!("expected one Rectangle") };
                 assert_eq!(textbox.owner, owner);
-                let bounds = textbox.bounds;
+                let proof = textbox.story_runs.expect("typed direct Rectangle run projection");
                 let mut text = String::new();
                 let mut emoji = None;
-                for (index, run) in page.text.iter().enumerate() {
-                    if run.bounds.x < bounds.x || run.bounds.y < bounds.y
-                        || run.bounds.x >= bounds.x + bounds.width || run.bounds.y >= bounds.y + bounds.height
-                    {
-                        continue;
-                    }
+                for (index, run) in page.text[proof.first..proof.first + proof.count].iter().enumerate() {
                     if let Some(byte) = run.text.find('😀') {
                         let local = u32::try_from(run.text[..byte].encode_utf16().count()).unwrap();
-                        assert!(emoji.replace((index, text.encode_utf16().count() as u32, local)).is_none());
+                        assert!(emoji.replace((proof.first + index, text.encode_utf16().count() as u32, local)).is_none());
                     }
                     text.push_str(&run.text);
                 }
                 assert_eq!(text, capture.original);
+                assert_eq!(proof.utf16_len as usize, text.encode_utf16().count());
                 let (run, prefix, local) = emoji.expect("visible emoji run");
                 (run, prefix, local, local + 2, preview.document_version())
             };
             assert_eq!(unsafe { GetFocus() }, hwnd);
-            rectangle_story_probe::request(run, local..end);
+            let scope = SelectedTextBoxFrame { owner, version, tab: state.active_document_tab() };
+            rectangle_story_probe::request(scope, rectangle_story_probe::frame() + 1, run, local..end);
             window.draw_initial_frame().unwrap();
             let [leading, trailing] = rectangle_story_probe::take().expect("painted emoji caret roundtrip");
             assert_eq!((prefix + leading.utf16, prefix + trailing.utf16), (1, 3));
@@ -2693,9 +2708,117 @@ fn g091_drawn_rectangle_story_run_utf16_caret_roundtrip() {
             let preview = window.state.preview.borrow();
             assert_eq!(preview.document_version(), version);
             assert_eq!(preview.selected_text_box_for_edit().unwrap().owner(), owner);
-            assert_eq!(std::fs::read(source).unwrap(), fixture);
             drop(preview);
+
+            use windows::Win32::UI::Input::KeyboardAndMouse::VK_F2;
+            let key = |key: u16| unsafe {
+                SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(key.into())), Some(LPARAM(1)))
+            };
+            let draw_caret = |expected| {
+                window.draw_initial_frame().unwrap();
+                assert_eq!(rectangle_story_probe::canvas_caret_drawn(), expected);
+            };
+            key(VK_F2.0);
+            draw_caret(true);
+            let character = |value: char| unsafe {
+                SendMessageW(hwnd, WM_CHAR, Some(WPARAM(value as usize)), Some(LPARAM(1)))
+            };
+            character('한');
+            assert_eq!(state.preview.borrow().document_version(), version);
+            key(VK_ESCAPE.0);
+            draw_caret(false);
+            let wrong_owner = BodyObjectAddress { control: owner.control + 1, ..owner };
+            state.rectangle_caret.set(Some(SelectedTextBoxFrame { owner: wrong_owner, ..scope }));
+            draw_caret(false);
+            character('X');
+            assert_eq!(state.preview.borrow().document_version(), version);
+            key(VK_ESCAPE.0);
+            key(VK_F2.0);
+            draw_caret(true);
+
+            let assert_rejected = |scope, frame| {
+                rectangle_story_probe::request(scope, frame, run, local..end);
+                window.draw_initial_frame().unwrap();
+                assert!(rectangle_story_probe::take().is_none());
+            };
+            assert_rejected(scope, rectangle_story_probe::frame());
+            state.preview.borrow_mut().replace_all_search_matches("지", "합성 본문");
+            assert_ne!(state.preview.borrow().document_version(), scope.version);
+            assert_eq!(select_text_box_for_view(&window), owner);
+            assert_rejected(scope, rectangle_story_probe::frame() + 1);
+            assert!(!rectangle_story_probe::canvas_caret_drawn());
+            let revised = state.preview.borrow().document_version();
+            character('X');
+            assert_eq!(state.preview.borrow().document_version(), revised);
+            key(VK_ESCAPE.0);
+            key(VK_F2.0);
+            draw_caret(true);
+            assert!(state.create_document_tab(hwnd, Some(source.clone())));
+            assert_ne!(state.active_document_tab(), scope.tab);
+            assert_eq!(select_text_box_for_view(&window), owner);
+            let wrong_tab = SelectedTextBoxFrame { version: state.preview.borrow().document_version(), ..scope };
+            assert_rejected(wrong_tab, rectangle_story_probe::frame() + 1);
+            let current = SelectedTextBoxFrame { tab: state.active_document_tab(), ..wrong_tab };
+            rectangle_story_probe::request(current, rectangle_story_probe::frame() + 1, run, local..end);
+            window.draw_initial_frame().unwrap();
+            assert!(rectangle_story_probe::take().is_some());
+            assert!(!rectangle_story_probe::canvas_caret_drawn());
+
+            state.rectangle_caret.set(Some(wrong_tab));
+            character('X');
+            assert_eq!(state.preview.borrow().document_version(), current.version);
+            key(VK_ESCAPE.0);
+            key(VK_F2.0);
+            draw_caret(true);
+            policy.protect_directory(&FolderRelativePath::root(), true).unwrap();
+            character('X');
+            {
+                let preview = state.preview.borrow();
+                assert_eq!(preview.document_version(), current.version);
+                assert_eq!(preview.selected_text_box_for_edit().unwrap().original, "가😀다");
+                assert_eq!(preview.notice(), Some("글상자에 문자를 삽입할 수 없습니다."));
+                assert!(!preview.has_unsaved_changes());
+            }
+            assert_eq!(std::fs::read(&source).unwrap(), fixture);
+            key(VK_ESCAPE.0);
+            policy.protect_directory(&FolderRelativePath::root(), false).unwrap();
+            command(hwnd, MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().document_version(), current.version);
+            assert_eq!(select_text_box_for_view(&window), owner);
+            key(VK_F2.0);
+            character('X'); // F2 has invalidated the canvas, but this mode has not painted yet.
+            assert_eq!(state.preview.borrow().document_version(), current.version);
+            draw_caret(true);
+            let service = state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
+            assert!(service.start().unwrap());
+            character('X');
+            assert_eq!(state.preview.borrow().document_version(), current.version);
+            service.end().unwrap();
+            assert!(state.drain_tsf(hwnd, false));
+            draw_caret(true);
+            character('X');
+            character('Y'); // A second character must not fall through after the edit invalidates the mode.
+            assert_eq!(state.preview.borrow().document_version().revision, current.version.revision + 1);
+            assert_eq!(state.preview.borrow().selected_text_box_for_edit().unwrap().original, "X가😀다");
+            key(VK_ESCAPE.0);
+
+            let output = scratch.path().join(format!("inserted.{extension}"));
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let mut editor = jueony_editor_native::open();
+            let baseline = editor.open_document(fixture).unwrap();
+            let reopened = editor.open_document(&std::fs::read(output).unwrap()).unwrap();
+            assert_eq!(editor.body_object_text(reopened, owner, BodyObjectStory::TextBox, 0), Ok("X가😀다"));
+            assert_eq!(editor.paragraph(reopened, owner.anchor), editor.paragraph(baseline, owner.anchor));
+            let table = editor.page_layout(baseline, 0..1).unwrap().pages[0].table_cells[0].table;
+            let caption = editor.body_object_owners(baseline, table.anchor, BodyObjectStory::Caption).unwrap()[0];
+            assert_eq!(editor.body_object_text(reopened, caption, BodyObjectStory::Caption, 1),
+                editor.body_object_text(baseline, caption, BodyObjectStory::Caption, 1));
+            command(hwnd, MenuCommand::Undo);
+            assert_eq!(select_text_box_for_view(&window), owner);
+            assert_eq!(state.preview.borrow().selected_text_box_for_edit().unwrap().original, "가😀다");
+            assert_eq!(std::fs::read(source).unwrap(), fixture);
             drop(window);
+            crate::profile_directory::MACRO_TEST_PROFILE.set(None);
             clear_quit();
         }
     });

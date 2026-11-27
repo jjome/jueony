@@ -50,6 +50,13 @@ pub struct DrawnCaret {
     pub bounds: D2D_RECT_F,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SelectedTextBoxFrame {
+    pub(crate) owner: jueony_editor_native::BodyObjectAddress,
+    pub(crate) version: jueony_editor_native::DocumentVersion,
+    pub(crate) tab: Option<crate::document_tabs::DocumentTabId>,
+}
+
 pub struct Frame<'a> {
     pub view: View,
     pub sheet: Sheet,
@@ -66,7 +73,9 @@ pub struct Frame<'a> {
     pub selected_rectangle_pair: [Option<jueony_editor_native::BodyObjectAddress>; 2],
     pub selected_rectangle_triple: [Option<jueony_editor_native::BodyObjectAddress>; 3],
     pub selected_rectangle: Option<jueony_editor_native::BodyObjectAddress>,
-    pub selected_text_box: Option<jueony_editor_native::BodyObjectAddress>,
+    pub(crate) selected_text_box: Option<SelectedTextBoxFrame>,
+    pub(crate) text_box_caret: Option<SelectedTextBoxFrame>,
+    pub(crate) text_box_caret_painted: Option<&'a std::cell::Cell<bool>>,
 }
 
 pub struct Renderer {
@@ -282,8 +291,18 @@ impl Surface {
             let document_page = frame.document_page.filter(|_| draw_body);
             let selected_text_box = document_page.and_then(|document| {
                 let [item] = document.text_boxes.as_slice() else { return None };
-                (frame.focused && frame.selected_text_box == Some(item.owner) && item.restorable_selection)
+                let selection = frame.selected_text_box?;
+                (frame.focused && selection.owner == item.owner && item.restorable_selection)
                     .then_some(item)
+            });
+            let selected_story = document_page.zip(selected_text_box).and_then(|(document, item)| {
+                let proof = item.story_runs?;
+                let end = proof.first.checked_add(proof.count)?;
+                let runs = document.text.get(proof.first..end)?;
+                (!runs.is_empty()
+                    && document.text[..end].iter().all(|run| !run.text.is_empty())
+                    && runs.iter().map(|run| run.text.encode_utf16().count()).sum::<usize>() == proof.utf16_len as usize)
+                    .then_some(proof)
             });
             let preedit = frame.preedit.filter(|_| draw_body);
             if preedit.is_some() || document_page.is_some_and(|page| !page.text.is_empty()) {
@@ -316,6 +335,7 @@ impl Surface {
                 |document| document.text.iter().filter(|run| !run.text.is_empty())
                     .map(|run| TextSpan::with_formats(formats, run, &page)).collect::<Result<Vec<_>>>(),
             )?;
+            let mut canvas_caret_drawn = false;
             let shadow = D2D_RECT_F {
                 left: paper.left + 3.0,
                 top: paper.top + 4.0,
@@ -482,7 +502,21 @@ impl Surface {
                 }
                 let active = preedit.map(|preedit| preedit.caret)
                     .or_else(|| body_caret.map(|caret| caret.position));
-                if frame.focused {
+                let text_box_caret = frame.text_box_caret
+                    .filter(|request| Some(*request) == frame.selected_text_box)
+                    .zip(selected_story)
+                    .and_then(|(_, story)| {
+                        let span = spans.get(story.first)?;
+                        composition_hit(&span.layout, &paper, span.origin, 0, false).ok().flatten()
+                    })
+                    .filter(|caret| {
+                        caret.left >= paper.left.max(viewport.left) && caret.right <= paper.right.min(viewport.right)
+                            && caret.top >= paper.top.max(viewport.top) && caret.bottom <= paper.bottom.min(viewport.bottom)
+                    });
+                if let Some(bounds) = text_box_caret {
+                    self.target.FillRectangle(&bounds, &self.focus);
+                    canvas_caret_drawn = true;
+                } else if frame.focused && frame.text_box_caret.is_none() {
                     if let Some(caret) = carets.iter().find(|caret| Some(caret.position) == active) {
                         self.target.FillRectangle(&caret.bounds, &self.text);
                     }
@@ -505,12 +539,20 @@ impl Surface {
             let sampled = target_probe.map(|probe| probe.sample(&self.target));
             self.target.SetTransform(&Matrix3x2::identity());
             self.target.EndDraw(None, None)?;
+            if let Some(receipt) = frame.text_box_caret_painted {
+                receipt.set(canvas_caret_drawn);
+            }
             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
             rectangle_story_probe::record_selected_box(selected_text_box.map(|item| item.owner));
             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+            rectangle_story_probe::record_canvas_caret(canvas_caret_drawn);
+            #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
             sampled.transpose()?;
             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
-            rectangle_story_probe::after_draw(&spans, &paper, &viewport, dip_per_pixel, content_left);
+            rectangle_story_probe::after_draw(
+                &spans, &paper, &viewport, dip_per_pixel, content_left,
+                frame.selected_text_box.zip(selected_story),
+            );
             Ok(carets)
         }
     }
@@ -618,11 +660,13 @@ pub(crate) mod rectangle_story_probe {
     use std::{cell::RefCell, ops::Range};
     use windows::core::BOOL;
 
-    type Request = (usize, Range<u32>);
+    type Request = (SelectedTextBoxFrame, u64, usize, Range<u32>);
     thread_local! {
         static REQUEST: RefCell<Option<Request>> = const { RefCell::new(None) };
         static RECEIPT: RefCell<Option<[Hit; 2]>> = const { RefCell::new(None) };
         static SELECTED_BOX: std::cell::Cell<Option<jueony_editor_native::BodyObjectAddress>> = const { std::cell::Cell::new(None) };
+        static FRAME: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+        static CANVAS_CARET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
 
     pub(crate) struct Hit {
@@ -631,8 +675,14 @@ pub(crate) mod rectangle_story_probe {
         pub(crate) caret: D2D_RECT_F,
     }
 
-    pub(crate) fn request(run: usize, cluster: Range<u32>) {
-        REQUEST.replace(Some((run, cluster)));
+    pub(crate) fn frame() -> u64 { FRAME.get() }
+
+    pub(crate) fn record_canvas_caret(drawn: bool) { CANVAS_CARET.set(drawn); }
+
+    pub(crate) fn canvas_caret_drawn() -> bool { CANVAS_CARET.get() }
+
+    pub(crate) fn request(scope: SelectedTextBoxFrame, frame: u64, run: usize, cluster: Range<u32>) {
+        REQUEST.replace(Some((scope, frame, run, cluster)));
         RECEIPT.replace(None);
     }
 
@@ -648,8 +698,17 @@ pub(crate) mod rectangle_story_probe {
 
     pub(super) fn after_draw(
         spans: &[TextSpan], paper: &D2D_RECT_F, viewport: &D2D_RECT_F, dip_per_pixel: f32, content_left: i32,
+        selected: Option<(SelectedTextBoxFrame, rhwp_wrap::TextBoxStoryRuns)>,
     ) {
-        let Some((index, cluster)) = REQUEST.take() else { return };
+        let frame = FRAME.get() + 1;
+        FRAME.set(frame);
+        let Some((scope, expected_frame, index, cluster)) = REQUEST.take() else { return };
+        let Some((selected, proof)) = selected else { return };
+        if frame != expected_frame || selected != scope || index < proof.first
+            || index - proof.first >= proof.count
+        {
+            return;
+        }
         let Some(span) = spans.get(index) else { return };
         let highlights = span.highlight(cluster.clone());
         let [area] = highlights.as_slice() else { return };

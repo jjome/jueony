@@ -540,6 +540,7 @@ pub struct PageTextBox {
     pub restorable_selection: bool,
     pub restorable_second_paragraph: bool,
     pub restorable_middle_paragraph: bool,
+    pub story_runs: Option<rhwp_wrap::TextBoxStoryRuns>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

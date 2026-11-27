@@ -727,6 +727,15 @@ pub struct PageTextBox {
     pub restorable_selection: bool,
     pub restorable_second_paragraph: bool,
     pub restorable_middle_paragraph: bool,
+    pub story_runs: Option<TextBoxStoryRuns>,
+}
+
+/// A contiguous range of page text runs covering the verified one-paragraph story.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextBoxStoryRuns {
+    pub first: usize,
+    pub count: usize,
+    pub utf16_len: u32,
 }
 
 #[derive(Debug, Clone, PartialEq)]

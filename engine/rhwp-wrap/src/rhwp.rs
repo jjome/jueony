@@ -1950,6 +1950,7 @@ fn collect_preview(
     if !node.visible || node.editor_only {
         return;
     }
+    let mut story = None;
     match &node.node_type {
         RenderNodeType::TextRun(run) if include_content && !run.is_vertical && run.rotation == 0.0 => {
             let text = run.display_or_text();
@@ -1984,6 +1985,9 @@ fn collect_preview(
         }
         RenderNodeType::Rectangle(rectangle) if include_content => {
             if let Some(text_box) = hit_clip.and_then(|clip| objects::preview_text_box(core, node, rectangle, clip)) {
+                if text_box.restorable_selection {
+                    story = Some((page.text_boxes.len(), page.text.len()));
+                }
                 page.text_boxes.push(text_box);
             }
         }
@@ -2028,6 +2032,12 @@ fn collect_preview(
     }
     for child in &node.children {
         collect_preview(child, core, page, hit_clip, include_content, picture_budget);
+    }
+    if let Some((item, first)) = story {
+        let textbox = page.text_boxes[item];
+        page.text_boxes[item].story_runs = cell_search_geometry::owned_direct_story_runs(
+            core, node, page.index, textbox, first, &page.text[first..],
+        );
     }
 }
 

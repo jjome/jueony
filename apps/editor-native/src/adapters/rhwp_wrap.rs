@@ -2509,6 +2509,7 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
                 restorable_selection: item.restorable_selection,
                 restorable_second_paragraph: item.restorable_second_paragraph,
                 restorable_middle_paragraph: item.restorable_middle_paragraph,
+                story_runs: item.story_runs,
             }).collect(),
             equations: page.equations.into_iter().map(|equation| crate::model::PageEquation {
                 owner: BodyObjectAddress {

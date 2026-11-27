@@ -203,7 +203,7 @@ pub(super) fn preview_text_box(
     let bounds = intersect_rects(page_rect(node.bbox), clip)?;
     Some(PageTextBox {
         owner: BodyObjectAddress { anchor, control }, bounds,
-        restorable_selection, restorable_second_paragraph, restorable_middle_paragraph,
+        restorable_selection, restorable_second_paragraph, restorable_middle_paragraph, story_runs: None,
     })
 }
 

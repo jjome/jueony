@@ -195,6 +195,62 @@ fn body_run_span(run: &TextRunNode, source: &str, span: Range<usize>) -> Option<
     source.chars().skip(offset).take(count).eq(run.text.chars()).then_some(span)
 }
 
+pub(super) fn owned_direct_story_runs(
+    core: &DocumentCore, rectangle: &RenderNode, page: u32, textbox: crate::PageTextBox,
+    first: usize, projected: &[PageTextRun],
+) -> Option<crate::TextBoxStoryRuns> {
+    use ::rhwp::model::shape::ShapeObject;
+    if projected.is_empty() {
+        return None;
+    }
+    let owner = textbox.owner;
+    let host = body_paragraph(core, owner.anchor)?;
+    let Control::Shape(shape) = host.controls.get(owner.control)? else { return None };
+    let ShapeObject::Rectangle(model) = shape.as_ref() else { return None };
+    let [paragraph] = model.drawing.text_box.as_ref()?.paragraphs.as_slice() else { return None };
+    let source = paragraph.text.as_str();
+    if source.is_empty() {
+        return None;
+    }
+    let count = source.chars().count();
+    let mut next = 0;
+    let fragments = page_fragments(rectangle, page, |run, _| {
+        let context = run.cell_context.as_ref()?;
+        let [entry] = context.path.as_slice() else { return None };
+        if !context.in_textbox || context.parent_para_index != owner.anchor.paragraph
+            || run.section_index != Some(owner.anchor.section) || run.para_index != Some(0)
+            || entry.control_index != owner.control || entry.cell_index != 0 || entry.cell_para_index != 0
+            || entry.text_direction != 0 || run.char_start != Some(next)
+        {
+            return None;
+        }
+        let span = body_run_span(run, source, 0..count)?;
+        next = next.checked_add(run.text.chars().count())?;
+        Some(span)
+    });
+    if next != count || fragments.len() != projected.len() {
+        return None;
+    }
+    for (index, (fragment, run)) in fragments.iter().zip(projected).enumerate() {
+        let bounds = fragment.bounds;
+        // Reconstructing the intersection's width/height subtracts the origin
+        // from a rounded edge. Compare the original edges instead.
+        let outer = textbox.bounds;
+        let (right, bottom) = (bounds.x + bounds.width, bounds.y + bounds.height);
+        let (outer_right, outer_bottom) = (outer.x + outer.width, outer.y + outer.height);
+        if fragment.run != index || bounds != run.bounds || fragment.utf16.start != 0
+            || fragment.utf16.end as usize != run.text.encode_utf16().count()
+            || ![bounds.x, bounds.y, right, bottom, outer.x, outer.y, outer_right, outer_bottom]
+                .into_iter().all(f64::is_finite)
+            || !(outer.x <= bounds.x && bounds.x < right && right <= outer_right
+                && outer.y <= bounds.y && bounds.y < bottom && bottom <= outer_bottom)
+        {
+            return None;
+        }
+    }
+    Some(crate::TextBoxStoryRuns { first, count: projected.len(), utf16_len: source.encode_utf16().count().try_into().ok()? })
+}
+
 fn page_fragments(
     root: &RenderNode, page_index: u32,
     mut scalar_span: impl FnMut(&TextRunNode, bool) -> Option<Range<usize>>,
@@ -239,9 +295,9 @@ fn page_fragments(
 fn g091_direct_rectangle_story_runs_match_owned_canvas_projection() {
     use ::rhwp::model::shape::ShapeObject;
 
-    for bytes in [
-        include_bytes!("../../../../apps/editor-native/tests/fixtures/object-stories.hwp").as_slice(),
-        include_bytes!("../../../../apps/editor-native/tests/fixtures/object-stories.hwpx").as_slice(),
+    for (format, bytes) in [
+        ("HWP", include_bytes!("../../../../apps/editor-native/tests/fixtures/object-stories.hwp").as_slice()),
+        ("HWPX", include_bytes!("../../../../apps/editor-native/tests/fixtures/object-stories.hwpx").as_slice()),
     ] {
         let doc = EngineDocument::open(bytes).unwrap();
         let page = doc.project_page(0, true).unwrap();
@@ -269,6 +325,13 @@ fn g091_direct_rectangle_story_runs_match_owned_canvas_projection() {
         });
         let fragments = runs(owner.control);
         assert!(!fragments.is_empty());
+        let reconstructed_exactly = fragments.iter()
+            .all(|fragment| intersect_rects(fragment.bounds, textbox.bounds) == Some(fragment.bounds));
+        eprintln!("{format}: {} owned run(s), old reconstructed intersection equals original: {reconstructed_exactly}", fragments.len());
+        let proof = textbox.story_runs.unwrap_or_else(|| panic!("{format}: missing complete direct Rectangle story"));
+        assert_eq!(proof.count, fragments.len());
+        assert_eq!(proof.utf16_len as usize, source.encode_utf16().count());
+        assert!(fragments.iter().enumerate().all(|(index, fragment)| fragment.run == proof.first + index));
         let mut displayed = String::new();
         for fragment in fragments {
             let rendered = &page.text[fragment.run];

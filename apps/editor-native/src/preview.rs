@@ -1450,6 +1450,22 @@ impl Preview {
             return Ok(false);
         }
         let (bytes, replacement) = story_difference(&capture.original, edited);
+        self.replace_selected_text_box_text(capture, bytes, replacement)
+    }
+
+    pub(crate) fn insert_at_selected_text_box_start(
+        &mut self, owner: BodyObjectAddress, character: char,
+    ) -> Result<bool, DocumentError> {
+        let capture = self.selected_text_box_for_edit()?;
+        if capture.owner != owner || capture.paragraph != 0 {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.replace_selected_text_box_text(capture, 0..0, character.encode_utf8(&mut [0; 4]))
+    }
+
+    fn replace_selected_text_box_text(
+        &mut self, capture: SelectedCaptionEdit, bytes: Range<usize>, replacement: &str,
+    ) -> Result<bool, DocumentError> {
         let version = self.editor.replace_body_object_text(ReplaceBodyObjectText {
             version: capture.version, owner: capture.owner, story: BodyObjectStory::TextBox,
             paragraph: capture.paragraph, bytes, replacement,

@@ -520,6 +520,8 @@ struct WindowState {
     paint_error: Cell<Option<HRESULT>>,
     user_style_shortcuts: RefCell<Option<jueony_editor_native::user_style_shortcuts::UserStyleShortcuts>>,
     file_prompt: Cell<bool>,
+    rectangle_caret: Cell<Option<crate::render::SelectedTextBoxFrame>>,
+    rectangle_caret_painted: Cell<bool>,
     text_drag: Cell<Option<TextDrag>>,
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     scripted_paste: Cell<Option<&'static str>>,
@@ -720,6 +722,8 @@ impl Window {
             paint_error: Cell::new(None),
             user_style_shortcuts: RefCell::new(None),
             file_prompt: Cell::new(false),
+            rectangle_caret: Cell::new(None),
+            rectangle_caret_painted: Cell::new(false),
             text_drag: Cell::new(None),
             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
             scripted_paste: Cell::new(None),
@@ -838,6 +842,7 @@ unsafe extern "system" fn window_proc(
             invalidate(hwnd);
         }
         WM_KILLFOCUS => {
+            state.rectangle_caret.set(None);
             state.cancel_text_drag(hwnd);
             if let Ok(mut preview) = state.preview.try_borrow_mut() {
                 preview.cancel_pending_input();
@@ -845,11 +850,15 @@ unsafe extern "system" fn window_proc(
             invalidate(hwnd);
         }
         WM_ERASEBKGND => return LRESULT(1),
-        WM_LBUTTONDOWN if state.begin_text_drag(hwnd, wparam, lparam) => (),
+        WM_LBUTTONDOWN if {
+            if state.rectangle_caret.take().is_some() { invalidate(hwnd); }
+            state.begin_text_drag(hwnd, wparam, lparam)
+        } => (),
         WM_MOUSEMOVE if wparam.0 & MK_LBUTTON != 0 && state.extend_text_drag(hwnd, lparam) => (),
         WM_LBUTTONUP if state.extend_text_drag(hwnd, lparam) => state.cancel_text_drag(hwnd),
         WM_CAPTURECHANGED => state.text_drag.set(None),
         WM_CANCELMODE => {
+            if state.rectangle_caret.take().is_some() { invalidate(hwnd); }
             state.cancel_text_drag(hwnd);
             return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
         }
@@ -869,6 +878,10 @@ unsafe extern "system" fn window_proc(
             state.layout_chat_pane(hwnd);
         }
         WM_MOUSEWHEEL => state.wheel(hwnd, wparam),
+        WM_KEYDOWN if state.rectangle_caret_key(hwnd, wparam, lparam) => (),
+        WM_CHAR if state.rectangle_caret.get().is_some() => state.rectangle_caret_character(hwnd, wparam, lparam),
+        windows::Win32::UI::WindowsAndMessaging::WM_SYSKEYDOWN if state.rectangle_caret.get().is_some() =>
+            return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
         WM_KEYDOWN if state.read_only_section_key(hwnd, wparam, lparam) => (),
         windows::Win32::UI::WindowsAndMessaging::WM_SYSKEYDOWN
             if state.preview.try_borrow().is_ok_and(|preview| preview.has_read_only_body_span())
@@ -3770,7 +3783,8 @@ impl WindowState {
     }
 
     fn route_object_properties_key(&self, hwnd: HWND, message: &MSG) -> bool {
-        if message.hwnd != hwnd || message.message != WM_KEYDOWN || message.wParam.0 != usize::from(VK_P.0)
+        if self.rectangle_caret.get().is_some()
+            || message.hwnd != hwnd || message.message != WM_KEYDOWN || message.wParam.0 != usize::from(VK_P.0)
             || pressed(VK_CONTROL.0) || pressed(VK_SHIFT.0)
             || message.lParam.0 & (1 << 29) != 0 || self.file_prompt.get() || self.tsf_is_composing()
             || unsafe { GetFocus() } != hwnd
@@ -3802,6 +3816,12 @@ impl WindowState {
     }
 
     fn route_tsf_key(&self, message: &MSG) -> bool {
+        if self.rectangle_caret.get().is_some() || (message.message == WM_KEYDOWN
+            && message.wParam.0 as u16 == windows::Win32::UI::Input::KeyboardAndMouse::VK_F2.0
+            && self.rectangle_caret_target(message.hwnd).is_some())
+        {
+            return false;
+        }
         if self.preview.try_borrow().is_ok_and(|preview| preview.has_read_only_body_span()) {
             return false;
         }
@@ -4073,6 +4093,7 @@ impl WindowState {
     }
 
     fn paint(&self, hwnd: HWND) {
+        self.rectangle_caret_painted.set(false);
         let mut paint = PAINTSTRUCT::default();
         unsafe { BeginPaint(hwnd, &mut paint) };
         if let (Some(surface), Some(size)) = (client_size(hwnd), self.document_client_size(hwnd)) {
@@ -4117,11 +4138,22 @@ impl WindowState {
                     Some(notice) => format!("{label} · {notice}"),
                     None => label.to_owned(),
                 });
+                let selected_text_box = (focused && !composing && !self.file_prompt.get())
+                    .then(|| preview.visible_selected_text_box()).flatten().map(|owner| crate::render::SelectedTextBoxFrame {
+                        owner,
+                        version: preview.document_version(),
+                        tab: self.active_document_tab(),
+                    });
+                let text_box_caret = self.rectangle_caret.get().filter(|scope| Some(*scope) == selected_text_box);
                 let frame = Frame {
                     view: self.view.get(),
                     sheet: preview.sheet(),
                     document_page: preview.page(),
-                    notice: protected_notice.as_deref().or_else(|| preview.notice()),
+                    notice: if text_box_caret.is_some() {
+                        Some("글상자 시작에 영문 또는 숫자 한 자 입력 · Esc로 종료")
+                    } else {
+                        protected_notice.as_deref().or_else(|| preview.notice())
+                    },
                     focused,
                     caret,
                     anchor,
@@ -4137,14 +4169,15 @@ impl WindowState {
                     selected_rectangle_pair: preview.rectangle_pair_highlights(),
                     selected_rectangle_triple: preview.rectangle_triple_highlights(),
                     selected_rectangle: self.visible_selected_rectangle(hwnd, &preview).map(|rectangle| rectangle.owner),
-                    selected_text_box: (focused && !composing && !self.file_prompt.get())
-                        .then(|| preview.visible_selected_text_box()).flatten(),
+                    selected_text_box,
+                    text_box_caret,
+                    text_box_caret_painted: Some(&self.rectangle_caret_painted),
                 };
                 match renderer.draw_in_viewport(hwnd, surface, dpi, &frame, self.tab_height.get(), self.document_client_left(hwnd), size.width) {
                     Ok(carets) => {
                         self.first_frame.set(true);
                         self.paint_error.set(None);
-                        if cell_view || picture.is_some() || picture_pair.is_some() {
+                        if self.rectangle_caret.get().is_some() || cell_view || picture.is_some() || picture_pair.is_some() {
                             self.clear_tsf_viewport();
                         } else {
                             self.publish_tsf_viewport(hwnd, size, dpi, carets);
@@ -4322,6 +4355,77 @@ impl WindowState {
             self.key(hwnd, input, flags);
         }
         true
+    }
+
+    fn rectangle_caret_target(&self, hwnd: HWND) -> Option<crate::render::SelectedTextBoxFrame> {
+        if unsafe { GetFocus() } != hwnd || self.file_prompt.get()
+            || !self.tsf.try_borrow().is_ok_and(|tsf| {
+                tsf.as_ref().is_none_or(|session| !session.is_composing()
+                    && !session.lock_is_active() && session.document_change_ready())
+            })
+        {
+            return None;
+        }
+        let preview = self.preview.try_borrow().ok()?;
+        let owner = preview.visible_selected_text_box()?;
+        let [item] = preview.page()?.text_boxes.as_slice() else { return None };
+        if item.owner != owner || !item.restorable_selection || item.story_runs.is_none() {
+            return None;
+        }
+        Some(crate::render::SelectedTextBoxFrame {
+            owner, version: preview.document_version(), tab: self.active_document_tab(),
+        })
+    }
+
+    fn rectangle_caret_key(&self, hwnd: HWND, input: WPARAM, flags: LPARAM) -> bool {
+        use windows::Win32::UI::Input::KeyboardAndMouse::VK_F2;
+        let key = input.0 as u16;
+        if self.rectangle_caret.get().is_some() {
+            if key == VK_ESCAPE.0 {
+                self.rectangle_caret.set(None);
+                invalidate(hwnd);
+            }
+            return true;
+        }
+        if key != VK_F2.0 || pressed(VK_CONTROL.0) || pressed(VK_SHIFT.0) {
+            return false;
+        }
+        let Some(target) = self.rectangle_caret_target(hwnd) else { return false };
+        if flags.0 & PREVIOUS_KEY_STATE == 0 {
+            self.rectangle_caret_painted.set(false);
+            self.rectangle_caret.set(Some(target));
+            self.clear_tsf_viewport();
+            invalidate(hwnd);
+        }
+        true
+    }
+
+    fn rectangle_caret_character(&self, hwnd: HWND, input: WPARAM, flags: LPARAM) {
+        let Some(scope) = self.rectangle_caret.get() else { return };
+        let Some(character) = u8::try_from(input.0).ok().map(char::from).filter(char::is_ascii_alphanumeric)
+            else { return };
+        if flags.0 & PREVIOUS_KEY_STATE != 0 || flags.0 & 0xffff != 1
+            || self.rectangle_caret_target(hwnd) != Some(scope) || !self.rectangle_caret_painted.get()
+        {
+            return;
+        }
+        // Require a fresh successful paint for the same scope before mutating the story.
+        self.rectangle_caret_painted.set(false);
+        invalidate(hwnd);
+        let _ = unsafe { UpdateWindow(hwnd) };
+        if !self.rectangle_caret_painted.replace(false) || self.rectangle_caret.get() != Some(scope)
+            || self.rectangle_caret_target(hwnd) != Some(scope)
+        {
+            return;
+        }
+        let result = self.preview.borrow_mut().insert_at_selected_text_box_start(scope.owner, character);
+        match result {
+            Ok(true) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) | Err(_) => self.set_notice(hwnd, "글상자에 문자를 삽입할 수 없습니다."),
+        }
     }
 
     fn key(&self, hwnd: HWND, input: WPARAM, state: LPARAM) -> bool {

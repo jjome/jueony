@@ -25,6 +25,9 @@ use super::{
 
 const TEST_NAME: &str = "window::recovery_process_test::forced_editor_exit_restores_both_native_formats";
 #[cfg(feature = "native-isolated-desktop-tests")]
+#[path = "recovery_merged_table_test.rs"]
+mod recovery_merged_table_test;
+#[cfg(feature = "native-isolated-desktop-tests")]
 const MIXED_TEST_NAME: &str = "window::recovery_process_test::g035_mixed_drafts_reopen_in_the_owner_workspace";
 const ROOT_ENV: &str = "JUEONY_RECOVERY_PROCESS_TEST_ROOT";
 const ROLE_ENV: &str = "JUEONY_RECOVERY_PROCESS_TEST_ROLE";
@@ -1563,8 +1566,12 @@ struct TestChild(Child);
 
 impl TestChild {
     fn start(root: &Path, format: DocumentFormat, role: &str, desktop: &str) -> Self {
+        Self::start_for(TEST_NAME, root, format, role, desktop)
+    }
+
+    fn start_for(test: &str, root: &Path, format: DocumentFormat, role: &str, desktop: &str) -> Self {
         Self(Command::new(env::current_exe().unwrap())
-            .args(["--exact", TEST_NAME, "--ignored", "--nocapture"])
+            .args(["--exact", test, "--ignored", "--nocapture"])
             .env(ROOT_ENV, root)
             .env(FORMAT_ENV, extension(format))
             .env(ROLE_ENV, role)

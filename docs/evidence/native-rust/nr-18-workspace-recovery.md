@@ -17,3 +17,15 @@
 ```powershell
 & $isolatedExe --exact window::recovery_process_test::g035_mixed_drafts_reopen_in_the_owner_workspace --ignored --test-threads=1 --nocapture
 ```
+
+## 실제 셀 병합을 포함한 강제 종료 복구
+
+기준 `12631952cdd8950413edb4086c9280f3d76243c0`. 기존 시작 복구 증거는 본문 또는 글상자에 대한 것이다. 기존 수동 메뉴와 승인형 사각 병합은 최종적으로 같은 편집기의 셀 구조 변경을 사용한다. 이번 표적은 외부 호출 없이 기존 양형식 표 시료와 실제 수동 병합 메뉴로 위쪽 두 셀을 병합한다. 작성 자식의 dirty 상태와 병합 셀 선택을 확인하고 실제 업무 복구 타이머의 게시 신호 이후 해당 자식만 강제 종료한다.
+
+새 이웃 업무 프로세스는 초안을 열 수 없어야 하고, 소유 업무 프로세스는 실제 시작 모달로 초안을 열어 dirty, 원본 파일 연결 없음, 같은 파일 형식 및 병합 셀과 아래쪽 두 셀을 대조한다. 병합 셀을 다시 클릭할 수 있고 원본을 새 탭에 열면 독립된 깨끗한 2×2로 남는다. 부모는 두 새 프로세스 후 원본과 업무 체크포인트 바이트를 검사한다.
+
+현재 복구 스냅샷은 표 셀 선택 토큰을 보관하지 않는다. 이 표적은 새 프로세스에서 이전 선택이 자동으로 붙지 않고 병합 셀을 정확히 다시 선택할 수 있는 경계까지 다룬다. 선택 자동 복원은 미구현이며 별도 저장 계약이 필요하다. `git diff --check`까지 수행했고 새 Win32 링크와 실행은 통합 슬롯에 남았다.
+
+```powershell
+& $isolatedExe --exact window::recovery_process_test::recovery_merged_table_test::g035_merged_table_recovers_after_forced_exit --ignored --test-threads=1 --nocapture
+```

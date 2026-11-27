@@ -97,12 +97,8 @@ impl Host {
     #[cfg(windows)]
     pub(crate) fn paragraph_style_owners(
         &self, version: DocumentVersion, id: u8,
-    ) -> Result<rhwp_wrap::ParagraphStyleOwners, DocumentError> {
-        self.current_document(version)?.engine_document().paragraph_style_owners(id)
-            .map_err(|error| match error {
-                rhwp_wrap::EditDocumentError::InvalidRange => DocumentError::InvalidRange,
-                _ => DocumentError::Unsupported,
-            })
+    ) -> Result<crate::ParagraphStyleOwners, DocumentError> {
+        crate::adapters::RhwpWrap::paragraph_style_owners(self.current_document(version)?.engine_document(), id)
     }
     #[cfg(windows)]
     pub(crate) fn paragraph_style_shape_ids(&self, version: DocumentVersion, style: u8) -> Result<(u16, u16), DocumentError> {

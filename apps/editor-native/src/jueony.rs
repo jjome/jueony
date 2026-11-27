@@ -361,7 +361,7 @@ impl Jueony {
     #[cfg(windows)]
     pub fn paragraph_style_owners(
         &self, version: DocumentVersion, id: u8,
-    ) -> Result<rhwp_wrap::ParagraphStyleOwners, DocumentError> {
+    ) -> Result<crate::ParagraphStyleOwners, DocumentError> {
         self.host.paragraph_style_owners(version, id)
     }
 

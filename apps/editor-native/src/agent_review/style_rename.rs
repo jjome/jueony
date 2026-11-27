@@ -1,6 +1,5 @@
 use super::*;
-use jueony_editor_native::Paragraph;
-use rhwp_wrap::ParagraphStyleOwners;
+use jueony_editor_native::{Paragraph, ParagraphStyleOwners};
 use crate::document_tabs::DocumentTabId;
 
 pub(crate) struct RenameReview {
@@ -50,7 +49,7 @@ impl RenameReview {
             return Err(AgentEditError::InvalidReplacement);
         }
         let old = &styles.iter().find(|(key, _)| *key == id).ok_or(AgentEditError::OutsideScope)?.1;
-        let body = owners.body.iter().map(|at| format!("구역 {} 문단 {}", at.section + 1, at.paragraph + 1))
+        let body = owners.body.iter().map(|at| format!("구역 {} 문단 {}", at.section + 1, at.index + 1))
             .collect::<Vec<_>>().join(", ");
         let links = owners.next_style_sources.iter().map(u8::to_string).collect::<Vec<_>>().join(", ");
         let scope = format!("스타일 ID {id}\n본문: {body}\n다음 스타일 링크의 원본 ID: {links}");

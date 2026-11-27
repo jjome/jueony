@@ -129,6 +129,17 @@ impl RhwpWrap {
         })
     }
 
+    pub(crate) fn paragraph_style_owners(document: &Document, id: u8) -> Result<crate::ParagraphStyleOwners, DocumentError> {
+        let owners = document.paragraph_style_owners(id).map_err(|error| match error {
+            EditDocumentError::InvalidRange => DocumentError::InvalidRange,
+            _ => DocumentError::Unsupported,
+        })?;
+        Ok(crate::ParagraphStyleOwners {
+            body: owners.body.into_iter().map(app_paragraph).collect(),
+            next_style_sources: owners.next_style_sources,
+        })
+    }
+
     pub(crate) fn match_paragraph_style_basics(
         document: &Document, expected: &crate::ParagraphStyleBasics, fonts: [&str; 7],
     ) -> Result<(), DocumentError> {

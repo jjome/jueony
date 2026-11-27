@@ -25,6 +25,13 @@ pub struct ParagraphStyleBasics {
     pub alignment: &'static str,
 }
 
+/// Body paragraphs and next-style declarations that refer to a paragraph style.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParagraphStyleOwners {
+    pub body: Vec<Paragraph>,
+    pub next_style_sources: Vec<u8>,
+}
+
 /// Supported positions for centered decimal page numbers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PageNumberLocation {

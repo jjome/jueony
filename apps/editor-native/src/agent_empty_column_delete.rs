@@ -90,6 +90,19 @@ pub(super) fn assert_hwp_reverse_trial(
     assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
     let before = editor.page_layout(version, 0..1).unwrap();
     let before_bytes = editor.encode_document(version, selection.format).unwrap();
+    let (blocked_review, _) = EmptyColumnDeleteReview::prepare(editor, selection).unwrap();
+    let (stale_review, _) = EmptyColumnDeleteReview::prepare(editor, selection).unwrap();
+    let original_permissions = std::fs::metadata(&source.path).unwrap().permissions();
+    let mut readonly = original_permissions.clone();
+    readonly.set_readonly(true);
+    std::fs::set_permissions(&source.path, readonly).unwrap();
+    let blocked = blocked_review.apply_approved(editor, selection);
+    std::fs::set_permissions(&source.path, original_permissions).unwrap();
+    assert_eq!(blocked, Err(AgentEditError::ProtectedRange));
+    assert_eq!(editor.page_layout(version, 0..1).unwrap(), before);
+    assert_eq!(editor.encode_document(version, selection.format).unwrap(), before_bytes);
+    assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+
     let deleted = review.apply_approved(editor, selection).unwrap();
     assert_eq!(deleted.revision, version.revision + 1);
     assert_eq!(&editor.page_layout(deleted, 0..1).unwrap(), expected);
@@ -105,5 +118,15 @@ pub(super) fn assert_hwp_reverse_trial(
     assert_eq!(editor.page_layout(undone, 0..1).unwrap(), before);
     assert_eq!(editor.encode_document(undone, selection.format).unwrap(), before_bytes);
     assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+    assert_eq!(
+        stale_review.apply_approved(editor, Selection { version: undone, ..selection }),
+        Err(AgentEditError::ChangedContext),
+    );
+    assert_eq!(editor.page_layout(undone, 0..1).unwrap(), before);
+    assert_eq!(editor.encode_document(undone, selection.format).unwrap(), before_bytes);
+    assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+    let redone = editor.redo(undone).unwrap();
+    assert_eq!(&editor.page_layout(redone, 0..1).unwrap(), expected);
+    assert_eq!(editor.encode_document(redone, selection.format).unwrap(), bytes);
     assert_eq!(std::fs::read(source.path).unwrap(), original);
 }

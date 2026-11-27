@@ -1509,7 +1509,8 @@ impl WindowState {
         });
         use jueony_editor_native::workspaces::ActivityEditOutcome;
         let outcome = match &application {
-            ReviewApplication::Changed | ReviewApplication::ChangedWithHistoryError => Some(ActivityEditOutcome::Applied),
+            ReviewApplication::Changed | ReviewApplication::ChangedWithHistoryError
+            | ReviewApplication::ChangedWithUnverifiedReadRange { .. } => Some(ActivityEditOutcome::Applied),
             ReviewApplication::Unchanged => Some(ActivityEditOutcome::NotApplied),
             ReviewApplication::Notice(_) => Some(ActivityEditOutcome::Failed),
             ReviewApplication::Ignored => None,
@@ -1518,13 +1519,21 @@ impl WindowState {
             ReviewApplication::Ignored => {}
             ReviewApplication::Unchanged => self.set_notice(hwnd, "변경 전과 변경 후가 같습니다."),
             ReviewApplication::Notice(message) => self.set_notice(hwnd, message),
-            changed @ (ReviewApplication::Changed | ReviewApplication::ChangedWithHistoryError) => {
+            changed @ (ReviewApplication::Changed | ReviewApplication::ChangedWithHistoryError
+                | ReviewApplication::ChangedWithUnverifiedReadRange { .. }) => {
                 let visible = {
                     let mut preview = self.preview.borrow_mut();
                     self.sync_active_tsf(&mut preview);
                     preview.page().is_some()
                 };
-                if matches!(changed, ReviewApplication::ChangedWithHistoryError) {
+                if let ReviewApplication::ChangedWithUnverifiedReadRange { history_failed } = changed {
+                    let notice = if history_failed {
+                        "AI 제안을 적용했지만 변경 결과를 확인하지 못했고 업무 문서 이력도 기록하지 못했습니다."
+                    } else {
+                        "AI 제안을 적용했지만 변경 결과를 확인하지 못했습니다."
+                    };
+                    self.set_notice(hwnd, notice);
+                } else if matches!(changed, ReviewApplication::ChangedWithHistoryError) {
                     self.set_notice(hwnd, "AI 제안을 적용했지만 업무 문서 이력을 기록하지 못했습니다.");
                 } else if visible {
                     let notice = self.model_session.read_range_receipt.borrow()

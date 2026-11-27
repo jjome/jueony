@@ -7,6 +7,12 @@ use crate::agent_review::{
 use crate::model_session::{ModelSession, PendingDocumentEdit, ReadRangeReceipt, ReadRangeStamp};
 use crate::preview::Preview;
 
+#[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+thread_local! {
+    pub(crate) static UNREADABLE_APPLIED_RANGE_REVIEW: std::cell::Cell<Option<usize>> =
+        const { std::cell::Cell::new(None) };
+}
+
 #[cfg(test)]
 #[path = "agent_edit_controller_paragraph_tabs_test.rs"]
 mod paragraph_tabs_tests;
@@ -26,6 +32,7 @@ pub(crate) enum ReviewApplication {
     Ignored,
     Changed,
     ChangedWithHistoryError,
+    ChangedWithUnverifiedReadRange { history_failed: bool },
     Notice(String),
 }
 
@@ -670,6 +677,7 @@ impl ModelSession {
             // The edit transaction still validates the approval and acquires its workspace lock.
             Some(Err(error)) => Err(error),
         };
+        let mut unverified_read_range = false;
         let result = match review {
             PendingDocumentEdit::ReplaceBody(review) if !review.matches_citation_tab(tab) =>
                 Err("인용으로 바꿀 문서 탭이 변경되었습니다.".into()),
@@ -683,13 +691,23 @@ impl ModelSession {
                     preview.apply_agent_tool_review(review).map_err(|error| error.to_string()).map(|changed| {
                         if let Some((range, before_stamp, replacement)) = approved.filter(|_| changed) {
                             let applied = preview.document_version();
-                            if let Some(applied_stamp) = preview.applied_read_range_text(&range, replacement.bytes)
+                            let actual = preview.applied_read_range_text(&range, replacement.bytes);
+                            #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+                            let actual = if UNREADABLE_APPLIED_RANGE_REVIEW.get() == Some(id) {
+                                UNREADABLE_APPLIED_RANGE_REVIEW.set(None);
+                                None
+                            } else {
+                                actual
+                            };
+                            if let Some(applied_stamp) = actual
                                 .map(ReadRangeStamp::from_text).filter(|actual| *actual == replacement)
                             {
                                 self.read_range_receipt.replace(Some(ReadRangeReceipt {
                                     review_id: id, original: before, applied, range,
                                     before: before_stamp, after: applied_stamp,
                                 }));
+                            } else {
+                                unverified_read_range = true;
                             }
                         }
                         changed
@@ -862,7 +880,13 @@ impl ModelSession {
                     Ok(None) => false,
                     Err(_) => true,
                 };
-                if history_failed { ReviewApplication::ChangedWithHistoryError } else { ReviewApplication::Changed }
+                if unverified_read_range {
+                    ReviewApplication::ChangedWithUnverifiedReadRange { history_failed }
+                } else if history_failed {
+                    ReviewApplication::ChangedWithHistoryError
+                } else {
+                    ReviewApplication::Changed
+                }
             }
             Ok(false) => ReviewApplication::Unchanged,
             Err(error) => ReviewApplication::Notice(error),

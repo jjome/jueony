@@ -100,7 +100,14 @@ mod stored_sum_probe {
         stored_sum_witness(true, Some(std::path::Path::new(&folder)));
     }
 
-    // The fixture's raw CFB oracle below deliberately recognizes only 3 -> 9.
+    fn single_digit(text: &str) -> Option<u8> {
+        match text.as_bytes() {
+            [digit] if digit.is_ascii_digit() => Some(*digit),
+            _ => None,
+        }
+    }
+
+    // Test-only oracle for the same one-digit direct-SUM record shape.
     fn candidate_from_stored_hwp(original: &[u8]) -> Option<Vec<u8>> {
         let mut document = EngineDocument::open(original).ok()?;
         if document.opened_format != Some(DocumentFormat::Hwp) || document.core.page_count() != 1 {
@@ -119,16 +126,20 @@ mod stored_sum_probe {
             return None;
         }
         let (index, field, displayed) = document.stored_formula_field(target)?;
-        let (command, sum) = ("=SUM(A1:A2)??%.0f;;3", "=SUM(A1:A2)");
-        if displayed != "3" || field.command != command || document.stored_table_formula(target) != Some(sum)
+        let (sum, precision) = ("=SUM(A1:A2)", "%.0f");
+        let old = single_digit(displayed)?;
+        let command = format!("{sum}??{precision};;{displayed}");
+        if field.command != command || document.stored_table_formula(target) != Some(sum)
             || document.encode(DocumentFormat::Hwp).ok()? != original
         {
             return None;
         }
         let id = field.field_id;
-        let preview = document.core.preview_table_formula_field(0, 0, table.control, index, id, command, sum, "%.0f").ok()?;
+        let preview = document.core.preview_table_formula_field(0, 0, table.control, index, id, &command, sum, precision).ok()?;
         let preview: serde_json::Value = serde_json::from_str(&preview).ok()?;
-        if preview["value"] != "9" || preview["dependentChanges"] != serde_json::json!([]) {
+        let calculated = preview["value"].as_str()?;
+        let new = single_digit(calculated)?;
+        if new == old || preview["dependentChanges"] != serde_json::json!([]) {
             return None;
         }
         let mut expected = document.layout(PageRange(0..1)).ok()?;
@@ -137,21 +148,23 @@ mod stored_sum_probe {
         let mut cached_result = page.text.iter_mut().filter(|run| {
             let x = run.bounds.x + run.bounds.width / 2.0;
             let y = run.bounds.y + run.bounds.height / 2.0;
-            run.text == "3" && x >= owner.x && x < owner.x + owner.width
+            run.text == displayed && x >= owner.x && x < owner.x + owner.width
                 && y >= owner.y && y < owner.y + owner.height
         });
         let result = cached_result.next()?;
         if cached_result.next().is_some() {
             return None;
         }
-        result.text = "9".into();
-        document.core.update_table_formula_field(0, 0, table.control, index, id, command, sum, "%.0f").ok()?;
+        result.text = calculated.into();
+        let displayed = displayed.to_owned();
+        document.core.update_table_formula_field(0, 0, table.control, index, id, &command, sum, precision).ok()?;
         if document.layout(PageRange(0..1)).ok()? != expected {
             return None;
         }
         let candidate = document.encode(DocumentFormat::Hwp).ok()?;
-        if !compare_hwp_sum_copy(original, &candidate, true).is_empty()
-            || hwp_sum_records(original, command, "3") != hwp_sum_records(&candidate, "=SUM(A1:A2)??%.0f;;9", "9")
+        let updated_command = format!("{sum}??{precision};;{calculated}");
+        if !compare_hwp_sum_copy(original, &candidate, Some((old, new))).is_empty()
+            || hwp_sum_records(original, &command, &displayed) != hwp_sum_records(&candidate, &updated_command, calculated)
         {
             return None;
         }
@@ -184,39 +197,54 @@ mod stored_sum_probe {
         assert_eq!(std::fs::read(source).unwrap(), input);
     }
 
-    // This is a probe for the narrow 3 -> 9 fixture, not a generic HWP writer.
     // Compare the decompressed body byte-for-byte after constructing the two
     // expected substitutions. Every other CFB stream is compared as stored.
-    fn compare_hwp_sum_copy(original: &[u8], copy: &[u8], refreshed: bool) -> Vec<String> {
+    fn compare_hwp_sum_copy(original: &[u8], copy: &[u8], digits: Option<(u8, u8)>) -> Vec<String> {
         use ::rhwp::parser::cfb_reader::CfbReader;
         let mut before = CfbReader::open(original).unwrap();
         let mut after = CfbReader::open(copy).unwrap();
         let mut streams = before.list_streams();
         streams.sort();
+        let plain_unsigned = |reader: &mut CfbReader| {
+            let header = reader.read_file_header().unwrap();
+            let flags = u32::from_le_bytes(header[36..40].try_into().unwrap());
+            flags & !1 == 0
+        };
+        if !plain_unsigned(&mut before) || !plain_unsigned(&mut after)
+            || streams.iter().any(|name| name.to_ascii_lowercase().contains("sign"))
+        {
+            return vec!["unsupported HWP flags or signature stream".into()];
+        }
         let mut written = after.list_streams();
         written.sort();
-        assert_eq!(written, streams, "CFB stream set");
         let section = "/BodyText/Section0";
-        assert_eq!(streams.iter().filter(|name| name.starts_with("/BodyText/")).count(), 1);
-        assert!(streams.iter().any(|name| name == section));
+        if written != streams || streams.iter().filter(|name| name.starts_with("/BodyText/")).count() != 1
+            || !streams.iter().any(|name| name == section)
+        {
+            return vec!["unexpected CFB stream set or body section".into()];
+        }
         let body = |reader: &mut CfbReader| {
             let header = reader.read_file_header().unwrap();
             reader.read_body_text_section(0, header[36] & 1 != 0, false).unwrap()
         };
         let mut expected = body(&mut before);
-        if refreshed {
+        if let Some((old, new)) = digits {
             let substitute = |data: &mut [u8], needle: &[u8], digit: usize| {
-                let offsets = data.windows(needle.len()).enumerate()
-                    .filter_map(|(offset, bytes)| (bytes == needle).then_some(offset)).collect::<Vec<_>>();
-                let [offset] = offsets.as_slice() else { panic!("ambiguous raw field substitution") };
-                assert_eq!(data[offset + digit], b'3');
-                data[offset + digit] = b'9';
+                let mut offsets = data.windows(needle.len()).enumerate()
+                    .filter_map(|(offset, bytes)| (bytes == needle).then_some(offset));
+                let Some(offset) = offsets.next() else { return false; };
+                if offsets.next().is_some() || data[offset + digit] != old { return false; }
+                data[offset + digit] = new;
+                true
             };
-            let command = "=SUM(A1:A2)??%.0f;;3".encode_utf16()
+            let command = format!("=SUM(A1:A2)??%.0f;;{}", char::from(old)).encode_utf16()
                 .flat_map(u16::to_le_bytes).collect::<Vec<_>>();
-            substitute(&mut expected, &command, command.len() - 2);
             // ASCII digit followed by the verified extended FORMULA end slot.
-            substitute(&mut expected, &[b'3', 0, 4, 0, b'u', b'm', b'f', 8], 0);
+            if !substitute(&mut expected, &command, command.len() - 2)
+                || !substitute(&mut expected, &[old, 0, 4, 0, b'u', b'm', b'f', 8], 0)
+            {
+                return vec!["missing or ambiguous raw field substitution".into()];
+            }
         }
         let actual = body(&mut after);
         let mut differences = Vec::new();
@@ -224,7 +252,7 @@ mod stored_sum_probe {
             let first = expected.iter().zip(actual).position(|(left, right)| left != right);
             if first.is_some() || expected.len() != actual.len() {
                 differences.push(format!(
-                    "{path} refreshed={refreshed}: first difference {first:?}, expected {} bytes, got {}",
+                    "{path} digits={digits:?}: first difference {first:?}, expected {} bytes, got {}",
                     expected.len(), actual.len()
                 ));
             }
@@ -238,18 +266,53 @@ mod stored_sum_probe {
         differences
     }
 
-    fn stored_sum_witness(exact_hwp: bool, proof_directory: Option<&std::path::Path>) {
+    fn seeded_sum(first: &str, second: &str) -> (EngineDocument, TableAddress) {
         let anchor = BodyParagraph { section: 0, paragraph: 0 };
         let mut seed = EngineDocument::create(NewDocument::default()).unwrap();
         seed.core.create_table_native(0, 0, 0, 2, 3).unwrap();
         let table = seed.tables_in_paragraph(anchor).unwrap()[0];
         let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
-        for (row, column, value) in [(0, 0, "1"), (1, 0, "2"), (0, 2, "이웃🙂")] {
+        for (row, column, value) in [(0, 0, first), (1, 0, second), (0, 2, "이웃🙂")] {
             seed.replace_cell_text(CellTextRange { paragraph: cell(row, column), bytes: 0..0 }, value).unwrap();
         }
         let sum = "=SUM(A1:A2)";
         seed.fill_table_formulas(cell(0, 1), (0, 1), sum,
             TableNumberFormat { precision: TablePrecision::Integer, group_thousands: false }).unwrap();
+        (seed, table)
+    }
+
+    #[test]
+    #[ignore = "strict one-digit HWP CFB oracle; run with the pinned Windows engine"]
+    fn n009_hwp_dynamic_single_digit_cfb_oracle() {
+        let format = DocumentFormat::Hwp;
+        let (seed, table) = seeded_sum("2", "2");
+        let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+        let mut source = EngineDocument::open(&seed.encode(format).unwrap()).unwrap();
+        let replace = |doc: &mut EngineDocument, paragraph, bytes, text| {
+            doc.replace_cell_text(CellTextRange { paragraph, bytes }, text).unwrap();
+        };
+        replace(&mut source, cell(1, 0), 0..1, "5");
+        let input = source.encode(format).unwrap();
+        let bytes = candidate_from_stored_hwp(&input).unwrap();
+        let mut saved = EngineDocument::open(&bytes).unwrap();
+        assert_eq!(saved.stored_formula_parts(cell(0, 1)), Some(("=SUM(A1:A2)", "%.0f", "7")));
+        replace(&mut saved, cell(1, 0), 0..1, "6");
+        assert!(!compare_hwp_sum_copy(&input, &saved.encode(format).unwrap(), Some((b'4', b'7'))).is_empty());
+        replace(&mut source, cell(1, 0), 0..1, "9");
+        assert!(candidate_from_stored_hwp(&source.encode(format).unwrap()).is_none());
+
+        let mut duplicate = EngineDocument::open(&seed.encode(format).unwrap()).unwrap();
+        duplicate.fill_table_formulas(cell(1, 1), (1, 1), "=SUM(A1:A2)",
+            TableNumberFormat { precision: TablePrecision::Integer, group_thousands: false }).unwrap();
+        let duplicate = duplicate.encode(format).unwrap();
+        assert_eq!(compare_hwp_sum_copy(&duplicate, &duplicate, Some((b'4', b'7'))),
+            ["missing or ambiguous raw field substitution"]);
+    }
+
+    fn stored_sum_witness(exact_hwp: bool, proof_directory: Option<&std::path::Path>) {
+        let (seed, table) = seeded_sum("1", "2");
+        let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+        let sum = "=SUM(A1:A2)";
         let read = |document: &EngineDocument| {
             let model = body_table(&document.core, table).unwrap();
             let index = model.cell_index_at(0, 1).unwrap();
@@ -284,7 +347,7 @@ mod stored_sum_probe {
                 let records = hwp_sum_records(&original, &before.3, &before.4);
                 let noop = document.encode(format).unwrap();
                 assert_eq!(hwp_sum_records(&noop, &before.3, &before.4), records);
-                if exact_hwp { raw_differences.extend(compare_hwp_sum_copy(&original, &noop, false)); }
+                if exact_hwp { raw_differences.extend(compare_hwp_sum_copy(&original, &noop, None)); }
                 assert!(document.preview_stored_sum_refresh(cell(0, 1)).is_none());
                 let approved = crate::StoredSumRefresh {
                     field_id: before.1, expression: sum.to_owned(), command: before.3.clone(),
@@ -314,7 +377,7 @@ mod stored_sum_probe {
             assert_eq!(after.5, before.5);
             assert_eq!(document.layout(PageRange(0..1)).unwrap().pages.remove(0).table_cells, grid);
             let updated = document.encode(format).unwrap();
-            if exact_hwp { raw_differences.extend(compare_hwp_sum_copy(&original, &updated, true)); }
+            if exact_hwp { raw_differences.extend(compare_hwp_sum_copy(&original, &updated, Some((b'3', b'9')))); }
             if let Some(records) = raw_original {
                 assert_eq!(hwp_sum_records(&updated, &after.3, &after.4), records);
                 assert_eq!(hwp_sum_records(&original, &before.3, &before.4), records);

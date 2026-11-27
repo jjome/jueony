@@ -31,6 +31,7 @@ use std::{fs::OpenOptions, io::Read, os::windows::fs::{MetadataExt, OpenOptionsE
 const MAX_SOURCE: usize = 16 * 1024 * 1024;
 const MAX_TEXT: usize = 128 * 1024;
 const MAX_PARAGRAPHS: usize = 256;
+const STYLE_LOSS: &str = "DOCX styles, fonts, numbering and page layout are omitted.";
 const TEXT_LOSS: &str = "Text only: DOCX styles, fonts, numbering and page layout are omitted.";
 const TABLE_LOSS: &str = "Table cell paragraphs are flattened in document order; table structure is omitted.";
 const OBJECT_LOSS: &str = "Images, shapes, text boxes, notes, headers, footers and embedded objects are omitted.";
@@ -38,8 +39,11 @@ const INLINE_LOSS: &str = "Links, fields and tracked changes lose their semantic
 const TEXT_LOSSES: &[&str] = &[
     TEXT_LOSS, TABLE_LOSS, OBJECT_LOSS, INLINE_LOSS,
 ];
+const DIRECT_FORMAT_LOSSES: &[&str] = &[
+    STYLE_LOSS, TABLE_LOSS, OBJECT_LOSS, INLINE_LOSS,
+];
 const TABLE_LOSSES: &[&str] = &[
-    "DOCX styles, fonts, numbering and page layout are omitted.",
+    STYLE_LOSS,
     "One rectangular table keeps its rows, columns and cell text. Table styling and sizing are omitted.",
     OBJECT_LOSS, INLINE_LOSS,
 ];
@@ -57,7 +61,13 @@ pub struct Reviewed {
     table: Option<PlainTable>,
     numbered_body_paragraphs: usize,
     numbering: Option<NumberingPlan>,
-    direct_formats: Vec<Vec<(std::ops::Range<usize>, CharacterFormat)>>,
+    direct_formats: Vec<Vec<(std::ops::Range<usize>, DirectFormat)>>,
+}
+
+#[derive(Default, PartialEq)]
+struct DirectFormat {
+    character: CharacterFormat,
+    underline: bool,
 }
 
 enum NumberingPlan {
@@ -127,10 +137,16 @@ impl Reviewed {
     pub fn paragraph_count(&self) -> usize { self.paragraphs.len() }
 
     pub fn losses(&self) -> &'static [&'static str] {
-        if self.table.is_some() { TABLE_LOSSES } else { TEXT_LOSSES }
+        if self.table.is_some() {
+            TABLE_LOSSES
+        } else if self.direct_formats.iter().any(|ranges| !ranges.is_empty()) {
+            DIRECT_FORMAT_LOSSES
+        } else {
+            TEXT_LOSSES
+        }
     }
 
-    /// Review notices for this source, including any detected numbering loss.
+    /// Review notices for this source, including supported direct formatting and numbering.
     pub fn detailed_losses(&self) -> Vec<String> {
         let mut losses: Vec<_> = self.losses().iter().map(|loss| (*loss).to_owned()).collect();
         if let Some(NumberingPlan::Flat(number)) = self.numbering {
@@ -153,24 +169,31 @@ impl Reviewed {
         if self.has_direct_bold() {
             let notice = if matches!(self.direct_formats.as_slice(), [ranges]
                 if matches!(ranges.as_slice(), [(bytes, _)] if *bytes == (0..self.paragraphs[0].len()))) {
-                "Explicit bold on the entire body run is retained; other formatting is omitted."
+                "Explicit bold on the entire body run is retained."
             } else {
-                "Explicit bold on supported body runs is retained; other formatting is omitted."
+                "Explicit bold on supported body runs is retained."
             };
             losses.push(notice.to_owned());
         }
         if self.has_direct_italic() {
-            losses.push("Explicit italic on supported body runs is retained; other formatting is omitted.".to_owned());
+            losses.push("Explicit italic on supported body runs is retained.".to_owned());
+        }
+        if self.has_direct_underline() {
+            losses.push("Explicit single underline on supported body runs is retained.".to_owned());
         }
         losses
     }
 
     fn has_direct_bold(&self) -> bool {
-        self.direct_formats.iter().flatten().any(|(_, format)| format.weight == Some(FontWeight::Bold))
+        self.direct_formats.iter().flatten().any(|(_, format)| format.character.weight == Some(FontWeight::Bold))
     }
 
     fn has_direct_italic(&self) -> bool {
-        self.direct_formats.iter().flatten().any(|(_, format)| format.slant == Some(FontSlant::Italic))
+        self.direct_formats.iter().flatten().any(|(_, format)| format.character.slant == Some(FontSlant::Italic))
+    }
+
+    fn has_direct_underline(&self) -> bool {
+        self.direct_formats.iter().flatten().any(|(_, format)| format.underline)
     }
 
     pub fn report(&self) -> Value {
@@ -180,6 +203,7 @@ impl Reviewed {
             "preserved_decimal_prefix": match self.numbering { Some(NumberingPlan::Flat(start)) => Some(start), _ => None },
             "preserved_direct_bold": self.has_direct_bold(),
             "preserved_direct_italic": self.has_direct_italic(),
+            "preserved_direct_underline": self.has_direct_underline(),
             "losses": self.detailed_losses(),
         })
     }
@@ -300,32 +324,37 @@ fn nested_labels(levels: &[u8], parent_start: u32, child_start: u32) -> Option<V
     }).collect()
 }
 
-fn direct_format_ranges(paragraph: roxmltree::Node<'_, '_>, ns: &str, text: &str) -> Option<Vec<(std::ops::Range<usize>, CharacterFormat)>> {
+fn direct_format_ranges(paragraph: roxmltree::Node<'_, '_>, ns: &str, text: &str) -> Option<Vec<(std::ops::Range<usize>, DirectFormat)>> {
     let mut rest = text;
     let mut ranges = Vec::new();
     for run in paragraph.children().filter(roxmltree::Node::is_element) {
         if !run.has_tag_name((ns, "r")) { return None; }
         let (node, format) = if let Some(fields) = exact_children(run, ns, &["t"], &[]) {
-            (fields[0], CharacterFormat::default())
+            (fields[0], DirectFormat::default())
         } else {
             let fields = exact_children(run, ns, &["rPr", "t"], &[])?;
-            let mut format = CharacterFormat::default();
+            let mut format = DirectFormat::default();
             for style in fields[0].children().filter(roxmltree::Node::is_element) {
-                if style.children().any(|node| node.is_element())
+                if style.tag_name().namespace() != Some(ns)
+                    || style.children().any(|node| node.is_element())
                     || !style.attributes().all(|attribute| attribute.namespace() == Some(ns) && attribute.name() == "val")
-                    || !matches!(style.attribute((ns, "val")), None | Some("1" | "true"))
                 {
                     return None;
                 }
-                if style.has_tag_name((ns, "b")) && format.weight.is_none() {
-                    format.weight = Some(FontWeight::Bold);
-                } else if style.has_tag_name((ns, "i")) && format.slant.is_none() {
-                    format.slant = Some(FontSlant::Italic);
-                } else {
-                    return None;
+                match (style.tag_name().name(), style.attribute((ns, "val"))) {
+                    ("b", None | Some("1" | "true")) if format.character.weight.is_none() => {
+                        format.character.weight = Some(FontWeight::Bold);
+                    }
+                    ("i", None | Some("1" | "true")) if format.character.slant.is_none() => {
+                        format.character.slant = Some(FontSlant::Italic);
+                    }
+                    ("u", Some("single")) if !format.underline => {
+                        format.underline = true;
+                    }
+                    _ => return None,
                 }
             }
-            if format == CharacterFormat::default() { return None; }
+            if format == DirectFormat::default() { return None; }
             (fields[1], format)
         };
         if node.children().any(|node| node.is_element()) { return None; }
@@ -334,7 +363,7 @@ fn direct_format_ranges(paragraph: roxmltree::Node<'_, '_>, ns: &str, text: &str
             rest = rest.strip_prefix(fragment)?;
         }
         let end = text.len() - rest.len();
-        if format != CharacterFormat::default() && start != end { ranges.push((start..end, format)); }
+        if format != DirectFormat::default() && start != end { ranges.push((start..end, format)); }
     }
     rest.is_empty().then_some(ranges)
 }
@@ -556,11 +585,17 @@ pub fn save(source: &Path, target: &Path, approved: &str) -> Result<Value, DocxC
             return Err(DocxCopyError::Import("The saved body differs from the approved formatting ranges."));
         }
         for (bytes, format) in ranges {
-            version = editor.set_body_character_format(FormatBodyText {
-                version,
-                range: TextRange { paragraph, bytes: bytes.clone() },
-                format: *format,
-            }).map_err(DocxCopyError::Edit)?;
+            let range = TextRange { paragraph, bytes: bytes.clone() };
+            if format.character != CharacterFormat::default() {
+                version = editor.set_body_character_format(FormatBodyText {
+                    version,
+                    range: range.clone(),
+                    format: format.character,
+                }).map_err(DocxCopyError::Edit)?;
+            }
+            if format.underline {
+                version = editor.set_body_underline(version, range, true).map_err(DocxCopyError::Edit)?;
+            }
         }
     }
     editor.save_new_file(version, target).map_err(DocxCopyError::SaveCopy)?;

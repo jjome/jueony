@@ -326,8 +326,11 @@ fn explicit_decimal_labels_reopen_with_proven_start_override() {
 }
 
 #[test]
-fn direct_bold_and_italic_runs_reopen_without_changing_text_or_approval() {
-    use jueony_editor_native::{FontSlant, FontWeight, TextPosition};
+fn direct_bold_italic_and_single_underline_runs_reopen_without_changing_text_or_approval() {
+    use jueony_editor_native::{BodyUnderline, FontSlant, FontWeight, TextPosition};
+    use sha2::{Digest, Sha256};
+
+    const UNDERLINE_NOTICE: &str = "Explicit single underline on supported body runs is retained.";
 
     let scratch = tempfile::tempdir().unwrap();
     use FontWeight::{Bold, Regular};
@@ -338,20 +341,37 @@ fn direct_bold_and_italic_runs_reopen_without_changing_text_or_approval() {
         ("combined", run("<w:rPr><w:b/><w:i/></w:rPr>", "가😀나"), "가😀나", &[Bold, Bold, Bold][..]),
         ("italic-range", [run("", "가"), run(r#"<w:rPr><w:i w:val="true"/></w:rPr>"#, "😀나"), run("", "다")].concat(),
             "가😀나다", &[Regular, Regular, Regular, Regular][..]),
+        ("underline-range", [
+            run("<w:rPr><w:b/></w:rPr>", "가"),
+            run(r#"<w:rPr><w:u w:val="single"/></w:rPr>"#, "😀나"),
+            run("<w:rPr><w:i/></w:rPr>", "다"),
+        ].concat(), "가😀나다", &[Bold, Regular, Regular, Regular][..]),
         ("duplicate-italic", run("<w:rPr><w:i/><w:i/></w:rPr>", "가😀나"), "가😀나", &[Regular, Regular, Regular][..]),
         ("complex-italic", run("<w:rPr><w:iCs/></w:rPr>", "가😀나"), "가😀나", &[Regular, Regular, Regular][..]),
         ("alternating", [run("", "가"), run("<w:rPr><w:b/></w:rPr>", "😀나"), run("", "다"), run(r#"<w:rPr><w:b w:val="true"/></w:rPr>"#, "라")].concat(),
             "가😀나다라", &[Regular, Bold, Bold, Regular, Bold][..]),
-        ("unsupported-after-bold", [run("<w:rPr><w:b/></w:rPr>", "😀"), run(r#"<w:rPr><w:i/><w:u w:val="single"/></w:rPr>"#, "나")].concat(),
+        ("unsupported-after-bold", [run("<w:rPr><w:b/></w:rPr>", "😀"), run(r#"<w:rPr><w:i/><w:u w:val="double"/></w:rPr>"#, "나")].concat(),
             "😀나", &[Regular, Regular][..]),
-        ("two-paragraphs", [run("", "다"), run("<w:rPr><w:i/></w:rPr>", "😀라")].concat(),
+        ("two-paragraphs", [
+            run("", "다"),
+            run(r#"<w:rPr><w:b/><w:i/><w:u w:val="single"/></w:rPr>"#, "😀라"),
+            run("", "마"),
+        ].concat(), "다😀라마", &[Regular, Bold, Bold, Regular][..]),
+        ("unsupported-second-paragraph", run(r#"<w:rPr><w:u w:val="single" w:color="FF0000"/></w:rPr>"#, "다😀라"),
             "다😀라", &[Regular, Regular, Regular][..]),
-        ("unsupported-second-paragraph", run(r#"<w:rPr><w:u w:val="single"/></w:rPr>"#, "다😀라"),
+        ("complex-underline", run(r#"<w:rPr><w:u w:val="wave"/></w:rPr>"#, "다😀라"),
+            "다😀라", &[Regular, Regular, Regular][..]),
+        ("duplicate-underline", run(r#"<w:rPr><w:u w:val="single"/><w:u w:val="single"/></w:rPr>"#, "다😀라"),
             "다😀라", &[Regular, Regular, Regular][..]),
     ] {
         let two_paragraphs = matches!(name, "two-paragraphs" | "unsupported-second-paragraph");
         let leading = if two_paragraphs {
-            format!("<w:p>{}{}</w:p>", run("", "가😀"), run("<w:rPr><w:b/></w:rPr>", "나"))
+            let properties = if name == "unsupported-second-paragraph" {
+                r#"<w:rPr><w:b/><w:u w:val="single"/></w:rPr>"#
+            } else {
+                "<w:rPr><w:b/></w:rPr>"
+            };
+            format!("<w:p>{}{}</w:p>", run("", "가😀"), run(properties, "나"))
         } else {
             String::new()
         };
@@ -368,16 +388,25 @@ fn direct_bold_and_italic_runs_reopen_without_changing_text_or_approval() {
         let bytes = zip.finish().unwrap().into_inner();
         fs::write(&source, &bytes).unwrap();
         let review = docx_copy::Reviewed::load(&source).unwrap();
-        let italic = matches!(name, "combined" | "italic-range" | "two-paragraphs");
+        let underline = matches!(name, "underline-range" | "two-paragraphs");
+        let italic = matches!(name, "combined" | "italic-range" | "underline-range" | "two-paragraphs");
         let bold = expected.contains(&Bold) || name == "two-paragraphs";
+        let source_hash = format!("{:x}", Sha256::digest(&bytes));
+        assert_eq!(review.source_hash(), source_hash.as_str());
         assert_eq!(review.paragraph_count(), if two_paragraphs { 2 } else { 1 });
-        assert_eq!(review.report()["preserved_direct_italic"], italic);
+        let report = review.report();
+        assert_eq!(report["source_sha256"].as_str(), Some(source_hash.as_str()));
+        assert_eq!(report["preserved_direct_underline"], underline, "{name}");
+        assert_eq!(review.detailed_losses().iter().any(|loss| loss == UNDERLINE_NOTICE), underline, "{name}");
+        assert_eq!(review.detailed_losses().iter().any(|loss| loss.starts_with("Text only:")), !(bold || italic || underline), "{name}");
+        assert_eq!(report["preserved_direct_italic"], italic);
         assert_eq!(review.detailed_losses().iter().any(|loss| loss.contains("Explicit italic")), italic);
-        assert_eq!(review.report()["preserved_direct_bold"], bold);
+        assert_eq!(report["preserved_direct_bold"], bold);
         assert_eq!(review.detailed_losses().iter().any(|loss| loss.contains("Explicit bold")), bold);
         assert_eq!(docx_copy::save(&source, &target, &"0".repeat(64)), Err(docx_copy::DocxCopyError::SourceChanged));
         assert!(!target.exists());
-        docx_copy::save(&source, &target, review.source_hash()).unwrap();
+        assert_eq!(fs::read(&source).unwrap(), bytes);
+        assert_eq!(docx_copy::save(&source, &target, review.source_hash()).unwrap(), report);
         let mut editor = open();
         let version = editor.open_file(target.clone()).unwrap();
         if two_paragraphs {
@@ -387,21 +416,31 @@ fn direct_bold_and_italic_runs_reopen_without_changing_text_or_approval() {
                 let format = editor.body_character_format_at(version, TextPosition { paragraph, byte }).unwrap();
                 assert_eq!(format.weight, if bold && character == '나' { Bold } else { Regular });
                 assert_eq!(format.slant, FontSlant::Upright);
+                assert_eq!(editor.body_underline_at(version, TextPosition { paragraph, byte }).unwrap(), BodyUnderline::Off);
             }
         }
         let paragraph = Paragraph { section: 0, index: usize::from(two_paragraphs) };
         assert_eq!(editor.paragraph(version, paragraph).unwrap(), text);
+        assert_eq!(text.chars().count(), expected.len());
         for (index, ((byte, _), &weight)) in text.char_indices().zip(expected).enumerate() {
             let format = editor.body_character_format_at(version, TextPosition { paragraph, byte }).unwrap();
             assert_eq!(format.weight, weight);
             let slant = if name == "combined"
                 || (matches!(name, "italic-range" | "two-paragraphs") && (1..=2).contains(&index))
+                || (name == "underline-range" && index == 3)
             {
                 FontSlant::Italic
             } else {
                 FontSlant::Upright
             };
             assert_eq!(format.slant, slant);
+            let expected_underline = if underline && (1..=2).contains(&index) {
+                BodyUnderline::Single
+            } else {
+                BodyUnderline::Off
+            };
+            assert_eq!(editor.body_underline_at(version, TextPosition { paragraph, byte }).unwrap(),
+                expected_underline, "{name} at byte {byte}");
         }
         let before = fs::read(&target).unwrap();
         assert_eq!(docx_copy::save(&source, &target, review.source_hash()), Err(docx_copy::DocxCopyError::SaveCopy(FileError::TargetExists)));

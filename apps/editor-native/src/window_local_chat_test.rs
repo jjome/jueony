@@ -954,26 +954,48 @@ fn n030_seed_menu_sends_only_active_section_addresses_to_reviewed_loopback() {
             port = next;
         }
         const PROPOSAL: &str = r#"{"action":"read","paragraph":{"section":1,"index":0},"start":0,"count":4000}"#;
-        let initial = json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":PROPOSAL}}]}).to_string().into_bytes();
-        let final_reply = json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":REPLY}}]}).to_string().into_bytes();
-        let (port, traffic, server) = synthetic_model_server(vec![("200 OK", initial), ("200 OK", final_reply)], false, None, true);
-        assert_eq!(state.preview.borrow().header_footer_target(), (version, 1));
-        invoke_seed_menu(owner, port, 3, None);
-        let sent: Value = serde_json::from_slice(&traffic.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
-        let seed: Value = serde_json::from_str(sent["messages"][0]["content"].as_str().unwrap()).unwrap();
-        assert!(seed["addresses"].as_array().unwrap().contains(&json!({"section":1,"paragraph":0})));
-        complete_seed_text_response(state, owner, PROPOSAL);
-        assert_eq!(state.seed_followup.borrow().as_ref().unwrap().suggested,
-            Some(Paragraph { section: 1, index: 0 }));
-        assert!(traffic.try_recv().is_err());
-        invoke_seed_followup(owner, port, usize::MAX, Some(text), true);
-        let body: Value = serde_json::from_slice(&traffic.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
-        assert_eq!(body, json!({"model":"synthetic-read-seed","stream":false, "max_tokens":2048,"messages":[{"role":"user","content":text}]}));
-        server.join().unwrap();
-        complete_seed_text_response(state, owner, REPLY);
-        menu(owner, MenuCommand::ModelReadParagraph);
-        assert!(!state.model_session.has_request());
-        assert!(state.seed_followup.borrow().is_none());
+        for late_cancel in [true, false] {
+            let initial = json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":PROPOSAL}}]}).to_string().into_bytes();
+            let final_reply = json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":REPLY}}]}).to_string().into_bytes();
+            let (port, traffic, server) = synthetic_model_server(vec![("200 OK", initial), ("200 OK", final_reply)], false, None, true);
+            assert_eq!(state.preview.borrow().header_footer_target(), (version, 1));
+            invoke_seed_menu(owner, port, 3, None);
+            let sent: Value = serde_json::from_slice(&traffic.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
+            let seed: Value = serde_json::from_str(sent["messages"][0]["content"].as_str().unwrap()).unwrap();
+            assert!(seed["addresses"].as_array().unwrap().contains(&json!({"section":1,"paragraph":0})));
+            complete_seed_text_response(state, owner, PROPOSAL);
+            assert_eq!(state.seed_followup.borrow().as_ref().unwrap().suggested,
+                Some(Paragraph { section: 1, index: 0 }));
+            assert!(traffic.try_recv().is_err());
+            invoke_seed_followup(owner, port, usize::MAX, Some(text), true);
+            let body: Value = serde_json::from_slice(&traffic.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
+            assert_eq!(body, json!({"model":"synthetic-read-seed","stream":false, "max_tokens":2048,"messages":[{"role":"user","content":text}]}));
+            server.join().unwrap();
+            if late_cancel {
+                wait_for_worker(state);
+                let id = state.model_session.test_worker().unwrap().id;
+                answer_stop_dialog(owner, IDYES.0 as usize, || menu(owner, MenuCommand::ModelReadParagraph));
+                assert!(state.model_session.test_worker().unwrap().cancellation.is_cancelled());
+                SAVE.set(Some((REPLY, false, Instant::now() + Duration::from_secs(5))));
+                let timer = unsafe { SetTimer(Some(owner), 133, 25, Some(drive_local_response)) };
+                assert_ne!(timer, 0);
+                unsafe {
+                    let _ = SendMessageW(owner, WM_TIMER, Some(WPARAM(id)), None);
+                    let _ = SendMessageW(owner, WM_TIMER, Some(WPARAM(id)), None);
+                    let _ = KillTimer(Some(owner), timer);
+                }
+                assert!(matches!(SAVE.take(), Some((REPLY, false, _))));
+                assert!(state.read_paragraph_proof.borrow().is_none());
+                assert!(state.pending_read_paragraph.borrow().is_none());
+                assert_eq!(state.preview.borrow().notice(), Some("AI 요청을 취소했습니다."));
+            } else {
+                complete_seed_text_response(state, owner, REPLY);
+                assert!(state.read_paragraph_proof.borrow().is_some());
+            }
+            menu(owner, MenuCommand::ModelReadParagraph);
+            assert!(!state.model_session.has_request());
+            assert!(state.seed_followup.borrow().is_none());
+        }
         assert!(state.preview.borrow().is_current_version(version));
         assert_eq!(fs::read(path).unwrap(), bytes);
         store.refresh().unwrap();

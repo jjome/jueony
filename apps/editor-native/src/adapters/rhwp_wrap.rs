@@ -82,6 +82,13 @@ impl RhwpWrap {
         Ok(crate::ParagraphStyleBasics { id, name, font_size, bold, italic, alignment })
     }
 
+    pub(crate) fn paragraph_style_shape_ids(document: &Document, style: u8) -> Result<(u16, u16), DocumentError> {
+        document.paragraph_style_shape_ids(style).map_err(|error| match error {
+            EditDocumentError::InvalidRange => DocumentError::InvalidRange,
+            _ => DocumentError::Unsupported,
+        })
+    }
+
     pub(crate) fn match_paragraph_style_basics(
         document: &Document, expected: &crate::ParagraphStyleBasics, fonts: [&str; 7],
     ) -> Result<(), DocumentError> {

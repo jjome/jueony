@@ -105,15 +105,22 @@ impl Host {
             })
     }
     #[cfg(windows)]
-    pub(crate) fn picture_document(&self, version: DocumentVersion) -> Result<&rhwp_wrap::Document, DocumentError> {
-        Ok(self.current_document(version)?.engine_document())
+    pub(crate) fn paragraph_style_shape_ids(&self, version: DocumentVersion, style: u8) -> Result<(u16, u16), DocumentError> {
+        crate::adapters::RhwpWrap::paragraph_style_shape_ids(self.current_document(version)?.engine_document(), style)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn merged_primary_paragraph_shape_ids(
+        &self, version: DocumentVersion, target: CellParagraph,
+    ) -> Result<(u8, u16, u32), DocumentError> {
+        crate::adapters::merged_primary_paragraph_shape_ids(self.current_document(version)?.engine_document(), target)
     }
 
     #[cfg(windows)]
     pub(crate) fn inline_png_view_stamp(
         &self, version: DocumentVersion, owner: BodyObjectAddress,
     ) -> Result<Option<(crate::view_preferences::DocumentContentFingerprint, PageLength, PageLength)>, DocumentError> {
-        Ok(crate::adapters::RhwpWrap::inline_png_view_stamp(self.picture_document(version)?, owner))
+        Ok(crate::adapters::RhwpWrap::inline_png_view_stamp(self.current_document(version)?.engine_document(), owner))
     }
     #[cfg(windows)]
     pub(crate) fn verify_table_title_layout(&self, version: DocumentVersion, table: TableAddress, page: u32) -> Result<(), DocumentError> {

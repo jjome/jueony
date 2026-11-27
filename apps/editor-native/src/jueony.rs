@@ -188,11 +188,6 @@ impl Jueony {
     }
 
     #[cfg(windows)]
-    pub(crate) fn picture_document(&self, version: DocumentVersion) -> Result<&rhwp_wrap::Document, DocumentError> {
-        self.host.picture_document(version)
-    }
-
-    #[cfg(windows)]
     pub(crate) fn inline_png_view_stamp(
         &self, version: DocumentVersion, owner: BodyObjectAddress,
     ) -> Result<Option<(crate::view_preferences::DocumentContentFingerprint, PageLength, PageLength)>, DocumentError> {
@@ -385,11 +380,7 @@ impl Jueony {
     /// Reads the saved paragraph and character shape IDs at this document version.
     #[cfg(windows)]
     pub fn paragraph_style_shape_ids(&self, version: DocumentVersion, style: u8) -> Result<(u16, u16), DocumentError> {
-        self.host.picture_document(version)?.paragraph_style_shape_ids(style)
-            .map_err(|error| match error {
-                rhwp_wrap::EditDocumentError::InvalidRange => DocumentError::InvalidRange,
-                _ => DocumentError::Unsupported,
-            })
+        self.host.paragraph_style_shape_ids(version, style)
     }
 
     /// Adds one paragraph style reusing the source definition's stored shapes.
@@ -2243,7 +2234,7 @@ impl Jueony {
     pub fn merged_primary_paragraph_shape_ids(
         &self, version: DocumentVersion, target: CellParagraph,
     ) -> Result<(u8, u16, u32), DocumentError> {
-        crate::adapters::merged_primary_paragraph_shape_ids(self.picture_document(version)?, target)
+        self.host.merged_primary_paragraph_shape_ids(version, target)
     }
 
     /// Replaces exactly one paragraph in a verified horizontal merged primary cell.

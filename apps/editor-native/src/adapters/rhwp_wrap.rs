@@ -300,6 +300,14 @@ fn table_row_dimensions(
     Ok(TableDimensions { rows: inserted.rows, columns: inserted.columns })
 }
 
+fn engine_table_delimiter(delimiter: crate::TableDelimiter) -> rhwp_wrap::TableDelimiter {
+    match delimiter {
+        crate::TableDelimiter::Tab => rhwp_wrap::TableDelimiter::Tab,
+        crate::TableDelimiter::Comma => rhwp_wrap::TableDelimiter::Comma,
+        crate::TableDelimiter::Semicolon => rhwp_wrap::TableDelimiter::Semicolon,
+    }
+}
+
 pub(crate) fn engine_table(table: TableAddress) -> rhwp_wrap::TableAddress {
     rhwp_wrap::TableAddress { anchor: body_paragraph(table.anchor), control: table.control }
 }
@@ -1865,12 +1873,16 @@ impl DocumentEngine for RhwpWrap {
     }
 
     fn convert_tabular_text(&self, document: &mut Document, start: TextPosition, end: TextPosition, delimiter: crate::TableDelimiter) -> Result<(), DocumentError> {
-        document.apply(DocumentEdit::ConvertDelimitedText { start: engine_position(start), end: engine_position(end), delimiter })
+        document.apply(DocumentEdit::ConvertDelimitedText {
+            start: engine_position(start), end: engine_position(end), delimiter: engine_table_delimiter(delimiter),
+        })
             .map(|_| ()).map_err(edit_error)
     }
 
     fn convert_table_to_text(&self, document: &mut Document, table: TableAddress, delimiter: crate::TableDelimiter) -> Result<(), DocumentError> {
-        document.apply(DocumentEdit::ConvertTableToDelimitedText { table: engine_table(table), delimiter }).map(|_| ()).map_err(edit_error)
+        document.apply(DocumentEdit::ConvertTableToDelimitedText {
+            table: engine_table(table), delimiter: engine_table_delimiter(delimiter),
+        }).map(|_| ()).map_err(edit_error)
     }
 
     fn tables(&self, document: &Document, anchor: Paragraph) -> Result<Vec<TableAddress>, DocumentError> {

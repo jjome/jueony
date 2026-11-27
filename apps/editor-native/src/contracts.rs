@@ -18,6 +18,13 @@ pub enum DocumentFormat {
     Hwpx,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableDelimiter {
+    Tab,
+    Comma,
+    Semicolon,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(deny_unknown_fields))]
 pub(crate) struct MasterLineStyle {

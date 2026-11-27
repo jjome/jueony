@@ -3400,6 +3400,26 @@ fn exercise_three_paragraph_text_box_selection(first: bool) {
             assert_eq!(saved(&window, sibling_owner), None);
             assert_eq!(select_text_box_item(&window, *target), owner);
             assert_eq!(two_paragraph_modal(&window, None, false), Some(reverse));
+            let window = if first {
+                window
+            } else {
+                // A caret after the surrogate pair in the middle paragraph
+                // must stay with the same owner across another reopen.
+                let caret = (reverse.0, reverse.0);
+                let byte_caret = (byte_reverse.0, byte_reverse.0);
+                assert_eq!(two_paragraph_modal(&window, Some(caret), true), Some(caret));
+                assert_eq!(saved(&window, owner), Some(byte_caret));
+                drop(window);
+
+                let window = open(&path);
+                assert_eq!(select_text_box_item(&window, *sibling), sibling_owner);
+                assert_eq!(saved(&window, sibling_owner), None);
+                assert_eq!(select_text_box_item(&window, *target), owner);
+                assert_eq!(two_paragraph_modal(&window, Some(reverse), false), Some(reverse));
+                assert_eq!(saved(&window, owner), Some(byte_caret));
+                assert_eq!(two_paragraph_modal(&window, None, false), Some(caret));
+                window
+            };
             let before_undo = window.state.preview.borrow().text_snapshot().unwrap().version;
             command(window.hwnd, MenuCommand::Undo);
             let preview = window.state.preview.borrow();

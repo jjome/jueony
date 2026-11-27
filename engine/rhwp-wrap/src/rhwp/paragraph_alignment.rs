@@ -697,7 +697,7 @@ impl EngineDocument {
             Endnote(crate::BodyNoteAddress, crate::TextPosition, u32, u64),
         }
         let mut flat_table = None;
-        let mut nested_leaf = None;
+        let mut nested_leaves = None;
         let story = match self.check_plain_style_references() {
             Ok(()) => None,
             Err(EditDocumentError::UnsupportedContent) => match self.checked_style_order_header_footer() {
@@ -714,7 +714,7 @@ impl EngineDocument {
                                     match self.style_order_flat_table() {
                                         Ok(table) => flat_table = Some(table),
                                         Err(EditDocumentError::UnsupportedContent) => {
-                                            nested_leaf = Some(self.style_order_nested_leaf()?);
+                                            nested_leaves = Some(self.style_order_nested_leaves()?);
                                         }
                                         Err(error) => return Err(error),
                                     }
@@ -747,7 +747,7 @@ impl EngineDocument {
             let new_next = new_ids[usize::from(style.next_style_id)];
             if style.next_style_id != new_next {
                 style.next_style_id = new_next;
-                style.raw_data = if (story.is_some() || flat_table.is_some() || nested_leaf.is_some())
+                style.raw_data = if (story.is_some() || flat_table.is_some() || nested_leaves.is_some())
                     && self.opened_format == Some(crate::DocumentFormat::Hwp) {
                     Some(serialize_style(style))
                 } else {
@@ -760,12 +760,14 @@ impl EngineDocument {
         let flat_readback = flat_table.as_ref().map(|(address, styles)| {
             (*address, styles.iter().map(|id| new_ids[usize::from(*id)]).collect::<Vec<_>>())
         });
-        let nested_readback = nested_leaf.as_ref().map(|(address, path, id)| {
-            (address.clone(), path.clone(), new_ids[usize::from(*id)])
+        let nested_readback = nested_leaves.as_ref().map(|leaves| {
+            leaves.iter().map(|(address, path, id)| {
+                (address.clone(), path.clone(), new_ids[usize::from(*id)])
+            }).collect::<Vec<_>>()
         });
         for section in &mut planned.sections {
             let story_changes = story.is_some_and(|(_, id)| id != new_ids[usize::from(id)]);
-            if story_changes || flat_table != flat_readback || nested_leaf != nested_readback
+            if story_changes || flat_table != flat_readback || nested_leaves != nested_readback
                 || section.paragraphs.iter().any(|para| para.style_id != new_ids[usize::from(para.style_id)])
             {
                 let model = copy_section_model(section);
@@ -802,9 +804,11 @@ impl EngineDocument {
                         cell.paragraphs[0].style_id = id;
                     }
                 }
-                if let Some((address, path, id)) = &nested_readback {
-                    let host = &mut section.paragraphs[address.anchor.paragraph];
-                    super::nested_cell::style_leaf_mut(host, path).ok_or(unsupported)?.style_id = *id;
+                if let Some(leaves) = &nested_readback {
+                    for (address, path, id) in leaves {
+                        let host = &mut section.paragraphs[address.anchor.paragraph];
+                        super::nested_cell::style_leaf_mut(host, path).ok_or(unsupported)?.style_id = *id;
+                    }
                 }
                 section.raw_stream = None;
                 section.raw_provenance = None;
@@ -847,7 +851,7 @@ impl EngineDocument {
                     }
                 }
                 if let Some(expected) = &nested_readback {
-                    if &candidate.style_order_nested_leaf().map_err(|_| failed)? != expected
+                    if &candidate.style_order_nested_leaves().map_err(|_| failed)? != expected
                         || Some(candidate.project_table_cells(crate::PageRange(pages.clone())).map_err(|_| failed)?)
                             != nested_projection
                     {

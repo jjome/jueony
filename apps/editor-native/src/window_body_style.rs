@@ -2743,8 +2743,20 @@ mod tests {
         on_test_desktop("G038NestedLeafOrderHwpx", |desktop| exercise_g038_story_order(desktop, "hwpx", DocumentFormat::Hwpx, G038Story::NestedLeaf));
     }
 
+    #[test]
+    #[ignore = "requires generated G038 two-leaf fixtures and a separate isolated Win32 process"]
+    fn g038_native_two_nested_leaves_style_order_hwp() {
+        on_test_desktop("G038TwoNestedLeavesHwp", |desktop| exercise_g038_story_order(desktop, "hwp", DocumentFormat::Hwp, G038Story::NestedPair));
+    }
+
+    #[test]
+    #[ignore = "requires generated G038 two-leaf fixtures and a separate isolated Win32 process"]
+    fn g038_native_two_nested_leaves_style_order_hwpx() {
+        on_test_desktop("G038TwoNestedLeavesHwpx", |desktop| exercise_g038_story_order(desktop, "hwpx", DocumentFormat::Hwpx, G038Story::NestedPair));
+    }
+
     #[derive(Clone, Copy)]
-    enum G038Story { Header, Footer, Footnote, Endnote, FlatCell, FlatGrid, NestedLeaf }
+    enum G038Story { Header, Footer, Footnote, Endnote, FlatCell, FlatGrid, NestedLeaf, NestedPair }
 
     fn g038_grid_cell_references(bytes: &[u8], nested: bool) -> Vec<(u16, u16, u8)> {
         use std::io::Read;
@@ -2790,10 +2802,12 @@ mod tests {
         windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
         assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut std::ffi::c_void)) }.as_bool());
         let flat_grid = matches!(story, G038Story::FlatGrid);
-        let nested_leaf = matches!(story, G038Story::NestedLeaf);
+        let nested_leaf = matches!(story, G038Story::NestedLeaf | G038Story::NestedPair);
+        let nested_pair = matches!(story, G038Story::NestedPair);
         let fixture_env = match story {
             G038Story::FlatGrid => "JUEONY_G038_GRID_FIXTURES",
             G038Story::NestedLeaf => "JUEONY_G038_NESTED_FIXTURES",
+            G038Story::NestedPair => "JUEONY_G038_TWO_NESTED_LEAVES_FIXTURES",
             _ => "JUEONY_G038_SYNTHETIC_FIXTURES",
         };
         let dir = PathBuf::from(std::env::var_os(fixture_env).unwrap());
@@ -2805,6 +2819,7 @@ mod tests {
             G038Story::FlatCell => ("flat-cell-order", "G038 셀 스타일", "G038 첫 스타일", "", None, "셀🙂직접 서식"),
             G038Story::FlatGrid => ("flat-grid-order", "G038 셀 스타일", "G038 첫 스타일", "", None, "셀🙂직접 서식"),
             G038Story::NestedLeaf => ("nested-order", "G038 중첩 셀", "G038 이웃 본문", "", None, "왼쪽"),
+            G038Story::NestedPair => ("two-nested-leaves-order", "G038 중첩 셀", "G038 이웃 본문", "", None, "왼쪽"),
         };
         let body_text = if nested_leaf { "다음본문" } else { "독립 본문" };
         let source = dir.join(format!("{fixture}.{ext}"));
@@ -2859,13 +2874,20 @@ mod tests {
         let project = |bytes: &[u8]| {
             rhwp_wrap::open_document(bytes).unwrap().project_table_cells(rhwp_wrap::PageRange(0..1)).unwrap()
         };
+        let nested_references = |left, right| {
+            [(0, 0, left), (0, 1, if nested_pair { right } else { 0 }), (1, 0, 0), (1, 1, 0)]
+        };
         let nested_projection = nested_leaf.then(|| {
-            assert_eq!(g038_grid_cell_references(&bytes, true), [(0, 0, story_style), (0, 1, 0), (1, 0, 0), (1, 1, 0)]);
+            assert_eq!(g038_grid_cell_references(&bytes, true), nested_references(story_style, body_style));
             let projection = project(&bytes);
             let [page] = projection.as_slice() else { panic!("expected one page") };
             assert_eq!(page.cells.len(), 6);
             assert!(page.cells.iter().any(|cell| cell.owner.ancestors.len() == 1
                 && cell.model_cell == 0 && !cell.page_fragment && !cell.text.is_empty()));
+            if nested_pair {
+                assert!(page.cells.iter().any(|cell| cell.owner.ancestors.len() == 1
+                    && cell.model_cell == 1 && !cell.page_fragment && !cell.text.is_empty()));
+            }
             projection
         });
         if before_endnote.is_some() {
@@ -2891,7 +2913,7 @@ mod tests {
                 assert_eq!(g038_grid_cell_references(bytes, false), [(0, 0, adjacent), (0, 1, head)]);
             }
             if let Some(expected) = &nested_projection {
-                assert_eq!(g038_grid_cell_references(bytes, true), [(0, 0, head), (0, 1, 0), (1, 0, 0), (1, 1, 0)]);
+                assert_eq!(g038_grid_cell_references(bytes, true), nested_references(head, adjacent));
                 assert_eq!(&project(bytes), expected);
             }
             if let Some(header) = header {
@@ -2927,7 +2949,7 @@ mod tests {
             }, 3);
         };
         let check = |moved| verify(&state.preview.borrow().serialize_for_page_approval_test(format), moved);
-        if matches!(story, G038Story::FlatCell | G038Story::FlatGrid | G038Story::NestedLeaf) {
+        if matches!(story, G038Story::FlatCell | G038Story::FlatGrid) || nested_leaf {
             let protected_source = dir.join(format!("{fixture}-protected.{ext}"));
             let protected = std::fs::read(&protected_source).unwrap();
             let input = scratch.path().join(format!("protected.{ext}"));

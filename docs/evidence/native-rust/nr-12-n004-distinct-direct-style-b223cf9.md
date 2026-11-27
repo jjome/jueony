@@ -9,6 +9,8 @@
 `git diff --check`와 Windows Rust 구문 검사가 통과했다. #17과 경합을 피하기 위해 타입 컴파일, 링크, 새 Win32 실행은 하지 않았다.
 
 ```powershell
-& $guiTests n004_duplicate_text_in_bold_merged_sibling_keeps_its_direct_style --test-threads=1 --nocapture
-& $guiTests n004_duplicate_text_in_plain_merged_sibling_keeps_its_paragraph --test-threads=1 --nocapture
+& $guiTests --exact agent_review::agent_split_primary::tests::n004_duplicate_text_in_bold_merged_sibling_keeps_its_direct_style --test-threads=1 --nocapture
+& $guiTests --exact agent_review::agent_split_primary::tests::n004_duplicate_text_in_plain_merged_sibling_keeps_its_paragraph --test-threads=1 --nocapture
 ```
+
+두 표적은 기본 앱 바이너리 시험(--bin jueony-editor-native)에 한 번씩 등록되며, native-isolated-desktop-tests 구성에서도 같은 이름이다. 별도 HWND 격리나 --ignored 옵션이 필요 없다. 두 표적 모두 내부에서 HWP·HWPX를 순회한다. 57차 stage3에서는 소스 등록과 git diff --check만 확인했다.

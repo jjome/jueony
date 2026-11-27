@@ -272,12 +272,15 @@ fn representative(
             paragraph(change.before_address), alignment(change.before_alignment),
             paragraph(change.after_address), alignment(change.after_alignment));
         targets[0] = Some(ComparisonSelection::ParagraphAlignment { change: 0 });
-    } else if let Some(change) = report.paragraph_weight_changes().first() {
+    }
+    if let Some(change) = report.paragraph_weight_changes().first() {
         let weight = |value| if value == FontWeight::Bold { "굵게" } else { "보통" };
         let _ = writeln!(text, "\n대표 본문 굵기 변경\n기준 {} · {}\n비교 {} · {}",
             paragraph(change.before_address), weight(change.before_weight),
             paragraph(change.after_address), weight(change.after_weight));
-        targets[0] = Some(ComparisonSelection::ParagraphWeight { change: 0 });
+        if targets[0].is_none() {
+            targets[0] = Some(ComparisonSelection::ParagraphWeight { change: 0 });
+        }
     }
     if let Some(FlatTableComparison::Matched { changes, .. }) = report.flat_table()
         && let Some(cell) = changes.first()
@@ -688,32 +691,41 @@ mod tests {
         }
     }
 
+    fn encode_history_fixture(lines: &[&str], bold: Option<usize>, format: DocumentFormat) -> Vec<u8> {
+        use jueony_editor_native::{CharacterFormat, FormatBodyText, ReplaceText, TextRange};
+
+        let mut editor = open();
+        let mut version = editor.create_document().unwrap();
+        for (index, &text) in lines.iter().enumerate() {
+            let paragraph = Paragraph { section: 0, index };
+            if index > 0 {
+                version = editor.split_paragraph(version, TextPosition {
+                    paragraph: Paragraph { section: 0, index: index - 1 },
+                    byte: lines[index - 1].len(),
+                }).unwrap().version;
+            }
+            version = editor.replace_text(ReplaceText {
+                version, range: TextRange { paragraph, bytes: 0..0 }, replacement: text,
+            }).unwrap();
+        }
+        if let Some(index) = bold {
+            version = editor.set_body_character_format(FormatBodyText {
+                version,
+                range: TextRange { paragraph: Paragraph { section: 0, index }, bytes: 0..lines[index].len() },
+                format: CharacterFormat { weight: Some(FontWeight::Bold), slant: None },
+            }).unwrap();
+        }
+        editor.encode_document(version, format).unwrap()
+    }
+
     #[test]
     fn current_history_summary_can_jump_past_a_saved_only_paragraph() {
-        use jueony_editor_native::{DocumentSourceLocation, ReplaceText, TextRange,
-            document_compare::ComparisonSide};
+        use jueony_editor_native::{DocumentSourceLocation, document_compare::ComparisonSide};
 
-        let encode = |lines: &[&str], format| {
-            let mut editor = open();
-            let mut version = editor.create_document().unwrap();
-            for (index, &text) in lines.iter().enumerate() {
-                let paragraph = Paragraph { section: 0, index };
-                if index > 0 {
-                    version = editor.split_paragraph(version, TextPosition {
-                        paragraph: Paragraph { section: 0, index: index - 1 },
-                        byte: lines[index - 1].len(),
-                    }).unwrap().version;
-                }
-                version = editor.replace_text(ReplaceText {
-                    version, range: TextRange { paragraph, bytes: 0..0 }, replacement: text,
-                }).unwrap();
-            }
-            editor.encode_document(version, format).unwrap()
-        };
         let target = Paragraph { section: 0, index: 1 };
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
-            let current_bytes = encode(&["공통 문단", "현재 예산"], format);
-            let saved_bytes = encode(&["저장본 전용 문단", "공통 문단", "제출 예산"], format);
+            let current_bytes = encode_history_fixture(&["공통 문단", "현재 예산"], None, format);
+            let saved_bytes = encode_history_fixture(&["저장본 전용 문단", "공통 문단", "제출 예산"], None, format);
             let (mut current, mut saved) = (open(), open());
             let left = current.open_document(&current_bytes).unwrap();
             let right = saved.open_document(&saved_bytes).unwrap();
@@ -731,6 +743,40 @@ mod tests {
             assert_eq!(targets[1], None);
             assert_eq!(current.paragraph(left, target).unwrap(), "현재 예산");
             assert!(current.undo(left).is_err());
+        }
+    }
+
+    #[test]
+    fn history_summary_reports_verified_weight_alongside_text_change() {
+        use jueony_editor_native::{
+            DocumentSourceLocation, document_compare::{ComparisonSide, ParagraphWeightChange},
+        };
+        let weight_paragraph = Paragraph { section: 0, index: 0 };
+        let text_paragraph = Paragraph { section: 0, index: 1 };
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let current_bytes = encode_history_fixture(&["같은 문단🙂", "현재 예산"], None, format);
+            let saved_bytes = encode_history_fixture(&["같은 문단🙂", "제출 예산"], Some(0), format);
+            let (mut current, mut saved) = (open(), open());
+            let left = current.open_document(&current_bytes).unwrap();
+            let right = saved.open_document(&saved_bytes).unwrap();
+            let report = compare_documents_with_flat_table(&current, left, &saved, right).unwrap();
+            assert_eq!(report.paragraph_weight_changes(), &[ParagraphWeightChange {
+                before_address: weight_paragraph, after_address: weight_paragraph,
+                before_weight: FontWeight::Regular, after_weight: FontWeight::Bold,
+            }], "{format:?}: reopened documents must prove an exact weight event");
+            let (details_before, details_after) = crate::comparison_text::comparison_text(&report);
+            assert!(details_before.contains("1구역 1문단 · 보통"), "{format:?}: before detail");
+            assert!(details_after.contains("1구역 1문단 · 굵게"), "{format:?}: after detail");
+
+            let (summary, targets) = representative(&report, ["현재 문서", "결재 제출본"], true);
+            assert!(summary.contains("대표 본문 굵기 변경\r\n기준 1구역 1문단 · 보통\r\n비교 1구역 1문단 · 굵게"));
+            assert!(summary.contains("기준 1구역 2문단 · 현재 예산"));
+            let target = targets[0].expect("retain the existing representative text destination");
+            let destination = report.resolve_destination(&current, &saved, ComparisonSide::Before, target)
+                .unwrap().unwrap();
+            assert_eq!(destination.location, DocumentSourceLocation::Body(text_paragraph));
+            assert!(current.undo(left).is_err());
+            assert!(saved.undo(right).is_err());
         }
     }
 

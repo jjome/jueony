@@ -443,6 +443,83 @@ mod tests {
     }
 
     #[test]
+    fn g113_hwpx_new_other_slot_preserves_saved_font_refs_and_auxiliary_part() {
+        use super::{font_table_state, record_digest};
+
+        const SLOT: usize = 4;
+        const PART: &str = "Scripts/g113-synthetic.xml";
+        const AUX: &[u8] = br#"<synthetic xmlns="urn:jueony:test:g113">retain</synthetic>"#;
+        const EXISTING: [&str; 2] = ["G113 Stored Synthetic A", "G113 Stored Synthetic B"];
+        const ADDED: &str = "G113 Other Slot Synthetic";
+
+        let format = DocumentFormat::Hwpx;
+        let mut seed = new_document(NewDocument::default()).unwrap();
+        let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+        let text = "한A字あ📝 끝";
+        let start = "한A字あ".len();
+        let end = "한A字あ📝".len();
+        let at = |byte| TextPosition { paragraph, byte };
+        seed.apply(DocumentEdit::ReplaceText {
+            range: TextRange { paragraph, bytes: 0..0 },
+            replacement: text,
+        }).unwrap();
+        for name in EXISTING {
+            assert!(seed.inner.core.find_or_create_font_id_native(name) >= 0);
+        }
+        let mut seed = open_document(&seed.encode(format).unwrap()).unwrap();
+        let stored_names = std::array::from_fn(|slot| EXISTING[slot % EXISTING.len()]);
+        let stored_refs = std::array::from_fn(|slot| {
+            seed.font_declarations(slot).unwrap().into_iter()
+                .find(|(_, name)| name == stored_names[slot]).unwrap().0
+        });
+        assert_ne!(stored_refs[0], stored_refs[1]);
+        assert!(seed.set_body_font_ids(
+            TextRange { paragraph, bytes: 0..text.len() }, stored_refs,
+        ).unwrap().changed);
+        seed.inner.core.document_mut().hwpx_aux_entries.push((PART.to_owned(), AUX.to_vec()));
+
+        let input = seed.encode(format).unwrap();
+        let mut target = open_document(&input).unwrap();
+        let model = target.inner.core.document();
+        assert_eq!(model.hwpx_aux_entry(PART), Some(AUX));
+        let old_faces = font_table_state(&model.doc_info.font_faces);
+        let old_shapes: Vec<_> = model.doc_info.char_shapes.iter().map(record_digest).collect();
+        for (byte, _) in text.char_indices() {
+            assert_eq!(target.body_font_ids_at(at(byte)).unwrap(), stored_refs);
+        }
+
+        let mut names = stored_names;
+        names[SLOT] = ADDED;
+        let mut confirmed = [false; 7];
+        confirmed[SLOT] = true;
+        assert!(target.add_verified_ttf_to_body_fonts(
+            TextRange { paragraph, bytes: start..end }, names, confirmed,
+        ).unwrap().changed);
+        let reopened = open_document(&target.encode(format).unwrap()).unwrap();
+        let model = reopened.inner.core.document();
+        assert_eq!(model.hwpx_aux_entry(PART), Some(AUX));
+        let faces = font_table_state(&model.doc_info.font_faces);
+        assert_eq!(faces.len(), old_faces.len());
+        for (slot, (saved, original)) in faces.iter().zip(&old_faces).enumerate() {
+            assert_eq!(saved.len(), original.len() + usize::from(slot == SLOT));
+            assert!(saved.starts_with(original), "stored font table {slot} changed");
+        }
+        let added_id = u16::try_from(old_faces[SLOT].len()).unwrap();
+        assert_eq!(reopened.font_declarations(SLOT).unwrap().last(), Some(&(added_id, ADDED.to_owned())));
+        assert!(reopened.is_plain_ttf_font(SLOT, added_id).unwrap());
+        let shapes: Vec<_> = model.doc_info.char_shapes.iter().map(record_digest).collect();
+        assert_eq!(shapes.len(), old_shapes.len() + 1);
+        assert!(shapes.starts_with(&old_shapes));
+        assert_eq!(reopened.paragraph_text(paragraph).unwrap(), text);
+        let mut expected = stored_refs;
+        expected[SLOT] = added_id;
+        for (byte, _) in text.char_indices() {
+            assert_eq!(reopened.body_font_ids_at(at(byte)).unwrap(),
+                if (start..end).contains(&byte) { expected } else { stored_refs });
+        }
+    }
+
+    #[test]
     fn g113_new_ttf_declarations_and_language_references_survive_both_formats() {
         let mut source = new_document(NewDocument::default()).unwrap();
         let paragraph = BodyParagraph { section: 0, paragraph: 0 };

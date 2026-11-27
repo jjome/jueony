@@ -13,3 +13,5 @@
 합성 HWP·HWPX의 저장 사본과 재열기 audit, 기존 파일 덮어쓰기 거절, 두 양형식 A4 1쪽 PDF 및 독립 합성 업무·채팅 두 개를 확인했다. PDF는 두 형식에서 이전 `ea405a3f…`와 동일했고, D2Coding 미설치 경고가 있었다. [같은 PDF의 이전 시각 검수](nr-25-aa5c7837-windows-kit.md#pdf-시각-재검수)
 
 독립 GUI 확인은 `Empty disposable Known Folder required before launching GUI`로 종료 1이었다. 편집기는 실행 단계에 도달하지 않았다. 일반·격리 앱 검수와 휴대용 GUI 시동 검수는 각 결과로 기록한다. 파일 연결, 운영 설치 및 사용자 프로필은 사용하지 않았다. [같은 제품 범위의 최근 Windows 검수](nr-26-batch94-95-app-windows.md)
+
+이후 폐기 프로필 재검수에서 기본 설치의 HWP·HWPX GUI 실행과 종료를 확인했다. 같은 바이너리의 모의 업그레이드 폴더 실행은 두 형식에서 모두 `0xC0000409`로 종료했다. [휴대용 GUI 재검수](nr-25-portable-gui-profile-preflight.md#8a5090aef-배포-gui-재검수)

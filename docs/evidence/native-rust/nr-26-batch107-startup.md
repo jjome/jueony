@@ -52,3 +52,11 @@
 최초 빌드와 동결 원시는 `build/nr26/batch107-startup`, 별도 빌드 재시도와 새 EXE는 `build/nr26/batch107-startup-retry`, 실제 실행 원시는 그 아래 `runs2`에 있다.
 
 프로젝트의 `build/nr26/preserved-batch107-startup`에 최초 로그와 최종 실행, 진단 EXE 등 원시 110개를 보존했다. 통합 목록 SHA-256은 `7b705847598b7ccd61df1e3f4f9e721a154dd392a1ab6969909549fc476e92f9`다.
+
+## 기존 진단 EXE의 직접 디버거 대조
+
+같은 `e5480f4d…` 실행 파일과 동반 파일 15개를 별도 187자 ASCII 경로에 복사했다. 폐기 Known Folder 사전검사를 통과한 뒤 기존 LLVM LLDB로 빈 문서를 시작했다. 원본·복사본의 EXE 지문이 일치했다. 실행은 `0xc0000409`에서 중단돼 주 스레드 호출을 수집했다.
+
+`Window::run`의 `UpdateWindow` → `window_proc` → `Renderer::draw_once` → `ID2D1Factory::CreateHwndRenderTarget` → `d2d1.dll` → `D3D11CreateDevice` → `amdxx64.dll` → `amdihk64.dll` 순서였다. 마지막 AMD 모듈에서 fail-fast 명령이 실행됐다. 이 실행은 드라이버 초기화 중 종료된 경로를 입증한다. 드라이버 내부에서 경로 차이가 발생한 이유와 CPU 렌더링 대조는 별도 확인한다.
+
+원시는 `build/nr26/b107-owned-lldb/lldb.stdout.log`에 있다. SHA-256 `3fe364cd86e2398d3b70cce23ceb3bd4bb53ca2b7db13258ccd2d1a6951b0b79`.

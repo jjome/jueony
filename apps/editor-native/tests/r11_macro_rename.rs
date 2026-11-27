@@ -93,3 +93,73 @@ fn r11_identical_v1_recreation_rejects_the_old_definition_selection() {
     assert_eq!(std::fs::read(recording_path).unwrap(), recording_bytes);
     MacroStore::preview_definition_export(&definition_path, workspace).unwrap();
 }
+
+
+#[test]
+fn r11_rename_reserves_two_line_names_and_preserves_snapshots() {
+    use jueony_editor_native::macro_store::final_two_line::{
+        FinalTwoLineDirection, FinalTwoLineFormat, FinalTwoLineRecording,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = MacroStore::open(dir.path()).unwrap();
+    let WorkspaceChange::WorkspaceCreated(workspace) = WorkspaceStore::open(dir.path()).unwrap()
+        .apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무" }).unwrap()
+    else { panic!("workspace creation") };
+    store.save(workspace, "기록 연결", "전", "후").unwrap();
+    store.save(workspace, "변경 가능", "이전", "이후").unwrap();
+
+    let legacy = FinalTwoLineRecording {
+        format: FinalTwoLineFormat::Hwp,
+        source: "기존".into(),
+        lines: ["첫째".into(), "둘째".into()],
+        local_style: "본문".into(),
+        english_style: "Body".into(),
+        direction: FinalTwoLineDirection::Ltr,
+        resolved_format: None,
+    };
+    let current = FinalTwoLineRecording {
+        format: FinalTwoLineFormat::Hwpx,
+        resolved_format: Some([7; 32]),
+        ..legacy.clone()
+    };
+    store.save_final_two_line_recording(workspace, "기록 연결", &legacy).unwrap();
+    store.save_final_two_line_recording(workspace, "예약 대상", &current).unwrap();
+
+    let mut ordinary = DocumentMacro::default();
+    ordinary.add_replacement("old", "new").unwrap();
+    store.save_recording(workspace, "일반 기록", &ordinary).unwrap();
+    let snapshot = |suffix| {
+        std::fs::read(dir.path().join(format!("macro-definitions-{}{}", workspace.get(), suffix))).unwrap()
+    };
+    let definitions = snapshot(".json");
+    let ordinary_bytes = snapshot(".recordings.json");
+    let two_line_bytes = snapshot(".final-two-line-recordings.json");
+
+    let rows = store.list(workspace).unwrap();
+    let selected = |name| rows.iter().find(|row| row.name() == name).unwrap();
+    for (source, destination) in [("기록 연결", "새 이름"), ("변경 가능", "예약 대상")] {
+        assert!(matches!(
+            store.rename_definition(workspace, selected(source), destination),
+            Err(MacroStoreError::RecordingNameReserved)
+        ));
+        assert_eq!(snapshot(".json"), definitions);
+        assert_eq!(snapshot(".recordings.json"), ordinary_bytes);
+        assert_eq!(snapshot(".final-two-line-recordings.json"), two_line_bytes);
+    }
+
+    let renamed = store.rename_definition(workspace, selected("변경 가능"), "새 이름").unwrap();
+    assert_eq!(renamed.name(), "새 이름");
+    assert_eq!(renamed.needle_template(), "이전");
+    assert_eq!(renamed.replacement_template(), "이후");
+    drop(store);
+
+    let reopened = MacroStore::open(dir.path()).unwrap();
+    let rows = reopened.list(workspace).unwrap();
+    assert!(!rows.iter().any(|row| row.name() == "변경 가능"));
+    let persisted = rows.iter().find(|row| row.name() == "새 이름").unwrap();
+    assert_eq!(persisted.needle_template(), "이전");
+    assert_eq!(persisted.replacement_template(), "이후");
+    assert_eq!(snapshot(".recordings.json"), ordinary_bytes);
+    assert_eq!(snapshot(".final-two-line-recordings.json"), two_line_bytes);
+}

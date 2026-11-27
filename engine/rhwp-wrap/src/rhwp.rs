@@ -18,6 +18,7 @@ mod page_background_png;
 pub(super) mod page_border_policy;
 mod page_break;
 mod notes;
+mod cell_endnote_view;
 pub(super) mod line_numbers;
 
 mod page_setup;

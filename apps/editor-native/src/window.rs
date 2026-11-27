@@ -60,6 +60,9 @@ use window_tabs::WindowTabs;
 mod document_tab_session;
 #[path = "window_document_view.rs"]
 mod window_document_view;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_cell_endnote_read_test.rs"]
+mod window_cell_endnote_read_test;
 use window_document_view::{DocumentViewBinding, FileSaveOutcome};
 #[path = "window_paragraph_tabs.rs"]
 mod window_paragraph_tabs;
@@ -522,6 +525,7 @@ struct WindowState {
     file_prompt: Cell<bool>,
     rectangle_caret: Cell<Option<crate::render::SelectedTextBoxFrame>>,
     rectangle_caret_painted: Cell<bool>,
+    cell_endnote_read: RefCell<Option<window_document_view::CellEndnoteReadRequest>>,
     text_drag: Cell<Option<TextDrag>>,
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     scripted_paste: Cell<Option<&'static str>>,
@@ -724,6 +728,7 @@ impl Window {
             file_prompt: Cell::new(false),
             rectangle_caret: Cell::new(None),
             rectangle_caret_painted: Cell::new(false),
+            cell_endnote_read: RefCell::new(None),
             text_drag: Cell::new(None),
             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
             scripted_paste: Cell::new(None),
@@ -1053,6 +1058,7 @@ impl WindowState {
             MenuCommand::AddFootnote => self.run_file_command(hwnd, FileCommand::AddFootnote),
             MenuCommand::EditFootnote => self.run_file_command(hwnd, FileCommand::EditBodyNote(BodyNoteKind::Footnote)),
             MenuCommand::EditEndnote => self.run_file_command(hwnd, FileCommand::EditBodyNote(BodyNoteKind::Endnote)),
+            MenuCommand::ViewDirectCellEndnote => self.arm_cell_endnote_read(hwnd),
             MenuCommand::PreviousEndnote => self.run_file_command(hwnd, FileCommand::MoveBodyNote { kind: BodyNoteKind::Endnote, forward: false }),
             MenuCommand::NextEndnote => self.run_file_command(hwnd, FileCommand::MoveBodyNote { kind: BodyNoteKind::Endnote, forward: true }),
             MenuCommand::PreviousFootnote => self.run_file_command(hwnd, FileCommand::MoveBodyNote { kind: BodyNoteKind::Footnote, forward: false }),
@@ -4233,6 +4239,11 @@ impl WindowState {
     }
 
     fn begin_text_drag(&self, hwnd: HWND, input: WPARAM, lparam: LPARAM) -> bool {
+        let request = self.cell_endnote_read.borrow_mut().take();
+        if let Some(request) = request {
+            self.read_cell_endnote_at(hwnd, lparam, request);
+            return true;
+        }
         self.cancel_text_drag(hwnd);
         if let Ok(mut preview) = self.preview.try_borrow_mut() {
             preview.clear_wrapped_line_end();

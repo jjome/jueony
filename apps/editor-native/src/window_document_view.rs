@@ -51,6 +51,16 @@ fn canonical_copy_destination(path: &Path) -> std::result::Result<PathBuf, FileE
     Ok(parent.canonicalize().map_err(|_| FileError::InvalidTarget)?.join(name))
 }
 
+#[derive(PartialEq, Eq)]
+pub(super) struct CellEndnoteReadRequest {
+    pub(super) expected: Option<jueony_editor_native::CellParagraph>,
+    tab: crate::document_tabs::DocumentTabId,
+    version: DocumentVersion,
+    page: u32,
+    workspace_revision: u64,
+    fingerprint: jueony_editor_native::view_preferences::CellDocumentFingerprint,
+}
+
 pub(super) struct DocumentViewBinding {
     store: ViewPreferencesStore,
     snapshot: VersionedViewPreferences,
@@ -470,6 +480,68 @@ impl WindowState {
         if let Some(opened) = opened {
             self.persist_text_box_selection(true, opened, address, &text, range);
         }
+    }
+
+    fn cell_endnote_read_request(&self, preview: &Preview) -> Option<CellEndnoteReadRequest> {
+        let binding = self.document_view.borrow();
+        let binding = binding.as_ref()?;
+        let profile = self.view_profile.borrow();
+        let workspace_dir = profile.as_ref()?.with_area(ProfileArea::Workspaces).existing().ok()??;
+        let workspace = WorkspaceStore::open(&workspace_dir).ok()?;
+        if workspace.state().active_workspace() != Some(binding.workspace) {
+            return None;
+        }
+        let page = preview.page()?;
+        if page.index != 0 || page.table_cells.is_empty() {
+            return None;
+        }
+        Some(CellEndnoteReadRequest {
+            expected: None,
+            tab: self.active_document_tab()?, version: preview.text_snapshot().ok()?.version,
+            page: page.index, workspace_revision: workspace.state().revision(),
+            fingerprint: binding.story_fingerprint(preview)?,
+        })
+    }
+
+    pub(super) fn arm_cell_endnote_read(&self, hwnd: HWND) {
+        let request = {
+            let preview = self.preview.borrow();
+            self.cell_endnote_read_request(&preview)
+        };
+        let armed = request.is_some();
+        self.cell_endnote_read.replace(request);
+        self.set_notice(hwnd, if armed { "미주를 읽을 표 셀을 클릭하세요." }
+            else { "현재 업무에서 저장된 표 문서를 열어 주세요." });
+    }
+
+    pub(super) fn read_cell_endnote_at(&self, hwnd: HWND, at: LPARAM, mut request: CellEndnoteReadRequest) {
+        let expected = request.expected.take();
+        let value = self.update_pointer(hwnd, at, |preview, x, y| {
+            if self.cell_endnote_read_request(preview).as_ref() != Some(&request) {
+                return None;
+            }
+            if let Some(expected) = expected {
+                return preview.read_cell_endnote_at(x, y, expected).map(Ok);
+            }
+            preview.cell_endnote_read_cell(x, y).map(Err)
+        });
+        let value = match value {
+            Some(Err(cell)) => {
+                request.expected = Some(cell);
+                self.cell_endnote_read.replace(Some(request));
+                return self.set_notice(hwnd, "선택한 셀의 미주 본문을 클릭하세요.");
+            }
+            Some(Ok(text)) => Some(text),
+            None => None,
+        };
+        let Some(value) = value else {
+            return self.set_notice(hwnd, "현재 문서에서 표 셀 미주를 하나로 확인할 수 없습니다.");
+        };
+        self.file_prompt.set(true);
+        let result = crate::story_dialog::inspect_text(hwnd, "표 셀 미주 읽기", "읽기 전용", &value);
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        if result.is_err() { self.set_notice(hwnd, "표 셀 미주 읽기 창을 열 수 없습니다."); }
     }
 
     pub(super) fn open_body_note_view(&self, version: DocumentVersion, address: BodyNoteAddress) -> Option<OpenBodyNoteView> {

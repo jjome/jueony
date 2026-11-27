@@ -42,6 +42,15 @@ fn collect_cell_markers(
 
 #[test]
 fn n016_direct_cell_endnote_roundtrip_lacks_public_render_owner() {
+    check_cell_endnote_ownership(false);
+}
+
+#[test]
+fn n016_page_items_bind_rendered_endnote_only_to_its_exact_cell() {
+    check_cell_endnote_ownership(true);
+}
+
+fn check_cell_endnote_ownership(check_page_source: bool) {
     let format_seed = new_document(NewDocument::default()).unwrap().encode(DocumentFormat::Hwp).unwrap();
     let position = TextPosition { paragraph: BODY, byte: 0 };
     let mut note_seed = DocumentCore::from_bytes(&format_seed).unwrap();
@@ -83,11 +92,11 @@ fn n016_direct_cell_endnote_roundtrip_lacks_public_render_owner() {
             let roundtrip = wrapped.encode(format).unwrap();
             let core = DocumentCore::from_bytes(&roundtrip).unwrap();
             let section = &core.document().sections[0];
-            let table = section.paragraphs[0].controls.iter().find_map(|control| {
+            let table_model = section.paragraphs[0].controls.iter().find_map(|control| {
                 if let Control::Table(table) = control { Some(table) } else { None }
             }).unwrap();
-            assert_eq!(table.cells.len(), usize::from(columns));
-            for (column, cell) in table.cells.iter().enumerate() {
+            assert_eq!(table_model.cells.len(), usize::from(columns));
+            for (column, cell) in table_model.cells.iter().enumerate() {
                 assert_eq!(usize::from(cell.col), column);
                 let [Control::Endnote(note)] = cell.paragraphs[0].controls.as_slice() else { panic!("cell note") };
                 assert_eq!(note.paragraphs.len(), 1);
@@ -105,10 +114,38 @@ fn n016_direct_cell_endnote_roundtrip_lacks_public_render_owner() {
             assert!(runs.iter().all(|&(section_index, paragraph, _, _)| {
                 section_index == 0 && paragraph >= section.paragraphs.len()
             }));
+            let mut witnessed = Vec::new();
+            let mut probes = Vec::new();
             for (_, paragraph, x, y) in runs {
+                if check_page_source {
+                    let matching: Vec<_> = (0..columns).filter(|&column| {
+                        let cell = rhwp_wrap::CellParagraph { table, row: 0, column, paragraph: 0 };
+                        wrapped.view_direct_cell_endnote(0, x, y, cell) == Some(SAME_NOTE)
+                    }).collect();
+                    let [owner] = matching.as_slice() else { panic!("expected one model cell: {matching:?}") };
+                    witnessed.push(*owner);
+                    probes.push((*owner, [x, y]));
+                    let wrong = rhwp_wrap::CellParagraph { table, row: 0, column: columns, paragraph: 0 };
+                    assert!(wrapped.view_direct_cell_endnote(0, x, y, wrong).is_none());
+                    let source = rhwp_wrap::CellParagraph { table, row: 0, column: *owner, paragraph: 0 };
+                    assert!(wrapped.view_direct_cell_endnote(0, -1.0, -1.0, source).is_none());
+                }
                 let hit: serde_json::Value = serde_json::from_str(&core.hit_test_native(0, x, y).unwrap()).unwrap();
                 assert!(hit.get("cellPath").is_none(), "{format:?}: {hit}");
                 println!("{format:?} columns={columns}, virtual paragraph={paragraph}, generic hit={hit}");
+            }
+            if check_page_source {
+                witnessed.sort_unstable();
+                assert_eq!(witnessed, (0..columns).collect::<Vec<_>>());
+                if let Some(folder) = std::env::var_os("JUEONY_N016_CELL_ENDNOTE_FIXTURES") {
+                    let extension = match format { DocumentFormat::Hwp => "hwp", DocumentFormat::Hwpx => "hwpx" };
+                    let folder = std::path::PathBuf::from(folder);
+                    std::fs::write(folder.join(format!("cells-{columns}.{extension}")), &roundtrip).unwrap();
+                    probes.sort_by_key(|probe| probe.0);
+                    let points: Vec<_> = probes.into_iter().map(|(_, point)| point).collect();
+                    std::fs::write(folder.join(format!("cells-{columns}-{extension}.json")),
+                        serde_json::to_vec(&points).unwrap()).unwrap();
+                }
             }
         }
     }

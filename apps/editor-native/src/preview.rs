@@ -3092,6 +3092,25 @@ impl Preview {
         }.unwrap_or(false)
     }
 
+    pub(crate) fn cell_endnote_read_cell(&self, x: f64, y: f64) -> Option<CellParagraph> {
+        let page = self.page()?;
+        let mut matching = page.table_cells.iter().filter(|region| {
+            let bounds = region.bounds;
+            x >= bounds.x && x < bounds.x + bounds.width
+                && y >= bounds.y && y < bounds.y + bounds.height
+        });
+        let region = matching.next()?;
+        matching.next().is_none().then_some(CellParagraph {
+            table: region.table, row: region.row, column: region.column, paragraph: 0,
+        })
+    }
+
+    pub(crate) fn read_cell_endnote_at(&self, x: f64, y: f64, expected: CellParagraph) -> Option<String> {
+        let page = self.page()?;
+        let resolver = self.editor.cell_view_resolver(self.version).ok()?;
+        resolver.read_direct_cell_endnote(page.index, x, y, expected).map(str::to_owned)
+    }
+
     fn body_hit(&self, x: f64, y: f64) -> Option<TextPosition> {
         let page_index = self.page.as_ref()?.index;
         self.editor.hit_test_body(self.version, page_index, x, y).ok().flatten()

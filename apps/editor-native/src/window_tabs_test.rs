@@ -322,6 +322,7 @@ mod window_agent_review_test;
 #[path = "window_table_caption_test.rs"]
 mod window_table_caption_test;
 pub(super) use window_table_caption_test::on_caption_desktop as on_worker_desktop;
+pub(super) use window_table_caption_test::on_ignored_caption_desktop as on_ignored_worker_desktop;
 
 #[path = "window_new_table_flow_test.rs"]
 mod new_table_flow;

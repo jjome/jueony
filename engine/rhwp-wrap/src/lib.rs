@@ -164,6 +164,13 @@ impl Document {
     }
 
     /// Resolve a hit inside a supported root-table field's laid-out text.
+    /// Reads rendered endnote ink only when the engine's page source identifies this exact cell.
+    pub fn view_direct_cell_endnote(
+        &self, page: u32, x: f64, y: f64, expected: CellParagraph,
+    ) -> Option<&str> {
+        self.inner.view_direct_cell_endnote(page, x, y, expected)
+    }
+
     pub fn view_cell_input_field(
         &self, page: u32, x: f64, y: f64,
     ) -> Option<(CellInputField<'_>, usize)> {

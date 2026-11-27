@@ -60,3 +60,14 @@
 `Window::run`의 `UpdateWindow` → `window_proc` → `Renderer::draw_once` → `ID2D1Factory::CreateHwndRenderTarget` → `d2d1.dll` → `D3D11CreateDevice` → `amdxx64.dll` → `amdihk64.dll` 순서였다. 마지막 AMD 모듈에서 fail-fast 명령이 실행됐다. 이 실행은 드라이버 초기화 중 종료된 경로를 입증한다. 드라이버 내부에서 경로 차이가 발생한 이유와 CPU 렌더링 대조는 별도 확인한다.
 
 원시는 `build/nr26/b107-owned-lldb/lldb.stdout.log`에 있다. SHA-256 `3fe364cd86e2398d3b70cce23ceb3bd4bb53ca2b7db13258ccd2d1a6951b0b79`.
+
+## 독립 Direct2D 타깃 대조
+
+앱의 문서·프로필·레이아웃 없이 Win32 창에서 `CreateHwndRenderTarget`, `BeginDraw`, `EndDraw`만 호출하는 소형 진단을 빌드했다. 두 ASCII 경로에 같은 진단 EXE를 복사해 같은 창 크기, 작업 디렉터리, 즉시 그리기에서 타깃 유형만 인자로 바꿨다. 각 조건을 세 번 실행했다.
+
+| 실행 파일 경로 | 기본 타깃 | 소프트웨어 타깃 |
+| --- | --- | --- |
+| 143자 | `EndDraw` 성공 3/3 | `EndDraw` 성공 3/3 |
+| 187자 | 타깃 생성에서 `0xC0000409` 3/3 | `EndDraw` 성공 3/3 |
+
+별도 진단에서도 문서 처리 전 같은 종료 상태가 재현됐다. 187자 경로에서 소프트웨어 타깃의 첫 그리기와 정상 프로세스 종료를 확인했다. 편집기 제품의 전체 시작·입력·렌더링 성능은 별도 시험 범위다. 원시는 `build/nr26/b107-render-probe/results.json` SHA-256 `5c7bbdd62a0e28885c289c8565e5ca8e1fc8faf979e04289223ac5debcad6aef`, 진단 EXE SHA-256 `7a1a00b36573f0b9830fad465b31bdd24331e319948d703a3619d98a200a8c75`다.

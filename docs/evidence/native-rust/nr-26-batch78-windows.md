@@ -1,5 +1,7 @@
 # NR-26 78차 Windows 검수
 
+검수 소스와 대조해 줄 번호 `7cfd4e48f`, 표 구분자 `886ffeb17`, 쪽 테두리 `8cf00c372`를 로컬 `main`에 반영했다. F2 쓰기 차단은 이전 조합 시작 단언을 교정하고 두 표적을 다시 실행할 때까지 보류한다. 작업 저장소 `build/nr26/preserved-batch78-verification`에 두 최초 실패를 포함한 검수 파일 85개를 지문 대조 후 보관했다.
+
 기준 `f8c6b1711b1b211c4de2b0b23aa2b96725c28a54`, 검수 소스 `0237bc42cda138d76d1a2e80db0de61576b5a3c7`, 트리 `e0a6b7037a8e12cddd504729218c2649d673bdeb`. 77차 캐시의 독립 사본과 공식 rhwp 257패치 `ccf528d99a449241`을 Windows GNU release offline/locked/jobs 1로 사용했다. 일반·격리 전체 타입 검사, 일반 파일 시험 EXE 두 개 및 격리 앱 EXE 한 번의 순차 링크가 모두 종료 0이다. 격리 구성은 `native-isolated-desktop-tests,model-loopback-tests`다.
 
 | 범위 | 통과 | 확인 |

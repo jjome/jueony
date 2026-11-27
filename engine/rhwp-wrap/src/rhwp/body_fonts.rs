@@ -66,14 +66,19 @@ impl EngineDocument {
         self.body_character_shape_at(position).map(|shape| shape.font_ids)
     }
 
-    /// Add exactly one missing, verified TTF to an opened HWPX document.
+    /// Add one missing, verified TTF within the opened format's supported scope.
     pub(crate) fn add_verified_ttf_to_body_fonts(
         &mut self, range: TextRange, names: [&str; 7], confirmed_ttf: [bool; 7],
     ) -> Result<AppliedEdit, EditDocumentError> {
         let doc_info = &self.core.document().doc_info;
-        if self.opened_format != Some(crate::DocumentFormat::Hwpx)
-            || doc_info.raw_stream.is_some() || doc_info.raw_provenance.is_some()
-            || doc_info.font_faces.len() != 7 || names.iter().any(|name| {
+        let hwp = match self.opened_format {
+            Some(crate::DocumentFormat::Hwp) if doc_info.raw_stream.is_some()
+                && doc_info.raw_provenance.is_some() => true,
+            Some(crate::DocumentFormat::Hwpx) if doc_info.raw_stream.is_none()
+                && doc_info.raw_provenance.is_none() => false,
+            _ => return Err(EditDocumentError::UnsupportedContent),
+        };
+        if doc_info.font_faces.len() != 7 || names.iter().any(|name| {
                 name.trim().is_empty() || name.len() > 512 || name.chars().any(char::is_control)
             })
         {
@@ -96,7 +101,7 @@ impl EngineDocument {
                     let id = table.len() as u16;
                     let face = Font {
                         name: name.to_owned(), alt_type: 1,
-                        hwpx_type_origin: Some(FontTypeOrigin::TrueType), ..Font::default()
+                        hwpx_type_origin: (!hwp).then_some(FontTypeOrigin::TrueType), ..Font::default()
                     };
                     if ::rhwp::serializer::doc_info::serialize_face_name(&face).first() != Some(&1) {
                         return Err(EditDocumentError::UnsupportedContent);
@@ -110,6 +115,9 @@ impl EngineDocument {
         if addition.is_none() || range.bytes.is_empty() {
             return Err(EditDocumentError::InvalidRange);
         }
+        if hwp && addition.as_ref().is_some_and(|(language, _)| *language != 1) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
         self.set_body_font_ids_with_addition(range, ids, addition)
     }
 
@@ -117,6 +125,11 @@ impl EngineDocument {
     fn transfer_plain_ttf_body_fonts(
         &mut self, range: TextRange, donor: &Self, donor_ids: [u16; 7],
     ) -> Result<AppliedEdit, EditDocumentError> {
+        // This donor transfer exercises the HWPX-only contract independently
+        // of the representative menu's limited HWP declaration path.
+        if self.opened_format != Some(crate::DocumentFormat::Hwpx) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
         let mut names = [""; 7];
         for (language, id) in donor_ids.into_iter().enumerate() {
             if !donor.is_plain_ttf_font(language, id)? {
@@ -189,6 +202,14 @@ impl EngineDocument {
         if planned.doc_info.char_shapes.len() != resources.char_shapes.len() && !doc_info_can_rebuild(document) {
             return Err(EditDocumentError::UnsupportedContent);
         }
+        let hwp_proof = match &addition {
+            Some((language, face)) if self.opened_format == Some(crate::DocumentFormat::Hwp) => {
+                Some(hwp::LatinRunProof::prepare(
+                    &self.core, target, start..end, selected, font_ids, *language, face, &planned.doc_info,
+                ).ok_or(EditDocumentError::UnsupportedContent)?)
+            }
+            _ => None,
+        };
         let expected_resources = document_resource_state_with_doc_info(document, &planned.doc_info);
         let expected_faces = addition.as_ref().map(|_| font_table_state(&planned.doc_info.font_faces));
         drop(planned);
@@ -230,7 +251,9 @@ impl EngineDocument {
             {
                 return Err(EditDocumentError::EditFailed);
             }
-            if let Some(expected_faces) = &expected_faces {
+            if let Some(proof) = &hwp_proof {
+                proof.verify(core, target, actual)?;
+            } else if let Some(expected_faces) = &expected_faces {
                 let copy = core.export_hwpx_native_with_report().map_err(|_| EditDocumentError::EditFailed)?;
                 if !copy.content_loss().is_empty() {
                     return Err(EditDocumentError::UnsupportedContent);
@@ -253,6 +276,9 @@ impl EngineDocument {
         Ok(receipt)
     }
 }
+
+#[path = "body_fonts_hwp.rs"]
+mod hwp;
 
 fn font_table_state(faces: &[Vec<Font>]) -> Vec<Vec<([u8; 32], Option<[u8; 32]>)>> {
     faces.iter().map(|table| table.iter().map(|face| {
@@ -393,6 +419,11 @@ mod tests {
         assert!(matches!(hwp.inner.transfer_plain_ttf_body_fonts(range(), &donor.inner, ids),
             Err(EditDocumentError::UnsupportedContent)));
         assert!(capture(&hwp, DocumentFormat::Hwp) == before_hwp, "HWP rejection changed the opened target");
+        let donor_names = std::array::from_fn(|slot| {
+            donor.inner.core.document().doc_info.font_faces[slot][usize::from(ids[slot])].name.as_str()
+        });
+        assert!(hwp.add_verified_ttf_to_body_fonts(range(), donor_names, [true; 7]).is_err());
+        assert!(capture(&hwp, DocumentFormat::Hwp) == before_hwp, "representative path accepted or changed the mixed HWP range");
         assert!(hwp_file.read() == hwp_bytes, "HWP rejection changed the stored original");
 
         let mut two_missing = open_document(&target_bytes).unwrap();

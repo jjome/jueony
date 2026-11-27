@@ -34,3 +34,71 @@ cargo test --offline --manifest-path engine/rhwp-wrap/Cargo.toml --lib rhwp::bod
 준비 엔진의 `apply_char_format_native`는 `font_ids` 속성이 들어오면 HWP 문단의 기존 LineSeg를 지우고 재조판한다. `reflow_line_segs_impl`은 원래 줄이 없으면 재생성 줄의 태그에 `TAG_IMPLEMENTATION_PROPERTY`(bit 31)를 넣는다. `serialize_para_line_seg`는 36바이트 행의 마지막 u32에 그 태그를 그대로 쓴다. 따라서 허용 차이는 이 합성 문단의 단일 36바이트 줄 레코드에서 원래 꺼져 있던 bit 31이 켜지는 경우로만 한정했다. 전체 본문 비교는 유지한다.
 
 같은 HWP의 독립 무편집 열기와 래퍼의 동일 값 재적용은 원래 바이트를 요구한다. 기존 글꼴 ID로 직접 네이티브 서식을 호출한 대조군은 DocInfo 무변경과 본문 bit 31만 변경을 요구한다. 새 글꼴을 적용하는 본시험에는 기존 DocInfo 전수 비교와 저장·재열기, 체크포인트 Undo·Redo가 그대로 있다. 이 대조군과 수정 표적은 이번 작업에서 컴파일하거나 실행하지 않았다. 공개 HWP 경로 확대는 보류 상태다.
+
+## 48차 이후 제품 연결 후보
+
+기준 `351c059b266cbf092ea0dbdf3f8e11426ae8f558`에서 위 정확 래퍼 표적이 48차 공식 257 준비 엔진으로 통과했다는 감독 결과를 받았다. 이 후속 후보는 기존 대표 글꼴 적용 메뉴, 설정 재확인, 선택/문서 세대 및 편집 정책, 한 번의 편집 이력 기록을 재사용한다. HWP 추가는 한 페이지·한 구역·한 일반 본문 문단의 단일 기존 CharShape, 양옆이 라틴 알파벳이 아닌 완전한 ASCII 라틴 알파벳 run, 확인된 라틴 슬롯의 누락 선언 한 개로 제한한다. 타 언어 여섯 참조는 기존 CharShape와 같아야 한다.
+
+원자 편집 안에서 HWP 사본을 내보내 재열고 DocInfo, 본문 전수, 추가 스트림, 페이지 수와 글자별 유효 모양을 확인한다. 본문에서 기존 모양 개수/런 경계와 단일 줄의 구현 속성 bit 31 외의 차이는 거절한다. 거절 시 복원으로 끝난다. 이 경계의 저장은 동형식 검증 사본이며 실제 원본 덮어쓰기는 기존 일반 저장 흐름에서 별도 사용자 동작이다.
+
+위 래퍼 명령의 양성 분기는 공개 래퍼 메서드를 호출하며 부분 run, 선택에 포함된 비라틴 문자, 다른 슬롯 및 증표 누락을 거절하는 대조를 포함한다. 후속 실제 Windows 표적은 기존 `g113_representative_menu_only_adds_one_verified_hwpx_slot` 및 `representative_fonts_win32_preserve_selection_and_round_trip_both_formats`와 함께 확인한다. 보호 업무·특수영역은 기존 편집 정책·일반 본문 경계에서 거절되며 새 HWP 긍정 HWND와 보호/특수영역 음성 HWND는 이 후보에서 실행하지 않았다. 이 후보의 Rust 컴파일과 실행은 조율된 슬롯에 남아 있다.
+
+## HWP 실제 메뉴 후속 시험
+
+기준 제품 후보 `72e9e7497bce0eb437ae8a586d54c48320252617`. 실제 Win32 시험은 래퍼 표적과 동일한 기본 HWP 생성/본문 삽입 경로로 `한AB끝`을 만들고, 별도 합성 HWPX 표에서 확인한 TTF 종류를 격리 v2 설정에 저장한다. 메뉴는 TSF 선택 `1..3`을 통해 실제 `AB`에만 적용한다. 부분 `A`, 메뉴 취소, 현재 원본 소유 업무 루트 보호, 별도 HWP 표 셀은 거절 사례다. 승인 뒤 HWP 사본을 저장·재열어 라틴 선언 하나와 참조, 기존 여섯 슬롯·이웃·원문을 대조한다. 한 번 Undo 뒤 새 HWP 사본과 두 번째 Undo 무효, 각 원본 바이트를 확인한다.
+
+Win32는 사용자 경로에서 확인 가능한 상태와 저장 결과를 비교한다. 정확 DocInfo/본문 원시 비교 및 태그 69의 단일 비트 제한은 같은 제품 메서드를 실행하는 위 래퍼 표적이 담당한다. HWPX 신규 슬롯과 기존 양형식 저장 회귀는 아래 기존 표적을 사용한다. 모두 이번 커밋에서 실행하지 않았다. 특히 격리 보호 적용·해제와 1×1 표 셀 클릭은 실행 결과가 필요하다.
+
+```powershell
+cargo test --offline --manifest-path apps/editor-native/Cargo.toml --bin jueony-editor-native window::window_body_font::tests::g113_representative_menu_adds_verified_hwp_latin_run -- --exact --test-threads=1
+cargo test --offline --manifest-path apps/editor-native/Cargo.toml --bin jueony-editor-native window::window_body_font::tests::g113_representative_menu_only_adds_one_verified_hwpx_slot -- --exact --test-threads=1
+cargo test --offline --manifest-path apps/editor-native/Cargo.toml --bin jueony-editor-native window::window_body_font::tests::representative_fonts_win32_preserve_selection_and_round_trip_both_formats -- --exact --test-threads=1
+```
+
+## 50차 보호 실패와 시험 프로필 보정
+
+기준 `361fd559e94b245c20838f4c496e5d4ef5d7a63a`의 `build/nr26/batch50/approved-hwnd`에서 HWP 승인 표적은 101, 기존 HWPX 표적은 0이었다. HWP stderr SHA-256 `f794613f4cc97ce382bd60c0f96cfd8402de3ad8320c7d59b9c33274e3b7ba66`, stdout SHA-256 `0eee7ba4009372c321fea592b661c5ccbfa1448e60fbe8ba2998c968645ddfa7`. 원시 로그는 기존 작업트리에 보존했다.
+
+실패 시료는 `load_view_profile`로 UI 프로필에만 폐기 경로를 넣었다. 시험 빌드의 `Preview::bind_workspace_edit_policy`는 같은 스레드의 `MACRO_TEST_PROFILE`이 없으면 파일을 정책에 바인딩하지 않는다. 제품 경로는 파일을 업무 정책에 바인딩하며 HWP/HWPX 모두 `record_optional_change`가 승인 후 체크포인트 직전에 같은 경로 잠금을 확보한다. 보호된 상태에서도 메뉴 확인과 그 외 기존 동작을 사용할 수 있으므로 제품 입구를 변경하지 않았다.
+
+후속 표적은 폐기 프로필을 정상 파일 바인딩에 주입하고 실제 활성 Preview에서 `ProtectedDocument`를 직접 단언한다. 메뉴 전에 보호한 경우와 메뉴가 열린 뒤 타이머 콜백에서 보호하고 승인하는 경우 모두 이전 revision과 원본 바이트를 요구한다. 해제 후 같은 선택으로 양성 적용을 실행한다. 기존 HWPX 표적은 별도 대조군이다.
+
+```powershell
+cargo test --offline --manifest-path apps/editor-native/Cargo.toml --bin jueony-editor-native --features native-isolated-desktop-tests window::window_body_font::tests::g113_representative_menu_adds_verified_hwp_latin_run -- --exact --test-threads=1
+cargo test --offline --manifest-path apps/editor-native/Cargo.toml --bin jueony-editor-native --features native-isolated-desktop-tests window::window_body_font::tests::g113_representative_menu_only_adds_one_verified_hwpx_slot -- --exact --test-threads=1
+```
+
+수정된 표적은 Cargo 및 HWND 실행 대기다.
+
+## 50차 donor transfer 회귀
+
+`transfer_plain_ttf_body_fonts`는 `#[cfg(test)]` 전용 donor 도우미이며 편집기나 스타일 복사의 제품 호출자는 없다. 기존 HWPX 도우미는 새 HWP 대표 글꼴 계약을 가진 공개 래퍼 메서드에 위임하므로, HWP 입력에서 기존 `UnsupportedContent` 결과를 보장하지 못했다. 50차 로그는 정확한 오류 패턴 불일치까지만 보여 실제 반환값은 확인할 수 없다.
+
+도우미의 HWPX 입력 제한을 명시했다. 기존 HWP 오류 종류, 열린 상태, 파일 바이트 단언은 유지한다. 별도로 같은 혼합 범위를 공개 대표 글꼴 메서드에 전달해 거절과 동일 상태를 단언한다. 좁은 라틴 양성·음성 및 원시 비교 표적은 그대로 유지한다. 본 커밋의 변경은 시험과 근거뿐이다.
+
+50차 원시 로그는 `build/nr26/batch50`에 보존했다. 기존 transfer는 종료 101, SHA-256 `ee5bef734e474ec9510eba7fbc438455c557f9b7baefcf04883a1682369b0bad`. 제품 HWP raw exact는 종료 0, SHA-256 `f4b8c698029905b0f9fe9d36431903c3f7ac8924111688381df2590160ca8112`.
+
+```powershell
+cargo test --offline --manifest-path engine/rhwp-wrap/Cargo.toml --lib rhwp::body_fonts::tests::g113_single_hwpx_slot_transfer_is_checkpointed_and_hwp_is_rejected -- --exact --test-threads=1
+cargo test --offline --manifest-path engine/rhwp-wrap/Cargo.toml --lib rhwp::body_fonts::hwp_proof::g113_hwp_single_latin_run_font_roundtrip_and_checkpoint_undo -- --exact --test-threads=1
+```
+
+## 51차 표 셀 HWND 대조
+
+기준 `8b5c086309e9f2790765936cae7f613c56a3c880`. `build/nr26/batch51-popup-import/approved-hwnd`의 HWP 표적은 101이며 stderr SHA-256은 `3af62efd30bcafdaac0151294e1bdfde5cb90db64bed07228ff8072bcaa9adbb`이다. 보호 두 경우 및 일반 HWP 적용·저장·Undo 다음, 빈 셀의 중앙 클릭 뒤 셀 뷰가 활성화되지 않아 명령 전 사전 단언에서 멈췄다. 이 로그는 글꼴 명령의 표 셀 결과를 입증하지 않는다. 기존 HWPX HWND 표적은 종료 0이었다.
+
+후속 시험은 실제 `AB`가 있는 표를 HWP로 저장·재열고, 해당 셀의 한 글자 뒤 캐럿을 공개 셀 resolver에서 구한다. 실제 페이지 번호를 확인하고 DPI·확대율·탭 높이를 반영한 클라이언트 좌표로 HWND의 마우스 메시지를 보낸다. 활성 셀의 저장 가능한 표 주소·행열·문단·바이트를 명령 전후 동일하게 단언한다. 기존 거절 알림, 리비전, 원본 바이트 단언은 유지했다. 정확 HWND 필터와 두 래퍼 필터는 위와 같다. 후속 Cargo 및 HWND 실행은 하지 않았다.
+
+## 52차 문서 셀 지문 보정
+
+기준 `e1ca498cff3b45d60174b1284f284ed38f0751ad`. `build/nr26/batch52-test-types/approved-hwnd/g113_representative_menu_adds_verified_hwp_latin_run.stderr.log`의 SHA-256은 `3e08f4e9bf4fc94a075e351601aa9538f953697d8fea330551a2a8c71637fd6b`이다. HWP 표의 재열기, AB 읽기 및 캐럿 계산 다음, 글꼴 명령 전에 `InvalidEntry`가 발생했다. 전역 글꼴 설정 저장소는 문서별 셀 지문을 발급하지 않는다.
+
+후속은 기존 셀 선택 저장 시험처럼 활성 폐기 업무 ID와 실제 HWP 파일의 정규 경로로 `ViewPreferencesStore::open_document`를 열고 동일 파일 바이트에 결속된 지문을 얻는다. 실제 HWND 클릭 및 명령 전후 셀 위치와 기존 거절·리비전·원본 바이트 단언을 유지한다. 정확 필터는 위와 같으며 이 수정의 Cargo/Win32 실행은 보류했다.
+
+## 53차 직접 셀 입력 포인터 대조
+
+기준 `33ec7629acb37578e5093483dfadf85582c51539`. `build/nr26/batch53-test-type/approved-hwnd/g113_representative_menu_adds_verified_hwp_latin_run.stderr.log` SHA-256 `5f583704964c882ec9ca87bc9b1f98892ac87454de12d2d19b169b531846f862`. 53차는 문서 지문을 통과한 뒤 782행의 `cell_view_active()`에서 종료 101이었다.
+
+제품 포인터는 직접 편집 가능한 텍스트 셀을 맞히면 `set_cell_selection`으로 직접 셀 포커스를 설정하고 별도 셀 뷰를 지운다. 이 두 상태는 다르다. 후속 표적은 실제 셀 주소와 바이트 1을 공개 hit-test로 먼저 확인하고, HWND 클릭 뒤 `cell_has_focus()`와 정확 문서별 셀 위치를 모두 요구한다. 공용 `ClientPoint::visible_page_point`와 `on_page_below`를 사용하며, 제품 `update_pointer`가 빼는 문서 왼쪽 inset을 HWND 좌표에 더하고 탭 높이도 반영한다. 글꼴 명령 후에도 같은 위치, 기존 리비전, 거절 문구와 원본 바이트를 확인한다. 제품 코드와 기존 보호·적용·저장·Undo 대조는 그대로다.
+
+정확 HWND 필터는 위의 `window::window_body_font::tests::g113_representative_menu_adds_verified_hwp_latin_run`과 기존 HWPX 대조다. 새 Cargo와 HWND는 실행하지 않았다.

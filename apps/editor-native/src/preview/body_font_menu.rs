@@ -39,6 +39,11 @@ pub(crate) struct BodyFontMenu {
 }
 
 impl Preview {
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    pub(crate) fn body_font_test_edit_policy(&self) -> Result<(), DocumentError> {
+        self.editor.check_document_edit_policy(self.version)
+    }
+
     pub(crate) fn capture_body_font_menu(&self, language: usize) -> Result<BodyFontMenu, DocumentError> {
         if self.cell_view_active() {
             return Err(DocumentError::Unsupported);
@@ -125,7 +130,7 @@ impl Preview {
                 }
                 self.editor.set_body_font_ids(captured.version, captured.range, ids)?
             }
-            Err(DocumentError::Unsupported) if self.preferred_format() == jueony_editor_native::DocumentFormat::Hwpx => {
+            Err(DocumentError::Unsupported) => {
                 let confirmed = snapshot.confirmed_ttf().ok_or(DocumentError::Unsupported)?;
                 let names = std::array::from_fn(|slot| fonts.0[slot].as_str());
                 self.editor.add_verified_ttf_to_body_fonts(captured.version, captured.range, names, *confirmed)?

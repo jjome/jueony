@@ -9,78 +9,7 @@ use ::rhwp::{
     },
 };
 
-const FONT_COUNT_START: usize = 4;
-const CHAR_SHAPE_COUNT: usize = 36;
-
-fn advance_count(payload: &mut [u8], offset: usize, expected: usize, delta: u32) -> Option<()> {
-    let field = payload.get_mut(offset..offset + 4)?;
-    let count = u32::from_le_bytes(field.try_into().ok()?);
-    if usize::try_from(count).ok()? != expected {
-        return None;
-    }
-    field.copy_from_slice(&count.checked_add(delta)?.to_le_bytes());
-    Some(())
-}
-
-fn insertion_after_contiguous(records: &[Record], tag: u16, expected: usize, after: usize) -> Option<usize> {
-    let positions: Vec<_> = records.iter().enumerate().filter(|(_, record)| record.tag_id == tag)
-        .map(|(index, record)| (index, record.level)).collect();
-    let &(start, _) = positions.first()?;
-    if positions.len() != expected || after == 0 || after > expected
-        || positions.iter().enumerate().any(|(offset, &(index, level))| index != start + offset || level != 1)
-    {
-        return None;
-    }
-    Some(start + after)
-}
-
-// Independent oracle for the only binary differences the typed writer may emit.
-fn expected_doc_info(
-    raw: &[u8], faces: &[usize; 7], language: usize, shape_count: usize, face: &[u8], shape: Option<&[u8]>,
-) -> Option<Vec<u8>> {
-    let mut records = Record::read_all(raw).ok()?;
-    if write_records(&records) != raw || faces.get(language).is_none_or(|count| *count == 0) {
-        return None;
-    }
-    let face_count: usize = faces.iter().sum();
-    let prefix_count: usize = faces[..=language].iter().sum();
-    let face_at = insertion_after_contiguous(&records, tags::HWPTAG_FACE_NAME,
-        face_count, prefix_count)?;
-    let face_start = face_at.checked_sub(prefix_count)?;
-    let face_end = face_start.checked_add(face_count)?;
-    let shape_at = insertion_after_contiguous(&records, tags::HWPTAG_CHAR_SHAPE, shape_count, shape_count)?;
-    let shape_start = shape_at - shape_count;
-    // The typed writer emits binary data, faces, borders, then character shapes.
-    if face_end > shape_start || records.iter().enumerate().any(|(index, record)| {
-        match record.tag_id {
-            tags::HWPTAG_BIN_DATA => index >= face_start,
-            tags::HWPTAG_BORDER_FILL => !(face_end..shape_start).contains(&index),
-            _ => false,
-        }
-    }) {
-        return None;
-    }
-    let mut mappings = records.iter_mut().enumerate().filter(|(_, record)| record.tag_id == tags::HWPTAG_ID_MAPPINGS);
-    let (mapping_at, mapping) = mappings.next()?;
-    if mapping.level != 0 || mapping_at >= face_start || mappings.next().is_some() {
-        return None;
-    }
-    for (slot, count) in faces.iter().copied().enumerate() {
-        advance_count(&mut mapping.data, FONT_COUNT_START + 4 * slot, count, u32::from(slot == language))?;
-    }
-    advance_count(&mut mapping.data, CHAR_SHAPE_COUNT, shape_count, u32::from(shape.is_some()))?;
-    let mut encoded = Vec::new();
-    for (index, record) in records.iter().enumerate() {
-        encoded.extend(write_record(record.tag_id, record.level, &record.data));
-        if index + 1 == face_at {
-            encoded.extend(write_record(tags::HWPTAG_FACE_NAME, 1, face));
-        }
-        if let Some(shape) = shape.filter(|_| index + 1 == shape_at) {
-            encoded.extend(write_record(tags::HWPTAG_CHAR_SHAPE, 1, shape));
-        }
-    }
-    Some(encoded)
-}
+use super::hwp::{expected_doc_info, CHAR_SHAPE_COUNT, FONT_COUNT_START};
 
 #[test]
 fn g113_hwp_single_slot_doc_info_regeneration_requires_exact_raw_delta() {
@@ -207,7 +136,6 @@ fn g113_hwp_single_latin_run_font_roundtrip_and_checkpoint_undo() {
     use ::rhwp::model::paragraph::LineSeg;
     use super::super::preservation::{copy_section_model, doc_info_can_rebuild, raw_section_can_rebuild};
     use super::{effective_shape_ids, section_model_digest};
-    use crate::EditDocumentError;
     use std::{fs, path::PathBuf, time::{SystemTime, UNIX_EPOCH}};
 
     struct Scratch(PathBuf);
@@ -338,14 +266,36 @@ fn g113_hwp_single_latin_run_font_roundtrip_and_checkpoint_undo() {
     assert_eq!(control_model.doc_info.raw_stream, before.1);
     assert_eq!(control_model.sections[0].raw_stream.as_deref().unwrap(), expected_reflow_only);
 
+    let names = std::array::from_fn::<_, 7, _>(|slot| {
+        target.font_declarations(slot).unwrap().into_iter()
+            .find(|(id, _)| *id == old_refs[slot]).unwrap().1
+    });
+    let mut representative = names.each_ref().map(String::as_str);
+    let mut confirmed = [false; 7];
+    confirmed[language] = true;
+    representative[language] = name;
+    for bytes in [3..4, 0..5, 3..text.len()] {
+        assert!(target.add_verified_ttf_to_body_fonts(
+            TextRange { paragraph, bytes }, representative, confirmed,
+        ).is_err());
+        assert!(snapshot(&target) == before);
+    }
+    let mut wrong_slot = names.each_ref().map(String::as_str);
+    wrong_slot[0] = name;
+    let mut other_proof = [false; 7];
+    other_proof[0] = true;
+    assert!(target.add_verified_ttf_to_body_fonts(
+        TextRange { paragraph, bytes: 3..5 }, wrong_slot, other_proof,
+    ).is_err());
+    assert!(snapshot(&target) == before);
+    assert!(target.add_verified_ttf_to_body_fonts(
+        TextRange { paragraph, bytes: 3..5 }, representative, [false; 7],
+    ).is_err());
+    assert!(snapshot(&target) == before);
     let undo = target.checkpoint().unwrap();
-    target.inner.atomic_edit(|core| {
-        core.document_mut().doc_info.font_faces[language].push(face);
-        let properties = serde_json::json!({ "fontIds": refs }).to_string();
-        core.apply_char_format_native(0, 0, 1, 3, &properties)
-            .map_err(|_| EditDocumentError::EditFailed)?;
-        Ok(())
-    }).unwrap();
+    assert!(target.add_verified_ttf_to_body_fonts(
+        TextRange { paragraph, bytes: 3..5 }, representative, confirmed,
+    ).unwrap().changed);
     let wanted_ids = [old_id, new_id, new_id, old_id];
     assert_eq!(effective_shape_ids(&target.inner.core.document().sections[0].paragraphs[0]).collect::<Vec<_>>(), wanted_ids);
     let after = snapshot(&target);

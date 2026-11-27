@@ -555,6 +555,251 @@ pub(super) mod tests {
         output.finish().unwrap().into_inner()
     }
 
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    #[test]
+    fn g113_representative_menu_adds_verified_hwp_latin_run() {
+        use jueony_editor_native::view_preferences::representative_fonts::RepresentativeFonts;
+        use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
+        use crate::profile_directory::{MACRO_TEST_PROFILE, ProfileArea, ProfileDirectory};
+
+        struct TestProfile(Option<std::path::PathBuf>);
+        impl Drop for TestProfile {
+            fn drop(&mut self) {
+                MACRO_TEST_PROFILE.set(self.0.take());
+            }
+        }
+
+        thread_local! {
+            static POPUP_LOCKED: Cell<bool> = const { Cell::new(false) };
+        }
+
+        fn lock_during_popup(_: HWND) {
+            let locked = || {
+                let directory = ProfileDirectory::for_current_user(ProfileArea::Workspaces).ok()?.existing().ok()??;
+                let store = WorkspaceStore::open(&directory).ok()?;
+                let state = store.state();
+                let workspace = state.active_workspace()?;
+                let root = state.workspace(workspace)?.work_root()?;
+                WorkspaceMutations::for_workspace(root, &directory, workspace).ok()?
+                    .protect_directory(&FolderRelativePath::root(), true).ok()
+            };
+            POPUP_LOCKED.set(locked().is_some());
+        }
+
+        on_test_desktop("RepresentativeHwpLatinRun", |_| {
+            let scratch = tempfile::tempdir().unwrap();
+            let _profile = TestProfile(MACRO_TEST_PROFILE.replace(Some(scratch.path().to_owned())));
+            let profile = ProfileDirectory::for_current_user(ProfileArea::ViewPreferences).unwrap();
+            let work_root = scratch.path().join("work");
+            std::fs::create_dir(&work_root).unwrap();
+            let directory = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+            let mut workspaces = WorkspaceStore::open(&directory).unwrap();
+            workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "G113 검수" }).unwrap();
+            let workspace = workspaces.state().active_workspace().unwrap();
+            workspaces.set_work_root(workspace, Some(&work_root)).unwrap();
+            let protect = |locked| {
+                let root = workspaces.state().workspace(workspace).unwrap().work_root().unwrap();
+                WorkspaceMutations::for_workspace(root, &directory, workspace).unwrap()
+                    .protect_directory(&FolderRelativePath::root(), locked).unwrap();
+            };
+            let window = Window::create().unwrap();
+            let (state, hwnd) = (&window.state, window.hwnd);
+            state.load_view_profile(profile.clone());
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+            window.draw_initial_frame().unwrap();
+
+            // Generate the same plain HWP paragraph as the exact wrapper proof.
+            let mut seed = rhwp_wrap::new_document(rhwp_wrap::NewDocument::default()).unwrap();
+            seed.apply(rhwp_wrap::DocumentEdit::ReplaceText {
+                range: rhwp_wrap::TextRange {
+                    paragraph: rhwp_wrap::BodyParagraph { section: 0, paragraph: 0 },
+                    bytes: 0..0,
+                },
+                replacement: "한AB끝",
+            }).unwrap();
+            let original = seed.encode(rhwp_wrap::DocumentFormat::Hwp).unwrap();
+            let input = work_root.join("original.hwp");
+            let partial = scratch.path().join("partial.hwp");
+            std::fs::write(&input, &original).unwrap();
+            std::fs::write(&partial, &original).unwrap();
+
+            let mut inspector = jueony_editor_native::open();
+            let paragraph = Paragraph { section: 0, index: 0 };
+            let at = |byte| TextPosition { paragraph, byte };
+            let baseline = inspector.open_document(&original).unwrap();
+            let old_refs = inspector.body_font_ids_at(baseline, at(3)).unwrap();
+            let old_faces: [_; 7] = std::array::from_fn(|slot| {
+                inspector.font_declarations(baseline, slot).unwrap()
+            });
+            let mut names = std::array::from_fn(|slot| {
+                old_faces[slot].iter().find(|(id, _)| *id == old_refs[slot]).unwrap().1.clone()
+            });
+            let hwpx = seed.encode(rhwp_wrap::DocumentFormat::Hwpx).unwrap();
+            let donor = inspector.open_document(&g113_slot_fixture(&hwpx, None)).unwrap();
+            let (donor_id, donor_name) = inspector.font_declarations(donor, 1).unwrap()
+                .into_iter().find(|(_, name)| name.starts_with("G113 Plain ")).unwrap();
+            assert!(inspector.is_plain_ttf_font(donor, 1, donor_id).unwrap());
+            assert!(old_faces[1].iter().all(|(_, name)| name != &donor_name));
+            names[1] = donor_name.clone();
+            let mut confirmed = [false; 7];
+            confirmed[1] = true;
+            state.font_preferences_store().unwrap()
+                .save_verified_representative_fonts(None, RepresentativeFonts(names), confirmed).unwrap();
+
+            let revision = || state.preview.borrow().page_with_version().unwrap().0;
+            let selection = || {
+                let selected = state.tsf.borrow().as_ref().unwrap().staging_view().1;
+                (selected.start, selected.end)
+            };
+            let choose = |key| operate_popup(hwnd, MenuCommand::FontLatin, key);
+            state.open_document_path(hwnd, partial.clone());
+            shortcut(state, hwnd, VK_RIGHT.0, false, false);
+            shortcut(state, hwnd, VK_RIGHT.0, false, true);
+            assert_eq!(selection(), (1, 2));
+            let before_partial = revision();
+            choose(Some(b'a'));
+            assert_eq!(revision(), before_partial);
+
+            state.open_document_path(hwnd, input.clone());
+            shortcut(state, hwnd, VK_RIGHT.0, false, false);
+            for _ in 0..2 {
+                shortcut(state, hwnd, VK_RIGHT.0, false, true);
+            }
+            assert_eq!(selection(), (1, 3));
+            let before = revision();
+            let edit_policy = || state.preview.borrow().body_font_test_edit_policy();
+            assert_eq!(edit_policy(), Ok(()));
+            choose(None);
+            assert_eq!(revision(), before);
+            assert_eq!(selection(), (1, 3));
+            protect(true);
+            assert!(matches!(edit_policy(), Err(jueony_editor_native::DocumentError::ProtectedDocument)));
+            choose(Some(b'a'));
+            assert_eq!(revision(), before, "the protected workspace allowed a font edit");
+            assert_eq!(std::fs::read(&input).unwrap(), original);
+            protect(false);
+            assert_eq!(edit_policy(), Ok(()));
+
+            POPUP_LOCKED.set(false);
+            operate_popup_with(hwnd, MenuCommand::FontLatin, Some(b'a'), Some(lock_during_popup));
+            assert!(POPUP_LOCKED.get(), "the popup callback did not publish workspace protection");
+            assert!(matches!(edit_policy(), Err(jueony_editor_native::DocumentError::ProtectedDocument)));
+            assert_eq!(revision(), before, "approval used the policy from before the popup");
+            assert_eq!(std::fs::read(&input).unwrap(), original);
+            protect(false);
+            assert_eq!(edit_policy(), Ok(()));
+            choose(Some(b'a'));
+            assert_eq!(revision().revision, before.revision + 1, "{:?}", state.preview.borrow().notice());
+            assert_eq!(selection(), (1, 3));
+
+            let output = scratch.path().join("edited.hwp");
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let edited = inspector.open_file(output).unwrap();
+            let mut expected = old_refs;
+            expected[1] = u16::try_from(old_faces[1].len()).unwrap();
+            assert!(inspector.is_plain_ttf_font(edited, 1, expected[1]).unwrap());
+            for (slot, faces) in old_faces.iter().enumerate() {
+                let mut wanted = faces.clone();
+                if slot == 1 {
+                    wanted.push((expected[1], donor_name.clone()));
+                }
+                assert_eq!(inspector.font_declarations(edited, slot).unwrap(), wanted);
+            }
+            assert_eq!(inspector.paragraph(edited, paragraph).unwrap(), "한AB끝");
+            for (byte, refs) in [(0, old_refs), (3, expected), (4, expected), (5, old_refs)] {
+                assert_eq!(inspector.body_font_ids_at(edited, at(byte)).unwrap(), refs);
+            }
+
+            shortcut(state, hwnd, VK_Z.0, true, false);
+            let undo_file = scratch.path().join("undo.hwp");
+            state.preview.borrow_mut().save_new_file(undo_file.clone()).unwrap();
+            let undone = inspector.open_file(undo_file).unwrap();
+            assert_eq!(inspector.paragraph(undone, paragraph).unwrap(), "한AB끝");
+            for byte in [0, 3, 4, 5] {
+                assert_eq!(inspector.body_font_ids_at(undone, at(byte)).unwrap(), old_refs);
+            }
+            for (slot, faces) in old_faces.iter().enumerate() {
+                assert_eq!(&inspector.font_declarations(undone, slot).unwrap(), faces);
+            }
+            let after_undo = revision();
+            shortcut(state, hwnd, VK_Z.0, true, false);
+            assert_eq!(revision(), after_undo, "the menu created more than one undo unit");
+            assert_eq!(std::fs::read(input).unwrap(), original);
+            assert_eq!(std::fs::read(partial).unwrap(), original);
+
+            let blank = inspector.create_document().unwrap();
+            let table = inspector.insert_table(blank, at(0), 1, 1).unwrap();
+            let [address] = inspector.tables(table, paragraph).unwrap()[..] else {
+                panic!("expected one direct table");
+            };
+            let cell = jueony_editor_native::CellParagraph { table: address, row: 0, column: 0, paragraph: 0 };
+            let table = inspector.replace_cell_text(jueony_editor_native::ReplaceCellText {
+                version: table,
+                range: jueony_editor_native::CellTextRange { paragraph: cell, bytes: 0..0 },
+                replacement: "AB",
+            }).unwrap().version;
+            let table_bytes = inspector.encode_document(table, DocumentFormat::Hwp).unwrap();
+            let cell_file = scratch.path().join("cell.hwp");
+            std::fs::write(&cell_file, &table_bytes).unwrap();
+            let model = inspector.open_document(&table_bytes).unwrap();
+            let [address] = inspector.tables(model, paragraph).unwrap()[..] else {
+                panic!("expected one direct table after HWP reopen");
+            };
+            let cell = jueony_editor_native::CellParagraph { table: address, ..cell };
+            assert_eq!(inspector.cell_paragraph(model, cell), Ok("AB"));
+
+            use jueony_editor_native::view_preferences::{
+                CellCoordinate, CellTablePath, CellViewLocation, StoredCellSelection,
+            };
+            use windows::Win32::UI::WindowsAndMessaging::{WM_LBUTTONDOWN, WM_LBUTTONUP};
+            let path = CellTablePath::new(address, &[]).unwrap();
+            let location = CellViewLocation::Caret {
+                cell: CellCoordinate { row: 0, column: 0 }, paragraph: 0, byte: 1,
+            };
+            let resolver = inspector.cell_view_resolver(model).unwrap();
+            let caret = resolver.caret(&path, location).unwrap();
+            let cell_view_store = ViewPreferencesStore::open_document(
+                &profile.ensure().unwrap(), workspace, &cell_file.canonicalize().unwrap(),
+            ).unwrap();
+            let fingerprint = cell_view_store.cell_document_fingerprint(&table_bytes).unwrap();
+            let expected_cell = StoredCellSelection::capture(fingerprint, path, location, &resolver).unwrap();
+            state.open_document_path(hwnd, cell_file.clone());
+            use crate::pointer::ClientPoint;
+            let size = state.document_client_size(hwnd).unwrap();
+            let dpi = super::super::dpi(hwnd);
+            let view = state.view.get();
+            let top = state.tab_height.get();
+            let initial_page = state.preview.borrow();
+            assert_eq!(initial_page.page().unwrap().index, caret.page_index);
+            assert!(!initial_page.cell_has_focus() && !initial_page.cell_view_active());
+            let sheet = initial_page.sheet();
+            drop(initial_page);
+            let projected = ClientPoint::visible_page_point(
+                (size.width, size.height.checked_sub(top).unwrap()), dpi, view, sheet,
+                (caret.x + 1.0, caret.y + caret.height / 2.0),
+            ).unwrap();
+            let projected = ClientPoint { y: projected.y + i32::try_from(top).unwrap(), ..projected };
+            let (hit_x, hit_y) = projected.on_page_below((size.width, size.height), dpi, view, sheet, top).unwrap();
+            assert_eq!(inspector.hit_test_cell(model, caret.page_index, hit_x, hit_y).unwrap(),
+                Some(jueony_editor_native::CellTextPosition { paragraph: cell, byte: 1 }));
+            let x = u16::try_from(projected.x + state.document_client_left(hwnd)).unwrap();
+            let y = u16::try_from(projected.y).unwrap();
+            let point = LPARAM((u32::from(x) | (u32::from(y) << 16)) as isize);
+            unsafe {
+                SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point));
+                SendMessageW(hwnd, WM_LBUTTONUP, None, Some(point));
+            }
+            assert!(state.preview.borrow().cell_has_focus(), "the direct cell must own the input caret");
+            assert_eq!(state.preview.borrow().capture_cell_view(fingerprint).as_ref(), Some(&expected_cell));
+            let cell_revision = revision();
+            send_command(hwnd, MenuCommand::FontLatin);
+            assert_eq!(revision(), cell_revision);
+            assert_eq!(state.preview.borrow().capture_cell_view(fingerprint).as_ref(), Some(&expected_cell));
+            assert!(state.preview.borrow().notice().unwrap().contains("본문 범위"));
+            assert_eq!(std::fs::read(cell_file).unwrap(), table_bytes);
+        });
+    }
+
     #[test]
     fn g113_representative_menu_only_adds_one_verified_hwpx_slot() {
         on_test_desktop("RepresentativeFontSlot", |_| {

@@ -98,7 +98,7 @@ pub use model::{
     PageBasicRectangle, PageTextBox, RectangleAxis, RectangleSelection,
     PageEquation,
     BodyObjectAddress, BodyObjectStory, ReplaceBodyObjectText,
-    BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline, CellEditReceipt,
+    BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyScript, BodyTextMatches, BodyUnderline, CellEditReceipt,
     CharacterStyleSelection,
     CellParagraph, CellTextPosition, CellTextRange, CharacterFormat, DocumentId, DocumentPage, DocumentSourceLocation,
     DocumentVersion, EditReceipt, FontSlant, FontWeight, FormatBodyText, HeaderFooterAddress, HeaderFooterKind,
@@ -119,5 +119,3 @@ pub use model::{PageBorderInclusion, PageBorderPages, SectionPageBorderPolicy};
 
 pub use model::{BackgroundParity, PageGradient, PageGradientPaint, PagePngBackground};
 pub use contracts::{CellPadding, TableDelimiter, TablePageBreak, TablePagination};
-
-pub use rhwp_wrap::BodyScript;

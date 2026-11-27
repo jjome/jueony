@@ -462,6 +462,14 @@ pub enum BodyUnderline {
     Other,
 }
 
+/// Baseline position for a character in an editable body range.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BodyScript {
+    Normal,
+    Superscript,
+    Subscript,
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct CharacterFormat {
     pub weight: Option<FontWeight>,

@@ -4,7 +4,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
-use super::{CheckedDirectory, WorkspaceStore, WorkspaceStoreError, store::read_legacy_source};
+use super::{
+    CheckedDirectory, LinkedFileIdentity, WorkspaceMutations, WorkspaceStore, WorkspaceStoreError,
+    save_owner, store::read_legacy_source,
+};
 
 #[derive(Debug)]
 pub enum StyleGalleryPreviewError {
@@ -14,6 +17,9 @@ pub enum StyleGalleryPreviewError {
     InvalidDefinition,
     UnsupportedDefinition,
     WorkspaceChanged,
+    SourceChanged,
+    InvalidExportKeymap,
+    Export(std::io::Error),
 }
 
 impl fmt::Display for StyleGalleryPreviewError {
@@ -25,6 +31,9 @@ impl fmt::Display for StyleGalleryPreviewError {
             Self::InvalidDefinition => f.write_str("Invalid or ambiguous style gallery definition."),
             Self::UnsupportedDefinition => f.write_str("This style gallery contains shapes outside the basic preview scope."),
             Self::WorkspaceChanged => f.write_str("The expected workspace is no longer active."),
+            Self::SourceChanged => f.write_str("The approved style gallery bytes changed."),
+            Self::InvalidExportKeymap => f.write_str("Each shortcut must refer to one paragraph style in the profile."),
+            Self::Export(error) => write!(f, "Cannot publish style gallery: {error}"),
         }
     }
 }
@@ -36,6 +45,10 @@ type Result<T> = std::result::Result<T, StyleGalleryPreviewError>;
 
 #[derive(Debug, Serialize)]
 pub struct StyleGalleryPreview {
+    #[serde(skip)]
+    workspace_directory: LinkedFileIdentity,
+    #[serde(skip)]
+    source_identity: LinkedFileIdentity,
     pub workspace_id: u64,
     pub workspace_revision: u64,
     pub source_sha256: String,
@@ -160,6 +173,61 @@ fn unique_shape<'de, D: serde::Deserializer<'de>>(value: D) -> std::result::Resu
 }
 
 impl WorkspaceStore {
+    /// Publishes the reviewed v1 bytes while the source and workspace are pinned.
+    pub fn export_reviewed_style_gallery(
+        &mut self, review: &StyleGalleryPreview, source: &Path, destination: &Path,
+    ) -> Result<()> {
+        let workspace_directory = CheckedDirectory::open_local_for_preview(self.directory())
+            .map_err(|_| Source(WorkspaceStoreError::InvalidDirectory))?;
+        let workspace_identity = workspace_directory.identity()
+            .map_err(|_| Source(WorkspaceStoreError::InvalidDirectory))?;
+        if workspace_identity != review.workspace_directory {
+            return Err(WorkspaceChanged);
+        }
+        let _guard = self.guard_workspace_activation(review.workspace_id, review.workspace_revision)
+            .map_err(|error| match error {
+                WorkspaceStoreError::StaleState => WorkspaceChanged,
+                error => Source(error),
+            })?;
+        let parent = source.parent().ok_or(Source(WorkspaceStoreError::InvalidEntry))?;
+        let _source_directory = CheckedDirectory::open_local_for_preview(parent)
+            .map_err(|_| Source(WorkspaceStoreError::InvalidEntry))?;
+        let (file, bytes) = read_legacy_source(source).map_err(Source)?;
+        let source_identity = LinkedFileIdentity::read(&file).map_err(|error| Source(error.into()))?;
+        if source_identity != review.source_identity || digest(&bytes) != review.source_sha256 {
+            return Err(SourceChanged);
+        }
+        let parsed = parse(&bytes, review.workspace_id, review.workspace_revision, workspace_identity, source_identity)?;
+        for shortcut in &parsed.declared_shortcuts {
+            let mut styles = parsed.entries.iter().flat_map(|entry| &entry.styles)
+                .filter(|style| shortcut.matches_name(&style.name));
+            if !styles.next().is_some_and(|style| style.style_type == 0) || styles.next().is_some() {
+                return Err(InvalidExportKeymap);
+            }
+        }
+        if !destination.is_absolute()
+            || !destination.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+        {
+            return Err(Source(WorkspaceStoreError::InvalidEntry));
+        }
+        let filename = destination.file_name().filter(|name| !name.as_encoded_bytes().contains(&b':'))
+            .ok_or(Source(WorkspaceStoreError::InvalidEntry))?;
+        let parent = destination.parent().ok_or(Source(WorkspaceStoreError::InvalidEntry))?;
+        let destination_directory = CheckedDirectory::open_local_for_preview(parent)
+            .map_err(|_| Source(WorkspaceStoreError::InvalidEntry))?;
+        let target = destination_directory.canonical_path()
+            .map_err(|_| Source(WorkspaceStoreError::InvalidEntry))?.join(filename);
+        let roots = self.state().workspaces().iter()
+            .filter_map(|workspace| Some((workspace.id(), workspace.work_root()?)));
+        if let Some((owner, root, relative)) = save_owner(&target, roots).map_err(Export)? {
+            let policy = WorkspaceMutations::for_workspace(root, self.directory(), owner).map_err(Export)?;
+            let prepared = policy.prepare_copy(relative).map_err(Export)?;
+            policy.publish_copy(prepared, &bytes).map_err(Export)
+        } else {
+            crate::native_storage::write_new_output(&target, &bytes).map_err(Export)
+        }
+    }
+
     pub fn preview_style_gallery_in(directory: &Path, expected_workspace: u64, source: &Path) -> Result<StyleGalleryPreview> {
         let _directory = CheckedDirectory::open_local_for_preview(directory)
             .map_err(|_| Source(WorkspaceStoreError::InvalidDirectory))?;
@@ -169,7 +237,7 @@ impl WorkspaceStore {
     /// Reads a portable profile within an explicitly selected workspace. No
     /// document, view preferences, or shortcut store is opened.
     pub fn preview_style_gallery(&mut self, expected_workspace: u64, source: &Path) -> Result<StyleGalleryPreview> {
-        let _workspace_directory = CheckedDirectory::open_local_for_preview(self.directory())
+        let workspace_directory = CheckedDirectory::open_local_for_preview(self.directory())
             .map_err(|_| Source(WorkspaceStoreError::InvalidDirectory))?;
         self.refresh().map_err(Source)?;
         let revision = self.state().revision();
@@ -179,8 +247,11 @@ impl WorkspaceStore {
         let parent = source.parent().ok_or(Source(WorkspaceStoreError::InvalidEntry))?;
         let _source_directory = CheckedDirectory::open_local_for_preview(parent)
             .map_err(|_| Source(WorkspaceStoreError::InvalidEntry))?;
-        let (_file, bytes) = read_legacy_source(source).map_err(Source)?;
-        let preview = parse(&bytes, expected_workspace, revision)?;
+        let (file, bytes) = read_legacy_source(source).map_err(Source)?;
+        let workspace_identity = workspace_directory.identity()
+            .map_err(|_| Source(WorkspaceStoreError::InvalidDirectory))?;
+        let source_identity = LinkedFileIdentity::read(&file).map_err(|error| Source(error.into()))?;
+        let preview = parse(&bytes, expected_workspace, revision, workspace_identity, source_identity)?;
         self.refresh().map_err(Source)?;
         if self.state().revision() != revision || self.state().active_workspace().map(|id| id.get()) != Some(expected_workspace) {
             return Err(WorkspaceChanged);
@@ -189,7 +260,10 @@ impl WorkspaceStore {
     }
 }
 
-fn parse(bytes: &[u8], workspace_id: u64, workspace_revision: u64) -> Result<StyleGalleryPreview> {
+fn parse(
+    bytes: &[u8], workspace_id: u64, workspace_revision: u64,
+    workspace_directory: LinkedFileIdentity, source_identity: LinkedFileIdentity,
+) -> Result<StyleGalleryPreview> {
     let source = std::str::from_utf8(bytes).map_err(|_| CorruptJson)?;
     if source.encode_utf16().count() > 2_000_000 {
         return Err(Source(WorkspaceStoreError::TooLarge));
@@ -230,6 +304,7 @@ fn parse(bytes: &[u8], workspace_id: u64, workspace_revision: u64) -> Result<Sty
     }
     profile.shortcuts.sort_by_key(|value| value.slot);
     Ok(StyleGalleryPreview {
+        workspace_directory, source_identity,
         workspace_id, workspace_revision, source_sha256: digest(bytes), profile_id: profile.id,
         profile_name: nfc(&profile.name)?, organization: nfc(&profile.organization)?, entries,
         declared_shortcuts: profile.shortcuts,

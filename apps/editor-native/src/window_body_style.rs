@@ -213,8 +213,22 @@ impl WindowState {
                 style_gallery_text(&name, &preview, current.as_ref(), catalog.as_deref(),
                     |style, fonts| document.gallery_fonts_match(style, fonts))
             };
-            crate::story_dialog::inspect_text(hwnd, GALLERY_TITLE,
-                "읽기 전용 · 번호는 프로필의 선언입니다.", &text)
+            let export = |owner| {
+                let changed = || "내보내기 중 문서 또는 활성 업무가 변경되었습니다.".to_owned();
+                if !scope_matches() { return Err(changed()); }
+                let Some(destination) = crate::file_dialog::save_style_gallery(owner)
+                    .map_err(|_| "프로필 저장 창을 열 수 없습니다.".to_owned())? else {
+                    return Ok("내보내기를 취소했습니다.".to_owned());
+                };
+                if !scope_matches() { return Err(changed()); }
+                let mut active = self.user_style_workspace().ok_or_else(changed)?;
+                if active.directory() != profile_directory { return Err(changed()); }
+                active.export_reviewed_style_gallery(&preview, &path, &destination)
+                    .map_err(|_| "원본, 번호 참조 또는 새 저장 경로를 확인하세요.".to_owned())?;
+                Ok("검토한 프로필을 새 파일에 저장했습니다.".to_owned())
+            };
+            crate::story_dialog::inspect_text_with_child(hwnd, GALLERY_TITLE,
+                "읽기 전용 · 번호는 프로필의 선언입니다.", &text, "프로필 원본 내보내기", &export)
                 .map_err(|_| "기관 스타일 프로필 미리보기 창을 열 수 없습니다.")
         })();
         self.file_prompt.set(false);
@@ -1140,8 +1154,11 @@ mod tests {
 
         thread_local! {
             static SEEN: RefCell<Option<(String, bool)>> = const { RefCell::new(None) };
+            static EXPORT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+            static SAVING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         }
         unsafe extern "system" fn inspect(_: HWND, _: u32, _: usize, _: u32) {
+            if SAVING.get() { return; }
             let title: Vec<_> = super::GALLERY_TITLE.encode_utf16().chain([0]).collect();
             let Ok(dialog) = (unsafe { FindWindowExW(None, None, w!("#32770"), PCWSTR(title.as_ptr())) }) else { return };
             let mut units = [0u16; 2048];
@@ -1150,6 +1167,11 @@ mod tests {
                 (unsafe { GetWindowLongPtrW(edit, GWL_STYLE) } & ES_READONLY as isize) != 0);
             let no_apply = unsafe { GetDlgItem(Some(dialog), IDOK.0) }.is_err();
             SEEN.replace(Some((String::from_utf16_lossy(&units[..count]), read_only && no_apply)));
+            if EXPORT.replace(false) {
+                SAVING.set(true);
+                unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(crate::story_dialog::CHILD_ACTION.into())), None); }
+                SAVING.set(false);
+            }
             unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDCANCEL.0 as usize)), None); }
         }
 
@@ -1266,6 +1288,15 @@ mod tests {
             let unknown = pick(&unverified, false).unwrap().0;
             assert!(unknown.contains("글꼴 일치를 확인할 수 없음"));
             assert!(unknown.contains(&format!("문서 스타일 ID [{custom}] · 글꼴 참조 확인 불가")));
+            let exported = root.path().join("exported.json");
+            for cancel in [true, false] {
+                EXPORT.set(true);
+                crate::file_dialog::VIEW_BACKUP_REQUEST.set(Some((exported.clone(), cancel)));
+                assert!(pick(&json, false).unwrap().1);
+                assert!(crate::file_dialog::VIEW_BACKUP_REQUEST.take().is_none());
+                assert_eq!(exported.exists(), !cancel);
+            }
+            assert_eq!(std::fs::read(exported).unwrap(), original);
             assert_eq!(state.preview.borrow().page_with_version().unwrap().0, version);
             assert!(state.preview.borrow().dirty_version().is_none());
             assert_eq!(std::fs::read(file).unwrap(), bytes);

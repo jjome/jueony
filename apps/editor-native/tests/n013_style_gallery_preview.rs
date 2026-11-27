@@ -11,6 +11,122 @@ mod style_gallery_profile;
 use style_gallery_profile::legacy_profile;
 
 #[test]
+fn n013_style_gallery_export_obeys_destination_workspace_copy_policy() {
+    use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceMutations};
+    use StyleGalleryPreviewError::Export;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let profile = scratch.path().join("profile");
+    let target_root = scratch.path().join("target-workspace");
+    let nested = target_root.join("locked-folder");
+    fs::create_dir(&profile).unwrap();
+    fs::create_dir_all(&nested).unwrap();
+    let mut store = WorkspaceStore::open(&profile).unwrap();
+    store.apply(WorkspaceCommand::CreateWorkspace { name: "대상 업무" }).unwrap();
+    let owner = store.state().active_workspace().unwrap();
+    store.set_work_root(owner, Some(&target_root)).unwrap();
+    store.apply(WorkspaceCommand::CreateWorkspace { name: "검토 업무" }).unwrap();
+    let active = store.state().active_workspace().unwrap();
+    assert_ne!(active, owner);
+    let root = store.state().workspace(owner).unwrap().work_root().unwrap().clone();
+    let policy = WorkspaceMutations::for_workspace(&root, &profile, owner).unwrap();
+    let source = scratch.path().join("source.json");
+    let original = serde_json::to_vec_pretty(&legacy_profile()).unwrap();
+    fs::write(&source, &original).unwrap();
+    let snapshot = fs::read(profile.join("workspaces.json")).unwrap();
+    let approval = store.preview_style_gallery(active.get(), &source).unwrap();
+
+    let blocked = target_root.join("blocked.json");
+    policy.protect_directory(&FolderRelativePath::root(), true).unwrap();
+    assert!(matches!(store.export_reviewed_style_gallery(&approval, &source, &blocked), Err(Export(_))));
+    assert!(!blocked.exists());
+    let outside = scratch.path().join("outside.json");
+    store.export_reviewed_style_gallery(&approval, &source, &outside).unwrap();
+    assert_eq!(fs::read(outside).unwrap(), original);
+
+    policy.protect_directory(&FolderRelativePath::root(), false).unwrap();
+    let subfolder = FolderRelativePath::parse(std::path::Path::new("locked-folder")).unwrap();
+    policy.protect_directory(&subfolder, true).unwrap();
+    let blocked = nested.join("blocked.json");
+    assert!(matches!(store.export_reviewed_style_gallery(&approval, &source, &blocked), Err(Export(_))));
+    assert!(!blocked.exists());
+
+    let reserved = target_root.join("reserved.json");
+    fs::write(&reserved, b"claimed after preview").unwrap();
+    assert!(matches!(store.export_reviewed_style_gallery(&approval, &source, &reserved), Err(Export(_))));
+    assert_eq!(fs::read(reserved).unwrap(), b"claimed after preview");
+    let allowed = target_root.join("allowed.json");
+    store.export_reviewed_style_gallery(&approval, &source, &allowed).unwrap();
+    assert_eq!(fs::read(allowed).unwrap(), original);
+    assert_eq!(fs::read(source).unwrap(), original);
+    assert_eq!(fs::read(profile.join("workspaces.json")).unwrap(), snapshot);
+}
+
+#[test]
+fn n013_style_gallery_exports_only_approved_original_bytes_to_a_new_path() {
+    use StyleGalleryPreviewError::{Export, InvalidExportKeymap, SourceChanged, WorkspaceChanged};
+
+    let root = tempfile::tempdir().unwrap();
+    let directory = root.path().join("workspaces");
+    fs::create_dir(&directory).unwrap();
+    let mut store = WorkspaceStore::open(&directory).unwrap();
+    store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 기관 업무" }).unwrap();
+    let id = store.state().active_workspace().unwrap().get();
+    let snapshot = directory.join("workspaces.json");
+    let before = fs::read(&snapshot).unwrap();
+    let settings = root.path().join("document-view.style-shortcuts.json");
+    fs::write(&settings, b"original shortcut settings").unwrap();
+    let seed = rhwp_wrap::new_document(rhwp_wrap::NewDocument::default()).unwrap();
+    let documents = [(rhwp_wrap::DocumentFormat::Hwp, "hwp"), (rhwp_wrap::DocumentFormat::Hwpx, "hwpx")]
+        .map(|(format, ext)| {
+            let path = root.path().join(format!("original.{ext}"));
+            let bytes = seed.encode(format).unwrap();
+            fs::write(&path, &bytes).unwrap();
+            (path, bytes)
+        });
+
+    let source = root.path().join("gallery.json");
+    let destination = root.path().join("export.json");
+    let absent = root.path().join("must-not-exist.json");
+    let mut original = serde_json::to_vec_pretty(&legacy_profile()).unwrap();
+    original.extend_from_slice(b"\r\n");
+    fs::write(&source, &original).unwrap();
+    let approved = store.preview_style_gallery(id, &source).unwrap();
+    assert_eq!(approved.source_sha256, format!("{:x}", Sha256::digest(&original)));
+    store.export_reviewed_style_gallery(&approved, &source, &destination).unwrap();
+    assert_eq!(fs::read(&destination).unwrap(), original);
+    assert_eq!(fs::read(&source).unwrap(), original);
+    assert!(matches!(store.export_reviewed_style_gallery(&approved, &source, &destination), Err(Export(_))));
+    assert!(matches!(store.export_reviewed_style_gallery(&approved, &source, &source), Err(Export(_))));
+    assert!(matches!(store.export_reviewed_style_gallery(&approved, &source, &settings), Err(Export(_))));
+
+    let identical = root.path().join("different-identity.json");
+    fs::write(&identical, &original).unwrap();
+    assert!(matches!(store.export_reviewed_style_gallery(&approved, &identical, &absent), Err(SourceChanged)));
+    let mut invalid = legacy_profile();
+    invalid["shortcuts"][0]["styleName"] = json!("참조할 정의 없음");
+    fs::write(&source, serde_json::to_vec(&invalid).unwrap()).unwrap();
+    assert!(matches!(store.export_reviewed_style_gallery(&approved, &source, &absent), Err(SourceChanged)));
+    let invalid_review = store.preview_style_gallery(id, &source).unwrap();
+    assert!(matches!(store.export_reviewed_style_gallery(&invalid_review, &source, &absent), Err(InvalidExportKeymap)));
+    assert!(!absent.exists());
+    assert_eq!(fs::read(&destination).unwrap(), original);
+    assert_eq!(fs::read(&snapshot).unwrap(), before);
+    assert_eq!(fs::read(&settings).unwrap(), b"original shortcut settings");
+    for (path, bytes) in documents {
+        assert_eq!(fs::read(path).unwrap(), bytes);
+    }
+
+    fs::write(&source, &original).unwrap();
+    let mut other = WorkspaceStore::open(&directory).unwrap();
+    other.apply(WorkspaceCommand::CreateWorkspace { name: "다른 합성 업무" }).unwrap();
+    let after_switch = fs::read(&snapshot).unwrap();
+    assert!(matches!(store.export_reviewed_style_gallery(&approved, &source, &absent), Err(WorkspaceChanged)));
+    assert!(!absent.exists());
+    assert_eq!(fs::read(&snapshot).unwrap(), after_switch);
+}
+
+#[test]
 fn n013_style_gallery_preview_detects_content_and_scope_without_writes() {
     let root = tempfile::tempdir().unwrap();
     let directory = root.path().join("workspaces");

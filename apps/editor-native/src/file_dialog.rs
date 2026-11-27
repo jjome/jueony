@@ -220,6 +220,10 @@ pub(crate) fn final_two_line_exchange_path(owner: HWND, exporting: bool) -> Resu
     macro_exchange_path(owner, exporting, w!("두 줄 업무 기록 (*.json)"), w!("두 줄 기록 내보내기"), "두 줄 기록 가져오기")
 }
 
+pub(crate) fn save_style_gallery(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    macro_exchange_path(owner, true, w!("기관 스타일 프로필 (*.json)"), w!("기관 스타일 프로필 내보내기"), "")
+}
+
 pub(crate) fn manual_macro_exchange_path(owner: HWND, exporting: bool) -> Result<Option<PathBuf>, FileDialogError> {
     macro_exchange_path(owner, exporting, w!("본문·정렬 기록 (*.json)"), w!("본문·정렬 기록 내보내기"), "본문·정렬 기록 가져오기")
 }

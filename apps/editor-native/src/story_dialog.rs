@@ -148,6 +148,14 @@ pub(crate) fn inspect_text(owner: HWND, title: &str, label: &str, text: &str) ->
     show_native_text(owner, title, label, text, true, None, SelectionCapture::Off, None, false).map(|_| ())
 }
 
+pub(crate) fn inspect_text_with_child(
+    owner: HWND, title: &str, label: &str, text: &str, child_title: &str,
+    open_child: &dyn Fn(HWND) -> Result<String, String>,
+) -> Result<(), StoryDialogError> {
+    show_native_text(owner, title, label, text, true, None, SelectionCapture::Off,
+        Some(TextDialogAction::Child(child_title, open_child)), false).map(|_| ())
+}
+
 pub(crate) const STYLE_UP: u16 = 612;
 pub(crate) const STYLE_DOWN: u16 = 613;
 pub(crate) const CHILD_ACTION: u16 = 614;
@@ -585,7 +593,16 @@ fn native_template(
         }
     }
     if let Some(TextDialogAction::Child(title, _)) = action {
-        fields.push((CHILD_ACTION, BUTTON, [10, 75, 120, 16], WS_TABSTOP.0, title));
+        let y = if read_only {
+            fields.push((MESSAGE, STATIC, [10, 17, 282, 17], 0, ""));
+            if let Some(label) = fields.iter_mut().find(|field| field.0 == u16::MAX) {
+                label.2 = [10, 4, 282, 12];
+            }
+            115
+        } else {
+            75
+        };
+        fields.push((CHILD_ACTION, BUTTON, [10, y, 120, 16], WS_TABSTOP.0, title));
     }
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
     let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, fields.len() as u16, 0, 0, 304, height, 0, 0];

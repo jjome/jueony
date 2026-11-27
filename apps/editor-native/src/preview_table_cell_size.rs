@@ -207,6 +207,18 @@ impl Preview {
         })
     }
 
+    pub(crate) fn verify_agent_empty_column_delete(&self, prepared: &PreparedEmptyColumnDelete) -> Result<(), DocumentError> {
+        use crate::agent_review::agent_cell_width::Selection;
+        let target = &prepared.target;
+        self.verify_table_cell_target(target)?;
+        if prepared.review.is_reverse() {
+            prepared.review.verify(&self.editor, Selection {
+                version: target.version, page: target.page, cell: target.cell, format: self.preferred_format(),
+            }).map_err(|_| DocumentError::StaleVersion)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn prepare_agent_simple_column(&self, tab: Option<crate::document_tabs::DocumentTabId>)
         -> Result<PreparedSimpleColumn, crate::agent_review::AgentEditError>
     {

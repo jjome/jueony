@@ -95,7 +95,15 @@ fn verify_cross_request_cancellation(window: &Window, scratch: &std::path::Path,
 
 #[test]
 fn native_openai_a038_empty_column_delete_menu() {
-    window_tabs_test::on_worker_desktop("native_openai_a038_empty_column_delete_menu", || {
+    window_tabs_test::on_worker_desktop("native_openai_a038_empty_column_delete_menu", || run_empty_column_delete_menu(false));
+}
+
+#[test]
+fn native_openai_a038_hwp_reverse_consent_and_replay() {
+    window_tabs_test::on_worker_desktop("native_openai_a038_hwp_reverse_consent_and_replay", || run_empty_column_delete_menu(true));
+}
+
+fn run_empty_column_delete_menu(reverse: bool) {
         let window = Window::create().unwrap();
         let owner = window.hwnd;
         let state = &window.state;
@@ -127,12 +135,32 @@ fn native_openai_a038_empty_column_delete_menu() {
                 replacement,
             }).unwrap().version;
         }
+        let reverse_seed = if reverse {
+            use jueony_editor_native::{TableColumnSide, TableSpanEdit};
+            let blank = editor.create_document().unwrap();
+            let made = editor.insert_table_with_width(blank, at, 2, 2, PageLength(18_000)).unwrap();
+            let mut version = made.version;
+            for (row, column, replacement) in [(0, 0, "병합🙂"), (0, 1, "위"), (1, 1, "아래")] {
+                let paragraph = CellParagraph { table: made.table, row, column, paragraph: 0 };
+                version = editor.replace_cell_text(ReplaceCellText {
+                    version, range: CellTextRange { paragraph, bytes: 0..0 }, replacement,
+                }).unwrap().version;
+            }
+            let merged = editor.edit_table_span(version, made.table, TableSpanEdit::Merge { start: (0, 0), end: (1, 0) }).unwrap();
+            let merged_bytes = editor.encode_document(merged, DocumentFormat::Hwp).unwrap();
+            let baseline = editor.open_document(&merged_bytes).unwrap();
+            let baseline_layout = editor.page_layout(baseline, 0..1).unwrap();
+            let added = editor.insert_table_column(baseline, made.table, 0, TableColumnSide::Right).unwrap();
+            Some((editor.encode_document(added.version, DocumentFormat::Hwp).unwrap(), baseline_layout))
+        } else {
+            None
+        };
         let plain = editor.encode_document(parsed, DocumentFormat::Hwpx).unwrap();
         let protected = editor.open_document(&fixture::protect_first_cell(&plain)).unwrap();
         for (format, ext, caption) in [
             (DocumentFormat::Hwp, "hwp", include_bytes!("../tests/fixtures/object-stories.hwp").as_slice()),
             (DocumentFormat::Hwpx, "hwpx", include_bytes!("../tests/fixtures/object-stories.hwpx").as_slice()),
-        ] {
+        ].into_iter().filter(|_| !reverse) {
             let plain = editor.encode_document(parsed, format).unwrap();
             let protected = editor.encode_document(protected, format).unwrap();
             for (case, bytes, row, column) in [
@@ -168,8 +196,14 @@ fn native_openai_a038_empty_column_delete_menu() {
             ("identity", DocumentFormat::Hwp, "hwp"), ("identity", DocumentFormat::Hwpx, "hwpx"),
             ("workspace-late", DocumentFormat::Hwp, "hwp"), ("workspace-late", DocumentFormat::Hwpx, "hwpx"),
             ("coordinates", DocumentFormat::Hwp, "hwp"),
-        ] {
-            let original = editor.encode_document(parsed, format).unwrap();
+        ].into_iter().filter(|(case, format, _)| !reverse
+            || (*format == DocumentFormat::Hwp && matches!(*case, "apply" | "identity" | "readonly-late")))
+            .chain(reverse.then_some(("decline", DocumentFormat::Hwp, "hwp")))
+        {
+            let original = match &reverse_seed {
+                Some((bytes, _)) => bytes.clone(),
+                None => editor.encode_document(parsed, format).unwrap(),
+            };
             let grid_protection = matches!(case, "readonly-late" | "identity" | "workspace-late");
             let directory = if grid_protection { scratch.path().join("grid-protection") } else { scratch.path().to_owned() };
             std::fs::create_dir_all(&directory).unwrap();
@@ -181,6 +215,7 @@ fn native_openai_a038_empty_column_delete_menu() {
             let invoke = || menu(owner, command);
             let stamp = || state.preview.borrow().page_with_version().unwrap().0;
             let before = stamp();
+            let original_page = state.preview.borrow().page().unwrap().clone();
             if case == "readonly" {
                 let permissions = protect_grid_case(case, scratch.path(), &path).unwrap();
                 invoke();
@@ -284,7 +319,8 @@ fn native_openai_a038_empty_column_delete_menu() {
             assert_ne!(unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) }, 0);
             unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
             unsafe { let _ = KillTimer(Some(owner), 127); }
-            let skipped_review = matches!(case, "stale" | "tab" | "revision" | "workspace-late");
+            let skipped_review = matches!(case, "stale" | "tab" | "revision" | "workspace-late")
+                || (reverse && matches!(case, "readonly-late" | "identity"));
             assert_eq!(REVIEW_ACTION.take().is_some(), skipped_review);
             if skipped_review {
                 assert_eq!(stamp(), active);
@@ -294,7 +330,21 @@ fn native_openai_a038_empty_column_delete_menu() {
                 assert!(old.contains(&format!("{case}.{ext}")));
                 assert!(proposed.contains("선택한 빈 열 삭제 (2열)"));
             }
-            if case == "apply" {
+            if case == "apply" && reverse {
+                assert_eq!(stamp().revision, before.revision + 1);
+                let applied = stamp();
+                unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
+                assert_eq!(stamp(), applied);
+                let output = scratch.path().join("reversed.hwp");
+                state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                let saved = editor.open_file(output).unwrap();
+                assert_eq!(&editor.page_layout(saved, 0..1).unwrap(), &reverse_seed.as_ref().unwrap().1);
+                menu(owner, MenuCommand::Undo);
+                assert_eq!(state.preview.borrow().page().unwrap(), &original_page);
+                let undone = stamp();
+                menu(owner, MenuCommand::Undo);
+                assert_eq!(stamp(), undone);
+            } else if case == "apply" {
                 assert_eq!(stamp().revision, before.revision + 1);
                 let initial = editor.open_document(&original).unwrap();
                 let table = editor.tables(initial, fixture::BODY).unwrap()[0];
@@ -343,5 +393,4 @@ fn native_openai_a038_empty_column_delete_menu() {
         }
         verify_cross_request_cancellation(&window, scratch.path(), &policy);
         FIXTURE.take();
-    });
 }

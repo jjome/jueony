@@ -7,22 +7,20 @@ use super::{AgentEditError, AgentReviewText, SplitPrimaryTarget, document_error,
 pub(crate) struct EmptyColumnDeleteReview {
     owner: SplitPrimaryTarget,
     column: u16,
+    reverse_source: Option<jueony_editor_native::view_preferences::VerifiedViewSource>,
 }
 
 impl EmptyColumnDeleteReview {
     pub(crate) fn prepare(editor: &Jueony, selection: Selection) -> Result<(Self, AgentReviewText), AgentEditError> {
-        Self::prepare_checked(editor, selection, require_flat_column_owner)
-    }
-
-    fn prepare_checked(
-        editor: &Jueony, selection: Selection,
-        verify_owner: impl FnOnce(&Jueony, Selection) -> Result<(), AgentEditError>,
-    ) -> Result<(Self, AgentReviewText), AgentEditError> {
         let Selection { version, page, cell, format } = selection;
         let column = cell.column;
         let owner = SplitPrimaryTarget::seal(editor, version, page, cell, format)?;
         owner.verify_writable_source()?;
-        verify_owner(editor, selection)?;
+        let reverse_source = match require_flat_column_owner(editor, selection) {
+            Ok(()) => None,
+            Err(AgentEditError::ProtectedRange) => Some(reverse_source(editor, selection)?),
+            Err(error) => return Err(error),
+        };
         preflight_document(editor, version, format, |copy, version| {
             copy.delete_empty_table_column(version, cell.table, column).map(|(version, _)| version).map_err(document_error)
         }, |copy, version, path| {
@@ -33,39 +31,62 @@ impl EmptyColumnDeleteReview {
             after: format!("선택한 빈 열 삭제 ({}열)", u32::from(column) + 1),
             changed: 1,
         };
-        Ok((Self { owner, column }, review))
+        let token = Self { owner, column, reverse_source };
+        if token.is_reverse() {
+            token.verify(editor, selection)?;
+        }
+        Ok((token, review))
     }
 
-    pub(crate) fn apply_approved(self, editor: &mut Jueony, selection: Selection) -> Result<DocumentVersion, AgentEditError> {
+    pub(crate) fn is_reverse(&self) -> bool {
+        self.reverse_source.is_some()
+    }
+
+    pub(crate) fn verify(&self, editor: &Jueony, selection: Selection) -> Result<(), AgentEditError> {
         let Selection { version, page, cell, format } = selection;
         self.owner.verify(editor, version, page, Some(cell), format)?;
         self.owner.verify_writable_source()?;
-        editor.delete_empty_table_column(version, cell.table, self.column).map(|(version, _)| version).map_err(document_error)
+        if let Some(expected) = &self.reverse_source {
+            if reverse_source(editor, selection)? != *expected {
+                return Err(AgentEditError::ChangedContext);
+            }
+        }
+        Ok(())
     }
+
+    pub(crate) fn apply_approved(self, editor: &mut Jueony, selection: Selection) -> Result<DocumentVersion, AgentEditError> {
+        self.verify(editor, selection)?;
+        editor.delete_empty_table_column(selection.version, selection.cell.table, self.column)
+            .map(|(version, _)| version).map_err(document_error)
+    }
+}
+
+fn reverse_source(
+    editor: &Jueony, selection: Selection,
+) -> Result<jueony_editor_native::view_preferences::VerifiedViewSource, AgentEditError> {
+    use jueony_editor_native::DocumentFormat;
+    let Selection { version, page, cell, format } = selection;
+    if format != DocumentFormat::Hwp || page != 0
+        || (cell.row, cell.column, cell.paragraph) != (0, 1, 0)
+        || !editor.a038_hwp_empty_tail(version, cell.table)
+    {
+        return Err(AgentEditError::ProtectedRange);
+    }
+    editor.verified_view_source(version).map_err(|_| AgentEditError::SourceChanged)
 }
 
 #[cfg(test)]
 pub(super) fn assert_hwp_reverse_trial(
     editor: &mut Jueony, selection: Selection, original: &[u8], expected: &jueony_editor_native::PageLayout,
 ) {
-    use jueony_editor_native::{DocumentError, DocumentFormat};
+    use jueony_editor_native::DocumentError;
     let Selection { version, cell, .. } = selection;
-    let check = |editor: &Jueony, selection: Selection| {
-        if selection.format != DocumentFormat::Hwp || selection.page != 0
-            || (selection.cell.row, selection.cell.column, selection.cell.paragraph) != (0, 1, 0)
-            || !editor.a038_hwp_empty_tail(selection.version, selection.cell.table)
-        {
-            return Err(AgentEditError::ProtectedRange);
-        }
-        editor.verified_view_source(selection.version).map_err(|_| AgentEditError::SourceChanged)
-    };
-    let source = check(editor, selection).unwrap();
-    assert!(matches!(EmptyColumnDeleteReview::prepare(editor, selection), Err(AgentEditError::ProtectedRange)));
-    let (review, _) = EmptyColumnDeleteReview::prepare_checked(editor, selection,
-        |editor, selection| check(editor, selection).map(|_| ())).unwrap();
+    let source = reverse_source(editor, selection).unwrap();
+    let (review, _) = EmptyColumnDeleteReview::prepare(editor, selection).unwrap();
+    assert!(review.is_reverse());
     let wrong = Selection { cell: jueony_editor_native::CellParagraph { column: 2, ..cell }, ..selection };
-    assert_eq!(check(editor, wrong), Err(AgentEditError::ProtectedRange));
-    assert_eq!(check(editor, selection).unwrap(), source);
+    assert!(matches!(EmptyColumnDeleteReview::prepare(editor, wrong), Err(AgentEditError::ProtectedRange)));
+    assert_eq!(review.verify(editor, wrong), Err(AgentEditError::ChangedContext));
     assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
     let before = editor.page_layout(version, 0..1).unwrap();
     let before_bytes = editor.encode_document(version, selection.format).unwrap();

@@ -1,6 +1,7 @@
 use super::{MenuCommand, Window, on_test_desktop, window_agent_review::AGENT_APPLY_MESSAGE};
 use jueony_editor_native::{DocumentError, DocumentFormat, Paragraph, TextPosition, open};
 use crate::agent_review::paragraph_decoration::ParagraphDecoration;
+use jueony_editor_native::view_preferences::StoredBodySelection;
 use std::{cell::{Cell, RefCell}, time::{Duration, Instant}};
 use windows::{
     Win32::{
@@ -20,7 +21,7 @@ const BORDER_INPUT: &str = "문단 실선 테두리 검토";
 const APPROVAL: &str = "AI 본문 변경 확인";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Action { CancelInput, CancelApproval, Approve }
+enum Action { CancelInput, InvalidInput, CancelApproval, ApproveThenMove, Approve }
 
 thread_local! {
     static DRIVE: Cell<Option<(Action, Instant)>> = const { Cell::new(None) };
@@ -47,14 +48,17 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
             if action == Action::CancelInput {
                 unsafe { let _ = KillTimer(Some(owner), timer); }
                 unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDCANCEL.0 as usize)), None); }
-            } else if unsafe { SetDlgItemTextW(dialog, 610, w!("#123456")) }.is_ok() {
-                unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None); }
+            } else {
+                let color = if action == Action::InvalidInput { w!("#12345G") } else { w!("#123456") };
+                if unsafe { SetDlgItemTextW(dialog, 610, color) }.is_ok() {
+                    unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None); }
+                }
             }
             return;
         }
         if title == APPROVAL {
             OBSERVED.with_borrow_mut(|seen| seen.push((title, text(dialog, 108), text(dialog, 109))));
-            let command = if action == Action::Approve { IDOK } else { IDCANCEL };
+            let command = if matches!(action, Action::Approve | Action::ApproveThenMove) { IDOK } else { IDCANCEL };
             unsafe {
                 let _ = KillTimer(Some(owner), timer);
                 SendMessageW(dialog, WM_COMMAND, Some(WPARAM(command.0 as usize)), None);
@@ -124,7 +128,7 @@ fn native_a016_paragraph_decoration_from_menu_to_undo() {
                 let old = state.preview.borrow().paragraph_decoration_target(border).unwrap().1;
                 let neighbor_color = kind.read(&seed, sample, neighbor).unwrap();
                 let mut queued_message = MSG::default();
-                for action in [Action::CancelInput, Action::CancelApproval, Action::Approve] {
+                for action in [Action::CancelInput, Action::InvalidInput, Action::CancelApproval, Action::ApproveThenMove, Action::Approve] {
                     DRIVE.set(Some((action, Instant::now() + Duration::from_secs(4))));
                     let timer = unsafe { SetTimer(Some(owner), 1676, 25, Some(drive)) };
                     assert_ne!(timer, 0);
@@ -134,15 +138,41 @@ fn native_a016_paragraph_decoration_from_menu_to_undo() {
                     let seen = OBSERVED.take();
                     assert_eq!(seen.first().map(|entry| entry.0.as_str()), Some(title), "{ext} {action:?}");
                     assert!(seen[0].1.is_empty());
-                    assert_eq!(seen.len(), if action == Action::CancelInput { 1 } else { 2 });
-                    if action != Action::CancelInput {
+                    let input_only = matches!(action, Action::CancelInput | Action::InvalidInput);
+                    assert_eq!(seen.len(), if input_only { 1 } else { 2 });
+                    if !input_only {
                         assert_eq!(seen[1].0, APPROVAL);
                         assert!(seen[1].1.contains("구역 1 · 문단 1") && seen[1].1.contains("없음"));
                         assert!(seen[1].2.contains("#123456"));
                     }
                     assert_eq!(version(), before);
                     let queued = unsafe { PeekMessageW(&mut queued_message, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
-                    assert_eq!(queued, action == Action::Approve);
+                    assert_eq!(queued, matches!(action, Action::Approve | Action::ApproveThenMove));
+                    if action == Action::InvalidInput {
+                        assert_eq!(state.preview.borrow().notice(), Some("색상을 #RRGGBB 형식으로 입력하세요."));
+                        assert_eq!(state.preview.borrow().paragraph_decoration_target(border).unwrap(), (first, old));
+                        assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(DocumentError::HistoryUnavailable));
+                    }
+                    if action == Action::ApproveThenMove {
+                        let (fingerprint, original_selection) = {
+                            let mut preview = state.preview.borrow_mut();
+                            let (_, fingerprint) = preview.view_source().unwrap();
+                            let original = preview.capture_view_selection(fingerprint).unwrap();
+                            let next = TextPosition { paragraph: neighbor, byte: 0 };
+                            let selection = StoredBodySelection::capture(fingerprint, next, next,
+                                |paragraph| seed.paragraph(sample, paragraph).ok()).unwrap();
+                            preview.restore_view_selection(fingerprint, selection);
+                            assert_eq!(preview.paragraph_decoration_target(border).unwrap(), (neighbor, neighbor_color));
+                            (fingerprint, original)
+                        };
+                        unsafe { DispatchMessageW(&queued_message); }
+                        assert_eq!(version(), before);
+                        let mut preview = state.preview.borrow_mut();
+                        assert_eq!(preview.paragraph_decoration_target(border).unwrap(), (neighbor, neighbor_color));
+                        assert_eq!(preview.test_read_loop_undo(), Err(DocumentError::HistoryUnavailable));
+                        preview.restore_view_selection(fingerprint, original_selection);
+                        assert_eq!(preview.paragraph_decoration_target(border).unwrap(), (first, old));
+                    }
                     assert_eq!(std::fs::read(&path).unwrap(), bytes);
                 }
                 unsafe { DispatchMessageW(&queued_message); DispatchMessageW(&queued_message); }
@@ -161,7 +191,7 @@ fn native_a016_paragraph_decoration_from_menu_to_undo() {
                 assert_eq!(state.preview.borrow().paragraph_decoration_target(border).unwrap().1, old);
                 assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(DocumentError::HistoryUnavailable));
                 assert_eq!(std::fs::read(path).unwrap(), bytes);
-                println!("{ext}: {} input cancel, approval cancel/approve, queued edit, save/reopen and one Undo", command as usize);
+                println!("{ext}: {} invalid color, cancel, stale target, fresh approval, save/reopen and one Undo", command as usize);
             }
         }
     });

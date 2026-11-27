@@ -129,6 +129,12 @@ fn check_cell_endnote_ownership(check_page_source: bool) {
                     assert!(wrapped.view_direct_cell_endnote(0, x, y, wrong).is_none());
                     let source = rhwp_wrap::CellParagraph { table, row: 0, column: *owner, paragraph: 0 };
                     assert!(wrapped.view_direct_cell_endnote(0, -1.0, -1.0, source).is_none());
+                    let typed = wrapped.direct_cell_endnote_selection_source(0, x, y, source).unwrap();
+                    assert_eq!(typed.address.cell, source);
+                    assert_eq!((typed.address.control, typed.address.paragraph), (0, 0));
+                    assert!(typed.contains_selection(SAME_NOTE.len(), 0));
+                    assert!(typed.contains_selection(0, 0));
+                    assert!(!typed.contains_selection(1, 0));
                 }
                 let hit: serde_json::Value = serde_json::from_str(&core.hit_test_native(0, x, y).unwrap()).unwrap();
                 assert!(hit.get("cellPath").is_none(), "{format:?}: {hit}");

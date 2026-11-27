@@ -178,11 +178,17 @@ impl Document {
     }
 
     /// Resolve a hit inside a supported root-table field's laid-out text.
+    pub fn direct_cell_endnote_selection_source(
+        &self, page: u32, x: f64, y: f64, expected: CellParagraph,
+    ) -> Option<DirectCellEndnoteText<'_>> {
+        self.inner.view_direct_cell_endnote(page, x, y, expected)
+    }
+
     /// Reads rendered endnote ink only when the engine's page source identifies this exact cell.
     pub fn view_direct_cell_endnote(
         &self, page: u32, x: f64, y: f64, expected: CellParagraph,
     ) -> Option<&str> {
-        self.inner.view_direct_cell_endnote(page, x, y, expected)
+        self.direct_cell_endnote_selection_source(page, x, y, expected).map(|source| source.text)
     }
 
     pub fn view_cell_input_field(
@@ -1157,6 +1163,27 @@ pub struct BodyField {
     pub range: TextRange,
     pub name: Option<String>,
     pub value: String,
+}
+
+/// Exact paragraph of a cell endnote, independent of the rendered virtual paragraph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DirectCellEndnoteAddress {
+    pub cell: CellParagraph,
+    pub control: usize,
+    pub paragraph: usize,
+}
+
+/// The plain model text for a verified rendered endnote.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DirectCellEndnoteText<'a> {
+    pub address: DirectCellEndnoteAddress,
+    pub text: &'a str,
+}
+
+impl DirectCellEndnoteText<'_> {
+    pub fn contains_selection(&self, anchor: usize, focus: usize) -> bool {
+        self.text.is_char_boundary(anchor) && self.text.is_char_boundary(focus)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

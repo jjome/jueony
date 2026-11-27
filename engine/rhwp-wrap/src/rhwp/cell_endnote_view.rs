@@ -2,12 +2,12 @@ use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType, TextRunNode};
 use serde_json::{Value, json};
 
 use super::{Control, EngineDocument, body_table, has_unmapped_annotations, unmerged_cell};
-use crate::CellParagraph;
+use crate::{CellParagraph, DirectCellEndnoteAddress, DirectCellEndnoteText};
 
 impl EngineDocument {
     pub(crate) fn view_direct_cell_endnote(
         &self, page: u32, x: f64, y: f64, expected: CellParagraph,
-    ) -> Option<&str> {
+    ) -> Option<DirectCellEndnoteText<'_>> {
         if page != 0 || self.core.page_count() != 1 || expected.paragraph != 0
             || !x.is_finite() || !y.is_finite()
         {
@@ -79,7 +79,14 @@ impl EngineDocument {
         {
             return None;
         }
-        Some(note_text.text.as_str())
+        Some(DirectCellEndnoteText {
+            address: DirectCellEndnoteAddress {
+                cell: expected,
+                control: usize::try_from(source["controlIndex"].as_u64()?).ok()?,
+                paragraph: usize::try_from(source["noteParaIndex"].as_u64()?).ok()?,
+            },
+            text: &note_text.text,
+        })
     }
 }
 

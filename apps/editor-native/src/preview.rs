@@ -3105,10 +3105,13 @@ impl Preview {
         })
     }
 
-    pub(crate) fn read_cell_endnote_at(&self, x: f64, y: f64, expected: CellParagraph) -> Option<String> {
+    pub(crate) fn read_cell_endnote_at(
+        &self, x: f64, y: f64, expected: CellParagraph,
+    ) -> Option<(rhwp_wrap::DirectCellEndnoteAddress, String)> {
         let page = self.page()?;
         let resolver = self.editor.cell_view_resolver(self.version).ok()?;
-        resolver.read_direct_cell_endnote(page.index, x, y, expected).map(str::to_owned)
+        let source = resolver.read_direct_cell_endnote(page.index, x, y, expected)?;
+        Some((source.address, source.text.to_owned()))
     }
 
     fn body_hit(&self, x: f64, y: f64) -> Option<TextPosition> {

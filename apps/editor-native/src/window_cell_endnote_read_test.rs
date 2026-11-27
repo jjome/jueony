@@ -1,10 +1,11 @@
 use super::*;
 use windows::Win32::UI::WindowsAndMessaging::{
     ES_READONLY, GWL_STYLE, GW_ENABLEDPOPUP, GW_OWNER, GetDlgItem, GetWindow, GetWindowTextW, IDOK,
-    SendMessageW,
+    SendMessageW, IDCANCEL, GetDlgCtrlID, WM_NEXTDLGCTL,
 };
 
 thread_local! {
+    static CANCEL_READ: Cell<bool> = const { Cell::new(false) };
     static OBSERVED: RefCell<Option<(bool, String)>> = const { RefCell::new(None) };
 }
 
@@ -74,8 +75,17 @@ fn n016_cell_endnote_menu_reads_current_owners_and_rejects_stale_sources() {
                     click(*x, *y);
                     let _ = unsafe { KillTimer(Some(hwnd), 0x417) };
                     assert_eq!(OBSERVED.take(), Some((true, "같은미주".into())));
+                    assert_eq!(state.preview.borrow().notice(), Some("표 셀 미주 선택 범위를 확인했습니다."));
                     assert_eq!(state.preview.borrow().text_snapshot().unwrap().version, before);
                 }
+                choose(0);
+                CANCEL_READ.set(true);
+                assert_ne!(unsafe { SetTimer(Some(hwnd), 0x417, 30, Some(inspect)) }, 0);
+                click(points[0][0], points[0][1]);
+                let _ = unsafe { KillTimer(Some(hwnd), 0x417) };
+                assert_eq!(OBSERVED.take(), Some((true, "같은미주".into())));
+                assert_ne!(state.preview.borrow().notice(), Some("표 셀 미주 선택 범위를 확인했습니다."));
+                assert_eq!(state.preview.borrow().text_snapshot().unwrap().version, before);
                 let [x, y] = points[0];
                 command(MenuCommand::ViewDirectCellEndnote);
                 click(0.0, 0.0);
@@ -143,9 +153,24 @@ unsafe extern "system" fn inspect(owner: HWND, _: u32, timer: usize, _: u32) {
     let mut text = [0u16; 64];
     let count = unsafe { GetWindowTextW(edit, &mut text) }.max(0) as usize;
     let read_only = unsafe { GetWindowLongPtrW(edit, GWL_STYLE) } & ES_READONLY as isize != 0;
+    unsafe { let _ = SetFocus(Some(edit)); }
+    crate::story_dialog::restore_reverse_directed_selection(edit, count, 0);
+    let cancel = CANCEL_READ.replace(false);
+    if !cancel {
+        // WM_NEXTDLGCTL is the dialog's Tab navigation operation.
+        unsafe { SendMessageW(dialog, WM_NEXTDLGCTL, Some(WPARAM(0)), Some(LPARAM(0))); }
+        if unsafe { GetDlgCtrlID(GetFocus()) } != IDOK.0 {
+            unsafe {
+                let _ = KillTimer(Some(owner), timer);
+                SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDCANCEL.0 as usize)), None);
+            }
+            return;
+        }
+    }
     OBSERVED.set(Some((read_only, String::from_utf16_lossy(&text[..count]))));
     unsafe {
         let _ = KillTimer(Some(owner), timer);
-        SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None);
+        let command = if cancel { IDCANCEL } else { IDOK };
+        SendMessageW(dialog, WM_COMMAND, Some(WPARAM(command.0 as usize)), None);
     }
 }

@@ -140,8 +140,22 @@ pub(crate) fn view_text_box_paragraph_selection(
 enum SelectionCapture {
     Off,
     Original,
+    ConfirmReadOnly,
     Edited,
     Paragraphs(u8),
+}
+
+pub(crate) fn confirm_cell_endnote_selection(
+    owner: HWND, original: &str,
+) -> Result<Option<(usize, usize)>, StoryDialogError> {
+    if !valid_text(original) {
+        return Err(StoryDialogError::InvalidText);
+    }
+    let (approved, units) = show_native_text(
+        owner, "표 셀 미주 읽기", "읽기 전용 · 확인은 문서를 바꾸지 않습니다.",
+        original, true, Some((0, 0)), SelectionCapture::ConfirmReadOnly, None, false,
+    )?;
+    Ok(approved.filter(|text| text == original).and_then(|_| utf16_selection(original, units)))
 }
 
 pub(crate) fn inspect_text(owner: HWND, title: &str, label: &str, text: &str) -> Result<(), StoryDialogError> {
@@ -211,7 +225,7 @@ fn show_native_text(
         && !(if multiline { valid_multiline_text(original) } else { valid_text(original) }) {
         return Err(StoryDialogError::InvalidText);
     }
-    let template = native_template(title, label, read_only, multiline, capture != SelectionCapture::Off, action.as_ref());
+    let template = native_template(title, label, read_only, multiline, capture, action.as_ref());
     let state = DialogState {
         action, multiline,
         initial: original.encode_utf16().chain([0]).collect(), applied: RefCell::new(None), failure: Cell::new(None),
@@ -395,7 +409,7 @@ unsafe extern "system" fn selection_edit_proc(
 
 fn remember_directed_selection(edit: HWND, state: &DialogState) {
     let units = unsafe { GetWindowTextLengthW(edit) } as usize;
-    if matches!(state.capture, SelectionCapture::Original | SelectionCapture::Paragraphs(_)) {
+    if matches!(state.capture, SelectionCapture::Original | SelectionCapture::ConfirmReadOnly | SelectionCapture::Paragraphs(_)) {
         // Other story selections are only reusable against the original text.
         let mut text = vec![0; state.initial.len()];
         if units + 1 != text.len() || unsafe { GetWindowTextW(edit, &mut text) } as usize != units
@@ -540,12 +554,21 @@ fn fail(window: HWND, state: &DialogState, error: Error) {
 }
 
 fn native_template(
-    title: &str, label: &str, read_only: bool, multiline: bool, tracked: bool, action: Option<&TextDialogAction<'_>>,
+    title: &str, label: &str, read_only: bool, multiline: bool, capture: SelectionCapture, action: Option<&TextDialogAction<'_>>,
 ) -> Vec<u32> {
     const BUTTON: u16 = 0x80;
     const FIELD: u16 = 0x81;
     const STATIC: u16 = 0x82;
-    let (height, mut fields) = if read_only && multiline && tracked {
+    let tracked = capture != SelectionCapture::Off;
+    let (height, mut fields) = if read_only && capture == SelectionCapture::ConfirmReadOnly {
+        (72, vec![
+            (u16::MAX, STATIC, [10, 10, 282, 12], 0, label),
+            (EDIT, FIELD, [10, 25, 282, 17], WS_TABSTOP.0 | WS_BORDER.0
+                | (ES_READONLY | ES_AUTOHSCROLL | ES_NOHIDESEL) as u32, ""),
+            (APPLY, BUTTON, [150, 48, 72, 16], WS_TABSTOP.0, "범위 확인"),
+            (CANCEL, BUTTON, [230, 48, 62, 16], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "닫기"),
+        ])
+    } else if read_only && multiline && tracked {
         (144, vec![
             (u16::MAX, STATIC, [10, 12, 282, 20], 0, label),
             (EDIT, FIELD, [10, 36, 282, 72], WS_TABSTOP.0 | WS_BORDER.0

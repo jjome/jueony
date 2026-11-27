@@ -521,7 +521,7 @@ impl WindowState {
                 return None;
             }
             if let Some(expected) = expected {
-                return preview.read_cell_endnote_at(x, y, expected).map(Ok);
+                return preview.read_cell_endnote_at(x, y, expected).map(|source| Ok((expected, x, y, source)));
             }
             preview.cell_endnote_read_cell(x, y).map(Err)
         });
@@ -534,14 +534,30 @@ impl WindowState {
             Some(Ok(text)) => Some(text),
             None => None,
         };
-        let Some(value) = value else {
+        let Some((expected, x, y, (address, text))) = value else {
             return self.set_notice(hwnd, "현재 문서에서 표 셀 미주를 하나로 확인할 수 없습니다.");
         };
         self.file_prompt.set(true);
-        let result = crate::story_dialog::inspect_text(hwnd, "표 셀 미주 읽기", "읽기 전용", &value);
+        let result = crate::story_dialog::confirm_cell_endnote_selection(hwnd, &text);
         self.file_prompt.set(false);
         let _ = unsafe { SetFocus(Some(hwnd)) };
-        if result.is_err() { self.set_notice(hwnd, "표 셀 미주 읽기 창을 열 수 없습니다."); }
+        let range = match result {
+            Ok(Some(range)) => range,
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, "표 셀 미주 읽기 창을 열 수 없습니다."),
+        };
+        let approved = {
+            let preview = self.preview.borrow();
+            let source = rhwp_wrap::DirectCellEndnoteText { address, text: &text };
+            source.contains_selection(range.0, range.1)
+                && self.cell_endnote_read_request(&preview).as_ref() == Some(&request)
+                && preview.read_cell_endnote_at(x, y, expected).is_some_and(|(owner, value)| {
+                    owner == address && value == text
+                })
+        };
+        if approved {
+            self.set_notice(hwnd, "표 셀 미주 선택 범위를 확인했습니다.");
+        }
     }
 
     pub(super) fn open_body_note_view(&self, version: DocumentVersion, address: BodyNoteAddress) -> Option<OpenBodyNoteView> {

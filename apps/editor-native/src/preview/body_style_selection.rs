@@ -102,7 +102,7 @@ impl Preview {
 
     fn check_body_style_target(&self) -> Result<(), DocumentError> {
         if self.block_selection_active() || self.cell_focus.is_some() || self.cell_view_active()
-            || self.picture_focus.is_some() || self.rectangle_focus.is_some()
+            || self.has_picture_focus() || self.rectangle_focus.is_some()
             || self.equation_focus.is_some() || self.text_box_focus.is_some()
             || self.merged_cell.is_some() || self.pending_high_surrogate.is_some()
         {

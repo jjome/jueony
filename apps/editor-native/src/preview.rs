@@ -8,6 +8,8 @@ use jueony_editor_native::macro_replay::manual_model::{
 use jueony_editor_native::macro_store::MacroStore as ManualMacroStore;
 #[path = "preview/rectangle_view.rs"]
 mod rectangle_view;
+#[path = "preview/picture_pair_view.rs"]
+mod picture_pair_view;
 #[path = "preview_agent_header_footer.rs"]
 mod agent_header_footer;
 #[path = "preview_agent_layout_audit.rs"]
@@ -117,6 +119,7 @@ pub(crate) struct BodyFormattingTarget {
     anchor: Option<TextPosition>,
     cell_view: Option<(CellTablePath, CellViewLocation, Option<u32>)>,
     picture: Option<(DocumentVersion, u32, BodyObjectAddress)>,
+    picture_pair: Option<(DocumentVersion, u32, [BodyObjectAddress; 2])>,
     equation: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     text_box: Option<(DocumentVersion, u32, BodyObjectAddress)>,
 }
@@ -169,6 +172,7 @@ pub struct Preview {
     wrapped_line_end: Option<WrappedLineEnd>,
     cell_focus: Option<CellFocus>,
     picture_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
+    picture_pair_focus: Option<(DocumentVersion, u32, [BodyObjectAddress; 2])>,
     equation_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     rectangle_pair_focus: Option<(DocumentVersion, u32, usize, Option<usize>)>,
     rectangle_triple_focus: Option<(DocumentVersion, u32, Vec<usize>)>,
@@ -361,6 +365,7 @@ impl Preview {
             wrapped_line_end: None,
             cell_focus: None,
             picture_focus: None,
+            picture_pair_focus: None,
             equation_focus: None,
             rectangle_pair_focus: None,
             rectangle_triple_focus: None,
@@ -2025,7 +2030,7 @@ impl Preview {
     }
 
     fn unselected_body_page_insertion(&self) -> Result<(DocumentVersion, TextPosition), DocumentError> {
-        if self.block_selection_active() || self.picture_focus.is_some() || self.has_rectangle_focus()
+        if self.block_selection_active() || self.has_picture_focus() || self.has_rectangle_focus()
             || self.equation_focus.is_some() || self.text_box_focus.is_some() || self.merged_cell.is_some()
         {
             return Err(DocumentError::InvalidRange);
@@ -2333,7 +2338,7 @@ impl Preview {
     }
 
     pub(crate) fn agent_body_insert_position(&self) -> Result<(DocumentVersion, TextPosition), AgentEditError> {
-        if self.block_selection_active() || self.picture_focus.is_some() || self.has_rectangle_focus()
+        if self.block_selection_active() || self.has_picture_focus() || self.has_rectangle_focus()
             || self.equation_focus.is_some() || self.text_box_focus.is_some() || self.merged_cell.is_some()
             || self.pending_high_surrogate.is_some()
         {
@@ -2766,6 +2771,7 @@ impl Preview {
         let extend = extend || self.block_selection_active();
         self.text_box_focus = None;
         self.picture_focus = None;
+        self.clear_picture_pair_focus();
         self.equation_focus = None;
         self.clear_rectangle_focus();
         self.cancel_pending_input();
@@ -2953,6 +2959,7 @@ impl Preview {
         let version = self.version;
         self.equation_focus = None;
         self.picture_focus = None;
+        self.clear_picture_pair_focus();
         let picture = self.page().and_then(|page| {
             let contains = |bounds: jueony_editor_native::PageRect| {
                 x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height
@@ -3097,6 +3104,7 @@ impl Preview {
         self.clear_rectangle_focus();
         self.text_box_focus = None;
         self.picture_focus = None;
+        self.clear_picture_pair_focus();
         self.equation_focus = None;
         let text = self.editor.paragraph(self.version, caret.paragraph).ok()?;
         let anchor_text = self.editor.paragraph(self.version, anchor.paragraph).ok()?;
@@ -3158,6 +3166,7 @@ impl Preview {
         self.clear_rectangle_focus();
         self.text_box_focus = None;
         self.picture_focus = None;
+        self.clear_picture_pair_focus();
         self.equation_focus = None;
         let text = self.editor.cell_paragraph(self.version, caret.paragraph).ok()?;
         self.merged_cell = None;
@@ -3904,7 +3913,7 @@ impl Preview {
     }
 
     pub(crate) fn adjust_body_paragraph_measure(&mut self, left: i32, right: i32, indent: i32) {
-        if self.block_selection_active() || self.picture_focus.is_some() || self.has_rectangle_focus()
+        if self.block_selection_active() || self.has_picture_focus() || self.has_rectangle_focus()
             || self.equation_focus.is_some() || self.text_box_focus.is_some() || self.merged_cell.is_some()
             || self.pending_high_surrogate.is_some()
         {
@@ -4819,11 +4828,12 @@ impl Preview {
             if result.is_ok() {
                 self.cancel_pending_input();
                 self.picture_focus = None;
+                self.clear_picture_pair_focus();
             }
             self.apply_edit(result);
             return Ok(());
         }
-        if self.picture_focus.is_some() || self.has_rectangle_focus() || self.text_box_focus.is_some()
+        if self.has_picture_focus() || self.has_rectangle_focus() || self.text_box_focus.is_some()
             || self.equation_focus.is_some() || self.merged_cell.is_some() || self.cell_view_active()
         {
             return Err(ClipboardError::UnsupportedTarget);
@@ -4965,7 +4975,7 @@ impl Preview {
         if self.has_read_only_body_span() || self.has_rectangle_triple_focus() {
             return Err(ClipboardError::UnsupportedTarget);
         }
-        if self.cell_view_active() || self.merged_cell.is_some() || self.picture_focus.is_some()
+        if self.cell_view_active() || self.merged_cell.is_some() || self.has_picture_focus()
             || self.equation_focus.is_some() || self.text_box_focus.is_some()
         {
             return Err(ClipboardError::UnsupportedTarget);
@@ -5036,6 +5046,9 @@ impl Preview {
     }
 
     pub fn apply_tsf_edit(&mut self, edit: LocatedPendingEdit) {
+        if self.picture_pair_owners().is_some() {
+            return;
+        }
         if self.has_read_only_body_span() {
             self.cancel_read_only_body_span();
             return;
@@ -5542,6 +5555,7 @@ impl Preview {
             anchor: self.selection.anchor(),
             cell_view: self.formatting_cell_view(),
             picture: self.picture_focus,
+            picture_pair: self.picture_pair_focus,
             equation: self.equation_focus,
             text_box: self.text_box_focus,
         }
@@ -5556,6 +5570,7 @@ impl Preview {
             && self.cell_focus.is_none()
             && self.formatting_cell_view() == target.cell_view
             && self.picture_focus == target.picture
+            && self.picture_pair_focus == target.picture_pair
             && self.equation_focus == target.equation
             && self.text_box_focus == target.text_box
     }
@@ -5800,6 +5815,7 @@ impl Preview {
         self.clear_wrapped_line_end();
         let page = document_page(&self.editor, self.version, next)?;
         self.clear_rectangle_focus();
+        self.clear_picture_pair_focus();
         self.page = Some(page);
         self.cancel_read_only_body_span();
         self.show_notice(format!("{} / {count}쪽", next + 1));
@@ -5831,6 +5847,9 @@ impl Preview {
     }
 
     pub fn committed_unit(&mut self, unit: u16) -> bool {
+        if self.picture_pair_owners().is_some() {
+            return false;
+        }
         if unit == 8 {
             if self.pending_high_surrogate.take().is_some() {
                 return false;
@@ -5854,7 +5873,7 @@ impl Preview {
     }
 
     pub(crate) fn insert_special_input(&mut self, character: char) {
-        if self.has_read_only_body_span() || self.cell_view_active() || self.merged_cell.is_some() || self.picture_focus.is_some()
+        if self.has_read_only_body_span() || self.cell_view_active() || self.merged_cell.is_some() || self.has_picture_focus()
             || self.equation_focus.is_some() || self.text_box_focus.is_some()
         {
             return;
@@ -5937,7 +5956,7 @@ impl Preview {
 
     pub(crate) fn has_ctrl_t_body_selection(&self) -> bool {
         if self.cell_focus.is_some() || self.cell_view_active() || self.block_selection_active()
-            || self.picture_focus.is_some() || self.has_rectangle_focus() || self.equation_focus.is_some()
+            || self.has_picture_focus() || self.has_rectangle_focus() || self.equation_focus.is_some()
             || self.text_box_focus.is_some() || self.has_read_only_body_span()
         {
             return false;

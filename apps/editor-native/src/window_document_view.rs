@@ -598,6 +598,15 @@ impl WindowState {
         self.document_file_session().persist_view();
     }
 
+    pub(super) fn picture_pair_binding_is_current(&self, preview: &Preview, binding: Option<&DocumentViewBinding>) -> bool {
+        let Some(binding) = binding else { return false };
+        preview.view_source().is_ok_and(|(path, _)| path == binding.canonical)
+            && self.view_profile.borrow().as_ref()
+            .and_then(|profile| profile.with_area(ProfileArea::Workspaces).existing().ok().flatten())
+            .and_then(|directory| WorkspaceStore::open(&directory).ok())
+            .is_some_and(|store| store.state().active_workspace() == Some(binding.workspace))
+    }
+
     pub(super) fn document_viewport(&self, hwnd: HWND) -> Option<(f32, f32)> {
         let size = self.document_client_size(hwnd)?;
         let scale = 96.0 / dpi(hwnd) as f32;
@@ -797,6 +806,10 @@ impl DocumentFileSession<'_> {
             {
                 preview.restore_picture_view(fingerprint, selection);
             } else if let (Some(selection), Ok(fingerprint)) =
+                (snapshot.picture_pair(), store.cell_fingerprint_for_content(fingerprint))
+            {
+                preview.restore_picture_pair_view(fingerprint, selection);
+            } else if let (Some(selection), Ok(fingerprint)) =
                 (snapshot.cell_selection(), store.cell_fingerprint_for_content(fingerprint))
             {
                 preview.restore_cell_view(fingerprint, selection);
@@ -894,6 +907,18 @@ impl DocumentFileSession<'_> {
             }
             return;
         }
+        if let Some(picture_pair) = fingerprint
+            .and_then(|content| binding.store.cell_fingerprint_for_content(content).ok())
+            .and_then(|fingerprint| preview.capture_picture_pair_view(fingerprint))
+        {
+            match binding.store.save_document_picture_pair(
+                &binding.snapshot, view.preference(), view.saved_scroll(), picture_pair,
+            ) {
+                Ok(committed) => binding.snapshot = committed,
+                Err(error) => report_view_preferences_error("N015 picture pair view", "save", &error),
+            }
+            return;
+        }
         let picture = fingerprint.and_then(|fingerprint| binding.store.cell_fingerprint_for_content(fingerprint).ok())
             .and_then(|fingerprint| preview.capture_picture_view(fingerprint));
         if let Some(picture) = picture {
@@ -925,6 +950,7 @@ impl DocumentFileSession<'_> {
         let next = DocumentViewState { view: view.preference(), scroll: view.saved_scroll(), selection };
         if binding.snapshot.document_state() == Some(next) && binding.snapshot.cell_selection().is_none()
             && binding.snapshot.picture_selection().is_none()
+            && binding.snapshot.picture_pair().is_none()
             && binding.snapshot.rectangle_selection().is_none()
             && binding.snapshot.rectangle_pair().is_none()
         {

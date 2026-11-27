@@ -1,6 +1,117 @@
 use super::*;
 use std::{env, fs, process::Command, thread, time::{Duration, Instant}};
 
+#[test]
+fn ordered_inline_picture_pair_reopens_only_exact_document_and_owners() {
+    use crate::{DocumentFormat, Jueony, PageLength, open, workspaces::{WorkspaceCommand, WorkspaceStore}};
+
+    fn png(asset_version: u8) -> Vec<u8> {
+        let mut data = Vec::new();
+        let mut encoder = png::Encoder::new(&mut data, 1, 1);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.add_text_chunk("Comment".into(), format!("synthetic-{asset_version}")).unwrap();
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[40, 90, 200, 255]).unwrap();
+        writer.finish().unwrap();
+        data
+    }
+
+    fn projected_pair(editor: &Jueony, version: crate::DocumentVersion) -> ([BodyPictureAddress; 2], [crate::PageRect; 2]) {
+        let page = editor.page_layout(version, 0..1).unwrap().pages.pop().unwrap();
+        let [first, last] = page.pictures.as_slice() else { panic!("expected exactly two pictures") };
+        let addresses = [first, last].map(|picture| {
+            assert!(picture.inline);
+            let owner = picture.owner.unwrap();
+            BodyPictureAddress {
+                section: owner.anchor.section.try_into().unwrap(),
+                paragraph: owner.anchor.index.try_into().unwrap(),
+                control: owner.control.try_into().unwrap(),
+            }
+        });
+        (addresses, [first.bounds, last.bounds])
+    }
+
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path();
+    let mut workspaces = WorkspaceStore::open(root).unwrap();
+    workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "원래 업무" }).unwrap();
+    let owner = workspaces.state().active_workspace().unwrap();
+    workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무" }).unwrap();
+    let other = workspaces.state().active_workspace().unwrap();
+    let seed = |editor: &mut Jueony, last_asset| {
+        let at = |index| TextPosition { paragraph: Paragraph { section: 0, index }, byte: 0 };
+        let blank = editor.create_document().unwrap();
+        let body = editor.paste_body(blank, at(0), at(0), "첫 문단\n둘째 문단").unwrap().version;
+        let first = editor.insert_inline_png(body, at(0), PageLength(2400), PageLength(1200), &png(1)).unwrap();
+        editor.insert_inline_png(first, at(1), PageLength(2400), PageLength(1200), &png(last_asset)).unwrap()
+    };
+    let mut author = open();
+    let saved = seed(&mut author, 1);
+    let changed = seed(&mut author, 2);
+    for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let path = root.join(format!("pictures.{ext}"));
+        let copy = root.join(format!("different-tab.{ext}"));
+        let original = author.encode_document(saved, format).unwrap();
+        let replacement = author.encode_document(changed, format).unwrap();
+        assert_ne!(original, replacement);
+        fs::write(&path, &original).unwrap();
+        fs::write(&copy, &original).unwrap();
+        let store = ViewPreferencesStore::open_document(root, owner, &path).unwrap();
+        let fingerprint = store.cell_document_fingerprint(&original).unwrap();
+        let mut editor = open();
+        let version = editor.open_file(path.clone()).unwrap();
+        let ([first, last], bounds) = projected_pair(&editor, version);
+        let single = StoredPictureSelection::capture(fingerprint, &editor, version, first).unwrap();
+        let empty = store.load().unwrap();
+        let prior = store.save_document_picture_state(&empty, ViewPreferences::FitWidth, None, single).unwrap();
+        let prior_bytes = fs::read(&store.target).unwrap();
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&prior_bytes).unwrap()["schema"], 4);
+        assert_eq!(store.load().unwrap().picture_selection(), Some(single));
+
+        let pair = StoredPicturePair::capture(fingerprint, &editor, version, 0, [last, first]).unwrap();
+        assert!(StoredPicturePair::capture(fingerprint, &editor, version, 0, [first, first]).is_err());
+        assert!(matches!(store.save_document_picture_pair(&empty, ViewPreferences::ActualSize, None, pair),
+            Err(ViewPreferencesError::Conflict)));
+        let held = OpenOptions::new().read(true).share_mode(1).open(&store.target).unwrap();
+        assert!(matches!(store.save_document_picture_pair(&prior, ViewPreferences::ActualSize, None, pair),
+            Err(ViewPreferencesError::Publish(error)) if matches!(error.raw_os_error(), Some(5 | 32))));
+        assert_eq!(fs::read(&store.target).unwrap(), prior_bytes);
+        drop(held);
+        store.save_document_picture_pair(&prior, ViewPreferences::ActualSize, None, pair).unwrap();
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&fs::read(&store.target).unwrap()).unwrap()["schema"], 9);
+        drop(editor);
+
+        let reopened = ViewPreferencesStore::open_document(root, owner, &path).unwrap().load().unwrap();
+        assert_eq!(reopened.picture_selection(), None);
+        let pair = reopened.picture_pair().unwrap();
+        let mut editor = open();
+        let version = editor.open_file(path.clone()).unwrap();
+        let (current, _) = projected_pair(&editor, version);
+        assert_eq!(pair.restore(fingerprint, &editor, version, 0, current).unwrap(), [last, first]);
+        assert!(pair.restore(fingerprint, &editor, version, 1, current).is_err());
+        assert!(pair.restore(fingerprint, &editor, version, 0,
+            [first, BodyPictureAddress { control: u32::MAX, ..last }]).is_err());
+        for (workspace, file) in [(other, &path), (owner, &copy)] {
+            let foreign = ViewPreferencesStore::open_document(root, workspace, file).unwrap();
+            let snapshot = foreign.load().unwrap();
+            assert_eq!(snapshot.picture_pair(), None);
+            assert!(pair.restore(foreign.cell_document_fingerprint(&original).unwrap(), &editor, version, 0, current).is_err());
+            assert!(matches!(foreign.save_document_picture_pair(&snapshot, ViewPreferences::FitWidth, None, pair),
+                Err(ViewPreferencesError::Conflict)));
+        }
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert_eq!(fs::read(&copy).unwrap(), original);
+        fs::write(&path, &replacement).unwrap();
+        let changed = editor.open_document(&replacement).unwrap();
+        let (replacement_owners, replacement_bounds) = projected_pair(&editor, changed);
+        assert_eq!(replacement_bounds, bounds);
+        let current_fingerprint = store.cell_document_fingerprint(&replacement).unwrap();
+        assert!(pair.restore(current_fingerprint, &editor, changed, 0, replacement_owners).is_err());
+        assert!(pair.restore(fingerprint, &editor, changed, 0, replacement_owners).is_err());
+        assert_eq!(fs::read(&path).unwrap(), replacement);
+    }
+}
+
 fn percent(value: u16) -> ViewPreferences {
     ViewPreferences::Percent(ZoomPercent::new(value).unwrap())
 }

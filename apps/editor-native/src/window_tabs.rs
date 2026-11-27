@@ -385,6 +385,11 @@ impl WindowState {
             preview.clear_cell_input_field_focus();
         }
         document.preview.clear_wrapped_line_end();
+        if document.preview.picture_pair_owners().is_some()
+            && !self.picture_pair_binding_is_current(&document.preview, document.document_view.as_ref())
+        {
+            document.preview.clear_picture_pair_focus();
+        }
         TabDocument {
             preview: self.preview.replace(document.preview),
             view: self.view.replace(document.view),

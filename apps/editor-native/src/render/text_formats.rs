@@ -286,6 +286,7 @@ mod tests {
         let frame = |view| Frame {
             view, sheet, document_page: Some(&page), notice: None, focused: true,
             caret: Some(TextCaret { position: 5, source: caret }), anchor: None, preedit: None, search: &[], cell_block: &[],
+            selected_picture_pair: None,
             selected_equation: None,
             selected_rectangle: None, selected_rectangle_pair: [None; 2], selected_rectangle_triple: [None; 3],
         };

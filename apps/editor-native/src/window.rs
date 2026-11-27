@@ -1272,7 +1272,10 @@ impl WindowState {
                     let before = active(store);
                     let result = show_workspace_dialog(hwnd, store);
                     if active(store) != before {
-                        self.preview.borrow_mut().clear_rectangle_triple_focus();
+                        let mut preview = self.preview.borrow_mut();
+                        preview.clear_rectangle_triple_focus();
+                        preview.clear_picture_pair_focus();
+                        drop(preview);
                         self.candidate_workspace_changed(hwnd);
                         invalidate(hwnd);
                     }
@@ -3811,7 +3814,7 @@ impl WindowState {
                     && self.preview.try_borrow().is_ok_and(|preview| preview.block_selection_active()))
                 || (!control && !shift && !self.tsf_is_composing()
                     && (key == VK_F3.0 || (key == VK_ESCAPE.0 && self.preview.try_borrow()
-                        .is_ok_and(|preview| preview.block_selection_active()))))
+                        .is_ok_and(|preview| preview.block_selection_active() || preview.picture_pair_owners().is_some()))))
                 || (key == VK_F5.0 && !control && !shift)
                 || (key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F6.0 && control && shift)
                 || (self.reference_focus_key(message.message, message.wParam) && self.reference_pane_focus_available())
@@ -3822,7 +3825,7 @@ impl WindowState {
             }
         }
         !self.file_prompt.get()
-            && self.preview.try_borrow().is_ok_and(|preview| !preview.has_body_span())
+            && self.preview.try_borrow().is_ok_and(|preview| !preview.has_body_span() && preview.picture_pair_owners().is_none())
             && self.tsf.try_borrow().ok().is_some_and(|tsf| {
                 tsf.as_ref().is_some_and(|tsf| tsf.route_key(message).unwrap_or(false))
             })
@@ -4073,7 +4076,9 @@ impl WindowState {
                 let cell_view = preview.cell_view_active();
                 let (cell_caret, cell_block) = preview.cell_view_overlay();
                 let picture = preview.picture_selection_bounds();
-                let snapshot = (!cell_view && picture.is_none()).then(|| preview.tsf_text_snapshot().ok()).flatten();
+                let picture_pair = preview.picture_pair_highlights();
+                let snapshot = (!cell_view && picture.is_none() && picture_pair.is_none())
+                    .then(|| preview.tsf_text_snapshot().ok()).flatten();
                 let composing = self.tsf_is_composing();
                 let preedit = snapshot.and_then(|snapshot| {
                     self.tsf.try_borrow().ok()?.as_ref()?.appended_preedit_at(snapshot.version, snapshot.paragraph)
@@ -4121,6 +4126,7 @@ impl WindowState {
                         preview.cell_search_fragments()
                     },
                     cell_block: if picture.is_some() { picture.as_slice() } else { cell_block },
+                    selected_picture_pair: picture_pair,
                     selected_equation: preview.selected_equation().map(|equation| equation.owner),
                     selected_rectangle_pair: preview.rectangle_pair_highlights(),
                     selected_rectangle_triple: preview.rectangle_triple_highlights(),
@@ -4130,7 +4136,7 @@ impl WindowState {
                     Ok(carets) => {
                         self.first_frame.set(true);
                         self.paint_error.set(None);
-                        if cell_view || picture.is_some() {
+                        if cell_view || picture.is_some() || picture_pair.is_some() {
                             self.clear_tsf_viewport();
                         } else {
                             self.publish_tsf_viewport(hwnd, size, dpi, carets);
@@ -4191,13 +4197,16 @@ impl WindowState {
             preview.clear_wrapped_line_end();
         }
         let extend = input.0 & MK_CONTROL != 0;
+        let picture_pair = input.0 & (MK_CONTROL | MK_SHIFT) == (MK_CONTROL | MK_SHIFT);
         let Some(drag) = self.update_pointer(hwnd, lparam, |preview, x, y| {
-            preview.begin_rectangle_triple_drag(x, y, extend)
+            preview.begin_picture_pair_drag(x, y, picture_pair)
+                .or_else(|| preview.begin_rectangle_triple_drag(x, y, extend))
                 .or_else(|| preview.begin_rectangle_pair_drag(x, y, extend))
                 .or_else(|| preview.begin_text_drag(x, y))
         }) else {
             if let Ok(mut preview) = self.preview.try_borrow_mut() {
                 preview.clear_rectangle_focus();
+                preview.clear_picture_pair_focus();
                 preview.clear_cell_input_field_focus();
             }
             invalidate(hwnd);
@@ -4332,6 +4341,12 @@ impl WindowState {
             if !self.tsf_is_composing() && state.0 & PREVIOUS_KEY_STATE == 0 {
                 self.run_edit_key(hwnd, Preview::expand_block_selection);
             }
+            return true;
+        }
+        if key == VK_ESCAPE.0 && !control && !shift && !self.tsf_is_composing()
+            && self.preview.try_borrow().is_ok_and(|preview| preview.picture_pair_owners().is_some())
+        {
+            self.run_edit_key(hwnd, Preview::clear_picture_pair_focus);
             return true;
         }
         if key == VK_ESCAPE.0 && !control && !shift && !self.tsf_is_composing()

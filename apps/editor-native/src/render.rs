@@ -61,6 +61,7 @@ pub struct Frame<'a> {
     pub preedit: Option<&'a LocatedPreedit>,
     pub search: &'a [jueony_editor_native::CellSearchFragment],
     pub cell_block: &'a [jueony_editor_native::PageRect],
+    pub selected_picture_pair: Option<[jueony_editor_native::PageRect; 2]>,
     pub selected_equation: Option<jueony_editor_native::BodyObjectAddress>,
     pub selected_rectangle_pair: [Option<jueony_editor_native::BodyObjectAddress>; 2],
     pub selected_rectangle_triple: [Option<jueony_editor_native::BodyObjectAddress>; 3],
@@ -406,6 +407,11 @@ impl Surface {
                 }
                 for picture in pictures {
                     picture.draw(&self.target);
+                }
+                if let Some([first, active]) = frame.selected_picture_pair {
+                    for (bounds, width) in [(first, 1.0), (active, 2.0)] {
+                        self.target.DrawRectangle(&document_rect(bounds, &page), &self.focus, width, None::<&ID2D1StrokeStyle>);
+                    }
                 }
                 if let Some((selected, _)) = selected {
                     self.target.FillRectangle(&selected, &self.selection);

@@ -6,7 +6,7 @@ use crate::agent_review::body_paragraph_format::ParagraphFormatChoice;
 impl Preview {
     fn agent_body_paragraph_format_context(&self, scope: NextStyleScope) -> Result<ParagraphFormatContext, AgentEditError> {
         if self.cell_focus.is_some() || self.cell_view_active() || self.block_selection_active()
-            || self.picture_focus.is_some() || self.has_rectangle_focus()
+            || self.has_picture_focus() || self.has_rectangle_focus()
             || self.equation_focus.is_some() || self.text_box_focus.is_some() || self.merged_cell.is_some()
             || self.pending_high_surrogate.is_some()
         {

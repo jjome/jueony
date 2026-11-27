@@ -22,7 +22,7 @@ impl FormatCopyReview {
 impl Preview {
     fn check_format_copy_context(&self) -> Result<(), DocumentError> {
         if self.cell_has_focus() || self.cell_view_active() || self.merged_cell.is_some()
-            || self.picture_focus.is_some() || self.equation_focus.is_some() || self.text_box_focus.is_some()
+            || self.has_picture_focus() || self.equation_focus.is_some() || self.text_box_focus.is_some()
         {
             return Err(DocumentError::Unsupported);
         }

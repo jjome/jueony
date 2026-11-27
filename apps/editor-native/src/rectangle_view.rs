@@ -387,12 +387,12 @@ mod tests {
                 assert!(matches!(reopened.load(), Err(ViewPreferencesError::CorruptSnapshot)));
             }
             let mut future = valid;
-            future["schema"] = 9.into();
+            future["schema"] = u32::MAX.into();
             let future_bytes = serde_json::to_vec(&future).unwrap();
             fs::write(&store.target, &future_bytes).unwrap();
-            assert!(matches!(reopened.load(), Err(ViewPreferencesError::UnsupportedSchema(9))));
+            assert!(matches!(reopened.load(), Err(ViewPreferencesError::UnsupportedSchema(u32::MAX))));
             assert!(matches!(reopened.save_document_rectangle_triple(&saved, ViewPreferences::FitWidth, None, triple),
-                Err(ViewPreferencesError::UnsupportedSchema(9))));
+                Err(ViewPreferencesError::UnsupportedSchema(u32::MAX))));
             assert_eq!(fs::read(&store.target).unwrap(), future_bytes);
             assert_eq!(fs::read(source).unwrap(), bytes);
         }

@@ -5,7 +5,7 @@ use crate::agent_review::{AgentEditError, body_weight::{BodyFormatChoice, BodyWe
 impl Preview {
     fn agent_body_weight_context(&self, scope: NextStyleScope) -> Result<BodyWeightContext, AgentEditError> {
         if self.cell_focus.is_some() || self.cell_view_active() || self.block_selection_active()
-            || self.picture_focus.is_some() || self.has_rectangle_focus()
+            || self.has_picture_focus() || self.has_rectangle_focus()
             || self.equation_focus.is_some() || self.text_box_focus.is_some() || self.merged_cell.is_some()
             || self.pending_high_surrogate.is_some()
         {

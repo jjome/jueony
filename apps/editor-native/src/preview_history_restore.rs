@@ -30,6 +30,7 @@ impl Preview {
         self.merge_start = None;
         self.merged_cell = None;
         self.picture_focus = None;
+        self.clear_picture_pair_focus();
         self.equation_focus = None;
         self.clear_rectangle_focus();
         self.text_box_focus = None;

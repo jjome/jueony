@@ -30,6 +30,7 @@ const STORY_STATE_SCHEMA: u32 = 5;
 const RECTANGLE_STATE_SCHEMA: u32 = 6;
 const RECTANGLE_PAIR_STATE_SCHEMA: u32 = 7;
 const RECTANGLE_TRIPLE_STATE_SCHEMA: u32 = 8;
+const PICTURE_PAIR_STATE_SCHEMA: u32 = 9;
 
 /// A direct body paragraph and the index of its inline picture control.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -76,6 +77,68 @@ impl StoredPictureSelection {
             return Err(ViewPreferencesError::DocumentChanged);
         }
         Ok(self.owner)
+    }
+}
+
+/// Two direct inline PNG owners from the same page in click order.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoredPicturePair {
+    page: u32,
+    order: [StoredPictureSelection; 2],
+}
+
+impl StoredPicturePair {
+    pub fn page(self) -> u32 { self.page }
+
+    /// Supply two eligible owners from the current projection of this page.
+    pub fn capture(
+        fingerprint: CellDocumentFingerprint, editor: &crate::Jueony, version: crate::DocumentVersion,
+        page: u32, owners: [BodyPictureAddress; 2],
+    ) -> Result<Self, ViewPreferencesError> {
+        if owners[0] == owners[1] {
+            return Err(ViewPreferencesError::InvalidEntry);
+        }
+        let [first, last] = owners;
+        Ok(Self { page, order: [
+            StoredPictureSelection::capture(fingerprint, editor, version, first)?,
+            StoredPictureSelection::capture(fingerprint, editor, version, last)?,
+        ] })
+    }
+
+    fn is_valid(self) -> bool {
+        self.order[0].owner != self.order[1].owner && self.order[0].fingerprint == self.order[1].fingerprint
+    }
+
+    /// Resolve both stamps against the eligible current pair. The last address is active.
+    pub fn restore(
+        self, fingerprint: CellDocumentFingerprint, editor: &crate::Jueony, version: crate::DocumentVersion,
+        page: u32, owners: [BodyPictureAddress; 2],
+    ) -> Result<[BodyPictureAddress; 2], ViewPreferencesError> {
+        let order = self.order.map(|selection| selection.owner);
+        if !self.is_valid() || self.page != page
+            || (order != owners && [order[1], order[0]] != owners)
+        {
+            return Err(ViewPreferencesError::DocumentChanged);
+        }
+        let [first, last] = self.order;
+        Ok([first.restore(fingerprint, editor, version)?, last.restore(fingerprint, editor, version)?])
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(untagged)]
+enum StoredPictureView {
+    Single(StoredPictureSelection),
+    Pair(StoredPicturePair),
+}
+
+impl StoredPictureView {
+    fn scope(self) -> [u8; 32] {
+        match self {
+            Self::Single(selection) => selection.fingerprint.scope,
+            Self::Pair(selection) => selection.order[0].fingerprint.scope,
+        }
     }
 }
 const SNAPSHOT_FILE: &str = "view-preferences.json";
@@ -330,7 +393,17 @@ impl VersionedViewPreferences {
     }
 
     pub fn picture_selection(&self) -> Option<StoredPictureSelection> {
-        self.current.as_ref()?.picture_selection
+        match self.current.as_ref()?.picture_selection? {
+            StoredPictureView::Single(selection) => Some(selection),
+            StoredPictureView::Pair(_) => None,
+        }
+    }
+
+    pub fn picture_pair(&self) -> Option<StoredPicturePair> {
+        match self.current.as_ref()?.picture_selection? {
+            StoredPictureView::Pair(selection) => Some(selection),
+            StoredPictureView::Single(_) => None,
+        }
     }
 }
 
@@ -419,7 +492,7 @@ struct Snapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cell_selection: Option<StoredCellSelection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    picture_selection: Option<StoredPictureSelection>,
+    picture_selection: Option<StoredPictureView>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     story_selection: Option<StoredHeaderFooterSelection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -705,7 +778,9 @@ impl ViewPreferencesStore {
     ) -> Result<VersionedViewPreferences, ViewPreferencesError> {
         let mut state = expected.document_state().unwrap_or(DocumentViewState { view: value, scroll: None, selection: None });
         state.view = value;
-        self.save_state(expected, state, expected.cell_selection().cloned(), expected.picture_selection(), expected.story_selection(), expected.current.as_ref().and_then(|saved| saved.rectangle_selection))
+        self.save_state(expected, state, expected.cell_selection().cloned(),
+            expected.current.as_ref().and_then(|saved| saved.picture_selection), expected.story_selection(),
+            expected.current.as_ref().and_then(|saved| saved.rectangle_selection))
     }
 
     /// Saves zoom, scroll and selection together using the revision from this document store.
@@ -750,7 +825,23 @@ impl ViewPreferencesStore {
         if selection.fingerprint.scope != self.cell_scope() {
             return Err(ViewPreferencesError::Conflict);
         }
-        self.save_state(expected, DocumentViewState { view, scroll, selection: None }, None, Some(selection), None, None)
+        self.save_state(expected, DocumentViewState { view, scroll, selection: None },
+            None, Some(StoredPictureView::Single(selection)), None, None)
+    }
+
+    pub fn save_document_picture_pair(
+        &self, expected: &VersionedViewPreferences, view: ViewPreferences,
+        scroll: Option<DocumentScroll>, selection: StoredPicturePair,
+    ) -> Result<VersionedViewPreferences, ViewPreferencesError> {
+        if !self.document || !selection.is_valid() {
+            return Err(ViewPreferencesError::InvalidEntry);
+        }
+        let selection = StoredPictureView::Pair(selection);
+        if selection.scope() != self.cell_scope() {
+            return Err(ViewPreferencesError::Conflict);
+        }
+        self.save_state(expected, DocumentViewState { view, scroll, selection: None },
+            None, Some(selection), None, None)
     }
 
     pub fn cell_document_fingerprint(&self, bytes: &[u8]) -> Result<CellDocumentFingerprint, ViewPreferencesError> {
@@ -825,7 +916,7 @@ impl ViewPreferencesStore {
         expected: &VersionedViewPreferences,
         state: DocumentViewState,
         cell_selection: Option<StoredCellSelection>,
-        picture_selection: Option<StoredPictureSelection>,
+        picture_selection: Option<StoredPictureView>,
         story_selection: Option<StoredHeaderFooterSelection>,
         rectangle_selection: Option<rectangle_view::StoredRectangleView>,
     ) -> Result<VersionedViewPreferences, ViewPreferencesError> {
@@ -839,7 +930,8 @@ impl ViewPreferencesStore {
             return Err(ViewPreferencesError::Conflict);
         }
         if observed.document_state() == Some(state) && observed.cell_selection() == cell_selection.as_ref()
-            && observed.picture_selection() == picture_selection && observed.story_selection() == story_selection
+            && observed.current.as_ref().and_then(|saved| saved.picture_selection) == picture_selection
+            && observed.story_selection() == story_selection
             && observed.current.as_ref().and_then(|saved| saved.rectangle_selection) == rectangle_selection
         {
             return Ok(observed);
@@ -857,6 +949,8 @@ impl ViewPreferencesStore {
             RECTANGLE_STATE_SCHEMA
         } else if story_selection.is_some() {
             STORY_STATE_SCHEMA
+        } else if matches!(picture_selection, Some(StoredPictureView::Pair(_))) {
+            PICTURE_PAIR_STATE_SCHEMA
         } else if picture_selection.is_some() {
             PICTURE_STATE_SCHEMA
         } else if cell_selection.is_some() {
@@ -893,7 +987,7 @@ impl ViewPreferencesStore {
             return Err(ViewPreferencesError::Conflict);
         }
         let publication_error = |error| {
-            if rectangle_selection.is_some() {
+            if rectangle_selection.is_some() || matches!(picture_selection, Some(StoredPictureView::Pair(_))) {
                 ViewPreferencesError::Publish(error)
             } else {
                 ViewPreferencesError::from(error)
@@ -918,7 +1012,7 @@ impl ViewPreferencesStore {
         if current.as_ref().and_then(|snapshot| snapshot.cell_selection.as_ref())
             .is_some_and(|selection| selection.scope() != self.cell_scope())
             || current.as_ref().and_then(|snapshot| snapshot.picture_selection)
-                .is_some_and(|selection| selection.fingerprint.scope != self.cell_scope())
+                .is_some_and(|selection| selection.scope() != self.cell_scope())
             || current.as_ref().and_then(|snapshot| snapshot.story_selection)
                 .is_some_and(|selection| selection.scope() != self.cell_scope())
             || current.as_ref().and_then(|snapshot| snapshot.rectangle_selection)
@@ -1026,7 +1120,7 @@ fn decode(bytes: &[u8], document: bool) -> Result<Snapshot, ViewPreferencesError
                 picture_selection: None, story_selection: None, rectangle_selection: None,
             })
         }
-        DOCUMENT_STATE_SCHEMA | CELL_STATE_SCHEMA | PICTURE_STATE_SCHEMA | STORY_STATE_SCHEMA
+        DOCUMENT_STATE_SCHEMA | CELL_STATE_SCHEMA | PICTURE_STATE_SCHEMA | PICTURE_PAIR_STATE_SCHEMA | STORY_STATE_SCHEMA
         | RECTANGLE_STATE_SCHEMA | RECTANGLE_PAIR_STATE_SCHEMA | RECTANGLE_TRIPLE_STATE_SCHEMA if document => {
             if header.schema == DOCUMENT_STATE_SCHEMA && bytes.len() as u64 > MAX_DOCUMENT_BYTES {
                 return Err(ViewPreferencesError::TooLarge);
@@ -1034,7 +1128,10 @@ fn decode(bytes: &[u8], document: bool) -> Result<Snapshot, ViewPreferencesError
             let snapshot: Snapshot = serde_json::from_slice(bytes).map_err(invalid)?;
             match (&snapshot.cell_selection, snapshot.picture_selection, snapshot.story_selection, snapshot.rectangle_selection, header.schema) {
                 (Some(selection), None, None, None, CELL_STATE_SCHEMA) if snapshot.state.selection.is_none() && selection.is_valid() => {},
-                (None, Some(_), None, None, PICTURE_STATE_SCHEMA) if snapshot.state.selection.is_none() => {},
+                (None, Some(StoredPictureView::Single(_)), None, None, PICTURE_STATE_SCHEMA)
+                    if snapshot.state.selection.is_none() => {},
+                (None, Some(StoredPictureView::Pair(selection)), None, None, PICTURE_PAIR_STATE_SCHEMA)
+                    if snapshot.state.selection.is_none() && selection.is_valid() => {},
                 (None, None, None, None, DOCUMENT_STATE_SCHEMA) => {},
                 (None, None, Some(_), None, STORY_STATE_SCHEMA) => {},
                 (None, None, None, Some(rectangle_view::StoredRectangleView::Single(_)), RECTANGLE_STATE_SCHEMA)

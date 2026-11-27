@@ -651,6 +651,110 @@ mod tests {
         check_disjoint_column_hwp_headers(true);
     }
 
+    #[test]
+    #[ignore = "record exact source and render inputs for the HWP Agent readback discrepancy"]
+    fn n007_hwp_disjoint_column_trailing_body_lineseg_evidence() {
+        use ::rhwp::parser::{cfb_reader::CfbReader, record::Record, tags};
+
+        fn raw_line_segments(bytes: &[u8], section: u32, paragraph: usize) -> Vec<Vec<u8>> {
+            let mut reader = CfbReader::open(bytes).unwrap();
+            let header = reader.read_file_header().unwrap();
+            let data = reader.read_body_text_section(section, header[36] & 1 != 0, false).unwrap();
+            let records = Record::read_all(&data).unwrap();
+            let index = records.iter().enumerate()
+                .filter(|(_, record)| record.level == 0 && record.tag_id == tags::HWPTAG_PARA_HEADER)
+                .nth(paragraph).unwrap().0;
+            records[index + 1..].iter().take_while(|record| record.level > 0)
+                .filter(|record| record.level == 1 && record.tag_id == tags::HWPTAG_PARA_LINE_SEG)
+                .map(|record| record.data.clone()).collect()
+        }
+
+        fn trailing_run(
+            node: &RenderNode, owner: BodyParagraph, path: &mut Vec<(&'static str, Rect)>,
+            evidence: &mut Vec<(Vec<(&'static str, Rect)>, Rect, f64, Option<usize>)>,
+        ) {
+            let kind = match &node.node_type {
+                RenderNodeType::Page(_) => "page",
+                RenderNodeType::Body { .. } => "body",
+                RenderNodeType::Column(_) => "column",
+                RenderNodeType::TextLine(_) => "text_line",
+                RenderNodeType::Table(_) => "table",
+                RenderNodeType::TableCell(_) => "cell",
+                RenderNodeType::Header => "header",
+                RenderNodeType::Footer => "footer",
+                _ => "other",
+            };
+            if !node.visible || node.editor_only { return; }
+            if let RenderNodeType::TextRun(run) = &node.node_type {
+                if run.display_or_text() == "표 뒤😀" && run.section_index == Some(owner.section)
+                    && run.para_index == Some(owner.paragraph) && run.cell_context.is_none()
+                {
+                    evidence.push((path.clone(), page_rect(node.bbox), run.baseline, run.char_start));
+                }
+            }
+            path.push((kind, page_rect(node.bbox)));
+            for child in &node.children {
+                trailing_run(child, owner, path, evidence);
+            }
+            path.pop();
+        }
+
+        let format = DocumentFormat::Hwp;
+        let mut fixture = open_document(include_bytes!(
+            "../../../../apps/editor-native/tests/fixtures/narrow-table.hwpx"
+        )).unwrap();
+        let address = (0..3).find_map(|paragraph| {
+            fixture.tables_in_paragraph(BodyParagraph { section: 0, paragraph }).ok()?.first().copied()
+        }).unwrap();
+        fixture.merge_table_cells(address, (0, 0), (1, 0)).unwrap();
+        let original = fixture.encode(format).unwrap();
+        let mut editor = open_document(&original).unwrap();
+        let section = address.anchor.section;
+        let owner = {
+            let paragraphs = &editor.inner.core.document().sections[section].paragraphs;
+            let matches: Vec<_> = paragraphs.iter().enumerate()
+                .filter(|(_, source)| source.text == "표 뒤😀").map(|(paragraph, _)| paragraph).collect();
+            let [paragraph] = matches.as_slice() else { panic!("expected a unique trailing body source") };
+            BodyParagraph { section, paragraph: *paragraph }
+        };
+        assert_eq!((section, address.anchor.paragraph, owner.paragraph), (0, 1, 2));
+        let snapshot = |doc: &Document, label, columns| {
+            let paragraphs = &doc.inner.core.document().sections[section].paragraphs;
+            let source = &paragraphs[owner.paragraph];
+            assert_eq!(source.text, "표 뒤😀");
+            let table = disjoint_column_layout(&doc.inner.core, address, columns, None).unwrap().table;
+            let model = body_table(&doc.inner.core, address).unwrap();
+            let tree = doc.inner.core.build_page_render_tree(table.page).unwrap();
+            let mut evidence = Vec::new();
+            trailing_run(&tree.root, owner, &mut Vec::new(), &mut evidence);
+            let [(path, bounds, baseline, scalar)] = evidence.as_slice() else { panic!("expected one owned visible run: {evidence:?}") };
+            assert!(path.iter().any(|(kind, _)| *kind == "body"));
+            assert!(!path.iter().any(|(kind, _)| matches!(*kind, "table" | "cell" | "header" | "footer")));
+            println!("{label}: owner={owner:?}, scalar={scalar:?}, page={}, parent={path:?}, table={:?}, cells={:?}",
+                table.page, table.bounds, table.cells);
+            println!("{label}: raw_header={:?}, line_segments={:?}, bounds={bounds:?}, baseline_offset={baseline:?}, absolute_baseline={:?}",
+                source.raw_header_extra, source.line_segs, bounds.y + baseline);
+            println!("{label}: table_owner={address:?}, preceding_lines={:?}, anchor_lines={:?}, tracks={:?}/{:?}, raw_ctrl={:?}",
+                paragraphs[address.anchor.paragraph - 1].line_segs, paragraphs[address.anchor.paragraph].line_segs,
+                model.get_column_widths(), model.get_raw_row_heights(), model.raw_ctrl_data);
+            (source.line_segs.clone(), source.raw_header_extra.clone())
+        };
+        snapshot(&editor, "original", 2);
+        editor.insert_table_column(address, 0, TableColumnSide::Right).unwrap();
+        let live = snapshot(&editor, "edited live", 3);
+        let saved = editor.encode(format).unwrap();
+        let reopened = open_document(&saved).unwrap();
+        let reopened_model = snapshot(&reopened, "saved readback", 3);
+        let no_op = reopened.encode(format).unwrap();
+        let raw = |bytes: &[u8]| raw_line_segments(bytes, section as u32, owner.paragraph);
+        let input = raw(&original);
+        let output = raw(&saved);
+        let written_again = raw(&no_op);
+        println!("owned PARA_LINE_SEG raw original={input:?}; saved={output:?}; no-op={written_again:?}");
+        println!("comparisons: original_vs_saved_payload={}, saved_vs_no_op_payload={}, live_vs_reopened_lines={}, live_vs_reopened_header={}",
+            input == output, output == written_again, live.0 == reopened_model.0, live.1 == reopened_model.1);
+    }
+
     fn check_disjoint_column_hwp_headers(check_round_trip: bool) {
         use ::rhwp::model::control::Control;
         use ::rhwp::parser::{cfb_reader::CfbReader, record::Record, tags};

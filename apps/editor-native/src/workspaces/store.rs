@@ -166,6 +166,19 @@ impl WorkspaceStore {
         Ok(guard)
     }
 
+    /// Verify the policy directory itself and hold it in place for one protected-original operation.
+    pub fn with_protected_original_policy<R>(
+        directory: &Path, operation: impl FnOnce(&mut Self, LinkedFileIdentity) -> Result<R, FileError>,
+    ) -> Result<R, FileError> {
+        let denied = |_| FileError::PermissionDenied;
+        let held = CheckedDirectory::open_for_store(directory).map_err(denied)?;
+        let identity = held.identity().map_err(denied)?;
+        let mut store = Self::open(directory).map_err(|_| FileError::PermissionDenied)?;
+        let result = operation(&mut store, identity);
+        drop(held);
+        result
+    }
+
     pub fn prepare_protected_original_save(
         &mut self, canonical: &Path,
     ) -> Result<Option<ProtectedOriginalSaveApproval>, FileError> {

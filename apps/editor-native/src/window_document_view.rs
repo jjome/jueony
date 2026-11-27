@@ -13,7 +13,7 @@ use crate::preview::CellInputFieldFocus;
 
 use super::*;
 
-use jueony_editor_native::workspaces::ProtectedOriginalSaveApproval;
+use jueony_editor_native::workspaces::{LinkedFileIdentity, ProtectedOriginalSaveApproval};
 
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 thread_local! {
@@ -36,7 +36,7 @@ fn protected_original_error(error: FileError) -> &'static str {
 
 struct ProtectedOriginalAuthorization {
     canonical: PathBuf,
-    policy_directory: Option<PathBuf>,
+    policy_directory: Option<(PathBuf, LinkedFileIdentity)>,
     workspace: Option<ProtectedOriginalSaveApproval>,
 }
 
@@ -878,11 +878,11 @@ impl DocumentFileSession<'_> {
 
     fn authorize_protected_original(&self, path: &Path) -> std::result::Result<ProtectedOriginalAuthorization, FileError> {
         let canonical = path.canonicalize().map_err(|_| FileError::ExternalChange)?;
-        let policy_directory = self.file_policy_directory()?;
-        let workspace = match policy_directory.as_ref() {
-            Some(directory) => WorkspaceStore::open(directory).map_err(|_| FileError::PermissionDenied)?
-                .prepare_protected_original_save(&canonical)?,
-            None => None,
+        let (policy_directory, workspace) = match self.file_policy_directory()? {
+            Some(directory) => WorkspaceStore::with_protected_original_policy(&directory, |store, identity| {
+                Ok((Some((directory.clone(), identity)), store.prepare_protected_original_save(&canonical)?))
+            })?,
+            None => (None, None),
         };
         Ok(ProtectedOriginalAuthorization { canonical, policy_directory, workspace })
     }
@@ -896,14 +896,14 @@ impl DocumentFileSession<'_> {
             return Err(FileError::ExternalChange);
         }
         let current_directory = self.file_policy_directory()?;
-        if current_directory != policy_directory {
-            return Err(FileError::ExternalChange);
-        }
-        match current_directory {
-            Some(directory) => WorkspaceStore::open(&directory).map_err(|_| FileError::PermissionDenied)?
-                .commit_protected_original_save(&canonical, workspace, write),
-            None if workspace.is_none() => write(),
-            None => Err(FileError::ExternalChange),
+        match (current_directory, policy_directory) {
+            (Some(directory), Some((approved_path, approved_identity))) if directory == approved_path =>
+                WorkspaceStore::with_protected_original_policy(&directory, |store, identity| {
+                    if identity != approved_identity { return Err(FileError::ExternalChange); }
+                    store.commit_protected_original_save(&canonical, workspace, write)
+                }),
+            (None, None) if workspace.is_none() => write(),
+            _ => Err(FileError::ExternalChange),
         }
     }
 
@@ -1197,6 +1197,50 @@ impl DocumentFileSession<'_> {
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn protected_original_approval_rejects_same_path_policy_directory_replacement() {
+        use jueony_editor_native::workspaces::WorkspaceCommand;
+
+        window_tabs_test::on_worker_desktop("protected_original_approval_rejects_same_path_policy_directory_replacement", || {
+            let scratch = tempfile::tempdir().unwrap();
+            let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+            let policy = profile.with_area(ProfileArea::Workspaces);
+            let directory = policy.ensure().unwrap();
+            let source = scratch.path().join("synthetic-source.hwpx");
+            let fixture = b"synthetic scope proof";
+            std::fs::write(&source, fixture).unwrap();
+            let window = Window::create().unwrap();
+            window.state.view_profile.replace(Some(profile));
+            let session = window.state.document_file_session();
+
+            let stable = session.authorize_protected_original(&source).unwrap();
+            let mut store = WorkspaceStore::open(&directory).unwrap();
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "다른 합성 업무".into() }).unwrap();
+            let called = Cell::new(false);
+            session.write_authorized_protected_original(&source, stable, || { called.set(true); Ok(()) }).unwrap();
+            assert!(called.get(), "same directory and owner classification remain valid");
+
+            let stale = session.authorize_protected_original(&source).unwrap();
+            assert!(stale.workspace.is_none());
+            let (approved_path, approved_identity) = stale.policy_directory.as_ref().unwrap();
+            let held = scratch.path().join("held-policy-directory");
+            std::fs::rename(&directory, &held).unwrap();
+            assert_eq!(policy.ensure().unwrap(), directory);
+            assert_eq!(session.file_policy_directory().unwrap().as_ref(), Some(approved_path));
+            WorkspaceStore::with_protected_original_policy(&directory, |store, identity| {
+                assert_ne!(identity, *approved_identity);
+                assert!(store.prepare_protected_original_save(&source.canonicalize().unwrap())?.is_none());
+                Ok(())
+            }).unwrap();
+            let rejected = session.write_authorized_protected_original(&source, stale, || {
+                panic!("replacement policy directory must not publish")
+            });
+            assert_eq!(rejected, Err(FileError::ExternalChange));
+            assert!(held.is_dir());
+            assert_eq!(std::fs::read(source).unwrap(), fixture);
+        });
+    }
 
     #[test]
     fn protected_original_approval_rejects_added_or_removed_policy_directory() {

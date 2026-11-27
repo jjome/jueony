@@ -649,7 +649,9 @@ fn forced_editor_exit_restores_both_native_formats() {
         return;
     }
 
-    on_recovery_process_desktop("ordinary", |desktop| run_cases(desktop, false));
+    on_recovery_process_desktop("ordinary", |desktop| {
+        run_cases(desktop, &[DocumentFormat::Hwp, DocumentFormat::Hwpx], false)
+    });
 }
 
 #[test]
@@ -676,7 +678,14 @@ fn g035_mixed_drafts_reopen_in_the_owner_workspace() {
 #[test]
 #[ignore = "requires permission to create a private desktop in the Windows window station"]
 fn n044_published_unverified_save_reopens_without_retry_after_crash() {
-    on_recovery_process_desktop("unverified", |desktop| run_cases(desktop, true));
+    on_recovery_process_desktop("unverified-hwpx", |desktop| run_cases(desktop, &[DocumentFormat::Hwpx], true));
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+#[test]
+#[ignore = "requires permission to create a private desktop in the Windows window station"]
+fn n044_hwp_published_unverified_save_reopens_without_retry_after_crash() {
+    on_recovery_process_desktop("unverified-hwp", |desktop| run_cases(desktop, &[DocumentFormat::Hwp], true));
 }
 
 fn on_recovery_process_desktop(case: &str, run: fn(&str)) {
@@ -711,10 +720,9 @@ fn join_test_desktop(desktop: &str) {
     assert!(unsafe { SetThreadDesktop(handle) }.as_bool(), "SetThreadDesktop: {}", Error::from_thread());
 }
 
-fn run_cases(desktop: &str, unverified: bool) {
+fn run_cases(desktop: &str, formats: &[DocumentFormat], unverified: bool) {
     use sha2::{Digest, Sha256};
-    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
-        if unverified && format != DocumentFormat::Hwpx { continue; }
+    for &format in formats {
         let scratch = tempfile::Builder::new().prefix(SCRATCH_PREFIX).tempdir().unwrap();
         let root = scratch.path().canonicalize().unwrap();
         fs::write(root.join(FIXTURE_MARKER), root.file_name().unwrap().to_str().unwrap()).unwrap();
@@ -767,6 +775,10 @@ fn run_cases(desktop: &str, unverified: bool) {
             }).expect("writer did not observe the real readback denial");
             let published = fs::read(&source).unwrap();
             assert_ne!(published, original);
+            if format == DocumentFormat::Hwp {
+                let cfb = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1";
+                assert!(original.starts_with(cfb) && published.starts_with(cfb), "bound HWP storage changed format");
+            }
             assert_eq!(checkpoint_files(), committed);
             writer.0.kill().expect("force exit of the exact writer child");
             assert!(!writer.wait_for_exit(Duration::from_secs(5)).unwrap().success());
@@ -782,7 +794,13 @@ fn run_cases(desktop: &str, unverified: bool) {
             assert_eq!(verify_published_snapshot(&store, format), draft);
             assert_eq!(checkpoint_files(), committed);
             assert_eq!(fs::read(&source).unwrap(), published);
-            eprintln!("{format:?}: restart preserved draft and published source SHA-256 {:x}", Sha256::digest(&published));
+            let mut snapshots = committed.iter()
+                .filter(|(path, _)| path.extension().is_some_and(|extension| extension == "snapshot"));
+            let (checkpoint, snapshot) = snapshots.next().expect("expected one preserved recovery snapshot");
+            assert!(snapshots.next().is_none());
+            assert!(checkpoint.is_file());
+            eprintln!("{format:?}: original SHA-256 {:x}, published source SHA-256 {:x}, retained snapshot SHA-256 {:x}",
+                Sha256::digest(&original), Sha256::digest(&published), Sha256::digest(snapshot));
             continue;
         }
         assert_eq!(fs::read(&source).unwrap(), original, "the locked save changed its source");

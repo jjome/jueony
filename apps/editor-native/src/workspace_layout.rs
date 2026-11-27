@@ -29,10 +29,13 @@ pub(super) fn workspace_layout(
     };
     let handle = scale(RIGHT_HANDLE_DIP, dpi);
     let available = width - left_end - minimum - handle;
-    let available_dip = unscale(width - left_end, dpi) - MIN_DOCUMENT_DIP - RIGHT_HANDLE_DIP;
-    let right_limit_dip = right_width_dip.filter(|_| !document_focus && available_dip >= MIN_RIGHT_DIP
-        && available >= scale(MIN_RIGHT_DIP, dpi))
-        .map(|_| available_dip.min(unscale(available, dpi).max(MIN_RIGHT_DIP)).min(MAX_RIGHT_DIP));
+    let right_limit_dip = right_width_dip
+        .filter(|_| !document_focus && available >= scale(MIN_RIGHT_DIP, dpi))
+        .map(|_| {
+            // Invert scale's pixel rounding so even an exact pixel fit is admitted.
+            let limit = (i64::from(available) * 96 + 47) / i64::from(dpi.max(1));
+            limit.min(i64::from(MAX_RIGHT_DIP)) as i32
+        });
     let right_width = right_width_dip.zip(right_limit_dip)
         .map_or(0, |(requested, limit)| scale(requested.clamp(MIN_RIGHT_DIP, limit), dpi));
     let right_start = width - right_width;
@@ -57,6 +60,21 @@ pub(super) fn unscale(pixels: i32, dpi: u32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn n023_fractional_dpi_keeps_chat_pane_at_exact_pixel_fit() {
+        let below = workspace_layout(1025, 125, true, Some(360), false);
+        assert_eq!(below.document, 313..1025);
+        assert!(below.right_handle.is_empty() && below.right.is_empty());
+        assert_eq!(below.right_limit_dip, None);
+
+        let exact = workspace_layout(1026, 125, true, Some(360), false);
+        assert_eq!(exact.left, 0..313);
+        assert_eq!(exact.document, 313..730);
+        assert_eq!(exact.right_handle, 730..766);
+        assert_eq!(exact.right, 766..1026);
+        assert_eq!(exact.right_limit_dip, Some(200));
+    }
 
     #[test]
     fn partitions_client_pixels_and_preserves_document_width_at_supported_dpis() {

@@ -2,7 +2,7 @@ use super::{Preview, TextDrag, PointerPosition, document_page};
 use crate::render::{DirectObjectHighlight, PaintedEquation};
 use jueony_editor_native::{
     BodyObjectAddress, DocumentPage, DocumentVersion, PageRect, TextPosition,
-    view_preferences::{BodyPictureAddress, CellDocumentFingerprint, StoredEquationPair, StoredMixedObjectSelection, StoredPicturePair, ViewSourceGeneration},
+    view_preferences::{BodyPictureAddress, CellDocumentFingerprint, StoredDirectObjectTriple, StoredEquationPair, StoredMixedObjectSelection, StoredPicturePair, ViewSourceGeneration},
     workspaces::WorkspaceId,
 };
 
@@ -15,6 +15,14 @@ pub(super) struct DirectObjectTriple {
     scope: TripleScope,
     order: [MixedObjectOwner; 3],
     complete: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct PendingDirectObjectTriple {
+    version: DocumentVersion,
+    page: u32,
+    generation: ViewSourceGeneration,
+    order: [MixedObjectOwner; 3],
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -148,6 +156,60 @@ impl Preview {
 
     pub(crate) fn direct_object_triple_active(&self) -> bool { self.direct_object_triple.get().is_some() }
 
+    pub(crate) fn capture_direct_object_triple(
+        &self, fingerprint: CellDocumentFingerprint, scope: TripleScope,
+    ) -> Option<StoredDirectObjectTriple> {
+        let selection = self.direct_object_triple.get()?;
+        let frame = self.direct_object_highlight(scope)?;
+        if !selection.complete || !self.direct_object_frame_was_painted(frame.equation, frame.pictures) { return None; }
+        let equation_at = selection.order.iter().position(|owner| *owner == MixedObjectOwner::Equation(frame.equation.owner))?;
+        let mut pictures = selection.order.into_iter().filter_map(|owner| match owner {
+            MixedObjectOwner::InlinePicture(address) => saved_address(address),
+            _ => None,
+        });
+        StoredDirectObjectTriple::capture(fingerprint, &self.editor, self.version, self.page()?, frame.equation.owner,
+            [pictures.next()?, pictures.next()?], equation_at as u8, scope.2)
+    }
+
+    pub(crate) fn restore_direct_object_triple(&mut self, fingerprint: CellDocumentFingerprint, saved: StoredDirectObjectTriple) {
+        let Ok(page) = document_page(&self.editor, self.version, saved.page()) else { return; };
+        let Ok(source) = self.verified_view_source() else { return; };
+        let Some((equation, pictures, equation_at)) =
+            saved.restore(fingerprint, &self.editor, self.version, &page, source.generation) else { return; };
+        let [first, last] = pictures.map(|address| MixedObjectOwner::InlinePicture(BodyObjectAddress {
+            anchor: jueony_editor_native::Paragraph { section: address.section as usize, index: address.paragraph as usize },
+            control: address.control as usize,
+        }));
+        let equation = MixedObjectOwner::Equation(equation);
+        let order = match equation_at {
+            0 => [equation, first, last],
+            1 => [first, equation, last],
+            2 => [first, last, equation],
+            _ => return,
+        };
+        let caret = TextPosition { paragraph: order[2].address().anchor, byte: 0 };
+        if self.set_pointer_selection(caret, caret).is_none() { return; }
+        self.record_painted_object_owners(None);
+        self.pending_direct_object_triple.set(Some(PendingDirectObjectTriple {
+            version: self.version, page: page.index, generation: source.generation, order,
+        }));
+        self.page = Some(page);
+    }
+
+    pub(crate) fn pending_direct_object_triple(&self) -> bool { self.pending_direct_object_triple.get().is_some() }
+
+    pub(crate) fn publish_direct_object_triple(&self, scope: TripleScope) -> bool {
+        let Some(pending) = self.pending_direct_object_triple.take() else { return false; };
+        if self.version != pending.version || scope.2 != pending.generation { return false; }
+        let Some(page) = self.page().filter(|page| page.index == pending.page) else { return false; };
+        let Some(([first, last, _], equation)) = direct_object_frame(page) else { return false; };
+        if !self.direct_object_frame_was_painted(equation, [first.0.address(), last.0.address()]) { return false; }
+        self.direct_object_triple.set(Some(DirectObjectTriple {
+            version: pending.version, page: pending.page, scope, order: pending.order, complete: true,
+        }));
+        true
+    }
+
     pub(crate) fn direct_object_highlight(&self, scope: TripleScope) -> Option<DirectObjectHighlight> {
         let selection = self.direct_object_triple.get()?;
         let page = self.page()?;
@@ -228,6 +290,7 @@ impl Preview {
         self.mixed_object_focus.set(None);
         self.pending_mixed_object_restore.set(None);
         self.direct_object_triple.set(None);
+        self.pending_direct_object_triple.set(None);
     }
 
     pub(crate) fn pending_mixed_object_restore(&self) -> bool {

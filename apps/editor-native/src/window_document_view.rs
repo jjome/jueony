@@ -98,6 +98,7 @@ pub(super) struct DocumentFileSession<'a> {
     startup_view: &'a Cell<View>,
     profile: &'a RefCell<Option<ProfileDirectory>>,
     binding: &'a RefCell<Option<DocumentViewBinding>>,
+    tab: Option<crate::document_tabs::DocumentTabId>,
 }
 
 pub(super) struct PasswordCopyCapture {
@@ -118,6 +119,7 @@ impl WindowState {
             startup_view: &self.startup_view,
             profile: &self.view_profile,
             binding: &self.document_view,
+            tab: self.active_document_tab(),
         }
     }
 
@@ -945,6 +947,10 @@ impl DocumentFileSession<'_> {
             if let Some(selection) = state.selection {
                 preview.restore_view_selection(fingerprint, selection);
             } else if let (Some(selection), Ok(fingerprint)) =
+                (snapshot.direct_object_triple(), store.cell_fingerprint_for_content(fingerprint))
+            {
+                preview.restore_direct_object_triple(fingerprint, selection);
+            } else if let (Some(selection), Ok(fingerprint)) =
                 (snapshot.equation_pair(), store.cell_fingerprint_for_content(fingerprint))
             {
                 preview.restore_equation_pair_view(fingerprint, selection);
@@ -1022,7 +1028,22 @@ impl DocumentFileSession<'_> {
         if preview.file_path() != Some(binding.source.as_path()) || active != Some(binding.workspace) {
             return;
         }
-        if preview.pending_mixed_object_restore() || preview.direct_object_triple_active() { return; }
+        if preview.pending_mixed_object_restore() || preview.pending_direct_object_triple() { return; }
+        if preview.direct_object_triple_active() {
+            let Ok(source) = preview.verified_view_source() else { return; };
+            if preview.has_unsaved_changes() || source.path != binding.canonical { return; }
+            let Ok(fingerprint) = binding.store.cell_fingerprint_for_content(source.content) else { return; };
+            let scope = (self.tab, binding.workspace, source.generation);
+            let Some(selection) = preview.capture_direct_object_triple(fingerprint, scope) else { return; };
+            let view = self.view.get();
+            match binding.store.save_document_direct_object_triple_state(
+                &binding.snapshot, view.preference(), view.saved_scroll(), selection,
+            ) {
+                Ok(committed) => binding.snapshot = committed,
+                Err(error) => report_view_preferences_error("N015 direct object triple", "save", &error),
+            }
+            return;
+        }
         let fingerprint = if preview.has_unsaved_changes() {
             None
         } else {
@@ -1143,6 +1164,7 @@ impl DocumentFileSession<'_> {
             && binding.snapshot.equation_selection().is_none()
             && binding.snapshot.mixed_object_selection().is_none()
             && binding.snapshot.equation_pair().is_none()
+            && binding.snapshot.direct_object_triple().is_none()
             && binding.snapshot.rectangle_selection().is_none()
             && binding.snapshot.rectangle_pair().is_none()
         {

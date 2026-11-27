@@ -4148,8 +4148,9 @@ impl WindowState {
                 let (cell_caret, cell_block) = preview.cell_view_overlay();
                 let picture = preview.picture_selection_bounds();
                 let pending_mixed = preview.pending_mixed_object_restore();
-                let restore_scope = pending_mixed.then(|| self.mixed_restore_frame_scope(&preview)).flatten();
-                if (pending_mixed && restore_scope.is_none())
+                let pending_direct = preview.pending_direct_object_triple();
+                let restore_scope = (pending_mixed || pending_direct).then(|| self.mixed_restore_frame_scope(&preview)).flatten();
+                if ((pending_mixed || pending_direct) && restore_scope.is_none())
                     || (preview.mixed_object_owners().is_some() && !self.document_view.try_borrow().is_ok_and(|binding| {
                         self.picture_pair_binding_is_current(&preview, binding.as_ref())
                     }))
@@ -4166,7 +4167,7 @@ impl WindowState {
                     preview.clear_mixed_object_focus();
                 }
                 let direct_highlight = direct_objects.is_some();
-                let snapshot = (!cell_view && picture.is_none() && picture_pair.is_none() && !direct_highlight)
+                let snapshot = (!cell_view && picture.is_none() && picture_pair.is_none() && !direct_highlight && !pending_direct)
                     .then(|| preview.tsf_text_snapshot().ok()).flatten();
                 let composing = self.tsf_is_composing();
                 let preedit = snapshot.and_then(|snapshot| {
@@ -4245,11 +4246,15 @@ impl WindowState {
                             if let Some(hook) = BEFORE_MIXED_RESTORE_PUBLICATION.with_borrow_mut(Option::take) { hook(); }
                             // The page may have painted while an external process
                             // replaced its file or switched the active workspace.
-                            if self.mixed_restore_frame_scope(&preview) != Some(before) {
+                            if self.mixed_restore_frame_scope(&preview).as_ref() != Some(&before) {
                                 preview.clear_mixed_object_focus();
                                 return false;
                             }
-                            preview.publish_painted_mixed_object_restore()
+                            if pending_direct {
+                                preview.publish_direct_object_triple((before.0, before.1, before.2.generation))
+                            } else {
+                                preview.publish_painted_mixed_object_restore()
+                            }
                         });
                         if direct_highlight && self.mixed_restore_frame_scope(&preview) != direct_scope {
                             preview.clear_mixed_object_focus();

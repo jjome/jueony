@@ -34,6 +34,7 @@ const PICTURE_PAIR_STATE_SCHEMA: u32 = 9;
 const EQUATION_STATE_SCHEMA: u32 = 10;
 const MIXED_OBJECT_STATE_SCHEMA: u32 = 11;
 const EQUATION_PAIR_STATE_SCHEMA: u32 = 12;
+const DIRECT_TRIPLE_STATE_SCHEMA: u32 = 13;
 
 pub fn equation_payload_fingerprint(script: &str, svg: &str) -> DocumentContentFingerprint {
     let mut digest = Sha256::new();
@@ -250,6 +251,72 @@ impl StoredEquationPair {
     }
 }
 
+/// One direct equation and two ordered inline pictures. The last object is active.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoredDirectObjectTriple {
+    equation: StoredEquationSelection,
+    pictures: StoredPicturePair,
+    picture_bounds: [[u64; 4]; 2],
+    equation_at: u8,
+    generation: ViewSourceGeneration,
+}
+
+impl StoredDirectObjectTriple {
+    pub fn page(self) -> u32 { self.equation.page }
+
+    pub fn capture(
+        fingerprint: CellDocumentFingerprint, editor: &crate::Jueony, version: crate::DocumentVersion,
+        page: &crate::DocumentPage, equation: crate::BodyObjectAddress, pictures: [BodyPictureAddress; 2],
+        equation_at: u8, generation: ViewSourceGeneration,
+    ) -> Option<Self> {
+        let [_] = page.equations.as_slice() else { return None; };
+        let [a, b] = page.pictures.as_slice() else { return None; };
+        if a.png == b.png { return None; }
+        let picture_bounds = pictures.map(|address| {
+            let owner = crate::BodyObjectAddress {
+                anchor: crate::Paragraph { section: address.section as usize, index: address.paragraph as usize },
+                control: address.control as usize,
+            };
+            let item = page.pictures.iter().find(|item| item.inline && item.owner == Some(owner))?;
+            let r = item.bounds;
+            Some([r.x, r.y, r.width, r.height].map(f64::to_bits))
+        });
+        let [a, b] = picture_bounds;
+        let saved = Self {
+            equation: StoredEquationSelection::capture(fingerprint, page, equation)?,
+            pictures: StoredPicturePair::capture(fingerprint, editor, version, page.index, pictures).ok()?,
+            picture_bounds: [a?, b?], equation_at, generation,
+        };
+        saved.is_valid().then_some(saved)
+    }
+
+    pub fn restore(
+        self, fingerprint: CellDocumentFingerprint, editor: &crate::Jueony, version: crate::DocumentVersion,
+        page: &crate::DocumentPage, generation: ViewSourceGeneration,
+    ) -> Option<(crate::BodyObjectAddress, [BodyPictureAddress; 2], u8)> {
+        if generation != self.generation || !self.is_valid() { return None; }
+        let equation = self.equation.restore(fingerprint, page)?;
+        let pictures = self.pictures.order.map(|picture| picture.owner);
+        (Self::capture(fingerprint, editor, version, page, equation, pictures, self.equation_at, generation)? == self)
+            .then_some((equation, pictures, self.equation_at))
+    }
+
+    fn is_valid(self) -> bool {
+        let [a, b] = self.pictures.order;
+        let [ea, pa, pb] = [self.equation.bounds, self.picture_bounds[0], self.picture_bounds[1]]
+            .map(|bounds| bounds.map(f64::from_bits));
+        let overlaps = |[x, y, w, h]: [f64; 4], [a, b, c, d]: [f64; 4]| {
+            x < a + c && a < x + w && y < b + d && b < y + h
+        };
+        self.equation_at < 3 && self.pictures.is_valid() && self.pictures.page == self.equation.page
+            && a.fingerprint == self.equation.fingerprint && a.asset != b.asset
+            && self.equation.owner != a.owner && self.equation.owner != b.owner
+            && [ea, pa, pb].iter().all(|r| r.iter().all(|v| v.is_finite()) && r[2] > 0.0 && r[3] > 0.0)
+            && !overlaps(ea, pa) && !overlaps(ea, pb) && !overlaps(pa, pb)
+    }
+}
+
 // Each variant retains its own JSON shape.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(untagged)]
@@ -257,6 +324,7 @@ enum StoredEquationView {
     Single(StoredEquationSelection),
     Mixed(StoredMixedObjectSelection),
     Pair(StoredEquationPair),
+    DirectTriple(StoredDirectObjectTriple),
 }
 
 impl StoredEquationView {
@@ -265,6 +333,7 @@ impl StoredEquationView {
             Self::Single(equation) => equation.fingerprint.scope,
             Self::Mixed(selection) => selection.equation.fingerprint.scope,
             Self::Pair(selection) => selection.order[0].fingerprint.scope,
+            Self::DirectTriple(selection) => selection.equation.fingerprint.scope,
         }
     }
 }
@@ -619,6 +688,11 @@ impl VersionedViewPreferences {
 
     pub fn equation_pair(&self) -> Option<StoredEquationPair> {
         let StoredEquationView::Pair(selection) = self.current.as_ref()?.equation_selection? else { return None; };
+        Some(selection)
+    }
+
+    pub fn direct_object_triple(&self) -> Option<StoredDirectObjectTriple> {
+        let StoredEquationView::DirectTriple(selection) = self.current.as_ref()?.equation_selection? else { return None; };
         Some(selection)
     }
 }
@@ -1091,6 +1165,18 @@ impl ViewPreferencesStore {
         self.cell_fingerprint_for_content(DocumentContentFingerprint::of(bytes))
     }
 
+    pub fn save_document_direct_object_triple_state(
+        &self, expected: &VersionedViewPreferences, view: ViewPreferences,
+        scroll: Option<DocumentScroll>, selection: StoredDirectObjectTriple,
+    ) -> Result<VersionedViewPreferences, ViewPreferencesError> {
+        let record = StoredEquationView::DirectTriple(selection);
+        if !self.document || !selection.is_valid() || record.scope() != self.cell_scope() {
+            return Err(ViewPreferencesError::Conflict);
+        }
+        self.save_state_with_equation(expected, DocumentViewState { view, scroll, selection: None },
+            None, None, None, None, Some(record))
+    }
+
     pub fn save_document_equation_pair_state(
         &self, expected: &VersionedViewPreferences, view: ViewPreferences,
         scroll: Option<DocumentScroll>, selection: StoredEquationPair,
@@ -1210,7 +1296,9 @@ impl ViewPreferencesStore {
             Some(snapshot) => snapshot.generation.checked_add(1).ok_or(ViewPreferencesError::GenerationExhausted)?,
             None => NonZeroU64::MIN,
         };
-        let schema = if matches!(equation_selection, Some(StoredEquationView::Pair(_))) {
+        let schema = if matches!(equation_selection, Some(StoredEquationView::DirectTriple(_))) {
+            DIRECT_TRIPLE_STATE_SCHEMA
+        } else if matches!(equation_selection, Some(StoredEquationView::Pair(_))) {
             EQUATION_PAIR_STATE_SCHEMA
         } else if matches!(equation_selection, Some(StoredEquationView::Mixed(_))) {
             MIXED_OBJECT_STATE_SCHEMA
@@ -1400,7 +1488,7 @@ fn decode(bytes: &[u8], document: bool) -> Result<Snapshot, ViewPreferencesError
         }
         DOCUMENT_STATE_SCHEMA | CELL_STATE_SCHEMA | PICTURE_STATE_SCHEMA | PICTURE_PAIR_STATE_SCHEMA | STORY_STATE_SCHEMA
         | RECTANGLE_STATE_SCHEMA | RECTANGLE_PAIR_STATE_SCHEMA | RECTANGLE_TRIPLE_STATE_SCHEMA
-        | EQUATION_STATE_SCHEMA | MIXED_OBJECT_STATE_SCHEMA | EQUATION_PAIR_STATE_SCHEMA if document => {
+        | EQUATION_STATE_SCHEMA | MIXED_OBJECT_STATE_SCHEMA | EQUATION_PAIR_STATE_SCHEMA | DIRECT_TRIPLE_STATE_SCHEMA if document => {
             if header.schema == DOCUMENT_STATE_SCHEMA && bytes.len() as u64 > MAX_DOCUMENT_BYTES {
                 return Err(ViewPreferencesError::TooLarge);
             }
@@ -1409,10 +1497,11 @@ fn decode(bytes: &[u8], document: bool) -> Result<Snapshot, ViewPreferencesError
                 Some(StoredEquationView::Single(_)) => Some(EQUATION_STATE_SCHEMA),
                 Some(StoredEquationView::Mixed(selection)) if selection.is_valid() => Some(MIXED_OBJECT_STATE_SCHEMA),
                 Some(StoredEquationView::Pair(selection)) if selection.is_valid() => Some(EQUATION_PAIR_STATE_SCHEMA),
+                Some(StoredEquationView::DirectTriple(selection)) if selection.is_valid() => Some(DIRECT_TRIPLE_STATE_SCHEMA),
                 Some(_) => return Err(ViewPreferencesError::CorruptSnapshot),
                 None => None,
             };
-            if equation_schema != [EQUATION_STATE_SCHEMA, MIXED_OBJECT_STATE_SCHEMA, EQUATION_PAIR_STATE_SCHEMA]
+            if equation_schema != [EQUATION_STATE_SCHEMA, MIXED_OBJECT_STATE_SCHEMA, EQUATION_PAIR_STATE_SCHEMA, DIRECT_TRIPLE_STATE_SCHEMA]
                 .contains(&header.schema).then_some(header.schema)
             {
                 return Err(ViewPreferencesError::CorruptSnapshot);
@@ -1427,6 +1516,7 @@ fn decode(bytes: &[u8], document: bool) -> Result<Snapshot, ViewPreferencesError
                 (None, None, None, None, EQUATION_STATE_SCHEMA) if snapshot.state.selection.is_none() => {},
                 (None, None, None, None, MIXED_OBJECT_STATE_SCHEMA) if snapshot.state.selection.is_none() => {},
                 (None, None, None, None, EQUATION_PAIR_STATE_SCHEMA) if snapshot.state.selection.is_none() => {},
+                (None, None, None, None, DIRECT_TRIPLE_STATE_SCHEMA) if snapshot.state.selection.is_none() => {},
                 (None, None, Some(_), None, STORY_STATE_SCHEMA) => {},
                 (None, None, None, Some(rectangle_view::StoredRectangleView::Single(_)), RECTANGLE_STATE_SCHEMA)
                     if snapshot.state.selection.is_none() => {},

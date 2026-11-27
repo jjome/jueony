@@ -786,6 +786,37 @@ fn n015_two_direct_equations_select_in_click_order_from_one_frame_in_both_format
     });
 }
 
+const DIRECT_TRIPLE_RED: [u8; 4] = [255, 0, 0, 255];
+const DIRECT_TRIPLE_BLUE: [u8; 4] = [0, 0, 255, 255];
+
+fn direct_triple_fixture(editor: &mut jueony_editor_native::Jueony, equation: &str) -> jueony_editor_native::DocumentVersion {
+    let fixture = rewrite_object_stories_section_from(
+        include_bytes!("../tests/fixtures/equation-inspector.hwpx"),
+        |mut xml| {
+            let marker = "<hp:script>sqrt {3}</hp:script>";
+            assert_eq!(xml.matches(marker).count(), 1);
+            let script = xml.find(marker).unwrap();
+            let start = xml[..script].rfind("<hp:equation ").unwrap();
+            let end = script + xml[script..].find("</hp:equation>").unwrap() + "</hp:equation>".len();
+            xml.replace_range(start..end, "");
+            xml.replace("<hp:script>1 over 2</hp:script>", &format!("<hp:script>{equation}</hp:script>"))
+        },
+    );
+    let png = |pixel: [u8; 4]| {
+        let mut data = Vec::new();
+        let mut encoder = png::Encoder::new(&mut data, 1, 1);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.write_header().unwrap().write_image_data(&pixel).unwrap();
+        data
+    };
+    let seed = editor.open_document(&fixture).unwrap();
+    let at = TextPosition { paragraph: Paragraph { section: 0, index: 2 }, byte: 0 };
+    assert_eq!(editor.paragraph(seed, at.paragraph), Ok(""));
+    let divided = editor.split_paragraph(seed, at).unwrap();
+    let first = editor.insert_inline_png(divided.version, at, PageLength(4800), PageLength(2800), &png(DIRECT_TRIPLE_RED)).unwrap();
+    editor.insert_inline_png(first, divided.caret, PageLength(4800), PageLength(2800), &png(DIRECT_TRIPLE_BLUE)).unwrap()
+}
+
 #[test]
 fn n015_three_direct_owners_have_ordered_hits_with_one_frame_in_both_formats() {
     on_caption_desktop("n015_three_direct_owners_have_ordered_hits_with_one_frame_in_both_formats", || {
@@ -798,34 +829,8 @@ fn n015_three_direct_owners_have_ordered_hits_with_one_frame_in_both_formats() {
         let mut workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
         workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "N015 세 개체 검수" }).unwrap();
         let workspace = workspaces.state().active_workspace().unwrap();
-        let fixture = rewrite_object_stories_section_from(
-            include_bytes!("../tests/fixtures/equation-inspector.hwpx"),
-            |mut xml| {
-                let marker = "<hp:script>sqrt {3}</hp:script>";
-                assert_eq!(xml.matches(marker).count(), 1);
-                let script = xml.find(marker).unwrap();
-                let start = xml[..script].rfind("<hp:equation ").unwrap();
-                let end = script + xml[script..].find("</hp:equation>").unwrap() + "</hp:equation>".len();
-                xml.replace_range(start..end, "");
-                xml
-            },
-        );
-        let png = |pixel: [u8; 4]| {
-            let mut data = Vec::new();
-            let mut encoder = png::Encoder::new(&mut data, 1, 1);
-            encoder.set_color(png::ColorType::Rgba);
-            encoder.write_header().unwrap().write_image_data(&pixel).unwrap();
-            data
-        };
         let mut editor = jueony_editor_native::open();
-        let seed = editor.open_document(&fixture).unwrap();
-        let at = TextPosition { paragraph: Paragraph { section: 0, index: 2 }, byte: 0 };
-        assert_eq!(editor.paragraph(seed, at.paragraph), Ok(""));
-        let divided = editor.split_paragraph(seed, at).unwrap();
-        let red = [255, 0, 0, 255];
-        let blue = [0, 0, 255, 255];
-        let first = editor.insert_inline_png(divided.version, at, PageLength(4800), PageLength(2800), &png(red)).unwrap();
-        let authored = editor.insert_inline_png(first, divided.caret, PageLength(4800), PageLength(2800), &png(blue)).unwrap();
+        let authored = direct_triple_fixture(&mut editor, "1 over 2");
         // The probe returns GetPixel's COLORREF (0x00BBGGRR), without alpha.
         let colorref = |[r, g, b, _]: [u8; 4]| u32::from_le_bytes([r, g, b, 0]);
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
@@ -867,7 +872,7 @@ fn n015_three_direct_owners_have_ordered_hits_with_one_frame_in_both_formats() {
                 (i32::from(point.0 as u16), i32::from((point.0 >> 16) as u16))
             }).to_vec());
             window.draw_initial_frame().unwrap();
-            assert_eq!(state.renderer.borrow().sampled_window_pixels(), [red, blue].map(colorref), "{ext}: distinct PNG pixels");
+            assert_eq!(state.renderer.borrow().sampled_window_pixels(), [DIRECT_TRIPLE_RED, DIRECT_TRIPLE_BLUE].map(colorref), "{ext}: distinct PNG pixels");
             {
                 // Both checks read the one receipt just published, with no clicks,
                 // paint or model mutation between the two reads.
@@ -942,10 +947,9 @@ fn n015_three_direct_owners_have_ordered_hits_with_one_frame_in_both_formats() {
                     assert!(preview.has_ordered_object_selection());
                     assert!(preview.picture_pair_owners().is_none() && preview.mixed_object_owners().is_none());
                 }
-                let before = store.load().unwrap().document_state();
                 state.persist_document_view();
                 let saved = store.load().unwrap();
-                assert_eq!(saved.document_state(), before);
+                assert!(saved.direct_object_triple().is_some());
                 assert!(saved.picture_pair().is_none() && saved.mixed_object_selection().is_none()
                     && saved.equation_pair().is_none() && saved.equation_selection().is_none());
                 match cancel {
@@ -967,8 +971,8 @@ fn n015_three_direct_owners_have_ordered_hits_with_one_frame_in_both_formats() {
             state.persist_document_view();
             assert_eq!(store.load().unwrap().picture_pair(), Some(saved_pair));
 
-            // The opposite live picture order must not overwrite the last saved v9 pair
-            // after the remaining equation completes the three-object selection.
+            // The opposite live picture order may be saved as a triple only after
+            // the remaining equation is explicitly added.
             click(hwnd, points[2]);
             window.draw_initial_frame().unwrap();
             extend_click(points[0]);
@@ -978,7 +982,8 @@ fn n015_three_direct_owners_have_ordered_hits_with_one_frame_in_both_formats() {
             window.draw_initial_frame().unwrap();
             assert_eq!(state.preview.borrow().selected_direct_object_triple(), Some([expected[2], expected[0], expected[1]]));
             state.persist_document_view();
-            assert_eq!(store.load().unwrap().picture_pair(), Some(saved_pair));
+            let saved = store.load().unwrap();
+            assert!(saved.picture_pair().is_none() && saved.direct_object_triple().is_some());
             assert!(state.preview.borrow().capture_picture_pair_view(fingerprint).is_none());
             shortcut(state, hwnd, VK_ESCAPE.0, false, false);
             state.change_view(hwnd, |_, _, _, _| {});
@@ -1300,6 +1305,153 @@ const MIXED_RESTART_PROBE: &str = "window::window_tabs_test::window_table_captio
 const MIXED_EQUATION_FIRST: &str = "JUEONY_N015_MIXED_EQUATION_FIRST";
 const MIXED_REPLACE_DURING_PAINT: &str = "JUEONY_N015_MIXED_REPLACE_DURING_PAINT";
 const EQUATION_PAIR_RESTART: &str = "JUEONY_N015_EQUATION_PAIR_RESTART";
+const DIRECT_TRIPLE_WRITER: &str = "window::window_tabs_test::window_table_caption_test::n015_direct_triple_restart_writer";
+const DIRECT_TRIPLE_PROBE: &str = "window::window_tabs_test::window_table_caption_test::n015_direct_triple_restart_probe";
+const DIRECT_TRIPLE_ORDER: &str = "JUEONY_N015_DIRECT_TRIPLE_ORDER";
+
+#[test]
+fn n015_direct_triple_survives_cold_restart_in_both_formats() {
+    for (order, replace) in [("0", "0"), ("1", "0"), ("2", "0"), ("1", "1")] {
+        let root = tempfile::Builder::new().prefix(EQUATION_RESTART_PREFIX).tempdir().unwrap();
+        for ext in ["hwp", "hwpx"] {
+            let writer = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", DIRECT_TRIPLE_WRITER, "--nocapture"])
+                .env(EQUATION_RESTART_ROOT, root.path()).env(EQUATION_RESTART_FORMAT, ext)
+                .env(DIRECT_TRIPLE_ORDER, order).env(DESKTOP_TEST_CHILD, "1").spawn().unwrap();
+            interrupt_after_view_publication(writer, &root.path().join(ext).join("ready"), "direct triple view");
+        }
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", DIRECT_TRIPLE_PROBE, "--nocapture"])
+            .env(EQUATION_RESTART_ROOT, root.path()).env(DIRECT_TRIPLE_ORDER, order)
+            .env(MIXED_REPLACE_DURING_PAINT, replace).output().unwrap();
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(result.status.success() && stdout.contains("1 passed"), "{stdout} {stderr}");
+    }
+}
+
+fn direct_triple_restart_order(window: &Window) -> ([crate::preview::MixedObjectOwner; 3], [LPARAM; 3]) {
+    use crate::preview::MixedObjectOwner::{Equation, InlinePicture};
+    let page = window.state.preview.borrow().page().unwrap().clone();
+    let [equation] = page.equations.as_slice() else { panic!("one direct equation") };
+    let [first, last] = page.pictures.as_slice() else { panic!("two inline PNGs") };
+    let index = std::env::var(DIRECT_TRIPLE_ORDER).unwrap().parse::<usize>().unwrap();
+    let order = [index, (index + 1) % 3, (index + 2) % 3];
+    let owners = [Equation(equation.owner), InlinePicture(first.owner.unwrap()), InlinePicture(last.owner.unwrap())];
+    let bounds = [equation.bounds, first.bounds, last.bounds];
+    (order.map(|i| owners[i]), order.map(|i| point_for_bounds(window, bounds[i]).0))
+}
+
+#[test]
+fn n015_direct_triple_restart_writer() {
+    if equation_restart_root().is_none() { return; }
+    on_caption_desktop(DIRECT_TRIPLE_WRITER, || {
+        let root = equation_restart_root().unwrap();
+        use jueony_editor_native::view_preferences::ViewPreferencesStore;
+        use jueony_editor_native::workspaces::{WorkspaceCommand, WorkspaceStore};
+        let ext = std::env::var(EQUATION_RESTART_FORMAT).unwrap();
+        let format = if ext == "hwp" { DocumentFormat::Hwp } else { DocumentFormat::Hwpx };
+        let folder = root.join(&ext);
+        std::fs::create_dir(&folder).unwrap();
+        let (window, profile) = equation_restart_window(&folder);
+        let mut workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "다른 세 개체 업무" }).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "세 개체 저장 업무" }).unwrap();
+        let workspace = workspaces.state().active_workspace().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let seed = direct_triple_fixture(&mut editor, "1 over 2");
+        let changed = direct_triple_fixture(&mut editor, "1 over 3");
+        let source = folder.join(format!("source.{ext}"));
+        let bytes = editor.encode_document(seed, format).unwrap();
+        std::fs::write(&source, &bytes).unwrap();
+        std::fs::write(folder.join("source-baseline"), &bytes).unwrap();
+        std::fs::write(folder.join("changed-source"), editor.encode_document(changed, format).unwrap()).unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        state.open_document_path(hwnd, source.clone());
+        window.draw_initial_frame().unwrap();
+        let (order, points) = direct_triple_restart_order(&window);
+        click(hwnd, points[0]);
+        window.draw_initial_frame().unwrap();
+        for point in [points[1], points[2]] {
+            unsafe {
+                SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(MK_CONTROL | MK_SHIFT | MK_LBUTTON)), Some(point));
+                SendMessageW(hwnd, WM_LBUTTONUP, Some(WPARAM(MK_CONTROL | MK_SHIFT)), Some(point));
+            }
+            window.draw_initial_frame().unwrap();
+        }
+        assert_eq!(state.preview.borrow().selected_direct_object_triple(), Some(order));
+        state.persist_document_view();
+        let canonical = state.preview.borrow().verified_view_source().unwrap().path;
+        let store = ViewPreferencesStore::open_document(&profile.ensure().unwrap(), workspace, &canonical).unwrap();
+        assert!(store.load().unwrap().direct_object_triple().is_some());
+        assert_eq!(std::fs::read(source).unwrap(), bytes);
+        std::fs::write(folder.join("ready"), std::process::id().to_le_bytes()).unwrap();
+        loop { std::thread::park(); }
+    });
+}
+
+#[test]
+fn n015_direct_triple_restart_probe() {
+    if equation_restart_root().is_none() { return; }
+    on_caption_desktop(DIRECT_TRIPLE_PROBE, || {
+        let root = equation_restart_root().unwrap();
+        use jueony_editor_native::workspaces::{WorkspaceCommand, WorkspaceStore};
+        let replace = std::env::var(MIXED_REPLACE_DURING_PAINT).is_ok_and(|value| value == "1");
+        for ext in ["hwp", "hwpx"] {
+            let folder = root.join(ext);
+            let (window, profile) = equation_restart_window(&folder);
+            let state = &window.state;
+            let hwnd = window.hwnd;
+            let source = folder.join(format!("source.{ext}"));
+            let bytes = std::fs::read(folder.join("source-baseline")).unwrap();
+            let mut workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+            let workspace = workspaces.state().active_workspace().unwrap();
+            let other = workspaces.state().workspaces().iter().find(|item| item.id() != workspace).unwrap().id();
+            let displaced = folder.join("displaced-source");
+            if replace {
+                let replacement = folder.join("same-byte-source");
+                std::fs::write(&replacement, &bytes).unwrap();
+                let source = source.clone();
+                let held = displaced.clone();
+                crate::window::BEFORE_MIXED_RESTORE_PUBLICATION.replace(Some(Box::new(move || {
+                    std::fs::rename(source, &held).unwrap();
+                    let path = held.with_file_name(format!("source.{ext}"));
+                    std::fs::rename(replacement, path).unwrap();
+                })));
+            }
+            state.open_document_path(hwnd, source.clone());
+            window.draw_initial_frame().unwrap();
+            if replace {
+                assert_eq!(std::fs::read(displaced).unwrap(), bytes);
+                assert!(!state.preview.borrow().direct_object_triple_active());
+                assert!(!state.preview.borrow().pending_direct_object_triple());
+            } else {
+                let (order, _) = direct_triple_restart_order(&window);
+                assert_eq!(state.preview.borrow().selected_direct_object_triple(), Some(order));
+                workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+                state.open_document_path(hwnd, source.clone());
+                window.draw_initial_frame().unwrap();
+                assert!(!state.preview.borrow().direct_object_triple_active());
+                workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+                state.open_document_path(hwnd, source.clone());
+                window.draw_initial_frame().unwrap();
+                assert_eq!(state.preview.borrow().selected_direct_object_triple(), Some(order));
+                let changed = std::fs::read(folder.join("changed-source")).unwrap();
+                assert_ne!(bytes, changed);
+                std::fs::write(&source, &changed).unwrap();
+                state.open_document_path(hwnd, source.clone());
+                window.draw_initial_frame().unwrap();
+                assert!(!state.preview.borrow().direct_object_triple_active());
+                assert_eq!(std::fs::read(&source).unwrap(), changed);
+            }
+            assert!(!state.preview.borrow().has_unsaved_changes());
+            drop(window);
+            clear_quit();
+        }
+        crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+    });
+}
 
 #[test]
 fn n015_mixed_object_view_survives_forced_restart_in_both_orders_and_formats() {

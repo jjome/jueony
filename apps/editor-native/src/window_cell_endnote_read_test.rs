@@ -95,6 +95,37 @@ fn n016_cell_endnote_menu_reads_current_owners_and_rejects_stale_sources() {
                 state.open_document_path(hwnd, path.clone());
                 choose(0);
                 assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                let bound = state.preview.borrow().view_source().unwrap();
+                let archived = root.path().join(format!("original-entry.{ext}"));
+                let copied = root.path().join(format!("replacement-entry.{ext}"));
+                std::fs::rename(&path, &archived).unwrap();
+                std::fs::write(&path, &bytes).unwrap();
+                assert_eq!(std::fs::read(&path).unwrap(), std::fs::read(&archived).unwrap());
+                assert!(matches!(state.preview.borrow().view_source(), Err(FileError::ExternalChange)));
+                let original_anchor = {
+                    let preview = state.preview.borrow();
+                    let selected = preview.text_snapshot().unwrap();
+                    (selected.version, selected.paragraph, selected.caret, selected.anchor)
+                };
+                assert_ne!(unsafe { SetTimer(Some(hwnd), 0x417, 30, Some(inspect)) }, 0);
+                click(x, y);
+                let _ = unsafe { KillTimer(Some(hwnd), 0x417) };
+                assert_eq!(OBSERVED.take(), None);
+                assert_eq!(state.preview.borrow().notice(), Some("현재 문서에서 표 셀 미주를 하나로 확인할 수 없습니다."));
+                let preview = state.preview.borrow();
+                let selected = preview.text_snapshot().unwrap();
+                assert_eq!((selected.version, selected.paragraph, selected.caret, selected.anchor), original_anchor);
+                assert!(!preview.has_unsaved_changes());
+                drop(preview);
+                assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                assert_eq!(std::fs::read(&archived).unwrap(), bytes);
+
+                // Restore the original file ID before testing a changed byte stream.
+                std::fs::rename(&path, &copied).unwrap();
+                std::fs::rename(&archived, &path).unwrap();
+                assert_eq!(state.preview.borrow().view_source().unwrap(), bound);
+                assert_eq!(std::fs::read(copied).unwrap(), bytes);
+                choose(0);
                 std::fs::write(&path, &single).unwrap();
                 click(x, y);
                 assert_eq!(state.preview.borrow().notice(), Some("현재 문서에서 표 셀 미주를 하나로 확인할 수 없습니다."));

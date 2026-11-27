@@ -1,5 +1,5 @@
 use super::{footnote_view::ScopedSelectionSnapshot, *};
-use rhwp_wrap::DirectCellEndnoteText;
+use crate::DirectCellEndnoteText;
 
 const EXTENSION: &str = "cell-endnote-selection.json";
 
@@ -27,7 +27,7 @@ impl CellEndnoteSelection {
             return None;
         }
         Some(Self {
-            fingerprint, generation, cell: crate::adapters::app_cell(source.address.cell),
+            fingerprint, generation, cell: source.address.cell,
             note_control: source.address.control, note_paragraph: source.address.paragraph,
             text: DocumentContentFingerprint::of(source.text.as_bytes()),
             anchor: range.0, focus: range.1,

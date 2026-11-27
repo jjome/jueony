@@ -3204,7 +3204,7 @@ impl Preview {
 
     pub(crate) fn read_cell_endnote_at(
         &self, x: f64, y: f64, expected: CellParagraph,
-    ) -> Option<(rhwp_wrap::DirectCellEndnoteAddress, String)> {
+    ) -> Option<(jueony_editor_native::DirectCellEndnoteAddress, String)> {
         let page = self.page()?;
         let resolver = self.editor.cell_view_resolver(self.version).ok()?;
         let source = resolver.read_direct_cell_endnote(page.index, x, y, expected)?;

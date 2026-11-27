@@ -90,12 +90,8 @@ impl CellViewResolver for EngineCellViewResolver<'_> {
 impl EngineCellViewResolver<'_> {
     pub fn read_direct_cell_endnote(
         &self, page: u32, x: f64, y: f64, expected: crate::CellParagraph,
-    ) -> Option<rhwp_wrap::DirectCellEndnoteText<'_>> {
-        let expected = rhwp_wrap::CellParagraph {
-            table: crate::adapters::engine_table(expected.table),
-            row: expected.row, column: expected.column, paragraph: expected.paragraph,
-        };
-        self.document.direct_cell_endnote_selection_source(page, x, y, expected)
+    ) -> Option<crate::DirectCellEndnoteText<'_>> {
+        crate::adapters::read_direct_cell_endnote(self.document, page, x, y, expected)
     }
 
     pub fn has_exact_flat_grid(&self, table: &CellTablePath, rows: u16, columns: u16) -> bool {

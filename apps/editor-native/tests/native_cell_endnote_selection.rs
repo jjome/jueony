@@ -56,6 +56,13 @@ fn verify(root: &Path, publish: bool) {
         let address = |column| CellParagraph { table, row: 0, column, paragraph: 0 };
         let [x, y] = points[0];
         let source = resolver.read_direct_cell_endnote(0, x, y, address(0)).unwrap();
+        let repeated = resolver.read_direct_cell_endnote(0, x, y, address(0)).unwrap();
+        assert_eq!(source.address.cell, address(0));
+        assert_eq!(repeated.address, source.address);
+        assert!(std::ptr::eq(source.text, repeated.text), "reuse the model text slice");
+        assert!(source.contains_selection(source.text.len(), 0));
+        assert!(!source.contains_selection(1, 0), "byte 1 is inside the first Hangul character");
+        assert!(resolver.read_direct_cell_endnote(0, x, y, address(1)).is_none());
         let range = if ext == "hwp" { (source.text.len(), 0) } else { (0, 0) };
         let snapshot = store.load_cell_endnote_selection().unwrap();
         if publish {

@@ -551,7 +551,7 @@ impl WindowState {
         };
         self.file_prompt.set(true);
         use jueony_editor_native::view_preferences::cell_endnote_selection::CellEndnoteSelection;
-        let source = rhwp_wrap::DirectCellEndnoteText { address, text: &text };
+        let source = jueony_editor_native::DirectCellEndnoteText { address, text: &text };
         let snapshot = self.document_view.borrow().as_ref()
             .and_then(|binding| binding.store.load_cell_endnote_selection().ok());
         let initial = snapshot.as_ref().and_then(|snapshot| snapshot.value())

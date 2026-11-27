@@ -438,6 +438,19 @@ pub(crate) fn app_cell(cell: rhwp_wrap::CellParagraph) -> CellParagraph {
     CellParagraph { table: app_table(cell.table), row: cell.row, column: cell.column, paragraph: cell.paragraph }
 }
 
+pub(crate) fn read_direct_cell_endnote(
+    document: &Document, page: u32, x: f64, y: f64, expected: CellParagraph,
+) -> Option<crate::DirectCellEndnoteText<'_>> {
+    let source = document.direct_cell_endnote_selection_source(page, x, y, engine_cell(expected))?;
+    Some(crate::DirectCellEndnoteText {
+        address: crate::DirectCellEndnoteAddress {
+            cell: app_cell(source.address.cell), control: source.address.control,
+            paragraph: source.address.paragraph,
+        },
+        text: source.text,
+    })
+}
+
 fn app_caret(rect: rhwp_wrap::CaretRect) -> PageCaretRect {
     PageCaretRect { page_index: rect.page_index, x: rect.x, y: rect.y, height: rect.height }
 }

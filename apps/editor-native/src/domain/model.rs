@@ -397,6 +397,27 @@ pub struct CellParagraph {
     pub paragraph: usize,
 }
 
+/// A direct cell's endnote control and the paragraph within its story.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DirectCellEndnoteAddress {
+    pub cell: CellParagraph,
+    pub control: usize,
+    pub paragraph: usize,
+}
+
+/// Plain model text borrowed from a verified, rendered cell endnote.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DirectCellEndnoteText<'a> {
+    pub address: DirectCellEndnoteAddress,
+    pub text: &'a str,
+}
+
+impl DirectCellEndnoteText<'_> {
+    pub fn contains_selection(&self, anchor: usize, focus: usize) -> bool {
+        self.text.is_char_boundary(anchor) && self.text.is_char_boundary(focus)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DocumentSourceLocation {
     Body(Paragraph),

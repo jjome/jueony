@@ -483,6 +483,15 @@ impl Host {
         self.files.get(&version.document).ok_or(FileError::NoFileBinding)?.verified_streaming_view_source()
     }
 
+    #[cfg(windows)]
+    pub(crate) fn hold_stored_sum_source(
+        &self, version: DocumentVersion,
+    ) -> Result<Option<std::fs::File>, DocumentError> {
+        self.current_document(version)?;
+        self.files.get(&version.document).map(FileBinding::hold_verified_source)
+            .transpose().map_err(|_| DocumentError::StaleVersion)
+    }
+
     fn current_document(&self, version: DocumentVersion) -> Result<&EngineDocument, DocumentError> {
         let doc = self.documents.get(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         if doc.version() != version {

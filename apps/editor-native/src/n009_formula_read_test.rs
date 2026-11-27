@@ -296,9 +296,7 @@ fn n009_formula_read_refuses_refresh_on_a_split_table() {
 }
 
 #[cfg(windows)]
-#[test]
-fn n009_hwp_same_width_refuses_refresh_with_or_without_a_current_file_binding() {
-    let mut editor = open();
+fn stale_single_digit_sum(editor: &mut Jueony) -> (DocumentVersion, TableAddress) {
     let blank = editor.create_document().unwrap();
     let anchor = Paragraph { section: 0, index: 0 };
     let mut version = editor.insert_table(blank, TextPosition { paragraph: anchor, byte: 0 }, 2, 3).unwrap();
@@ -317,6 +315,16 @@ fn n009_hwp_same_width_refuses_refresh_with_or_without_a_current_file_binding() 
     version = editor.replace_cell_text(ReplaceCellText {
         version, range: CellTextRange { paragraph: cell(1, 0), bytes: 0..1 }, replacement: "8",
     }).unwrap().version;
+    (version, table)
+}
+
+#[cfg(windows)]
+#[test]
+fn n009_hwp_same_width_refuses_refresh_with_or_without_a_current_file_binding() {
+    let mut editor = open();
+    let (version, table) = stale_single_digit_sum(&mut editor);
+    let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+    let target = cell(0, 1);
     let bytes = editor.encode_document(version, DocumentFormat::Hwp).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("source.hwp");
@@ -350,6 +358,61 @@ fn n009_hwp_same_width_refuses_refresh_with_or_without_a_current_file_binding() 
     check(&mut editor, bound);
     assert_eq!(std::fs::read(path).unwrap(), bytes);
     assert_eq!(std::fs::read(displaced).unwrap(), bytes);
+}
+
+#[cfg(windows)]
+#[test]
+fn n009_hwpx_stored_sum_approval_rejects_same_byte_source_replacement() {
+    let mut editor = open();
+    let (seed, table) = stale_single_digit_sum(&mut editor);
+    let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+    let target = cell(0, 1);
+    let bytes = editor.encode_document(seed, DocumentFormat::Hwpx).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("source.hwpx");
+    std::fs::write(&path, &bytes).unwrap();
+    let version = editor.open_file(path.clone()).unwrap();
+    let before = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
+    let approval = editor.preview_stored_sum_refresh(version, target).unwrap();
+    let field_id = approval.field_id();
+    assert_eq!((approval.expression(), approval.stored(), approval.calculated()), ("=SUM(A1:A2)", "3", "9"));
+
+    let displaced = dir.path().join("displaced.hwpx");
+    std::fs::rename(&path, &displaced).unwrap();
+    std::fs::copy(&displaced, &path).unwrap();
+    assert!(matches!(editor.view_source(version), Err(crate::FileError::ExternalChange)));
+    assert_eq!(editor.apply_stored_sum_refresh(version, approval), Err(DocumentError::StaleVersion));
+    assert!(matches!(editor.preview_stored_sum_refresh(version, target), Err(DocumentError::StaleVersion)));
+    assert_eq!(editor.encode_document(version, DocumentFormat::Hwpx).unwrap(), before);
+    assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+
+    let reopened = editor.open_file(path.clone()).unwrap();
+    let approval = editor.preview_stored_sum_refresh(reopened, target).unwrap();
+    let late_displaced = dir.path().join("late-displaced.hwpx");
+    let applied = editor.apply_stored_sum_refresh_inner(reopened, approval, || {
+        let replacement = (|| -> std::io::Result<()> {
+            std::fs::rename(&path, &late_displaced)?;
+            std::fs::copy(&late_displaced, &path)?;
+            Ok(())
+        })();
+        assert!(replacement.is_err(), "same-byte replacement succeeded during approved edit");
+        assert!(!late_displaced.exists());
+    }).unwrap();
+    assert_eq!(applied.revision, reopened.revision + 1);
+    std::fs::rename(&path, &late_displaced).unwrap();
+    std::fs::copy(&late_displaced, &path).unwrap();
+    let copy = dir.path().join("refreshed.hwpx");
+    editor.save_new_file(applied, copy.clone()).unwrap();
+    let saved = editor.open_file(copy).unwrap();
+    let refreshed = editor.preview_stored_sum_refresh(saved, target).unwrap();
+    assert_eq!(refreshed.field_id(), field_id);
+    assert_eq!(editor.stored_formula_parts(saved, target), Some(("=SUM(A1:A2)", "%.0f", "9")));
+    for (row, column, text) in [(0, 0, "1"), (1, 0, "8"), (0, 2, "이웃")] {
+        assert_eq!(editor.cell_paragraph(saved, cell(row, column)), Ok(text));
+    }
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+    assert_eq!(std::fs::read(displaced).unwrap(), bytes);
+    assert_eq!(std::fs::read(late_displaced).unwrap(), bytes);
 }
 
 #[cfg(windows)]

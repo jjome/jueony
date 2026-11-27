@@ -1734,19 +1734,54 @@ impl Jueony {
     pub fn preview_stored_sum_refresh(
         &self, version: DocumentVersion, source: CellParagraph,
     ) -> Result<StoredSumApproval, DocumentError> {
+        let plan = self.host.preview_stored_sum_refresh(version, source)?;
         Ok(StoredSumApproval {
             editor: self.review_identity(), version, source,
-            plan: self.host.preview_stored_sum_refresh(version, source)?,
+            plan,
+            #[cfg(windows)]
+            binding: self.stored_sum_source(version)?,
         })
+    }
+
+    #[cfg(windows)]
+    fn stored_sum_source(
+        &self, version: DocumentVersion,
+    ) -> Result<Option<crate::view_preferences::VerifiedViewSource>, DocumentError> {
+        match self.verified_view_source(version) {
+            Ok(source) => Ok(Some(source)),
+            Err(FileError::NoFileBinding) => Ok(None),
+            Err(FileError::Document(error)) => Err(error),
+            Err(_) => Err(DocumentError::StaleVersion),
+        }
     }
 
     /// Apply a reviewed stored SUM refresh as one edit.
     pub fn apply_stored_sum_refresh(
         &mut self, version: DocumentVersion, approved: StoredSumApproval,
     ) -> Result<DocumentVersion, DocumentError> {
+        self.apply_stored_sum_refresh_inner(
+            version, approved,
+            #[cfg(all(windows, test))]
+            || {},
+        )
+    }
+
+    fn apply_stored_sum_refresh_inner(
+        &mut self, version: DocumentVersion, approved: StoredSumApproval,
+        #[cfg(all(windows, test))] before_edit: impl FnOnce(),
+    ) -> Result<DocumentVersion, DocumentError> {
         if approved.version != version || !std::sync::Arc::ptr_eq(&approved.editor, &self.review_identity()) {
             return Err(DocumentError::StaleVersion);
         }
+        // Keep the verified file open through the edit and its history update.
+        #[cfg(windows)]
+        let _source_guard = self.host.hold_stored_sum_source(version)?;
+        #[cfg(windows)]
+        if self.stored_sum_source(version)? != approved.binding {
+            return Err(DocumentError::StaleVersion);
+        }
+        #[cfg(all(windows, test))]
+        before_edit();
         self.host.apply_stored_sum_refresh(version, approved.source, &approved.plan)
     }
 
@@ -2833,6 +2868,8 @@ pub struct StoredSumApproval {
     version: DocumentVersion,
     source: CellParagraph,
     plan: rhwp_wrap::StoredSumRefresh,
+    #[cfg(windows)]
+    binding: Option<crate::view_preferences::VerifiedViewSource>,
 }
 
 impl StoredSumApproval {

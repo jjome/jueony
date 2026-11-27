@@ -2208,6 +2208,14 @@ fn g025_restart_probe() {
 }
 const VIEW_RESTART_PROBE: &str = "window::window_tabs_test::startup_view_modes_restart_probe";
 
+fn document_focus_menu_checked(hwnd: HWND) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetMenu, GetMenuState, MF_BYCOMMAND, MF_CHECKED};
+
+    let flags = unsafe { GetMenuState(GetMenu(hwnd), MenuCommand::DocumentFocusView as u32, MF_BYCOMMAND) };
+    assert_ne!(flags, u32::MAX);
+    flags & MF_CHECKED.0 != 0
+}
+
 #[test]
 fn startup_view_modes_preserve_open_tabs_and_restart_after_backup() {
     on_worker_desktop("startup_view_modes_preserve_open_tabs_and_restart_after_backup", || {
@@ -2216,6 +2224,8 @@ fn startup_view_modes_preserve_open_tabs_and_restart_after_backup() {
 
         let scratch = tempfile::tempdir().unwrap();
         let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let settings = profile.ensure().unwrap();
+        let pane_settings = settings.join("chat-pane-view-v1.txt");
         let workspaces = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
         WorkspaceStore::open(&workspaces).unwrap()
             .apply(WorkspaceCommand::CreateWorkspace { name: "시작 보기 검사" }).unwrap();
@@ -2243,10 +2253,18 @@ fn startup_view_modes_preserve_open_tabs_and_restart_after_backup() {
         };
         transfer(MenuCommand::ExportStartupView, &backup);
         let backup_bytes = std::fs::read(&backup).unwrap();
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&backup_bytes).unwrap(),
+            serde_json::json!({"format": "jueony-startup-view", "version": 1, "view": {"mode": "fit_page"}}));
+        assert!(!document_focus_menu_checked(hwnd));
 
         assert!(state.create_document_tab(hwnd, Some(second.clone())));
         command(hwnd, MenuCommand::ActualSize);
         command(hwnd, MenuCommand::SaveStartupView);
+        command(hwnd, MenuCommand::DocumentFocusView);
+        assert!(document_focus_menu_checked(hwnd));
+        let pane_bytes = std::fs::read(&pane_settings).unwrap();
+        let startup_settings = settings.join("view-preferences.json");
+        let startup_bytes = std::fs::read(&startup_settings).unwrap();
         let second_version = state.preview.borrow().page_with_version().unwrap().0;
         let future = scratch.path().join("future.json");
         let future_bytes = br#"{"format":"jueony-startup-view","version":9,"view":{"mode":"spread"},"panes":["navigator"]}"#;
@@ -2254,8 +2272,18 @@ fn startup_view_modes_preserve_open_tabs_and_restart_after_backup() {
         transfer(MenuCommand::ImportStartupView, &future);
         assert_eq!(state.startup_view.get().preference(), ViewPreferences::ActualSize);
         assert_eq!(std::fs::read(&future).unwrap(), future_bytes);
+        let unrelated = scratch.path().join("unrelated-view.json");
+        let unrelated_bytes = br#"{"format":"jueony-startup-view","version":1,"view":{"mode":"fit_page"},"document_focus":false,"style_window":{"visible":true}}"#;
+        std::fs::write(&unrelated, unrelated_bytes).unwrap();
+        transfer(MenuCommand::ImportStartupView, &unrelated);
+        assert_eq!(state.startup_view.get().preference(), ViewPreferences::ActualSize);
+        assert_eq!(std::fs::read(&startup_settings).unwrap(), startup_bytes);
+        assert_eq!(std::fs::read(&unrelated).unwrap(), unrelated_bytes);
+        assert!(document_focus_menu_checked(hwnd));
         transfer(MenuCommand::ImportStartupView, &backup);
         assert_eq!(state.startup_view.get().preference(), ViewPreferences::FitPage);
+        assert!(document_focus_menu_checked(hwnd));
+        assert_eq!(std::fs::read(&pane_settings).unwrap(), pane_bytes);
         assert_eq!(state.view.get().preference(), ViewPreferences::ActualSize);
         assert_eq!(state.preview.borrow().page_with_version().unwrap().0, second_version);
         shortcut(state, hwnd, VK_TAB.0, true, true);
@@ -2276,6 +2304,7 @@ fn startup_view_modes_preserve_open_tabs_and_restart_after_backup() {
         assert!(child.status.success() && stdout.contains("1 passed"),
             "{stdout} {}", String::from_utf8_lossy(&child.stderr));
         assert_eq!(std::fs::read(backup).unwrap(), backup_bytes);
+        assert_eq!(std::fs::read(pane_settings).unwrap(), pane_bytes);
         assert_eq!(std::fs::read(first).unwrap(), first_bytes);
         assert_eq!(std::fs::read(second).unwrap(), second_bytes);
     });
@@ -2294,6 +2323,8 @@ fn startup_view_modes_restart_probe() {
         let hwnd = window.hwnd;
         state.enable_document_tabs(hwnd).unwrap();
         state.load_view_profile(profile);
+        state.restore_chat_pane_view(hwnd);
+        assert!(document_focus_menu_checked(hwnd));
         let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
         window.draw_initial_frame().unwrap();
         assert_eq!(state.view.get().preference(), ViewPreferences::FitPage);

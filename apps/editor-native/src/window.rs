@@ -4137,6 +4137,8 @@ impl WindowState {
                     selected_rectangle_pair: preview.rectangle_pair_highlights(),
                     selected_rectangle_triple: preview.rectangle_triple_highlights(),
                     selected_rectangle: self.visible_selected_rectangle(hwnd, &preview).map(|rectangle| rectangle.owner),
+                    selected_text_box: (focused && !composing && !self.file_prompt.get())
+                        .then(|| preview.visible_selected_text_box()).flatten(),
                 };
                 match renderer.draw_in_viewport(hwnd, surface, dpi, &frame, self.tab_height.get(), self.document_client_left(hwnd), size.width) {
                     Ok(carets) => {

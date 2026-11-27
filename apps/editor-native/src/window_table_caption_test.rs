@@ -2597,6 +2597,52 @@ fn g091_rectangle_canvas_selection_returns_after_forced_restart() {
 }
 
 #[test]
+fn g091_selected_rectangle_outline_is_scoped_to_focused_canvas_and_tab() {
+    on_caption_desktop("g091_selected_rectangle_outline_is_scoped_to_focused_canvas_and_tab", || {
+        use crate::render::rectangle_story_probe::take_selected_box;
+
+        for (_, extension, fixture) in text_box_fixtures() {
+            let scratch = tempfile::tempdir().unwrap();
+            let path = scratch.path().join(format!("selected.{extension}"));
+            std::fs::write(&path, fixture).unwrap();
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            state.enable_document_tabs(hwnd).unwrap();
+            unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+            state.open_document_path(hwnd, path.clone());
+            let tab = state.active_document_tab();
+            let owner = select_text_box_for_view(&window);
+            window.draw_initial_frame().unwrap();
+            assert_eq!(take_selected_box(), Some(owner));
+
+            unsafe { let _ = SetFocus(None); }
+            assert_ne!(unsafe { GetFocus() }, hwnd);
+            window.draw_initial_frame().unwrap();
+            assert_eq!(take_selected_box(), None);
+
+            assert_eq!(select_text_box_for_view(&window), owner);
+            window.draw_initial_frame().unwrap();
+            assert_eq!(take_selected_box(), Some(owner));
+            let prior = state.preview.borrow().document_version();
+            state.preview.borrow_mut().replace_all_search_matches("지", "합성 본문");
+            assert_ne!(state.preview.borrow().document_version(), prior);
+            window.draw_initial_frame().unwrap();
+            assert_eq!(take_selected_box(), None);
+            assert_eq!(select_text_box_for_view(&window), owner);
+            assert!(state.create_document_tab(hwnd, None));
+            assert_ne!(state.active_document_tab(), tab);
+            unsafe { let _ = SetFocus(Some(hwnd)); }
+            window.draw_initial_frame().unwrap();
+            assert_eq!(take_selected_box(), None);
+            assert_eq!(std::fs::read(path).unwrap(), fixture);
+            drop(window);
+            clear_quit();
+        }
+    });
+}
+
+#[test]
 fn g091_drawn_rectangle_story_run_utf16_caret_roundtrip() {
     on_caption_desktop("g091_drawn_rectangle_story_run_utf16_caret_roundtrip", || {
         use crate::render::rectangle_story_probe;

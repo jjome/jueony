@@ -1411,6 +1411,14 @@ impl Preview {
             .then(|| selection.restore(captured.owner, &captured.original)).flatten()
     }
 
+    pub(crate) fn visible_selected_text_box(&self) -> Option<BodyObjectAddress> {
+        let (version, page_index, owner) = self.text_box_focus?;
+        let page = self.page()?;
+        (version == self.version && page.index == page_index
+            && matches!(page.text_boxes.as_slice(), [item] if item.owner == owner && item.restorable_selection))
+            .then_some(owner)
+    }
+
     pub(crate) fn selected_text_box_for_edit(&self) -> Result<SelectedCaptionEdit, DocumentError> {
         let (version, page, owner) = self.text_box_focus.ok_or(DocumentError::Unsupported)?;
         if version != self.version || self.page().is_none_or(|current| current.index != page) {

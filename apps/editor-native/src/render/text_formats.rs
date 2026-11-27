@@ -289,6 +289,7 @@ mod tests {
             selected_picture_pair: None,
             selected_equation: None,
             selected_rectangle: None, selected_rectangle_pair: [None; 2], selected_rectangle_triple: [None; 3],
+            selected_text_box: None,
         };
         for index in 0..8 {
             let dpi = if index < 4 { 96 } else { 144 };

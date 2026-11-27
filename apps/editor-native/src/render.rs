@@ -66,6 +66,7 @@ pub struct Frame<'a> {
     pub selected_rectangle_pair: [Option<jueony_editor_native::BodyObjectAddress>; 2],
     pub selected_rectangle_triple: [Option<jueony_editor_native::BodyObjectAddress>; 3],
     pub selected_rectangle: Option<jueony_editor_native::BodyObjectAddress>,
+    pub selected_text_box: Option<jueony_editor_native::BodyObjectAddress>,
 }
 
 pub struct Renderer {
@@ -279,6 +280,11 @@ impl Surface {
             let clipped_viewport = (top_pixels != 0 || content_width != self.size.width).then_some(viewport);
             let draw_body = clipped_viewport.is_none_or(|clip| clip.bottom > clip.top && clip.right > clip.left);
             let document_page = frame.document_page.filter(|_| draw_body);
+            let selected_text_box = document_page.and_then(|document| {
+                let [item] = document.text_boxes.as_slice() else { return None };
+                (frame.focused && frame.selected_text_box == Some(item.owner) && item.restorable_selection)
+                    .then_some(item)
+            });
             let preedit = frame.preedit.filter(|_| draw_body);
             if preedit.is_some() || document_page.is_some_and(|page| !page.text.is_empty()) {
                 formats.refresh_system_fonts();
@@ -438,6 +444,11 @@ impl Surface {
                         D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
                     );
                 }
+                if let Some(item) = selected_text_box {
+                    self.target.DrawRectangle(
+                        &document_rect(item.bounds, &page), &self.focus, 1.0, None::<&ID2D1StrokeStyle>,
+                    );
+                }
                 if let Some(document) = document_page {
                     for bounds in &document.tables {
                         self.target.DrawRectangle(
@@ -494,6 +505,8 @@ impl Surface {
             let sampled = target_probe.map(|probe| probe.sample(&self.target));
             self.target.SetTransform(&Matrix3x2::identity());
             self.target.EndDraw(None, None)?;
+            #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+            rectangle_story_probe::record_selected_box(selected_text_box.map(|item| item.owner));
             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
             sampled.transpose()?;
             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -609,6 +622,7 @@ pub(crate) mod rectangle_story_probe {
     thread_local! {
         static REQUEST: RefCell<Option<Request>> = const { RefCell::new(None) };
         static RECEIPT: RefCell<Option<[Hit; 2]>> = const { RefCell::new(None) };
+        static SELECTED_BOX: std::cell::Cell<Option<jueony_editor_native::BodyObjectAddress>> = const { std::cell::Cell::new(None) };
     }
 
     pub(crate) struct Hit {
@@ -623,6 +637,14 @@ pub(crate) mod rectangle_story_probe {
     }
 
     pub(crate) fn take() -> Option<[Hit; 2]> { RECEIPT.take() }
+
+    pub(crate) fn take_selected_box() -> Option<jueony_editor_native::BodyObjectAddress> {
+        SELECTED_BOX.take()
+    }
+
+    pub(super) fn record_selected_box(owner: Option<jueony_editor_native::BodyObjectAddress>) {
+        SELECTED_BOX.set(owner);
+    }
 
     pub(super) fn after_draw(
         spans: &[TextSpan], paper: &D2D_RECT_F, viewport: &D2D_RECT_F, dip_per_pixel: f32, content_left: i32,

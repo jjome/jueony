@@ -33,6 +33,7 @@ const RECTANGLE_TRIPLE_STATE_SCHEMA: u32 = 8;
 const PICTURE_PAIR_STATE_SCHEMA: u32 = 9;
 const EQUATION_STATE_SCHEMA: u32 = 10;
 const MIXED_OBJECT_STATE_SCHEMA: u32 = 11;
+const EQUATION_PAIR_STATE_SCHEMA: u32 = 12;
 
 pub fn equation_payload_fingerprint(script: &str, svg: &str) -> DocumentContentFingerprint {
     let mut digest = Sha256::new();
@@ -202,12 +203,60 @@ impl StoredMixedObjectSelection {
     }
 }
 
-// The single variant retains the exact v10 JSON shape.
+/// Two direct equations in click order. The last owner is active.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoredEquationPair {
+    order: [StoredEquationSelection; 2],
+    generation: ViewSourceGeneration,
+}
+
+impl StoredEquationPair {
+    pub fn capture(
+        fingerprint: CellDocumentFingerprint, page: &crate::DocumentPage,
+        owners: [crate::BodyObjectAddress; 2], generation: ViewSourceGeneration,
+    ) -> Option<Self> {
+        if page.equations.len() != 2 || !page.pictures.is_empty() { return None; }
+        let [first, last] = owners;
+        let saved = Self {
+            order: [StoredEquationSelection::capture(fingerprint, page, first)?,
+                StoredEquationSelection::capture(fingerprint, page, last)?],
+            generation,
+        };
+        saved.is_valid().then_some(saved)
+    }
+
+    pub fn page(self) -> u32 { self.order[0].page }
+
+    pub fn restore(
+        self, fingerprint: CellDocumentFingerprint, page: &crate::DocumentPage,
+        generation: ViewSourceGeneration,
+    ) -> Option<[crate::BodyObjectAddress; 2]> {
+        if generation != self.generation { return None; }
+        let [first, last] = self.order;
+        let owners = [first.restore(fingerprint, page)?, last.restore(fingerprint, page)?];
+        (Self::capture(fingerprint, page, owners, generation)? == self).then_some(owners)
+    }
+
+    fn is_valid(self) -> bool {
+        let [first, last] = self.order;
+        let [x, y, w, h] = first.bounds.map(f64::from_bits);
+        let [a, b, c, d] = last.bounds.map(f64::from_bits);
+        first.fingerprint == last.fingerprint && first.page == last.page
+            && first.owner != last.owner && first.payload != last.payload
+            && [x, y, w, h, a, b, c, d].into_iter().all(f64::is_finite)
+            && w > 0.0 && h > 0.0 && c > 0.0 && d > 0.0
+            && !(x < a + c && a < x + w && y < b + d && b < y + h)
+    }
+}
+
+// Each variant retains its own JSON shape.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(untagged)]
 enum StoredEquationView {
     Single(StoredEquationSelection),
     Mixed(StoredMixedObjectSelection),
+    Pair(StoredEquationPair),
 }
 
 impl StoredEquationView {
@@ -215,6 +264,7 @@ impl StoredEquationView {
         match self {
             Self::Single(equation) => equation.fingerprint.scope,
             Self::Mixed(selection) => selection.equation.fingerprint.scope,
+            Self::Pair(selection) => selection.order[0].fingerprint.scope,
         }
     }
 }
@@ -564,6 +614,11 @@ impl VersionedViewPreferences {
 
     pub fn mixed_object_selection(&self) -> Option<StoredMixedObjectSelection> {
         let StoredEquationView::Mixed(selection) = self.current.as_ref()?.equation_selection? else { return None; };
+        Some(selection)
+    }
+
+    pub fn equation_pair(&self) -> Option<StoredEquationPair> {
+        let StoredEquationView::Pair(selection) = self.current.as_ref()?.equation_selection? else { return None; };
         Some(selection)
     }
 }
@@ -1036,6 +1091,18 @@ impl ViewPreferencesStore {
         self.cell_fingerprint_for_content(DocumentContentFingerprint::of(bytes))
     }
 
+    pub fn save_document_equation_pair_state(
+        &self, expected: &VersionedViewPreferences, view: ViewPreferences,
+        scroll: Option<DocumentScroll>, selection: StoredEquationPair,
+    ) -> Result<VersionedViewPreferences, ViewPreferencesError> {
+        let record = StoredEquationView::Pair(selection);
+        if !self.document || !selection.is_valid() || record.scope() != self.cell_scope() {
+            return Err(ViewPreferencesError::Conflict);
+        }
+        self.save_state_with_equation(expected, DocumentViewState { view, scroll, selection: None },
+            None, None, None, None, Some(record))
+    }
+
     pub fn cell_fingerprint_for_content(
         &self, content: DocumentContentFingerprint,
     ) -> Result<CellDocumentFingerprint, ViewPreferencesError> {
@@ -1143,7 +1210,9 @@ impl ViewPreferencesStore {
             Some(snapshot) => snapshot.generation.checked_add(1).ok_or(ViewPreferencesError::GenerationExhausted)?,
             None => NonZeroU64::MIN,
         };
-        let schema = if matches!(equation_selection, Some(StoredEquationView::Mixed(_))) {
+        let schema = if matches!(equation_selection, Some(StoredEquationView::Pair(_))) {
+            EQUATION_PAIR_STATE_SCHEMA
+        } else if matches!(equation_selection, Some(StoredEquationView::Mixed(_))) {
             MIXED_OBJECT_STATE_SCHEMA
         } else if equation_selection.is_some() {
             EQUATION_STATE_SCHEMA
@@ -1331,7 +1400,7 @@ fn decode(bytes: &[u8], document: bool) -> Result<Snapshot, ViewPreferencesError
         }
         DOCUMENT_STATE_SCHEMA | CELL_STATE_SCHEMA | PICTURE_STATE_SCHEMA | PICTURE_PAIR_STATE_SCHEMA | STORY_STATE_SCHEMA
         | RECTANGLE_STATE_SCHEMA | RECTANGLE_PAIR_STATE_SCHEMA | RECTANGLE_TRIPLE_STATE_SCHEMA
-        | EQUATION_STATE_SCHEMA | MIXED_OBJECT_STATE_SCHEMA if document => {
+        | EQUATION_STATE_SCHEMA | MIXED_OBJECT_STATE_SCHEMA | EQUATION_PAIR_STATE_SCHEMA if document => {
             if header.schema == DOCUMENT_STATE_SCHEMA && bytes.len() as u64 > MAX_DOCUMENT_BYTES {
                 return Err(ViewPreferencesError::TooLarge);
             }
@@ -1339,10 +1408,11 @@ fn decode(bytes: &[u8], document: bool) -> Result<Snapshot, ViewPreferencesError
             let equation_schema = match snapshot.equation_selection {
                 Some(StoredEquationView::Single(_)) => Some(EQUATION_STATE_SCHEMA),
                 Some(StoredEquationView::Mixed(selection)) if selection.is_valid() => Some(MIXED_OBJECT_STATE_SCHEMA),
+                Some(StoredEquationView::Pair(selection)) if selection.is_valid() => Some(EQUATION_PAIR_STATE_SCHEMA),
                 Some(_) => return Err(ViewPreferencesError::CorruptSnapshot),
                 None => None,
             };
-            if equation_schema != [EQUATION_STATE_SCHEMA, MIXED_OBJECT_STATE_SCHEMA]
+            if equation_schema != [EQUATION_STATE_SCHEMA, MIXED_OBJECT_STATE_SCHEMA, EQUATION_PAIR_STATE_SCHEMA]
                 .contains(&header.schema).then_some(header.schema)
             {
                 return Err(ViewPreferencesError::CorruptSnapshot);
@@ -1356,6 +1426,7 @@ fn decode(bytes: &[u8], document: bool) -> Result<Snapshot, ViewPreferencesError
                 (None, None, None, None, DOCUMENT_STATE_SCHEMA) => {},
                 (None, None, None, None, EQUATION_STATE_SCHEMA) if snapshot.state.selection.is_none() => {},
                 (None, None, None, None, MIXED_OBJECT_STATE_SCHEMA) if snapshot.state.selection.is_none() => {},
+                (None, None, None, None, EQUATION_PAIR_STATE_SCHEMA) if snapshot.state.selection.is_none() => {},
                 (None, None, Some(_), None, STORY_STATE_SCHEMA) => {},
                 (None, None, None, Some(rectangle_view::StoredRectangleView::Single(_)), RECTANGLE_STATE_SCHEMA)
                     if snapshot.state.selection.is_none() => {},

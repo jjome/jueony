@@ -1078,36 +1078,54 @@ const MIXED_RESTART_WRITER: &str = "window::window_tabs_test::window_table_capti
 const MIXED_RESTART_PROBE: &str = "window::window_tabs_test::window_table_caption_test::n015_mixed_object_restart_probe";
 const MIXED_EQUATION_FIRST: &str = "JUEONY_N015_MIXED_EQUATION_FIRST";
 const MIXED_REPLACE_DURING_PAINT: &str = "JUEONY_N015_MIXED_REPLACE_DURING_PAINT";
+const EQUATION_PAIR_RESTART: &str = "JUEONY_N015_EQUATION_PAIR_RESTART";
 
 #[test]
 fn n015_mixed_object_view_survives_forced_restart_in_both_orders_and_formats() {
-    exercise_mixed_object_view_restart(&["1", "0"], false);
+    exercise_mixed_object_view_restart(&["1", "0"], false, false);
 }
 
 #[test]
 fn n015_mixed_restore_rejects_source_replacement_at_first_paint_in_both_formats() {
-    exercise_mixed_object_view_restart(&["1"], true);
+    exercise_mixed_object_view_restart(&["1"], true, false);
 }
 
-fn exercise_mixed_object_view_restart(orders: &[&str], replace_during_paint: bool) {
+#[test]
+fn n015_equation_pair_survives_restart_in_both_orders_and_formats() {
+    exercise_mixed_object_view_restart(&["1", "0"], false, true);
+}
+
+#[test]
+fn n015_equation_pair_rejects_same_bytes_replacement_at_first_paint_in_both_formats() {
+    exercise_mixed_object_view_restart(&["1"], true, true);
+}
+
+fn exercise_mixed_object_view_restart(orders: &[&str], replace_during_paint: bool, equation_pair: bool) {
+    let pair = if equation_pair { "1" } else { "0" };
     for &order in orders {
         let root = tempfile::Builder::new().prefix(EQUATION_RESTART_PREFIX).tempdir().unwrap();
         for ext in ["hwp", "hwpx"] {
             let writer = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", MIXED_RESTART_WRITER, "--nocapture"])
                 .env(EQUATION_RESTART_ROOT, root.path()).env(EQUATION_RESTART_FORMAT, ext)
+                .env(EQUATION_PAIR_RESTART, pair)
                 .env(MIXED_EQUATION_FIRST, order).env(DESKTOP_TEST_CHILD, "1").spawn().unwrap();
             interrupt_after_view_publication(writer, &root.path().join(ext).join("ready"), "mixed view");
         }
         let result = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", MIXED_RESTART_PROBE, "--nocapture"])
             .env(EQUATION_RESTART_ROOT, root.path()).env(MIXED_EQUATION_FIRST, order)
+            .env(EQUATION_PAIR_RESTART, pair)
             .env(MIXED_REPLACE_DURING_PAINT, if replace_during_paint { "1" } else { "0" })
             .output().unwrap();
         let stdout = String::from_utf8_lossy(&result.stdout);
         let stderr = String::from_utf8_lossy(&result.stderr);
         assert!(result.status.success() && stdout.contains("1 passed"), "{stdout} {stderr}");
     }
+}
+
+fn restarting_equation_pair() -> bool {
+    std::env::var(EQUATION_PAIR_RESTART).is_ok_and(|value| value == "1")
 }
 
 #[test]
@@ -1145,8 +1163,12 @@ fn n015_mixed_object_restart_writer() {
         let mut editor = jueony_editor_native::open();
         let mut build = |bytes: &[u8]| {
             let version = editor.open_document(bytes).unwrap();
-            let at = TextPosition { paragraph: Paragraph { section: 0, index: 2 }, byte: 0 };
-            let version = editor.insert_inline_png(version, at, PageLength(4800), PageLength(2800), &png).unwrap();
+            let version = if restarting_equation_pair() {
+                version
+            } else {
+                let at = TextPosition { paragraph: Paragraph { section: 0, index: 2 }, byte: 0 };
+                editor.insert_inline_png(version, at, PageLength(4800), PageLength(2800), &png).unwrap()
+            };
             editor.encode_document(version, format).unwrap()
         };
         let source = root.join(format!("source.{ext}"));
@@ -1171,7 +1193,8 @@ fn n015_mixed_object_restart_writer() {
         state.persist_document_view();
         let store = ViewPreferencesStore::open_document(&profile.ensure().unwrap(), workspace, &canonical).unwrap();
         let snapshot = store.load().unwrap();
-        assert!(snapshot.mixed_object_selection().is_some());
+        assert_eq!(snapshot.equation_pair().is_some(), restarting_equation_pair());
+        assert_eq!(snapshot.mixed_object_selection().is_some(), !restarting_equation_pair());
         assert!(snapshot.picture_pair().is_none() && snapshot.equation_selection().is_none());
         assert_eq!(std::fs::read(source).unwrap(), bytes);
         std::fs::write(root.join("ready"), std::process::id().to_le_bytes()).unwrap();
@@ -1181,6 +1204,16 @@ fn n015_mixed_object_restart_writer() {
 
 fn mixed_restart_owners_and_points(window: &Window) -> ([crate::preview::MixedObjectOwner; 2], [LPARAM; 2]) {
     use crate::preview::MixedObjectOwner::{Equation, InlinePicture};
+    if restarting_equation_pair() {
+        let page = window.state.preview.borrow().page().unwrap().clone();
+        let [first, second] = page.equations.as_slice() else { panic!("exactly two direct equations") };
+        let mut equations = [first, second];
+        if std::env::var(MIXED_EQUATION_FIRST).unwrap() == "0" { equations.reverse(); }
+        return (
+            equations.map(|item| Equation(item.owner)),
+            equations.map(|item| point_for_bounds(window, item.bounds).0),
+        );
+    }
     let (equation, picture) = {
         let preview = window.state.preview.borrow();
         let page = preview.page().unwrap();
@@ -1245,6 +1278,17 @@ fn n015_mixed_object_restart_probe() {
             let (order, _) = mixed_restart_owners_and_points(&window);
             assert_eq!(state.preview.borrow().mixed_object_owners(), Some(order));
             assert_eq!(std::fs::read(&source).unwrap(), bytes);
+            if restarting_equation_pair() {
+                let copy = folder.join(format!("other-document.{ext}"));
+                std::fs::write(&copy, &bytes).unwrap();
+                state.open_document_path(hwnd, copy);
+                window.draw_initial_frame().unwrap();
+                assert!(state.preview.borrow().mixed_object_owners().is_none());
+                assert!(state.preview.borrow().selected_equation().is_none());
+                state.open_document_path(hwnd, source.clone());
+                window.draw_initial_frame().unwrap();
+                assert_eq!(state.preview.borrow().mixed_object_owners(), Some(order));
+            }
             workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
             state.open_document_path(hwnd, source.clone());
             window.draw_initial_frame().unwrap();

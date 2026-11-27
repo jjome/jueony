@@ -1,7 +1,7 @@
 use super::{Preview, TextDrag, PointerPosition, document_page};
 use jueony_editor_native::{
     BodyObjectAddress, DocumentPage, PageRect, TextPosition,
-    view_preferences::{BodyPictureAddress, CellDocumentFingerprint, StoredMixedObjectSelection, StoredPicturePair},
+    view_preferences::{BodyPictureAddress, CellDocumentFingerprint, StoredEquationPair, StoredMixedObjectSelection, StoredPicturePair},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -161,6 +161,25 @@ impl Preview {
         else { return; };
         let mut owners = [MixedObjectOwner::Equation(equation), MixedObjectOwner::InlinePicture(picture)];
         if !equation_first { owners.reverse(); }
+        self.stage_painted_object_restore(page, owners);
+    }
+
+    pub(crate) fn capture_equation_pair_view(&self, fingerprint: CellDocumentFingerprint) -> Option<StoredEquationPair> {
+        let [MixedObjectOwner::Equation(first), MixedObjectOwner::Equation(last)] = self.mixed_object_owners()?
+        else { return None; };
+        if !self.has_painted_equation_pair([first, last]) { return None; }
+        let generation = self.verified_view_source().ok()?.generation;
+        StoredEquationPair::capture(fingerprint, self.page()?, [first, last], generation)
+    }
+
+    pub(crate) fn restore_equation_pair_view(&mut self, fingerprint: CellDocumentFingerprint, saved: StoredEquationPair) {
+        let Ok(page) = document_page(&self.editor, self.version, saved.page()) else { return; };
+        let Ok(source) = self.verified_view_source() else { return; };
+        let Some(owners) = saved.restore(fingerprint, &page, source.generation) else { return; };
+        self.stage_painted_object_restore(page, owners.map(MixedObjectOwner::Equation));
+    }
+
+    fn stage_painted_object_restore(&mut self, page: DocumentPage, owners: [MixedObjectOwner; 2]) {
         let caret = TextPosition { paragraph: owners[1].address().anchor, byte: 0 };
         if self.set_pointer_selection(caret, caret).is_none() { return; }
         self.record_painted_object_owners(None);

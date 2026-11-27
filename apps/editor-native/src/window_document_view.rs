@@ -945,6 +945,10 @@ impl DocumentFileSession<'_> {
             if let Some(selection) = state.selection {
                 preview.restore_view_selection(fingerprint, selection);
             } else if let (Some(selection), Ok(fingerprint)) =
+                (snapshot.equation_pair(), store.cell_fingerprint_for_content(fingerprint))
+            {
+                preview.restore_equation_pair_view(fingerprint, selection);
+            } else if let (Some(selection), Ok(fingerprint)) =
                 (snapshot.mixed_object_selection(), store.cell_fingerprint_for_content(fingerprint))
             {
                 preview.restore_mixed_object_view(fingerprint, selection);
@@ -1027,12 +1031,19 @@ impl DocumentFileSession<'_> {
         };
         let view = self.view.get();
         if preview.mixed_object_owners().is_some() {
-            if let Some(selection) = fingerprint.and_then(|content| binding.store.cell_fingerprint_for_content(content).ok())
-                .and_then(|fingerprint| preview.capture_mixed_object_view(fingerprint))
-            {
-                match binding.store.save_document_mixed_object_state(
-                    &binding.snapshot, view.preference(), view.saved_scroll(), selection,
-                ) {
+            if let Some(fingerprint) = fingerprint.and_then(|content| binding.store.cell_fingerprint_for_content(content).ok()) {
+                let saved = if let Some(selection) = preview.capture_equation_pair_view(fingerprint) {
+                    binding.store.save_document_equation_pair_state(
+                        &binding.snapshot, view.preference(), view.saved_scroll(), selection,
+                    )
+                } else if let Some(selection) = preview.capture_mixed_object_view(fingerprint) {
+                    binding.store.save_document_mixed_object_state(
+                        &binding.snapshot, view.preference(), view.saved_scroll(), selection,
+                    )
+                } else {
+                    return;
+                };
+                match saved {
                     Ok(committed) => binding.snapshot = committed,
                     Err(error) => report_view_preferences_error("N015 mixed object view", "save", &error),
                 }
@@ -1131,6 +1142,7 @@ impl DocumentFileSession<'_> {
             && binding.snapshot.picture_pair().is_none()
             && binding.snapshot.equation_selection().is_none()
             && binding.snapshot.mixed_object_selection().is_none()
+            && binding.snapshot.equation_pair().is_none()
             && binding.snapshot.rectangle_selection().is_none()
             && binding.snapshot.rectangle_pair().is_none()
         {

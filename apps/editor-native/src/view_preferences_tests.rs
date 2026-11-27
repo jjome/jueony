@@ -33,6 +33,38 @@ fn second_direct_equation_payload_mismatch_rejects_its_stored_owner_proof() {
 }
 
 #[test]
+fn ordered_equation_pair_rejects_a_stale_second_payload_in_both_formats() {
+    use crate::{DocumentFormat, open, workspaces::{WorkspaceCommand, WorkspaceStore}};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path();
+    let mut workspaces = WorkspaceStore::open(root).unwrap();
+    workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "수식 소유 검증" }).unwrap();
+    let workspace = workspaces.state().active_workspace().unwrap();
+    let mut editor = open();
+    let seed = editor.open_document(include_bytes!("../tests/fixtures/equation-inspector.hwpx")).unwrap();
+    for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let path = root.join(format!("equations.{ext}"));
+        let bytes = editor.encode_document(seed, format).unwrap();
+        fs::write(&path, &bytes).unwrap();
+        let store = ViewPreferencesStore::open_document(root, workspace, &path).unwrap();
+        let fingerprint = store.cell_document_fingerprint(&bytes).unwrap();
+        let generation = ViewSourceGeneration([1; 32]);
+        let version = editor.open_file(path).unwrap();
+        let mut page = editor.page_layout(version, 0..1).unwrap().pages.pop().unwrap();
+        let [first, second] = page.equations.as_slice() else { panic!("{ext}: expected two direct equations") };
+        let owners = [first.owner, second.owner];
+        let proof = StoredEquationPair::capture(fingerprint, &page, owners, generation).unwrap();
+        assert_eq!(proof.restore(fingerprint, &page, generation), Some(owners));
+        assert_eq!(proof.restore(fingerprint, &page, ViewSourceGeneration([2; 32])), None);
+        // Keep file identity, owner, script and bounds fixed to isolate the digest check.
+        page.equations[1].svg_content.as_mut().unwrap().push(' ');
+        assert_eq!(proof.order[0].restore(fingerprint, &page), Some(owners[0]));
+        assert_eq!(proof.restore(fingerprint, &page, generation), None, "{ext}");
+    }
+}
+
+#[test]
 fn ordered_inline_picture_pair_reopens_only_exact_document_and_owners() {
     use crate::{DocumentFormat, Jueony, PageLength, open, workspaces::{WorkspaceCommand, WorkspaceStore}};
 

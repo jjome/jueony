@@ -2,7 +2,7 @@ use super::*;
 use jueony_editor_native::{DocumentSourceLocation, Paragraph};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetDlgItem, GetWindow, GetWindowTextW, GW_ENABLEDPOPUP, GW_OWNER, IDCANCEL, IDOK,
-    SendMessageW, SetDlgItemTextW,
+    SendMessageW, SetDlgItemTextW, SW_SHOWNOACTIVATE,
 };
 
 thread_local! {
@@ -235,6 +235,71 @@ fn native_body_footnote_modal_restores_owner_and_caret_in_both_formats() {
             verify_note(&window, "hwpx", hwpx, BodyNoteKind::Footnote);
         },
     );
+}
+
+#[test]
+fn n019_endnote_edit_menu_follows_visible_owner_tab_and_protection() {
+    use crate::profile_directory::{ProfileArea, ProfileDirectory};
+    use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
+    use super::window_tabs_test::edit_menu_enabled;
+
+    super::window_tabs_test::on_worker_desktop("N019EndnoteMenu", || {
+        let scratch = tempfile::tempdir().unwrap();
+        let work_root = scratch.path().join("work");
+        std::fs::create_dir(&work_root).unwrap();
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let directory = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+        let mut store = WorkspaceStore::open(&directory).unwrap();
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "N019 합성 업무" }).unwrap();
+        let workspace = store.state().active_workspace().unwrap();
+        store.set_work_root(workspace, Some(&work_root)).unwrap();
+        let root = store.state().workspace(workspace).unwrap().work_root().unwrap();
+        let policy = WorkspaceMutations::for_workspace(root, &directory, workspace).unwrap();
+        for (ext, bytes) in [
+            ("hwp", include_bytes!("../tests/fixtures/win32-endnote-navigation.hwp").as_slice()),
+            ("hwpx", include_bytes!("../tests/fixtures/win32-endnote-navigation.hwpx").as_slice()),
+        ] {
+            let path = work_root.join(format!("endnote.{ext}"));
+            std::fs::write(&path, bytes).unwrap();
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            state.load_view_profile(profile.clone());
+            state.enable_document_tabs(hwnd).unwrap();
+            unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+            window.draw_initial_frame().unwrap();
+            state.open_document_path(hwnd, path.clone());
+            let enabled = || edit_menu_enabled(hwnd, MenuCommand::EditEndnote);
+            let mut reader = jueony_editor_native::open();
+            let source = reader.open_document(bytes).unwrap();
+            let owner = reader.body_notes(source, Paragraph { section: 0, index: 0 }).unwrap()
+                .into_iter().find(|owner| owner.kind == BodyNoteKind::Endnote).unwrap();
+            let marker = reader.body_note_return_position(source, owner).unwrap();
+            state.preview.borrow_mut().return_from_story(marker);
+            let version = state.preview.borrow().text_snapshot().unwrap().version;
+            assert!(enabled(), "{ext}: visible editable owner");
+            assert!(state.preview.borrow_mut().browse_page(PageDirection::Next).unwrap());
+            assert!(!enabled(), "{ext}: hidden marker");
+            state.preview.borrow_mut().return_from_story(marker);
+            assert!(enabled());
+
+            let note_tab = state.active_document_tab().unwrap();
+            assert!(state.create_document_tab(hwnd, None));
+            assert!(!enabled(), "{ext}: unrelated blank tab");
+            state.cycle_document_tab(hwnd, true);
+            assert_eq!(state.active_document_tab(), Some(note_tab));
+            assert!(enabled());
+
+            policy.protect_directory(&FolderRelativePath::root(), true).unwrap();
+            assert!(!enabled(), "{ext}: protected owner");
+            unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::EditEndnote as usize)), None); }
+            assert!(state.preview.borrow().notice().unwrap().contains("보호된 문서"));
+            assert!(state.preview.borrow().is_current_version(version));
+            policy.protect_directory(&FolderRelativePath::root(), false).unwrap();
+            assert!(enabled());
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
+    });
 }
 
 #[test]

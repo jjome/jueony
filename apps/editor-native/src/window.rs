@@ -4740,6 +4740,10 @@ impl WindowState {
         let Some(menu) = crate::document_menu::edit_popup(hwnd, popup) else { return false };
         let preview = self.preview.try_borrow().ok().filter(|_| !self.file_prompt.get() && !self.tsf_is_composing());
         crate::document_menu::refresh_edit_popup(menu, preview.as_deref(), || self.active_document_allows_cell_edit());
+        MenuCommand::EditEndnote.set_available(menu, preview.as_deref().is_some_and(|preview| {
+            matches!(preview.body_note_for_edit(BodyNoteKind::Endnote), Ok(Some(_)))
+                && self.active_document_allows_cell_edit()
+        }));
         true
     }
 
@@ -5640,6 +5644,10 @@ impl WindowState {
 
     fn edit_body_note(&self, hwnd: HWND, kind: BodyNoteKind) {
         let name = match kind { BodyNoteKind::Footnote => "각주", BodyNoteKind::Endnote => "미주" };
+        let tab = self.active_document_tab();
+        if kind == BodyNoteKind::Endnote && !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "보호된 문서에서는 본문 미주를 편집할 수 없습니다.");
+        }
         let captured = self.preview.borrow().body_note_for_edit(kind);
         let (version, address, original) = match captured {
             Ok(Some(captured)) => captured,
@@ -5656,10 +5664,16 @@ impl WindowState {
             Ok(result) => result,
             Err(_) => return self.set_notice(hwnd, format!("한 줄의 {name} 편집 창을 열 수 없습니다.")),
         };
+        if kind == BodyNoteKind::Endnote && self.active_document_tab() != tab {
+            return self.set_notice(hwnd, "본문 미주를 열었을 때의 문서 탭이 변경되었습니다.");
+        }
         if let (Some(opened), Some(range)) = (opened, range) {
             self.persist_body_note_view(opened, version, address, range);
         }
         let Some(edited) = edited else { return };
+        if kind == BodyNoteKind::Endnote && !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "보호된 문서에서는 본문 미주를 편집할 수 없습니다.");
+        }
         let result = self.preview.borrow_mut().apply_body_note_text(version, address, &original, &edited);
         match result {
             Ok(true) => {

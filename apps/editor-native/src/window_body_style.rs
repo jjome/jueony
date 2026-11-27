@@ -3488,6 +3488,20 @@ mod tests {
                     state.open_document_path(hwnd, target_path.clone());
                     let revision = || state.preview.borrow().page_with_version().unwrap().0.revision;
                     let before = revision();
+                    if same {
+                        // The first syllable of the existing "합성 대상 자리" is decomposed.
+                        drive_style_dialogs(hwnd, MenuCommand::ParagraphStyleImport, StyleDialogAnswers {
+                            path: Some(input.to_str().unwrap().to_owned()),
+                            name: Some("\u{1112}\u{1161}\u{11b8}성 대상 자리"),
+                            name_title: IMPORT_NAME_TITLE, popup_key: Some(b'1' + row as u8), step: 0,
+                        }, 3);
+                        assert_eq!(revision(), before, "{ext}: NFC-equivalent import must not edit");
+                        assert_eq!(
+                            state.preview.borrow().notice(),
+                            Some("스타일 이름과 중복 여부를 확인하세요."),
+                        );
+                        assert_eq!(std::fs::read(&target_path).unwrap(), target_bytes);
+                    }
                     drive_style_dialogs(hwnd, MenuCommand::ParagraphStyleImport, StyleDialogAnswers {
                         path: Some(input.to_str().unwrap().to_owned()), name: Some("가져온 A"),
                         name_title: IMPORT_NAME_TITLE, popup_key: Some(b'1' + row as u8), step: 0,

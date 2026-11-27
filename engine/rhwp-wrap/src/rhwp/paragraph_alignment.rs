@@ -1256,8 +1256,13 @@ impl EngineDocument {
         }
         let document = self.core.document();
         let resources = &document.doc_info;
-        if resources.styles.iter().any(|style| style.local_name == name || style.english_name == name) {
-            return Err(EditDocumentError::InvalidRange);
+        let name_key = normalized_style_name(name)?;
+        for style in &resources.styles {
+            if normalized_style_name(&style.local_name)? == name_key
+                || normalized_style_name(&style.english_name)? == name_key
+            {
+                return Err(EditDocumentError::InvalidRange);
+            }
         }
         if !doc_info_can_rebuild(document) {
             return Err(EditDocumentError::UnsupportedContent);

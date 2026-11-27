@@ -1022,7 +1022,7 @@ impl DocumentFileSession<'_> {
         if preview.file_path() != Some(binding.source.as_path()) || active != Some(binding.workspace) {
             return;
         }
-        if preview.pending_mixed_object_restore() { return; }
+        if preview.pending_mixed_object_restore() || preview.direct_object_triple_active() { return; }
         let fingerprint = if preview.has_unsaved_changes() {
             None
         } else {

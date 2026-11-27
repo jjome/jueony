@@ -79,6 +79,13 @@ impl PaintedEquation {
     }
 }
 
+pub(crate) struct DirectObjectHighlight {
+    pub(crate) equation: PaintedEquation,
+    pub(crate) pictures: [jueony_editor_native::BodyObjectAddress; 2],
+    pub(crate) bounds: [jueony_editor_native::PageRect; 3],
+    pub(crate) complete: bool,
+}
+
 pub struct Frame<'a> {
     pub view: View,
     pub sheet: Sheet,
@@ -91,6 +98,7 @@ pub struct Frame<'a> {
     pub search: &'a [jueony_editor_native::CellSearchFragment],
     pub cell_block: &'a [jueony_editor_native::PageRect],
     pub selected_picture_pair: Option<[jueony_editor_native::PageRect; 2]>,
+    pub(crate) selected_direct_objects: Option<DirectObjectHighlight>,
     pub selected_equation: Option<jueony_editor_native::BodyObjectAddress>,
     pub selected_rectangle_pair: [Option<jueony_editor_native::BodyObjectAddress>; 2],
     pub selected_rectangle_triple: [Option<jueony_editor_native::BodyObjectAddress>; 3],
@@ -120,6 +128,11 @@ impl Renderer {
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     pub(crate) fn sampled_window_pixels(&self) -> &[u32] {
         self.target_probe.as_ref().map_or(&[], target_loss_test::TargetProbe::pixels)
+    }
+
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    pub(crate) fn recreate_sample_target_after_draw(&mut self) {
+        self.target_probe.as_mut().unwrap().inject_after_draw = Some(D2DERR_RECREATE_TARGET);
     }
 
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -162,10 +175,14 @@ impl Renderer {
         &mut self, hwnd: HWND, size: D2D_SIZE_U, dpi: u32, frame: &Frame<'_>, top_pixels: u32,
         content_left: i32, content_width: u32,
     ) -> Result<Vec<DrawnCaret>> {
-        match self.draw_once(hwnd, size, dpi, frame, top_pixels, content_left, content_width) {
+        match self.draw_once(hwnd, size, dpi, frame, top_pixels, content_left, content_width, frame.selected_direct_objects.as_ref()) {
             Err(error) if error.code() == D2DERR_RECREATE_TARGET => {
                 self.surface = None;
-                self.draw_once(hwnd, size, dpi, frame, top_pixels, content_left, content_width)
+                let result = self.draw_once(hwnd, size, dpi, frame, top_pixels, content_left, content_width, None);
+                if frame.selected_direct_objects.is_some() && let Some(receipt) = frame.painted_object_owners {
+                    receipt.replace(PaintedObjectOwners::default());
+                }
+                result
             }
             result => result,
         }
@@ -173,7 +190,7 @@ impl Renderer {
 
     fn draw_once(
         &mut self, hwnd: HWND, size: D2D_SIZE_U, dpi: u32, frame: &Frame<'_>, top_pixels: u32,
-        content_left: i32, content_width: u32,
+        content_left: i32, content_width: u32, direct_objects: Option<&DirectObjectHighlight>,
     ) -> Result<Vec<DrawnCaret>> {
         if let Some(receipt) = frame.painted_object_owners {
             receipt.replace(PaintedObjectOwners::default());
@@ -189,7 +206,7 @@ impl Renderer {
         let surface = self.surface.as_mut().expect("surface initialized");
         surface.resize(size, dpi)?;
         let carets = surface.paint(
-            &mut self.text_formats, &self.status_format, frame, top_pixels, content_left, content_width,
+            &mut self.text_formats, &self.status_format, frame, top_pixels, content_left, content_width, direct_objects,
             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
             self.target_probe.as_mut(),
         )?;
@@ -282,6 +299,7 @@ impl Surface {
         frame: &Frame<'_>,
         top_pixels: u32,
         content_left: i32, content_width: u32,
+        direct_objects: Option<&DirectObjectHighlight>,
         #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
         target_probe: Option<&mut target_loss_test::TargetProbe>,
     ) -> Result<Vec<DrawnCaret>> {
@@ -395,7 +413,7 @@ impl Surface {
                 .flat_map(|document| &document.equations)
                 .filter_map(|equation| equation::prepare(formats, &page, equation).map(|ink| (equation, ink)))
                 .collect();
-            let painted_equations = equations.iter().filter_map(|(equation, _)| {
+            let painted_equations: Vec<PaintedEquation> = equations.iter().filter_map(|(equation, _)| {
                 let bounds = document_rect(equation.bounds, &page);
                 if draw_body && bounds.left >= viewport.left.max(paper.left)
                     && bounds.top >= viewport.top.max(paper.top) && bounds.right <= viewport.right.min(paper.right)
@@ -481,6 +499,18 @@ impl Surface {
                 if let Some([first, active]) = frame.selected_picture_pair {
                     for (bounds, width) in [(first, 1.0), (active, 2.0)] {
                         self.target.DrawRectangle(&document_rect(bounds, &page), &self.focus, width, None::<&ID2D1StrokeStyle>);
+                    }
+                }
+                if let Some(selected) = direct_objects {
+                    if painted_equations.as_slice() == [selected.equation]
+                        && painted_pictures.len() == 2
+                        && selected.pictures.iter().all(|owner| painted_pictures.contains(owner))
+                    {
+                        let count = if selected.complete { 3 } else { 2 };
+                        for (index, &bounds) in selected.bounds[..count].iter().enumerate() {
+                            let width = if index + 1 == count { 2.0 } else { 1.0 };
+                            self.target.DrawRectangle(&document_rect(bounds, &page), &self.focus, width, None::<&ID2D1StrokeStyle>);
+                        }
                     }
                 }
                 if let Some((selected, _)) = selected {

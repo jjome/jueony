@@ -903,15 +903,102 @@ fn n015_three_direct_owners_have_ordered_hits_with_one_frame_in_both_formats() {
                 });
                 assert_eq!(actual, order.map(|index| expected[index]), "{ext}");
             }
+            let extend_click = |point| unsafe {
+                SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(MK_CONTROL | MK_SHIFT | MK_LBUTTON)), Some(point));
+                SendMessageW(hwnd, WM_LBUTTONUP, Some(WPARAM(MK_CONTROL | MK_SHIFT)), Some(point));
+            };
+            assert!(state.preview.borrow_mut().begin_direct_object_triple_drag(-1.0, -1.0, |_| {
+                panic!("a miss must not read the source file")
+            }).is_none());
+            // Exercise all three possible last-object types/owners.
+            for (cancel, order) in [[0, 1, 2], [2, 0, 1], [1, 2, 0], [0, 2, 1]].into_iter().enumerate() {
+                click(hwnd, points[order[0]]);
+                window.draw_initial_frame().unwrap();
+                extend_click(points[order[1]]);
+                window.draw_initial_frame().unwrap();
+                let checked_scope = (scope.0, scope.1, scope.2.generation);
+                {
+                    let preview = state.preview.borrow();
+                    if order[2] == 1 {
+                        assert_eq!(preview.picture_pair_highlights(), Some([bounds[order[0]], bounds[order[1]]]));
+                        assert!(!preview.direct_object_triple_active());
+                    } else {
+                        let selection = preview.direct_object_highlight(checked_scope).unwrap();
+                        assert!(!selection.complete);
+                        assert_eq!(selection.bounds[..2], [bounds[order[0]], bounds[order[1]]]);
+                    }
+                    assert!(preview.selected_direct_object_triple().is_none());
+                }
+                extend_click(points[order[1]]);
+                assert!(state.preview.borrow().selected_direct_object_triple().is_none(), "duplicate third click");
+                extend_click(points[order[2]]);
+                window.draw_initial_frame().unwrap();
+                {
+                    let preview = state.preview.borrow();
+                    assert_eq!(preview.selected_direct_object_triple(), Some(order.map(|index| expected[index])));
+                    let selection = preview.direct_object_highlight(checked_scope).unwrap();
+                    assert!(selection.complete);
+                    assert_eq!(selection.bounds, order.map(|index| bounds[index]));
+                    assert!(preview.has_ordered_object_selection());
+                    assert!(preview.picture_pair_owners().is_none() && preview.mixed_object_owners().is_none());
+                }
+                let before = store.load().unwrap().document_state();
+                state.persist_document_view();
+                let saved = store.load().unwrap();
+                assert_eq!(saved.document_state(), before);
+                assert!(saved.picture_pair().is_none() && saved.mixed_object_selection().is_none()
+                    && saved.equation_pair().is_none() && saved.equation_selection().is_none());
+                match cancel {
+                    0 => click(hwnd, points[0]),
+                    1 => unsafe { let _ = SendMessageW(hwnd, windows::Win32::UI::WindowsAndMessaging::WM_SIZE, None, None); },
+                    2 => { shortcut(state, hwnd, VK_ESCAPE.0, false, false); }
+                    _ => {
+                        state.renderer.borrow_mut().recreate_sample_target_after_draw();
+                        window.draw_initial_frame().unwrap();
+                    }
+                }
+                assert!(!state.preview.borrow().direct_object_triple_active());
+            }
+            click(hwnd, points[0]);
+            window.draw_initial_frame().unwrap();
+            extend_click(points[2]);
+            window.draw_initial_frame().unwrap();
+            let saved_pair = state.preview.borrow().capture_picture_pair_view(fingerprint).unwrap();
+            state.persist_document_view();
+            assert_eq!(store.load().unwrap().picture_pair(), Some(saved_pair));
+
+            // The opposite live picture order must not overwrite the last saved v9 pair
+            // after the remaining equation completes the three-object selection.
+            click(hwnd, points[2]);
+            window.draw_initial_frame().unwrap();
+            extend_click(points[0]);
+            window.draw_initial_frame().unwrap();
+            assert_ne!(state.preview.borrow().capture_picture_pair_view(fingerprint), Some(saved_pair));
+            extend_click(points[1]);
+            window.draw_initial_frame().unwrap();
+            assert_eq!(state.preview.borrow().selected_direct_object_triple(), Some([expected[2], expected[0], expected[1]]));
+            state.persist_document_view();
+            assert_eq!(store.load().unwrap().picture_pair(), Some(saved_pair));
+            assert!(state.preview.borrow().capture_picture_pair_view(fingerprint).is_none());
+            shortcut(state, hwnd, VK_ESCAPE.0, false, false);
             state.change_view(hwnd, |_, _, _, _| {});
             assert!(!state.preview.borrow().has_painted_inline_pictures(&pictures));
             assert!(!state.preview.borrow().has_painted_equation(equation.owner));
             assert!(!state.preview.borrow().has_unsaved_changes());
             assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            click(hwnd, points[0]);
+            window.draw_initial_frame().unwrap();
+            extend_click(points[1]);
+            window.draw_initial_frame().unwrap();
+            assert!(state.preview.borrow().direct_object_triple_active());
             let held = scratch.path().join(format!("held.{ext}"));
             std::fs::rename(&path, &held).unwrap();
             std::fs::write(&path, &bytes).unwrap();
             assert!(state.mixed_restore_frame_scope(&state.preview.borrow()).is_none());
+            extend_click(points[2]);
+            window.draw_initial_frame().unwrap();
+            assert!(!state.preview.borrow().direct_object_triple_active());
+            assert_eq!(state.preview.borrow().document_version(), version);
             assert_eq!(std::fs::read(held).unwrap(), bytes);
             drop(window);
             clear_quit();

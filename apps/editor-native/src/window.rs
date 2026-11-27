@@ -4157,7 +4157,16 @@ impl WindowState {
                     preview.clear_mixed_object_focus();
                 }
                 let picture_pair = preview.picture_pair_highlights().or_else(|| preview.mixed_object_highlights());
-                let snapshot = (!cell_view && picture.is_none() && picture_pair.is_none())
+                let direct_scope = preview.direct_object_triple_active()
+                    .then(|| self.mixed_restore_frame_scope(&preview)).flatten();
+                let direct_objects = direct_scope.as_ref().and_then(|(tab, workspace, source)| {
+                    preview.direct_object_highlight((*tab, *workspace, source.generation))
+                });
+                if preview.direct_object_triple_active() && direct_objects.is_none() {
+                    preview.clear_mixed_object_focus();
+                }
+                let direct_highlight = direct_objects.is_some();
+                let snapshot = (!cell_view && picture.is_none() && picture_pair.is_none() && !direct_highlight)
                     .then(|| preview.tsf_text_snapshot().ok()).flatten();
                 let composing = self.tsf_is_composing();
                 let preedit = snapshot.and_then(|snapshot| {
@@ -4218,6 +4227,7 @@ impl WindowState {
                     },
                     cell_block: if picture.is_some() { picture.as_slice() } else { cell_block },
                     selected_picture_pair: picture_pair,
+                    selected_direct_objects: direct_objects,
                     selected_equation: preview.selected_equation().map(|equation| equation.owner),
                     selected_rectangle_pair: preview.rectangle_pair_highlights(),
                     selected_rectangle_triple: preview.rectangle_triple_highlights(),
@@ -4241,11 +4251,15 @@ impl WindowState {
                             }
                             preview.publish_painted_mixed_object_restore()
                         });
+                        if direct_highlight && self.mixed_restore_frame_scope(&preview) != direct_scope {
+                            preview.clear_mixed_object_focus();
+                            invalidate(hwnd);
+                        }
                         if restored_mixed || !preview.retain_painted_mixed_objects() { invalidate(hwnd); }
                         self.first_frame.set(true);
                         self.paint_error.set(None);
                         if self.rectangle_caret.get().is_some() || cell_view || picture.is_some()
-                            || picture_pair.is_some() || restored_mixed {
+                            || picture_pair.is_some() || direct_highlight || restored_mixed {
                             self.clear_tsf_viewport();
                         } else {
                             self.publish_tsf_viewport(hwnd, size, dpi, carets);
@@ -4314,6 +4328,14 @@ impl WindowState {
         let extend = input.0 & MK_CONTROL != 0;
         let picture_pair = input.0 & (MK_CONTROL | MK_SHIFT) == (MK_CONTROL | MK_SHIFT);
         let Some(drag) = self.update_pointer(hwnd, lparam, |preview, x, y| {
+            if picture_pair && unsafe { GetFocus() } == hwnd
+                && let Some(drag) = preview.begin_direct_object_triple_drag(x, y, |preview| {
+                    let (tab, workspace, source) = self.mixed_restore_frame_scope(preview)?;
+                    Some((tab, workspace, source.generation))
+                })
+            {
+                return Some(drag);
+            }
             let mixed = picture_pair && unsafe { GetFocus() } == hwnd
                 && !self.file_prompt.get() && !self.tsf_is_composing()
                 && self.document_view.try_borrow().is_ok_and(|binding| {

@@ -1,8 +1,21 @@
 use super::{Preview, TextDrag, PointerPosition, document_page};
+use crate::render::{DirectObjectHighlight, PaintedEquation};
 use jueony_editor_native::{
-    BodyObjectAddress, DocumentPage, PageRect, TextPosition,
-    view_preferences::{BodyPictureAddress, CellDocumentFingerprint, StoredEquationPair, StoredMixedObjectSelection, StoredPicturePair},
+    BodyObjectAddress, DocumentPage, DocumentVersion, PageRect, TextPosition,
+    view_preferences::{BodyPictureAddress, CellDocumentFingerprint, StoredEquationPair, StoredMixedObjectSelection, StoredPicturePair, ViewSourceGeneration},
+    workspaces::WorkspaceId,
 };
+
+pub(crate) type TripleScope = (Option<crate::document_tabs::DocumentTabId>, WorkspaceId, ViewSourceGeneration);
+
+#[derive(Clone, Copy)]
+pub(super) struct DirectObjectTriple {
+    version: DocumentVersion,
+    page: u32,
+    scope: TripleScope,
+    order: [MixedObjectOwner; 3],
+    complete: bool,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum MixedObjectOwner {
@@ -53,7 +66,107 @@ fn eligible_pair(page: &DocumentPage) -> Option<[(BodyObjectAddress, PageRect); 
         .then_some([(first_owner, a), (last_owner, b)])
 }
 
+fn direct_object_frame(page: &DocumentPage) -> Option<([(MixedObjectOwner, PageRect); 3], PaintedEquation)> {
+    let [equation] = page.equations.as_slice() else { return None; };
+    let [first, last] = page.pictures.as_slice() else { return None; };
+    let [(a, ab), (b, bb)] = eligible_pair(page)?;
+    let eb = equation.bounds;
+    if a == equation.owner || b == equation.owner || first.png == last.png || equation.script.is_empty()
+        || rectangles_overlap(ab, eb) || rectangles_overlap(bb, eb)
+        || [ab, bb, eb].iter().any(|r| ![r.x, r.y, r.width, r.height].into_iter().all(f64::is_finite)
+            || r.width <= 0.0 || r.height <= 0.0)
+    {
+        return None;
+    }
+    Some(([(MixedObjectOwner::InlinePicture(a), ab), (MixedObjectOwner::InlinePicture(b), bb),
+        (MixedObjectOwner::Equation(equation.owner), eb)], PaintedEquation::from_equation(equation)?))
+}
+
 impl Preview {
+    pub(crate) fn begin_direct_object_triple_drag(
+        &mut self, x: f64, y: f64, verify_scope: impl FnOnce(&Self) -> Option<TripleScope>,
+    ) -> Option<TextDrag> {
+        if self.has_unsaved_changes() { return None; }
+        let page = self.page()?;
+        let index = page.index;
+        let (objects, equation) = direct_object_frame(page)?;
+        let [a, b, _] = objects;
+        if !self.direct_object_frame_was_painted(equation, [a.0.address(), b.0.address()]) {
+            return None;
+        }
+        let hit = objects.into_iter().find(|(_, r)| {
+            x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height
+        })?.0;
+        let drag = TextDrag { version: self.version, anchor: PointerPosition::Picture };
+        let previous = self.direct_object_triple.get();
+        let (order, complete) = if let Some(previous) = previous {
+            if previous.version != self.version || previous.page != index { return None; }
+            (previous.order, true)
+        } else if let Some([first, last]) = self.picture_pair_owners() {
+            // Keep the existing persistent v9 pair until the equation is explicitly added.
+            if !matches!(hit, MixedObjectOwner::Equation(_))
+                || ![first, last].into_iter().all(|id| {
+                    objects.iter().any(|(owner, _)| *owner == MixedObjectOwner::InlinePicture(id))
+                })
+            {
+                return None;
+            }
+            ([MixedObjectOwner::InlinePicture(first), MixedObjectOwner::InlinePicture(last), hit], true)
+        } else {
+            let prior = self.selected_equation().map(|item| MixedObjectOwner::Equation(item.owner))
+                .or_else(|| {
+                    self.picture_selection_bounds()?;
+                    Some(MixedObjectOwner::InlinePicture(self.picture_focus?.2))
+                })?;
+            if prior == hit || !objects.iter().any(|(owner, _)| *owner == prior)
+                || matches!((prior, hit), (MixedObjectOwner::InlinePicture(_), MixedObjectOwner::InlinePicture(_)))
+            {
+                return None;
+            }
+            let remaining = objects.into_iter().find(|(owner, _)| *owner != hit && *owner != prior)?.0;
+            ([prior, hit, remaining], false)
+        };
+        let scope = verify_scope(self)?;
+        if let Some(previous) = previous {
+            if previous.scope != scope { return None; }
+            if previous.complete || hit != previous.order[2] { return Some(drag); }
+        }
+        let caret = TextPosition { paragraph: hit.address().anchor, byte: 0 };
+        self.set_pointer_selection(caret, caret)?;
+        self.direct_object_triple.set(Some(DirectObjectTriple { version: self.version, page: index, scope, order, complete }));
+        self.show_notice(if complete { "그림 두 개와 수식을 선택했습니다." } else { "두 개체를 선택했습니다." });
+        Some(drag)
+    }
+
+    fn direct_object_frame_was_painted(&self, equation: PaintedEquation, pictures: [BodyObjectAddress; 2]) -> bool {
+        self.painted_object_owners.borrow().as_ref().is_some_and(|(version, index, painted)| {
+            *version == self.version && self.page().is_some_and(|page| page.index == *index)
+                && painted.equations.as_slice() == [equation]
+                && painted.pictures.len() == 2 && pictures.iter().all(|owner| painted.pictures.contains(owner))
+        })
+    }
+
+    pub(crate) fn direct_object_triple_active(&self) -> bool { self.direct_object_triple.get().is_some() }
+
+    pub(crate) fn direct_object_highlight(&self, scope: TripleScope) -> Option<DirectObjectHighlight> {
+        let selection = self.direct_object_triple.get()?;
+        let page = self.page()?;
+        if selection.scope != scope || selection.version != self.version || selection.page != page.index { return None; }
+        let (objects, equation) = direct_object_frame(page)?;
+        let bounds = |owner| objects.iter().find(|(candidate, _)| *candidate == owner).map(|(_, bounds)| *bounds);
+        let [first, second, third] = selection.order;
+        Some(DirectObjectHighlight {
+            equation, pictures: [objects[0].0.address(), objects[1].0.address()],
+            bounds: [bounds(first)?, bounds(second)?, bounds(third)?], complete: selection.complete,
+        })
+    }
+
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    pub(crate) fn selected_direct_object_triple(&self) -> Option<[MixedObjectOwner; 3]> {
+        let selection = self.direct_object_triple.get()?;
+        selection.complete.then_some(selection.order)
+    }
+
     pub(crate) fn begin_mixed_object_drag(&mut self, x: f64, y: f64) -> Option<TextDrag> {
         if self.has_unsaved_changes() { return None; }
         let page = self.page()?;
@@ -114,6 +227,7 @@ impl Preview {
     pub(crate) fn clear_mixed_object_focus(&self) {
         self.mixed_object_focus.set(None);
         self.pending_mixed_object_restore.set(None);
+        self.direct_object_triple.set(None);
     }
 
     pub(crate) fn pending_mixed_object_restore(&self) -> bool {
@@ -188,13 +302,18 @@ impl Preview {
     }
 
     pub(crate) fn retain_painted_mixed_objects(&self) -> bool {
-        let lost = self.mixed_object_owners().is_some_and(|owners| !self.mixed_owners_were_painted(owners));
+        let lost = self.mixed_object_owners().is_some_and(|owners| !self.mixed_owners_were_painted(owners))
+            || self.direct_object_triple.get().is_some_and(|selection| {
+                self.direct_object_highlight(selection.scope).is_none_or(|frame| {
+                    !self.direct_object_frame_was_painted(frame.equation, frame.pictures)
+                })
+            });
         if lost { self.clear_mixed_object_focus(); }
         !lost
     }
 
     pub(crate) fn has_ordered_object_selection(&self) -> bool {
-        self.picture_pair_owners().is_some() || self.mixed_object_owners().is_some()
+        self.picture_pair_owners().is_some() || self.mixed_object_owners().is_some() || self.direct_object_triple_active()
     }
 
     pub(crate) fn begin_picture_pair_drag(&mut self, x: f64, y: f64, extend: bool) -> Option<TextDrag> {

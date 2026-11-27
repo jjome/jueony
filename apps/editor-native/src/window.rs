@@ -8927,6 +8927,97 @@ mod tests {
     use crate::text_store::{ActiveEnd, Selection};
 
     #[test]
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    fn b090_native_symbol_menu_roundtrips_supplementary_scalar_in_body() {
+        use super::window_tabs_test::shortcut;
+        use crate::symbol_dialog::tests::with_code_selection;
+        use jueony_editor_native::{DocumentFormat, Paragraph};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetMenuState, GetSubMenu, MF_BYCOMMAND, MF_GRAYED,
+        };
+
+        window_tabs_test::on_worker_desktop(
+            "b090_native_symbol_menu_roundtrips_supplementary_scalar_in_body",
+            || {
+                let window = Window::create().unwrap();
+                let hwnd = window.hwnd;
+                unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); let _ = SetFocus(Some(hwnd)); }
+                assert_eq!(unsafe { GetFocus() }, hwnd);
+                window.draw_initial_frame().unwrap();
+                let edit_menu = unsafe { GetSubMenu(GetMenu(hwnd), 1) };
+                assert!(!edit_menu.0.is_null());
+                let item = unsafe {
+                    GetMenuState(edit_menu, MenuCommand::InsertSymbol as u32, MF_BYCOMMAND)
+                };
+                assert_ne!(item, u32::MAX);
+                assert_eq!(item & MF_GRAYED.0, 0);
+                let command = |menu: MenuCommand| {
+                    unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(menu as usize)), None); }
+                };
+
+                let scratch = tempfile::tempdir().unwrap();
+                let mut editor = jueony_editor_native::open();
+                let paragraph = Paragraph { section: 0, index: 0 };
+                let at = TextPosition { paragraph, byte: 0 };
+                let original = "앞한😀A뒤";
+                let expected = "앞📝뒤";
+                let blank = editor.create_document().unwrap();
+                let seed = editor.paste_body(blank, at, at, original).unwrap().version;
+                for (ext, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
+                    let bytes = editor.encode_document(seed, format).unwrap();
+                    let input = scratch.path().join(format!("input.{ext}"));
+                    std::fs::write(&input, &bytes).unwrap();
+                    window.state.open_document_path(hwnd, input.clone());
+                    let state = &window.state;
+                    for _ in 0..4 {
+                        shortcut(state, hwnd, VK_RIGHT.0, false, false);
+                    }
+                    for _ in 0..3 {
+                        shortcut(state, hwnd, VK_LEFT.0, false, true);
+                    }
+                    let revision = {
+                        let preview = state.preview.borrow();
+                        let before = preview.paragraph_snapshot().unwrap();
+                        assert_eq!(before.text, original);
+                        assert_eq!((before.caret, before.anchor), ("앞".len(), Some("앞한😀A".len())));
+                        before.version.revision
+                    };
+
+                    let staging = state.tsf.borrow().as_ref().unwrap().staging_view();
+                    assert_eq!(staging, (
+                        original.encode_utf16().collect::<Vec<_>>(),
+                        Selection { start: 1, end: 5, active: ActiveEnd::Start, interim: false },
+                    ));
+                    with_code_selection(hwnd, || command(MenuCommand::InsertSymbol));
+                    {
+                        let preview = window.state.preview.borrow();
+                        let after = preview.paragraph_snapshot().unwrap();
+                        assert_eq!((after.text, after.caret, after.anchor, after.version.revision),
+                            (expected, "앞📝".len(), None, revision + 1));
+                        let rendered: String = preview.page().unwrap().text.iter()
+                            .map(|run| run.text.as_str()).collect();
+                        assert!(rendered.contains(expected), "{ext}: {rendered:?}");
+                    }
+
+                    let output = scratch.path().join(format!("output.{ext}"));
+                    window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                    let reopened = editor.open_file(output).unwrap();
+                    assert_eq!(editor.paragraph(reopened, paragraph).unwrap(), expected);
+                    for (menu, text) in [
+                        (MenuCommand::Undo, original),
+                        (MenuCommand::Undo, original),
+                        (MenuCommand::Redo, expected),
+                    ] {
+                        command(menu);
+                        assert_eq!(window.state.preview.borrow().paragraph_snapshot().unwrap().text, text);
+                    }
+                    assert_eq!(std::fs::read(input).unwrap(), bytes);
+                }
+            },
+        );
+    }
+
+    #[test]
     fn pdf_export_requires_both_shortcut_modifiers() {
         assert_eq!(file_shortcut(VK_E.0, true, true), Some(FileCommand::ExportPdf));
         assert_eq!(file_shortcut(VK_E.0, true, false), None);

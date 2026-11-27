@@ -272,7 +272,7 @@ fn native_template() -> Vec<u32> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::collections::HashSet;
     use std::process::{Child, Command};
@@ -405,29 +405,51 @@ mod tests {
             }).join().unwrap();
         });
 
-        let driver = Driver { case, phase: Cell::new(0), failure: Cell::new(None), start: Instant::now() };
-        unsafe {
-            SetWindowLongPtrW(owner.0, GWLP_USERDATA, (&raw const driver) as isize);
-            assert_ne!(SetTimer(Some(owner.0), TIMER, 25, Some(drive_modal)), 0);
-        }
-        let result = choose_symbol(owner.0);
-        unsafe {
-            let _ = KillTimer(Some(owner.0), TIMER);
-            SetWindowLongPtrW(owner.0, GWLP_USERDATA, 0);
-        }
-        assert_eq!(driver.failure.get(), None, "{case:?} at phase {}", driver.phase.get());
+        let result = with_modal_driver(owner.0, case, || choose_symbol(owner.0));
         match case {
             Case::ChangedRow => assert!(matches!(result, Err(SymbolDialogError::DisplayUnavailable))),
             Case::Empty | Case::Stale => assert_eq!(result.unwrap(), None, "{case:?}"),
             Case::Korean => assert_eq!(result.unwrap(), Some('ㄱ')),
             Case::Supplementary | Case::Code => assert_eq!(result.unwrap(), Some('📝')),
         }
-        assert_eq!(driver.phase.get(), 4, "{case:?}");
         assert!(unsafe { IsWindowEnabled(owner.0) }.as_bool());
     }
 
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    pub(crate) fn with_code_selection(owner: HWND, open_modal: impl FnOnce()) {
+        with_modal_driver(owner, Case::Code, open_modal);
+    }
+
+    fn with_modal_driver<T>(owner: HWND, case: Case, open_modal: impl FnOnce() -> T) -> T {
+        let driver = Driver { case, phase: Cell::new(0), failure: Cell::new(None), start: Instant::now() };
+        ACTIVE_DRIVER.with(|active| {
+            assert!(active.get().is_null());
+            active.set(&raw const driver);
+        });
+        let timer = ModalTimer(owner);
+        assert_ne!(unsafe { SetTimer(Some(owner), TIMER, 25, Some(drive_modal)) }, 0);
+        let result = open_modal();
+        drop(timer);
+        assert_eq!(driver.failure.get(), None, "{case:?} at phase {}", driver.phase.get());
+        assert_eq!(driver.phase.get(), 4, "{case:?}");
+        result
+    }
+
+    thread_local! {
+        static ACTIVE_DRIVER: Cell<*const Driver> = const { Cell::new(std::ptr::null()) };
+    }
+
+    struct ModalTimer(HWND);
+
+    impl Drop for ModalTimer {
+        fn drop(&mut self) {
+            let _ = unsafe { KillTimer(Some(self.0), TIMER) };
+            ACTIVE_DRIVER.with(|active| active.set(std::ptr::null()));
+        }
+    }
+
     unsafe extern "system" fn drive_modal(owner: HWND, _: u32, timer: usize, _: u32) {
-        let pointer = unsafe { GetWindowLongPtrW(owner, GWLP_USERDATA) } as *const Driver;
+        let pointer = ACTIVE_DRIVER.with(Cell::get);
         let Some(driver) = (unsafe { pointer.as_ref() }) else { return };
         let dialog = unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }.ok().filter(|&window| window != owner)
             .filter(|&window| unsafe { GetWindow(window, GW_OWNER) }.ok() == Some(owner))

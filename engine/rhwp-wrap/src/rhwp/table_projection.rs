@@ -235,8 +235,10 @@ impl EngineDocument {
         let matches_edit = match edit {
             CaptionEdit::EqualLength => source.chars().map(char::len_utf16).eq(replacement.chars().map(char::len_utf16)),
             CaptionEdit::AsciiEnd | CaptionEdit::BottomAsciiEnd => crate::is_nested_caption_end_change(source, replacement),
-            CaptionEdit::HangulEnd => crate::is_nested_hangul_caption_end_change(source, replacement),
+            CaptionEdit::HangulEnd => crate::is_manual_nested_hangul_caption_end_change(source, replacement),
         };
+        let plain_hangul = edit == CaptionEdit::HangulEnd
+            && !crate::is_nested_hangul_caption_end_change(source, replacement);
         if page != 0 || self.core.page_count() != 1 || source.is_empty()
             || replacement.trim() != replacement || replacement.chars().any(char::is_control)
             || !matches_edit
@@ -249,7 +251,7 @@ impl EngineDocument {
         let ancestor = TableOwnerStep { control: outer.0, cell: outer.1, paragraph: outer.2 };
         let layout = |doc: &Self, text| {
             let mut projected = doc.nested_caption_edit_layout(
-                address.anchor, ancestor, *inner, text, end_edit, edit == CaptionEdit::BottomAsciiEnd, None,
+                address.anchor, ancestor, *inner, text, end_edit, edit == CaptionEdit::BottomAsciiEnd || plain_hangul, None,
             )?;
             if matches!(edit, CaptionEdit::HangulEnd | CaptionEdit::BottomAsciiEnd) {
                 check_caption_clearance(&projected, ancestor, edit == CaptionEdit::BottomAsciiEnd)?;
@@ -275,12 +277,19 @@ impl EngineDocument {
         let section = &mut updated.sections[address.anchor.section];
         let Control::Table(outer) = &mut section.paragraphs[address.anchor.paragraph].controls[ancestor.control]
             else { return Err(UnsupportedContent); };
+        if plain_hangul && outer.common.locked {
+            return Err(UnsupportedContent);
+        }
         let Control::Table(inner_table) = &mut outer.cells[ancestor.cell].paragraphs[ancestor.paragraph].controls[*inner]
             else { return Err(UnsupportedContent); };
+        if plain_hangul && inner_table.common.locked {
+            return Err(UnsupportedContent);
+        }
         let caption = inner_table.caption.as_mut().ok_or(UnsupportedContent)?;
         let [paragraph] = caption.paragraphs.as_mut_slice() else { return Err(UnsupportedContent); };
         let shapes = character_shapes(paragraph).ok_or(UnsupportedContent)?;
         if caption.direction != caption_direction(direction) || paragraph.line_segs.len() != 1
+            || (plain_hangul && !paragraph.controls.is_empty())
             || super::has_unmapped_annotations(paragraph)
             || shapes.first().is_none_or(|first| shapes.iter().any(|shape| shape != first))
             || document.doc_info.para_shapes.get(paragraph.para_shape_id as usize).is_none_or(|shape|
@@ -1611,6 +1620,30 @@ mod paper_boundary_tests {
                     (page, font_runs)
                 };
                 let before_page = korean_page(&korean, &korean_runs);
+                let mut plain = crate::open_document(&input).unwrap();
+                mutate(&mut plain, |paragraph| {
+                    paragraph.delete_text_at(0, paragraph.text.chars().count());
+                    paragraph.insert_text_at(0, "과일 표 설명서");
+                });
+                let bytes = plain.encode(format).unwrap();
+                let mut plain = crate::open_document(&bytes).unwrap();
+                let canonical = plain.encode(format).unwrap();
+                let before_runs = runs(&plain);
+                assert_eq!(before_runs.len(), 1, "{format:?}");
+                let before_projection = korean_page(&plain, &before_runs);
+                let checkpoint = plain.inner.checkpoint().unwrap();
+                assert!(!crate::is_nested_hangul_caption_end_change("과일 표 설명서", "과일 표 설명서용"));
+                assert_eq!(plain.change_nested_top_caption_hangul_end(0, &address, "과일 표 설명서", "과일 표 설명서😀"),
+                    Err(crate::EditDocumentError::InvalidRange));
+                assert_eq!(plain.encode(format).unwrap(), canonical);
+                for replacement in ["과일 표 설명서용", "과일 표 설명"] {
+                    assert_eq!(plain.change_nested_top_caption_hangul_end(0, &address, "과일 표 설명서", replacement), Ok(true), "{format:?}");
+                    let after = crate::open_document(&plain.encode(format).unwrap()).unwrap();
+                    assert_eq!(after.read_positioned_nested_caption(0, &address, side), Ok(replacement));
+                    assert_eq!(before_projection, korean_page(&after, &runs(&after)));
+                    plain.inner.restore_checkpoint(&checkpoint).unwrap();
+                    assert_eq!(plain.encode(format).unwrap(), canonical);
+                }
                 assert_eq!(korean.read_positioned_nested_caption(0, &address, side), Ok("과일 표 🍎 설명서"));
                 println!("{format:?} Korean original: {korean_runs:?}");
                 assert_eq!(caption_at(&korean, host, &path).text, "과일 표 🍎 설명서");

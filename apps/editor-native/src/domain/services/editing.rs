@@ -2382,6 +2382,9 @@ impl<E: DocumentEngine> Editing<E> {
     ) -> Result<Result<DocumentVersion, P>, DocumentError> {
         self.publish_recorded_edit(doc, version, |engine, document| {
             if hangul {
+                if !crate::is_nested_hangul_caption_end_change(source, replacement) {
+                    return Err(DocumentError::InvalidRange);
+                }
                 engine.change_nested_top_caption_hangul_end(document, 0, address, source, replacement)
             } else {
                 engine.change_nested_top_caption_end(document, 0, address, source, replacement)

@@ -32,6 +32,10 @@ pub fn nested_top_hangul_caption() -> Vec<u8> {
     nested_caption("TOP", 0, false, true, false, "과일 표 🍎 설명서")
 }
 
+pub fn nested_top_plain_hangul_caption() -> Vec<u8> {
+    nested_caption("TOP", 0, false, true, false, "과일 표 설명서")
+}
+
 fn nested_caption(side: &str, gap: u32, split: bool, centered: bool, twins: bool, text: &str) -> Vec<u8> {
     let mut input = zip::ZipArchive::new(Cursor::new(include_bytes!("../fixtures/g132-nested-span.hwpx"))).unwrap();
     let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));

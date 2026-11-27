@@ -81,6 +81,20 @@ pub fn is_nested_hangul_caption_end_change(source: &str, replacement: &str) -> b
         && (replacement.strip_prefix(source).is_some_and(one) || source.strip_prefix(replacement).is_some_and(one))
 }
 
+/// Manual top-caption edit, including bounded plain Hangul without an emoji.
+pub fn is_manual_nested_hangul_caption_end_change(source: &str, replacement: &str) -> bool {
+    let plain = |text: &str| text.chars().count() <= 24
+        && text.starts_with(is_hangul_syllable) && text.ends_with(is_hangul_syllable)
+        && text.chars().all(|ch| is_hangul_syllable(ch) || ch == ' ');
+    let one = |suffix: &str| {
+        let mut chars = suffix.chars();
+        chars.next().is_some_and(is_hangul_syllable) && chars.next().is_none()
+    };
+    is_nested_hangul_caption_end_change(source, replacement)
+        || (plain(source) && plain(replacement)
+            && (replacement.strip_prefix(source).is_some_and(one) || source.strip_prefix(replacement).is_some_and(one)))
+}
+
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct CellPathStep {
     pub control: usize,

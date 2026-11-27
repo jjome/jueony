@@ -183,9 +183,9 @@ impl WindowState {
             return self.set_notice(hwnd, "저장된 문서에서 해당 방향 캡션이 보이는 중첩 표의 셀을 선택하세요.");
         };
         let hangul_end_available = direction == NestedCaptionDirection::Vertical(NestedVerticalCaption::Top)
-            && jueony_editor_native::is_nested_hangul_caption_end_change(&source, &format!("{source}가"));
+            && jueony_editor_native::is_manual_nested_hangul_caption_end_change(&source, &format!("{source}가"));
         let hangul_end = |replacement: &str| hangul_end_available
-            && jueony_editor_native::is_nested_hangul_caption_end_change(&source, replacement);
+            && jueony_editor_native::is_manual_nested_hangul_caption_end_change(&source, replacement);
         let bottom_end_available = direction == NestedCaptionDirection::Vertical(NestedVerticalCaption::Bottom);
         let bottom_end = |replacement: &str| bottom_end_available
             && jueony_editor_native::is_nested_caption_end_change(&source, replacement);
@@ -366,6 +366,7 @@ mod tests {
                         609 => w!("과일 표 🍎 설명"),
                         610 => w!("Nested proofx"),
                         611 => w!("Nested proo"),
+                        612 => w!("과일 표 설명서용"),
                         _ => w!("Nested porof"),
                     }
                 };
@@ -381,7 +382,7 @@ mod tests {
                     let size = unsafe { GetWindowTextW(child, &mut text) };
                     let text = String::from_utf16_lossy(&text[..size.max(0) as usize]);
                     let direction = match timer / 10 {
-                        602 | 606 | 607 | 608 | 609 => "위쪽 캡션",
+                        602 | 606 | 607 | 608 | 609 | 612 => "위쪽 캡션",
                         603 | 610 | 611 => "아래쪽 캡션",
                         604 => "왼쪽 캡션",
                         605 => "오른쪽 캡션",
@@ -394,6 +395,7 @@ mod tests {
                         609 => ("과일 표 🍎 설명서", "새 캡션: 과일 표 🍎 설명"),
                         610 => ("Nested proof", "새 캡션: Nested proofx"),
                         611 => ("Nested proof", "새 캡션: Nested proo"),
+                        612 => ("과일 표 설명서", "새 캡션: 과일 표 설명서용"),
                         _ => ("Nested proof", "Nested porof"),
                     };
                     if ["부모 셀", direction, before, after].iter().all(|part| text.contains(part)) {
@@ -692,10 +694,25 @@ mod tests {
 
     #[test]
     fn native_n006_edits_positioned_caption_after_approval() {
+        use crate::window::window_tabs_test::on_worker_desktop;
+        on_worker_desktop("native_n006_edits_positioned_caption_after_approval", || {
+            exercise_nested_caption_edit(false);
+        });
+    }
+
+    #[test]
+    fn native_n006_edits_plain_hangul_top_caption_after_approval() {
+        use crate::window::window_tabs_test::on_worker_desktop;
+        on_worker_desktop("native_n006_edits_plain_hangul_top_caption_after_approval", || {
+            exercise_nested_caption_edit(true);
+        });
+    }
+
+    fn exercise_nested_caption_edit(plain_only: bool) {
         mod fixture {
             include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/nested_caption_audit_fixture.rs"));
         }
-        on_test_desktop("N006NestedCaptionEdit", |_| {
+        {
             use jueony_editor_native::DocumentFormat;
             use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceMutations};
             use crate::profile_directory::{ProfileArea, ProfileDirectory};
@@ -715,6 +732,7 @@ mod tests {
             window.state.load_view_profile(profile);
             unsafe { let _ = ShowWindow(window.hwnd, SW_SHOWNOACTIVATE); }
             window.draw_initial_frame().unwrap();
+            let mut exercised = 0;
             for (side, command, offset, format, ext) in [
                 ("TOP", MenuCommand::ReplaceNestedTopCaption, 0, DocumentFormat::Hwp, "hwp"),
                 ("TOP", MenuCommand::ReplaceNestedTopCaption, 0, DocumentFormat::Hwpx, "hwpx"),
@@ -736,11 +754,18 @@ mod tests {
                 ("BOTTOM-APPEND", MenuCommand::ReplaceNestedBottomCaption, 80, DocumentFormat::Hwpx, "hwpx"),
                 ("BOTTOM-DELETE", MenuCommand::ReplaceNestedBottomCaption, 90, DocumentFormat::Hwp, "hwp"),
                 ("BOTTOM-DELETE", MenuCommand::ReplaceNestedBottomCaption, 90, DocumentFormat::Hwpx, "hwpx"),
+                ("PLAIN-HANGUL-APPEND", MenuCommand::ReplaceNestedTopCaption, 100, DocumentFormat::Hwp, "hwp"),
+                ("PLAIN-HANGUL-APPEND", MenuCommand::ReplaceNestedTopCaption, 100, DocumentFormat::Hwpx, "hwpx"),
             ] {
+                if (offset == 100) != plain_only {
+                    continue;
+                }
                 let end_edit = (40..80).contains(&offset);
-                let hangul = (60..80).contains(&offset);
-                let bottom_end = offset >= 80;
-                let fixture = if bottom_end { fixture::nested_spaced_bottom_caption() }
+                let plain_hangul = offset == 100;
+                let hangul = (60..80).contains(&offset) || plain_hangul;
+                let bottom_end = (80..100).contains(&offset);
+                let fixture = if plain_hangul { fixture::nested_top_plain_hangul_caption() }
+                    else if bottom_end { fixture::nested_spaced_bottom_caption() }
                     else if hangul { fixture::nested_top_hangul_caption() }
                     else if end_edit { fixture::nested_top_emoji_caption() }
                     else if offset < 20 { fixture::nested_centered_vertical_caption(side) }
@@ -749,7 +774,7 @@ mod tests {
                 let bytes = reader.encode_document(seed, format).unwrap();
                 let file = sources.join(format!("caption-{side}.{ext}"));
                 std::fs::write(&file, &bytes).unwrap();
-                let scenarios: &[usize] = if end_edit || bottom_end { &[6021, 6023, 6024, 6025, 6026, 6022] }
+                let scenarios: &[usize] = if end_edit || bottom_end || plain_hangul { &[6021, 6023, 6024, 6025, 6026, 6022] }
                     else if offset < 20 { &[6021, 6023, 6024, 6025, 6022] }
                     else { &[6021, 6022, 6023] };
                 for &timer in scenarios {
@@ -828,6 +853,7 @@ mod tests {
                         70 => ("과일 표 🍎 설명서", "과일 표 🍎 설명"),
                         80 => ("Nested proof", "Nested proofx"),
                         90 => ("Nested proof", "Nested proo"),
+                        100 => ("과일 표 설명서", "과일 표 설명서용"),
                         _ => ("Nested proof", "Nested porof"),
                     };
                     for (step, command, expected) in [
@@ -848,13 +874,22 @@ mod tests {
                         assert_eq!(read, Ok(expected));
                     }
                 }
+                exercised += 1;
             }
-            println!("G018: HWP/HWPX vertical verdicts, empty undo for rejected requests, valid edit/undo/redo");
+            assert_eq!(exercised, if plain_only { 2 } else { 20 });
+            if plain_only {
+                println!("N006: plain Hangul top caption, HWP/HWPX source preservation and edit/undo/redo");
+            } else {
+                println!("G018: HWP/HWPX vertical verdicts, empty undo for rejected requests, valid edit/undo/redo");
+            }
+            let hwnd = window.hwnd;
             drop(window);
+            use windows::Win32::UI::WindowsAndMessaging::{IsWindow, PM_NOREMOVE};
+            assert!(!unsafe { IsWindow(Some(hwnd)) }.as_bool());
             let mut quit = MSG::default();
-            assert!(unsafe { PeekMessageW(&mut quit, None, WM_QUIT, WM_QUIT, PM_REMOVE) }.as_bool());
+            assert!(!unsafe { PeekMessageW(&mut quit, None, WM_QUIT, WM_QUIT, PM_NOREMOVE) }.as_bool());
             WORKSPACE.take();
-        });
+        }
     }
 
     #[test]

@@ -2225,6 +2225,63 @@ mod tests {
     ];
 
     #[test]
+    fn n011_probe_hwpx_style_copy_into_hwp_body_style() {
+        let mut seed = crate::new_document(NewDocument::A4Portrait).unwrap();
+        let style = seed.paragraph_style_declarations().into_iter()
+            .find(|(_, name)| name == "본문").unwrap().0;
+        seed.apply(crate::DocumentEdit::ReplaceText {
+            range: crate::TextRange { paragraph: BODY, bytes: 0..0 }, replacement: "대상 📝",
+        }).unwrap();
+        let hwp_bytes = seed.encode(DocumentFormat::Hwp).unwrap();
+        seed.apply(crate::DocumentEdit::ReplaceText {
+            range: crate::TextRange { paragraph: BODY, bytes: 0.."대상 📝".len() },
+            replacement: "원본 비공개 문장",
+        }).unwrap();
+        seed.set_body_paragraph_style(BODY, style).unwrap();
+        let source = crate::open_document(&seed.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        let blank = crate::new_document(NewDocument::A4Portrait).unwrap();
+        let mut copy = crate::open_document(&blank.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        let copy_id = copy.import_paragraph_style(&source, style, "외부 공유 스타일").unwrap();
+        let copy = crate::open_document(&copy.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        let mut target = crate::open_document(&hwp_bytes).unwrap();
+        let before = target.encode(DocumentFormat::Hwp).unwrap();
+        let from = &copy.inner.core.document().doc_info;
+        let to = &target.inner.core.document().doc_info;
+        let (para, chars) = style_shapes(from, copy_id).unwrap();
+        let declaration = &from.styles[usize::from(copy_id)];
+        let para_shape = &from.para_shapes[usize::from(para)];
+        let char_shape = &from.char_shapes[usize::from(chars)];
+        let tab = &from.tab_defs[usize::from(para_shape.tab_def_id)];
+        let tab_match = existing_shape(&to.tab_defs, tab, |entry| {
+            if entry.raw_data.as_ref().is_some_and(|raw| *raw == serialize_tab_def(entry)) {
+                entry.raw_data = None;
+            }
+        });
+        let font_matches = std::array::from_fn::<_, 7, _>(|slot| {
+            let id = char_shape.font_ids[slot];
+            existing_shape(&to.font_faces[slot], &from.font_faces[slot][usize::from(id)], normalize_cross_format_font)
+        });
+        eprintln!(
+            "N011 HWPX->HWP: paragraph border={} character border={} tab={tab_match:?} font slots={font_matches:?} character={:?} combined={:?} next={:?} target rebuild={}",
+            matching_border(from, to, para_shape.border_fill_id, true),
+            matching_border(from, to, char_shape.border_fill_id, true),
+            imported_character_shape(from, to, chars, true),
+            target.inner.imported_style_shapes(&copy.inner, copy_id),
+            (declaration.next_style_id != copy_id)
+                .then(|| target.inner.resolve_imported_next_style(&copy.inner, declaration.next_style_id)),
+            doc_info_can_rebuild(target.inner.core.document()),
+        );
+        let result = target.import_paragraph_style(&copy, copy_id, "다시 가져온 문단 스타일");
+        if result.is_err() {
+            assert_eq!(target.encode(DocumentFormat::Hwp).unwrap(), before);
+        }
+        let imported = result.expect("HWPX style copy must reuse exact HWP resources");
+        let reopened = crate::open_document(&target.encode(DocumentFormat::Hwp).unwrap()).unwrap();
+        assert_eq!(reopened.paragraph_text(BODY).unwrap(), "대상 📝");
+        assert!(reopened.paragraph_style_declarations().contains(&(imported, "다시 가져온 문단 스타일".into())));
+    }
+
+    #[test]
     fn n011_import_maps_unique_terminal_next_style_from_hwp() {
         let mut seed = crate::new_document(NewDocument::default()).unwrap();
         let a = seed.create_paragraph_style(0, "합성 A").unwrap();

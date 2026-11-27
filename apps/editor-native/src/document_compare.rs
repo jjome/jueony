@@ -2,7 +2,7 @@ use std::{collections::HashMap, fmt, ops::Range, sync::Arc};
 
 use crate::{
     CellParagraph, DocumentError, DocumentSourceLocation, DocumentVersion, Jueony, Paragraph,
-    FontWeight, PageLength, ParagraphAlignment, TableAddress, TablePageBreak, TextPosition, TextRange,
+    FontWeight, PageLength, PageOrientation, ParagraphAlignment, TableAddress, TablePageBreak, TextPosition, TextRange,
 };
 
 const MAX_BODY_PARAGRAPHS: usize = 2_048;
@@ -104,8 +104,13 @@ pub struct DocumentComparison {
     hunks: Vec<ParagraphChange>,
     paragraph_alignment_changes: Vec<ParagraphAlignmentChange>,
     paragraph_weight_changes: Vec<ParagraphWeightChange>,
-    first_page_margin_changes: Vec<PageMarginChange>,
+    first_page_setup_change: Option<FirstPageSetupChange>,
     table: Option<FlatTableComparison>,
+}
+
+enum FirstPageSetupChange {
+    Margins(Vec<PageMarginChange>),
+    Orientation(PageOrientation, PageOrientation),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -239,7 +244,18 @@ impl DocumentComparison {
 
     /// Changed edge margins on the verified first page of a single-section document.
     pub fn first_page_margin_changes(&self) -> &[PageMarginChange] {
-        &self.first_page_margin_changes
+        match &self.first_page_setup_change {
+            Some(FirstPageSetupChange::Margins(changes)) => changes,
+            _ => &[],
+        }
+    }
+
+    /// An orientation-only difference supported by both rendered page sizes.
+    pub fn first_page_orientation_change(&self) -> Option<(PageOrientation, PageOrientation)> {
+        match &self.first_page_setup_change {
+            Some(FirstPageSetupChange::Orientation(before, after)) => Some((*before, *after)),
+            _ => None,
+        }
     }
 
     pub fn flat_table(&self) -> Option<&FlatTableComparison> {
@@ -362,21 +378,20 @@ fn compare_with_text_budget(
     let hunks = compare_paragraphs(&before.paragraphs, &after.paragraphs)?;
     let paragraph_alignment_changes = compare_paragraph_alignment(before_editor, &before, after_editor, &after, &hunks);
     let paragraph_weight_changes = compare_paragraph_weight(before_editor, &before, after_editor, &after, &hunks);
-    let first_page_margin_changes = compare_first_page_margins(before_editor, &before, after_editor, &after)
-        .unwrap_or_default();
+    let first_page_setup_change = compare_first_page_setup(before_editor, &before, after_editor, &after);
     let table = if include_table {
         Some(compare_flat_table(before_editor, &before, after_editor, &after)?)
     } else {
         None
     };
     Ok(DocumentComparison {
-        before, after, hunks, paragraph_alignment_changes, paragraph_weight_changes, first_page_margin_changes, table,
+        before, after, hunks, paragraph_alignment_changes, paragraph_weight_changes, first_page_setup_change, table,
     })
 }
 
-fn compare_first_page_margins(
+fn compare_first_page_setup(
     before_editor: &Jueony, before: &Snapshot, after_editor: &Jueony, after: &Snapshot,
-) -> Option<Vec<PageMarginChange>> {
+) -> Option<FirstPageSetupChange> {
     if before.paragraphs.is_empty() || before.paragraphs != after.paragraphs
         || before.paragraphs.iter().any(|paragraph| paragraph.address.section != 0)
     {
@@ -388,10 +403,12 @@ fn compare_first_page_margins(
         top: right.margins.top, bottom: right.margins.bottom,
         left: right.margins.left, right: right.margins.right, ..left.margins
     };
-    if left == right || (crate::SectionPageSetup { margins, ..left }) != right {
+    let orientation_only = left.orientation != right.orientation
+        && (crate::SectionPageSetup { orientation: right.orientation, ..left }) == right;
+    if left == right || (!orientation_only && (crate::SectionPageSetup { margins, ..left }) != right) {
         return None;
     }
-    for (editor, snapshot, setup) in [(before_editor, before, left), (after_editor, after, right)] {
+    let rendered_size = |editor: &Jueony, snapshot: &Snapshot, setup: crate::SectionPageSetup| {
         if editor.section_page_setup(snapshot.version, 1) != Err(DocumentError::InvalidRange) {
             return None;
         }
@@ -408,14 +425,27 @@ fn compare_first_page_margins(
         {
             return None;
         }
+        Some((page.size.width, page.size.height))
+    };
+    let (left_width, left_height) = rendered_size(before_editor, before, left)?;
+    let (right_width, right_height) = rendered_size(after_editor, after, right)?;
+    if orientation_only {
+        let matches_orientation = |orientation, width, height| match orientation {
+            PageOrientation::Portrait => width < height,
+            PageOrientation::Landscape => width > height,
+        };
+        return (left_width == right_height && left_height == right_width
+            && matches_orientation(left.orientation, left_width, left_height)
+            && matches_orientation(right.orientation, right_width, right_height))
+            .then_some(FirstPageSetupChange::Orientation(left.orientation, right.orientation));
     }
-    Some([
+    Some(FirstPageSetupChange::Margins([
         (PageMarginSide::Top, left.margins.top, right.margins.top),
         (PageMarginSide::Bottom, left.margins.bottom, right.margins.bottom),
         (PageMarginSide::Left, left.margins.left, right.margins.left),
         (PageMarginSide::Right, left.margins.right, right.margins.right),
     ].into_iter().filter(|&(_, before, after)| before != after)
-        .map(|(side, before, after)| PageMarginChange { side, before, after }).collect())
+        .map(|(side, before, after)| PageMarginChange { side, before, after }).collect()))
 }
 
 fn body_text_counts(paragraphs: &[ComparedParagraph]) -> HashMap<&str, usize> {

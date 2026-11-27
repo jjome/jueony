@@ -332,7 +332,13 @@ fn representative(
                 page_margin_label(change.before), page_margin_label(change.after));
         }
     }
-    if !has_table_format_change && margins.is_empty() && targets == [None; 2]
+    let orientation = report.first_page_orientation_change();
+    if let Some((old, new)) = orientation {
+        use crate::comparison_text::page_orientation_label;
+        let _ = writeln!(text, "\n용지 방향 변경 · 1구역 1쪽\n기준 {} · 비교 {}",
+            page_orientation_label(old), page_orientation_label(new));
+    }
+    if !has_table_format_change && margins.is_empty() && orientation.is_none() && targets == [None; 2]
         && report.hunks().iter().all(|hunk| hunk.kind == ParagraphChangeKind::Equal)
     {
         let _ = writeln!(text, "\n표시할 변경이 없습니다.");
@@ -348,6 +354,55 @@ mod tests {
     use super::*;
     use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, PageLength, ReplaceCellText, TextPosition, open,
         document_compare::{ComparedColumnWidth, compare_documents_with_flat_table}};
+
+    #[test]
+    fn saved_first_page_orientation_is_shared_by_comparison_and_named_history() {
+        use jueony_editor_native::{PageOrientation::{Landscape, Portrait}, ReplaceText, TextRange};
+
+        let scratch = tempfile::tempdir().unwrap();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let mut seed = open();
+            let blank = seed.create_document().unwrap();
+            let version = seed.replace_text(ReplaceText {
+                version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "같은 본문",
+            }).unwrap();
+            let mut setup = seed.section_page_setup(version, 0).unwrap();
+            setup.orientation = Portrait;
+            let portrait = seed.set_section_page_setup(version, 0, setup).unwrap();
+            let original = seed.encode_document(portrait, format).unwrap();
+            setup.orientation = Landscape;
+            let landscape = seed.set_section_page_setup(portrait, 0, setup).unwrap();
+            let revised = seed.encode_document(landscape, format).unwrap();
+            let left_path = scratch.path().join(format!("portrait.{ext}"));
+            let right_path = scratch.path().join(format!("landscape.{ext}"));
+            std::fs::write(&left_path, &original).unwrap();
+            std::fs::write(&right_path, &revised).unwrap();
+            let (mut before, mut after) = (open(), open());
+            let left = before.open_file(left_path.clone()).unwrap();
+            let right = after.open_file(right_path.clone()).unwrap();
+            for (first, first_version, second, second_version, old, new, old_label, new_label) in [
+                (&before, left, &after, right, Portrait, Landscape, "세로", "가로"),
+                (&after, right, &before, left, Landscape, Portrait, "가로", "세로"),
+            ] {
+                let report = compare_documents_with_flat_table(first, first_version, second, second_version).unwrap();
+                assert_eq!(report.first_page_orientation_change(), Some((old, new)));
+                assert!(report.first_page_margin_changes().is_empty());
+                let (left_text, right_text) = crate::comparison_text::comparison_text(&report);
+                assert!(left_text.contains(&format!("1구역 1쪽 · 용지 방향 변경\n{old_label}")));
+                assert!(right_text.contains(&format!("1구역 1쪽 · 용지 방향 변경\n{new_label}")));
+                let (summary, targets) = representative(&report, ["현재 문서", "결재 제출본"], true);
+                assert!(summary.contains("결재 제출본") && summary.contains(&format!("기준 {old_label} · 비교 {new_label}")));
+                assert!(!summary.contains("표시할 변경이 없습니다"));
+                assert_eq!(targets, [None; 2]);
+                assert!(crate::comparison_text::comparison_targets(&report).is_empty());
+            }
+            assert_eq!(std::fs::read(left_path).unwrap(), original);
+            assert_eq!(std::fs::read(right_path).unwrap(), revised);
+            assert!(before.undo(left).is_err());
+            assert!(after.undo(right).is_err());
+        }
+    }
 
     #[test]
     fn saved_first_page_reports_each_changed_margin_without_a_text_jump() {
@@ -396,6 +451,7 @@ mod tests {
             assert!(crate::comparison_text::comparison_targets(&report).is_empty());
             let ambiguous = compare_documents_with_flat_table(&editor, left, &editor, other).unwrap();
             assert!(ambiguous.first_page_margin_changes().is_empty());
+            assert!(ambiguous.first_page_orientation_change().is_none());
         }
     }
 

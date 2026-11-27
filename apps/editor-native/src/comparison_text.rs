@@ -81,6 +81,12 @@ pub(crate) fn comparison_text(comparison: &DocumentComparison) -> (String, Strin
             (format!("{side} · {}\n", page_margin_label(change.before)),
                 format!("{side} · {}\n", page_margin_label(change.after)))
         }));
+    if let Some((old, new)) = comparison.first_page_orientation_change() {
+        append_format_rows(&mut before, &mut after, "\n\n1구역 1쪽 · 용지 방향 변경\n",
+            "\n용지 방향 변경은 표시 한도를 넘었습니다.", std::iter::once((
+                format!("{}\n", page_orientation_label(old)), format!("{}\n", page_orientation_label(new)),
+            )));
+    }
     append_paragraph_alignment(&mut before, &mut after, comparison.paragraph_alignment_changes());
     append_format_rows(&mut before, &mut after, "\n\n본문 굵기 변경\n", "\n이후 굵기 변경은 표시 한도를 넘었습니다.",
         comparison.paragraph_weight_changes().iter().enumerate().map(|(index, change)| {
@@ -95,6 +101,14 @@ pub(crate) fn comparison_text(comparison: &DocumentComparison) -> (String, Strin
 
 pub(crate) fn page_margin_label(length: jueony_editor_native::PageLength) -> String {
     format!("{:.3} mm", f64::from(length.0) * 25.4 / 7200.0)
+}
+
+pub(crate) fn page_orientation_label(orientation: jueony_editor_native::PageOrientation) -> &'static str {
+    use jueony_editor_native::PageOrientation;
+    match orientation {
+        PageOrientation::Portrait => "세로",
+        PageOrientation::Landscape => "가로",
+    }
 }
 
 pub(crate) fn page_margin_side_label(side: jueony_editor_native::document_compare::PageMarginSide) -> &'static str {

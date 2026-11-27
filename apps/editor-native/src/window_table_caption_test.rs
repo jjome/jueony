@@ -2700,7 +2700,16 @@ fn g091_selected_rectangle_outline_is_scoped_to_focused_canvas_and_tab() {
 
 #[test]
 fn g091_drawn_rectangle_story_run_utf16_caret_roundtrip() {
-    on_caption_desktop("g091_drawn_rectangle_story_run_utf16_caret_roundtrip", || {
+    exercise_g091_drawn_rectangle_character::<'X'>("g091_drawn_rectangle_story_run_utf16_caret_roundtrip");
+}
+
+#[test]
+fn g091_drawn_rectangle_committed_hangul_wm_char_roundtrip() {
+    exercise_g091_drawn_rectangle_character::<'한'>("g091_drawn_rectangle_committed_hangul_wm_char_roundtrip");
+}
+
+fn exercise_g091_drawn_rectangle_character<const INPUT: char>(test: &'static str) {
+    on_caption_desktop(test, || {
         use crate::render::{SelectedTextBoxFrame, rectangle_story_probe};
         use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
 
@@ -2776,17 +2785,22 @@ fn g091_drawn_rectangle_story_run_utf16_caret_roundtrip() {
             };
             key(VK_F2.0);
             draw_caret(true);
-            let character = |value: char| unsafe {
-                SendMessageW(hwnd, WM_CHAR, Some(WPARAM(value as usize)), Some(LPARAM(1)))
+            let code_unit = |value: usize| unsafe {
+                SendMessageW(hwnd, WM_CHAR, Some(WPARAM(value)), Some(LPARAM(1)))
             };
-            character('한');
+            let character = |value: char| code_unit(value as usize);
+            for invalid in [0xd83d, 0xde00, 0x1_0000, 0x1100, 0xd7a4] {
+                code_unit(invalid);
+                assert_eq!(state.preview.borrow().document_version(), version);
+            }
+            character('!');
             assert_eq!(state.preview.borrow().document_version(), version);
             key(VK_ESCAPE.0);
             draw_caret(false);
             let wrong_owner = BodyObjectAddress { control: owner.control + 1, ..owner };
             state.rectangle_caret.set(Some(SelectedTextBoxFrame { owner: wrong_owner, ..scope }));
             draw_caret(false);
-            character('X');
+            character(INPUT);
             assert_eq!(state.preview.borrow().document_version(), version);
             key(VK_ESCAPE.0);
             key(VK_F2.0);
@@ -2804,7 +2818,7 @@ fn g091_drawn_rectangle_story_run_utf16_caret_roundtrip() {
             assert_rejected(scope, rectangle_story_probe::frame() + 1);
             assert!(!rectangle_story_probe::canvas_caret_drawn());
             let revised = state.preview.borrow().document_version();
-            character('X');
+            character(INPUT);
             assert_eq!(state.preview.borrow().document_version(), revised);
             key(VK_ESCAPE.0);
             key(VK_F2.0);
@@ -2821,13 +2835,13 @@ fn g091_drawn_rectangle_story_run_utf16_caret_roundtrip() {
             assert!(!rectangle_story_probe::canvas_caret_drawn());
 
             state.rectangle_caret.set(Some(wrong_tab));
-            character('X');
+            character(INPUT);
             assert_eq!(state.preview.borrow().document_version(), current.version);
             key(VK_ESCAPE.0);
             key(VK_F2.0);
             draw_caret(true);
             policy.protect_directory(&FolderRelativePath::root(), true).unwrap();
-            character('X');
+            character(INPUT);
             {
                 let preview = state.preview.borrow();
                 assert_eq!(preview.document_version(), current.version);
@@ -2842,28 +2856,40 @@ fn g091_drawn_rectangle_story_run_utf16_caret_roundtrip() {
             assert_eq!(state.preview.borrow().document_version(), current.version);
             assert_eq!(select_text_box_for_view(&window), owner);
             key(VK_F2.0);
-            character('X'); // F2 has invalidated the canvas, but this mode has not painted yet.
+            character(INPUT); // F2 has invalidated the canvas, but this mode has not painted yet.
             assert_eq!(state.preview.borrow().document_version(), current.version);
             draw_caret(true);
             let service = state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
             assert!(service.start().unwrap());
-            character('X');
+            character(INPUT);
             assert_eq!(state.preview.borrow().document_version(), current.version);
             service.end().unwrap();
             assert!(state.drain_tsf(hwnd, false));
             draw_caret(true);
-            character('X');
+            character(INPUT);
             character('Y'); // A second character must not fall through after the edit invalidates the mode.
             assert_eq!(state.preview.borrow().document_version().revision, current.version.revision + 1);
-            assert_eq!(state.preview.borrow().selected_text_box_for_edit().unwrap().original, "X가😀다");
+            let expected = format!("{INPUT}가😀다");
+            assert_eq!(state.preview.borrow().selected_text_box_for_edit().unwrap().original, expected);
             key(VK_ESCAPE.0);
+            window.draw_initial_frame().unwrap();
+            {
+                let preview = state.preview.borrow();
+                let page = preview.page().unwrap();
+                let textbox = page.text_boxes.iter().find(|item| item.owner == owner).unwrap();
+                let proof = textbox.story_runs.expect("repainted owned UTF-16 runs");
+                assert_eq!(proof.utf16_len as usize, expected.encode_utf16().count());
+                let displayed = page.text[proof.first..proof.first + proof.count]
+                    .iter().map(|run| run.text.as_str()).collect::<String>();
+                assert_eq!(displayed, expected);
+            }
 
             let output = scratch.path().join(format!("inserted.{extension}"));
             state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
             let mut editor = jueony_editor_native::open();
             let baseline = editor.open_document(fixture).unwrap();
             let reopened = editor.open_document(&std::fs::read(output).unwrap()).unwrap();
-            assert_eq!(editor.body_object_text(reopened, owner, BodyObjectStory::TextBox, 0), Ok("X가😀다"));
+            assert_eq!(editor.body_object_text(reopened, owner, BodyObjectStory::TextBox, 0), Ok(expected.as_str()));
             assert_eq!(editor.paragraph(reopened, owner.anchor), editor.paragraph(baseline, owner.anchor));
             let table = editor.page_layout(baseline, 0..1).unwrap().pages[0].table_cells[0].table;
             let caption = editor.body_object_owners(baseline, table.anchor, BodyObjectStory::Caption).unwrap()[0];

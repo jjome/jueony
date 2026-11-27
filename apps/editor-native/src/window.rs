@@ -4413,7 +4413,9 @@ impl WindowState {
 
     fn rectangle_caret_character(&self, hwnd: HWND, input: WPARAM, flags: LPARAM) {
         let Some(scope) = self.rectangle_caret.get() else { return };
-        let Some(character) = u8::try_from(input.0).ok().map(char::from).filter(char::is_ascii_alphanumeric)
+        // This is one committed WM_CHAR code unit. TSF preedit still belongs to TSF.
+        let Some(character) = u16::try_from(input.0).ok().and_then(|unit| char::from_u32(u32::from(unit)))
+            .filter(|character| character.is_ascii_alphanumeric() || ('\u{ac00}'..='\u{d7a3}').contains(character))
             else { return };
         if flags.0 & PREVIOUS_KEY_STATE != 0 || flags.0 & 0xffff != 1
             || self.rectangle_caret_target(hwnd) != Some(scope) || !self.rectangle_caret_painted.get()

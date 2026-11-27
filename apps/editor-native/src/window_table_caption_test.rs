@@ -2937,15 +2937,75 @@ fn g091_selected_rectangle_outline_is_scoped_to_focused_canvas_and_tab() {
 
 #[test]
 fn g091_drawn_rectangle_story_run_utf16_caret_roundtrip() {
-    exercise_g091_drawn_rectangle_character::<'X'>("g091_drawn_rectangle_story_run_utf16_caret_roundtrip");
+    exercise_g091_drawn_rectangle_character::<'X', false>("g091_drawn_rectangle_story_run_utf16_caret_roundtrip");
 }
 
 #[test]
 fn g091_drawn_rectangle_committed_hangul_wm_char_roundtrip() {
-    exercise_g091_drawn_rectangle_character::<'한'>("g091_drawn_rectangle_committed_hangul_wm_char_roundtrip");
+    exercise_g091_drawn_rectangle_character::<'한', false>("g091_drawn_rectangle_committed_hangul_wm_char_roundtrip");
 }
 
-fn exercise_g091_drawn_rectangle_character<const INPUT: char>(test: &'static str) {
+#[test]
+fn g091_rectangle_typed_utf16_commit_scope_roundtrip() {
+    exercise_g091_drawn_rectangle_character::<'한', true>("g091_rectangle_typed_utf16_commit_scope_roundtrip");
+}
+
+/// Isolated proof for a future Rectangle-owned TSF store. The live TSF store
+/// still publishes body and cell targets only.
+struct RectangleCommitSnapshot {
+    scope: crate::render::SelectedTextBoxFrame,
+    workspace: Option<jueony_editor_native::workspaces::WorkspaceId>,
+    workspace_revision: u64,
+    paint: u64,
+    caret_acp: usize,
+    text: Vec<u16>,
+}
+
+impl RectangleCommitSnapshot {
+    fn capture(state: &WindowState, hwnd: HWND, profile: &std::path::Path) -> Option<Self> {
+        use crate::render::rectangle_story_probe;
+        use jueony_editor_native::workspaces::WorkspaceStore;
+        let scope = state.rectangle_caret_target(hwnd)?;
+        if state.rectangle_caret.get() != Some(scope) || !state.rectangle_caret_painted.get() {
+            return None;
+        }
+        let capture = state.preview.borrow().selected_text_box_for_edit().ok()?;
+        if capture.owner() != scope.owner {
+            return None;
+        }
+        let workspace = WorkspaceStore::open(profile).ok()?;
+        Some(Self {
+            scope,
+            workspace: workspace.state().active_workspace(),
+            workspace_revision: workspace.state().revision(),
+            paint: rectangle_story_probe::frame(),
+            caret_acp: 0,
+            text: capture.original.encode_utf16().collect(),
+        })
+    }
+
+    fn commit(
+        &self, state: &WindowState, hwnd: HWND, profile: &std::path::Path, staged: &[u16],
+    ) -> std::result::Result<bool, jueony_editor_native::DocumentError> {
+        use jueony_editor_native::DocumentError;
+        let current = Self::capture(state, hwnd, profile).ok_or(DocumentError::StaleVersion)?;
+        if current.scope != self.scope || current.workspace != self.workspace
+            || current.workspace_revision != self.workspace_revision || current.paint != self.paint
+            || self.workspace.is_none() || current.caret_acp != self.caret_acp
+            || self.caret_acp != 0 || current.text != self.text
+        {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (unit, original) = staged.split_first().ok_or(DocumentError::InvalidRange)?;
+        if original != self.text.as_slice() || !(0xac00..=0xd7a3).contains(unit) {
+            return Err(DocumentError::InvalidRange);
+        }
+        let syllable = char::from_u32(u32::from(*unit)).ok_or(DocumentError::InvalidRange)?;
+        state.preview.borrow_mut().insert_at_selected_text_box_start(self.scope.owner, syllable)
+    }
+}
+
+fn exercise_g091_drawn_rectangle_character<const INPUT: char, const TYPED: bool>(test: &'static str) {
     on_caption_desktop(test, || {
         use crate::render::{SelectedTextBoxFrame, rectangle_story_probe};
         use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
@@ -3103,8 +3163,45 @@ fn exercise_g091_drawn_rectangle_character<const INPUT: char>(test: &'static str
             service.end().unwrap();
             assert!(state.drain_tsf(hwnd, false));
             draw_caret(true);
-            character(INPUT);
-            character('Y'); // A second character must not fall through after the edit invalidates the mode.
+            if TYPED {
+                use jueony_editor_native::DocumentError;
+                let snapshot = RectangleCommitSnapshot::capture(state, hwnd, &profile).unwrap();
+                assert_eq!(snapshot.caret_acp, 0);
+                assert_eq!(snapshot.scope.owner, owner);
+                let staged: Vec<_> = format!("{INPUT}가😀다").encode_utf16().collect();
+                let mut invalid = staged.clone();
+                invalid[0] = 0xd800;
+                assert_eq!(snapshot.commit(state, hwnd, &profile, &invalid), Err(DocumentError::InvalidRange));
+
+                let mut wrong = RectangleCommitSnapshot::capture(state, hwnd, &profile).unwrap();
+                wrong.scope.tab = scope.tab;
+                assert_eq!(wrong.commit(state, hwnd, &profile, &staged), Err(DocumentError::StaleVersion));
+                wrong.scope.tab = snapshot.scope.tab;
+                wrong.scope.version = version;
+                assert_ne!(wrong.scope.version, snapshot.scope.version);
+                assert_eq!(wrong.commit(state, hwnd, &profile, &staged), Err(DocumentError::StaleVersion));
+                wrong.scope.version = snapshot.scope.version;
+                wrong.workspace_revision = wrong.workspace_revision.wrapping_add(1);
+                assert_eq!(wrong.commit(state, hwnd, &profile, &staged), Err(DocumentError::StaleVersion));
+                wrong.workspace_revision = snapshot.workspace_revision;
+                wrong.workspace = None;
+                assert_eq!(wrong.commit(state, hwnd, &profile, &staged), Err(DocumentError::StaleVersion));
+
+                policy.protect_directory(&FolderRelativePath::root(), true).unwrap();
+                assert!(snapshot.commit(state, hwnd, &profile, &staged).is_err());
+                assert_eq!(state.preview.borrow().selected_text_box_for_edit().unwrap().original, "가😀다");
+                policy.protect_directory(&FolderRelativePath::root(), false).unwrap();
+                draw_caret(true);
+                assert_eq!(snapshot.commit(state, hwnd, &profile, &staged), Err(DocumentError::StaleVersion));
+                assert_eq!(state.preview.borrow().document_version(), current.version);
+
+                let snapshot = RectangleCommitSnapshot::capture(state, hwnd, &profile).unwrap();
+                assert_eq!(snapshot.commit(state, hwnd, &profile, &staged), Ok(true));
+                assert_eq!(snapshot.commit(state, hwnd, &profile, &staged), Err(DocumentError::StaleVersion));
+            } else {
+                character(INPUT);
+                character('Y'); // A second character must not fall through after the edit invalidates the mode.
+            }
             assert_eq!(state.preview.borrow().document_version().revision, current.version.revision + 1);
             let expected = format!("{INPUT}가😀다");
             assert_eq!(state.preview.borrow().selected_text_box_for_edit().unwrap().original, expected);

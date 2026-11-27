@@ -1,0 +1,92 @@
+use rhwp::{DocumentCore, model::control::Control, serializer::{serialize_hwp, serialize_hwpx}};
+use rhwp_wrap::{BodyNoteKind, BodyParagraph, DocumentFormat, NewDocument, PageLength, TextPosition, new_document, open_document};
+use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
+
+const BODY: BodyParagraph = BodyParagraph { section: 0, paragraph: 0 };
+const SAME_NOTE: &str = "같은미주";
+
+fn collect_runs(node: &RenderNode, inside_cell: bool, output: &mut Vec<(usize, usize, f64, f64)>) {
+    if !node.visible || node.editor_only { return; }
+    let inside_cell = inside_cell || matches!(node.node_type, RenderNodeType::TableCell(_));
+    if let RenderNodeType::TextRun(run) = &node.node_type {
+        if run.text.contains(SAME_NOTE) {
+            assert!(run.cell_context.is_none(), "a direct owner tag is now available");
+            assert!(run.display_text.is_none());
+            assert!(!inside_cell, "the run has a table-cell ancestor");
+            output.push((run.section_index.unwrap(), run.para_index.unwrap(), node.bbox.x + node.bbox.width / 2.0, node.bbox.y + node.bbox.height / 2.0));
+        }
+    }
+    for child in &node.children {
+        collect_runs(child, inside_cell, output);
+    }
+}
+
+#[test]
+fn n016_direct_cell_endnote_roundtrip_lacks_public_render_owner() {
+    let format_seed = new_document(NewDocument::default()).unwrap().encode(DocumentFormat::Hwp).unwrap();
+    let position = TextPosition { paragraph: BODY, byte: 0 };
+    let mut note_seed = DocumentCore::from_bytes(&format_seed).unwrap();
+    note_seed.insert_text_native(0, 0, 0, "표식").unwrap();
+    note_seed.split_paragraph_native(0, 0, 2, None).unwrap();
+    note_seed.insert_text_native(0, 1, 0, SAME_NOTE).unwrap();
+    let mut authored = open_document(&serialize_hwp(note_seed.document()).unwrap()).unwrap();
+    let address = authored.add_body_note(position, BodyNoteKind::Endnote).unwrap();
+    let note_bytes = authored.encode(DocumentFormat::Hwp).unwrap();
+    let note_seed = DocumentCore::from_bytes(&note_bytes).unwrap();
+    let seed = &note_seed.document().sections[0].paragraphs;
+    let mut note = seed[0].controls[address.control].clone();
+    let Control::Endnote(control) = &mut note else { panic!("endnote fixture") };
+    control.paragraphs = vec![seed[1].clone()];
+
+    for columns in [1, 2] {
+        let mut document = open_document(&format_seed).unwrap();
+        let table = document.insert_table_with_width(position, 1, columns, PageLength(20_000)).unwrap().table;
+        let table_bytes = document.encode(DocumentFormat::Hwp).unwrap();
+        let mut model = DocumentCore::from_bytes(&table_bytes).unwrap().document().clone();
+        let Control::Table(table_control) = &mut model.sections[0].paragraphs[0].controls[table.control]
+        else { panic!("table fixture") };
+        for cell in &mut table_control.cells {
+            let host = &mut cell.paragraphs[0];
+            host.controls.push(note.clone());
+            host.ctrl_data_records.push(None);
+            host.char_count += 8;
+            host.control_mask |= 1 << 0x11;
+            host.has_para_text = true;
+        }
+
+
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let saved = match format {
+                DocumentFormat::Hwp => serialize_hwp(&model).unwrap(),
+                DocumentFormat::Hwpx => serialize_hwpx(&model).unwrap(),
+            };
+            let mut wrapped = open_document(&saved).unwrap();
+            let roundtrip = wrapped.encode(format).unwrap();
+            let core = DocumentCore::from_bytes(&roundtrip).unwrap();
+            let section = &core.document().sections[0];
+            let table = section.paragraphs[0].controls.iter().find_map(|control| {
+                if let Control::Table(table) = control { Some(table) } else { None }
+            }).unwrap();
+            assert_eq!(table.cells.len(), usize::from(columns));
+            for (column, cell) in table.cells.iter().enumerate() {
+                assert_eq!(usize::from(cell.col), column);
+                let [Control::Endnote(note)] = cell.paragraphs[0].controls.as_slice() else { panic!("cell note") };
+                assert_eq!(note.paragraphs.len(), 1);
+                assert_eq!(note.paragraphs[0].text, SAME_NOTE);
+            }
+            let mut runs = Vec::new();
+            for page in 0..core.page_count() {
+                collect_runs(&core.build_page_render_tree(page).unwrap().root, false, &mut runs);
+            }
+            assert_eq!(runs.len(), usize::from(columns), "{format:?}");
+            assert!(runs.iter().all(|&(section_index, paragraph, _, _)| {
+                section_index == 0 && paragraph >= section.paragraphs.len()
+            }));
+            for (_, paragraph, x, y) in runs {
+                let hit: serde_json::Value = serde_json::from_str(&core.hit_test_native(0, x, y).unwrap()).unwrap();
+                assert!(hit.get("cellPath").is_none(), "{format:?}: {hit}");
+                println!("{format:?} columns={columns}, virtual paragraph={paragraph}, generic hit={hit}");
+            }
+        }
+    }
+}

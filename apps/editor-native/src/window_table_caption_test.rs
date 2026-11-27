@@ -3998,17 +3998,17 @@ fn g091_selected_rectangle_outline_is_scoped_to_focused_canvas_and_tab() {
 
 #[test]
 fn g091_drawn_rectangle_story_run_utf16_caret_roundtrip() {
-    exercise_g091_drawn_rectangle_character::<'X', false>("g091_drawn_rectangle_story_run_utf16_caret_roundtrip");
+    exercise_g091_drawn_rectangle_character::<'X', false, true>("g091_drawn_rectangle_story_run_utf16_caret_roundtrip");
 }
 
 #[test]
 fn g091_drawn_rectangle_committed_hangul_wm_char_roundtrip() {
-    exercise_g091_drawn_rectangle_character::<'한', false>("g091_drawn_rectangle_committed_hangul_wm_char_roundtrip");
+    exercise_g091_drawn_rectangle_character::<'한', false, false>("g091_drawn_rectangle_committed_hangul_wm_char_roundtrip");
 }
 
 #[test]
 fn g091_rectangle_typed_utf16_commit_scope_roundtrip() {
-    exercise_g091_drawn_rectangle_character::<'한', true>("g091_rectangle_typed_utf16_commit_scope_roundtrip");
+    exercise_g091_drawn_rectangle_character::<'한', true, false>("g091_rectangle_typed_utf16_commit_scope_roundtrip");
 }
 
 /// Isolated proof for a future Rectangle-owned TSF store. The live TSF store
@@ -4077,7 +4077,7 @@ impl RectangleCommitSnapshot {
     }
 }
 
-fn exercise_g091_drawn_rectangle_character<const INPUT: char, const TYPED: bool>(test: &'static str) {
+fn exercise_g091_drawn_rectangle_character<const INPUT: char, const TYPED: bool, const CHECK_PAGE_BREAK: bool>(test: &'static str) {
     on_caption_desktop(test, || {
         use crate::render::{SelectedTextBoxFrame, rectangle_story_probe};
         use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
@@ -4325,6 +4325,48 @@ fn exercise_g091_drawn_rectangle_character<const INPUT: char, const TYPED: bool>
                 assert_eq!(snapshot.commit(state, hwnd, &profile, &staged), Ok(true));
                 assert_eq!(snapshot.commit(state, hwnd, &profile, &staged), Err(DocumentError::StaleVersion));
             } else {
+                if CHECK_PAGE_BREAK {
+                    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_MENU, VK_RETURN};
+                    let body_snapshot = || {
+                        let preview = state.preview.borrow();
+                        let body = preview.tsf_text_snapshot().unwrap();
+                        assert!(matches!(body.paragraph, jueony_editor_native::DocumentSourceLocation::Body(_)));
+                        (body.paragraph, body.text.to_owned(), body.caret, body.anchor)
+                    };
+                    let body = body_snapshot();
+                    let page_count = state.preview.borrow().page_count().unwrap();
+                    assert!(state.rectangle_caret.get() == Some(current));
+                    assert_eq!(unsafe { GetFocus() }, hwnd);
+
+                    let mut saved = [0; 256];
+                    unsafe { GetKeyboardState(&mut saved).unwrap() };
+                    let mut keys = saved;
+                    keys[VK_CONTROL.0 as usize] = 0x80;
+                    keys[VK_SHIFT.0 as usize] = 0;
+                    keys[VK_MENU.0 as usize] = 0;
+                    unsafe { SetKeyboardState(&keys).unwrap() };
+                    let recognized = page_break_shortcut(VK_RETURN.0);
+                    window.dispatch_message(&MSG {
+                        hwnd, message: WM_KEYDOWN, wParam: WPARAM(VK_RETURN.0.into()),
+                        lParam: LPARAM(1), ..MSG::default()
+                    });
+                    unsafe { SetKeyboardState(&saved).unwrap() };
+                    assert!(recognized, "keyboard state must present Ctrl+Enter");
+
+                    draw_caret(true);
+                    assert!(state.rectangle_caret.get() == Some(current));
+                    assert_eq!(state.active_document_tab(), current.tab);
+                    assert_eq!(body_snapshot(), body);
+                    {
+                        let preview = state.preview.borrow();
+                        assert_eq!(preview.document_version(), current.version);
+                        assert_eq!(preview.page_count().unwrap(), page_count);
+                        let textbox = preview.selected_text_box_for_edit().unwrap();
+                        assert_eq!(textbox.owner(), owner);
+                        assert_eq!(textbox.original, "가😀다");
+                    }
+                    assert_eq!(std::fs::read(&source).unwrap(), fixture);
+                }
                 character(INPUT);
                 character('Y'); // A second character must not fall through after the edit invalidates the mode.
             }
@@ -4351,6 +4393,10 @@ fn exercise_g091_drawn_rectangle_character<const INPUT: char, const TYPED: bool>
             let reopened = editor.open_document(&std::fs::read(output).unwrap()).unwrap();
             assert_eq!(editor.body_object_text(reopened, owner, BodyObjectStory::TextBox, 0), Ok(expected.as_str()));
             assert_eq!(editor.paragraph(reopened, owner.anchor), editor.paragraph(baseline, owner.anchor));
+            if CHECK_PAGE_BREAK {
+                assert_eq!(editor.page_layout(reopened, 0..1).unwrap().total_pages,
+                    editor.page_layout(baseline, 0..1).unwrap().total_pages);
+            }
             let table = editor.page_layout(baseline, 0..1).unwrap().pages[0].table_cells[0].table;
             let caption = editor.body_object_owners(baseline, table.anchor, BodyObjectStory::Caption).unwrap()[0];
             assert_eq!(editor.body_object_text(reopened, caption, BodyObjectStory::Caption, 1),
@@ -4358,6 +4404,12 @@ fn exercise_g091_drawn_rectangle_character<const INPUT: char, const TYPED: bool>
             command(hwnd, MenuCommand::Undo);
             assert_eq!(select_text_box_for_view(&window), owner);
             assert_eq!(state.preview.borrow().selected_text_box_for_edit().unwrap().original, "가😀다");
+            if CHECK_PAGE_BREAK {
+                // The tab had no earlier edits. Only the character may add an Undo step.
+                let restored = state.preview.borrow().document_version();
+                command(hwnd, MenuCommand::Undo);
+                assert_eq!(state.preview.borrow().document_version(), restored);
+            }
             assert_eq!(std::fs::read(source).unwrap(), fixture);
             drop(window);
             crate::profile_directory::MACRO_TEST_PROFILE.set(None);

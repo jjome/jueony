@@ -2409,6 +2409,58 @@ mod tests {
     }
 
     #[test]
+    fn n013_saved_terminal_style_proof_rejects_spacing_color_and_next_changes() {
+        let mut seed = crate::new_document(NewDocument::default()).unwrap();
+        let id = seed.create_paragraph_style(0, "합성 기관 문단").unwrap();
+        let other = seed.create_paragraph_style(0, "합성 다음 문단").unwrap();
+        for format in FORMATS {
+            let bytes = seed.encode(format).unwrap();
+            let target = crate::open_document(&bytes).unwrap();
+            let same = crate::open_document(&bytes).unwrap();
+            let before = target.encode(format).unwrap();
+            assert_eq!(target.inner.resolve_imported_next_style(&same.inner, id), Ok(id), "{format:?}");
+            for case in ["spacing", "color", "next"] {
+                let mut variant = crate::open_document(&bytes).unwrap();
+                let info = &mut variant.inner.core.document_mut().doc_info;
+                let declaration = &mut info.styles[usize::from(id)];
+                declaration.raw_data = None;
+                if case == "next" {
+                    declaration.next_style_id = other;
+                } else {
+                    let mut shape = info.char_shapes[usize::from(declaration.char_shape_id)].clone();
+                    shape.raw_data = None;
+                    if case == "spacing" {
+                        shape.spacings[0] = if shape.spacings[0] == 0 { 3 } else { 0 };
+                    } else {
+                        shape.text_color ^= 0x000100;
+                    }
+                    declaration.char_shape_id = u16::try_from(info.char_shapes.len()).unwrap();
+                    info.char_shapes.push(shape);
+                }
+                info.raw_stream_dirty = true;
+                let variant_bytes = variant.encode(format).unwrap();
+                let variant = crate::open_document(&variant_bytes).unwrap();
+                let expected = target.inner.paragraph_style_basics(id).unwrap();
+                assert_eq!(variant.inner.paragraph_style_basics(id), Ok(expected), "{format:?} {case}");
+                assert_eq!(target.inner.resolve_imported_next_style(&variant.inner, id),
+                    Err(EditDocumentError::UnsupportedContent), "{format:?} {case}");
+                let original = &target.inner.core.document().doc_info;
+                let changed = &variant.inner.core.document().doc_info;
+                let original_style = &original.styles[usize::from(id)];
+                let changed_style = &changed.styles[usize::from(id)];
+                let old_shape = &original.char_shapes[usize::from(original_style.char_shape_id)];
+                let new_shape = &changed.char_shapes[usize::from(changed_style.char_shape_id)];
+                match case {
+                    "spacing" => assert_ne!(new_shape.spacings, old_shape.spacings, "{format:?}"),
+                    "color" => assert_ne!(new_shape.text_color, old_shape.text_color, "{format:?}"),
+                    _ => assert_eq!(changed_style.next_style_id, other, "{format:?}"),
+                }
+            }
+            assert_eq!(target.encode(format).unwrap(), before, "{format:?}");
+        }
+    }
+
+    #[test]
     fn n011_import_maps_unique_terminal_next_style_from_hwp() {
         let mut seed = crate::new_document(NewDocument::default()).unwrap();
         let a = seed.create_paragraph_style(0, "합성 A").unwrap();

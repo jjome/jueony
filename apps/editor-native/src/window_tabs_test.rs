@@ -3200,7 +3200,27 @@ fn native_page_break_updates_caret_and_round_trips_both_formats() {
             assert!(edit_menu_enabled(hwnd, MenuCommand::InsertPageBreak));
             shortcut(state, hwnd, VK_RIGHT.0, false, false);
             assert!(edit_menu_enabled(hwnd, MenuCommand::InsertPageBreak));
-            command(hwnd, MenuCommand::InsertPageBreak);
+            use windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN;
+            let press_break = || {
+                let mut saved = [0; 256];
+                unsafe { GetKeyboardState(&mut saved).unwrap() };
+                let mut keys = saved;
+                keys[VK_CONTROL.0 as usize] = 0x80;
+                unsafe { SetKeyboardState(&keys).unwrap() };
+                window.dispatch_message(&MSG {
+                    hwnd, message: WM_KEYDOWN, wParam: WPARAM(VK_RETURN.0.into()),
+                    lParam: LPARAM(1), ..MSG::default()
+                });
+                unsafe { SetKeyboardState(&saved).unwrap() };
+            };
+            let before = state.preview.borrow().text_snapshot().unwrap().version;
+            let service = state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
+            assert!(service.start().unwrap());
+            press_break();
+            assert_eq!(state.preview.borrow().text_snapshot().unwrap().version, before);
+            service.end().unwrap();
+            state.tsf_update(hwnd);
+            press_break();
             let page_and_caret = || {
                 let preview = state.preview.borrow();
                 (preview.page().unwrap().index, preview.text_snapshot().unwrap().caret)
@@ -3318,6 +3338,11 @@ fn native_table_span_menus_edit_one_history_step_and_reopen_both_formats() {
             assert!(edit_menu_enabled(hwnd, MenuCommand::MarkMergeStart));
             assert!(!edit_menu_enabled(hwnd, MenuCommand::SplitTableCell));
             assert!(!edit_menu_enabled(hwnd, MenuCommand::InsertPageBreak));
+            let cell_revision = revision();
+            shortcut(state, hwnd, windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN.0, true, false);
+            assert_eq!(revision(), cell_revision);
+            assert_eq!(structure(), (4, 0));
+            assert_eq!(std::fs::read(&input).unwrap(), original);
             command(hwnd, MenuCommand::MarkMergeStart);
             assert!(!edit_menu_enabled(hwnd, MenuCommand::MergeTableCells));
             click_table_cell(&window, 0, 0, false);

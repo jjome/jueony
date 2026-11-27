@@ -569,7 +569,8 @@ impl Window {
             return;
         }
         if message.hwnd == self.hwnd
-            && (window_special_input::special_character(message.message, message.wParam).is_some()
+            && ((message.message == WM_KEYDOWN && page_break_shortcut(message.wParam.0 as u16))
+                || window_special_input::special_character(message.message, message.wParam).is_some()
                 || window_body_style::default_style_shortcut(message.message, message.wParam).is_some()
                 || window_paragraph_measure::measure_shortcut(message.message, message.wParam).is_some()
                 || window_body_size::body_size_shortcut(message.message, message.wParam).is_some()
@@ -590,6 +591,11 @@ impl Window {
             DispatchMessageW(message);
         }
     }
+}
+
+fn page_break_shortcut(key: u16) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_MENU, VK_RETURN};
+    key == VK_RETURN.0 && pressed(VK_CONTROL.0) && !pressed(VK_SHIFT.0) && !pressed(VK_MENU.0)
 }
 
 fn body_selection_edge_key(key: u16, shift: bool) -> Option<bool> {
@@ -4326,6 +4332,12 @@ impl WindowState {
         let key = input.0 as u16;
         let control = pressed(VK_CONTROL.0);
         let shift = pressed(VK_SHIFT.0);
+        if page_break_shortcut(key) {
+            if state.0 & PREVIOUS_KEY_STATE == 0 {
+                self.insert_page_break(hwnd);
+            }
+            return true;
+        }
         if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F6.0 && control && shift {
             if state.0 & PREVIOUS_KEY_STATE == 0 {
                 self.toggle_document_focus(hwnd);

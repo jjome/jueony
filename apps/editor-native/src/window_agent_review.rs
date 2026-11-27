@@ -84,7 +84,7 @@ impl WindowState {
             let selection = self.preview.borrow().table_fill_selection(1)
                 .ok_or("날짜 기준 셀에서 한 행이나 열의 셀을 선택하세요.")?;
             let Some(input) = crate::story_dialog::edit_single_line(
-                hwnd, "AI 표 날짜 채우기 간격", "1 = 하루, 2 = 1년. 간격과 날짜는 전송되지 않습니다.", "1",
+                hwnd, "AI 표 날짜 채우기 간격", "1 = 하루, 2 = 1년, 3 = 한 주. 간격과 날짜는 전송되지 않습니다.", "1",
             ).map_err(|error| error.to_string())? else { return Ok(None); };
             if tab != self.active_document_tab() || self.month_fill_workspace().as_ref() != Some(&workspace)
                 || self.preview.borrow().table_fill_selection(1) != Some(selection)
@@ -94,7 +94,8 @@ impl WindowState {
             match input.trim() {
                 "1" => TableDateStep::Days(1),
                 "2" => TableDateStep::Years(1),
-                _ => return Err("하루는 1, 1년은 2를 입력하세요.".into()),
+                "3" => TableDateStep::Days(7),
+                _ => return Err("하루는 1, 1년은 2, 한 주는 3을 입력하세요.".into()),
             }
         };
         self.preview.borrow().capture_agent_month_fill(tab.map(|id| id.get()), workspace, step)

@@ -27,6 +27,7 @@ impl MonthFillTarget {
             let seed = self.proposal.selection.first;
             let interval = match self.proposal.kind {
                 TableFillKind::Dates(TableDateStep::Days(1)) => "하루",
+                TableFillKind::Dates(TableDateStep::Days(7)) => "한 주",
                 TableFillKind::Dates(TableDateStep::Years(1)) => "1년",
                 _ => "한 달",
             };
@@ -50,7 +51,7 @@ impl Preview {
     pub(crate) fn capture_agent_month_fill(
         &self, tab: Option<u64>, workspace: RepeatedRowWorkspace, step: TableDateStep,
     ) -> Result<MonthFillTarget, AgentEditError> {
-        if !matches!(step, TableDateStep::Days(1) | TableDateStep::Months(1) | TableDateStep::Years(1)) {
+        if !matches!(step, TableDateStep::Days(1 | 7) | TableDateStep::Months(1) | TableDateStep::Years(1)) {
             return Err(AgentEditError::InvalidRange);
         }
         let kind = TableFillKind::Dates(step);

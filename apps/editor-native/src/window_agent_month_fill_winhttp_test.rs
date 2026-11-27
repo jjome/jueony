@@ -97,13 +97,13 @@ fn verify_native_date_fill<const INTERVAL: bool>() {
             for scenario in ["invalid", "overflow", "rectangle", "protected", "readonly", "deny-send", "decline", "forged", "duplicate",
                 "late-selection", "late-tab", "late-source", "send-workspace", "result-workspace",
                 "late-workspace", "late-revision", "late-protection", "late-lock", "late-tsf-pending", "apply",
-                "day-reverse", "year", "year-reverse", "cancel-input", "invalid-input",
+                "day-reverse", "year", "year-reverse", "week-reverse", "week-overflow", "week-protected", "cancel-input", "invalid-input",
                 "dotted-month-reverse", "dotted-invalid-leap", "korean-month-reverse", "weekday-month-reverse"]
             {
-                let extra = matches!(scenario, "day-reverse" | "year" | "year-reverse" | "cancel-input" | "invalid-input");
+                let extra = matches!(scenario, "day-reverse" | "year" | "year-reverse" | "week-reverse" | "week-overflow" | "week-protected" | "cancel-input" | "invalid-input");
                 if extra && !interval { continue; }
                 if interval && matches!(scenario, "dotted-month-reverse" | "dotted-invalid-leap" | "korean-month-reverse" | "weekday-month-reverse") { continue; }
-                let reverse = matches!(scenario, "day-reverse" | "year-reverse" | "dotted-month-reverse" | "korean-month-reverse" | "weekday-month-reverse");
+                let reverse = matches!(scenario, "day-reverse" | "year-reverse" | "week-reverse" | "dotted-month-reverse" | "korean-month-reverse" | "weekday-month-reverse");
                 let anchor = if reverse { 2 } else { 0 };
                 let end = if reverse { 0 } else { 2 };
                 let apply = reverse || matches!(scenario, "apply" | "year");
@@ -113,6 +113,9 @@ fn verify_native_date_fill<const INTERVAL: bool>() {
                     (true, "day-reverse") => (1, "2024-02-28", "2024-02-29", "2024-03-01", "하루"),
                     (true, "year") => (2, "2024.02.29", "2025.02.28", "2026.02.28", "1년"),
                     (true, "year-reverse") => (2, "2024-02-29", "2025-02-28", "2026-02-28", "1년"),
+                    (true, "week-reverse") => (3, "2024년 02월 22일 (목)", "2024년 02월 29일 (목)", "2024년 03월 07일 (목)", "한 주"),
+                    (true, "week-overflow") => (3, "9999-12-25", "", "", "한 주"),
+                    (true, "week-protected") => (3, "2024-02-22", "", "", "한 주"),
                     (true, "cancel-input") => (-1, "2024.02.28", "", "", "하루"),
                     (true, "invalid-input") => (0, "2024.02.28", "", "", "하루"),
                     (true, _) => (1, "2024.02.28", "2024.02.29", "2024.03.01", "하루"),
@@ -147,7 +150,8 @@ fn verify_native_date_fill<const INTERVAL: bool>() {
                         version, range: CellTextRange { paragraph: address, bytes: 0..0 }, replacement,
                     }).unwrap().version;
                 }
-                if scenario == "protected" {
+                let protected = matches!(scenario, "protected" | "week-protected");
+                if protected {
                     let xml = seed.encode_document(version, DocumentFormat::Hwpx).unwrap();
                     version = seed.open_document(&protect_last_destination(&xml)).unwrap();
                 }
@@ -158,7 +162,7 @@ fn verify_native_date_fill<const INTERVAL: bool>() {
                 select(scenario == "rectangle", reverse);
                 let current = || state.preview.borrow().page_with_version().unwrap().0;
                 let before = current();
-                if matches!(scenario, "invalid" | "dotted-invalid-leap" | "overflow" | "rectangle" | "protected" | "readonly" | "deny-send" | "send-workspace" | "cancel-input" | "invalid-input") {
+                if protected || matches!(scenario, "invalid" | "dotted-invalid-leap" | "overflow" | "week-overflow" | "rectangle" | "readonly" | "deny-send" | "send-workspace" | "cancel-input" | "invalid-input") {
                     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
                     listener.set_nonblocking(true).unwrap();
                     OPENAI_WIRE.set(Some(listener.local_addr().unwrap().port()));
@@ -289,7 +293,7 @@ fn verify_native_date_fill<const INTERVAL: bool>() {
                 let has = |text: &str| {
                     let preview = state.preview.borrow();
                     let runs = &preview.page().unwrap().text;
-                    if matches!(scenario, "korean-month-reverse" | "weekday-month-reverse") && text.contains("년 ") {
+                    if matches!(scenario, "korean-month-reverse" | "weekday-month-reverse" | "week-reverse") && text.contains("년 ") {
                         return runs.iter().map(|run| run.text.as_str()).collect::<String>().contains(text);
                     }
                     runs.iter().any(|run| run.text == text)

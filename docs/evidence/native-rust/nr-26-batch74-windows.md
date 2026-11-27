@@ -1,5 +1,7 @@
 # NR-26 74차 Windows 실행 근거
 
+실행 소스와 대조하여 로컬 `main`에 HWPX 개요 가져오기 `ddf8d540c`, 늦은 읽기 취소 시험 `c337d1c7c`, 보호된 누름틀 선택 제외 `912250dd3`를 반영했다. N029 상세 비교의 굵기 이벤트 단언은 통과했다. 요약은 CRLF로 반환되며 최종 단언의 기대 문자열은 LF였다. 해당 후보는 같은 시험의 재실행까지 보류한다. 작업 저장소 `build/nr26/preserved-batch74-verification`에 검증 파일 107개를 지문 대조 후 보관했다.
+
 기준 `9f345a7db7af593992f5539130c0ee1b42105fc1`, 실행 동결 `c029678b1aa99ac924493160227b2e6efb8102ec`, 트리 `ac7a5c7ff26bf9d38fd4f1b0a60bbce346ccd439`, 아카이브 SHA-256 `AAC71C54E926E48738CD25CA7BA3AE491BD77793706E50DE4EC406674B067F2A`. 이전 c37a 준비본은 별도 보존했다. 공식 257 `ccf528d99a449241`, Windows GNU release locked offline jobs 1. 73차 캐시는 독립 사본을 사용했다. 격리·일반 전체 타입, 공식 래퍼, 격리 앱 단일 링크와 일반 앱, 상위 OS runner 모두 exit 0이었다. 소스는 변경하지 않았다.
 
 | 개별 exact 부모 | 통과 | 실패 |

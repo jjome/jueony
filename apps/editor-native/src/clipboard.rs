@@ -1,5 +1,6 @@
 use std::ptr::NonNull;
-use rhwp_wrap::{PlainRectangleFragment, PlainTableFragment};
+use jueony_editor_native::PlainTableFragment;
+use rhwp_wrap::PlainRectangleFragment;
 
 use windows::core::w;
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND};

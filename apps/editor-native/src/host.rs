@@ -892,14 +892,14 @@ impl Host {
     }
 
     pub(crate) fn extract_plain_table_fragment(&self, version: DocumentVersion, table: TableAddress)
-        -> Result<rhwp_wrap::PlainTableFragment, DocumentError>
+        -> Result<crate::PlainTableFragment, DocumentError>
     {
         self.editing.extract_plain_table_fragment(self.current_document(version)?, table)
     }
 
     #[cfg(windows)]
     pub(crate) fn prepare_plain_table_cut(&self, version: DocumentVersion, table: TableAddress)
-        -> Result<rhwp_wrap::PlainTableFragment, DocumentError>
+        -> Result<crate::PlainTableFragment, DocumentError>
     {
         self.check_document_edit_policy(version)?;
         self.editing.prepare_plain_table_cut(self.current_document(version)?, table)
@@ -907,14 +907,14 @@ impl Host {
 
     #[cfg(windows)]
     pub(crate) fn remove_plain_table_for_cut(&mut self, version: DocumentVersion, table: TableAddress,
-        fragment: &rhwp_wrap::PlainTableFragment,
+        fragment: &crate::PlainTableFragment,
     ) -> Result<EditReceipt, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.remove_plain_table_for_cut(doc, version, table, fragment)
     }
 
     pub(crate) fn insert_plain_table_fragment(&mut self, version: DocumentVersion,
-        at: TextPosition, fragment: &rhwp_wrap::PlainTableFragment,
+        at: TextPosition, fragment: &crate::PlainTableFragment,
     ) -> Result<EditReceipt, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.insert_plain_table_fragment(doc, version, at, fragment)

@@ -683,24 +683,24 @@ pub(crate) trait DocumentEngine {
     }
 
     fn extract_plain_table_fragment(&self, _: &Self::Document, _: TableAddress)
-        -> Result<rhwp_wrap::PlainTableFragment, DocumentError>
+        -> Result<crate::PlainTableFragment, DocumentError>
     {
         Err(DocumentError::Unsupported)
     }
 
     fn prepare_plain_table_cut(&self, _: &Self::Document, _: TableAddress)
-        -> Result<rhwp_wrap::PlainTableFragment, DocumentError>
+        -> Result<crate::PlainTableFragment, DocumentError>
     {
         Err(DocumentError::Unsupported)
     }
 
-    fn remove_plain_table_for_cut(&self, _: &mut Self::Document, _: TableAddress, _: &rhwp_wrap::PlainTableFragment)
+    fn remove_plain_table_for_cut(&self, _: &mut Self::Document, _: TableAddress, _: &crate::PlainTableFragment)
         -> Result<TextPosition, DocumentError>
     {
         Err(DocumentError::Unsupported)
     }
 
-    fn insert_plain_table_fragment(&self, _: &mut Self::Document, _: TextPosition, _: &rhwp_wrap::PlainTableFragment)
+    fn insert_plain_table_fragment(&self, _: &mut Self::Document, _: TextPosition, _: &crate::PlainTableFragment)
         -> Result<(), DocumentError>
     {
         Err(DocumentError::Unsupported)

@@ -5989,7 +5989,7 @@ fn g114_whole_table_clipboard_roundtrip_with_one_undo() {
         fn read(&mut self) -> std::result::Result<Option<String>, ClipboardError> { unreachable!() }
         fn write(&mut self, _: &str) -> std::result::Result<(), ClipboardError> { unreachable!() }
 
-        fn write_table_fragment(&mut self, _: &rhwp_wrap::PlainTableFragment) -> std::result::Result<(), ClipboardError> {
+        fn write_table_fragment(&mut self, _: &jueony_editor_native::PlainTableFragment) -> std::result::Result<(), ClipboardError> {
             self.0.set(true);
             Ok(())
         }
@@ -6006,7 +6006,7 @@ fn g114_whole_table_clipboard_roundtrip_with_one_undo() {
         fn read(&mut self) -> std::result::Result<Option<String>, ClipboardError> { unreachable!() }
         fn write(&mut self, _: &str) -> std::result::Result<(), ClipboardError> { unreachable!() }
 
-        fn write_table_fragment(&mut self, _: &rhwp_wrap::PlainTableFragment) -> std::result::Result<(), ClipboardError> {
+        fn write_table_fragment(&mut self, _: &jueony_editor_native::PlainTableFragment) -> std::result::Result<(), ClipboardError> {
             self.published = true;
             std::fs::rename(self.path, self.backup).unwrap();
             std::fs::write(self.path, self.replacement).unwrap();

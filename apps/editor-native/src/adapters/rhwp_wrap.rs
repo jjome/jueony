@@ -19,6 +19,30 @@ use std::ops::Range;
 
 pub(crate) struct RhwpWrap;
 
+/// A bounded, same-format editable table fragment.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PlainTableFragment(rhwp_wrap::PlainTableFragment);
+
+impl std::fmt::Debug for PlainTableFragment {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("PlainTableFragment").finish_non_exhaustive()
+    }
+}
+
+impl PlainTableFragment {
+    pub const MAX_WIRE_BYTES: usize = rhwp_wrap::PlainTableFragment::MAX_WIRE_BYTES;
+
+    /// Encode the bounded clipboard packet.
+    pub fn encode_clipboard(&self) -> Result<Vec<u8>, DocumentError> {
+        self.0.encode_clipboard().map_err(edit_error)
+    }
+
+    /// Read a clipboard candidate. Insertion still verifies the sealed fragment.
+    pub fn decode_clipboard(bytes: &[u8]) -> Result<Self, DocumentError> {
+        rhwp_wrap::PlainTableFragment::decode_clipboard(bytes).map(Self).map_err(edit_error)
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct PageHideTarget(rhwp_wrap::PageHideTarget);
 
@@ -1959,28 +1983,28 @@ impl DocumentEngine for RhwpWrap {
     }
 
     fn extract_plain_table_fragment(&self, document: &Document, table: TableAddress)
-        -> Result<rhwp_wrap::PlainTableFragment, DocumentError>
+        -> Result<PlainTableFragment, DocumentError>
     {
-        document.extract_plain_table_fragment(engine_table(table)).map_err(edit_error)
+        document.extract_plain_table_fragment(engine_table(table)).map(PlainTableFragment).map_err(edit_error)
     }
 
     fn prepare_plain_table_cut(&self, document: &Document, table: TableAddress)
-        -> Result<rhwp_wrap::PlainTableFragment, DocumentError>
+        -> Result<PlainTableFragment, DocumentError>
     {
-        document.prepare_plain_table_cut(engine_table(table)).map_err(edit_error)
+        document.prepare_plain_table_cut(engine_table(table)).map(PlainTableFragment).map_err(edit_error)
     }
 
-    fn remove_plain_table_for_cut(&self, document: &mut Document, table: TableAddress, fragment: &rhwp_wrap::PlainTableFragment)
+    fn remove_plain_table_for_cut(&self, document: &mut Document, table: TableAddress, fragment: &PlainTableFragment)
         -> Result<TextPosition, DocumentError>
     {
-        let at = document.remove_plain_table_for_cut(engine_table(table), fragment).map_err(edit_error)?;
+        let at = document.remove_plain_table_for_cut(engine_table(table), &fragment.0).map_err(edit_error)?;
         Ok(TextPosition { paragraph: table.anchor, byte: at.byte })
     }
 
-    fn insert_plain_table_fragment(&self, document: &mut Document, at: TextPosition, fragment: &rhwp_wrap::PlainTableFragment)
+    fn insert_plain_table_fragment(&self, document: &mut Document, at: TextPosition, fragment: &PlainTableFragment)
         -> Result<(), DocumentError>
     {
-        document.insert_plain_table_fragment(engine_position(at), fragment).map(|_| ()).map_err(edit_error)
+        document.insert_plain_table_fragment(engine_position(at), &fragment.0).map(|_| ()).map_err(edit_error)
     }
 
     fn insert_table_with_width(

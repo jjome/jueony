@@ -779,6 +779,94 @@ mod tests {
     }
 
     #[test]
+    fn n006_original_read_and_approval_stay_stale_after_one_undo_in_both_formats() {
+        use jueony_editor_native::{DocumentFormat, open};
+
+        let folder = tempfile::tempdir().unwrap();
+        let mut reader = open();
+        let seed = reader.open_document(&equal_words_in_nested_tables(false)).unwrap();
+        let workspace = serde_json::from_str("1").unwrap();
+        let thread = serde_json::from_str("1").unwrap();
+        for (format, ext) in [(DocumentFormat::Hwpx, "hwpx"), (DocumentFormat::Hwp, "hwp")] {
+            let input = folder.path().join(format!("twins.{ext}"));
+            let bytes = reader.encode_document(seed, format).unwrap();
+            std::fs::write(&input, &bytes).unwrap();
+            let mut preview = Preview::new().unwrap();
+            preview.open_file(input.clone()).unwrap();
+            let original = preview.version;
+            let initial = preview.editor.page_layout(original, 0..1).unwrap();
+            let mut marks: Vec<_> = preview.page().unwrap().text.iter()
+                .filter(|run| run.text == "왼쪽").map(|run| run.bounds).collect();
+            marks.sort_by(|left, right| left.x.total_cmp(&right.x));
+            let [first, second] = marks.as_slice() else { panic!("{format:?}: expected two identical words") };
+            let point = |preview: &mut Preview, mark: &jueony_editor_native::PageRect| {
+                assert!(preview.begin_text_drag(mark.x + mark.width / 2.0, mark.y + mark.height / 2.0).is_some());
+            };
+            let original_bytes = preview.editor.encode_document(original, format).unwrap();
+            point(&mut preview, second);
+            let target = preview.capture_nested_table_read(workspace, thread).unwrap();
+            let address = target.address.clone();
+            let mut protected = address.clone();
+            protected.path[1].row = 1;
+            assert_eq!(preview.editor.nested_cell_text(original, &protected), Err(DocumentError::Unsupported));
+            let request = |preview: &Preview| {
+                let target = preview.capture_nested_table_read(workspace, thread).unwrap();
+                preview.review_nested_word(target, workspace, thread, "가쪽").unwrap()
+            };
+            let original_read = preview.capture_nested_table_read(workspace, thread).unwrap();
+            assert_eq!(preview.read_nested_table_target(&original_read, workspace, thread), Ok("왼쪽"));
+            let old_approval = request(&preview).respond(true).unwrap();
+            point(&mut preview, first);
+            let neighbor = preview.capture_nested_table_read(workspace, thread).unwrap().address;
+            assert_eq!(address.anchor, neighbor.anchor);
+            assert_ne!(address.path[0], neighbor.path[0]);
+            assert_eq!(address.path[1], neighbor.path[1]);
+            point(&mut preview, second);
+            let approved = request(&preview).respond(true).unwrap();
+            preview.apply_nested_word(approved, workspace, thread).unwrap();
+            assert_eq!(preview.version.revision, original.revision + 1);
+            let copy = folder.path().join(format!("approved.{ext}"));
+            preview.save_new_file(copy.clone()).unwrap();
+            let reopened = reader.open_file(copy).unwrap();
+            assert_eq!(reader.nested_cell_text(reopened, &address), Ok("가쪽"));
+            assert_eq!(reader.nested_cell_text(reopened, &neighbor), Ok("왼쪽"));
+            assert_eq!(reader.nested_cell_text(reopened, &protected), Err(DocumentError::Unsupported));
+            assert!(reader.page_layout(reopened, 0..1).unwrap().pages[0].text.iter().any(|run| run.text == "보호기준"));
+            let before = preview.editor.page_layout(preview.version, 0..1).unwrap();
+            let after = reader.page_layout(reopened, 0..1).unwrap();
+            let content = |page: &jueony_editor_native::DocumentPage| {
+                let mut words = page.text.iter().map(|run| run.text.clone()).collect::<Vec<_>>();
+                words.sort();
+                let cells = page.table_cells.iter().map(|cell| (cell.table, cell.row, cell.column))
+                    .collect::<Vec<_>>();
+                (words, cells)
+            };
+            let (mut expected_words, expected_cells) = content(&initial.pages[0]);
+            let word = expected_words.iter_mut().find(|word| word.as_str() == "왼쪽").unwrap();
+            *word = "가쪽".to_owned();
+            expected_words.sort();
+            let expected = (expected_words, expected_cells);
+            assert_eq!(content(&before.pages[0]), expected);
+            assert_eq!(content(&after.pages[0]), expected);
+            let restored = preview.version.revision + 1;
+            preview.restore_history(false);
+            let undone = preview.version;
+            assert_eq!(undone.revision, restored);
+            assert_eq!(preview.editor.encode_document(undone, format).unwrap(), original_bytes);
+            point(&mut preview, second);
+            let current = preview.capture_nested_table_read(workspace, thread).unwrap();
+            assert_eq!(current.address, address);
+            assert_eq!(preview.read_nested_table_target(&current, workspace, thread), Ok("왼쪽"));
+            assert_eq!(preview.read_nested_table_target(&original_read, workspace, thread), Err(DocumentError::StaleVersion));
+            assert_eq!(preview.apply_nested_word(old_approval, workspace, thread), Err(DocumentError::StaleVersion));
+            assert_eq!(preview.version, undone);
+            assert_eq!(preview.editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+            assert_eq!(preview.editor.encode_document(undone, format).unwrap(), original_bytes);
+            assert_eq!(std::fs::read(input).unwrap(), bytes);
+        }
+    }
+
+    #[test]
     fn n006_approved_word_preserves_exact_parent_path_in_both_formats() {
         use jueony_editor_native::{DocumentFormat, open};
         let fixture = include_bytes!("../../tests/fixtures/g132-nested-span.hwpx");

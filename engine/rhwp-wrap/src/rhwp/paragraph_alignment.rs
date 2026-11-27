@@ -1230,14 +1230,27 @@ impl EngineDocument {
         }
         match para.head_type {
             HeadType::None => {}
-            HeadType::Outline if self.opened_format == Some(crate::DocumentFormat::Hwp)
-                && source.opened_format == Some(crate::DocumentFormat::Hwp) && para.para_level <= 6 =>
+            HeadType::Outline if self.opened_format.is_some()
+                && self.opened_format == source.opened_format && para.para_level <= 6 =>
             {
                 let (source_id, from) = section_outline_definition(&source.core)?;
                 let (target_id, to) = section_outline_definition(&self.core)?;
                 certify_section_outline(&source.core, source_id)?;
                 certify_section_outline(&self.core, target_id)?;
-                if !same_outline_definition(from, to) {
+                // For HWPX the catalog above compares the full raw XML with
+                // the native fallback, including the repeated heads 8–10.
+                let supported_raw = if self.opened_format == Some(crate::DocumentFormat::Hwpx) {
+                    from.raw_para_heads.as_ref().is_some_and(|xml| xml.matches("<hh:paraHead ").count() == 10)
+                        && from.raw_para_heads_namespaces.as_ref().is_some_and(|bindings| {
+                            bindings.iter().any(|(prefix, uri)| {
+                                prefix == "hh" && uri == "http://www.hancom.co.kr/hwpml/2011/head"
+                            })
+                        })
+                } else {
+                    from.raw_para_heads.as_ref().is_none_or(|xml| xml.matches("<hh:paraHead ").count() == 7)
+                };
+                if !supported_raw || !same_outline_definition(from, to)
+                {
                     return Err(EditDocumentError::UnsupportedContent);
                 }
             }
@@ -1813,7 +1826,6 @@ fn section_outline_definition(core: &DocumentCore) -> Result<(u16, &Numbering), 
         || head.attr & !0x1ff != 0 || head.attr & 3 == 3 || head.number_format > 14)
         || definition.level_formats.iter().any(|format| format.is_empty()
             || format.chars().count() > 500 || format.chars().any(char::is_control))
-        || definition.raw_para_heads.as_ref().is_some_and(|xml| xml.matches("<hh:paraHead ").count() != 7)
     {
         return Err(unsupported);
     }
@@ -2827,20 +2839,36 @@ mod tests {
                 assert_eq!(xml_heads, Some(10), "the writer stores all ten XML heads");
                 assert_eq!(entry["id"].as_u64(), Some(u64::from(numbering)));
                 assert_eq!(entry["startNumbers"], serde_json::json!([1, 1, 1, 1, 1, 1, 23]));
+                let bindings = definition.raw_para_heads_namespaces.as_ref().expect("HWPX numbering owner");
+                assert!(bindings.len() > 1, "the writer declares inherited header namespaces");
+                assert!(bindings.iter().any(|(prefix, uri)| {
+                    prefix == "hh" && uri == "http://www.hancom.co.kr/hwpml/2011/head"
+                }));
+                let mut extended = EngineDocument::open(&bytes).unwrap();
+                let raw = &mut extended.core.document_mut().doc_info.numberings[usize::from(numbering - 1)]
+                    .raw_para_heads;
+                let xml = raw.as_deref().unwrap();
+                let changed = xml.replacen("start=\"23\" level=\"8\"", "start=\"31\" level=\"8\"", 1);
+                assert_ne!(changed, xml);
+                *raw = Some(changed);
+                let edited_bytes = extended.encode(format).unwrap();
+                let source = EngineDocument::open(&edited_bytes).unwrap();
+                let mut target = EngineDocument::open(&edited_bytes).unwrap();
+                let extended_outline = &source.core.document().doc_info.numberings[usize::from(numbering - 1)];
+                assert_eq!(certify_section_outline(&source.core, numbering), Err(EditDocumentError::UnsupportedContent));
                 let source_before = source.encode(format).unwrap();
                 let target_before = target.encode(format).unwrap();
                 assert_eq!(
                     target.import_paragraph_style(&source, style, "가져온 개요"),
                     Err(EditDocumentError::UnsupportedContent),
-                    "the stored extra HWPX levels remain outside the verified import contract",
+                    "identical definitions with a distinct eighth level must still be rejected",
                 );
                 assert!(source.encode(format).unwrap() == source_before);
                 assert!(target.encode(format).unwrap() == target_before);
                 let reopened = EngineDocument::open(&target_before).unwrap();
                 assert_saved_section_owner(&reopened.core.document().sections[0], format, numbering);
                 let saved = &reopened.core.document().doc_info.numberings[usize::from(numbering - 1)];
-                assert!(same_outline_definition(definition, saved), "preserve all stored HWPX heads");
-                return;
+                assert!(same_outline_definition(extended_outline, saved), "preserve all stored HWPX heads");
             }
             let (source_id, source_outline) = section_outline_definition(&source.core).unwrap_or_else(|error| {
                 panic!("{format:?}: source section proof failed: {error:?}; XML heads {xml_heads:?}; catalog {entry}");
@@ -2850,11 +2878,22 @@ mod tests {
                 "{format:?}: engine catalog rejected source {entry}; XML heads {xml_heads:?}");
             assert_eq!(certify_section_outline(&target.core, target_id), Ok(()), "{format:?}: target catalog");
             assert!(same_outline_definition(source_outline, target_outline), "{format:?}: source/target definition");
+            eprintln!("{format:?}: outline definition and full namespace ownership match");
             assert!(matching_border(source_info, target_info, shape.border_fill_id, false), "{format:?}: paragraph border");
-            assert!(source_info.tab_defs.get(usize::from(shape.tab_def_id)).is_some(), "{format:?}: source tab");
+            let tab = source_info.tab_defs.get(usize::from(shape.tab_def_id)).expect("source tab");
+            let mapped_tab = existing_shape(&target_info.tab_defs, tab, |tab| tab.raw_data = None)
+                .unwrap_or_else(|error| panic!("{format:?}: target tab mapping: {error:?}"));
+            eprintln!("{format:?}: tab mapping {} -> {mapped_tab}", shape.tab_def_id);
+            let mut mapped_shape = shape.clone();
+            mapped_shape.tab_def_id = mapped_tab;
+            let mapped_para = existing_shape(&target_info.para_shapes, &mapped_shape, |shape| shape.raw_data = None)
+                .unwrap_or_else(|error| panic!("{format:?}: target paragraph shape after tab mapping: {error:?}"));
+            eprintln!("{format:?}: paragraph shape mapping {source_para} -> {mapped_para}");
             assert!(imported_character_shape(source_info, target_info, source_chars, false).is_ok(),
                 "{format:?}: style character shape");
-            assert!(target.imported_style_shapes(&source, style).is_ok(), "{format:?}: existing paragraph shape mapping");
+            let (actual_para, _) = target.imported_style_shapes(&source, style)
+                .unwrap_or_else(|error| panic!("{format:?}: complete import resource check: {error:?}"));
+            assert_eq!(actual_para, mapped_para);
             let section_before = section_model_digest(&target.core.document().sections[0]);
             let before = target.encode(format).unwrap();
             assert_eq!(target.import_paragraph_style(&source, style, "합성 일곱 수준"),

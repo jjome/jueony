@@ -777,7 +777,7 @@ fn exercise_password_copy_menu(format: jueony_editor_native::DocumentFormat) {
 #[test]
 fn native_current_file_session_preserves_failed_saves_and_rebinds_both_formats() {
     use crate::file_dialog::modal_test::FORM_SAVE_REQUEST;
-    use jueony_editor_native::{FileError, Paragraph};
+    use jueony_editor_native::{DraftRecovery, FileError, Paragraph};
     use jueony_editor_native::view_preferences::ZoomPercent;
     use jueony_editor_native::workspaces::{WorkspaceChange, WorkspaceCommand};
     use sha2::{Digest, Sha256};
@@ -810,6 +810,7 @@ fn native_current_file_session_preserves_failed_saves_and_rebinds_both_formats()
         let WorkspaceChange::WorkspaceCreated(workspace) =
             workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "저장 검사" }).unwrap() else { panic!("workspace") };
         state.load_view_profile(profile.clone());
+        let recovery = DraftRecovery::open(&profile.with_area(ProfileArea::Recovery).ensure().unwrap()).unwrap();
         let preference = ViewPreferences::Percent(ZoomPercent::new(175).unwrap());
 
         for extension in ["hwp", "hwpx"] {
@@ -824,7 +825,9 @@ fn native_current_file_session_preserves_failed_saves_and_rebinds_both_formats()
             std::fs::write(&occupied, b"occupied").unwrap();
             state.open_document_path(hwnd, source.clone());
             state.view.set(View::from_preference(preference));
-            write_text(hwnd, "한📝글");
+            write_text(hwnd, "한📝");
+            let before_last = state.preview.borrow().text_snapshot().unwrap().text.to_owned();
+            write_text(hwnd, "글");
             let dirty = state.preview.borrow().dirty_version().unwrap();
 
             assert!(matches!(state.document_file_session().save(Some(occupied.clone())), Err(FileError::TargetExists)));
@@ -861,11 +864,36 @@ fn native_current_file_session_preserves_failed_saves_and_rebinds_both_formats()
             }
             println!("{extension}: same-name replacement after Shell approval preserved source and external target");
 
+            let tab = state.active_document_tab().unwrap();
+            let draft = state.preview.borrow().recovery_snapshot(dirty).unwrap();
+            let checkpoint = recovery.publish(None, &draft).unwrap();
+            let (_, proof) = recovery.inspect_for_discard(&checkpoint).unwrap().unwrap();
+            let selection = || {
+                let preview = state.preview.borrow();
+                let snapshot = preview.text_snapshot().unwrap();
+                (snapshot.caret, snapshot.anchor)
+            };
+            let before_cancel = selection();
             FORM_SAVE_REQUEST.set(Some((cancelled.clone(), true)));
             command(hwnd, MenuCommand::SaveAs);
             assert!(FORM_SAVE_REQUEST.take().is_none());
             assert!(!cancelled.exists());
+            assert_eq!(state.active_document_tab(), Some(tab));
+            assert_eq!(state.preview.borrow().file_path(), Some(source.as_path()));
             assert_eq!(state.preview.borrow().dirty_version(), Some(dirty));
+            assert_eq!(selection(), before_cancel);
+            assert_eq!(file_id(&source), source_id);
+            assert_eq!(std::fs::read(&source).unwrap(), source_bytes);
+            assert_eq!(std::fs::read(&occupied).unwrap(), b"occupied");
+            assert!(recovery.check_discard(&proof).unwrap());
+            let restored = recovery.read(&checkpoint).unwrap().unwrap().restore(&mut editor).unwrap();
+            assert_eq!(editor.paragraph(restored, Paragraph { section: 0, index: 0 }), Ok("한📝글"));
+            command(hwnd, MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, before_last);
+            command(hwnd, MenuCommand::Redo);
+            assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "한📝글");
+            assert_eq!(state.active_document_tab(), Some(tab));
+            assert!(recovery.check_discard(&proof).unwrap());
             FORM_SAVE_REQUEST.set(Some((copy.clone(), false)));
             command(hwnd, MenuCommand::SaveAs);
             assert!(FORM_SAVE_REQUEST.take().is_none());
@@ -878,6 +906,9 @@ fn native_current_file_session_preserves_failed_saves_and_rebinds_both_formats()
             ).unwrap();
             assert_eq!(store.load().unwrap().value(), Some(preference));
 
+            // Undo clamps the caret to the shorter text. Redo preserves that byte.
+            shortcut(state, hwnd, VK_RIGHT.0, false, false);
+            assert_eq!(selection().0, "한📝글".len());
             write_text(hwnd, "끝");
             let save_version = state.preview.borrow().dirty_version().unwrap();
             let copy_hash = Sha256::digest(std::fs::read(&copy).unwrap());

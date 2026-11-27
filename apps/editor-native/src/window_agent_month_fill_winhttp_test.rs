@@ -98,15 +98,15 @@ fn verify_native_date_fill<const INTERVAL: bool>() {
                 "late-selection", "late-tab", "late-source", "send-workspace", "result-workspace",
                 "late-workspace", "late-revision", "late-protection", "late-lock", "late-tsf-pending", "apply",
                 "day-reverse", "year", "year-reverse", "cancel-input", "invalid-input",
-                "dotted-month-reverse", "dotted-invalid-leap", "korean-month-reverse"]
+                "dotted-month-reverse", "dotted-invalid-leap", "korean-month-reverse", "weekday-month-reverse"]
             {
                 let extra = matches!(scenario, "day-reverse" | "year" | "year-reverse" | "cancel-input" | "invalid-input");
                 if extra && !interval { continue; }
-                if interval && matches!(scenario, "dotted-month-reverse" | "dotted-invalid-leap" | "korean-month-reverse") { continue; }
-                let reverse = matches!(scenario, "day-reverse" | "year-reverse" | "dotted-month-reverse" | "korean-month-reverse");
+                if interval && matches!(scenario, "dotted-month-reverse" | "dotted-invalid-leap" | "korean-month-reverse" | "weekday-month-reverse") { continue; }
+                let reverse = matches!(scenario, "day-reverse" | "year-reverse" | "dotted-month-reverse" | "korean-month-reverse" | "weekday-month-reverse");
                 let anchor = if reverse { 2 } else { 0 };
                 let end = if reverse { 0 } else { 2 };
-                let apply = matches!(scenario, "apply" | "day-reverse" | "year" | "year-reverse" | "dotted-month-reverse" | "korean-month-reverse");
+                let apply = reverse || matches!(scenario, "apply" | "year");
                 let (choice, start, first, last, label) = match (interval, scenario) {
                     (true, "invalid") => (1, "2024.02.30", "", "", "하루"),
                     (true, "overflow") => (2, "9998.12.31", "", "", "1년"),
@@ -120,6 +120,7 @@ fn verify_native_date_fill<const INTERVAL: bool>() {
                     (false, "dotted-invalid-leap") => (0, "2023.02.29", "", "", "한 달"),
                     (false, "dotted-month-reverse") => (0, "2024.01.31", "2024.02.29", "2024.03.31", "한 달"),
                     (false, "korean-month-reverse" | "protected") => (0, "2024년 01월 31일", "2024년 02월 29일", "2024년 03월 31일", "한 달"),
+                    (false, "weekday-month-reverse") => (0, "2024년 01월 31일 (수)", "2024년 02월 29일 (목)", "2024년 03월 31일 (일)", "한 달"),
                     (false, "overflow") => (0, "9999-12-31", "", "", "한 달"),
                     (false, _) => (0, "2024-01-31", "2024-02-29", "2024-03-31", "한 달"),
                 };
@@ -288,7 +289,7 @@ fn verify_native_date_fill<const INTERVAL: bool>() {
                 let has = |text: &str| {
                     let preview = state.preview.borrow();
                     let runs = &preview.page().unwrap().text;
-                    if scenario == "korean-month-reverse" && text.ends_with('일') {
+                    if matches!(scenario, "korean-month-reverse" | "weekday-month-reverse") && text.contains("년 ") {
                         return runs.iter().map(|run| run.text.as_str()).collect::<String>().contains(text);
                     }
                     runs.iter().any(|run| run.text == text)

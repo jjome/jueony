@@ -2080,6 +2080,7 @@ impl Document {
     }
 
     /// Fill consecutive cells on one axis after a YYYY-MM-DD, YYYY.MM.DD or YYYY년 MM월 DD일 seed.
+    /// A Korean seed may end with a verified single-character weekday, for example 2024년 02월 29일 (목).
     /// Month and year steps clamp to the last day of each destination month.
     /// Returns the number of cells whose text changed.
     pub fn fill_table_dates(

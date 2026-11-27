@@ -63,16 +63,23 @@ struct Date {
 
 enum DateNotation {
     Separated(char),
-    Korean,
+    Korean { with_weekday: bool },
 }
 
 impl Date {
     fn parse(text: &str) -> Option<(Self, DateNotation)> {
-        let (year, month, day, notation) = if let Some(day) = text.strip_suffix('일') {
-            let (year, rest) = day.split_once("년 ")?;
+        let (date_text, weekday) = match text.split_once(" (") {
+            Some((date, weekday)) => (date, Some(weekday.strip_suffix(')')?)),
+            None => (text, None),
+        };
+        let (year, month, day, notation) = if let Some(date) = date_text.strip_suffix('일') {
+            let (year, rest) = date.split_once("년 ")?;
             let (month, day) = rest.split_once("월 ")?;
-            (year, month, day, DateNotation::Korean)
+            (year, month, day, DateNotation::Korean { with_weekday: weekday.is_some() })
         } else {
+            if weekday.is_some() {
+                return None;
+            }
             let separator = match text.as_bytes().get(4)? {
                 b'-' => '-',
                 b'.' => '.',
@@ -93,15 +100,33 @@ impl Date {
         {
             return None;
         }
-        Some((Self { year, month, day }, notation))
+        let date = Self { year, month, day };
+        if weekday.is_some_and(|value| value.strip_prefix(date.weekday()) != Some("")) {
+            return None;
+        }
+        Some((date, notation))
     }
 
     fn format(self, notation: &DateNotation) -> String {
         let Self { year, month, day } = self;
         match notation {
             DateNotation::Separated(separator) => format!("{year:04}{separator}{month:02}{separator}{day:02}"),
-            DateNotation::Korean => format!("{year:04}년 {month:02}월 {day:02}일"),
+            DateNotation::Korean { with_weekday: false } => format!("{year:04}년 {month:02}월 {day:02}일"),
+            DateNotation::Korean { with_weekday: true } => {
+                let weekday = self.weekday();
+                format!("{year:04}년 {month:02}월 {day:02}일 ({weekday})")
+            }
         }
+    }
+
+    fn ordinal(self) -> i64 {
+        let preceding_months = (1..self.month).map(|month| month_length(self.year, month)).sum::<i64>();
+        days_before_year(self.year) + preceding_months + self.day - 1
+    }
+
+    fn weekday(self) -> char {
+        // 0001-01-01 is Monday in the proleptic Gregorian calendar.
+        ['월', '화', '수', '목', '금', '토', '일'][(self.ordinal() % 7) as usize]
     }
 
     fn shift_months(self, months: i64) -> Option<Self> {
@@ -115,8 +140,7 @@ impl Date {
     }
 
     fn shift_days(self, days: i64) -> Option<Self> {
-        let day_of_year = (1..self.month).map(|month| month_length(self.year, month)).sum::<i64>() + self.day - 1;
-        let ordinal = days_before_year(self.year) + day_of_year + days;
+        let ordinal = self.ordinal() + days;
         if !(0..days_before_year(10000)).contains(&ordinal) {
             return None;
         }
@@ -165,7 +189,7 @@ fn korean_date_fill_rejects_a_protected_last_cell_in_both_formats() {
     document.core.create_table_native(0, 0, 0, 3, 2).unwrap();
     let table = document.tables_in_paragraph(BodyParagraph { section: 0, paragraph: 0 }).unwrap()[0];
     let seed = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
-    document.replace_cell_text(CellTextRange { paragraph: seed, bytes: 0..0 }, "2024년 01월 31일").unwrap();
+    document.replace_cell_text(CellTextRange { paragraph: seed, bytes: 0..0 }, "2024년 01월 31일 (수)").unwrap();
     let section = &mut document.core.document_mut().sections[0];
     section.raw_stream = None;
     let Control::Table(model) = &mut section.paragraphs[0].controls[table.control] else { panic!() };
@@ -176,6 +200,8 @@ fn korean_date_fill_rejects_a_protected_last_cell_in_both_formats() {
     for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
         let mut reopened = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
         let before = reopened.encode(format).unwrap();
+        assert_eq!(reopened.preview_table_dates(seed, (1, 1), TableDateStep::Months(1)), Err(TableDateFillError::InvalidRange));
+        assert_eq!(reopened.fill_table_dates(seed, (1, 1), TableDateStep::Months(1)), Err(TableDateFillError::InvalidRange));
         assert_eq!(reopened.preview_table_dates(seed, (2, 0), TableDateStep::Months(1)), Err(error));
         assert_eq!(reopened.fill_table_dates(seed, (2, 0), TableDateStep::Months(1)), Err(error));
         assert_eq!(reopened.encode(format).unwrap(), before);

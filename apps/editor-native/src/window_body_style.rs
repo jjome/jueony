@@ -2771,13 +2771,53 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires generated G038 Rectangle fixtures and a separate isolated Win32 process"]
+    fn g038_native_direct_rectangle_style_order_hwp() {
+        on_test_desktop("G038RectangleOrderHwp", |desktop| exercise_g038_story_order(desktop, "hwp", DocumentFormat::Hwp, G038Story::Rectangle));
+    }
+
+    #[test]
+    #[ignore = "requires generated G038 Rectangle fixtures and a separate isolated Win32 process"]
+    fn g038_native_direct_rectangle_style_order_hwpx() {
+        on_test_desktop("G038RectangleOrderHwpx", |desktop| exercise_g038_story_order(desktop, "hwpx", DocumentFormat::Hwpx, G038Story::Rectangle));
+    }
+
+    fn g038_rectangle_paragraph_reference(bytes: &[u8], source: &str) -> (u8, Vec<u32>) {
+        use std::io::Read;
+        let document = rhwp_wrap::open_document(bytes).unwrap();
+        let inspection = document.encode(rhwp_wrap::DocumentFormat::Hwpx).unwrap();
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(inspection)).unwrap();
+        let mut section = String::new();
+        zip.by_name("Contents/section0.xml").unwrap().read_to_string(&mut section).unwrap();
+        let xml = roxmltree::Document::parse(&section).unwrap();
+        let mut rectangles = xml.descendants().filter(|node| node.tag_name().name() == "rect");
+        let rectangle = rectangles.next().expect("one direct Rectangle");
+        assert!(rectangles.next().is_none());
+        let host = rectangle.parent().unwrap().parent().unwrap();
+        assert_eq!(host.tag_name().name(), "p");
+        assert_eq!(host.parent(), Some(xml.root_element()));
+        let draw = rectangle.children().find(|node| node.tag_name().name() == "drawText").unwrap();
+        let list = draw.children().find(|node| node.tag_name().name() == "subList").unwrap();
+        let mut paragraphs = list.children().filter(|node| node.tag_name().name() == "p");
+        let leaf = paragraphs.next().expect("one Rectangle text paragraph");
+        assert!(paragraphs.next().is_none());
+        let text: String = leaf.descendants().filter(|node| node.tag_name().name() == "t")
+            .filter_map(|node| node.text()).collect();
+        assert_eq!(text, source);
+        let styles: Vec<_> = leaf.children().filter(|node| node.tag_name().name() == "run")
+            .map(|run| run.attribute("charPrIDRef").unwrap().parse().unwrap()).collect();
+        assert!(!styles.is_empty());
+        (leaf.attribute("styleIDRef").unwrap().parse().unwrap(), styles)
+    }
+
+    #[test]
     #[ignore = "requires generated G038 mixed-cell fixtures and a separate isolated Win32 process"]
     fn g038_native_mixed_direct_and_nested_style_order_hwpx() {
         on_test_desktop("G038MixedCellOrderHwpx", |desktop| exercise_g038_story_order(desktop, "hwpx", DocumentFormat::Hwpx, G038Story::MixedCells));
     }
 
     #[derive(Clone, Copy)]
-    enum G038Story { Header, Footer, Footnote, Endnote, FlatCell, FlatGrid, NestedLeaf, NestedPair, MixedCells }
+    enum G038Story { Header, Footer, Footnote, Endnote, FlatCell, FlatGrid, NestedLeaf, NestedPair, MixedCells, Rectangle }
 
     fn g038_grid_cell_references(bytes: &[u8], nested: bool, direct_sibling_style: Option<u8>) -> Vec<(u16, u16, u8)> {
         use std::io::Read;
@@ -2841,11 +2881,13 @@ mod tests {
         let mixed_cells = matches!(story, G038Story::MixedCells);
         let nested_pair = matches!(story, G038Story::NestedPair) || mixed_cells;
         let nested_leaf = matches!(story, G038Story::NestedLeaf) || nested_pair;
+        let rectangle = matches!(story, G038Story::Rectangle);
         let fixture_env = match story {
             G038Story::FlatGrid => "JUEONY_G038_GRID_FIXTURES",
             G038Story::NestedLeaf => "JUEONY_G038_NESTED_FIXTURES",
             G038Story::NestedPair => "JUEONY_G038_TWO_NESTED_LEAVES_FIXTURES",
             G038Story::MixedCells => "JUEONY_G038_MIXED_CELL_FIXTURES",
+            G038Story::Rectangle => "JUEONY_G038_RECTANGLE_FIXTURES",
             _ => "JUEONY_G038_SYNTHETIC_FIXTURES",
         };
         let dir = PathBuf::from(std::env::var_os(fixture_env).unwrap());
@@ -2859,8 +2901,9 @@ mod tests {
             G038Story::NestedLeaf => ("nested-order", "G038 중첩 셀", "G038 이웃 본문", "", None, "왼쪽"),
             G038Story::NestedPair => ("two-nested-leaves-order", "G038 중첩 셀", "G038 이웃 본문", "", None, "왼쪽"),
             G038Story::MixedCells => ("mixed-cell-order", "G038 중첩 셀", "G038 이웃 본문", "", None, "왼쪽"),
+            G038Story::Rectangle => ("rectangle-order", "G038 글상자", "G038 본문", "앞🙂", None, "상자🙂"),
         };
-        let body_text = if nested_leaf { "다음본문" } else { "독립 본문" };
+        let body_text = if nested_leaf { "다음본문" } else if rectangle { "이웃 본문" } else { "독립 본문" };
         let source = dir.join(format!("{fixture}.{ext}"));
         let bytes = std::fs::read(&source).unwrap();
         let scratch = tempfile::tempdir().unwrap();
@@ -2898,6 +2941,21 @@ mod tests {
         });
         let pages = if before_endnote.is_some() { 0..2 } else { 0..1 };
         let before_page = reader.page_layout(original, pages.clone()).unwrap();
+        let rectangle_format = rectangle.then(|| {
+            assert_eq!(before_page.total_pages, 1);
+            let page = &before_page.pages[0];
+            let [textbox] = page.text_boxes.as_slice() else { panic!("expected one visible Rectangle") };
+            assert_eq!(textbox.owner.anchor, host);
+            assert!(textbox.restorable_selection);
+            let runs = textbox.story_runs.expect("owned G091 UTF-16 text runs");
+            assert_eq!(runs.utf16_len as usize, story_text.encode_utf16().count());
+            let text: String = page.text[runs.first..runs.first + runs.count]
+                .iter().map(|run| run.text.as_str()).collect();
+            assert_eq!(text, story_text);
+            let (id, direct_format) = g038_rectangle_paragraph_reference(&bytes, story_text);
+            assert_eq!(id, story_style);
+            direct_format
+        });
         if matches!(story, G038Story::FlatCell | G038Story::FlatGrid) {
             assert_eq!(before_page.total_pages, 1);
             let page = &before_page.pages[0];
@@ -2961,6 +3019,11 @@ mod tests {
             assert_eq!(editor.paragraph_style(saved, body), Ok(adjacent));
             assert_eq!(editor.paragraph(saved, body), Ok(body_text));
             assert_eq!(editor.paragraph(saved, host), Ok(host_text));
+            if let Some(direct_format) = &rectangle_format {
+                let (id, styles) = g038_rectangle_paragraph_reference(bytes, story_text);
+                assert_eq!(id, head);
+                assert_eq!(&styles, direct_format);
+            }
             if flat_grid {
                 assert_eq!(g038_grid_cell_references(bytes, false, None), [(0, 0, adjacent), (0, 1, head)]);
             }
@@ -3002,7 +3065,7 @@ mod tests {
             }, 3);
         };
         let check = |moved| verify(&state.preview.borrow().serialize_for_page_approval_test(format), moved);
-        if matches!(story, G038Story::FlatCell | G038Story::FlatGrid) || nested_leaf {
+        if matches!(story, G038Story::FlatCell | G038Story::FlatGrid) || nested_leaf || rectangle {
             let protected_source = dir.join(format!("{fixture}-protected.{ext}"));
             let protected = std::fs::read(&protected_source).unwrap();
             let input = scratch.path().join(format!("protected.{ext}"));

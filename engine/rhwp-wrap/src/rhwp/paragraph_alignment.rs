@@ -695,6 +695,7 @@ impl EngineDocument {
             HeaderFooter(crate::HeaderFooterAddress),
             Footnote(crate::BodyNoteAddress, crate::TextPosition),
             Endnote(crate::BodyNoteAddress, crate::TextPosition, u32, u64),
+            Rectangle(crate::BodyObjectAddress),
         }
         let mut flat_table = None;
         let mut nested_leaves = None;
@@ -712,13 +713,25 @@ impl EngineDocument {
                                 Err(EditDocumentError::UnsupportedContent) => {
                                     self.check_style_reference_resources()?;
                                     match self.style_order_flat_table() {
-                                        Ok(table) => flat_table = Some(table),
+                                        Ok(table) => {
+                                            flat_table = Some(table);
+                                            None
+                                        }
                                         Err(EditDocumentError::UnsupportedContent) => {
-                                            nested_leaves = Some(self.style_order_nested_leaves()?);
+                                            match self.style_order_nested_leaves() {
+                                                Ok(leaves) => {
+                                                    nested_leaves = Some(leaves);
+                                                    None
+                                                }
+                                                Err(EditDocumentError::UnsupportedContent) => {
+                                                    let (owner, id) = self.style_order_direct_rectangle()?;
+                                                    Some((Story::Rectangle(owner), id))
+                                                }
+                                                Err(error) => return Err(error),
+                                            }
                                         }
                                         Err(error) => return Err(error),
                                     }
-                                    None
                                 }
                                 Err(error) => return Err(error),
                             }
@@ -794,6 +807,9 @@ impl EngineDocument {
                             Control::Endnote(note) => &mut note.paragraphs[0],
                             _ => return Err(unsupported),
                         },
+                        Story::Rectangle(owner) => super::objects::rectangle_style_paragraph_mut(
+                            &mut section.paragraphs[owner.anchor.paragraph].controls[owner.control],
+                        ).ok_or(unsupported)?,
                     };
                     target.style_id = new_ids[usize::from(id)];
                 }
@@ -874,6 +890,13 @@ impl EngineDocument {
                     Some((Story::Endnote(address, marker, page, virtual_index), id)) => {
                         if candidate.style_order_endnote_owner().map_err(|_| failed)?
                             != (address, marker, new_ids[usize::from(id)], page, virtual_index)
+                        {
+                            return Err(failed);
+                        }
+                    }
+                    Some((Story::Rectangle(owner), id)) => {
+                        if candidate.style_order_direct_rectangle().map_err(|_| failed)?
+                            != (owner, new_ids[usize::from(id)])
                         {
                             return Err(failed);
                         }

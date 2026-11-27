@@ -14,6 +14,71 @@ use crate::{BodyObject, BodyObjectAddress, BodyObjectKind, BodyParagraph, EditDo
 
 pub(super) const TABLE_CAPTION_CELL: usize = 65_534;
 
+impl EngineDocument {
+    pub(super) fn style_order_direct_rectangle(&self) -> Result<(BodyObjectAddress, u8), EditDocumentError> {
+        let unsupported = EditDocumentError::UnsupportedContent;
+        let model = self.core.document();
+        let [section] = model.sections.as_slice() else { return Err(unsupported); };
+        let plain_section = |def: &::rhwp::model::document::SectionDef| {
+            def.text_direction == 0 && def.master_pages.is_empty() && def.extra_child_records.is_empty()
+                && def.raw_ctrl_extra.iter().all(|&byte| byte == 0)
+        };
+        if self.core.page_count() != 1 || model.header.encrypted || model.header.distribution
+            || !plain_section(&section.section_def)
+        {
+            return Err(unsupported);
+        }
+        let mut owner = None;
+        for (paragraph, host) in section.paragraphs.iter().enumerate() {
+            if has_unmapped_annotations(host) || host.text.chars().any(char::is_control)
+                || host.ctrl_data_records.iter().any(Option::is_some)
+                || usize::from(host.style_id) >= model.doc_info.styles.len()
+            {
+                return Err(unsupported);
+            }
+            for (control, node) in host.controls.iter().enumerate() {
+                match node {
+                    Control::SectionDef(def) if plain_section(def) => {}
+                    Control::ColumnDef(def) if def.column_count == 1 => {}
+                    Control::Shape(_) if owner.is_none() => {
+                        owner = Some(BodyObjectAddress { anchor: BodyParagraph { section: 0, paragraph }, control });
+                    }
+                    _ => return Err(unsupported),
+                }
+            }
+        }
+        let owner = owner.ok_or(unsupported)?;
+        let Control::Shape(shape) = &section.paragraphs[owner.anchor.paragraph].controls[owner.control]
+        else { return Err(unsupported); };
+        let ShapeObject::Rectangle(rectangle) = shape.as_ref() else { return Err(unsupported); };
+        let story = rectangle.drawing.text_box.as_ref().ok_or(unsupported)?;
+        let [leaf] = story.paragraphs.as_slice() else { return Err(unsupported); };
+        if !plain_text_box_paragraph(leaf) || leaf.text.is_empty()
+            || leaf.ctrl_data_records.iter().any(Option::is_some)
+            || leaf.style_id == 0 || !model.doc_info.styles.get(usize::from(leaf.style_id))
+                .is_some_and(|style| style.style_type == 0)
+        {
+            return Err(unsupported);
+        }
+        let page = self.project_page(0, true).map_err(|_| EditDocumentError::EditFailed)?;
+        let [rendered] = page.text_boxes.as_slice() else { return Err(unsupported); };
+        if rendered.owner != owner || !rendered.restorable_selection
+            || !rendered.story_runs.is_some_and(|runs| runs.count > 0
+                && runs.utf16_len as usize == leaf.text.encode_utf16().count())
+        {
+            return Err(unsupported);
+        }
+        Ok((owner, leaf.style_id))
+    }
+}
+
+pub(super) fn rectangle_style_paragraph_mut(control: &mut Control) -> Option<&mut Paragraph> {
+    let Control::Shape(shape) = control else { return None; };
+    let ShapeObject::Rectangle(rectangle) = shape.as_mut() else { return None; };
+    let [paragraph] = rectangle.drawing.text_box.as_mut()?.paragraphs.as_mut_slice() else { return None; };
+    Some(paragraph)
+}
+
 #[cfg(test)]
 #[path = "rectangle_fragment_probe.rs"]
 mod rectangle_fragment_probe;
@@ -1304,6 +1369,128 @@ mod tests {
             }
             Err(error) => println!("reserved HWP to HWPX refused: {error:?}"),
         }
+    }
+
+    #[test]
+    fn g038_direct_rectangle_style_order_hwp() {
+        check_g038_direct_rectangle_order(DocumentFormat::Hwp);
+    }
+
+    #[test]
+    fn g038_direct_rectangle_style_order_hwpx() {
+        check_g038_direct_rectangle_order(DocumentFormat::Hwpx);
+    }
+
+    fn g038_direct_rectangle_order_fixture() -> (crate::Document, u8, u8) {
+        use ::rhwp::model::paragraph::CharShapeRef;
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        let mut seed = new_document(NewDocument::default()).unwrap();
+        let object_style = seed.create_paragraph_style(0, "G038 글상자").unwrap();
+        let body_style = seed.create_paragraph_style(0, "G038 본문").unwrap();
+        seed.set_next_paragraph_style(object_style, body_style).unwrap();
+        seed.set_next_paragraph_style(body_style, object_style).unwrap();
+        let (_, inherited) = seed.paragraph_style_shape_ids(object_style).unwrap();
+        let core = &mut seed.inner.core;
+        core.insert_text_native(0, 0, 0, "앞🙂").unwrap();
+        core.split_paragraph_native(0, 0, 2, None).unwrap();
+        core.insert_text_native(0, 1, 0, "이웃 본문").unwrap();
+        core.create_shape_control_native(
+            0, 0, 1, 18_000, 3_000, 0, 0, true, "Square", "textbox", false, false, &[],
+        ).unwrap();
+        let owner = seed.body_objects(anchor).unwrap().into_iter()
+            .find(|item| item.kind == BodyObjectKind::TextBox).unwrap().address;
+        let core = &mut seed.inner.core;
+        core.insert_text_in_cell_native(0, 0, owner.control, 0, 0, 0, "상자🙂").unwrap();
+        let model = core.document_mut();
+        let direct = (0..model.doc_info.char_shapes.len() as u32)
+            .find(|&id| id != u32::from(inherited)).unwrap();
+        let section = &mut model.sections[0];
+        section.paragraphs[1].style_id = body_style;
+        let rectangle = rectangle_style_paragraph_mut(&mut section.paragraphs[0].controls[owner.control]).unwrap();
+        rectangle.style_id = object_style;
+        rectangle.char_shapes = vec![CharShapeRef { start_pos: 0, char_shape_id: direct }];
+        section.raw_stream = None;
+        section.raw_provenance = None;
+        let canonical = open_document(&seed.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        (canonical, object_style, body_style)
+    }
+
+    fn protect_g038_rectangle(doc: &mut crate::Document, owner: BodyObjectAddress) {
+        let section = &mut doc.inner.core.document_mut().sections[0];
+        let Control::Shape(shape) = &mut section.paragraphs[owner.anchor.paragraph].controls[owner.control]
+        else { unreachable!() };
+        let ShapeObject::Rectangle(rectangle) = shape.as_mut() else { unreachable!() };
+        rectangle.common.locked = true;
+        section.raw_stream = None;
+        section.raw_provenance = None;
+    }
+
+    #[test]
+    #[ignore = "exports separate G038 Rectangle inputs for the isolated HWND checks"]
+    fn g038_export_direct_rectangle_order_fixtures() {
+        use std::io::Write;
+        let dir = std::path::PathBuf::from(std::env::var_os("JUEONY_G038_RECTANGLE_FIXTURES").unwrap());
+        let (canonical, object_style, body_style) = g038_direct_rectangle_order_fixture();
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let input = canonical.encode(format).unwrap();
+            let mut document = open_document(&input).unwrap();
+            let (owner, id) = document.inner.style_order_direct_rectangle().unwrap();
+            assert_eq!(id, object_style);
+            assert_eq!(document.move_paragraph_style(object_style, body_style), Ok(true));
+            let mut protected = open_document(&input).unwrap();
+            protect_g038_rectangle(&mut protected, owner);
+            let protected = protected.encode(format).unwrap();
+            let mut reopened = open_document(&protected).unwrap();
+            assert_eq!(reopened.move_paragraph_style(object_style, body_style), Err(EditDocumentError::UnsupportedContent));
+            for (stem, bytes) in [("rectangle-order", input), ("rectangle-order-protected", protected)] {
+                let mut file = std::fs::File::create_new(dir.join(format!("{stem}.{ext}"))).unwrap();
+                file.write_all(&bytes).unwrap();
+                let mut permissions = file.metadata().unwrap().permissions();
+                permissions.set_readonly(true);
+                file.set_permissions(permissions).unwrap();
+            }
+        }
+    }
+
+    fn check_g038_direct_rectangle_order(format: DocumentFormat) {
+        let body = BodyParagraph { section: 0, paragraph: 1 };
+        let (canonical, object_style, body_style) = g038_direct_rectangle_order_fixture();
+        let original = canonical.encode(format).unwrap();
+        let mut doc = open_document(&original).unwrap();
+        let before = doc.encode(format).unwrap();
+        let (owner, id) = doc.inner.style_order_direct_rectangle().unwrap();
+        assert_eq!(id, object_style);
+        let layout = doc.inner.layout(crate::PageRange(0..1)).unwrap();
+        let host = body_paragraph(&doc.inner.core, owner.anchor).unwrap();
+        let mut expected = story_paragraph(host, owner.control, ObjectStory::TextBox, 0).unwrap().clone();
+        expected.style_id = body_style;
+        let undo = doc.checkpoint().unwrap();
+        assert_eq!(doc.move_paragraph_style(object_style, body_style), Ok(true));
+        let after = doc.encode(format).unwrap();
+        let redo = doc.checkpoint().unwrap();
+        let reopened = open_document(&after).unwrap();
+        let host = body_paragraph(&reopened.inner.core, owner.anchor).unwrap();
+        let leaf = story_paragraph(host, owner.control, ObjectStory::TextBox, 0).unwrap();
+        assert_eq!(record_digest(leaf), record_digest(&expected));
+        assert_eq!(reopened.inner.style_order_direct_rectangle(), Ok((owner, body_style)));
+        assert_eq!(reopened.body_paragraph_style(body), Ok(object_style));
+        assert_eq!(reopened.paragraph_text(body), Ok("이웃 본문"));
+        assert_eq!(reopened.next_paragraph_style(body_style), Ok(Some(object_style)));
+        assert_eq!(reopened.next_paragraph_style(object_style), Ok(Some(body_style)));
+        assert_eq!(reopened.inner.layout(crate::PageRange(0..1)).unwrap(), layout);
+        assert!(reopened.paragraph_style_declarations().contains(&(body_style, "G038 글상자".into())));
+        doc.restore_checkpoint(&undo).unwrap();
+        assert_eq!(doc.encode(format).unwrap(), before);
+        doc.restore_checkpoint(&redo).unwrap();
+        assert_eq!(doc.encode(format).unwrap(), after);
+        assert_eq!(doc.move_paragraph_style(body_style, object_style), Ok(true));
+
+        protect_g038_rectangle(&mut doc, owner);
+        let mut protected = open_document(&doc.encode(format).unwrap()).unwrap();
+        let protected_bytes = protected.encode(format).unwrap();
+        assert_eq!(protected.move_paragraph_style(object_style, body_style), Err(EditDocumentError::UnsupportedContent));
+        assert_eq!(protected.encode(format).unwrap(), protected_bytes);
+        assert_eq!(open_document(&original).unwrap().encode(format).unwrap(), before);
     }
 
     #[test]

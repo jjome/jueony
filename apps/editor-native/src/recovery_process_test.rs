@@ -35,6 +35,8 @@ const FIXTURE_MARKER: &str = "synthetic-recovery-profile";
 const PUBLISHED_MARKER: &str = "verified-publication";
 const SOURCE_CHANGED_MARKER: &str = "external-source-committed";
 const CONFLICT_MARKER: &str = "verified-save-conflict";
+#[cfg(feature = "native-isolated-desktop-tests")]
+const UNVERIFIED_MARKER: &str = "published-without-readback";
 const ORIGINAL: &str = "기존 원문";
 const EXTERNAL: &str = "외부에서 저장한 원문";
 const SHARING_ONLY_ENV: &str = "JUEONY_N044_RECOVER_AFTER_SHARING_DENIAL";
@@ -632,6 +634,10 @@ fn forced_editor_exit_restores_both_native_formats() {
         crate::profile_directory::MACRO_TEST_PROFILE.set(Some(root.clone()));
         match env::var(ROLE_ENV).as_deref() {
             Ok("writer") => run_writer(&root, format),
+            #[cfg(feature = "native-isolated-desktop-tests")]
+            Ok("unverified-writer") => run_writer(&root, format),
+            #[cfg(feature = "native-isolated-desktop-tests")]
+            Ok("explicit-reopen") => run_explicit_reopen(&root, format),
             Ok("restore") => run_restore(&root, format, &desktop),
             Ok("foreign") => run_foreign_workspace(&root, format),
             Ok("readback") => run_saved_copy_readback(&root, format),
@@ -640,7 +646,7 @@ fn forced_editor_exit_restores_both_native_formats() {
         return;
     }
 
-    on_recovery_desktop(run_cases);
+    on_recovery_process_desktop("ordinary", |desktop| run_cases(desktop, false));
 }
 
 #[test]
@@ -660,11 +666,18 @@ fn g035_mixed_drafts_reopen_in_the_owner_workspace() {
         }
         return;
     }
-    on_recovery_desktop(run_mixed_draft_cases);
+    on_recovery_process_desktop("mixed", run_mixed_draft_cases);
 }
 
-fn on_recovery_desktop(run: fn(&str)) {
-    let desktop = format!("Jueony-Recovery-{}", std::process::id());
+#[cfg(feature = "native-isolated-desktop-tests")]
+#[test]
+#[ignore = "requires permission to create a private desktop in the Windows window station"]
+fn n044_published_unverified_save_reopens_without_retry_after_crash() {
+    on_recovery_process_desktop("unverified", |desktop| run_cases(desktop, true));
+}
+
+fn on_recovery_process_desktop(case: &str, run: fn(&str)) {
+    let desktop = format!("Jueony-Recovery-{}-{case}", std::process::id());
     let (handle, result) = thread::spawn(move || {
         let name: Vec<_> = desktop.encode_utf16().chain([0]).collect();
         // The spawned thread owns the private desktop and never switches the input desktop.
@@ -695,9 +708,10 @@ fn join_test_desktop(desktop: &str) {
     assert!(unsafe { SetThreadDesktop(handle) }.as_bool(), "SetThreadDesktop: {}", Error::from_thread());
 }
 
-fn run_cases(desktop: &str) {
+fn run_cases(desktop: &str, unverified: bool) {
     use sha2::{Digest, Sha256};
     for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        if unverified && format != DocumentFormat::Hwpx { continue; }
         let scratch = tempfile::Builder::new().prefix(SCRATCH_PREFIX).tempdir().unwrap();
         let root = scratch.path().canonicalize().unwrap();
         fs::write(root.join(FIXTURE_MARKER), root.file_name().unwrap().to_str().unwrap()).unwrap();
@@ -714,10 +728,11 @@ fn run_cases(desktop: &str) {
         assert!(location.existing().unwrap().is_none());
 
         // The parent holds this Windows handle across the child's failed save and crash.
-        let sharing_lock = env::var_os(SHARING_ONLY_ENV).map(|_| {
+        let sharing_lock = (!unverified && env::var_os(SHARING_ONLY_ENV).is_some()).then(|| {
             fs::OpenOptions::new().read(true).share_mode(3).open(&source).unwrap()
         });
-        let mut writer = TestChild::start(&root, format, "writer", desktop);
+        let role = if unverified { "unverified-writer" } else { "writer" };
+        let mut writer = TestChild::start(&root, format, role, desktop);
         wait_until(WAIT_LIMIT, || {
             if let Some(status) = writer.0.try_wait().unwrap() {
                 panic!("{format:?} editor exited before it published a draft: {status}");
@@ -739,6 +754,34 @@ fn run_cases(desktop: &str) {
         let other_location = ProfileDirectory::from_local_app_data(other.path(), ProfileArea::Recovery).unwrap();
         let isolated = DraftRecovery::open(&other_location.ensure().unwrap()).unwrap();
         assert!(isolated.drafts().unwrap().is_empty());
+        #[cfg(feature = "native-isolated-desktop-tests")]
+        if unverified {
+            wait_until(WAIT_LIMIT, || {
+                if let Some(status) = writer.0.try_wait().unwrap() {
+                    panic!("writer exited before confirming unverified publication: {status}");
+                }
+                root.join(UNVERIFIED_MARKER).is_file().then_some(())
+            }).expect("writer did not observe the real readback denial");
+            let published = fs::read(&source).unwrap();
+            assert_ne!(published, original);
+            assert_eq!(checkpoint_files(), committed);
+            writer.0.kill().expect("force exit of the exact writer child");
+            assert!(!writer.wait_for_exit(Duration::from_secs(5)).unwrap().success());
+
+            workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: other_workspace }).unwrap();
+            let foreign = profile.clone().scope_recovery().unwrap();
+            assert!(DraftRecovery::open(&foreign.ensure().unwrap()).unwrap().drafts().unwrap().is_empty());
+            let mut child = TestChild::start(&root, format, "foreign", desktop);
+            assert!(child.wait_for_exit(WAIT_LIMIT).unwrap().success());
+            workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: owner_workspace }).unwrap();
+            let mut child = TestChild::start(&root, format, "explicit-reopen", desktop);
+            assert!(child.wait_for_exit(WAIT_LIMIT).unwrap().success());
+            assert_eq!(verify_published_snapshot(&store, format), draft);
+            assert_eq!(checkpoint_files(), committed);
+            assert_eq!(fs::read(&source).unwrap(), published);
+            eprintln!("{format:?}: restart preserved draft and published source SHA-256 {:x}", Sha256::digest(&published));
+            continue;
+        }
         assert_eq!(fs::read(&source).unwrap(), original, "the locked save changed its source");
         eprintln!("{format:?}: timer published in the owner workspace; original SHA-256 {:x} unchanged", Sha256::digest(&original));
 
@@ -1125,6 +1168,7 @@ fn insert_new_edit(window: &Window) {
 }
 
 fn run_writer(root: &Path, format: DocumentFormat) {
+    let unverified = env::var(ROLE_ENV).as_deref() == Ok("unverified-writer");
     let window = show_test_window();
     let location = ProfileDirectory::from_local_app_data(root, ProfileArea::Recovery).unwrap().scope_recovery().unwrap();
     window.state.restore_on_startup_with(window.hwnd, Ok(location.clone()));
@@ -1150,7 +1194,7 @@ fn run_writer(root: &Path, format: DocumentFormat) {
     assert_ne!(window.state.preview.borrow().paragraph_snapshot().unwrap().text, RECOVERED);
     history_command(&window, super::MenuCommand::Redo);
     assert_eq!(window.state.preview.borrow().paragraph_snapshot().unwrap().text, RECOVERED);
-    if env::var_os(SHARING_ONLY_ENV).is_some() {
+    if !unverified && env::var_os(SHARING_ONLY_ENV).is_some() {
         let mut preview = window.state.preview.borrow_mut();
         let before = preview.dirty_version().unwrap();
         let result = preview.save_file();
@@ -1186,7 +1230,7 @@ fn run_writer(root: &Path, format: DocumentFormat) {
                     assert!(recovery_ticks >= 4, "recovery did not wait through the quiet period");
                     let source = source_path(root, format);
                     // Allow reads and writes while denying replacement of the bound file.
-                    if env::var_os(SHARING_ONLY_ENV).is_none() {
+                    if !unverified && env::var_os(SHARING_ONLY_ENV).is_none() {
                         let lock = fs::OpenOptions::new().read(true).share_mode(3).open(&source).unwrap();
                         let mut preview = window.state.preview.borrow_mut();
                         assert!(matches!(preview.save_file(), Err(FileError::PermissionDenied | FileError::WriteFailed)));
@@ -1199,6 +1243,11 @@ fn run_writer(root: &Path, format: DocumentFormat) {
                 }
             }
         }
+        #[cfg(feature = "native-isolated-desktop-tests")]
+        if recovery_tick && published && unverified && !checked_conflict {
+            save_with_denied_readback(&window, root, format);
+            checked_conflict = true;
+        }
         if recovery_tick && published && !checked_conflict && root.join(SOURCE_CHANGED_MARKER).is_file() {
             let mut preview = window.state.preview.borrow_mut();
             assert_eq!(preview.save_file(), Err(FileError::ExternalChange));
@@ -1209,6 +1258,76 @@ fn run_writer(root: &Path, format: DocumentFormat) {
             checked_conflict = true;
         }
     }
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+fn save_with_denied_readback(window: &Window, root: &Path, format: DocumentFormat) {
+    use std::{cell::RefCell, rc::Rc};
+    let source = source_path(root, format);
+    let dirty = window.state.preview.borrow().dirty_version().unwrap();
+    let bound_before = fs::read(&source).unwrap();
+    let lock = Rc::new(RefCell::new(None));
+    let retained = Rc::clone(&lock);
+    let expected = source.clone();
+    jueony_editor_native::observe_next_save_readback(move |path| {
+        assert_eq!(path.canonicalize().unwrap(), expected.canonicalize().unwrap());
+        *retained.borrow_mut() = Some(fs::OpenOptions::new().write(true).share_mode(7).open(path).unwrap());
+    });
+    assert_eq!(window.state.document_file_session().save(None).err(), Some(FileError::OutcomeUnknown));
+    assert!(lock.borrow_mut().take().is_some(), "the native post-publish lock was never acquired");
+    let published = fs::read(&source).unwrap();
+    assert_ne!(published, bound_before);
+    // A repeat request from the same binding must stop before a second publication.
+    jueony_editor_native::observe_next_save_readback(|_| panic!("an unverified binding published a second time"));
+    assert_eq!(window.state.document_file_session().save(None).err(), Some(FileError::OutcomeUnknown));
+    assert_eq!(fs::read(&source).unwrap(), published);
+    let preview = window.state.preview.borrow();
+    assert_eq!(preview.dirty_version(), Some(dirty));
+    assert_eq!(preview.file_path(), Some(source.as_path()));
+    assert_eq!(preview.paragraph_snapshot().unwrap().text, RECOVERED);
+    eprintln!("{format:?}: published, denied native readback, preserved the dirty revision and rejected repeat save");
+    write_signal(root, UNVERIFIED_MARKER, b"published, failed readback, refused repeat");
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+fn run_explicit_reopen(root: &Path, format: DocumentFormat) {
+    use windows::Win32::UI::WindowsAndMessaging::IDCANCEL;
+    let window = show_test_window();
+    let state = &window.state;
+    let hwnd = window.hwnd;
+    let location = ProfileDirectory::from_local_app_data(root, ProfileArea::Recovery).unwrap().scope_recovery().unwrap();
+    let store = DraftRecovery::open(&location.existing().unwrap().unwrap()).unwrap();
+    let draft = verify_published_snapshot(&store, format);
+    state.enable_document_tabs(hwnd).unwrap();
+    let owner_address = hwnd.0.addr();
+    let desktop = env::var(DESKTOP_ENV).unwrap();
+    let later = thread::spawn(move || {
+        join_test_desktop(&desktop);
+        let owner = HWND(owner_address as *mut c_void);
+        let (dialog, _) = wait_until(WAIT_LIMIT - Duration::from_secs(5), || find_recovery_yes(owner, std::process::id()))
+            .expect("owner restart did not offer the retained draft");
+        let button = unsafe { GetDlgItem(Some(dialog), IDCANCEL.0) }.unwrap();
+        unsafe { PostMessageW(Some(dialog), WM_COMMAND, WPARAM(IDCANCEL.0 as usize), LPARAM(button.0 as isize)) }.unwrap();
+    });
+    state.restore_on_startup_with(hwnd, Ok(location));
+    later.join().unwrap();
+    assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, "");
+    let source = source_path(root, format);
+    state.open_document_path(hwnd, source.clone());
+    {
+        let preview = state.preview.borrow();
+        assert_eq!(preview.file_path(), Some(source.as_path()));
+        assert_eq!(preview.preferred_format(), format);
+        assert_eq!(preview.paragraph_snapshot().unwrap().text, RECOVERED);
+        assert!(!preview.has_unsaved_changes());
+    }
+    let opened_tab = state.active_document_tab().unwrap();
+    assert!(state.create_document_tab(hwnd, None));
+    assert_ne!(state.active_document_tab(), Some(opened_tab));
+    assert!(state.preview.borrow().file_path().is_none());
+    assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, "");
+    assert_eq!(verify_published_snapshot(&store, format), draft);
+    close_clean_window(&window);
 }
 
 fn run_foreign_workspace(root: &Path, format: DocumentFormat) {

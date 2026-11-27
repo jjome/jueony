@@ -105,6 +105,205 @@ fn field_xml(id: usize, value: &str) -> String {
     format!(r#"<hp:t>가😀</hp:t><hp:ctrl><hp:fieldBegin id="{id}" type="CLICK_HERE" name="시험{id}" editable="1" dirty="1"><hp:parameters cnt="1" name=""><hp:stringParam name="Command">Clickhere:set:44:Direction:wstring:2:입력 HelpState:wstring:0:  </hp:stringParam></hp:parameters></hp:fieldBegin></hp:ctrl><hp:t>{value}</hp:t><hp:ctrl><hp:fieldEnd beginIDRef="{id}"/></hp:ctrl><hp:t>끝</hp:t>"#)
 }
 
+#[test]
+fn n016_depth_two_sibling_fields_have_distinct_read_only_frame_owners() {
+    window_tabs_test::on_worker_desktop("n016_depth_two_sibling_fields_have_distinct_read_only_frame_owners", || {
+        let source = section_xml(include_bytes!("../tests/fixtures/nested-cell-state.hwpx"));
+        let tree = roxmltree::Document::parse(&source).unwrap();
+        let root = tree.descendants().find(|node| node.has_tag_name("tbl")).unwrap();
+        let origin = root.range();
+        let children: Vec<_> = root.descendants().filter(|node| node.has_tag_name("tbl")).skip(1).collect();
+        let [first, second] = children.as_slice() else { panic!("two seed nested tables") };
+        assert_eq!(first.ancestors().skip(1).filter(|node| node.has_tag_name("tbl")).count(), 1);
+        assert_eq!(second.ancestors().skip(1).filter(|node| node.has_tag_name("tbl")).count(), 2);
+        let destination = root.children().filter(|node| node.has_tag_name("tr"))
+            .flat_map(|row| row.children().filter(|node| node.has_tag_name("tc")))
+            .find(|cell| cell.children().any(|node| node.has_tag_name("cellAddr")
+                && node.attribute("rowAddr") == Some("1") && node.attribute("colAddr") == Some("0")))
+            .unwrap();
+        let destination_run = destination.descendants().find(|node| node.has_tag_name("run")).unwrap();
+        assert!(destination_run.children().filter(|node| node.is_element()).all(|node| node.has_tag_name("t")));
+        let field_run = |id| {
+            let field = field_xml(id, VALUE).replace("<hp:t>가😀</hp:t>", "").replace("<hp:t>끝</hp:t>", "");
+            format!("<hp:run charPrIDRef=\"0\">{field}</hp:run>")
+        };
+        let first_run = first.descendants().find(|node| node.has_tag_name("run")).unwrap().range();
+        let second_run = second.descendants().find(|node| node.has_tag_name("run")).unwrap().range();
+        let second_range = second.range();
+        let mut sibling = source[second_range.clone()].to_owned();
+        sibling.replace_range(second_run.start - second_range.start..second_run.end - second_range.start, &field_run(31));
+        let insertion = destination_run.range().end - "</hp:run>".len();
+        assert!(source[insertion..].starts_with("</hp:run>"));
+        let mut replacements = vec![(first_run, field_run(30)), (second_range, String::new()), (insertion..insertion, sibling)];
+        // Give the relocated table more room in its parent column. Keep the
+        // nested grid, sibling text, row heights and cell margins unchanged.
+        let table_size = root.children().find(|node| node.has_tag_name("sz")).unwrap();
+        assert_eq!(table_size.attribute("width"), Some("21500"));
+        let size_range = table_size.range();
+        let size = source[size_range.clone()].replacen("width=\"21500\"", "width=\"27500\"", 1);
+        replacements.push((size_range, size));
+        let mut widened = 0;
+        for row in root.children().filter(|node| node.has_tag_name("tr")) {
+            let cell = row.children().filter(|node| node.has_tag_name("tc")).find(|cell| {
+                cell.children().any(|node| node.has_tag_name("cellAddr") && node.attribute("colAddr") == Some("0"))
+            }).unwrap();
+            let cell_size = cell.children().find(|node| node.has_tag_name("cellSz")).unwrap();
+            assert_eq!(cell_size.attribute("width"), Some("9000"));
+            let range = cell_size.range();
+            let size = source[range.clone()].replacen("width=\"9000\"", "width=\"15000\"", 1);
+            replacements.push((range, size));
+            widened += 1;
+        }
+        assert_eq!(widened, 2);
+        replacements.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
+        let mut table = source[origin.clone()].to_owned();
+        for (range, replacement) in replacements {
+            table.replace_range(range.start - origin.start..range.end - origin.start, &replacement);
+        }
+        let table = table.replace("charPrIDRef=\"7\"", "charPrIDRef=\"0\"");
+        let fixture = rewrite_section_xml(&fixture(VALUE), |mut xml| {
+            let tree = roxmltree::Document::parse(&xml).unwrap();
+            let span = tree.descendants().find(|node| node.has_tag_name("tbl")).unwrap().range();
+            xml.replace_range(span, &table);
+            xml
+        });
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let seed = editor.open_document(&fixture).unwrap();
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(hwnd).unwrap();
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
+        let outer_cells = [CellCoordinate { row: 0, column: 1 }, CellCoordinate { row: 1, column: 0 }];
+        let leaf = CellCoordinate { row: 0, column: 0 };
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let bytes = editor.encode_document(seed, format).unwrap();
+            let reopened = editor.open_document(&bytes).unwrap();
+            let root = editor.tables(reopened, TABLE).unwrap()[0];
+            let resolver = editor.cell_view_resolver(reopened).unwrap();
+            let paths = outer_cells.map(|cell| CellTablePath::new(root, &[NestedTableOwner {
+                cell, paragraph: 0, control: 0,
+            }]).unwrap());
+            assert_ne!(paths[0], paths[1]);
+            let [left, right] = paths.each_ref().map(|path| {
+                assert!(resolver.contains_cell(path, leaf), "{ext}: parent {:?}, leaf {leaf:?}", path.owners());
+                assert!(resolver.cell_paragraph(path, leaf, 0).is_none(), "generic plain-cell projection");
+                let (page, rects) = resolver.block(path, leaf, leaf).unwrap();
+                let [rect] = rects.as_slice() else { panic!("one shown cell for each exact path") };
+                (page, *rect)
+            });
+            assert_eq!(left.0, right.0, "{ext}: both owners on one page");
+            assert!(left.1.x + left.1.width <= right.1.x || right.1.x + right.1.width <= left.1.x
+                || left.1.y + left.1.height <= right.1.y || right.1.y + right.1.height <= left.1.y);
+
+            let xml = section_xml(&editor.encode_document(reopened, DocumentFormat::Hwpx).unwrap());
+            let tree = roxmltree::Document::parse(&xml).unwrap();
+            let native = rhwp_wrap::open_document(&bytes).unwrap();
+            let native_root = rhwp_wrap::TableAddress {
+                anchor: rhwp_wrap::BodyParagraph { section: root.anchor.section, paragraph: root.anchor.index },
+                control: root.control,
+            };
+            let path = scratch.path().join(format!("depth-two-siblings.{ext}"));
+            std::fs::write(&path, &bytes).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            window.draw_initial_frame().unwrap();
+            let preview = state.preview.borrow();
+            let (version, page) = preview.page_with_version().unwrap();
+            assert_eq!(page.index, left.0);
+            let tab = state.active_document_tab();
+            for (index, (cell_path, (_, bounds))) in paths.iter().zip([left, right]).enumerate() {
+                let id = (30 + index).to_string();
+                let field = tree.descendants().find(|node| node.has_tag_name("fieldBegin")
+                    && node.attribute("id") == Some(id.as_str())).unwrap();
+                assert_eq!(field.ancestors().filter(|node| node.has_tag_name("tbl")).count(), 2);
+                let coordinates: Vec<_> = field.ancestors().filter(|node| node.has_tag_name("tc"))
+                    .map(|cell| {
+                        let addr = cell.children().find(|node| node.has_tag_name("cellAddr")).unwrap();
+                        CellCoordinate {
+                            row: addr.attribute("rowAddr").unwrap().parse().unwrap(),
+                            column: addr.attribute("colAddr").unwrap().parse().unwrap(),
+                        }
+                    }).collect();
+                assert_eq!(coordinates, [leaf, cell_path.owners()[0].cell]);
+                let paragraph = field.ancestors().find(|node| node.has_tag_name("p")).unwrap();
+                let end = paragraph.descendants().find(|node| node.has_tag_name("fieldEnd")).unwrap();
+                assert_eq!(end.attribute("beginIDRef"), Some(id.as_str()));
+                let text: String = paragraph.descendants().filter(|node| node.has_tag_name("t")).filter_map(|node| node.text()).collect();
+                assert_eq!(text, VALUE);
+                let visible: String = page.text.iter().filter(|run| {
+                    let r = run.bounds;
+                    r.x >= bounds.x && r.y >= bounds.y
+                        && r.x + r.width <= bounds.x + bounds.width && r.y + r.height <= bounds.y + bounds.height
+                }).map(|run| run.text.as_str()).collect();
+                let owner = cell_path.owners()[0];
+                let target = rhwp_wrap::CellViewPosition {
+                    root: native_root,
+                    owners: vec![rhwp_wrap::NestedTableOwner {
+                        row: owner.cell.row, column: owner.cell.column,
+                        paragraph: owner.paragraph as usize, control: owner.control as usize,
+                    }],
+                    row: leaf.row, column: leaf.column, paragraph: 0, byte: 0,
+                };
+                if visible != VALUE {
+                    let (width, height) = state.document_viewport(hwnd).unwrap();
+                    let view = state.view.get().page(width, height, preview.sheet());
+                    let zoom = f64::from(view.zoom);
+                    let left = f64::from(view.left) + bounds.x * zoom;
+                    let top = f64::from(view.top) + bounds.y * zoom;
+                    let right = left + bounds.width * zoom;
+                    let bottom = top + bounds.height * zoom;
+                    eprintln!(
+                        "{ext}: field {id}, page {}, owner {owner:?}, leaf {leaf:?}, bounds {bounds:?}, +                        client DIP [{left:.2}, {top:.2}, {right:.2}, {bottom:.2}], viewport {width:.2}×{height:.2}, tab px {}",
+                        page.index, state.tab_height.get(),
+                    );
+                    for run in &page.text {
+                        let r = run.bounds;
+                        let intersects = r.x < bounds.x + bounds.width && bounds.x < r.x + r.width
+                            && r.y < bounds.y + bounds.height && bounds.y < r.y + r.height;
+                        if intersects || (!run.text.is_empty() && VALUE.contains(run.text.as_str())) {
+                            eprintln!("text run {:?}, bounds {r:?}, intersects field cell: {intersects}", run.text);
+                        }
+                    }
+                    let midpoint = native.view_cell_hit(page.index, bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0)
+                        .map(|(hit, _)| hit);
+                    let carets = [0, 7].map(|byte| {
+                        native.view_cell_caret(&rhwp_wrap::CellViewPosition { byte, ..target.clone() })
+                            .map(|caret| (caret.page_index, caret.x, caret.y, caret.height))
+                    });
+                    eprintln!("native cell hit at frame center: {midpoint:?}; owner carets at bytes 0, 7: {carets:?}");
+                }
+                assert_eq!(visible, VALUE, "{ext}: text inside the unique frame for field {id}");
+                // Backward "가😀" ends at byte 7 and starts at byte 0.
+                let [anchor, focus] = [7, 0].map(|byte| {
+                    assert!(text.is_char_boundary(byte));
+                    let position = rhwp_wrap::CellViewPosition { byte, ..target.clone() };
+                    let caret = native.view_cell_caret(&position).expect("exact rendered UTF-8 boundary");
+                    assert_eq!(caret.page_index, page.index);
+                    assert!(caret.x >= bounds.x && caret.x <= bounds.x + bounds.width);
+                    assert!(caret.y >= bounds.y && caret.y < bounds.y + bounds.height);
+                    assert!(resolver.input_field_hit(page.index, caret.x, caret.y + caret.height / 2.0).is_none(),
+                        "shipped input field lookup stays root-only");
+                    (position.byte, caret)
+                });
+                assert_eq!((anchor.0, focus.0, &text[focus.0..anchor.0]), (7, 0, "가😀"));
+                assert!(anchor.1.x > focus.1.x);
+                let x = (anchor.1.x + focus.1.x) / 2.0;
+                let y = focus.1.y + focus.1.height / 2.0;
+                let (hit, _) = native.view_cell_hit(page.index, x, y).expect("same-page interior hit");
+                assert_eq!((hit.root, hit.owners, hit.row, hit.column, hit.paragraph),
+                    (target.root, target.owners.clone(), target.row, target.column, target.paragraph));
+                assert!(hit.byte <= anchor.0 && text.is_char_boundary(hit.byte));
+                assert!(!text.is_char_boundary(4));
+            }
+            assert_eq!(preview.document_version(), version);
+            assert_eq!(state.active_document_tab(), tab);
+            assert!(!preview.has_unsaved_changes());
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
+    });
+}
+
 fn verify_depth_one_fixture(bytes: &[u8], changed: &[u8], store: &ViewPreferencesStore) -> [StoredCellSelection; 2] {
     let mut editor = jueony_editor_native::open();
     let version = editor.open_document(bytes).unwrap();

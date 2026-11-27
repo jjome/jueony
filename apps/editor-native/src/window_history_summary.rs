@@ -1,7 +1,7 @@
 use super::{WindowState, invalidate};
 use crate::document_tabs::DocumentTabId;
 use jueony_editor_native::{
-    DocumentVersion, FontWeight, Jueony, Paragraph, ParagraphAlignment,
+    DocumentVersion, FontWeight, Jueony, Paragraph,
     document_compare::{ComparisonSelection, DocumentComparison, FlatTableComparison, ParagraphChangeKind},
     workspaces::{WorkspaceId, WorkspaceStore},
 };
@@ -262,16 +262,15 @@ fn representative(
             }
         }
         if !change.before.is_empty() { targets[0] = Some(ComparisonSelection::Body { hunk, paragraph_offset: 0 }); }
-    } else if let Some(change) = report.paragraph_alignment_changes().first() {
-        let alignment = |value| match value {
-            ParagraphAlignment::Justify => "양쪽", ParagraphAlignment::Left => "왼쪽",
-            ParagraphAlignment::Right => "오른쪽", ParagraphAlignment::Center => "가운데",
-            ParagraphAlignment::Distribute => "배분", ParagraphAlignment::Split => "나눔",
-        };
+    }
+    if let Some(change) = report.paragraph_alignment_changes().first() {
+        use crate::comparison_text::alignment_label;
         let _ = writeln!(text, "\n대표 문단 정렬 변경\n기준 {} · {}\n비교 {} · {}",
-            paragraph(change.before_address), alignment(change.before_alignment),
-            paragraph(change.after_address), alignment(change.after_alignment));
-        targets[0] = Some(ComparisonSelection::ParagraphAlignment { change: 0 });
+            paragraph(change.before_address), alignment_label(change.before_alignment),
+            paragraph(change.after_address), alignment_label(change.after_alignment));
+        if targets[0].is_none() {
+            targets[0] = Some(ComparisonSelection::ParagraphAlignment { change: 0 });
+        }
     }
     if let Some(change) = report.paragraph_weight_changes().first() {
         let weight = |value| if value == FontWeight::Bold { "굵게" } else { "보통" };
@@ -362,6 +361,7 @@ fn representative(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jueony_editor_native::ParagraphAlignment;
     use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, PageLength, ReplaceCellText, TextPosition, open,
         document_compare::{ComparedColumnWidth, compare_documents_with_flat_table}};
 
@@ -691,7 +691,9 @@ mod tests {
         }
     }
 
-    fn encode_history_fixture(lines: &[&str], bold: Option<usize>, format: DocumentFormat) -> Vec<u8> {
+    fn encode_history_fixture(
+        lines: &[&str], bold: Option<usize>, alignment: Option<(usize, ParagraphAlignment)>, format: DocumentFormat,
+    ) -> Vec<u8> {
         use jueony_editor_native::{CharacterFormat, FormatBodyText, ReplaceText, TextRange};
 
         let mut editor = open();
@@ -715,6 +717,9 @@ mod tests {
                 format: CharacterFormat { weight: Some(FontWeight::Bold), slant: None },
             }).unwrap();
         }
+        if let Some((index, alignment)) = alignment {
+            version = editor.set_paragraph_alignment(version, Paragraph { section: 0, index }, alignment).unwrap();
+        }
         editor.encode_document(version, format).unwrap()
     }
 
@@ -724,8 +729,8 @@ mod tests {
 
         let target = Paragraph { section: 0, index: 1 };
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
-            let current_bytes = encode_history_fixture(&["공통 문단", "현재 예산"], None, format);
-            let saved_bytes = encode_history_fixture(&["저장본 전용 문단", "공통 문단", "제출 예산"], None, format);
+            let current_bytes = encode_history_fixture(&["공통 문단", "현재 예산"], None, None, format);
+            let saved_bytes = encode_history_fixture(&["저장본 전용 문단", "공통 문단", "제출 예산"], None, None, format);
             let (mut current, mut saved) = (open(), open());
             let left = current.open_document(&current_bytes).unwrap();
             let right = saved.open_document(&saved_bytes).unwrap();
@@ -749,13 +754,16 @@ mod tests {
     #[test]
     fn history_summary_reports_verified_weight_alongside_text_change() {
         use jueony_editor_native::{
-            DocumentSourceLocation, document_compare::{ComparisonSide, ParagraphWeightChange},
+            DocumentSourceLocation, document_compare::{ComparisonSide, ParagraphAlignmentChange, ParagraphWeightChange},
         };
         let weight_paragraph = Paragraph { section: 0, index: 0 };
         let text_paragraph = Paragraph { section: 0, index: 1 };
+        let aligned_paragraph = Paragraph { section: 0, index: 2 };
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
-            let current_bytes = encode_history_fixture(&["같은 문단🙂", "현재 예산"], None, format);
-            let saved_bytes = encode_history_fixture(&["같은 문단🙂", "제출 예산"], Some(0), format);
+            let current_bytes = encode_history_fixture(&["같은 문단🙂", "현재 예산", "정렬 대조"], None,
+                Some((2, ParagraphAlignment::Left)), format);
+            let saved_bytes = encode_history_fixture(&["같은 문단🙂", "제출 예산", "정렬 대조"], Some(0),
+                Some((2, ParagraphAlignment::Center)), format);
             let (mut current, mut saved) = (open(), open());
             let left = current.open_document(&current_bytes).unwrap();
             let right = saved.open_document(&saved_bytes).unwrap();
@@ -764,12 +772,19 @@ mod tests {
                 before_address: weight_paragraph, after_address: weight_paragraph,
                 before_weight: FontWeight::Regular, after_weight: FontWeight::Bold,
             }], "{format:?}: reopened documents must prove an exact weight event");
+            assert_eq!(report.paragraph_alignment_changes(), &[ParagraphAlignmentChange {
+                before_address: aligned_paragraph, after_address: aligned_paragraph,
+                before_alignment: ParagraphAlignment::Left, after_alignment: ParagraphAlignment::Center,
+            }], "{format:?}: reopened documents must prove an exact alignment event");
             let (details_before, details_after) = crate::comparison_text::comparison_text(&report);
             assert!(details_before.contains("1구역 1문단 · 보통"), "{format:?}: before detail");
             assert!(details_after.contains("1구역 1문단 · 굵게"), "{format:?}: after detail");
+            assert!(details_before.contains("1구역 3문단 · 왼쪽 정렬"), "{format:?}: before alignment");
+            assert!(details_after.contains("1구역 3문단 · 가운데 정렬"), "{format:?}: after alignment");
 
             let (summary, targets) = representative(&report, ["현재 문서", "결재 제출본"], true);
             assert!(summary.contains("대표 본문 굵기 변경\r\n기준 1구역 1문단 · 보통\r\n비교 1구역 1문단 · 굵게"));
+            assert!(summary.contains("대표 문단 정렬 변경\r\n기준 1구역 3문단 · 왼쪽\r\n비교 1구역 3문단 · 가운데"));
             assert!(summary.contains("기준 1구역 2문단 · 현재 예산"));
             let target = targets[0].expect("retain the existing representative text destination");
             let destination = report.resolve_destination(&current, &saved, ComparisonSide::Before, target)

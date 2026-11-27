@@ -124,3 +124,73 @@ fn character_shape_id(resources: &DocInfo, style: u8) -> Result<u32, EditDocumen
     }
     Ok(u32::from(style.char_shape_id))
 }
+
+#[test]
+fn n012_repointed_character_definition_preserves_existing_shape_references() {
+    use ::rhwp::model::style::CharShapeMods;
+    use crate::{DocumentEdit, DocumentFormat, NewDocument, TextRange, new_document, open_document};
+
+    let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+    let first = || CharacterStyleRange::Body(TextRange { paragraph, bytes: 0..1 });
+    let shape_ids = |document: &crate::Document| {
+        effective_shape_ids(&document.inner.core.document().sections[0].paragraphs[0]).collect::<Vec<_>>()
+    };
+    let mut seed = new_document(NewDocument::default()).unwrap();
+    seed.apply(DocumentEdit::ReplaceText {
+        range: TextRange { paragraph, bytes: 0..0 }, replacement: "AB",
+    }).unwrap();
+
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let original = seed.encode(format).unwrap();
+        let donor = open_document(&original).unwrap();
+        let donor_id = donor.character_style_declarations()[0].0;
+        let mut target = open_document(&original).unwrap();
+        let imported = target.import_character_style(&donor, donor_id, "N012 합성 글자 스타일").unwrap();
+        let resources = &target.inner.core.document().doc_info;
+        let old = character_shape_id(resources, imported).unwrap();
+        let next_size = resources.char_shapes[old as usize].base_size + 100;
+        let initial = target.inner.core.document_mut().find_or_create_char_shape(old, &CharShapeMods {
+            base_size: Some(next_size + 100), ..CharShapeMods::default()
+        });
+        assert_ne!(initial, old);
+
+        // B receives the same stored shape ID directly. A receives it through
+        // the imported declaration. The files carry no per-character style ID.
+        target.inner.core.set_char_shape_id_native(0, 0, 0, 1, initial).unwrap();
+        target.inner.core.set_char_shape_id_native(0, 0, 1, 2, old).unwrap();
+        assert!(target.apply_character_style(first(), imported).unwrap());
+        let applied = target.encode(format).unwrap();
+        let mut target = open_document(&applied).unwrap();
+        assert_eq!(shape_ids(&target), [old, old]);
+        assert_eq!(character_shape_id(&target.inner.core.document().doc_info, imported), Ok(old));
+
+        // Simulate a different definition in a detached copy. There is no
+        // product API here for editing a character-style declaration.
+        let model = target.inner.core.document_mut();
+        let new = model.find_or_create_char_shape(old, &CharShapeMods {
+            base_size: Some(next_size), ..CharShapeMods::default()
+        });
+        assert_ne!(new, old);
+        let declaration = &mut model.doc_info.styles[usize::from(imported)];
+        declaration.char_shape_id = u16::try_from(new).unwrap();
+        declaration.raw_data = None;
+        model.doc_info.raw_stream_dirty = true;
+        let redefined = target.encode(format).unwrap();
+        let mut target = open_document(&redefined).unwrap();
+        assert_eq!(character_shape_id(&target.inner.core.document().doc_info, imported), Ok(new));
+        assert_eq!(shape_ids(&target), [old, old]);
+        assert_eq!(target.paragraph_text(paragraph).unwrap(), "AB");
+        assert_eq!(character_shape_id(&donor.inner.core.document().doc_info, donor_id), Ok(old));
+
+        let before = target.encode(format).unwrap();
+        let undo = target.checkpoint().unwrap();
+        assert!(target.apply_character_style(first(), imported).unwrap());
+        let reopened = open_document(&target.encode(format).unwrap()).unwrap();
+        assert_eq!(shape_ids(&reopened), [new, old]);
+        assert_eq!(reopened.paragraph_text(paragraph).unwrap(), "AB");
+        assert_eq!(character_shape_id(&reopened.inner.core.document().doc_info, imported), Ok(new));
+        target.restore_checkpoint(&undo).unwrap();
+        assert_eq!(target.encode(format).unwrap(), before);
+        assert_eq!(shape_ids(&target), [old, old]);
+    }
+}

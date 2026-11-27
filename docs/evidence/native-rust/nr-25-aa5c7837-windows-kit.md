@@ -20,3 +20,11 @@ HWP/HWPX 각 1쪽 사본 저장과 재열기 inspect/audit가 일치했다. 원�
 단독 GUI 탐침 한 번이 CreateDesktopW Win32 5에서 중단됐다. 편집기는 시작하지 않았다. 파일 연결·운영 설치·사용자 자료·실제 계정·외부 네트워크를 사용하지 않았다. 루트 복사용 절대 경로·크기·지문 목록 handoff.json의 SHA-256은 AC3E80358A5C164E269DF04CF7A441FC165041CCE970A02AAA515D98A336DA36 이다.
 
 작업 저장소 `build/nr25/release-aa5c7837`에 ZIP·패키지 매니페스트·빌드 영수증을 복사했고 ZIP 19개 파일의 지문을 다시 확인했다. `verification`에 원시 검수 파일 25개를 보관했다. 최적화 빌드는 14분 47초였으며, 임시 설치의 매니페스트와 페이로드 15개를 각각 대조했다.
+
+## PDF 시각 재검수
+
+두 형식의 1쪽 PDF는 SHA-256 `ea405a3f5f266e3be65c9d2578d3a5f177d73c34cec2c952b88bbcb8bd934cef`로 같다. Poppler에서 A4 595.28×841.86 pt를 각각 144 DPI로 렌더링했으며 두 PNG가 바이트 단위로 일치했다. pypdf와 pdfplumber는 모두 `가😀기존나다`를 추출했다. 임베딩된 글꼴은 Batang과 SegoeUIEmoji다.
+
+288 DPI 확대 이미지에서 이모지가 다음 글자 `기`의 획 일부를 가리는 현상을 두 형식에서 확인했다. 추출 좌표에서 이모지는 x 94.760–108.490 pt에 있고 다음 `기`는 x 99.760–109.760 pt에 있다. PDF 추출 좌표 자체는 글꼴 경계이며 확대 이미지로 실제 가려진 획을 대조했다. 자동 텍스트 검사는 통과했고 화면 글리프 배치는 결함으로 기록한다. D2Coding 경고는 함께 관찰됐으며 이 결함의 원인은 조사 중이다.
+
+작업 저장소 `build/nr25/release-aa5c7837/pdf-visual-review`에 144 DPI 양형식 PNG, 288 DPI `detail.png`, 텍스트·좌표·지문 영수증 `comparison.json`이 있다. 144 DPI 양형식 PNG의 SHA-256은 `3a52222d06d38e2616e2a732d48b7f5796502dd417f4627a406f3db290521e8e`이고 확대 PNG는 `eb97964700737c62fba0165ae43d09ddd31414b1e9bc2cab8f664237d4a53b28`이다.

@@ -87,6 +87,13 @@ pub(crate) fn comparison_text(comparison: &DocumentComparison) -> (String, Strin
                 format!("{}\n", page_orientation_label(old)), format!("{}\n", page_orientation_label(new)),
             )));
     }
+    if let Some(change) = comparison.first_page_paper_size_change() {
+        append_format_rows(&mut before, &mut after, "\n\n1구역 1쪽 · 용지 크기 변경\n",
+            "\n용지 크기 변경은 표시 한도를 넘었습니다.", std::iter::once((
+                format!("{}\n", paper_size_label(change.before)),
+                format!("{}\n", paper_size_label(change.after)),
+            )));
+    }
     append_paragraph_alignment(&mut before, &mut after, comparison.paragraph_alignment_changes());
     append_format_rows(&mut before, &mut after, "\n\n본문 굵기 변경\n", "\n이후 굵기 변경은 표시 한도를 넘었습니다.",
         comparison.paragraph_weight_changes().iter().enumerate().map(|(index, change)| {
@@ -101,6 +108,10 @@ pub(crate) fn comparison_text(comparison: &DocumentComparison) -> (String, Strin
 
 pub(crate) fn page_margin_label(length: jueony_editor_native::PageLength) -> String {
     format!("{:.3} mm", f64::from(length.0) * 25.4 / 7200.0)
+}
+
+pub(crate) fn paper_size_label((width, height): (jueony_editor_native::PageLength, jueony_editor_native::PageLength)) -> String {
+    format!("{} × {}", page_margin_label(width), page_margin_label(height))
 }
 
 pub(crate) fn page_orientation_label(orientation: jueony_editor_native::PageOrientation) -> &'static str {

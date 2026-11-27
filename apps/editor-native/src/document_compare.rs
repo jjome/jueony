@@ -111,6 +111,13 @@ pub struct DocumentComparison {
 enum FirstPageSetupChange {
     Margins(Vec<PageMarginChange>),
     Orientation(PageOrientation, PageOrientation),
+    PaperSize(PaperSizeChange),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PaperSizeChange {
+    pub before: (PageLength, PageLength),
+    pub after: (PageLength, PageLength),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -254,6 +261,14 @@ impl DocumentComparison {
     pub fn first_page_orientation_change(&self) -> Option<(PageOrientation, PageOrientation)> {
         match &self.first_page_setup_change {
             Some(FirstPageSetupChange::Orientation(before, after)) => Some((*before, *after)),
+            _ => None,
+        }
+    }
+
+    /// A paper stock size change corroborated by the rendered first page.
+    pub fn first_page_paper_size_change(&self) -> Option<PaperSizeChange> {
+        match &self.first_page_setup_change {
+            Some(FirstPageSetupChange::PaperSize(change)) => Some(*change),
             _ => None,
         }
     }
@@ -405,7 +420,11 @@ fn compare_first_page_setup(
     };
     let orientation_only = left.orientation != right.orientation
         && (crate::SectionPageSetup { orientation: right.orientation, ..left }) == right;
-    if left == right || (!orientation_only && (crate::SectionPageSetup { margins, ..left }) != right) {
+    let size_only = (left.paper_width, left.paper_height) != (right.paper_width, right.paper_height)
+        && (crate::SectionPageSetup {
+            paper_width: right.paper_width, paper_height: right.paper_height, ..left
+        }) == right;
+    if left == right || (!orientation_only && !size_only && (crate::SectionPageSetup { margins, ..left }) != right) {
         return None;
     }
     let rendered_size = |editor: &Jueony, snapshot: &Snapshot, setup: crate::SectionPageSetup| {
@@ -429,6 +448,22 @@ fn compare_first_page_setup(
     };
     let (left_width, left_height) = rendered_size(before_editor, before, left)?;
     let (right_width, right_height) = rendered_size(after_editor, after, right)?;
+    if size_only {
+        let matches_size = |setup: crate::SectionPageSetup, width: f64, height: f64| {
+            let (expected_width, expected_height) = match setup.orientation {
+                PageOrientation::Portrait => (setup.paper_width, setup.paper_height),
+                PageOrientation::Landscape => (setup.paper_height, setup.paper_width),
+            };
+            // The renderer uses DIP. Compare at the precision of one persisted HWPUNIT.
+            (width * 75.0).round() == f64::from(expected_width.0)
+                && (height * 75.0).round() == f64::from(expected_height.0)
+        };
+        return (matches_size(left, left_width, left_height) && matches_size(right, right_width, right_height))
+            .then_some(FirstPageSetupChange::PaperSize(PaperSizeChange {
+                before: (left.paper_width, left.paper_height),
+                after: (right.paper_width, right.paper_height),
+            }));
+    }
     if orientation_only {
         let matches_orientation = |orientation, width, height| match orientation {
             PageOrientation::Portrait => width < height,

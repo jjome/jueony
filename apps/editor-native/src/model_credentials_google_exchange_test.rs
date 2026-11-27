@@ -150,6 +150,46 @@ fn read_current_access(
     SyntheticToken::from_bytes(Zeroizing::new(access.as_bytes().to_vec())).map(Some)
 }
 
+// Exercise the legacy deletion order with a supplied reply. The fixture stores
+// only access records and this path never constructs a revocation request.
+fn delete_after_synthetic_revocation(
+    slots: &RefCell<GoogleSlots>, approval: &Approval,
+    reply: impl FnOnce() -> Result<Response, ExchangeError>,
+) -> Result<(), ExchangeError> {
+    {
+        let slots = slots.borrow();
+        if !slots.is_current(approval) {
+            return Err(ExchangeError::Cancelled);
+        }
+        if slots.read(approval.registration).map_err(|_| ExchangeError::Storage)?.is_none() {
+            return Err(ExchangeError::Storage);
+        }
+    }
+    let response = reply();
+    let mut slots = slots.borrow_mut();
+    if !slots.is_current(approval) {
+        return Err(ExchangeError::Cancelled);
+    }
+    slots.active = None;
+    let response = response?;
+    #[derive(Deserialize)]
+    struct RevokeFailure<'a> {
+        error: &'a str,
+    }
+    let confirmed = (200..300).contains(&response.status)
+        || (response.status == 400 && response.body.len() <= MAX_RESPONSE_BYTES
+            && serde_json::from_slice::<RevokeFailure<'_>>(&response.body)
+                .is_ok_and(|failure| failure.error == "invalid_token"));
+    if !confirmed {
+        return Err(ExchangeError::Response);
+    }
+    if slots.delete(approval.registration).map_err(|_| ExchangeError::Storage)? {
+        Ok(())
+    } else {
+        Err(ExchangeError::Storage)
+    }
+}
+
 fn form_field(output: &mut String, name: &str, value: &str) {
     const HEX: &[u8] = b"0123456789ABCDEF";
     output.push('&');
@@ -302,4 +342,54 @@ fn google_desktop_exchange_access_expires_on_reopen_without_rewriting_slot() {
     assert!(read_current_access(&reopened, registration, expires_at + 1).unwrap().is_none());
     assert!(read_current_access(&reopened, Registration::synthetic(CLIENT_B), FIXTURE_TIME).unwrap().is_none());
     assert!(fs::read(path).unwrap() == ciphertext);
+}
+
+#[test]
+fn google_desktop_synthetic_revocation_deletes_only_after_current_confirmed_reply() {
+    let scratch = tempfile::tempdir().unwrap();
+    let slots = RefCell::new(GoogleSlots::open(scratch.path()).unwrap());
+    let a = Registration::synthetic(CLIENT_A);
+    let b = Registration::synthetic(CLIENT_B);
+    let a_path = scratch.path().join(a.filename());
+    let b_path = scratch.path().join(b.filename());
+    let provider = ProviderId::GeminiGenerateContent;
+    let api_path = scratch.path().join(Slot::for_provider(provider).unwrap().filename);
+    slots.borrow().files.set(provider, &ApiKey::new("synthetic-api-key".into()).unwrap()).unwrap();
+    let save = |id, time| {
+        let (approval, grant) = start(&slots, Some(id), true).unwrap();
+        exchange(&slots, &approval, grant, time, || false, |_| Ok(valid_response())).unwrap();
+    };
+    save(CLIENT_A, FIXTURE_TIME);
+    save(CLIENT_B, FIXTURE_TIME);
+    let original_a = fs::read(&a_path).unwrap();
+    let original_b = fs::read(&b_path).unwrap();
+    let original_api = fs::read(&api_path).unwrap();
+    let reply = |status, body: &[u8]| Ok(Response { status, body: Zeroizing::new(body.to_vec()) });
+
+    for (status, body) in [(503, b"" as &[u8]), (400, br#"{"error":"invalid_request"}"#)] {
+        let approval = slots.borrow_mut().approve(a);
+        assert_eq!(delete_after_synthetic_revocation(&slots, &approval, || reply(status, body)),
+            Err(ExchangeError::Response));
+        assert!(fs::read(&a_path).unwrap() == original_a);
+        assert_eq!(delete_after_synthetic_revocation(&slots, &approval, || panic!("unexpected replay")),
+            Err(ExchangeError::Cancelled));
+    }
+    let stale = slots.borrow_mut().approve(a);
+    assert_eq!(delete_after_synthetic_revocation(&slots, &stale, || {
+        save(CLIENT_A, FIXTURE_TIME + 1);
+        reply(200, b"")
+    }), Err(ExchangeError::Cancelled));
+    assert!(read_current_access(&slots.borrow(), a, FIXTURE_TIME).unwrap().is_none());
+    assert!(read_current_access(&slots.borrow(), a, FIXTURE_TIME + 1).unwrap().is_some());
+
+    for (status, body) in [(200, b"" as &[u8]), (400, br#"{"error":"invalid_token"}"#)] {
+        save(CLIENT_A, FIXTURE_TIME);
+        let expired = FIXTURE_TIME + MAX_ACCESS_LIFETIME;
+        assert!(read_current_access(&slots.borrow(), a, expired).unwrap().is_none());
+        let approval = slots.borrow_mut().approve(a);
+        assert_eq!(delete_after_synthetic_revocation(&slots, &approval, || reply(status, body)), Ok(()));
+        assert!(!a_path.exists());
+        assert!(fs::read(&b_path).unwrap() == original_b);
+        assert!(fs::read(&api_path).unwrap() == original_api);
+    }
 }

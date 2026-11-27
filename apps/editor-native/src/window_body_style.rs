@@ -2602,10 +2602,12 @@ mod tests {
             let blank = editor.create_document().unwrap();
             let (added, user) = editor.create_paragraph_style(blank, 0, "G038 사용자").unwrap();
             let builtin = user - 1;
+            let outside = builtin - 1;
             let builtin_name = editor.paragraph_style_declarations(added).unwrap().into_iter()
                 .find(|(id, _)| *id == builtin).unwrap().1;
             let linked = editor.set_next_paragraph_style(added, user, builtin).unwrap();
             let linked = editor.set_next_paragraph_style(linked, builtin, user).unwrap();
+            let linked = editor.set_next_paragraph_style(linked, outside, user).unwrap();
             let body = editor.paste_body(linked, at, at, "첫 문단🙂\n다른 문단").unwrap().version;
             let body = editor.set_paragraph_style(body, first, user).unwrap();
             let body = editor.set_paragraph_style(body, second, builtin).unwrap();
@@ -2656,6 +2658,7 @@ mod tests {
                     assert!(declarations.contains(&(builtin, builtin_name.clone())));
                     assert_eq!(reader.next_paragraph_style(saved, user), Ok(Some(builtin)));
                     assert_eq!(reader.next_paragraph_style(saved, builtin), Ok(Some(user)));
+                    assert_eq!(reader.next_paragraph_style(saved, outside), Ok(Some(user)));
                     assert_eq!(reader.paragraph_style(saved, first), Ok(user));
                     assert_eq!(reader.paragraph_style(saved, second), Ok(builtin));
                     assert_eq!(reader.paragraph(saved, first), Ok("첫 문단🙂"));
@@ -2674,6 +2677,10 @@ mod tests {
                     let restored = version();
                     send_command(hwnd, MenuCommand::Undo);
                     assert_eq!(version(), restored);
+                    send_command(hwnd, MenuCommand::Redo);
+                    verify(&format!("{label}-redo"), true);
+                    send_command(hwnd, MenuCommand::Undo);
+                    verify(&format!("{label}-redo-undo"), false);
                 }
                 assert_eq!(std::fs::read(input).unwrap(), bytes);
             }

@@ -158,6 +158,39 @@ pub struct ParagraphNumbering {
     pub level: u8,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BasicNumberingPattern {
+    Decimal,
+    Parenthesized,
+    ClosingParenthesis,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BasicNumbering {
+    pub pattern: BasicNumberingPattern,
+    /// Zero-based numbering level, from 0 through 6.
+    pub level: u8,
+    pub start: u16,
+}
+
+/// Outline levels are zero-based and use the stored definition of the paragraph's section.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParagraphOutline {
+    pub definition_id: u16,
+    pub level: Option<u8>,
+    available_levels: u8,
+}
+
+impl ParagraphOutline {
+    pub(crate) fn new(definition_id: u16, level: Option<u8>, available_levels: u8) -> Self {
+        Self { definition_id, level, available_levels }
+    }
+
+    pub fn supports_level(self, level: u8) -> bool {
+        level < 7 && self.available_levels & (1 << level) != 0
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HeaderFooterKind {
     Header,

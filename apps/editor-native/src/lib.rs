@@ -114,8 +114,7 @@ pub use rhwp_wrap::is_manual_nested_hangul_caption_end_change;
 pub(crate) use rhwp_wrap::supports_nested_hangul_caption_text;
 
 pub use model::{NestedCaptionDirection, NestedVerticalCaption};
-pub use rhwp_wrap::ParagraphOutline;
-pub use rhwp_wrap::{BasicNumbering, BasicNumberingPattern};
+pub use model::{BasicNumbering, BasicNumberingPattern, ParagraphOutline};
 pub use model::{PageBorderInclusion, PageBorderPages, SectionPageBorderPolicy};
 
 pub use model::{BackgroundParity, PageGradient, PageGradientPaint, PagePngBackground};

@@ -783,7 +783,10 @@ impl DocumentEngine for RhwpWrap {
     }
 
     fn paragraph_outline(&self, document: &Document, paragraph: Paragraph) -> Result<crate::ParagraphOutline, DocumentError> {
-        document.body_paragraph_outline(body_paragraph(paragraph)).map_err(edit_error)
+        let outline = document.body_paragraph_outline(body_paragraph(paragraph)).map_err(edit_error)?;
+        let available_levels = (0..7).filter(|&level| outline.supports_level(level))
+            .fold(0_u8, |mask, level| mask | (1 << level));
+        Ok(crate::ParagraphOutline::new(outline.definition_id, outline.level, available_levels))
     }
 
     fn basic_numbering_is_supported(&self, document: &Document, paragraph: Paragraph) -> bool {
@@ -803,6 +806,15 @@ impl DocumentEngine for RhwpWrap {
     fn create_basic_numbering(
         &self, document: &mut Document, paragraph: Paragraph, numbering: crate::BasicNumbering,
     ) -> Result<u16, DocumentError> {
+        let numbering = rhwp_wrap::BasicNumbering {
+            pattern: match numbering.pattern {
+                crate::BasicNumberingPattern::Decimal => rhwp_wrap::BasicNumberingPattern::Decimal,
+                crate::BasicNumberingPattern::Parenthesized => rhwp_wrap::BasicNumberingPattern::Parenthesized,
+                crate::BasicNumberingPattern::ClosingParenthesis => rhwp_wrap::BasicNumberingPattern::ClosingParenthesis,
+            },
+            level: numbering.level,
+            start: numbering.start,
+        };
         document.create_basic_numbering(body_paragraph(paragraph), numbering).map_err(edit_error)
     }
 

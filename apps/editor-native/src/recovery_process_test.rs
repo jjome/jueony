@@ -752,7 +752,9 @@ fn forced_editor_exit_restores_both_native_formats() {
             #[cfg(feature = "native-isolated-desktop-tests")]
             Ok("unverified-writer") => run_writer(&root, format),
             #[cfg(feature = "native-isolated-desktop-tests")]
-            Ok("explicit-reopen") => run_explicit_reopen(&root, format),
+            Ok("explicit-reopen") => run_explicit_reopen(&root, format, false),
+            #[cfg(feature = "native-isolated-desktop-tests")]
+            Ok("reopen-replacement") => run_explicit_reopen(&root, format, true),
             Ok("restore") => run_restore(&root, format, &desktop),
             Ok("foreign") => run_foreign_workspace(&root, format),
             Ok("readback") => run_saved_copy_readback(&root, format),
@@ -763,6 +765,45 @@ fn forced_editor_exit_restores_both_native_formats() {
 
     on_recovery_process_desktop("ordinary", |desktop| {
         run_cases(desktop, &[DocumentFormat::Hwp, DocumentFormat::Hwpx], false)
+    });
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+#[test]
+#[ignore = "requires permission to create a private desktop in the Windows window station"]
+fn n018_forced_exit_replaced_source_starts_with_fresh_history_in_both_formats() {
+    on_recovery_process_desktop("replaced-source", |desktop| {
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let scratch = tempfile::Builder::new().prefix(SCRATCH_PREFIX).tempdir().unwrap();
+            let root = scratch.path().canonicalize().unwrap();
+            fs::write(root.join(FIXTURE_MARKER), root.file_name().unwrap().to_str().unwrap()).unwrap();
+            let source = source_path(&root, format);
+            let original = write_fixture(&source, format);
+            let location = ProfileDirectory::from_local_app_data(&root, ProfileArea::Recovery).unwrap();
+            let mut writer = TestChild::start(&root, format, "writer", desktop);
+            wait_until(WAIT_LIMIT, || {
+                assert!(writer.0.try_wait().unwrap().is_none(), "{format:?} writer exited early");
+                root.join(PUBLISHED_MARKER).is_file().then_some(())
+            }).expect("writer did not publish its crash checkpoint");
+            let store = DraftRecovery::open(&location.existing().unwrap().unwrap()).unwrap();
+            let draft = verify_published_snapshot(&store, format);
+
+            writer.0.kill().unwrap();
+            assert!(!writer.wait_for_exit(Duration::from_secs(5)).unwrap().success());
+            assert_eq!(fs::read(&source).unwrap(), original);
+            // Keep the old file alive under a different name, so the new file has a
+            // different identity even though its name at startup and bytes match.
+            let parked = root.join("old-source");
+            fs::rename(&source, &parked).unwrap();
+            fs::copy(&parked, &source).unwrap();
+
+            let mut reader = TestChild::start(&root, format, "reopen-replacement", desktop);
+            let result = reader.wait_for_exit(WAIT_LIMIT).expect("replacement reopen blocked");
+            assert!(result.success(), "{format:?} replacement reopen failed: {result}");
+            assert_eq!(fs::read(&source).unwrap(), original);
+            assert_eq!(fs::read(&parked).unwrap(), original);
+            assert_eq!(verify_published_snapshot(&store, format), draft);
+        }
     });
 }
 
@@ -1423,7 +1464,7 @@ fn save_with_denied_readback(window: &Window, root: &Path, format: DocumentForma
 }
 
 #[cfg(feature = "native-isolated-desktop-tests")]
-fn run_explicit_reopen(root: &Path, format: DocumentFormat) {
+fn run_explicit_reopen(root: &Path, format: DocumentFormat, replaced_source: bool) {
     use windows::Win32::UI::WindowsAndMessaging::IDCANCEL;
     let window = show_test_window();
     let state = &window.state;
@@ -1451,8 +1492,25 @@ fn run_explicit_reopen(root: &Path, format: DocumentFormat) {
         let preview = state.preview.borrow();
         assert_eq!(preview.file_path(), Some(source.as_path()));
         assert_eq!(preview.preferred_format(), format);
-        assert_eq!(preview.paragraph_snapshot().unwrap().text, RECOVERED);
+        assert_eq!(preview.paragraph_snapshot().unwrap().text,
+            if replaced_source { ORIGINAL } else { RECOVERED });
         assert!(!preview.has_unsaved_changes());
+    }
+    if replaced_source {
+        assert_empty_history(&window);
+        insert_new_edit(&window);
+        assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, format!("{NEW_EDIT}{ORIGINAL}"));
+        history_command(&window, super::MenuCommand::Undo);
+        assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, ORIGINAL);
+        let undone = state.preview.borrow().text_snapshot().unwrap().version;
+        history_command(&window, super::MenuCommand::Undo);
+        assert_eq!(state.preview.borrow().text_snapshot().unwrap().version, undone);
+        assert_eq!(state.preview.borrow().notice(), Some("이동할 편집 이력이 없습니다."));
+        assert!(state.create_document_tab(hwnd, None));
+        assert!(state.preview.borrow().file_path().is_none());
+        assert_eq!(verify_published_snapshot(&store, format), draft);
+        // The owning process exits without saving or discarding either document.
+        return;
     }
     let opened_tab = state.active_document_tab().unwrap();
     assert!(state.create_document_tab(hwnd, None));

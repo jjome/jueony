@@ -261,6 +261,7 @@ pub enum TablePrecision {
 pub enum TableValueEdit<'a> {
     Calculate { target: CellParagraph, formula: &'a str, precision: TablePrecision, group_thousands: bool },
     FillDates { seed: CellParagraph, through: (u16, u16), step: TableDateStep },
+    FillDatesTwoRows { top_left: CellParagraph, step: TableDateStep },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

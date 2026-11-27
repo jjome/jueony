@@ -4824,13 +4824,27 @@ impl WindowState {
     fn run_table_fill(&self, hwnd: HWND, kind: TableFillKind) {
         let (title, selection_help) = match kind {
             TableFillKind::Integers => (w!("정수 채우기"), "정수 두 개로 시작하는 한 행 또는 열의 셀 블록을 선택하세요."),
-            TableFillKind::Dates(_) => (w!("날짜 채우기"), "한 행 또는 열의 시작 날짜와 범위를 확인하세요. 날짜는 YYYY-MM-DD, YYYY.MM.DD, YYYY년 MM월 DD일 또는 2024년 02월 29일 (목) 형식이어야 합니다."),
+            TableFillKind::Dates(_) => (w!("날짜 채우기"), "날짜 형식은 YYYY-MM-DD, YYYY.MM.DD, YYYY년 MM월 DD일 또는 2024년 02월 29일 (목)입니다. 2×2 범위에서는 왼쪽 두 셀의 날짜로 각 행의 오른쪽을 채웁니다."),
         };
         if self.tsf_is_composing() || self.file_prompt.get() {
             return self.set_notice(hwnd, "현재 셀 채우기를 실행할 수 없습니다.");
         }
         self.cancel_text_drag(hwnd);
-        let proposal = self.preview.borrow().preview_table_fill(kind);
+        if !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "보호된 문서에는 셀 채우기를 적용할 수 없습니다.");
+        }
+        let tab = self.active_document_tab();
+        let writable_source = |preview: &Preview| {
+            match preview.view_source() {
+                Ok(source) if std::fs::metadata(&source.0).is_ok_and(|metadata| !metadata.permissions().readonly()) => Ok(Some(source)),
+                Err(FileError::NoFileBinding) => Ok(None),
+                _ => Err(()),
+            }
+        };
+        let Ok(source) = writable_source(&self.preview.borrow()) else {
+            return self.set_notice(hwnd, "원본 파일을 확인하거나 수정할 수 없습니다.");
+        };
+        let proposal = self.preview.borrow().preview_manual_table_fill(kind);
         let proposal = match proposal {
             Ok(proposal) => proposal,
             Err(_) => return self.set_notice(hwnd, selection_help),
@@ -4848,11 +4862,19 @@ impl WindowState {
             return self.set_notice(hwnd, "셀 채우기를 취소했습니다.");
         }
         if answer == IDYES && !self.tsf_is_composing() && !self.file_prompt.get() {
-            self.run_edit_key(hwnd, |preview| match preview.apply_table_fill(proposal) {
-                Ok(true) => preview.show_notice("셀 채우기를 적용했습니다."),
-                Ok(false) => preview.show_notice("채울 값이 기존 셀 값과 같습니다."),
-                Err(DocumentError::StaleVersion) => preview.show_notice("선택이 바뀌었습니다. 다시 미리 보세요."),
-                Err(_) => preview.show_notice("선택한 셀을 채울 수 없습니다."),
+            if self.active_document_tab() != tab || !self.active_document_allows_cell_edit() {
+                return self.set_notice(hwnd, "현재 표나 원본 보호 상태가 바뀌었습니다.");
+            }
+            self.run_edit_key(hwnd, |preview| {
+                if writable_source(preview) != Ok(source) {
+                    return preview.show_notice("원본 파일이 바뀌었습니다. 다시 미리 보세요.");
+                }
+                match preview.apply_table_fill(proposal) {
+                    Ok(true) => preview.show_notice("셀 채우기를 적용했습니다."),
+                    Ok(false) => preview.show_notice("채울 값이 기존 셀 값과 같습니다."),
+                    Err(DocumentError::StaleVersion) => preview.show_notice("선택이 바뀌었습니다. 다시 미리 보세요."),
+                    Err(_) => preview.show_notice("선택한 셀을 채울 수 없습니다."),
+                }
             });
         }
     }

@@ -1,3 +1,4 @@
+use crate::TableDateStep;
 use crate::memo_editing::{BodyMemo, BodyMemoAddress};
 use crate::note_editing::{BodyNoteCreationReceipt, BodyNoteKind};
 use crate::field_editing::{BodyField, BodyFieldAddress};
@@ -1791,6 +1792,12 @@ impl Jueony {
         &self, version: DocumentVersion, seed: CellParagraph, through: (u16, u16), step: crate::model::TableDateStep,
     ) -> Result<Vec<String>, DocumentError> {
         self.host.preview_table_dates(version, seed, through, step)
+    }
+
+    pub fn preview_table_dates_two_rows(
+        &self, version: DocumentVersion, top_left: CellParagraph, step: TableDateStep,
+    ) -> Result<[String; 2], DocumentError> {
+        self.host.preview_table_dates_two_rows(version, top_left, step)
     }
 
     /// Read proposed integer values after the first two cells, in selection order.

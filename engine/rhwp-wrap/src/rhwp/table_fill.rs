@@ -7,6 +7,13 @@ impl EngineDocument {
     pub(super) fn apply_table_fill(
         &mut self, table: TableAddress, plan: &[(CellParagraph, String)],
     ) -> Result<usize, EditDocumentError> {
+        self.apply_table_fill_checked(table, plan, |_| Ok(()))
+    }
+
+    pub(super) fn apply_table_fill_checked(
+        &mut self, table: TableAddress, plan: &[(CellParagraph, String)],
+        verify: impl FnOnce(&DocumentCore) -> Result<(), EditDocumentError>,
+    ) -> Result<usize, EditDocumentError> {
         let section = table.anchor.section;
         let paragraph = table.anchor.paragraph;
         let control = table.control;
@@ -36,7 +43,8 @@ impl EngineDocument {
                 Ok(())
             })();
             let end = core.end_batch_native().map_err(|_| EditDocumentError::EditFailed);
-            update.and(end.map(|_| ()))
+            update.and(end.map(|_| ()))?;
+            verify(core)
         })?;
         Ok(changed)
     }

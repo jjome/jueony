@@ -2089,6 +2089,21 @@ impl Document {
         self.inner.fill_table_dates(seed, through, step)
     }
 
+    /// Preview a 2×2 body-table block, filling right from each row's own left seed.
+    /// Returns the upper and lower destination values in that order.
+    pub fn preview_table_dates_two_rows(
+        &self, top_left: CellParagraph, step: TableDateStep,
+    ) -> Result<[String; 2], TableDateFillError> {
+        self.inner.preview_table_dates_two_rows(top_left, step)
+    }
+
+    /// Apply both right-hand destinations of a 2×2 block in one transaction.
+    pub fn fill_table_dates_two_rows(
+        &mut self, top_left: CellParagraph, step: TableDateStep,
+    ) -> Result<usize, TableDateFillError> {
+        self.inner.fill_table_dates_two_rows(top_left, step)
+    }
+
     /// Read the formatted calculation result without changing the destination.
     pub fn preview_table_calculation(
         &self, target: CellParagraph, formula: &str, format: TableNumberFormat,

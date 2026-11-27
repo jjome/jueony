@@ -1,3 +1,4 @@
+use crate::TableDateStep;
 use crate::memo_editing::{BodyMemo, BodyMemoAddress};
 use crate::field_editing::{BodyField, BodyFieldAddress};
 use crate::bookmark_editing::{BodyBookmark, BodyBookmarkAddress, BodyBookmarkReceipt};
@@ -1430,6 +1431,12 @@ impl Host {
         &self, version: DocumentVersion, seed: CellParagraph, through: (u16, u16), step: crate::model::TableDateStep,
     ) -> Result<Vec<String>, DocumentError> {
         self.editing.preview_table_dates(self.current_document(version)?, seed, through, step)
+    }
+
+    pub(crate) fn preview_table_dates_two_rows(
+        &self, version: DocumentVersion, top_left: CellParagraph, step: TableDateStep,
+    ) -> Result<[String; 2], DocumentError> {
+        self.editing.preview_table_dates_two_rows(self.current_document(version)?, top_left, step)
     }
 
     pub(crate) fn preview_table_integers(

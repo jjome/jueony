@@ -1,4 +1,8 @@
-use super::{has_unmapped_annotations, resolve_cell_paragraph, EngineDocument};
+use ::rhwp::model::{control::Control, table::TablePageBreak};
+
+use super::table_fill::resolve_fill_cell;
+use super::table_rows::{simple_grid_page, simple_table_anchor};
+use super::{body_table, has_unmapped_annotations, resolve_cell_paragraph, EngineDocument};
 use crate::{CellParagraph, TableDateFillError, TableDateStep};
 
 impl EngineDocument {
@@ -16,6 +20,66 @@ impl EngineDocument {
             super::table_fill::resolve_fill_cell(&self.core, target).map_err(TableDateFillError::Edit)?;
             Ok(value)
         }).collect()
+    }
+
+    pub(crate) fn preview_table_dates_two_rows(
+        &self, top_left: CellParagraph, step: TableDateStep,
+    ) -> Result<[String; 2], TableDateFillError> {
+        let (_, plan) = self.two_row_date_fill_plan(top_left, step)?;
+        Ok(plan.map(|(_, value)| value))
+    }
+
+    pub(crate) fn fill_table_dates_two_rows(
+        &mut self, top_left: CellParagraph, step: TableDateStep,
+    ) -> Result<usize, TableDateFillError> {
+        use crate::EditDocumentError::UnsupportedContent;
+        let (page, plan) = self.two_row_date_fill_plan(top_left, step)?;
+        let address = top_left.table;
+        let count = self.core.page_count();
+        self.apply_table_fill_checked(address, &plan, |core| {
+            let table = body_table(core, address).ok_or(UnsupportedContent)?;
+            if core.page_count() != count
+                || simple_grid_page(core, address, table.row_count, table.col_count)? != Some(page)
+            {
+                return Err(UnsupportedContent);
+            }
+            Ok(())
+        }).map_err(TableDateFillError::Edit)
+    }
+
+    fn two_row_date_fill_plan(
+        &self, top_left: CellParagraph, step: TableDateStep,
+    ) -> Result<(u32, [(CellParagraph, String); 2]), TableDateFillError> {
+        use TableDateFillError::{Edit, InvalidRange};
+        use crate::EditDocumentError::UnsupportedContent;
+
+        let address = top_left.table;
+        let table = body_table(&self.core, address).ok_or(InvalidRange)?;
+        let bottom = top_left.row.checked_add(1).filter(|&row| row < table.row_count).ok_or(InvalidRange)?;
+        let right = top_left.column.checked_add(1).filter(|&col| col < table.col_count).ok_or(InvalidRange)?;
+        if top_left.paragraph != 0 {
+            return Err(InvalidRange);
+        }
+        let count = usize::from(table.row_count) * usize::from(table.col_count);
+        if !simple_table_anchor(&self.core, address) || count > 200 || table.cells.len() != count
+            || table.repeat_header || table.page_break != TablePageBreak::None || table.caption.is_some()
+            || !table.zones.is_empty() || table.common.locked || table.common.size_protect || table.common.treat_as_char
+            || table.cells.iter().any(|cell| cell.row_span != 1 || cell.col_span != 1 || cell.is_header
+                || cell.paragraphs.iter().any(|p| p.controls.iter().any(|c| matches!(c, Control::Table(_)))))
+        {
+            return Err(Edit(UnsupportedContent));
+        }
+        let page = simple_grid_page(&self.core, address, table.row_count, table.col_count)
+            .map_err(Edit)?.ok_or(Edit(UnsupportedContent))?;
+
+        let fill_row = |row| {
+            let seed = CellParagraph { row, ..top_left };
+            let target = CellParagraph { row, column: right, ..top_left };
+            resolve_fill_cell(&self.core, seed).map_err(Edit)?;
+            resolve_fill_cell(&self.core, target).map_err(Edit)?;
+            self.date_fill_plan(seed, (row, right), step)?.into_iter().next().ok_or(InvalidRange)
+        };
+        Ok((page, [fill_row(top_left.row)?, fill_row(bottom)?]))
     }
 
     fn date_fill_plan(
@@ -176,6 +240,72 @@ fn month_length(year: i64, month: i64) -> i64 {
         2 => 28,
         4 | 6 | 9 | 11 => 30,
         _ => 31,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn n010_two_date_rows_use_independent_seeds_and_one_atomic_edit() {
+    use crate::{BodyParagraph, CellTextRange, Document, DocumentFormat, EditDocumentError, NewDocument, PageRange};
+
+    let mut seed = EngineDocument::create(NewDocument::default()).unwrap();
+    seed.core.create_table_native(0, 0, 0, 3, 3).unwrap();
+    let table = seed.tables_in_paragraph(BodyParagraph { section: 0, paragraph: 0 }).unwrap()[0];
+    let at = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+    for (cell, value) in [(at(1, 0), "2024년 01월 31일 (수)"), (at(2, 0), "2023.01.30"),
+        (at(1, 1), "위"), (at(2, 1), "아래"), (at(1, 2), "보호 이웃")]
+    {
+        seed.replace_cell_text(CellTextRange { paragraph: cell, bytes: 0..0 }, value).unwrap();
+    }
+    let protect = |doc: &mut EngineDocument, row, col| {
+        let section = &mut doc.core.document_mut().sections[0];
+        section.raw_stream = None;
+        let Control::Table(model) = &mut section.paragraphs[0].controls[table.control] else { panic!() };
+        let index = model.cell_index_at(row, col).unwrap();
+        model.cells[index].set_cell_protect(true);
+    };
+    protect(&mut seed, 1, 2);
+    let step = TableDateStep::Months(1);
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let bytes = seed.encode(format).unwrap();
+        let mut document = Document { inner: EngineDocument::open(&bytes).unwrap() };
+        let original = document.encode(format).unwrap();
+        let layout = document.layout(PageRange(0..1)).unwrap();
+        let undo = document.checkpoint().unwrap();
+        assert_eq!(document.preview_table_dates_two_rows(at(1, 0), step).unwrap(),
+            ["2024년 02월 29일 (목)", "2023.02.28"]);
+        assert_eq!(document.encode(format).unwrap(), original);
+        assert_eq!(document.fill_table_dates_two_rows(at(1, 0), step), Ok(2));
+        let edited = document.encode(format).unwrap();
+        let reopened = crate::open_document(&edited).unwrap();
+        for (cell, value) in [(at(1, 0), "2024년 01월 31일 (수)"), (at(2, 0), "2023.01.30"),
+            (at(1, 1), "2024년 02월 29일 (목)"), (at(2, 1), "2023.02.28"), (at(1, 2), "보호 이웃")]
+        {
+            assert_eq!(reopened.cell_paragraph_text(cell), Ok(value));
+        }
+        let grid = |doc: &Document| doc.layout(PageRange(0..1)).unwrap().pages.remove(0).table_cells;
+        assert_eq!(grid(&reopened), layout.pages[0].table_cells);
+        let same_neighbor = |doc: &Document| {
+            let model = body_table(&doc.inner.core, table).unwrap();
+            let cell = &model.cells[model.cell_index_at(1, 2).unwrap()];
+            assert!(cell.cell_protect());
+            ::rhwp::model::raw_provenance::record_digest(cell)
+        };
+        let redo = document.checkpoint().unwrap();
+        document.restore_checkpoint(&undo).unwrap();
+        assert_eq!(document.encode(format).unwrap(), original);
+        assert_eq!(same_neighbor(&reopened), same_neighbor(&document));
+        document.restore_checkpoint(&redo).unwrap();
+        assert_eq!(document.encode(format).unwrap(), edited);
+
+        let mut failed = Document { inner: EngineDocument::open(&bytes).unwrap() };
+        protect(&mut failed.inner, 2, 1);
+        let before = failed.encode(format).unwrap();
+        let error = Err(TableDateFillError::Edit(EditDocumentError::UnsupportedContent));
+        assert_eq!(failed.preview_table_dates_two_rows(at(1, 0), step), error);
+        assert_eq!(failed.fill_table_dates_two_rows(at(1, 0), step), Err(TableDateFillError::Edit(EditDocumentError::UnsupportedContent)));
+        assert_eq!(failed.encode(format).unwrap(), before);
+        assert_eq!(failed.cell_paragraph_text(at(1, 1)), Ok("위"));
     }
 }
 

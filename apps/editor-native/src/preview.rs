@@ -311,10 +311,21 @@ impl TableFillKind {
     }
 }
 
+impl TableFillSelection {
+    fn top_left(self) -> CellParagraph {
+        CellParagraph {
+            row: self.first.row.min(self.through.0),
+            column: self.first.column.min(self.through.1),
+            ..self.first
+        }
+    }
+}
+
 pub(crate) struct TableFillPreview {
     kind: TableFillKind,
     editor: Arc<()>,
     selection: TableFillSelection,
+    two_rows: bool,
     pub(crate) values: Vec<String>,
 }
 
@@ -3568,6 +3579,40 @@ impl Preview {
 
     pub(crate) fn can_fill_table(&self, kind: TableFillKind) -> bool {
         self.table_fill_selection(kind.minimum_distance()).is_some()
+            || matches!(kind, TableFillKind::Dates(_)) && self.two_row_date_selection().is_some()
+    }
+
+    fn two_row_date_selection(&self) -> Option<TableFillSelection> {
+        let selected = self.active_cell_view()?;
+        let CellViewLocation::Block { anchor, focus } = selected.location else { return None };
+        if !selected.path.owners().is_empty() || selected.block.len() != 4
+            || anchor.row.abs_diff(focus.row) != 1 || anchor.column.abs_diff(focus.column) != 1
+            || self.page()?.index != selected.page
+        {
+            return None;
+        }
+        let table = selected.path.root();
+        let visible = &self.page()?.table_cells;
+        for row in anchor.row.min(focus.row)..=anchor.row.max(focus.row) {
+            for column in anchor.column.min(focus.column)..=anchor.column.max(focus.column) {
+                if visible.iter().filter(|cell| (cell.table, cell.row, cell.column) == (table, row, column)).count() != 1 {
+                    return None;
+                }
+            }
+        }
+        Some(TableFillSelection {
+            version: self.version, page: selected.page,
+            first: CellParagraph { table, row: anchor.row, column: anchor.column, paragraph: 0 },
+            through: (focus.row, focus.column),
+        })
+    }
+
+    pub(crate) fn preview_manual_table_fill(&self, kind: TableFillKind) -> Result<TableFillPreview, DocumentError> {
+        if let (TableFillKind::Dates(step), Some(selection)) = (kind, self.two_row_date_selection()) {
+            let values = self.editor.preview_table_dates_two_rows(selection.version, selection.top_left(), step)?;
+            return Ok(TableFillPreview { kind, editor: self.editor.review_identity(), selection, two_rows: true, values: values.into() });
+        }
+        self.preview_table_fill(kind)
     }
 
     pub(crate) fn preview_table_fill(&self, kind: TableFillKind) -> Result<TableFillPreview, DocumentError> {
@@ -3577,12 +3622,13 @@ impl Preview {
             TableFillKind::Integers => self.editor.preview_table_integers(version, first, through),
             TableFillKind::Dates(step) => self.editor.preview_table_dates(version, first, through, step),
         }?;
-        Ok(TableFillPreview { kind, editor: self.editor.review_identity(), selection, values })
+        Ok(TableFillPreview { kind, editor: self.editor.review_identity(), selection, two_rows: false, values })
     }
 
     pub(crate) fn apply_table_fill(&mut self, proposal: TableFillPreview) -> Result<bool, DocumentError> {
-        if !Arc::ptr_eq(&proposal.editor, &self.editor.review_identity())
-            || self.table_fill_selection(proposal.kind.minimum_distance()) != Some(proposal.selection)
+        let current = if proposal.two_rows { self.two_row_date_selection() }
+            else { self.table_fill_selection(proposal.kind.minimum_distance()) };
+        if !Arc::ptr_eq(&proposal.editor, &self.editor.review_identity()) || current != Some(proposal.selection)
         {
             return Err(DocumentError::StaleVersion);
         }
@@ -3594,7 +3640,11 @@ impl Preview {
                 (receipt.version, receipt.changed_cells)
             }
             TableFillKind::Dates(step) => {
-                let edit = TableValueEdit::FillDates { seed: first, through, step };
+                let edit = if proposal.two_rows {
+                    TableValueEdit::FillDatesTwoRows { top_left: proposal.selection.top_left(), step }
+                } else {
+                    TableValueEdit::FillDates { seed: first, through, step }
+                };
                 let receipt = self.editor.edit_table_values(version, edit)?;
                 let TableValueOutcome::DatesFilled(changed) = receipt.outcome else {
                     return Err(DocumentError::EngineFailure);

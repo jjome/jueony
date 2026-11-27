@@ -3655,6 +3655,115 @@ fn native_table_fill_modals_cancel_and_apply_in_both_formats() {
 }
 
 #[test]
+fn native_n010_two_row_date_menu_round_trips_both_formats() {
+    use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, Paragraph, ReplaceCellText};
+    use windows::Win32::UI::Input::KeyboardAndMouse::VK_UP;
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindow, GW_ENABLEDPOPUP};
+
+    thread_local! {
+        static OBSERVED: Cell<bool> = const { Cell::new(false) };
+        static REPLACE_SOURCE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+    }
+    unsafe extern "system" fn approve(owner: HWND, _: u32, timer: usize, _: u32) {
+        let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
+        if dialog == owner { return; }
+        if let Some(path) = REPLACE_SOURCE.take() {
+            let displaced = path.with_extension("displaced");
+            std::fs::rename(&path, &displaced).unwrap();
+            std::fs::copy(displaced, path).unwrap();
+        }
+        OBSERVED.set(true);
+        unsafe {
+            let _ = KillTimer(Some(owner), timer);
+            SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDYES.0 as usize)), None);
+        }
+    }
+    on_test_desktop("N010TwoRowDates", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(hwnd).unwrap();
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let anchor = Paragraph { section: 0, index: 0 };
+        let blank = editor.create_document().unwrap();
+        let mut version = editor.insert_table(blank, TextPosition { paragraph: anchor, byte: 0 }, 2, 3).unwrap();
+        let table = editor.tables(version, anchor).unwrap()[0];
+        let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+        for (row, column, value) in [(0, 0, "2024-01-31"), (1, 0, "2023.01.30"), (0, 2, "이웃")] {
+            version = editor.replace_cell_text(ReplaceCellText {
+                version, range: CellTextRange { paragraph: cell(row, column), bytes: 0..0 }, replacement: value,
+            }).unwrap().version;
+        }
+        let active = || state.preview.borrow().page_with_version().unwrap().0;
+        let select = || {
+            click_table_cell(&window, 1, 1, false);
+            for key in [VK_F5, VK_LEFT, VK_UP] {
+                shortcut(state, hwnd, key.0, false, false);
+            }
+        };
+        let invoke = || {
+            OBSERVED.set(false);
+            assert_ne!(unsafe { SetTimer(Some(hwnd), 251, 20, Some(approve)) }, 0);
+            command(hwnd, MenuCommand::FillTableDatesMonthly);
+            let _ = unsafe { KillTimer(Some(hwnd), 251) };
+            OBSERVED.get()
+        };
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let source = scratch.path().join(format!("original.{ext}"));
+            let input = editor.encode_document(version, format).unwrap();
+            std::fs::write(&source, &input).unwrap();
+            assert!(state.create_document_tab(hwnd, Some(source.clone())));
+            select();
+            let before = active();
+            let old_page = state.preview.borrow().page().unwrap().clone();
+            assert!(invoke(), "{ext}: date confirmation");
+            assert_eq!(active().revision, before.revision + 1);
+            let new_page = state.preview.borrow().page().unwrap().clone();
+            command(hwnd, MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().page().unwrap(), &old_page);
+            let undone = active();
+            command(hwnd, MenuCommand::Undo);
+            assert_eq!(active(), undone);
+            command(hwnd, MenuCommand::Redo);
+            assert_eq!(state.preview.borrow().page().unwrap(), &new_page);
+            let output = scratch.path().join(format!("saved.{ext}"));
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let saved = editor.open_file(output).unwrap();
+            for (row, column, value) in [(0, 0, "2024-01-31"), (1, 0, "2023.01.30"),
+                (0, 1, "2024-02-29"), (1, 1, "2023.02.28"), (0, 2, "이웃")]
+            {
+                assert_eq!(editor.cell_paragraph(saved, cell(row, column)), Ok(value));
+            }
+            assert_eq!(std::fs::read(source).unwrap(), input);
+
+            let stale = scratch.path().join(format!("stale-{ext}.{ext}"));
+            std::fs::write(&stale, &input).unwrap();
+            assert!(state.create_document_tab(hwnd, Some(stale.clone())));
+            select();
+            let before = active();
+            let mut permissions = std::fs::metadata(&stale).unwrap().permissions();
+            permissions.set_readonly(true);
+            std::fs::set_permissions(&stale, permissions.clone()).unwrap();
+            let observed = invoke();
+            permissions.set_readonly(false);
+            std::fs::set_permissions(&stale, permissions).unwrap();
+            assert!(!observed, "{ext}: read-only file must not show a confirmation");
+            assert_eq!(active(), before);
+            REPLACE_SOURCE.set(Some(stale.clone()));
+            assert!(invoke(), "{ext}: source replacement during confirmation");
+            assert!(REPLACE_SOURCE.take().is_none());
+            assert_eq!(active(), before);
+            command(hwnd, MenuCommand::Undo);
+            assert_eq!(active(), before);
+            assert_eq!(std::fs::read(stale).unwrap(), input);
+        }
+    });
+}
+
+#[test]
 fn native_date_fill_rejections_preserve_files_and_table_history_in_both_formats() {
     use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, Paragraph, ReplaceCellText};
     use windows::Win32::UI::WindowsAndMessaging::{GetWindow, GW_ENABLEDPOPUP};

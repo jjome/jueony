@@ -921,6 +921,12 @@ pub(crate) trait DocumentEngine {
         &self, document: &Self::Document, seed: CellParagraph, through: (u16, u16), step: crate::model::TableDateStep,
     ) -> Result<Vec<String>, DocumentError>;
 
+    fn preview_table_dates_two_rows(
+        &self, _document: &Self::Document, _top_left: CellParagraph, _step: crate::model::TableDateStep,
+    ) -> Result<[String; 2], DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn preview_table_integers(
         &self, document: &Self::Document, first: CellParagraph, through: (u16, u16),
     ) -> Result<Vec<String>, DocumentError>;

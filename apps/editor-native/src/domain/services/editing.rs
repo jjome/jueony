@@ -1,3 +1,4 @@
+use crate::TableDateStep;
 use crate::memo_editing::{BodyMemo, BodyMemoAddress};
 use crate::note_editing::{BodyNoteCreationReceipt, BodyNoteKind};
 use crate::field_editing::{BodyField, BodyFieldAddress};
@@ -1586,6 +1587,12 @@ impl<E: DocumentEngine> Editing<E> {
         &self, document: &EngineDocument<E>, seed: CellParagraph, through: (u16, u16), step: crate::model::TableDateStep,
     ) -> Result<Vec<String>, DocumentError> {
         self.engine.preview_table_dates(&document.document, seed, through, step)
+    }
+
+    pub(crate) fn preview_table_dates_two_rows(
+        &self, document: &EngineDocument<E>, top_left: CellParagraph, step: TableDateStep,
+    ) -> Result<[String; 2], DocumentError> {
+        self.engine.preview_table_dates_two_rows(&document.document, top_left, step)
     }
 
     pub(crate) fn preview_table_integers(

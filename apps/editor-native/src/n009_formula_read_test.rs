@@ -294,3 +294,60 @@ fn n009_formula_read_refuses_refresh_on_a_split_table() {
     assert_saved_sums(&editor, saved);
     assert_eq!(editor.undo(saved), Err(DocumentError::HistoryUnavailable));
 }
+
+#[cfg(windows)]
+#[test]
+fn n009_hwp_same_width_refuses_refresh_with_or_without_a_current_file_binding() {
+    let mut editor = open();
+    let blank = editor.create_document().unwrap();
+    let anchor = Paragraph { section: 0, index: 0 };
+    let mut version = editor.insert_table(blank, TextPosition { paragraph: anchor, byte: 0 }, 2, 3).unwrap();
+    let table = editor.tables(version, anchor).unwrap()[0];
+    let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+    for (row, column, replacement) in [(0, 0, "1"), (1, 0, "2"), (0, 2, "이웃")] {
+        version = editor.replace_cell_text(ReplaceCellText {
+            version, range: CellTextRange { paragraph: cell(row, column), bytes: 0..0 }, replacement,
+        }).unwrap().version;
+    }
+    let target = cell(0, 1);
+    version = editor.fill_table_formulas(version, TableFormulaFill {
+        first: target, through: (0, 1), template: "=SUM(A1:A2)",
+        precision: TablePrecision::Integer, group_thousands: false,
+    }).unwrap();
+    version = editor.replace_cell_text(ReplaceCellText {
+        version, range: CellTextRange { paragraph: cell(1, 0), bytes: 0..1 }, replacement: "8",
+    }).unwrap().version;
+    let bytes = editor.encode_document(version, DocumentFormat::Hwp).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("source.hwp");
+    std::fs::write(&path, &bytes).unwrap();
+    let bound = editor.open_file(path.clone()).unwrap();
+    let shadow = editor.open_document(&bytes).unwrap();
+    assert!(editor.view_source(bound).is_ok());
+    assert!(matches!(editor.view_source(shadow), Err(crate::FileError::NoFileBinding)));
+
+    let check = |editor: &mut Jueony, version| {
+        let before = editor.encode_document(version, DocumentFormat::Hwp).unwrap();
+        let layout = editor.page_layout(version, 0..1).unwrap();
+        assert_eq!(layout.total_pages, 1);
+        assert_eq!(editor.stored_formula_parts(version, target), Some(("=SUM(A1:A2)", "%.0f", "3")));
+        assert_eq!(editor.preview_table_calculation(
+            version, cell(1, 2), "=SUM(A1:A2)", TablePrecision::Integer, false,
+        ).unwrap(), "9");
+        assert_eq!(editor.cell_paragraph(version, cell(0, 2)), Ok("이웃"));
+        assert!(matches!(editor.preview_stored_sum_refresh(version, target), Err(DocumentError::Unsupported)));
+        assert_eq!(editor.encode_document(version, DocumentFormat::Hwp).unwrap(), before);
+        assert_eq!(editor.page_layout(version, 0..1).unwrap(), layout);
+        assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+    };
+    check(&mut editor, bound);
+    check(&mut editor, shadow);
+
+    let displaced = dir.path().join("displaced.hwp");
+    std::fs::rename(&path, &displaced).unwrap();
+    std::fs::copy(&displaced, &path).unwrap();
+    assert!(matches!(editor.view_source(bound), Err(crate::FileError::ExternalChange)));
+    check(&mut editor, bound);
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+    assert_eq!(std::fs::read(displaced).unwrap(), bytes);
+}

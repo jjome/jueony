@@ -24,6 +24,8 @@ use super::{
 };
 
 const TEST_NAME: &str = "window::recovery_process_test::forced_editor_exit_restores_both_native_formats";
+#[cfg(feature = "native-isolated-desktop-tests")]
+const MIXED_TEST_NAME: &str = "window::recovery_process_test::g035_mixed_drafts_reopen_in_the_owner_workspace";
 const ROOT_ENV: &str = "JUEONY_RECOVERY_PROCESS_TEST_ROOT";
 const ROLE_ENV: &str = "JUEONY_RECOVERY_PROCESS_TEST_ROLE";
 const FORMAT_ENV: &str = "JUEONY_RECOVERY_PROCESS_TEST_FORMAT";
@@ -638,6 +640,30 @@ fn forced_editor_exit_restores_both_native_formats() {
         return;
     }
 
+    on_recovery_desktop(run_cases);
+}
+
+#[test]
+#[cfg(feature = "native-isolated-desktop-tests")]
+#[ignore = "requires permission to create a private desktop in the Windows window station"]
+fn g035_mixed_drafts_reopen_in_the_owner_workspace() {
+    if let Some(root) = env::var_os(ROOT_ENV) {
+        let root = isolated_child_profile(Path::new(&root));
+        let desktop = env::var(DESKTOP_ENV).unwrap();
+        join_test_desktop(&desktop);
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(root.clone()));
+        match env::var(ROLE_ENV).as_deref() {
+            Ok("foreign") => run_foreign_workspace(&root, DocumentFormat::Hwp),
+            Ok("hwp") => restore_mixed_draft(&root, &desktop, DocumentFormat::Hwp),
+            Ok("hwpx") => restore_mixed_draft(&root, &desktop, DocumentFormat::Hwpx),
+            _ => panic!("unknown mixed draft role"),
+        }
+        return;
+    }
+    on_recovery_desktop(run_mixed_draft_cases);
+}
+
+fn on_recovery_desktop(run: fn(&str)) {
     let desktop = format!("Jueony-Recovery-{}", std::process::id());
     let (handle, result) = thread::spawn(move || {
         let name: Vec<_> = desktop.encode_utf16().chain([0]).collect();
@@ -646,7 +672,7 @@ fn forced_editor_exit_restores_both_native_formats() {
             CreateDesktopW(PCWSTR(name.as_ptr()), PCWSTR::null(), std::ptr::null(), 0, DESKTOP_ACCESS, std::ptr::null())
         };
         assert!(!handle.is_invalid(), "CreateDesktopW: {}", Error::from_thread());
-        (handle.0.addr(), std::panic::catch_unwind(|| run_cases(&desktop)))
+        (handle.0.addr(), std::panic::catch_unwind(|| run(&desktop)))
     }).join().unwrap();
     assert!(unsafe { CloseDesktop(HANDLE(handle as *mut c_void)) }.as_bool(), "CloseDesktop: {}", Error::from_thread());
     result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
@@ -773,6 +799,125 @@ fn run_cases(desktop: &str) {
         assert_eq!(readback.paragraph(saved, BODY).unwrap(), RECOVERED);
         eprintln!("{format:?}: writer PID {}, forced exit {killed}; foreign PID {}, restore PID {}, readback PID {} exited normally; source SHA-256 {:x}",
             writer.0.id(), foreign_child.0.id(), reopened.0.id(), readback_child.0.id(), Sha256::digest(&external_bytes));
+    }
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+fn mixed_body(format: DocumentFormat) -> &'static str {
+    match format {
+        DocumentFormat::Hwp => "바이너리 업무 초안",
+        DocumentFormat::Hwpx => "패키지 업무 초안",
+    }
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+fn run_mixed_draft_cases(desktop: &str) {
+    use jueony_editor_native::{DraftRecoveryMetadata, DraftSnapshot, workspaces::{WorkspaceCommand, WorkspaceStore}};
+
+    let scratch = tempfile::Builder::new().prefix(SCRATCH_PREFIX).tempdir().unwrap();
+    let root = scratch.path().canonicalize().unwrap();
+    fs::write(root.join(FIXTURE_MARKER), root.file_name().unwrap().to_str().unwrap()).unwrap();
+    let profile = ProfileDirectory::from_local_app_data(&root, ProfileArea::Recovery).unwrap();
+    let mut workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+    workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "이웃 업무" }).unwrap();
+    let foreign = workspaces.state().active_workspace().unwrap();
+    workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "초안 소유 업무" }).unwrap();
+    let owner = workspaces.state().active_workspace().unwrap();
+    let directory = profile.clone().scope_recovery().unwrap().ensure().unwrap();
+    let store = DraftRecovery::open(&directory).unwrap();
+    let sources = [DocumentFormat::Hwp, DocumentFormat::Hwpx].map(|format| {
+        let path = source_path(&root, format);
+        let original = write_fixture(&path, format);
+        let mut editor = open();
+        let version = editor.open_file(path.clone()).unwrap();
+        let version = editor.replace_text(ReplaceText {
+            version, range: TextRange { paragraph: BODY, bytes: 0..ORIGINAL.len() }, replacement: mixed_body(format),
+        }).unwrap();
+        let draft = DraftSnapshot::capture(&editor, version, format).unwrap().with_metadata(DraftRecoveryMetadata {
+            workspace_id: Some(owner.get()), display_name: "합성 원본".into(), dirty: true, captured_at_ms: 1,
+        });
+        store.publish(None, &draft).unwrap();
+        (path, original)
+    });
+    let draft_bytes = || {
+        let mut records: Vec<_> = fs::read_dir(&directory).unwrap().map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "snapshot"))
+            .map(|path| (path.clone(), fs::read(path).unwrap())).collect();
+        records.sort();
+        records
+    };
+    let before = draft_bytes();
+    assert_eq!(before.len(), 2);
+    for (workspace, role) in [(foreign, "foreign"), (owner, "hwp"), (owner, "hwpx")] {
+        if workspaces.state().active_workspace() != Some(workspace) {
+            workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+        }
+        let mut child = TestChild(Command::new(env::current_exe().unwrap())
+            .args(["--exact", MIXED_TEST_NAME, "--ignored", "--nocapture"])
+            .env(ROOT_ENV, &root).env(DESKTOP_ENV, desktop).env(ROLE_ENV, role)
+            .spawn().unwrap());
+        assert!(child.wait_for_exit(WAIT_LIMIT).expect("mixed recovery child timed out").success(), "{role}");
+        assert_eq!(draft_bytes(), before);
+        for (path, original) in &sources {
+            assert_eq!(&fs::read(path).unwrap(), original);
+        }
+    }
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+fn restore_mixed_draft(root: &Path, desktop: &str, format: DocumentFormat) {
+    use windows::Win32::UI::WindowsAndMessaging::{IDNO, IsWindow};
+
+    let location = ProfileDirectory::from_local_app_data(root, ProfileArea::Recovery).unwrap().scope_recovery().unwrap();
+    let store = DraftRecovery::open(&location.existing().unwrap().unwrap()).unwrap();
+    let ids = store.drafts().unwrap();
+    assert_eq!(ids.len(), 2);
+    let index = ids.iter().position(|id| store.read(id).unwrap().unwrap().format() == format).unwrap();
+    let window = show_test_window();
+    let (hwnd, state) = (window.hwnd, &window.state);
+    state.enable_document_tabs(hwnd).unwrap();
+    let recovery_tab = state.active_document_tab().unwrap();
+    let owner_address = hwnd.0.addr();
+    let desktop = desktop.to_owned();
+    let driver = thread::spawn(move || {
+        join_test_desktop(&desktop);
+        let owner = HWND(owner_address as *mut c_void);
+        let prompt = || wait_until(WAIT_LIMIT, || find_recovery_yes(owner, std::process::id())).unwrap();
+        let (first, yes) = prompt();
+        let (dialog, button) = if index == 0 {
+            (first, yes)
+        } else {
+            let no = unsafe { GetDlgItem(Some(first), IDNO.0) }.unwrap();
+            unsafe { PostMessageW(Some(first), WM_COMMAND, WPARAM(IDNO.0 as usize), LPARAM(no.0 as isize)) }.unwrap();
+            wait_until(WAIT_LIMIT, || (!unsafe { IsWindow(Some(first)).as_bool() }).then_some(())).unwrap();
+            prompt()
+        };
+        unsafe { PostMessageW(Some(dialog), WM_COMMAND, WPARAM(IDYES.0 as usize), LPARAM(button.0 as isize)) }.unwrap();
+    });
+    state.restore_on_startup_with(hwnd, Ok(location));
+    driver.join().unwrap();
+    let verify_recovered = || {
+        assert_eq!(state.active_document_tab(), Some(recovery_tab));
+        let preview = state.preview.borrow();
+        assert!(preview.has_unsaved_changes());
+        assert!(preview.file_path().is_none());
+        assert_eq!(preview.preferred_format(), format);
+        assert_eq!(preview.paragraph_snapshot().unwrap().text, mixed_body(format));
+    };
+    verify_recovered();
+    for source_format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let path = source_path(root, source_format);
+        assert!(state.create_document_tab(hwnd, Some(path.clone())));
+        {
+            assert_ne!(state.active_document_tab(), Some(recovery_tab));
+            let preview = state.preview.borrow();
+            assert_eq!(preview.file_path(), Some(path.as_path()));
+            assert_eq!(preview.preferred_format(), source_format);
+            assert_eq!(preview.paragraph_snapshot().unwrap().text, ORIGINAL);
+            assert!(!preview.has_unsaved_changes());
+        }
+        history_command(&window, super::MenuCommand::CloseTab);
+        verify_recovered();
     }
 }
 

@@ -5030,6 +5030,10 @@ impl WindowState {
         let Some(menu) = crate::document_menu::edit_popup(hwnd, popup) else { return false };
         let preview = self.preview.try_borrow().ok().filter(|_| !self.file_prompt.get() && !self.tsf_is_composing());
         crate::document_menu::refresh_edit_popup(menu, preview.as_deref(), || self.active_document_allows_cell_edit());
+        MenuCommand::Paste.set_available(menu, preview.as_deref().is_some_and(|preview| {
+            self.active_document_allows_cell_edit()
+                && WindowsClipboard::paste_format().is_some_and(|format| preview.can_paste_format(format))
+        }));
         MenuCommand::EditEndnote.set_available(menu, preview.as_deref().is_some_and(|preview| {
             matches!(preview.body_note_for_edit(BodyNoteKind::Endnote), Ok(Some(_)))
                 && self.active_document_allows_cell_edit()

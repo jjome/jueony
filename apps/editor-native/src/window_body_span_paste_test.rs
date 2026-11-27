@@ -18,6 +18,97 @@ impl TextClipboard for ScriptedClipboard {
     }
 }
 
+#[test]
+fn n019_paste_menu_tracks_active_tab_protection_and_synthetic_clipboard() {
+    use crate::clipboard::{PasteFormat, SYNTHETIC_PASTE_FORMAT};
+    use crate::profile_directory::{ProfileArea, ProfileDirectory};
+    use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
+
+    super::window_tabs_test::on_worker_desktop("n019_paste_menu_tracks_active_tab_protection_and_synthetic_clipboard", || {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().join("work");
+        std::fs::create_dir(&root).unwrap();
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let directory = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+        let mut store = WorkspaceStore::open(&directory).unwrap();
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "N019 합성 업무" }).unwrap();
+        let workspace = store.state().active_workspace().unwrap();
+        store.set_work_root(workspace, Some(&root)).unwrap();
+        let work_root = store.state().workspace(workspace).unwrap().work_root().unwrap();
+        let policy = WorkspaceMutations::for_workspace(work_root, &directory, workspace).unwrap();
+
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        state.load_view_profile(profile);
+        state.enable_document_tabs(hwnd).unwrap();
+        let mut editor = open();
+        let first = root.join("first.hwp");
+        let second = root.join("second.hwpx");
+        let start = at(0, 0);
+        let blank = editor.create_document().unwrap();
+        let sample = editor.paste_body(blank, start, start, "합성 본문").unwrap().version;
+        let host = editor.split_paragraph(sample, at(0, "합성 본문".len())).unwrap();
+        editor.save_new_file(host.version, first.clone()).unwrap();
+        let blank = editor.create_document().unwrap();
+        editor.save_new_file(blank, second.clone()).unwrap();
+        state.open_document_path(hwnd, first.clone());
+        let first_tab = state.active_document_tab().unwrap();
+        assert!(state.create_document_tab(hwnd, None));
+        state.open_document_path(hwnd, second.clone());
+        let second_tab = state.active_document_tab().unwrap();
+        assert_ne!(first_tab, second_tab);
+        let enabled = |formats: &'static [PasteFormat]| {
+            SYNTHETIC_PASTE_FORMAT.set(Some(formats));
+            super::window_tabs_test::edit_menu_enabled(hwnd, MenuCommand::Paste)
+        };
+
+        let relative = FolderRelativePath::parse(Path::new("second.hwpx")).unwrap();
+        assert_eq!(state.preview.borrow().file_path(), Some(second.as_path()));
+        for formats in [
+            &[PasteFormat::Unicode],
+            &[PasteFormat::Html],
+            &[PasteFormat::Table],
+        ] {
+            assert!(enabled(formats), "editable HWPX at a body insertion point");
+        }
+
+        assert!(!enabled(&[PasteFormat::Rectangle]), "HWPX cannot accept the HWP rectangle format");
+        assert!(!enabled(&[PasteFormat::Unicode, PasteFormat::Rectangle]));
+        assert!(!enabled(&[]), "empty clipboard");
+        assert!(enabled(&[PasteFormat::Unicode]));
+
+        policy.protect_file(&relative, true).unwrap();
+        assert!(!enabled(&[PasteFormat::Unicode]));
+        state.cycle_document_tab(hwnd, true);
+        assert_eq!(state.active_document_tab(), Some(first_tab));
+        assert_eq!(state.preview.borrow().file_path(), Some(first.as_path()));
+        state.preview.borrow_mut().return_from_story(start);
+        assert!(!enabled(&[PasteFormat::Rectangle]), "HWP body host contains text");
+        assert!(!enabled(&[PasteFormat::Table]), "table host contains text");
+        {
+            let mut preview = state.preview.borrow_mut();
+            preview.move_horizontal(Direction::Right, true);
+            assert_eq!(preview.text_snapshot().unwrap().anchor, Some(0));
+            assert!(preview.body_insertion().is_err());
+        }
+        assert!(!enabled(&[PasteFormat::Rectangle]), "text selection blocks a rectangle");
+        assert!(enabled(&[PasteFormat::Unicode]), "text selection accepts Unicode");
+        assert!(!enabled(&[PasteFormat::Unicode, PasteFormat::Rectangle]),
+            "the preferred rectangle blocks paste even with Unicode available");
+        state.preview.borrow_mut().return_from_story(host.caret);
+        assert!(enabled(&[PasteFormat::Rectangle]), "saved HWP with an empty body host");
+        assert!(enabled(&[PasteFormat::Unicode, PasteFormat::Rectangle]));
+        assert!(!enabled(&[]));
+        state.cycle_document_tab(hwnd, true);
+        assert_eq!(state.active_document_tab(), Some(second_tab));
+        assert!(!enabled(&[PasteFormat::Unicode]));
+        policy.protect_file(&relative, false).unwrap();
+        assert!(enabled(&[PasteFormat::Unicode]));
+        SYNTHETIC_PASTE_FORMAT.set(None);
+    });
+}
+
 struct RejectedClipboard(std::result::Result<Option<String>, ClipboardError>);
 
 impl TextClipboard for RejectedClipboard {

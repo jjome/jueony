@@ -84,7 +84,7 @@ use jueony_editor_native::macro_replay::{ApprovedSectionPageSetup, SectionPageSe
 use jueony_editor_native::macro_recipe::{ApprovedMacro, BodyReplacementRecipe, MacroProposal, MacroRecipeError};
 use jueony_editor_native::document_compare::{DocumentCompareError, DocumentComparison, compare_documents_with_flat_table};
 use jueony_editor_native::document_compare::{ComparisonSelection, ComparisonSide};
-use crate::clipboard::{ClipboardCommand, ClipboardError, PasteInput, TextClipboard, copy_selection, read_paragraph, read_text};
+use crate::clipboard::{ClipboardCommand, ClipboardError, PasteFormat, PasteInput, TextClipboard, copy_selection, read_paragraph, read_text};
 use crate::file_dialog::document_format;
 use crate::find_dialog::FindDirection;
 use crate::page::{PageDirection, Sheet};
@@ -5180,21 +5180,50 @@ impl Preview {
         Ok(())
     }
 
-    fn paste(&mut self, clipboard: &mut impl TextClipboard) -> Result<(), ClipboardError> {
-        if self.has_read_only_body_span() || self.has_rectangle_triple_focus() {
+    fn has_paste_target(&self) -> bool {
+        !self.has_read_only_body_span() && !self.has_rectangle_triple_focus()
+            && !self.cell_view_active() && self.merged_cell.is_none() && !self.has_picture_focus()
+            && self.equation_focus.is_none() && self.text_box_focus.is_none()
+    }
+
+    pub(crate) fn can_paste_format(&self, format: PasteFormat) -> bool {
+        self.has_paste_target() && self.editor.check_document_edit_policy(self.version).is_ok()
+            && match format {
+                PasteFormat::Rectangle => self.rectangle_paste_insertion().is_ok_and(|(version, at)| {
+                    self.preferred_format() == DocumentFormat::Hwp && self.empty_paste_host(version, at)
+                }),
+                PasteFormat::Table => self.has_table_paste_target() && self.empty_paste_host(self.version, self.caret),
+                PasteFormat::Html => self.has_html_paste_target(),
+                PasteFormat::Unicode => true,
+            }
+    }
+
+    fn has_table_paste_target(&self) -> bool {
+        self.can_paste_choice() && self.body_insertion().is_ok() && self.caret.byte == 0
+    }
+
+    fn has_html_paste_target(&self) -> bool {
+        self.cell_focus.is_none() && !self.has_body_span()
+    }
+
+    fn empty_paste_host(&self, version: DocumentVersion, at: TextPosition) -> bool {
+        at.byte == 0 && self.editor.paragraph(version, at.paragraph).is_ok_and(str::is_empty)
+    }
+
+    fn rectangle_paste_insertion(&self) -> Result<(DocumentVersion, TextPosition), ClipboardError> {
+        if !self.can_paste_choice() || self.view_source().is_err() {
             return Err(ClipboardError::UnsupportedTarget);
         }
-        if self.cell_view_active() || self.merged_cell.is_some() || self.has_picture_focus()
-            || self.equation_focus.is_some() || self.text_box_focus.is_some()
-        {
+        self.body_insertion().map_err(|_| ClipboardError::UnsupportedTarget)
+    }
+
+    fn paste(&mut self, clipboard: &mut impl TextClipboard) -> Result<(), ClipboardError> {
+        if !self.has_paste_target() {
             return Err(ClipboardError::UnsupportedTarget);
         }
         let input = match clipboard.read_paste()? {
             PasteInput::Rectangle(fragment) => {
-                if !self.can_paste_choice() || self.view_source().is_err() {
-                    return Err(ClipboardError::UnsupportedTarget);
-                }
-                let (version, at) = self.body_insertion().map_err(|_| ClipboardError::UnsupportedTarget)?;
+                let (version, at) = self.rectangle_paste_insertion()?;
                 let edit = self.editor.insert_plain_rectangle_fragment(version, at, &fragment)
                     .map_err(|_| ClipboardError::UnsupportedTarget)?;
                 self.cancel_pending_input();
@@ -5202,7 +5231,7 @@ impl Preview {
                 return Ok(());
             }
             PasteInput::Table(fragment) => {
-                if !self.can_paste_choice() || self.body_insertion().is_err() || self.caret.byte != 0 {
+                if !self.has_table_paste_target() {
                     return Err(ClipboardError::UnsupportedTarget);
                 }
                 let result = self.editor.insert_plain_table_fragment(self.version, self.caret, &fragment);
@@ -5212,7 +5241,7 @@ impl Preview {
             }
             PasteInput::Text(text) => text,
             PasteInput::Html(runs) => {
-                if self.cell_focus.is_some() || self.has_body_span() {
+                if !self.has_html_paste_target() {
                     return Err(ClipboardError::UnsupportedTarget);
                 }
                 let bytes = self.active_selection().map_err(|_| ClipboardError::InvalidText)?

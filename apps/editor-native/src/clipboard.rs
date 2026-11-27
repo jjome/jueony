@@ -36,6 +36,14 @@ pub enum ClipboardCommand {
     Paste,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PasteFormat {
+    Unicode,
+    Html,
+    Table,
+    Rectangle,
+}
+
 pub enum PasteInput {
     Text(Option<String>),
     Html(Vec<(String, bool)>),
@@ -158,22 +166,18 @@ impl TextClipboard for WindowsClipboard {
         if let Some(bytes) = SYNTHETIC_HTML.take() {
             return html::decode(&bytes).map(PasteInput::Html);
         }
-        let format = unsafe { RegisterClipboardFormatW(w!("HTML Format")) };
-        if format == 0 {
-            return Err(ClipboardError::TransferFailed);
-        }
-        let table_format = table_clipboard_format().ok();
-        let rectangle_format = rectangle_clipboard_format().ok();
+        let formats = paste_formats()?;
         let _access = ClipboardAccess::open(self.0)?;
-        if let Some(table_format) = table_format.filter(|format| unsafe { IsClipboardFormatAvailable(*format) }.is_ok()) {
-            return read_structured_packet(table_format, PlainTableFragment::MAX_WIRE_BYTES, decode_table_payload);
-        }
-        if let Some(rectangle_format) = rectangle_format.filter(|format| unsafe { IsClipboardFormatAvailable(*format) }.is_ok()) {
-            return read_structured_packet(rectangle_format, PlainRectangleFragment::MAX_WIRE_BYTES, decode_rectangle_payload);
-        }
-        if unsafe { IsClipboardFormatAvailable(format) }.is_err() {
-            return read_open_unicode().map(PasteInput::Text);
-        }
+        let format = match available_paste_format(formats) {
+            Some((PasteFormat::Table, id)) => {
+                return read_structured_packet(id, PlainTableFragment::MAX_WIRE_BYTES, decode_table_payload);
+            }
+            Some((PasteFormat::Rectangle, id)) => {
+                return read_structured_packet(id, PlainRectangleFragment::MAX_WIRE_BYTES, decode_rectangle_payload);
+            }
+            Some((PasteFormat::Html, id)) => id,
+            _ => return read_open_unicode().map(PasteInput::Text),
+        };
         let handle = unsafe { GetClipboardData(format) }.map_err(|_| ClipboardError::TransferFailed)?;
         let memory = HGLOBAL(handle.0);
         let size = unsafe { GlobalSize(memory) };
@@ -205,6 +209,15 @@ impl TextClipboard for WindowsClipboard {
 }
 
 impl WindowsClipboard {
+    pub(crate) fn paste_format() -> Option<PasteFormat> {
+        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+        if let Some(formats) = SYNTHETIC_PASTE_FORMAT.get() {
+            return first_paste_format(|candidate| formats.contains(&candidate).then_some(()))
+                .map(|(format, ())| format);
+        }
+        available_paste_format(paste_formats().ok()?).map(|(format, _)| format)
+    }
+
     fn write_structured_packet(&self, format: u32, payload: &[u8]) -> Result<(), ClipboardError> {
         let mut packet = Vec::with_capacity(4 + payload.len());
         packet.extend((payload.len() as u32).to_le_bytes());
@@ -216,6 +229,39 @@ impl WindowsClipboard {
         let actual = unsafe { GetClipboardData(format) }.map_err(|_| ClipboardError::TransferFailed)?;
         confirm_publication(expected, HGLOBAL(actual.0), &packet)
     }
+}
+
+fn paste_formats() -> Result<impl Fn(PasteFormat) -> Option<u32>, ClipboardError> {
+    let html = unsafe { RegisterClipboardFormatW(w!("HTML Format")) };
+    if html == 0 {
+        return Err(ClipboardError::TransferFailed);
+    }
+    let table = table_clipboard_format().ok();
+    let rectangle = rectangle_clipboard_format().ok();
+    Ok(move |format| match format {
+        PasteFormat::Table => table,
+        PasteFormat::Rectangle => rectangle,
+        PasteFormat::Html => Some(html),
+        PasteFormat::Unicode => Some(UNICODE_TEXT),
+    })
+}
+
+fn first_paste_format<T>(available: impl Fn(PasteFormat) -> Option<T>) -> Option<(PasteFormat, T)> {
+    [PasteFormat::Table, PasteFormat::Rectangle, PasteFormat::Html, PasteFormat::Unicode]
+        .into_iter().find_map(|format| available(format).map(|value| (format, value)))
+}
+
+fn available_paste_format(id_for: impl Fn(PasteFormat) -> Option<u32>) -> Option<(PasteFormat, u32)> {
+    first_paste_format(|format| {
+        let id = id_for(format)?;
+        unsafe { IsClipboardFormatAvailable(id) }.is_ok().then_some(id)
+    })
+}
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+thread_local! {
+    pub(crate) static SYNTHETIC_PASTE_FORMAT: std::cell::Cell<Option<&'static [PasteFormat]>> =
+        const { std::cell::Cell::new(None) };
 }
 
 fn table_clipboard_format() -> Result<u32, ClipboardError> {

@@ -6,6 +6,7 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_ANTIALIAS_MODE_ALIASED, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_DRAW_TEXT_OPTIONS_CLIP,
     D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_FACTORY_TYPE_SINGLE_THREADED,
     D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_PROPERTIES, D2D1CreateFactory,
+    D2D1_RENDER_TARGET_TYPE, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_TYPE_SOFTWARE,
     ID2D1Factory, ID2D1HwndRenderTarget, ID2D1SolidColorBrush, ID2D1StrokeStyle,
 };
 use windows::Win32::Graphics::DirectWrite::{
@@ -30,6 +31,7 @@ mod picture;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 pub(crate) use self::picture::tests::sample_page_background;
 use self::picture::PictureCache;
+mod amd_display;
 mod equation;
 mod page_gradient;
 
@@ -114,6 +116,7 @@ pub struct Renderer {
     text_formats: TextFormats,
     status_format: IDWriteTextFormat,
     surface: Option<Surface>,
+    hwnd_target_type: D2D1_RENDER_TARGET_TYPE,
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     target_probe: Option<target_loss_test::TargetProbe>,
 }
@@ -160,6 +163,11 @@ impl Renderer {
                 text_formats: TextFormats::new(write),
                 status_format,
                 surface: None,
+                hwnd_target_type: if amd_display::present() {
+                    D2D1_RENDER_TARGET_TYPE_SOFTWARE
+                } else {
+                    D2D1_RENDER_TARGET_TYPE_DEFAULT
+                },
                 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
                 target_probe: None,
             })
@@ -198,7 +206,7 @@ impl Renderer {
         if self.surface.is_none() {
             self.text_formats.clear_body_layouts();
             self.surface = Some(Surface::new(
-                &self.factory, hwnd, size, dpi,
+                &self.factory, hwnd, size, dpi, self.hwnd_target_type,
                 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
                 self.target_probe.is_some(),
             )?);
@@ -242,9 +250,11 @@ struct Surface {
 impl Surface {
     fn new(
         factory: &ID2D1Factory, hwnd: HWND, size: D2D_SIZE_U, dpi: u32,
+        target_type: D2D1_RENDER_TARGET_TYPE,
         #[cfg(all(test, feature = "native-isolated-desktop-tests"))] sample_pixels: bool,
     ) -> Result<Self> {
         let properties = D2D1_RENDER_TARGET_PROPERTIES {
+            r#type: target_type,
             dpiX: dpi as f32,
             dpiY: dpi as f32,
             ..Default::default()

@@ -817,6 +817,22 @@ fn n038_single_inline_png_resize_recipe_preserves_source_and_history() {
         drop(preview(&editor));
         let stale = preview(&editor).approve();
         let snapshot = fs::read(&path).unwrap();
+        let pending_replay = preview(&editor).approve();
+        let pending_record = preview(&editor).approve();
+        let encoded_before = editor.encode_document(version, format).unwrap();
+        let external = b"synthetic external replacement after approval";
+        fs::write(&source, external).unwrap();
+        let changed_source = || ReplayError::Recipe(crate::macro_recipe::MacroRecipeError::ChangedSource);
+        assert_eq!(pending_replay.apply(&mut editor, version), Err(changed_source()));
+        assert_eq!(pending_record.record(&mut editor, version, |_| -> Result<(), ()> {
+            panic!("a replaced source must not invoke publication")
+        }), Err(changed_source()));
+        assert_eq!(editor.encode_document(version, format).unwrap(), encoded_before);
+        assert_eq!(editor.inline_png_size(version, owner), Ok(before));
+        assert_eq!(editor.undo(version), Err(crate::DocumentError::HistoryUnavailable));
+        assert_eq!(fs::read(&path).unwrap(), snapshot);
+        assert_eq!(fs::read(&source).unwrap(), external);
+        fs::write(&source, &bytes).unwrap();
         let blocker = OpenOptions::new().read(true).share_mode(1).open(&path).unwrap();
         assert!(preview(&editor).approve().record(&mut editor, version, |r| store.insert_recording(workspace, ext, r)).unwrap().is_err());
         assert_eq!(editor.inline_png_size(version, owner), Ok(before));

@@ -428,6 +428,8 @@ pub struct ApprovedInlinePngResize(InlinePngResizeProposal);
 impl ApprovedInlinePngResize {
     pub fn apply(self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, ReplayError> {
         check_approval(&self.0.owner, self.0.version, editor, version)?;
+        #[cfg(windows)]
+        crate::macro_recipe::check_bound_source(editor, version).map_err(ReplayError::Recipe)?;
         self.0.change.apply(editor, version)
     }
 
@@ -435,6 +437,8 @@ impl ApprovedInlinePngResize {
         self, editor: &mut Jueony, version: DocumentVersion, publish: impl FnOnce(&DocumentMacro) -> Result<(), P>,
     ) -> Result<Result<DocumentVersion, P>, ReplayError> {
         check_approval(&self.0.owner, self.0.version, editor, version)?;
+        #[cfg(windows)]
+        crate::macro_recipe::check_bound_source(editor, version).map_err(ReplayError::Recipe)?;
         let change = self.0.change;
         change.check(editor, version)?;
         let (owner, after) = (change.owner(), change.after);

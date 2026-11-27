@@ -6,6 +6,9 @@ mod window_protected_open_test;
 #[path = "window_body_draft_test.rs"]
 mod window_body_draft_test;
 
+#[path = "window_read_focus_test.rs"]
+mod window_read_focus_test;
+
 type DocxApproval = fn(&std::path::Path, &std::path::Path, &str) -> bool;
 thread_local! {
     pub(super) static DOCX_APPROVAL: Cell<Option<DocxApproval>> = const { Cell::new(None) };

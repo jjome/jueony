@@ -181,7 +181,7 @@ fn post(
     let body = match status {
         200..=299 => {
             require_json_content_type(&request)?;
-            read_body(&request, &state, &callbacks, budget)?
+            read_body(&request, &state, &callbacks, budget, MAX_RESPONSE_BYTES)?
         }
         401 | 403 => return Err(ModelFailure::Authentication),
         429 => return Err(ModelFailure::RateLimited),
@@ -243,6 +243,7 @@ fn read_body(
     state: &Buffers,
     callbacks: &Receiver<Event>,
     budget: &RequestBudget<'_>,
+    max_response_bytes: usize,
 ) -> Result<Vec<u8>, ModelFailure> {
     let mut body = Vec::new();
     loop {
@@ -259,11 +260,16 @@ fn read_body(
         if bytes.is_empty() {
             return Ok(body);
         }
-        if bytes.len() > MAX_RESPONSE_BYTES - body.len() {
-            return Err(ModelFailure::ResponseTooLarge);
-        }
-        body.extend_from_slice(&bytes);
+        append_response_chunk(&mut body, &bytes, max_response_bytes)?;
     }
+}
+
+fn append_response_chunk(body: &mut Vec<u8>, chunk: &[u8], limit: usize) -> Result<(), ModelFailure> {
+    if body.len().checked_add(chunk.len()).is_none_or(|length| length > limit) {
+        return Err(ModelFailure::ResponseTooLarge);
+    }
+    body.extend_from_slice(chunk);
+    Ok(())
 }
 
 struct Handle(NonNull<c_void>);
@@ -486,5 +492,29 @@ mod destination_tests {
             assert_eq!(port, 443);
             assert_eq!(flags, WINHTTP_FLAG_SECURE);
         }
+    }
+}
+
+#[cfg(test)]
+mod response_body_tests {
+    use super::*;
+
+    #[test]
+    fn response_limit_rejects_overflow_before_growing_the_body() {
+        const LIMIT: usize = 8 * 1024;
+        let mut body = Vec::new();
+        assert_eq!(append_response_chunk(&mut body, &[0; LIMIT + 1], LIMIT),
+            Err(ModelFailure::ResponseTooLarge));
+        assert_eq!(body.capacity(), 0);
+
+        append_response_chunk(&mut body, &[1; LIMIT - 1], LIMIT).unwrap();
+        append_response_chunk(&mut body, &[2], LIMIT).unwrap();
+        assert_eq!(body.len(), LIMIT);
+        assert_eq!(body.last(), Some(&2));
+        let capacity = body.capacity();
+        assert_eq!(append_response_chunk(&mut body, &[3], LIMIT), Err(ModelFailure::ResponseTooLarge));
+        assert_eq!(body.capacity(), capacity);
+        assert_eq!(&body[..LIMIT - 1], &[1; LIMIT - 1]);
+        assert_eq!(body.last(), Some(&2));
     }
 }

@@ -133,6 +133,34 @@ fn g113_hwp_doc_info_oracle_preserves_opaque_records_and_language_order() {
 
 #[test]
 fn g113_hwp_single_latin_run_font_roundtrip_and_checkpoint_undo() {
+    single_script_run_roundtrip("한AB끝", "AB", 3..5, 1, "G113 HWP Latin Run TTF");
+}
+
+#[test]
+fn g113_hwp_single_hangul_run_font_roundtrip_and_checkpoint_undo() {
+    single_script_run_roundtrip("A한글B", "한글", 1..7, 0, "G113 HWP Hangul Run TTF");
+}
+
+fn assert_exact_stream(label: &str, actual: &[u8], expected: &[u8]) {
+    if actual == expected {
+        return;
+    }
+    let actual_records = Record::read_all(actual).unwrap();
+    let expected_records = Record::read_all(expected).unwrap();
+    let first_record = actual_records.iter().zip(&expected_records).enumerate()
+        .find(|(_, (a, b))| (a.tag_id, a.level, &a.data) != (b.tag_id, b.level, &b.data))
+        .map(|(index, (a, b))| {
+            let first_payload_byte = a.data.iter().zip(&b.data).position(|(x, y)| x != y);
+            (index, a.tag_id, b.tag_id, a.data.len(), b.data.len(), first_payload_byte)
+        });
+    let first_byte = actual.iter().zip(expected).position(|(a, b)| a != b);
+    panic!("{label}: raw byte {first_byte:?}, first record delta (index, actual tag, expected tag, actual payload length, expected payload length, payload byte) {first_record:?}, record counts {} vs {}",
+        actual_records.len(), expected_records.len());
+}
+
+fn single_script_run_roundtrip(
+    text: &str, selected: &str, bytes: std::ops::Range<usize>, language: usize, name: &str,
+) {
     use ::rhwp::model::paragraph::LineSeg;
     use super::super::preservation::{copy_section_model, doc_info_can_rebuild, raw_section_can_rebuild};
     use super::{effective_shape_ids, section_model_digest};
@@ -155,7 +183,6 @@ fn g113_hwp_single_latin_run_font_roundtrip_and_checkpoint_undo() {
     let copy_path = scratch.0.join("copy.hwp");
 
     let paragraph = BodyParagraph { section: 0, paragraph: 0 };
-    let text = "한AB끝";
     let mut seed = new_document(NewDocument::default()).unwrap();
     seed.apply(DocumentEdit::ReplaceText {
         range: TextRange { paragraph, bytes: 0..0 }, replacement: text,
@@ -164,9 +191,11 @@ fn g113_hwp_single_latin_run_font_roundtrip_and_checkpoint_undo() {
     fs::write(&original_path, &original_bytes).unwrap();
     let mut target = open_document(&fs::read(&original_path).unwrap()).unwrap();
     let at = |byte| TextPosition { paragraph, byte };
-    let selected = &text[3..5];
-    assert_eq!(selected, "AB");
-    assert_eq!((text[..3].chars().count(), text[..5].chars().count()), (1, 3));
+    assert_eq!(&text[bytes.clone()], selected);
+    let start = text[..bytes.start].chars().count();
+    let end = text[..bytes.end].chars().count();
+    assert_eq!((start, end), (1, 3));
+    let second = bytes.start + selected.chars().next().unwrap().len_utf8();
 
     let model = target.inner.core.document();
     assert!(doc_info_can_rebuild(model));
@@ -178,9 +207,7 @@ fn g113_hwp_single_latin_run_font_roundtrip_and_checkpoint_undo() {
     let [old_id, a, b, right] = old_ids.as_slice() else { panic!("expected four character IDs") };
     assert_eq!((a, b, right), (old_id, old_id, old_id));
     let old_id = *old_id;
-    let old_refs = target.body_font_ids_at(at(3)).unwrap();
-    let language = 1;
-    let name = "G113 HWP Latin Run TTF";
+    let old_refs = target.body_font_ids_at(at(bytes.start)).unwrap();
     assert!(target.font_declarations(language).unwrap().iter().all(|(_, face)| face != name));
     let info = &model.doc_info;
     assert_eq!(info.font_faces.len(), 7);
@@ -228,7 +255,7 @@ fn g113_hwp_single_latin_run_font_roundtrip_and_checkpoint_undo() {
                 shape_records += 1;
                 assert_eq!(record.data.len(), 8);
                 assert_eq!(&record.data[4..8], &old_id.to_le_bytes());
-                for (offset, id) in [(para.char_offsets[1], new_id), (para.char_offsets[3], old_id)] {
+                for (offset, id) in [(para.char_offsets[start], new_id), (para.char_offsets[end], old_id)] {
                     record.data.extend(offset.to_le_bytes());
                     record.data.extend(id.to_le_bytes());
                 }
@@ -254,17 +281,17 @@ fn g113_hwp_single_latin_run_font_roundtrip_and_checkpoint_undo() {
         )
     };
     let before = snapshot(&target);
-    let range = TextRange { paragraph, bytes: 3..5 };
+    let range = TextRange { paragraph, bytes: bytes.clone() };
     let mut control = open_document(&original_bytes).unwrap();
     assert!(snapshot(&control) == before, "untouched HWP open/encode diverged");
-    assert!(!control.set_body_font_ids(range, old_refs).unwrap().changed);
+    assert!(!control.set_body_font_ids(range.clone(), old_refs).unwrap().changed);
     assert!(snapshot(&control) == before, "wrapper no-op changed the stored line");
     let unchanged_properties = serde_json::json!({ "fontIds": old_refs }).to_string();
-    control.inner.core.apply_char_format_native(0, 0, 1, 3, &unchanged_properties).unwrap();
+    control.inner.core.apply_char_format_native(0, 0, start, end, &unchanged_properties).unwrap();
     let control_copy = open_document(&control.encode(DocumentFormat::Hwp).unwrap()).unwrap();
     let control_model = control_copy.inner.core.document();
     assert_eq!(control_model.doc_info.raw_stream, before.1);
-    assert_eq!(control_model.sections[0].raw_stream.as_deref().unwrap(), expected_reflow_only);
+    assert_exact_stream("same-font reflow control", control_model.sections[0].raw_stream.as_deref().unwrap(), &expected_reflow_only);
 
     let names = std::array::from_fn::<_, 7, _>(|slot| {
         target.font_declarations(slot).unwrap().into_iter()
@@ -274,28 +301,41 @@ fn g113_hwp_single_latin_run_font_roundtrip_and_checkpoint_undo() {
     let mut confirmed = [false; 7];
     confirmed[language] = true;
     representative[language] = name;
-    for bytes in [3..4, 0..5, 3..text.len()] {
+    for bytes in [bytes.start..second, 0..bytes.end, bytes.start..text.len()] {
         assert!(target.add_verified_ttf_to_body_fonts(
             TextRange { paragraph, bytes }, representative, confirmed,
         ).is_err());
         assert!(snapshot(&target) == before);
     }
     let mut wrong_slot = names.each_ref().map(String::as_str);
-    wrong_slot[0] = name;
+    let other_slot = usize::from(language == 0);
+    wrong_slot[other_slot] = name;
     let mut other_proof = [false; 7];
-    other_proof[0] = true;
+    other_proof[other_slot] = true;
     assert!(target.add_verified_ttf_to_body_fonts(
-        TextRange { paragraph, bytes: 3..5 }, wrong_slot, other_proof,
+        range.clone(), wrong_slot, other_proof,
     ).is_err());
     assert!(snapshot(&target) == before);
     assert!(target.add_verified_ttf_to_body_fonts(
-        TextRange { paragraph, bytes: 3..5 }, representative, [false; 7],
+        range.clone(), representative, [false; 7],
     ).is_err());
     assert!(snapshot(&target) == before);
     let undo = target.checkpoint().unwrap();
-    assert!(target.add_verified_ttf_to_body_fonts(
-        TextRange { paragraph, bytes: 3..5 }, representative, confirmed,
-    ).unwrap().changed);
+    if language == 1 {
+        assert!(target.add_verified_ttf_to_body_fonts(range, representative, confirmed).unwrap().changed);
+    } else {
+        assert_eq!(target.add_verified_ttf_to_body_fonts(range, representative, confirmed),
+            Err(crate::EditDocumentError::UnsupportedContent));
+        assert!(snapshot(&target) == before);
+        // Probe the engine without enabling the Hangul product operation.
+        target.inner.atomic_edit(|core| {
+            core.document_mut().doc_info.font_faces[language].push(face);
+            let properties = serde_json::json!({ "fontIds": refs }).to_string();
+            core.apply_char_format_native(0, 0, start, end, &properties)
+                .map_err(|_| crate::EditDocumentError::EditFailed)?;
+            Ok(())
+        }).unwrap();
+    }
     let wanted_ids = [old_id, new_id, new_id, old_id];
     assert_eq!(effective_shape_ids(&target.inner.core.document().sections[0].paragraphs[0]).collect::<Vec<_>>(), wanted_ids);
     let after = snapshot(&target);
@@ -303,8 +343,8 @@ fn g113_hwp_single_latin_run_font_roundtrip_and_checkpoint_undo() {
     fs::write(&copy_path, &after.0).unwrap();
     let reopened = open_document(&fs::read(&copy_path).unwrap()).unwrap();
     let saved = reopened.inner.core.document();
-    assert_eq!(saved.doc_info.raw_stream.as_deref().unwrap(), expected_doc);
-    assert_eq!(saved.sections[0].raw_stream.as_deref().unwrap(), expected_section);
+    assert_exact_stream("edited DocInfo", saved.doc_info.raw_stream.as_deref().unwrap(), &expected_doc);
+    assert_exact_stream("edited BodyText", saved.sections[0].raw_stream.as_deref().unwrap(), &expected_section);
     let faces = font_table_state(&saved.doc_info.font_faces);
     for slot in 0..7 {
         assert_eq!(&faces[slot][..counts[slot]], old_faces[slot].as_slice());
@@ -319,7 +359,7 @@ fn g113_hwp_single_latin_run_font_roundtrip_and_checkpoint_undo() {
     }
     assert_eq!(reopened.paragraph_text(paragraph).unwrap(), text);
     assert_eq!(effective_shape_ids(&saved.sections[0].paragraphs[0]).collect::<Vec<_>>(), wanted_ids);
-    for (byte, expected) in [(0, old_refs), (3, refs), (4, refs), (5, old_refs)] {
+    for (byte, expected) in [(0, old_refs), (bytes.start, refs), (second, refs), (bytes.end, old_refs)] {
         assert_eq!(reopened.body_font_ids_at(at(byte)).unwrap(), expected);
     }
 

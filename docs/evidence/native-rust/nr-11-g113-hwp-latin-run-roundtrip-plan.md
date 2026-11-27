@@ -102,3 +102,14 @@ cargo test --offline --manifest-path engine/rhwp-wrap/Cargo.toml --lib rhwp::bod
 제품 포인터는 직접 편집 가능한 텍스트 셀을 맞히면 `set_cell_selection`으로 직접 셀 포커스를 설정하고 별도 셀 뷰를 지운다. 이 두 상태는 다르다. 후속 표적은 실제 셀 주소와 바이트 1을 공개 hit-test로 먼저 확인하고, HWND 클릭 뒤 `cell_has_focus()`와 정확 문서별 셀 위치를 모두 요구한다. 공용 `ClientPoint::visible_page_point`와 `on_page_below`를 사용하며, 제품 `update_pointer`가 빼는 문서 왼쪽 inset을 HWND 좌표에 더하고 탭 높이도 반영한다. 글꼴 명령 후에도 같은 위치, 기존 리비전, 거절 문구와 원본 바이트를 확인한다. 제품 코드와 기존 보호·적용·저장·Undo 대조는 그대로다.
 
 정확 HWND 필터는 위의 `window::window_body_font::tests::g113_representative_menu_adds_verified_hwp_latin_run`과 기존 HWPX 대조다. 새 Cargo와 HWND는 실행하지 않았다.
+
+## 한글 단일 run 독립 래퍼 표적
+
+기준 `6b24c9fda`. 54차 라틴 HWP 실제 메뉴·보호·표 셀, HWPX 대조와 원시 래퍼 통과 이후 추가한 시험 전용 후보이다. 현재 제품 한글 거절의 무변경을 먼저 단언하고, 합성 HWP `A한글B`의 UTF-8 `1..7`에 대해서만 시험 내부에서 슬롯 0의 TTF 하나를 추가한다. 라틴의 기존 공개 적용 및 음성 표적은 같은 정확 필터에 남아 있다.
+
+두 시험은 독립 원시 비교를 공유한다. DocInfo는 기존 모든 레코드 및 다른 여섯 언어를 유지하고 허용 카운터와 FACE_NAME/CharShape 삽입만 비교한다. BodyText는 모양 구간과 단일 PARA_LINE_SEG bit 31만 허용한다. 미편집과 동일 ID 재조판, 양쪽 이웃, 원본 바이트, 저장·재열기 및 체크포인트 Undo/Redo를 비교한다. 원시 비교에 실패하면 스트림·첫 레코드/태그·payload 바이트를 출력한다. Hangul 시료에서 다른 조판 필드가 바뀌는지 아직 실행하지 않았으므로 제품 지원은 그대로 유지한다.
+
+```powershell
+cargo test --offline --manifest-path engine/rhwp-wrap/Cargo.toml --lib rhwp::body_fonts::hwp_proof::g113_hwp_single_hangul_run_font_roundtrip_and_checkpoint_undo -- --exact --nocapture --test-threads=1
+cargo test --offline --manifest-path engine/rhwp-wrap/Cargo.toml --lib rhwp::body_fonts::hwp_proof::g113_hwp_single_latin_run_font_roundtrip_and_checkpoint_undo -- --exact --nocapture --test-threads=1
+```

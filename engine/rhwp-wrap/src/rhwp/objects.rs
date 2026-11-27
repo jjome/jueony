@@ -1025,6 +1025,29 @@ mod tests {
             story_paragraph(body_paragraph(&doc.inner.core, anchor).unwrap(), control, ObjectStory::Caption, paragraph)
                 .unwrap().clone()
         };
+        fn report_delta(label: &str, before: &impl serde::Serialize, after: &impl serde::Serialize) {
+            fn walk(path: &str, before: &serde_json::Value, after: &serde_json::Value) {
+                use serde_json::Value;
+                if before == after { return; }
+                match (before, after) {
+                    (Value::Object(before), Value::Object(after)) => {
+                        for (key, value) in before {
+                            walk(&format!("{path}.{key}"), value, after.get(key).unwrap_or(&Value::Null));
+                        }
+                        for (key, value) in after {
+                            if !before.contains_key(key) { walk(&format!("{path}.{key}"), &Value::Null, value); }
+                        }
+                    }
+                    (Value::Array(before), Value::Array(after)) if before.len() == after.len() => {
+                        for (index, (before, after)) in before.iter().zip(after).enumerate() {
+                            walk(&format!("{path}[{index}]"), before, after);
+                        }
+                    }
+                    _ => println!("{path}: {before} -> {after}"),
+                }
+            }
+            walk(label, &serde_json::to_value(before).unwrap(), &serde_json::to_value(after).unwrap());
+        }
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
             let mut doc = open_document(&seed.encode(format).unwrap()).unwrap();
             let before = doc.encode(format).unwrap();
@@ -1041,6 +1064,45 @@ mod tests {
             if result == Err(EditDocumentError::EditFailed) {
                 assert_eq!(doc.encode(format).unwrap(), before);
                 assert_eq!(geometry(&doc), old_geometry);
+                let mut raw = open_document(&before).unwrap();
+                raw.inner.core.insert_text_in_cell_native(0, anchor.paragraph, control, TABLE_CAPTION_CELL, 0, 2, "2").unwrap();
+                let actual_first = caption_record(&raw, 0);
+                assert_eq!(actual_first.text, "A12");
+                println!("{format:?} styles after raw insertion: {:?}", character_shapes(&actual_first));
+                let mut expected_first = caption_record(&doc, 0);
+                expected_first.text.clone_from(&actual_first.text);
+                expected_first.char_count = actual_first.char_count;
+                expected_first.has_para_text = actual_first.has_para_text;
+                expected_first.char_offsets.clone_from(&actual_first.char_offsets);
+                expected_first.char_shapes.clone_from(&actual_first.char_shapes);
+                expected_first.line_segs.clone_from(&actual_first.line_segs);
+                expected_first.hwpx_axis_shift = actual_first.hwpx_axis_shift;
+                expected_first.layout_only_fill_lines = actual_first.layout_only_fill_lines;
+                report_delta("first", &expected_first, &actual_first);
+                assert_eq!(record_digest(&expected_first), record_digest(&actual_first));
+                assert_eq!(character_shapes(&actual_first).unwrap(), [bold; 3]);
+                let after = &raw.inner.core.document().sections[0];
+                let mut expected = copy_section_model(&doc.inner.core.document().sections[0]);
+                let Control::Table(table) = &mut expected.paragraphs[anchor.paragraph].controls[control]
+                    else { unreachable!() };
+                let paragraphs = &mut table.caption.as_mut().unwrap().paragraphs;
+                paragraphs[0] = actual_first;
+                let actual_second = caption_record(&raw, 1);
+                report_delta("second", &paragraphs[1], &actual_second);
+                assert_eq!(paragraphs[1].line_segs[0].vertical_pos, 2300);
+                assert_eq!(actual_second.line_segs[0].vertical_pos, 1600);
+                paragraphs[1].line_segs[0].vertical_pos = 1600;
+                assert_eq!(record_digest(&paragraphs[1]), record_digest(&actual_second));
+                for (old, new) in expected.paragraphs.iter_mut().zip(&after.paragraphs) {
+                    old.line_segs.clone_from(&new.line_segs);
+                    old.layout_only_fill_lines = new.layout_only_fill_lines;
+                    old.hwpx_axis_shift = new.hwpx_axis_shift;
+                }
+                report_delta("section definition", &expected.section_def, &after.section_def);
+                report_delta("section after isolating both caption paragraphs", &expected.paragraphs, &after.paragraphs);
+                assert_eq!(section_model_digest(&expected), section_model_digest(after));
+                assert!(document_resource_state(doc.inner.core.document()) == document_resource_state(raw.inner.core.document()));
+                assert_eq!(other_section_state(doc.inner.core.document(), 0), other_section_state(raw.inner.core.document(), 0));
                 continue;
             }
             assert_eq!(result, Ok(true), "{format:?}");

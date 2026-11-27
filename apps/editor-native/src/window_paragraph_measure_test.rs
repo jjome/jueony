@@ -250,6 +250,79 @@ fn g021_paragraph_measure_keys_roundtrip_and_preserve_input_target() {
 }
 
 #[test]
+fn n022_pdf_shortcut_keeps_priority_over_left_margin_alias() {
+    use crate::file_dialog::modal_test::PDF_SAVE_REQUEST;
+
+    on_test_desktop("N022PdfShortcutPriority", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let window = Window::create().unwrap();
+        let (hwnd, state) = (window.hwnd, &window.state);
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        let mut seed = open();
+        let blank = seed.create_document().unwrap();
+        let source = seed.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph: BODY, bytes: 0..0 }, replacement: TEXT,
+        }).unwrap();
+        let mut initial = seed.paragraph_geometry(source, BODY).unwrap();
+        initial.margin_left = 400;
+        initial.margin_right = 600;
+        initial.indent = 200;
+        let source = seed.set_paragraph_geometry(source, BODY, initial).unwrap();
+        let pdf = scratch.path().join("cancelled.pdf");
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let input = scratch.path().join(format!("input.{ext}"));
+            let original = seed.encode_document(source, format).unwrap();
+            std::fs::write(&input, &original).unwrap();
+            state.open_document_path(hwnd, input.clone());
+            shortcut(state, hwnd, VK_RIGHT.0, false, false);
+            shortcut(state, hwnd, VK_RIGHT.0, false, false);
+            shortcut(state, hwnd, VK_LEFT.0, false, true);
+            let snapshot = || {
+                let preview = state.preview.borrow();
+                let text = preview.text_snapshot().unwrap();
+                (text.version, text.anchor, text.caret, preview.has_unsaved_changes())
+            };
+            let before = snapshot();
+            assert!(before.1.is_some());
+
+            PDF_SAVE_REQUEST.set(Some((pdf.clone(), true)));
+            assert!(!chord(hwnd, VK_E.0, false, true, false, true));
+            assert!(PDF_SAVE_REQUEST.take().is_none());
+            assert!(!pdf.exists());
+            assert_eq!(snapshot(), before);
+            send_command(hwnd, MenuCommand::Undo);
+            assert_eq!(snapshot(), before);
+
+            state.file_prompt.set(true);
+            let blocked = chord(hwnd, VK_F5.0, true, false, false, true);
+            state.file_prompt.set(false);
+            assert!(blocked);
+            assert_eq!(snapshot(), before);
+            assert!(chord(hwnd, VK_F5.0, true, false, false, true));
+            let changed = snapshot();
+            assert_eq!(changed.0.revision, before.0.revision + 1);
+            assert_eq!((changed.1, changed.2), (before.1, before.2));
+            let assert_saved = |name, expected| {
+                let output = scratch.path().join(format!("{name}.{ext}"));
+                state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                let mut readback = open();
+                let version = readback.open_file(output).unwrap();
+                assert_eq!(readback.paragraph_geometry(version, BODY), Ok(expected));
+                assert_eq!(readback.paragraph(version, BODY), Ok(TEXT));
+            };
+            let mut shortened = initial;
+            shortened.margin_left -= 200;
+            assert_saved("decreased", shortened);
+            send_command(hwnd, MenuCommand::Undo);
+            assert_saved("undo", initial);
+            assert_eq!(std::fs::read(input).unwrap(), original);
+        }
+    });
+}
+
+#[test]
 fn n022_margin_chords_preserve_table_cell_and_body() {
     use super::super::window_tabs_test::click_table_cell;
     on_test_desktop("N022TableMargin", |_| {

@@ -226,9 +226,6 @@ fn a001_openai_menu_sends_only_approved_prompt_and_opens_an_approved_new_tab() {
                         assert_eq!(EDIT_REVIEWS.get(), 1);
                         assert_eq!(std::fs::read(&unverified).unwrap(), foreign_bytes);
                     }
-                    assert_eq!(OPENAI_WIRE.take(), Some(replay_port));
-                    assert!(matches!(replay_listener.accept(),
-                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
                     println!("a001/{ext}/unverified-target-retry: same draft after workspace round trip");
 
                     let output = scratch.path().join(format!("draft.{ext}"));
@@ -237,9 +234,23 @@ fn a001_openai_menu_sends_only_approved_prompt_and_opens_an_approved_new_tab() {
                     assert_eq!(preview.text_snapshot().unwrap().text, DRAFT);
                     preview.save_new_file(output.clone()).unwrap();
                     let mut opened = jueony_editor_native::open();
-                    let saved = opened.open_file(output).unwrap();
+                    let saved = opened.open_file(output.clone()).unwrap();
                     assert_eq!(opened.paragraph(saved, paragraph), Ok(DRAFT));
                     drop(preview);
+                    let saved_bytes = std::fs::read(&output).unwrap();
+                    let saved_version = state.preview.borrow().document_version();
+                    unsafe { let _ = SendMessageW(owner, WM_TIMER, Some(WPARAM(id)), None); }
+                    assert_eq!(state.active_document_tab(), draft_tab);
+                    assert_eq!(tab_count(), published_tabs);
+                    assert_eq!(state.preview.borrow().document_version(), saved_version);
+                    assert!(!state.preview.borrow().has_unsaved_changes());
+                    assert!(!state.model_session.has_request() && !state.model_session.has_review());
+                    assert_eq!(EDIT_REVIEWS.get(), 1);
+                    assert_eq!(std::fs::read(&output).unwrap(), saved_bytes);
+                    assert_eq!(std::fs::read(&unverified).unwrap(), foreign_bytes);
+                    assert_eq!(OPENAI_WIRE.take(), Some(replay_port));
+                    assert!(matches!(replay_listener.accept(),
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
                     menu(owner, MenuCommand::Undo);
                     let blank = state.preview.borrow().document_version();
                     assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "");

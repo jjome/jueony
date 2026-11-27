@@ -473,6 +473,11 @@ pub(super) fn bound_source(editor: &Jueony, version: DocumentVersion) -> Result<
 
 #[cfg(test)]
 pub(crate) fn split_primary_fixture() -> (Jueony, DocumentVersion, CellParagraph) {
+    split_primary_fixture_with_second("둘째", false)
+}
+
+#[cfg(test)]
+fn split_primary_fixture_with_second(text: &str, bold: bool) -> (Jueony, DocumentVersion, CellParagraph) {
     use jueony_editor_native::{CellTextRange, PageLength, Paragraph, ReplaceCellText, TextPosition, open};
 
     let mut editor = open();
@@ -482,12 +487,16 @@ pub(crate) fn split_primary_fixture() -> (Jueony, DocumentVersion, CellParagraph
     let primary = CellParagraph { table: created.table, row: 0, column: 0, paragraph: 0 };
     let mut version = created.version;
     for (paragraph, replacement) in [
-        (primary, "주 셀"), (CellParagraph { column: 1, ..primary }, "둘째"),
+        (primary, "주 셀"), (CellParagraph { column: 1, ..primary }, text),
         (CellParagraph { row: 1, ..primary }, "이웃"),
     ] {
         version = editor.replace_cell_text(ReplaceCellText {
             version, range: CellTextRange { paragraph, bytes: 0..0 }, replacement,
         }).unwrap().version;
+    }
+    if bold {
+        let second = CellParagraph { column: 1, ..primary };
+        version = editor.set_cell_bold(version, second, true).unwrap();
     }
     let merged = editor.edit_table_span(version, primary.table, TableSpanEdit::Merge { start: (0, 0), end: (0, 1) }).unwrap();
     (editor, merged, primary)
@@ -548,20 +557,44 @@ mod tests {
 
     #[test]
     fn n004_duplicate_text_in_plain_merged_sibling_keeps_its_paragraph() {
-        let (mut editor, merged, owner) = split_primary_fixture();
+        check_duplicate_text_in_merged_sibling(false);
+    }
+
+    #[test]
+    fn n004_duplicate_text_in_bold_merged_sibling_keeps_its_direct_style() {
+        check_duplicate_text_in_merged_sibling(true);
+    }
+
+    fn check_duplicate_text_in_merged_sibling(bold: bool) {
+        let (mut editor, merged, owner) = if bold {
+            split_primary_fixture_with_second("둘 셀", true)
+        } else {
+            split_primary_fixture()
+        };
         let second = CellParagraph { paragraph: 1, ..owner };
         let neighbor = CellParagraph { row: 1, ..owner };
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
             let seed = editor.encode_document(merged, format).unwrap();
             let version = editor.open_document(&seed).unwrap();
-            let version = editor.replace_merged_primary_paragraph(version, second, "둘째", "둘 셀").unwrap();
+            let version = if bold { version } else {
+                editor.replace_merged_primary_paragraph(version, second, "둘째", "둘 셀").unwrap()
+            };
             let original = editor.encode_document(version, format).unwrap();
             let version = editor.open_document(&original).unwrap();
             let before = editor.page_layout(version, 0..1).unwrap();
+            assert_eq!(before.total_pages, 1);
             let shapes = |editor: &Jueony, version| {
                 [owner, second].map(|cell| editor.merged_primary_paragraph_shape_ids(version, cell).unwrap())
             };
             let expected_shapes = shapes(&editor, version);
+            let bold_text = |layout: &jueony_editor_native::PageLayout| {
+                layout.pages[0].text.iter().filter(|run| run.font_weight == jueony_editor_native::FontWeight::Bold)
+                    .map(|run| run.text.as_str()).collect::<String>()
+            };
+            if bold {
+                assert_ne!(expected_shapes[0].2, expected_shapes[1].2);
+                assert_eq!(bold_text(&before), "둘 셀");
+            }
             let range = "둘 ".len().."둘 셀".len();
             let propose = |editor: &Jueony| {
                 let target = ReplacePrimaryTarget::capture(editor, version, 0, owner, format, second.paragraph, range.clone()).unwrap();
@@ -587,11 +620,17 @@ mod tests {
             assert_eq!(editor.cell_paragraph(reopened, neighbor), Ok("이웃"));
             assert_eq!(shapes(&editor, reopened), expected_shapes);
             let layout = editor.page_layout(reopened, 0..1).unwrap();
+            if bold { assert_eq!(bold_text(&layout), "둘 칸"); }
             assert_eq!(layout.pages[0].merged_cells, before.pages[0].merged_cells);
             assert_eq!(layout.pages[0].table_cells, before.pages[0].table_cells);
             let undo = editor.undo(changed).unwrap();
             assert_eq!(editor.encode_document(undo, format).unwrap(), original);
             assert_eq!(editor.undo(undo), Err(DocumentError::HistoryUnavailable));
+            if bold {
+                let redo = editor.redo(undo).unwrap();
+                assert_eq!(editor.encode_document(redo, format).unwrap(), bytes);
+                assert_eq!(editor.redo(redo), Err(DocumentError::HistoryUnavailable));
+            }
         }
     }
 

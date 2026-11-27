@@ -807,7 +807,7 @@ fn native_current_file_session_preserves_failed_saves_and_rebinds_both_formats()
             let replacement_id = file_id(&replacement);
             FORM_SAVE_REQUEST.set(Some((contended.clone(), false)));
             let session = state.document_file_session();
-            let format = session.save_dialog_format(true).unwrap();
+            let (format, _) = session.save_dialog_target(true).unwrap();
             let selected = crate::file_dialog::save_new_document(hwnd, format).unwrap();
             assert_eq!(selected.as_deref(), Some(contended.as_path()));
             std::fs::rename(&replacement, &contended).unwrap();
@@ -4356,7 +4356,7 @@ fn r12_check_window_close_preserves_chat_focus(save: bool) {
         state.enable_document_tabs(hwnd).unwrap();
         state.open_document_path(hwnd, source.clone());
         assert_eq!(state.preview.borrow().file_path(), Some(source.as_path()), "{extension}: bound source opened");
-        assert!(state.document_file_session().save_dialog_format(false).is_none(), "{extension}: bound save must not open Save As");
+        assert!(state.document_file_session().save_dialog_target(false).is_none(), "{extension}: bound save must not open Save As");
         let original = state.preview.borrow().paragraph_snapshot().unwrap().text.to_owned();
         assert_eq!(original, "close body", "{extension}: seed opened");
         unsafe {

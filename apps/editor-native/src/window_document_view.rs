@@ -777,9 +777,20 @@ impl DocumentFileSession<'_> {
         Ok(())
     }
 
-    pub(super) fn save_dialog_format(&self, new_path: bool) -> Option<DocumentFormat> {
+    pub(super) fn save_dialog_target(&self, new_path: bool) -> Option<(DocumentFormat, DocumentVersion)> {
         let preview = self.preview.borrow();
-        (new_path || preview.file_path().is_none()).then(|| preview.preferred_format())
+        (new_path || preview.file_path().is_none()).then(|| (preview.preferred_format(), preview.document_version()))
+    }
+
+    pub(super) fn save_first_if_current(
+        &self, current_tab: Option<crate::document_tabs::DocumentTabId>, version: DocumentVersion, path: PathBuf,
+    ) -> Option<std::result::Result<FileSaveOutcome, FileError>> {
+        let preview = self.preview.borrow();
+        if self.tab != current_tab || !preview.is_current_version(version) || preview.file_path().is_some() {
+            return None;
+        }
+        drop(preview);
+        Some(self.save(Some(path)))
     }
 
     pub(super) fn save(&self, new_path: Option<PathBuf>) -> std::result::Result<FileSaveOutcome, FileError> {

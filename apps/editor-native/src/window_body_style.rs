@@ -210,7 +210,8 @@ impl WindowState {
                 let document = self.preview.borrow();
                 let current = document.gallery_paragraph_style().ok();
                 let catalog = document.stored_body_styles().ok().map(|(_, styles)| styles);
-                style_gallery_text(&name, &preview, current.as_ref(), catalog.as_deref(),
+                let next_is_self = current.as_ref().and_then(|style| document.gallery_next_is_self(style));
+                style_gallery_text(&name, &preview, current.as_ref(), catalog.as_deref(), next_is_self,
                     |style, fonts| document.gallery_fonts_match(style, fonts))
             };
             let export = |owner| {
@@ -684,6 +685,7 @@ fn style_gallery_text(
     preview: &jueony_editor_native::workspaces::StyleGalleryPreview,
     current: Option<&jueony_editor_native::ParagraphStyleBasics>,
     catalog: Option<&[(u8, String)]>,
+    next_is_self: Option<bool>,
     fonts_match: impl Fn(&jueony_editor_native::ParagraphStyleBasics, &[String; 7]) -> bool,
 ) -> String {
     let mut text = format!(
@@ -698,6 +700,15 @@ fn style_gallery_text(
     } else {
         text.push_str("\r\n현재 선택에서 비교할 본문 문단 스타일을 확인할 수 없습니다.\r\n");
     }
+    let uniquely_named_current = next_is_self.is_some() && current.is_some_and(|current| {
+        let mut definitions = preview.entries.iter().flat_map(|entry| &entry.styles)
+            .filter(|style| style.matches_name(&current.name));
+        let Some(definition) = definitions.next() else { return false; };
+        definitions.next().is_none() && catalog.is_some_and(|styles| {
+            let mut matches = styles.iter().filter(|(_, name)| definition.matches_name(name));
+            matches.next().is_some_and(|(id, _)| *id == current.id) && matches.next().is_none()
+        })
+    });
     for entry in &preview.entries {
         let _ = write!(text, "\r\n{} ({})\r\n", entry.label, entry.id);
         for style in &entry.styles {
@@ -719,6 +730,11 @@ fn style_gallery_text(
             if differences.is_empty() {
                 if fonts_match(current, &basic.fonts) {
                     text.push_str("일곱 언어 글꼴과 비교한 기본 서식 일치 · 전체 정의는 확인하지 않음\r\n");
+                    if same_name && uniquely_named_current
+                        && next_is_self.is_some_and(|stored| stored != (style.next_package_index == style.package_index))
+                    {
+                        text.push_str("다음 스타일 참조 차이 · 한쪽만 자기 자신을 참조합니다.\r\n");
+                    }
                 } else {
                     text.push_str("비교한 기본 서식 일치 · 글꼴 일치를 확인할 수 없음\r\n");
                 }
@@ -1144,6 +1160,83 @@ mod tests {
             }
             unsafe { DestroyWindow(peer).unwrap(); }
         });
+    }
+
+    #[test]
+    fn n013_saved_gallery_basics_leave_spacing_color_and_next_unconfirmed() {
+        use jueony_editor_native::workspaces::{WorkspaceCommand, WorkspaceStore};
+        use serde_json::json;
+
+        let scratch = tempfile::tempdir().unwrap();
+        let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 기관 업무" }).unwrap();
+        let workspace = store.state().active_workspace().unwrap();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let at = TextPosition { paragraph, byte: 0 };
+
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut seed = jueony_editor_native::open();
+            let version = seed.create_document().unwrap();
+            let (version, style) = seed.create_paragraph_style(version, 0, "기관 제목").unwrap();
+            let version = seed.set_paragraph_style(version, paragraph, style).unwrap();
+            let bytes = seed.encode_document(version, format).unwrap();
+            let mut editor = jueony_editor_native::open();
+            let version = editor.open_document(&bytes).unwrap();
+            let reopened_bytes = editor.encode_document(version, format).unwrap();
+            assert_eq!(editor.next_paragraph_style(version, style), Ok(Some(style)));
+            let basics = editor.stored_paragraph_style_basics(version, paragraph).unwrap();
+            let catalog = editor.paragraph_style_declarations(version).unwrap();
+            let font_ids = editor.body_font_ids_at(version, at).unwrap();
+            let fonts = std::array::from_fn::<_, 7, _>(|language| {
+                editor.font_declarations(version, language).unwrap().into_iter()
+                    .find(|(id, _)| *id == font_ids[language]).unwrap().1
+            });
+            let mut baseline = gallery_fixture::legacy_profile();
+            let style_fields = &mut baseline["gallery"][0]["package"]["styles"][0];
+            style_fields["char"]["fontSize"] = json!(basics.font_size);
+            style_fields["char"]["bold"] = json!(basics.bold);
+            style_fields["char"]["italic"] = json!(basics.italic);
+            style_fields["char"]["fontFamilies"] = json!(fonts);
+            style_fields["para"]["alignment"] = json!(basics.alignment);
+            let read = |store: &mut WorkspaceStore, name: &str, input: &serde_json::Value| {
+                let path = scratch.path().join(name);
+                std::fs::write(&path, serde_json::to_vec(input).unwrap()).unwrap();
+                store.preview_style_gallery(workspace.get(), &path).unwrap()
+            };
+            // The baseline pins the comparison fields, not the complete native definition.
+            let baseline_review = read(&mut store, "basic.json", &baseline);
+            for (name, field) in [("spacing.json", "spacings"), ("color.json", "textColor"), ("next.json", "next")] {
+                let mut variant = baseline.clone();
+                let styles = variant["gallery"][0]["package"]["styles"].as_array_mut().unwrap();
+                match field {
+                    "spacings" => styles[0]["char"][field][0] = json!(3),
+                    "textColor" => styles[0]["char"][field] = json!("#123456"),
+                    _ => {
+                        let mut next = styles[0].clone();
+                        next["name"] = json!("합성 다른 다음 문단");
+                        next["englishName"] = json!("SyntheticNext");
+                        next["next"] = json!(1);
+                        styles[0]["next"] = json!(1);
+                        styles.push(next);
+                    }
+                }
+                let review = read(&mut store, name, &variant);
+                assert_ne!(review.entries[0].styles[0].definition_sha256,
+                    baseline_review.entries[0].styles[0].definition_sha256, "{format:?} {field}");
+                let summary = super::style_gallery_text("합성 기관 업무", &review, Some(&basics), Some(&catalog), None,
+                    |style, families| editor.match_paragraph_style_basics(version, style, families.each_ref().map(String::as_str)).is_ok());
+                assert!(summary.contains("기본 서식·글꼴 확인 · 전체 정의 미확인"), "{format:?} {field}");
+                assert!(summary.contains("번호 선언은 미리보기에서만 표시됩니다."), "{format:?} {field}");
+                let marker = "다음 스타일 참조 차이";
+                assert!(!summary.contains(marker), "{format:?} {field}: unknown next");
+                let next_is_self = editor.next_paragraph_style(version, style).unwrap().map(|id| id == style);
+                let checked = super::style_gallery_text("합성 기관 업무", &review, Some(&basics), Some(&catalog), next_is_self,
+                    |style, families| editor.match_paragraph_style_basics(version, style, families.each_ref().map(String::as_str)).is_ok());
+                assert_eq!(checked.contains(marker), field == "next", "{format:?} {field}");
+                assert!(checked.contains("기본 서식·글꼴 확인 · 전체 정의 미확인"), "{format:?} {field}");
+            }
+            assert_eq!(editor.encode_document(version, format).unwrap(), reopened_bytes, "{format:?}");
+        }
     }
 
     #[test]

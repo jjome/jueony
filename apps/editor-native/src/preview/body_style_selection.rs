@@ -117,6 +117,10 @@ impl Preview {
         self.editor.stored_paragraph_style_basics(self.version, self.caret.paragraph)
     }
 
+    pub(crate) fn gallery_next_is_self(&self, style: &jueony_editor_native::ParagraphStyleBasics) -> Option<bool> {
+        self.editor.next_paragraph_style(self.version, style.id).ok()?.map(|id| id == style.id)
+    }
+
     pub(crate) fn gallery_fonts_match(&self, current: &jueony_editor_native::ParagraphStyleBasics, fonts: &[String; 7]) -> bool {
         self.editor.match_paragraph_style_basics(self.version, current, fonts.each_ref().map(String::as_str)).is_ok()
     }

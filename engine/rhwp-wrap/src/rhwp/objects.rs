@@ -1494,6 +1494,74 @@ mod tests {
     }
 
     #[test]
+    fn n014_group_leaf_text_cannot_alias_direct_rectangle_hwp() {
+        check_n014_group_leaf_provenance(DocumentFormat::Hwp);
+    }
+
+    #[test]
+    fn n014_group_leaf_text_cannot_alias_direct_rectangle_hwpx() {
+        check_n014_group_leaf_provenance(DocumentFormat::Hwpx);
+    }
+
+    fn check_n014_group_leaf_provenance(format: DocumentFormat) {
+        const TEXT: &str = "그룹 표시";
+        let fixture = include_bytes!("../../../../apps/editor-native/tests/fixtures/grouped-textbox.hwpx");
+        let mut seed = open_document(fixture).unwrap();
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        let existing = seed.body_objects(anchor).unwrap();
+        assert_eq!(existing.iter().filter(|item| item.kind == BodyObjectKind::Group).count(), 1);
+        let core = &mut seed.inner.core;
+        // Keep the existing group intact; place an independent Rectangle well
+        // below it with exactly the same leaf text.
+        core.create_shape_control_native(
+            0, 0, 0, 18_000, 3_000, 9_000, 33_000, false, "InFrontOfText", "textbox", false, false, &[],
+        ).unwrap();
+        let direct = seed.body_objects(anchor).unwrap().into_iter()
+            .find(|item| item.kind == BodyObjectKind::TextBox).unwrap().address;
+        seed.inner.core.insert_text_in_cell_native(0, 0, direct.control, 0, 0, 0, TEXT).unwrap();
+        let bytes = seed.encode(format).unwrap();
+        let document = open_document(&bytes).unwrap();
+        let before = document.encode(format).unwrap();
+        let inspect = |document: &crate::Document| {
+            let objects = document.body_objects(anchor).unwrap();
+            let group = objects.iter().find(|item| item.kind == BodyObjectKind::Group).unwrap().address;
+            let direct = objects.iter().find(|item| item.kind == BodyObjectKind::TextBox).unwrap().address;
+            assert_ne!(group, direct);
+            let host = body_paragraph(&document.inner.core, anchor).unwrap();
+            let Control::Shape(shape) = &host.controls[group.control] else { panic!("expected Group") };
+            let ShapeObject::Group(group_model) = shape.as_ref() else { panic!("expected Group") };
+            let children: Vec<_> = group_model.children.iter().enumerate().filter_map(|(index, child)| {
+                let ShapeObject::Rectangle(rectangle) = child else { return None; };
+                let text = rectangle.drawing.text_box.as_ref()?.paragraphs.first()?.text.as_str();
+                Some((index, text))
+            }).collect();
+            assert_eq!(children.len(), 1);
+            assert_eq!(children[0].1, TEXT);
+            assert_eq!(document.body_text_box_text(group, 0), Err(EditDocumentError::UnsupportedContent));
+            assert_eq!(document.body_text_box_text(direct, 0), Ok(TEXT));
+            let layout = document.inner.layout(crate::PageRange(0..1)).unwrap();
+            let [page] = layout.pages.as_slice() else { panic!("expected one page") };
+            assert_eq!(layout.total_pages, 1);
+            let [projected] = page.text_boxes.as_slice() else { panic!("only the direct Rectangle is a view owner") };
+            assert_eq!(projected.owner, direct);
+            assert!(projected.restorable_selection);
+            let proof = projected.story_runs.expect("complete direct Rectangle text runs");
+            assert_eq!(proof.utf16_len as usize, TEXT.encode_utf16().count());
+            let end = proof.first + proof.count;
+            let direct_runs = &page.text[proof.first..end];
+            assert_eq!(direct_runs.iter().map(|run| run.text.as_str()).collect::<String>(), TEXT);
+            let grouped = page.text[..proof.first].iter().chain(&page.text[end..])
+                .find(|run| run.text.contains(TEXT)).expect("visible group leaf");
+            assert!(intersect_rects(grouped.bounds, projected.bounds).is_none());
+            (group, children[0].0, direct, layout)
+        };
+        let expected = inspect(&document);
+        let copy = open_document(&before).unwrap();
+        assert_eq!(inspect(&copy), expected);
+        assert_eq!(document.encode(format).unwrap(), before);
+    }
+
+    #[test]
     fn edits_only_the_addressed_text_box_in_both_formats() {
         let anchor = BodyParagraph { section: 0, paragraph: 0 };
         let mut seed = new_document(NewDocument::default()).unwrap();

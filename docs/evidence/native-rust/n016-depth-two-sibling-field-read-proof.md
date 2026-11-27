@@ -23,3 +23,5 @@ exact `window::window_input_field_test::cell_input_field_test::n016_depth_two_si
 고정 `c3986f5a8f53b20da2282b30f53a7c0883d94247`에서 HWP field31은 올바른 부모 (1,0)·리프 (0,0)과 셀 중앙 히트, 바이트 0·7의 캐럿을 얻었다. 페이지 좌표에서 셀이 x=127.733–170.693이고 해당 문구 런은 x=134.533–180.080이었다. 세로로 포함되지만 오른쪽이 9.387 넘으므로 완전 포함 검사가 종료 101을 반환했다. HWPX는 미도달이다. 좁은 시료의 소스는 이 고정 SHA에 남는다. #17의 `build/nr26/batch81/approved-hwnd/n016_depth_two_sibling_fields_have_distinct_read_only_frame_owners.stderr.log` SHA-256은 `28d35b27ec6d6a644aa43dcd7b3a0e3b65595b665b17646dba9f803566441691`이다.
 
 후속은 합성 XML의 루트 표 첫 열만 두 행에서 9000→15000으로 넓히고, 루트 표 전체 폭을 21500→27500으로 맞춘다. 목적은 첫 열에 옮긴 표의 가로 배치 공간을 확보하는 것이다. 두 하위 표의 폭·셀 주소, 다른 열·이웃 텍스트, 여백과 높이는 유지한다. 양형식의 완전 포함·별개 소유·셀/조판·방향·원본 단언은 기존 그대로다. 새 실제 폭과 HWP/HWPX 성공 여부는 동일 exact 실행 대기이며 이번에는 시드 XML과 diff만 대조했다.
+
+83차 교정 소스 `5ec9d0b34e156f95539a9725921497a7acd19c8c`에서 같은 exact가 HWP와 HWPX 모두 통과했다. 각 형식의 두 형제 소유 경로와 셀 내부의 전체 투영, 역방향 UTF-8 끝점, 탭·개정·파일 바이트 보존을 확인했다. 제품의 루트 전용 누름틀 조회는 중첩 위치를 계속 거절한다. [83차 Windows 검수](nr-26-batch83-owner-test-fix-windows.md)

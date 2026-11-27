@@ -1,5 +1,7 @@
 # NR-26 76차 Windows 검수
 
+작업 저장소의 `build/nr26/preserved-batch76-verification`에 검증 파일 49개를 지문 대조 후 보관했다. 이번 검수는 기존 제품 동작을 유지하며 새 형제 누름틀 시험 후보를 보류한다.
+
 승인 코드 `7e481e0372187ab00b1682d76390688f5b6c9315`, 검수 소스 `1345076e84eabbbd349e8f48cc56e9864983307b`, 트리 `4627a9f61e12550030cf7474db7bd6c96e93e16f`. 공식 rhwp 257패치 `ccf528d99a449241`, Windows GNU release, locked/offline/jobs 1. 75차 캐시의 전용 사본을 사용했다. 재사용한 격리 빌드 플래그는 `native-isolated-desktop-tests,model-loopback-tests`이며 이번 세 표적은 합성 누름틀의 로컬 읽기 시험이다.
 
 일반·격리 전체 타깃 타입 검사와 격리 앱 링크 모두 0. 최초 실행기는 샌드박스에서 엔진 접합점 생성이 거절돼 Cargo 시작 전에 종료 1. 추출 소스와 복사 캐시를 그대로 사용해 승인된 실행 환경에서 이어갔다.

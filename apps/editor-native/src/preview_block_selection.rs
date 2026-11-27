@@ -20,7 +20,7 @@ pub(super) struct ReadOnlyBodySpan {
 pub(super) struct WrappedLineEnd {
     version: DocumentVersion,
     caret: TextPosition,
-    anchor: TextPosition,
+    anchor: Option<TextPosition>,
     start_byte: usize,
     rect: BodyCaretRect,
 }
@@ -135,7 +135,7 @@ impl Preview {
     fn current_wrapped_line_end(&self) -> Option<WrappedLineEnd> {
         self.wrapped_line_end.filter(|hint| {
             hint.version == self.version && hint.caret == self.caret
-                && self.selection.anchor() == Some(hint.anchor)
+                && self.selection.anchor() == hint.anchor
                 && self.page().is_some_and(|page| page.index == hint.rect.page_index)
                 && self.cell_focus.is_none() && self.cell_view.is_none() && self.merged_cell.is_none()
                 && !self.has_rectangle_focus()
@@ -178,6 +178,22 @@ impl Preview {
             if self.set_body_selection(target, anchor, false).is_some() {
                 self.wrapped_line_end = hint;
                 self.block_selection = None;
+            }
+        }
+    }
+
+    pub(crate) fn allows_body_line_caret_move(&self) -> bool {
+        self.body_edge_has_focus() && !self.has_read_only_body_span() && !self.block_selection_active()
+            && self.selection.anchor().is_none_or(|anchor| anchor.paragraph == self.caret.paragraph)
+    }
+
+    pub(crate) fn move_body_line_edge(&mut self, end: bool) {
+        if !self.allows_body_line_caret_move() {
+            return;
+        }
+        if let Some((target, _, hint)) = self.body_line_edge(end) {
+            if self.set_body_selection(target, target, false).is_some() {
+                self.wrapped_line_end = hint.map(|hint| WrappedLineEnd { anchor: None, ..hint });
             }
         }
     }
@@ -290,7 +306,9 @@ impl Preview {
         }
         if let Some(hint) = self.current_wrapped_line_end() {
             let target = if end { caret } else { TextPosition { byte: hint.start_byte, ..caret } };
-            return Some((target, anchor, end.then_some(hint)));
+            return Some((target, anchor, end.then_some(WrappedLineEnd {
+                anchor: (target != anchor).then_some(anchor), ..hint
+            })));
         }
         let page = self.page()?.index;
         let (range, wrapped_end) = self.editor.visible_body_line_end(self.version, page, caret)?;
@@ -304,7 +322,7 @@ impl Preview {
         let byte = if end { range.end } else { range.start };
         let target = TextPosition { byte, ..caret };
         let hint = wrapped_end.filter(|_| end && anchor != target).map(|rect| WrappedLineEnd {
-            version: self.version, caret: target, anchor, start_byte: range.start, rect,
+            version: self.version, caret: target, anchor: Some(anchor), start_byte: range.start, rect,
         });
         Some((target, anchor, hint))
     }

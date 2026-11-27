@@ -525,8 +525,15 @@ fn g019_agent_approval_does_not_apply_during_tsf_composition() {
 
 #[test]
 fn n021_ctrl_shift_edges_stay_in_direct_cell_in_both_formats() {
-    on_test_desktop("N021DirectCellEdges", |_| {
-        let window = show_window();
+    window_tabs_test::on_worker_desktop("n021_ctrl_shift_edges_stay_in_direct_cell_in_both_formats", || {
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOW;
+        let window = Window::create().unwrap();
+        unsafe {
+            let _ = ShowWindow(window.hwnd, SW_SHOW);
+            let _ = SetActiveWindow(window.hwnd);
+        }
+        focus(window.hwnd);
+        window.draw_initial_frame().unwrap();
         let state = &window.state;
         let hwnd = window.hwnd;
         state.enable_document_tabs(hwnd).unwrap();
@@ -564,6 +571,8 @@ fn n021_ctrl_shift_edges_stay_in_direct_cell_in_both_formats() {
             let before = snapshot(&window);
             assert_eq!(before.location, DocumentSourceLocation::Cell(cell));
             assert_eq!(before.selection, (pivot, None));
+            key(&window, VK_END.0, false, false);
+            assert_eq!(snapshot(&window), before, "plain body End must not move the direct cell caret");
             key(&window, VK_HOME.0, true, true);
             let reverse = snapshot(&window);
             assert_eq!(reverse.selection, (0, Some(pivot)));
@@ -574,6 +583,7 @@ fn n021_ctrl_shift_edges_stay_in_direct_cell_in_both_formats() {
             assert_eq!(snapshot(&window), reverse);
             service.end().unwrap();
             state.tsf_update(hwnd);
+            assert!(!state.tsf_is_composing());
             key(&window, VK_END.0, true, true);
             let forward = snapshot(&window);
             assert_eq!(forward.selection, ("한🙂글".len(), Some(pivot)));

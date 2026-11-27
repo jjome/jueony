@@ -3841,6 +3841,7 @@ impl WindowState {
                 || character_shortcut(key, control, shift).is_some()
                 || page_shortcut(key, control, shift).is_some()
                 || (body_selection_edge_key(key, shift).is_some() && !self.tsf_is_composing())
+                || self.plain_body_line_key(message.hwnd, key, control, shift).is_some()
                 || (word_delete_direction(key, control, shift).is_some() && !self.tsf_is_composing())
                 || (!control && (key == VK_UP.0 || key == VK_DOWN.0) && !self.tsf_is_composing()
                     && self.preview.try_borrow().is_ok_and(|preview| preview.block_selection_active()))
@@ -4447,6 +4448,17 @@ impl WindowState {
         }
     }
 
+    fn plain_body_line_key(&self, hwnd: HWND, key: u16, control: bool, shift: bool) -> Option<bool> {
+        let end = body_selection_edge_key(key, true)?;
+        if control || shift || self.file_prompt.get() || self.tsf_is_composing()
+            || self.paint_error.get().is_some() || unsafe { GetFocus() } != hwnd
+            || !self.preview.try_borrow().is_ok_and(|preview| preview.allows_body_line_caret_move())
+        {
+            return None;
+        }
+        Some(end)
+    }
+
     fn key(&self, hwnd: HWND, input: WPARAM, state: LPARAM) -> bool {
         if self.reference_focus_key(WM_KEYDOWN, input) {
             if state.0 & PREVIOUS_KEY_STATE == 0 {
@@ -4457,6 +4469,10 @@ impl WindowState {
         let key = input.0 as u16;
         let control = pressed(VK_CONTROL.0);
         let shift = pressed(VK_SHIFT.0);
+        if let Some(end) = self.plain_body_line_key(hwnd, key, control, shift) {
+            self.run_edit_key(hwnd, |preview| preview.move_body_line_edge(end));
+            return true;
+        }
         if page_break_shortcut(key) {
             if state.0 & PREVIOUS_KEY_STATE == 0 {
                 self.insert_page_break(hwnd);

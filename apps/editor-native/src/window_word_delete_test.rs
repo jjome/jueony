@@ -638,6 +638,9 @@ fn native_ctrl_delete_does_not_inherit_a026_table_merge() {
 
 #[test]
 fn native_g110_shift_line_edges_preserve_body_selection_and_sources() {
+    use crate::profile_directory::{ProfileArea, ProfileDirectory};
+    use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
+
     on_test_desktop("ShiftBodyLineEdges", |_| {
         let window = Window::create().unwrap();
         let hwnd = window.hwnd;
@@ -645,6 +648,17 @@ fn native_g110_shift_line_edges_preserve_body_selection_and_sources() {
         state.enable_document_tabs(hwnd).unwrap();
         let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
         let scratch = tempfile::tempdir().unwrap();
+        let work_root = scratch.path().join("work");
+        std::fs::create_dir(&work_root).unwrap();
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let directory = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&directory).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "N021 합성 업무" }).unwrap();
+        let workspace = workspaces.state().active_workspace().unwrap();
+        workspaces.set_work_root(workspace, Some(&work_root)).unwrap();
+        let root = workspaces.state().workspace(workspace).unwrap().work_root().unwrap();
+        let policy = WorkspaceMutations::for_workspace(root, &directory, workspace).unwrap();
+        state.load_view_profile(profile);
         let first = Paragraph { section: 0, index: 0 };
         let second = Paragraph { section: 0, index: 1 };
         let at = |paragraph, byte| TextPosition { paragraph, byte };
@@ -662,7 +676,7 @@ fn native_g110_shift_line_edges_preserve_body_selection_and_sources() {
 
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             let bytes = editor.encode_document(version, format).unwrap();
-            let path = scratch.path().join(format!("line-edges.{ext}"));
+            let path = work_root.join(format!("line-edges.{ext}"));
             std::fs::write(&path, &bytes).unwrap();
             let mut witness = open();
             let model = witness.open_file(path.clone()).unwrap();
@@ -670,6 +684,7 @@ fn native_g110_shift_line_edges_preserve_body_selection_and_sources() {
             let _ = unsafe { SetFocus(Some(hwnd)) };
             window.draw_initial_frame().unwrap();
             let press = |key| window_tabs_test::shortcut(state, hwnd, key, false, true);
+            let plain = |key| window_tabs_test::shortcut(state, hwnd, key, false, false);
             let current = || {
                 let preview = state.preview.borrow();
                 let snap = preview.text_snapshot().unwrap();
@@ -686,6 +701,14 @@ fn native_g110_shift_line_edges_preserve_body_selection_and_sources() {
                 let before = current();
                 assert_eq!(before, (DocumentSourceLocation::Body(paragraph), pivot, None, before.3, page));
 
+                policy.protect_directory(&FolderRelativePath::root(), true).unwrap();
+                assert!(!state.active_document_allows_cell_edit());
+                plain(VK_HOME.0);
+                assert_eq!(current(), (before.0, 0, None, before.3, page));
+                plain(VK_END.0);
+                assert_eq!(current(), (before.0, text.len(), None, before.3, page));
+                policy.protect_directory(&FolderRelativePath::root(), false).unwrap();
+                click(&window, rect);
                 press(VK_HOME.0);
                 assert_eq!(current(), (before.0, 0, Some(pivot), before.3, page), "{ext} page {page}");
                 press(VK_END.0);
@@ -705,6 +728,7 @@ fn native_g110_shift_line_edges_preserve_body_selection_and_sources() {
 
                 let service = state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
                 assert!(service.start().unwrap());
+                plain(VK_END.0);
                 press(VK_END.0);
                 assert_eq!(current(), selected);
                 service.end().unwrap();
@@ -764,6 +788,16 @@ fn native_g110_shift_line_edges_preserve_body_selection_and_sources() {
             assert!(start < caret_row && caret_row < end && end < wrapped_text.len() && wrapped_text[start..end].contains('🙂'));
             let near_start = start + wrapped_text[start..].chars().next().unwrap().len_utf8();
             let near_end = wrapped_text[..end].char_indices().next_back().unwrap().0;
+            click(&window, witness.caret_rect(model, at(first, near_start)).unwrap());
+            let before = current();
+            plain(VK_END.0);
+            assert_eq!(current(), (before.0, end, None, before.3, 0));
+            assert!(state.preview.borrow().test_has_wrapped_line_end());
+            plain(VK_END.0);
+            assert_eq!(current(), (before.0, end, None, before.3, 0));
+            plain(VK_HOME.0);
+            assert_eq!(current(), (before.0, start, None, before.3, 0));
+            assert!(!state.preview.borrow().test_has_wrapped_line_end());
             for (label, key, pivot, edge) in [
                 ("Home", VK_HOME.0, near_end, start),
                 ("End", VK_END.0, near_start, end),
@@ -828,7 +862,11 @@ fn native_g110_shift_line_edges_preserve_body_selection_and_sources() {
 
             arm_end();
             let source_tab = state.active_document_tab();
-            window_tabs_test::shortcut(state, hwnd, VK_T.0, true, false);
+            assert!(!state.tsf_is_composing());
+            assert!(state.preview.borrow().has_ctrl_t_body_selection());
+            // Ctrl+T belongs to the directed body selection at this point.
+            // Use the actual New Tab menu command to preserve that selection.
+            unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::NewTab as usize)), None); }
             assert_ne!(state.active_document_tab(), source_tab);
             // Both formats share this HWND, so earlier fixtures also have tabs.
             for _ in 0..16 {

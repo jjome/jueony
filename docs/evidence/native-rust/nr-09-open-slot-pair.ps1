@@ -1,6 +1,7 @@
 param(
     [string]$Output, [string]$HostLog, [string]$OldKit, [string]$NewKit,
-    [string]$FixtureDirectory, [switch]$SyntheticScheduling
+    [string]$FixtureDirectory, [switch]$SyntheticScheduling,
+    [ValidateSet('e2b459cd','a43c59f9')][string]$PortableNewProduct='e2b459cd'
 )
 $ErrorActionPreference = 'Stop'
 
@@ -67,7 +68,9 @@ $deadline = [datetimeoffset]::Parse((Get-Content $clockFile -Raw).Trim()).UtcDat
 $records = @(Get-ChildItem $Output -Filter 'pair-*.json' -File | ForEach-Object {
     Get-Content $_.FullName -Raw | ConvertFrom-Json
 })
-if ($records | Where-Object { !$_.phase -or !$_.firstProduct }) { throw 'Use a new output directory for balanced scheduling.' }
+if ($records | Where-Object { !$_.phase -or !$_.firstProduct -or $_.newProduct -ne $PortableNewProduct }) {
+    throw 'Use a new output directory for this balanced product comparison.'
+}
 $pair = Get-NextPair $records
 if (!$pair) { 'Complete: three valid warm pairs per order and format.'; return }
 
@@ -107,7 +110,7 @@ function Test-Coverage($Rows, [datetime]$Start, [datetime]$End) {
 $name = "pair-$($pair.format)-$($pair.index)"
 $path = Join-Path $Output "$name.json"
 $dir = Join-Path $Output $name
-$row = [ordered]@{ format=$pair.format; index=$pair.index; phase=$pair.phase; firstProduct=$pair.firstProduct;
+$row = [ordered]@{ format=$pair.format; index=$pair.index; phase=$pair.phase; firstProduct=$pair.firstProduct; newProduct=$PortableNewProduct;
     profileId=$profileId; status='missing'; reason='observer did not finish'; observations=0 }
 function Save-Pair { $row | ConvertTo-Json -Depth 6 | Set-Content $path }
 Save-Pair
@@ -130,7 +133,7 @@ if (!$ready -or [datetime]::UtcNow -ge $latestStart) {
 
 try {
     & "$PSScriptRoot/nr-09-installed-open-73.ps1" -PortableE2b459cd -PairFormat $pair.format -PairIndex $pair.index `
-        -FirstProduct $pair.firstProduct `
+        -FirstProduct $pair.firstProduct -PortableNewProduct $PortableNewProduct `
         -OldKit $OldKit -NewKit $NewKit -FixtureDirectory $FixtureDirectory -Output $dir
     $row.reason = 'host coverage unavailable'
 } catch {

@@ -1,5 +1,6 @@
 param([string]$OldKit,[string]$NewKit,[string]$FixtureDirectory,[string]$Output,[switch]$PreflightOnly,
     [switch]$PortableE2b459cd,[switch]$FingerprintsOnly,
+    [ValidateSet('e2b459cd','a43c59f9')][string]$PortableNewProduct='e2b459cd',
     [ValidateSet('hwp','hwpx')][string]$PairFormat,[ValidateRange(0,999)][int]$PairIndex,
     [ValidateSet('old','new')][string]$FirstProduct)
 $ErrorActionPreference = 'Stop'
@@ -15,6 +16,9 @@ if ($PortableE2b459cd) {
         @{ id='e2b459cd'; path=$NewKit; gui='0152303DC587D24F1FBC6ABE7FE2227B2D592C93CC05D3E359C79AA45C5B33ED'; manifest='E490C9A2D683165F05B1CAC9A6A8984E8AF382C6D00C56C1375690F0B285E516' }
     )
     $engineHash = 'D6DAC3BAA7E2B64CE44CFECB2E7D0C1F2A60C1C8BC2BB89E804EA3A44D2B9293'
+    if ($PortableNewProduct -eq 'a43c59f9') {
+        $kits[1] = @{ id='a43c59f9'; path=$NewKit; gui='FBDD2541C54AA3006E298B6C2CB8865072C7DB3DEB117B3DEEC1822373959A01'; manifest='01FF774064CB4F7BC2D4E8B232C5D2AC7DDDA08CEE5B71FF03A98C0F0E0B710D' }
+    }
 }
 $hashes = [ordered]@{
     hwp='B1456EA500E6BFBA439F826D952986F7A3359028161B1405FA674F217F960A7A'

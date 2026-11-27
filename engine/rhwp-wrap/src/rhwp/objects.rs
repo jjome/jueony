@@ -982,6 +982,16 @@ mod tests {
 
     #[test]
     fn b079_first_table_caption_tail_preservation_probe() {
+        b079_first_caption_tail_probe(false);
+    }
+
+    #[test]
+    #[ignore = "staged model-write experiment; product uses the guarded caption transaction"]
+    fn b079_staged_first_caption_tail_keeps_saved_second_line() {
+        b079_first_caption_tail_probe(true);
+    }
+
+    fn b079_first_caption_tail_probe(staged: bool) {
         use ::rhwp::model::{paragraph::CharShapeRef, style::CharShapeMods};
         let source = include_bytes!("../../../../apps/editor-native/tests/fixtures/object-stories.hwpx");
         let mut seed = open_document(source).unwrap();
@@ -1059,6 +1069,74 @@ mod tests {
             let wrong = BodyObjectAddress { control: usize::MAX, ..owner };
             assert!(doc.replace_body_caption_text(wrong, 0, 2..2, "2").is_err());
             assert_eq!(doc.encode(format).unwrap(), before);
+            if staged {
+                let mut locked = open_document(&before).unwrap();
+                let mut locked_model = locked.inner.core.document().clone();
+                let locked_section = &mut locked_model.sections[0];
+                locked_section.raw_stream = None;
+                locked_section.raw_provenance = None;
+                let Control::Table(locked_table) = &mut locked_section.paragraphs[anchor.paragraph].controls[control]
+                    else { unreachable!() };
+                locked_table.common.locked = true;
+                locked.inner.core.set_document(locked_model);
+                let locked_bytes = locked.encode(format).unwrap();
+                assert_eq!(locked.replace_body_caption_text(owner, 0, 2..2, "2"), Err(EditDocumentError::UnsupportedContent));
+                assert_eq!(locked.encode(format).unwrap(), locked_bytes);
+
+                let mut model = doc.inner.core.document().clone();
+                let section = &mut model.sections[0];
+                assert!(raw_section_can_rebuild(section, &copy_section_model(section)));
+                section.raw_stream = None;
+                section.raw_provenance = None;
+                let Control::Table(table) = &mut section.paragraphs[anchor.paragraph].controls[control]
+                    else { unreachable!() };
+                assert!(!table.common.locked);
+                let paragraphs = &mut table.caption.as_mut().unwrap().paragraphs;
+                assert_eq!(paragraphs[0].line_segs.len(), 1);
+                assert_eq!(paragraphs[1].line_segs[0].vertical_pos, 2300);
+                paragraphs[0].insert_text_at(2, "2");
+                let staged_section = section_model_digest(section);
+                let resources = document_resource_state(doc.inner.core.document());
+                let neighbors = other_section_state(doc.inner.core.document(), 0);
+
+                let mut scratch = open_document(&before).unwrap();
+                scratch.inner.core.set_document(model);
+                let encoded = scratch.encode(format).unwrap();
+                let reopened = open_document(&encoded).unwrap();
+                for candidate in [&scratch, &reopened] {
+                    let model = candidate.inner.core.document();
+                    let section = &model.sections[0];
+                    assert_eq!(section_model_digest(section), staged_section, "{format:?}");
+                    assert!(raw_section_can_rebuild(section, &copy_section_model(section)));
+                    assert!(document_resource_state(model) == resources);
+                    assert_eq!(other_section_state(model, 0), neighbors);
+                    assert_eq!(candidate.body_caption_text(owner, 0), Ok("A12"));
+                    assert_eq!(character_shapes(&caption_record(candidate, 0)).unwrap(), [bold; 3]);
+                    assert_eq!(record_digest(&caption_record(candidate, 1)), old_second);
+                    let lines = geometry(candidate);
+                    assert_eq!(lines.len(), 2, "{format:?}");
+                    assert_eq!((lines[0].x, lines[0].y, lines[0].height, lines[1]),
+                        (old_geometry[0].x, old_geometry[0].y, old_geometry[0].height, old_geometry[1]));
+                    let mut projected = candidate.layout(crate::PageRange(0..1)).unwrap();
+                    let paper = projected.pages[0].size;
+                    assert!(lines[0].x >= paper.x && lines[0].x + lines[0].width <= paper.x + paper.width);
+                    assert!(lines[0].y >= paper.y && lines[0].y + lines[0].height <= lines[1].y);
+                    let mut baseline = old_page.clone();
+                    let strip_target = |layout: &mut crate::PageLayout, text: &str, line: Rect| {
+                        let runs = &mut layout.pages[0].text;
+                        let count = runs.len();
+                        runs.retain(|run| !(run.text == text && intersect_rects(run.bounds, line).is_some()));
+                        assert_eq!(runs.len() + 1, count, "{format:?}: exact target run");
+                    };
+                    strip_target(&mut baseline, "A1", old_geometry[0]);
+                    strip_target(&mut projected, "A12", lines[0]);
+                    assert_eq!(projected, baseline, "{format:?}: neighboring layout");
+                }
+                assert_eq!(reopened.encode(format).unwrap(), encoded);
+                assert_eq!(doc.encode(format).unwrap(), before);
+                assert_eq!(geometry(&doc), old_geometry);
+                continue;
+            }
             let result = doc.replace_body_caption_text(owner, 0, 2..2, "2");
             println!("{format:?} first caption tail: {result:?}");
             if result == Err(EditDocumentError::EditFailed) {

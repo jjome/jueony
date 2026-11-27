@@ -15,3 +15,9 @@
 통합 교정 `c2dcba99a94a83a35f5169d9b032a014570d7dcb`의 exact는 `window_read_focus_test.rs:57`에서 `NoFileBinding`으로 종료 101이었다. 시험은 빈 초기 탭 뒤에 파일 탭 두 개를 더 만들었고, 마지막 탭에서 정방향으로 순환해 초기 빈 탭을 선택했다. 승인·키보드 단언에는 도달하지 못했다.
 
 기존 정상 재열기 하니스와 같이 폐기 보기 프로필과 초기 프레임을 설정한다. HWP를 초기 탭의 파일 열기 포트로 바인딩하고 HWPX만 새 파일 탭으로 연다. HWPX에서 한 번 역방향으로 순환해 HWP를 선택하며 각 승인 전에 탭 ID, 실제 경로, 형식 및 파일 지문을 확인한다. `c2dcba99`의 `Paragraph` import는 이 후속의 기준에 이미 포함되어 있다. 정적 diff 검사만 수행했으며 교정본 Win32는 재실행 대기다.
+
+## 독립 재시험 입력
+
+기준 5defcf28c. 784af0aed → d4e2e6667, c2dcba99a의 window_read_focus_test.rs만 → 7c6868467, debf77a1 → 17bf2653d 순서다. 미주 import는 기준에 이미 있다. 58차 0b02cbba와 독립이며, 실제 HWND 실행은 대기다.
+
+앱 bin jueony-editor-native에 native-isolated-desktop-tests를 켠 뒤 위의 --ignored --exact 필터를 별도 폐기 프로세스로 실행한다. 초기 HWP 파일 바인딩과 별도 HWPX 파일 탭을 실제 경로·형식·탭 ID·원본 지문으로 대조한다. 승인과 결과 모달에서 각각 키보드 Tab 이동, 소유 창 비활성 및 새 탭 명령 차단을 확인한다. 승인 창은 Escape 취소와 Enter 수락을 각각 검증하고 결과는 선택한 한 문자만 표시한다. 이후 편집 포커스, 선택·리비전·dirty 상태, 양식별 원본 바이트가 유지되는지 대조한다.

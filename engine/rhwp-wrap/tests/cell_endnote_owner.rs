@@ -42,15 +42,20 @@ fn collect_cell_markers(
 
 #[test]
 fn n016_direct_cell_endnote_roundtrip_lacks_public_render_owner() {
-    check_cell_endnote_ownership(false);
+    check_cell_endnote_ownership(false, false);
 }
 
 #[test]
 fn n016_page_items_bind_rendered_endnote_only_to_its_exact_cell() {
-    check_cell_endnote_ownership(true);
+    check_cell_endnote_ownership(true, false);
 }
 
-fn check_cell_endnote_ownership(check_page_source: bool) {
+#[test]
+fn n016_protected_direct_cell_endnote_has_no_selection_source_after_reopen() {
+    check_cell_endnote_ownership(true, true);
+}
+
+fn check_cell_endnote_ownership(check_page_source: bool, protect_first: bool) {
     let format_seed = new_document(NewDocument::default()).unwrap().encode(DocumentFormat::Hwp).unwrap();
     let position = TextPosition { paragraph: BODY, byte: 0 };
     let mut note_seed = DocumentCore::from_bytes(&format_seed).unwrap();
@@ -73,6 +78,9 @@ fn check_cell_endnote_ownership(check_page_source: bool) {
         let mut model = DocumentCore::from_bytes(&table_bytes).unwrap().document().clone();
         let Control::Table(table_control) = &mut model.sections[0].paragraphs[0].controls[table.control]
         else { panic!("table fixture") };
+        if protect_first {
+            table_control.cells[0].set_cell_protect(true);
+        }
         for cell in &mut table_control.cells {
             let host = &mut cell.paragraphs[0];
             host.controls.push(note.clone());
@@ -98,6 +106,7 @@ fn check_cell_endnote_ownership(check_page_source: bool) {
             assert_eq!(table_model.cells.len(), usize::from(columns));
             for (column, cell) in table_model.cells.iter().enumerate() {
                 assert_eq!(usize::from(cell.col), column);
+                assert_eq!(cell.cell_protect(), protect_first && column == 0, "{format:?}");
                 let [Control::Endnote(note)] = cell.paragraphs[0].controls.as_slice() else { panic!("cell note") };
                 assert_eq!(note.paragraphs.len(), 1);
                 assert_eq!(note.paragraphs[0].text, SAME_NOTE);
@@ -116,12 +125,19 @@ fn check_cell_endnote_ownership(check_page_source: bool) {
             }));
             let mut witnessed = Vec::new();
             let mut probes = Vec::new();
+            let mut rejected = 0;
             for (_, paragraph, x, y) in runs {
                 if check_page_source {
                     let matching: Vec<_> = (0..columns).filter(|&column| {
                         let cell = rhwp_wrap::CellParagraph { table, row: 0, column, paragraph: 0 };
                         wrapped.view_direct_cell_endnote(0, x, y, cell) == Some(SAME_NOTE)
                     }).collect();
+                    if protect_first && matching.is_empty() {
+                        let protected = rhwp_wrap::CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+                        assert!(wrapped.direct_cell_endnote_selection_source(0, x, y, protected).is_none());
+                        rejected += 1;
+                        continue;
+                    }
                     let [owner] = matching.as_slice() else { panic!("expected one model cell: {matching:?}") };
                     witnessed.push(*owner);
                     probes.push((*owner, [x, y]));
@@ -142,7 +158,13 @@ fn check_cell_endnote_ownership(check_page_source: bool) {
             }
             if check_page_source {
                 witnessed.sort_unstable();
-                assert_eq!(witnessed, (0..columns).collect::<Vec<_>>());
+                let first = if protect_first { 1 } else { 0 };
+                assert_eq!(witnessed, (first..columns).collect::<Vec<_>>());
+                assert_eq!(rejected, first, "{format:?}");
+                if protect_first {
+                    assert_eq!(wrapped.encode(format).unwrap(), roundtrip);
+                    continue;
+                }
                 if let Some(folder) = std::env::var_os("JUEONY_N016_CELL_ENDNOTE_FIXTURES") {
                     let extension = match format { DocumentFormat::Hwp => "hwp", DocumentFormat::Hwpx => "hwpx" };
                     let folder = std::path::PathBuf::from(folder);

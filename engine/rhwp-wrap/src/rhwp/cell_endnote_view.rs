@@ -18,6 +18,9 @@ impl EngineDocument {
             return None;
         }
         let (index, cell) = unmerged_cell(table, expected.row, expected.column).ok()?;
+        if cell.cell_protect() {
+            return None;
+        }
         let [host] = cell.paragraphs.as_slice() else { return None };
         let [Control::Endnote(note)] = host.controls.as_slice() else { return None };
         let [note_text] = note.paragraphs.as_slice() else { return None };

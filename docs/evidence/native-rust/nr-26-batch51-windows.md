@@ -36,3 +36,5 @@
 | non-app-results.json | `7EBC2E865F84E961AF09CA5E8687ED1669CF2AE484EE354CB8AAB2831DCA23EC` |
 
 전후 경로 3,727개와 기존 시료 경로 52개, 신규 시료 4개의 지문이 일치했다. 50차 최초 실패 로그, e2 ZIP, a43c59f9 ZIP `F95A849E1E0729C5C7C768D05665042FCF5223B38ADA51E8ED00E6AE4E9BAE63` 및 영수증 `C8FFDBB47A9FD17DA94BC09383EC88ADAF3D01740A0CACD58EA2E1E6AE2349F9`를 포함한다. 합성 문서와 폐기 프로필, localhost에서 검증했다. 운영 설치, 한글 2024, 실제 계정·외부 API 및 물리 장치 검수는 미실행이다.
+
+프로젝트 작업 폴더의 `build/nr26/preserved-g038-nested-51`에 새 중첩 시료 네 개와 `sha256.json`을 보존했다. 감독 검수에서 위 지문의 시료 생성기 EXE로 G038 양형식, G113 두 표적, N009 합성 SUM을 개별 재실행해 모두 통과했다.

@@ -1274,7 +1274,17 @@ impl DocumentEngine for RhwpWrap {
     }
 
     fn section_line_numbers(&self, document: &Document, section: usize) -> Result<crate::SectionLineNumbers, DocumentError> {
-        document.section_line_numbers(section).map_err(page_setup_error)
+        let settings = document.section_line_numbers(section).map_err(page_setup_error)?;
+        Ok(crate::SectionLineNumbers {
+            enabled: settings.enabled,
+            restart: match settings.restart {
+                rhwp_wrap::LineNumberRestart::Page => crate::LineNumberRestart::Page,
+                rhwp_wrap::LineNumberRestart::Section => crate::LineNumberRestart::Section,
+            },
+            start: settings.start,
+            interval: settings.interval,
+            distance: settings.distance,
+        })
     }
 
     fn section_page_border_policy(&self, document: &Document, section: usize) -> Result<crate::SectionPageBorderPolicy, DocumentError> {
@@ -1284,6 +1294,16 @@ impl DocumentEngine for RhwpWrap {
     fn set_section_line_numbers(
         &self, document: &mut Document, section: usize, settings: crate::SectionLineNumbers,
     ) -> Result<bool, DocumentError> {
+        let settings = rhwp_wrap::SectionLineNumbers {
+            enabled: settings.enabled,
+            restart: match settings.restart {
+                crate::LineNumberRestart::Page => rhwp_wrap::LineNumberRestart::Page,
+                crate::LineNumberRestart::Section => rhwp_wrap::LineNumberRestart::Section,
+            },
+            start: settings.start,
+            interval: settings.interval,
+            distance: settings.distance,
+        };
         document.set_section_line_numbers(section, settings).map_err(page_setup_error)
     }
 

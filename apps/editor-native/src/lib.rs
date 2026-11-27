@@ -102,13 +102,12 @@ pub use model::{
     CharacterStyleSelection,
     CellParagraph, CellTextPosition, CellTextRange, CharacterFormat, DocumentId, DocumentPage, DocumentSourceLocation,
     DocumentVersion, EditReceipt, FontSlant, FontWeight, FormatBodyText, HeaderFooterAddress, HeaderFooterKind,
-    HeaderFooterPages, HeaderFooterReceipt, PageCaretRect, PageLayout, PageLength,
+    HeaderFooterPages, HeaderFooterReceipt, LineNumberRestart, PageCaretRect, PageLayout, PageLength,
     PageMargins, PageOrientation, PagePicture, PageRect, PageTextRun, Paragraph, ParagraphAlignment, ParagraphGeometry, ParagraphNumbering,
     ReplaceCellText, ReplaceHeaderFooterText, ReplaceText,
-    SectionPageSetup, TableAddress, TableCellRegion, TableColumnReceipt, TableColumnSide, TableCreationReceipt,
+    SectionLineNumbers, SectionPageSetup, TableAddress, TableCellRegion, TableColumnReceipt, TableColumnSide, TableCreationReceipt,
     TableDimensions, TableRowReceipt, TableSpanEdit, TableDateStep, TablePrecision, TableValueEdit, TableValueOutcome, TableValueReceipt, TableIntegerFillReceipt, TableFormulaFill, TextPosition, TextRange,
 };
-pub use rhwp_wrap::{LineNumberRestart, SectionLineNumbers};
 pub use rhwp_wrap::is_nested_caption_end_change;
 pub use rhwp_wrap::is_nested_hangul_caption_end_change;
 pub use rhwp_wrap::is_manual_nested_hangul_caption_end_change;

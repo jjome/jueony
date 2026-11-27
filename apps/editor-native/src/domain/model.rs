@@ -434,6 +434,30 @@ pub struct PageMargins {
     pub gutter: PageLength,
 }
 
+/// Restart numbering at each page or at the beginning of the section.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineNumberRestart {
+    Page = 1,
+    Section = 2,
+}
+
+/// Basic horizontal HWPX body line numbering for one section.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SectionLineNumbers {
+    pub enabled: bool,
+    pub restart: LineNumberRestart,
+    pub start: u16,
+    pub interval: u16,
+    /// Distance from the body in HWPUNIT (1/7200 inch).
+    pub distance: u16,
+}
+
+impl Default for SectionLineNumbers {
+    fn default() -> Self {
+        Self { enabled: false, restart: LineNumberRestart::Section, start: 1, interval: 1, distance: 0 }
+    }
+}
+
 /// Paper stock dimensions before orientation and the section's exact margins.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(deny_unknown_fields))]

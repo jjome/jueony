@@ -24,7 +24,15 @@ fn native_openai_a030_paragraph_background() {
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
 fn native_openai_a030_paragraph_tabs() {
     on_test_desktop("OpenAiParagraphTabs", |desktop| {
-        exercise_paragraph_format(desktop, |scenario| scenario.starts_with("tabs"));
+        exercise_paragraph_format(desktop, |scenario| scenario.starts_with("tabs") && !scenario.starts_with("tabs-auto"));
+    });
+}
+
+#[test]
+#[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
+fn native_openai_a030_paragraph_auto_tabs() {
+    on_test_desktop("OpenAiParagraphAutoTabs", |desktop| {
+        exercise_paragraph_format(desktop, |scenario| scenario.starts_with("tabs-auto"));
     });
 }
 
@@ -130,6 +138,25 @@ fn exercise_paragraph_format(desktop: usize, includes: fn(&str) -> bool) {
         let plain_tabs = decoration_seed.paragraph_tabs(plain, BODY).unwrap();
         let plain_neighbor_tabs = decoration_seed.paragraph_tabs(plain, neighbor).unwrap();
         let plain_body_bytes = [decoration_seed.encode_document(plain, DocumentFormat::Hwp).unwrap(), plain_bytes];
+        let auto_before = jueony_editor_native::ParagraphTabs {
+            auto_left: false,
+            auto_right: true,
+            stops: vec![
+                jueony_editor_native::ParagraphTabStop { position: 6000, alignment: 0, leader: 0 },
+                jueony_editor_native::ParagraphTabStop { position: 12000, alignment: 1, leader: 2 },
+            ],
+        };
+        let auto_after = jueony_editor_native::ParagraphTabs {
+            auto_left: true, auto_right: false, ..auto_before.clone()
+        };
+        let auto_fixtures = includes("tabs-auto").then(|| {
+            let mut editor = jueony_editor_native::open();
+            let plain = editor.open_document(&plain_body_bytes[1]).unwrap();
+            let edited = editor.set_paragraph_tabs(plain, BODY, auto_before.clone())
+                .expect("A017 plain fixture: seed existing custom tabs");
+            [editor.encode_document(edited, DocumentFormat::Hwp).unwrap(),
+                editor.encode_document(edited, DocumentFormat::Hwpx).unwrap()]
+        });
         let border_fixtures = includes("border").then(|| {
             let border_source = decoration_seed.set_paragraph_solid_background(plain, BODY, target_fill)
                 .expect("A016 plain border fixture: target background");
@@ -153,6 +180,8 @@ fn exercise_paragraph_format(desktop: usize, includes: fn(&str) -> bool) {
                 "tabs-forged-position", "tabs-forged-id", "tabs-invalid-position", "tabs-invalid-rule",
                 "tabs-invalid-nan", "tabs-invalid-infinite", "tabs-invalid-negative", "tabs-invalid-rounded-zero",
                 "tabs-mixed-hwp-protected",
+                "tabs-auto", "tabs-auto-same", "tabs-auto-deny", "tabs-auto-decline", "tabs-auto-stale-source",
+                "tabs-auto-forged", "tabs-auto-invalid-flag", "tabs-auto-invalid-extra",
                 "border", "border-deny-send", "border-decline", "border-stale-selection",
                 "border-invalid-side", "border-invalid-width", "border-same", "border-forged-target", "border-forged-width",
             ] {
@@ -163,12 +192,14 @@ fn exercise_paragraph_format(desktop: usize, includes: fn(&str) -> bool) {
                 let background = scenario.starts_with("background");
                 let border = scenario.starts_with("border");
                 let tabs = scenario.starts_with("tabs");
+                let auto_tabs = scenario.starts_with("tabs-auto");
                 let plain_body = background || border || (tabs && !mixed_hwp_tabs);
-                let tabs_before = if mixed_hwp_tabs { &old_tabs } else { &plain_tabs };
-                let tabs_apply = matches!(scenario, "tabs" | "tabs-fractional");
+                let tabs_before = if auto_tabs { &auto_before } else if mixed_hwp_tabs { &old_tabs } else { &plain_tabs };
+                let tabs_apply = matches!(scenario, "tabs" | "tabs-fractional" | "tabs-auto");
                 let tab_units = if scenario == "tabs-fractional" { 3543 } else { 34016 };
                 let single_case = matches!(scenario, "line-min" | "line-max" | "line-lock" | "line-composition" | "invalid-line-low" | "invalid-line-high");
                 let bytes = match scenario {
+                    _ if auto_tabs => &auto_fixtures.as_ref().unwrap()[index],
                     "border-same" => &border_fixtures.as_ref().unwrap().1[index],
                     _ if border => &border_fixtures.as_ref().unwrap().0[index],
                     _ if plain_body => &plain_body_bytes[index],
@@ -231,6 +262,10 @@ fn exercise_paragraph_format(desktop: usize, includes: fn(&str) -> bool) {
                         "tabs-invalid-infinite" => Some("11 inf"),
                         "tabs-invalid-negative" => Some("11 -12.5"),
                         "tabs-invalid-rounded-zero" => Some("11 0.001"),
+                        "tabs-auto-same" => Some("13 0 1"),
+                        "tabs-auto-invalid-flag" => Some("13 1 2"),
+                        "tabs-auto-invalid-extra" => Some("13 1 0 6000"),
+                        _ if auto_tabs => Some("13 1 0"),
                         _ if tabs => Some("11 120"),
                         "border-invalid-side" => Some("12 #123456 left"),
                         "border-invalid-width" => Some("12 #123456 2"),
@@ -242,6 +277,7 @@ fn exercise_paragraph_format(desktop: usize, includes: fn(&str) -> bool) {
                 };
                 if matches!(scenario, "input-cancel" | "selection" | "complex-columns" | "line-multiple" | "background-invalid-color")
                     || scenario.starts_with("invalid-") || scenario.starts_with("tabs-invalid-")
+                    || scenario.starts_with("tabs-auto-invalid-") || scenario == "tabs-auto-same"
                     || scenario.starts_with("border-invalid-") || scenario == "border-same"
                 {
                     invoke();
@@ -263,7 +299,7 @@ fn exercise_paragraph_format(desktop: usize, includes: fn(&str) -> bool) {
                     println!("{ext} {scenario}: verified");
                     continue;
                 }
-                if matches!(scenario, "deny-send" | "background-deny-send" | "tabs-deny-send" | "border-deny-send") {
+                if matches!(scenario, "deny-send" | "background-deny-send" | "tabs-deny-send" | "border-deny-send" | "tabs-auto-deny") {
                     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
                     listener.set_nonblocking(true).unwrap();
                     let port = listener.local_addr().unwrap().port();
@@ -272,6 +308,12 @@ fn exercise_paragraph_format(desktop: usize, includes: fn(&str) -> bool) {
                     assert_eq!(OPENAI_WIRE.take(), Some(port));
                     assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
                     assert_eq!(version(), before);
+                    if auto_tabs {
+                        assert_eq!(&state.preview.borrow().current_paragraph_tabs().unwrap().2, tabs_before);
+                        assert_eq!(state.preview.borrow_mut().test_read_loop_undo(),
+                            Err(jueony_editor_native::DocumentError::HistoryUnavailable));
+                        assert_eq!(&std::fs::read(path).unwrap(), bytes);
+                    }
                     continue;
                 }
                 let reply = json!({"status":"completed","output":[{
@@ -284,6 +326,7 @@ fn exercise_paragraph_format(desktop: usize, includes: fn(&str) -> bool) {
                         "background-wrong-slot" => "{\"slot\":1}",
                         "tabs-forged-position" => "{\"slot\":0,\"position\":6000}",
                         "tabs-forged-id" => "{\"slot\":0,\"tabId\":1}",
+                        "tabs-auto-forged" => "{\"slot\":0,\"autoRight\":true}",
                         "border-forged-target" => "{\"slot\":0,\"target\":\"paragraph-2\"}",
                         "border-forged-width" => "{\"slot\":0,\"widthMm\":2}",
                         _ => "{\"slot\":0}",
@@ -304,6 +347,12 @@ fn exercise_paragraph_format(desktop: usize, includes: fn(&str) -> bool) {
                     assert!(!payload.to_string().contains("#123456"));
                     assert_eq!(payload["tools"][0]["parameters"]["additionalProperties"], false);
                 }
+                if auto_tabs {
+                    let body = payload.to_string();
+                    for local_field in ["autoLeft", "autoRight", "6000", "12000"] {
+                        assert!(!body.contains(local_field));
+                    }
+                }
                 if tabs {
                     let body = payload.to_string();
                     for local_value in ["120", "12.5", "34016", "3543"] {
@@ -316,9 +365,9 @@ fn exercise_paragraph_format(desktop: usize, includes: fn(&str) -> bool) {
                 if matches!(scenario, "stale-selection" | "background-stale-selection" | "tabs-stale-selection" | "border-stale-selection") {
                     state.preview.borrow_mut().move_horizontal(Left, false);
                 }
-                let source_changed = matches!(scenario, "stale-source" | "background-stale-source" | "tabs-stale-source");
+                let source_changed = matches!(scenario, "stale-source" | "background-stale-source" | "tabs-stale-source" | "tabs-auto-stale-source");
                 if source_changed { std::fs::write(&path, b"external change").unwrap(); }
-                let rejected = source_changed || matches!(scenario, "stale-selection" | "forged" | "background-stale-selection" | "background-forged-target" | "background-forged-color" | "background-wrong-slot" | "tabs-stale-selection" | "tabs-forged-position" | "tabs-forged-id" | "border-stale-selection" | "border-forged-target" | "border-forged-width");
+                let rejected = source_changed || matches!(scenario, "stale-selection" | "forged" | "background-stale-selection" | "background-forged-target" | "background-forged-color" | "background-wrong-slot" | "tabs-stale-selection" | "tabs-forged-position" | "tabs-forged-id" | "tabs-auto-forged" | "border-stale-selection" | "border-forged-target" | "border-forged-width");
                 let approved = mixed_hwp_tabs || tabs_apply || single_case || matches!(scenario, "center" | "left" | "right" | "spacing" | "space-before" | "space-after" | "indent" | "hanging" | "margins" | "stale-tab" | "stale-workspace" | "lock" | "background" | "background-stale-tab" | "tabs-stale-tab" | "border");
                 REVIEW_ACTION.set(Some((approved, Instant::now() + Duration::from_secs(5))));
                 let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
@@ -328,6 +377,11 @@ fn exercise_paragraph_format(desktop: usize, includes: fn(&str) -> bool) {
                 if !rejected {
                     let [_, old, new] = OBSERVED.take().unwrap();
                     assert!(old.contains("구역 1 · 문단 1"));
+                    if auto_tabs {
+                        assert!(old.contains("자동 왼쪽 0 · 자동 오른쪽 1"));
+                        assert!(new.contains("자동 왼쪽 1 · 자동 오른쪽 0"));
+                        assert!(new.contains("6000 HWPUNIT · 정렬 0 · 채움 0"));
+                    }
                     assert!(new.ends_with(match scenario {
                         "left" => "왼쪽",
                         "right" => "오른쪽",
@@ -342,6 +396,7 @@ fn exercise_paragraph_format(desktop: usize, includes: fn(&str) -> bool) {
                         _ if background => "문단 배경 #123456",
                         _ if border => "문단 실선 테두리 #123456",
                         "tabs-fractional" | "tabs-decline" => "3543 HWPUNIT · 정렬 0 · 채움 0",
+                        _ if auto_tabs => "12000 HWPUNIT · 정렬 1 · 채움 2",
                         _ if tabs => "34016 HWPUNIT · 정렬 0 · 채움 0",
                         _ => "가운데",
                     }));
@@ -408,7 +463,7 @@ fn exercise_paragraph_format(desktop: usize, includes: fn(&str) -> bool) {
                         if tabs {
                             let mut wanted_tabs = plain_tabs.clone();
                             wanted_tabs.stops = vec![jueony_editor_native::ParagraphTabStop { position: tab_units, alignment: 0, leader: 0 }];
-                            let expected = if changed { &wanted_tabs } else { &plain_tabs };
+                            let expected = if !changed { tabs_before } else if auto_tabs { &auto_after } else { &wanted_tabs };
                             assert_eq!(opened.paragraph_tabs(saved, BODY).as_ref(), Ok(expected));
                             assert_eq!(opened.paragraph_tabs(saved, neighbor).as_ref(), Ok(&plain_neighbor_tabs));
                         }

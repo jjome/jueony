@@ -1237,7 +1237,7 @@ impl WindowState {
         use crate::model_job::BodyParagraphEdit;
         let target = self.capture_formatting_target(hwnd).ok_or("현재 서식 대상을 확인할 수 없습니다.")?;
         let scope = self.next_style_scope()?;
-        let label = "1~9 서식 · 10 #색상 배경 · 11 왼쪽 탭 mm · 12 #색상 4면 실선";
+        let label = "1~9 서식 · 10 배경색 · 11 왼쪽 탭 mm · 12 실선색 · 13 자동 탭 좌/우 0·1";
         let input = crate::story_dialog::edit_single_line(hwnd, "본문 문단 서식", label, "")
             .map_err(|error| error.to_string())?;
         let Some(input) = input else { return Ok(None) };
@@ -1247,6 +1247,17 @@ impl WindowState {
         }
         let mut fields = input.split_whitespace();
         let option = fields.next();
+        if option == Some("13") {
+            let (left, right) = match (fields.next(), fields.next(), fields.next()) {
+                (Some(left @ ("0" | "1")), Some(right @ ("0" | "1")), None) => (left == "1", right == "1"),
+                _ => return Err("자동 탭은 왼쪽과 오른쪽을 각각 0 또는 1로 입력하세요. 예: 13 1 0".into()),
+            };
+            let (_, _, mut tabs) = preview.current_paragraph_tabs().map_err(|_| "일반 본문 문단의 탭 설정을 읽을 수 없습니다.")?;
+            tabs.auto_left = left;
+            tabs.auto_right = right;
+            return preview.prepare_paragraph_tabs_review(scope, tabs)
+                .map(BodyParagraphEdit::Tabs).map(Some).map_err(|error| error.to_string());
+        }
         if option == Some("11") {
             let position = fields.next().and_then(crate::page_setup_dialog::parse_mm)
                 .map(|length| length.0)

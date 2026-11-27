@@ -151,6 +151,31 @@ fn run_empty_column_delete_menu(reverse: bool) {
             let baseline = editor.open_document(&merged_bytes).unwrap();
             let baseline_layout = editor.page_layout(baseline, 0..1).unwrap();
             let added = editor.insert_table_column(baseline, made.table, 0, TableColumnSide::Right).unwrap();
+            let xml = editor.encode_document(added.version, DocumentFormat::Hwpx).unwrap();
+            let xml_source = scratch.path().join("merged-central-empty.hwpx");
+            std::fs::write(&xml_source, &xml).unwrap();
+            let xml_version = editor.open_file(xml_source.clone()).unwrap();
+            let xml_table = editor.tables(xml_version, fixture::BODY).unwrap()[0];
+            let layout = editor.page_layout(xml_version, 0..1).unwrap();
+            assert_eq!(layout.total_pages, 1);
+            assert_eq!(layout.pages[0].merged_cells.iter().map(|region| (region.table, region.row, region.column))
+                .collect::<Vec<_>>(), [(xml_table, 0, 0)]);
+            for (row, column, text) in [(0, 1, ""), (1, 1, ""), (0, 2, "위"), (1, 2, "아래")] {
+                assert_eq!(editor.cell_paragraph(xml_version, CellParagraph {
+                    table: xml_table, row, column, paragraph: 0,
+                }), Ok(text));
+            }
+            assert!(state.create_document_tab(owner, Some(xml_source.clone())));
+            window_tabs_test::click_table_cell(&window, 0, 1, false);
+            let before = state.preview.borrow().page_with_version().unwrap().0;
+            assert!(matches!(state.preview.borrow().prepare_agent_empty_column_delete(state.active_document_tab()),
+                Err(crate::agent_review::AgentEditError::ProtectedRange)));
+            menu(owner, MenuCommand::ModelDeleteEmptyColumn);
+            assert!(!state.model_session.has_request() && !state.model_session.has_review());
+            menu(owner, MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().page_with_version().unwrap().0, before);
+            assert_eq!(state.preview.borrow().page().unwrap(), &layout.pages[0]);
+            assert_eq!(std::fs::read(xml_source).unwrap(), xml);
             Some((editor.encode_document(added.version, DocumentFormat::Hwp).unwrap(), baseline_layout))
         } else {
             None

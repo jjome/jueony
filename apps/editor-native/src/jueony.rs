@@ -180,6 +180,11 @@ pub struct PngBodyPageTransferPreview {
 }
 
 impl Jueony {
+    #[doc(hidden)]
+    pub fn a036_hwp_empty_tail(&self, version: DocumentVersion, table: TableAddress) -> bool {
+        self.host.a036_hwp_empty_tail(version, table)
+    }
+
     #[cfg(windows)]
     pub(crate) fn picture_document(&self, version: DocumentVersion) -> Result<&rhwp_wrap::Document, DocumentError> {
         self.host.picture_document(version)

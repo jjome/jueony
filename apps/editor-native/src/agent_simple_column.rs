@@ -6,30 +6,72 @@ use super::{AgentEditError, AgentReviewText, SplitPrimaryTarget, document_error,
 pub(crate) struct SimpleColumnReview {
     owner: SplitPrimaryTarget,
     column: u16,
+    merged_source: Option<jueony_editor_native::view_preferences::VerifiedViewSource>,
 }
 
 impl SimpleColumnReview {
     pub(crate) fn prepare(editor: &Jueony, selection: Selection) -> Result<(Self, AgentReviewText), AgentEditError> {
+        Self::prepare_checked(editor, selection, None)
+    }
+
+    pub(crate) fn prepare_merged(editor: &Jueony, selection: Selection) -> Result<(Self, AgentReviewText), AgentEditError> {
+        Self::prepare_checked(editor, selection, Some(merged_source(editor, selection)?))
+    }
+
+    fn prepare_checked(
+        editor: &Jueony, selection: Selection,
+        merged_source: Option<jueony_editor_native::view_preferences::VerifiedViewSource>,
+    ) -> Result<(Self, AgentReviewText), AgentEditError> {
         let Selection { version, page, cell, format } = selection;
         let column = cell.column;
         let owner = SplitPrimaryTarget::seal(editor, version, page, cell, format)?;
         owner.verify_writable_source()?;
-        require_flat_column_owner(editor, selection)?;
+        if merged_source.is_none() {
+            require_flat_column_owner(editor, selection)?;
+        }
         preflight_column(editor, selection, verify_copy)?;
         let review = AgentReviewText {
             before: format!("{}쪽 · {}행 {}열", u64::from(page) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1),
             after: format!("선택 열 바로 오른쪽에 빈 열 하나 삽입 ({}열)", u32::from(column) + 2),
             changed: 1,
         };
-        Ok((Self { owner, column }, review))
+        let review_token = Self { owner, column, merged_source };
+        if review_token.merged_source.is_some() {
+            review_token.verify(editor, selection)?;
+        }
+        Ok((review_token, review))
     }
 
-    pub(crate) fn apply_approved(self, editor: &mut Jueony, selection: Selection) -> Result<DocumentVersion, AgentEditError> {
+    pub(crate) fn verify(&self, editor: &Jueony, selection: Selection) -> Result<(), AgentEditError> {
         let Selection { version, page, cell, format } = selection;
         self.owner.verify(editor, version, page, Some(cell), format)?;
         self.owner.verify_writable_source()?;
-        editor.insert_table_column(version, cell.table, self.column, TableColumnSide::Right).map(|receipt| receipt.version).map_err(document_error)
+        if let Some(expected) = &self.merged_source {
+            if merged_source(editor, selection)? != *expected {
+                return Err(AgentEditError::ChangedContext);
+            }
+        }
+        Ok(())
     }
+
+    pub(crate) fn apply_approved(self, editor: &mut Jueony, selection: Selection) -> Result<DocumentVersion, AgentEditError> {
+        self.verify(editor, selection)?;
+        editor.insert_table_column(selection.version, selection.cell.table, self.column, TableColumnSide::Right)
+            .map(|receipt| receipt.version).map_err(document_error)
+    }
+}
+
+fn merged_source(
+    editor: &Jueony, selection: Selection,
+) -> Result<jueony_editor_native::view_preferences::VerifiedViewSource, AgentEditError> {
+    let Selection { version, page, cell, format } = selection;
+    if format != jueony_editor_native::DocumentFormat::Hwp || page != 0
+        || (cell.row, cell.column, cell.paragraph) != (0, 0, 0)
+        || !editor.a036_hwp_empty_tail(version, cell.table)
+    {
+        return Err(AgentEditError::ProtectedRange);
+    }
+    editor.verified_view_source(version).map_err(|_| AgentEditError::SourceChanged)
 }
 
 fn preflight_column(
@@ -62,7 +104,6 @@ pub(super) fn require_flat_column_owner(editor: &Jueony, selection: Selection) -
 
 #[cfg(test)]
 #[test]
-#[ignore = "measure strict HWP preflight for a merged column before opening the product gate"]
 fn n007_a036_hwp_no_trailing_body_strict_preflight() {
     use jueony_editor_native::{
         CellParagraph, CellTextRange, DocumentError, DocumentFormat, PageLength, Paragraph,
@@ -101,8 +142,6 @@ fn n007_a036_hwp_no_trailing_body_strict_preflight() {
         .map(|r| (r.row, r.column)).collect::<Vec<_>>(), [(0, 1), (1, 1)]);
     let selection = Selection { version, page: 0, cell: cell(0, 0), format };
     assert!(matches!(SimpleColumnReview::prepare(&editor, selection), Err(AgentEditError::ProtectedRange)));
-    let owner = SplitPrimaryTarget::seal(&editor, version, 0, selection.cell, format).unwrap();
-    owner.verify_writable_source().unwrap();
     let comparisons = std::cell::Cell::new(0);
     let result = preflight_column(&editor, selection, |left, v, right, reopened| {
         comparisons.set(comparisons.get() + 1);
@@ -112,11 +151,13 @@ fn n007_a036_hwp_no_trailing_body_strict_preflight() {
     assert_eq!(std::fs::read(&source).unwrap(), original);
     assert!(result.is_ok(), "strict HWP preflight failed at/after comparison {}: {result:?}", comparisons.get());
     assert_eq!(comparisons.get(), 2);
-    assert_eq!(owner.verify(&editor, version, 0, Some(cell(0, 1)), format), Err(AgentEditError::ChangedContext));
-    assert_eq!(owner.verify(&editor, version, 1, Some(selection.cell), format), Err(AgentEditError::ChangedContext));
-
-    // This token is constructed only in the test. The production prepare method above still rejects the owner.
-    let inserted = SimpleColumnReview { owner, column: 0 }.apply_approved(&mut editor, selection).unwrap();
+    let (review, _) = SimpleColumnReview::prepare_merged(&editor, selection).unwrap();
+    assert_eq!(review.verify(&editor, Selection { cell: cell(0, 1), ..selection }),
+        Err(AgentEditError::ChangedContext));
+    assert_eq!(review.verify(&editor, Selection { page: 1, ..selection }), Err(AgentEditError::ChangedContext));
+    assert!(matches!(SimpleColumnReview::prepare_merged(&editor, Selection { format: DocumentFormat::Hwpx, ..selection }),
+        Err(AgentEditError::ProtectedRange)));
+    let inserted = review.apply_approved(&mut editor, selection).unwrap();
     assert_eq!(inserted.revision, version.revision + 1);
     let edited = editor.page_layout(inserted, 0..1).unwrap();
     let edited_model_bytes = editor.encode_document(inserted, format).unwrap();

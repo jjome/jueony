@@ -107,6 +107,7 @@ pub(crate) struct PreparedSimpleColumn {
     pub(crate) target: TableCellTarget,
     pub(crate) review: crate::agent_review::agent_simple_column::SimpleColumnReview,
     pub(crate) comparison: crate::agent_review::AgentReviewText,
+    pub(crate) merged: bool,
 }
 
 pub(crate) struct TableCellTarget {
@@ -210,19 +211,61 @@ impl Preview {
         -> Result<PreparedSimpleColumn, crate::agent_review::AgentEditError>
     {
         use crate::agent_review::{AgentEditError, agent_cell_width::Selection, agent_simple_column::SimpleColumnReview};
-        let target = self.single_table_cell_target().ok_or(AgentEditError::ProtectedRange)?;
+        let merged = self.selected_merged_cell().is_some();
+        let target = if merged {
+            let cell = self.selected_merged_cell().ok_or(AgentEditError::ProtectedRange)?;
+            let page = self.page().ok_or(AgentEditError::ProtectedRange)?.index;
+            let coordinate = CellCoordinate { row: cell.row, column: cell.column };
+            self.capture_table_cell_target(page, cell, CellViewLocation::Block { anchor: coordinate, focus: coordinate })
+        } else {
+            self.single_table_cell_target().ok_or(AgentEditError::ProtectedRange)?
+        };
         let name = target.file.as_deref().and_then(std::path::Path::file_name)
             .ok_or(AgentEditError::SourceUnavailable)?.to_string_lossy();
         let selection = Selection { version: target.version, page: target.page, cell: target.cell, format: self.preferred_format() };
-        let (review, mut comparison) = SimpleColumnReview::prepare(&self.editor, selection)?;
+        let (review, mut comparison) = if merged {
+            SimpleColumnReview::prepare_merged(&self.editor, selection)?
+        } else {
+            SimpleColumnReview::prepare(&self.editor, selection)?
+        };
         comparison.before = format!("{name}\r\n{}", comparison.before);
-        Ok(PreparedSimpleColumn { tab, target, review, comparison })
+        Ok(PreparedSimpleColumn { tab, target, review, comparison, merged })
+    }
+
+    pub(crate) fn verify_agent_simple_column(&self, prepared: &PreparedSimpleColumn) -> Result<(), DocumentError> {
+        use crate::agent_review::agent_cell_width::Selection;
+        let target = &prepared.target;
+        if !prepared.merged {
+            return self.verify_table_cell_target(target);
+        }
+        if !Arc::ptr_eq(&self.editor.review_identity(), &target.editor)
+            || self.version != target.version || self.file != target.file
+            || self.selected_merged_cell() != Some(target.cell)
+            || self.page().map(|page| page.index) != Some(target.page)
+        {
+            return Err(DocumentError::StaleVersion);
+        }
+        prepared.review.verify(&self.editor, Selection {
+            version: self.version, page: target.page, cell: target.cell, format: self.preferred_format(),
+        }).map_err(|_| DocumentError::StaleVersion)
     }
 
     pub(crate) fn apply_agent_simple_column(&mut self, prepared: PreparedSimpleColumn) -> Result<bool, DocumentError> {
         use crate::agent_review::{AgentEditError, agent_cell_width::Selection};
         let page = prepared.target.page;
         let format = self.preferred_format();
+        if prepared.merged {
+            self.verify_agent_simple_column(&prepared)?;
+            let target = prepared.target;
+            let version = prepared.review.apply_approved(&mut self.editor, Selection {
+                version: target.version, page, cell: target.cell, format,
+            }).map_err(|error| match error {
+                AgentEditError::Engine(error) => error,
+                _ => DocumentError::StaleVersion,
+            })?;
+            self.apply_edit(Ok(EditReceipt { version, caret: TextPosition { paragraph: target.cell.table.anchor, byte: 0 } }));
+            return Ok(true);
+        }
         self.apply_to_table_cell(prepared.target, |editor, version, cell| {
             prepared.review.apply_approved(editor, Selection { version, page, cell, format }).map_err(|error| match error {
                 AgentEditError::Engine(error) => error,

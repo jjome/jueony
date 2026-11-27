@@ -2344,6 +2344,11 @@ impl Document {
 
     /// Adds an empty column to the requested side of an existing column, preserving
     /// the original column widths. The table must still fit within its original body.
+    /// A036's HWP-only original owner and empty raw body tail.
+    pub fn a036_hwp_empty_tail(&self, address: TableAddress) -> bool {
+        self.inner.a036_hwp_empty_tail(address)
+    }
+
     pub fn insert_table_column(
         &mut self,
         table: TableAddress,

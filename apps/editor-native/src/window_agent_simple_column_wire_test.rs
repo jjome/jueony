@@ -7,6 +7,104 @@ use serde_json::{Value, json};
 const TOOL: &str = "insert_simple_table_column";
 const PROMPT: &str = "로컬에서 지정한 빈 열 삽입을 제안하세요.";
 
+#[cfg(feature = "native-isolated-desktop-tests")]
+#[test]
+fn native_openai_a036_hwp_merged_column_consent_and_replay() {
+    use jueony_editor_native::{CellParagraph, CellTextRange, PageLength, Paragraph, ReplaceCellText, TableSpanEdit, TextPosition};
+    window_tabs_test::on_worker_desktop("native_openai_a036_hwp_merged_column_consent_and_replay", || {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let scratch = tempfile::tempdir().unwrap();
+        let (fallback, _) = mpsc::channel();
+        FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
+        state.enable_document_tabs(hwnd).unwrap();
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
+        window.draw_initial_frame().unwrap();
+        state.last_provider.set(ProviderId::OpenAiResponses);
+        state.model_preferences.borrow_mut().push(ModelPreferences {
+            provider: ProviderId::OpenAiResponses, model: MODEL.into(),
+            key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+        });
+        let policy = scratch.path().join("policy.json");
+        let destination = ModelSelection::openai(MODEL.into()).unwrap().destination();
+        std::fs::write(&policy, json!({"version":1,"rules":[{
+            "provider":"open_ai","model":MODEL,"destination":destination,"uploads":["prompt"]
+        }]}).to_string()).unwrap();
+        let mut editor = jueony_editor_native::open();
+        let blank = editor.create_document().unwrap();
+        let made = editor.insert_table_with_width(blank, TextPosition {
+            paragraph: Paragraph { section: 0, index: 0 }, byte: 0,
+        }, 2, 2, PageLength(18_000)).unwrap();
+        let table = made.table;
+        let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+        let mut version = made.version;
+        for (address, replacement) in [(cell(0, 0), "병합🙂"), (cell(0, 1), "위"), (cell(1, 1), "아래")] {
+            version = editor.replace_cell_text(ReplaceCellText {
+                version, range: CellTextRange { paragraph: address, bytes: 0..0 }, replacement,
+            }).unwrap().version;
+        }
+        let merged = editor.edit_table_span(version, table, TableSpanEdit::Merge { start: (0, 0), end: (1, 0) }).unwrap();
+        let original = editor.encode_document(merged, DocumentFormat::Hwp).unwrap();
+        let source = scratch.path().join("merged.hwp");
+        std::fs::write(&source, &original).unwrap();
+        assert!(state.create_document_tab(hwnd, Some(source.clone())));
+        let stamp = || state.preview.borrow().page_with_version().unwrap().0;
+        let before = stamp();
+        let baseline = state.preview.borrow().page().unwrap().clone();
+        for apply in [false, true] {
+            window_tabs_test::click_table_cell(&window, 0, 0, true);
+            assert_eq!(state.preview.borrow().selected_merged_cell(), Some(cell(0, 0)));
+            let payload = serde_json::to_vec(&json!({"status":"completed","output":[{
+                "type":"function_call","status":"completed","call_id":"merged_grid","name":TOOL,
+                "arguments":json!({"slot":0}).to_string()
+            }]})).unwrap();
+            let (port, wire, server) = openai_server_with_response_gate(payload, false, None);
+            OPENAI_WIRE.set(Some(port));
+            set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
+            with_review_driver(hwnd, ProviderId::OpenAiResponses, Some(MODEL), None, None,
+                || menu(hwnd, MenuCommand::ModelInsertSimpleColumn));
+            set_institutional_policy_fixture(None);
+            let sent: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
+            assert_eq!(sent["input"], PROMPT);
+            assert_eq!(sent["tools"].as_array().unwrap().len(), 1);
+            assert_eq!(sent["tools"][0]["parameters"], json!({
+                "type":"object","properties":{"slot":{"type":"integer","enum":[0]}},
+                "required":["slot"],"additionalProperties":false
+            }));
+            server.join().unwrap();
+            wait_for_worker(state);
+            let worker = state.model_session.test_worker().unwrap().id;
+            REVIEW_ACTION.set(Some((apply, Instant::now() + Duration::from_secs(5))));
+            assert_ne!(unsafe { SetTimer(Some(hwnd), 127, 25, Some(drive_bookmark_dialog)) }, 0);
+            unsafe { SendMessageW(hwnd, WM_TIMER, Some(WPARAM(worker)), None); }
+            unsafe { let _ = KillTimer(Some(hwnd), 127); }
+            assert!(REVIEW_ACTION.take().is_none());
+            assert_eq!(OBSERVED.take().unwrap()[0], "AI 빈 열 추가 확인");
+            assert_eq!(stamp().revision, before.revision + u64::from(apply));
+            let current = stamp();
+            unsafe { SendMessageW(hwnd, WM_TIMER, Some(WPARAM(worker)), None); }
+            assert_eq!(stamp(), current);
+        }
+        let edited = state.preview.borrow().page().unwrap().clone();
+        assert_eq!(edited.merged_cells, baseline.merged_cells);
+        let copy = scratch.path().join("merged-copy.hwp");
+        state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
+        let saved = editor.open_file(copy).unwrap();
+        assert_eq!(editor.page_layout(saved, 0..1).unwrap().pages[0], edited);
+        for (address, value) in [(cell(0, 1), ""), (cell(1, 1), ""), (cell(0, 2), "위"), (cell(1, 2), "아래")] {
+            assert_eq!(editor.cell_paragraph(saved, address), Ok(value));
+        }
+        menu(hwnd, MenuCommand::Undo);
+        assert_eq!(state.preview.borrow().page().unwrap(), &baseline);
+        let undone = stamp();
+        menu(hwnd, MenuCommand::Undo);
+        assert_eq!(stamp(), undone);
+        assert_eq!(std::fs::read(source).unwrap(), original);
+        FIXTURE.take();
+    });
+}
+
 #[test]
 fn native_n007_hwp_disjoint_column_manual_menu() {
     use jueony_editor_native::{CellParagraph, CellTextRange, PageLength, ReplaceCellText, TableSpanEdit, TextPosition};

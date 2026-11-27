@@ -441,7 +441,7 @@ impl WindowState {
     pub(super) fn simple_column_target_is_current(&self, prepared: &crate::preview::table_cell_size::PreparedSimpleColumn) -> bool {
         self.active_document_tab() == prepared.tab
             && self.active_document_allows_cell_edit()
-            && self.preview.borrow().verify_table_cell_target(&prepared.target).is_ok()
+            && self.preview.borrow().verify_agent_simple_column(prepared).is_ok()
     }
 
     pub(super) fn confirm_prepared_simple_column(&self, hwnd: HWND, prepared: crate::preview::table_cell_size::PreparedSimpleColumn) {
@@ -465,6 +465,12 @@ impl WindowState {
             return self.set_notice(hwnd, "검토하던 셀 또는 문서가 바뀌었습니다.");
         }
         self.run_edit_key(hwnd, |preview| {
+            if prepared.merged && (self.active_document_tab() != prepared.tab || self.tsf_is_composing()
+                || super::window_tabs::document_protection(&self.tab_protection_store(), preview.file_path())
+                    != super::document_tab_session::TabProtection::Unprotected)
+            {
+                return preview.show_notice("검토하던 셀 또는 문서가 바뀌었습니다.");
+            }
             match preview.apply_agent_simple_column(prepared) {
                 Ok(_) => preview.show_notice("선택 열 오른쪽에 빈 열을 추가했습니다."),
                 Err(_) => preview.show_notice("검토하던 셀 또는 문서가 바뀌었습니다."),

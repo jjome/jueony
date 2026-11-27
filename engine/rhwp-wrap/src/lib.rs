@@ -2346,7 +2346,12 @@ impl Document {
     /// the original column widths. The table must still fit within its original body.
     /// A036's HWP-only original owner and empty raw body tail.
     pub fn a036_hwp_empty_tail(&self, address: TableAddress) -> bool {
-        self.inner.a036_hwp_empty_tail(address)
+        self.inner.hwp_disjoint_column_empty_tail(address, 2)
+    }
+
+    #[doc(hidden)]
+    pub fn a038_hwp_empty_tail(&self, address: TableAddress) -> bool {
+        self.inner.hwp_disjoint_column_empty_tail(address, 3)
     }
 
     pub fn insert_table_column(

@@ -167,7 +167,7 @@ fn n007_a036_hwp_no_trailing_body_strict_preflight() {
     let copy_version = copy.open_document(&edited_model_bytes).unwrap();
     copy.save_new_file(copy_version, output.clone()).unwrap();
     let mut reopened = jueony_editor_native::open();
-    let saved = reopened.open_file(output).unwrap();
+    let saved = reopened.open_file(output.clone()).unwrap();
     verify_copy(&editor, inserted, &reopened, saved).unwrap();
     let merged_text = |page: &jueony_editor_native::DocumentPage| {
         let mut owners = page.merged_cells.iter().filter(|region| region.table == table);
@@ -198,4 +198,8 @@ fn n007_a036_hwp_no_trailing_body_strict_preflight() {
     assert_eq!(editor.page_layout(redone, 0..1).unwrap(), edited);
     assert_eq!(editor.encode_document(redone, format).unwrap(), edited_model_bytes);
     assert_eq!(std::fs::read(source).unwrap(), original);
+
+    let inserted_source = std::fs::read(output).unwrap();
+    super::agent_empty_column_delete::assert_hwp_reverse_trial(&mut reopened,
+        Selection { version: saved, cell: cell(0, 1), ..selection }, &inserted_source, &before);
 }

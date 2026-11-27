@@ -60,6 +60,12 @@ pub(crate) struct Host {
 }
 
 impl Host {
+    pub(crate) fn a038_hwp_empty_tail(&self, version: DocumentVersion, table: TableAddress) -> bool {
+        self.current_document(version).is_ok_and(|doc| {
+            doc.engine_document().a038_hwp_empty_tail(crate::adapters::engine_table(table))
+        })
+    }
+
     pub(crate) fn a036_hwp_empty_tail(&self, version: DocumentVersion, table: TableAddress) -> bool {
         self.current_document(version).is_ok_and(|doc| {
             doc.engine_document().a036_hwp_empty_tail(crate::adapters::engine_table(table))

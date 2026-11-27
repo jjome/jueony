@@ -181,6 +181,11 @@ pub struct PngBodyPageTransferPreview {
 
 impl Jueony {
     #[doc(hidden)]
+    pub fn a038_hwp_empty_tail(&self, version: DocumentVersion, table: TableAddress) -> bool {
+        self.host.a038_hwp_empty_tail(version, table)
+    }
+
+    #[doc(hidden)]
     pub fn a036_hwp_empty_tail(&self, version: DocumentVersion, table: TableAddress) -> bool {
         self.host.a036_hwp_empty_tail(version, table)
     }

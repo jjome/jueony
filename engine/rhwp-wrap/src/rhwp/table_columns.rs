@@ -22,12 +22,12 @@ use crate::{
 const RAW_WIDTH: Range<usize> = 12..16;
 
 impl EngineDocument {
-    pub(crate) fn a036_hwp_empty_tail(&self, address: TableAddress) -> bool {
+    pub(crate) fn hwp_disjoint_column_empty_tail(&self, address: TableAddress, columns: u16) -> bool {
         use ::rhwp::model::paragraph::ColumnBreakType;
         let [section] = self.core.document().sections.as_slice() else { return false; };
         self.opened_format == Some(DocumentFormat::Hwp) && self.core.page_count() == 1
             && address.anchor.section == 0 && simple_table_anchor(&self.core, address)
-            && body_table(&self.core, address).is_some_and(|table| has_disjoint_column_grid(table, 2))
+            && body_table(&self.core, address).is_some_and(|table| has_disjoint_column_grid(table, columns))
             && section.paragraphs.iter().skip(address.anchor.paragraph + 1).all(|p| {
                 p.text.is_empty() && p.controls.is_empty() && p.control_mask == 0
                     && p.char_count <= 1 && p.raw_break_type == 0 && p.column_type == ColumnBreakType::None

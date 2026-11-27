@@ -2,6 +2,98 @@ use super::*;
 use crate::{CellPathStep, NestedCellAddress, NestedCellRange};
 
 impl EngineDocument {
+    pub(super) fn style_order_nested_leaf(&self) -> Result<(NestedCellAddress, NativePath, u8), EditDocumentError> {
+        let model = self.core.document();
+        let [section] = model.sections.as_slice() else { return Err(STYLE_UNSUPPORTED); };
+        let plain_section = |def: &::rhwp::model::document::SectionDef| {
+            def.text_direction == 0 && def.master_pages.is_empty() && def.extra_child_records.is_empty()
+                && def.raw_ctrl_extra.iter().all(|&byte| byte == 0)
+        };
+        if model.header.encrypted || model.header.distribution || self.core.page_count() != 1
+            || !plain_section(&section.section_def)
+        {
+            return Err(STYLE_UNSUPPORTED);
+        }
+        let clean = |paragraph: &Paragraph| {
+            !has_unmapped_annotations(paragraph) && !paragraph.text.chars().any(char::is_control)
+                && !paragraph.ctrl_data_records.iter().any(Option::is_some)
+                && usize::from(paragraph.style_id) < model.doc_info.styles.len()
+        };
+        let mut outer = None;
+        for (paragraph, host) in section.paragraphs.iter().enumerate() {
+            if !clean(host) { return Err(STYLE_UNSUPPORTED); }
+            for (control, value) in host.controls.iter().enumerate() {
+                match value {
+                    Control::SectionDef(def) if plain_section(def) => {}
+                    Control::ColumnDef(def) if def.column_count == 1 => {}
+                    Control::Table(table) if outer.is_none() => {
+                        outer = Some((BodyParagraph { section: 0, paragraph }, control, table));
+                    }
+                    _ => return Err(STYLE_UNSUPPORTED),
+                }
+            }
+        }
+        let (anchor, control, outer) = outer.ok_or(STYLE_UNSUPPORTED)?;
+        let mut inner = None;
+        for index in 0..2 {
+            let cell = g038_grid_cell(outer, 1, 2, index)?;
+            for (paragraph, host) in cell.paragraphs.iter().enumerate() {
+                if !clean(host) || host.style_id != 0 { return Err(STYLE_UNSUPPORTED); }
+                match host.controls.as_slice() {
+                    [] => {}
+                    [Control::Table(table)] if inner.is_none() => inner = Some((index, paragraph, table)),
+                    _ => return Err(STYLE_UNSUPPORTED),
+                }
+            }
+        }
+        let (parent_cell, parent_paragraph, inner) = inner.ok_or(STYLE_UNSUPPORTED)?;
+        let mut target = None;
+        for index in 0..4 {
+            let cell = g038_grid_cell(inner, 2, 2, index)?;
+            let [leaf] = cell.paragraphs.as_slice() else { return Err(STYLE_UNSUPPORTED); };
+            if !clean(leaf) || !sources::supports_cell_paragraph_source(leaf) {
+                return Err(STYLE_UNSUPPORTED);
+            }
+            if leaf.style_id != 0 {
+                if target.is_some() || leaf.text.is_empty()
+                    || model.doc_info.styles[usize::from(leaf.style_id)].style_type != 0
+                {
+                    return Err(STYLE_UNSUPPORTED);
+                }
+                target = Some((index, leaf.style_id));
+            }
+        }
+        let (leaf_cell, id) = target.ok_or(STYLE_UNSUPPORTED)?;
+        let address = NestedCellAddress { anchor, path: vec![
+            CellPathStep { control, row: 0, column: parent_cell as u16, paragraph: parent_paragraph },
+            CellPathStep { control: 0, row: (leaf_cell / 2) as u16, column: (leaf_cell % 2) as u16, paragraph: 0 },
+        ] };
+        let (_, path) = resolve_leaf_model(&self.core, &address)?;
+        let projection = self.project_table_cells(PageRange(0..1)).map_err(|_| EditDocumentError::EditFailed)?;
+        let [page] = projection.as_slice() else { return Err(STYLE_UNSUPPORTED); };
+        if page.index != 0 || page.cells.len() != 6 { return Err(STYLE_UNSUPPORTED); }
+        for (depth, (count, columns)) in [(2, 2), (4, 2)].into_iter().enumerate() {
+            for index in 0..count {
+                let mut matches = page.cells.iter().filter(|cell| {
+                    cell.owner.anchor == anchor && cell.owner.ancestors.len() == depth
+                        && cell.owner.control == path[depth].0 && cell.model_cell == index
+                        && (depth == 0 || cell.owner.ancestors.first().is_some_and(|step| {
+                            (step.control, step.cell, step.paragraph) == path[0]
+                        }))
+                });
+                let cell = matches.next().ok_or(STYLE_UNSUPPORTED)?;
+                let (row, column) = ((index / columns) as u32, (index % columns) as u32);
+                if matches.next().is_some() || cell.page_fragment || cell.rows != (row..row + 1)
+                    || cell.columns != (column..column + 1)
+                    || (depth == 1 && index == leaf_cell && !cell.text.iter().any(|run| run.paragraph == 0))
+                {
+                    return Err(STYLE_UNSUPPORTED);
+                }
+            }
+        }
+        Ok((address, path, id))
+    }
+
     pub(crate) fn nested_leaf_style_alignment(
         &self, address: &NestedCellAddress, id: u8,
     ) -> Result<(u16, crate::ParagraphAlignment), EditDocumentError> {
@@ -217,12 +309,25 @@ fn count_style_owners(
     Ok(())
 }
 
-fn style_leaf_mut<'a>(
+pub(super) fn style_leaf_mut<'a>(
     host: &'a mut Paragraph, path: &[(usize, usize, usize)],
 ) -> Option<&'a mut Paragraph> {
     let Some((&(control, cell, paragraph), tail)) = path.split_first() else { return Some(host); };
     let Control::Table(table) = host.controls.get_mut(control)? else { return None; };
     style_leaf_mut(table.cells.get_mut(cell)?.paragraphs.get_mut(paragraph)?, tail)
+}
+
+fn g038_grid_cell(table: &Table, rows: u16, columns: u16, index: usize) -> Result<&Cell, EditDocumentError> {
+    if table.common.locked || table.caption.is_some() || (table.row_count, table.col_count) != (rows, columns)
+        || table.cells.len() != usize::from(rows) * usize::from(columns)
+    {
+        return Err(STYLE_UNSUPPORTED);
+    }
+    let columns = usize::from(columns);
+    let (actual, cell) = unmerged_cell(table, (index / columns) as u16, (index % columns) as u16)
+        .map_err(|_| STYLE_UNSUPPORTED)?;
+    if actual != index || !sources::supports_cell_source(cell) { return Err(STYLE_UNSUPPORTED); }
+    Ok(cell)
 }
 
 fn same_layout_except_target_x(before: &crate::PageLayout, mut after: crate::PageLayout, text: &str) -> bool {
@@ -360,14 +465,8 @@ mod tests {
         probe_g038_nested_leaf_order(DocumentFormat::Hwpx);
     }
 
-    fn probe_g038_nested_leaf_order(format: DocumentFormat) {
-        use super::super::preservation::{
-            copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild,
-        };
-        use ::rhwp::{
-            model::{paragraph::CharShapeRef, raw_provenance::{bytes_digest, record_digest, SectionSeal}},
-            serializer::{body_text::serialize_section, doc_info::serialize_style},
-        };
+    fn g038_nested_order_fixture() -> (EngineDocument, NestedCellAddress, u8, u8) {
+        use ::rhwp::model::paragraph::CharShapeRef;
         // Reuse the saved geometry that already projects parent and child on
         // page zero in nested_caption_uses_its_parent_cell_in_both_formats.
         let fixture = include_bytes!("../../../../apps/editor-native/tests/fixtures/g132-nested-span.hwpx");
@@ -411,12 +510,53 @@ mod tests {
         section.raw_provenance = None;
 
         let canonical = EngineDocument::open(&seed.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        (canonical, address, leaf_style, body_style)
+    }
+
+    #[test]
+    #[ignore = "exports separate G038 depth-one inputs for the isolated HWND checks"]
+    fn g038_export_nested_order_fixtures() {
+        use std::io::Write;
+        let folder = std::path::PathBuf::from(std::env::var_os("JUEONY_G038_NESTED_FIXTURES").unwrap());
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let (mut seed, address, leaf, body) = g038_nested_order_fixture();
+            let input = seed.encode(format).unwrap();
+            let mut reopened = crate::open_document(&input).unwrap();
+            assert_eq!(reopened.move_paragraph_style(leaf, body), Ok(true));
+            let section = &mut seed.core.document_mut().sections[0];
+            let Control::Table(outer) = &mut section.paragraphs[address.anchor.paragraph].controls[address.path[0].control]
+            else { unreachable!() };
+            outer.cells[0].set_cell_protect(true);
+            section.raw_stream = None;
+            section.raw_provenance = None;
+            let protected = seed.encode(format).unwrap();
+            let mut reopened = crate::open_document(&protected).unwrap();
+            assert_eq!(reopened.move_paragraph_style(leaf, body), Err(EditDocumentError::UnsupportedContent));
+            for (name, bytes) in [("nested-order", input), ("nested-order-protected", protected)] {
+                let mut file = std::fs::File::create_new(folder.join(format!("{name}.{ext}"))).unwrap();
+                file.write_all(&bytes).unwrap();
+                let mut permissions = file.metadata().unwrap().permissions();
+                permissions.set_readonly(true);
+                file.set_permissions(permissions).unwrap();
+            }
+        }
+    }
+
+    fn probe_g038_nested_leaf_order(format: DocumentFormat) {
+        use super::super::preservation::{
+            copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild,
+        };
+        use ::rhwp::{
+            model::raw_provenance::{bytes_digest, record_digest, SectionSeal},
+            serializer::{body_text::serialize_section, doc_info::serialize_style},
+        };
+        let (canonical, address, leaf_style, body_style) = g038_nested_order_fixture();
+        let anchor = address.anchor;
+        let body = BodyParagraph { paragraph: 1, ..anchor };
         let bytes = canonical.encode(format).unwrap();
-        let mut original = EngineDocument::open(&bytes).unwrap();
+        let original = EngineDocument::open(&bytes).unwrap();
         original.check_style_reference_resources().unwrap();
         let before = original.encode(format).unwrap();
-        assert_eq!(original.move_paragraph_style(leaf_style, body_style), Err(EditDocumentError::UnsupportedContent));
-        assert_eq!(original.encode(format).unwrap(), before);
         let (leaf, native_path) = resolve_leaf_model(&original.core, &address).unwrap();
         assert_eq!((leaf.text.as_str(), leaf.style_id), ("왼쪽", leaf_style));
         let mut expected_leaf = leaf.clone();
@@ -474,9 +614,12 @@ mod tests {
             expected_sections[0] = (model_digest, Some(raw_digest), Some(SectionSeal { model_digest, raw_digest }));
         }
         let resources = document_resource_state(&plan);
-        let mut staged = EngineDocument::create(NewDocument::default()).unwrap();
-        staged.core.set_document(plan);
-        let reopened = EngineDocument::open(&staged.encode(format).unwrap()).unwrap();
+        let mut edited = crate::open_document(&bytes).unwrap();
+        let undo = edited.checkpoint().unwrap();
+        assert_eq!(edited.move_paragraph_style(leaf_style, body_style), Ok(true));
+        let after = edited.encode(format).unwrap();
+        let redo = edited.checkpoint().unwrap();
+        let reopened = EngineDocument::open(&after).unwrap();
         let (leaf, reopened_path) = resolve_leaf_model(&reopened.core, &address).unwrap();
         assert_eq!(reopened_path, native_path);
         assert_eq!(record_digest(leaf), record_digest(&expected_leaf));
@@ -487,6 +630,12 @@ mod tests {
         assert!(document_resource_state(reopened.core.document()) == resources);
         assert_eq!(reopened.layout(PageRange(0..1)).unwrap(), layout);
         assert_eq!(reopened.project_table_cells(PageRange(0..1)).unwrap(), projection);
+        edited.restore_checkpoint(&undo).unwrap();
+        assert_eq!(edited.encode(format).unwrap(), before);
+        edited.restore_checkpoint(&redo).unwrap();
+        assert_eq!(edited.encode(format).unwrap(), after);
+        assert_eq!(edited.move_paragraph_style(body_style, leaf_style), Ok(true));
+        assert_eq!(edited.inner.style_order_nested_leaf().unwrap().2, leaf_style);
         assert_eq!(original.encode(format).unwrap(), before);
     }
 

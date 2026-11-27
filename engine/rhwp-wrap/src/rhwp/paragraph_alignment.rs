@@ -697,6 +697,7 @@ impl EngineDocument {
             Endnote(crate::BodyNoteAddress, crate::TextPosition, u32, u64),
         }
         let mut flat_table = None;
+        let mut nested_leaf = None;
         let story = match self.check_plain_style_references() {
             Ok(()) => None,
             Err(EditDocumentError::UnsupportedContent) => match self.checked_style_order_header_footer() {
@@ -710,7 +711,13 @@ impl EngineDocument {
                                     Some((Story::Endnote(address, marker, page, virtual_index), id)),
                                 Err(EditDocumentError::UnsupportedContent) => {
                                     self.check_style_reference_resources()?;
-                                    flat_table = Some(self.style_order_flat_table()?);
+                                    match self.style_order_flat_table() {
+                                        Ok(table) => flat_table = Some(table),
+                                        Err(EditDocumentError::UnsupportedContent) => {
+                                            nested_leaf = Some(self.style_order_nested_leaf()?);
+                                        }
+                                        Err(error) => return Err(error),
+                                    }
                                     None
                                 }
                                 Err(error) => return Err(error),
@@ -740,7 +747,8 @@ impl EngineDocument {
             let new_next = new_ids[usize::from(style.next_style_id)];
             if style.next_style_id != new_next {
                 style.next_style_id = new_next;
-                style.raw_data = if (story.is_some() || flat_table.is_some()) && self.opened_format == Some(crate::DocumentFormat::Hwp) {
+                style.raw_data = if (story.is_some() || flat_table.is_some() || nested_leaf.is_some())
+                    && self.opened_format == Some(crate::DocumentFormat::Hwp) {
                     Some(serialize_style(style))
                 } else {
                     None
@@ -752,9 +760,12 @@ impl EngineDocument {
         let flat_readback = flat_table.as_ref().map(|(address, styles)| {
             (*address, styles.iter().map(|id| new_ids[usize::from(*id)]).collect::<Vec<_>>())
         });
+        let nested_readback = nested_leaf.as_ref().map(|(address, path, id)| {
+            (address.clone(), path.clone(), new_ids[usize::from(*id)])
+        });
         for section in &mut planned.sections {
             let story_changes = story.is_some_and(|(_, id)| id != new_ids[usize::from(id)]);
-            if story_changes || flat_table != flat_readback
+            if story_changes || flat_table != flat_readback || nested_leaf != nested_readback
                 || section.paragraphs.iter().any(|para| para.style_id != new_ids[usize::from(para.style_id)])
             {
                 let model = copy_section_model(section);
@@ -791,6 +802,10 @@ impl EngineDocument {
                         cell.paragraphs[0].style_id = id;
                     }
                 }
+                if let Some((address, path, id)) = &nested_readback {
+                    let host = &mut section.paragraphs[address.anchor.paragraph];
+                    super::nested_cell::style_leaf_mut(host, path).ok_or(unsupported)?.style_id = *id;
+                }
                 section.raw_stream = None;
                 section.raw_provenance = None;
             }
@@ -798,11 +813,14 @@ impl EngineDocument {
 
         let expected_resources = document_resource_state(&planned);
         let expected_sections = other_section_state(&planned, usize::MAX);
-        if story.is_some() || flat_readback.is_some() {
+        if story.is_some() || flat_readback.is_some() || nested_readback.is_some() {
             let failed = EditDocumentError::EditFailed;
             let format = self.opened_format.ok_or(unsupported)?;
             let pages = 0..self.core.page_count();
             let before = self.layout(crate::PageRange(pages.clone())).map_err(|_| failed)?;
+            let nested_projection = nested_readback.as_ref()
+                .map(|_| self.project_table_cells(crate::PageRange(pages.clone())))
+                .transpose().map_err(|_| failed)?;
             let mut staged = crate::new_document(crate::NewDocument::default()).map_err(|_| failed)?;
             staged.inner.core.set_document(planned.clone());
             let reopened = crate::open_document(&staged.encode(format).map_err(|_| failed)?).map_err(|_| failed)?;
@@ -825,6 +843,14 @@ impl EngineDocument {
                 }
                 if let Some(expected) = &flat_readback {
                     if &candidate.style_order_flat_table().map_err(|_| failed)? != expected {
+                        return Err(failed);
+                    }
+                }
+                if let Some(expected) = &nested_readback {
+                    if &candidate.style_order_nested_leaf().map_err(|_| failed)? != expected
+                        || Some(candidate.project_table_cells(crate::PageRange(pages.clone())).map_err(|_| failed)?)
+                            != nested_projection
+                    {
                         return Err(failed);
                     }
                 }

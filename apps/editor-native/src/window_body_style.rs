@@ -2637,10 +2637,22 @@ mod tests {
         on_test_desktop("G038FlatGridOrderHwpx", |desktop| exercise_g038_story_order(desktop, "hwpx", DocumentFormat::Hwpx, G038Story::FlatGrid));
     }
 
-    #[derive(Clone, Copy)]
-    enum G038Story { Header, Footer, Footnote, Endnote, FlatCell, FlatGrid }
+    #[test]
+    #[ignore = "requires generated G038 depth-one fixtures and a separate isolated Win32 process"]
+    fn g038_native_nested_leaf_style_order_hwp() {
+        on_test_desktop("G038NestedLeafOrderHwp", |desktop| exercise_g038_story_order(desktop, "hwp", DocumentFormat::Hwp, G038Story::NestedLeaf));
+    }
 
-    fn g038_grid_cell_references(bytes: &[u8]) -> Vec<(u16, u8)> {
+    #[test]
+    #[ignore = "requires generated G038 depth-one fixtures and a separate isolated Win32 process"]
+    fn g038_native_nested_leaf_style_order_hwpx() {
+        on_test_desktop("G038NestedLeafOrderHwpx", |desktop| exercise_g038_story_order(desktop, "hwpx", DocumentFormat::Hwpx, G038Story::NestedLeaf));
+    }
+
+    #[derive(Clone, Copy)]
+    enum G038Story { Header, Footer, Footnote, Endnote, FlatCell, FlatGrid, NestedLeaf }
+
+    fn g038_grid_cell_references(bytes: &[u8], nested: bool) -> Vec<(u16, u16, u8)> {
         use std::io::Read;
         let document = rhwp_wrap::open_document(bytes).unwrap();
         let inspection = document.encode(rhwp_wrap::DocumentFormat::Hwpx).unwrap();
@@ -2649,19 +2661,30 @@ mod tests {
         zip.by_name("Contents/section0.xml").unwrap().read_to_string(&mut section).unwrap();
         let xml = roxmltree::Document::parse(&section).unwrap();
         let tables: Vec<_> = xml.descendants().filter(|node| node.is_element() && node.tag_name().name() == "tbl").collect();
-        let [table] = tables.as_slice() else { panic!("expected one direct table") };
+        let table = match tables.as_slice() {
+            [table] if !nested => table,
+            [outer, inner] if nested => {
+                let host = inner.ancestors().skip(1).find(|node| node.tag_name().name() == "tc").unwrap();
+                let address = host.children().find(|node| node.tag_name().name() == "cellAddr").unwrap();
+                assert_eq!(address.attribute("rowAddr"), Some("0"));
+                assert_eq!(address.attribute("colAddr"), Some("0"));
+                assert!(host.ancestors().any(|node| node == *outer));
+                inner
+            }
+            _ => panic!("unexpected G038 table structure"),
+        };
         let mut references = Vec::new();
         for cell in table.children().filter(|node| node.is_element() && node.tag_name().name() == "tr")
             .flat_map(|row| row.children().filter(|node| node.is_element() && node.tag_name().name() == "tc"))
         {
             let child = |name| cell.children().find(|node| node.is_element() && node.tag_name().name() == name).unwrap();
             let address = child("cellAddr");
-            assert_eq!(address.attribute("rowAddr"), Some("0"));
+            let row = address.attribute("rowAddr").unwrap().parse().unwrap();
             let column = address.attribute("colAddr").unwrap().parse().unwrap();
             let paragraphs: Vec<_> = child("subList").children()
                 .filter(|node| node.is_element() && node.tag_name().name() == "p").collect();
             let [paragraph] = paragraphs.as_slice() else { panic!("expected one direct cell paragraph") };
-            references.push((column, paragraph.attribute("styleIDRef").unwrap().parse().unwrap()));
+            references.push((row, column, paragraph.attribute("styleIDRef").unwrap().parse().unwrap()));
         }
         references
     }
@@ -2673,7 +2696,12 @@ mod tests {
         windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
         assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut std::ffi::c_void)) }.as_bool());
         let flat_grid = matches!(story, G038Story::FlatGrid);
-        let fixture_env = if flat_grid { "JUEONY_G038_GRID_FIXTURES" } else { "JUEONY_G038_SYNTHETIC_FIXTURES" };
+        let nested_leaf = matches!(story, G038Story::NestedLeaf);
+        let fixture_env = match story {
+            G038Story::FlatGrid => "JUEONY_G038_GRID_FIXTURES",
+            G038Story::NestedLeaf => "JUEONY_G038_NESTED_FIXTURES",
+            _ => "JUEONY_G038_SYNTHETIC_FIXTURES",
+        };
         let dir = PathBuf::from(std::env::var_os(fixture_env).unwrap());
         let (fixture, story_name, body_name, host_text, kind, story_text) = match story {
             G038Story::Footnote => ("footnote-order", "G039 직속 각주", "G039 인접 스타일", "앞😀본문", None, ""),
@@ -2682,7 +2710,9 @@ mod tests {
             G038Story::Footer => ("footer-order", "G038 직속 꼬리말", "G038 본문 이웃", "본문", Some(HeaderFooterKind::Footer), "합성 꼬리말"),
             G038Story::FlatCell => ("flat-cell-order", "G038 셀 스타일", "G038 첫 스타일", "", None, "셀🙂직접 서식"),
             G038Story::FlatGrid => ("flat-grid-order", "G038 셀 스타일", "G038 첫 스타일", "", None, "셀🙂직접 서식"),
+            G038Story::NestedLeaf => ("nested-order", "G038 중첩 셀", "G038 이웃 본문", "", None, "왼쪽"),
         };
+        let body_text = if nested_leaf { "다음본문" } else { "독립 본문" };
         let source = dir.join(format!("{fixture}.{ext}"));
         let bytes = std::fs::read(&source).unwrap();
         let scratch = tempfile::tempdir().unwrap();
@@ -2708,7 +2738,7 @@ mod tests {
         let host = Paragraph { section: 0, index: 0 };
         let body = Paragraph { index: 1, ..host };
         assert_eq!(reader.paragraph_style(original, body), Ok(body_style));
-        assert_eq!(reader.paragraph(original, body), Ok("독립 본문"), "input fixture, before any menu command");
+        assert_eq!(reader.paragraph(original, body), Ok(body_text), "input fixture, before any menu command");
         assert_eq!(reader.paragraph(original, host), Ok(host_text), "input fixture, before any menu command");
         let before_endnote = matches!(story, G038Story::Endnote).then(|| {
             let notes = reader.body_notes(original, host).unwrap();
@@ -2729,9 +2759,21 @@ mod tests {
             assert!(text.contains(story_text), "{text:?}");
             if flat_grid {
                 assert!(text.contains("첫 셀"), "{text:?}");
-                assert_eq!(g038_grid_cell_references(&bytes), [(0, body_style), (1, story_style)]);
+                assert_eq!(g038_grid_cell_references(&bytes, false), [(0, 0, body_style), (0, 1, story_style)]);
             }
         }
+        let project = |bytes: &[u8]| {
+            rhwp_wrap::open_document(bytes).unwrap().project_table_cells(rhwp_wrap::PageRange(0..1)).unwrap()
+        };
+        let nested_projection = nested_leaf.then(|| {
+            assert_eq!(g038_grid_cell_references(&bytes, true), [(0, 0, story_style), (0, 1, 0), (1, 0, 0), (1, 1, 0)]);
+            let projection = project(&bytes);
+            let [page] = projection.as_slice() else { panic!("expected one page") };
+            assert_eq!(page.cells.len(), 6);
+            assert!(page.cells.iter().any(|cell| cell.owner.ancestors.len() == 1
+                && cell.model_cell == 0 && !cell.page_fragment && !cell.text.is_empty()));
+            projection
+        });
         if before_endnote.is_some() {
             assert_eq!(before_page.total_pages, 2);
             let text = |index: usize| before_page.pages[index].text.iter().map(|run| run.text.as_str()).collect::<String>();
@@ -2749,10 +2791,14 @@ mod tests {
             assert_eq!(editor.next_paragraph_style(saved, head), Ok(Some(adjacent)));
             assert_eq!(editor.next_paragraph_style(saved, adjacent), Ok(Some(head)));
             assert_eq!(editor.paragraph_style(saved, body), Ok(adjacent));
-            assert_eq!(editor.paragraph(saved, body), Ok("독립 본문"));
+            assert_eq!(editor.paragraph(saved, body), Ok(body_text));
             assert_eq!(editor.paragraph(saved, host), Ok(host_text));
             if flat_grid {
-                assert_eq!(g038_grid_cell_references(bytes), [(0, adjacent), (1, head)]);
+                assert_eq!(g038_grid_cell_references(bytes, false), [(0, 0, adjacent), (0, 1, head)]);
+            }
+            if let Some(expected) = &nested_projection {
+                assert_eq!(g038_grid_cell_references(bytes, true), [(0, 0, head), (0, 1, 0), (1, 0, 0), (1, 1, 0)]);
+                assert_eq!(&project(bytes), expected);
             }
             if let Some(header) = header {
                 assert_eq!(editor.direct_page_header_footer(saved, 0, header.kind), Ok(Some(header)));
@@ -2787,7 +2833,7 @@ mod tests {
             }, 3);
         };
         let check = |moved| verify(&state.preview.borrow().serialize_for_page_approval_test(format), moved);
-        if matches!(story, G038Story::FlatCell | G038Story::FlatGrid) {
+        if matches!(story, G038Story::FlatCell | G038Story::FlatGrid | G038Story::NestedLeaf) {
             let protected_source = dir.join(format!("{fixture}-protected.{ext}"));
             let protected = std::fs::read(&protected_source).unwrap();
             let input = scratch.path().join(format!("protected.{ext}"));

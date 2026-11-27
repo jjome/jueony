@@ -4333,6 +4333,195 @@ fn strip(hwnd: HWND) -> HWND {
     unsafe { FindWindowExW(Some(hwnd), None, WC_TABCONTROLW, PCWSTR::null()) }.unwrap()
 }
 
+#[test]
+fn nr16_native_tab_items_follow_editor_shortcuts_and_strip_replacement() {
+    on_worker_desktop("nr16_native_tab_items_follow_editor_shortcuts_and_strip_replacement", || {
+        use jueony_editor_native::{Paragraph, ReplaceText, TextRange};
+        use sha2::{Digest, Sha256};
+        use windows::Win32::UI::Accessibility::UIA_E_PROXYASSEMBLYNOTLOADED;
+
+        let scratch = tempfile::tempdir().unwrap();
+        let names = ["첫 탭 📝.hwp", "둘째 탭 📘.hwpx"];
+        let sentinels = ["첫 문서 NR16 A", "둘째 문서 NR16 B"];
+        let paths = names.map(|name| scratch.path().join(name));
+        let mut editor = jueony_editor_native::open();
+        for (path, sentinel) in paths.iter().zip(sentinels) {
+            let blank = editor.create_document().unwrap();
+            let document = editor.replace_text(ReplaceText {
+                version: blank,
+                range: TextRange { paragraph: Paragraph { section: 0, index: 0 }, bytes: 0..0 },
+                replacement: sentinel,
+            }).unwrap();
+            editor.save_new_file(document, path.clone()).unwrap();
+        }
+        let hashes = || paths.each_ref().map(|path| Sha256::digest(std::fs::read(path).unwrap()));
+        let original_hashes = hashes();
+
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        state.open_document_path(hwnd, paths[0].clone());
+        state.enable_document_tabs(hwnd).unwrap();
+        let a = state.active_document_tab().unwrap();
+        assert!(state.create_document_tab(hwnd, Some(paths[1].clone())));
+        let b = state.active_document_tab().unwrap();
+        assert_ne!(a, b);
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        shortcut(state, hwnd, VK_TAB.0, true, true);
+        let pair_strip = strip(hwnd);
+
+        let (requests, replies, worker) = nr16_tab_uia_worker();
+        let query = |control: HWND| {
+            requests.send(control.0.addr()).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                match replies.try_recv() {
+                    Ok(snapshot) => break snapshot,
+                    Err(std::sync::mpsc::TryRecvError::Empty) => nr16_pump_uia(deadline),
+                    Err(error) => panic!("NR-16 UIA worker disconnected: {error}"),
+                }
+            }
+        };
+        let assert_items = |items: Vec<(String, bool)>, labels: &[&str], selected: usize| {
+            let expected: Vec<_> = labels.iter().enumerate()
+                .map(|(index, name)| (name.to_string(), index == selected))
+                .collect();
+            assert_eq!(items, expected);
+        };
+        let assert_page = |id, sentinel: &str| {
+            assert_eq!(state.active_document_tab(), Some(id));
+            assert!(!state.preview.borrow().has_unsaved_changes());
+            state.first_frame.set(false);
+            invalidate(hwnd);
+            window.draw_initial_frame().unwrap();
+            let page = state.accessibility.borrow().as_ref().unwrap().hwnd();
+            let mut text = vec![0; unsafe { GetWindowTextLengthW(page) } as usize + 1];
+            let length = unsafe { GetWindowTextW(page, &mut text) } as usize;
+            assert_eq!(String::from_utf16(&text[..length]).unwrap(), sentinel);
+        };
+
+        assert_page(a, sentinels[0]);
+        let proxy_available = match query(pair_strip) {
+            Ok(items) => {
+                assert_items(items, &names, 0);
+                true
+            }
+            Err(error) if error.code().0 == UIA_E_PROXYASSEMBLYNOTLOADED as i32 => false,
+            Err(error) => panic!("NR-16 initial native tab UIA query failed: {error}"),
+        };
+        let check_items = |control, labels: &[&str], selected| {
+            if proxy_available {
+                assert_items(query(control).expect("query live native tab items"), labels, selected);
+            }
+        };
+
+        shortcut(state, hwnd, VK_TAB.0, true, false);
+        assert_eq!(strip(hwnd), pair_strip);
+        assert_page(b, sentinels[1]);
+        check_items(pair_strip, &names, 1);
+        shortcut(state, hwnd, VK_TAB.0, true, true);
+        assert_eq!(strip(hwnd), pair_strip);
+        assert_page(a, sentinels[0]);
+        check_items(pair_strip, &names, 0);
+
+        command(hwnd, MenuCommand::NewTab);
+        let added = state.active_document_tab().unwrap();
+        assert!(added != a && added != b);
+        let expanded_strip = strip(hwnd);
+        assert_ne!(expanded_strip, pair_strip);
+        assert!(!unsafe { IsWindow(Some(pair_strip)) }.as_bool());
+        assert_page(added, "");
+        let untitled = format!("제목 없음 {}", added.get());
+        check_items(expanded_strip, &[names[0], names[1], &untitled], 2);
+
+        command(hwnd, MenuCommand::CloseTab);
+        let remaining_strip = strip(hwnd);
+        assert_ne!(remaining_strip, expanded_strip);
+        assert!(!unsafe { IsWindow(Some(expanded_strip)) }.as_bool());
+        assert_page(b, sentinels[1]);
+        check_items(remaining_strip, &names, 1);
+        assert_eq!(hashes(), original_hashes);
+
+        drop(requests);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !worker.is_finished() {
+            nr16_pump_uia(deadline);
+        }
+        worker.join().unwrap();
+        if proxy_available {
+            println!("NR-16 VERIFIED: native TabItem names and SelectionItem.IsSelected");
+        } else {
+            println!("NR-16 UNVERIFIED: Windows reported UIA_E_PROXYASSEMBLYNOTLOADED");
+        }
+    });
+}
+
+type Nr16TabSnapshot = windows::core::Result<Vec<(String, bool)>>;
+
+fn nr16_tab_uia_worker() -> (
+    std::sync::mpsc::Sender<usize>,
+    std::sync::mpsc::Receiver<Nr16TabSnapshot>,
+    std::thread::JoinHandle<()>,
+) {
+    windows::core::link!("user32.dll" "system" fn GetThreadDesktop(thread: u32) -> HANDLE);
+    windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+    windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
+    let desktop = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
+    assert!(!desktop.is_invalid());
+    let desktop = desktop.0.addr();
+    let (requests, work) = std::sync::mpsc::channel();
+    let (results, replies) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || unsafe {
+        assert!(SetThreadDesktop(HANDLE(std::ptr::without_provenance_mut(desktop))).as_bool());
+        CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
+        {
+            let client: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).unwrap();
+            for address in work {
+                let snapshot = nr16_tab_items(&client, HWND(std::ptr::without_provenance_mut(address)));
+                if results.send(snapshot).is_err() {
+                    break;
+                }
+            }
+        }
+        CoUninitialize();
+    });
+    (requests, replies, worker)
+}
+
+fn nr16_tab_items(client: &IUIAutomation, control: HWND) -> Nr16TabSnapshot {
+    use windows::Win32::UI::Accessibility::{
+        IUIAutomationSelectionItemPattern, TreeScope_Children, UIA_SelectionItemPatternId,
+        UIA_TabControlTypeId, UIA_TabItemControlTypeId,
+    };
+
+    unsafe {
+        let strip = client.ElementFromHandle(control)?;
+        assert_eq!(strip.CurrentNativeWindowHandle()?.0.addr(), control.0.addr());
+        assert_eq!(strip.CurrentControlType()?, UIA_TabControlTypeId);
+        let children = strip.FindAll(TreeScope_Children, &client.CreateTrueCondition()?)?;
+        let mut items = Vec::new();
+        for index in 0..children.Length()? {
+            let item = children.GetElement(index)?;
+            if item.CurrentControlType()? == UIA_TabItemControlTypeId {
+                let pattern: IUIAutomationSelectionItemPattern =
+                    item.GetCurrentPatternAs(UIA_SelectionItemPatternId)?;
+                items.push((item.CurrentName()?.to_string(), pattern.CurrentIsSelected()?.as_bool()));
+            }
+        }
+        Ok(items)
+    }
+}
+
+fn nr16_pump_uia(deadline: Instant) {
+    assert!(Instant::now() < deadline, "NR-16 UIA worker timed out");
+    let mut message = MSG::default();
+    while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
+        assert!(Instant::now() < deadline, "NR-16 UIA worker timed out while pumping messages");
+        unsafe { DispatchMessageW(&message) };
+    }
+    std::thread::sleep(Duration::from_millis(5));
+}
+
 fn tab_index(hwnd: HWND) -> isize {
     unsafe { SendMessageW(strip(hwnd), TCM_GETCURSEL, None, None) }.0
 }

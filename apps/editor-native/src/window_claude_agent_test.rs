@@ -5,6 +5,14 @@ use std::net::{Ipv4Addr, TcpListener};
 
 #[test]
 #[ignore = "requires Windows loopback and permission to create an inactive desktop"]
+fn native_claude_word_reference_rejects_tool_reply_and_stale_scope() {
+    on_test_desktop("ClaudeWordReferenceScope", |_| {
+        super::window_gemini_agent_test::exercise_word_reference_delivery(true);
+    });
+}
+
+#[test]
+#[ignore = "requires Windows loopback and permission to create an inactive desktop"]
 fn native_claude_rewrite_winhttp_integration() {
     on_test_desktop("ClaudeRewriteWinHttp", |_| {
         let window = Window::create().unwrap();

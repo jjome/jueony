@@ -117,20 +117,18 @@ impl ChatRecording {
         &self.destination
     }
 
-    pub(crate) fn stale_destination_notice(&self) -> &'static str {
-        if self.require_current_revision {
-            "참고 자료 요청을 승인한 업무 채팅 상태가 바뀌어 응답을 표시하지 않았습니다."
-        } else {
-            "요청을 승인한 업무 채팅이 현재 열려 있지 않습니다."
-        }
-    }
-
-    pub(crate) fn is_active_destination(&self) -> Result<bool, WorkspaceStoreError> {
+    pub(crate) fn destination_rejection(&self, distinguish_closed: bool) -> Result<Option<&'static str>, WorkspaceStoreError> {
         let store = WorkspaceStore::open(&self.directory)?;
         let state = store.state();
-        Ok(state.active_workspace() == Some(self.workspace)
-            && state.workspace(self.workspace).is_some_and(|workspace| workspace.active_thread() == self.thread)
-            && (!self.require_current_revision || state.revision() == self.revision))
+        let active = state.active_workspace() == Some(self.workspace)
+            && state.workspace(self.workspace).is_some_and(|workspace| workspace.active_thread() == self.thread);
+        if !active && (distinguish_closed || !self.require_current_revision) {
+            return Ok(Some("요청을 승인한 업무 채팅이 현재 열려 있지 않습니다."));
+        }
+        if self.require_current_revision && (!active || state.revision() != self.revision) {
+            return Ok(Some("참고 자료 요청을 승인한 업무 채팅 상태가 바뀌어 응답을 표시하지 않았습니다."));
+        }
+        Ok(None)
     }
 
     /// Call only after the user confirms the displayed chat destination.

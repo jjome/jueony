@@ -3249,7 +3249,13 @@ impl WindowState {
             }
         }
         let activity_scope = candidate_rounds.and_then(|_| chat.as_ref()?.activity_scope());
-        let recording = chat.filter(|_| edit.is_none() && openai_edit.is_none() && layout.is_none() && draft.is_none()).map(|chat| chat.recording(&prompt));
+        let require_reference_revision = references.is_some()
+            && matches!(selection.provider(), ProviderId::AnthropicMessages | ProviderId::GeminiGenerateContent);
+        let recording = chat.filter(|_| edit.is_none() && openai_edit.is_none() && layout.is_none() && draft.is_none())
+            .map(|chat| {
+                let recording = chat.recording(&prompt);
+                if require_reference_revision { recording.require_current_revision() } else { recording }
+            });
         let preferred = selection.name().to_owned();
         let rewrite = edit.is_some() && !citation_rewrite;
         if candidates && edit.as_ref().is_some_and(|edit| !self.body_candidate_target_is_current(edit)) {
@@ -3762,9 +3768,10 @@ impl WindowState {
 
     fn present_model_response(&self, hwnd: HWND, model: &ModelSelection, text: &str, recording: Option<ChatRecording>) {
         if let Some(destination) = &recording {
-            match destination.is_active_destination() {
-                Ok(true) => {}
-                Ok(false) => return self.set_notice(hwnd, destination.stale_destination_notice()),
+            let hosted = matches!(model.provider(), ProviderId::AnthropicMessages | ProviderId::GeminiGenerateContent);
+            match destination.destination_rejection(hosted) {
+                Ok(None) => {}
+                Ok(Some(notice)) => return self.set_notice(hwnd, notice),
                 Err(error) => return self.set_notice(hwnd, error.to_string()),
             }
         }

@@ -1,127 +1,248 @@
 use super::*;
 use super::window_claude_agent_test::{serve_wire, serve_wire_after};
 use serde_json::json;
+use windows::Win32::UI::WindowsAndMessaging::GetWindowTextW;
 
 #[test]
 #[ignore = "requires Windows loopback and permission to create an inactive desktop"]
 fn native_gemini_word_reference_rejects_late_workspace_and_tool_reply() {
-    on_test_desktop("GeminiWordReferenceScope", |_| {
-        const PATH: &str = "POST /v1beta/models/gemini-word-synthetic:generateContent HTTP/1.1";
-        const EXCERPT: &str = "예산 & 😀";
-        const FOREIGN: &str = "다른 업무의 근거";
-        let window = Window::create().unwrap();
-        let owner = window.hwnd;
-        let state = &window.state;
-        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
-        let scratch = tempfile::tempdir().unwrap();
-        let (fallback, unexpected) = mpsc::channel();
-        FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
-        let model = ModelSelection::gemini("gemini-word-synthetic".into()).unwrap();
-        let provider = model.provider();
-        state.last_provider.set(provider);
-        state.model_preferences.borrow_mut().push(ModelPreferences {
-            provider, model: model.name().into(), key: Arc::new(ApiKey::new("synthetic-loopback-only".into()).unwrap()),
-        });
+    on_test_desktop("GeminiWordReferenceScope", |_| exercise_word_reference_delivery(false));
+}
 
-        let mut store = WorkspaceStore::open(scratch.path()).unwrap();
-        let mut make_workspace = |name: &str, xml: &str| {
-            let directory = scratch.path().join(name);
-            std::fs::create_dir(&directory).unwrap();
-            let path = directory.join("sample.docx");
-            let bytes = word_fixture::package(xml);
-            std::fs::write(&path, &bytes).unwrap();
-            let WorkspaceChange::WorkspaceCreated(workspace) =
-                store.apply(WorkspaceCommand::CreateWorkspace { name: name.into() }).unwrap()
-            else { panic!("workspace") };
-            store.attach_folder(workspace, &directory).unwrap();
-            (workspace, path, bytes)
-        };
-        let (other, foreign_path, foreign_bytes) =
-            make_workspace("업무 B", &word_fixture::XML.replace("예산 &amp; 😀", FOREIGN));
-        let (workspace, approved_path, approved_bytes) = make_workspace("업무 A", word_fixture::XML);
-        let thread = store.state().workspace(workspace).unwrap().active_thread();
-        store.set_chat_model(workspace, thread, store.state().revision(), Some(model.clone())).unwrap();
-        let version = state.preview.borrow().text_snapshot().unwrap().version;
-        let scenario = pdf_driver::Scenario {
-            files: 1, hits: 2, selection: 1, expected_rows: &[], verify_stale_query: false, insufficient_status: None,
-            needle: EXCERPT, label: "sample.docx", location: "3번째 문단",
-            excluded: &["미선택", "다음 줄", "삭제됨"],
-        };
+pub(super) fn exercise_word_reference_delivery(claude: bool) {
+    use sha2::{Digest, Sha256};
+    const EXCERPT: &str = "예산 & 😀";
+    const FOREIGN: &str = "다른 업무의 근거";
+    const REPLY: &str = "합성 참고 응답";
+    let window = Window::create().unwrap();
+    let owner = window.hwnd;
+    let state = &window.state;
+    unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+    let scratch = tempfile::tempdir().unwrap();
+    let (fallback, unexpected) = mpsc::channel();
+    FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
+    let (model, path, port_slot) = if claude {
+        (ModelSelection::anthropic("claude-word-synthetic".into()).unwrap(), "POST /v1/messages HTTP/1.1", &CLAUDE_PORT)
+    } else {
+        (ModelSelection::gemini("gemini-word-synthetic".into()).unwrap(),
+            "POST /v1beta/models/gemini-word-synthetic:generateContent HTTP/1.1", &GEMINI_PORT)
+    };
+    let provider = model.provider();
+    state.last_provider.set(provider);
+    state.model_preferences.borrow_mut().push(ModelPreferences {
+        provider, model: model.name().into(), key: Arc::new(ApiKey::new("synthetic-loopback-only".into()).unwrap()),
+    });
 
-        thread_local! { static UNEXPECTED_POPUP: Cell<bool> = const { Cell::new(false) }; }
-        unsafe extern "system" fn dismiss_unexpected_popup(owner: HWND, _: u32, _: usize, _: u32) {
-            if let Some(popup) = owned_popup(owner) {
-                UNEXPECTED_POPUP.set(true);
-                let dismiss = if unsafe { GetDlgItem(Some(popup), IDNO.0) }.is_ok() { IDNO } else { IDCANCEL };
-                unsafe { SendMessageW(popup, WM_COMMAND, Some(WPARAM(dismiss.0 as usize)), None); }
+    let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+    let mut make_workspace = |name: &str, xml: &str| {
+        let directory = scratch.path().join(name);
+        std::fs::create_dir(&directory).unwrap();
+        let path = directory.join("sample.docx");
+        let bytes = word_fixture::package(xml);
+        std::fs::write(&path, &bytes).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: name.into() }).unwrap()
+        else { panic!("workspace") };
+        store.attach_folder(workspace, &directory).unwrap();
+        (workspace, path, bytes)
+    };
+    let (other, foreign_path, foreign_bytes) =
+        make_workspace("업무 B", &word_fixture::XML.replace("예산 &amp; 😀", FOREIGN));
+    let (workspace, approved_path, approved_bytes) = make_workspace("업무 A", word_fixture::XML);
+    let thread = store.state().workspace(workspace).unwrap().active_thread();
+    store.set_chat_model(workspace, thread, store.state().revision(), Some(model.clone())).unwrap();
+    let document_path = scratch.path().join("unchanged.hwpx");
+    let original_document = if claude {
+        let mut editor = jueony_editor_native::open();
+        let blank = editor.create_document().unwrap();
+        let body = editor.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph: Paragraph { section: 0, index: 0 }, bytes: 0..0 },
+            replacement: "수정하지 않을 합성 문서",
+        }).unwrap();
+        let bytes = editor.encode_document(body, DocumentFormat::Hwpx).unwrap();
+        std::fs::write(&document_path, &bytes).unwrap();
+        state.open_document_path(owner, document_path.clone());
+        Some(bytes)
+    } else { None };
+    let version = state.preview.borrow().text_snapshot().unwrap().version;
+    let scenario = pdf_driver::Scenario {
+        files: 1, hits: 2, selection: 1, expected_rows: &[], verify_stale_query: false, insufficient_status: None,
+        needle: EXCERPT, label: "sample.docx", location: "3번째 문단",
+        excluded: &["미선택", "다음 줄", "삭제됨"],
+    };
+
+    thread_local! {
+        static UNEXPECTED_POPUP: Cell<bool> = const { Cell::new(false) };
+        static EXPECT_REPLY: Cell<bool> = const { Cell::new(false) };
+        static SEEN_REPLY: Cell<bool> = const { Cell::new(false) };
+    }
+    unsafe extern "system" fn dismiss_unexpected_popup(owner: HWND, _: u32, _: usize, _: u32) {
+        if let Some(popup) = owned_popup(owner) {
+            if EXPECT_REPLY.get() {
+                let mut title = [0; 64];
+                let count = unsafe { GetWindowTextW(popup, &mut title) }.max(0) as usize;
+                match String::from_utf16_lossy(&title[..count]).as_str() {
+                    "Claude 응답" => {
+                        let mut text = [0; 64];
+                        let count = unsafe { GetDlgItem(Some(popup), 106) }
+                            .map_or(0, |field| unsafe { GetWindowTextW(field, &mut text) }.max(0) as usize);
+                        SEEN_REPLY.set(String::from_utf16_lossy(&text[..count]) == REPLY);
+                        unsafe { SendMessageW(popup, WM_COMMAND, Some(WPARAM(IDCANCEL.0 as usize)), None); }
+                        return;
+                    }
+                    "업무 채팅에 저장" if SEEN_REPLY.get() => {
+                        unsafe { SendMessageW(popup, WM_COMMAND, Some(WPARAM(IDNO.0 as usize)), None); }
+                        return;
+                    }
+                    _ => {}
+                }
             }
+            UNEXPECTED_POPUP.set(true);
+            let dismiss = if unsafe { GetDlgItem(Some(popup), IDNO.0) }.is_ok() { IDNO } else { IDCANCEL };
+            unsafe { SendMessageW(popup, WM_COMMAND, Some(WPARAM(dismiss.0 as usize)), None); }
         }
+    }
 
-        for tool in [true, false] {
-            let mut parts = vec![json!({"text":"합성 참고 응답"})];
+    for (tool, switch, return_to_approved) in [(false, false, false), (true, false, false),
+        (false, true, false), (false, true, true)]
+    {
+        let normal = !tool && !switch;
+        if !claude && normal { continue; }
+        let response = if claude {
+            let mut content = vec![json!({"type":"text", "text":REPLY})];
+            if tool {
+                content.push(json!({"type":"tool_use","id":"synthetic","name":REPLACE_BODY_TOOL,
+                    "input":{"slot":1,"replacement":"호출 금지"}}));
+            }
+            json!({"type":"message","role":"assistant","stop_reason":"end_turn","content":content})
+        } else {
+            let mut parts = vec![json!({"text":REPLY})];
             if tool {
                 parts.push(json!({"functionCall":{"name":REPLACE_BODY_TOOL,"args":{"slot":0,"replacement":"호출 금지"}}}));
             }
-            let response = json!({"candidates":[{"finishReason":"STOP","content":{"role":"model","parts":parts}}]});
-            let (release, gate) = mpsc::channel();
-            let (port, observed, server) = serve_wire_after(
-                PATH, "200 OK", "application/json", String::new(), serde_json::to_vec(&response).unwrap(),
-                move || gate.recv_timeout(Duration::from_secs(8)).expect("release synthetic Gemini reply"),
-            );
-            GEMINI_PORT.set(Some(port));
-            let (_, visited) = with_review_driver(owner, provider, Some(model.name()), None, None, || {
-                pdf_driver::drive_reference(owner, scenario, || true, || menu(owner, MenuCommand::ModelWithReference))
-            });
-            assert_eq!(visited, 3);
-            let payload = observed.recv_timeout(Duration::from_secs(3)).unwrap();
-            assert!(GEMINI_PORT.get().is_none());
-            let reference = payload["contents"][0]["parts"][1]["text"].as_str().unwrap();
-            let citations: serde_json::Value = serde_json::from_str(reference).unwrap();
-            assert_eq!(citations, json!({
-                "type":"jueony_reference_data",
-                "citations":[{
-                    "label":"sample.docx",
-                    "location":{"kind":"word_paragraph","paragraph":3},
-                    "bytes":{"start":"앞 ".len(),"end":"앞 ".len()+EXCERPT.len()},
-                    "excerpt":EXCERPT,
-                }],
-            }));
-            assert!(!reference.contains(FOREIGN));
-            assert_eq!(payload, json!({
-                "contents":[{"role":"user","parts":[{"text":"합성 질문"},{"text":reference}]}],
-                "generationConfig":{"candidateCount":1,"maxOutputTokens":2048},
-            }));
-            assert!(!state.model_session.test_worker().unwrap().finished);
-            store.refresh().unwrap();
-            if !tool {
-                store.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+            json!({"candidates":[{"finishReason":"STOP","content":{"role":"model","parts":parts}}]})
+        };
+        let (release, gate) = mpsc::channel();
+        let (port, observed, server) = serve_wire_after(
+            path, "200 OK", "application/json", String::new(), serde_json::to_vec(&response).unwrap(),
+            move || gate.recv_timeout(Duration::from_secs(8)).expect("release synthetic reference reply"),
+        );
+        port_slot.set(Some(port));
+        let (_, visited) = with_review_driver(owner, provider, Some(model.name()), None, None, || {
+            pdf_driver::drive_reference(owner, scenario, || true, || menu(owner, MenuCommand::ModelWithReference))
+        });
+        assert_eq!(visited, 3);
+        let payload = observed.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert!(port_slot.get().is_none());
+        let reference = if claude { &payload["messages"][0]["content"][1]["text"] }
+            else { &payload["contents"][0]["parts"][1]["text"] };
+        let reference = reference.as_str().unwrap();
+        let citations: serde_json::Value = serde_json::from_str(reference).unwrap();
+        assert_eq!(citations, json!({
+            "type":"jueony_reference_data",
+            "citations":[{
+                "label":"sample.docx",
+                "location":{"kind":"word_paragraph","paragraph":3},
+                "bytes":{"start":"앞 ".len(),"end":"앞 ".len()+EXCERPT.len()},
+                "excerpt":EXCERPT,
+            }],
+        }));
+        assert!(!reference.contains(FOREIGN));
+        let expected_payload = if claude { json!({
+            "model":model.name(), "messages":[{"role":"user","content":[
+                {"type":"text","text":"합성 질문"},{"type":"text","text":reference}]}],
+            "max_tokens":2048,"stream":false,
+        }) } else { json!({
+            "contents":[{"role":"user","parts":[{"text":"합성 질문"},{"text":reference}]}],
+            "generationConfig":{"candidateCount":1,"maxOutputTokens":2048},
+        }) };
+        assert_eq!(payload, expected_payload);
+        assert!(!state.model_session.test_worker().unwrap().finished);
+        store.refresh().unwrap();
+        assert_eq!(store.state().active_workspace(), Some(workspace));
+        let approved_revision = store.state().revision();
+        if switch {
+            store.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+            if return_to_approved {
+                store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+                assert_eq!(store.state().active_workspace(), Some(workspace));
+                assert_eq!(store.state().workspace(workspace).unwrap().active_thread(), thread);
+                assert_ne!(store.state().revision(), approved_revision);
+            } else {
+                assert_eq!(store.state().active_workspace(), Some(other));
             }
-            let workspace_file = scratch.path().join("workspaces.json");
-            let before_completion = std::fs::read(&workspace_file).unwrap();
-            release.send(()).unwrap();
-            server.join().unwrap();
-            wait_for_worker(state);
-            UNEXPECTED_POPUP.set(false);
-            let timer = unsafe { SetTimer(Some(owner), 133, 25, Some(dismiss_unexpected_popup)) };
-            assert_ne!(timer, 0);
-            let worker = state.model_session.test_worker().unwrap().id;
-            unsafe {
-                SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None);
-                let _ = KillTimer(Some(owner), timer);
-            }
-            assert!(!UNEXPECTED_POPUP.get());
-            let expected = if tool { ModelFailure::InvalidResponse.to_string() }
-                else { "요청을 승인한 업무 채팅이 현재 열려 있지 않습니다.".into() };
-            assert_eq!(state.preview.borrow().notice(), Some(expected.as_str()));
-            assert!(state.preview.borrow().is_current_version(version));
-            assert!(!state.model_session.has_request() && !state.model_session.has_review());
-            assert!(unexpected.try_recv().is_err());
-            assert_eq!(std::fs::read(workspace_file).unwrap(), before_completion);
-            assert_eq!(std::fs::read(&approved_path).unwrap(), approved_bytes);
-            assert_eq!(std::fs::read(&foreign_path).unwrap(), foreign_bytes);
         }
-        FIXTURE.take();
-    });
+        let workspace_file = scratch.path().join("workspaces.json");
+        let before_completion = std::fs::read(&workspace_file).unwrap();
+        release.send(()).unwrap();
+        server.join().unwrap();
+        wait_for_worker(state);
+        UNEXPECTED_POPUP.set(false);
+        EXPECT_REPLY.set(normal);
+        SEEN_REPLY.set(false);
+        let timer = unsafe { SetTimer(Some(owner), 133, 25, Some(dismiss_unexpected_popup)) };
+        assert_ne!(timer, 0);
+        let worker = state.model_session.test_worker().unwrap().id;
+        unsafe {
+            SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None);
+            let _ = KillTimer(Some(owner), timer);
+        }
+        assert!(!UNEXPECTED_POPUP.get());
+        assert_eq!(SEEN_REPLY.get(), normal);
+        let expected = if tool { ModelFailure::InvalidResponse.to_string() }
+            else if normal { "Claude 응답을 확인했습니다.".into() }
+            else if !return_to_approved { "요청을 승인한 업무 채팅이 현재 열려 있지 않습니다.".into() }
+            else { "참고 자료 요청을 승인한 업무 채팅 상태가 바뀌어 응답을 표시하지 않았습니다.".into() };
+        assert_eq!(state.preview.borrow().notice(), Some(expected.as_str()));
+        assert!(state.preview.borrow().is_current_version(version));
+        assert!(!state.model_session.has_request() && !state.model_session.has_review());
+        let mut apply = MSG::default();
+        assert!(!unsafe { PeekMessageW(&mut apply, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool());
+        assert!(unexpected.try_recv().is_err());
+        assert_eq!(std::fs::read(workspace_file).unwrap(), before_completion);
+        let source_after = std::fs::read(&approved_path).unwrap();
+        assert_eq!(source_after, approved_bytes);
+        assert_eq!(Sha256::digest(&source_after), Sha256::digest(&approved_bytes));
+        assert_eq!(std::fs::read(&foreign_path).unwrap(), foreign_bytes);
+        if let Some(original) = &original_document {
+            assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "수정하지 않을 합성 문서");
+            assert_eq!(Sha256::digest(std::fs::read(&document_path).unwrap()), Sha256::digest(original));
+        }
+        if switch && !return_to_approved {
+            // Each subsequent request must start from the same approved source.
+            store.refresh().unwrap();
+            store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+        }
+    }
+    if claude {
+        store.refresh().unwrap();
+        store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+        let replacement = word_fixture::package(&word_fixture::XML.replace("미선택", "갱신"));
+        let archived = scratch.path().join("previous.docx");
+        let workspace_file = scratch.path().join("workspaces.json");
+        let chat_before = std::fs::read(&workspace_file).unwrap();
+        let source = approved_path.clone();
+        let backup = archived.clone();
+        let new_bytes = replacement.clone();
+        let (_, visited) = with_review_driver(owner, provider, Some(model.name()), None, None, || {
+            pdf_driver::drive_reference(owner, scenario, move || {
+                std::fs::rename(&source, &backup).unwrap();
+                std::fs::write(&source, &new_bytes).unwrap();
+                true
+            }, || menu(owner, MenuCommand::ModelWithReference))
+        });
+        assert_eq!(visited, 3);
+        assert!(!state.model_session.has_request() && !state.model_session.has_review());
+        let mut apply = MSG::default();
+        assert!(!unsafe { PeekMessageW(&mut apply, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool());
+        assert!(unexpected.try_recv().is_err());
+        assert!(state.preview.borrow().is_current_version(version));
+        assert_eq!(Sha256::digest(std::fs::read(document_path).unwrap()), Sha256::digest(original_document.unwrap()));
+        assert_eq!(std::fs::read(workspace_file).unwrap(), chat_before);
+        assert_eq!(Sha256::digest(std::fs::read(&archived).unwrap()), Sha256::digest(&approved_bytes));
+        assert_eq!(Sha256::digest(std::fs::read(&approved_path).unwrap()), Sha256::digest(&replacement));
+    }
+    FIXTURE.take();
 }
 
 #[test]

@@ -701,7 +701,7 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
             let undone = stamp();
             menu(owner, MenuCommand::Undo);
             assert_eq!(stamp(), undone);
-            if expanded || heading_span {
+            if expanded || heading_span || last_title {
                 menu(owner, MenuCommand::Redo);
                 assert_eq!(stamp().revision, undone.revision + 1);
                 assert_eq!(state.preview.borrow().page().unwrap(), &layout.pages[0]);
@@ -712,8 +712,16 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
                 state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
                 let saved_again = editor.open_file(output).unwrap();
                 assert_eq!(editor.page_layout(saved_again, 0..1).unwrap(), layout);
-                assert_eq!(editor.table_pagination(saved_again, table), Ok(TablePagination { header_rows: if expanded { 4 } else { 3 }, ..heading }));
-                println!("{ext}/{case}: title insertion, same-format reopen, single Undo and Redo verified");
+                assert_eq!(editor.table_pagination(saved_again, table), editor.table_pagination(saved, table));
+                if last_title {
+                    for row in 0..3 {
+                        for column in 0..2 {
+                            let cell = jueony_editor_native::CellParagraph { table, row, column, paragraph: 0 };
+                            assert_eq!(editor.cell_paragraph(saved_again, cell), editor.cell_paragraph(saved, cell));
+                        }
+                    }
+                }
+                println!("{ext}/{case}: same-format reopen, single Undo and Redo verified");
             } else if insert_title {
                 println!("{ext}: three repeated title rows, all eight surviving cells and single Undo verified");
             } else {

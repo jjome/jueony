@@ -3406,6 +3406,179 @@ mod tests {
         });
     }
 
+    #[test]
+    fn n011_linked_paragraph_style_copy_win32_roundtrip_both_formats() {
+        // Run this exact in the central synthetic HWND child with a process timeout.
+        on_test_desktop("N011LinkedStyleCopy", |_| {
+            use crate::file_dialog::modal_test::FORM_SAVE_REQUEST;
+
+            const SOURCE_NAME: &str = "합성 연결 A";
+            const COPY_NAME: &str = "연결 A 사본";
+            const IMPORT_NAME: &str = "가져온 연결 A";
+            const TARGET_TEXT: &str = "대상 본문 📝";
+            // The empty HWPX template already contains this terminal style.
+            const B: u8 = 0;
+
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+            window.draw_initial_frame().unwrap();
+            super::STYLE_TEST_ANCHOR.set(Some(super::POINT { x: 64, y: 64 }));
+            let scratch = tempfile::tempdir().unwrap();
+            let mut editor = jueony_editor_native::open();
+            let paragraph = Paragraph { section: 0, index: 0 };
+            let formats = [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")];
+            let revision = || state.preview.borrow().page_with_version().unwrap().0;
+            let rows_for_last_paragraph_style = |editor: &jueony_editor_native::Jueony, version| {
+                u8::try_from(editor.character_style_declarations(version).unwrap().len() + 1).unwrap()
+            };
+
+            let blank = editor.create_document().unwrap();
+            let blank_catalog = editor.paragraph_style_declarations(blank).unwrap();
+            let b_name = &blank_catalog.iter().find(|(id, _)| *id == B).unwrap().1;
+            assert_eq!(editor.next_paragraph_style(blank, B), Ok(Some(B)));
+            let other = blank_catalog.iter().find(|(_, name)| name == "본문").unwrap().0;
+            let target = editor.replace_text(ReplaceText {
+                version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: TARGET_TEXT,
+            }).unwrap();
+            let target_hwpx = editor.encode_document(target, DocumentFormat::Hwpx).unwrap();
+            let mismatching_hwpx = rewrite_style_header(&target_hwpx, |mut header| {
+                let xml = roxmltree::Document::parse(&header).unwrap();
+                let other = other.to_string();
+                let reference = |id: &str| xml.descendants()
+                    .find(|node| node.has_tag_name("style") && node.attribute("id") == Some(id))
+                    .unwrap().attribute_node("paraPrIDRef").unwrap();
+                let b = B.to_string();
+                let original = reference(&b);
+                let replacement = reference(&other).value().to_owned();
+                assert_ne!(original.value(), replacement, "B must have a different stored paragraph shape");
+                let range = original.range_value();
+                header.replace_range(range, &replacement);
+                header
+            });
+
+            for (source_format, source_ext) in formats {
+                let source = editor.create_document().unwrap();
+                let source = editor.replace_text(ReplaceText {
+                    version: source, range: TextRange { paragraph, bytes: 0..0 }, replacement: "사본에 포함하지 않을 원본 본문",
+                }).unwrap();
+                let (source, a) = editor.create_paragraph_style(source, B, SOURCE_NAME).unwrap();
+                let source = editor.set_next_paragraph_style(source, a, B).unwrap();
+                let source_path = scratch.path().join(format!("source.{source_ext}"));
+                let source_bytes = editor.encode_document(source, source_format).unwrap();
+                std::fs::write(&source_path, &source_bytes).unwrap();
+                let source = editor.open_file(source_path.clone()).unwrap();
+                assert_eq!(editor.next_paragraph_style(source, a), Ok(Some(B)));
+                assert_eq!(editor.next_paragraph_style(source, B), Ok(Some(B)));
+                assert_eq!(editor.paragraph_style_declarations(source).unwrap().last()
+                    .map(|(id, name)| (*id, name.as_str())), Some((a, SOURCE_NAME)));
+                state.open_document_path(hwnd, source_path.clone());
+                let before_export = revision();
+                let copy_path = scratch.path().join(format!("copy-{source_ext}.hwpx"));
+                FORM_SAVE_REQUEST.set(Some((copy_path.clone(), false)));
+                STYLE_ORDER_ROWS_FROM_END.set(rows_for_last_paragraph_style(&editor, source));
+                drive_style_dialogs(hwnd, MenuCommand::ExportParagraphStyle, StyleDialogAnswers {
+                    path: None, name: Some(COPY_NAME), name_title: EXPORT_NAME_TITLE, popup_key: None, step: 1,
+                }, 3);
+                assert!(FORM_SAVE_REQUEST.take().is_none(), "native save dialog was opened");
+                assert_eq!(STYLE_DIALOG_INITIAL.take(), format!("{SOURCE_NAME} 사본"));
+                assert_eq!(state.preview.borrow().notice(), Some("문단 스타일 사본을 저장했습니다."));
+                assert_eq!(state.preview.borrow().file_path(), Some(source_path.as_path()));
+                assert_eq!(revision(), before_export);
+                send_command(hwnd, MenuCommand::Undo);
+                assert_eq!(revision(), before_export);
+
+                let copy_bytes = std::fs::read(&copy_path).unwrap();
+                let copy = editor.open_file(copy_path.clone()).unwrap();
+                let copy_catalog = editor.paragraph_style_declarations(copy).unwrap();
+                let (copy_a, copy_name) = copy_catalog.last().unwrap();
+                assert_eq!(copy_name, COPY_NAME);
+                assert_eq!(&copy_catalog[..copy_catalog.len() - 1], blank_catalog.as_slice());
+                assert_eq!(editor.paragraph(copy, paragraph), Ok(""));
+                assert_ne!(*copy_a, B);
+                assert_eq!(editor.next_paragraph_style(copy, *copy_a), Ok(Some(B)));
+                assert_eq!(editor.next_paragraph_style(copy, B), Ok(Some(B)));
+
+                for (target_format, target_ext) in formats {
+                    for same in [true, false] {
+                        if !same && target_format == DocumentFormat::Hwp {
+                            continue; // The negative fixture changes only the HWPX style declaration.
+                        }
+                        let target_bytes = if same {
+                            editor.encode_document(target, target_format).unwrap()
+                        } else {
+                            mismatching_hwpx.clone()
+                        };
+                        let stem = format!("{source_ext}-{target_ext}-{same}");
+                        let target_path = scratch.path().join(format!("target-{stem}.{target_ext}"));
+                        std::fs::write(&target_path, &target_bytes).unwrap();
+                        let original = editor.open_file(target_path.clone()).unwrap();
+                        let original_canonical = editor.encode_document(original, target_format).unwrap();
+                        let original_catalog = editor.paragraph_style_declarations(original).unwrap();
+                        assert!(original_catalog.iter().any(|(id, name)| *id == B && name == b_name));
+                        assert_eq!(editor.next_paragraph_style(original, B), Ok(Some(B)));
+                        let original_body_style = editor.paragraph_style(original, paragraph).unwrap();
+                        let original_geometry = editor.paragraph_geometry(original, paragraph).unwrap();
+
+                        state.open_document_path(hwnd, target_path.clone());
+                        let before_import = revision();
+                        STYLE_ORDER_ROWS_FROM_END.set(rows_for_last_paragraph_style(&editor, copy));
+                        drive_style_dialogs(hwnd, MenuCommand::ParagraphStyleImport, StyleDialogAnswers {
+                            path: Some(copy_path.to_str().unwrap().to_owned()), name: Some(IMPORT_NAME),
+                            name_title: IMPORT_NAME_TITLE, popup_key: None, step: 0,
+                        }, 3);
+                        assert_eq!(STYLE_DIALOG_INITIAL.take(), COPY_NAME);
+                        assert_eq!(revision().revision, before_import.revision + u64::from(same),
+                            "{stem}: {:?}", state.preview.borrow().notice());
+                        if !same {
+                            assert!(state.preview.borrow().notice().unwrap().contains("리소스"));
+                        }
+
+                        let verify = |label: &str, imported: bool| {
+                            let path = scratch.path().join(format!("{label}-{stem}.{target_ext}"));
+                            state.preview.borrow_mut().save_new_file(path.clone()).unwrap();
+                            let mut readback = jueony_editor_native::open();
+                            let reopened = readback.open_file(path).unwrap();
+                            let catalog = readback.paragraph_style_declarations(reopened).unwrap();
+                            if imported {
+                                let (id, name) = catalog.last().unwrap();
+                                assert_eq!(name, IMPORT_NAME);
+                                assert_ne!(*id, B);
+                                assert_eq!(readback.next_paragraph_style(reopened, *id), Ok(Some(B)));
+                                assert_eq!(&catalog[..catalog.len() - 1], original_catalog.as_slice());
+                            } else {
+                                assert_eq!(catalog, original_catalog);
+                                let canonical = readback.encode_document(reopened, target_format).unwrap();
+                                assert!(canonical == original_canonical, "{stem} {label}: canonical bytes changed");
+                            }
+                            assert_eq!(readback.next_paragraph_style(reopened, B), Ok(Some(B)));
+                            assert_eq!(readback.paragraph(reopened, paragraph), Ok(TARGET_TEXT));
+                            assert_eq!(readback.paragraph_style(reopened, paragraph), Ok(original_body_style));
+                            assert_eq!(readback.paragraph_geometry(reopened, paragraph), Ok(original_geometry));
+                        };
+                        verify("after", same);
+                        send_command(hwnd, MenuCommand::Undo);
+                        assert_eq!(revision().revision, before_import.revision + if same { 2 } else { 0 },
+                            "{stem}: first Undo revision");
+                        verify("undo", false);
+                        let undone = revision();
+                        send_command(hwnd, MenuCommand::Undo);
+                        assert_eq!(revision(), undone);
+                        if same {
+                            send_command(hwnd, MenuCommand::Redo);
+                            verify("redo", true);
+                        }
+                        assert_eq!(std::fs::read(&target_path).unwrap(), target_bytes);
+                    }
+                }
+
+                assert_eq!(std::fs::read(&copy_path).unwrap(), copy_bytes);
+                assert_eq!(std::fs::read(&source_path).unwrap(), source_bytes);
+            }
+        });
+    }
+
     fn rewrite_font_declarations(bytes: &[u8], unavailable: bool) -> Vec<u8> {
         use std::io::{Cursor, Read, Write};
         use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};

@@ -115,17 +115,24 @@ fn read_committed(path: &Path) -> io::Result<Option<FileContents>> {
 fn read_optional_with(
     path: &Path, open: impl FnOnce(&Path) -> io::Result<fs::File>,
 ) -> io::Result<Option<FileContents>> {
+    let Some(file) = open_optional_regular_file(path, open)? else { return Ok(None) };
+    let identity = entry_identity(&file)?;
+    let mut bytes = Vec::new();
+    file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_BYTES { return Err(invalid("파일 크기가 제한을 초과했습니다.")); }
+    Ok(Some(FileContents { bytes, identity }))
+}
+
+fn open_optional_regular_file(
+    path: &Path, open: impl FnOnce(&Path) -> io::Result<fs::File>,
+) -> io::Result<Option<fs::File>> {
     match fs::symlink_metadata(path) {
         Ok(meta) => {
             if !meta.file_type().is_file() { return Err(invalid("일반 파일만 선택할 수 있습니다.")); }
             if meta.len() > MAX_BYTES { return Err(invalid("현재 검증판은 128 MiB 이하 파일을 지원합니다.")); }
             let file = open(path)?;
             if !file.metadata()?.is_file() { return Err(invalid("일반 파일만 선택할 수 있습니다.")); }
-            let identity = entry_identity(&file)?;
-            let mut bytes = Vec::new();
-            file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
-            if bytes.len() as u64 > MAX_BYTES { return Err(invalid("파일 크기가 제한을 초과했습니다.")); }
-            Ok(Some(FileContents { bytes, identity }))
+            Ok(Some(file))
         },
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
@@ -276,6 +283,14 @@ impl DocumentFile {
     }
 
     #[cfg(windows)]
+    #[allow(dead_code)]
+    pub(crate) fn verify_bound_source_streaming(&self) -> io::Result<()> {
+        let file = open_optional_regular_file(&self.path, |path| fs::File::open(path))?
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, BoundDocumentSourceConflict::Missing))?;
+        self.verify_rename_handle(&file)
+    }
+
+    #[cfg(windows)]
     pub fn hold_verified_bound_source(&self) -> io::Result<fs::File> {
         let mut held = None;
         let read = read_optional_with(&self.path, |path| {
@@ -302,7 +317,7 @@ impl DocumentFile {
         Ok(file)
     }
 
-    /// Check the saved baseline on the exact handle that will be renamed.
+    /// Check the saved baseline on an open handle without collecting its bytes.
     #[cfg(windows)]
     pub(crate) fn verify_rename_handle(&self, file: &fs::File) -> io::Result<()> {
         let Some(expected) = self.fingerprint else {
@@ -683,9 +698,36 @@ mod tests {
             let error = bound.read_bound().unwrap_err();
             assert!(matches!(error.get_ref().and_then(|cause| cause.downcast_ref::<BoundDocumentSourceConflict>()),
                 Some(BoundDocumentSourceConflict::Changed)));
+            assert_eq!(bound.verify_bound_source_streaming().unwrap_err().to_string(), error.to_string());
             assert!(bound.write(b"unsaved edit").is_err());
             assert!(read_optional(&path).unwrap().unwrap().fingerprint() == replacement);
             assert_eq!(fs::read(&moved).unwrap(), b"original bytes");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn streaming_bound_source_matches_full_read_for_non_unicode_path_and_size_changes() {
+        use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+
+        for extension in ["hwp", "hwpx"] {
+            let dir = tempfile::tempdir().unwrap();
+            let name: Vec<u16> = std::iter::once(0xd800).chain(format!(".{extension}").encode_utf16()).collect();
+            let path = dir.path().join(OsString::from_wide(&name));
+            assert!(path.to_str().is_none());
+            let baseline = vec![0xA5; 8193];
+            fs::write(&path, &baseline).unwrap();
+            let bound = DocumentFile::open(path.clone()).unwrap();
+            assert_eq!(bound.read_bound().unwrap(), baseline);
+            bound.verify_bound_source_streaming().unwrap();
+
+            for size in [8192, 8194] {
+                fs::write(&path, vec![0xA5; size]).unwrap();
+                let full = bound.read_bound().unwrap_err();
+                let streamed = bound.verify_bound_source_streaming().unwrap_err();
+                assert_eq!(streamed.kind(), full.kind());
+                assert_eq!(streamed.to_string(), full.to_string());
+            }
         }
     }
 

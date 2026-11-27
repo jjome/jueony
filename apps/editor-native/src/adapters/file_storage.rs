@@ -522,6 +522,17 @@ impl FileBinding {
         Ok(VerifiedViewSource { path, content, generation })
     }
 
+    #[cfg(windows)]
+    pub(crate) fn verified_streaming_view_source(&self) -> Result<crate::view_preferences::VerifiedViewSource, FileError> {
+        use crate::view_preferences::{DocumentContentFingerprint, VerifiedViewSource, ViewSourceGeneration};
+
+        let path = self.file.path.canonicalize().map_err(|error| map_file_error(&error, FileError::ReadFailed))?;
+        self.file.verify_bound_source_streaming().map_err(|error| map_file_error(&error, FileError::ReadFailed))?;
+        let hash = self.bound_content_hash().ok_or(FileError::NoFileBinding)?;
+        let generation = ViewSourceGeneration(self.history_stamp().ok_or(FileError::NoFileBinding)?);
+        Ok(VerifiedViewSource { path, content: DocumentContentFingerprint::from_sha256(hash), generation })
+    }
+
     pub(crate) fn save(&mut self, version: DocumentVersion, bytes: &[u8]) -> Result<SaveReceipt, FileError> {
         #[cfg(all(windows, feature = "native-isolated-desktop-tests"))]
         if let Some(observer) = NEXT_SAVE_FINAL_PROBE.with_borrow_mut(Option::take) {

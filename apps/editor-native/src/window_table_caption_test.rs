@@ -2607,8 +2607,18 @@ fn native_g114_pure_rectangle_cut_preserves_the_object_and_history() {
 }
 #[test]
 fn native_inline_png_cut_requires_confirmed_publication_in_both_formats() {
-    use crate::clipboard::{ClipboardError, SYNTHETIC_PNG_WRITE};
+    use crate::clipboard::{ClipboardCommand, ClipboardError, SYNTHETIC_PNG_WRITE, TextClipboard};
     use jueony_editor_native::{ReplaceText, TextRange};
+
+    struct Publication<F>(F);
+    impl<F: FnMut(&[u8])> TextClipboard for Publication<F> {
+        fn read(&mut self) -> std::result::Result<Option<String>, ClipboardError> { unreachable!() }
+        fn write(&mut self, _: &str) -> std::result::Result<(), ClipboardError> { unreachable!() }
+        fn write_png(&mut self, png: &[u8]) -> std::result::Result<(), ClipboardError> {
+            (self.0)(png);
+            Ok(())
+        }
+    }
 
     on_test_desktop("InlinePngCut", |_| {
         let mut editor = jueony_editor_native::open();
@@ -2668,8 +2678,42 @@ fn native_inline_png_cut_requires_confirmed_publication_in_both_formats() {
                 assert_eq!(preview.picture_selection_bounds(), before);
                 assert_eq!(hash(&std::fs::read(&input).unwrap()), source_hash);
             }
-            command(hwnd, MenuCommand::Undo);
-            assert!(state.preview.borrow().is_current_version(version));
+            let assert_preserved = || {
+                command(hwnd, MenuCommand::Undo);
+                let preview = state.preview.borrow();
+                assert!(preview.is_current_version(version), "{ext}");
+                assert_eq!(preview.page().unwrap().pictures, pictures, "{ext}");
+                assert_eq!(preview.picture_selection_bounds(), before, "{ext}");
+                assert_eq!(hash(&std::fs::read(&input).unwrap()), source_hash, "{ext}");
+            };
+            assert_preserved();
+
+            let published = std::cell::Cell::new(false);
+            state.preview.borrow_mut().clipboard_with_tab_guard(
+                ClipboardCommand::Cut,
+                &mut Publication(|wire: &[u8]| {
+                    assert_eq!(wire, png.as_slice());
+                    published.set(true);
+                }),
+                || !published.get(),
+            );
+            assert!(published.get());
+            assert_preserved();
+
+            let backup = scratch.path().join(format!("original.{ext}"));
+            state.preview.borrow_mut().clipboard(
+                ClipboardCommand::Cut,
+                &mut Publication(|wire: &[u8]| {
+                    assert_eq!(wire, png.as_slice());
+                    std::fs::rename(&input, &backup).unwrap();
+                    std::fs::write(&input, &bytes).unwrap();
+                }),
+            );
+            assert!(backup.is_file());
+            assert_preserved();
+            std::fs::remove_file(&input).unwrap();
+            std::fs::rename(&backup, &input).unwrap();
+
             select(other);
             assert_eq!(state.preview.borrow().picture_selection_bounds(), Some(other.bounds));
             SYNTHETIC_PNG_WRITE.set(Some(Ok(())));
@@ -2709,6 +2753,51 @@ fn native_inline_png_cut_requires_confirmed_publication_in_both_formats() {
             assert_eq!(state.preview.borrow().page().unwrap().pictures.len(), 1);
             assert_eq!(hash(&std::fs::read(input).unwrap()), source_hash);
         }
+    });
+}
+
+#[test]
+fn native_inline_png_cut_in_untitled_document_has_one_undo() {
+    use crate::clipboard::SYNTHETIC_PNG_WRITE;
+
+    on_test_desktop("UntitledInlinePngCut", |_| {
+        let mut editor = jueony_editor_native::open();
+        let sample = editor.open_document(include_bytes!("../tests/fixtures/picture-caption.hwpx")).unwrap();
+        let png = editor.page_layout(sample, 0..1).unwrap().pages[0].pictures[0].png.clone();
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        {
+            let mut preview = state.preview.borrow_mut();
+            assert!(preview.file_path().is_none());
+            let (version, at) = preview.body_insertion().unwrap();
+            preview.insert_picture(version, at, (PageLength(6000), PageLength(3500)), &png).unwrap();
+        }
+        window.draw_initial_frame().unwrap();
+        let (before, picture) = {
+            let preview = state.preview.borrow();
+            let (version, page) = preview.page_with_version().unwrap();
+            assert_eq!(page.pictures.len(), 1);
+            (version, page.pictures[0].clone())
+        };
+        click(hwnd, point_for_bounds(&window, picture.bounds).0);
+        assert_eq!(state.preview.borrow().picture_selection_bounds(), Some(picture.bounds));
+
+        SYNTHETIC_PNG_WRITE.set(Some(Ok(())));
+        command(hwnd, MenuCommand::Cut);
+        assert!(SYNTHETIC_PNG_WRITE.take().is_none());
+        {
+            let preview = state.preview.borrow();
+            let (after, page) = preview.page_with_version().unwrap();
+            assert_eq!(after.revision, before.revision + 1, "{:?}", preview.notice());
+            assert!(page.pictures.is_empty());
+            assert!(preview.file_path().is_none());
+        }
+        command(hwnd, MenuCommand::Undo);
+        assert_eq!(state.preview.borrow().page().unwrap().pictures.as_slice(), &[picture]);
+        command(hwnd, MenuCommand::Redo);
+        assert!(state.preview.borrow().page().unwrap().pictures.is_empty());
     });
 }
 

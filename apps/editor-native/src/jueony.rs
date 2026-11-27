@@ -253,6 +253,14 @@ impl Jueony {
         self.host.verified_view_source(version)
     }
 
+    /// Verifies the saved file entry and content without materializing its bytes.
+    #[cfg(windows)]
+    pub fn verified_streaming_view_source(
+        &self, version: DocumentVersion,
+    ) -> Result<crate::view_preferences::VerifiedViewSource, FileError> {
+        self.host.verified_streaming_view_source(version)
+    }
+
     pub fn paragraph(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<&str, DocumentError> {
         self.host.paragraph(version, paragraph)
     }

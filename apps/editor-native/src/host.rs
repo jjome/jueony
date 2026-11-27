@@ -475,6 +475,14 @@ impl Host {
         self.files.get(&version.document).ok_or(FileError::NoFileBinding)?.verified_view_source()
     }
 
+    #[cfg(windows)]
+    pub(crate) fn verified_streaming_view_source(
+        &self, version: DocumentVersion,
+    ) -> Result<crate::view_preferences::VerifiedViewSource, FileError> {
+        self.current_document(version).map_err(FileError::Document)?;
+        self.files.get(&version.document).ok_or(FileError::NoFileBinding)?.verified_streaming_view_source()
+    }
+
     fn current_document(&self, version: DocumentVersion) -> Result<&EngineDocument, DocumentError> {
         let doc = self.documents.get(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         if doc.version() != version {

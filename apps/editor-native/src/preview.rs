@@ -5008,21 +5008,7 @@ impl Preview {
             return self.cut_nested_text(clipboard);
         }
         if cut && self.picture_focus.is_some() {
-            let owner = self.selected_caption_owner()
-                .filter(|_| self.picture_selection_bounds().is_some())
-                .ok_or(ClipboardError::UnsupportedTarget)?;
-            let version = self.version;
-            let png = self.editor.inline_png_for_cut(version, owner)
-                .map_err(|_| ClipboardError::UnsupportedTarget)?;
-            clipboard.write_png(&png)?;
-            let result = self.editor.remove_cut_inline_png(version, owner, &png);
-            if result.is_ok() {
-                self.cancel_pending_input();
-                self.picture_focus = None;
-                self.clear_picture_pair_focus();
-            }
-            self.apply_edit(result);
-            return Ok(());
+            return self.cut_inline_png(clipboard, tab_unchanged);
         }
         if self.has_picture_focus() || self.has_rectangle_focus() || self.text_box_focus.is_some()
             || self.equation_focus.is_some() || self.merged_cell.is_some() || self.cell_view_active()
@@ -5061,6 +5047,38 @@ impl Preview {
             .map_err(|_| ClipboardError::UnsupportedTarget)?;
         clipboard.write_confirmed_text_cut(&target.text, &bold)?;
         self.finish_text_cut(target)
+    }
+
+    fn cut_inline_png(&mut self, clipboard: &mut impl TextClipboard, tab_unchanged: &impl Fn() -> bool)
+        -> Result<(), ClipboardError>
+    {
+        let version = self.version;
+        let selection = self.picture_focus;
+        let bounds = self.picture_selection_bounds().ok_or(ClipboardError::UnsupportedTarget)?;
+        let owner = self.selected_caption_owner().ok_or(ClipboardError::UnsupportedTarget)?;
+        let verified_source = |preview: &Self| match preview.editor.verified_streaming_view_source(preview.version) {
+            Ok(source) => Ok(Some(source)),
+            Err(FileError::NoFileBinding) if preview.file_path().is_none() => Ok(None),
+            Err(_) => Err(ClipboardError::UnsupportedTarget),
+        };
+        let source = verified_source(self)?;
+        let png = self.editor.inline_png_for_cut(version, owner)
+            .map_err(|_| ClipboardError::UnsupportedTarget)?;
+        clipboard.write_png(&png)?;
+        if self.version != version || self.picture_focus != selection
+            || self.picture_selection_bounds() != Some(bounds) || !tab_unchanged()
+            || verified_source(self)? != source
+        {
+            return Err(ClipboardError::UnsupportedTarget);
+        }
+        let result = self.editor.remove_cut_inline_png(version, owner, &png);
+        if result.is_ok() {
+            self.cancel_pending_input();
+            self.picture_focus = None;
+            self.clear_picture_pair_focus();
+        }
+        self.apply_edit(result);
+        Ok(())
     }
 
     fn cut_single_rectangle(&mut self, clipboard: &mut impl TextClipboard, tab_unchanged: &impl Fn() -> bool)

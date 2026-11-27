@@ -801,11 +801,11 @@ impl Host {
         self.editing.apply_body_page_paper_paste(target, source, source_page, approved)
     }
 
-    pub(crate) fn preview_body_page_removal(&self, version: DocumentVersion, page: u32) -> Result<rhwp_wrap::BodyPageRemoval, DocumentError> {
+    pub(crate) fn preview_body_page_removal(&self, version: DocumentVersion, page: u32) -> Result<crate::adapters::BodyPageRemovalTarget, DocumentError> {
         self.editing.preview_body_page_removal(self.current_document(version)?, page)
     }
 
-    pub(crate) fn remove_body_page(&mut self, version: DocumentVersion, page: u32, plan: &rhwp_wrap::BodyPageRemoval) -> Result<EditReceipt, DocumentError> {
+    pub(crate) fn remove_body_page(&mut self, version: DocumentVersion, page: u32, plan: &crate::adapters::BodyPageRemovalTarget) -> Result<EditReceipt, DocumentError> {
         self.current_document(version)?;
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.remove_body_page(doc, page, plan)

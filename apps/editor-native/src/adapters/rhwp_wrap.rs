@@ -22,6 +22,15 @@ pub(crate) struct RhwpWrap;
 #[derive(Debug)]
 pub(crate) struct PageHideTarget(rhwp_wrap::PageHideTarget);
 
+#[derive(Debug)]
+pub(crate) struct BodyPageRemovalTarget(rhwp_wrap::BodyPageRemoval);
+
+impl BodyPageRemovalTarget {
+    pub(crate) fn page(&self) -> u32 { self.0.page() }
+    pub(crate) fn paragraph(&self) -> Paragraph { app_paragraph(self.0.paragraph()) }
+    pub(crate) fn text(&self) -> &str { self.0.text() }
+}
+
 impl PageHideTarget {
     pub(crate) fn flags(&self) -> crate::PageHideFlags {
         let rhwp_wrap::PageHideFlags { header, footer, master_page, border, fill, page_number } = self.0.flags();
@@ -604,6 +613,7 @@ impl DocumentEngine for RhwpWrap {
     type Document = Document;
     type Checkpoint = DocumentCheckpoint;
     type PageHideTarget = PageHideTarget;
+    type BodyPageRemovalTarget = BodyPageRemovalTarget;
 
     fn paragraph_tabs(&self, document: &Document, paragraph: Paragraph) -> Result<ParagraphTabs, DocumentError> {
         let tabs = document.body_paragraph_tabs(body_paragraph(paragraph)).map_err(edit_error)?;
@@ -935,11 +945,11 @@ impl DocumentEngine for RhwpWrap {
         doc.set_page_hide_flags(page, &target.0, flags).map_err(edit_error)
     }
 
-    fn preview_body_page_removal(&self, document: &Document, page: u32) -> Result<rhwp_wrap::BodyPageRemoval, DocumentError> {
-        document.preview_body_page_removal(page).map_err(edit_error)
+    fn preview_body_page_removal(&self, document: &Document, page: u32) -> Result<BodyPageRemovalTarget, DocumentError> {
+        document.preview_body_page_removal(page).map(BodyPageRemovalTarget).map_err(edit_error)
     }
-    fn remove_body_page(&self, document: &mut Document, page: u32, plan: &rhwp_wrap::BodyPageRemoval) -> Result<TextPosition, DocumentError> {
-        returned_caret(document.remove_body_page(page, plan).map_err(edit_error)?)
+    fn remove_body_page(&self, document: &mut Document, page: u32, plan: &BodyPageRemovalTarget) -> Result<TextPosition, DocumentError> {
+        returned_caret(document.remove_body_page(page, &plan.0).map_err(edit_error)?)
     }
 
     fn can_remove_empty_section(&self, document: &Document, at: TextPosition) -> bool {

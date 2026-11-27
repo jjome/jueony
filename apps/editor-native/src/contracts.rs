@@ -105,6 +105,7 @@ pub(crate) trait DocumentEngine {
     type Document;
     type Checkpoint;
     type PageHideTarget;
+    type BodyPageRemovalTarget;
 
     fn body_notes(&self, _document: &Self::Document, _anchor: Paragraph) -> Result<Vec<BodyNoteAddress>, DocumentError> {
         Err(DocumentError::Unsupported)
@@ -626,8 +627,8 @@ pub(crate) trait DocumentEngine {
     fn set_page_hide_flags(&self, doc: &mut Self::Document, page: u32, target: &Self::PageHideTarget,
         flags: crate::PageHideFlags) -> Result<bool, DocumentError>;
 
-    fn preview_body_page_removal(&self, document: &Self::Document, page: u32) -> Result<rhwp_wrap::BodyPageRemoval, DocumentError>;
-    fn remove_body_page(&self, document: &mut Self::Document, page: u32, plan: &rhwp_wrap::BodyPageRemoval) -> Result<TextPosition, DocumentError>;
+    fn preview_body_page_removal(&self, document: &Self::Document, page: u32) -> Result<Self::BodyPageRemovalTarget, DocumentError>;
+    fn remove_body_page(&self, document: &mut Self::Document, page: u32, plan: &Self::BodyPageRemovalTarget) -> Result<TextPosition, DocumentError>;
 
     fn can_remove_empty_section(&self, document: &Self::Document, at: TextPosition) -> bool;
 

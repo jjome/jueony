@@ -61,15 +61,12 @@ impl PageHidePreview {
 pub struct BodyPageRemovalPreview {
     owner: Arc<()>,
     version: DocumentVersion,
-    plan: rhwp_wrap::BodyPageRemoval,
+    plan: crate::adapters::BodyPageRemovalTarget,
 }
 
 impl BodyPageRemovalPreview {
     pub fn page(&self) -> u32 { self.plan.page() }
-    pub fn paragraph(&self) -> crate::Paragraph {
-        let paragraph = self.plan.paragraph();
-        crate::Paragraph { section: paragraph.section, index: paragraph.paragraph }
-    }
+    pub fn paragraph(&self) -> crate::Paragraph { self.plan.paragraph() }
     pub fn text(&self) -> &str { self.plan.text() }
 }
 
@@ -892,8 +889,7 @@ impl Jueony {
         at: TextPosition,
     ) -> Result<BodyPageTextCopyPreview, DocumentError> {
         let plan = self.host.preview_body_page_removal(source, page)?;
-        let paragraph = plan.paragraph();
-        let source_paragraph = Paragraph { section: paragraph.section, index: paragraph.paragraph };
+        let source_paragraph = plan.paragraph();
         if source.document == destination.document
             && at.paragraph == source_paragraph
         {
@@ -925,10 +921,7 @@ impl Jueony {
             return Err(DocumentError::StaleVersion);
         }
         let plan = self.host.preview_body_page_removal(approved.source, approved.page)?;
-        let paragraph = plan.paragraph();
-        if plan.text() != approved.text || paragraph.section != approved.source_paragraph.section
-            || paragraph.paragraph != approved.source_paragraph.index
-        {
+        if plan.text() != approved.text || plan.paragraph() != approved.source_paragraph {
             return Err(DocumentError::StaleVersion);
         }
         Ok(())
@@ -953,8 +946,7 @@ impl Jueony {
             return Err(DocumentError::InvalidRange);
         }
         let plan = origin.host.preview_body_page_removal(source, page)?;
-        let paragraph = plan.paragraph();
-        let source_paragraph = Paragraph { section: paragraph.section, index: paragraph.paragraph };
+        let source_paragraph = plan.paragraph();
         if !self.paragraph(destination, at.paragraph)?.is_char_boundary(at.byte) {
             return Err(DocumentError::InvalidRange);
         }

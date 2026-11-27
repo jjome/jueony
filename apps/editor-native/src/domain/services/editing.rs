@@ -793,11 +793,11 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
-    pub(crate) fn preview_body_page_removal(&self, doc: &EngineDocument<E>, page: u32) -> Result<rhwp_wrap::BodyPageRemoval, DocumentError> {
+    pub(crate) fn preview_body_page_removal(&self, doc: &EngineDocument<E>, page: u32) -> Result<E::BodyPageRemovalTarget, DocumentError> {
         self.engine.preview_body_page_removal(&doc.document, page)
     }
 
-    pub(crate) fn remove_body_page(&self, doc: &mut EngineDocument<E>, page: u32, plan: &rhwp_wrap::BodyPageRemoval) -> Result<EditReceipt, DocumentError> {
+    pub(crate) fn remove_body_page(&self, doc: &mut EngineDocument<E>, page: u32, plan: &E::BodyPageRemovalTarget) -> Result<EditReceipt, DocumentError> {
         let (version, caret) = self.record_change(doc, |engine, doc| engine.remove_body_page(doc, page, plan))?;
         Ok(EditReceipt { version, caret })
     }
@@ -2836,6 +2836,7 @@ mod tests {
         }
         type Checkpoint = String;
         type PageHideTarget = ();
+        type BodyPageRemovalTarget = ();
 
         fn cell_caret_rect(&self, _: &String, _: CellTextPosition) -> Result<PageCaretRect, DocumentError> {
             Err(DocumentError::Unsupported)
@@ -3007,10 +3008,10 @@ mod tests {
             Err(DocumentError::Unsupported)
         }
 
-        fn preview_body_page_removal(&self, _: &String, _: u32) -> Result<rhwp_wrap::BodyPageRemoval, DocumentError> {
+        fn preview_body_page_removal(&self, _: &String, _: u32) -> Result<Self::BodyPageRemovalTarget, DocumentError> {
             Err(DocumentError::Unsupported)
         }
-        fn remove_body_page(&self, _: &mut String, _: u32, _: &rhwp_wrap::BodyPageRemoval) -> Result<TextPosition, DocumentError> {
+        fn remove_body_page(&self, _: &mut String, _: u32, _: &Self::BodyPageRemovalTarget) -> Result<TextPosition, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

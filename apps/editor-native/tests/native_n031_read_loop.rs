@@ -124,6 +124,31 @@ fn local_read_loop_is_bounded_and_read_only_in_both_formats() {
             Ok(read(0, 1))
         }), Ok(Progress::AwaitingAction));
         assert_eq!(model.step_with_model_plan(&editor, &cancelled, 7, initial, |_| Err(unavailable)), Err(ReadLoopError::RetryLimit));
+
+        let mut model = new_loop(&editor);
+        model.step_with_model_plan(&editor, &cancelled, 7, initial, |_| Ok(LIST)).unwrap();
+        model.step_with_model_plan(&editor, &cancelled, 7, initial, |_| Ok(read(0, 3999))).unwrap();
+        let partial_read = Observation::Read {
+            paragraph: FIRST, text: text.chars().take(3999).collect(),
+            characters: 0..3999, next_offset: Some(3999),
+        };
+        assert_eq!(model.step_with_model_plan(&editor, &cancelled, 7, initial, |observed| {
+            assert_eq!(observed, &partial_read);
+            Err(unavailable)
+        }), Ok(Progress::RetryPending));
+        assert_eq!(model.step_with_model_plan(&editor, &cancelled, 7, replan, |observed| {
+            assert_eq!(observed, &partial_read);
+            Ok(read(3998, 2))
+        }), Ok(Progress::AwaitingAction));
+        assert_eq!(model.step_with_model_plan(&editor, &cancelled, 7, initial, |observed| {
+            assert_eq!(*observed, Observation::Read {
+                paragraph: FIRST, text: "xx".into(), characters: 3998..4000, next_offset: Some(4000),
+            });
+            Ok(read(4000, 1))
+        }), Err(ReadLoopError::Context(ContextError::BudgetExceeded)));
+        assert_eq!(model.step_with_model_plan(&editor, &cancelled, 7, initial, |_| panic!("budget closed")),
+            Err(ReadLoopError::Closed));
+
         for (failure, expected) in [
             (ModelFailure::TimedOut, ReadLoopError::PlannerFailed(PlannerFailure::RequestFailed)),
             (ModelFailure::Transport(12030), ReadLoopError::PlannerFailed(PlannerFailure::RequestFailed)),

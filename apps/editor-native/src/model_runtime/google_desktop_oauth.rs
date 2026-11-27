@@ -16,6 +16,7 @@ const TTL: Duration = Duration::from_secs(180);
 const READ_LIMIT: Duration = Duration::from_secs(2);
 const POLL: Duration = Duration::from_millis(10);
 const MAX_HEADER: usize = 8192;
+pub(super) const SYNTHETIC_PROJECT: &str = "synthetic-quota";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Error {
@@ -31,6 +32,7 @@ pub(super) enum Error {
 
 pub(super) struct Pending {
     client_id: String,
+    project: String,
     listener: Option<TcpListener>,
     authority: String,
     state: String,
@@ -50,6 +52,7 @@ struct Callback<'a> {
 
 pub(super) struct Grant {
     pub(super) client_id: String,
+    pub(super) project: String,
     pub(super) expires_at: Instant,
     pub(super) code: Zeroizing<String>,
     pub(super) verifier: Zeroizing<String>,
@@ -65,7 +68,7 @@ struct StartupRegistration<'a> {
 
 impl<'a> StartupRegistration<'a> {
     fn synthetic(client_id: Option<&'a str>) -> Self {
-        let project = "synthetic-quota";
+        let project = SYNTHETIC_PROJECT;
         Self {
             configured: client_id.map(|id| (id, project)),
             selected_project: project,
@@ -235,6 +238,7 @@ impl Pending {
         );
         Ok((Self {
             client_id: client_id.to_owned(),
+            project: confirmed.project().to_owned(),
             listener: Some(listener),
             authority,
             state,
@@ -268,6 +272,7 @@ impl Pending {
             {
                 let grant = Grant {
                     client_id: self.client_id.clone(),
+                    project: self.project.clone(),
                     expires_at: self.expires_at,
                     code: Zeroizing::new((*code).to_owned()),
                     verifier: std::mem::take(&mut self.verifier),

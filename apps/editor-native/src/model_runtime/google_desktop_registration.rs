@@ -28,6 +28,10 @@ impl<'a> ConfirmedDesktopRegistration<'a> {
         self.client_id
     }
 
+    pub(super) fn project(&self) -> &'a str {
+        self.project
+    }
+
     fn matches(&self, client_id: &str, project: &str) -> bool {
         self.client_id == client_id && self.project == project
     }

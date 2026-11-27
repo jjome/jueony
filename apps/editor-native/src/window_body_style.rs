@@ -1976,6 +1976,7 @@ mod tests {
 
     #[test]
     fn n012_native_body_character_style_keeps_exact_stored_shape_and_undo() {
+        use crate::file_dialog::modal_test::FORM_SAVE_REQUEST;
         use jueony_editor_native::{CharacterStyleSelection, DocumentError};
 
         on_test_desktop("N012BodyCharacterStyle", |_| {
@@ -2043,9 +2044,7 @@ mod tests {
                 operate_popup(hwnd, MenuCommand::CharacterStyle, Some(b'1'));
                 assert_eq!(revision(), applied);
 
-                let check = |label: &str, expected| {
-                    let path = scratch.path().join(format!("{label}.{ext}"));
-                    state.preview.borrow_mut().save_new_file(path.clone()).unwrap();
+                let check = |path, expected| {
                     let mut reader = jueony_editor_native::open();
                     let reopened = reader.open_file(path).unwrap();
                     assert_eq!(reader.paragraph_style(reopened, body), probe.paragraph_style(source, body));
@@ -2054,12 +2053,25 @@ mod tests {
                     assert_eq!((read_style, read_resources), (style_shape, resources.clone()));
                     assert_eq!(&read_ranges, expected);
                 };
-                check("applied", &wanted);
+                let save_probe = |label: &str| {
+                    let path = scratch.path().join(format!("{label}.{ext}"));
+                    state.preview.borrow_mut().save_new_file(path.clone()).unwrap();
+                    path
+                };
+                check(save_probe("applied"), &wanted);
                 send_command(hwnd, MenuCommand::Undo);
-                check("undo", &original);
+                check(save_probe("undo"), &original);
                 let restored = revision();
                 send_command(hwnd, MenuCommand::Undo);
                 assert_eq!(revision(), restored);
+
+                send_command(hwnd, MenuCommand::Redo);
+                assert_eq!(revision().revision, restored.revision + 1);
+                let copy = scratch.path().join(format!("save-as.{ext}"));
+                FORM_SAVE_REQUEST.set(Some((copy.clone(), false)));
+                send_command(hwnd, MenuCommand::SaveAs);
+                assert!(FORM_SAVE_REQUEST.take().is_none());
+                check(copy, &wanted);
                 assert_eq!(std::fs::read(input).unwrap(), bytes);
             }
         });

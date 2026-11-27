@@ -5,7 +5,7 @@ use windows::Win32::{
     Foundation::LPARAM,
     UI::{
         Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState, VK_E, VK_LEFT, VK_O, VK_RIGHT},
-        WindowsAndMessaging::{DispatchMessageW, MSG, SW_SHOWNOACTIVATE, ShowWindow},
+        WindowsAndMessaging::{DispatchMessageW, MSG, SW_SHOWNOACTIVATE, ShowWindow, WM_KEYUP},
     },
 };
 
@@ -14,17 +14,26 @@ const NEXT: Paragraph = Paragraph { section: 0, index: 1 };
 const TEXT: &str = "한🙂글";
 
 fn chord(hwnd: HWND, key: u16, alt: bool, shift: bool, repeat: bool, dispatch: bool) -> bool {
+    let message = if alt { WM_SYSKEYDOWN } else { WM_KEYDOWN };
+    let lparam = LPARAM(1 | (isize::from(alt) << 29) | (isize::from(repeat) << 30));
+    send_measure_key(hwnd, key, message, lparam, [true, alt, shift], dispatch)
+}
+
+fn send_measure_key(
+    hwnd: HWND, key: u16, message: u32, lparam: LPARAM, [ctrl, alt, shift]: [bool; 3],
+    dispatch: bool,
+) -> bool {
     let mut saved = [0; 256];
     unsafe { GetKeyboardState(&mut saved).unwrap() };
     let mut keys = saved;
-    for (key, pressed) in [(VK_CONTROL, true), (VK_MENU, alt), (VK_SHIFT, shift)] {
+    for (key, pressed) in [(VK_CONTROL, ctrl), (VK_MENU, alt), (VK_SHIFT, shift)] {
         keys[usize::from(key.0)] = if pressed { 0x80 } else { 0 };
     }
     let message = MSG {
         hwnd,
-        message: if alt { WM_SYSKEYDOWN } else { WM_KEYDOWN },
+        message,
         wParam: WPARAM(key.into()),
-        lParam: LPARAM(1 | (isize::from(alt) << 29) | (isize::from(repeat) << 30)),
+        lParam: lparam,
         ..Default::default()
     };
     unsafe { SetKeyboardState(&keys).unwrap() };
@@ -64,6 +73,7 @@ fn g021_paragraph_measure_keys_roundtrip_and_preserve_input_target() {
         initial.margin_left = 0;
         initial.margin_right = 0;
         initial.indent = 0;
+        initial.spacing_before = 400;
         initial.spacing_after = 800;
         let source = seed.set_paragraph_geometry(source, BODY, initial).unwrap();
         let neighbor = seed.paragraph_geometry(source, NEXT).unwrap();
@@ -104,6 +114,20 @@ fn g021_paragraph_measure_keys_roundtrip_and_preserve_input_target() {
             service.set_text(1, 2, "🙂").unwrap();
             service.end().unwrap();
             state.tsf_update(hwnd);
+            assert_eq!(version(), before);
+            assert_eq!(selection(), selected);
+
+            // Release Shift, then Ctrl, without leaving a paragraph edit or undo entry.
+            for (message, modifiers, lparam) in [
+                (WM_KEYDOWN, [true, false, true], LPARAM(1)),
+                (WM_KEYUP, [true, false, false], LPARAM(1 | (3_isize << 30))),
+                (WM_KEYDOWN, [false, false, false], LPARAM(1)),
+            ] {
+                assert!(!send_measure_key(hwnd, VK_F7.0, message, lparam, modifiers, true));
+                assert_eq!(version(), before);
+                assert_eq!(selection(), selected);
+            }
+            send_command(hwnd, MenuCommand::Undo);
             assert_eq!(version(), before);
             assert_eq!(selection(), selected);
 

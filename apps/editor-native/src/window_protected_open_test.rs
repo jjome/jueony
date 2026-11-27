@@ -464,6 +464,57 @@ fn n032_bound_save_retry_reports_unknown_in_native_hwnd() {
 }
 
 #[test]
+fn n043_bound_save_rejects_same_bytes_at_final_source_probe() {
+    on_worker_desktop("n043_bound_save_rejects_same_bytes_at_final_source_probe", || {
+        use jueony_editor_native::{Paragraph, observe_next_save_final_probe, open};
+
+        let scratch = tempfile::tempdir().unwrap();
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        state.enable_document_tabs(hwnd).unwrap();
+        for ext in ["hwp", "hwpx"] {
+            let parent = scratch.path().join(ext);
+            fs::create_dir(&parent).unwrap();
+            let source = parent.join(format!("original.{ext}"));
+            let displaced = parent.join(format!("displaced.{ext}"));
+            let mut editor = open();
+            let initial = editor.create_document().unwrap();
+            editor.save_new_file(initial, source.clone()).unwrap();
+            let original = fs::read(&source).unwrap();
+            assert!(state.create_document_tab(hwnd, Some(source.clone())));
+            unsafe { SendMessageW(hwnd, WM_CHAR, Some(WPARAM(usize::from(b'A'))), Some(LPARAM(1))); }
+            let dirty = state.preview.borrow().dirty_version().unwrap();
+            let tab = state.active_document_tab();
+            let expected = source.clone();
+            let moved = displaced.clone();
+            let initial_bytes = original.clone();
+            observe_next_save_final_probe(move |path| {
+                assert_eq!(path.canonicalize().unwrap(), expected.canonicalize().unwrap());
+                assert_eq!(fs::read(path).unwrap(), initial_bytes);
+                assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 2, "source and verified staging file");
+                fs::rename(path, &moved).unwrap();
+                fs::copy(&moved, path).unwrap();
+            });
+            let steps = vec![Step::Message {
+                title: "Jueony", expected: "다른 프로그램에서 파일을 변경했습니다.", button: IDOK.0,
+            }];
+            with_file_modals(hwnd, steps, None, || assert!(!state.save_file(hwnd, false)));
+            assert_eq!(state.active_document_tab(), tab);
+            assert_eq!(state.preview.borrow().file_path(), Some(source.as_path()));
+            assert_eq!(state.preview.borrow().dirty_version(), Some(dirty));
+            assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, "A");
+            assert_eq!(fs::read_dir(&parent).unwrap().count(), 2, "only the external entry and the original survive");
+            for path in [source, displaced] {
+                assert_eq!(fs::read(&path).unwrap(), original, "publication must not overwrite either entry");
+                let reopened = editor.open_file(path).unwrap();
+                assert_eq!(editor.paragraph(reopened, Paragraph { section: 0, index: 0 }), Ok(""));
+            }
+        }
+    });
+}
+
+#[test]
 fn n043_save_as_rejects_same_bytes_when_published_target_identity_changes() {
     on_worker_desktop("n043_save_as_rejects_same_bytes_when_published_target_identity_changes", || {
         use jueony_editor_native::{FileError, Paragraph, observe_next_save_readback, open};

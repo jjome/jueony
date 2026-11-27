@@ -339,17 +339,24 @@ impl DocumentFile {
     fn write_with(
         &mut self, bytes: &[u8], write: impl FnOnce(&mut fs::File, &[u8]) -> io::Result<()>,
     ) -> io::Result<()> {
-        self.write_with_observer(bytes, write, || {})
+        self.write_with_observer(bytes, write, || {}, || {})
     }
 
     #[cfg(windows)]
     #[allow(dead_code)]
     pub(crate) fn write_with_before_readback(&mut self, bytes: &[u8], observe: impl FnOnce()) -> io::Result<()> {
-        self.write_with_observer(bytes, Write::write_all, observe)
+        self.write_with_observer(bytes, Write::write_all, || {}, observe)
+    }
+
+    #[cfg(windows)]
+    #[allow(dead_code)]
+    pub(crate) fn write_with_before_final_probe(&mut self, bytes: &[u8], observe: impl FnOnce()) -> io::Result<()> {
+        self.write_with_observer(bytes, Write::write_all, observe, || {})
     }
 
     fn write_with_observer(
         &mut self, bytes: &[u8], write: impl FnOnce(&mut fs::File, &[u8]) -> io::Result<()>,
+        before_final_probe: impl FnOnce(),
         before_readback: impl FnOnce(),
     ) -> io::Result<()> {
         self.check_write_outcome()?;
@@ -361,6 +368,7 @@ impl DocumentFile {
         if self.fingerprint.is_none() {
             staged.persist_noclobber(&self.path).map_err(|e| e.error)?;
         } else {
+            before_final_probe();
             if read_optional(&self.path)?.as_ref().map(FileContents::fingerprint) != self.fingerprint {
                 return Err(io::Error::other(BoundDocumentSourceConflict::Changed));
             }

@@ -13,6 +13,12 @@ type SaveReadbackObserver = Box<dyn FnOnce(&Path)>;
 #[cfg(all(windows, feature = "native-isolated-desktop-tests"))]
 thread_local! {
     static NEXT_SAVE_READBACK: std::cell::RefCell<Option<SaveReadbackObserver>> = const { std::cell::RefCell::new(None) };
+    static NEXT_SAVE_FINAL_PROBE: std::cell::RefCell<Option<SaveReadbackObserver>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(all(windows, feature = "native-isolated-desktop-tests"))]
+pub fn observe_next_save_final_probe(observer: impl FnOnce(&Path) + 'static) {
+    NEXT_SAVE_FINAL_PROBE.with_borrow_mut(|slot| assert!(slot.replace(Box::new(observer)).is_none()));
 }
 
 #[cfg(all(windows, feature = "native-isolated-desktop-tests"))]
@@ -506,6 +512,13 @@ impl FileBinding {
     }
 
     pub(crate) fn save(&mut self, version: DocumentVersion, bytes: &[u8]) -> Result<SaveReceipt, FileError> {
+        #[cfg(all(windows, feature = "native-isolated-desktop-tests"))]
+        if let Some(observer) = NEXT_SAVE_FINAL_PROBE.with_borrow_mut(Option::take) {
+            let path = self.file.path.clone();
+            return self.save_then(version, bytes, |file, bytes| {
+                file.write_with_before_final_probe(bytes, || observer(&path))
+            }, |_, _| ()).map(|(receipt, ())| receipt);
+        }
         #[cfg(all(windows, feature = "native-isolated-desktop-tests"))]
         if let Some(observer) = NEXT_SAVE_READBACK.with_borrow_mut(Option::take) {
             let path = self.file.path.clone();

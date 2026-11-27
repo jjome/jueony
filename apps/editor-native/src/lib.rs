@@ -77,7 +77,7 @@ pub use editing::cell_find::{CellReplacementReceipt, CellSearchFragment, CellSea
 pub use editing::nested_cell_find::{CellPathStep, NestedCellAddress, NestedCellTextMatch, NestedCellTextMatches};
 pub use file_storage::{FileError, PdfReceipt, SaveReceipt};
 #[cfg(all(windows, feature = "native-isolated-desktop-tests"))]
-pub use file_storage::observe_next_save_readback;
+pub use file_storage::{observe_next_save_final_probe, observe_next_save_readback};
 #[cfg(windows)]
 pub use file_storage::{PasswordChangeError, PasswordCopyError, PreparedUnprotectedCopy, ProtectedCopyEditSession, ProtectedFileOpen, ProtectedFileReadSession};
 #[cfg(windows)]

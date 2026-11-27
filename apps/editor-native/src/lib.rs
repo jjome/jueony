@@ -116,7 +116,7 @@ pub(crate) use rhwp_wrap::supports_nested_hangul_caption_text;
 pub use rhwp_wrap::{NestedCaptionDirection, NestedVerticalCaption};
 pub use rhwp_wrap::ParagraphOutline;
 pub use rhwp_wrap::{BasicNumbering, BasicNumberingPattern};
-pub use rhwp_wrap::{PageBorderInclusion, PageBorderPages, SectionPageBorderPolicy};
+pub use model::{PageBorderInclusion, PageBorderPages, SectionPageBorderPolicy};
 
 pub use rhwp_wrap::{BackgroundParity, PageGradient, PageGradientPaint, PagePngBackground};
 pub use rhwp_wrap::{CellPadding, TablePageBreak, TablePagination};

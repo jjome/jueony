@@ -39,6 +39,30 @@ pub struct PageNumberPlacement {
     pub location: PageNumberLocation,
 }
 
+/// Which pages of the target section display its border.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageBorderPages {
+    All,
+    FirstOnly,
+    ExceptFirst,
+}
+
+/// Whether the border includes the header and footer bands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PageBorderInclusion {
+    pub header: bool,
+    pub footer: bool,
+}
+
+/// Current-section border policy. Page visibility is shared by all parity slots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SectionPageBorderPolicy {
+    pub pages: PageBorderPages,
+    pub both: PageBorderInclusion,
+    pub odd: PageBorderInclusion,
+    pub even: PageBorderInclusion,
+}
+
 use std::ops::Range;
 
 /// Independent visibility flags for decorations on one physical page.

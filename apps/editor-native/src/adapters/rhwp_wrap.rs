@@ -1296,7 +1296,16 @@ impl DocumentEngine for RhwpWrap {
     }
 
     fn section_page_border_policy(&self, document: &Document, section: usize) -> Result<crate::SectionPageBorderPolicy, DocumentError> {
-        document.section_page_border_policy(section).map_err(page_setup_error)
+        let policy = document.section_page_border_policy(section).map_err(page_setup_error)?;
+        let pages = match policy.pages {
+            rhwp_wrap::PageBorderPages::All => crate::PageBorderPages::All,
+            rhwp_wrap::PageBorderPages::FirstOnly => crate::PageBorderPages::FirstOnly,
+            rhwp_wrap::PageBorderPages::ExceptFirst => crate::PageBorderPages::ExceptFirst,
+        };
+        let inclusion = |rhwp_wrap::PageBorderInclusion { header, footer }| crate::PageBorderInclusion { header, footer };
+        Ok(crate::SectionPageBorderPolicy {
+            pages, both: inclusion(policy.both), odd: inclusion(policy.odd), even: inclusion(policy.even),
+        })
     }
 
     fn set_section_line_numbers(
@@ -1318,7 +1327,16 @@ impl DocumentEngine for RhwpWrap {
     fn set_section_page_border_policy(
         &self, document: &mut Document, section: usize, settings: crate::SectionPageBorderPolicy,
     ) -> Result<bool, DocumentError> {
-        document.set_section_page_border_policy(section, settings).map_err(page_setup_error)
+        let pages = match settings.pages {
+            crate::PageBorderPages::All => rhwp_wrap::PageBorderPages::All,
+            crate::PageBorderPages::FirstOnly => rhwp_wrap::PageBorderPages::FirstOnly,
+            crate::PageBorderPages::ExceptFirst => rhwp_wrap::PageBorderPages::ExceptFirst,
+        };
+        let inclusion = |crate::PageBorderInclusion { header, footer }| rhwp_wrap::PageBorderInclusion { header, footer };
+        let policy = rhwp_wrap::SectionPageBorderPolicy {
+            pages, both: inclusion(settings.both), odd: inclusion(settings.odd), even: inclusion(settings.even),
+        };
+        document.set_section_page_border_policy(section, policy).map_err(page_setup_error)
     }
 
     fn section_default_tab_spacing(&self, document: &Document, section: usize) -> Result<crate::PageLength, DocumentError> {

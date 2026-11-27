@@ -218,9 +218,13 @@ impl RecoveryStore {
             std::cmp::Ordering::Equal => {
                 Err(failure(RecoveryErrorKind::VersionConflict, &destination))
             }
-            std::cmp::Ordering::Greater => stage.persist(&destination)
-                .map(|_| ())
-                .map_err(|error| file_failure(&destination, error.error).at(RecoveryPhase::Publish)),
+            std::cmp::Ordering::Greater => {
+                #[cfg(test)]
+                tests::pause_checkpoint_writer(&self.directory);
+                stage.persist(&destination)
+                    .map(|_| ())
+                    .map_err(|error| file_failure(&destination, error.error).at(RecoveryPhase::Publish))
+            }
         }
     }
 
@@ -1308,9 +1312,158 @@ mod tests {
         complete_child(scratch.path(), "read", deadline);
     }
 
+    const RETRY_TEST: &str = "interrupted_checkpoint_writer_retries_same_id_in_both_formats";
+    const STOP_WRITER: &str = "checkpoint-stop-before-persist";
+    const RETRY_WRITER: &str = "checkpoint-retry";
+    const WRITER_READY: &str = "checkpoint-writer.ready";
+
+    pub(super) fn pause_checkpoint_writer(directory: &Path) {
+        if env::var(TEST_PHASE).ok().as_deref() == Some(STOP_WRITER)
+            && env::var_os(TEST_DIRECTORY)
+                .and_then(|path| PathBuf::from(path).canonicalize().ok())
+                .as_deref() == Some(directory)
+        {
+            fs::write(directory.join(WRITER_READY), std::process::id().to_le_bytes()).unwrap();
+            loop {
+                thread::park();
+            }
+        }
+    }
+
+    #[test]
+    fn interrupted_checkpoint_writer_retries_same_id_in_both_formats() {
+        if let Ok(phase) = env::var(TEST_PHASE) {
+            let directory = PathBuf::from(env::var_os(TEST_DIRECTORY).unwrap());
+            assert!(directory.is_absolute());
+            assert!(directory.file_name().unwrap().to_str().unwrap().starts_with(TEST_PREFIX));
+            let store = RecoveryStore::open(&directory).unwrap();
+            let (id, original) = store.entries().unwrap().into_iter().find_map(|id| {
+                let record = store.read(&id).unwrap().unwrap();
+                (record.version.document == DocumentId(7)).then_some((id, record))
+            }).expect("expected original checkpoint");
+            assert_eq!(original, snapshot(7, 1, original.format, "이전 초안"));
+            let updated = snapshot(7, 2, original.format, "재시도 초안");
+            store.publish(&id, &updated).unwrap();
+            assert_eq!(phase, RETRY_WRITER, "writer returned before interruption");
+
+            let published = fs::read(store.entry_path(&id)).unwrap();
+            store.publish(&id, &updated).unwrap();
+            assert_eq!(fs::read(store.entry_path(&id)).unwrap(), published);
+            assert_eq!(RecoveryStore::open(&directory).unwrap().read(&id).unwrap(), Some(updated));
+            fs::write(directory.join(format!("{phase}.done")), std::process::id().to_le_bytes()).unwrap();
+            return;
+        }
+
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let scratch = Builder::new().prefix(TEST_PREFIX).tempdir().unwrap();
+            let directory = scratch.path();
+            let store = RecoveryStore::open(directory).unwrap();
+            let original = snapshot(7, 1, format, "이전 초안");
+            let neighbor = snapshot(8, 1, format, "이웃 초안");
+            let id = store.create(&original).unwrap();
+            let neighbor_id = store.create(&neighbor).unwrap();
+            let original_bytes = fs::read(store.entry_path(&id)).unwrap();
+            let neighbor_bytes = fs::read(store.entry_path(&neighbor_id)).unwrap();
+            let (_, approval) = store.inspect_for_discard(&id).unwrap().unwrap();
+
+            let mut writer = OwnedCheckpointChild(start_test_child(RETRY_TEST, directory, STOP_WRITER));
+            let pid = writer.0.id().to_le_bytes();
+            let deadline = Instant::now() + Duration::from_secs(30);
+            loop {
+                if fs::read(directory.join(WRITER_READY)).ok().as_deref() == Some(&pid[..]) {
+                    break;
+                }
+                assert!(writer.0.try_wait().unwrap().is_none(), "writer exited before the pre-persist pause");
+                assert!(Instant::now() < deadline, "writer never reached the pre-persist pause");
+                thread::sleep(Duration::from_millis(25));
+            }
+            let status = writer.stop_and_reap().expect("terminate and reap the synchronized writer");
+            assert!(!status.success());
+
+            let reopened = RecoveryStore::open(directory).unwrap();
+            let mut expected_ids = vec![id.clone(), neighbor_id.clone()];
+            expected_ids.sort();
+            let assert_catalog = |store: &RecoveryStore| {
+                let mut listed = store.entries().unwrap();
+                listed.sort();
+                assert_eq!(listed, expected_ids);
+            };
+            assert_catalog(&reopened);
+            assert!(fs::read_dir(directory).unwrap().any(|entry| {
+                entry.unwrap().file_name().to_string_lossy().starts_with(STAGE_PREFIX)
+            }));
+            assert_eq!(fs::read(reopened.entry_path(&id)).unwrap(), original_bytes);
+            assert_eq!(reopened.read(&id).unwrap(), Some(original));
+            assert_eq!(fs::read(reopened.entry_path(&neighbor_id)).unwrap(), neighbor_bytes);
+
+            let retry = start_test_child(RETRY_TEST, directory, RETRY_WRITER);
+            let mut retry = OwnedCheckpointChild(retry);
+            let deadline = Instant::now() + Duration::from_secs(30);
+            let status = loop {
+                if let Some(status) = retry.0.try_wait().unwrap() {
+                    break status;
+                }
+                assert!(Instant::now() < deadline, "checkpoint retry child timed out");
+                thread::sleep(Duration::from_millis(25));
+            };
+            assert!(status.success(), "checkpoint retry child failed: {status}");
+            assert_eq!(
+                fs::read(directory.join(format!("{RETRY_WRITER}.done"))).unwrap(),
+                retry.0.id().to_le_bytes(),
+            );
+
+            let reopened = RecoveryStore::open(directory).unwrap();
+            let published = fs::read(reopened.entry_path(&id)).unwrap();
+            assert_ne!(published, original_bytes);
+            assert_eq!(reopened.discard_approved(approval).unwrap_err().kind(), RecoveryErrorKind::DiscardChanged);
+            assert_eq!(fs::read(reopened.entry_path(&id)).unwrap(), published);
+            assert_eq!(reopened.read(&id).unwrap(), Some(snapshot(7, 2, format, "재시도 초안")));
+            assert_eq!(fs::read(reopened.entry_path(&neighbor_id)).unwrap(), neighbor_bytes);
+            assert_eq!(reopened.read(&neighbor_id).unwrap(), Some(neighbor));
+            assert_catalog(&reopened);
+            scratch.close().unwrap();
+        }
+    }
+
+    struct OwnedCheckpointChild(Child);
+
+    impl OwnedCheckpointChild {
+        fn stop_and_reap(&mut self) -> io::Result<std::process::ExitStatus> {
+            if let Some(status) = self.0.try_wait()? {
+                return Ok(status);
+            }
+            if let Err(error) = self.0.kill() {
+                return self.0.try_wait()?.ok_or(error);
+            }
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                if let Some(status) = self.0.try_wait()? {
+                    return Ok(status);
+                }
+                if Instant::now() >= deadline {
+                    return Err(io::Error::new(io::ErrorKind::TimedOut, "checkpoint child did not exit"));
+                }
+                thread::sleep(Duration::from_millis(25));
+            }
+        }
+    }
+
+    impl Drop for OwnedCheckpointChild {
+        fn drop(&mut self) {
+            if let Err(error) = self.stop_and_reap() {
+                eprintln!("checkpoint child {} cleanup failed: {error}", self.0.id());
+            }
+        }
+    }
+
+
     fn start_child(directory: &Path, phase: &str) -> Child {
+        start_test_child(PROCESS_TEST, directory, phase)
+    }
+
+    fn start_test_child(test_name: &str, directory: &Path, phase: &str) -> Child {
         let (_, module) = module_path!().split_once("::").unwrap();
-        let test = format!("{module}::{PROCESS_TEST}");
+        let test = format!("{module}::{test_name}");
         Command::new(env::current_exe().unwrap()).args(["--exact", &test])
             .env(TEST_DIRECTORY, directory).env(TEST_PHASE, phase).spawn().unwrap()
     }

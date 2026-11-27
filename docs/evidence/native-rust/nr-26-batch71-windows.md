@@ -17,3 +17,5 @@
 - G011 합성 로컬 루프백에서 오래된 출처 거절 및 역할 분리가 통과했다. 기본 순차 런은 `--include-ignored`였고 같은 EXE로 `--exact --ignored` 1건을 별도 폐기 프로필에서 확인했다. 후속 대조는 위 11개 고유 exact 집계에 더하지 않았다. `g011-explicit-ignored/stdout.log` SHA-256 `23AD17538CF945AC6D0F363EC8E1D892E48F813A34BE503CB44F2B622D034341`.
 
 원시 `build/nr26/batch71-type-fix`. FQN·명령·실제 실행 수·exit·지문의 `results.json` SHA-256 `362E980CA3EC3A3781F81CB7FFC819130678C0469C58D52D5D65E730F4E0A31A`. 격리 EXE `DDEB9B7E9E918116D2E7F6A19BF03A7F1F84EA943CBC13976882D17236BC4D9F`. 격리 타입 `A3BF4D00FC2283AB7BDBC1B43DC13EA7FDBAF1C40B0BF1F852A10D3DE078986E`, 일반 타입 `B58982D1BC513D867471CFFCE59DAA5DC13F4604FEC05EC4B859EED43909ECE4`. 시료 26개와 보호 ZIP·이전 로그 등 보존 목록 3,007개의 전후 지문이 일치했다. 운영 사용자 자료·원격·실제 계정은 사용하지 않았다.
+
+작업 저장소의 `build/nr26/preserved-batch71-verification`에 로그와 검증 자료 120개, `build/nr26/preserved-batch71-first-type-check`에 최초 실패 근거 6개를 지문 대조 후 보관했다. 로컬 `main`에는 HWP 스타일 `200e8629b`, A038 시험 `ee42711d1`, 인용 응답 `3be6dd7f6`, 개체 선택 `830bd063f`를 반영했다. 반영한 제품과 시험 소스는 실행 소스 `b290c080`과 일치한다.

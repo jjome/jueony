@@ -232,6 +232,29 @@ fn mixed_legacy_imports_preserve_workspace_and_document_selection_after_restart(
         entries.into_iter().map(|path| fs::read(path).unwrap()).collect::<Vec<_>>()
     };
     let before = (saved("workspaces"), saved("macros"), saved("views"));
+    // A WebView database can contain open documents; the v1 workspace export cannot.
+    let tab_export = root.join("workspace-with-tabs.json");
+    fs::write(&tab_export, EXPORT).unwrap();
+    let approved_digest = WorkspaceStore::preview_legacy_profile(&tab_export).unwrap().sha256;
+    let mut tabs: Value = serde_json::from_str(EXPORT).unwrap();
+    tabs["state"]["workspaces"][0]["activeDocumentId"] = serde_json::json!("binary");
+    tabs["documents"] = serde_json::json!([
+        {"id":"binary","workspaceId":"a","name":"story.hwp","dirty":false},
+        {"id":"package","workspaceId":"a","name":"story.hwpx","dirty":true}
+    ]);
+    let tab_bytes = serde_json::to_vec(&tabs).unwrap();
+    fs::write(&tab_export, &tab_bytes).unwrap();
+    use jueony_editor_native::workspaces::WorkspaceStoreError;
+    assert!(matches!(WorkspaceStore::preview_legacy_profile(&tab_export),
+        Err(WorkspaceStoreError::InvalidLegacyProfile)));
+    let vacant = tempfile::tempdir_in(root).unwrap();
+    let mut destination = WorkspaceStore::open(vacant.path()).unwrap();
+    assert!(matches!(destination.import_previewed_legacy_profile(&tab_export, &approved_digest),
+        Err(WorkspaceStoreError::LegacySourceChanged)));
+    assert!(destination.state().workspaces().is_empty());
+    assert!(!vacant.path().join("workspaces.json").exists());
+    assert_eq!(fs::read(&tab_export).unwrap(), tab_bytes);
+
     let future_workspace = root.join("workspace-future.json");
     fs::write(&future_workspace, EXPORT.replace("\"exportVersion\":1", "\"exportVersion\":2")).unwrap();
     assert!(!preview(&future_workspace).status.success());

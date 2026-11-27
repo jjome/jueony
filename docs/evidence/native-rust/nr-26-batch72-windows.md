@@ -19,3 +19,5 @@
 - A038 역삭제 동의·재실행의 격리 부모와 자식은 각각 1건 통과했다. 평면 A038과 일반 strict 진단도 통과했다.
 
 원시 `build/nr26/batch72-test-fix`. FQN·명령·실제 실행 수·exit·원시 파일 해시를 담은 `results.json` SHA-256 `A14DEBE2F6327FD9D4C2807DD6C6457995D6DD64A3A023CC602ABD6AA890A53E`. 격리 EXE `B2DD20521BCF8130D0711DA376F37401034BA62A5D77BBA6B1951602440BF621`. 격리 타입 `DD5847DD6CC8801E5EF3D62A63DCCCC7DDAE9F4E3196FFFE85E388C6C9EDB489`, 일반 타입 `30C75E118F4859EDAB000D3DB559F8CF58D9167196EDAAE07D213FF33FB49C26`. 시료 26개와 최초 실패를 포함한 보존 목록 3,058개의 전후 지문은 동일했다. 합성 자료·로컬 루프백만 사용했다.
+
+작업 저장소의 `build/nr26/preserved-batch72-verification`에 검증 파일 168개를 지문을 대조해 보관했다. 최초 두 실패는 `build/nr26/preserved-batch72-first-type-check` 및 `build/nr26/preserved-batch72-second-type-check`에 각각 6개가 있다. 로컬 `main`의 HWPX 원시 개요 보존 `b7616bb8e`, N007 행 승인 경계 `3dfb9bd3f`, 왼쪽 열 매크로 `556af2160`, v13 보기 상태 `2e3b0d366`, A038 정규 메뉴 `c6303e4bf`의 제품·시험 코드는 실행 소스 `797e524a`와 일치한다.

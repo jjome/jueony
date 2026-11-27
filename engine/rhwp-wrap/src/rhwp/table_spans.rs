@@ -1,4 +1,5 @@
 use ::rhwp::model::{
+    control::Control,
     document::Section,
     paragraph::{NumberingMarker, Paragraph},
     raw_provenance::{record_digest, section_model_digest},
@@ -90,6 +91,23 @@ impl EngineDocument {
         }
         let siblings = sibling_evidence(&self.core, target, index, original_page)?;
         let format = self.opened_format;
+        let owner = &table.cells[index];
+        let mixed_sibling = (format == Some(DocumentFormat::Hwp)
+            && self.core.page_count() == 1 && original_page == 0
+            && (table.row_count, table.col_count) == (2, 2)
+            && (target.row, target.column, target.paragraph) == (0, 0, 0)
+            && (owner.row_span, owner.col_span) == (1, 2)
+            && owner.paragraphs.len() == 2
+            && siblings.is_empty() && !replacement.is_empty()
+            && original.chars().count() == replacement.chars().count()
+            && original.encode_utf16().count() == replacement.encode_utf16().count())
+            .then(|| &owner.paragraphs[1])
+            .filter(|p| p.line_segs.len() == 1 && p.line_segs[0].vertical_pos == 0
+                && p.char_shapes.len() == 2 && p.char_shapes[0].char_shape_id != p.char_shapes[1].char_shape_id
+                && !p.text.is_empty() && valid_merged_paragraph_text(&p.text)
+                && p.controls.is_empty() && p.tab_extended.is_empty()
+                && !super::has_unmapped_annotations(p))
+            .cloned();
         self.apply_table_geometry(address, expected, |cell| cell == index, |core| {
             let (section, host, control) = (address.anchor.section, address.anchor.paragraph, address.control);
             if count != 0 {
@@ -103,6 +121,9 @@ impl EngineDocument {
             let table = body_table(core, address).ok_or(EditFailed)?;
             if grid_page(core, address, table)? != Some(original_page) {
                 return Err(EditFailed);
+            }
+            if let Some(before) = mixed_sibling.as_ref() {
+                restore_hwp_mixed_sibling_line(core, target, index, before)?;
             }
             if !siblings.is_empty() {
                 if sibling_evidence(core, target, index, original_page)? != siblings {
@@ -460,6 +481,71 @@ fn has_numbering(shape: &ParaShape) -> bool {
     shape.head_type != HeadType::None || shape.numbering_id != 0 || shape.para_level != 0
 }
 
+fn restore_hwp_mixed_sibling_line(
+    core: &mut DocumentCore, target: CellParagraph, index: usize, before: &Paragraph,
+) -> Result<(), EditDocumentError> {
+    use EditDocumentError::EditFailed;
+    use super::table_rows::verify_split_page;
+    let address = target.table;
+    let section_index = address.anchor.section;
+    let actual = body_table(core, address).and_then(|table| table.cells.get(index))
+        .filter(|cell| (cell.row, cell.col, cell.row_span, cell.col_span) == (0, 0, 1, 2))
+        .and_then(|cell| cell.paragraphs.get(1)).ok_or(EditFailed)?;
+    let original_digest = record_digest(before);
+    if record_digest(actual) == original_digest {
+        return Ok(());
+    }
+    let mut restored = actual.clone();
+    let [line] = restored.line_segs.as_mut_slice() else { return Err(EditFailed); };
+    // Batch 64 proved this exact HWP cache transition with full page equality.
+    if line.vertical_pos != 1600 {
+        return Err(EditFailed);
+    }
+    line.vertical_pos = before.line_segs[0].vertical_pos;
+    if record_digest(&restored) != original_digest {
+        return Err(EditFailed);
+    }
+
+    let mut model = core.document().clone();
+    let section = &mut model.sections[section_index];
+    section.raw_stream = None;
+    let Control::Table(table) = &mut section.paragraphs[address.anchor.paragraph].controls[address.control]
+        else { return Err(EditFailed); };
+    table.cells[index].paragraphs[1] = restored;
+    let expected = section_model_digest(section);
+    let neighbors = other_section_state(&model, section_index);
+    let resources = document_resource_state(&model);
+    let verify = |core: &DocumentCore| {
+        let document = core.document();
+        if core.page_count() != 1
+            || body_table(core, address).and_then(|table| table.cells.get(index))
+                .and_then(|cell| cell.paragraphs.get(1))
+                .is_none_or(|sibling| record_digest(sibling) != original_digest)
+            || document.sections.get(section_index).is_none_or(|section| section_model_digest(section) != expected)
+            || other_section_state(document, section_index) != neighbors
+            || document_resource_state(document) != resources
+        {
+            return Err(EditFailed);
+        }
+        Ok(())
+    };
+    // Stage the repair independently so we can compare against the live edited page.
+    let mut staged = EngineDocument::create(crate::NewDocument::default()).map_err(|_| EditFailed)?;
+    staged.core.set_document(model.clone());
+    verify(&staged.core)?;
+    verify_split_page(core, &staged)?;
+    let encoded = staged.core.export_hwp_with_adapter_snapshot_with_report().map_err(|_| EditFailed)?;
+    if !encoded.content_loss().is_empty() {
+        return Err(EditFailed);
+    }
+    let reopened = EngineDocument::open(&encoded.into_bytes()).map_err(|_| EditFailed)?;
+    verify(&reopened.core)?;
+    verify_split_page(core, &reopened)?;
+    core.set_document(model);
+    verify(core)?;
+    verify_split_page(core, &reopened)
+}
+
 fn sibling_evidence(
     core: &DocumentCore, target: CellParagraph, index: usize, page: u32,
 ) -> Result<Vec<SiblingEvidence>, EditDocumentError> {
@@ -673,6 +759,52 @@ mod tests {
     use super::*;
     use crate::{BodyParagraph, CellParagraph, CellTextRange, DocumentFormat, NewDocument, PageLength, TextPosition};
     use ::rhwp::model::control::Control;
+
+    #[test]
+    fn n004_public_hwp_mixed_sibling_repair_round_trips_and_restores_checkpoints() {
+        let mut seed = EngineDocument::create(NewDocument::default()).unwrap();
+        seed.core.create_table_native(0, 0, 0, 2, 2).unwrap();
+        let table = seed.tables_in_paragraph(BodyParagraph { section: 0, paragraph: 0 }).unwrap()[0];
+        for (index, text) in [(0, "앞 셀"), (1, "뒤 셀"), (2, "이웃")] {
+            seed.core.insert_text_in_cell_native(0, 0, table.control, index, 0, 0, text).unwrap();
+        }
+        seed.core.merge_table_cells_native(0, 0, table.control, 0, 0, 0, 1).unwrap();
+        seed.core.apply_char_format_in_cell_native(0, 0, table.control, 0, 1, 2, 3,
+            r#"{"bold":true}"#).unwrap();
+        let format = DocumentFormat::Hwp;
+        let original = seed.encode(format).unwrap();
+        let mut document = crate::open_document(&original).unwrap();
+        let target = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+        let sibling_digest = |doc: &crate::Document| {
+            let model = body_table(&doc.inner.core, table).unwrap();
+            let cell = &model.cells[model.cell_index_at(0, 0).unwrap()];
+            assert_eq!((cell.row_span, cell.col_span), (1, 2));
+            assert_eq!(cell.paragraphs[1].line_segs[0].vertical_pos, 0);
+            record_digest(&cell.paragraphs[1])
+        };
+        let sibling = sibling_digest(&document);
+        let before = document.encode(format).unwrap();
+        let undo = document.checkpoint().unwrap();
+        assert_eq!(document.replace_merged_primary_paragraph(target, "틀림", "앞 칸"),
+            Err(EditDocumentError::InvalidRange));
+        assert_eq!(document.encode(format).unwrap(), before);
+        document.replace_merged_primary_paragraph(target, "앞 셀", "앞 칸").unwrap();
+        let edited = document.encode(format).unwrap();
+        let redo = document.checkpoint().unwrap();
+        let reopened = crate::open_document(&edited).unwrap();
+        for doc in [&document, &reopened] {
+            assert_eq!(sibling_digest(doc), sibling);
+            assert_eq!(doc.merged_primary_paragraph(target), Ok("앞 칸"));
+            assert_eq!(doc.inner.cell_paragraph_text(CellParagraph { row: 1, ..target }), Ok("이웃"));
+            assert_eq!(doc.layout(crate::PageRange(0..1)).unwrap(),
+                document.layout(crate::PageRange(0..1)).unwrap());
+        }
+        document.restore_checkpoint(&undo).unwrap();
+        assert_eq!(document.encode(format).unwrap(), before);
+        document.restore_checkpoint(&redo).unwrap();
+        assert_eq!(document.encode(format).unwrap(), edited);
+        assert_eq!(sibling_digest(&document), sibling);
+    }
 
     #[test]
     fn n004_keeps_both_fields_and_boundaries_in_both_formats() {

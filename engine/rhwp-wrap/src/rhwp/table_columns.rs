@@ -507,6 +507,88 @@ mod tests {
     const HOST: BodyParagraph = BodyParagraph { section: 0, paragraph: 1 };
     const TEXTS: [[&str; 2]; 2] = [["ㄱ🙂 왼쪽", "오른쪽"], ["둘째 왼쪽", "표😀서식"]];
 
+    #[derive(Debug, PartialEq, Eq)]
+    struct A036EmptyBodyTail {
+        table: TableAddress,
+        section_digest: Digest,
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum A036TailRejection {
+        UnsupportedOwner,
+        NonemptyParagraph(BodyParagraph),
+    }
+
+    fn inspect_a036_empty_body_tail(
+        document: &Document, address: TableAddress,
+    ) -> Result<A036EmptyBodyTail, A036TailRejection> {
+        use ::rhwp::model::paragraph::ColumnBreakType;
+        use A036TailRejection::{NonemptyParagraph, UnsupportedOwner};
+        let core = &document.inner.core;
+        let [section] = core.document().sections.as_slice() else { return Err(UnsupportedOwner); };
+        if document.inner.opened_format != Some(DocumentFormat::Hwp) || core.page_count() != 1
+            || address.anchor.section != 0 || !simple_table_anchor(core, address)
+            || !body_table(core, address).is_some_and(|table| has_disjoint_column_grid(table, 2))
+        {
+            return Err(UnsupportedOwner);
+        }
+        // The body model retains paragraphs and non-rendered controls that
+        // source locations and projected glyphs cannot prove absent.
+        for (paragraph, model) in section.paragraphs.iter().enumerate().skip(address.anchor.paragraph + 1) {
+            if !model.text.is_empty() || !model.controls.is_empty() || model.control_mask != 0
+                || model.char_count > 1 || model.raw_break_type != 0 || model.column_type != ColumnBreakType::None
+                || model.numbering_restart.is_some() || !model.tab_extended.is_empty() || has_unmapped_annotations(model)
+            {
+                return Err(NonemptyParagraph(BodyParagraph { section: 0, paragraph }));
+            }
+        }
+        Ok(A036EmptyBodyTail { table: address, section_digest: section_model_digest(section) })
+    }
+
+    #[test]
+    #[ignore = "raw HWP body ownership evidence before enabling any A036 product path"]
+    fn n007_a036_raw_tail_rejects_hidden_comment_after_table() {
+        use ::rhwp::model::{control::HiddenComment, paragraph::Paragraph};
+
+        let mut seed = EngineDocument::create(NewDocument::default()).unwrap();
+        seed.core.create_table_native(0, 0, 0, 2, 2).unwrap();
+        let address = seed.tables_in_paragraph(BodyParagraph { section: 0, paragraph: 0 })
+            .unwrap().into_iter().next().unwrap();
+        seed.core.merge_table_cells_native(0, address.anchor.paragraph, address.control, 0, 0, 1, 0).unwrap();
+        let format = DocumentFormat::Hwp;
+        let original = seed.encode(format).unwrap();
+        let baseline = open_document(&original).unwrap();
+        assert_eq!(inspect_a036_empty_body_tail(&baseline, address).unwrap().table, address);
+        assert_eq!(inspect_a036_empty_body_tail(&baseline, TableAddress { control: usize::MAX, ..address }),
+            Err(A036TailRejection::UnsupportedOwner));
+        let hwpx = open_document(&seed.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        assert_eq!(inspect_a036_empty_body_tail(&hwpx, address), Err(A036TailRejection::UnsupportedOwner));
+
+        let mut model = baseline.inner.core.document().clone();
+        let section = &mut model.sections[0];
+        section.raw_stream = None;
+        let trailing = section.paragraphs.len();
+        let mut contents = Paragraph::default();
+        contents.insert_text_at(0, "숨은 본문");
+        let mut paragraph = Paragraph::default();
+        paragraph.char_count = 9;
+        paragraph.controls.push(Control::HiddenComment(Box::new(HiddenComment { paragraphs: vec![contents] })));
+        section.paragraphs.push(paragraph);
+        seed.core.set_document(model);
+        let hidden = open_document(&seed.encode(format).unwrap()).unwrap();
+        let source = &hidden.inner.core.document().sections[0].paragraphs[trailing];
+        assert!(source.text.is_empty());
+        let [Control::HiddenComment(comment)] = source.controls.as_slice() else { panic!("missing raw hidden comment") };
+        assert_eq!(comment.paragraphs[0].text, "숨은 본문");
+        let projection = hidden.layout(PageRange(0..1)).unwrap();
+        assert_eq!(projection.total_pages, 1);
+        assert!(projection.pages[0].text.iter().all(|run| !run.text.contains("숨은 본문")));
+        assert_eq!(inspect_a036_empty_body_tail(&hidden, address),
+            Err(A036TailRejection::NonemptyParagraph(BodyParagraph { section: 0, paragraph: trailing })));
+        assert_eq!(inspect_a036_empty_body_tail(&open_document(&original).unwrap(), address),
+            inspect_a036_empty_body_tail(&baseline, address));
+    }
+
     fn sample(narrow: bool) -> (Document, TableAddress) {
         let mut document = EngineDocument::create(NewDocument::default()).unwrap();
         let core = &mut document.core;

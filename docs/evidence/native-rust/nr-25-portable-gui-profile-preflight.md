@@ -21,3 +21,15 @@ PowerShell 7에서 구문 검사를 통과했다. 현재 검사 프로세스의 
 | 187자 ASCII 경로 HWP `gui-captured-long-ascii-path.json` | `2ac9617795b65441f2b6498719b3557b352dcb61c1f016b5bf86253b189f9080` |
 
 실행 결과는 `build/nr25/portable-gui-8a5090aef-63b1a459d4454864a68ff0ce96b7978b`에 보관했다. 작업공간·복구·탭 메뉴의 배포 GUI 검수는 남았다.
+
+## 정규 258 실행 파일의 경로 재현
+
+[101차 검수용 실제 EXE](nr-26-batch101-windows.md#실제-실행-파일의-양형식-시작과-pdf)를 지문 확인 후 폐기 토큰에서 같은 합성 HWP와 작업 폴더로 실행했다. 143자 경로의 편집기는 예상 제목을 표시하고 정상 종료했다. 187자 ASCII 경로의 동일 파일은 제목을 표시하기 전에 `0xC0000409`로 종료했다. 같은 소스의 문서 CLI는 두 길이 모두 `inspect`를 정상 실행했다.
+
+동일한 로컬 Rust GNU 도구로 빌드한 최소 `main` 표식 프로그램 두 개도 같은 실행기로 대조했다. `console`과 `windows` 하위 시스템 모두 143자 및 187자에서 표식을 출력하고 정상 종료했다. Jueony 편집기의 시작 표식을 추가한 빌드에서 최초 종료 지점을 좁히는 검증이 남았다.
+
+| 기록 | SHA-256 |
+| --- | --- |
+| `build/nr26/b101-path-e11fea8b/path-receipt.json` | `d6d2880a4f3479fbc0b5604419d0003d49d28dcb80e55674560f0da0df9cd68c` |
+| `build/nr26/b101-cli-path-c1de8111/path-receipt.json` | `a5f9e1bbbf6c6e7342e30ba4a96081b8a0b549db9f20c01a8f4a5e652672f786` |
+| `build/nr26/subsystem-925defbd/probe-results.json` | `904f2c33cd0cefecb745abf3315d3e91a102a8431df9df9d79c5172b6e6f9501` |

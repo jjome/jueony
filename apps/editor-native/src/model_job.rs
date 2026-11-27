@@ -524,6 +524,9 @@ impl ModelJob {
         tab: Option<u64>, retry: bool,
     ) -> io::Result<Self> {
         let mut job = Self::start(move |cancellation| {
+            if !consent.permits(&selection) {
+                return Ok(ModelOutput::ReadSuggestion { retry, result: Err(ModelFailure::ConsentRequired) });
+            }
             let request = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
             let result = provider.generate(request, &key, cancellation, REQUEST_TIMEOUT)
                 .and_then(|outcome| Self::complete_text(&selection, outcome));
@@ -1073,6 +1076,24 @@ mod tests {
                 Arc::new(ApiKey::new("synthetic-key".into()).unwrap()), None,
             ).unwrap();
             assert!(matches!(job.finish().unwrap(), Err(ModelFailure::ConsentRequired)));
+        }
+    }
+
+    #[test]
+    fn r10_read_suggestion_rejects_foreign_consent_before_entering_provider_port() {
+        let model = ModelSelection::openai("synthetic-model".into()).unwrap();
+        for (retry, other) in [
+            (false, ModelSelection::openai("other-model".into()).unwrap()),
+            (true, ModelSelection::gemini("synthetic-model".into()).unwrap()),
+        ] {
+            let job = ModelJob::spawn_read_suggestion_with(
+                SyntheticProvider(thread::current().id()), model.clone(), "사용자가 입력한 문장".into(),
+                NetworkConsent::from_user_approval(&other),
+                Arc::new(ApiKey::new("synthetic-key".into()).unwrap()), Some(42), retry,
+            ).unwrap();
+            assert!(matches!(job.finish().unwrap(), Ok(ModelOutput::ReadSuggestion {
+                retry: observed, result: Err(ModelFailure::ConsentRequired),
+            }) if observed == retry));
         }
     }
 

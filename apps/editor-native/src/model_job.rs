@@ -747,6 +747,9 @@ impl ModelJob {
         references: Option<ModelReferenceData>,
     ) -> io::Result<Self> {
         Self::start(move |cancellation| {
+            if !consent.permits(&selection) {
+                return Err(ModelFailure::ConsentRequired);
+            }
             let request = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
             match references {
                 Some(data) => provider.generate_with_references(request, data, &key, cancellation, REQUEST_TIMEOUT),
@@ -1047,6 +1050,22 @@ mod tests {
         ).unwrap().finish().unwrap().unwrap();
         let ModelOutput::Text(result) = result else { panic!("expected text output") };
         assert_eq!(result.text, "합성 결과");
+    }
+
+    #[test]
+    fn r10_generation_rejects_foreign_consent_before_entering_provider_port() {
+        let model = ModelSelection::openai("synthetic-model".into()).unwrap();
+        for other in [
+            ModelSelection::openai("other-model".into()).unwrap(),
+            ModelSelection::gemini("synthetic-model".into()).unwrap(),
+        ] {
+            let job = ModelJob::spawn_with(
+                SyntheticProvider(thread::current().id()), model.clone(), "사용자가 입력한 문장".into(),
+                NetworkConsent::from_user_approval(&other),
+                Arc::new(ApiKey::new("synthetic-key".into()).unwrap()), None,
+            ).unwrap();
+            assert!(matches!(job.finish().unwrap(), Err(ModelFailure::ConsentRequired)));
+        }
     }
 
     #[test]

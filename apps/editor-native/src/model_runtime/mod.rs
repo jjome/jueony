@@ -183,6 +183,10 @@ impl NetworkConsent {
     pub fn from_user_approval(selection: &ModelSelection) -> Self {
         Self(selection.clone())
     }
+
+    pub fn permits(&self, selection: &ModelSelection) -> bool {
+        self.0 == *selection
+    }
 }
 
 pub struct GenerationRequest<'a> {
@@ -193,7 +197,7 @@ pub struct GenerationRequest<'a> {
 
 impl GenerationRequest<'_> {
     fn validate(&self, provider: ProviderId) -> Result<(), ModelFailure> {
-        if !self.consent.is_some_and(|approval| approval.0 == *self.selection) {
+        if !self.consent.is_some_and(|approval| approval.permits(self.selection)) {
             return Err(ModelFailure::ConsentRequired);
         }
         if self.prompt.len() > MAX_PROMPT_BYTES || self.prompt.trim().is_empty() {

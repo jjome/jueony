@@ -2755,10 +2755,22 @@ mod tests {
         on_test_desktop("G038TwoNestedLeavesHwpx", |desktop| exercise_g038_story_order(desktop, "hwpx", DocumentFormat::Hwpx, G038Story::NestedPair));
     }
 
-    #[derive(Clone, Copy)]
-    enum G038Story { Header, Footer, Footnote, Endnote, FlatCell, FlatGrid, NestedLeaf, NestedPair }
+    #[test]
+    #[ignore = "requires generated G038 mixed-cell fixtures and a separate isolated Win32 process"]
+    fn g038_native_mixed_direct_and_nested_style_order_hwp() {
+        on_test_desktop("G038MixedCellOrderHwp", |desktop| exercise_g038_story_order(desktop, "hwp", DocumentFormat::Hwp, G038Story::MixedCells));
+    }
 
-    fn g038_grid_cell_references(bytes: &[u8], nested: bool) -> Vec<(u16, u16, u8)> {
+    #[test]
+    #[ignore = "requires generated G038 mixed-cell fixtures and a separate isolated Win32 process"]
+    fn g038_native_mixed_direct_and_nested_style_order_hwpx() {
+        on_test_desktop("G038MixedCellOrderHwpx", |desktop| exercise_g038_story_order(desktop, "hwpx", DocumentFormat::Hwpx, G038Story::MixedCells));
+    }
+
+    #[derive(Clone, Copy)]
+    enum G038Story { Header, Footer, Footnote, Endnote, FlatCell, FlatGrid, NestedLeaf, NestedPair, MixedCells }
+
+    fn g038_grid_cell_references(bytes: &[u8], nested: bool, direct_sibling_style: Option<u8>) -> Vec<(u16, u16, u8)> {
         use std::io::Read;
         let document = rhwp_wrap::open_document(bytes).unwrap();
         let inspection = document.encode(rhwp_wrap::DocumentFormat::Hwpx).unwrap();
@@ -2775,6 +2787,21 @@ mod tests {
                 assert_eq!(address.attribute("rowAddr"), Some("0"));
                 assert_eq!(address.attribute("colAddr"), Some("0"));
                 assert!(host.ancestors().any(|node| node == *outer));
+                if let Some(style) = direct_sibling_style {
+                    let mut siblings = host.parent().unwrap().children()
+                        .filter(|node| node.tag_name().name() == "tc" && *node != host);
+                    let sibling = siblings.next().expect("direct sibling cell");
+                    assert!(siblings.next().is_none());
+                    let address = sibling.children().find(|node| node.tag_name().name() == "cellAddr").unwrap();
+                    assert_eq!(address.attribute("rowAddr"), Some("0"));
+                    assert_eq!(address.attribute("colAddr"), Some("1"));
+                    let list = sibling.children().find(|node| node.tag_name().name() == "subList").unwrap();
+                    let mut paragraphs = list.children().filter(|node| node.tag_name().name() == "p");
+                    let paragraph = paragraphs.next().expect("plain direct sibling paragraph");
+                    assert!(paragraphs.next().is_none());
+                    assert_eq!(paragraph.attribute("styleIDRef").unwrap().parse::<u8>().unwrap(), style);
+                    assert_eq!(paragraph.descendants().find(|node| node.tag_name().name() == "t").and_then(|node| node.text()), Some("이웃셀"));
+                }
                 inner
             }
             _ => panic!("unexpected G038 table structure"),
@@ -2802,12 +2829,14 @@ mod tests {
         windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
         assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut std::ffi::c_void)) }.as_bool());
         let flat_grid = matches!(story, G038Story::FlatGrid);
-        let nested_leaf = matches!(story, G038Story::NestedLeaf | G038Story::NestedPair);
-        let nested_pair = matches!(story, G038Story::NestedPair);
+        let mixed_cells = matches!(story, G038Story::MixedCells);
+        let nested_pair = matches!(story, G038Story::NestedPair) || mixed_cells;
+        let nested_leaf = matches!(story, G038Story::NestedLeaf) || nested_pair;
         let fixture_env = match story {
             G038Story::FlatGrid => "JUEONY_G038_GRID_FIXTURES",
             G038Story::NestedLeaf => "JUEONY_G038_NESTED_FIXTURES",
             G038Story::NestedPair => "JUEONY_G038_TWO_NESTED_LEAVES_FIXTURES",
+            G038Story::MixedCells => "JUEONY_G038_MIXED_CELL_FIXTURES",
             _ => "JUEONY_G038_SYNTHETIC_FIXTURES",
         };
         let dir = PathBuf::from(std::env::var_os(fixture_env).unwrap());
@@ -2820,6 +2849,7 @@ mod tests {
             G038Story::FlatGrid => ("flat-grid-order", "G038 셀 스타일", "G038 첫 스타일", "", None, "셀🙂직접 서식"),
             G038Story::NestedLeaf => ("nested-order", "G038 중첩 셀", "G038 이웃 본문", "", None, "왼쪽"),
             G038Story::NestedPair => ("two-nested-leaves-order", "G038 중첩 셀", "G038 이웃 본문", "", None, "왼쪽"),
+            G038Story::MixedCells => ("mixed-cell-order", "G038 중첩 셀", "G038 이웃 본문", "", None, "왼쪽"),
         };
         let body_text = if nested_leaf { "다음본문" } else { "독립 본문" };
         let source = dir.join(format!("{fixture}.{ext}"));
@@ -2868,7 +2898,7 @@ mod tests {
             assert!(text.contains(story_text), "{text:?}");
             if flat_grid {
                 assert!(text.contains("첫 셀"), "{text:?}");
-                assert_eq!(g038_grid_cell_references(&bytes, false), [(0, 0, body_style), (0, 1, story_style)]);
+                assert_eq!(g038_grid_cell_references(&bytes, false, None), [(0, 0, body_style), (0, 1, story_style)]);
             }
         }
         let project = |bytes: &[u8]| {
@@ -2878,7 +2908,8 @@ mod tests {
             [(0, 0, left), (0, 1, if nested_pair { right } else { 0 }), (1, 0, 0), (1, 1, 0)]
         };
         let nested_projection = nested_leaf.then(|| {
-            assert_eq!(g038_grid_cell_references(&bytes, true), nested_references(story_style, body_style));
+            assert_eq!(g038_grid_cell_references(&bytes, true, mixed_cells.then_some(story_style)),
+                nested_references(story_style, body_style));
             let projection = project(&bytes);
             let [page] = projection.as_slice() else { panic!("expected one page") };
             assert_eq!(page.cells.len(), 6);
@@ -2887,6 +2918,18 @@ mod tests {
             if nested_pair {
                 assert!(page.cells.iter().any(|cell| cell.owner.ancestors.len() == 1
                     && cell.model_cell == 1 && !cell.page_fragment && !cell.text.is_empty()));
+            }
+            if mixed_cells {
+                let leaf = page.cells.iter().find(|cell| cell.owner.ancestors.len() == 1 && cell.model_cell == 0).unwrap();
+                let parent = &leaf.owner.ancestors[0];
+                let mut siblings = page.cells.iter().filter(|cell| {
+                    cell.owner.anchor == leaf.owner.anchor && cell.owner.ancestors.is_empty()
+                        && cell.owner.control == parent.control && cell.model_cell == 1
+                });
+                let sibling = siblings.next().expect("one visible direct sibling");
+                assert!(siblings.next().is_none());
+                assert_eq!((&sibling.rows, &sibling.columns), (&(0..1), &(1..2)));
+                assert!(!sibling.page_fragment && sibling.text.iter().any(|run| run.paragraph == 0));
             }
             projection
         });
@@ -2910,10 +2953,11 @@ mod tests {
             assert_eq!(editor.paragraph(saved, body), Ok(body_text));
             assert_eq!(editor.paragraph(saved, host), Ok(host_text));
             if flat_grid {
-                assert_eq!(g038_grid_cell_references(bytes, false), [(0, 0, adjacent), (0, 1, head)]);
+                assert_eq!(g038_grid_cell_references(bytes, false, None), [(0, 0, adjacent), (0, 1, head)]);
             }
             if let Some(expected) = &nested_projection {
-                assert_eq!(g038_grid_cell_references(bytes, true), nested_references(head, adjacent));
+                assert_eq!(g038_grid_cell_references(bytes, true, mixed_cells.then_some(head)),
+                    nested_references(head, adjacent));
                 assert_eq!(&project(bytes), expected);
             }
             if let Some(header) = header {

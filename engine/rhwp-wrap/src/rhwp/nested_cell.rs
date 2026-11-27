@@ -37,13 +37,26 @@ impl EngineDocument {
         }
         let (anchor, control, outer) = outer.ok_or(STYLE_UNSUPPORTED)?;
         let mut inner = None;
+        let mut sibling = None;
         for index in 0..2 {
             let cell = g038_grid_cell(outer, 1, 2, index)?;
             for (paragraph, host) in cell.paragraphs.iter().enumerate() {
-                if !clean(host) || host.style_id != 0 { return Err(STYLE_UNSUPPORTED); }
+                if !clean(host) { return Err(STYLE_UNSUPPORTED); }
                 match host.controls.as_slice() {
-                    [] => {}
-                    [Control::Table(table)] if inner.is_none() => inner = Some((index, paragraph, table)),
+                    [] if host.style_id == 0 => {}
+                    [] if sibling.is_none() && cell.paragraphs.len() == 1 && !host.text.is_empty()
+                        && sources::supports_cell_paragraph_source(host)
+                        && model.doc_info.styles[usize::from(host.style_id)].style_type == 0 =>
+                    {
+                        let address = NestedCellAddress { anchor, path: vec![
+                            CellPathStep { control, row: 0, column: index as u16, paragraph },
+                        ] };
+                        let (_, path) = resolve_leaf_model(&self.core, &address)?;
+                        sibling = Some((address, path, host.style_id));
+                    }
+                    [Control::Table(table)] if inner.is_none() && host.style_id == 0 => {
+                        inner = Some((index, paragraph, table));
+                    }
                     _ => return Err(STYLE_UNSUPPORTED),
                 }
             }
@@ -71,6 +84,7 @@ impl EngineDocument {
                 targets.push((address, path, leaf.style_id));
             }
         }
+        if sibling.is_some() && targets.len() != 2 { return Err(STYLE_UNSUPPORTED); }
         let (_, path, _) = targets.first().ok_or(STYLE_UNSUPPORTED)?;
         let projection = self.project_table_cells(PageRange(0..1)).map_err(|_| EditDocumentError::EditFailed)?;
         let [page] = projection.as_slice() else { return Err(STYLE_UNSUPPORTED); };
@@ -86,15 +100,20 @@ impl EngineDocument {
                 });
                 let cell = matches.next().ok_or(STYLE_UNSUPPORTED)?;
                 let (row, column) = ((index / columns) as u32, (index % columns) as u32);
+                let styled = if depth == 0 {
+                    sibling.as_ref().is_some_and(|(_, sibling_path, _)| sibling_path[0].1 == index)
+                } else {
+                    targets.iter().any(|(_, leaf_path, _)| leaf_path[1].1 == index)
+                };
                 if matches.next().is_some() || cell.page_fragment || cell.rows != (row..row + 1)
                     || cell.columns != (column..column + 1)
-                    || (depth == 1 && targets.iter().any(|(_, leaf_path, _)| leaf_path[1].1 == index)
-                        && !cell.text.iter().any(|run| run.paragraph == 0))
+                    || (styled && !cell.text.iter().any(|run| run.paragraph == 0))
                 {
                     return Err(STYLE_UNSUPPORTED);
                 }
             }
         }
+        targets.extend(sibling);
         Ok(targets)
     }
 
@@ -461,25 +480,38 @@ mod tests {
 
     #[test]
     fn g038_nested_leaf_order_preservation_probe_hwp() {
-        probe_g038_nested_leaf_order(DocumentFormat::Hwp, false);
+        probe_g038_nested_leaf_order(DocumentFormat::Hwp, G038CellFixture::OneNested);
     }
 
     #[test]
     fn g038_nested_leaf_order_preservation_probe_hwpx() {
-        probe_g038_nested_leaf_order(DocumentFormat::Hwpx, false);
+        probe_g038_nested_leaf_order(DocumentFormat::Hwpx, G038CellFixture::OneNested);
     }
 
     #[test]
     fn g038_two_nested_leaves_style_order_hwp() {
-        probe_g038_nested_leaf_order(DocumentFormat::Hwp, true);
+        probe_g038_nested_leaf_order(DocumentFormat::Hwp, G038CellFixture::TwoNested);
     }
 
     #[test]
     fn g038_two_nested_leaves_style_order_hwpx() {
-        probe_g038_nested_leaf_order(DocumentFormat::Hwpx, true);
+        probe_g038_nested_leaf_order(DocumentFormat::Hwpx, G038CellFixture::TwoNested);
     }
 
-    fn g038_nested_order_fixture(two_leaves: bool) -> (EngineDocument, NestedCellAddress, u8, u8) {
+    #[test]
+    fn g038_mixed_direct_and_nested_style_order_hwp() {
+        probe_g038_nested_leaf_order(DocumentFormat::Hwp, G038CellFixture::Mixed);
+    }
+
+    #[test]
+    fn g038_mixed_direct_and_nested_style_order_hwpx() {
+        probe_g038_nested_leaf_order(DocumentFormat::Hwpx, G038CellFixture::Mixed);
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum G038CellFixture { OneNested, TwoNested, Mixed }
+
+    fn g038_nested_order_fixture(fixture_kind: G038CellFixture) -> (EngineDocument, NestedCellAddress, u8, u8) {
         use ::rhwp::model::paragraph::CharShapeRef;
         // Reuse the saved geometry that already projects parent and child on
         // page zero in nested_caption_uses_its_parent_cell_in_both_formats.
@@ -519,13 +551,19 @@ mod tests {
         let leaf = style_leaf_mut(&mut section.paragraphs[0], &native_path).unwrap();
         leaf.style_id = leaf_style;
         leaf.char_shapes = vec![CharShapeRef { start_pos: 0, char_shape_id: direct }];
-        if two_leaves {
+        if fixture_kind != G038CellFixture::OneNested {
             let mut right_path = native_path.clone();
             right_path[1].1 = 1;
             let right = style_leaf_mut(&mut section.paragraphs[0], &right_path).unwrap();
             assert_eq!(right.text, "오른쪽");
             right.style_id = body_style;
             right.char_shapes = vec![CharShapeRef { start_pos: 0, char_shape_id: u32::from(inherited) }];
+        }
+        if fixture_kind == G038CellFixture::Mixed {
+            let sibling = style_leaf_mut(&mut section.paragraphs[0], &[(control, 1, 0)]).unwrap();
+            assert_eq!(sibling.text, "이웃셀");
+            sibling.style_id = leaf_style;
+            sibling.char_shapes = vec![CharShapeRef { start_pos: 0, char_shape_id: direct }];
         }
         section.paragraphs[1].style_id = body_style;
         section.raw_stream = None;
@@ -538,27 +576,34 @@ mod tests {
     #[test]
     #[ignore = "exports separate G038 depth-one inputs for the isolated HWND checks"]
     fn g038_export_nested_order_fixtures() {
-        export_g038_nested_order_fixtures(false, "JUEONY_G038_NESTED_FIXTURES", "nested-order");
+        export_g038_nested_order_fixtures(G038CellFixture::OneNested, "JUEONY_G038_NESTED_FIXTURES", "nested-order");
     }
 
     #[test]
     #[ignore = "exports separate G038 two-leaf inputs"]
     fn g038_export_two_nested_leaves_order_fixtures() {
-        export_g038_nested_order_fixtures(true, "JUEONY_G038_TWO_NESTED_LEAVES_FIXTURES", "two-nested-leaves-order");
+        export_g038_nested_order_fixtures(G038CellFixture::TwoNested, "JUEONY_G038_TWO_NESTED_LEAVES_FIXTURES", "two-nested-leaves-order");
     }
 
-    fn export_g038_nested_order_fixtures(two_leaves: bool, fixture_env: &str, name: &str) {
+    #[test]
+    #[ignore = "exports separate G038 mixed-owner inputs"]
+    fn g038_export_mixed_direct_and_nested_order_fixtures() {
+        export_g038_nested_order_fixtures(G038CellFixture::Mixed, "JUEONY_G038_MIXED_CELL_FIXTURES", "mixed-cell-order");
+    }
+
+    fn export_g038_nested_order_fixtures(fixture_kind: G038CellFixture, fixture_env: &str, name: &str) {
         use std::io::Write;
         let folder = std::path::PathBuf::from(std::env::var_os(fixture_env).unwrap());
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
-            let (mut seed, address, leaf, body) = g038_nested_order_fixture(two_leaves);
+            let (mut seed, address, leaf, body) = g038_nested_order_fixture(fixture_kind);
             let input = seed.encode(format).unwrap();
             let mut reopened = crate::open_document(&input).unwrap();
             assert_eq!(reopened.move_paragraph_style(leaf, body), Ok(true));
             let section = &mut seed.core.document_mut().sections[0];
             let Control::Table(outer) = &mut section.paragraphs[address.anchor.paragraph].controls[address.path[0].control]
             else { unreachable!() };
-            outer.cells[0].set_cell_protect(true);
+            let protected_index = usize::from(fixture_kind == G038CellFixture::Mixed);
+            outer.cells[protected_index].set_cell_protect(true);
             section.raw_stream = None;
             section.raw_provenance = None;
             let protected = seed.encode(format).unwrap();
@@ -574,7 +619,7 @@ mod tests {
         }
     }
 
-    fn probe_g038_nested_leaf_order(format: DocumentFormat, two_leaves: bool) {
+    fn probe_g038_nested_leaf_order(format: DocumentFormat, fixture_kind: G038CellFixture) {
         use super::super::preservation::{
             copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild,
         };
@@ -582,7 +627,7 @@ mod tests {
             model::raw_provenance::{bytes_digest, record_digest, SectionSeal},
             serializer::{body_text::serialize_section, doc_info::serialize_style},
         };
-        let (canonical, address, leaf_style, body_style) = g038_nested_order_fixture(two_leaves);
+        let (canonical, address, leaf_style, body_style) = g038_nested_order_fixture(fixture_kind);
         let anchor = address.anchor;
         let body = BodyParagraph { paragraph: 1, ..anchor };
         let bytes = canonical.encode(format).unwrap();
@@ -593,7 +638,7 @@ mod tests {
         assert_eq!((leaf.text.as_str(), leaf.style_id), ("왼쪽", leaf_style));
         let mut expected_leaf = leaf.clone();
         expected_leaf.style_id = body_style;
-        let expected_second = two_leaves.then(|| {
+        let expected_second = (fixture_kind != G038CellFixture::OneNested).then(|| {
             let mut right = address.clone();
             right.path[1].column = 1;
             let (leaf, path) = resolve_leaf_model(&original.core, &right).unwrap();
@@ -601,6 +646,17 @@ mod tests {
             let mut expected = leaf.clone();
             expected.style_id = leaf_style;
             (right, path, expected)
+        });
+        let expected_sibling = (fixture_kind == G038CellFixture::Mixed).then(|| {
+            let mut sibling = address.clone();
+            sibling.path.truncate(1);
+            sibling.path[0].column = 1;
+            sibling.path[0].paragraph = 0;
+            let (leaf, path) = resolve_leaf_model(&original.core, &sibling).unwrap();
+            assert_eq!((leaf.text.as_str(), leaf.style_id), ("이웃셀", leaf_style));
+            let mut expected = leaf.clone();
+            expected.style_id = body_style;
+            (sibling, path, expected)
         });
         assert_eq!(original.body_paragraph_style(body), Ok(body_style));
         assert_eq!(body_paragraph(&original.core, body).unwrap().text, "다음본문");
@@ -639,6 +695,15 @@ mod tests {
             assert!(visible.next().is_some());
             assert!(visible.next().is_none());
         }
+        if let Some((_, path, _)) = &expected_sibling {
+            let mut visible = page.cells.iter().filter(|cell| {
+                cell.owner == outer.owner && cell.model_cell == path[0].1
+                    && cell.rows == (0..1) && cell.columns == (1..2)
+                    && !cell.page_fragment && cell.text.iter().any(|run| run.paragraph == 0)
+            });
+            assert!(visible.next().is_some());
+            assert!(visible.next().is_none());
+        }
 
         let mut plan = original.core.document().clone();
         assert!(raw_section_can_rebuild(&plan.sections[0], &copy_section_model(&plan.sections[0])));
@@ -657,6 +722,9 @@ mod tests {
         if let Some((_, path, _)) = &expected_second {
             style_leaf_mut(&mut section.paragraphs[0], path).unwrap().style_id = leaf_style;
         }
+        if let Some((_, path, _)) = &expected_sibling {
+            style_leaf_mut(&mut section.paragraphs[0], path).unwrap().style_id = body_style;
+        }
         section.paragraphs[1].style_id = leaf_style;
         section.raw_stream = None;
         section.raw_provenance = None;
@@ -673,11 +741,19 @@ mod tests {
         let after = edited.encode(format).unwrap();
         let redo = edited.checkpoint().unwrap();
         let reopened = EngineDocument::open(&after).unwrap();
+        let definitions = reopened.paragraph_style_declarations();
+        assert!(definitions.contains(&(body_style, "G038 중첩 셀".into())));
+        assert!(definitions.contains(&(leaf_style, "G038 이웃 본문".into())));
         let (leaf, reopened_path) = resolve_leaf_model(&reopened.core, &address).unwrap();
         assert_eq!(reopened_path, native_path);
         assert_eq!(record_digest(leaf), record_digest(&expected_leaf));
         if let Some((right, path, expected)) = &expected_second {
             let (leaf, reopened_path) = resolve_leaf_model(&reopened.core, right).unwrap();
+            assert_eq!(&reopened_path, path);
+            assert_eq!(record_digest(leaf), record_digest(expected));
+        }
+        if let Some((sibling, path, expected)) = &expected_sibling {
+            let (leaf, reopened_path) = resolve_leaf_model(&reopened.core, sibling).unwrap();
             assert_eq!(&reopened_path, path);
             assert_eq!(record_digest(leaf), record_digest(expected));
         }

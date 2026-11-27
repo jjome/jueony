@@ -9,8 +9,36 @@ use serde_json::{Value, json};
 #[test]
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
 fn native_openai_a030_body_paragraph_format() {
+    on_test_desktop("OpenAiParagraphFormat", |desktop| exercise_paragraph_format(desktop, |_| true));
+}
+
+#[test]
+#[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
+fn native_openai_a030_paragraph_background() {
+    on_test_desktop("OpenAiParagraphBackground", |desktop| {
+        exercise_paragraph_format(desktop, |scenario| scenario.starts_with("background"));
+    });
+}
+
+#[test]
+#[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
+fn native_openai_a030_paragraph_tabs() {
+    on_test_desktop("OpenAiParagraphTabs", |desktop| {
+        exercise_paragraph_format(desktop, |scenario| scenario.starts_with("tabs"));
+    });
+}
+
+#[test]
+#[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
+fn native_openai_a030_paragraph_border() {
+    on_test_desktop("OpenAiParagraphBorder", |desktop| {
+        exercise_paragraph_format(desktop, |scenario| scenario.starts_with("border"));
+    });
+}
+
+fn exercise_paragraph_format(desktop: usize, includes: fn(&str) -> bool) {
     use super::super::window_institution_policy_test::set_institutional_policy_fixture;
-    on_test_desktop("OpenAiParagraphFormat", |desktop| {
+    {
         use windows::Win32::Foundation::HANDLE;
         windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
         assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut std::ffi::c_void)) }.as_bool());
@@ -71,6 +99,7 @@ fn native_openai_a030_body_paragraph_format() {
         let neighbor = Paragraph { index: 1, ..BODY };
         let neighbor_alignment = seed.paragraph_alignment(source, neighbor).unwrap();
         let neighbor_geometry = seed.paragraph_geometry(source, neighbor).unwrap();
+        let old_tabs = seed.paragraph_tabs(source, BODY).unwrap();
         let columns = seed.set_section_columns(source, 0, 2, jueony_editor_native::PageLength(800)).unwrap();
         let column_bytes = [seed.encode_document(columns, DocumentFormat::Hwp).unwrap(),
             seed.encode_document(columns, DocumentFormat::Hwpx).unwrap()];
@@ -88,11 +117,65 @@ fn native_openai_a030_body_paragraph_format() {
         let single_geometry = seed.paragraph_geometry(single, BODY).unwrap();
         let single_alignment = seed.paragraph_alignment(single, BODY).unwrap();
         let single_spacing = seed.body_percent_line_spacing(single, BODY).unwrap();
+        let border_color = [0x12, 0x34, 0x56];
+        let target_fill = [22, 48, 80];
+        let neighbor_fill = [90, 110, 130];
+        // Match the A016/A017 local-menu fixtures: plain body text and an HWPX
+        // reopen before encoding each destination format or adding decoration.
+        let mut decoration_seed = jueony_editor_native::open();
+        let plain = decoration_seed.create_document().unwrap();
+        let plain = decoration_seed.paste_body(plain, at(0), at(0), &format!("{text}\n이웃")).unwrap().version;
+        let plain_bytes = decoration_seed.encode_document(plain, DocumentFormat::Hwpx).unwrap();
+        let plain = decoration_seed.open_document(&plain_bytes).expect("A016 plain HWPX fixture reopen");
+        let plain_tabs = decoration_seed.paragraph_tabs(plain, BODY).unwrap();
+        let plain_neighbor_tabs = decoration_seed.paragraph_tabs(plain, neighbor).unwrap();
+        let plain_body_bytes = [decoration_seed.encode_document(plain, DocumentFormat::Hwp).unwrap(), plain_bytes];
+        let border_fixtures = includes("border").then(|| {
+            let border_source = decoration_seed.set_paragraph_solid_background(plain, BODY, target_fill)
+                .expect("A016 plain border fixture: target background");
+            let border_source = decoration_seed.set_paragraph_solid_background(border_source, neighbor, neighbor_fill)
+                .expect("A016 plain border fixture: neighbor background");
+            let border_bytes = [decoration_seed.encode_document(border_source, DocumentFormat::Hwp).unwrap(),
+                decoration_seed.encode_document(border_source, DocumentFormat::Hwpx).unwrap()];
+            let same_border = decoration_seed.set_paragraph_solid_border(border_source, BODY, border_color)
+                .expect("A016 plain border fixture: pre-existing same-color border");
+            let same_border_bytes = [decoration_seed.encode_document(same_border, DocumentFormat::Hwp).unwrap(),
+                decoration_seed.encode_document(same_border, DocumentFormat::Hwpx).unwrap()];
+            (border_bytes, same_border_bytes)
+        });
+        println!("A016/A017 plain fixtures encoded as HWP and HWPX");
 
         for (index, ext) in ["hwp", "hwpx"].into_iter().enumerate() {
-            for scenario in ["deny-send", "input-cancel", "selection", "decline", "stale-tab", "stale-selection", "stale-source", "forged", "center", "left", "right", "spacing", "space-before", "space-after", "indent", "hanging", "margins", "complex-columns", "invalid-margin", "invalid-negative", "invalid-limit", "invalid-indent", "invalid-extra", "stale-workspace", "lock", "line-min", "line-max", "line-lock", "line-composition", "invalid-line-low", "invalid-line-high", "line-multiple"] {
+            for scenario in ["deny-send", "input-cancel", "selection", "decline", "stale-tab", "stale-selection", "stale-source", "forged", "center", "left", "right", "spacing", "space-before", "space-after", "indent", "hanging", "margins", "complex-columns", "invalid-margin", "invalid-negative", "invalid-limit", "invalid-indent", "invalid-extra", "stale-workspace", "lock", "line-min", "line-max", "line-lock", "line-composition", "invalid-line-low", "invalid-line-high", "line-multiple",
+                "background", "background-decline", "background-deny-send", "background-stale-tab", "background-stale-selection", "background-stale-source",
+                "background-forged-target", "background-forged-color", "background-wrong-slot", "background-invalid-color",
+                "tabs", "tabs-fractional", "tabs-deny-send", "tabs-decline", "tabs-stale-tab", "tabs-stale-selection", "tabs-stale-source",
+                "tabs-forged-position", "tabs-forged-id", "tabs-invalid-position", "tabs-invalid-rule",
+                "tabs-invalid-nan", "tabs-invalid-infinite", "tabs-invalid-negative", "tabs-invalid-rounded-zero",
+                "tabs-mixed-hwp-protected",
+                "border", "border-deny-send", "border-decline", "border-stale-selection",
+                "border-invalid-side", "border-invalid-width", "border-same", "border-forged-target", "border-forged-width",
+            ] {
+                let mixed_hwp_tabs = scenario == "tabs-mixed-hwp-protected";
+                if !includes(scenario) || (mixed_hwp_tabs && ext != "hwp") {
+                    continue;
+                }
+                let background = scenario.starts_with("background");
+                let border = scenario.starts_with("border");
+                let tabs = scenario.starts_with("tabs");
+                let plain_body = background || border || (tabs && !mixed_hwp_tabs);
+                let tabs_before = if mixed_hwp_tabs { &old_tabs } else { &plain_tabs };
+                let tabs_apply = matches!(scenario, "tabs" | "tabs-fractional");
+                let tab_units = if scenario == "tabs-fractional" { 3543 } else { 34016 };
                 let single_case = matches!(scenario, "line-min" | "line-max" | "line-lock" | "line-composition" | "invalid-line-low" | "invalid-line-high");
-                let bytes = if single_case { &single_bytes[index] } else if scenario == "complex-columns" { &column_bytes[index] } else { &regular_bytes[index] };
+                let bytes = match scenario {
+                    "border-same" => &border_fixtures.as_ref().unwrap().1[index],
+                    _ if border => &border_fixtures.as_ref().unwrap().0[index],
+                    _ if plain_body => &plain_body_bytes[index],
+                    _ if single_case => &single_bytes[index],
+                    "complex-columns" => &column_bytes[index],
+                    _ => &regular_bytes[index],
+                };
                 let text = if single_case { &long_text } else { &text };
                 let path = scratch.path().join(format!("{scenario}.{ext}"));
                 std::fs::write(&path, bytes).unwrap();
@@ -109,6 +192,15 @@ fn native_openai_a030_body_paragraph_format() {
                 let version = || state.preview.borrow().text_snapshot().unwrap().version;
                 let layout = || state.preview.borrow().page().unwrap().text.to_vec();
                 let original_layout = layout();
+                if border {
+                    let mut fixture = jueony_editor_native::open();
+                    let reopened = fixture.open_document(bytes).unwrap();
+                    assert_eq!(fixture.paragraph_solid_background(reopened, BODY), Ok(Some(target_fill)));
+                    assert_eq!(fixture.paragraph_solid_background(reopened, neighbor), Ok(Some(neighbor_fill)));
+                }
+                if background || border || tabs {
+                    println!("{ext} {scenario}: fixture reopened, invoking menu 1686");
+                }
                 let invoke = || {
                     let input = match scenario {
                         "input-cancel" => None,
@@ -130,21 +222,48 @@ fn native_openai_a030_body_paragraph_format() {
                         "line-max" | "line-lock" | "line-composition" | "line-multiple" => Some("9 300"),
                         "invalid-line-low" => Some("9 99"),
                         "invalid-line-high" => Some("9 301"),
+                        "background-invalid-color" => Some("10 #12345G"),
+                        _ if background => Some("10 #123456"),
+                        "tabs-fractional" | "tabs-decline" => Some("11 12.5"),
+                        "tabs-invalid-position" => Some("11 1000.004"),
+                        "tabs-invalid-rule" => Some("11 120 오른쪽"),
+                        "tabs-invalid-nan" => Some("11 NaN"),
+                        "tabs-invalid-infinite" => Some("11 inf"),
+                        "tabs-invalid-negative" => Some("11 -12.5"),
+                        "tabs-invalid-rounded-zero" => Some("11 0.001"),
+                        _ if tabs => Some("11 120"),
+                        "border-invalid-side" => Some("12 #123456 left"),
+                        "border-invalid-width" => Some("12 #123456 2"),
+                        _ if border => Some("12 #123456"),
                         _ => Some("2"),
                     };
                     super::super::super::window_tabs_test::answer_single_line_dialog(
                         &window, MenuCommand::ModelBodyParagraphFormat, "본문 문단 서식", input);
                 };
-                if matches!(scenario, "input-cancel" | "selection" | "complex-columns" | "line-multiple") || scenario.starts_with("invalid-") {
+                if matches!(scenario, "input-cancel" | "selection" | "complex-columns" | "line-multiple" | "background-invalid-color")
+                    || scenario.starts_with("invalid-") || scenario.starts_with("tabs-invalid-")
+                    || scenario.starts_with("border-invalid-") || scenario == "border-same"
+                {
                     invoke();
                     assert!(state.model_session.test_worker().is_none());
                     assert_eq!(version(), before);
                     assert_eq!(layout(), original_layout);
+                    if tabs {
+                        assert_eq!(&state.preview.borrow().current_paragraph_tabs().unwrap().2, tabs_before);
+                        assert_eq!(state.preview.borrow_mut().test_read_loop_undo(),
+                            Err(jueony_editor_native::DocumentError::HistoryUnavailable));
+                    }
+                    if border {
+                        let expected = (scenario == "border-same").then_some(border_color);
+                        assert_eq!(state.preview.borrow().paragraph_decoration_target(true).unwrap(), (BODY, expected));
+                        assert_eq!(state.preview.borrow_mut().test_read_loop_undo(),
+                            Err(jueony_editor_native::DocumentError::HistoryUnavailable));
+                    }
                     assert_eq!(&std::fs::read(path).unwrap(), bytes);
                     println!("{ext} {scenario}: verified");
                     continue;
                 }
-                if scenario == "deny-send" {
+                if matches!(scenario, "deny-send" | "background-deny-send" | "tabs-deny-send" | "border-deny-send") {
                     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
                     listener.set_nonblocking(true).unwrap();
                     let port = listener.local_addr().unwrap().port();
@@ -158,24 +277,49 @@ fn native_openai_a030_body_paragraph_format() {
                 let reply = json!({"status":"completed","output":[{
                     "type":"function_call","status":"completed","call_id":"body_paragraph_format",
                     "name":"set_body_paragraph_format",
-                    "arguments":if scenario == "forged" { "{\"slot\":0,\"alignment\":\"right\"}" } else { "{\"slot\":0}" },
+                    "arguments":match scenario {
+                        "forged" => "{\"slot\":0,\"alignment\":\"right\"}",
+                        "background-forged-target" => "{\"slot\":0,\"target\":\"paragraph-2\"}",
+                        "background-forged-color" => "{\"slot\":0,\"color\":\"#BADHEX\"}",
+                        "background-wrong-slot" => "{\"slot\":1}",
+                        "tabs-forged-position" => "{\"slot\":0,\"position\":6000}",
+                        "tabs-forged-id" => "{\"slot\":0,\"tabId\":1}",
+                        "border-forged-target" => "{\"slot\":0,\"target\":\"paragraph-2\"}",
+                        "border-forged-width" => "{\"slot\":0,\"widthMm\":2}",
+                        _ => "{\"slot\":0}",
+                    },
                 }]}).to_string();
                 let (port, wire, server) = openai_server(reply.into_bytes(), false);
                 OPENAI_WIRE.set(Some(port));
                 with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None, invoke);
                 let payload: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
                 server.join().unwrap();
+                if background || border || tabs {
+                    println!("{ext} {scenario}: loopback request received after consent");
+                }
                 assert_eq!(payload["input"], OpenAiResponses::BODY_PARAGRAPH_FORMAT_PROMPT);
                 assert_eq!(payload["tools"][0]["parameters"]["properties"], json!({"slot":{"type":"integer","enum":[0]}}));
                 assert!(!payload.to_string().contains("한🙂"));
+                if background || border {
+                    assert!(!payload.to_string().contains("#123456"));
+                    assert_eq!(payload["tools"][0]["parameters"]["additionalProperties"], false);
+                }
+                if tabs {
+                    let body = payload.to_string();
+                    for local_value in ["120", "12.5", "34016", "3543"] {
+                        assert!(!body.contains(local_value));
+                    }
+                    assert_eq!(payload["tools"][0]["parameters"]["additionalProperties"], false);
+                }
                 wait_for_worker(state);
                 let worker = state.model_session.test_worker().unwrap().id;
-                if scenario == "stale-selection" {
+                if matches!(scenario, "stale-selection" | "background-stale-selection" | "tabs-stale-selection" | "border-stale-selection") {
                     state.preview.borrow_mut().move_horizontal(Left, false);
                 }
-                if scenario == "stale-source" { std::fs::write(&path, b"external change").unwrap(); }
-                let rejected = matches!(scenario, "stale-selection" | "stale-source" | "forged");
-                let approved = single_case || matches!(scenario, "center" | "left" | "right" | "spacing" | "space-before" | "space-after" | "indent" | "hanging" | "margins" | "stale-tab" | "stale-workspace" | "lock");
+                let source_changed = matches!(scenario, "stale-source" | "background-stale-source" | "tabs-stale-source");
+                if source_changed { std::fs::write(&path, b"external change").unwrap(); }
+                let rejected = source_changed || matches!(scenario, "stale-selection" | "forged" | "background-stale-selection" | "background-forged-target" | "background-forged-color" | "background-wrong-slot" | "tabs-stale-selection" | "tabs-forged-position" | "tabs-forged-id" | "border-stale-selection" | "border-forged-target" | "border-forged-width");
+                let approved = mixed_hwp_tabs || tabs_apply || single_case || matches!(scenario, "center" | "left" | "right" | "spacing" | "space-before" | "space-after" | "indent" | "hanging" | "margins" | "stale-tab" | "stale-workspace" | "lock" | "background" | "background-stale-tab" | "tabs-stale-tab" | "border");
                 REVIEW_ACTION.set(Some((approved, Instant::now() + Duration::from_secs(5))));
                 let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
                 assert_ne!(timer, 0);
@@ -195,13 +339,17 @@ fn native_openai_a030_body_paragraph_format() {
                         "margins" => "왼쪽 12pt / 오른쪽 6pt",
                         "line-min" => "줄 간격 100%",
                         "line-max" | "line-lock" | "line-composition" => "줄 간격 300%",
+                        _ if background => "문단 배경 #123456",
+                        _ if border => "문단 실선 테두리 #123456",
+                        "tabs-fractional" | "tabs-decline" => "3543 HWPUNIT · 정렬 0 · 채움 0",
+                        _ if tabs => "34016 HWPUNIT · 정렬 0 · 채움 0",
                         _ => "가운데",
                     }));
                 }
                 let mut message = MSG::default();
                 let queued = unsafe { PeekMessageW(&mut message, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
                 assert_eq!(queued, approved);
-                if scenario == "stale-tab" {
+                if matches!(scenario, "stale-tab" | "background-stale-tab" | "tabs-stale-tab") {
                     assert!(state.create_document_tab(owner, None));
                     let other = version();
                     unsafe { DispatchMessageW(&message); }
@@ -227,6 +375,13 @@ fn native_openai_a030_body_paragraph_format() {
                     }
                     assert_eq!(version(), before);
                     assert_eq!(layout(), original_layout);
+                } else if mixed_hwp_tabs {
+                    assert_eq!(&state.preview.borrow().current_paragraph_tabs().unwrap().2, tabs_before);
+                    unsafe { DispatchMessageW(&message); }
+                    assert_eq!(state.preview.borrow().notice(), Some("이 본문 위치는 제안한 편집을 지원하지 않습니다."));
+                    assert_eq!(version(), before);
+                    assert_eq!(layout(), original_layout);
+                    println!("{ext} {scenario}: public read succeeded, approved apply refused");
                 } else if approved {
                     unsafe { DispatchMessageW(&message); DispatchMessageW(&message); }
                     {
@@ -245,7 +400,29 @@ fn native_openai_a030_body_paragraph_format() {
                         let mut opened = jueony_editor_native::open();
                         let saved = opened.open_file(output).unwrap();
                         assert_eq!(opened.paragraph(saved, BODY), Ok(text.as_str()));
-                        let mut geometry = if single_case { single_geometry } else { initial_geometry };
+                        if background {
+                            assert_eq!(opened.paragraph_solid_background(saved, BODY),
+                                Ok(changed.then_some([0x12, 0x34, 0x56])));
+                            assert_eq!(opened.paragraph_solid_background(saved, neighbor), Ok(None));
+                        }
+                        if tabs {
+                            let mut wanted_tabs = plain_tabs.clone();
+                            wanted_tabs.stops = vec![jueony_editor_native::ParagraphTabStop { position: tab_units, alignment: 0, leader: 0 }];
+                            let expected = if changed { &wanted_tabs } else { &plain_tabs };
+                            assert_eq!(opened.paragraph_tabs(saved, BODY).as_ref(), Ok(expected));
+                            assert_eq!(opened.paragraph_tabs(saved, neighbor).as_ref(), Ok(&plain_neighbor_tabs));
+                        }
+                        if border {
+                            assert_eq!(opened.paragraph_solid_border(saved, BODY), Ok(changed.then_some(border_color)));
+                            assert_eq!(opened.paragraph_solid_border(saved, neighbor), Ok(None));
+                            assert_eq!(opened.paragraph_solid_background(saved, BODY), Ok(Some(target_fill)));
+                            assert_eq!(opened.paragraph_solid_background(saved, neighbor), Ok(Some(neighbor_fill)));
+                        }
+                        let mut baseline = jueony_editor_native::open();
+                        let plain_source = plain_body.then(|| baseline.open_document(bytes).unwrap());
+                        let mut geometry = if let Some(original) = plain_source {
+                            baseline.paragraph_geometry(original, BODY).unwrap()
+                        } else if single_case { single_geometry } else { initial_geometry };
                         if single_case {
                             let percent = if !changed { single_spacing } else if scenario == "line-min" { 100 } else { 300 };
                             assert_eq!(opened.body_percent_line_spacing(saved, BODY), Ok(percent));
@@ -259,8 +436,12 @@ fn native_openai_a030_body_paragraph_format() {
                             println!("{ext} {phase} {percent}%: last caret Y {original_y:.2} -> {saved_y:.2} DIP");
                         } else {
                             assert_eq!(opened.paragraph(saved, neighbor), Ok("이웃"));
-                            assert_eq!(opened.paragraph_geometry(saved, neighbor), Ok(neighbor_geometry));
-                            assert_eq!(opened.paragraph_alignment(saved, neighbor), Ok(neighbor_alignment));
+                            let geometry = plain_source.map_or(Ok(neighbor_geometry),
+                                |original| baseline.paragraph_geometry(original, neighbor));
+                            let alignment = plain_source.map_or(Ok(neighbor_alignment),
+                                |original| baseline.paragraph_alignment(original, neighbor));
+                            assert_eq!(opened.paragraph_geometry(saved, neighbor), geometry);
+                            assert_eq!(opened.paragraph_alignment(saved, neighbor), alignment);
                         }
                         match (changed, scenario) {
                             (true, "spacing") => geometry.spacing_after = 1200,
@@ -284,24 +465,51 @@ fn native_openai_a030_body_paragraph_format() {
                             (true, "left") => ParagraphAlignment::Left,
                             (true, "right") => ParagraphAlignment::Right,
                             _ if single_case => single_alignment,
+                            _ if plain_source.is_some() => baseline.paragraph_alignment(plain_source.unwrap(), BODY).unwrap(),
                             _ => initial_alignment,
                         };
                         assert_eq!(opened.paragraph_geometry(saved, BODY), Ok(geometry));
                         assert_eq!(opened.paragraph_alignment(saved, BODY), Ok(alignment));
                         for (byte, _) in text.char_indices() {
+                            if let Some(original) = plain_source {
+                                assert_eq!(opened.body_character_format_at(saved, at(byte)),
+                                    baseline.body_character_format_at(original, at(byte)));
+                                assert_eq!(opened.body_font_ids_at(saved, at(byte)),
+                                    baseline.body_font_ids_at(original, at(byte)));
+                                assert_eq!(opened.body_underline_at(saved, at(byte)),
+                                    baseline.body_underline_at(original, at(byte)));
+                                continue;
+                            }
                             let selected = target.bytes.contains(&byte);
                             let format = opened.body_character_format_at(saved, at(byte)).unwrap();
                             assert_eq!(format.weight, jueony_editor_native::FontWeight::Regular);
                             assert_eq!(format.slant, if selected { FontSlant::Italic } else { FontSlant::Upright });
                             if selected { assert_eq!(opened.body_font_ids_at(saved, at(byte)), Ok(fonts)); }
                         }
-                        assert_eq!(opened.body_underline_at(saved, at(0)), Ok(BodyUnderline::Single));
+                        if plain_source.is_none() {
+                            assert_eq!(opened.body_underline_at(saved, at(0)), Ok(BodyUnderline::Single));
+                        }
                     }
                     assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(jueony_editor_native::DocumentError::HistoryUnavailable));
                 } else if scenario != "stale-tab" {
                     assert_eq!(version(), before);
                 }
-                if scenario == "stale-source" {
+                if background && scenario != "background" {
+                    assert_eq!(state.preview.borrow().paragraph_decoration_target(false).unwrap(), (BODY, None));
+                    assert_eq!(state.preview.borrow_mut().test_read_loop_undo(),
+                        Err(jueony_editor_native::DocumentError::HistoryUnavailable));
+                }
+                if tabs && !tabs_apply {
+                    assert_eq!(&state.preview.borrow().current_paragraph_tabs().unwrap().2, tabs_before);
+                    assert_eq!(state.preview.borrow_mut().test_read_loop_undo(),
+                        Err(jueony_editor_native::DocumentError::HistoryUnavailable));
+                }
+                if border && scenario != "border" {
+                    assert_eq!(state.preview.borrow().paragraph_decoration_target(true).unwrap(), (BODY, None));
+                    assert_eq!(state.preview.borrow_mut().test_read_loop_undo(),
+                        Err(jueony_editor_native::DocumentError::HistoryUnavailable));
+                }
+                if source_changed {
                     assert_eq!(std::fs::read(path).unwrap(), b"external change");
                 } else {
                     assert_eq!(&std::fs::read(path).unwrap(), bytes);
@@ -311,5 +519,5 @@ fn native_openai_a030_body_paragraph_format() {
         }
         set_institutional_policy_fixture(None);
         FIXTURE.take();
-    });
+    }
 }

@@ -93,13 +93,11 @@ impl ParagraphDecorationReview {
     pub(crate) fn approve(self) -> ApprovedParagraphDecoration {
         ApprovedParagraphDecoration(self)
     }
-}
 
-impl ApprovedParagraphDecoration {
-    pub(crate) fn apply(
-        self, editor: &mut Jueony, version: DocumentVersion, caret: TextPosition, scope: NextStyleScope,
-    ) -> Result<DocumentVersion, AgentEditError> {
-        let Self(review) = self;
+    pub(crate) fn check(
+        &self, editor: &Jueony, version: DocumentVersion, caret: TextPosition, scope: NextStyleScope,
+    ) -> Result<(), AgentEditError> {
+        let review = self;
         if !Arc::ptr_eq(&review.owner, &editor.review_identity()) || version.document != review.version.document {
             return Err(AgentEditError::StaleDocument);
         }
@@ -112,10 +110,22 @@ impl ApprovedParagraphDecoration {
         editor.check_body_format_source(version, caret).map_err(document_error)?;
         let paragraph = caret.paragraph;
         let kind = review.kind;
-        let other = kind.other();
         if kind.read(editor, version, paragraph).map_err(document_error)? != review.before {
             return Err(AgentEditError::ChangedContext);
         }
+        verify_bound_source(editor, version)
+    }
+}
+
+impl ApprovedParagraphDecoration {
+    pub(crate) fn apply(
+        self, editor: &mut Jueony, version: DocumentVersion, caret: TextPosition, scope: NextStyleScope,
+    ) -> Result<DocumentVersion, AgentEditError> {
+        let Self(review) = self;
+        review.check(editor, version, caret, scope)?;
+        let paragraph = caret.paragraph;
+        let kind = review.kind;
+        let other = kind.other();
         let preserved = other.read(editor, version, paragraph).map_err(document_error)?;
         preflight_document(editor, version, review.format, |copy, old| {
             let edited = kind.write(copy, old, paragraph, review.after).map_err(document_error)?;

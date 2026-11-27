@@ -1231,21 +1231,51 @@ impl WindowState {
     }
     pub(super) fn capture_agent_body_paragraph_format(
         &self, hwnd: HWND,
-    ) -> Result<Option<crate::agent_review::body_paragraph_format::BodyParagraphFormatReview>, String> {
+    ) -> Result<Option<crate::model_job::BodyParagraphEdit>, String> {
         use crate::agent_review::body_paragraph_format::ParagraphFormatChoice;
+        use crate::agent_review::paragraph_decoration::ParagraphDecoration;
+        use crate::model_job::BodyParagraphEdit;
         let target = self.capture_formatting_target(hwnd).ok_or("현재 서식 대상을 확인할 수 없습니다.")?;
         let scope = self.next_style_scope()?;
-        let label = "1/2/3 정렬, 4 뒤6pt, 5/6/7 앞/뒤/첫줄 pt, 8 좌우 pt, 9 줄간격 %";
+        let label = "1~9 서식 · 10 #색상 배경 · 11 왼쪽 탭 mm · 12 #색상 4면 실선";
         let input = crate::story_dialog::edit_single_line(hwnd, "본문 문단 서식", label, "")
             .map_err(|error| error.to_string())?;
         let Some(input) = input else { return Ok(None) };
-        let choice = ParagraphFormatChoice::from_input(&input)
-            .ok_or("입력과 범위를 확인하세요. 예: 8 12 6 (좌우 12/6pt), 9 200 (줄 간격 200%, 범위 100~300%)")?;
         let preview = self.preview.borrow();
         if !self.formatting_target_matches(&preview, &target) || scope != self.next_style_scope()? {
             return Err("서식을 열었을 때의 대상이 변경되었습니다.".into());
         }
-        preview.prepare_body_paragraph_format_review(scope, choice).map(Some).map_err(|error| error.to_string())
+        let mut fields = input.split_whitespace();
+        let option = fields.next();
+        if option == Some("11") {
+            let position = fields.next().and_then(crate::page_setup_dialog::parse_mm)
+                .map(|length| length.0)
+                .filter(|units| fields.next().is_none() && super::window_paragraph_tabs::TAB_POSITION_UNITS.contains(units))
+                .ok_or("왼쪽 탭 위치를 0.002~1000.003 mm 범위에서 소수 셋째 자리까지 입력하세요. 예: 11 12.5")?;
+            let (_, _, mut tabs) = preview.current_paragraph_tabs().map_err(|_| "일반 본문 문단의 탭 설정을 읽을 수 없습니다.")?;
+            if tabs.stops.len() > 1 || tabs.stops.iter().any(|stop| stop.alignment != 0 || stop.leader != 0) {
+                return Err("사용자 탭이 없거나 채움 없는 왼쪽 탭 한 개일 때만 변경할 수 있습니다.".into());
+            }
+            tabs.stops = vec![jueony_editor_native::ParagraphTabStop { position, alignment: 0, leader: 0 }];
+            return preview.prepare_paragraph_tabs_review(scope, tabs)
+                .map(BodyParagraphEdit::Tabs).map(Some).map_err(|error| error.to_string());
+        }
+        let decoration = match option {
+            Some("10") => Some(ParagraphDecoration::Background),
+            Some("12") => Some(ParagraphDecoration::Border),
+            _ => None,
+        };
+        if let Some(kind) = decoration {
+            let color = fields.next().and_then(|color| super::parse_solid_background(color).ok().flatten())
+                .filter(|_| fields.next().is_none())
+                .ok_or("배경은 10 #RRGGBB, 4면 실선은 12 #RRGGBB로 입력하세요.")?;
+            return preview.prepare_paragraph_decoration_review(scope, kind, color)
+                .map(BodyParagraphEdit::Decoration).map(Some).map_err(|error| error.to_string());
+        }
+        let choice = ParagraphFormatChoice::from_input(&input)
+            .ok_or("1/2/3 정렬, 4 뒤6pt, 5/6/7 앞/뒤/첫줄 pt, 8 좌우 pt, 9 줄 간격 100~300%를 입력하세요.")?;
+        preview.prepare_body_paragraph_format_review(scope, choice)
+            .map(BodyParagraphEdit::Format).map(Some).map_err(|error| error.to_string())
     }
 
     pub(super) fn review_agent_body_weight(&self, hwnd: HWND, target: crate::agent_review::body_weight::BodyWeightReview) {
@@ -1254,9 +1284,15 @@ impl WindowState {
         });
         self.confirm_staged_agent_review(hwnd, staged);
     }
-    pub(super) fn review_agent_body_paragraph_format(&self, hwnd: HWND, target: crate::agent_review::body_paragraph_format::BodyParagraphFormatReview) {
+    pub(super) fn review_agent_body_paragraph_format(&self, hwnd: HWND, target: crate::model_job::BodyParagraphEdit) {
+        use crate::model_job::BodyParagraphEdit;
         let staged = self.next_style_scope().and_then(|scope| {
-            self.model_session.prepare_body_paragraph_format(&self.preview.borrow(), scope, target)
+            let preview = self.preview.borrow();
+            match target {
+                BodyParagraphEdit::Format(target) => self.model_session.prepare_body_paragraph_format(&preview, scope, target),
+                BodyParagraphEdit::Decoration(target) => self.model_session.prepare_model_paragraph_decoration(&preview, scope, target),
+                BodyParagraphEdit::Tabs(target) => self.model_session.prepare_model_paragraph_tabs(&preview, scope, target),
+            }
         });
         self.confirm_staged_agent_review(hwnd, staged);
     }

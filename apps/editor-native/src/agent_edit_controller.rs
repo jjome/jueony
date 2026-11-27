@@ -412,6 +412,17 @@ impl ModelSession {
         })
     }
 
+    pub(crate) fn prepare_model_paragraph_decoration(
+        &self, preview: &Preview, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+        target: crate::agent_review::paragraph_decoration::ParagraphDecorationReview,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            preview.check_paragraph_decoration_review(scope, &target).map_err(|error| error.to_string())?;
+            let comparison = target.comparison();
+            Ok((PendingDocumentEdit::ParagraphDecoration(target), comparison))
+        })
+    }
+
     pub(crate) fn prepare_apply_style(
         &self, preview: &Preview, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
         target: crate::agent_review::style_apply::ApplyStyleReview,
@@ -525,6 +536,17 @@ impl ModelSession {
     ) -> Result<(usize, AgentReviewText), String> {
         self.stage_internal_review(|| {
             let target = preview.prepare_paragraph_tabs_review(scope, tabs).map_err(|error| error.to_string())?;
+            let comparison = target.comparison();
+            Ok((PendingDocumentEdit::ParagraphTabs(target), comparison))
+        })
+    }
+
+    pub(crate) fn prepare_model_paragraph_tabs(
+        &self, preview: &Preview, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+        target: crate::agent_review::paragraph_tabs::ParagraphTabsReview,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            preview.check_paragraph_tabs_review(scope, &target).map_err(|error| error.to_string())?;
             let comparison = target.comparison();
             Ok((PendingDocumentEdit::ParagraphTabs(target), comparison))
         })

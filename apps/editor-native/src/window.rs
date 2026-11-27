@@ -2900,7 +2900,16 @@ impl WindowState {
             }
         }
         if let Some(OpenAiEditRequest::BodyParagraphFormat(target)) = &openai_edit {
-            if !self.next_style_scope().is_ok_and(|scope| self.preview.borrow().check_body_paragraph_format_review(scope, target).is_ok()) {
+            use crate::model_job::BodyParagraphEdit;
+            let valid = self.next_style_scope().is_ok_and(|scope| {
+                let preview = self.preview.borrow();
+                match target {
+                    BodyParagraphEdit::Format(target) => preview.check_body_paragraph_format_review(scope, target),
+                    BodyParagraphEdit::Decoration(target) => preview.check_paragraph_decoration_review(scope, target),
+                    BodyParagraphEdit::Tabs(target) => preview.check_paragraph_tabs_review(scope, target),
+                }.is_ok()
+            });
+            if !valid {
                 return self.set_notice(hwnd, "확인한 본문 선택이나 문서가 바뀌어 전송하지 않았습니다.");
             }
         }

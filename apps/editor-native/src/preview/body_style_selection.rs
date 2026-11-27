@@ -361,6 +361,14 @@ impl Preview {
         )
     }
 
+    pub(crate) fn check_paragraph_decoration_review(
+        &self, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+        target: &crate::agent_review::paragraph_decoration::ParagraphDecorationReview,
+    ) -> Result<(), crate::agent_review::AgentEditError> {
+        let (version, caret) = self.agent_body_insert_position()?;
+        target.check(&self.editor, version, caret, scope)
+    }
+
     pub(crate) fn apply_paragraph_decoration_review(
         &mut self, target: crate::agent_review::paragraph_decoration::ParagraphDecorationReview,
         scope: crate::agent_review::next_paragraph_style::NextStyleScope,
@@ -379,6 +387,14 @@ impl Preview {
         crate::agent_review::paragraph_tabs::ParagraphTabsReview::prepare(
             &self.editor, version, caret, scope, self.preferred_format(), tabs,
         )
+    }
+
+    pub(crate) fn check_paragraph_tabs_review(
+        &self, scope: crate::agent_review::next_paragraph_style::NextStyleScope,
+        target: &crate::agent_review::paragraph_tabs::ParagraphTabsReview,
+    ) -> Result<(), crate::agent_review::AgentEditError> {
+        let (version, caret) = self.agent_body_insert_position()?;
+        target.check(&self.editor, version, caret, scope)
     }
 
     pub(crate) fn apply_paragraph_tabs_review(

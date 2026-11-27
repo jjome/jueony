@@ -52,6 +52,24 @@ impl ParagraphTabsReview {
     pub(crate) fn approve(self) -> ApprovedParagraphTabs {
         ApprovedParagraphTabs(self)
     }
+    pub(crate) fn check(
+        &self, editor: &Jueony, version: DocumentVersion, caret: TextPosition, scope: NextStyleScope,
+    ) -> Result<(), AgentEditError> {
+        if !Arc::ptr_eq(&self.owner, &editor.review_identity()) || version.document != self.version.document {
+            return Err(AgentEditError::StaleDocument);
+        }
+        if version != self.version {
+            return Err(AgentEditError::StaleRevision);
+        }
+        if scope != self.scope || caret != self.caret {
+            return Err(AgentEditError::ChangedContext);
+        }
+        editor.check_body_format_source(version, caret).map_err(document_error)?;
+        if editor.paragraph_tabs(version, caret.paragraph).map_err(document_error)? != self.before {
+            return Err(AgentEditError::ChangedContext);
+        }
+        verify_bound_source(editor, version)
+    }
 }
 
 impl ApprovedParagraphTabs {
@@ -59,20 +77,8 @@ impl ApprovedParagraphTabs {
         self, editor: &mut Jueony, version: DocumentVersion, caret: TextPosition, scope: NextStyleScope,
     ) -> Result<DocumentVersion, AgentEditError> {
         let Self(review) = self;
-        if !Arc::ptr_eq(&review.owner, &editor.review_identity()) || version.document != review.version.document {
-            return Err(AgentEditError::StaleDocument);
-        }
-        if version != review.version {
-            return Err(AgentEditError::StaleRevision);
-        }
-        if scope != review.scope || caret != review.caret {
-            return Err(AgentEditError::ChangedContext);
-        }
-        editor.check_body_format_source(version, caret).map_err(document_error)?;
+        review.check(editor, version, caret, scope)?;
         let paragraph = caret.paragraph;
-        if editor.paragraph_tabs(version, paragraph).map_err(document_error)? != review.before {
-            return Err(AgentEditError::ChangedContext);
-        }
         preflight_document(editor, version, review.format, |copy, old| {
             copy.set_paragraph_tabs(old, paragraph, review.after.clone()).map_err(document_error)
         }, |copy, edited, path| {

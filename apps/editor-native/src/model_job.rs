@@ -67,7 +67,7 @@ pub(crate) enum ModelOutput {
     OpenAiStyleCreate(crate::agent_review::style_create::CreateStyleReview, crate::agent_review::AgentReviewText),
     OpenAiNextStyle(crate::agent_review::next_paragraph_style::NextStyleReview),
     OpenAiBodyWeight(crate::agent_review::body_weight::BodyWeightReview),
-    OpenAiBodyParagraphFormat(crate::agent_review::body_paragraph_format::BodyParagraphFormatReview),
+    OpenAiBodyParagraphFormat(BodyParagraphEdit),
     OpenAiApplyStyle(crate::agent_review::style_apply::ApplyStyleReview),
     OpenAiBasicListCreate(crate::agent_review::basic_list_create::BasicListCreateReview),
     OpenAiOutline(crate::agent_review::paragraph_outline::OutlineReview),
@@ -86,6 +86,12 @@ pub(crate) enum ModelOutput {
     AnthropicRewrite(Vec<u8>),
     GeminiRewrite(Vec<u8>),
     HyperClovaRewrite(Vec<u8>),
+}
+
+pub(crate) enum BodyParagraphEdit {
+    Format(crate::agent_review::body_paragraph_format::BodyParagraphFormatReview),
+    Decoration(crate::agent_review::paragraph_decoration::ParagraphDecorationReview),
+    Tabs(crate::agent_review::paragraph_tabs::ParagraphTabsReview),
 }
 
 pub(crate) enum OpenAiEditRequest {
@@ -139,7 +145,7 @@ pub(crate) enum OpenAiEditRequest {
     StyleCreate(crate::agent_review::style_create::CreateStyleReview, crate::agent_review::AgentReviewText),
     NextStyle(crate::agent_review::next_paragraph_style::NextStyleReview),
     BodyWeight(crate::agent_review::body_weight::BodyWeightReview),
-    BodyParagraphFormat(crate::agent_review::body_paragraph_format::BodyParagraphFormatReview),
+    BodyParagraphFormat(BodyParagraphEdit),
     ApplyStyle(crate::agent_review::style_apply::ApplyStyleReview),
     BasicListCreate(crate::agent_review::basic_list_create::BasicListCreateReview),
     Outline(crate::agent_review::paragraph_outline::OutlineReview),

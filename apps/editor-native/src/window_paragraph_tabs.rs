@@ -494,6 +494,12 @@ pub(crate) fn format_tabs(tabs: &ParagraphTabs) -> Option<String> {
     Some(fields.join("; "))
 }
 
+pub(super) const TAB_POSITION_UNITS: std::ops::RangeInclusive<u32> = 1..=283465;
+
+fn parse_tab_position(text: &str) -> Option<u32> {
+    text.parse().ok().filter(|position| TAB_POSITION_UNITS.contains(position))
+}
+
 pub(super) fn parse_tabs(text: &str) -> Option<ParagraphTabs> {
     let mut fields = text.split(';').map(str::trim);
     let flag = |field: &str, name: &str| match field.strip_prefix(name)?.trim() {
@@ -505,7 +511,7 @@ pub(super) fn parse_tabs(text: &str) -> Option<ParagraphTabs> {
     let auto_right = flag(fields.next()?, "자동오른쪽:")?;
     let stops = fields.map(|field| {
         let mut parts = field.split(':').map(str::trim);
-        let position = parts.next()?.parse::<u32>().ok().filter(|pos| (1..=283465).contains(pos))?;
+        let position = parse_tab_position(parts.next()?)?;
         let name = parts.next()?;
         let alignment = ALIGNMENTS.iter().position(|&entry| entry == name)? as u8;
         let leader = parts.next()?.parse::<u8>().ok().filter(|&code| code <= 3)?;

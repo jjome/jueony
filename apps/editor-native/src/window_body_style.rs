@@ -2816,8 +2816,20 @@ mod tests {
         on_test_desktop("G038MixedCellOrderHwpx", |desktop| exercise_g038_story_order(desktop, "hwpx", DocumentFormat::Hwpx, G038Story::MixedCells));
     }
 
+    #[test]
+    #[ignore = "requires generated shared-style G038 fixtures and a separate isolated Win32 process"]
+    fn g038_native_shared_nested_leaf_style_order_hwp() {
+        on_test_desktop("G038SharedNestedStyleHwp", |desktop| exercise_g038_story_order(desktop, "hwp", DocumentFormat::Hwp, G038Story::SharedNested));
+    }
+
+    #[test]
+    #[ignore = "requires generated shared-style G038 fixtures and a separate isolated Win32 process"]
+    fn g038_native_shared_nested_leaf_style_order_hwpx() {
+        on_test_desktop("G038SharedNestedStyleHwpx", |desktop| exercise_g038_story_order(desktop, "hwpx", DocumentFormat::Hwpx, G038Story::SharedNested));
+    }
+
     #[derive(Clone, Copy)]
-    enum G038Story { Header, Footer, Footnote, Endnote, FlatCell, FlatGrid, NestedLeaf, NestedPair, MixedCells, Rectangle }
+    enum G038Story { Header, Footer, Footnote, Endnote, FlatCell, FlatGrid, NestedLeaf, NestedPair, SharedNested, MixedCells, Rectangle }
 
     fn g038_grid_cell_references(bytes: &[u8], nested: bool, direct_sibling_style: Option<u8>) -> Vec<(u16, u16, u8)> {
         use std::io::Read;
@@ -2879,13 +2891,15 @@ mod tests {
         assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut std::ffi::c_void)) }.as_bool());
         let flat_grid = matches!(story, G038Story::FlatGrid);
         let mixed_cells = matches!(story, G038Story::MixedCells);
-        let nested_pair = matches!(story, G038Story::NestedPair) || mixed_cells;
+        let shared_nested = matches!(story, G038Story::SharedNested);
+        let nested_pair = matches!(story, G038Story::NestedPair) || mixed_cells || shared_nested;
         let nested_leaf = matches!(story, G038Story::NestedLeaf) || nested_pair;
         let rectangle = matches!(story, G038Story::Rectangle);
         let fixture_env = match story {
             G038Story::FlatGrid => "JUEONY_G038_GRID_FIXTURES",
             G038Story::NestedLeaf => "JUEONY_G038_NESTED_FIXTURES",
             G038Story::NestedPair => "JUEONY_G038_TWO_NESTED_LEAVES_FIXTURES",
+            G038Story::SharedNested => "JUEONY_G038_SHARED_NESTED_STYLE_FIXTURES",
             G038Story::MixedCells => "JUEONY_G038_MIXED_CELL_FIXTURES",
             G038Story::Rectangle => "JUEONY_G038_RECTANGLE_FIXTURES",
             _ => "JUEONY_G038_SYNTHETIC_FIXTURES",
@@ -2900,6 +2914,7 @@ mod tests {
             G038Story::FlatGrid => ("flat-grid-order", "G038 셀 스타일", "G038 첫 스타일", "", None, "셀🙂직접 서식"),
             G038Story::NestedLeaf => ("nested-order", "G038 중첩 셀", "G038 이웃 본문", "", None, "왼쪽"),
             G038Story::NestedPair => ("two-nested-leaves-order", "G038 중첩 셀", "G038 이웃 본문", "", None, "왼쪽"),
+            G038Story::SharedNested => ("shared-nested-style-order", "G038 중첩 셀", "G038 이웃 본문", "", None, "왼쪽"),
             G038Story::MixedCells => ("mixed-cell-order", "G038 중첩 셀", "G038 이웃 본문", "", None, "왼쪽"),
             G038Story::Rectangle => ("rectangle-order", "G038 글상자", "G038 본문", "앞🙂", None, "상자🙂"),
         };
@@ -2972,7 +2987,8 @@ mod tests {
             rhwp_wrap::open_document(bytes).unwrap().project_table_cells(rhwp_wrap::PageRange(0..1)).unwrap()
         };
         let nested_references = |left, right| {
-            [(0, 0, left), (0, 1, if nested_pair { right } else { 0 }), (1, 0, 0), (1, 1, 0)]
+            let right = if shared_nested { left } else if nested_pair { right } else { 0 };
+            [(0, 0, left), (0, 1, right), (1, 0, 0), (1, 1, 0)]
         };
         let nested_projection = nested_leaf.then(|| {
             assert_eq!(g038_grid_cell_references(&bytes, true, mixed_cells.then_some(story_style)),

@@ -70,7 +70,8 @@ impl EngineDocument {
                 return Err(STYLE_UNSUPPORTED);
             }
             if leaf.style_id != 0 {
-                if targets.len() == 2 || targets.iter().any(|(_, _, id)| *id == leaf.style_id)
+                if targets.len() == 2
+                    || (sibling.is_some() && targets.iter().any(|(_, _, id)| *id == leaf.style_id))
                     || leaf.text.is_empty()
                     || model.doc_info.styles[usize::from(leaf.style_id)].style_type != 0
                 {
@@ -499,6 +500,16 @@ mod tests {
     }
 
     #[test]
+    fn g038_shared_nested_leaf_style_order_hwp() {
+        probe_g038_nested_leaf_order(DocumentFormat::Hwp, G038CellFixture::SharedNested);
+    }
+
+    #[test]
+    fn g038_shared_nested_leaf_style_order_hwpx() {
+        probe_g038_nested_leaf_order(DocumentFormat::Hwpx, G038CellFixture::SharedNested);
+    }
+
+    #[test]
     fn g038_mixed_direct_and_nested_style_order_hwp() {
         probe_g038_nested_leaf_order(DocumentFormat::Hwp, G038CellFixture::Mixed);
     }
@@ -509,7 +520,7 @@ mod tests {
     }
 
     #[derive(Clone, Copy, PartialEq, Eq)]
-    enum G038CellFixture { OneNested, TwoNested, Mixed }
+    enum G038CellFixture { OneNested, TwoNested, SharedNested, Mixed }
 
     fn g038_nested_order_fixture(fixture_kind: G038CellFixture) -> (EngineDocument, NestedCellAddress, u8, u8) {
         use ::rhwp::model::paragraph::CharShapeRef;
@@ -556,7 +567,7 @@ mod tests {
             right_path[1].1 = 1;
             let right = style_leaf_mut(&mut section.paragraphs[0], &right_path).unwrap();
             assert_eq!(right.text, "오른쪽");
-            right.style_id = body_style;
+            right.style_id = if fixture_kind == G038CellFixture::SharedNested { leaf_style } else { body_style };
             right.char_shapes = vec![CharShapeRef { start_pos: 0, char_shape_id: u32::from(inherited) }];
         }
         if fixture_kind == G038CellFixture::Mixed {
@@ -583,6 +594,12 @@ mod tests {
     #[ignore = "exports separate G038 two-leaf inputs"]
     fn g038_export_two_nested_leaves_order_fixtures() {
         export_g038_nested_order_fixtures(G038CellFixture::TwoNested, "JUEONY_G038_TWO_NESTED_LEAVES_FIXTURES", "two-nested-leaves-order");
+    }
+
+    #[test]
+    #[ignore = "exports separate G038 shared-style two-leaf inputs"]
+    fn g038_export_shared_nested_leaf_style_order_fixtures() {
+        export_g038_nested_order_fixtures(G038CellFixture::SharedNested, "JUEONY_G038_SHARED_NESTED_STYLE_FIXTURES", "shared-nested-style-order");
     }
 
     #[test]
@@ -621,7 +638,7 @@ mod tests {
 
     fn probe_g038_nested_leaf_order(format: DocumentFormat, fixture_kind: G038CellFixture) {
         use super::super::preservation::{
-            copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild,
+            character_shapes, copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild,
         };
         use ::rhwp::{
             model::raw_provenance::{bytes_digest, record_digest, SectionSeal},
@@ -642,9 +659,12 @@ mod tests {
             let mut right = address.clone();
             right.path[1].column = 1;
             let (leaf, path) = resolve_leaf_model(&original.core, &right).unwrap();
-            assert_eq!((leaf.text.as_str(), leaf.style_id), ("오른쪽", body_style));
+            let shared = fixture_kind == G038CellFixture::SharedNested;
+            let before = if shared { leaf_style } else { body_style };
+            assert_eq!((leaf.text.as_str(), leaf.style_id), ("오른쪽", before));
+            assert_ne!(character_shapes(leaf), character_shapes(&expected_leaf));
             let mut expected = leaf.clone();
-            expected.style_id = leaf_style;
+            expected.style_id = if shared { body_style } else { leaf_style };
             (right, path, expected)
         });
         let expected_sibling = (fixture_kind == G038CellFixture::Mixed).then(|| {
@@ -719,8 +739,8 @@ mod tests {
         plan.doc_info.raw_stream_dirty = true;
         let section = &mut plan.sections[0];
         style_leaf_mut(&mut section.paragraphs[0], &native_path).unwrap().style_id = body_style;
-        if let Some((_, path, _)) = &expected_second {
-            style_leaf_mut(&mut section.paragraphs[0], path).unwrap().style_id = leaf_style;
+        if let Some((_, path, expected)) = &expected_second {
+            style_leaf_mut(&mut section.paragraphs[0], path).unwrap().style_id = expected.style_id;
         }
         if let Some((_, path, _)) = &expected_sibling {
             style_leaf_mut(&mut section.paragraphs[0], path).unwrap().style_id = body_style;

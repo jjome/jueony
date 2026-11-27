@@ -787,6 +787,140 @@ fn n015_two_direct_equations_select_in_click_order_from_one_frame_in_both_format
 }
 
 #[test]
+fn n015_three_direct_owners_have_ordered_hits_with_one_frame_in_both_formats() {
+    on_caption_desktop("n015_three_direct_owners_have_ordered_hits_with_one_frame_in_both_formats", || {
+        use crate::preview::MixedObjectOwner::{Equation, InlinePicture};
+        use jueony_editor_native::view_preferences::{BodyPictureAddress, ViewPreferencesStore, equation_payload_fingerprint};
+        use jueony_editor_native::workspaces::{WorkspaceCommand, WorkspaceStore};
+        let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let mut workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "N015 세 개체 검수" }).unwrap();
+        let workspace = workspaces.state().active_workspace().unwrap();
+        let fixture = rewrite_object_stories_section_from(
+            include_bytes!("../tests/fixtures/equation-inspector.hwpx"),
+            |mut xml| {
+                let marker = "<hp:script>sqrt {3}</hp:script>";
+                assert_eq!(xml.matches(marker).count(), 1);
+                let script = xml.find(marker).unwrap();
+                let start = xml[..script].rfind("<hp:equation ").unwrap();
+                let end = script + xml[script..].find("</hp:equation>").unwrap() + "</hp:equation>".len();
+                xml.replace_range(start..end, "");
+                xml
+            },
+        );
+        let png = |pixel: [u8; 4]| {
+            let mut data = Vec::new();
+            let mut encoder = png::Encoder::new(&mut data, 1, 1);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.write_header().unwrap().write_image_data(&pixel).unwrap();
+            data
+        };
+        let mut editor = jueony_editor_native::open();
+        let seed = editor.open_document(&fixture).unwrap();
+        let at = TextPosition { paragraph: Paragraph { section: 0, index: 2 }, byte: 0 };
+        assert_eq!(editor.paragraph(seed, at.paragraph), Ok(""));
+        let divided = editor.split_paragraph(seed, at).unwrap();
+        let red = [255, 0, 0, 255];
+        let blue = [0, 0, 255, 255];
+        let first = editor.insert_inline_png(divided.version, at, PageLength(4800), PageLength(2800), &png(red)).unwrap();
+        let authored = editor.insert_inline_png(first, divided.caret, PageLength(4800), PageLength(2800), &png(blue)).unwrap();
+        // The probe returns GetPixel's COLORREF (0x00BBGGRR), without alpha.
+        let colorref = |[r, g, b, _]: [u8; 4]| u32::from_le_bytes([r, g, b, 0]);
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let path = scratch.path().join(format!("three-owners.{ext}"));
+            let bytes = editor.encode_document(authored, format).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            let baseline = editor.open_document(&bytes).unwrap();
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            state.enable_document_tabs(hwnd).unwrap();
+            state.load_view_profile(profile.clone());
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+            state.open_document_path(hwnd, path.clone());
+            window.draw_initial_frame().unwrap();
+            let page = state.preview.borrow().page().unwrap().clone();
+            let [equation] = page.equations.as_slice() else { panic!("{ext}: one direct equation") };
+            let [first, second] = page.pictures.as_slice() else { panic!("{ext}: two direct PNGs") };
+            assert_eq!(equation.script, "1 over 2");
+            assert!(first.inline && second.inline);
+            let pictures = [first.owner.unwrap(), second.owner.unwrap()];
+            assert_ne!(pictures[0], pictures[1]);
+            assert!(!pictures.contains(&equation.owner));
+            assert_ne!(first.png, second.png);
+            let bounds = [first.bounds, equation.bounds, second.bounds];
+            for (a, b) in [(bounds[0], bounds[1]), (bounds[0], bounds[2]), (bounds[1], bounds[2])] {
+                assert!(a.x + a.width <= b.x || b.x + b.width <= a.x
+                    || a.y + a.height <= b.y || b.y + b.height <= a.y, "{ext}: disjoint hit bounds");
+            }
+            let points = bounds.map(|bounds| point_for_bounds(&window, bounds).0);
+            let expected = [InlinePicture(pictures[0]), Equation(equation.owner), InlinePicture(pictures[1])];
+            let (scope, version) = {
+                let preview = state.preview.borrow();
+                (state.mixed_restore_frame_scope(&preview).unwrap(), preview.document_version())
+            };
+            let store = ViewPreferencesStore::open_document(&profile.ensure().unwrap(), workspace, &scope.2.path).unwrap();
+            let fingerprint = store.cell_fingerprint_for_content(scope.2.content).unwrap();
+            state.renderer.borrow_mut().sample_window_pixels([points[0], points[2]].map(|point| {
+                (i32::from(point.0 as u16), i32::from((point.0 >> 16) as u16))
+            }).to_vec());
+            window.draw_initial_frame().unwrap();
+            assert_eq!(state.renderer.borrow().sampled_window_pixels(), [red, blue].map(colorref), "{ext}: distinct PNG pixels");
+            {
+                // Both checks read the one receipt just published, with no clicks,
+                // paint or model mutation between the two reads.
+                let preview = state.preview.borrow();
+                assert_eq!(state.mixed_restore_frame_scope(&preview), Some(scope.clone()));
+                assert!(preview.has_painted_equation(equation.owner));
+                assert!(preview.has_painted_inline_pictures(&pictures));
+            }
+            for order in [[0, 1, 2], [2, 1, 0], [1, 0, 2]] {
+                let actual = order.map(|index| {
+                    click(hwnd, points[index]);
+                    window.draw_initial_frame().unwrap();
+                    let preview = state.preview.borrow();
+                    assert_eq!(state.mixed_restore_frame_scope(&preview), Some(scope.clone()));
+                    assert_eq!(preview.document_version(), version);
+                    assert_eq!(preview.page().unwrap().index, page.index);
+                    assert!(!preview.has_ordered_object_selection());
+                    if let Some(item) = preview.selected_equation() {
+                        assert_eq!(
+                            equation_payload_fingerprint(&item.script, item.svg_content.as_deref().unwrap()),
+                            equation_payload_fingerprint(&equation.script, equation.svg_content.as_deref().unwrap()),
+                        );
+                        Equation(item.owner)
+                    } else {
+                        assert_eq!(preview.picture_selection_bounds(), Some(bounds[index]));
+                        let BodyPictureAddress { section, paragraph, control } = preview.capture_picture_view(fingerprint)
+                            .unwrap().restore(fingerprint, &editor, baseline).unwrap();
+                        InlinePicture(jueony_editor_native::BodyObjectAddress {
+                            anchor: Paragraph { section: section as usize, index: paragraph as usize },
+                            control: control as usize,
+                        })
+                    }
+                });
+                assert_eq!(actual, order.map(|index| expected[index]), "{ext}");
+            }
+            state.change_view(hwnd, |_, _, _, _| {});
+            assert!(!state.preview.borrow().has_painted_inline_pictures(&pictures));
+            assert!(!state.preview.borrow().has_painted_equation(equation.owner));
+            assert!(!state.preview.borrow().has_unsaved_changes());
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            let held = scratch.path().join(format!("held.{ext}"));
+            std::fs::rename(&path, &held).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            assert!(state.mixed_restore_frame_scope(&state.preview.borrow()).is_none());
+            assert_eq!(std::fs::read(held).unwrap(), bytes);
+            drop(window);
+            clear_quit();
+        }
+        crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+    });
+}
+
+#[test]
 fn n015_equation_and_inline_picture_independent_owner_proofs_in_both_formats() {
     exercise_n015_equation_picture_owners::<false, false>("n015_equation_and_inline_picture_independent_owner_proofs_in_both_formats");
 }

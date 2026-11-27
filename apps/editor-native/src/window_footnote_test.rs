@@ -874,6 +874,198 @@ fn footnote_view_restart_probe() {
 
 const ENDNOTE_RESTART_ROOT: &str = "JUEONY_N016_SYNTHETIC_ROOT";
 
+const G099_SAVED_HEADER_ROOT: &str = "JUEONY_G099_SAVED_HEADER_ROOT";
+const G099_SAVED_HEADER_PREFIX: &str = "jueony-g099-saved-header-";
+const G099_SAVED_HEADER_PROBE: &str = "window::window_footnote_test::g099_saved_header_restart_probe";
+
+#[test]
+fn g099_direct_header_selection_restarts_after_document_save_in_both_formats() {
+    window_tabs_test::on_worker_desktop(
+        "g099_direct_header_selection_restarts_after_document_save_in_both_formats",
+        || {
+            let root = tempfile::Builder::new().prefix(G099_SAVED_HEADER_PREFIX).tempdir().unwrap();
+            exercise_g099_saved_header(root.path(), false);
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", G099_SAVED_HEADER_PROBE, "--nocapture"])
+                .env(G099_SAVED_HEADER_ROOT, root.path())
+                .output().unwrap();
+            let stdout = String::from_utf8_lossy(&child.stdout);
+            let stderr = String::from_utf8_lossy(&child.stderr);
+            assert!(child.status.success() && stdout.contains("1 passed")
+                && stderr.contains("hwp: stale header selection rejected")
+                && stderr.contains("hwpx: stale header selection rejected")
+                && stderr.contains("hwp: saved header selection restored")
+                && stderr.contains("hwpx: saved header selection restored"), "{stdout} {stderr}");
+        },
+    );
+}
+
+#[test]
+fn g099_saved_header_restart_probe() {
+    if std::env::var_os(G099_SAVED_HEADER_ROOT).is_none() { return; }
+    window_tabs_test::on_worker_desktop(G099_SAVED_HEADER_PROBE, || {
+        let root = PathBuf::from(std::env::var_os(G099_SAVED_HEADER_ROOT).unwrap()).canonicalize().unwrap();
+        assert_eq!(root.parent(), Some(std::env::temp_dir().canonicalize().unwrap().as_path()));
+        assert!(root.file_name().unwrap().to_string_lossy().starts_with(G099_SAVED_HEADER_PREFIX));
+        exercise_g099_saved_header(&root, true);
+    });
+}
+
+fn exercise_g099_saved_header(root: &std::path::Path, restarted: bool) {
+    use jueony_editor_native::{DocumentFormat, open, workspaces::WorkspaceCommand};
+
+    const SAVED_HEADER: &str = "나😀라";
+    let kind = HeaderFooterKind::Header;
+    let menu = MenuCommand::EditHeader;
+    let range = (3, 1);
+    let body_return = FOOTNOTE_SECOND;
+    let body_start = TextPosition { byte: 0, ..body_return };
+
+    crate::profile_directory::MACRO_TEST_PROFILE.set(Some(root.to_owned()));
+    let profile = ProfileDirectory::from_local_app_data(root, ProfileArea::ViewPreferences).unwrap();
+    if !restarted {
+        WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap()
+            .apply(WorkspaceCommand::CreateWorkspace { name: "저장한 머리말 선택" }).unwrap();
+    }
+    let window = Window::create().unwrap();
+    let (state, hwnd) = (&window.state, window.hwnd);
+    state.enable_document_tabs(hwnd).unwrap();
+    state.load_view_profile(profile.clone());
+    unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
+
+    let mut reader = open();
+    let mut restore = Vec::new();
+    for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let original_path = root.join(format!("original.{ext}"));
+        let path = root.join(format!("saved.{ext}"));
+        if !restarted {
+            let original = g099_story_fixture(format);
+            std::fs::write(&original_path, &original).unwrap();
+            std::fs::write(&path, &original).unwrap();
+        }
+        let original = std::fs::read(&original_path).unwrap();
+        let original_version = reader.open_document(&original).unwrap();
+        let original_owner = reader.page_header_footer(original_version, 0, kind).unwrap().unwrap();
+        assert_eq!(reader.header_footer_text(original_version, original_owner).unwrap(), G099_TEXT);
+
+        let open_copy = || {
+            state.open_document_path(hwnd, path.clone());
+            unsafe {
+                let _ = SetActiveWindow(hwnd);
+                let _ = SetFocus(Some(hwnd));
+            }
+        };
+        let header = || state.preview.borrow().header_footer_for_edit(kind).unwrap().unwrap();
+        let close_tab = || unsafe {
+            SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::CloseTab as usize)), None);
+        };
+        open_copy();
+        if !restarted {
+            let (_, owner, text) = header();
+            assert_eq!((owner, text.as_str()), (original_owner, G099_TEXT));
+            assert_eq!(exercise_story_modal_selection(&window, menu, Some((1, 3)), true), (1, 3));
+            let _ = state.restored_story_selection(original_owner).expect("selection for original bytes");
+
+            let observed = drive_edited_story_selection(&window, SAVED_HEADER, (0, 0), || {
+                unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(menu as usize)), None); }
+            });
+            assert_eq!(observed, (0, 0));
+            assert!(state.preview.borrow().has_unsaved_changes());
+            assert_eq!(std::fs::read(&path).unwrap(), original);
+            assert!(state.save_file(hwnd, false));
+            assert!(state.restored_story_selection(original_owner).is_none());
+        }
+
+        let saved = std::fs::read(&path).unwrap();
+        assert_ne!(saved, original);
+        let saved_version = reader.open_document(&saved).unwrap();
+        let saved_owner = reader.page_header_footer(saved_version, 0, kind).unwrap().unwrap();
+        assert_eq!(saved_owner, original_owner);
+        assert_eq!(reader.header_footer_text(saved_version, saved_owner).unwrap(), SAVED_HEADER);
+        assert_eq!(reader.header_footer_bold(saved_version, saved_owner), Ok(false));
+        for paragraph in [Paragraph { index: 0, ..body_return.paragraph }, body_return.paragraph] {
+            assert_eq!(reader.paragraph(saved_version, paragraph), reader.paragraph(original_version, paragraph));
+        }
+        let (_, owner, text) = header();
+        assert_eq!((owner, text.as_str()), (saved_owner, SAVED_HEADER));
+        assert!(!state.preview.borrow().has_unsaved_changes());
+
+        if restarted {
+            state.preview.borrow_mut().return_from_story(body_start);
+            assert_eq!(exercise_story_modal_selection(&window, menu, None, false), range);
+        } else {
+            state.preview.borrow_mut().return_from_story(body_return);
+            NOTE_EXACT_REVERSE.set(true);
+            assert_eq!(exercise_story_modal_selection(&window, menu, Some(range), true), range);
+            assert!(!NOTE_EXACT_REVERSE.replace(false));
+        }
+        let selection = state.restored_story_selection(saved_owner).expect("selection for saved bytes");
+        assert_eq!((selection.owner, selection.anchor, selection.focus, selection.body_return),
+            (saved_owner, "나😀".len(), "나".len(), body_return));
+        assert_eq!(state.preview.borrow().body_insertion().unwrap().1, body_return);
+        assert_eq!(std::fs::read(&path).unwrap(), saved);
+        close_tab();
+
+        if restarted {
+            let bold_version = reader.bold_header_footer(saved_version, saved_owner).unwrap();
+            let changed = reader.encode_document(bold_version, format).unwrap();
+            assert_ne!(changed, saved);
+            std::fs::write(&path, &changed).unwrap();
+            let reopened = reader.open_document(&std::fs::read(&path).unwrap()).unwrap();
+            let reopened_owner = reader.page_header_footer(reopened, 0, kind).unwrap().unwrap();
+            assert_eq!(reopened_owner, saved_owner);
+            assert_eq!(reader.header_footer_text(reopened, reopened_owner).unwrap(), SAVED_HEADER);
+            assert_eq!(reader.header_footer_bold(reopened, reopened_owner), Ok(true));
+            open_copy();
+            let (_, owner, text) = header();
+            assert_eq!((owner, text.as_str()), (saved_owner, SAVED_HEADER));
+            state.preview.borrow_mut().return_from_story(body_start);
+            assert!(state.restored_story_selection(saved_owner).is_none());
+            assert_eq!(exercise_story_modal_selection(&window, menu, None, false), (0, 0));
+            assert_eq!(state.preview.borrow().body_insertion().unwrap().1, body_start);
+            assert_eq!(std::fs::read(&path).unwrap(), changed);
+            close_tab();
+            eprintln!("{ext}: stale header selection rejected");
+            restore.push((path.clone(), saved, selection));
+        }
+        assert_eq!(std::fs::read(&original_path).unwrap(), original);
+    }
+    if restarted {
+        // Tear down the first window without posting WM_QUIT on this test thread.
+        drop(window);
+        assert!(!unsafe { IsWindow(Some(hwnd)).as_bool() });
+        let fresh = Window::create().unwrap();
+        let (state, hwnd) = (&fresh.state, fresh.hwnd);
+        state.enable_document_tabs(hwnd).unwrap();
+        state.load_view_profile(profile);
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
+        for (path, saved, selection) in restore {
+            std::fs::write(&path, &saved).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            unsafe {
+                let _ = SetActiveWindow(hwnd);
+                let _ = SetFocus(Some(hwnd));
+            }
+            let (_, owner, text) = state.preview.borrow().header_footer_for_edit(kind).unwrap().unwrap();
+            assert_eq!((owner, text.as_str()), (selection.owner, SAVED_HEADER));
+            state.preview.borrow_mut().return_from_story(body_start);
+            assert_eq!(state.restored_story_selection(owner), Some(selection));
+            assert_eq!(exercise_story_modal_selection(&fresh, menu, None, false), range);
+            assert_eq!(state.preview.borrow().body_insertion().unwrap().1, body_return);
+            assert!(!state.preview.borrow().has_unsaved_changes());
+            assert_eq!(std::fs::read(&path).unwrap(), saved);
+            unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::CloseTab as usize)), None); }
+            eprintln!("{}: saved header selection restored", path.extension().unwrap().to_string_lossy());
+        }
+        unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
+        assert!(!unsafe { IsWindow(Some(hwnd)).as_bool() });
+    } else {
+        unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
+        assert!(!unsafe { IsWindow(Some(hwnd)).as_bool() });
+    }
+    crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+}
+
 const G099_ROOT: &str = "JUEONY_G099_STORY_BOUNDARY_ROOT";
 const G099_PREFIX: &str = "jueony-g099-story-";
 const G099_PROBE: &str = "window::window_footnote_test::g099_story_boundary_restart_probe";

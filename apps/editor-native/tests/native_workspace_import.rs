@@ -225,13 +225,32 @@ fn mixed_legacy_imports_preserve_workspace_and_document_selection_after_restart(
     let settings = br#"{"format":"jueony-startup-view","version":1,"view":{"mode":"actual_size"}}"#;
     let settings_file = root.join("settings.json");
     fs::write(&settings_file, settings).unwrap();
-    views.import_startup_view(&views.load().unwrap(), &fs::read(&settings_file).unwrap()).unwrap();
+    let previous_startup_view = views.load().unwrap();
+    let current_startup_view = views
+        .import_startup_view(&previous_startup_view, &fs::read(&settings_file).unwrap())
+        .unwrap();
     let saved = |module| {
         let mut entries = fs::read_dir(root.join(module)).unwrap().map(|entry| entry.unwrap().path()).collect::<Vec<_>>();
         entries.sort();
         entries.into_iter().map(|path| fs::read(path).unwrap()).collect::<Vec<_>>()
     };
     let before = (saved("workspaces"), saved("macros"), saved("views"));
+    let stale_settings = br#"{"format":"jueony-startup-view","version":1,"view":{"mode":"fit_page"}}"#;
+    assert!(matches!(
+        views.import_startup_view(&previous_startup_view, stale_settings),
+        Err(ViewPreferencesError::Conflict)
+    ));
+    let foreign_settings = br#"{"format":"jueony-other-view","version":1,"view":{"mode":"fit_page"}}"#;
+    assert!(matches!(
+        views.import_startup_view(&current_startup_view, foreign_settings),
+        Err(ViewPreferencesError::CorruptSnapshot)
+    ));
+    let future_settings = br#"{"format":"jueony-startup-view","version":2,"view":{"mode":"fit_page"}}"#;
+    assert!(matches!(
+        views.import_startup_view(&current_startup_view, future_settings),
+        Err(ViewPreferencesError::UnsupportedSchema(2))
+    ));
+    assert_eq!((saved("workspaces"), saved("macros"), saved("views")), before);
     // A WebView database can contain open documents; the v1 workspace export cannot.
     let tab_export = root.join("workspace-with-tabs.json");
     fs::write(&tab_export, EXPORT).unwrap();
@@ -257,6 +276,10 @@ fn mixed_legacy_imports_preserve_workspace_and_document_selection_after_restart(
 
     let future_workspace = root.join("workspace-future.json");
     fs::write(&future_workspace, EXPORT.replace("\"exportVersion\":1", "\"exportVersion\":2")).unwrap();
+    assert!(matches!(
+        WorkspaceStore::preview_legacy_profile(&future_workspace),
+        Err(WorkspaceStoreError::UnsupportedLegacyExportVersion(2))
+    ));
     assert!(!preview(&future_workspace).status.success());
     assert!(!import(&workspace_file, &root.join("workspaces"), review["sha256"].as_str().unwrap()).status.success());
     let mut future = macro_v1;
@@ -264,9 +287,6 @@ fn mixed_legacy_imports_preserve_workspace_and_document_selection_after_restart(
     let future_macro = root.join("macro-future.json");
     fs::write(&future_macro, serde_json::to_vec(&future).unwrap()).unwrap();
     assert!(matches!(MacroStore::preview_definition_export(&future_macro, a.id()), Err(MacroStoreError::UnsupportedSchema(99))));
-    assert!(matches!(views.import_startup_view(&views.load().unwrap(),
-        br#"{"format":"jueony-startup-view","version":2,"view":{"mode":"fit_page"}}"#),
-        Err(ViewPreferencesError::UnsupportedSchema(2))));
     let mut unexpected: Value = serde_json::from_str(EXPORT).unwrap();
     unexpected["state"]["credentials"] = serde_json::json!("synthetic-not-a-key");
     let unexpected_file = root.join("workspace-extra.json");

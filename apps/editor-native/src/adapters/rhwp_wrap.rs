@@ -308,6 +308,22 @@ fn engine_table_delimiter(delimiter: crate::TableDelimiter) -> rhwp_wrap::TableD
     }
 }
 
+fn engine_table_page_break(mode: crate::TablePageBreak) -> rhwp_wrap::TablePageBreak {
+    match mode {
+        crate::TablePageBreak::None => rhwp_wrap::TablePageBreak::None,
+        crate::TablePageBreak::Cell => rhwp_wrap::TablePageBreak::Cell,
+        crate::TablePageBreak::Row => rhwp_wrap::TablePageBreak::Row,
+    }
+}
+
+fn app_table_page_break(mode: rhwp_wrap::TablePageBreak) -> crate::TablePageBreak {
+    match mode {
+        rhwp_wrap::TablePageBreak::None => crate::TablePageBreak::None,
+        rhwp_wrap::TablePageBreak::Cell => crate::TablePageBreak::Cell,
+        rhwp_wrap::TablePageBreak::Row => crate::TablePageBreak::Row,
+    }
+}
+
 pub(crate) fn engine_table(table: TableAddress) -> rhwp_wrap::TableAddress {
     rhwp_wrap::TableAddress { anchor: body_paragraph(table.anchor), control: table.control }
 }
@@ -1178,15 +1194,25 @@ impl DocumentEngine for RhwpWrap {
     }
 
     fn table_pagination(&self, document: &Document, table: TableAddress) -> Result<crate::TablePagination, DocumentError> {
-        document.table_pagination(engine_table(table)).map_err(table_structure_error)
+        document.table_pagination(engine_table(table))
+            .map(|options| crate::TablePagination {
+                page_break: app_table_page_break(options.page_break),
+                header_rows: options.header_rows,
+                repeat_header: options.repeat_header,
+            })
+            .map_err(table_structure_error)
     }
 
     fn set_table_pagination(&self, document: &mut Document, table: TableAddress, options: crate::TablePagination) -> Result<(), DocumentError> {
-        document.set_table_pagination(engine_table(table), options).map_err(table_structure_error)
+        document.set_table_pagination(engine_table(table), rhwp_wrap::TablePagination {
+            page_break: engine_table_page_break(options.page_break),
+            header_rows: options.header_rows,
+            repeat_header: options.repeat_header,
+        }).map_err(table_structure_error)
     }
 
     fn set_table_page_break(&self, document: &mut Document, table: TableAddress, page_break: crate::TablePageBreak) -> Result<(), DocumentError> {
-        document.set_table_page_break(engine_table(table), page_break).map_err(table_structure_error)
+        document.set_table_page_break(engine_table(table), engine_table_page_break(page_break)).map_err(table_structure_error)
     }
 
     fn can_edit_table_span(&self, document: &Document, table: TableAddress, edit: crate::model::TableSpanEdit) -> bool {

@@ -33,6 +33,21 @@ pub struct CellPadding {
     pub custom: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TablePageBreak {
+    None,
+    Cell,
+    Row,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TablePagination {
+    pub page_break: TablePageBreak,
+    /// Count of contiguous heading rows, starting at the top of the table.
+    pub header_rows: u16,
+    pub repeat_header: bool,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(deny_unknown_fields))]
 pub(crate) struct MasterLineStyle {

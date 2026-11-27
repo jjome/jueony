@@ -75,11 +75,12 @@ pub(crate) fn comparison_text(comparison: &DocumentComparison) -> (String, Strin
     if let Some(table) = comparison.flat_table() {
         append_flat_table(&mut before, &mut after, table);
     }
-    if let Some((old, new)) = comparison.first_page_top_margin_change() {
-        append_format_rows(&mut before, &mut after, "\n\n1구역 1쪽 · 위 여백 변경\n",
-            "\n위 여백 변경은 표시 한도를 넘었습니다.",
-            std::iter::once((format!("{}\n", page_margin_label(old)), format!("{}\n", page_margin_label(new)))));
-    }
+    append_format_rows(&mut before, &mut after, "\n\n1구역 1쪽 · 쪽 여백 변경\n",
+        "\n쪽 여백 변경은 표시 한도를 넘었습니다.", comparison.first_page_margin_changes().iter().map(|change| {
+            let side = page_margin_side_label(change.side);
+            (format!("{side} · {}\n", page_margin_label(change.before)),
+                format!("{side} · {}\n", page_margin_label(change.after)))
+        }));
     append_paragraph_alignment(&mut before, &mut after, comparison.paragraph_alignment_changes());
     append_format_rows(&mut before, &mut after, "\n\n본문 굵기 변경\n", "\n이후 굵기 변경은 표시 한도를 넘었습니다.",
         comparison.paragraph_weight_changes().iter().enumerate().map(|(index, change)| {
@@ -94,6 +95,16 @@ pub(crate) fn comparison_text(comparison: &DocumentComparison) -> (String, Strin
 
 pub(crate) fn page_margin_label(length: jueony_editor_native::PageLength) -> String {
     format!("{:.3} mm", f64::from(length.0) * 25.4 / 7200.0)
+}
+
+pub(crate) fn page_margin_side_label(side: jueony_editor_native::document_compare::PageMarginSide) -> &'static str {
+    use jueony_editor_native::document_compare::PageMarginSide;
+    match side {
+        PageMarginSide::Top => "위 여백",
+        PageMarginSide::Bottom => "아래 여백",
+        PageMarginSide::Left => "왼쪽 여백",
+        PageMarginSide::Right => "오른쪽 여백",
+    }
 }
 
 pub(crate) fn alignment_label(alignment: ParagraphAlignment) -> &'static str {

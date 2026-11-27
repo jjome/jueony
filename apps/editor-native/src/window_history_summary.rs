@@ -323,13 +323,16 @@ fn representative(
         has_table_format_change = !row_heights.is_empty() || !column_widths.is_empty()
             || !cell_alignments.is_empty() || !cell_vertical_alignments.is_empty() || page_break.is_some();
     }
-    let top_margin = report.first_page_top_margin_change();
-    if let Some((old, new)) = top_margin {
-        use crate::comparison_text::page_margin_label;
-        let _ = writeln!(text, "\n위 여백 변경 · 1구역 1쪽\n기준 {} · 비교 {}",
-            page_margin_label(old), page_margin_label(new));
+    let margins = report.first_page_margin_changes();
+    if !margins.is_empty() {
+        use crate::comparison_text::{page_margin_label, page_margin_side_label};
+        let _ = writeln!(text, "\n쪽 여백 변경 · 1구역 1쪽");
+        for change in margins {
+            let _ = writeln!(text, "{} · 기준 {} · 비교 {}", page_margin_side_label(change.side),
+                page_margin_label(change.before), page_margin_label(change.after));
+        }
     }
-    if !has_table_format_change && top_margin.is_none() && targets == [None; 2]
+    if !has_table_format_change && margins.is_empty() && targets == [None; 2]
         && report.hunks().iter().all(|hunk| hunk.kind == ParagraphChangeKind::Equal)
     {
         let _ = writeln!(text, "\n표시할 변경이 없습니다.");
@@ -347,8 +350,58 @@ mod tests {
         document_compare::{ComparedColumnWidth, compare_documents_with_flat_table}};
 
     #[test]
+    fn saved_first_page_reports_each_changed_margin_without_a_text_jump() {
+        use jueony_editor_native::{PageOrientation, ReplaceText, TextRange,
+            document_compare::{PageMarginChange, PageMarginSide}};
+
+        let paragraph = Paragraph { section: 0, index: 0 };
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut seed = open();
+            let blank = seed.create_document().unwrap();
+            let body = seed.replace_text(ReplaceText {
+                version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "같은 본문",
+            }).unwrap();
+            let mut setup = seed.section_page_setup(body, 0).unwrap();
+            setup.margins.top = PageLength(5400);
+            setup.margins.left = PageLength(7200);
+            let before = seed.set_section_page_setup(body, 0, setup).unwrap();
+            let original = seed.encode_document(before, format).unwrap();
+            setup.margins.top = PageLength(6000);
+            setup.margins.left = PageLength(8000);
+            let after = seed.set_section_page_setup(before, 0, setup).unwrap();
+            let revised = seed.encode_document(after, format).unwrap();
+            setup.orientation = match setup.orientation {
+                PageOrientation::Portrait => PageOrientation::Landscape,
+                PageOrientation::Landscape => PageOrientation::Portrait,
+            };
+            let mixed = seed.set_section_page_setup(after, 0, setup).unwrap();
+            let mixed = seed.encode_document(mixed, format).unwrap();
+            let mut editor = open();
+            let left = editor.open_document(&original).unwrap();
+            let right = editor.open_document(&revised).unwrap();
+            let other = editor.open_document(&mixed).unwrap();
+            let report = compare_documents_with_flat_table(&editor, left, &editor, right).unwrap();
+            assert_eq!(report.first_page_margin_changes(), &[
+                PageMarginChange { side: PageMarginSide::Top, before: PageLength(5400), after: PageLength(6000) },
+                PageMarginChange { side: PageMarginSide::Left, before: PageLength(7200), after: PageLength(8000) },
+            ]);
+            let (before_text, after_text) = crate::comparison_text::comparison_text(&report);
+            assert!(before_text.contains("위 여백 · 19.050 mm") && before_text.contains("왼쪽 여백 · 25.400 mm"));
+            assert!(after_text.contains("위 여백 · 21.167 mm") && after_text.contains("왼쪽 여백 · 28.222 mm"));
+            let (summary, targets) = representative(&report, ["현재 문서", "결재 제출본"], true);
+            assert!(summary.contains("위 여백 · 기준 19.050 mm · 비교 21.167 mm"));
+            assert!(summary.contains("왼쪽 여백 · 기준 25.400 mm · 비교 28.222 mm"));
+            assert!(!summary.contains("아래 여백") && !summary.contains("오른쪽 여백"));
+            assert_eq!(targets, [None; 2]);
+            assert!(crate::comparison_text::comparison_targets(&report).is_empty());
+            let ambiguous = compare_documents_with_flat_table(&editor, left, &editor, other).unwrap();
+            assert!(ambiguous.first_page_margin_changes().is_empty());
+        }
+    }
+
+    #[test]
     fn saved_first_page_top_margin_has_no_text_jump_in_both_formats() {
-        use jueony_editor_native::{ReplaceText, TextRange};
+        use jueony_editor_native::{ReplaceText, TextRange, document_compare::{PageMarginChange, PageMarginSide}};
 
         let scratch = tempfile::tempdir().unwrap();
         let paragraph = Paragraph { section: 0, index: 0 };
@@ -380,10 +433,12 @@ mod tests {
             let left = before.open_file(before_path.clone()).unwrap();
             let right = after.open_file(after_path.clone()).unwrap();
             let report = compare_documents_with_flat_table(&before, left, &after, right).unwrap();
-            assert_eq!(report.first_page_top_margin_change(), Some((PageLength(5400), PageLength(6000))));
+            assert_eq!(report.first_page_margin_changes(), &[PageMarginChange {
+                side: PageMarginSide::Top, before: PageLength(5400), after: PageLength(6000),
+            }]);
             let (left_text, right_text) = crate::comparison_text::comparison_text(&report);
-            assert!(left_text.contains("1구역 1쪽 · 위 여백 변경\n19.050 mm"));
-            assert!(right_text.contains("1구역 1쪽 · 위 여백 변경\n21.167 mm"));
+            assert!(left_text.contains("1구역 1쪽 · 쪽 여백 변경\n위 여백 · 19.050 mm"));
+            assert!(right_text.contains("1구역 1쪽 · 쪽 여백 변경\n위 여백 · 21.167 mm"));
             let (summary, targets) = representative(&report, ["결재 제출본", "비교 저장본"], false);
             assert!(summary.contains("결재 제출본") && summary.contains("기준 19.050 mm · 비교 21.167 mm"));
             assert!(!summary.contains("표시할 변경이 없습니다"));
@@ -392,7 +447,7 @@ mod tests {
 
             let other = after.open_document(&different_bytes).unwrap();
             let report = compare_documents_with_flat_table(&before, left, &after, other).unwrap();
-            assert!(report.first_page_top_margin_change().is_none());
+            assert!(report.first_page_margin_changes().is_empty());
             assert_eq!(crate::comparison_text::comparison_targets(&report).len(), 1);
             assert_eq!(std::fs::read(before_path).unwrap(), before_bytes);
             assert_eq!(std::fs::read(after_path).unwrap(), after_bytes);

@@ -332,6 +332,141 @@ struct Drive {
 
 thread_local! { static DRIVE: RefCell<Option<Drive>> = const { RefCell::new(None) }; }
 
+#[test]
+fn n029_named_history_jumps_past_saved_only_paragraph_and_rejects_stale_targets() {
+    use jueony_editor_native::DocumentSourceLocation;
+    use windows::Win32::UI::WindowsAndMessaging::{SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetWindowPos};
+
+    on_worker_desktop("n029_named_history_jumps_past_saved_only_paragraph_and_rejects_stale_targets", || {
+        const LABEL: &str = "결재 제출본";
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_path_buf()));
+        let profile = ProfileDirectory::for_current_user(ProfileArea::ViewPreferences).unwrap();
+        let directory = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+        let mut store = WorkspaceStore::open(&directory).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) = store.apply(
+            WorkspaceCommand::CreateWorkspace { name: "문단 비교 업무" },
+        ).unwrap() else { panic!("workspace") };
+        let root = scratch.path().join("work");
+        fs::create_dir(&root).unwrap();
+        store.set_work_root(workspace, Some(&root)).unwrap();
+        store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+        let window = Window::create().unwrap();
+        let (hwnd, state) = (window.hwnd, &window.state);
+        state.load_view_profile(profile);
+        state.enable_document_tabs(hwnd).unwrap();
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        unsafe { SetWindowPos(hwnd, None, 0, 0, 1400, 900, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER) }.unwrap();
+        state.toggle_workspace_pane(hwnd);
+        let history_button = unsafe { GetDlgItem(Some(hwnd), 1706) }.unwrap();
+        assert!(unsafe { IsWindowVisible(history_button) }.as_bool());
+        let snapshot = || {
+            let preview = state.preview.borrow();
+            let text = preview.text_snapshot().unwrap();
+            (state.active_document_tab(), text.version, text.paragraph, text.caret, text.text.to_owned())
+        };
+        let compare = |count| {
+            DRIVE.replace(Some(Drive {
+                steps: [Step::BudgetCurrent(LABEL.into(), count), Step::CurrentResult(LABEL)].into(),
+                deadline: Instant::now() + Duration::from_secs(12), verified: true,
+            }));
+            let timer = unsafe { SetTimer(Some(hwnd), 0x433, 20, Some(drive)) };
+            assert_ne!(timer, 0);
+            unsafe { SendMessageW(history_button, BM_CLICK, None, None) };
+            unsafe { KillTimer(Some(hwnd), timer) }.unwrap();
+            let completed = DRIVE.take().unwrap();
+            assert!(completed.verified && completed.steps.is_empty(), "{:?}", state.preview.borrow().notice());
+            let summary = unsafe { GetDlgItem(Some(hwnd), 1730) }.unwrap();
+            let mut units = [0; 1024];
+            let count = unsafe { GetWindowTextW(summary, &mut units) } as usize;
+            let summary = String::from_utf16_lossy(&units[..count]);
+            assert!(summary.contains("비교 저장본 · 결재 제출본"));
+            assert!(summary.contains("기준 1구역 2문단 · 현재 예산") && summary.contains("비교 1구역 3문단 · 제출 예산"), "{summary}");
+            let jump = unsafe { GetDlgItem(Some(hwnd), 1731) }.unwrap();
+            assert!(unsafe { IsWindowVisible(jump) }.as_bool());
+            jump
+        };
+        let stale_click = |jump: HWND| {
+            // Deliver the old notification even if changing tabs already destroyed the button.
+            unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(1731)), Some(LPARAM(jump.0 as isize))) };
+        };
+        let first = Paragraph { section: 0, index: 0 };
+        let target = Paragraph { index: 1, ..first };
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let path = root.join(format!("budget.{ext}"));
+            let mut editor = jueony_editor_native::open();
+            let lines = ["저장본 전용 문단", "공통 문단", "제출 예산"];
+            let mut version = editor.create_document().unwrap();
+            for (index, text) in lines.into_iter().enumerate() {
+                let paragraph = Paragraph { index, ..first };
+                if index > 0 {
+                    version = editor.split_paragraph(version, TextPosition {
+                        paragraph: Paragraph { index: index - 1, ..first }, byte: lines[index - 1].len(),
+                    }).unwrap().version;
+                }
+                version = editor.replace_text(ReplaceText {
+                    version, range: TextRange { paragraph, bytes: 0..0 }, replacement: text,
+                }).unwrap();
+            }
+            let archived = version;
+            let (_, event) = editor.save_document_with_automatic_history(
+                archived, Some(path.clone()), &mut store, workspace,
+            ).unwrap();
+            let event = event.unwrap();
+            let document = editor.workspace_history_document_id(archived, &mut store, workspace)
+                .unwrap().expect("submitted file binding has a registered document ID");
+            let history = WorkspaceHistory::open_existing(&mut store, workspace).unwrap().unwrap();
+            let versions = history.versions(&document, format).unwrap();
+            let [submitted] = versions.as_slice() else {
+                panic!("{ext}: document {document} should contain only save event {event}, found {versions:?}");
+            };
+            assert_eq!(submitted.name, event);
+            history.label_version(&document, format, &submitted.id, LABEL).unwrap();
+            let archived_bytes = history.read_version(&document, format, &submitted.id).unwrap().unwrap();
+
+            let cleared = editor.replace_text(ReplaceText {
+                version: archived, range: TextRange { paragraph: first, bytes: 0..lines[0].len() }, replacement: "",
+            }).unwrap();
+            let joined = editor.join_paragraphs(cleared, first).unwrap().version;
+            let revised = editor.replace_text(ReplaceText {
+                version: joined, range: TextRange { paragraph: target, bytes: 0..lines[2].len() }, replacement: "현재 예산",
+            }).unwrap();
+            let (_, current_event) = editor.save_document_with_automatic_history(revised, None, &mut store, workspace).unwrap();
+            assert_ne!(current_event.unwrap(), event);
+            assert_eq!(editor.workspace_history_document_id(revised, &mut store, workspace).unwrap().as_deref(),
+                Some(document.as_str()));
+            let source = fs::read(&path).unwrap();
+            let count = history.versions(&document, format).unwrap().len() as isize;
+            assert!(state.create_document_tab(hwnd, Some(path.clone())));
+            window.draw_initial_frame().unwrap();
+            let initial = snapshot();
+            assert_eq!(initial.2, DocumentSourceLocation::Body(first));
+            let jump = compare(count);
+            unsafe { SendMessageW(jump, BM_CLICK, None, None) };
+            assert_eq!(snapshot(), (initial.0, initial.1, DocumentSourceLocation::Body(target), 0, "현재 예산".into()));
+
+            assert!(state.preview.borrow_mut().committed_unit(u16::from(b'X')));
+            let edited = snapshot();
+            assert_ne!(edited.1, initial.1);
+            stale_click(jump);
+            assert_eq!(snapshot(), edited);
+            assert!(unsafe { GetDlgItem(Some(hwnd), 1731) }.is_err());
+            state.preview.borrow_mut().restore_history(false);
+            assert_eq!(snapshot().4, "현재 예산");
+
+            let jump = compare(count);
+            assert!(state.create_document_tab(hwnd, None));
+            let other = snapshot();
+            assert_ne!(other.0, initial.0);
+            stale_click(jump);
+            assert_eq!(snapshot(), other);
+            assert!(unsafe { GetDlgItem(Some(hwnd), 1731) }.is_err());
+            assert_eq!(fs::read(path).unwrap(), source);
+            assert_eq!(history.read_version(&document, format, &submitted.id).unwrap().unwrap(), archived_bytes);
+        }
+    });
+}
+
 unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
     let popup = unsafe { GetWindow(owner, GW_ENABLEDPOPUP).ok() }.filter(|popup| *popup != owner);
     let item = DRIVE.with_borrow_mut(|slot| {

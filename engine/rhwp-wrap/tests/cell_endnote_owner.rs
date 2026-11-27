@@ -21,6 +21,25 @@ fn collect_runs(node: &RenderNode, inside_cell: bool, output: &mut Vec<(usize, u
     }
 }
 
+fn collect_cell_markers(
+    node: &RenderNode, cell: Option<(u16, u16)>,
+    markers: &mut Vec<((u16, u16), usize, usize, f64, f64)>,
+) {
+    if !node.visible || node.editor_only { return; }
+    let cell = match &node.node_type {
+        RenderNodeType::TableCell(cell) => Some((cell.row, cell.col)),
+        _ => cell,
+    };
+    if let (Some(cell), RenderNodeType::FootnoteMarker(marker)) = (cell, &node.node_type) {
+        assert!(node.bbox.width > 0.0 && node.bbox.height > 0.0);
+        markers.push((cell, marker.para_index, marker.control_index,
+            node.bbox.x + node.bbox.width / 2.0, node.bbox.y + node.bbox.height / 2.0));
+    }
+    for child in &node.children {
+        collect_cell_markers(child, cell, markers);
+    }
+}
+
 #[test]
 fn n016_direct_cell_endnote_roundtrip_lacks_public_render_owner() {
     let format_seed = new_document(NewDocument::default()).unwrap().encode(DocumentFormat::Hwp).unwrap();
@@ -76,7 +95,11 @@ fn n016_direct_cell_endnote_roundtrip_lacks_public_render_owner() {
             }
             let mut runs = Vec::new();
             for page in 0..core.page_count() {
-                collect_runs(&core.build_page_render_tree(page).unwrap().root, false, &mut runs);
+                let tree = core.build_page_render_tree(page).unwrap();
+                collect_runs(&tree.root, false, &mut runs);
+                let mut markers = Vec::new();
+                collect_cell_markers(&tree.root, None, &mut markers);
+                println!("{format:?} columns={columns}, page={page}, visible cell marker nodes={markers:?}");
             }
             assert_eq!(runs.len(), usize::from(columns), "{format:?}");
             assert!(runs.iter().all(|&(section_index, paragraph, _, _)| {

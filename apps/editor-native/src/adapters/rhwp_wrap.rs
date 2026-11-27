@@ -35,6 +35,22 @@ impl PageHideTarget {
 
 #[cfg(windows)]
 impl RhwpWrap {
+    pub(crate) fn is_nested_caption_end_change(source: &str, replacement: &str) -> bool {
+        rhwp_wrap::is_nested_caption_end_change(source, replacement)
+    }
+
+    pub(crate) fn is_nested_hangul_caption_end_change(source: &str, replacement: &str) -> bool {
+        rhwp_wrap::is_nested_hangul_caption_end_change(source, replacement)
+    }
+
+    pub(crate) fn is_manual_nested_hangul_caption_end_change(source: &str, replacement: &str) -> bool {
+        rhwp_wrap::is_manual_nested_hangul_caption_end_change(source, replacement)
+    }
+
+    pub(crate) fn supports_nested_hangul_caption_text(text: &str) -> bool {
+        rhwp_wrap::supports_nested_hangul_caption_text(text)
+    }
+
     pub(crate) fn inline_png_view_stamp(
         document: &Document, owner: BodyObjectAddress,
     ) -> Option<(crate::view_preferences::DocumentContentFingerprint, PageLength, PageLength)> {

@@ -108,10 +108,24 @@ pub use model::{
     SectionLineNumbers, SectionPageSetup, TableAddress, TableCellRegion, TableColumnReceipt, TableColumnSide, TableCreationReceipt,
     TableDimensions, TableRowReceipt, TableSpanEdit, TableDateStep, TablePrecision, TableValueEdit, TableValueOutcome, TableValueReceipt, TableIntegerFillReceipt, TableFormulaFill, TextPosition, TextRange,
 };
-pub use rhwp_wrap::is_nested_caption_end_change;
-pub use rhwp_wrap::is_nested_hangul_caption_end_change;
-pub use rhwp_wrap::is_manual_nested_hangul_caption_end_change;
-pub(crate) use rhwp_wrap::supports_nested_hangul_caption_text;
+/// Whether the edit adds or removes one trailing ASCII letter.
+pub fn is_nested_caption_end_change(source: &str, replacement: &str) -> bool {
+    adapters::RhwpWrap::is_nested_caption_end_change(source, replacement)
+}
+
+/// Whether the edit is supported for a single-run Korean caption with one emoji.
+pub fn is_nested_hangul_caption_end_change(source: &str, replacement: &str) -> bool {
+    adapters::RhwpWrap::is_nested_hangul_caption_end_change(source, replacement)
+}
+
+/// Whether the manual top-caption edit is supported, including bounded plain Hangul.
+pub fn is_manual_nested_hangul_caption_end_change(source: &str, replacement: &str) -> bool {
+    adapters::RhwpWrap::is_manual_nested_hangul_caption_end_change(source, replacement)
+}
+
+pub(crate) fn supports_nested_hangul_caption_text(text: &str) -> bool {
+    adapters::RhwpWrap::supports_nested_hangul_caption_text(text)
+}
 
 pub use model::{NestedCaptionDirection, NestedVerticalCaption};
 pub use model::{BasicNumbering, BasicNumberingPattern, ParagraphOutline};

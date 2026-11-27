@@ -2,7 +2,7 @@ use std::{collections::HashMap, fmt, ops::Range, sync::Arc};
 
 use crate::{
     CellParagraph, DocumentError, DocumentSourceLocation, DocumentVersion, Jueony, Paragraph,
-    FontWeight, PageLength, PageOrientation, ParagraphAlignment, TableAddress, TablePageBreak, TextPosition, TextRange,
+    FontWeight, PageLength, PageOrientation, ParagraphAlignment, ParagraphTabs, TableAddress, TablePageBreak, TextPosition, TextRange,
 };
 
 const MAX_BODY_PARAGRAPHS: usize = 2_048;
@@ -106,6 +106,7 @@ pub struct DocumentComparison {
     paragraph_weight_changes: Vec<ParagraphWeightChange>,
     paragraph_background_changes: Vec<ParagraphColorChange>,
     paragraph_border_changes: Vec<ParagraphColorChange>,
+    paragraph_tab_changes: Vec<ParagraphTabsChange>,
     first_page_setup_change: Option<FirstPageSetupChange>,
     table: Option<FlatTableComparison>,
 }
@@ -159,6 +160,14 @@ pub struct ParagraphColorChange {
     pub address: Paragraph,
     pub before: Option<[u8; 3]>,
     pub after: Option<[u8; 3]>,
+}
+
+/// Tab settings read at the same verified body paragraph in both documents.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ParagraphTabsChange {
+    pub address: Paragraph,
+    pub before: ParagraphTabs,
+    pub after: ParagraphTabs,
 }
 
 /// Zero-based indices into the report. A paragraph offset is relative to the
@@ -267,6 +276,10 @@ impl DocumentComparison {
     /// Uniform solid border color changes proven by both opened revisions.
     pub fn paragraph_border_changes(&self) -> &[ParagraphColorChange] {
         &self.paragraph_border_changes
+    }
+
+    pub fn paragraph_tab_changes(&self) -> &[ParagraphTabsChange] {
+        &self.paragraph_tab_changes
     }
 
     /// Changed edge margins on the verified first page of a single-section document.
@@ -414,7 +427,7 @@ fn compare_with_text_budget(
     let hunks = compare_paragraphs(&before.paragraphs, &after.paragraphs)?;
     let paragraph_alignment_changes = compare_paragraph_alignment(before_editor, &before, after_editor, &after, &hunks);
     let paragraph_weight_changes = compare_paragraph_weight(before_editor, &before, after_editor, &after, &hunks);
-    let (paragraph_background_changes, paragraph_border_changes) =
+    let (paragraph_background_changes, paragraph_border_changes, paragraph_tab_changes) =
         compare_paragraph_decoration(before_editor, &before, after_editor, &after, &hunks);
     let first_page_setup_change = compare_first_page_setup(before_editor, &before, after_editor, &after);
     let table = if include_table {
@@ -424,7 +437,7 @@ fn compare_with_text_budget(
     };
     Ok(DocumentComparison {
         before, after, hunks, paragraph_alignment_changes, paragraph_weight_changes, paragraph_background_changes,
-        paragraph_border_changes, first_page_setup_change, table,
+        paragraph_border_changes, paragraph_tab_changes, first_page_setup_change, table,
     })
 }
 
@@ -563,11 +576,12 @@ fn compare_paragraph_weight(
 fn compare_paragraph_decoration(
     before_editor: &Jueony, before: &Snapshot, after_editor: &Jueony, after: &Snapshot,
     hunks: &[ParagraphChange],
-) -> (Vec<ParagraphColorChange>, Vec<ParagraphColorChange>) {
+) -> (Vec<ParagraphColorChange>, Vec<ParagraphColorChange>, Vec<ParagraphTabsChange>) {
     let before_counts = body_text_counts(&before.paragraphs);
     let after_counts = body_text_counts(&after.paragraphs);
     let mut backgrounds = Vec::new();
     let mut borders = Vec::new();
+    let mut tabs = Vec::new();
     for hunk in hunks.iter().filter(|hunk| hunk.kind == ParagraphChangeKind::Equal) {
         for (left, right) in before.paragraphs[hunk.before.clone()].iter().zip(&after.paragraphs[hunk.after.clone()]) {
             let text = left.text.as_str();
@@ -589,9 +603,18 @@ fn compare_paragraph_decoration(
                     changes.push(ParagraphColorChange { address, before, after });
                 }
             }
+            if let (Ok(before_tabs), Ok(after_tabs)) = (
+                before_editor.paragraph_tabs(before.version, address),
+                after_editor.paragraph_tabs(after.version, address),
+            ) {
+                // Use the tab editor's maximum to bound each comparison row.
+                if before_tabs.stops.len() <= 32 && after_tabs.stops.len() <= 32 && before_tabs != after_tabs {
+                    tabs.push(ParagraphTabsChange { address, before: before_tabs, after: after_tabs });
+                }
+            }
         }
     }
-    (backgrounds, borders)
+    (backgrounds, borders, tabs)
 }
 
 fn compare_paragraph_alignment(

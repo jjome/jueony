@@ -302,6 +302,12 @@ fn representative(
                 paragraph(change.address), paragraph_color_label(change.before), paragraph_color_label(change.after));
         }
     }
+    let tabs = report.paragraph_tab_changes().first();
+    if let Some(change) = tabs {
+        use crate::comparison_text::paragraph_tabs_label;
+        let _ = writeln!(text, "\n대표 문단 탭 변경 · {}\n기준 {}\n비교 {}",
+            paragraph(change.address), paragraph_tabs_label(&change.before), paragraph_tabs_label(&change.after));
+    }
     let mut has_table_format_change = false;
     if let Some(FlatTableComparison::Matched {
         table, row_heights, column_widths, cell_alignments, cell_vertical_alignments, page_break, ..
@@ -358,7 +364,7 @@ fn representative(
             paper_size_label(change.before), paper_size_label(change.after));
     }
     if !has_table_format_change && margins.is_empty() && orientation.is_none() && paper_size.is_none()
-        && decorations.iter().all(|(_, change)| change.is_none()) && targets == [None; 2]
+        && tabs.is_none() && decorations.iter().all(|(_, change)| change.is_none()) && targets == [None; 2]
         && report.hunks().iter().all(|hunk| hunk.kind == ParagraphChangeKind::Equal)
     {
         let _ = writeln!(text, "\n표시할 변경이 없습니다.");
@@ -801,6 +807,61 @@ mod tests {
             let destination = report.resolve_destination(&current, &saved, ComparisonSide::Before, target)
                 .unwrap().unwrap();
             assert_eq!(destination.location, DocumentSourceLocation::Body(text_paragraph));
+            assert!(current.undo(left).is_err());
+            assert!(saved.undo(right).is_err());
+        }
+    }
+
+    #[test]
+    fn saved_paragraph_tabs_are_shared_by_comparison_and_named_history() {
+        use jueony_editor_native::{ParagraphTabStop, ParagraphTabs, document_compare::ParagraphTabsChange};
+
+        let address = Paragraph { section: 0, index: 0 };
+        let neighbor = Paragraph { section: 0, index: 1 };
+        let at = TextPosition { paragraph: address, byte: 0 };
+        let mut seed = open();
+        let blank = seed.create_document().unwrap();
+        let plain = seed.paste_body(blank, at, at, "탭 검사 문단\n인접 문단").unwrap().version;
+        let hwpx = seed.encode_document(plain, DocumentFormat::Hwpx).unwrap();
+        let old = ParagraphTabs {
+            auto_left: false, auto_right: true,
+            stops: vec![ParagraphTabStop { position: 6000, alignment: 0, leader: 0 }],
+        };
+        let new = ParagraphTabs {
+            auto_left: true, auto_right: false,
+            stops: vec![ParagraphTabStop { position: 12000, alignment: 1, leader: 2 }],
+        };
+        let encode = |tabs, format| {
+            let mut editor = open();
+            let version = editor.open_document(&hwpx).unwrap();
+            let version = editor.set_paragraph_tabs(version, address, tabs).unwrap();
+            editor.encode_document(version, format).unwrap()
+        };
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let (mut current, mut saved) = (open(), open());
+            let left = current.open_document(&encode(old.clone(), format)).unwrap();
+            let right = saved.open_document(&encode(new.clone(), format)).unwrap();
+            assert_eq!(current.paragraph_tabs(left, neighbor).unwrap(), saved.paragraph_tabs(right, neighbor).unwrap(), "{format:?}");
+            let report = compare_documents_with_flat_table(&current, left, &saved, right).unwrap();
+            assert_eq!(report.paragraph_tab_changes(), &[ParagraphTabsChange {
+                address, before: old.clone(), after: new.clone(),
+            }], "{format:?}");
+            assert!(report.paragraph_background_changes().is_empty() && report.paragraph_border_changes().is_empty());
+            let (before, after) = crate::comparison_text::comparison_text(&report);
+            let old_label = "자동 왼쪽 끔 · 자동 오른쪽 켬 · 6000 HWPUNIT (정렬 0, 채움 0)";
+            let new_label = "자동 왼쪽 켬 · 자동 오른쪽 끔 · 12000 HWPUNIT (정렬 1, 채움 2)";
+            assert!(before.contains(&format!("1구역 1문단 · {old_label}")), "{format:?}");
+            assert!(after.contains(&format!("1구역 1문단 · {new_label}")), "{format:?}");
+            let (summary, targets) = representative(&report, ["현재 문서", "결재 제출본"], true);
+            assert!(summary.contains(&format!(
+                "대표 문단 탭 변경 · 1구역 1문단\r\n기준 {old_label}\r\n비교 {new_label}"
+            )), "{format:?}");
+            assert!(!summary.contains("표시할 변경이 없습니다."));
+            assert_eq!(targets, [None; 2]);
+            assert!(crate::comparison_text::comparison_targets(&report).is_empty());
+            for output in [&before, &after, &summary] {
+                assert!(!output.contains("탭 검사 문단") && !output.contains("인접 문단"));
+            }
             assert!(current.undo(left).is_err());
             assert!(saved.undo(right).is_err());
         }

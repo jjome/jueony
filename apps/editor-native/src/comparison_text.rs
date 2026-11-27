@@ -67,6 +67,7 @@ pub(crate) fn comparison_text(comparison: &DocumentComparison) -> (String, Strin
         let equal = if comparison.paragraph_alignment_changes().is_empty() && comparison.paragraph_weight_changes().is_empty()
             && comparison.paragraph_background_changes().is_empty()
             && comparison.paragraph_border_changes().is_empty()
+            && comparison.paragraph_tab_changes().is_empty()
         {
             "비교한 일반 본문에 변경이 없습니다."
         } else {
@@ -116,6 +117,12 @@ pub(crate) fn comparison_text(comparison: &DocumentComparison) -> (String, Strin
             (row(change.before), row(change.after))
         }));
     }
+    append_format_rows(&mut before, &mut after, "\n\n문단 탭 변경\n", "\n이후 문단 탭 변경은 표시 한도를 넘었습니다.",
+        comparison.paragraph_tab_changes().iter().map(|change| {
+            let row = |tabs| format!("{}구역 {}문단 · {}\n",
+                change.address.section + 1, change.address.index + 1, paragraph_tabs_label(tabs));
+            (row(&change.before), row(&change.after))
+        }));
     (before, after)
 }
 
@@ -143,6 +150,19 @@ pub(crate) fn page_margin_side_label(side: jueony_editor_native::document_compar
         PageMarginSide::Left => "왼쪽 여백",
         PageMarginSide::Right => "오른쪽 여백",
     }
+}
+
+pub(crate) fn paragraph_tabs_label(tabs: &jueony_editor_native::ParagraphTabs) -> String {
+    let flag = |enabled| if enabled { "켬" } else { "끔" };
+    let mut label = format!("자동 왼쪽 {} · 자동 오른쪽 {}", flag(tabs.auto_left), flag(tabs.auto_right));
+    if tabs.stops.is_empty() {
+        label.push_str(" · 지정 탭 없음");
+    }
+    for stop in &tabs.stops {
+        let _ = write!(label, " · {} HWPUNIT (정렬 {}, 채움 {})",
+            stop.position, stop.alignment, stop.leader);
+    }
+    label
 }
 
 pub(crate) fn paragraph_color_label(color: Option<[u8; 3]>) -> String {

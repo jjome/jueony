@@ -180,6 +180,7 @@ fn native_body_input_field_modal_roundtrips_both_formats() {
         };
         for (extension, bytes) in [("hwp", hwp.as_slice()), ("hwpx", hwpx.as_slice())] {
             let path = scratch.path().join(format!("field.{extension}"));
+            let copy = scratch.path().join(format!("edited.{extension}"));
             std::fs::write(&path, bytes).unwrap();
             state.open_document_path(hwnd, path.clone());
             unsafe {
@@ -195,7 +196,7 @@ fn native_body_input_field_modal_roundtrips_both_formats() {
             assert_eq!(field.range.bytes.start, at.byte);
             assert_eq!(field.name.as_deref(), Some("신청자"));
             assert_eq!(field.value, "기존");
-            for (text, accept, changed) in [("취소", false, false), ("\u{fffc}", true, false), ("새🙂", true, true)] {
+            for (text, accept, changed) in [("취소", false, false), ("기존", true, false), ("\u{fffc}", true, false), ("새🙂", true, true)] {
                 DRIVER.set(Some((text, accept, Instant::now() + std::time::Duration::from_secs(4))));
                 assert_ne!(unsafe { SetTimer(Some(hwnd), 0x356, 25, Some(drive_modal)) }, 0);
                 command(MenuCommand::EditBodyInputField);
@@ -209,18 +210,41 @@ fn native_body_input_field_modal_roundtrips_both_formats() {
                 assert_eq!(version.revision, before.revision + u64::from(changed));
                 assert_eq!(current.address, field.address);
                 assert_eq!(current.value, if changed { "새🙂" } else { "기존" });
+                assert_eq!(current.name, field.name);
+                assert_eq!(current.range.paragraph, at.paragraph);
+                assert_eq!(current.range.bytes, at.byte..at.byte + current.value.len());
+                if !changed {
+                    assert_eq!(version, before);
+                    assert_eq!(current, field);
+                    if text == "\u{fffc}" {
+                        assert_eq!(preview.notice(), Some("현재 누름틀에 이 값을 적용할 수 없습니다."));
+                    }
+                    drop(preview);
+                    command(MenuCommand::Undo);
+                    let (version, current) = state.preview.borrow().input_field_at_caret().unwrap().unwrap();
+                    assert_eq!((version, &current), (before, &field));
+                }
                 assert_eq!(std::fs::read(&path).unwrap(), bytes);
             }
+            state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
             for (undo, value, body) in [(false, "새🙂", "가😀새🙂나다"), (true, "기존", "가😀기존나다")] {
-                if undo { command(MenuCommand::Undo); }
-                state.preview.borrow_mut().save_file().unwrap();
+                if undo {
+                    command(MenuCommand::Undo);
+                    state.preview.borrow_mut().save_file().unwrap();
+                }
                 let mut editor = jueony_editor_native::open();
-                let reopened = editor.open_document(&std::fs::read(&path).unwrap()).unwrap();
+                let reopened = editor.open_document(&std::fs::read(&copy).unwrap()).unwrap();
                 let restored = editor.body_fields(reopened).unwrap().pop().unwrap();
                 assert_eq!((restored.address, restored.name), (field.address, field.name.clone()));
                 assert_eq!(restored.value, value);
+                assert_eq!(restored.range.paragraph, at.paragraph);
+                assert_eq!(restored.range.bytes, at.byte..at.byte + value.len());
                 assert_eq!(editor.paragraph(reopened, at.paragraph).unwrap(), body);
+                assert_eq!(std::fs::read(&path).unwrap(), bytes);
             }
+            let undone = state.preview.borrow().text_snapshot().unwrap().version;
+            command(MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().text_snapshot().unwrap().version, undone);
         }
     });
 }

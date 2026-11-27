@@ -464,6 +464,60 @@ fn n032_bound_save_retry_reports_unknown_in_native_hwnd() {
 }
 
 #[test]
+fn n043_save_as_rejects_same_bytes_when_published_target_identity_changes() {
+    on_worker_desktop("n043_save_as_rejects_same_bytes_when_published_target_identity_changes", || {
+        use jueony_editor_native::{FileError, Paragraph, observe_next_save_readback, open};
+
+        let scratch = tempfile::tempdir().unwrap();
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        state.enable_document_tabs(hwnd).unwrap();
+        for ext in ["hwp", "hwpx"] {
+            let parent = scratch.path().join(ext);
+            fs::create_dir(&parent).unwrap();
+            let original = parent.join(format!("original.{ext}"));
+            let target = parent.join(format!("target.{ext}"));
+            let parked = parent.join(format!("displaced.{ext}"));
+            let mut editor = open();
+            let baseline = editor.create_document().unwrap();
+            editor.save_new_file(baseline, original.clone()).unwrap();
+            let original_bytes = fs::read(&original).unwrap();
+            assert!(state.create_document_tab(hwnd, Some(original.clone())));
+            unsafe { SendMessageW(hwnd, WM_CHAR, Some(WPARAM(usize::from(b'A'))), Some(LPARAM(1))); }
+            let dirty = state.preview.borrow().dirty_version().unwrap();
+            let tab = state.active_document_tab();
+
+            let expected = target.clone();
+            let displaced = parked.clone();
+            observe_next_save_readback(move |path| {
+                assert_eq!(path.canonicalize().unwrap(), expected.canonicalize().unwrap());
+                fs::rename(path, &displaced).unwrap();
+                fs::copy(&displaced, path).unwrap();
+            });
+            FORM_SAVE_REQUEST.set(Some((target.clone(), false)));
+            let steps = vec![Step::Message {
+                title: "Jueony", expected: "저장 결과를 확인할 수 없습니다.", button: IDOK.0,
+            }];
+            with_file_modals(hwnd, steps, None, || assert!(!state.save_file(hwnd, true)));
+            assert!(FORM_SAVE_REQUEST.take().is_none());
+            assert_eq!(state.active_document_tab(), tab);
+            assert_eq!(state.preview.borrow().file_path(), Some(original.as_path()));
+            assert_eq!(state.preview.borrow().dirty_version(), Some(dirty));
+            assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, "A");
+            assert_eq!(fs::read(&original).unwrap(), original_bytes);
+            let published = fs::read(&parked).unwrap();
+            assert_eq!(fs::read(&target).unwrap(), published);
+            assert_eq!(state.document_file_session().save(Some(target.clone())).err(), Some(FileError::TargetExists));
+            assert_eq!(fs::read(&target).unwrap(), published);
+            let reopened = editor.open_file(target).unwrap();
+            assert_eq!(editor.paragraph(reopened, Paragraph { section: 0, index: 0 }), Ok("A"));
+            assert_eq!(fs::read_dir(&parent).unwrap().count(), 3, "staged file leaked");
+        }
+    });
+}
+
+#[test]
 fn native_protected_open_menu_hwp() {
     on_worker_desktop("native_protected_open_menu_hwp", || exercise(DocumentFormat::Hwp, "hwp", "형식 HWP
 페이지 1쪽", None));

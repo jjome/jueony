@@ -32,7 +32,8 @@ impl WindowState {
         let Some((review, description)) = self.preview.borrow().review_local_selection_read() else { return false };
         if description.contains('\0') { return false; }
         let Some(approval) = review.respond(show(hwnd, w!("문서 읽기 승인"), &description)) else { return false };
-        self.preview.borrow().finish_local_selection_read(approval).as_deref() == Some(expected)
+        self.document_read_input_ready()
+            && self.preview.borrow().finish_local_selection_read(approval).as_deref() == Some(expected)
     }
 
     pub(super) fn approve_model_read_replan(&self, hwnd: HWND) -> bool {
@@ -50,7 +51,7 @@ impl WindowState {
     }
 
     pub(super) fn confirm_local_selection_read(&self, hwnd: HWND) {
-        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+        if self.file_prompt.get() || !self.document_read_input_ready() {
             return;
         }
         if self.preview.borrow().has_nested_read_selection() {
@@ -80,7 +81,7 @@ impl WindowState {
         self.file_prompt.set(true);
         let approved = review.respond(show(hwnd, w!("문서 읽기 승인"), &description));
         if let Some(approval) = approved {
-            let current = !self.tsf_is_composing() && self.drain_tsf(hwnd, false)
+            let current = self.document_read_input_ready()
                 && self.active_document_tab() == tab && session().ok().as_ref() == Some(&work)
                 && {
                     let preview = self.preview.borrow();
@@ -92,7 +93,7 @@ impl WindowState {
                 None => self.set_notice(hwnd, "문서나 선택이 바뀌었습니다. 다시 선택하세요."),
             }
         }
-        self.file_prompt.set(false);
+        self.end_document_read_modal();
     }
 
     pub(super) fn confirm_local_nested_word(&self, hwnd: HWND) {
@@ -294,7 +295,7 @@ impl WindowState {
         self.file_prompt.set(true);
         let accepted = show(hwnd, w!("중첩 셀 읽기 확인"), &description);
         if accepted {
-            let text = live_scope().filter(|_| self.active_document_tab() == tab && !self.tsf_is_composing())
+            let text = live_scope().filter(|_| self.active_document_tab() == tab && self.document_read_input_ready())
                 .and_then(|(workspace, thread)| {
                     let preview = self.preview.borrow();
                     let text = preview.read_nested_table_target(&target, workspace, thread).ok()
@@ -312,7 +313,7 @@ impl WindowState {
                 None => self.set_notice(hwnd, "업무·문서·선택이 바뀌었거나 표시할 수 없는 셀입니다."),
             }
         }
-        self.file_prompt.set(false);
+        self.end_document_read_modal();
     }
 }
 

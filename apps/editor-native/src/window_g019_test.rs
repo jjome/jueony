@@ -604,3 +604,147 @@ fn n021_ctrl_shift_edges_stay_in_direct_cell_in_both_formats() {
         }
     });
 }
+
+#[test]
+fn g083_read_menus_leave_pending_tsf_commit_to_update_in_both_formats() {
+    use crate::profile_directory::MACRO_TEST_PROFILE;
+    use windows::Win32::UI::WindowsAndMessaging::{BM_CLICK, GW_ENABLEDPOPUP, GetDlgItem, GetWindow, IDCANCEL, IDOK};
+
+    thread_local! {
+        static DIALOGS: Cell<usize> = const { Cell::new(0) };
+        static INJECT_PENDING: Cell<bool> = const { Cell::new(false) };
+        static CONSUMED_UPDATE: Cell<bool> = const { Cell::new(false) };
+    }
+    unsafe extern "system" fn cancel_read_dialog(owner: HWND, _: u32, _: usize, _: u32) {
+        let Some(dialog) = unsafe { GetWindow(owner, GW_ENABLEDPOPUP).ok() }.filter(|dialog| *dialog != owner)
+        else { return; };
+        let inject = INJECT_PENDING.replace(false);
+        if inject {
+            let state = unsafe { (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState).as_ref() };
+            let staged = state.is_some_and(|state| {
+                let service = state.tsf.borrow().as_ref().and_then(|tsf| tsf.scripted_composition().ok());
+                service.is_some_and(|service| service.cancel_after_prior_write(4, "나", 1..3, "가", "🙂").is_ok())
+            });
+            let mut update = MSG::default();
+            let consumed = staged && unsafe {
+                PeekMessageW(&mut update, Some(owner), TSF_UPDATE_MESSAGE, TSF_UPDATE_MESSAGE, PM_REMOVE).as_bool()
+            };
+            if consumed {
+                unsafe { DispatchMessageW(&update); }
+            }
+            CONSUMED_UPDATE.set(consumed);
+        }
+        let button = if inject { IDOK } else { IDCANCEL };
+        if let Ok(button) = unsafe { GetDlgItem(Some(dialog), button.0) } {
+            DIALOGS.set(DIALOGS.get() + 1);
+            unsafe { SendMessageW(button, BM_CLICK, None, None); }
+        }
+    }
+
+    window_tabs_test::on_worker_desktop("g083_read_menus_leave_pending_tsf_commit_to_update_in_both_formats", || {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let window = show_window();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(hwnd).unwrap();
+        let mut engine = open();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let blank = engine.create_document().unwrap();
+        let source = engine.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "한🙂글",
+        }).unwrap();
+
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let path = scratch.path().join(format!("read.{ext}"));
+            let bytes = engine.encode_document(source, format).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            assert!(state.create_document_tab(hwnd, Some(path.clone())));
+            let tab = state.active_document_tab();
+            key(&window, VK_END.0, false, false);
+            key(&window, VK_LEFT.0, false, false);
+            key(&window, VK_LEFT.0, false, true);
+            let before = snapshot(&window);
+            assert_eq!(before.selection, (3, Some(7)));
+            let encoded = || state.preview.borrow().serialize_for_page_approval_test(format);
+            let before_bytes = encoded();
+            let service = state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
+            service.cancel_after_prior_write(4, "나", 1..3, "가", "🙂").unwrap();
+            assert!(!state.tsf_is_composing());
+            assert!(!state.document_read_input_ready());
+            let staging = state.tsf.borrow().as_ref().unwrap().staging_view();
+
+            DIALOGS.set(0);
+            let timer = unsafe { SetTimer(Some(hwnd), 0x583, 20, Some(cancel_read_dialog)) };
+            assert_ne!(timer, 0);
+            for command in [MenuCommand::ReadSelection, MenuCommand::ModelReadSuggestion,
+                MenuCommand::ModelLayoutAudit, MenuCommand::ModelCombinedLayoutAudit,
+                MenuCommand::ModelReadSeed, MenuCommand::ModelReadParagraph, MenuCommand::ModelReviewReadParagraph]
+            {
+                unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None); }
+                assert_eq!(snapshot(&window), before);
+                assert_eq!(encoded(), before_bytes);
+                assert_eq!(state.active_document_tab(), tab);
+                assert!(!state.model_session.has_request());
+                assert!(!state.model_session.has_review());
+                assert_eq!(state.tsf.borrow().as_ref().unwrap().staging_view(), staging);
+                assert_eq!(DIALOGS.get(), 0);
+            }
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            assert!(dispatch_tsf_updates(&window) > 0);
+            let committed = snapshot(&window);
+            assert_eq!(committed.text, "한🙂글나");
+            assert_eq!(committed.version.revision, before.version.revision + 1);
+            assert_eq!(committed.selection, before.selection);
+            assert_eq!(committed.location, before.location);
+            assert!(state.document_read_input_ready());
+
+            // Positive control for the modal counter and the idle selection.
+            unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::ReadSelection as usize)), None); }
+            unsafe { let _ = KillTimer(Some(hwnd), timer); }
+            assert_eq!(DIALOGS.get(), 1);
+            assert_eq!(snapshot(&window), committed);
+            dispatch_tsf_updates(&window);
+            assert_eq!(snapshot(&window), committed);
+
+            key(&window, b'Z' as u16, true, false);
+            assert_eq!(snapshot(&window).text, before.text);
+            assert_eq!(encoded(), before_bytes);
+            let undone = snapshot(&window);
+            key(&window, b'Z' as u16, true, false);
+            assert_eq!(snapshot(&window).version, undone.version);
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+
+            key(&window, VK_END.0, false, false);
+            key(&window, VK_LEFT.0, false, false);
+            key(&window, VK_LEFT.0, false, true);
+            let before_modal = snapshot(&window);
+            assert_eq!(before_modal.selection, before.selection);
+            dispatch_tsf_updates(&window);
+            DIALOGS.set(0);
+            INJECT_PENDING.set(true);
+            CONSUMED_UPDATE.set(false);
+            let timer = unsafe { SetTimer(Some(hwnd), 0x583, 20, Some(cancel_read_dialog)) };
+            assert_ne!(timer, 0);
+            unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::ReadSelection as usize)), None); }
+            unsafe { let _ = KillTimer(Some(hwnd), timer); }
+
+            assert!(CONSUMED_UPDATE.get(), "the approval modal must consume the original TSF message");
+            assert_eq!(DIALOGS.get(), 1, "pending input invalidates approval before result display");
+            assert_eq!(snapshot(&window), before_modal);
+            assert_eq!(encoded(), before_bytes);
+            assert!(!state.document_read_input_ready());
+            assert_eq!(dispatch_tsf_updates(&window), 1);
+            let after_modal = snapshot(&window);
+            assert_eq!(after_modal.text, "한🙂글나");
+            assert_eq!(after_modal.selection, before_modal.selection);
+            assert_eq!(after_modal.version.revision, before_modal.version.revision + 1);
+            key(&window, b'Z' as u16, true, false);
+            assert_eq!(encoded(), before_bytes);
+            let undone = snapshot(&window);
+            key(&window, b'Z' as u16, true, false);
+            assert_eq!(snapshot(&window), undone);
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        }
+    });
+}

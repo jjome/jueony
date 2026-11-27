@@ -106,6 +106,18 @@ impl TsfSession {
         !self.state.retired.get() && owner == self.state.update_owner
     }
 
+    pub(crate) fn defer_modal_update(&self) {
+        // The modal loop removed our message, but the editor did not process it.
+        self.state.posted.set(false);
+    }
+
+    pub(crate) fn resume_modal_update(&self) -> Result<()> {
+        if self.state.await_commit.get() || self.state.redraw.get() || self.state.locks.borrow().has_pending() {
+            self.state.wake()?;
+        }
+        Ok(())
+    }
+
     pub fn route_key(&self, msg: &MSG) -> Result<bool> {
         if !self.owns_keyboard_message(msg) {
             return Ok(false);

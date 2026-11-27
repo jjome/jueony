@@ -954,7 +954,16 @@ unsafe extern "system" fn window_proc(
         TSF_UPDATE_MESSAGE => {
             // Zero is the existing explicit refresh used by the reference pane.
             if wparam.0 == 0 || state.tsf.try_borrow().ok().is_some_and(|slot| {
-                slot.as_ref().is_some_and(|session| session.owns_update(wparam))
+                slot.as_ref().is_some_and(|session| {
+                    if !session.owns_update(wparam) {
+                        return false;
+                    }
+                    if state.file_prompt.get() {
+                        session.defer_modal_update();
+                        return false;
+                    }
+                    true
+                })
             }) {
                 state.tsf_update(hwnd);
             }
@@ -1409,12 +1418,22 @@ impl WindowState {
     }
 
     fn run_model_command(&self, hwnd: HWND, command: ModelCommand, provider: Option<ProviderId>) {
-        if self.file_prompt.replace(true) {
+        let reading = command.is_document_read();
+        if self.file_prompt.get() {
             return;
         }
+        if reading && !self.document_read_input_ready() {
+            return self.set_notice(hwnd, "한글 입력 반영을 마친 뒤 문서 읽기를 다시 요청하세요.");
+        }
+        self.file_prompt.set(true);
         let mut cancelled_candidate_review = None;
         self.cancel_text_drag(hwnd);
-        if self.close_find_dialog() && self.drain_tsf(hwnd, false) && !self.tsf_is_composing() {
+        let ready = self.close_find_dialog() && if reading {
+            self.document_read_input_ready()
+        } else {
+            self.drain_tsf(hwnd, false) && !self.tsf_is_composing()
+        };
+        if ready {
             let busy = self.model_session.has_request() || self.model_session.has_review();
             if busy {
                 let answer = unsafe {
@@ -1441,11 +1460,17 @@ impl WindowState {
         } else {
             self.set_notice(hwnd, "한글 입력 조합이나 열린 대화상자를 마친 뒤 AI 요청을 여세요.");
         }
-        self.file_prompt.set(false);
+        if reading {
+            self.end_document_read_modal();
+        } else {
+            self.file_prompt.set(false);
+        }
         if let Some(review) = cancelled_candidate_review {
             self.finish_candidate_activity(hwnd, None, Some(review), jueony_editor_native::workspaces::ActivityEditOutcome::NotApplied);
         }
-        self.tsf_update(hwnd);
+        if !reading {
+            self.tsf_update(hwnd);
+        }
     }
 
     fn capture_replace_primary_request(&self, hwnd: HWND, single: bool) -> std::result::Result<Option<(crate::agent_review::ReplacePrimaryTarget, String)>, String> {
@@ -1510,7 +1535,7 @@ impl WindowState {
             Ok(None) => return,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
-        if self.active_document_tab() != Some(tab) {
+        if !self.document_read_input_ready() || self.active_document_tab() != Some(tab) {
             return self.set_notice(hwnd, stale);
         }
         let settings = match chat.confirm_local_settings(selection.clone()) {
@@ -1530,7 +1555,7 @@ impl WindowState {
             Ok(false) => return,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         }
-        if self.active_document_tab() != Some(tab) {
+        if !self.document_read_input_ready() || self.active_document_tab() != Some(tab) {
             return self.set_notice(hwnd, stale);
         }
         let current = match chat.confirm_local_settings(selection) {
@@ -1583,7 +1608,8 @@ impl WindowState {
         let selection = followup.scope.chat.selection().clone();
         let still_current = || {
             let preview = self.preview.borrow();
-            self.active_document_tab().is_some_and(|tab| tab.get() == followup.scope.tab)
+            self.document_read_input_ready()
+                && self.active_document_tab().is_some_and(|tab| tab.get() == followup.scope.tab)
                 && chat.revision() == followup.scope.workspace_revision
                 && chat.confirm_local_settings(selection.clone()).ok().as_ref() == Some(&followup.scope.chat)
                 && preview.document_version() == followup.scope.version
@@ -1687,6 +1713,9 @@ impl WindowState {
         };
         if answer != IDOK {
             return;
+        }
+        if !self.document_read_input_ready() {
+            return self.set_notice(hwnd, stale);
         }
         let still_selected = self.preview.borrow().capture_read_paragraph_review(proof.scope.version, &proof.range)
             .is_some_and(|(current, _)| current == range);
@@ -2119,6 +2148,10 @@ impl WindowState {
     }
 
     fn start_model_request(&self, hwnd: HWND, command: ModelCommand, provider: Option<ProviderId>) {
+        // A confirmed N032 replan enters here directly from model completion.
+        if command.is_document_read() && !self.document_read_input_ready() {
+            return self.set_notice(hwnd, "한글 입력 반영을 마친 뒤 문서 읽기를 다시 요청하세요.");
+        }
         let cell_with_excel = command == ModelCommand::SimpleCellTextWithExcel;
         let command = if cell_with_excel { ModelCommand::SimpleCellText } else { command };
         let draft = if command == ModelCommand::BodyDraft {
@@ -2158,9 +2191,7 @@ impl WindowState {
                         };
                         target.bind_body(range);
                         let Some(approval) = self.approve_layout_body_read(hwnd) else { return; };
-                        if !self.drain_tsf(hwnd, false) || self.tsf_is_composing()
-                            || !self.model_layout_audit_is_current(&target)
-                        {
+                        if !self.model_layout_audit_is_current(&target) {
                             return self.set_notice(hwnd, "읽을 본문이나 표 배치의 범위가 바뀌었습니다.");
                         }
                         let text = self.preview.borrow().finish_local_selection_read(approval);
@@ -3165,6 +3196,9 @@ impl WindowState {
             fixture.unwrap_or_else(|| std::env::var_os(POLICY_PATH_VARIABLE))
         };
         let generation = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
+        if command.is_document_read() && !self.document_read_input_ready() {
+            return self.set_notice(hwnd, "한글 입력 반영을 마친 뒤 문서 읽기를 다시 요청하세요.");
+        }
         if reading && read_policy.as_ref().is_some_and(|captured| read_range_policy_snapshot().as_ref() != Some(captured)) {
             return self.set_notice(hwnd, "선택 본문의 기관 전송 정책이 바뀌어 전송하지 않았습니다.");
         }
@@ -3382,7 +3416,8 @@ impl WindowState {
         scope: &ReadSuggestionScope,
         edit: &WindowAgentReview,
     ) -> bool {
-        self.active_document_tab() == scope.tab && self.body_candidate_target_is_current(edit)
+        self.document_read_input_ready()
+            && self.active_document_tab() == scope.tab && self.body_candidate_target_is_current(edit)
             && self.model_workspace_environment().as_ref() == Some(&scope.workspace)
     }
 
@@ -3401,7 +3436,8 @@ impl WindowState {
 
     fn model_layout_audit_is_current(&self, target: &crate::preview::agent_layout_audit::LayoutAuditTarget) -> bool {
         let tab = self.active_document_tab().map(|tab| tab.get());
-        self.preview.borrow().model_layout_audit_is_current(tab, target)
+        self.document_read_input_ready()
+            && self.preview.borrow().model_layout_audit_is_current(tab, target)
             && self.model_layout_audit_environment().is_some_and(|environment| target.matches_environment(&environment))
     }
 
@@ -3448,6 +3484,10 @@ impl WindowState {
             self.candidate_activity.take();
         }
         let pending = self.pending_read_paragraph.borrow_mut().take();
+        let reading = read_scope.is_some()
+            || pending.as_ref().is_some_and(|(request, _)| *request == id)
+            || self.seed_followup.borrow().as_ref().is_some_and(|seed| seed.request == id)
+            || matches!(&result, Ok(Ok(ModelOutput::LayoutAudit(..))));
         let mut stale_paragraph_reply = false;
         if let Some((request, proof)) = pending {
             if request == id && !candidate_invalidated && !cancellation.is_cancelled()
@@ -3761,9 +3801,15 @@ impl WindowState {
             Ok(Err(error)) => self.set_notice(hwnd, error.to_string()),
             Err(_) => self.set_notice(hwnd, "AI 요청 작업이 중단됐습니다."),
         }
-        self.file_prompt.set(false);
+        if reading {
+            self.end_document_read_modal();
+        } else {
+            self.file_prompt.set(false);
+        }
         self.finish_candidate_activity(hwnd, Some(id), None, jueony_editor_native::workspaces::ActivityEditOutcome::NotApplied);
-        self.tsf_update(hwnd);
+        if !reading {
+            self.tsf_update(hwnd);
+        }
     }
 
     fn present_model_response(&self, hwnd: HWND, model: &ModelSelection, text: &str, recording: Option<ChatRecording>) {
@@ -4176,6 +4222,22 @@ impl WindowState {
                 invalidate(hwnd);
             }
         }
+    }
+
+    fn end_document_read_modal(&self) {
+        self.file_prompt.set(false);
+        if let Ok(slot) = self.tsf.try_borrow() {
+            if let Some(session) = slot.as_ref() {
+                let _ = session.resume_modal_update();
+            }
+        }
+    }
+
+    fn document_read_input_ready(&self) -> bool {
+        // Leave pending commits for the normal TSF update message.
+        self.tsf.try_borrow().is_ok_and(|slot| {
+            slot.as_ref().is_none_or(|session| !session.lock_is_active() && session.document_change_ready())
+        })
     }
 
     fn drain_tsf(&self, hwnd: HWND, finish_composition: bool) -> bool {
@@ -8511,6 +8573,16 @@ fn workspace_session_fixture() -> Option<PathBuf> {
         return Some(directory);
     }
     None
+}
+
+impl ModelCommand {
+    fn is_document_read(self) -> bool {
+        matches!(
+            self,
+            Self::ReadSeed | Self::ReadSeedParagraph | Self::ReviewReadParagraph
+                | Self::ReadSuggestion { .. } | Self::LayoutAudit | Self::CombinedLayoutAudit
+        )
+    }
 }
 
 fn read_range_policy_snapshot() -> Option<Option<(PathBuf, [u8; 32])>> {

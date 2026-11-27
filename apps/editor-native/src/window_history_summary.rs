@@ -291,11 +291,16 @@ fn representative(
         let _ = writeln!(text, "\n대표 표 셀 변경\n기준 {location} · {}\n비교 {location} · {}", excerpt(&cell.before), excerpt(&cell.after));
         targets[1] = Some(ComparisonSelection::FlatTableCell { change: 0 });
     }
-    let background = report.paragraph_background_changes().first();
-    if let Some(change) = background {
-        use crate::comparison_text::paragraph_background_label;
-        let _ = writeln!(text, "\n대표 문단 배경 변경 · {}\n기준 {} · 비교 {}",
-            paragraph(change.address), paragraph_background_label(change.before), paragraph_background_label(change.after));
+    let decorations = [
+        ("문단 배경", report.paragraph_background_changes().first()),
+        ("문단 실선 테두리 색상", report.paragraph_border_changes().first()),
+    ];
+    for (label, change) in decorations {
+        if let Some(change) = change {
+            use crate::comparison_text::paragraph_color_label;
+            let _ = writeln!(text, "\n대표 {label} 변경 · {}\n기준 {} · 비교 {}",
+                paragraph(change.address), paragraph_color_label(change.before), paragraph_color_label(change.after));
+        }
     }
     let mut has_table_format_change = false;
     if let Some(FlatTableComparison::Matched {
@@ -353,7 +358,7 @@ fn representative(
             paper_size_label(change.before), paper_size_label(change.after));
     }
     if !has_table_format_change && margins.is_empty() && orientation.is_none() && paper_size.is_none()
-        && background.is_none() && targets == [None; 2]
+        && decorations.iter().all(|(_, change)| change.is_none()) && targets == [None; 2]
         && report.hunks().iter().all(|hunk| hunk.kind == ParagraphChangeKind::Equal)
     {
         let _ = writeln!(text, "\n표시할 변경이 없습니다.");
@@ -803,7 +808,16 @@ mod tests {
 
     #[test]
     fn saved_paragraph_background_is_shared_by_comparison_and_named_history() {
-        use jueony_editor_native::document_compare::ParagraphBackgroundChange;
+        assert_saved_paragraph_color_comparison(false);
+    }
+
+    #[test]
+    fn saved_paragraph_solid_border_is_shared_by_comparison_and_named_history() {
+        assert_saved_paragraph_color_comparison(true);
+    }
+
+    fn assert_saved_paragraph_color_comparison(border: bool) {
+        use jueony_editor_native::document_compare::ParagraphColorChange;
 
         let first = Paragraph { section: 0, index: 0 };
         let neighbor = Paragraph { section: 0, index: 1 };
@@ -816,7 +830,11 @@ mod tests {
         let plain = seed.open_document(&hwpx).unwrap();
         let formats = [DocumentFormat::Hwp, DocumentFormat::Hwpx];
         let unchanged = formats.map(|format| seed.encode_document(plain, format).unwrap());
-        let colored = seed.set_paragraph_solid_background(plain, first, color).unwrap();
+        let colored = if border {
+            seed.set_paragraph_solid_border(plain, first, color)
+        } else {
+            seed.set_paragraph_solid_background(plain, first, color)
+        }.unwrap();
         let painted = formats.map(|format| seed.encode_document(colored, format).unwrap());
 
         for ((format, left_bytes), right_bytes) in formats.into_iter().zip(unchanged).zip(painted) {
@@ -825,14 +843,20 @@ mod tests {
             let right = saved.open_document(&right_bytes).unwrap();
             assert_eq!(saved.paragraph_solid_background(right, neighbor), Ok(None), "{format:?}");
             let report = compare_documents_with_flat_table(&current, left, &saved, right).unwrap();
-            assert_eq!(report.paragraph_background_changes(), &[ParagraphBackgroundChange {
+            let (label, changes, unrelated) = if border {
+                ("문단 실선 테두리 색상", report.paragraph_border_changes(), report.paragraph_background_changes())
+            } else {
+                ("문단 배경", report.paragraph_background_changes(), report.paragraph_border_changes())
+            };
+            assert!(unrelated.is_empty(), "{format:?}");
+            assert_eq!(changes, &[ParagraphColorChange {
                 address: first, before: None, after: Some(color),
             }], "{format:?}");
             let (before, after) = crate::comparison_text::comparison_text(&report);
             assert!(before.contains("1구역 1문단 · 없음"), "{format:?}");
             assert!(after.contains("1구역 1문단 · #123456"), "{format:?}");
             let (summary, targets) = representative(&report, ["현재 문서", "결재 제출본"], true);
-            assert!(summary.contains("대표 문단 배경 변경 · 1구역 1문단\r\n기준 없음 · 비교 #123456"), "{format:?}");
+            assert!(summary.contains(&format!("대표 {label} 변경 · 1구역 1문단\r\n기준 없음 · 비교 #123456")), "{format:?}");
             assert!(!summary.contains("표시할 변경이 없습니다."), "{format:?}");
             assert_eq!(targets, [None; 2]);
             assert!(crate::comparison_text::comparison_targets(&report).is_empty());

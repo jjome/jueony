@@ -66,6 +66,7 @@ pub(crate) fn comparison_text(comparison: &DocumentComparison) -> (String, Strin
     if changes.is_empty() {
         let equal = if comparison.paragraph_alignment_changes().is_empty() && comparison.paragraph_weight_changes().is_empty()
             && comparison.paragraph_background_changes().is_empty()
+            && comparison.paragraph_border_changes().is_empty()
         {
             "비교한 일반 본문에 변경이 없습니다."
         } else {
@@ -105,12 +106,16 @@ pub(crate) fn comparison_text(comparison: &DocumentComparison) -> (String, Strin
             };
             (row(change.before_address, change.before_weight), row(change.after_address, change.after_weight))
         }));
-    append_format_rows(&mut before, &mut after, "\n\n문단 배경 변경\n", "\n이후 문단 배경 변경은 표시 한도를 넘었습니다.",
-        comparison.paragraph_background_changes().iter().map(|change| {
+    for (heading, omitted, changes) in [
+        ("\n\n문단 배경 변경\n", "\n이후 문단 배경 변경은 표시 한도를 넘었습니다.", comparison.paragraph_background_changes()),
+        ("\n\n문단 실선 테두리 색상 변경\n", "\n이후 문단 실선 테두리 변경은 표시 한도를 넘었습니다.", comparison.paragraph_border_changes()),
+    ] {
+        append_format_rows(&mut before, &mut after, heading, omitted, changes.iter().map(|change| {
             let row = |color| format!("{}구역 {}문단 · {}\n",
-                change.address.section + 1, change.address.index + 1, paragraph_background_label(color));
+                change.address.section + 1, change.address.index + 1, paragraph_color_label(color));
             (row(change.before), row(change.after))
         }));
+    }
     (before, after)
 }
 
@@ -140,7 +145,7 @@ pub(crate) fn page_margin_side_label(side: jueony_editor_native::document_compar
     }
 }
 
-pub(crate) fn paragraph_background_label(color: Option<[u8; 3]>) -> String {
+pub(crate) fn paragraph_color_label(color: Option<[u8; 3]>) -> String {
     match color {
         Some([red, green, blue]) => format!("#{red:02X}{green:02X}{blue:02X}"),
         None => "없음".into(),

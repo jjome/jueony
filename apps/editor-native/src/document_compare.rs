@@ -104,7 +104,8 @@ pub struct DocumentComparison {
     hunks: Vec<ParagraphChange>,
     paragraph_alignment_changes: Vec<ParagraphAlignmentChange>,
     paragraph_weight_changes: Vec<ParagraphWeightChange>,
-    paragraph_background_changes: Vec<ParagraphBackgroundChange>,
+    paragraph_background_changes: Vec<ParagraphColorChange>,
+    paragraph_border_changes: Vec<ParagraphColorChange>,
     first_page_setup_change: Option<FirstPageSetupChange>,
     table: Option<FlatTableComparison>,
 }
@@ -152,9 +153,9 @@ pub struct ParagraphWeightChange {
     pub after_weight: FontWeight,
 }
 
-/// A verified solid background difference at an unchanged body paragraph.
+/// A verified decoration color difference at an unchanged body paragraph.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ParagraphBackgroundChange {
+pub struct ParagraphColorChange {
     pub address: Paragraph,
     pub before: Option<[u8; 3]>,
     pub after: Option<[u8; 3]>,
@@ -259,8 +260,13 @@ impl DocumentComparison {
     }
 
     /// Solid paragraph background changes proven by both opened revisions.
-    pub fn paragraph_background_changes(&self) -> &[ParagraphBackgroundChange] {
+    pub fn paragraph_background_changes(&self) -> &[ParagraphColorChange] {
         &self.paragraph_background_changes
+    }
+
+    /// Uniform solid border color changes proven by both opened revisions.
+    pub fn paragraph_border_changes(&self) -> &[ParagraphColorChange] {
+        &self.paragraph_border_changes
     }
 
     /// Changed edge margins on the verified first page of a single-section document.
@@ -408,7 +414,8 @@ fn compare_with_text_budget(
     let hunks = compare_paragraphs(&before.paragraphs, &after.paragraphs)?;
     let paragraph_alignment_changes = compare_paragraph_alignment(before_editor, &before, after_editor, &after, &hunks);
     let paragraph_weight_changes = compare_paragraph_weight(before_editor, &before, after_editor, &after, &hunks);
-    let paragraph_background_changes = compare_paragraph_background(before_editor, &before, after_editor, &after, &hunks);
+    let (paragraph_background_changes, paragraph_border_changes) =
+        compare_paragraph_decoration(before_editor, &before, after_editor, &after, &hunks);
     let first_page_setup_change = compare_first_page_setup(before_editor, &before, after_editor, &after);
     let table = if include_table {
         Some(compare_flat_table(before_editor, &before, after_editor, &after)?)
@@ -417,7 +424,7 @@ fn compare_with_text_budget(
     };
     Ok(DocumentComparison {
         before, after, hunks, paragraph_alignment_changes, paragraph_weight_changes, paragraph_background_changes,
-        first_page_setup_change, table,
+        paragraph_border_changes, first_page_setup_change, table,
     })
 }
 
@@ -553,13 +560,14 @@ fn compare_paragraph_weight(
     changes
 }
 
-fn compare_paragraph_background(
+fn compare_paragraph_decoration(
     before_editor: &Jueony, before: &Snapshot, after_editor: &Jueony, after: &Snapshot,
     hunks: &[ParagraphChange],
-) -> Vec<ParagraphBackgroundChange> {
+) -> (Vec<ParagraphColorChange>, Vec<ParagraphColorChange>) {
     let before_counts = body_text_counts(&before.paragraphs);
     let after_counts = body_text_counts(&after.paragraphs);
-    let mut changes = Vec::new();
+    let mut backgrounds = Vec::new();
+    let mut borders = Vec::new();
     for hunk in hunks.iter().filter(|hunk| hunk.kind == ParagraphChangeKind::Equal) {
         for (left, right) in before.paragraphs[hunk.before.clone()].iter().zip(&after.paragraphs[hunk.after.clone()]) {
             let text = left.text.as_str();
@@ -569,16 +577,21 @@ fn compare_paragraph_background(
             {
                 continue;
             }
-            let (Ok(before), Ok(after)) = (
-                before_editor.paragraph_solid_background(before.version, address),
-                after_editor.paragraph_solid_background(after.version, address),
-            ) else { continue };
-            if before != after {
-                changes.push(ParagraphBackgroundChange { address, before, after });
+            for (changes, read) in [
+                (&mut backgrounds, Jueony::paragraph_solid_background as fn(&Jueony, DocumentVersion, Paragraph) -> _),
+                (&mut borders, Jueony::paragraph_solid_border),
+            ] {
+                let (Ok(before), Ok(after)) = (
+                    read(before_editor, before.version, address),
+                    read(after_editor, after.version, address),
+                ) else { continue };
+                if before != after {
+                    changes.push(ParagraphColorChange { address, before, after });
+                }
             }
         }
     }
-    changes
+    (backgrounds, borders)
 }
 
 fn compare_paragraph_alignment(

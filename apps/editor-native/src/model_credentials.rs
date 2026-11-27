@@ -89,10 +89,14 @@ impl CredentialStore {
     /// Publishes ciphertext only, after testing decryption from the staged file.
     pub fn set(&self, provider: ProviderId, key: &ApiKey) -> Result<(), CredentialError> {
         let slot = Slot::for_provider(provider).ok_or(CredentialError::InvalidEntry)?;
-        let destination = self.directory.join(slot.filename);
+        self.publish(slot.filename, slot.entropy, key.expose().as_bytes())
+    }
+
+    fn publish(&self, filename: &str, entropy: &[u8], raw: &[u8]) -> Result<(), CredentialError> {
+        let destination = self.directory.join(filename);
         existing_regular_file(&destination)?;
 
-        let protected = protect_key(slot, key)?;
+        let protected = protect_payload(entropy, raw)?;
         let data = protected.bytes(MAX_FILE_BYTES - FILE_HEADER.len())?;
         let mut staged = Builder::new().prefix(".credential-").tempfile_in(&self.directory)
             .map_err(file_error)?;
@@ -101,8 +105,8 @@ impl CredentialStore {
             .and_then(|()| file.sync_all()).and_then(|()| file.rewind()).map_err(file_error)?;
         drop(protected);
 
-        let restored = read_key(file, slot).map_err(|_| CredentialError::VerifyFailed)?;
-        if restored.expose() != key.expose() {
+        let restored = read_payload(file, entropy).map_err(|_| CredentialError::VerifyFailed)?;
+        if restored.as_slice() != raw {
             return Err(CredentialError::VerifyFailed);
         }
         drop(restored);
@@ -113,7 +117,13 @@ impl CredentialStore {
 
     pub fn get(&self, provider: ProviderId) -> Result<Option<ApiKey>, CredentialError> {
         let slot = Slot::for_provider(provider).ok_or(CredentialError::InvalidEntry)?;
-        let path = self.directory.join(slot.filename);
+        self.load(slot.filename, |file| read_key(file, slot))
+    }
+
+    fn load<T>(&self, filename: &str, read: impl FnOnce(&mut File) -> Result<T, CredentialError>)
+        -> Result<Option<T>, CredentialError>
+    {
+        let path = self.directory.join(filename);
         if !existing_regular_file(&path)? {
             return Ok(None);
         }
@@ -127,13 +137,17 @@ impl CredentialStore {
         if !is_regular(&file.metadata().map_err(file_error)?) {
             return Err(CredentialError::InvalidEntry);
         }
-        read_key(&mut file, slot).map(Some)
+        read(&mut file).map(Some)
     }
 
     /// Removes only the chosen provider's app-owned key file.
     pub fn delete(&self, provider: ProviderId) -> Result<bool, CredentialError> {
         let slot = Slot::for_provider(provider).ok_or(CredentialError::InvalidEntry)?;
-        let path = self.directory.join(slot.filename);
+        self.remove(slot.filename)
+    }
+
+    fn remove(&self, filename: &str) -> Result<bool, CredentialError> {
+        let path = self.directory.join(filename);
         if !existing_regular_file(&path)? {
             return Ok(false);
         }
@@ -188,15 +202,14 @@ fn existing_regular_file(path: &Path) -> Result<bool, CredentialError> {
     }
 }
 
-fn protect_key(slot: Slot, key: &ApiKey) -> Result<DpapiOutput, CredentialError> {
-    let raw = key.expose().as_bytes();
+fn protect_payload(scope: &[u8], raw: &[u8]) -> Result<DpapiOutput, CredentialError> {
     let mut envelope = Zeroizing::new(Vec::with_capacity(ENVELOPE_HEADER.len() + DIGEST_SIZE + raw.len()));
     envelope.extend_from_slice(ENVELOPE_HEADER);
-    let digest = Zeroizing::new(key_digest(slot, raw));
+    let digest = Zeroizing::new(payload_digest(scope, raw));
     envelope.extend_from_slice(digest.as_slice());
     envelope.extend_from_slice(raw);
 
-    let mut extra = slot.entropy.to_vec();
+    let mut extra = scope.to_vec();
     let entropy = input_blob(&mut extra);
     let input = input_blob(&mut envelope);
     let mut output = DpapiOutput::default();
@@ -210,6 +223,12 @@ fn protect_key(slot: Slot, key: &ApiKey) -> Result<DpapiOutput, CredentialError>
 }
 
 fn read_key(file: &mut File, slot: Slot) -> Result<ApiKey, CredentialError> {
+    let raw = read_payload(file, slot.entropy)?;
+    let raw = str::from_utf8(&raw).map_err(|_| CredentialError::Damaged)?;
+    ApiKey::new(raw.to_owned()).map_err(|_| CredentialError::Damaged)
+}
+
+fn read_payload(file: &mut File, scope: &[u8]) -> Result<Zeroizing<Vec<u8>>, CredentialError> {
     let mut bytes = Vec::new();
     file.take((MAX_FILE_BYTES + 1) as u64).read_to_end(&mut bytes).map_err(file_error)?;
     if bytes.len() > MAX_FILE_BYTES || !bytes.starts_with(FILE_HEADER)
@@ -217,7 +236,7 @@ fn read_key(file: &mut File, slot: Slot) -> Result<ApiKey, CredentialError> {
     {
         return Err(CredentialError::Damaged);
     }
-    let mut extra = slot.entropy.to_vec();
+    let mut extra = scope.to_vec();
     let entropy = input_blob(&mut extra);
     let encrypted = input_blob(&mut bytes[FILE_HEADER.len()..]);
     let mut output = DpapiOutput::default();
@@ -230,18 +249,17 @@ fn read_key(file: &mut File, slot: Slot) -> Result<ApiKey, CredentialError> {
     let contents = output.bytes(ENVELOPE_HEADER.len() + DIGEST_SIZE + MAX_KEY_BYTES)?;
     let (digest, raw) = contents.strip_prefix(ENVELOPE_HEADER)
         .and_then(|rest| rest.split_at_checked(DIGEST_SIZE)).ok_or(CredentialError::Damaged)?;
-    let calculated = Zeroizing::new(key_digest(slot, raw));
+    let calculated = Zeroizing::new(payload_digest(scope, raw));
     if digest != calculated.as_slice() {
         return Err(CredentialError::Damaged);
     }
-    let raw = str::from_utf8(raw).map_err(|_| CredentialError::Damaged)?;
-    ApiKey::new(raw.to_owned()).map_err(|_| CredentialError::Damaged)
+    Ok(Zeroizing::new(raw.to_vec()))
 }
 
-fn key_digest(slot: Slot, key: &[u8]) -> [u8; DIGEST_SIZE] {
+fn payload_digest(scope: &[u8], payload: &[u8]) -> [u8; DIGEST_SIZE] {
     let mut hash = Sha256::new();
-    hash.update(slot.entropy);
-    hash.update(key);
+    hash.update(scope);
+    hash.update(payload);
     hash.finalize().into()
 }
 
@@ -284,6 +302,10 @@ impl Drop for DpapiOutput {
 fn file_error(error: io::Error) -> CredentialError {
     CredentialError::File(error.kind(), error.raw_os_error())
 }
+
+#[cfg(test)]
+#[path = "model_credentials_google_slot_test.rs"]
+mod google_slot_tests;
 
 #[cfg(test)]
 mod tests {

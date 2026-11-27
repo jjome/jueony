@@ -17,3 +17,5 @@
 시간은 PowerShell 프로세스 시작과 종료 대기, stdout/stderr 리디렉션을 포함한 벽시계 관측이다. 각 시작에서 Cargo/rustc/ld/lld 0개를 확인했다. 시스템 전체 CPU 사용률 카운터는 이 셸에서 읽을 수 없었다. 이 표본은 통제된 처리량이나 속도 회귀 판정에 사용하지 않았다. GUI와 한글 2024는 시험 범위 밖이다.
 
 원시 경로 `build/nr26/nr09-portable-read-05060a90`. `runs.json` SHA-256 `b71dd3fa76d46a3dea9a7ee6d1e70a9cb19a7d66fa57c6758bdfcbbda3669655`, `binaries.json` SHA-256 `4460e4d07233217833b02e3ad3b8d7d36fb970cb3d050a29ff35bf27373d2f6c`. 실행별 바이트 출력과 오류 파일도 같은 경로에 있다.
+
+작업 저장소의 같은 상대 경로에 원시 파일 50개를 복사하고 지문을 대조했다. `verified-copy.json`에 대조 결과를 기록했다.

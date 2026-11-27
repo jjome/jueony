@@ -4,6 +4,96 @@ use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, SW_SHOWNOACTIVATE};
 
 #[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
+fn g132_witnessed_equal_width_nested_split_menu_reopens_both_formats() {
+    use jueony_editor_native::{TableSpanEdit, view_preferences::{CellCoordinate, CellTablePath, CellViewLocation, CellViewResolver}};
+    use super::window_table_cell_size::tests::rewrite_table_fixture;
+
+    on_test_desktop("G132EqualWidthNestedSplit", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(hwnd).unwrap();
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let xml = rewrite_table_fixture(include_bytes!("../tests/fixtures/g132-nested-span.hwpx"), |mut xml| {
+            let document = roxmltree::Document::parse(&xml).unwrap();
+            let host = document.root_element().children().filter(|node| node.has_tag_name("p")).next().unwrap();
+            let nested = host.descendants().find(|node| node.has_tag_name("tbl")
+                && node.ancestors().skip(1).any(|parent| parent.has_tag_name("tbl"))).unwrap();
+            let mut widths: Vec<_> = nested.descendants().filter(|node| node.has_tag_name("cellSz"))
+                .map(|node| node.attribute_node("width").unwrap().range_value()).collect();
+            assert_eq!(widths.len(), 4);
+            let end = document.root_element().children().filter(|node| node.has_tag_name("p")).last().unwrap().range().end;
+            xml.replace_range(host.range().end..end, "");
+            widths.sort_by_key(|range| std::cmp::Reverse(range.start));
+            for width in widths { xml.replace_range(width, "9000"); }
+            xml
+        });
+        let mut editor = jueony_editor_native::open();
+        let seed = editor.open_document(&xml).unwrap();
+        let left = CellCoordinate { row: 0, column: 0 };
+        let right = CellCoordinate { row: 0, column: 1 };
+        let seed_layout = editor.page_layout(seed, 0..1).unwrap();
+        let root = |page: &DocumentPage, marker: &str| page.text.iter().find(|run| run.text == marker).unwrap().bounds;
+        let mark = root(&seed_layout.pages[0], "왼쪽");
+        let (path, location, _) = editor.cell_view_resolver(seed).unwrap().hit(0,
+            mark.x + mark.width / 2.0, mark.y + mark.height / 2.0).unwrap();
+        assert_eq!(path.owners().len(), 1);
+        assert!(matches!(location, CellViewLocation::Caret { cell, .. } if cell == left));
+        let merged = editor.edit_nested_table_span(seed, &path, TableSpanEdit::Merge { start: (0, 0), end: (0, 1) }).unwrap();
+        let parent = CellTablePath::new(path.root(), &[]).unwrap();
+        let command = |menu: MenuCommand| unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(menu as usize)), None) };
+        let stamp = || state.preview.borrow().page_with_version().unwrap().0;
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let input = scratch.path().join(format!("witnessed.{ext}"));
+            let original = editor.encode_document(merged, format).unwrap();
+            std::fs::write(&input, &original).unwrap();
+            state.open_document_path(hwnd, input.clone());
+            let untouched = editor.open_file(input.clone()).unwrap();
+            let before = stamp();
+            let baseline = state.preview.borrow().page().unwrap().clone();
+            assert_eq!(editor.page_layout(untouched, 0..1).unwrap().total_pages, 1);
+            assert!(click_run(&mut state.preview.borrow_mut(), "이웃셀"));
+            assert!(!state.preview.borrow().can_edit_table_span(true));
+            command(MenuCommand::SplitTableCell);
+            assert_eq!(stamp(), before);
+            assert!(click_run(&mut state.preview.borrow_mut(), "왼쪽"));
+            assert!(state.preview.borrow().can_edit_table_span(true));
+            command(MenuCommand::SplitTableCell);
+            assert_eq!(stamp().revision, before.revision + 1);
+            let edited = state.preview.borrow().page().unwrap().clone();
+            assert_eq!(root(&edited, "이웃셀"), root(&baseline, "이웃셀"));
+            let output = scratch.path().join(format!("split.{ext}"));
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let saved = editor.open_file(output).unwrap();
+            let reopened = editor.page_layout(saved, 0..1).unwrap();
+            assert_eq!(reopened.total_pages, 1);
+            assert_eq!(reopened.pages[0], edited);
+            let resolver = editor.cell_view_resolver(saved).unwrap();
+            for (row, column) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                let cell = CellCoordinate { row, column };
+                let (_, bounds) = resolver.block(&path, cell, cell).unwrap();
+                assert_eq!((bounds[0].width * 75.0).round(), 9000.0);
+            }
+            assert_eq!(resolver.cell_paragraph(&path, left, 0), Some("왼쪽"));
+            assert_eq!(resolver.cell_paragraph(&path, left, 1), Some("오른쪽"));
+            assert_eq!(resolver.cell_paragraph(&path, right, 0), Some(""));
+            assert_eq!(resolver.cell_paragraph(&parent, right, 0), Some("이웃셀"));
+            command(MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().page().unwrap(), &baseline);
+            let undone = stamp();
+            command(MenuCommand::Undo);
+            assert_eq!(stamp(), undone);
+            command(MenuCommand::Redo);
+            assert_eq!(state.preview.borrow().page().unwrap(), &edited);
+            assert_eq!(std::fs::read(input).unwrap(), original);
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
 fn nested_horizontal_span_menus_round_trip_both_formats() {
     use super::window_tabs_test::shortcut;
     use jueony_editor_native::view_preferences::{CellCoordinate, CellTablePath, CellViewLocation, CellViewResolver};

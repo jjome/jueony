@@ -543,6 +543,7 @@ const FOOTNOTE_RESTART_TEST: &str = "window::window_footnote_test::footnote_view
 thread_local! {
     static STORY_SELECTION_APPLY: Cell<bool> = const { Cell::new(false) };
     static TRACKED_REPLACEMENT: Cell<Option<&'static str>> = const { Cell::new(None) };
+    static NOTE_EXACT_REVERSE: Cell<bool> = const { Cell::new(false) };
     static NOTE_RANGE_INPUT: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
     static NOTE_KEY_TRIAL: Cell<Option<(bool, Option<(Option<char>, char)>)>> = const { Cell::new(None) };
     static NOTE_HOME: Cell<bool> = const { Cell::new(false) };
@@ -565,7 +566,9 @@ unsafe extern "system" fn drive_note_selection(owner: HWND, _: u32, timer: usize
     if let Some((anchor, focus)) = NOTE_RANGE_INPUT.take() {
         unsafe {
             let _ = SetFocus(Some(field));
-            if anchor > focus {
+            if anchor > focus && NOTE_EXACT_REVERSE.replace(false) {
+                crate::story_dialog::restore_reverse_directed_selection(field, anchor, focus);
+            } else if anchor > focus {
                 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState, VK_SHIFT};
                 SendMessageW(field, EM_SETSEL, Some(WPARAM(anchor)), Some(LPARAM(anchor as isize)));
                 let mut saved = [0; 256];
@@ -941,6 +944,147 @@ fn exercise_g099_story_boundary(root: &std::path::Path, restarted: bool) {
     assert!(!unsafe { IsWindow(Some(hwnd)).as_bool() });
     crate::profile_directory::MACRO_TEST_PROFILE.set(None);
 }
+const G099_MIXED_ROOT: &str = "JUEONY_G099_MIXED_FOOTNOTE_ROOT";
+const G099_MIXED_PROBE: &str = "window::window_footnote_test::g099_mixed_footnote_replacement_probe";
+
+#[test]
+fn g099_mixed_footnote_reverse_selection_rejects_same_name_replacement() {
+    window_tabs_test::on_worker_desktop(
+        "g099_mixed_footnote_reverse_selection_rejects_same_name_replacement", || {
+            let root = tempfile::Builder::new().prefix("jueony-g099-mixed-").tempdir().unwrap();
+            exercise_g099_mixed_footnote(root.path(), false);
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", G099_MIXED_PROBE, "--nocapture"])
+                .env(G099_MIXED_ROOT, root.path()).output().unwrap();
+            let stdout = String::from_utf8_lossy(&child.stdout);
+            let stderr = String::from_utf8_lossy(&child.stderr);
+            assert!(child.status.success() && stdout.contains("1 passed")
+                && stderr.contains("Hwp: replacement rejected")
+                && stderr.contains("Hwpx: replacement rejected"), "{stdout} {stderr}");
+        },
+    );
+}
+
+#[test]
+fn g099_mixed_footnote_replacement_probe() {
+    if std::env::var_os(G099_MIXED_ROOT).is_none() { return; }
+    window_tabs_test::on_worker_desktop(G099_MIXED_PROBE, || {
+        let root = std::env::var_os(G099_MIXED_ROOT).expect("synthetic probe root");
+        let root = PathBuf::from(root).canonicalize().unwrap();
+        assert_eq!(root.parent(), Some(std::env::temp_dir().canonicalize().unwrap().as_path()));
+        assert!(root.file_name().unwrap().to_string_lossy().starts_with("jueony-g099-mixed-"));
+        exercise_g099_mixed_footnote(&root, true);
+    });
+}
+
+fn g099_mixed_footnote_fixture(moved: bool) -> Vec<u8> {
+    use std::io::{Cursor, Read, Write};
+
+    let seed = include_bytes!("../tests/fixtures/win32-body-footnote.hwpx");
+    let mut source = zip::ZipArchive::new(Cursor::new(seed)).unwrap();
+    let mut target = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..source.len() {
+        let mut entry = source.by_index(index).unwrap();
+        if entry.name() != "Contents/section0.xml" {
+            target.raw_copy_file(entry).unwrap();
+            continue;
+        }
+        let mut xml = String::new();
+        entry.read_to_string(&mut xml).unwrap();
+        let tree = roxmltree::Document::parse(&xml).unwrap();
+        let notes: Vec<_> = tree.descendants().filter(|node| node.has_tag_name("footNote"))
+            .map(|note| note.parent_element().unwrap().range()).collect();
+        let [first, second] = notes.as_slice() else { panic!("expected two root footnotes") };
+        let mixed = xml[first.clone()].replace("<hp:t> 각주😀끝</hp:t>",
+            "<hp:t> 각주</hp:t></hp:run><hp:run charPrIDRef=\"1\"><hp:t>😀끝</hp:t>");
+        assert_ne!(mixed, &xml[first.clone()]);
+        xml.replace_range(second.clone(), "");
+        if moved {
+            let suffix = "</hp:ctrl><hp:t>나다</hp:t>";
+            let end = first.end + "<hp:t>나다</hp:t>".len();
+            assert!(xml[first.start..end].ends_with(suffix));
+            xml.replace_range(first.start..end, &format!("<hp:t>나</hp:t>{mixed}<hp:t>다</hp:t>"));
+        } else {
+            xml.replace_range(first.clone(), &mixed);
+        }
+        target.start_file(entry.name(), zip::write::SimpleFileOptions::default()).unwrap();
+        target.write_all(xml.as_bytes()).unwrap();
+    }
+    target.finish().unwrap().into_inner()
+}
+
+fn exercise_g099_mixed_footnote(root: &std::path::Path, restarted: bool) {
+    use jueony_editor_native::{DocumentFormat, open, workspaces::WorkspaceCommand};
+
+    crate::profile_directory::MACRO_TEST_PROFILE.set(Some(root.to_owned()));
+    let profile = ProfileDirectory::from_local_app_data(root, ProfileArea::ViewPreferences).unwrap();
+    if !restarted {
+        WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap()
+            .apply(WorkspaceCommand::CreateWorkspace { name: "혼합 각주 보기" }).unwrap();
+    }
+    let window = Window::create().unwrap();
+    let (state, hwnd) = (&window.state, window.hwnd);
+    state.enable_document_tabs(hwnd).unwrap();
+    state.load_view_profile(profile);
+    unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
+    let body = Paragraph { section: 0, index: 0 };
+    let mut reader = open();
+    for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let path = root.join(format!("original.{ext}"));
+        let replacement = root.join(format!("replacement.{ext}"));
+        if !restarted {
+            for (path, moved) in [(&path, false), (&replacement, true)] {
+                let version = reader.open_document(&g099_mixed_footnote_fixture(moved)).unwrap();
+                std::fs::write(path, reader.encode_document(version, format).unwrap()).unwrap();
+            }
+        }
+        let bytes = std::fs::read(&path).unwrap();
+        let moved_bytes = std::fs::read(&replacement).unwrap();
+        assert_ne!(bytes, moved_bytes);
+        let source = reader.open_document(&bytes).unwrap();
+        let moved = reader.open_document(&moved_bytes).unwrap();
+        let [owner] = reader.body_notes(source, body).unwrap().try_into().unwrap();
+        let [new_owner] = reader.body_notes(moved, body).unwrap().try_into().unwrap();
+        let position = reader.body_note_return_position(source, owner).unwrap();
+        let new_position = reader.body_note_return_position(moved, new_owner).unwrap();
+        assert_eq!((position.byte, new_position.byte), ("가😀".len(), "가😀나".len()));
+        assert_eq!(reader.paragraph(source, body), reader.paragraph(moved, body));
+        let text = reader.body_note_text(source, owner).unwrap();
+        assert_eq!(reader.body_note_text(moved, new_owner), Ok(text));
+        let emoji = text.find('😀').unwrap();
+        let range = (text[..emoji + '😀'.len_utf8()].encode_utf16().count(), text[..emoji].encode_utf16().count());
+
+        let inspect = |position, expected_owner, initial: Option<(usize, usize)>, accept| {
+            state.open_document_path(hwnd, path.clone());
+            unsafe { let _ = SetActiveWindow(hwnd); let _ = SetFocus(Some(hwnd)); }
+            state.preview.borrow_mut().return_from_story(position);
+            let (before, address, actual) = state.preview.borrow().body_note_for_edit(BodyNoteKind::Footnote).unwrap().unwrap();
+            assert_eq!((address, actual.as_str()), (expected_owner, text));
+            NOTE_EXACT_REVERSE.set(initial.is_some());
+            let observed = exercise_story_modal_selection(&window, MenuCommand::EditFootnote, initial, accept);
+            assert!(!NOTE_EXACT_REVERSE.replace(false));
+            let preview = state.preview.borrow();
+            assert_eq!(preview.text_snapshot().unwrap().version, before);
+            assert_eq!(preview.body_insertion().unwrap().1, position);
+            assert!(!preview.has_unsaved_changes());
+            observed
+        };
+        assert_eq!(inspect(position, owner, (!restarted).then_some(range), !restarted), range);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::CloseTab as usize)), None); }
+        if restarted {
+            std::fs::write(&path, &moved_bytes).unwrap();
+            assert_eq!(inspect(new_position, new_owner, None, false), (0, 0));
+            assert_eq!(std::fs::read(&path).unwrap(), moved_bytes);
+            assert_eq!(std::fs::read(&replacement).unwrap(), moved_bytes);
+            unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::CloseTab as usize)), None); }
+            eprintln!("{format:?}: replacement rejected");
+        }
+    }
+    unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
+    crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+}
+
 const ENDNOTE_RESTART_TEST: &str = "window::window_footnote_test::endnote_view_restart_probe";
 const ENDNOTE_FIRST: TextPosition = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 7 };
 const FOOTNOTE_SECOND: TextPosition = TextPosition { paragraph: Paragraph { section: 0, index: 1 }, byte: 7 };

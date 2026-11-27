@@ -789,7 +789,11 @@ fn n015_two_direct_equations_select_in_click_order_from_one_frame_in_both_format
 const DIRECT_TRIPLE_RED: [u8; 4] = [255, 0, 0, 255];
 const DIRECT_TRIPLE_BLUE: [u8; 4] = [0, 0, 255, 255];
 
-fn direct_triple_fixture(editor: &mut jueony_editor_native::Jueony, equation: &str) -> jueony_editor_native::DocumentVersion {
+fn direct_triple_fixture(
+    editor: &mut jueony_editor_native::Jueony,
+    equation: &str,
+    second_pixel: [u8; 4],
+) -> jueony_editor_native::DocumentVersion {
     let fixture = rewrite_object_stories_section_from(
         include_bytes!("../tests/fixtures/equation-inspector.hwpx"),
         |mut xml| {
@@ -814,7 +818,78 @@ fn direct_triple_fixture(editor: &mut jueony_editor_native::Jueony, equation: &s
     assert_eq!(editor.paragraph(seed, at.paragraph), Ok(""));
     let divided = editor.split_paragraph(seed, at).unwrap();
     let first = editor.insert_inline_png(divided.version, at, PageLength(4800), PageLength(2800), &png(DIRECT_TRIPLE_RED)).unwrap();
-    editor.insert_inline_png(first, divided.caret, PageLength(4800), PageLength(2800), &png(DIRECT_TRIPLE_BLUE)).unwrap()
+    editor.insert_inline_png(first, divided.caret, PageLength(4800), PageLength(2800), &png(second_pixel)).unwrap()
+}
+
+#[test]
+fn n015_direct_triple_rejects_a_stale_second_png_in_both_formats() {
+    use jueony_editor_native::view_preferences::{
+        BodyPictureAddress, StoredDirectObjectTriple, StoredPictureSelection, ViewPreferencesStore,
+    };
+    use jueony_editor_native::workspaces::{WorkspaceCommand, WorkspaceStore};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path();
+    let mut workspaces = WorkspaceStore::open(root).unwrap();
+    workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "세 개체 그림 검증" }).unwrap();
+    let workspace = workspaces.state().active_workspace().unwrap();
+    let mut author = jueony_editor_native::open();
+    for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let source = root.join(format!("original.{ext}"));
+        let changed = root.join(format!("changed.{ext}"));
+        let original = direct_triple_fixture(&mut author, "1 over 2", DIRECT_TRIPLE_BLUE);
+        let original_bytes = author.encode_document(original, format).unwrap();
+        let replacement = direct_triple_fixture(&mut author, "1 over 2", [0, 255, 0, 255]);
+        let changed_bytes = author.encode_document(replacement, format).unwrap();
+        std::fs::write(&source, &original_bytes).unwrap();
+        std::fs::write(&changed, &changed_bytes).unwrap();
+        let store = ViewPreferencesStore::open_document(root, workspace, &source).unwrap();
+        let fingerprint = store.cell_document_fingerprint(&original_bytes).unwrap();
+        let mut original_editor = jueony_editor_native::open();
+        let original_version = original_editor.open_file(source).unwrap();
+        let generation = original_editor.verified_view_source(original_version).unwrap().generation;
+        let original_page = original_editor.page_layout(original_version, 0..1).unwrap().pages.pop().unwrap();
+        let [equation] = original_page.equations.as_slice() else { panic!("{ext}: expected one equation") };
+        let [first, second] = original_page.pictures.as_slice() else { panic!("{ext}: expected two PNGs") };
+        let pictures = [first, second].map(|picture| {
+            let owner = picture.owner.unwrap();
+            BodyPictureAddress {
+                section: owner.anchor.section.try_into().unwrap(),
+                paragraph: owner.anchor.index.try_into().unwrap(),
+                control: owner.control.try_into().unwrap(),
+            }
+        });
+        let captured = StoredDirectObjectTriple::capture(
+            fingerprint, &original_editor, original_version, &original_page, equation.owner, pictures, 1, generation,
+        ).unwrap();
+        store.save_document_direct_object_triple_state(
+            &store.load().unwrap(), ViewPreferences::FitWidth, None, captured,
+        ).unwrap();
+        let saved = store.load().unwrap().direct_object_triple().unwrap();
+        assert_eq!(saved, captured);
+        let expected = Some((equation.owner, pictures, 1));
+        assert_eq!(saved.restore(fingerprint, &original_editor, original_version, &original_page, generation), expected);
+
+        let mut changed_editor = jueony_editor_native::open();
+        let changed_version = changed_editor.open_file(changed).unwrap();
+        let changed_page = changed_editor.page_layout(changed_version, 0..1).unwrap().pages.pop().unwrap();
+        let [changed_first, changed_second] = changed_page.pictures.as_slice() else { panic!("{ext}: expected two changed-page PNGs") };
+        assert_eq!(*first, *changed_first, "{ext}");
+        assert_eq!(second.owner, changed_second.owner, "{ext}");
+        assert_eq!(second.inline, changed_second.inline, "{ext}");
+        assert_eq!(second.bounds, changed_second.bounds, "{ext}");
+        assert_ne!(second.png, changed_second.png, "{ext}");
+        assert_eq!(original_page.equations, changed_page.equations, "{ext}");
+
+        // Keep the outer proofs fixed to test the second owner's asset stamp independently.
+        let first_proof = StoredPictureSelection::capture(fingerprint, &original_editor, original_version, pictures[0]).unwrap();
+        assert_eq!(first_proof.restore(fingerprint, &changed_editor, changed_version).unwrap(), pictures[0]);
+        let current = StoredDirectObjectTriple::capture(
+            fingerprint, &changed_editor, changed_version, &changed_page, equation.owner, pictures, 1, generation,
+        ).unwrap();
+        assert_eq!(current.restore(fingerprint, &changed_editor, changed_version, &changed_page, generation), expected);
+        assert_eq!(saved.restore(fingerprint, &changed_editor, changed_version, &changed_page, generation), None, "{ext}");
+    }
 }
 
 #[test]
@@ -830,7 +905,7 @@ fn n015_three_direct_owners_have_ordered_hits_with_one_frame_in_both_formats() {
         workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "N015 세 개체 검수" }).unwrap();
         let workspace = workspaces.state().active_workspace().unwrap();
         let mut editor = jueony_editor_native::open();
-        let authored = direct_triple_fixture(&mut editor, "1 over 2");
+        let authored = direct_triple_fixture(&mut editor, "1 over 2", DIRECT_TRIPLE_BLUE);
         // The probe returns GetPixel's COLORREF (0x00BBGGRR), without alpha.
         let colorref = |[r, g, b, _]: [u8; 4]| u32::from_le_bytes([r, g, b, 0]);
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
@@ -1359,8 +1434,8 @@ fn n015_direct_triple_restart_writer() {
         workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "세 개체 저장 업무" }).unwrap();
         let workspace = workspaces.state().active_workspace().unwrap();
         let mut editor = jueony_editor_native::open();
-        let seed = direct_triple_fixture(&mut editor, "1 over 2");
-        let changed = direct_triple_fixture(&mut editor, "1 over 3");
+        let seed = direct_triple_fixture(&mut editor, "1 over 2", DIRECT_TRIPLE_BLUE);
+        let changed = direct_triple_fixture(&mut editor, "1 over 3", DIRECT_TRIPLE_BLUE);
         let source = folder.join(format!("source.{ext}"));
         let bytes = editor.encode_document(seed, format).unwrap();
         std::fs::write(&source, &bytes).unwrap();

@@ -39,12 +39,13 @@ const HEADER_LENGTH: usize = LENGTH_OFFSET + 8;
 pub(crate) struct RecoveryId(String);
 
 /// Approval for the exact snapshot bytes shown by the discard flow.
+#[derive(Clone)]
 pub(crate) struct RecoveryDiscardApproval {
     id: RecoveryId,
     stamp: RecoveryDiscardStamp,
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct RecoveryDiscardStamp {
     revision: Option<u64>,
     digest: [u8; DIGEST_LENGTH],
@@ -355,40 +356,37 @@ impl RecoveryStore {
         self.remove_entry(id)
     }
 
-    pub(crate) fn prepare_discard(&self, id: &RecoveryId) -> Result<Option<RecoveryDiscardApproval>, RecoveryError> {
+    pub(crate) fn inspect_for_discard(
+        &self, id: &RecoveryId,
+    ) -> Result<Option<(Option<DocumentFormat>, RecoveryDiscardApproval)>, RecoveryError> {
+        let path = self.entry_path(id);
+        let Some(mut file) = open_entry(&path)? else { return Ok(None) };
+        let format = read_verified(&mut file, &path, id, &mut io::sink()).ok().map(|record| record.format);
+        file.rewind().map_err(|error| file_failure(&path, error))?;
+        let stamp = discard_stamp(&mut file, &path, id)?;
+        Ok(Some((format, RecoveryDiscardApproval { id: id.clone(), stamp })))
+    }
+
+    pub(crate) fn check_discard(&self, approval: &RecoveryDiscardApproval) -> Result<bool, RecoveryError> {
         let _gate = self.lock_writers()?;
-        Ok(self.discard_stamp(id)?.map(|stamp| RecoveryDiscardApproval { id: id.clone(), stamp }))
+        self.matches_discard(approval)
     }
 
     pub(crate) fn discard_approved(&self, approval: RecoveryDiscardApproval) -> Result<bool, RecoveryError> {
         let _gate = self.lock_writers()?;
-        let Some(current) = self.discard_stamp(&approval.id)? else { return Ok(false) };
-        if current != approval.stamp {
-            return Err(failure(RecoveryErrorKind::DiscardChanged, &self.entry_path(&approval.id)));
+        if !self.matches_discard(&approval)? {
+            return Ok(false);
         }
         self.remove_entry(&approval.id)
     }
 
-    fn discard_stamp(&self, id: &RecoveryId) -> Result<Option<RecoveryDiscardStamp>, RecoveryError> {
-        let path = self.entry_path(id);
-        let Some(mut file) = open_entry(&path)? else { return Ok(None) };
-        // Hash the on-disk record, including corrupt and unsupported records that
-        // remain eligible for an explicit discard. The header is not trusted on its own.
-        let mut header = Vec::with_capacity(HEADER_LENGTH);
-        Read::by_ref(&mut file).take(HEADER_LENGTH as u64)
-            .read_to_end(&mut header).map_err(|error| file_failure(&path, error))?;
-        let revision = (header.len() == HEADER_LENGTH && header[..8] == *SIGNATURE
-            && &header[KEY_OFFSET..DOCUMENT_OFFSET] == id.0.as_bytes())
-            .then(|| u64::from_le_bytes(header[REVISION_OFFSET..LENGTH_OFFSET].try_into().unwrap()));
-        let mut hash = Sha256::new();
-        hash.update(&header);
-        let mut buffer = [0; 8192];
-        loop {
-            let count = file.read(&mut buffer).map_err(|error| file_failure(&path, error))?;
-            if count == 0 { break; }
-            hash.update(&buffer[..count]);
+    fn matches_discard(&self, approval: &RecoveryDiscardApproval) -> Result<bool, RecoveryError> {
+        let path = self.entry_path(&approval.id);
+        let Some(mut file) = open_entry(&path)? else { return Ok(false) };
+        if discard_stamp(&mut file, &path, &approval.id)? != approval.stamp {
+            return Err(failure(RecoveryErrorKind::DiscardChanged, &path));
         }
-        Ok(Some(RecoveryDiscardStamp { revision, digest: hash.finalize().into() }))
+        Ok(true)
     }
 
     fn remove_entry(&self, id: &RecoveryId) -> Result<bool, RecoveryError> {
@@ -431,6 +429,21 @@ impl RecoveryStore {
         gate.lock().map_err(|error| file_failure(&path, error))?;
         Ok(gate)
     }
+}
+
+fn discard_stamp(file: &mut File, path: &Path, id: &RecoveryId) -> Result<RecoveryDiscardStamp, RecoveryError> {
+    // Hash the raw record so a corrupt or unsupported entry can still be
+    // discarded explicitly. Its header is not trusted on its own.
+    let mut header = Vec::with_capacity(HEADER_LENGTH);
+    Read::by_ref(file).take(HEADER_LENGTH as u64)
+        .read_to_end(&mut header).map_err(|error| file_failure(path, error))?;
+    let revision = (header.len() == HEADER_LENGTH && header[..8] == *SIGNATURE
+        && &header[KEY_OFFSET..DOCUMENT_OFFSET] == id.0.as_bytes())
+        .then(|| u64::from_le_bytes(header[REVISION_OFFSET..LENGTH_OFFSET].try_into().unwrap()));
+    let mut hash = Sha256::new();
+    hash.update(&header);
+    io::copy(file, &mut hash).map_err(|error| file_failure(path, error))?;
+    Ok(RecoveryDiscardStamp { revision, digest: hash.finalize().into() })
 }
 
 fn open_entry(path: &Path) -> Result<Option<File>, RecoveryError> {

@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc::{self, Receiver, TryRecvError}};
 use std::thread;
 
-use jueony_editor_native::{DocumentFormat, DraftId, DraftRecovery, DraftRecoveryError, DraftSnapshot};
+use jueony_editor_native::{DocumentFormat, DraftDiscardApproval, DraftId, DraftRecovery, DraftRecoveryError, DraftSnapshot};
 use windows::Win32::Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
@@ -113,6 +113,7 @@ struct DraftRow {
     id: DraftId,
     number: usize,
     format: Option<DocumentFormat>,
+    discard: Option<DraftDiscardApproval>,
 }
 
 type CatalogResult = Result<Vec<DraftRow>, DraftRecoveryError>;
@@ -147,12 +148,12 @@ fn scan_catalog(store: &DraftRecovery, cancelled: &AtomicBool) -> CatalogResult 
         if cancelled.load(Ordering::Relaxed) {
             break;
         }
-        let format = match store.read(&id) {
-            Ok(Some(snapshot)) => Some(snapshot.format()),
+        let (format, discard) = match store.inspect_for_discard(&id) {
+            Ok(Some((format, approval))) => (format, Some(approval)),
             Ok(None) => continue,
-            Err(_) => None,
+            Err(_) => (None, None),
         };
-        rows.push(DraftRow { id, number: rows.len() + 1, format });
+        rows.push(DraftRow { id, number: rows.len() + 1, format, discard });
     }
     Ok(rows)
 }
@@ -291,14 +292,18 @@ fn discard_selected(window: HWND, state: &Manager<'_>) -> WinResult<()> {
     let Some(row) = selected(window, state)? else {
         return set_status(window, "폐기할 복구 초안을 선택하세요.");
     };
-    let approval = match state.store.prepare_discard(&row.id) {
-        Ok(Some(approval)) => approval,
-        Ok(None) => {
+    let Some(approval) = row.discard else {
+        return set_status(window, "새로 고침을 눌러 폐기할 복구 초안을 다시 확인하세요.");
+    };
+    match state.store.check_discard(&approval) {
+        Ok(true) => {}
+        Ok(false) => {
             remove_row(window, state, &row.id)?;
             return set_status(window, "선택한 초안이 더 이상 없습니다.");
         }
+        Err(error) if error.is_discard_changed() => return expire_discard(window, state, &row.id),
         Err(_) => return set_status(window, "선택한 복구 초안을 폐기하지 못했습니다. 복구 항목은 보존했습니다."),
-    };
+    }
     match (state.confirm)(window) {
         Ok(true) => {}
         Ok(false) => return set_status(window, "복구 초안을 유지했습니다."),
@@ -309,10 +314,17 @@ fn discard_selected(window: HWND, state: &Manager<'_>) -> WinResult<()> {
             remove_row(window, state, &row.id)?;
             set_status(window, if removed { "선택한 복구 초안을 폐기했습니다." } else { "선택한 초안이 더 이상 없습니다." })
         }
-        Err(error) if error.is_discard_changed() => set_status(window,
-            "복구 초안이 갱신되어 폐기 확인이 만료됐습니다. 목록에서 다시 확인하세요."),
+        Err(error) if error.is_discard_changed() => expire_discard(window, state, &row.id),
         Err(_) => set_status(window, "선택한 복구 초안을 폐기하지 못했습니다. 복구 항목은 보존했습니다."),
     }
+}
+
+fn expire_discard(window: HWND, state: &Manager<'_>, id: &DraftId) -> WinResult<()> {
+    if let Some(row) = state.rows.borrow_mut().iter_mut().find(|row| &row.id == id) {
+        row.discard = None;
+    }
+    render_rows(window, state, None)?;
+    set_status(window, "복구 초안이 갱신되어 폐기 확인이 만료됐습니다. 새로 고침을 눌러 다시 선택하세요.")
 }
 
 fn change_format(window: HWND, state: &Manager<'_>, id: &DraftId, format: Option<DocumentFormat>) -> WinResult<()> {
@@ -365,7 +377,7 @@ fn update_buttons(window: HWND, state: &Manager<'_>) -> WinResult<()> {
     let selected = selected(window, state)?;
     for (id, enabled) in [
         (RESTORE, !pending && selected.as_ref().is_some_and(|row| row.format.is_some())),
-        (DISCARD, !pending && selected.is_some()),
+        (DISCARD, !pending && selected.as_ref().is_some_and(|row| row.discard.is_some())),
         (REFRESH, !pending),
     ] {
         let button = unsafe { GetDlgItem(Some(window), i32::from(id))? };

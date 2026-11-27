@@ -534,7 +534,10 @@ fn n044_stale_discard_preserves_the_new_checkpoint_in_both_formats() {
     use jueony_editor_native::DraftSnapshot;
     use sha2::{Digest, Sha256};
     super::window_tabs_test::on_worker_desktop("n044_stale_discard_preserves_the_new_checkpoint_in_both_formats", || {
-        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        for (format, before_confirm) in [
+            (DocumentFormat::Hwp, true), (DocumentFormat::Hwp, false),
+            (DocumentFormat::Hwpx, true), (DocumentFormat::Hwpx, false),
+        ] {
             let scratch = tempfile::tempdir().unwrap();
             let root = scratch.path();
             crate::profile_directory::MACRO_TEST_PROFILE.set(Some(root.to_owned()));
@@ -562,7 +565,12 @@ fn n044_stale_discard_preserves_the_new_checkpoint_in_both_formats() {
             let newest = DraftSnapshot::capture(&editor, draft_edit, format).unwrap();
             let writer = DraftRecovery::open(&directory).unwrap();
             let advancing = target.clone();
-            DISCARD_DURING_CONFIRM.replace(Some(Box::new(move || writer.publish(Some(&advancing), &newest).is_ok())));
+            let publish = Box::new(move || writer.publish(Some(&advancing), &newest).is_ok());
+            if before_confirm {
+                DISCARD_BEFORE_CONFIRM.replace(Some(publish));
+            } else {
+                DISCARD_DURING_CONFIRM.replace(Some(publish));
+            }
 
             let window = show_test_window();
             let state = &window.state;
@@ -574,6 +582,7 @@ fn n044_stale_discard_preserves_the_new_checkpoint_in_both_formats() {
             let tab = state.active_document_tab();
             let revision = state.preview.borrow().dirty_version().unwrap();
             assert_eq!(run_discard_menu_with_remaining(hwnd, false, 2), 4);
+            assert!(DISCARD_BEFORE_CONFIRM.take().is_none());
             assert!(DISCARD_DURING_CONFIRM.take().is_none());
             let after = fs::read(&target_path).unwrap();
             assert_ne!(before, after);
@@ -586,7 +595,7 @@ fn n044_stale_discard_preserves_the_new_checkpoint_in_both_formats() {
             assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, format!("{NEW_EDIT}{ORIGINAL}"));
             assert_eq!(fs::read(&source).unwrap(), original);
             assert_eq!(fs::read(&neighbor_path).unwrap(), neighbor_bytes);
-            eprintln!("{format:?}: selected {:x}, retained {:x}, neighbor {:x}, source {:x}",
+            eprintln!("{format:?}, before_confirm={before_confirm}: selected {:x}, retained {:x}, neighbor {:x}, source {:x}",
                 Sha256::digest(&before), Sha256::digest(&after), Sha256::digest(&neighbor_bytes), Sha256::digest(&original));
             assert_eq!(run_discard_menu_with_remaining(hwnd, true, 1), 4);
             assert_eq!(store.drafts().unwrap(), [neighbor]);
@@ -608,7 +617,9 @@ fn run_discard_menu_with_remaining(hwnd: HWND, succeeds: bool, remaining: isize)
     DISCARD_DRIVER.set((0, 0));
     DISCARD_MANAGER.set(HWND::default());
     DISCARD_SUCCEEDS.set(succeeds);
-    DISCARD_EXPECTS_EXPIRED.set(DISCARD_DURING_CONFIRM.with_borrow(Option::is_some));
+    let before = DISCARD_BEFORE_CONFIRM.with_borrow(Option::is_some);
+    DISCARD_EXPIRES_BEFORE_CONFIRM.set(before);
+    DISCARD_EXPECTS_EXPIRED.set(before || DISCARD_DURING_CONFIRM.with_borrow(Option::is_some));
     DISCARD_REMAINING.set(remaining);
     let timer = unsafe { SetTimer(Some(hwnd), 126, 25, Some(drive_failed_discard)) };
     assert_ne!(timer, 0);
@@ -630,6 +641,8 @@ thread_local! {
     static DISCARD_SUCCEEDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static DISCARD_REMAINING: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
     static DISCARD_DURING_CONFIRM: std::cell::RefCell<Option<Box<dyn FnOnce() -> bool>>> = const { std::cell::RefCell::new(None) };
+    static DISCARD_BEFORE_CONFIRM: std::cell::RefCell<Option<Box<dyn FnOnce() -> bool>>> = const { std::cell::RefCell::new(None) };
+    static DISCARD_EXPIRES_BEFORE_CONFIRM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static DISCARD_EXPECTS_EXPIRED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -639,6 +652,7 @@ unsafe extern "system" fn drive_failed_discard(owner: HWND, _: u32, timer: usize
         GW_ENABLEDPOPUP, GetDlgItemTextW, IDCANCEL, KillTimer, LB_GETCOUNT, LB_SETCURSEL, LBN_SELCHANGE,
         IDNO, PostQuitMessage,
     };
+    use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
     let (phase, ticks) = DISCARD_DRIVER.get();
     if ticks >= 400 {
         let _ = unsafe { KillTimer(Some(owner), timer) };
@@ -647,6 +661,11 @@ unsafe extern "system" fn drive_failed_discard(owner: HWND, _: u32, timer: usize
     }
     DISCARD_DRIVER.set((phase, ticks + 1));
     let send = |hwnd, id| unsafe { PostMessageW(Some(hwnd), WM_COMMAND, WPARAM(id), LPARAM(0)) };
+    let has_status = |manager, expected: &str| {
+        let mut status = [0_u16; 128];
+        let count = unsafe { GetDlgItemTextW(manager, 531, &mut status) } as usize;
+        String::from_utf16_lossy(&status[..count]).contains(expected)
+    };
     match phase {
         0 => {
             let Ok(manager) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
@@ -654,13 +673,19 @@ unsafe extern "system" fn drive_failed_discard(owner: HWND, _: u32, timer: usize
             let Ok(list) = (unsafe { GetDlgItem(Some(manager), 530) }) else { return };
             if unsafe { SendMessageW(list, LB_SETCURSEL, Some(WPARAM(0)), None) }.0 != 0 { return; }
             unsafe { SendMessageW(manager, WM_COMMAND, Some(WPARAM(530 | ((LBN_SELCHANGE as usize) << 16))), None) };
-            if send(manager, 533).is_ok() {
+            if DISCARD_BEFORE_CONFIRM.take().is_none_or(|publish| publish()) && send(manager, 533).is_ok() {
                 DISCARD_MANAGER.set(manager);
                 DISCARD_DRIVER.set((1, ticks));
             }
         }
         1 => {
             let manager = DISCARD_MANAGER.get();
+            if DISCARD_EXPIRES_BEFORE_CONFIRM.get() {
+                if has_status(manager, "폐기 확인이 만료됐습니다") {
+                    DISCARD_DRIVER.set((2, ticks));
+                }
+                return;
+            }
             let Ok(confirm) = (unsafe { GetWindow(manager, GW_ENABLEDPOPUP) }) else { return };
             if confirm != manager && unsafe { GetDlgItem(Some(confirm), IDYES.0) }.is_ok()
                 && DISCARD_DURING_CONFIRM.take().is_none_or(|publish| publish())
@@ -671,13 +696,26 @@ unsafe extern "system" fn drive_failed_discard(owner: HWND, _: u32, timer: usize
         }
         2 => {
             let manager = DISCARD_MANAGER.get();
-            let mut status = [0_u16; 128];
-            let count = unsafe { GetDlgItemTextW(manager, 531, &mut status) } as usize;
             let Ok(list) = (unsafe { GetDlgItem(Some(manager), 530) }) else { return };
             let message = if DISCARD_EXPECTS_EXPIRED.get() { "폐기 확인이 만료됐습니다" }
                 else if DISCARD_SUCCEEDS.get() { "폐기했습니다" } else { "복구 항목은 보존했습니다" };
-            if String::from_utf16_lossy(&status[..count]).contains(message)
-                && unsafe { SendMessageW(list, LB_GETCOUNT, None, None) }.0 == DISCARD_REMAINING.get()
+            if !has_status(manager, message)
+                || unsafe { SendMessageW(list, LB_GETCOUNT, None, None) }.0 != DISCARD_REMAINING.get()
+            { return; }
+            if DISCARD_EXPECTS_EXPIRED.get() {
+                if unsafe { SendMessageW(list, LB_SETCURSEL, Some(WPARAM(0)), None) }.0 != 0 { return; }
+                unsafe { SendMessageW(manager, WM_COMMAND, Some(WPARAM(530 | ((LBN_SELCHANGE as usize) << 16))), None) };
+                let Ok(button) = (unsafe { GetDlgItem(Some(manager), 533) }) else { return };
+                if !unsafe { IsWindowEnabled(button).as_bool() } && send(manager, 533).is_ok() {
+                    DISCARD_DRIVER.set((3, ticks));
+                }
+            } else if send(manager, IDCANCEL.0 as usize).is_ok() {
+                DISCARD_DRIVER.set((4, ticks));
+            }
+        }
+        3 => {
+            let manager = DISCARD_MANAGER.get();
+            if has_status(manager, "새로 고침을 눌러 폐기할 복구 초안을")
                 && send(manager, IDCANCEL.0 as usize).is_ok()
             {
                 DISCARD_DRIVER.set((4, ticks));

@@ -11,6 +11,7 @@ pub struct DraftRecovery {
 pub struct DraftId(RecoveryId);
 
 #[cfg(windows)]
+#[derive(Clone)]
 pub struct DraftDiscardApproval(crate::recovery_store::RecoveryDiscardApproval);
 
 impl fmt::Debug for DraftId {
@@ -150,9 +151,17 @@ impl DraftRecovery {
     }
 
     #[cfg(windows)]
-    pub fn prepare_discard(&self, id: &DraftId) -> Result<Option<DraftDiscardApproval>, DraftRecoveryError> {
-        self.store.prepare_discard(&id.0).map(|approval| approval.map(DraftDiscardApproval))
+    pub fn inspect_for_discard(
+        &self, id: &DraftId,
+    ) -> Result<Option<(Option<DocumentFormat>, DraftDiscardApproval)>, DraftRecoveryError> {
+        self.store.inspect_for_discard(&id.0)
+            .map(|row| row.map(|(format, approval)| (format, DraftDiscardApproval(approval))))
             .map_err(DraftRecoveryError)
+    }
+
+    #[cfg(windows)]
+    pub fn check_discard(&self, approval: &DraftDiscardApproval) -> Result<bool, DraftRecoveryError> {
+        self.store.check_discard(&approval.0).map_err(DraftRecoveryError)
     }
 
     #[cfg(windows)]

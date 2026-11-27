@@ -2,6 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use jueony_editor_native::{DocumentSourceLocation, DocumentVersion, Paragraph};
 use windows::Win32::Foundation::{
@@ -29,6 +30,7 @@ use crate::text_store::ParagraphSnapshot;
 
 pub const TSF_UPDATE_MESSAGE: u32 = WM_APP + 31;
 const VIEW_COOKIE: u32 = 1;
+static NEXT_UPDATE_OWNER: AtomicUsize = AtomicUsize::new(1);
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct CaretRect {
@@ -54,8 +56,13 @@ pub struct TsfSession {
 }
 
 impl TsfSession {
+    #[cfg(test)]
     pub fn new<'a>(hwnd: HWND, snapshot: impl Into<TextSnapshot<'a>>, story_writes_suspended: Rc<Cell<bool>>) -> Result<Self> {
         let projection = TextStore::new(snapshot).map_err(store_error)?;
+        Self::from_store(hwnd, projection, story_writes_suspended)
+    }
+
+    pub(crate) fn from_store(hwnd: HWND, projection: TextStore, story_writes_suspended: Rc<Cell<bool>>) -> Result<Self> {
         let apartment = Apartment::initialize()?;
         let manager: ITfThreadMgr = unsafe { CoCreateInstance(&CLSID_TF_ThreadMgr, None, CLSCTX_INPROC_SERVER)? };
         let id = unsafe { manager.Activate()? };
@@ -66,24 +73,37 @@ impl TsfSession {
         let store: ITextStoreACP = ComStore { state: Rc::clone(&state) }.into();
         let mut context = None;
         let mut cookie = 0;
-        unsafe {
-            document.CreateContext(id, 0, &store, &mut context, &mut cookie)?;
-        }
-        let context = context.ok_or_else(|| Error::from_hresult(E_POINTER))?;
-        unsafe { document.Push(&context)? };
-        let previous_focus = match associate_focus(&thread.0, hwnd, Some(&document)) {
-            Ok(previous) => previous,
+        let attached = (|| {
+            unsafe { document.CreateContext(id, 0, &store, &mut context, &mut cookie)? };
+            let context = context.ok_or_else(|| Error::from_hresult(E_POINTER))?;
+            unsafe { document.Push(&context)? };
+            let previous_focus = associate_focus(&thread.0, hwnd, Some(&document))?;
+            Ok((context, previous_focus))
+        })();
+        let (context, previous_focus) = match attached {
+            Ok(attached) => attached,
             Err(error) => {
+                state.retire();
                 let _ = unsafe { document.Pop(TF_POPF_ALL) };
+                state.disconnect_sink();
                 return Err(error);
             }
         };
         Ok(Self { document, context, keystrokes, previous_focus, thread, state, _apartment: apartment })
     }
 
+    pub(crate) fn matches_attach_snapshot(&self, snapshot: TextSnapshot<'_>) -> bool {
+        !self.lock_is_active() && self.document_change_ready()
+            && self.state.projection.borrow().matches_snapshot(snapshot)
+    }
+
     pub(crate) fn owns_keyboard_message(&self, msg: &MSG) -> bool {
         // A queued message can still name the editor while a native modal has focus.
         msg.hwnd == self.state.hwnd && unsafe { GetFocus() } == self.state.hwnd
+    }
+
+    pub(crate) fn owns_update(&self, owner: WPARAM) -> bool {
+        !self.state.retired.get() && owner == self.state.update_owner
     }
 
     pub fn route_key(&self, msg: &MSG) -> Result<bool> {
@@ -282,8 +302,11 @@ impl TsfSession {
 
 impl Drop for TsfSession {
     fn drop(&mut self) {
+        // Focus restoration and Pop can synchronously call the outgoing store.
+        self.state.retire();
         let _ = associate_focus(&self.thread.0, self.state.hwnd, self.previous_focus.as_ref());
         let _ = unsafe { self.document.Pop(TF_POPF_ALL) };
+        self.state.disconnect_sink();
     }
 }
 
@@ -338,8 +361,10 @@ impl AdvisedSink {
 
 struct StoreState {
     hwnd: HWND,
+    update_owner: WPARAM,
     projection: RefCell<TextStore>,
     locks: RefCell<Locks>,
+    retired: Cell<bool>,
     story_writes_suspended: Rc<Cell<bool>>,
     sink: RefCell<Option<AdvisedSink>>,
     await_commit: Cell<bool>,
@@ -355,8 +380,12 @@ impl StoreState {
     fn new(hwnd: HWND, projection: TextStore, story_writes_suspended: Rc<Cell<bool>>) -> Self {
         Self {
             hwnd,
+            update_owner: WPARAM(NEXT_UPDATE_OWNER.fetch_update(
+                Ordering::Relaxed, Ordering::Relaxed, |owner| owner.checked_add(1),
+            ).expect("TSF update identity exhausted")),
             projection: RefCell::new(projection),
             locks: RefCell::new(Locks::default()),
+            retired: Cell::new(false),
             story_writes_suspended,
             sink: RefCell::new(None),
             await_commit: Cell::new(false),
@@ -373,20 +402,37 @@ impl StoreState {
         self.sink.borrow().clone()
     }
 
+    fn retire(&self) {
+        self.retired.set(true);
+        *self.locks.borrow_mut() = Locks::default();
+        self.await_commit.set(false);
+        self.posted.set(false);
+    }
+
+    fn disconnect_sink(&self) {
+        // Release the COM references after leaving the RefCell borrow.
+        let advice = self.sink.borrow_mut().take();
+        drop(advice);
+    }
+
+    fn writes_blocked(&self) -> bool {
+        self.retired.get() || self.story_writes_suspended.get()
+    }
+
     fn holds(&self, access: Access) -> bool {
         self.locks.borrow().holds(access)
     }
 
     fn require(&self, access: Access) -> Result<()> {
-        if access == Access::ReadWrite && self.story_writes_suspended.get() {
+        if self.retired.get() || (access == Access::ReadWrite && self.writes_blocked()) {
             return Err(Error::from_hresult(TS_E_NOLOCK));
         }
         if self.holds(access) { Ok(()) } else { Err(Error::from_hresult(TS_E_NOLOCK)) }
     }
 
     fn wake(&self) -> Result<()> {
-        if !self.posted.get() {
-            unsafe { PostMessageW(Some(self.hwnd), TSF_UPDATE_MESSAGE, WPARAM(0), LPARAM(0))? };
+        if !self.retired.get() && !self.posted.get() {
+            unsafe { PostMessageW(Some(self.hwnd), TSF_UPDATE_MESSAGE, self.update_owner, LPARAM(0))? };
             self.posted.set(true);
         }
         Ok(())
@@ -473,6 +519,9 @@ fn read_text(text: &PCWSTR, length: u32) -> Result<&[u16]> {
 
 impl ITextStoreACP_Impl for ComStore_Impl {
     fn AdviseSink(&self, iid: *const GUID, target: Ref<IUnknown>, mask: u32) -> Result<()> {
+        if self.state.retired.get() {
+            return Err(Error::from_hresult(E_FAIL));
+        }
         if unsafe { iid.as_ref() } != Some(&ITextStoreACPSink::IID) {
             return Err(Error::from_hresult(E_INVALIDARG));
         }
@@ -492,11 +541,16 @@ impl ITextStoreACP_Impl for ComStore_Impl {
         if slot.as_ref().is_none_or(|advice| advice.identity != identity) {
             return Err(Error::from_hresult(CONNECT_E_NOCONNECTION));
         }
-        *slot = None;
+        let advice = slot.take();
+        drop(slot);
+        drop(advice);
         Ok(())
     }
 
     fn RequestLock(&self, flags: u32) -> Result<HRESULT> {
+        if self.state.retired.get() {
+            return Ok(TS_E_SYNCHRONOUS);
+        }
         if self.state.sink.borrow().is_none() {
             return Err(Error::from_hresult(E_FAIL));
         }
@@ -743,7 +797,7 @@ impl ITextStoreACP_Impl for ComStore_Impl {
 
 impl ITfContextOwnerCompositionSink_Impl for ComStore_Impl {
     fn OnStartComposition(&self, _view: Ref<ITfCompositionView>) -> Result<BOOL> {
-        if self.state.story_writes_suspended.get() { return Ok(BOOL(0)); }
+        if self.state.writes_blocked() { return Ok(BOOL(0)); }
         self.state.wake()?;
         self.state.redraw.set(true);
         let started = self.state.projection.borrow_mut().begin_composition();
@@ -754,13 +808,13 @@ impl ITfContextOwnerCompositionSink_Impl for ComStore_Impl {
     }
 
     fn OnUpdateComposition(&self, _view: Ref<ITfCompositionView>, _new_range: Ref<ITfRange>) -> Result<()> {
-        if self.state.story_writes_suspended.get() { return Ok(()); }
+        if self.state.writes_blocked() { return Ok(()); }
         self.state.redraw.set(true);
         self.state.wake()
     }
 
     fn OnEndComposition(&self, _view: Ref<ITfCompositionView>) -> Result<()> {
-        if self.state.story_writes_suspended.get() { return Ok(()); }
+        if self.state.writes_blocked() { return Ok(()); }
         self.state.wake()?;
         if self.state.projection.borrow_mut().end_composition() {
             self.state.selection_restored.set(true);
@@ -900,6 +954,71 @@ mod tests {
             self.grants.set(self.grants.get() + 1);
             Ok(())
         }
+    }
+
+    #[test]
+    fn g091_retired_tsf_store_cannot_reenter_the_replacement_on_the_same_hwnd() {
+        let window = TestWindow::new().unwrap();
+        let version = open().create_document().unwrap();
+        let suspended = Rc::new(Cell::new(false));
+        // An attached TSF context already owns the store's single advised sink.
+        let projection = TextStore::new(korean_snapshot(version)).unwrap();
+        let old_state = Rc::new(StoreState::new(window.0, projection, Rc::clone(&suspended)));
+        let old_store: ITextStoreACP = ComStore { state: Rc::clone(&old_state) }.into();
+        let old_composition = old_store.cast::<ITfContextOwnerCompositionSink>().unwrap();
+        let grants = Rc::new(Cell::new(0));
+        let sink: ITextStoreACPSink = LockProbe { store: old_store.clone(), grants: Rc::clone(&grants) }.into();
+        unsafe {
+            old_store.AdviseSink(&ITextStoreACPSink::IID, &sink, TS_AS_TEXT_CHANGE).unwrap();
+            assert!(old_composition.OnStartComposition(None::<&ITfCompositionView>).unwrap().as_bool());
+            assert_eq!(old_store.RequestLock(TS_LF_READ.0 | TS_LF_SYNC).unwrap(), S_OK);
+        }
+        assert!(old_state.locks.borrow().has_pending(), "sink reentered and queued a write");
+        assert!(old_state.posted.get());
+        old_state.retire();
+        old_state.disconnect_sink();
+        assert!(!old_state.locks.borrow().has_pending());
+        assert!(!old_state.posted.get());
+        assert!(old_state.advice().is_none());
+
+        let location = DocumentSourceLocation::Cell(CellParagraph {
+            table: TableAddress { anchor: FIRST, control: 0 }, row: 0, column: 0, paragraph: 0,
+        });
+        let snapshot = TextSnapshot { version, paragraph: location, text: "다", caret: 3, anchor: None };
+        let new = TsfSession::new(window.0, snapshot, suspended).unwrap();
+        assert!(!new.owns_update(old_state.update_owner));
+        assert!(new.owns_update(new.state.update_owner));
+        unsafe {
+            assert!(!old_composition.OnStartComposition(None::<&ITfCompositionView>).unwrap().as_bool());
+            old_composition.OnUpdateComposition(None::<&ITfCompositionView>, None::<&ITfRange>).unwrap();
+            old_composition.OnEndComposition(None::<&ITfCompositionView>).unwrap();
+            assert_eq!(old_store.SetText(0, 0, 0, &[0xac00]).unwrap_err().code(), TS_E_NOLOCK);
+            for access in [TS_LF_READ, TS_LF_READWRITE] {
+                assert_eq!(old_store.RequestLock(access.0).unwrap(), TS_E_SYNCHRONOUS);
+            }
+        }
+        assert_eq!(grants.get(), 1);
+        assert!(!old_state.await_commit.get());
+        assert!(!old_state.posted.get());
+        assert!(new.document_change_ready());
+        assert_eq!(new.staging_view(), (vec![0xb2e4], Selection::caret(1)));
+
+        let new_store: ITextStoreACP = ComStore { state: Rc::clone(&new.state) }.into();
+        let new_composition = new_store.cast::<ITfContextOwnerCompositionSink>().unwrap();
+        unsafe {
+            assert!(new_composition.OnStartComposition(None::<&ITfCompositionView>).unwrap().as_bool());
+            assert_eq!(new.state.locks.borrow_mut().request(Access::ReadWrite, true, false), LockAction::Grant);
+            new_store.SetText(0, 1, 1, &[0xac00]).unwrap();
+            new.state.locks.borrow_mut().release();
+            new_composition.OnEndComposition(None::<&ITfCompositionView>).unwrap();
+        }
+        let edit = new.take_pending_edit_at(version, location).unwrap().unwrap();
+        assert_eq!(edit.paragraph, location);
+        assert_eq!(edit.replacement, "가");
+        assert_eq!(edit.bytes, 3..3);
+        new.synchronize(snapshot).unwrap();
+        assert!(new.document_change_ready());
+        assert_eq!(new.staging_view(), (vec![0xb2e4], Selection::caret(1)));
     }
 
     #[test]

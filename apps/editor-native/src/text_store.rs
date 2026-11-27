@@ -115,6 +115,12 @@ pub struct TextStore {
 }
 
 impl TextStore {
+    pub(crate) fn matches_snapshot(&self, snapshot: TextSnapshot<'_>) -> bool {
+        self.matches_target(snapshot.version, snapshot.paragraph)
+            && self.committed == snapshot.text
+            && snapshot.selection_acp() == Ok(self.selection)
+    }
+
     pub fn new<'a>(snapshot: impl Into<TextSnapshot<'a>>) -> Result<Self, StoreError> {
         let snapshot = snapshot.into();
         let units = project(snapshot.text)?;

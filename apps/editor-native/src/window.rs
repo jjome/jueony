@@ -517,6 +517,9 @@ struct WindowState {
     accessibility: RefCell<Option<PageAccessibility>>,
     accessible_version: Cell<Option<(DocumentVersion, u32)>>,
     tsf: RefCell<Option<TsfSession>>,
+    tsf_attaching: Cell<bool>,
+    tsf_attach_lost_focus: Cell<bool>,
+    tsf_restore_on_focus: Cell<bool>,
     view: Cell<View>,
     startup_view: Cell<View>,
     tabs: RefCell<Option<WindowTabs>>,
@@ -721,6 +724,9 @@ impl Window {
             accessibility: RefCell::new(None),
             accessible_version: Cell::new(None),
             tsf: RefCell::new(None),
+            tsf_attaching: Cell::new(false),
+            tsf_attach_lost_focus: Cell::new(false),
+            tsf_restore_on_focus: Cell::new(false),
             view: Cell::new(View::fit()),
             startup_view: Cell::new(View::fit()),
             tabs: RefCell::new(None),
@@ -856,10 +862,16 @@ unsafe extern "system" fn window_proc(
         }
         WM_MOVE => invalidate(hwnd),
         WM_SETFOCUS => {
+            if unsafe { GetFocus() } == hwnd && state.tsf_restore_on_focus.replace(false) {
+                state.attach_tsf(hwnd);
+            }
             state.update_tab_name();
             invalidate(hwnd);
         }
         WM_KILLFOCUS => {
+            if state.tsf_attaching.get() {
+                state.tsf_attach_lost_focus.set(true);
+            }
             state.clear_rectangle_caret();
             state.cancel_text_drag(hwnd);
             if let Ok(mut preview) = state.preview.try_borrow_mut() {
@@ -939,7 +951,14 @@ unsafe extern "system" fn window_proc(
                 return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
             }
         }
-        TSF_UPDATE_MESSAGE => state.tsf_update(hwnd),
+        TSF_UPDATE_MESSAGE => {
+            // Zero is the existing explicit refresh used by the reference pane.
+            if wparam.0 == 0 || state.tsf.try_borrow().ok().is_some_and(|slot| {
+                slot.as_ref().is_some_and(|session| session.owns_update(wparam))
+            }) {
+                state.tsf_update(hwnd);
+            }
+        }
         AGENT_APPLY_MESSAGE => state.apply_queued_agent_review(hwnd, wparam.0),
         WM_CLOSE => state.run_file_command(hwnd, FileCommand::Close),
         WM_TIMER if wparam.0 == PRINT_POLL_TIMER => state.finish_print_if_ready(hwnd),
@@ -3835,14 +3854,64 @@ impl WindowState {
     }
 
     fn attach_tsf(&self, hwnd: HWND) {
-        let mut preview = self.preview.borrow_mut();
-        let session = preview.tsf_text_snapshot().ok().and_then(|snapshot| {
-            TsfSession::new(hwnd, snapshot, Rc::clone(&self.story_writes_suspended)).ok()
-        });
-        if session.is_none() {
-            preview.notice_tsf_error();
+        if self.tsf_attaching.replace(true) {
+            return;
         }
-        *self.tsf.borrow_mut() = session;
+        let attached = self.try_attach_tsf(hwnd) || (unsafe { GetFocus() } == hwnd
+            && self.tsf_restore_on_focus.replace(false) && self.try_attach_tsf(hwnd));
+        self.tsf_attaching.set(false);
+        if !attached && !self.tsf_restore_on_focus.get() && self.owns_tsf_window(hwnd) {
+            if let Ok(mut preview) = self.preview.try_borrow_mut() {
+                preview.notice_tsf_error();
+            }
+        }
+    }
+
+    fn owns_tsf_window(&self, hwnd: HWND) -> bool {
+        unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) == std::ptr::from_ref(self) as isize }
+    }
+
+    fn try_attach_tsf(&self, hwnd: HWND) -> bool {
+        self.tsf_attach_lost_focus.set(false);
+        let focus = unsafe { GetFocus() };
+        let tab = self.active_document_tab();
+        let projection = self.preview.try_borrow().ok().and_then(|preview| {
+            crate::text_store::TextStore::new(preview.tsf_text_snapshot().ok()?).ok()
+        });
+        let Some(projection) = projection else { return false };
+        // The projection owns its text. Neither RefCell is borrowed across COM.
+        let Ok(mut slot) = self.tsf.try_borrow_mut() else { return false };
+        let previous = slot.take();
+        drop(slot);
+        drop(previous);
+        let focus_changed = || self.tsf_attach_lost_focus.get() || unsafe { GetFocus() } != focus;
+        if !self.owns_tsf_window(hwnd) || focus_changed() {
+            self.tsf_restore_on_focus.set(self.owns_tsf_window(hwnd));
+            return false;
+        }
+        let Ok(session) = TsfSession::from_store(hwnd, projection, Rc::clone(&self.story_writes_suspended))
+            else { return false };
+        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+        window_tabs_test::during_tsf_attach(self, hwnd);
+        if !self.owns_tsf_window(hwnd) {
+            return false;
+        }
+        if focus_changed() {
+            self.tsf_restore_on_focus.set(true);
+            return false;
+        }
+        let current = tab == self.active_document_tab() && self.preview.try_borrow().ok()
+            .and_then(|preview| preview.tsf_text_snapshot().ok().map(|snapshot| session.matches_attach_snapshot(snapshot)))
+            == Some(true);
+        if !current {
+            self.tsf_restore_on_focus.set(true);
+            return false;
+        }
+        let Ok(mut slot) = self.tsf.try_borrow_mut() else { return false };
+        debug_assert!(slot.is_none());
+        *slot = Some(session);
+        self.tsf_restore_on_focus.set(false);
+        true
     }
 
     fn detach_tsf(&self) {

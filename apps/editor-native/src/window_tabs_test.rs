@@ -12,6 +12,42 @@ mod window_read_focus_test;
 type DocxApproval = fn(&std::path::Path, &std::path::Path, &str) -> bool;
 thread_local! {
     pub(super) static DOCX_APPROVAL: Cell<Option<DocxApproval>> = const { Cell::new(None) };
+    static DURING_TSF_ATTACH: Cell<Option<fn(&WindowState, HWND)>> = const { Cell::new(None) };
+}
+
+pub(super) fn during_tsf_attach(state: &WindowState, hwnd: HWND) {
+    if let Some(hook) = DURING_TSF_ATTACH.take() {
+        hook(state, hwnd);
+    }
+}
+
+#[test]
+fn g091_tsf_attach_revalidates_after_a_reentrant_body_revision() {
+    on_worker_desktop("g091_tsf_attach_revalidates_after_a_reentrant_body_revision", || {
+        let window = Window::create().unwrap();
+        let (hwnd, state) = (window.hwnd, &window.state);
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            let _ = SetFocus(Some(hwnd));
+            assert_eq!(GetFocus(), hwnd);
+        }
+        let before = state.preview.borrow().document_version();
+        DURING_TSF_ATTACH.set(Some(|state, hwnd| {
+            assert!(state.tsf.borrow().is_none());
+            assert!(state.preview.try_borrow_mut().unwrap().insert_character('한'));
+            state.attach_tsf(hwnd);
+            assert!(state.tsf.borrow().is_none(), "reentrant attach did not publish");
+        }));
+        state.attach_tsf(hwnd);
+        let preview = state.preview.borrow();
+        assert_ne!(preview.document_version(), before);
+        let snapshot = preview.tsf_text_snapshot().unwrap();
+        assert_eq!(snapshot.text, "한");
+        let session = state.tsf.borrow();
+        let session = session.as_ref().unwrap();
+        assert!(session.matches_attach_snapshot(snapshot));
+        assert!(session.scripted_composition().unwrap().start().unwrap());
+    });
 }
 
 #[path = "../tests/support/word_fixture.rs"]

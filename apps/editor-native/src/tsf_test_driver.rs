@@ -8,6 +8,12 @@ pub(crate) struct ScriptedComposition {
 }
 
 impl TsfSession {
+    pub(crate) fn matches_published_text(&self, snapshot: TextSnapshot<'_>) -> bool {
+        let projection = self.state.projection.borrow();
+        projection.matches_target(snapshot.version, snapshot.paragraph)
+            && projection.units(0, -1).is_ok_and(|units| units.iter().copied().eq(snapshot.text.encode_utf16()))
+    }
+
     pub(crate) fn scripted_composition(&self) -> Result<ScriptedComposition> {
         let state = Rc::clone(&self.state);
         let store: ITextStoreACP = ComStore { state: Rc::clone(&state) }.into();

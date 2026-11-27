@@ -220,6 +220,11 @@ impl SelectedCaptionEdit {
     pub(crate) fn owner(&self) -> BodyObjectAddress {
         self.owner
     }
+
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    pub(crate) fn paragraph_index(&self) -> usize {
+        self.paragraph
+    }
 }
 
 pub(crate) struct HeaderFooterSelection {

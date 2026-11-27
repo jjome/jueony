@@ -3846,8 +3846,19 @@ impl RectangleCommitSnapshot {
         if state.rectangle_caret.get() != Some(scope) || !state.rectangle_caret_painted.get() {
             return None;
         }
-        let capture = state.preview.borrow().selected_text_box_for_edit().ok()?;
-        if capture.owner() != scope.owner {
+        let preview = state.preview.borrow();
+        let capture = preview.selected_text_box_for_edit().ok()?;
+        if capture.owner() != scope.owner || capture.paragraph_index() != 0 {
+            return None;
+        }
+        let page = preview.page()?;
+        let [item] = page.text_boxes.as_slice() else { return None; };
+        let runs = item.story_runs?;
+        let painted = page.text.get(runs.first..runs.first.checked_add(runs.count)?)?;
+        let text: Vec<u16> = capture.original.encode_utf16().collect();
+        if item.owner != scope.owner || text.len() != runs.utf16_len as usize
+            || !painted.iter().flat_map(|run| run.text.encode_utf16()).eq(text.iter().copied())
+        {
             return None;
         }
         let workspace = WorkspaceStore::open(profile).ok()?;
@@ -3857,7 +3868,7 @@ impl RectangleCommitSnapshot {
             workspace_revision: workspace.state().revision(),
             paint: rectangle_story_probe::frame(),
             caret_acp: 0,
-            text: capture.original.encode_utf16().collect(),
+            text,
         })
     }
 
@@ -3959,6 +3970,21 @@ fn exercise_g091_drawn_rectangle_character<const INPUT: char, const TYPED: bool>
             };
             key(VK_F2.0);
             draw_caret(true);
+            if TYPED {
+                let rectangle = RectangleCommitSnapshot::capture(state, hwnd, &profile).expect("painted F2 target");
+                let preview = state.preview.borrow();
+                let body = preview.tsf_text_snapshot().unwrap();
+                assert!(matches!(body.paragraph, jueony_editor_native::DocumentSourceLocation::Body(_)));
+                assert_eq!(body.version, rectangle.scope.version);
+                assert_eq!(rectangle.caret_acp, 0);
+                assert_eq!(rectangle.text, "가😀다".encode_utf16().collect::<Vec<_>>());
+                assert!(!body.text.encode_utf16().eq(rectangle.text.iter().copied()));
+                let tsf = state.tsf.borrow();
+                let tsf = tsf.as_ref().unwrap();
+                assert!(tsf.matches_published_text(body), "live TSF still owns the body projection");
+                let (viewport, carets) = tsf.geometry_snapshot();
+                assert!(viewport.is_none() && carets.is_empty(), "F2 must not publish body geometry");
+            }
             let code_unit = |value: usize| unsafe {
                 SendMessageW(hwnd, WM_CHAR, Some(WPARAM(value)), Some(LPARAM(1)))
             };

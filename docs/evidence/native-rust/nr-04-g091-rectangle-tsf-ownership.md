@@ -15,3 +15,9 @@
 3. 실제 키를 TSF가 소비한 조합과 합성 `WM_CHAR` 경로를 단회 적용 기준으로 연결한다. 확정과 뒤따르는 문자 메시지가 겹쳐도 한 이력만 남아야 한다. Windows 합성 시험은 동일 대상을 게시한 TSF 시작→preedit→종료를 구동하고, 양형식 사본 재열기·한 Undo·본문과 셀 불변·늦은 잠금/탭/리비전/그리기 거절을 검사한다. 실제 한글 IME의 키 소비, 조합 후보 창, 확정 메시지 순서는 별도로 확인한다.
 
 이번 차수에는 위 소유 계약이 없는 상태에서 키 라우팅을 바꾸지 않았다. 소스와 정적 diff만 검사했다. 기존 `g091_drawn_rectangle_committed_hangul_wm_char_roundtrip`은 WM_CHAR 대조군으로 유지한다.
+
+## 문단 0 읽기 증표
+
+기준 `948872aed91979acb6fa3598857facfb7e7dd2a2`. 기존 합성 F2 증표에 직속 Rectangle 문단 0과 단일 조판 소유자를 요구하고, 그려진 스토리 런의 전체 UTF-16을 모델 원문 및 런 길이와 대조한다. 현재 owner·탭·개정 및 실제 paint를 확인한 뒤 ACP 0을 읽는다. 같은 시점에 실 TSF 세션의 읽기 전용 투영은 본문 주소와 본문 UTF-16을 유지하며 viewport·캐럿 geometry가 비어 있음을 확인한다. 테스트용 조회만 추가했다.
+
+Windows exact는 `window::window_tabs_test::window_table_caption_test::g091_rectangle_typed_utf16_commit_scope_roundtrip`이다. 합성 HWP·HWPX의 기존 조합 없는 대조에서 실행한다. `git diff --cached --check`와 정적 대조를 수행했고 Windows 실행은 통합 검수 대기다. 실제 IME 조합·쓰기 라우팅·후보 창·중복 전달은 이 증표로 확인할 수 없다.

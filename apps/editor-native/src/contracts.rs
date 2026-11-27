@@ -25,6 +25,14 @@ pub enum TableDelimiter {
     Semicolon,
 }
 
+/// Cell margins in HWP units, ordered left, right, top, bottom.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CellPadding {
+    pub stored: [i16; 4],
+    pub table_default: [i16; 4],
+    pub custom: bool,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(deny_unknown_fields))]
 pub(crate) struct MasterLineStyle {

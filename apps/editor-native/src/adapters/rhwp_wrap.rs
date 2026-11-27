@@ -1134,7 +1134,11 @@ impl DocumentEngine for RhwpWrap {
     }
 
     fn table_cell_padding(&self, document: &Document, cell: CellParagraph) -> Result<crate::CellPadding, DocumentError> {
-        document.table_cell_padding(engine_table(cell.table), (cell.row, cell.column)).map_err(edit_error)
+        document.table_cell_padding(engine_table(cell.table), (cell.row, cell.column))
+            .map(|padding| crate::CellPadding {
+                stored: padding.stored, table_default: padding.table_default, custom: padding.custom,
+            })
+            .map_err(edit_error)
     }
 
     fn set_table_cell_padding(&self, document: &mut Document, cell: CellParagraph, padding: Option<[i16; 4]>) -> Result<(), DocumentError> {

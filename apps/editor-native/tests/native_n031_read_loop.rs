@@ -76,6 +76,24 @@ fn local_read_loop_is_bounded_and_read_only_in_both_formats() {
         }
         assert_eq!(run.step(&editor, &cancelled, |_| read(MAX_TOOL_CALLS, 1)), Err(ReadLoopError::CallLimit));
 
+        // Final confirmation consumes the last observation without a ninth document access.
+        let mut run = new_loop(&editor);
+        let step = ModelPlanApproval::Initial;
+        assert_eq!(run.step_with_model_plan(&editor, &cancelled, 7, step, |_| Ok(LIST)), Ok(Progress::AwaitingAction));
+        for start in 0..MAX_TOOL_CALLS - 1 {
+            assert_eq!(run.step_with_model_plan(&editor, &cancelled, 7, step, |_| Ok(read(start, 1))),
+                Ok(Progress::AwaitingAction));
+        }
+        assert_eq!(run.step_with_model_plan(&editor, &cancelled, 7, step, |observed| {
+            let start = MAX_TOOL_CALLS - 2;
+            assert_eq!(*observed, Observation::Read {
+                paragraph: FIRST, text: "x".into(), characters: start..start + 1, next_offset: Some(start + 1),
+            });
+            Ok(ReadAction::Confirm)
+        }), Ok(Progress::Confirmed));
+        assert_eq!(run.step_with_model_plan(&editor, &cancelled, 7, step, |_| panic!("confirmation replay")),
+            Err(ReadLoopError::Closed));
+
         let mut run = new_loop(&editor);
         run.step(&editor, &cancelled, |_| LIST).unwrap();
         run.step(&editor, &cancelled, |_| read(0, 1)).unwrap();

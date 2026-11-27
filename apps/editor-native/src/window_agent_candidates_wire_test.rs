@@ -6,32 +6,38 @@ use serde_json::{Value, json};
 #[test]
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
 fn native_agent_candidate_menu_winhttp_roundtrip() {
-    candidate_menu_roundtrip::<false, false, false>();
+    candidate_menu_roundtrip::<false, false, false, false>();
 }
 
 #[test]
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
 fn native_agent_candidate_menu_delayed_document_identity() {
-    candidate_menu_roundtrip::<true, false, false>();
+    candidate_menu_roundtrip::<true, false, false, false>();
 }
 
 #[test]
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
 fn native_agent_candidate_menu_bounded_calls() {
-    candidate_menu_roundtrip::<false, true, false>();
+    candidate_menu_roundtrip::<false, true, false, false>();
 }
 
 #[test]
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
 fn native_agent_candidate_activity_save_dialog() {
-    candidate_menu_roundtrip::<false, true, true>();
+    candidate_menu_roundtrip::<false, true, true, false>();
+}
+
+#[test]
+#[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
+fn native_agent_candidate_record_busy_does_not_replay_applied_edit() {
+    candidate_menu_roundtrip::<false, true, true, true>();
 }
 
 enum ModalAction {
     Escape,
     DefaultReject,
     Approve,
-    SwitchThenApprove(Box<dyn FnOnce() -> bool>),
+    PrepareThenApprove(Box<dyn FnOnce() -> bool>),
 }
 
 struct ActivityModalProbe {
@@ -72,7 +78,7 @@ unsafe extern "system" fn drive_activity_modal(owner: HWND, _: u32, _: usize, _:
                 ModalAction::Escape => (WM_KEYDOWN, usize::from(VK_ESCAPE.0), true),
                 ModalAction::DefaultReject => (WM_KEYDOWN, usize::from(VK_RETURN.0), true),
                 ModalAction::Approve => (WM_COMMAND, IDYES.0 as usize, true),
-                ModalAction::SwitchThenApprove(switch) => (WM_COMMAND, IDYES.0 as usize, switch()),
+                ModalAction::PrepareThenApprove(prepare) => (WM_COMMAND, IDYES.0 as usize, prepare()),
             };
             probe.dispatched = unsafe { PostMessageW(Some(dialog), message, WPARAM(key), LPARAM(0)) }.is_ok() && ready;
         } else if probe.close_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
@@ -90,7 +96,7 @@ fn select_middle(state: &WindowState) {
     for _ in 0..4 { preview.move_horizontal(Right, true); }
 }
 
-fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool, const REAL_RECORD_MODAL: bool>() {
+fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool, const REAL_RECORD_MODAL: bool, const RECORD_BUSY: bool>() {
     on_test_desktop("AgentCandidateWinHttp", |_| {
         let scratch = tempfile::tempdir().unwrap();
         crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
@@ -135,7 +141,9 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool, cons
             version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "zABCDq",
         }).unwrap();
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
-            let cases: &[&str] = if REAL_RECORD_MODAL {
+            let cases: &[&str] = if RECORD_BUSY {
+                &["apply"]
+            } else if REAL_RECORD_MODAL {
                 &["decline", "converge-apply", "apply", "converge-decline"]
             } else {
                 match (BOUNDED, IDENTITY_ONLY, format) {
@@ -379,15 +387,27 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool, cons
                 CASE.set(case);
                 STEPS.set(0);
                 DISPLAYED.with_borrow_mut(Vec::clear);
+                let writer_lock = std::rc::Rc::new(RefCell::new(None));
                 let activity_timer = REAL_RECORD_MODAL.then(|| {
                     assert!(TEST_RECORD_DECISION.with_borrow(Option::is_none));
                     let action = match case {
                         "decline" => ModalAction::Escape,
                         "converge-apply" => ModalAction::DefaultReject,
+                        "apply" if RECORD_BUSY => {
+                            let directory = activity_owner.as_ref().unwrap().0.clone();
+                            let held = writer_lock.clone();
+                            ModalAction::PrepareThenApprove(Box::new(move || {
+                                let Ok(file) = std::fs::OpenOptions::new().read(true).write(true)
+                                    .open(directory.join("workspaces.lock")) else { return false };
+                                if file.try_lock().is_err() { return false; }
+                                held.replace(Some(file));
+                                true
+                            }))
+                        }
                         "apply" => ModalAction::Approve,
                         "converge-decline" => {
                             let (directory, workspace, _, other) = activity_owner.as_ref().unwrap().clone();
-                            ModalAction::SwitchThenApprove(Box::new(move || {
+                            ModalAction::PrepareThenApprove(Box::new(move || {
                                 let Ok(mut store) = WorkspaceStore::open(&directory) else { return false };
                                 store.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).is_ok()
                                     && store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).is_ok()
@@ -472,9 +492,32 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool, cons
                 let queued = unsafe { PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
                 assert_eq!(queued, matches!(case, "apply" | "converge-apply"));
                 if queued {
-                    unsafe { DispatchMessageW(&msg); DispatchMessageW(&msg); }
+                    unsafe { DispatchMessageW(&msg); }
                     let expected = if converged { "z첫 후보q" } else { "z둘째 후보q" };
                     assert_eq!(text(), expected);
+                    if RECORD_BUSY {
+                        assert!(writer_lock.borrow().is_some());
+                        assert!(state.preview.borrow().notice().unwrap().starts_with("실행 요약을 저장하지 못했습니다."));
+                        assert_eq!(count_activity(), saved_before);
+                        drop(writer_lock.borrow_mut().take());
+                        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                        listener.set_nonblocking(true).unwrap();
+                        let unused_port = listener.local_addr().unwrap().port();
+                        OPENAI_WIRE.set(Some(unused_port));
+                        let applied = state.preview.borrow().document_version();
+                        unsafe {
+                            DispatchMessageW(&msg);
+                            SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None);
+                        }
+                        assert_eq!(OPENAI_WIRE.take(), Some(unused_port));
+                        assert!(matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
+                        assert!(!state.model_session.has_request() && !state.model_session.has_review());
+                        assert_eq!(state.preview.borrow().document_version(), applied);
+                        assert_eq!(text(), expected);
+                        assert_eq!(count_activity(), saved_before);
+                    } else {
+                        unsafe { DispatchMessageW(&msg); }
+                    }
                     let output = scratch.path().join(format!("{case}-approved.{ext}"));
                     state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
                     let mut saved = jueony_editor_native::open();
@@ -494,8 +537,8 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool, cons
                         assert_eq!(reviewed.get(), usize::from(shown), "{ext}/{case}");
                         let _ = TEST_RECORD_DECISION.take();
                     }
-                    assert_eq!(count_activity(), saved_before + usize::from(matches!(case, "cancel-wire" | "failure" | "apply")));
-                    if REAL_RECORD_MODAL && case == "apply" {
+                    assert_eq!(count_activity(), saved_before + usize::from(!RECORD_BUSY && matches!(case, "cancel-wire" | "failure" | "apply")));
+                    if REAL_RECORD_MODAL && !RECORD_BUSY && case == "apply" {
                         let (directory, workspace, chat, _) = activity_owner.as_ref().unwrap();
                         let reopened = WorkspaceStore::open(directory).unwrap();
                         let records = reopened.state().thread(*workspace, *chat).unwrap().activity();

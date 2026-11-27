@@ -2390,6 +2390,10 @@ fn startup_view_modes_preserve_open_tabs_and_restart_after_backup() {
         assert!(!unsafe { IsWindow(Some(hwnd)).as_bool() });
         drop(window);
 
+        // A non-fallback default makes the restart probe detect a missed profile read.
+        let startup = ViewPreferencesStore::open(&settings).unwrap();
+        startup.save(&startup.load().unwrap(), ViewPreferences::FitWidth).unwrap();
+        let restart_startup_bytes = std::fs::read(&startup_settings).unwrap();
         let child = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", VIEW_RESTART_PROBE, "--nocapture"])
             .env(VIEW_RESTART_PROFILE, scratch.path())
@@ -2398,6 +2402,7 @@ fn startup_view_modes_preserve_open_tabs_and_restart_after_backup() {
         assert!(child.status.success() && stdout.contains("1 passed"),
             "{stdout} {}", String::from_utf8_lossy(&child.stderr));
         assert_eq!(std::fs::read(backup).unwrap(), backup_bytes);
+        assert_eq!(std::fs::read(startup_settings).unwrap(), restart_startup_bytes);
         assert_eq!(std::fs::read(pane_settings).unwrap(), pane_bytes);
         assert_eq!(std::fs::read(first).unwrap(), first_bytes);
         assert_eq!(std::fs::read(second).unwrap(), second_bytes);
@@ -2422,7 +2427,7 @@ fn startup_view_modes_restart_probe() {
         assert!(document_focus_menu_checked(hwnd));
         let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
         window.draw_initial_frame().unwrap();
-        assert_eq!(state.view.get().preference(), ViewPreferences::FitPage);
+        assert_eq!(state.view.get().preference(), ViewPreferences::FitWidth);
         state.open_document_path(hwnd, root.join("first.hwp"));
         assert_eq!(state.view.get().preference(), ViewPreferences::FitPage);
         assert!(state.view.get().page(400.0, 400.0, state.preview.borrow().sheet()).zoom < 1.0);
@@ -2430,7 +2435,7 @@ fn startup_view_modes_restart_probe() {
         assert_eq!(state.view.get().preference(), ViewPreferences::ActualSize);
         assert_eq!(state.view.get().page(400.0, 400.0, state.preview.borrow().sheet()).zoom, 1.0);
         assert!(state.create_document_tab(hwnd, None));
-        assert_eq!(state.view.get().preference(), ViewPreferences::FitPage);
+        assert_eq!(state.view.get().preference(), ViewPreferences::FitWidth);
     });
 }
 

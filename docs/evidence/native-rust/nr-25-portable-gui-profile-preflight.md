@@ -33,3 +33,11 @@ PowerShell 7에서 구문 검사를 통과했다. 현재 검사 프로세스의 
 | `build/nr26/b101-path-e11fea8b/path-receipt.json` | `d6d2880a4f3479fbc0b5604419d0003d49d28dcb80e55674560f0da0df9cd68c` |
 | `build/nr26/b101-cli-path-c1de8111/path-receipt.json` | `a5f9e1bbbf6c6e7342e30ba4a96081b8a0b549db9f20c01a8f4a5e652672f786` |
 | `build/nr26/subsystem-925defbd/probe-results.json` | `904f2c33cd0cefecb745abf3315d3e91a102a8431df9df9d79c5172b6e6f9501` |
+
+같은 187자 실행 파일을 문서 인수 없이 다시 시작했을 때는 `Jueony` 창을 관측하고 닫기를 요청한 뒤 `0xC0000409`를 기록했다. 이후 같은 실행 파일에서 창 제목을 관측하고 1.5초 기다린 대조는 143자·187자와 빈 문서·HWP 조합 네 건 모두 정상 종료했다. 187자에서 즉시 닫기와 1.5초 후 닫기를 다시 대조한 네 건도 모두 정상 종료했다. 같은 절대 경로에서 성공과 실패가 모두 관측됐으며, 종료 원인과 정확한 시점은 미확정이다.
+
+| 후속 기록 | SHA-256 |
+| --- | --- |
+| `build/nr26/b101-path-e11fea8b/path-no-document-receipt.json` | `9f075e0cb72bac0a111f729ffd5933b658a52579f6e4b51943fe89e0d3f41040` |
+| `build/nr26/b101-path-e11fea8b/window-timing-receipt.json` | `916ed47c6aafc2c837502198b3762e618793ff8d617aa15c4185264c19309bc6` |
+| `build/nr26/b101-path-e11fea8b/window-close-delay-receipt.json` | `e5baae3259f45cd321e77767967f1efc8edfe9c65c0bc513b1a35b587d4f43a2` |

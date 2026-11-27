@@ -122,6 +122,19 @@ pub(crate) fn app_search_fragment(fragment: rhwp_wrap::CellSearchFragment) -> cr
     }
 }
 
+fn engine_caption_direction(direction: crate::NestedCaptionDirection) -> rhwp_wrap::NestedCaptionDirection {
+    match direction {
+        crate::NestedCaptionDirection::Vertical(vertical) => {
+            rhwp_wrap::NestedCaptionDirection::Vertical(match vertical {
+                crate::NestedVerticalCaption::Top => rhwp_wrap::NestedVerticalCaption::Top,
+                crate::NestedVerticalCaption::Bottom => rhwp_wrap::NestedVerticalCaption::Bottom,
+            })
+        }
+        crate::NestedCaptionDirection::Left => rhwp_wrap::NestedCaptionDirection::Left,
+        crate::NestedCaptionDirection::Right => rhwp_wrap::NestedCaptionDirection::Right,
+    }
+}
+
 fn engine_nested_cell(address: &crate::NestedCellAddress) -> rhwp_wrap::NestedCellAddress {
     let path = address.path.iter().map(|step| rhwp_wrap::CellPathStep {
         control: step.control, row: step.row, column: step.column, paragraph: step.paragraph,
@@ -1723,14 +1736,17 @@ impl DocumentEngine for RhwpWrap {
     fn read_positioned_nested_caption<'a>(
         &self, document: &'a Document, page: u32, address: &crate::NestedCellAddress, direction: crate::NestedCaptionDirection,
     ) -> Result<&'a str, DocumentError> {
-        document.read_positioned_nested_caption(page, &engine_nested_cell(address), direction).map_err(edit_error)
+        document.read_positioned_nested_caption(page, &engine_nested_cell(address), engine_caption_direction(direction))
+            .map_err(edit_error)
     }
 
     fn replace_positioned_nested_caption(
         &self, document: &mut Document, page: u32, address: &crate::NestedCellAddress,
         source: &str, replacement: &str, direction: crate::NestedCaptionDirection,
     ) -> Result<bool, DocumentError> {
-        document.replace_positioned_nested_caption(page, &engine_nested_cell(address), source, replacement, direction).map_err(edit_error)
+        document.replace_positioned_nested_caption(
+            page, &engine_nested_cell(address), source, replacement, engine_caption_direction(direction),
+        ).map_err(edit_error)
     }
 
     fn delete_cell_word(

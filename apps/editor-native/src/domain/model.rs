@@ -65,6 +65,19 @@ pub struct SectionPageBorderPolicy {
 
 use std::ops::Range;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NestedVerticalCaption {
+    Top,
+    Bottom,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NestedCaptionDirection {
+    Vertical(NestedVerticalCaption),
+    Left,
+    Right,
+}
+
 /// Independent visibility flags for decorations on one physical page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PageHideFlags {

@@ -58,6 +58,7 @@ pub(super) struct CellEndnoteReadRequest {
     tab: crate::document_tabs::DocumentTabId,
     version: DocumentVersion,
     page: u32,
+    workspace: WorkspaceId,
     workspace_revision: u64,
     generation: jueony_editor_native::view_preferences::ViewSourceGeneration,
     fingerprint: jueony_editor_native::view_preferences::CellDocumentFingerprint,
@@ -486,12 +487,15 @@ impl WindowState {
         }
     }
 
-    fn cell_endnote_read_request(&self, preview: &Preview) -> Option<CellEndnoteReadRequest> {
-        let binding = self.document_view.borrow();
-        let binding = binding.as_ref()?;
+    fn cell_endnote_read_workspace(&self) -> Option<WorkspaceStore> {
         let profile = self.view_profile.borrow();
         let workspace_dir = profile.as_ref()?.with_area(ProfileArea::Workspaces).existing().ok()??;
-        let workspace = WorkspaceStore::open(&workspace_dir).ok()?;
+        WorkspaceStore::open(&workspace_dir).ok()
+    }
+
+    fn cell_endnote_read_request(&self, preview: &Preview, workspace: &WorkspaceStore) -> Option<CellEndnoteReadRequest> {
+        let binding = self.document_view.borrow();
+        let binding = binding.as_ref()?;
         if workspace.state().active_workspace() != Some(binding.workspace) {
             return None;
         }
@@ -509,31 +513,36 @@ impl WindowState {
         Some(CellEndnoteReadRequest {
             expected: None,
             tab: self.active_document_tab()?, version: preview.text_snapshot().ok()?.version,
-            page: page.index, workspace_revision: workspace.state().revision(),
+            page: page.index, workspace: binding.workspace, workspace_revision: workspace.state().revision(),
             generation: source.generation,
             fingerprint: binding.store.cell_fingerprint_for_content(source.content).ok()?,
         })
     }
 
     pub(super) fn arm_cell_endnote_read(&self, hwnd: HWND) {
-        let request = {
+        let request = self.cell_endnote_read_workspace().and_then(|workspace| {
             let preview = self.preview.borrow();
-            self.cell_endnote_read_request(&preview)
-        };
+            self.cell_endnote_read_request(&preview, &workspace)
+        });
         let armed = request.is_some();
         self.cell_endnote_read.replace(request);
         self.set_notice(hwnd, if armed { "미주를 읽을 표 셀을 클릭하세요." }
             else { "현재 업무에서 저장된 표 문서를 열어 주세요." });
     }
 
-    /// Returns false when the armed request no longer owns this tab and document version.
+    /// Returns false when the armed request no longer owns the active workspace, tab, or document version.
     pub(super) fn read_cell_endnote_at(&self, hwnd: HWND, at: LPARAM, mut request: CellEndnoteReadRequest) -> bool {
         let expected = request.expected.take();
         let mut stale_owner = false;
         let value = self.update_pointer(hwnd, at, |preview, x, y| {
-            if self.cell_endnote_read_request(preview).as_ref() != Some(&request) {
-                stale_owner = self.active_document_tab() != Some(request.tab)
-                    || preview.document_version() != request.version;
+            let workspace = self.cell_endnote_read_workspace();
+            stale_owner = self.active_document_tab() != Some(request.tab)
+                || preview.document_version() != request.version
+                || workspace.as_ref().and_then(|store| store.state().active_workspace())
+                    .is_some_and(|active| active != request.workspace);
+            if stale_owner || workspace.as_ref()
+                .and_then(|store| self.cell_endnote_read_request(preview, store)).as_ref() != Some(&request)
+            {
                 return None;
             }
             if let Some(expected) = expected {
@@ -579,7 +588,8 @@ impl WindowState {
         let approved = {
             let preview = self.preview.borrow();
             source.contains_selection(range.0, range.1)
-                && self.cell_endnote_read_request(&preview).as_ref() == Some(&request)
+                && self.cell_endnote_read_workspace()
+                    .and_then(|store| self.cell_endnote_read_request(&preview, &store)).as_ref() == Some(&request)
                 && preview.read_cell_endnote_at(x, y, expected).is_some_and(|(owner, value)| {
                     owner == address && value == text
                 })

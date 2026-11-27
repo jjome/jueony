@@ -3559,6 +3559,14 @@ impl Preview {
         }))
     }
 
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    pub(crate) fn cell_caret_coordinate_for_test(&self) -> Option<CellCoordinate> {
+        match self.cell_view_location()?.1 {
+            CellViewLocation::Caret { cell, .. } => Some(cell),
+            CellViewLocation::Block { .. } => None,
+        }
+    }
+
     pub(crate) fn capture_cell_view(&self, fingerprint: CellDocumentFingerprint) -> Option<StoredCellSelection> {
         if self.has_unsaved_changes() { return None; }
         let (path, location) = self.cell_view_location()?;

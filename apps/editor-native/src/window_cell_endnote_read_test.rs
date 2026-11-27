@@ -102,7 +102,8 @@ fn n016_cell_endnote_menu_reads_current_owners_and_rejects_stale_sources() {
                 choose(0);
                 workspace.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
                 click(x, y);
-                assert_eq!(state.preview.borrow().notice(), Some("현재 문서에서 표 셀 미주를 하나로 확인할 수 없습니다."));
+                assert!(state.cell_endnote_read.borrow().is_none());
+                assert_ne!(state.preview.borrow().notice(), Some("현재 문서에서 표 셀 미주를 하나로 확인할 수 없습니다."));
                 workspace.apply(WorkspaceCommand::SwitchWorkspace { workspace: current }).unwrap();
                 choose(0);
                 let other_path = root.path().join(format!("different.{ext}"));

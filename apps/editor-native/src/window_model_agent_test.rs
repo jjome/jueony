@@ -463,6 +463,140 @@ fn r12_workspace_switch_and_tab_exchange_release_cell_read_click() {
 }
 
 #[test]
+fn r12_external_workspace_switch_releases_first_cell_read_click() {
+    use jueony_editor_native::view_preferences::CellCoordinate;
+    use sha2::{Digest, Sha256};
+
+    window_tabs_test::on_worker_desktop("r12_external_workspace_switch_releases_first_cell_read_click", || {
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let directory = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+        let snapshot = directory.join("workspaces.json");
+        let held_snapshot = directory.join("held-workspaces.json");
+        let mut store = WorkspaceStore::open(&directory).unwrap();
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "Other work" }).unwrap();
+        let other = store.state().active_workspace().unwrap();
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "Document work" }).unwrap();
+        let current = store.state().active_workspace().unwrap();
+        let mut competing = WorkspaceStore::open(&directory).unwrap();
+        let (requests, received) = mpsc::channel();
+        FIXTURE.set(Some(Fixture {
+            directory: directory.clone(), port: SyntheticPort(requests), pdf_tool: None,
+        }));
+
+        let mut editor = jueony_editor_native::open();
+        let source = editor.create_document().unwrap();
+        let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        let source = editor.insert_table(source, at, 2, 3).unwrap();
+        let window = Window::create().unwrap();
+        let (hwnd, state) = (window.hwnd, &window.state);
+        state.load_view_profile(profile);
+        state.enable_document_tabs(hwnd).unwrap();
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+        let active_workspace = || WorkspaceStore::open(&directory).unwrap().state().active_workspace();
+        let assert_no_read = || {
+            assert!(!state.file_prompt.get());
+            assert_eq!(owned_popup(hwnd), None, "unexpected enabled popup owned by the document window");
+            assert!(!state.model_session.has_request());
+            assert!(!state.model_session.has_review());
+            assert!(state.pending_read_paragraph.borrow().is_none());
+            assert!(state.read_suggestion_scope.borrow().is_none());
+            assert!(matches!(received.try_recv(), Err(mpsc::TryRecvError::Empty)));
+        };
+        let assert_no_edit = |version| {
+            let mut preview = state.preview.borrow_mut();
+            assert_eq!(preview.document_version(), version);
+            assert!(!preview.has_unsaved_changes());
+            preview.restore_history(false);
+            assert_eq!(preview.notice(), Some("이동할 편집 이력이 없습니다."));
+            assert_eq!(preview.document_version(), version);
+        };
+
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let path = scratch.path().join(format!("source.{extension}"));
+            let bytes = editor.encode_document(source, format).unwrap();
+            let sha = Sha256::digest(&bytes);
+            std::fs::write(&path, &bytes).unwrap();
+            assert_eq!(active_workspace(), Some(current));
+            state.open_document_path(hwnd, path.clone());
+            let tab = state.active_document_tab().unwrap();
+            let version = state.preview.borrow().document_version();
+            let assert_same_document = || {
+                assert_eq!(state.active_document_tab(), Some(tab));
+                let preview = state.preview.borrow();
+                assert_eq!(preview.file_path(), Some(path.as_path()));
+                assert_eq!(preview.document_version(), version);
+            };
+            let cell_selected = || {
+                let preview = state.preview.borrow();
+                preview.cell_has_focus() || preview.cell_view_active()
+            };
+
+            assert!(!cell_selected());
+            menu(hwnd, MenuCommand::ViewDirectCellEndnote);
+            assert!(state.cell_endnote_read.borrow().is_some());
+            competing.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+            assert_eq!(active_workspace(), Some(other));
+            assert_eq!(store.state().active_workspace(), Some(current));
+            assert_same_document();
+            assert!(state.cell_endnote_read.borrow().is_some());
+            window_tabs_test::click_table_cell(&window, 0, 0, false);
+            assert!(state.cell_endnote_read.borrow().is_none());
+            assert_eq!(state.preview.borrow().cell_caret_coordinate_for_test(),
+                Some(CellCoordinate { row: 0, column: 0 }));
+            assert_same_document();
+            assert_no_read();
+            assert_no_edit(version);
+            assert_eq!(Sha256::digest(std::fs::read(&path).unwrap()), sha);
+
+            competing.apply(WorkspaceCommand::SwitchWorkspace { workspace: current }).unwrap();
+            let control = scratch.path().join(format!("control.{extension}"));
+            let original = scratch.path().join(format!("original.{extension}"));
+            std::fs::write(&control, &bytes).unwrap();
+            state.open_document_path(hwnd, control.clone());
+            let version = state.preview.borrow().document_version();
+            let assert_refused = || {
+                assert!(state.cell_endnote_read.borrow().is_none());
+                assert!(!cell_selected());
+                assert_eq!(state.preview.borrow().notice(), Some("현재 문서에서 표 셀 미주를 하나로 확인할 수 없습니다."));
+                assert_eq!(state.active_document_tab(), Some(tab));
+                assert_no_read();
+                assert_no_edit(version);
+                assert_eq!(Sha256::digest(std::fs::read(&control).unwrap()), sha);
+            };
+
+            assert!(!cell_selected());
+            menu(hwnd, MenuCommand::ViewDirectCellEndnote);
+            assert!(state.cell_endnote_read.borrow().is_some());
+            let snapshot_bytes = std::fs::read(&snapshot).unwrap();
+            let original_source = state.preview.borrow().view_source().unwrap();
+            std::fs::rename(&snapshot, &held_snapshot).unwrap();
+            let empty_state = WorkspaceStore::open(&directory).map(|store| store.state().active_workspace());
+            window_tabs_test::click_table_cell(&window, 0, 0, false);
+            std::fs::rename(&held_snapshot, &snapshot).unwrap();
+            assert_eq!(empty_state.unwrap(), None);
+            assert_eq!(active_workspace(), Some(current));
+            assert_eq!(std::fs::read(&snapshot).unwrap(), snapshot_bytes);
+            assert_eq!(state.preview.borrow().view_source().unwrap(), original_source);
+            assert_refused();
+
+            assert!(!cell_selected());
+            menu(hwnd, MenuCommand::ViewDirectCellEndnote);
+            assert!(state.cell_endnote_read.borrow().is_some());
+            std::fs::rename(&control, &original).unwrap();
+            std::fs::write(&control, &bytes).unwrap();
+            assert_eq!(active_workspace(), Some(current));
+            assert!(matches!(state.preview.borrow().view_source(), Err(FileError::ExternalChange)));
+            window_tabs_test::click_table_cell(&window, 0, 0, false);
+            assert_refused();
+            assert_eq!(Sha256::digest(std::fs::read(&original).unwrap()), sha);
+        }
+        drop(window);
+        FIXTURE.set(None);
+    });
+}
+
+#[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
 fn native_model_agent_menu_integration() {
     on_test_desktop("ModelAgentMenu", |_| exercise_menu());

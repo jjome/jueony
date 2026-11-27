@@ -14,6 +14,27 @@ fn new_workspace(directory: &Path, name: &str) -> WorkspaceId {
 }
 
 #[test]
+fn r11_browser_v1_template_is_not_a_native_v1_definition() {
+    let scratch = tempfile::tempdir().unwrap();
+    let workspace = new_workspace(scratch.path(), "합성 업무");
+    let store = MacroStore::open(scratch.path()).unwrap();
+    store.save(workspace, "기존", "원문", "유지").unwrap();
+    let target = store.workspace_path(workspace, "json").unwrap();
+    let original = fs::read(&target).unwrap();
+    let source = scratch.path().join("browser-template-v1.json");
+    let legacy = serde_json::to_vec(&json!({
+        "version": 1,
+        "operations": [{"kind":"create_document","paragraphs":["합성 본문"]}],
+        "anchors": {},
+    })).unwrap();
+    fs::write(&source, &legacy).unwrap();
+    assert!(matches!(MacroStore::preview_definition_export(&source, workspace),
+        Err(MacroStoreError::CorruptSnapshot)));
+    assert_eq!(fs::read(source).unwrap(), legacy);
+    assert_eq!(fs::read(target).unwrap(), original);
+}
+
+#[test]
 fn legacy_definition_preview_is_read_only_and_import_is_workspace_scoped() {
     let scratch = tempfile::tempdir().unwrap();
     let profile = scratch.path().join("macros");

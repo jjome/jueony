@@ -31,6 +31,61 @@ const RECTANGLE_STATE_SCHEMA: u32 = 6;
 const RECTANGLE_PAIR_STATE_SCHEMA: u32 = 7;
 const RECTANGLE_TRIPLE_STATE_SCHEMA: u32 = 8;
 const PICTURE_PAIR_STATE_SCHEMA: u32 = 9;
+const EQUATION_STATE_SCHEMA: u32 = 10;
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoredEquationSelection {
+    fingerprint: CellDocumentFingerprint,
+    owner: BodyPictureAddress,
+    page: u32,
+    payload: DocumentContentFingerprint,
+    bounds: [u64; 4],
+}
+
+impl StoredEquationSelection {
+    pub fn capture(
+        fingerprint: CellDocumentFingerprint, page: &crate::DocumentPage, owner: crate::BodyObjectAddress,
+    ) -> Option<Self> {
+        let mut matches = page.equations.iter().filter(|equation| equation.owner == owner);
+        let equation = matches.next()?;
+        let svg = equation.svg_content.as_ref()?;
+        if matches.next().is_some() || equation.script.is_empty()
+            || page.equations.iter().any(|other| other.owner != owner && other.script == equation.script)
+        {
+            return None;
+        }
+        let b = equation.bounds;
+        if ![b.x, b.y, b.width, b.height].into_iter().all(f64::is_finite)
+            || b.width <= 0.0 || b.height <= 0.0
+        {
+            return None;
+        }
+        let mut digest = Sha256::new();
+        digest.update((equation.script.len() as u64).to_le_bytes());
+        digest.update(equation.script.as_bytes());
+        digest.update(svg.as_bytes());
+        Some(Self {
+            fingerprint, page: page.index, payload: DocumentContentFingerprint(digest.finalize().into()),
+            owner: BodyPictureAddress {
+                section: owner.anchor.section.try_into().ok()?,
+                paragraph: owner.anchor.index.try_into().ok()?,
+                control: owner.control.try_into().ok()?,
+            },
+            bounds: [b.x.to_bits(), b.y.to_bits(), b.width.to_bits(), b.height.to_bits()],
+        })
+    }
+
+    pub fn page(self) -> u32 { self.page }
+
+    pub fn restore(self, fingerprint: CellDocumentFingerprint, page: &crate::DocumentPage) -> Option<crate::BodyObjectAddress> {
+        let owner = crate::BodyObjectAddress {
+            anchor: crate::Paragraph { section: self.owner.section as usize, index: self.owner.paragraph as usize },
+            control: self.owner.control as usize,
+        };
+        (Self::capture(fingerprint, page, owner)? == self).then_some(owner)
+    }
+}
 
 /// A direct body paragraph and the index of its inline picture control.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -405,6 +460,10 @@ impl VersionedViewPreferences {
             StoredPictureView::Single(_) => None,
         }
     }
+
+    pub fn equation_selection(&self) -> Option<StoredEquationSelection> {
+        self.current.as_ref()?.equation_selection
+    }
 }
 
 impl fmt::Debug for VersionedViewPreferences {
@@ -497,6 +556,8 @@ struct Snapshot {
     story_selection: Option<StoredHeaderFooterSelection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rectangle_selection: Option<rectangle_view::StoredRectangleView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    equation_selection: Option<StoredEquationSelection>,
 }
 
 pub struct ViewPreferencesStore {
@@ -778,6 +839,9 @@ impl ViewPreferencesStore {
     ) -> Result<VersionedViewPreferences, ViewPreferencesError> {
         let mut state = expected.document_state().unwrap_or(DocumentViewState { view: value, scroll: None, selection: None });
         state.view = value;
+        if let Some(equation) = expected.equation_selection() {
+            return self.save_state_with_equation(expected, state, None, None, None, None, Some(equation));
+        }
         self.save_state(expected, state, expected.cell_selection().cloned(),
             expected.current.as_ref().and_then(|saved| saved.picture_selection), expected.story_selection(),
             expected.current.as_ref().and_then(|saved| saved.rectangle_selection))
@@ -842,6 +906,17 @@ impl ViewPreferencesStore {
         }
         self.save_state(expected, DocumentViewState { view, scroll, selection: None },
             None, Some(selection), None, None)
+    }
+
+    pub fn save_document_equation_state(
+        &self, expected: &VersionedViewPreferences, view: ViewPreferences,
+        scroll: Option<DocumentScroll>, equation: StoredEquationSelection,
+    ) -> Result<VersionedViewPreferences, ViewPreferencesError> {
+        if !self.document || equation.fingerprint.scope != self.cell_scope() {
+            return Err(ViewPreferencesError::Conflict);
+        }
+        self.save_state_with_equation(expected, DocumentViewState { view, scroll, selection: None },
+            None, None, None, None, Some(equation))
     }
 
     pub fn cell_document_fingerprint(&self, bytes: &[u8]) -> Result<CellDocumentFingerprint, ViewPreferencesError> {
@@ -920,6 +995,19 @@ impl ViewPreferencesStore {
         story_selection: Option<StoredHeaderFooterSelection>,
         rectangle_selection: Option<rectangle_view::StoredRectangleView>,
     ) -> Result<VersionedViewPreferences, ViewPreferencesError> {
+        self.save_state_with_equation(expected, state, cell_selection, picture_selection, story_selection, rectangle_selection, None)
+    }
+
+    fn save_state_with_equation(
+        &self,
+        expected: &VersionedViewPreferences,
+        state: DocumentViewState,
+        cell_selection: Option<StoredCellSelection>,
+        picture_selection: Option<StoredPictureView>,
+        story_selection: Option<StoredHeaderFooterSelection>,
+        rectangle_selection: Option<rectangle_view::StoredRectangleView>,
+        equation_selection: Option<StoredEquationSelection>,
+    ) -> Result<VersionedViewPreferences, ViewPreferencesError> {
         if expected.target != self.target {
             return Err(ViewPreferencesError::Conflict);
         }
@@ -933,6 +1021,7 @@ impl ViewPreferencesStore {
             && observed.current.as_ref().and_then(|saved| saved.picture_selection) == picture_selection
             && observed.story_selection() == story_selection
             && observed.current.as_ref().and_then(|saved| saved.rectangle_selection) == rectangle_selection
+            && observed.equation_selection() == equation_selection
         {
             return Ok(observed);
         }
@@ -941,7 +1030,9 @@ impl ViewPreferencesStore {
             Some(snapshot) => snapshot.generation.checked_add(1).ok_or(ViewPreferencesError::GenerationExhausted)?,
             None => NonZeroU64::MIN,
         };
-        let schema = if matches!(rectangle_selection, Some(rectangle_view::StoredRectangleView::Triple(_))) {
+        let schema = if equation_selection.is_some() {
+            EQUATION_STATE_SCHEMA
+        } else if matches!(rectangle_selection, Some(rectangle_view::StoredRectangleView::Triple(_))) {
             RECTANGLE_TRIPLE_STATE_SCHEMA
         } else if matches!(rectangle_selection, Some(rectangle_view::StoredRectangleView::Pair(_))) {
             RECTANGLE_PAIR_STATE_SCHEMA
@@ -962,7 +1053,7 @@ impl ViewPreferencesStore {
         } else {
             SCHEMA
         };
-        let updated = Snapshot { schema, generation, state, cell_selection, picture_selection, story_selection, rectangle_selection };
+        let updated = Snapshot { schema, generation, state, cell_selection, picture_selection, story_selection, rectangle_selection, equation_selection };
         let bytes = if schema == SCHEMA {
             serde_json::to_vec(&ZoomSnapshot { schema, generation, view: state.view })
         } else {
@@ -1017,6 +1108,8 @@ impl ViewPreferencesStore {
                 .is_some_and(|selection| selection.scope() != self.cell_scope())
             || current.as_ref().and_then(|snapshot| snapshot.rectangle_selection)
                 .is_some_and(|selection| selection.scope() != self.cell_scope())
+            || current.as_ref().and_then(|snapshot| snapshot.equation_selection)
+                .is_some_and(|selection| selection.fingerprint.scope != self.cell_scope())
         {
             return Err(ViewPreferencesError::Conflict);
         }
@@ -1118,14 +1211,18 @@ fn decode(bytes: &[u8], document: bool) -> Result<Snapshot, ViewPreferencesError
                 state: DocumentViewState { view: zoom.view, scroll: None, selection: None },
                 cell_selection: None,
                 picture_selection: None, story_selection: None, rectangle_selection: None,
+                equation_selection: None,
             })
         }
         DOCUMENT_STATE_SCHEMA | CELL_STATE_SCHEMA | PICTURE_STATE_SCHEMA | PICTURE_PAIR_STATE_SCHEMA | STORY_STATE_SCHEMA
-        | RECTANGLE_STATE_SCHEMA | RECTANGLE_PAIR_STATE_SCHEMA | RECTANGLE_TRIPLE_STATE_SCHEMA if document => {
+        | RECTANGLE_STATE_SCHEMA | RECTANGLE_PAIR_STATE_SCHEMA | RECTANGLE_TRIPLE_STATE_SCHEMA | EQUATION_STATE_SCHEMA if document => {
             if header.schema == DOCUMENT_STATE_SCHEMA && bytes.len() as u64 > MAX_DOCUMENT_BYTES {
                 return Err(ViewPreferencesError::TooLarge);
             }
             let snapshot: Snapshot = serde_json::from_slice(bytes).map_err(invalid)?;
+            if snapshot.equation_selection.is_some() != (header.schema == EQUATION_STATE_SCHEMA) {
+                return Err(ViewPreferencesError::CorruptSnapshot);
+            }
             match (&snapshot.cell_selection, snapshot.picture_selection, snapshot.story_selection, snapshot.rectangle_selection, header.schema) {
                 (Some(selection), None, None, None, CELL_STATE_SCHEMA) if snapshot.state.selection.is_none() && selection.is_valid() => {},
                 (None, Some(StoredPictureView::Single(_)), None, None, PICTURE_STATE_SCHEMA)
@@ -1133,6 +1230,7 @@ fn decode(bytes: &[u8], document: bool) -> Result<Snapshot, ViewPreferencesError
                 (None, Some(StoredPictureView::Pair(selection)), None, None, PICTURE_PAIR_STATE_SCHEMA)
                     if snapshot.state.selection.is_none() && selection.is_valid() => {},
                 (None, None, None, None, DOCUMENT_STATE_SCHEMA) => {},
+                (None, None, None, None, EQUATION_STATE_SCHEMA) if snapshot.state.selection.is_none() => {},
                 (None, None, Some(_), None, STORY_STATE_SCHEMA) => {},
                 (None, None, None, Some(rectangle_view::StoredRectangleView::Single(_)), RECTANGLE_STATE_SCHEMA)
                     if snapshot.state.selection.is_none() => {},

@@ -101,6 +101,7 @@ fn check_recreation() {
         selected_text_box: None,
         text_box_caret: None,
         text_box_caret_painted: None,
+        selected_equation_painted: None,
     };
 
     let pixel = |dip: f32| (dip * scale).floor() as i32;

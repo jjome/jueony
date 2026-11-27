@@ -890,6 +890,10 @@ impl DocumentFileSession<'_> {
             if let Some(selection) = state.selection {
                 preview.restore_view_selection(fingerprint, selection);
             } else if let (Some(selection), Ok(fingerprint)) =
+                (snapshot.equation_selection(), store.cell_fingerprint_for_content(fingerprint))
+            {
+                preview.restore_equation_view(fingerprint, selection);
+            } else if let (Some(selection), Ok(fingerprint)) =
                 (snapshot.picture_selection(), store.cell_fingerprint_for_content(fingerprint))
             {
                 preview.restore_picture_view(fingerprint, selection);
@@ -962,6 +966,16 @@ impl DocumentFileSession<'_> {
                 .map(|(_, fingerprint)| fingerprint)
         };
         let view = self.view.get();
+        if let Some(equation) = fingerprint.and_then(|fingerprint| binding.store.cell_fingerprint_for_content(fingerprint).ok())
+            .and_then(|fingerprint| preview.capture_equation_view(fingerprint))
+        {
+            if let Ok(committed) = binding.store.save_document_equation_state(
+                &binding.snapshot, view.preference(), view.saved_scroll(), equation,
+            ) {
+                binding.snapshot = committed;
+            }
+            return;
+        }
         let rectangle = fingerprint.and_then(|fingerprint| binding.store.cell_fingerprint_for_content(fingerprint).ok())
             .and_then(|fingerprint| preview.capture_rectangle_view(fingerprint));
         let pair = fingerprint.and_then(|fingerprint| binding.store.cell_fingerprint_for_content(fingerprint).ok())
@@ -1039,6 +1053,7 @@ impl DocumentFileSession<'_> {
         if binding.snapshot.document_state() == Some(next) && binding.snapshot.cell_selection().is_none()
             && binding.snapshot.picture_selection().is_none()
             && binding.snapshot.picture_pair().is_none()
+            && binding.snapshot.equation_selection().is_none()
             && binding.snapshot.rectangle_selection().is_none()
             && binding.snapshot.rectangle_pair().is_none()
         {

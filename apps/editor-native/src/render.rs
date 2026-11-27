@@ -76,6 +76,7 @@ pub struct Frame<'a> {
     pub(crate) selected_text_box: Option<SelectedTextBoxFrame>,
     pub(crate) text_box_caret: Option<SelectedTextBoxFrame>,
     pub(crate) text_box_caret_painted: Option<&'a std::cell::Cell<bool>>,
+    pub(crate) selected_equation_painted: Option<&'a std::cell::Cell<bool>>,
 }
 
 pub struct Renderer {
@@ -364,8 +365,14 @@ impl Surface {
             { self.search_highlights = 0; }
             let equations: Vec<_> = document_page.into_iter()
                 .flat_map(|document| &document.equations)
-                .filter_map(|equation| equation::prepare(formats, &page, equation))
+                .filter_map(|equation| equation::prepare(formats, &page, equation).map(|ink| (equation, ink)))
                 .collect();
+            let equation_painted = draw_body && equations.iter().any(|(equation, _)| {
+                let bounds = document_rect(equation.bounds, &page);
+                frame.selected_equation == Some(equation.owner) && bounds.left >= viewport.left.max(paper.left)
+                    && bounds.top >= viewport.top.max(paper.top) && bounds.right <= viewport.right.min(paper.right)
+                    && bounds.bottom <= viewport.bottom.min(paper.bottom)
+            });
             let gradient = document_page.and_then(|document| document.gradient_background.as_ref())
                 .map(|gradient| page_gradient::prepare(&self.target, &page, gradient)).transpose()?;
             self.target.BeginDraw();
@@ -489,8 +496,8 @@ impl Surface {
                             1.0, None::<&ID2D1StrokeStyle>,
                         );
                     }
-                    for equation in &equations {
-                        equation.draw(&self.target, &self.equation_ink);
+                    for (_, ink) in &equations {
+                        ink.draw(&self.target, &self.equation_ink);
                     }
                 }
                 if let Some(composition) = &composition {
@@ -539,6 +546,9 @@ impl Surface {
             let sampled = target_probe.map(|probe| probe.sample(&self.target));
             self.target.SetTransform(&Matrix3x2::identity());
             self.target.EndDraw(None, None)?;
+            if let Some(receipt) = frame.selected_equation_painted {
+                receipt.set(equation_painted);
+            }
             if let Some(receipt) = frame.text_box_caret_painted {
                 receipt.set(canvas_caret_drawn);
             }

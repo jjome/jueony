@@ -709,6 +709,243 @@ fn basic_rectangle_stroke_does_not_capture_empty_interior() {
 }
 
 #[test]
+fn n015_direct_equation_view_reopens_exact_painted_owner_in_both_formats() {
+    on_caption_desktop("n015_direct_equation_view_reopens_exact_painted_owner_in_both_formats", || {
+        use jueony_editor_native::view_preferences::{StoredEquationSelection, ViewPreferencesStore};
+        use jueony_editor_native::workspaces::{WorkspaceCommand, WorkspaceStore};
+        let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let mut workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "다른 수식 업무" }).unwrap();
+        let other = workspaces.state().active_workspace().unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "수식 보기 업무" }).unwrap();
+        let workspace = workspaces.state().active_workspace().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let seed = editor.open_document(include_bytes!("../tests/fixtures/equation-inspector.hwpx")).unwrap();
+        let blank = editor.create_document().unwrap();
+        let create = || {
+            let window = Window::create().unwrap();
+            window.state.enable_document_tabs(window.hwnd).unwrap();
+            window.state.load_view_profile(profile.clone());
+            let _ = unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
+            window
+        };
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let path = scratch.path().join(format!("equation.{ext}"));
+            let sibling = scratch.path().join(format!("other.{ext}"));
+            let bytes = editor.encode_document(seed, format).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            std::fs::write(&sibling, &bytes).unwrap();
+            let window = create();
+            let state = &window.state;
+            let hwnd = window.hwnd;
+            state.open_document_path(hwnd, path.clone());
+            window.draw_initial_frame().unwrap();
+            let equation = state.preview.borrow().page().unwrap().equations.iter()
+                .find(|equation| equation.script == "1 over 2").unwrap().clone();
+            click(hwnd, point_for_bounds(&window, equation.bounds).0);
+            window.draw_initial_frame().unwrap();
+            assert_eq!(state.preview.borrow().selected_equation(), Some(&equation));
+            let (canonical, content) = state.preview.borrow().view_source().unwrap();
+            let store = ViewPreferencesStore::open_document(&profile.ensure().unwrap(), workspace, &canonical).unwrap();
+            let fingerprint = store.cell_fingerprint_for_content(content).unwrap();
+            let mut duplicate = state.preview.borrow().page().unwrap().clone();
+            duplicate.equations.iter_mut().filter(|other| other.owner != equation.owner)
+                .for_each(|other| other.script.clone_from(&equation.script));
+            assert!(StoredEquationSelection::capture(fingerprint, &duplicate, equation.owner).is_none());
+            state.persist_document_view();
+            assert!(store.load().unwrap().equation_selection().is_some());
+            assert!(state.create_document_tab(hwnd, Some(sibling.clone())));
+            assert!(state.preview.borrow().selected_equation().is_none());
+            drop(window);
+            clear_quit();
+
+            let fresh = create();
+            let state = &fresh.state;
+            state.open_document_path(fresh.hwnd, path.clone());
+            fresh.draw_initial_frame().unwrap();
+            assert_eq!(state.preview.borrow().selected_equation(), Some(&equation));
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+            state.open_document_path(fresh.hwnd, path.clone());
+            assert!(state.preview.borrow().selected_equation().is_none());
+            workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+            let replacement = editor.encode_document(blank, format).unwrap();
+            std::fs::write(&path, &replacement).unwrap();
+            state.open_document_path(fresh.hwnd, path.clone());
+            assert!(state.preview.borrow().selected_equation().is_none());
+            assert_eq!(std::fs::read(&path).unwrap(), replacement);
+            assert_eq!(std::fs::read(&sibling).unwrap(), bytes);
+            drop(fresh);
+            clear_quit();
+        }
+        crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+    });
+}
+
+#[test]
+fn n015_direct_equation_view_survives_forced_restart_in_both_formats() {
+    let root = tempfile::Builder::new().prefix(EQUATION_RESTART_PREFIX).tempdir().unwrap();
+    for ext in ["hwp", "hwpx"] {
+        let writer = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", EQUATION_RESTART_WRITER, "--nocapture"])
+            .env(EQUATION_RESTART_ROOT, root.path()).env(EQUATION_RESTART_FORMAT, ext)
+            .env(DESKTOP_TEST_CHILD, "1").spawn().unwrap();
+        interrupt_after_view_publication(writer, &root.path().join(ext).join("ready"), "equation view");
+    }
+    let result = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", EQUATION_RESTART_PROBE, "--nocapture"])
+        .env(EQUATION_RESTART_ROOT, root.path()).output().unwrap();
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(result.status.success() && stdout.contains("1 passed"), "{stdout} {stderr}");
+}
+
+const EQUATION_RESTART_PREFIX: &str = "jueony-n015-equation-";
+const EQUATION_RESTART_ROOT: &str = "JUEONY_N015_EQUATION_RESTART_ROOT";
+const EQUATION_RESTART_FORMAT: &str = "JUEONY_N015_EQUATION_RESTART_FORMAT";
+const EQUATION_RESTART_WRITER: &str = "window::window_tabs_test::window_table_caption_test::n015_equation_view_restart_writer";
+const EQUATION_RESTART_PROBE: &str = "window::window_tabs_test::window_table_caption_test::n015_equation_view_restart_probe";
+
+fn equation_restart_root() -> Option<PathBuf> {
+    let root = PathBuf::from(std::env::var_os(EQUATION_RESTART_ROOT)?).canonicalize().unwrap();
+    assert_eq!(root.parent(), Some(std::env::temp_dir().canonicalize().unwrap().as_path()));
+    assert!(root.file_name().unwrap().to_string_lossy().starts_with(EQUATION_RESTART_PREFIX));
+    Some(root)
+}
+
+fn equation_restart_window(root: &std::path::Path) -> (Window, ProfileDirectory) {
+    crate::profile_directory::MACRO_TEST_PROFILE.set(Some(root.to_owned()));
+    let profile = ProfileDirectory::from_local_app_data(root, ProfileArea::ViewPreferences).unwrap();
+    let window = Window::create().unwrap();
+    window.state.enable_document_tabs(window.hwnd).unwrap();
+    window.state.load_view_profile(profile.clone());
+    let _ = unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
+    (window, profile)
+}
+
+#[test]
+fn n015_equation_view_restart_writer() {
+    if equation_restart_root().is_none() { return; }
+    on_caption_desktop(EQUATION_RESTART_WRITER, || {
+        use jueony_editor_native::view_preferences::ViewPreferencesStore;
+        use jueony_editor_native::workspaces::{WorkspaceCommand, WorkspaceStore};
+        const FIXTURE: &[u8] = include_bytes!("../tests/fixtures/equation-inspector.hwpx");
+        let ext = std::env::var(EQUATION_RESTART_FORMAT).unwrap();
+        let format = match ext.as_str() {
+            "hwp" => DocumentFormat::Hwp,
+            "hwpx" => DocumentFormat::Hwpx,
+            _ => panic!("unexpected fixture format"),
+        };
+        let root = equation_restart_root().unwrap().join(&ext);
+        std::fs::create_dir(&root).unwrap();
+        let (window, profile) = equation_restart_window(&root);
+        let mut workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무" }).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "수식 복원" }).unwrap();
+        let workspace = workspaces.state().active_workspace().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let original = editor.open_document(FIXTURE).unwrap();
+        let original = editor.encode_document(original, format).unwrap();
+        std::fs::write(root.join("source-baseline"), &original).unwrap();
+        for (name, formula) in [("duplicate", "1 over 2"), ("changed", "sqrt {4}")] {
+            let edited = rewrite_object_stories_section_from(FIXTURE, |xml| {
+                assert_eq!(xml.matches(">sqrt {3}</hp:script>").count(), 1);
+                xml.replace(">sqrt {3}</hp:script>", &format!(">{formula}</hp:script>"))
+            });
+            let edited = editor.open_document(&edited).unwrap();
+            std::fs::write(root.join(format!("{name}.{ext}")), editor.encode_document(edited, format).unwrap()).unwrap();
+        }
+        let state = &window.state;
+        let select = |expect_duplicate: bool| {
+            window.draw_initial_frame().unwrap();
+            let equations: Vec<_> = state.preview.borrow().page().unwrap().equations.iter()
+                .filter(|equation| equation.script == "1 over 2").cloned().collect();
+            assert_eq!(equations.len(), if expect_duplicate { 2 } else { 1 });
+            click(window.hwnd, point_for_bounds(&window, equations[0].bounds).0);
+            window.draw_initial_frame().unwrap();
+            assert_eq!(state.preview.borrow().selected_equation(), Some(&equations[0]));
+            let (canonical, _) = state.preview.borrow().view_source().unwrap();
+            state.persist_document_view();
+            let store = ViewPreferencesStore::open_document(&profile.ensure().unwrap(), workspace, &canonical).unwrap();
+            assert_eq!(store.load().unwrap().equation_selection().is_some(), !expect_duplicate);
+        };
+        state.open_document_path(window.hwnd, root.join(format!("duplicate.{ext}")));
+        select(true);
+        let source = root.join(format!("source.{ext}"));
+        std::fs::write(&source, &original).unwrap();
+        state.open_document_path(window.hwnd, source.clone());
+        select(false);
+        assert_eq!(std::fs::read(source).unwrap(), original);
+        // Signal only after the actual checked view snapshot has been published.
+        std::fs::write(root.join("ready"), std::process::id().to_le_bytes()).unwrap();
+        loop { std::thread::park(); }
+    });
+}
+
+#[test]
+fn n015_equation_view_restart_probe() {
+    if equation_restart_root().is_none() { return; }
+    on_caption_desktop(EQUATION_RESTART_PROBE, || {
+        use jueony_editor_native::view_preferences::ViewPreferencesStore;
+        use jueony_editor_native::workspaces::{WorkspaceCommand, WorkspaceStore};
+        let root = equation_restart_root().unwrap();
+        for ext in ["hwp", "hwpx"] {
+            let folder = root.join(ext);
+            let (window, profile) = equation_restart_window(&folder);
+            let state = &window.state;
+            let hwnd = window.hwnd;
+            let mut workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+            let workspace = workspaces.state().active_workspace().unwrap();
+            let other = workspaces.state().workspaces().iter().find(|item| item.id() != workspace).unwrap().id();
+            let source = folder.join(format!("source.{ext}"));
+            let original = std::fs::read(folder.join("source-baseline")).unwrap();
+            assert_eq!(std::fs::read(&source).unwrap(), original);
+            state.open_document_path(hwnd, source.clone());
+            window.draw_initial_frame().unwrap();
+            let restored = state.preview.borrow().selected_equation().unwrap().clone();
+            assert_eq!(restored.script, "1 over 2");
+            assert!(restored.svg_content.is_some());
+            let (canonical, content) = state.preview.borrow().view_source().unwrap();
+            let store = ViewPreferencesStore::open_document(&profile.ensure().unwrap(), workspace, &canonical).unwrap();
+            let saved = store.load().unwrap().equation_selection().unwrap();
+            let fingerprint = store.cell_fingerprint_for_content(content).unwrap();
+            assert_eq!(saved.restore(fingerprint, state.preview.borrow().page().unwrap()), Some(restored.owner));
+
+            let duplicate = folder.join(format!("duplicate.{ext}"));
+            let duplicate_bytes = std::fs::read(&duplicate).unwrap();
+            state.open_document_path(hwnd, duplicate.clone());
+            assert!(state.preview.borrow().selected_equation().is_none());
+            assert_eq!(state.preview.borrow().page().unwrap().equations.iter()
+                .filter(|equation| equation.script == restored.script).count(), 2);
+            workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+            state.open_document_path(hwnd, source.clone());
+            assert!(state.preview.borrow().selected_equation().is_none());
+            workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+            state.open_document_path(hwnd, source.clone());
+            assert_eq!(state.preview.borrow().selected_equation(), Some(&restored));
+            assert_eq!(std::fs::read(&source).unwrap(), original);
+            let changed = std::fs::read(folder.join(format!("changed.{ext}"))).unwrap();
+            assert_ne!(changed, original);
+            std::fs::write(&source, &changed).unwrap();
+            state.open_document_path(hwnd, source.clone());
+            assert!(state.preview.borrow().selected_equation().is_none());
+            assert!(state.preview.borrow().page().unwrap().equations.contains(&restored));
+            let (_, content) = state.preview.borrow().view_source().unwrap();
+            let changed_fingerprint = store.cell_fingerprint_for_content(content).unwrap();
+            assert_ne!(changed_fingerprint, fingerprint);
+            assert!(saved.restore(changed_fingerprint, state.preview.borrow().page().unwrap()).is_none());
+            assert_eq!(std::fs::read(source).unwrap(), changed);
+            assert_eq!(std::fs::read(duplicate).unwrap(), duplicate_bytes);
+            drop(window);
+            clear_quit();
+        }
+        crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+    });
+}
+
+#[test]
 fn native_equation_inspector_picks_visible_body_bounds_and_preserves_both_formats() {
     on_caption_desktop("native_equation_inspector_picks_visible_body_bounds_and_preserves_both_formats", || {
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
@@ -2941,29 +3178,13 @@ fn workspace_round_trip_between_v3_and_companion_preserves_only_fresh_selection(
 fn exercise_draft_text_box_process(mode: &str) {
     let root = tempfile::tempdir().unwrap();
     for (_, ext, _) in text_box_fixtures() {
-        let mut writer = std::process::Command::new(std::env::current_exe().unwrap())
+        let writer = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", DRAFT_BOX_WRITER, "--nocapture"])
             .env(DRAFT_BOX_ROOT, root.path()).env("JUEONY_G091_FORMAT", ext)
             .env(DRAFT_BOX_TWIN, mode)
             .env(DESKTOP_TEST_CHILD, "1")
             .spawn().unwrap();
-        let ready = root.path().join(ext).join("ready");
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(35);
-        let published = loop {
-            if let Some(status) = writer.try_wait().unwrap() {
-                panic!("Rectangle writer exited before interruption: {status}");
-            }
-            if std::fs::read(&ready).ok().as_deref() == Some(&writer.id().to_le_bytes()) {
-                break true;
-            }
-            if std::time::Instant::now() >= deadline {
-                break false;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(25));
-        };
-        writer.kill().unwrap();
-        assert!(!writer.wait().unwrap().success());
-        assert!(published, "Rectangle writer did not finish publication");
+        interrupt_after_view_publication(writer, &root.path().join(ext).join("ready"), "Rectangle view");
     }
     let result = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", DRAFT_BOX_PROBE, "--nocapture"])
@@ -2972,6 +3193,25 @@ fn exercise_draft_text_box_process(mode: &str) {
     let stderr = String::from_utf8_lossy(&result.stderr);
     assert!(result.status.success() && stdout.contains("1 passed"), "{stdout} {stderr}");
     eprint!("{stderr}");
+}
+
+fn interrupt_after_view_publication(mut writer: std::process::Child, ready: &std::path::Path, label: &str) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(35);
+    let published = loop {
+        if let Some(status) = writer.try_wait().unwrap() {
+            panic!("{label} writer exited before interruption: {status}");
+        }
+        if std::fs::read(ready).ok().as_deref() == Some(&writer.id().to_le_bytes()) {
+            break true;
+        }
+        if std::time::Instant::now() >= deadline {
+            break false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    };
+    writer.kill().unwrap();
+    assert!(!writer.wait().unwrap().success());
+    assert!(published, "{label} writer did not finish publication");
 }
 
 const DRAFT_BOX_WRITER: &str = "window::window_tabs_test::window_table_caption_test::draft_text_box_crash_writer";

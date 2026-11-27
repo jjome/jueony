@@ -4100,6 +4100,10 @@ impl WindowState {
 
     fn paint(&self, hwnd: HWND) {
         self.rectangle_caret_painted.set(false);
+        if let Ok(preview) = self.preview.try_borrow() {
+            preview.record_selected_equation_paint(false);
+        }
+        let equation_painted = Cell::new(false);
         let mut paint = PAINTSTRUCT::default();
         unsafe { BeginPaint(hwnd, &mut paint) };
         if let (Some(surface), Some(size)) = (client_size(hwnd), self.document_client_size(hwnd)) {
@@ -4178,9 +4182,11 @@ impl WindowState {
                     selected_text_box,
                     text_box_caret,
                     text_box_caret_painted: Some(&self.rectangle_caret_painted),
+                    selected_equation_painted: Some(&equation_painted),
                 };
                 match renderer.draw_in_viewport(hwnd, surface, dpi, &frame, self.tab_height.get(), self.document_client_left(hwnd), size.width) {
                     Ok(carets) => {
+                        preview.record_selected_equation_paint(equation_painted.get());
                         self.first_frame.set(true);
                         self.paint_error.set(None);
                         if self.rectangle_caret.get().is_some() || cell_view || picture.is_some() || picture_pair.is_some() {
@@ -8197,6 +8203,7 @@ impl WindowState {
                 preview.sheet(),
             );
             self.view.set(view);
+            preview.record_selected_equation_paint(false);
             invalidate(hwnd);
         }
     }

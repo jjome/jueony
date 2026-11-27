@@ -174,6 +174,7 @@ pub struct Preview {
     picture_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     picture_pair_focus: Option<(DocumentVersion, u32, [BodyObjectAddress; 2])>,
     equation_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
+    painted_equation_focus: std::cell::Cell<Option<(DocumentVersion, u32, BodyObjectAddress)>>,
     rectangle_pair_focus: Option<(DocumentVersion, u32, usize, Option<usize>)>,
     rectangle_triple_focus: Option<(DocumentVersion, u32, Vec<usize>)>,
     rectangle_focus: Option<(DocumentVersion, u32, jueony_editor_native::PageBasicRectangle, (f64, f64))>,
@@ -367,6 +368,7 @@ impl Preview {
             picture_focus: None,
             picture_pair_focus: None,
             equation_focus: None,
+            painted_equation_focus: std::cell::Cell::new(None),
             rectangle_pair_focus: None,
             rectangle_triple_focus: None,
             rectangle_focus: None,
@@ -2872,6 +2874,31 @@ impl Preview {
         page.equations.iter().find(|equation| equation.owner == owner)
     }
 
+    pub(crate) fn record_selected_equation_paint(&self, painted: bool) {
+        self.painted_equation_focus.set(self.equation_focus.filter(|_| painted));
+    }
+
+    pub(crate) fn capture_equation_view(
+        &self, fingerprint: CellDocumentFingerprint,
+    ) -> Option<jueony_editor_native::view_preferences::StoredEquationSelection> {
+        if self.equation_focus != self.painted_equation_focus.get() { return None; }
+        let equation = self.selected_equation()?;
+        jueony_editor_native::view_preferences::StoredEquationSelection::capture(fingerprint, self.page()?, equation.owner)
+    }
+
+    pub(crate) fn restore_equation_view(
+        &mut self, fingerprint: CellDocumentFingerprint,
+        saved: jueony_editor_native::view_preferences::StoredEquationSelection,
+    ) {
+        let Ok(page) = document_page(&self.editor, self.version, saved.page()) else { return; };
+        let Some(owner) = saved.restore(fingerprint, &page) else { return; };
+        let at = TextPosition { paragraph: owner.anchor, byte: 0 };
+        if self.set_pointer_selection(at, at).is_none() { return; }
+        self.painted_equation_focus.set(None);
+        self.equation_focus = Some((self.version, page.index, owner));
+        self.page = Some(page);
+    }
+
     pub(crate) fn selected_rectangle(&self) -> Option<(jueony_editor_native::PageBasicRectangle, (f64, f64))> {
         let (version, index, rectangle, point) = self.rectangle_focus?;
         let page = self.page()?;
@@ -3012,6 +3039,7 @@ impl Preview {
         }) {
             let caret = TextPosition { paragraph: owner.anchor, byte: 0 };
             self.set_pointer_selection(caret, caret)?;
+            self.painted_equation_focus.set(None);
             self.equation_focus = Some((version, page, owner));
             self.show_notice("수식을 선택했습니다.");
             PointerPosition::Picture
@@ -5655,7 +5683,9 @@ impl Preview {
     pub(crate) fn capture_view_selection(
         &self, fingerprint: jueony_editor_native::view_preferences::DocumentContentFingerprint,
     ) -> Option<jueony_editor_native::view_preferences::StoredBodySelection> {
-        if self.has_unsaved_changes() || self.cell_focus.is_some() || self.cell_view_active() {
+        if self.has_unsaved_changes() || self.cell_focus.is_some() || self.cell_view_active()
+            || self.selected_equation().is_some()
+        {
             return None;
         }
         let anchor = self.selection.anchor().filter(|_| !self.has_read_only_body_span()).unwrap_or(self.caret);

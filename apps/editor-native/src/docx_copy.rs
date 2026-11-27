@@ -57,7 +57,7 @@ pub struct Reviewed {
     table: Option<PlainTable>,
     numbered_body_paragraphs: usize,
     numbering: Option<NumberingPlan>,
-    direct_formats: Vec<(std::ops::Range<usize>, CharacterFormat)>,
+    direct_formats: Vec<Vec<(std::ops::Range<usize>, CharacterFormat)>>,
 }
 
 enum NumberingPlan {
@@ -78,9 +78,14 @@ impl Reviewed {
             };
             let prefix = ((1..=MAX_PARAGRAPHS).contains(&paragraphs.len()) && paragraphs.iter().all(|text| !text.trim().is_empty()))
                 .then(|| numbering_plan(&bytes, body, ns, paragraphs.len())).flatten();
-            let direct_formats = match paragraphs.as_slice() {
-                [text] if text.chars().count() <= 256 => direct_format_ranges(body, ns, text).unwrap_or_default(),
-                _ => Vec::new(),
+            let direct_formats = if (1..=2).contains(&paragraphs.len()) && paragraphs.iter().all(|text| text.chars().count() <= 256) {
+                let required = ["p", "p"];
+                exact_children(body, ns, &required[..paragraphs.len()], &["sectPr"])
+                    .and_then(|nodes| nodes.into_iter().zip(&paragraphs)
+                        .map(|(node, text)| direct_format_ranges(node, ns, text)).collect())
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
             };
             Ok((paragraphs, table, numbered_body_paragraphs(body, ns), prefix, direct_formats))
         })
@@ -146,7 +151,8 @@ impl Reviewed {
             ));
         }
         if self.has_direct_bold() {
-            let notice = if self.direct_formats.len() == 1 && self.direct_formats[0].0 == (0..self.paragraphs[0].len()) {
+            let notice = if matches!(self.direct_formats.as_slice(), [ranges]
+                if matches!(ranges.as_slice(), [(bytes, _)] if *bytes == (0..self.paragraphs[0].len()))) {
                 "Explicit bold on the entire body run is retained; other formatting is omitted."
             } else {
                 "Explicit bold on supported body runs is retained; other formatting is omitted."
@@ -160,11 +166,11 @@ impl Reviewed {
     }
 
     fn has_direct_bold(&self) -> bool {
-        self.direct_formats.iter().any(|(_, format)| format.weight == Some(FontWeight::Bold))
+        self.direct_formats.iter().flatten().any(|(_, format)| format.weight == Some(FontWeight::Bold))
     }
 
     fn has_direct_italic(&self) -> bool {
-        self.direct_formats.iter().any(|(_, format)| format.slant == Some(FontSlant::Italic))
+        self.direct_formats.iter().flatten().any(|(_, format)| format.slant == Some(FontSlant::Italic))
     }
 
     pub fn report(&self) -> Value {
@@ -294,8 +300,7 @@ fn nested_labels(levels: &[u8], parent_start: u32, child_start: u32) -> Option<V
     }).collect()
 }
 
-fn direct_format_ranges(body: roxmltree::Node<'_, '_>, ns: &str, text: &str) -> Option<Vec<(std::ops::Range<usize>, CharacterFormat)>> {
-    let paragraph = exact_children(body, ns, &["p"], &["sectPr"])?[0];
+fn direct_format_ranges(paragraph: roxmltree::Node<'_, '_>, ns: &str, text: &str) -> Option<Vec<(std::ops::Range<usize>, CharacterFormat)>> {
     let mut rest = text;
     let mut ranges = Vec::new();
     for run in paragraph.children().filter(roxmltree::Node::is_element) {
@@ -544,15 +549,16 @@ pub fn save(source: &Path, target: &Path, approved: &str) -> Result<Value, DocxC
         }).map_err(DocxCopyError::Edit)?;
         position.byte = text.len();
     }
-    if !reviewed.direct_formats.is_empty() {
-        let stored = editor.paragraph(version, position.paragraph).map_err(DocxCopyError::Edit)?;
-        if stored != reviewed.paragraphs[0] {
+    for (index, ranges) in reviewed.direct_formats.iter().enumerate().filter(|(_, ranges)| !ranges.is_empty()) {
+        let paragraph = Paragraph { section: 0, index };
+        let stored = editor.paragraph(version, paragraph).map_err(DocxCopyError::Edit)?;
+        if stored != reviewed.paragraphs[index] {
             return Err(DocxCopyError::Import("The saved body differs from the approved formatting ranges."));
         }
-        for (bytes, format) in &reviewed.direct_formats {
+        for (bytes, format) in ranges {
             version = editor.set_body_character_format(FormatBodyText {
                 version,
-                range: TextRange { paragraph: position.paragraph, bytes: bytes.clone() },
+                range: TextRange { paragraph, bytes: bytes.clone() },
                 format: *format,
             }).map_err(DocxCopyError::Edit)?;
         }

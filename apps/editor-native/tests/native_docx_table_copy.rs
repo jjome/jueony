@@ -344,7 +344,17 @@ fn direct_bold_and_italic_runs_reopen_without_changing_text_or_approval() {
             "가😀나다라", &[Regular, Bold, Bold, Regular, Bold][..]),
         ("unsupported-after-bold", [run("<w:rPr><w:b/></w:rPr>", "😀"), run(r#"<w:rPr><w:i/><w:u w:val="single"/></w:rPr>"#, "나")].concat(),
             "😀나", &[Regular, Regular][..]),
+        ("two-paragraphs", [run("", "다"), run("<w:rPr><w:i/></w:rPr>", "😀라")].concat(),
+            "다😀라", &[Regular, Regular, Regular][..]),
+        ("unsupported-second-paragraph", run(r#"<w:rPr><w:u w:val="single"/></w:rPr>"#, "다😀라"),
+            "다😀라", &[Regular, Regular, Regular][..]),
     ] {
+        let two_paragraphs = matches!(name, "two-paragraphs" | "unsupported-second-paragraph");
+        let leading = if two_paragraphs {
+            format!("<w:p>{}{}</w:p>", run("", "가😀"), run("<w:rPr><w:b/></w:rPr>", "나"))
+        } else {
+            String::new()
+        };
         let source = scratch.path().join(format!("{name}.docx"));
         let target = scratch.path().join(format!("{name}.hwpx"));
         let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
@@ -354,26 +364,39 @@ fn direct_bold_and_italic_runs_reopen_without_changing_text_or_approval() {
         zip.start_file("_rels/.rels", options).unwrap();
         zip.write_all(br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#).unwrap();
         zip.start_file("word/document.xml", options).unwrap();
-        write!(zip, r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p>{runs}</w:p><w:sectPr/></w:body></w:document>"#).unwrap();
+        write!(zip, r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{leading}<w:p>{runs}</w:p><w:sectPr/></w:body></w:document>"#).unwrap();
         let bytes = zip.finish().unwrap().into_inner();
         fs::write(&source, &bytes).unwrap();
         let review = docx_copy::Reviewed::load(&source).unwrap();
-        let italic = matches!(name, "combined" | "italic-range");
+        let italic = matches!(name, "combined" | "italic-range" | "two-paragraphs");
+        let bold = expected.contains(&Bold) || name == "two-paragraphs";
+        assert_eq!(review.paragraph_count(), if two_paragraphs { 2 } else { 1 });
         assert_eq!(review.report()["preserved_direct_italic"], italic);
         assert_eq!(review.detailed_losses().iter().any(|loss| loss.contains("Explicit italic")), italic);
-        assert_eq!(review.report()["preserved_direct_bold"], expected.contains(&Bold));
-        assert_eq!(review.detailed_losses().iter().any(|loss| loss.contains("Explicit bold")), expected.contains(&Bold));
+        assert_eq!(review.report()["preserved_direct_bold"], bold);
+        assert_eq!(review.detailed_losses().iter().any(|loss| loss.contains("Explicit bold")), bold);
         assert_eq!(docx_copy::save(&source, &target, &"0".repeat(64)), Err(docx_copy::DocxCopyError::SourceChanged));
         assert!(!target.exists());
         docx_copy::save(&source, &target, review.source_hash()).unwrap();
         let mut editor = open();
         let version = editor.open_file(target.clone()).unwrap();
-        let paragraph = Paragraph { section: 0, index: 0 };
+        if two_paragraphs {
+            let paragraph = Paragraph { section: 0, index: 0 };
+            assert_eq!(editor.paragraph(version, paragraph).unwrap(), "가😀나");
+            for (byte, character) in "가😀나".char_indices() {
+                let format = editor.body_character_format_at(version, TextPosition { paragraph, byte }).unwrap();
+                assert_eq!(format.weight, if bold && character == '나' { Bold } else { Regular });
+                assert_eq!(format.slant, FontSlant::Upright);
+            }
+        }
+        let paragraph = Paragraph { section: 0, index: usize::from(two_paragraphs) };
         assert_eq!(editor.paragraph(version, paragraph).unwrap(), text);
         for (index, ((byte, _), &weight)) in text.char_indices().zip(expected).enumerate() {
             let format = editor.body_character_format_at(version, TextPosition { paragraph, byte }).unwrap();
             assert_eq!(format.weight, weight);
-            let slant = if name == "combined" || (name == "italic-range" && (1..=2).contains(&index)) {
+            let slant = if name == "combined"
+                || (matches!(name, "italic-range" | "two-paragraphs") && (1..=2).contains(&index))
+            {
                 FontSlant::Italic
             } else {
                 FontSlant::Upright

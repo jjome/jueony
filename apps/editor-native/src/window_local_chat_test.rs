@@ -165,22 +165,33 @@ fn answer_stop_dialog(owner: HWND, button: usize, invoke: impl FnOnce()) {
 #[test]
 #[ignore = "requires an isolated Win32 desktop and loopback sockets"]
 fn n030_read_range_edit_requires_separate_transmission_and_application() {
-    check_read_range_edit::<false>();
+    check_read_range_edit::<READ_EDIT_APPROVALS>();
 }
 
 #[test]
 #[ignore = "requires an isolated Win32 desktop and loopback sockets"]
 fn n031_applied_read_range_verification_failure_is_not_replayed() {
-    check_read_range_edit::<true>();
+    check_read_range_edit::<UNVERIFIED_READ_EDIT>();
 }
 
-fn check_read_range_edit<const ONLY_UNVERIFIED: bool>() {
+#[test]
+#[ignore = "requires an isolated Win32 desktop and loopback sockets"]
+fn n031_verified_completion_does_not_follow_switched_tab() {
+    check_read_range_edit::<VERIFIED_TAB_SWITCH>();
+}
+
+const READ_EDIT_APPROVALS: u8 = 0;
+const UNVERIFIED_READ_EDIT: u8 = 1;
+const VERIFIED_TAB_SWITCH: u8 = 2;
+
+fn check_read_range_edit<const SUITE: u8>() {
     on_test_desktop("N030ReadRangeEdit", |_| {
-        let cases: &[&str] = if ONLY_UNVERIFIED {
-            &["unverified"]
-        } else {
-            &["send-cancel", "policy", "workspace", "slot", "overlong", "apply-cancel",
-                "late-chat", "late-tab", "late-policy", "late-source", "stop-before", "stop-after", "success"]
+        let cases: &[&str] = match SUITE {
+            UNVERIFIED_READ_EDIT => &["unverified"],
+            VERIFIED_TAB_SWITCH => &["verified-switch"],
+            READ_EDIT_APPROVALS => &["send-cancel", "policy", "workspace", "slot", "overlong", "apply-cancel",
+                "late-chat", "late-tab", "late-policy", "late-source", "stop-before", "stop-after", "success"],
+            _ => unreachable!(),
         };
         use jueony_editor_native::{
             CharacterFormat, FontWeight, FormatBodyText, TextPosition, view_preferences::StoredBodySelection,
@@ -323,7 +334,7 @@ fn check_read_range_edit<const ONLY_UNVERIFIED: bool>() {
                     let queued = unsafe {
                         PeekMessageW(&mut message, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE)
                     }.as_bool();
-                    assert_eq!(queued, matches!(case, "success" | "late-chat" | "late-tab" | "late-policy" | "late-source" | "stop-before" | "stop-after" | "unverified"));
+                    assert_eq!(queued, matches!(case, "success" | "late-chat" | "late-tab" | "late-policy" | "late-source" | "stop-before" | "stop-after" | "unverified" | "verified-switch"));
                     if case == "late-chat" {
                         store.refresh().unwrap();
                         store.apply(WorkspaceCommand::SwitchThread { workspace, thread: other }).unwrap();
@@ -353,6 +364,33 @@ fn check_read_range_edit<const ONLY_UNVERIFIED: bool>() {
                         assert_eq!(UNREADABLE_APPLIED_RANGE_REVIEW.replace(Some(message.wParam.0)), None);
                     }
                     if queued { unsafe { let _ = DispatchMessageW(&message); } }
+                    if case == "verified-switch" {
+                        let original_tab = state.active_document_tab();
+                        assert!(original_tab.is_some());
+                        let applied = state.preview.borrow().document_version();
+                        assert_eq!(applied.revision, version.revision + 1);
+                        assert!(state.model_session.read_range_receipt.borrow().as_ref()
+                            .is_some_and(|receipt| receipt.review_id == message.wParam.0 && receipt.applied == applied));
+                        assert!(state.preview.borrow().notice().is_some_and(|notice| notice.starts_with("AI 제안 적용 완료")));
+                        assert!(state.create_document_tab(owner, None));
+                        assert_ne!(state.active_document_tab(), original_tab);
+                        let snapshot = || {
+                            let preview = state.preview.borrow();
+                            (preview.document_version(), preview.text_snapshot().unwrap().text.to_owned(),
+                                preview.notice().map(str::to_owned))
+                        };
+                        let current = snapshot();
+                        assert!(!current.2.as_deref().is_some_and(|notice| notice.starts_with("AI 제안 적용 완료")));
+                        unsafe {
+                            let _ = SendMessageW(owner, WM_TIMER, Some(WPARAM(id)), None);
+                            let _ = DispatchMessageW(&message);
+                        }
+                        assert_eq!(snapshot(), current);
+                        state.close_active_tab(owner);
+                        assert_eq!(state.active_document_tab(), original_tab);
+                        assert_eq!(state.preview.borrow().document_version(), applied);
+                        assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, AFTER);
+                    }
                     if case == "unverified" {
                         assert_eq!(UNREADABLE_APPLIED_RANGE_REVIEW.replace(None), None);
                         let applied = state.preview.borrow().document_version();
@@ -426,7 +464,7 @@ fn check_read_range_edit<const ONLY_UNVERIFIED: bool>() {
                     menu(owner, MenuCommand::Undo);
                     assert_eq!(text(), BEFORE);
                     state.preview.borrow_mut().save_file().unwrap();
-                } else if matches!(case, "stop-after" | "unverified") {
+                } else if matches!(case, "stop-after" | "unverified" | "verified-switch") {
                     assert_eq!(text(), AFTER);
                     menu(owner, MenuCommand::Undo);
                     assert_eq!(text(), BEFORE);
@@ -441,7 +479,7 @@ fn check_read_range_edit<const ONLY_UNVERIFIED: bool>() {
                 assert!(state.read_paragraph_proof.borrow().is_none());
                 assert!(!state.model_session.has_request());
                 assert!(!state.model_session.has_review());
-                if matches!(case, "stop-after" | "unverified") {
+                if matches!(case, "stop-after" | "unverified" | "verified-switch") {
                     answer_stop_dialog(owner, IDNO.0 as usize, || state.close_active_tab(owner));
                 } else {
                     state.close_active_tab(owner);

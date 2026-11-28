@@ -1223,10 +1223,21 @@ impl EngineDocument {
             .is_some_and(|(from, to)| from != to);
         let (para, chars) = style_shapes(from, style)?;
         let mut para = from.para_shapes[usize::from(para)].clone();
-        if para.numbering_id != 0
-            || !matching_border(from, to, para.border_fill_id, cross_format)
-        {
+        if para.numbering_id != 0 {
             return Err(EditDocumentError::UnsupportedContent);
+        }
+        let original_border = para.border_fill_id;
+        let remapped_border = !matching_border(from, to, original_border, cross_format);
+        if remapped_border {
+            const CONNECT_BORDER: u32 = 1 << 28;
+            if self.opened_format.is_none() || self.opened_format != source.opened_format
+                || para.head_type != HeadType::None || para.attr1 & CONNECT_BORDER != 0
+                || !raw_shape_can_rebuild(&para)
+            {
+                return Err(EditDocumentError::UnsupportedContent);
+            }
+            para.border_fill_id = remap_basic_paragraph_border(from, to, original_border)?;
+            para.raw_data = None;
         }
         match para.head_type {
             HeadType::None => {}
@@ -1268,7 +1279,7 @@ impl EngineDocument {
             }
         })?;
         let para = existing_shape(&to.para_shapes, &para, |shape| {
-            if !cross_format || raw_shape_can_rebuild(shape) {
+            if (!cross_format && !remapped_border) || raw_shape_can_rebuild(shape) {
                 shape.raw_data = None;
             }
             // The HWP writer and HWPX serializer agree on this native default.
@@ -1920,6 +1931,29 @@ fn matching_border(from: &DocInfo, to: &DocInfo, id: u16, cross_format: bool) ->
         from.fill.image.is_none() && from.fill.fill_type != ::rhwp::model::style::FillType::Image
             && fingerprint(from) == fingerprint(to)
     })
+}
+
+fn remap_basic_paragraph_border(from: &DocInfo, to: &DocInfo, id: u16) -> Result<u16, EditDocumentError> {
+    let unsupported = EditDocumentError::UnsupportedContent;
+    let index = usize::from(id.checked_sub(1).ok_or(unsupported)?);
+    let border = from.border_fills.get(index).ok_or(unsupported)?;
+    let line = border.borders[0];
+    if line.line_type != BorderLineType::Solid || line.width > 15
+        || line.color > 0x00ff_ffff || border.borders != [line; 4]
+        || border.attr != 0 || border.three_d || border.center_line != Default::default()
+        || border.diagonal != Default::default() || border.fill != Fill::default()
+        || border.raw_data.as_ref().is_some_and(|raw| *raw != serialize_border_fill(border))
+    {
+        return Err(unsupported);
+    }
+    // BorderFill equality includes the stored binary record. Only reuse a
+    // uniquely matching existing resource when its source ID is unavailable.
+    let mut matches = to.border_fills.iter().enumerate().filter(|(_, candidate)| *candidate == border);
+    let (index, _) = matches.next().ok_or(unsupported)?;
+    if matches.next().is_some() {
+        return Err(unsupported);
+    }
+    u16::try_from(index + 1).map_err(|_| unsupported)
 }
 
 fn matches_section(expected: &mut Section, actual: &Section, paragraph: usize, allows_reflow: bool) -> bool {
@@ -2654,6 +2688,99 @@ mod tests {
             assert_eq!(target.body_paragraph_style(BODY), Ok(imported));
             assert_eq!(style_shapes(&target.core.document().doc_info, imported), Ok(target_refs));
         }
+    }
+
+    #[test]
+    fn n011_hwp_style_reuses_paragraph_border_at_a_different_id() {
+        n011_style_reuses_paragraph_border_at_a_different_id(DocumentFormat::Hwp);
+    }
+
+    #[test]
+    fn n011_hwpx_style_reuses_paragraph_border_at_a_different_id() {
+        n011_style_reuses_paragraph_border_at_a_different_id(DocumentFormat::Hwpx);
+    }
+
+    fn n011_style_reuses_paragraph_border_at_a_different_id(format: DocumentFormat) {
+        fn fixture(format: DocumentFormat, name: &str, colors: &[u32], selected: usize) -> (Vec<u8>, u8, u16, u16) {
+            let mut seed = crate::new_document(NewDocument::default()).unwrap();
+            seed.inner.core.insert_text_native(0, 0, 0, "기존 본문 📝").unwrap();
+            let style = seed.create_paragraph_style(0, name).unwrap();
+            let info = &mut seed.inner.core.document_mut().doc_info;
+            let first = info.border_fills.len();
+            for &color in colors {
+                let line = BorderLine { line_type: BorderLineType::Solid, width: 8, color };
+                info.border_fills.push(BorderFill { borders: [line; 4], ..BorderFill::default() });
+            }
+            let border = u16::try_from(first + selected + 1).unwrap();
+            let declaration = &mut info.styles[usize::from(style)];
+            let mut shape = info.para_shapes[usize::from(declaration.para_shape_id)].clone();
+            shape.border_fill_id = border;
+            shape.attr1 &= !(1 << 28);
+            shape.raw_data = None;
+            let shape_id = u16::try_from(info.para_shapes.len()).unwrap();
+            declaration.para_shape_id = shape_id;
+            declaration.raw_data = None;
+            info.para_shapes.push(shape);
+            info.raw_stream_dirty = true;
+            (seed.encode(format).unwrap(), style, shape_id, border)
+        }
+
+        fn resources(document: &crate::Document) -> [u8; 32] {
+            let info = &document.inner.core.document().doc_info;
+            record_digest(&(&info.border_fills, &info.para_shapes, &info.char_shapes, &info.font_faces, &info.tab_defs))
+        }
+
+        const WANTED: u32 = 0x0012_3456;
+        const OTHER: u32 = 0x0065_4321;
+        let (source_bytes, source_style, source_shape, source_border) =
+            fixture(format, "합성 원본 테두리", &[WANTED], 0);
+        let source = crate::open_document(&source_bytes).unwrap();
+        let source_before = source.encode(format).unwrap();
+        let from = &source.inner.core.document().doc_info;
+        assert_eq!(from.para_shapes[usize::from(source_shape)].border_fill_id, source_border);
+        assert!(raw_shape_can_rebuild(&from.para_shapes[usize::from(source_shape)]));
+
+        for colors in [&[OTHER, OTHER][..], &[OTHER, WANTED, WANTED][..]] {
+            let (bytes, _, _, _) = fixture(format, "실패 대조 대상", colors, 1);
+            let mut target = crate::open_document(&bytes).unwrap();
+            let before = target.encode(format).unwrap();
+            let declarations = target.paragraph_style_declarations();
+            assert_eq!(target.import_paragraph_style(&source, source_style, "거절 대상"), Err(EditDocumentError::UnsupportedContent));
+            assert_eq!(target.paragraph_style_declarations(), declarations);
+            assert!(target.encode(format).unwrap() == before);
+        }
+
+        let (target_bytes, target_style, target_shape, target_border) =
+            fixture(format, "기존 대상 테두리", &[OTHER, WANTED], 1);
+        let mut target = crate::open_document(&target_bytes).unwrap();
+        let to = &target.inner.core.document().doc_info;
+        assert_ne!(source_border, target_border);
+        assert_eq!(to.para_shapes[usize::from(target_shape)].border_fill_id, target_border);
+        assert!(!matching_border(from, to, source_border, false));
+        assert_eq!(from.border_fills[usize::from(source_border - 1)], to.border_fills[usize::from(target_border - 1)]);
+        let expected_shapes = style_shapes(to, target_style).unwrap();
+        let before = target.encode(format).unwrap();
+        let before_resources = resources(&target);
+        let before_section = section_model_digest(&target.inner.core.document().sections[0]);
+        let mut declarations = target.paragraph_style_declarations();
+        let checkpoint = target.checkpoint().unwrap();
+
+        let name = "다른 ID의 기존 실선 사용";
+        let imported = target.import_paragraph_style(&source, source_style, name).unwrap();
+        declarations.push((imported, name.into()));
+        let saved = target.encode(format).unwrap();
+        let reopened = crate::open_document(&saved).unwrap();
+        assert_eq!(reopened.paragraph_style_declarations(), declarations);
+        assert_eq!(reopened.next_paragraph_style(imported), Ok(Some(imported)));
+        assert_eq!(style_shapes(&reopened.inner.core.document().doc_info, imported), Ok(expected_shapes));
+        assert_eq!(resources(&reopened), before_resources);
+        assert_eq!(section_model_digest(&reopened.inner.core.document().sections[0]), before_section);
+
+        assert_eq!(target.import_paragraph_style(&source, source_style, name), Err(EditDocumentError::InvalidRange));
+        assert!(target.encode(format).unwrap() == saved);
+        target.restore_checkpoint(&checkpoint).unwrap();
+        assert!(target.encode(format).unwrap() == before);
+        assert!(source.encode(format).unwrap() == source_before);
     }
 
     #[test]

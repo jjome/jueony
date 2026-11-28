@@ -3690,6 +3690,105 @@ fn n014_first_text_box_selection_reopens_only_for_its_owner() {
     });
 }
 
+const THREE_PARAGRAPH_TEXT_BOX_ROOT: &str = "JUEONY_N014_THREE_PARAGRAPH_RESTART_ROOT";
+const THREE_PARAGRAPH_TEXT_BOX_PREFIX: &str = "n014-three-paragraph-";
+const THREE_PARAGRAPH_TEXT_BOX_TEST: &str = "window::window_tabs_test::window_table_caption_test::n014_three_paragraph_selection_cold_restarts_in_both_directions_and_formats";
+
+#[test]
+fn n014_three_paragraph_selection_cold_restarts_in_both_directions_and_formats() {
+    on_caption_desktop(THREE_PARAGRAPH_TEXT_BOX_TEST, || {
+        if let Some(root) = std::env::var_os(THREE_PARAGRAPH_TEXT_BOX_ROOT) {
+            let root = PathBuf::from(root).canonicalize().unwrap();
+            assert_eq!(root.parent(), Some(std::env::temp_dir().canonicalize().unwrap().as_path()));
+            assert!(root.file_name().unwrap().to_string_lossy().starts_with(THREE_PARAGRAPH_TEXT_BOX_PREFIX));
+            exercise_cross_paragraph_text_box_selection(&root, true);
+            return;
+        }
+        let root = tempfile::Builder::new().prefix(THREE_PARAGRAPH_TEXT_BOX_PREFIX).tempdir().unwrap();
+        exercise_cross_paragraph_text_box_selection(root.path(), false);
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", THREE_PARAGRAPH_TEXT_BOX_TEST, "--nocapture", "--test-threads=1"])
+            .env(THREE_PARAGRAPH_TEXT_BOX_ROOT, root.path()).output().unwrap();
+        let stdout = String::from_utf8_lossy(&child.stdout);
+        assert!(child.status.success() && stdout.contains("1 passed"), "{stdout} {}", String::from_utf8_lossy(&child.stderr));
+        print!("{stdout}");
+    });
+}
+
+fn exercise_cross_paragraph_text_box_selection(root: &std::path::Path, restarted: bool) {
+    use jueony_editor_native::workspaces::WorkspaceCommand;
+
+    let profile = ProfileDirectory::from_local_app_data(root, ProfileArea::ViewPreferences).unwrap();
+    if !restarted {
+        WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap()
+            .apply(WorkspaceCommand::CreateWorkspace { name: "글상자 세 문단 선택" }).unwrap();
+    }
+    let window = Window::create().unwrap();
+    let hwnd = window.hwnd;
+    let state = &window.state;
+    state.enable_document_tabs(hwnd).unwrap();
+    state.load_view_profile(profile);
+    let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+    let mut writer = jueony_editor_native::open();
+    let source = (!restarted).then(|| writer.open_document(&three_paragraph_text_box_fixture()).unwrap());
+    let text = "가😀다\r\n나😀끝\r\n마지막";
+    let last_prefix = "가😀다\r\n나😀끝\r\n마";
+    let forward = (1, last_prefix.encode_utf16().count());
+    let forward_bytes = ("가".len(), last_prefix.len());
+    let saved = |owner| state.open_text_box_selection(true, owner, text).unwrap().range;
+    for (format, extension, _) in text_box_fixtures() {
+        let encoded = source.map(|source| writer.encode_document(source, format).unwrap());
+        for (direction, range, bytes_range) in [
+            ("forward", forward, forward_bytes),
+            ("reverse", (forward.1, forward.0), (forward_bytes.1, forward_bytes.0)),
+        ] {
+            let path = root.join(format!("{direction}.{extension}"));
+            if let Some(bytes) = &encoded {
+                std::fs::write(&path, bytes).unwrap();
+            }
+            let bytes = std::fs::read(&path).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            window.draw_initial_frame().unwrap();
+            let (version, boxes) = {
+                let preview = state.preview.borrow();
+                (preview.document_version(), preview.page().unwrap().text_boxes.clone())
+            };
+            let [target, sibling] = boxes.as_slice() else { panic!("{direction}.{extension}: two distinct text boxes") };
+            assert!(target.restorable_middle_paragraph && sibling.restorable_middle_paragraph);
+            let sibling = select_text_box_item(&window, *sibling);
+            assert_eq!(saved(sibling), None);
+            let owner = select_text_box_item(&window, *target);
+            assert_ne!(owner, sibling);
+            assert_eq!(saved(owner), restarted.then_some(bytes_range));
+            assert_eq!(two_paragraph_modal(&window, (!restarted).then_some(range), !restarted), Some(range));
+            assert_eq!(saved(owner), Some(bytes_range));
+            assert_eq!(saved(sibling), None);
+            assert_eq!(state.preview.borrow().document_version(), version);
+            assert!(!state.preview.borrow().has_unsaved_changes());
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+            println!("{direction}.{extension}: {} three-paragraph span {range:?}", if restarted { "restored" } else { "saved" });
+        }
+    }
+    unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
+    assert!(!unsafe { IsWindow(Some(hwnd)).as_bool() });
+}
+
+fn three_paragraph_text_box_fixture() -> Vec<u8> {
+    rewrite_object_stories_section_from(&twin_text_box_fixture(), |mut xml| {
+        let document = roxmltree::Document::parse(&xml).unwrap();
+        let ends: Vec<_> = document.descendants().filter(|node| node.has_tag_name("drawText"))
+            .map(|drawing| drawing.descendants().find(|node| node.has_tag_name("p")).unwrap().range().end)
+            .collect();
+        assert_eq!(ends.len(), 2);
+        let paragraph = |text| format!(r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>{text}</hp:t></hp:run></hp:p>"#);
+        let added = paragraph("나😀끝") + &paragraph("마지막");
+        for end in ends.into_iter().rev() {
+            xml.insert_str(end, &added);
+        }
+        xml
+    })
+}
+
 fn exercise_three_paragraph_text_box_selection(first: bool) {
         use jueony_editor_native::{BodyObjectStory, workspaces::WorkspaceCommand};
         use windows::Win32::UI::WindowsAndMessaging::{PM_REMOVE, PeekMessageW, WM_QUIT};
@@ -3697,19 +3796,7 @@ fn exercise_three_paragraph_text_box_selection(first: bool) {
         let profile = ProfileDirectory::from_local_app_data(root.path(), ProfileArea::ViewPreferences).unwrap();
         WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap()
             .apply(WorkspaceCommand::CreateWorkspace { name: "글상자 가운데 문단" }).unwrap();
-        let fixture = rewrite_object_stories_section_from(&twin_text_box_fixture(), |mut xml| {
-            let document = roxmltree::Document::parse(&xml).unwrap();
-            let ends: Vec<_> = document.descendants().filter(|node| node.has_tag_name("drawText"))
-                .map(|drawing| drawing.descendants().find(|node| node.has_tag_name("p")).unwrap().range().end)
-                .collect();
-            assert_eq!(ends.len(), 2);
-            let paragraph = |text| format!(r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>{text}</hp:t></hp:run></hp:p>"#);
-            let added = paragraph("나😀끝") + &paragraph("마지막");
-            for end in ends.into_iter().rev() {
-                xml.insert_str(end, &added);
-            }
-            xml
-        });
+        let fixture = three_paragraph_text_box_fixture();
         let open = |path: &std::path::Path| {
             let mut quit = MSG::default();
             let _ = unsafe { PeekMessageW(&mut quit, None, WM_QUIT, WM_QUIT, PM_REMOVE) };
@@ -3731,7 +3818,6 @@ fn exercise_three_paragraph_text_box_selection(first: bool) {
             ((acp + "나😀".encode_utf16().count(), acp),
                 (before_middle.len() + "나😀".len(), before_middle.len()))
         };
-        let cross = (acp + 1, 0);
         let joined = format!("{before_middle}나😀끝\r\n마지막");
 
         for (format, extension, _) in text_box_fixtures() {
@@ -3748,8 +3834,6 @@ fn exercise_three_paragraph_text_box_selection(first: bool) {
             assert!(target.restorable_middle_paragraph && sibling.restorable_middle_paragraph);
             let owner = select_text_box_item(&window, *target);
             let saved = |window: &Window, address| window.state.open_text_box_selection(true, address, &joined).unwrap().range;
-            assert_eq!(two_paragraph_modal(&window, Some(cross), true), Some(cross));
-            assert_eq!(saved(&window, owner), None);
             assert_eq!(two_paragraph_modal(&window, Some(reverse), false), Some(reverse));
             assert_eq!(saved(&window, owner), None);
             assert_eq!(two_paragraph_modal(&window, Some(reverse), true), Some(reverse));

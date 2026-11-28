@@ -3473,6 +3473,7 @@ impl WindowState {
                 Some(target) => ModelJob::spawn_openai_edit(target, selection, prompt, consent, Arc::clone(&key), references),
                 None if candidates => ModelJob::spawn_openai_body_candidates(
                     selection, prompt, consent, Arc::clone(&key), candidate_rounds, self.active_document_tab().map(|tab| tab.get()),
+                    policy_path.map(PathBuf::from),
                 ),
                 None if reading => ModelJob::spawn_openai_read_suggestion(
                     selection, prompt, consent, Arc::clone(&key), read_tab.map(|tab| tab.get()),
@@ -3625,6 +3626,7 @@ impl WindowState {
             _ if cancellation.is_cancelled() => self.set_notice(hwnd, "AI 요청을 취소했습니다."),
             _ if stale_paragraph_reply => self.set_notice(hwnd, "읽은 문단, 원본 또는 업무·채팅 범위가 바뀌어 응답을 표시하지 않았습니다."),
             Ok(Ok(ModelOutput::StaleBodyCandidates)) => self.set_notice(hwnd, "검토 대상 문서 또는 선택 범위가 바뀌었습니다."),
+            Ok(Ok(ModelOutput::BodyCandidatePolicyBlocked(error))) => self.set_notice(hwnd, error.to_string()),
             Ok(Ok(ModelOutput::OpenAiBodyDraft(generation, text))) => {
                 self.file_prompt.set(false);
                 self.review_current_body_draft(hwnd, generation, &text);

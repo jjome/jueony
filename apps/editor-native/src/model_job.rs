@@ -2,10 +2,11 @@ use jueony_editor_native::model_runtime::{
     AnthropicMessages, ApiKey, Cancellation, ChatModelApproval, ChatModelSettings, GeminiGenerateContent,
     GenerationOutcome, GenerationRequest, HyperClovaChatCompletions, ModelFailure, ModelReferenceData,
     ModelSelection, NetworkConsent, OpenAiCompatibleLoopback, OpenAiResponses, OpenAiUsage, ProviderId, ProviderPort,
-    institutional_policy::{POLICY_PATH_VARIABLE, check_configured_request}, model_credentials::CredentialStore,
+    institutional_policy::{POLICY_PATH_VARIABLE, PolicyError, check_configured_request}, model_credentials::CredentialStore,
 };
 use crate::profile_directory::{ProfileArea, ProfileDirectory};
 use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::thread::{self, JoinHandle};
@@ -85,6 +86,7 @@ pub(crate) enum ModelOutput {
     LayoutAudit(crate::preview::agent_layout_audit::LayoutAuditTarget, GenerationOutcome),
     ConvergedBodyCandidate(String),
     StaleBodyCandidates,
+    BodyCandidatePolicyBlocked(PolicyError),
     AnthropicRewrite(Vec<u8>),
     GeminiRewrite(Vec<u8>),
     HyperClovaRewrite(Vec<u8>),
@@ -318,6 +320,7 @@ impl CandidateEnd {
         match result {
             Ok(ModelOutput::ConvergedBodyCandidate(_)) => Self::Converged,
             Ok(ModelOutput::StaleBodyCandidates) => Self::Stale,
+            Ok(ModelOutput::BodyCandidatePolicyBlocked(_)) => Self::RequestFailed,
             Err(ModelFailure::Cancelled) => Self::Cancelled,
             Err(ModelFailure::TimedOut) => Self::TimeLimit,
             Err(ModelFailure::InvalidPrompt) => Self::InputLimit,
@@ -511,20 +514,20 @@ impl ModelJob {
 
     pub(crate) fn spawn_openai_body_candidates(
         selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
-        rounds: Option<usize>, tab: Option<u64>,
+        rounds: Option<usize>, tab: Option<u64>, policy_path: Option<PathBuf>,
     ) -> io::Result<Self> {
         #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
         let provider = OpenAiResponses::loopback(crate::window::take_openai_edit_test_port()
             .ok_or_else(|| io::Error::other("missing OpenAI candidate loopback port"))?);
         #[cfg(not(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests")))]
         let provider = OpenAiResponses::new();
-        Self::spawn_body_candidates_with(selection, prompt, consent, rounds, tab,
+        Self::spawn_body_candidates_with(selection, prompt, consent, rounds, tab, policy_path,
             move |request, cancellation, timeout| provider.generate_with_usage(request, &key, cancellation, timeout))
     }
 
     fn spawn_body_candidates_with(
         selection: ModelSelection, prompt: String, consent: NetworkConsent,
-        rounds: Option<usize>, tab: Option<u64>,
+        rounds: Option<usize>, tab: Option<u64>, policy_path: Option<PathBuf>,
         mut generate: impl FnMut(GenerationRequest<'_>, &Cancellation, Duration)
             -> Result<(GenerationOutcome, OpenAiUsage), ModelFailure> + Send + 'static,
     ) -> io::Result<Self> {
@@ -538,7 +541,9 @@ impl ModelJob {
         let mut job = Self::start(move |cancellation| {
             let request = Self::approved_request(&selection, &prompt, &consent)?;
             if let Some(rounds) = rounds {
-                let result = collect_body_candidates(&mut generate, request, cancellation, rounds, dispatch, &worker_summary);
+                let result = collect_body_candidates(
+                    &mut generate, request, cancellation, rounds, dispatch, &worker_summary, policy_path.as_deref(),
+                );
                 let stale = worker_invalidated.lock().map_or(true, |value| *value);
                 if let Ok(mut summary) = worker_summary.lock() {
                     summary.end = Some(if stale { CandidateEnd::Stale } else { CandidateEnd::from_result(&result) });
@@ -948,7 +953,7 @@ fn collect_body_candidates(
         -> Result<(GenerationOutcome, OpenAiUsage), ModelFailure>,
     request: GenerationRequest<'_>,
     cancellation: &Cancellation, rounds: usize, dispatch: mpsc::Sender<SyncSender<Option<NextCandidateRequest>>>,
-    summary: &Mutex<CandidateRunSummary>,
+    summary: &Mutex<CandidateRunSummary>, policy_path: Option<&Path>,
 ) -> ModelResult {
     if !body_candidate_input_fits(rounds, request.prompt) {
         return Err(ModelFailure::InvalidPrompt);
@@ -964,6 +969,10 @@ fn collect_body_candidates(
         };
         if cancellation.is_cancelled() {
             return Err(ModelFailure::Cancelled);
+        }
+        // The transmission policy can change while an earlier reply is pending.
+        if let Err(error) = check_configured_request(policy_path, &request, true, false) {
+            return Ok(ModelOutput::BodyCandidatePolicyBlocked(error));
         }
         let remaining = remaining_candidate_time(started.elapsed()).map_err(|_| ModelFailure::TimedOut)?;
         if permit.is_some_and(|permit| !permit.consume(cancellation)) {
@@ -1038,7 +1047,7 @@ fn bounded_candidate_transport_keeps_order_and_stops_on_failure_or_convergence()
             calls += 1;
             response.map(|text| (GenerationOutcome { selection: model.clone(),
                 text: serde_json::to_string(text).unwrap() }, OpenAiUsage::Missing))
-        }, request, &Cancellation::default(), 3, dispatch, &summary);
+        }, request, &Cancellation::default(), 3, dispatch, &summary, None);
         grant.join().unwrap();
         assert_eq!(calls, expected_calls);
         let observed = summary.into_inner().unwrap().calls;
@@ -1273,7 +1282,7 @@ mod tests {
                 let selected = model.clone();
                 let job = ModelJob::spawn_body_candidates_with(
                     model.clone(), "합성 승인".into(), NetworkConsent::from_user_approval(approved),
-                    rounds, Some(42), move |request, _, _| {
+                    rounds, Some(42), None, move |request, _, _| {
                         worker_calls.fetch_add(1, Ordering::Relaxed);
                         assert_eq!(request.selection, &selected);
                         assert_eq!(request.prompt, "합성 승인");

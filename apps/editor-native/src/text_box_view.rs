@@ -23,18 +23,16 @@ impl TextBoxView {
             return false;
         }
         let Some((first, tail)) = text.split_once("\r\n") else { return false };
-        let middle = first.len() + 2;
-        let Some((second, third)) = tail.split_once("\r\n") else {
-            return anchor != first.len() + 1 && focus != first.len() + 1;
-        };
-        if first.is_empty() || second.is_empty() || third.is_empty() || third.contains("\r\n") {
+        let first_break = first.len() + 1;
+        if anchor == first_break || focus == first_break {
             return false;
         }
-        let first_range = 0..=first.len();
-        let middle_range = middle..=middle + second.len();
-        [first_range, middle_range].into_iter().any(|paragraph| {
-            paragraph.contains(&anchor) && paragraph.contains(&focus)
-        })
+        let Some((second, third)) = tail.split_once("\r\n") else {
+            return true;
+        };
+        let second_break = first.len() + 2 + second.len() + 1;
+        !first.is_empty() && !second.is_empty() && !third.is_empty() && !third.contains("\r\n")
+            && anchor != second_break && focus != second_break
     }
     pub fn capture(
         fingerprint: CellDocumentFingerprint, owner: BodyObjectAddress, text: &str, range: (usize, usize),
@@ -183,10 +181,13 @@ mod tests {
         let middle_start = "가😀다\r\n".len();
         let middle = (middle_start + "나😀".len(), middle_start);
         let third_start = "가😀다\r\n나😀끝\r\n".len();
-        for range in [(middle.0, first.1), (third_start, third_start), (4, 0), (middle_start - 1, 0)] {
+        for range in [(4, 0), (middle_start - 1, 0), (0, third_start - 1)] {
             assert!(TextBoxView::capture(fingerprint, owner, three, range).is_none(), "{range:?}");
         }
-        assert!(TextBoxView::capture(fingerprint, owner, three, middle).is_some());
+        for range in [middle, (third_start, third_start), (3, third_start + "마".len()), (third_start + "마".len(), 3)] {
+            let view = TextBoxView::capture(fingerprint, owner, three, range).unwrap();
+            assert_eq!(view.restore(fingerprint, owner, three), Some(range));
+        }
         let first_view = TextBoxView::capture(fingerprint, owner, three, first).unwrap();
         store.save_text_box_selection(true, &previous, first_view).unwrap();
         let published: serde_json::Value = serde_json::from_slice(&std::fs::read(&snapshot_file).unwrap()).unwrap();

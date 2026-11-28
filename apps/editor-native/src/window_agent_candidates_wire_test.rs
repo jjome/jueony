@@ -6,31 +6,37 @@ use serde_json::{Value, json};
 #[test]
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
 fn native_agent_candidate_menu_winhttp_roundtrip() {
-    candidate_menu_roundtrip::<false, false, false, false>();
+    candidate_menu_roundtrip::<false, false, false, false, false>();
 }
 
 #[test]
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
 fn native_agent_candidate_menu_delayed_document_identity() {
-    candidate_menu_roundtrip::<true, false, false, false>();
+    candidate_menu_roundtrip::<true, false, false, false, false>();
 }
 
 #[test]
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
 fn native_agent_candidate_menu_bounded_calls() {
-    candidate_menu_roundtrip::<false, true, false, false>();
+    candidate_menu_roundtrip::<false, true, false, false, false>();
+}
+
+#[test]
+#[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
+fn native_agent_candidate_menu_stops_when_policy_revoked() {
+    candidate_menu_roundtrip::<false, true, false, false, true>();
 }
 
 #[test]
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
 fn native_agent_candidate_activity_save_dialog() {
-    candidate_menu_roundtrip::<false, true, true, false>();
+    candidate_menu_roundtrip::<false, true, true, false, false>();
 }
 
 #[test]
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
 fn native_agent_candidate_record_busy_does_not_replay_applied_edit() {
-    candidate_menu_roundtrip::<false, true, true, true>();
+    candidate_menu_roundtrip::<false, true, true, true, false>();
 }
 
 enum ModalAction {
@@ -96,7 +102,10 @@ fn select_middle(state: &WindowState) {
     for _ in 0..4 { preview.move_horizontal(Right, true); }
 }
 
-fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool, const REAL_RECORD_MODAL: bool, const RECORD_BUSY: bool>() {
+fn candidate_menu_roundtrip<
+    const IDENTITY_ONLY: bool, const BOUNDED: bool, const REAL_RECORD_MODAL: bool, const RECORD_BUSY: bool,
+    const REVOKED_POLICY: bool,
+>() {
     on_test_desktop("AgentCandidateWinHttp", |_| {
         let scratch = tempfile::tempdir().unwrap();
         crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
@@ -131,9 +140,10 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool, cons
         std::fs::write(&denied_policy, json!({"version":1,"rules":[{
             "provider":"open_ai","model":model,"destination":selection.destination(),"uploads":["prompt"],
         }]}).to_string()).unwrap();
-        std::fs::write(&policy, json!({"version":1,"rules":[{
+        let allowed_policy = json!({"version":1,"rules":[{
             "provider":"open_ai","model":model,"destination":selection.destination(),"uploads":["prompt","selected_body"],
-        }]}).to_string()).unwrap();
+        }]}).to_string();
+        std::fs::write(&policy, &allowed_policy).unwrap();
         let paragraph = Paragraph { section: 0, index: 0 };
         let mut source = jueony_editor_native::open();
         let blank = source.create_document().unwrap();
@@ -141,7 +151,9 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool, cons
             version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "zABCDq",
         }).unwrap();
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
-            let cases: &[&str] = if RECORD_BUSY {
+            let cases: &[&str] = if REVOKED_POLICY {
+                &["policy-revoked"]
+            } else if RECORD_BUSY {
                 &["apply"]
             } else if REAL_RECORD_MODAL {
                 &["decline", "converge-apply", "apply", "converge-decline"]
@@ -184,6 +196,11 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool, cons
                         match case {
                             "cancel-wire" => assert_eq!(record.end, ActivityEnd::Cancelled),
                             "failure" => assert_eq!(record.end, ActivityEnd::InvalidResponse),
+                            "policy-revoked" => {
+                                assert_eq!(record.end, ActivityEnd::RequestFailed);
+                                assert_eq!(record.edit, ActivityEditOutcome::NotApplied);
+                                assert_eq!(record.calls.len(), 1);
+                            }
                             "apply" => assert_eq!(record.edit, ActivityEditOutcome::Applied),
                             "decline" => assert_eq!(record.edit, ActivityEditOutcome::NotApplied),
                             _ => {}
@@ -249,6 +266,7 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool, cons
                         "duplicate" => vec![reply(json!("\"첫 후보\"")), reply(json!("\"둘째 후보\"")), reply(json!("\"첫 후보\""))],
                         "converge-apply" | "converge-decline" => vec![reply(json!("\"첫 후보\"")), reply(json!("\"첫 후보\""))],
                         "failure" => vec![reply(json!("\"첫 후보\"")), b"{".to_vec()],
+                        "policy-revoked" => vec![reply(json!("\"첫 후보\""))],
                         "cancel-wire" => vec![reply(json!("\"첫 후보\"")), reply(json!("\"둘째 후보\""))],
                         "stale-wire" | "revision-race" | "nested-borrow" | "workspace-switch" => vec![reply(json!("\"첫 후보\""))],
                         "stale-third" | "stale-inflight" => vec![reply(json!("\"첫 후보\"")), reply(json!("\"둘째 후보\""))],
@@ -272,7 +290,14 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool, cons
                 };
                 let cancelled_wire: Option<CancelledCandidateWire> =
                     cancellation_cause.as_ref().map(|_| Arc::new(std::sync::OnceLock::new()));
-                let (port, wire, server, cancel_worker_finished) = if let (Some(cause), Some(proof)) = (cancellation_cause, &cancelled_wire) {
+                let mut policy_probe = None;
+                let (port, wire, server, cancel_worker_finished) = if case == "policy-revoked" {
+                    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                    policy_probe = Some(listener.try_clone().unwrap());
+                    let responses = responses.into_iter().map(|body| ("200 OK", body)).collect();
+                    let (port, wire, server) = synthetic_model_server_on(listener, responses, false, Some(gate), false, String::new());
+                    (port, wire, server, None)
+                } else if let (Some(cause), Some(proof)) = (cancellation_cause, &cancelled_wire) {
                     assert_eq!(request_count, cause.response_round());
                     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
                     let (worker_finished, observe_finished) = mpsc::channel();
@@ -438,6 +463,9 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool, cons
                         .is_some_and(|worker| worker.cancellation.is_cancelled());
                     eprintln!("{ext}/{case}: releasing final response gate after {request_count} request bodies, worker cancelled={cancelled}");
                 }
+                if policy_probe.is_some() {
+                    std::fs::copy(&denied_policy, &policy).unwrap();
+                }
                 release.send(()).unwrap();
                 let notified_server = if let Some(finished) = &cancel_worker_finished {
                     eprintln!("{ext}/{case}: waiting for cancelled candidate worker");
@@ -462,6 +490,37 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool, cons
                 assert!(notified_server, "{ext}/{case}: loopback server stopped before extra-call check");
                 if cancel_worker_finished.is_some() {
                     eprintln!("{ext}/{case}: loopback worker joined");
+                }
+                if let Some(probe) = policy_probe {
+                    let deadline = Instant::now() + Duration::from_secs(3);
+                    while state.model_session.has_request() && Instant::now() < deadline {
+                        unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker_id)), None); }
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    assert!(!state.model_session.has_request() && !state.model_session.has_review());
+                    // Set nonblocking on the actual clone, independent of the server socket.
+                    probe.set_nonblocking(true).unwrap();
+                    assert!(matches!(probe.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
+                    let summary = state.model_session.candidate_summary(worker_id).unwrap();
+                    assert_eq!(summary.calls, [Some(jueony_editor_native::model_runtime::OpenAiUsage::Reported {
+                        input_tokens: 12, output_tokens: 3,
+                    })]);
+                    assert_eq!(summary.end, Some(crate::model_job::CandidateEnd::RequestFailed));
+                    assert_eq!(summary.review, None);
+                    let notice = jueony_editor_native::model_runtime::institutional_policy::PolicyError::UploadDenied.to_string();
+                    assert_eq!(state.preview.borrow().notice(), Some(notice.as_str()));
+                    let mut msg = MSG::default();
+                    assert!(!unsafe { PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool());
+                    menu(owner, MenuCommand::Undo);
+                    assert!(state.preview.borrow().is_current_version(request_version));
+                    assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "zABCDq");
+                    assert_eq!(std::fs::read(file).unwrap(), bytes);
+                    assert_eq!(reviewed.get(), 1);
+                    assert_eq!(count_activity(), saved_before);
+                    let _ = TEST_RECORD_DECISION.take();
+                    std::fs::write(&policy, &allowed_policy).unwrap();
+                    println!("{ext}/{case}: policy stopped the next call before transmission");
+                    continue;
                 }
                 if BOUNDED && matches!(case, "stale-wire" | "revision-race" | "stale-third" | "stale-inflight" | "nested-borrow") {
                     let deadline = Instant::now() + Duration::from_secs(3);

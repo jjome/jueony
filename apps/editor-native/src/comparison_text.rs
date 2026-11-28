@@ -1,8 +1,8 @@
 use std::fmt::Write;
 
 use jueony_editor_native::{FontWeight, HeaderFooterKind, ParagraphAlignment, document_compare::{
-    ComparedParagraph, ComparisonSelection, DocumentComparison, FlatTableComparison, ParagraphAlignmentChange, ParagraphChangeKind,
-    ParagraphMarginChange,
+    ComparedParagraph, ComparedTableSpan, ComparisonSelection, ComparisonSide, DocumentComparison, FlatTableComparison, ParagraphAlignmentChange, ParagraphChangeKind,
+    ParagraphMarginChange, SectionBorderPolicyChange,
 }};
 
 const MAX_DISPLAY_BYTES: usize = 120 * 1024;
@@ -72,6 +72,7 @@ pub(crate) fn comparison_text(comparison: &DocumentComparison) -> (String, Strin
             && comparison.paragraph_spacing_after_changes().is_empty()
             && comparison.paragraph_margin_changes().is_empty()
             && comparison.section_column_changes().is_empty()
+            && comparison.section_border_policy_changes().is_empty()
             && comparison.direct_story_text_changes().is_empty()
         {
             "비교한 일반 본문에 변경이 없습니다."
@@ -107,6 +108,13 @@ pub(crate) fn comparison_text(comparison: &DocumentComparison) -> (String, Strin
         comparison.section_column_changes().iter().map(|change| {
             let row = |settings| format!("{}구역 · {}\n", change.section + 1, section_columns_label(settings));
             (row(change.before), row(change.after))
+        }));
+    append_format_rows(&mut before, &mut after, "\n\n쪽 테두리 설정 변경\n", "\n이후 쪽 테두리 변경은 표시 한도를 넘었습니다.",
+        comparison.section_border_policy_changes().iter().flat_map(|change| {
+            let section = change.section + 1;
+            section_border_policy_rows(change).map(move |(field, old, new)| {
+                (format!("{section}구역 · {field} · {old}\n"), format!("{section}구역 · {field} · {new}\n"))
+            })
         }));
     append_format_rows(&mut before, &mut after, "\n\n1구역 1쪽 · 머리말·꼬리말 문구 변경\n", "\n이후 문구 변경은 표시 한도를 넘었습니다.",
         comparison.direct_story_text_changes().iter().map(|change| {
@@ -192,6 +200,28 @@ pub(crate) fn section_columns_label((count, gap): (u8, jueony_editor_native::Pag
 
 pub(crate) fn paper_size_label((width, height): (jueony_editor_native::PageLength, jueony_editor_native::PageLength)) -> String {
     format!("{} × {}", page_margin_label(width), page_margin_label(height))
+}
+
+pub(crate) fn section_border_policy_rows(
+    change: &SectionBorderPolicyChange,
+) -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
+    use jueony_editor_native::PageBorderPages;
+    let label = |pages| match pages {
+        PageBorderPages::All => "모든 쪽",
+        PageBorderPages::FirstOnly => "첫 쪽만",
+        PageBorderPages::ExceptFirst => "첫 쪽 제외",
+    };
+    let include = |value| if value { "포함" } else { "제외" };
+    let old = change.before;
+    let new = change.after;
+    (old.pages != new.pages).then(|| ("표시 범위", label(old.pages), label(new.pages))).into_iter().chain([
+        ("양쪽 머리말", old.both.header, new.both.header),
+        ("양쪽 꼬리말", old.both.footer, new.both.footer),
+        ("홀수 쪽 머리말", old.odd.header, new.odd.header),
+        ("홀수 쪽 꼬리말", old.odd.footer, new.odd.footer),
+        ("짝수 쪽 머리말", old.even.header, new.even.header),
+        ("짝수 쪽 꼬리말", old.even.footer, new.even.footer),
+    ].into_iter().filter_map(move |(field, old, new)| (old != new).then(|| (field, include(old), include(new)))))
 }
 
 pub(crate) fn page_orientation_label(orientation: jueony_editor_native::PageOrientation) -> &'static str {
@@ -313,7 +343,28 @@ pub(crate) fn table_heading_changes(
         }))
 }
 
+pub(crate) fn table_span_change_text(change: &ComparedTableSpan) -> (String, [String; 2]) {
+    let (row, column) = change.start;
+    let (rows, columns) = change.span;
+    let at = change.table.anchor;
+    let location = format!("{}구역 {}문단 개체 슬롯 {} · {}행 {}열부터 {}행 {}열까지",
+        at.section + 1, at.index + 1, change.table.control + 1, row + 1, column + 1, row + rows, column + columns);
+    let single = format!("병합 셀 1개 · {rows}행×{columns}열");
+    let separate = format!("개별 셀 {}개", u32::from(rows) * u32::from(columns));
+    let values = match change.merged_side {
+        ComparisonSide::Before => [single, separate],
+        ComparisonSide::After => [separate, single],
+    };
+    (location, values)
+}
+
 fn append_flat_table(before: &mut String, after: &mut String, comparison: &FlatTableComparison) {
+    if let FlatTableComparison::SpanChanged(change) = comparison {
+        let (location, [old, new]) = table_span_change_text(change);
+        append_format_rows(before, after, "\n\n표 셀 병합 상태 변경\n", "\n표 셀 병합 상태 변경은 표시 한도를 넘었습니다.",
+            std::iter::once((format!("{location}\n{old}\n"), format!("{location}\n{new}\n"))));
+        return;
+    }
     let FlatTableComparison::Matched {
         table, changes, row_heights, column_widths, cell_alignments, cell_vertical_alignments,
         page_break, header_rows, repeat_header, default_padding, outer_margin,

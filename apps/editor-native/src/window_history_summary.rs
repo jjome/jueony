@@ -325,6 +325,11 @@ fn representative(
             paragraph(change.address), paragraph_tabs_label(&change.before), paragraph_tabs_label(&change.after));
     }
     let mut has_table_format_change = false;
+    if let Some(FlatTableComparison::SpanChanged(change)) = report.flat_table() {
+        let (location, [old, new]) = crate::comparison_text::table_span_change_text(change);
+        let _ = writeln!(text, "\n표 셀 병합 상태 변경 · {location}\n기준 {old}\n비교 {new}");
+        has_table_format_change = true;
+    }
     if let Some(FlatTableComparison::Matched {
         table, row_heights, column_widths, cell_alignments, cell_vertical_alignments,
         page_break, header_rows, repeat_header, default_padding, outer_margin, ..
@@ -402,13 +407,20 @@ fn representative(
         let _ = writeln!(text, "\n대표 다단 변경 · {}구역\n기준 {}\n비교 {}",
             change.section + 1, section_columns_label(change.before), section_columns_label(change.after));
     }
+    let borders = report.section_border_policy_changes();
+    for change in borders {
+        let _ = writeln!(text, "\n쪽 테두리 설정 변경 · {}구역", change.section + 1);
+        for (field, old, new) in crate::comparison_text::section_border_policy_rows(change) {
+            let _ = writeln!(text, "{field} · 기준 {old} · 비교 {new}");
+        }
+    }
     let stories = report.direct_story_text_changes();
     for change in stories {
         let label = crate::comparison_text::direct_story_label(change.owner.kind);
         let _ = writeln!(text, "\n{label} 문구 변경 · 1구역 1쪽\n기준 {}\n비교 {}", excerpt(&change.before), excerpt(&change.after));
     }
     if !has_table_format_change && margins.is_empty() && orientation.is_none() && paper_size.is_none()
-        && columns.is_none() && stories.is_empty()
+        && columns.is_none() && borders.is_empty() && stories.is_empty()
         && spacing_after.is_none() && paragraph_margins.is_none() && tabs.is_none()
         && decorations.iter().all(|(_, change)| change.is_none()) && targets == [None; 2]
         && report.hunks().iter().all(|hunk| hunk.kind == ParagraphChangeKind::Equal)
@@ -572,7 +584,76 @@ mod tests {
             let changed = compare_documents_with_flat_table(&editor, before, &editor, changed_text).unwrap();
             assert!(changed.section_column_changes().is_empty());
             assert!(changed.hunks().iter().any(|hunk| hunk.kind != ParagraphChangeKind::Equal));
+            assert_saved_section_border_comparison(format, &base, second, second_text);
         }
+    }
+
+    fn assert_saved_section_border_comparison(format: DocumentFormat, before_bytes: &[u8], anchor: Paragraph, anchor_text: &str) {
+        use jueony_editor_native::{DocumentSourceLocation, PageBorderPages, ReplaceText, SectionPageBorderPolicy, TextRange,
+            document_compare::SectionBorderPolicyChange};
+
+        let mut editor = open();
+        let before = editor.open_document(before_bytes).unwrap();
+        let section = anchor.section;
+        let old = editor.section_page_border_policy(before, section).expect("baseline saved border policy");
+        assert_eq!(old.pages, PageBorderPages::All);
+        assert!(!old.odd.header && !old.even.footer);
+        let mut new = SectionPageBorderPolicy { pages: PageBorderPages::FirstOnly, ..old };
+        new.odd.header = true;
+        new.even.footer = true;
+        let changed = editor.set_section_page_border_policy(before, section, new)
+            .unwrap_or_else(|error| panic!("{format:?}: cannot change the plain section border policy: {error:?}"));
+        let changed_bytes = editor.encode_document(changed, format).unwrap();
+        let after = editor.open_document(&changed_bytes).unwrap();
+        let baseline = editor.open_document(before_bytes).unwrap();
+        assert_eq!(editor.section_page_border_policy(after, section), Ok(new), "{format:?}: reopened border policy");
+        assert_eq!(editor.section_page_border_policy(after, 0), editor.section_page_border_policy(baseline, 0));
+        for version in [baseline, after] {
+            assert_eq!(editor.source_text(version, DocumentSourceLocation::Body(anchor)), Ok(anchor_text),
+                "{format:?}: section owner is readable at {anchor:?}");
+        }
+
+        for (left, right, from, to, old_label, new_label, old_inclusion, new_inclusion) in [
+            (baseline, after, old, new, "모든 쪽", "첫 쪽만", "제외", "포함"),
+            (after, baseline, new, old, "첫 쪽만", "모든 쪽", "포함", "제외"),
+        ] {
+            let report = compare_documents_with_flat_table(&editor, left, &editor, right).unwrap();
+            assert_eq!(report.before_paragraphs(), report.after_paragraphs(), "{format:?}: saved body anchors diverged");
+            assert_eq!(report.before_paragraphs().iter().filter(|paragraph| paragraph.text == anchor_text).count(), 1,
+                "{format:?}: section owner text is ambiguous");
+            assert_eq!(report.section_border_policy_changes(), &[SectionBorderPolicyChange { section, before: from, after: to }],
+                "{format:?}: owner and both reopened policies are readable");
+            assert!(report.hunks().iter().all(|hunk| hunk.kind == ParagraphChangeKind::Equal));
+            let (left_text, right_text) = crate::comparison_text::comparison_text(&report);
+            for (field, old_label, new_label) in [
+                ("표시 범위", old_label, new_label),
+                ("홀수 쪽 머리말", old_inclusion, new_inclusion),
+                ("짝수 쪽 꼬리말", old_inclusion, new_inclusion),
+            ] {
+                assert!(left_text.contains(&format!("2구역 · {field} · {old_label}")), "{format:?}: {left_text}");
+                assert!(right_text.contains(&format!("2구역 · {field} · {new_label}")), "{format:?}: {right_text}");
+            }
+            let (summary, targets) = representative(&report, ["현재 문서", "결재 제출본"], true);
+            assert!(summary.contains("쪽 테두리 설정 변경 · 2구역"));
+            assert!(summary.contains(&format!("표시 범위 · 기준 {old_label} · 비교 {new_label}")));
+            assert!(summary.contains(&format!("홀수 쪽 머리말 · 기준 {old_inclusion} · 비교 {new_inclusion}")));
+            assert!(summary.contains(&format!("짝수 쪽 꼬리말 · 기준 {old_inclusion} · 비교 {new_inclusion}")));
+            assert!(!summary.contains("양쪽 머리말") && !summary.contains("홀수 쪽 꼬리말"));
+            assert!(!summary.contains("표시할 변경이 없습니다"));
+            assert_eq!(targets, [None; 2]);
+            assert!(crate::comparison_text::comparison_targets(&report).is_empty());
+        }
+
+        let same = editor.open_document(before_bytes).unwrap();
+        assert!(compare_documents_with_flat_table(&editor, baseline, &editor, same).unwrap().section_border_policy_changes().is_empty());
+        let text_changed = editor.replace_text(ReplaceText {
+            version: after, range: TextRange { paragraph: anchor, bytes: 0..0 }, replacement: "다른 본문 ",
+        }).unwrap();
+        let text_bytes = editor.encode_document(text_changed, format).unwrap();
+        let different = editor.open_document(&text_bytes).unwrap();
+        let report = compare_documents_with_flat_table(&editor, baseline, &editor, different).unwrap();
+        assert!(report.section_border_policy_changes().is_empty());
+        assert!(report.hunks().iter().any(|hunk| hunk.kind != ParagraphChangeKind::Equal));
     }
 
     #[test]
@@ -1057,6 +1138,77 @@ mod tests {
             assert!(after.undo(right).is_err());
             assert!(heading_file.undo(heading_saved).is_err());
             assert!(repeat_file.undo(repeat_saved).is_err());
+            assert_saved_table_span_comparison(scratch.path(), &original, table, format, ext);
+        }
+    }
+
+    fn assert_saved_table_span_comparison(
+        directory: &std::path::Path, original: &[u8], table: jueony_editor_native::TableAddress,
+        format: DocumentFormat, ext: &str,
+    ) {
+        use jueony_editor_native::{TableSpanEdit, document_compare::{ComparedTableSpan, ComparisonSide}};
+
+        let mut editor = open();
+        let primary = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+        let right = CellParagraph { column: 1, ..primary };
+        let neighbor = CellParagraph { row: 1, ..primary };
+        let prepend = |editor: &mut jueony_editor_native::Jueony, version, cell, replacement| {
+            editor.replace_cell_text(ReplaceCellText {
+                version, range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement,
+            }).unwrap().version
+        };
+        for (case, merged_side) in [("merge", ComparisonSide::After), ("split", ComparisonSide::Before)] {
+            let draft = editor.open_document(original).unwrap();
+            let draft = prepend(&mut editor, draft, primary, "기준 셀");
+            let mut flat = prepend(&mut editor, draft, neighbor, "유지 셀");
+            if merged_side == ComparisonSide::After {
+                flat = prepend(&mut editor, flat, right, "다음 셀");
+            }
+            let flat_bytes = editor.encode_document(flat, format).unwrap();
+            let merged = editor.edit_table_span(flat, table, TableSpanEdit::Merge { start: (0, 0), end: (0, 1) })
+                .unwrap_or_else(|error| panic!("{ext}/{case}: merge fixture failed: {error:?}"));
+            let merged_bytes = editor.encode_document(merged, format).unwrap();
+            let (bytes, values) = if merged_side == ComparisonSide::After {
+                ([flat_bytes, merged_bytes], ["개별 셀 2개", "병합 셀 1개 · 1행×2열"])
+            } else {
+                let saved_merge = editor.open_document(&merged_bytes).unwrap();
+                let split = editor.edit_table_span(saved_merge, table, TableSpanEdit::Split { cell: (0, 0) })
+                    .unwrap_or_else(|error| panic!("{ext}/{case}: split fixture failed: {error:?}"));
+                ([merged_bytes, editor.encode_document(split, format).unwrap()], ["병합 셀 1개 · 1행×2열", "개별 셀 2개"])
+            };
+            let paths = ["before", "after"].map(|side| directory.join(format!("span-{case}-{side}.{ext}")));
+            for (path, bytes) in paths.iter().zip(&bytes) {
+                std::fs::write(path, bytes).unwrap();
+            }
+            let old = editor.open_file(paths[0].clone()).unwrap();
+            let new = editor.open_file(paths[1].clone()).unwrap();
+            let report = compare_documents_with_flat_table(&editor, old, &editor, new).unwrap();
+            let expected = ComparedTableSpan { table, start: (0, 0), span: (1, 2), merged_side };
+            assert!(matches!(report.flat_table(), Some(FlatTableComparison::SpanChanged(change)) if *change == expected),
+                "{ext}/{case}: expected exact saved cell span {expected:?}");
+            let (left, right_panel) = crate::comparison_text::comparison_text(&report);
+            let location = format!("1구역 1문단 개체 슬롯 {} · 1행 1열부터 1행 2열까지", table.control + 1);
+            assert!(left.contains(&format!("표 셀 병합 상태 변경\n{location}\n{}", values[0])), "{ext}/{case}: {left}");
+            assert!(right_panel.contains(&format!("표 셀 병합 상태 변경\n{location}\n{}", values[1])), "{ext}/{case}: {right_panel}");
+            let (summary, targets) = representative(&report, ["기준 저장본", "대조 저장본"], false);
+            assert!(summary.contains(&format!("표 셀 병합 상태 변경 · {location}\r\n기준 {}\r\n비교 {}", values[0], values[1])),
+                "{ext}/{case}: {summary}");
+            assert!(!summary.contains("표시할 변경이 없습니다."));
+            assert!(crate::comparison_text::comparison_targets(&report).is_empty());
+            assert_eq!(targets, [None; 2]);
+            for (path, bytes) in paths.iter().zip(&bytes) {
+                assert_eq!(&std::fs::read(path).unwrap(), bytes);
+            }
+            assert!(editor.undo(old).is_err() && editor.undo(new).is_err());
+
+            if merged_side == ComparisonSide::After {
+                let different = editor.open_document(&bytes[0]).unwrap();
+                let different = prepend(&mut editor, different, neighbor, "다른 글 ");
+                let different_bytes = editor.encode_document(different, format).unwrap();
+                let different = editor.open_document(&different_bytes).unwrap();
+                let ambiguous = compare_documents_with_flat_table(&editor, different, &editor, new).unwrap();
+                assert!(matches!(ambiguous.flat_table(), Some(FlatTableComparison::Unavailable)), "{ext}: neighbor text changed");
+            }
         }
     }
 

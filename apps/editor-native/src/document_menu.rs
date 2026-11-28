@@ -328,6 +328,7 @@ pub(crate) enum MenuCommand {
     NewDocumentPaperDefaults = 1875,
     ExportNewDocumentDefaults = 1877,
     ImportNewDocumentDefaults = 1878,
+    NewDocumentFontDefaults = 1881,
     CaptureBodyFormat = 1741,
     ApplyBodyFormat = 1742,
 }
@@ -369,6 +370,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ImportPdfOcrCopy, w!("스캔 PDF 한 쪽을 OCR로 가져오기…")),
         (MenuCommand::PageSetup, w!("용지 설정")),
         (MenuCommand::NewDocumentPaperDefaults, w!("새 문서 용지 기본값…")),
+        (MenuCommand::NewDocumentFontDefaults, w!("새 문서 글꼴 기본값…")),
         (MenuCommand::ExportNewDocumentDefaults, w!("새 문서 기본값 백업…")),
         (MenuCommand::ImportNewDocumentDefaults, w!("새 문서 기본값 가져오기…")),
         (MenuCommand::AllSectionsPageSetup, w!("전체 구역 용지 설정...")),

@@ -3,7 +3,8 @@ use std::{collections::HashMap, fmt, ops::Range, sync::Arc};
 use crate::{
     CellParagraph, DocumentError, DocumentSourceLocation, DocumentVersion, Jueony, Paragraph,
     FontWeight, HeaderFooterAddress, HeaderFooterKind, PageLength, PageOrientation, ParagraphAlignment, ParagraphTabs,
-    TableAddress, TablePageBreak, TextPosition, TextRange,
+    SectionPageBorderPolicy, TableAddress, TablePageBreak, TextPosition, TextRange,
+    model::ComparisonSourceTable,
 };
 
 const MAX_BODY_PARAGRAPHS: usize = 2_048;
@@ -112,6 +113,7 @@ pub struct DocumentComparison {
     paragraph_margin_changes: Vec<ParagraphMarginChange>,
     first_page_setup_change: Option<FirstPageSetupChange>,
     section_column_changes: Vec<SectionColumnsChange>,
+    section_border_policy_changes: Vec<SectionBorderPolicyChange>,
     direct_story_text_changes: Vec<DirectStoryTextChange>,
     table: Option<FlatTableComparison>,
 }
@@ -133,6 +135,13 @@ pub struct SectionColumnsChange {
     pub section: usize,
     pub before: (u8, PageLength),
     pub after: (u8, PageLength),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SectionBorderPolicyChange {
+    pub section: usize,
+    pub before: SectionPageBorderPolicy,
+    pub after: SectionPageBorderPolicy,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -241,6 +250,7 @@ pub struct ComparedCell {
 pub enum FlatTableComparison {
     Unavailable,
     TextBudgetExceeded(ComparisonSide),
+    SpanChanged(ComparedTableSpan),
     Matched {
         table: TableAddress,
         changes: Vec<ComparedCell>,
@@ -254,6 +264,16 @@ pub enum FlatTableComparison {
         default_padding: Option<TableDefaultPaddingChange>,
         outer_margin: Option<TableOuterMarginChange>,
     },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ComparedTableSpan {
+    pub table: TableAddress,
+    /// Zero-based start of the changed rectangle.
+    pub start: (u16, u16),
+    /// Row and column count of the changed rectangle.
+    pub span: (u16, u16),
+    pub merged_side: ComparisonSide,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -385,6 +405,11 @@ impl DocumentComparison {
         &self.section_column_changes
     }
 
+    /// Saved page border settings at unambiguously matching section starts.
+    pub fn section_border_policy_changes(&self) -> &[SectionBorderPolicyChange] {
+        &self.section_border_policy_changes
+    }
+
     /// Text at matching direct one-page header and footer declarations. These rows have no body destination.
     pub fn direct_story_text_changes(&self) -> &[DirectStoryTextChange] {
         &self.direct_story_text_changes
@@ -476,7 +501,7 @@ pub fn compare_documents(
     compare(before_editor, before, after_editor, after, false)
 }
 
-/// Also compares a sole non-nested table when its logical grid and spans are identical.
+/// Also compares a sole non-nested table with a matching grid, including a verified single changed span.
 pub fn compare_documents_with_flat_table(
     before_editor: &Jueony, before: DocumentVersion,
     after_editor: &Jueony, after: DocumentVersion,
@@ -516,6 +541,7 @@ fn compare_with_text_budget(
         compare_paragraph_decoration(before_editor, &before, after_editor, &after, &hunks);
     let first_page_setup_change = compare_first_page_setup(before_editor, &before, after_editor, &after);
     let section_column_changes = compare_section_columns(before_editor, &before, after_editor, &after);
+    let section_border_policy_changes = compare_section_border_policies(before_editor, &before, after_editor, &after);
     let direct_story_text_changes = compare_direct_story_text(before_editor, &before, after_editor, &after).unwrap_or_default();
     let table = if include_table {
         Some(compare_flat_table(before_editor, &before, after_editor, &after)?)
@@ -525,7 +551,7 @@ fn compare_with_text_budget(
     Ok(DocumentComparison {
         before, after, hunks, paragraph_alignment_changes, paragraph_weight_changes, paragraph_background_changes,
         paragraph_border_changes, paragraph_tab_changes, paragraph_spacing_after_changes, paragraph_margin_changes, first_page_setup_change,
-        section_column_changes, direct_story_text_changes, table,
+        section_column_changes, section_border_policy_changes, direct_story_text_changes, table,
     })
 }
 
@@ -590,6 +616,23 @@ fn compare_section_columns(
         // Single-column settings must have a zero gap.
         (old != new && (old.0 > 1 || old.1 == PageLength(0)) && (new.0 > 1 || new.1 == PageLength(0)))
             .then_some(SectionColumnsChange { section, before: old, after: new })
+    }).collect()
+}
+
+fn compare_section_border_policies(
+    before_editor: &Jueony, before: &Snapshot, after_editor: &Jueony, after: &Snapshot,
+) -> Vec<SectionBorderPolicyChange> {
+    if before.paragraphs != after.paragraphs {
+        return Vec::new();
+    }
+    let counts = body_text_counts(&before.paragraphs);
+    before.paragraphs.iter().filter(|paragraph| {
+        paragraph.address.index == 0 && !paragraph.text.is_empty() && counts.get(paragraph.text.as_str()) == Some(&1)
+    }).filter_map(|paragraph| {
+        let section = paragraph.address.section;
+        let old = before_editor.section_page_border_policy(before.version, section).ok()?;
+        let new = after_editor.section_page_border_policy(after.version, section).ok()?;
+        (old != new).then_some(SectionBorderPolicyChange { section, before: old, after: new })
     }).collect()
 }
 
@@ -888,10 +931,22 @@ fn compare_flat_table(
         .map_err(|error| DocumentCompareError::Unreadable { side: ComparisonSide::After, error })?;
     let (Some(left), Some(right)) = (left, right) else { return Ok(Unavailable) };
     let shape = |cell: &crate::model::ComparisonSourceCell<'_>| (cell.start, cell.span, cell.paragraphs.len());
-    if left.address != right.address || left.dimensions != right.dimensions
-        || !left.cells.iter().map(shape).eq(right.cells.iter().map(shape))
-    {
+    if left.address != right.address || left.dimensions != right.dimensions {
         return Ok(Unavailable);
+    }
+    if !left.cells.iter().map(shape).eq(right.cells.iter().map(shape)) {
+        if before.paragraphs != after.paragraphs {
+            return Ok(Unavailable);
+        }
+        for (table, budget, side) in [
+            (&left, before.remaining_text_bytes, ComparisonSide::Before),
+            (&right, after.remaining_text_bytes, ComparisonSide::After),
+        ] {
+            if table.cells.iter().try_fold(budget, |remaining, cell| remaining_cell_text_budget(&cell.paragraphs, remaining)).is_none() {
+                return Ok(FlatTableComparison::TextBudgetExceeded(side));
+            }
+        }
+        return Ok(compare_table_span(&left, &right).map_or(Unavailable, FlatTableComparison::SpanChanged));
     }
     let table = left.address;
     let flat = left.cells.iter().all(|cell| cell.span == (1, 1));
@@ -900,10 +955,7 @@ fn compare_flat_table(
     let mut changes = Vec::new();
     for (left, right) in left.cells.into_iter().zip(right.cells) {
         for (index, (parts, side)) in [(&left.paragraphs, ComparisonSide::Before), (&right.paragraphs, ComparisonSide::After)].into_iter().enumerate() {
-            let bytes_left = remaining[index].checked_sub(parts.len() - 1).and_then(|budget| {
-                parts.iter().try_fold(budget, |remaining, part| remaining.checked_sub(part.len()))
-            });
-            let Some(bytes_left) = bytes_left else {
+            let Some(bytes_left) = remaining_cell_text_budget(parts, remaining[index]) else {
                 return Ok(FlatTableComparison::TextBudgetExceeded(side));
             };
             remaining[index] = bytes_left;
@@ -1013,6 +1065,42 @@ fn compare_flat_table(
     Ok(Matched {
         table, changes, row_heights, column_widths, cell_alignments, cell_vertical_alignments,
         page_break, header_rows, repeat_header, default_padding, outer_margin,
+    })
+}
+
+fn remaining_cell_text_budget(paragraphs: &[&str], remaining: usize) -> Option<usize> {
+    paragraphs.iter().try_fold(remaining.checked_sub(paragraphs.len() - 1)?,
+        |remaining, paragraph| remaining.checked_sub(paragraph.len()))
+}
+
+fn compare_table_span(before: &ComparisonSourceTable<'_>, after: &ComparisonSourceTable<'_>) -> Option<ComparedTableSpan> {
+    let (flat, merged, merged_side) = match before.cells.len().cmp(&after.cells.len()) {
+        std::cmp::Ordering::Greater => (before, after, ComparisonSide::After),
+        std::cmp::Ordering::Less => (after, before, ComparisonSide::Before),
+        std::cmp::Ordering::Equal => return None,
+    };
+    if flat.cells.iter().any(|cell| cell.span != (1, 1)) {
+        return None;
+    }
+    let mut spans = merged.cells.iter().filter(|cell| cell.span != (1, 1));
+    let changed = spans.next()?;
+    if spans.next().is_some() {
+        return None;
+    }
+    let (row, column) = changed.start;
+    let (rows, columns) = changed.span;
+    let in_span = |(r, c)| (row..row + rows).contains(&r) && (column..column + columns).contains(&c);
+    if !flat.cells.iter().filter(|cell| !in_span(cell.start)).map(|cell| (cell.start, &cell.paragraphs))
+        .eq(merged.cells.iter().filter(|cell| !in_span(cell.start)).map(|cell| (cell.start, &cell.paragraphs)))
+    {
+        return None;
+    }
+    // The merged owner retains its paragraphs. An empty member cell contributes none.
+    let member_paragraphs = flat.cells.iter().filter(|cell| {
+        in_span(cell.start) && (cell.start == changed.start || cell.paragraphs.as_slice() != &[""])
+    }).flat_map(|cell| cell.paragraphs.iter().copied());
+    member_paragraphs.eq(changed.paragraphs.iter().copied()).then_some(ComparedTableSpan {
+        table: merged.address, start: changed.start, span: changed.span, merged_side,
     })
 }
 

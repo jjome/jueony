@@ -694,7 +694,7 @@ fn independent_section_selection_menu(command: MenuCommand) -> bool {
         | ExportPdf | ExportReviewBundle | OpenReviewBundle | OpenReviewBundleAttachment | ArchiveReviewBundle | Print | PrintOrdered | PrintTwoUp | PrintFourUp | PrintPreview
         | Find | PreviousPage | NextPage | FitPage | FitWidth | ActualSize | SetZoomPercent
         | SaveStartupView | ExportStartupView | ImportStartupView | DocumentFocusView | AutoRecoverySettings | NewDocumentPaperDefaults
-        | ExportNewDocumentDefaults | ImportNewDocumentDefaults
+        | NewDocumentFontDefaults | ExportNewDocumentDefaults | ImportNewDocumentDefaults
         | Workspaces | WorkspaceChat | WorkspaceNavigationPane | WorkspaceChatPane
         | FindBodyBookmark | PreviousBodyBookmark | NextBodyBookmark | BackBodyBookmark | ForwardBodyBookmark
         | FindBodyMemo | PreviousBodyMemo | NextBodyMemo | PreviousFootnote | NextFootnote
@@ -1135,6 +1135,7 @@ impl WindowState {
             MenuCommand::ImportPdfOcrCopy => self.run_file_command(hwnd, FileCommand::ImportPdfOcrCopy),
             MenuCommand::PageSetup => self.run_file_command(hwnd, FileCommand::PageSetup),
             MenuCommand::NewDocumentPaperDefaults => self.change_new_document_paper_defaults(hwnd),
+            MenuCommand::NewDocumentFontDefaults => self.change_new_document_font_defaults(hwnd),
             MenuCommand::ExportNewDocumentDefaults => self.transfer_new_document_defaults(hwnd, true),
             MenuCommand::ImportNewDocumentDefaults => self.transfer_new_document_defaults(hwnd, false),
             MenuCommand::SectionPngBackground => self.run_file_command(hwnd, FileCommand::SectionPngBackground),
@@ -8454,13 +8455,20 @@ impl WindowState {
         Ok(ViewPreferencesStore::open(&directory)?.load_new_document_defaults()?)
     }
 
+    fn new_document_defaults_setting(&self) -> Option<(
+        PathBuf, ViewPreferencesStore, jueony_editor_native::view_preferences::NewDocumentDefaultsSetting,
+    )> {
+        let profile = self.view_profile.borrow().clone()?;
+        let directory = profile.ensure().ok()?;
+        let store = ViewPreferencesStore::open(&directory).ok()?;
+        let expected = store.load_new_document_defaults_setting().ok()?;
+        Some((directory, store, expected))
+    }
+
     fn change_new_document_paper_defaults(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() { return; }
         let opened = || {
-            let profile = self.view_profile.borrow().clone()?;
-            let directory = profile.ensure().ok()?;
-            let store = ViewPreferencesStore::open(&directory).ok()?;
-            let expected = store.load_new_document_defaults_setting().ok()?;
+            let (directory, store, expected) = self.new_document_defaults_setting()?;
             let paper = match expected.value().paper {
                 Some(paper) => paper,
                 None => {
@@ -8488,6 +8496,30 @@ impl WindowState {
             return self.set_notice(hwnd, "용지 기본값을 저장할 수 없습니다. 현재 설정을 다시 확인하세요.");
         }
         self.set_notice(hwnd, "이후 새 문서에 적용할 용지 기본값을 저장했습니다.");
+    }
+
+    fn change_new_document_font_defaults(&self, hwnd: HWND) {
+        use crate::new_document_fonts_dialog::{FontDefaultsChange, edit};
+
+        if self.file_prompt.get() || self.tsf_is_composing() { return; }
+        let Some((directory, store, expected)) = self.new_document_defaults_setting() else {
+            return self.set_notice(hwnd, "새 문서 글꼴 기본값을 읽을 수 없습니다.");
+        };
+        self.file_prompt.set(true);
+        let selected = edit(hwnd, expected.value().font_ids);
+        self.file_prompt.set(false);
+        let font_ids = match selected {
+            Ok(Some(FontDefaultsChange::Apply(font_ids))) => Some(font_ids),
+            Ok(Some(FontDefaultsChange::Reset)) => None,
+            Ok(None) => return,
+            Err(error) => return self.set_notice(hwnd, error),
+        };
+        let profile = self.view_profile.borrow().as_ref().and_then(|profile| profile.existing().ok().flatten());
+        let defaults = jueony_editor_native::view_preferences::NewDocumentDefaults { font_ids, ..expected.value() };
+        if profile.as_ref() != Some(&directory) || store.save_new_document_defaults_if_current(&expected, defaults).is_err() {
+            return self.set_notice(hwnd, "글꼴 기본값을 저장할 수 없습니다. 현재 설정을 다시 확인하세요.");
+        }
+        self.set_notice(hwnd, "이후 새 문서에 적용할 글꼴 기본값을 저장했습니다.");
     }
 
     fn transfer_new_document_defaults(&self, hwnd: HWND, export: bool) {

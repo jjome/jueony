@@ -948,10 +948,12 @@ fn native_current_file_session_preserves_failed_saves_and_rebinds_both_formats()
 fn new_document_defaults_leave_open_dirty_and_recovered_documents_unchanged() {
     on_test_desktop("NewDocDefaults", |_| {
         use crate::file_dialog::{AFTER_VIEW_BACKUP_APPROVAL, VIEW_BACKUP_REQUEST};
+        use crate::new_document_fonts_dialog::{FIRST_FONT_COMBO, RESET};
         use jueony_editor_native::{DocumentFormat, PageLength, PageOrientation, Paragraph, ReplaceText, TextPosition, TextRange};
         use jueony_editor_native::view_preferences::NewDocumentDefaults;
         use jueony_editor_native::workspaces::WorkspaceCommand;
-        use windows::Win32::UI::WindowsAndMessaging::{GW_ENABLEDPOPUP, GW_OWNER, GetDlgItem, GetWindow, IDCANCEL, SetDlgItemTextW};
+        use windows::Win32::UI::WindowsAndMessaging::{CB_FINDSTRINGEXACT, CB_SETCURSEL, GW_ENABLEDPOPUP, GW_OWNER,
+            GetDlgItem, GetWindow, IDCANCEL, IDOK, SetDlgItemTextW};
 
         enum PaperAction {
             Apply,
@@ -959,8 +961,15 @@ fn new_document_defaults_leave_open_dirty_and_recovered_documents_unchanged() {
             Peer(PathBuf, NewDocumentDefaults),
         }
 
+        enum FontAction {
+            Apply(Vec<String>),
+            Cancel(Vec<String>),
+            Reset,
+        }
+
         thread_local! {
             static PAPER_ACTION: RefCell<Option<PaperAction>> = const { RefCell::new(None) };
+            static FONT_ACTION: RefCell<Option<FontAction>> = const { RefCell::new(None) };
         }
 
         unsafe extern "system" fn drive_paper_defaults(owner: HWND, message: u32, timer: usize, tick: u32) {
@@ -985,6 +994,32 @@ fn new_document_defaults_leave_open_dirty_and_recovered_documents_unchanged() {
             unsafe { crate::page_setup_dialog::apply_landscape_in_test(owner, message, timer, tick) };
         }
 
+        unsafe extern "system" fn drive_font_defaults(owner: HWND, _: u32, timer: usize, _: u32) {
+            let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
+            if unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(owner)
+                || unsafe { GetDlgItem(Some(dialog), i32::from(FIRST_FONT_COMBO)) }.is_err()
+            { return; }
+            let Some(action) = FONT_ACTION.take() else { return };
+            let _ = unsafe { KillTimer(Some(owner), timer) };
+            if let FontAction::Apply(names) | FontAction::Cancel(names) = &action {
+                assert_eq!(names.len(), 7);
+                for (language, name) in names.iter().enumerate() {
+                    let combo = unsafe { GetDlgItem(Some(dialog), i32::from(FIRST_FONT_COMBO) + language as i32) }.unwrap();
+                    let name: Vec<_> = name.encode_utf16().chain([0]).collect();
+                    let row = unsafe { SendMessageW(combo, CB_FINDSTRINGEXACT, Some(WPARAM(usize::MAX)), Some(LPARAM(name.as_ptr() as isize))) }.0;
+                    assert!(row >= 0, "missing blank-template face in language slot {language}");
+                    let selected = unsafe { SendMessageW(combo, CB_SETCURSEL, Some(WPARAM(row as usize)), None) }.0;
+                    assert_eq!(selected, row);
+                }
+            }
+            let button = match action {
+                FontAction::Apply(_) => IDOK.0 as usize,
+                FontAction::Cancel(_) => IDCANCEL.0 as usize,
+                FontAction::Reset => usize::from(RESET),
+            };
+            unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button)), None); }
+        }
+
         let scratch = tempfile::tempdir().unwrap();
         let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
         let settings_directory = profile.ensure().unwrap();
@@ -1000,6 +1035,13 @@ fn new_document_defaults_leave_open_dirty_and_recovered_documents_unchanged() {
         let blank = editor.create_document().unwrap();
         let original_paper = editor.section_page_setup(blank, 0).unwrap();
         let original_fonts = editor.body_font_ids_at(blank, at).unwrap();
+        let font_names_at = |editor: &jueony_editor_native::Jueony, version| {
+            editor.body_font_ids_at(version, at).unwrap().into_iter().enumerate().map(|(language, id)| {
+                editor.font_declarations(version, language).unwrap().into_iter()
+                    .find(|(candidate, _)| *candidate == id).unwrap().1
+            }).collect::<Vec<_>>()
+        };
+        let original_font_names = font_names_at(&editor, blank);
         let mut fonts = original_fonts;
         let mut font_names = Vec::new();
         for (language, id) in fonts.iter_mut().enumerate() {
@@ -1022,7 +1064,6 @@ fn new_document_defaults_leave_open_dirty_and_recovered_documents_unchanged() {
         let edited = editor.replace_text(ReplaceText { version: blank, range: TextRange { paragraph: p, bytes: 0..0 }, replacement: "원문" }).unwrap();
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: first }).unwrap();
-            store.save_new_document_defaults(font_only).unwrap();
             let source = scratch.path().join(format!("source.{ext}"));
             let bytes = editor.encode_document(edited, format).unwrap();
             std::fs::write(&source, &bytes).unwrap();
@@ -1042,6 +1083,25 @@ fn new_document_defaults_leave_open_dirty_and_recovered_documents_unchanged() {
             unsafe { SendMessageW(window.hwnd, WM_CHAR, Some(WPARAM('가' as usize)), Some(LPARAM(1))) };
             let dirty = window.state.preview.borrow().dirty_version().unwrap();
             let recovery = window.state.preview.borrow().recovery_snapshot(dirty).unwrap();
+            let change_fonts = |action| {
+                let tab = window.state.active_document_tab();
+                FONT_ACTION.replace(Some(action));
+                let timer = unsafe { SetTimer(Some(window.hwnd), 0x618, 25, Some(drive_font_defaults)) };
+                assert_ne!(timer, 0);
+                command(window.hwnd, MenuCommand::NewDocumentFontDefaults);
+                let _ = unsafe { KillTimer(Some(window.hwnd), timer) };
+                assert!(FONT_ACTION.take().is_none(), "{ext}: font defaults modal must open on its owner");
+                assert_eq!(window.state.active_document_tab(), tab);
+                assert_eq!(window.state.preview.borrow().dirty_version(), Some(dirty));
+            };
+            let prior_defaults = store.load_new_document_defaults().unwrap();
+            if ext == "hwp" {
+                change_fonts(FontAction::Cancel(font_names.clone()));
+                assert_eq!(store.load_new_document_defaults().unwrap(), prior_defaults);
+                assert!(!settings_directory.join("new-document-defaults.json").exists());
+            }
+            change_fonts(FontAction::Apply(font_names.clone()));
+            assert_eq!(store.load_new_document_defaults().unwrap(), NewDocumentDefaults { paper: prior_defaults.paper, ..font_only });
             let change_paper = |action| {
                 let tab = window.state.active_document_tab();
                 PAPER_ACTION.replace(Some(action));
@@ -1066,6 +1126,12 @@ fn new_document_defaults_leave_open_dirty_and_recovered_documents_unchanged() {
             }
             change_paper(PaperAction::Apply);
             assert_eq!(store.load_new_document_defaults().unwrap(), defaults);
+            if ext == "hwp" {
+                change_fonts(FontAction::Reset);
+                assert_eq!(store.load_new_document_defaults().unwrap(), NewDocumentDefaults { font_ids: None, ..defaults });
+                change_fonts(FontAction::Apply(font_names.clone()));
+                assert_eq!(store.load_new_document_defaults().unwrap(), defaults);
+            }
             workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: second }).unwrap();
             assert!(window.state.create_document_tab(window.hwnd, None));
             assert!(window.state.preview.borrow().dirty_version().is_none());
@@ -1074,6 +1140,7 @@ fn new_document_defaults_leave_open_dirty_and_recovered_documents_unchanged() {
             assert_eq!(window.state.preview.borrow().dirty_version(), Some(dirty));
             let restored = recovery.restore(&mut editor).unwrap();
             assert_eq!(editor.section_page_setup(restored, 0).unwrap(), original_paper);
+            assert_eq!(font_names_at(&editor, restored), original_font_names);
             assert!(editor.paragraph(restored, p).unwrap().contains('가'));
             assert_eq!(std::fs::read(&source).unwrap(), bytes);
             drop(window);
@@ -1174,11 +1241,7 @@ fn new_document_defaults_leave_open_dirty_and_recovered_documents_unchanged() {
             let created = editor.open_file(target).unwrap();
             assert_eq!(editor.section_page_setup(created, 0).unwrap(), paper);
             // HWPX can remap resource IDs, so compare the resolved font names.
-            for (language, id) in editor.body_font_ids_at(created, at).unwrap().into_iter().enumerate() {
-                let actual = editor.font_declarations(created, language).unwrap().into_iter()
-                    .find(|(candidate, _)| *candidate == id).unwrap().1;
-                assert_eq!(actual, font_names[language]);
-            }
+            assert_eq!(font_names_at(&editor, created), font_names);
         }
     });
 }

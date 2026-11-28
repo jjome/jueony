@@ -1108,6 +1108,29 @@ fn unique_defaults_font(fonts: &[(u16, String)], name: &str) -> Result<u16, View
     }
 }
 
+pub struct NewDocumentFontChoices {
+    pub template: [u16; 7],
+    pub by_language: [Vec<(u16, String)>; 7],
+}
+
+/// Provides the blank template's portable named faces in native language order.
+pub fn new_document_font_choices() -> Result<NewDocumentFontChoices, ViewPreferencesError> {
+    let blank = rhwp_wrap::new_document(rhwp_wrap::NewDocument::default())
+        .map_err(|_| ViewPreferencesError::InvalidEntry)?;
+    let template = blank.body_font_ids_at(rhwp_wrap::TextPosition {
+        paragraph: rhwp_wrap::BodyParagraph { section: 0, paragraph: 0 }, byte: 0,
+    }).map_err(|_| ViewPreferencesError::InvalidEntry)?;
+    let mut by_language = std::array::from_fn(|_| Vec::new());
+    for (language, choices) in by_language.iter_mut().enumerate() {
+        let declared = blank.font_declarations(language).map_err(|_| ViewPreferencesError::InvalidEntry)?;
+        choices.extend(declared.iter().filter(|(_, name)| unique_defaults_font(&declared, name).is_ok()).cloned());
+        if choices.is_empty() {
+            return Err(ViewPreferencesError::InvalidEntry);
+        }
+    }
+    Ok(NewDocumentFontChoices { template, by_language })
+}
+
 impl ViewPreferencesStore {
     pub fn load_new_document_defaults(&self) -> Result<NewDocumentDefaults, ViewPreferencesError> {
         Ok(self.load_new_document_defaults_setting()?.value())

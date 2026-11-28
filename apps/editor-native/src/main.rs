@@ -47,6 +47,8 @@ mod page;
 #[cfg(windows)]
 mod page_setup_dialog;
 #[cfg(windows)]
+mod new_document_fonts_dialog;
+#[cfg(windows)]
 mod picture_input;
 #[cfg(windows)]
 mod pointer;

@@ -64,3 +64,11 @@
 | 앱 `actual/results.json` | `d9c67f798bc950316a97e8fcc9ed69da26b6e4144d326867b2516bb2848106c6` |
 
 원시 `build/nr26/preserved-batch132-g099`. 봉인 실행 파일은 격리 작업 트리 `build/nr26/batch132-g099-callback-fix`에 있다.
+
+## 세 문단 각주의 원문과 화면 런 대조
+
+정규 261을 링크한 독립 시험이 봉인 HWP·HWPX의 세 문단 시료를 각각 한 번 읽어 종료 0이었다. 한 쪽의 한 직속 본문 각주 소유자를 확인한 뒤 각 문단의 모든 가시 런에서 scalar 시작과 원문이 이어지는지 대조했다. 첫 공백 한 칸은 각주 자동 번호 `1)`로 표시됐다. 이후 두 문단의 원문과 화면 런은 모두 일치했다.
+
+동일 길이의 다른 원문, UTF-16 보조 문자 및 CRLF 내부 범위, 과다 문단과 불명 데이터는 진단에서 거절됐다. 기존 두 문단 조회는 같은 세 문단 원본을 계속 거절했고 입력 파일은 유지됐다. 세 문단의 제품 조회와 실제 창 선택 복원은 후속 범위다.
+
+봉인 EXE SHA-256 `a92f99f88483f9040dd2103b9a4dfbea4800b3c166dcbd72e73b3bbae5a4353f`, 원시 `build/nr26/g099-three-paragraph-root-footnote-7b93e118/stock261-direct/runtime-receipt.json` SHA-256 `4302f404c9446852351ef010817d5ec8e82934979329351466356349340986fb`.

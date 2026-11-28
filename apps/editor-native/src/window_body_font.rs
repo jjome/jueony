@@ -219,24 +219,30 @@ pub(super) mod tests {
     pub(in crate::window) fn operate_popup_with(
         hwnd: HWND, command: MenuCommand, key: Option<u8>, before_key: Option<fn(HWND)>,
     ) {
-        drive_popup_with(hwnd, command, key.map(PopupInput::Mnemonic), before_key);
+        drive_popup_with(hwnd, key.map(PopupInput::Mnemonic), before_key, || send_command(hwnd, command));
     }
 
     pub(in crate::window) fn choose_last_popup_entry(
         hwnd: HWND, command: MenuCommand, before_key: Option<fn(HWND)>,
     ) {
-        drive_popup_with(hwnd, command, Some(PopupInput::Last), before_key);
+        drive_popup_with(hwnd, Some(PopupInput::Last), before_key, || send_command(hwnd, command));
+    }
+
+    pub(in crate::window) fn drive_single_item_popup(
+        hwnd: HWND, select: bool, before_key: Option<fn(HWND)>, trigger: impl FnOnce(),
+    ) {
+        drive_popup_with(hwnd, select.then_some(PopupInput::Last), before_key, trigger);
     }
 
     fn drive_popup_with(
-        hwnd: HWND, command: MenuCommand, input: Option<PopupInput>, before_key: Option<fn(HWND)>,
+        hwnd: HWND, input: Option<PopupInput>, before_key: Option<fn(HWND)>, trigger: impl FnOnce(),
     ) {
         INPUT.with(|value| value.set(input));
         BEFORE_KEY.with(|callback| callback.set(before_key));
         let start = if input.is_some() { 1 } else { 3 };
         ACTION.with(|action| action.set(start));
         assert_ne!(unsafe { SetTimer(Some(hwnd), TIMER, 100, Some(drive_popup)) }, 0);
-        send_command(hwnd, command);
+        trigger();
         let _ = unsafe { KillTimer(Some(hwnd), TIMER) };
         BEFORE_KEY.with(Cell::take);
         assert!(ACTION.with(Cell::get) > start, "popup timer ran: {:?}",

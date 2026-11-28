@@ -3446,6 +3446,30 @@ pub struct StoredSumRefresh {
     command: String,
 }
 
+/// Verified same-width calculation result for a new HWP copy.
+#[derive(PartialEq, Eq)]
+pub struct VerifiedHwpSumCopy {
+    bytes: Vec<u8>,
+    stored: String,
+    calculated: String,
+}
+
+impl VerifiedHwpSumCopy {
+    pub const MAX_SOURCE_BYTES: usize = 16 * 1024 * 1024;
+    pub fn bytes(&self) -> &[u8] { &self.bytes }
+    pub fn stored(&self) -> &str { &self.stored }
+    pub fn calculated(&self) -> &str { &self.calculated }
+}
+
+impl Document {
+    /// Computes a new copy only when the live model exactly matches the original bound HWP.
+    pub fn prepare_bound_hwp_sum_copy(
+        &self, original: &[u8], target: CellParagraph,
+    ) -> Result<VerifiedHwpSumCopy, EditDocumentError> {
+        self.inner.prepare_bound_hwp_sum_copy(original, target).ok_or(EditDocumentError::UnsupportedContent)
+    }
+}
+
 /// Opaque, document-local evidence for the narrow final two-line paste.
 #[derive(Debug, PartialEq, Eq)]
 pub struct FinalTwoLinePasteEvidence {

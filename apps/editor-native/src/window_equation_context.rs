@@ -1,0 +1,115 @@
+use super::*;
+use jueony_editor_native::{PageEquation, PageRect};
+use windows::Win32::{
+    Graphics::Gdi::ScreenToClient,
+    UI::WindowsAndMessaging::{
+        AppendMenuW, CreatePopupMenu, DestroyMenu, MF_STRING, TPM_NONOTIFY, TPM_RETURNCMD,
+        TPM_RIGHTBUTTON, TPM_WORKAREA, TrackPopupMenu,
+    },
+};
+
+struct EquationPopup(HMENU);
+
+impl Drop for EquationPopup {
+    fn drop(&mut self) {
+        let _ = unsafe { DestroyMenu(self.0) };
+    }
+}
+
+impl WindowState {
+    pub(super) fn equation_context_menu(&self, hwnd: HWND, input: WPARAM, position: LPARAM) -> bool {
+        if input.0 != hwnd.0 as usize || position.0 == -1 || self.file_prompt.get()
+            || !self.equation_context_ready(hwnd)
+        {
+            return false;
+        }
+        let anchor = ClientPoint::from_mouse_parameter(position.0);
+        let screen = POINT { x: anchor.x, y: anchor.y };
+        let tab = self.active_document_tab();
+        let capture = self.preview.try_borrow().ok().and_then(|preview| {
+            let (page, equation) = self.visible_context_equation(hwnd, screen, &preview)?;
+            Some((page, equation.clone(), preview.body_formatting_target()))
+        });
+        let Some((page, equation, selection)) = capture else { return false };
+
+        self.file_prompt.set(true);
+        match choose_equation_inspector(hwnd, screen) {
+            Ok(true) => {
+                let current = self.equation_context_ready(hwnd) && self.active_document_tab() == tab
+                    && self.preview.try_borrow().is_ok_and(|preview| {
+                        preview.matches_body_formatting_target(&selection)
+                            && self.visible_context_equation(hwnd, screen, &preview) == Some((page, &equation))
+                    });
+                if current {
+                    self.inspect_equation(hwnd, &equation);
+                } else {
+                    self.set_notice(hwnd, "메뉴를 연 뒤 수식이나 문서 위치가 바뀌었습니다.");
+                }
+            }
+            Ok(false) => {}
+            Err(_) => self.set_notice(hwnd, "수식 문맥 메뉴를 열 수 없습니다."),
+        }
+        self.end_file_prompt(hwnd);
+        true
+    }
+
+    fn equation_context_ready(&self, hwnd: HWND) -> bool {
+        (unsafe { GetFocus() }) == hwnd
+            && !self.tsf_is_composing() && self.text_drag.get().is_none()
+            && self.rectangle_caret.get().is_none()
+            && self.group_text_highlight.try_borrow().is_ok_and(|highlight| highlight.is_none())
+    }
+
+    fn visible_context_equation<'a>(
+        &self, hwnd: HWND, mut screen: POINT, preview: &'a Preview,
+    ) -> Option<(u32, &'a PageEquation)> {
+        if preview.cell_has_focus() || preview.cell_view_active() || preview.block_selection_active()
+            || preview.has_body_span() || preview.has_read_only_direct_objects() || preview.has_rectangle_focus()
+            || !unsafe { ScreenToClient(hwnd, &mut screen) }.as_bool()
+        {
+            return None;
+        }
+        let size = self.document_client_size(hwnd)?;
+        let point = ClientPoint { x: screen.x.checked_sub(self.document_client_left(hwnd))?, y: screen.y };
+        let (x, y) = point.on_page_below(
+            (size.width, size.height), dpi(hwnd), self.view.get(), preview.sheet(), self.tab_height.get(),
+        )?;
+        let (_, page) = preview.page_with_version()?;
+        let hits = |bounds: PageRect| {
+            x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height
+        };
+        let mut equations = page.equations.iter().filter(|equation| hits(equation.bounds));
+        let equation = equations.next()?;
+        if equations.next().is_some() || !preview.has_painted_equation(equation.owner)
+            || page.pictures.iter().any(|picture| hits(picture.bounds))
+            || page.text_boxes.iter().any(|text_box| hits(text_box.bounds))
+            || page.basic_rectangle.is_some_and(|rectangle| rectangle.hits(x, y))
+            || page.table_cell_at(x, y).is_some() || page.merged_cell_at(x, y).is_some()
+        {
+            return None;
+        }
+        Some((page.index, equation))
+    }
+
+    pub(super) fn inspect_equation(&self, hwnd: HWND, equation: &PageEquation) {
+        let bounds = equation.bounds;
+        let label = format!("조판 경계 (DIP)  X {:.2}  Y {:.2}\r\n너비 {:.2}  높이 {:.2}",
+            bounds.x, bounds.y, bounds.width, bounds.height);
+        if let Err(error) = crate::story_dialog::inspect_text(
+            hwnd, "선택 수식 정보", &label, &equation.script.replace('\0', "�"),
+        ) {
+            self.set_notice(hwnd, error.to_string());
+        }
+    }
+}
+
+fn choose_equation_inspector(owner: HWND, point: POINT) -> Result<bool> {
+    let popup = EquationPopup(unsafe { CreatePopupMenu()? });
+    let command = MenuCommand::InspectEquation as usize;
+    unsafe { AppendMenuW(popup.0, MF_STRING, command, w!("선택 수식 정보"))? };
+    let selected = unsafe {
+        TrackPopupMenu(popup.0, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | TPM_WORKAREA,
+            point.x, point.y, None, owner, None)
+    };
+    Ok(selected.0 as usize == command)
+}

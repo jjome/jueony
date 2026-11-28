@@ -14,6 +14,80 @@ struct FormulaFillPlan {
     grid_page: Option<u32>,
 }
 
+const HWP_SUM_COPY_LIMIT: usize = crate::VerifiedHwpSumCopy::MAX_SOURCE_BYTES;
+
+fn hwp_sum_field_records(body: &[u8], command: &str, displayed: u8) -> Option<(Vec<u8>, Vec<u8>)> {
+    use ::rhwp::parser::{record::Record, tags};
+    let records = Record::read_all(body).ok()?;
+    let mut formulas = records.iter().filter(|record| record.tag_id == tags::HWPTAG_CTRL_HEADER
+        && record.data.starts_with(&tags::FIELD_FORMULA.to_le_bytes()));
+    let formula = &formulas.next()?.data;
+    let command_bytes: Vec<_> = command.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let command_end = 11 + command_bytes.len();
+    if formulas.next().is_some() || u16::from_le_bytes(formula.get(9..11)?.try_into().ok()?) as usize != command_bytes.len() / 2
+        || formula.get(11..command_end)? != command_bytes
+    {
+        return None;
+    }
+    let mut paragraphs = records.iter().filter(|record| record.tag_id == tags::HWPTAG_PARA_TEXT
+        && record.data.starts_with(&[3, 0, b'u', b'm', b'f', b'%']));
+    let text = &paragraphs.next()?.data;
+    let end = text.get(18..34)?;
+    if paragraphs.next().is_some() || text.get(16..18)? != [displayed, 0]
+        || end[..6] != [4, 0, b'u', b'm', b'f', *formula.get(8)?] || end[14..] != [4, 0]
+    {
+        return None;
+    }
+    Some(([&formula[..9], &formula[command_end..]].concat(), [&text[..16], &text[18..]].concat()))
+}
+
+fn verify_hwp_sum_copy(original: &[u8], candidate: &[u8], old: u8, new: u8) -> Option<()> {
+    use ::rhwp::parser::cfb_reader::CfbReader;
+    const SECTION: &str = "/BodyText/Section0";
+    if original.len().max(candidate.len()) > HWP_SUM_COPY_LIMIT { return None; }
+    let mut before = CfbReader::open(original).ok()?;
+    let mut after = CfbReader::open(candidate).ok()?;
+    let mut streams = before.list_streams();
+    let mut saved = after.list_streams();
+    streams.sort_unstable();
+    saved.sort_unstable();
+    if streams != saved || streams.iter().any(|name| name.to_ascii_lowercase().contains("sign"))
+        || streams.iter().filter(|name| name.starts_with("/BodyText/")).map(String::as_str).ne([SECTION])
+    {
+        return None;
+    }
+    let flags = |reader: &mut CfbReader| {
+        let header = reader.read_file_header().ok()?;
+        let flags = u32::from_le_bytes(header.get(36..40)?.try_into().ok()?);
+        (flags & !1 == 0).then_some(flags & 1 != 0)
+    };
+    let before_compressed = flags(&mut before)?;
+    let after_compressed = flags(&mut after)?;
+    let mut expected = before.read_body_text_section_limited(0, before_compressed, HWP_SUM_COPY_LIMIT).ok()?;
+    let actual = after.read_body_text_section_limited(0, after_compressed, HWP_SUM_COPY_LIMIT).ok()?;
+    let command = |digit| format!("=SUM(A1:A2)??%.0f;;{}", char::from(digit));
+    if hwp_sum_field_records(&expected, &command(old), old)? != hwp_sum_field_records(&actual, &command(new), new)? {
+        return None;
+    }
+    let substitute = |body: &mut [u8], needle: &[u8], digit| {
+        let mut offsets = body.windows(needle.len()).enumerate().filter_map(|(offset, bytes)| (bytes == needle).then_some(offset));
+        let offset = offsets.next()?;
+        if offsets.next().is_some() || body[offset + digit] != old { return None; }
+        body[offset + digit] = new;
+        Some(())
+    };
+    let command_bytes: Vec<_> = command(old).encode_utf16().flat_map(u16::to_le_bytes).collect();
+    substitute(&mut expected, &command_bytes, command_bytes.len() - 2)?;
+    substitute(&mut expected, &[old, 0, 4, 0, b'u', b'm', b'f', 8], 0)?;
+    if expected != actual { return None; }
+    for path in streams.iter().filter(|path| path.as_str() != SECTION) {
+        if before.read_stream_raw_limited(path, HWP_SUM_COPY_LIMIT).ok()? != after.read_stream_raw_limited(path, HWP_SUM_COPY_LIMIT).ok()? {
+            return None;
+        }
+    }
+    Some(())
+}
+
 fn fixed_value_style(paragraph: &Paragraph) -> Option<(u8, u16, u32)> {
     let font = paragraph.char_shapes.first().map_or(0, |shape| shape.char_shape_id);
     (!paragraph.text.chars().any(char::is_control)
@@ -554,6 +628,65 @@ impl EngineDocument {
         let (expression, tail) = field.command.rsplit_once("??")?;
         let (format, stored) = tail.split_once(";;")?;
         (stored == text && expression.starts_with('=')).then_some((expression, format, stored))
+    }
+
+    pub(crate) fn prepare_bound_hwp_sum_copy(&self, original: &[u8], target: CellParagraph) -> Option<crate::VerifiedHwpSumCopy> {
+        use crate::{BodyParagraph, DocumentFormat, PageRange};
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        if original.len() > HWP_SUM_COPY_LIMIT || self.opened_format != Some(DocumentFormat::Hwp)
+            || target.table.anchor != anchor || (target.row, target.column, target.paragraph) != (0, 1, 0)
+            || self.encode(DocumentFormat::Hwp).ok()? != original
+        {
+            return None;
+        }
+        let mut staged = Self::open(original).ok()?;
+        if staged.opened_format != Some(DocumentFormat::Hwp) || staged.core.page_count() != 1
+            || staged.tables_in_paragraph(anchor).ok()?.as_slice() != [target.table]
+        {
+            return None;
+        }
+        let table = body_table(&staged.core, target.table)?;
+        if (table.row_count, table.col_count, table.cells.len()) != (2, 3, 6)
+            || table.caption.is_some() || table.repeat_header || table.common.size_protect
+            || table.cells.iter().any(|cell| (cell.row_span, cell.col_span) != (1, 1) || cell.cell_protect() || cell.is_header)
+        {
+            return None;
+        }
+        let digit = |text: &str| match text.as_bytes() { [value] if value.is_ascii_digit() => Some(*value), _ => None };
+        let (index, field, displayed) = staged.stored_formula_field(target)?;
+        let (sum, precision) = ("=SUM(A1:A2)", "%.0f");
+        let old = digit(displayed)?;
+        let command = format!("{sum}??{precision};;{displayed}");
+        if field.command != command || staged.stored_table_formula(target) != Some(sum) { return None; }
+        let id = field.field_id;
+        let changes = staged.core.preview_table_formula_field(0, 0, target.table.control, index, id, &command, sum, precision).ok()?;
+        let changes: serde_json::Value = serde_json::from_str(&changes).ok()?;
+        let calculated = changes["value"].as_str()?;
+        let new = digit(calculated)?;
+        if new == old || changes["dependentChanges"] != serde_json::json!([]) { return None; }
+        let mut expected = staged.layout(PageRange(0..1)).ok()?;
+        let [page] = expected.pages.as_mut_slice() else { return None; };
+        let owner = page.table_cells.iter().find(|cell| (cell.table, cell.row, cell.column) == (target.table, 0, 1))?.bounds;
+        let mut matching = page.text.iter_mut().filter(|run| {
+            let x = run.bounds.x + run.bounds.width / 2.0;
+            let y = run.bounds.y + run.bounds.height / 2.0;
+            run.text == displayed && x >= owner.x && x < owner.x + owner.width && y >= owner.y && y < owner.y + owner.height
+        });
+        let result = matching.next()?;
+        if matching.next().is_some() { return None; }
+        result.text = calculated.into();
+        let stored = displayed.to_owned();
+        staged.core.update_table_formula_field(0, 0, target.table.control, index, id, &command, sum, precision).ok()?;
+        if staged.layout(PageRange(0..1)).ok()? != expected { return None; }
+        let bytes = staged.encode(DocumentFormat::Hwp).ok()?;
+        verify_hwp_sum_copy(original, &bytes, old, new)?;
+        let reopened = Self::open(&bytes).ok()?;
+        if reopened.stored_formula_parts(target) != Some((sum, precision, calculated))
+            || reopened.layout(PageRange(0..1)).ok()? != expected
+        {
+            return None;
+        }
+        Some(crate::VerifiedHwpSumCopy { bytes, stored, calculated: calculated.to_owned() })
     }
 
     pub(crate) fn stored_table_formula(&self, source: CellParagraph) -> Option<&str> {

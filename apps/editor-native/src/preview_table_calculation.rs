@@ -115,6 +115,26 @@ impl Preview {
 }
 
 impl Preview {
+    pub(crate) fn preview_hwp_sum_copy(
+        &self, target: &CalculationTarget,
+    ) -> Result<jueony_editor_native::HwpSumCopyApproval, FileError> {
+        if !self.calculation_target_is_current(target) || self.has_unsaved_changes() {
+            return Err(FileError::Document(DocumentError::StaleVersion));
+        }
+        let cell = target.focus.caret.paragraph;
+        let column = cell.column.checked_sub(1).ok_or(FileError::Document(DocumentError::InvalidRange))?;
+        self.editor.preview_bound_hwp_sum_copy(target.version, CellParagraph { column, ..cell })
+    }
+
+    pub(crate) fn save_hwp_sum_copy(
+        &self, target: &CalculationTarget, approved: jueony_editor_native::HwpSumCopyApproval, path: PathBuf,
+    ) -> Result<(), FileError> {
+        if !self.calculation_target_is_current(target) || self.has_unsaved_changes() {
+            return Err(FileError::Document(DocumentError::StaleVersion));
+        }
+        self.editor.save_bound_hwp_sum_copy(target.version, approved, path).map(|_| ())
+    }
+
     pub(crate) fn adjacent_sum_refresh(
         &self, target: &CalculationTarget,
     ) -> Option<(CellParagraph, jueony_editor_native::StoredSumApproval)> {

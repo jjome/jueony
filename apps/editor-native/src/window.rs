@@ -42,7 +42,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MB_OK, MB_YESNO, MB_YESNOCANCEL, MSG, MessageBoxW, PostQuitMessage, RegisterClassW, SW_SHOW,
     SWP_NOACTIVATE, SWP_NOZORDER, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
     TranslateMessage, UnregisterClassW, WINDOW_EX_STYLE, WM_CANCELMODE, WM_CAPTURECHANGED,
-    WM_CHAR, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DPICHANGED, WM_ENTERMENULOOP, WM_ERASEBKGND,
+    WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_DPICHANGED, WM_ENTERMENULOOP, WM_ERASEBKGND,
     WM_IME_STARTCOMPOSITION, WM_INITMENUPOPUP, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
     WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE, WM_RBUTTONDOWN,
     WM_NCCREATE, WM_NCDESTROY, WM_NOTIFY, WM_PAINT, WM_SETFOCUS,
@@ -81,6 +81,8 @@ mod window_calendar_stamp;
 mod window_basic_list_agent;
 #[path = "window_body_font.rs"]
 mod window_body_font;
+#[path = "window_equation_context.rs"]
+mod window_equation_context;
 #[path = "window_table_calculation.rs"]
 mod window_table_calculation;
 #[path = "window_table_pagination.rs"]
@@ -997,6 +999,7 @@ unsafe extern "system" fn window_proc(
             state.layout_chat_pane(hwnd);
         }
         WM_MOUSEWHEEL => state.wheel(hwnd, wparam),
+        WM_CONTEXTMENU if state.equation_context_menu(hwnd, wparam, lparam) => (),
         WM_KEYDOWN if state.rectangle_caret_key(hwnd, wparam, lparam) => (),
         WM_CHAR if state.rectangle_caret.get().is_some() => state.rectangle_caret_character(hwnd, wparam, lparam),
         windows::Win32::UI::WindowsAndMessaging::WM_SYSKEYDOWN if state.rectangle_caret.get().is_some() =>
@@ -1174,6 +1177,7 @@ impl WindowState {
             MenuCommand::FillTableFormulas => self.run_table_formula_fill(hwnd, window_table_calculation::FormulaFillOutput::StoredFormula),
             MenuCommand::FillTableFormulaValues => self.run_table_formula_fill(hwnd, window_table_calculation::FormulaFillOutput::PlainValue),
             MenuCommand::CalculateTableCell => self.run_table_calculation(hwnd),
+            MenuCommand::SaveHwpSumCopy => self.run_hwp_sum_copy(hwnd),
             MenuCommand::TablePagination => self.run_table_pagination(hwnd),
             MenuCommand::TableCellSize => self.run_table_cell_size(hwnd),
             MenuCommand::EqualTableColumns => self.run_equal_table_sizes(hwnd, false),
@@ -6059,14 +6063,7 @@ impl WindowState {
         let Some(equation) = equation else {
             return self.set_notice(hwnd, "본문 직속 수식을 선택하세요.");
         };
-        let bounds = equation.bounds;
-        let label = format!("조판 경계 (DIP)  X {:.2}  Y {:.2}\r\n너비 {:.2}  높이 {:.2}",
-            bounds.x, bounds.y, bounds.width, bounds.height);
-        if let Err(error) = crate::story_dialog::inspect_text(
-            hwnd, "선택 수식 정보", &label, &equation.script.replace('\0', "�"),
-        ) {
-            self.set_notice(hwnd, error.to_string());
-        }
+        self.inspect_equation(hwnd, &equation);
     }
 
     fn visible_selected_rectangle(&self, hwnd: HWND, preview: &Preview) -> Option<jueony_editor_native::PageBasicRectangle> {

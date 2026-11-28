@@ -2250,13 +2250,20 @@ fn native_equation_inspector_picks_visible_body_bounds_and_preserves_both_format
     on_caption_desktop("native_equation_inspector_picks_visible_body_bounds_and_preserves_both_formats", || {
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             exercise_equation_inspector(format, ext);
-            println!("{format:?}: equation HWND selection pixels, read-only modal, nested rejection and reopen passed");
+            println!("{format:?}: equation HWND selection pixels, native context menu, stale target, nested rejection and reopen passed");
             clear_quit();
         }
     });
 }
 
 fn exercise_equation_inspector(format: DocumentFormat, ext: &str) {
+    use super::window_body_font::tests::drive_single_item_popup;
+
+    fn change_equation_selection(hwnd: HWND) {
+        let state = unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState).as_ref() }.unwrap();
+        state.preview.borrow_mut().clear_pointer_object_focus();
+    }
+
     let mut editor = jueony_editor_native::open();
     let seed = editor.open_document(include_bytes!("../tests/fixtures/equation-inspector.hwpx")).unwrap();
     let source = editor.encode_document(seed, format).unwrap();
@@ -2326,16 +2333,38 @@ fn exercise_equation_inspector(format: DocumentFormat, ext: &str) {
     assert_eq!(caret(), before);
     assert!(state.preview.borrow().is_current_version(version));
     assert!(!state.preview.borrow().has_unsaved_changes());
-    click(hwnd, other);
-    assert_eq!(state.preview.borrow().selected_equation(), Some(&neighbor));
     assert_ne!(primary.owner, neighbor.owner);
+    window.draw_initial_frame().unwrap();
+    let context_position = |point: LPARAM| {
+        let point = ClientPoint::from_mouse_parameter(point.0);
+        let mut screen = POINT { x: point.x, y: point.y };
+        assert!(unsafe { ClientToScreen(hwnd, &mut screen) }.as_bool());
+        LPARAM(((screen.y as u16 as isize) << 16) | screen.x as u16 as isize)
+    };
+    let sender = WPARAM(hwnd.0 as usize);
+    let show_context = || unsafe { SendMessageW(hwnd, WM_CONTEXTMENU, Some(sender), Some(context_position(other))) };
+    drive_single_item_popup(hwnd, false, None, || { show_context(); });
+    assert_eq!(caret(), before);
+    assert_eq!(state.preview.borrow().selected_equation(), Some(&primary));
     drive_object_modal(&window, Action::Inspect {
         script: neighbor.script.clone(),
         bounds: format!("너비 {:.2}  높이 {:.2}", neighbor.bounds.width, neighbor.bounds.height),
     }, None, || {
-        assert!(state.route_object_properties_key(hwnd, &properties_key(hwnd, 1)));
+        drive_single_item_popup(hwnd, true, None, || { show_context(); });
     });
+    assert_eq!(unsafe { GetFocus() }, hwnd);
+    assert_eq!(caret(), before);
     assert!(state.preview.borrow().is_current_version(version));
+    assert_eq!(state.preview.borrow().selected_equation(), Some(&primary));
+    window.draw_initial_frame().unwrap();
+    drive_single_item_popup(hwnd, true, Some(change_equation_selection), || { show_context(); });
+    assert_eq!(state.preview.borrow().notice(), Some("메뉴를 연 뒤 수식이나 문서 위치가 바뀌었습니다."));
+    assert!(state.preview.borrow().selected_equation().is_none());
+    assert_eq!(caret(), before);
+    click(hwnd, other);
+    assert_eq!(state.preview.borrow().selected_equation(), Some(&neighbor));
+    window.draw_initial_frame().unwrap();
+    assert!(!state.equation_context_menu(hwnd, sender, context_position(point_for(&window, table).0)));
     assert_eq!(state.preview.borrow().selected_equation(), Some(&neighbor));
     click(hwnd, point_for(&window, table).0);
     assert!(state.preview.borrow().selected_equation().is_none());

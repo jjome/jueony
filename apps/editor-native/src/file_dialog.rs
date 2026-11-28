@@ -314,6 +314,11 @@ pub(crate) fn save_unprotected_copy(owner: HWND, format: DocumentFormat) -> Resu
     save_same_format_copy(owner, format, w!("암호 없는 별도 사본 저장"))
 }
 
+pub(crate) fn save_hwp_sum_copy(owner: HWND, title: &str) -> Result<Option<PathBuf>, FileDialogError> {
+    let title: Vec<u16> = title.encode_utf16().chain([0]).collect();
+    save_same_format_copy(owner, DocumentFormat::Hwp, PCWSTR(title.as_ptr()))
+}
+
 pub(crate) fn save_cell_endnote_document(owner: HWND, format: DocumentFormat) -> Result<Option<PathBuf>, FileDialogError> {
     let selected = save_same_format_copy(owner, format, w!("다른 이름으로 저장"))?;
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]

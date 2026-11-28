@@ -96,6 +96,8 @@ pub use jueony::{final_two_line_approval, user_style_shortcuts};
 pub use jueony::{BodyPagePaperPastePreview, PageHidePreview, SectionBreakPreview, SectionBreakSettings, SectionMergePreview, PngBodyPageAppendPreview, PngBodyPageTransferPreview};
 
 pub use jueony::{BodyPageRemovalPreview, BodyPageTextCopyPreview, BodyPageWeightCopyPreview, Jueony, StoredSumApproval, open};
+#[cfg(windows)]
+pub use jueony::HwpSumCopyApproval;
 pub use recovery::{DraftId, DraftRecovery, DraftRecoveryError, DraftRecoveryMetadata, DraftSnapshot, DraftTextBoxSelection};
 #[cfg(windows)]
 pub use recovery::{DraftDiscardApproval, DraftRestoreClaim};

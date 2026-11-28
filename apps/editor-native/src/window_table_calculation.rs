@@ -12,6 +12,36 @@ pub(super) enum FormulaFillOutput {
 }
 
 impl WindowState {
+    pub(super) fn run_hwp_sum_copy(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.active_document_allows_cell_edit() { return; }
+        self.cancel_text_drag(hwnd);
+        let tab = self.active_document_tab();
+        let Some(target) = self.preview.borrow().calculation_target() else {
+            return self.set_notice(hwnd, "저장 수식 바로 오른쪽의 일반 셀을 선택하세요.");
+        };
+        let approval = self.preview.borrow().preview_hwp_sum_copy(&target);
+        let Ok(approval) = approval else {
+            return self.set_notice(hwnd, "현재 HWP에서 갱신 사본을 검증할 수 없습니다.");
+        };
+        let title = format!("SUM(A1:A2) {} → {} · HWP 갱신 사본 저장", approval.stored(), approval.calculated());
+        self.file_prompt.set(true);
+        let destination = crate::file_dialog::save_hwp_sum_copy(hwnd, &title);
+        self.file_prompt.set(false);
+        let path = match destination {
+            Ok(Some(path)) => path,
+            Ok(None) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        if self.active_document_tab() != tab || self.tsf_is_composing() || !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, CALCULATION_STALE);
+        }
+        let saved = self.preview.borrow().save_hwp_sum_copy(&target, approval, path);
+        match saved {
+            Ok(()) => self.set_notice(hwnd, "검증된 HWP 갱신 사본을 저장했습니다."),
+            Err(error) => self.set_notice(hwnd, file_error_message(error)),
+        }
+    }
+
     pub(super) fn run_table_formula_fill(&self, hwnd: HWND, output: FormulaFillOutput) {
         if self.file_prompt.get() || self.tsf_is_composing() {
             return self.set_notice(hwnd, "현재 수식 채우기를 실행할 수 없습니다.");
@@ -561,7 +591,71 @@ mod tests {
                 exercise_formula_grid(&window, scratch.path(), extension, FormulaFillOutput::StoredFormula);
                 exercise_formula_grid(&window, scratch.path(), extension, FormulaFillOutput::PlainValue);
             }
+            exercise_hwp_sum_copy(&window, scratch.path());
         });
+    }
+
+    fn exercise_hwp_sum_copy(window: &Window, scratch: &std::path::Path) {
+        use crate::file_dialog::modal_test::FORM_SAVE_REQUEST;
+        use crate::window::window_tabs_test::{click_table_cell, edit_menu_enabled};
+        use sha2::{Digest, Sha256};
+
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        let bytes = include_bytes!("../tests/fixtures/n009-verified-sum-copy.hwp");
+        assert_eq!(format!("{:x}", Sha256::digest(bytes)), "6edce8c3ee2498f02a934d41cd474dc39aace1baeb21d9a0e236da7d270c31a6");
+        let source = scratch.join("sum-copy-source.hwp");
+        std::fs::write(&source, bytes).unwrap();
+        let mut editor = jueony_editor_native::open();
+        let original = editor.open_file(source.clone()).unwrap();
+        let original_source = editor.verified_streaming_view_source(original).unwrap();
+        assert!(state.create_document_tab(hwnd, Some(source.clone())));
+        window.draw_initial_frame().unwrap();
+        click_table_cell(window, 0, 2, false);
+        let before = state.preview.borrow().document_version();
+        let tab = state.active_document_tab();
+        let command = |menu: MenuCommand| unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(menu as usize)), None) };
+        assert!(edit_menu_enabled(hwnd, MenuCommand::SaveHwpSumCopy));
+        let target = scratch.join("sum-copy-result.hwp");
+        for cancel in [true, false] {
+            FORM_SAVE_REQUEST.set(Some((target.clone(), cancel)));
+            command(MenuCommand::SaveHwpSumCopy);
+            assert!(FORM_SAVE_REQUEST.take().is_none(), "copy picker did not open: {:?}", state.preview.borrow().notice());
+            assert_eq!(target.exists(), !cancel, "{:?}", state.preview.borrow().notice());
+            assert_eq!(state.active_document_tab(), tab);
+            assert_eq!(state.preview.borrow().document_version(), before);
+            assert_eq!(editor.verified_streaming_view_source(original).unwrap(), original_source);
+            assert_eq!(std::fs::read(&source).unwrap(), bytes);
+        }
+        let saved = std::fs::read(&target).unwrap();
+        assert_eq!(format!("{:x}", Sha256::digest(&saved)), "9cfc59ded8611f26434a63cbd130ae6f35fafedd0bbbd96648534ddc8463851b");
+        let reopened = editor.open_file(target.clone()).unwrap();
+        let table = editor.tables(original, Paragraph { section: 0, index: 0 }).unwrap()[0];
+        let field = CellParagraph { table, row: 0, column: 1, paragraph: 0 };
+        assert_eq!(editor.stored_formula_parts(original, field), Some(("=SUM(A1:A2)", "%.0f", "3")));
+        assert_eq!(editor.stored_formula_parts(reopened, field), Some(("=SUM(A1:A2)", "%.0f", "9")));
+
+        let approval = editor.preview_bound_hwp_sum_copy(original, field).unwrap();
+        assert!(matches!(editor.save_bound_hwp_sum_copy(original, approval, target.clone()), Err(jueony_editor_native::FileError::TargetExists)));
+        assert_eq!(std::fs::read(target).unwrap(), saved);
+        let approval = editor.preview_bound_hwp_sum_copy(original, field).unwrap();
+        let displaced = scratch.join("sum-copy-displaced.hwp");
+        std::fs::rename(&source, &displaced).unwrap();
+        std::fs::copy(&displaced, &source).unwrap();
+        let replacement = editor.open_file(source.clone()).unwrap();
+        let replacement = editor.verified_streaming_view_source(replacement).unwrap();
+        assert_eq!(replacement.path, original_source.path);
+        assert_eq!(replacement.content, original_source.content);
+        assert_ne!(replacement.generation, original_source.generation);
+        let displaced_document = editor.open_file(displaced.clone()).unwrap();
+        assert_eq!(editor.verified_streaming_view_source(displaced_document).unwrap().generation, original_source.generation);
+        let stale = scratch.join("sum-copy-stale.hwp");
+        assert!(matches!(editor.save_bound_hwp_sum_copy(original, approval, stale.clone()), Err(jueony_editor_native::FileError::ExternalChange)));
+        assert!(!stale.exists());
+        assert_eq!(std::fs::read(source).unwrap(), bytes);
+        assert_eq!(std::fs::read(displaced).unwrap(), bytes);
+        assert!(editor.undo(original).is_err());
+        println!("HWP stored SUM sealed copy: UI cancel and save, exact candidate bytes, source FileId, occupied target and late source replacement verified");
     }
 
     fn exercise_formula_grid(window: &Window, scratch: &std::path::Path, extension: &str, output: FormulaFillOutput) {

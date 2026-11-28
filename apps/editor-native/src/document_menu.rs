@@ -323,6 +323,7 @@ pub(crate) enum MenuCommand {
     ArchiveReviewBundle = 1873,
     FillTableDatesWeekly = 1874,
     FillTableFormulaValues = 1876,
+    SaveHwpSumCopy = 1879,
     NewDocumentPaperDefaults = 1875,
     ExportNewDocumentDefaults = 1877,
     ImportNewDocumentDefaults = 1878,
@@ -482,6 +483,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::TableOuterMargin, w!("표 바깥 여백…")),
         (MenuCommand::TableDefaultPadding, w!("표 기본 안 여백…")),
         (MenuCommand::CalculateTableCell, w!("표 계산...")),
+        (MenuCommand::SaveHwpSumCopy, w!("HWP 수식 갱신 사본 저장...")),
         (MenuCommand::FillTableFormulas, w!("수식 채우기...")),
         (MenuCommand::FillTableFormulaValues, w!("계산값 채우기...")),
         (MenuCommand::FillTableIntegers, w!("정수 채우기...")),
@@ -715,8 +717,11 @@ pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_
     let formula_fill_available = preview.is_some_and(|preview| preview.formula_fill_target().is_some());
     MenuCommand::FillTableFormulas.set_available(menu, formula_fill_available);
     MenuCommand::FillTableFormulaValues.set_available(menu, formula_fill_available);
-    MenuCommand::CalculateTableCell.set_available(menu, preview.is_some_and(|preview| {
-        preview.calculation_target().is_some() && allows_calculation()
+    let calculation_available = preview.is_some_and(|preview| preview.calculation_target().is_some()) && allows_calculation();
+    MenuCommand::CalculateTableCell.set_available(menu, calculation_available);
+    MenuCommand::SaveHwpSumCopy.set_available(menu, calculation_available && preview.is_some_and(|preview| {
+        preview.preferred_format() == jueony_editor_native::DocumentFormat::Hwp
+            && !preview.has_unsaved_changes()
     }));
     MenuCommand::FillTableIntegers.set_available(menu, preview.is_some_and(|preview| preview.can_fill_table(TableFillKind::Integers)));
     let date_available = preview.is_some_and(|preview| preview.can_fill_table(TableFillKind::Dates(TableDateStep::Days(1))));

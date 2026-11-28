@@ -1799,6 +1799,24 @@ impl Jueony {
     }
 
     #[cfg(windows)]
+    pub fn preview_bound_hwp_sum_copy(
+        &self, version: DocumentVersion, source: CellParagraph,
+    ) -> Result<HwpSumCopyApproval, FileError> {
+        let (binding, copy) = self.host.preview_bound_hwp_sum_copy(version, source)?;
+        Ok(HwpSumCopyApproval { editor: self.review_identity(), version, source, binding, copy })
+    }
+
+    #[cfg(windows)]
+    pub fn save_bound_hwp_sum_copy(
+        &self, version: DocumentVersion, approved: HwpSumCopyApproval, path: PathBuf,
+    ) -> Result<SaveReceipt, FileError> {
+        if version != approved.version || !std::sync::Arc::ptr_eq(&approved.editor, &self.review_identity()) {
+            return Err(FileError::Document(DocumentError::StaleVersion));
+        }
+        self.host.save_bound_hwp_sum_copy(version, approved.source, &approved.binding, &approved.copy, path)
+    }
+
+    #[cfg(windows)]
     fn stored_sum_source(
         &self, version: DocumentVersion,
     ) -> Result<Option<crate::view_preferences::VerifiedViewSource>, DocumentError> {
@@ -3009,4 +3027,19 @@ impl StoredSumApproval {
     pub fn expression(&self) -> &str { self.plan.expression() }
     pub fn stored(&self) -> &str { self.plan.stored() }
     pub fn calculated(&self) -> &str { self.plan.calculated() }
+}
+
+#[cfg(windows)]
+pub struct HwpSumCopyApproval {
+    editor: std::sync::Arc<()>,
+    version: DocumentVersion,
+    source: CellParagraph,
+    binding: crate::view_preferences::VerifiedViewSource,
+    copy: rhwp_wrap::VerifiedHwpSumCopy,
+}
+
+#[cfg(windows)]
+impl HwpSumCopyApproval {
+    pub fn stored(&self) -> &str { self.copy.stored() }
+    pub fn calculated(&self) -> &str { self.copy.calculated() }
 }

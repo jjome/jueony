@@ -497,6 +497,55 @@ impl Host {
             .transpose().map_err(|_| DocumentError::StaleVersion)
     }
 
+    #[cfg(windows)]
+    fn stage_bound_hwp_sum_copy(
+        &self, version: DocumentVersion, target: CellParagraph,
+    ) -> Result<(std::fs::File, crate::view_preferences::VerifiedViewSource, rhwp_wrap::VerifiedHwpSumCopy), FileError> {
+        let document = self.current_document(version).map_err(FileError::Document)?;
+        let file = self.files.get(&version.document).ok_or(FileError::NoFileBinding)?;
+        if file.format() != DocumentFormat::Hwp { return Err(FileError::FormatMismatch); }
+        let _policy = document.hold_edit_policy().map_err(FileError::Document)?;
+        let source = file.hold_verified_source()?;
+        if source.metadata().map_err(|_| FileError::ReadFailed)?.len() > rhwp_wrap::VerifiedHwpSumCopy::MAX_SOURCE_BYTES as u64 {
+            return Err(FileError::Document(DocumentError::Unsupported));
+        }
+        let binding = file.verified_streaming_view_source()?;
+        let (_, original) = file.verified_history_source(version).map_err(|_| FileError::ExternalChange)?;
+        let target = rhwp_wrap::CellParagraph {
+            table: rhwp_wrap::TableAddress {
+                anchor: rhwp_wrap::BodyParagraph { section: target.table.anchor.section, paragraph: target.table.anchor.index },
+                control: target.table.control,
+            },
+            row: target.row, column: target.column, paragraph: target.paragraph,
+        };
+        let copy = document.engine_document().prepare_bound_hwp_sum_copy(&original, target)
+            .map_err(|_| FileError::Document(DocumentError::Unsupported))?;
+        Ok((source, binding, copy))
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn preview_bound_hwp_sum_copy(
+        &self, version: DocumentVersion, target: CellParagraph,
+    ) -> Result<(crate::view_preferences::VerifiedViewSource, rhwp_wrap::VerifiedHwpSumCopy), FileError> {
+        let (_source, binding, copy) = self.stage_bound_hwp_sum_copy(version, target)?;
+        Ok((binding, copy))
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn save_bound_hwp_sum_copy(
+        &self, version: DocumentVersion, target: CellParagraph,
+        approved_binding: &crate::view_preferences::VerifiedViewSource, approved: &rhwp_wrap::VerifiedHwpSumCopy,
+        path: PathBuf,
+    ) -> Result<SaveReceipt, FileError> {
+        let (_source, binding, copy) = self.stage_bound_hwp_sum_copy(version, target)?;
+        if &binding != approved_binding || &copy != approved { return Err(FileError::ExternalChange); }
+        let _policy = self.current_document(version).map_err(FileError::Document)?
+            .hold_edit_policy().map_err(FileError::Document)?;
+        let mut destination = FileBinding::new_target(path)?;
+        if destination.format() != DocumentFormat::Hwp { return Err(FileError::FormatMismatch); }
+        destination.save(version, copy.bytes())
+    }
+
     fn current_document(&self, version: DocumentVersion) -> Result<&EngineDocument, DocumentError> {
         let doc = self.documents.get(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         if doc.version() != version {

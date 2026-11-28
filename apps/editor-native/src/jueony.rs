@@ -2836,6 +2836,16 @@ impl Jueony {
         })
     }
 
+    /// Creates an isolated, source-bound blank-story review copy when the scoped writer applies.
+    #[doc(hidden)]
+    #[cfg(windows)]
+    pub fn save_blank_story_review_copy(
+        &self, version: DocumentVersion, source: &crate::view_preferences::VerifiedViewSource,
+        section: usize, kind: HeaderFooterKind, path: PathBuf,
+    ) -> Result<bool, FileError> {
+        self.host.save_blank_story_review_copy(version, source, section, kind, path)
+    }
+
     /// Writes to an unoccupied destination and binds the current revision to it after success.
     pub fn save_new_file(&mut self, version: DocumentVersion, path: PathBuf) -> Result<SaveReceipt, FileError> {
         self.host.save_new_file(version, path)

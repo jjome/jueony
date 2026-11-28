@@ -21,6 +21,7 @@ pub(crate) struct HeaderFooterCreationReview {
     page: u32,
     kind: HeaderFooterKind,
     provider: Option<StoryProviderScope>,
+    used_scoped_writer: bool,
 }
 
 struct StoryProviderScope {
@@ -180,7 +181,7 @@ impl Preview {
             Ok(_) => return Err(DocumentError::Unsupported),
             Err(error) => return Err(error),
         }
-        Ok(HeaderFooterCreationReview { owner: self.story_view_owner(), tab, version, caret, page, kind, provider: None })
+        Ok(HeaderFooterCreationReview { owner: self.story_view_owner(), tab, version, caret, page, kind, provider: None, used_scoped_writer: false })
     }
 
     pub(crate) fn prepare_provider_header_footer_creation(
@@ -192,12 +193,29 @@ impl Preview {
         let file = self.editor.verified_view_source(review.version).map_err(|_| AgentEditError::SourceChanged)?;
         review.provider = Some(StoryProviderScope { file, workspace });
         self.check_header_footer_creation(Some(tab), &review).map_err(document_error)?;
-        preflight_document(&self.editor, review.version, self.preferred_format(),
-            |copy, version| copy.create_header_footer(version, review.caret.paragraph.section, kind, HeaderFooterPages::All)
+        let mut used_scoped_writer = false;
+        let section = review.caret.paragraph.section;
+        let preflight_format = self.preferred_format();
+        preflight_document(&self.editor, review.version, preflight_format,
+            |copy, version| copy.create_header_footer(version, section, kind, HeaderFooterPages::All)
                 .map(|receipt| receipt.version).map_err(document_error),
-            |copy, version, path| copy.save_new_file(version, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave),
+            |copy, version, path| {
+                if preflight_format == jueony_editor_native::DocumentFormat::Hwpx && !self.has_unsaved_changes() {
+                    let source = &review.provider.as_ref().expect("provider review has source").file;
+                    used_scoped_writer = self.editor.save_blank_story_review_copy(
+                        review.version, source, section, kind, path.clone(),
+                    ).map_err(|error| match error {
+                        jueony_editor_native::FileError::NotFound | jueony_editor_native::FileError::ExternalChange
+                            => AgentEditError::SourceChanged,
+                        _ => AgentEditError::PreflightSave,
+                    })?;
+                    if used_scoped_writer { return Ok(()); }
+                }
+                copy.save_new_file(version, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave)
+            },
             verify_copy,
         )?;
+        review.used_scoped_writer = used_scoped_writer;
         self.check_header_footer_creation(Some(tab), &review).map_err(document_error)?;
         Ok(review)
     }
@@ -233,6 +251,11 @@ impl Preview {
         &mut self, tab: Option<DocumentTabId>, approved: ApprovedHeaderFooterCreation,
     ) -> Result<(), DocumentError> {
         let ApprovedHeaderFooterCreation(review) = approved;
+        let _source_guard = if review.used_scoped_writer {
+            Some(self.editor.hold_verified_source(review.version).map_err(|_| DocumentError::StaleVersion)?)
+        } else {
+            None
+        };
         self.check_header_footer_creation(tab, &review)?;
         self.create_header_footer((review.version, review.caret.paragraph.section), review.kind)
     }

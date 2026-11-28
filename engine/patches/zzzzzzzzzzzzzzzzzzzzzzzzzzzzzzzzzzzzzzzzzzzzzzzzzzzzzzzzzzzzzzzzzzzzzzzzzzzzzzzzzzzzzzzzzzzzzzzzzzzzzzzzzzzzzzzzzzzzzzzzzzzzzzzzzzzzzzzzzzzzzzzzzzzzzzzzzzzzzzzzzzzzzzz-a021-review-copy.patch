@@ -1,0 +1,589 @@
+diff --git a/src/document_core/commands/a021_scoped_copy.rs b/src/document_core/commands/a021_scoped_copy.rs
+new file mode 100644
+index 0000000..94ee343
+--- /dev/null
++++ b/src/document_core/commands/a021_scoped_copy.rs
+@@ -0,0 +1,234 @@
++use crate::{
++    document_core::{A021BodyRow, DocumentCore},
++    error::HwpError,
++    model::{
++        document::Document,
++        raw_provenance::{a021_source_row_owners, record_digest, section_model_digest},
++    },
++    renderer::render_tree::{HeaderFooterKind, RenderNode, RenderNodeType},
++    serializer::{hwpx, SerializeError},
++};
++
++impl DocumentCore {
++    /// Opens the approved HWPX source in an isolated core;
++    /// callers cannot carry a row permit into normal save or undo history.
++    #[doc(hidden)]
++    pub fn encode_blank_story_review_copy_native(source: &[u8], header: bool) -> Result<Option<Vec<u8>>, HwpError> {
++        let mut core = Self::from_bytes(source)?;
++        let before = core.document.clone();
++        if a021_source_row_owners(&before).as_deref() != Some(&[(1, 0)]) {
++            return Ok(None);
++        }
++        if !matches!(core.source_format, crate::parser::FileFormat::Hwpx) {
++            return Ok(None);
++        }
++        if !before.layout_profile().hwp5_origin_hwpx() {
++            return Ok(None);
++        }
++        if protected_resource_mismatch(&before, &before).is_some() {
++            return Ok(None);
++        }
++        if core.batch_mode || core.pending_pagination_job.is_some() {
++            return Err(unsupported("source", "pending_layout"));
++        }
++        let source_row = before.sections[1].paragraphs[0].serializable_line_segs();
++        let [source_row] = source_row else { return Err(unsupported("source", "row_count")); };
++        let before_layout = body_layout(&core, None, "source_layout")?;
++        let story_kind = if header { HeaderFooterKind::Header } else { HeaderFooterKind::Footer };
++        let control_index = before.sections[1].paragraphs[0].controls.len();
++        let added_story = Some((story_kind, control_index));
++        core.create_header_footer_native(1, header, 0)?;
++        let edited_epoch = core.render_normalization.document_epoch;
++        let edited_revisions = core.render_normalization.section_revisions.clone();
++        let edited_layout = body_layout(&core, added_story, "edited_layout")?;
++        if edited_layout != before_layout {
++            return Err(unsupported("edited_layout", "layout_comparison"));
++        }
++        if let Some(key) = protected_resource_mismatch(&before, &core.document) {
++            return Err(unsupported("edited_resources", key));
++        }
++        if !core.a021_final_hwpx_input_is_valid(&before, 1, header)? {
++            return Err(unsupported("writer_input", "incompatible"));
++        }
++        let live = &core.document;
++        let live_context = live.native_source_synthetic_context_digest();
++        let output = core.hwpx_document_for_export(|export| {
++            if core.render_normalization.document_epoch != edited_epoch
++                || core.render_normalization.section_revisions != edited_revisions
++            {
++                return Err(SerializeError::UnsupportedInput("A021_FINAL_GENERATION".into()));
++            }
++            if let Some(key) = protected_resource_mismatch(live, export) {
++                return Err(SerializeError::UnsupportedInput(format!("A021_FINAL_RESOURCES:{key}")));
++            }
++            if !same_export_body(live, export) {
++                return Err(SerializeError::UnsupportedInput("A021_FINAL_BODY".into()));
++            }
++            if export.native_source_synthetic_context_digest() != live_context {
++                return Err(SerializeError::UnsupportedInput("A021_FINAL_CONTEXT".into()));
++            }
++            let owner = &export.sections[1].paragraphs[0];
++            if owner.serializable_line_segs() != std::slice::from_ref(source_row) {
++                return Err(SerializeError::UnsupportedInput("A021_FINAL_ROW_CHANGED".into()));
++            }
++            let permit = A021BodyRow {
++                document: export,
++                paragraph: owner,
++                row: source_row,
++                context: live_context,
++            };
++            hwpx::serialize_hwpx_with_a021_row(export, permit)
++        })?;
++        if !output.content_loss().is_empty() {
++            return Err(unsupported("serialized", "content_loss"));
++        }
++        let bytes = output.into_bytes();
++        let parsed = crate::parser::hwpx::parse_hwpx(&bytes)
++            .map_err(|_| unsupported("serialized", "raw_parse"))?;
++        if parsed.sections.len() != 2 || parsed.sections[1].paragraphs.len() != 1 {
++            return Err(unsupported("serialized", "body_topology"));
++        }
++        if parsed.sections[1].paragraphs[0].line_segs.as_slice() != std::slice::from_ref(source_row) {
++            return Err(unsupported("serialized", "source_row"));
++        }
++        if body_layout(&Self::from_bytes(&bytes)?, added_story, "reopen_layout")? != before_layout {
++            return Err(unsupported("reopen_layout", "layout_comparison"));
++        }
++        Ok(Some(bytes))
++    }
++}
++
++fn unsupported(phase: &str, key: &str) -> HwpError {
++    HwpError::RenderError(format!("A021_SCOPED_COPY_UNSUPPORTED:{phase}:{key}"))
++}
++
++fn protected_resource_mismatch(old: &Document, new: &Document) -> Option<&'static str> {
++    use crate::model::raw_provenance::doc_info_model_digest;
++
++    macro_rules! first_mismatch {
++        ($(($key:literal, $same:expr)),* $(,)?) => {{
++            $(if !$same { return Some($key); })*
++            None
++        }};
++    }
++    first_mismatch![
++        ("bin_data_payload", old.bin_data_content.is_empty() && new.bin_data_content.is_empty()),
++        ("bin_data_definition", old.doc_info.bin_data_list.is_empty() && new.doc_info.bin_data_list.is_empty()),
++        ("preview", old.preview.is_none() && new.preview.is_none()),
++        ("encrypted", !old.header.encrypted && !new.header.encrypted),
++        ("distribution", !old.header.distribution && !new.header.distribution),
++        ("file_header_raw", old.header.raw_data == new.header.raw_data),
++        ("file_header_fields", (old.header.version.major, old.header.version.minor, old.header.version.build,
++            old.header.version.revision, old.header.flags, old.header.compressed)
++            == (new.header.version.major, new.header.version.minor, new.header.version.build,
++                new.header.version.revision, new.header.flags, new.header.compressed)),
++        ("source_provenance", old.provenance == new.provenance),
++        ("source_variants", old.is_hwp3_variant == new.is_hwp3_variant && old.is_hwpx_variant == new.is_hwpx_variant),
++        ("extra_streams", old.extra_streams == new.extra_streams),
++        ("hwpx_aux_entries", old.hwpx_aux_entries == new.hwpx_aux_entries),
++        ("doc_info_raw", old.doc_info.raw_stream == new.doc_info.raw_stream),
++        ("doc_info_dirty", old.doc_info.raw_stream_dirty == new.doc_info.raw_stream_dirty),
++        ("doc_info_provenance", old.doc_info.raw_provenance == new.doc_info.raw_provenance),
++        ("doc_info_distribution", old.doc_info.distribute_doc_data_removed == new.doc_info.distribute_doc_data_removed),
++        ("doc_info_print", old.doc_info.print_method == new.doc_info.print_method),
++        ("doc_info_model", doc_info_model_digest(&old.doc_info, &old.doc_properties)
++            == doc_info_model_digest(&new.doc_info, &new.doc_properties)),
++    ]
++}
++
++
++fn same_export_body(live: &Document, export: &Document) -> bool {
++    live.sections.len() == export.sections.len()
++        && live.sections.iter().zip(&export.sections).all(|(a, b)| {
++            section_model_digest(a) == section_model_digest(b)
++                && a.raw_stream == b.raw_stream && a.raw_provenance == b.raw_provenance
++                && a.paragraphs.iter().zip(&b.paragraphs).all(|(a, b)| {
++                    a.char_offsets == b.char_offsets && a.hwpx_axis_shift == b.hwpx_axis_shift
++                        && a.source_line_seg_vertical_pos == b.source_line_seg_vertical_pos
++                        && a.stored_text_partition_is_dirty() == b.stored_text_partition_is_dirty()
++                        && a.layout_space_metrics == b.layout_space_metrics
++                        && a.cell_format_vpos_dirty == b.cell_format_vpos_dirty
++                        && a.cell_vpos_reset == b.cell_vpos_reset
++                        && a.numbering_marker == b.numbering_marker
++                        && a.native_source_synthetic_seal == b.native_source_synthetic_seal
++                        && a.native_source_synthetic_context == b.native_source_synthetic_context
++                        && a.completed_native_rows.is_none() && b.completed_native_rows.is_none()
++                })
++        })
++}
++
++// Compare both story bands as part of the physical page. The renderer creates
++// them even without a story declaration. Remove only the verified empty
++// content of the new story from the render clone, retaining its band geometry.
++fn body_layout(
++    core: &DocumentCore,
++    added_story: Option<(HeaderFooterKind, usize)>,
++    phase: &str,
++) -> Result<Vec<[u8; 32]>, HwpError> {
++    fn clean(node: &mut RenderNode, body: bool, page_child: bool) -> Result<(), &'static str> {
++        node.id = 0;
++        let body = body || matches!(node.node_type, RenderNodeType::Body { .. });
++        match &node.node_type {
++            RenderNodeType::Page(_) | RenderNodeType::PageBackground(_) | RenderNodeType::Body { .. } => {}
++            RenderNodeType::Column(_) | RenderNodeType::TextLine(_) if body => {}
++            RenderNodeType::TextRun(run) if body && run.cell_context.is_none()
++                && run.section_index.is_some() && run.para_index == Some(0)
++                && run.char_start.is_some() && run.rotation == 0.0 && !run.is_vertical => {}
++            RenderNodeType::Header | RenderNodeType::Footer
++                if page_child && node.header_footer_source.is_none()
++                    && !node.children.iter().any(|child| child.visible && !child.editor_only) => {}
++            RenderNodeType::Header => return Err("unaccounted_header_node"),
++            RenderNodeType::Footer => return Err("unaccounted_footer_node"),
++            RenderNodeType::Column(_) => return Err("column_outside_body"),
++            RenderNodeType::TextLine(_) => return Err("line_outside_body"),
++            RenderNodeType::TextRun(_) => return Err("run_scope_or_owner"),
++            _ => return Err("unsupported_node_type"),
++        }
++        node.children.retain(|child| child.visible && !child.editor_only);
++        let is_page = matches!(node.node_type, RenderNodeType::Page(_));
++        node.children.iter_mut().try_for_each(|child| clean(child, body, is_page))
++    }
++
++    fn empty_story(node: &RenderNode) -> bool {
++        matches!(node.node_type, RenderNodeType::Header | RenderNodeType::Footer
++            | RenderNodeType::TextLine(_) | RenderNodeType::TextRun(_))
++            && !matches!(&node.node_type, RenderNodeType::TextRun(run) if !run.display_or_text().is_empty())
++            && node.children.iter().filter(|child| child.visible && !child.editor_only).all(empty_story)
++    }
++
++    let pages = core.page_count();
++    if pages != 2 { return Err(unsupported(phase, "page_count")); }
++    let mut proof = Vec::new();
++    let mut seen_owned_story = false;
++    for page in 0..pages {
++        let mut root = core.build_page_render_tree(page)?.root;
++        for node in &mut root.children {
++            let band_kind = match node.node_type {
++                RenderNodeType::Header => HeaderFooterKind::Header,
++                RenderNodeType::Footer => HeaderFooterKind::Footer,
++                _ => continue,
++            };
++            let Some((section, source)) = &node.header_footer_source else { continue; };
++            if page != 1 || *section != 1 {
++                return Err(unsupported(phase, "story_on_unexpected_page"));
++            }
++            if seen_owned_story || source.kind != band_kind || source.outer_para_index != 0
++                || added_story != Some((source.kind, source.outer_control_index))
++            {
++                return Err(unsupported(phase, "story_owner"));
++            }
++            if !empty_story(node) {
++                return Err(unsupported(phase, "story_nonempty_or_unsupported"));
++            }
++            seen_owned_story = true;
++            node.children.clear();
++            node.header_footer_source = None;
++        }
++        clean(&mut root, false, false).map_err(|key| unsupported(phase, key))?;
++        proof.push(record_digest(&root));
++    }
++    if added_story.is_some() && !seen_owned_story {
++        return Err(unsupported(phase, "story_owner_missing"));
++    }
++    Ok(proof)
++}
+diff --git a/src/document_core/commands/document.rs b/src/document_core/commands/document.rs
+index fa365c1..5eda1a9 100644
+--- a/src/document_core/commands/document.rs
++++ b/src/document_core/commands/document.rs
+@@ -2985,6 +2985,127 @@ impl DocumentCore {
+         })
+     }
+ 
++    /// Checks the exact permitted blank-story delta before a scoped row can be bound.
++    fn a021_final_hwpx_input_is_valid(
++        &self,
++        before: &Document,
++        section_index: usize,
++        header: bool,
++    ) -> Result<bool, HwpError> {
++        use crate::model::{
++            control::Control,
++            header_footer::{Footer, Header, HeaderFooterApply},
++            paragraph::Paragraph,
++            raw_provenance::{a021_source_row_owners, doc_info_model_digest, section_model_digest},
++        };
++        use crate::serializer::hwpx::context::SerializeContext;
++
++        if section_index != 1
++            || a021_source_row_owners(before).as_deref() != Some(&[(section_index, 0)])
++            || !matches!(self.source_format, crate::parser::FileFormat::Hwpx)
++        {
++            return Ok(false);
++        }
++        let source = &before.sections[section_index].paragraphs[0];
++        let Some(expected_count) = source.char_count.checked_add(8) else {
++            return Ok(false);
++        };
++        let mut expected = before.clone();
++        let predicted_section = &mut expected.sections[section_index];
++        let predicted = &mut predicted_section.paragraphs[0];
++        let story = if header {
++            Control::Header(Box::new(Header {
++                apply_to: HeaderFooterApply::Both,
++                paragraphs: vec![Paragraph::default()],
++                ..Header::default()
++            }))
++        } else {
++            Control::Footer(Box::new(Footer {
++                apply_to: HeaderFooterApply::Both,
++                paragraphs: vec![Paragraph::default()],
++                ..Footer::default()
++            }))
++        };
++        predicted.controls.push(story);
++        predicted.align_ctrl_data_records();
++        predicted.char_count = expected_count;
++        predicted_section.raw_stream = None;
++
++        // First candidate scope has no BinData definitions or payloads.
++        // Preserve every known auxiliary/opaque resource byte in the fixture.
++        let same_resources = |doc: &Document| {
++            [before, doc].iter().all(|d| {
++                d.bin_data_content.is_empty() && d.doc_info.bin_data_list.is_empty()
++            }) && before.extra_streams == doc.extra_streams
++                && before.hwpx_aux_entries == doc.hwpx_aux_entries
++                && doc_info_model_digest(&before.doc_info, &before.doc_properties)
++                    == doc_info_model_digest(&doc.doc_info, &doc.doc_properties)
++        };
++        let expected_sections = |doc: &Document| {
++            expected.sections.len() == doc.sections.len()
++                && expected.sections.iter().zip(&doc.sections).all(|(a, b)| {
++                    section_model_digest(a) == section_model_digest(b)
++                        && a.raw_stream == b.raw_stream
++                        && a.raw_provenance == b.raw_provenance
++                })
++        };
++        let draft = &self.document;
++        if !expected_sections(draft) {
++            return Ok(false);
++        }
++        let post_context = draft.native_source_synthetic_context_digest();
++        let source_context = before.native_source_synthetic_context_digest();
++
++        // B115 copied the file row, not an optional live vpos snapshot. The
++        // old local seal covers all LINE_SEG fields, including vertical_pos.
++        let donor_rows = source.serializable_line_segs();
++        let source_vpos = donor_rows.len() == 1
++            && source.owns_native_source_synthetic_rows(source_context)
++            && source.source_line_seg_vertical_pos.as_ref().is_none_or(|saved|
++                saved.iter().copied().eq(donor_rows.iter().map(|r| r.vertical_pos)));
++        let draft_para = &draft.sections[section_index].paragraphs[0];
++        let rows_and_offsets_equal = |para: &Paragraph| {
++            donor_rows == para.serializable_line_segs()
++                && source.char_offsets == para.char_offsets
++                && source.hwpx_axis_shift == para.hwpx_axis_shift
++                && source.source_line_seg_vertical_pos == para.source_line_seg_vertical_pos
++                && !para.stored_text_partition_is_dirty()
++        };
++        let standard = self.current_standard_rows_for_export();
++        let frame = if standard.is_none() {
++            self.current_frame_rows_for_export_document(draft)?
++        } else {
++            None
++        };
++        let caption = if standard.is_none() && frame.is_none() {
++            self.current_caption_rows_for_export157()?
++        } else {
++            None
++        };
++        self.hwpx_document_for_export(|export| {
++            if !expected_sections(export) {
++                return Ok(false);
++            }
++            let ctx = SerializeContext::collect_from_document(export);
++            let target = &export.sections[section_index].paragraphs[0];
++            let mut inverse = export.clone();
++            let inverse_host = &mut inverse.sections[section_index].paragraphs[0];
++            inverse_host.controls.pop();
++            inverse_host.ctrl_data_records.truncate(source.ctrl_data_records.len());
++            inverse_host.char_count = source.char_count;
++            let inverse_context = inverse.native_source_synthetic_context_digest();
++            let inverse_authorized = a021_source_row_owners(&inverse).as_deref()
++                == Some(&[(section_index, 0)]);
++            Ok(source_vpos && rows_and_offsets_equal(draft_para) && rows_and_offsets_equal(target)
++                && same_resources(draft) && same_resources(export)
++                && ctx.line_segs_on_paragraph_axis && ctx.preserve_native_source_synthetic_rows
++                && ctx.native_source_synthetic_context == Some(post_context)
++                && inverse_context == source_context && inverse_authorized
++                && standard.is_none() && frame.is_none() && caption.is_none()
++                && !target.exports_completed_native_rows())
++        })
++    }
++
+     pub(crate) fn hwpx_document_for_export<T>(
+         &self,
+         serialize: impl FnOnce(
+@@ -5051,3 +5172,6 @@ mod visible_float_gap99_tests {
+   }
+  }
+ }
++
++#[path = "a021_scoped_copy.rs"]
++mod a021_scoped_copy;
+diff --git a/src/document_core/mod.rs b/src/document_core/mod.rs
+index b19f756..53f2338 100644
+--- a/src/document_core/mod.rs
++++ b/src/document_core/mod.rs
+@@ -15,6 +15,27 @@ mod native_computed_rows;
+ mod font_environment;
+ pub use canvas_metric_requests::{CanvasMetricBatch, CanvasMetricReply, CanvasMetricRequest};
+ mod commands;
++
++/// One-call provenance witness, minted only inside document_core.
++pub(crate) struct A021BodyRow<'a> {
++    document: &'a crate::model::document::Document,
++    paragraph: &'a crate::model::paragraph::Paragraph,
++    row: &'a crate::model::paragraph::LineSeg,
++    context: [u8; 32],
++}
++
++impl A021BodyRow<'_> {
++    pub(crate) fn bind(
++        self,
++        document: &crate::model::document::Document,
++        context: Option<[u8; 32]>,
++    ) -> Option<(usize, crate::model::paragraph::LineSeg)> {
++        if !std::ptr::eq(self.document, document) || context != Some(self.context) {
++            return None;
++        }
++        Some((self.paragraph as *const _ as usize, self.row.clone()))
++    }
++}
+ pub(crate) use commands::CellEndnoteStyleTarget;
+ pub use commands::paragraph_block::{
+     FillTemplateRequest, FillTemplateResult, ImportParagraphBlockLimits,
+diff --git a/src/model/raw_provenance.rs b/src/model/raw_provenance.rs
+index da6e542..315622f 100644
+--- a/src/model/raw_provenance.rs
++++ b/src/model/raw_provenance.rs
+@@ -598,6 +598,38 @@ mod tests {
+     }
+ }
+ 
++/// Enumerate original native-row owners for the scoped two-section story copy. Reject any
++/// topology that could hide an uncounted nested source owner.
++pub(crate) fn a021_source_row_owners(
++    doc: &crate::model::document::Document,
++) -> Option<Vec<(usize, usize)>> {
++    use crate::model::control::Control;
++    let context = crate::serializer::hwpx::context::SerializeContext::collect_from_document(doc);
++    let owner = context.native_source_synthetic_context?;
++    if !context.preserve_native_source_synthetic_rows || doc.sections.len() != 2 {
++        return None;
++    }
++    let mut approved = Vec::new();
++    for (section, body) in doc.sections.iter().enumerate() {
++        if !body.section_def.master_pages.is_empty() || body.paragraphs.len() != 1 {
++            return None;
++        }
++        for (paragraph, para) in body.paragraphs.iter().enumerate() {
++            if para.controls.iter().any(|control| match control {
++                Control::ColumnDef(_) => false,
++                Control::SectionDef(def) => !def.master_pages.is_empty(),
++                _ => true,
++            }) {
++                return None;
++            }
++            if para.owns_native_source_synthetic_rows(owner) {
++                approved.push((section, paragraph));
++            }
++        }
++    }
++    Some(approved)
++}
++
+ #[cfg(test)]
+ mod native_synthetic_source_owner_tests {
+     use crate::model::{document::{Document, Section}, paragraph::{Paragraph, LineSeg}, style::CharShape};
+diff --git a/src/serializer/hwpx/context.rs b/src/serializer/hwpx/context.rs
+index 50ca6f7..e6c8cbb 100644
+--- a/src/serializer/hwpx/context.rs
++++ b/src/serializer/hwpx/context.rs
+@@ -169,6 +169,7 @@ pub struct SerializeContext {
+     /// Only non-HWP3 native lineage may persist authenticated bit31 source rows.
+     pub preserve_native_source_synthetic_rows: bool,
+     pub native_source_synthetic_context: Option<[u8; 32]>,
++    pub(super) a021_body_row: Option<(usize, crate::model::paragraph::LineSeg)>,
+     /// 이번 HWPX 산출물에서 발생한 사용자 내용 손실 (#4430).
+     ///
+     /// ID 풀과 마찬가지로 한 번의 직렬화 생명주기에만 속하며, 완료 시 바이트와 함께
+@@ -186,6 +187,7 @@ impl Default for SerializeContext {
+             line_segs_on_paragraph_axis: false,
+             preserve_native_source_synthetic_rows: false,
+             native_source_synthetic_context: None,
++            a021_body_row: None,
+             para_shape_ids: IdPool::default(),
+             border_fill_ids: IdPool::default(),
+             tab_pr_ids: IdPool::default(),
+diff --git a/src/serializer/hwpx/mod.rs b/src/serializer/hwpx/mod.rs
+index ea20223..a710039 100644
+--- a/src/serializer/hwpx/mod.rs
++++ b/src/serializer/hwpx/mod.rs
+@@ -61,7 +61,15 @@ pub(crate) fn serialize_hwpx_with_current_rows(doc:&Document,projection:Option<&
+     serialize_hwpx_with_projection(doc,RowProjection::Legacy(projection))
+ }
+ 
++pub(crate) fn serialize_hwpx_with_a021_row(
++    doc: &Document,
++    row: crate::document_core::A021BodyRow<'_>,
++) -> Result<SerializedDocument, SerializeError> {
++    serialize_hwpx_with_projection(doc, RowProjection::A021(row))
++}
++
+ enum RowProjection<'plan,'doc>{
++    A021(crate::document_core::A021BodyRow<'doc>),
+     Legacy(Option<&'plan standard_rows::CurrentStandardRowsProjection>),
+     Current(&'plan current_frame_rows::CurrentFrameRowsProjection<'doc>),
+     Caption157(&'plan current_caption_rows157::CurrentCaptionRowsProjection157<'doc>),
+@@ -92,6 +100,14 @@ fn serialize_hwpx_with_projection(doc:&Document,projection:RowProjection<'_,'_>)
+     // 1-pass: ID 풀 구성
+     let mut ctx = SerializeContext::collect_from_document(doc);
+     ctx.current_standard_rows=match projection{
++        RowProjection::A021(row) => {
++            if !ctx.preserve_native_source_synthetic_rows || !ctx.line_segs_on_paragraph_axis {
++                return Err(SerializeError::UnsupportedInput("A021_SOURCE_AXIS".into()));
++            }
++            ctx.a021_body_row = Some(row.bind(doc, ctx.native_source_synthetic_context)
++                .ok_or_else(|| SerializeError::UnsupportedInput("A021_FINAL_OWNER".into()))?);
++            Default::default()
++        }
+         RowProjection::Legacy(projection)=>projection.and_then(|p|p.bind_for_export(doc)).unwrap_or_default(),
+         RowProjection::Caption157(projection)=>{ctx.current_caption_rows157=projection.bind_for_export(doc)
+             .ok_or_else(||SerializeError::UnsupportedInput("CURRENT_CAPTION_EXPORT_INPUT_CHANGED".into()))?;Default::default()},
+@@ -132,6 +148,10 @@ fn serialize_hwpx_with_projection(doc:&Document,projection:RowProjection<'_,'_>)
+         z.write_deflated(&section_hrefs[i], &xml)?;
+     }
+ 
++    if ctx.a021_body_row.is_some() {
++        return Err(SerializeError::UnsupportedInput("A021_ROW_NOT_CONSUMED".into()));
++    }
++
+     if let Some(bytes)=crate::model::native_computed_rows::encode(doc,&header_xml,&computed_section_hashes) {
+         z.write_deflated(crate::model::native_computed_rows::PATH,&bytes)?;
+     } else if doc.sections.iter().any(|s|s.paragraphs.iter().any(|p|p.exports_completed_native_rows())) {
+diff --git a/src/serializer/hwpx/section.rs b/src/serializer/hwpx/section.rs
+index 29838f5..21a3abb 100644
+--- a/src/serializer/hwpx/section.rs
++++ b/src/serializer/hwpx/section.rs
+@@ -541,7 +541,15 @@ pub fn write_section(
+     // XML 방출만 1회 억제한다(슬롯 위치는 보존). 렌더 직후 reset 하여 추가 문단 누설 방지.
+     ctx.body_coldef_template_pending = true;
+     let (first_runs, first_linesegs, first_advance) = match first_para {
+-        Some(p) => render_paragraph_parts(p, vert_cursor, ctx),
++        Some(p) => {
++            // Only this call renders the first direct paragraph of the
++            // authenticated section. The column template flag has its own
++            // consume-once lifetime and can be cleared inside render_runs.
++            let scoped_first_body = ctx.a021_body_row.is_some()
++                && index == 1
++                && doc.sections.get(index).is_some_and(|expected| std::ptr::eq(section, expected));
++            render_paragraph_parts_with_body_slot(p, vert_cursor, ctx, scoped_first_body)
++        }
+         // 문단이 없는 섹션(비파싱 IR) — linesegarray 방출 생략 (#1380)
+         None => (String::new(), String::new(), vert_cursor),
+     };
+@@ -778,6 +786,15 @@ pub(crate) fn render_paragraph_parts(
+     para: &Paragraph,
+     vert_start: u32,
+     ctx: &mut SerializeContext,
++) -> (String, String, u32) {
++    render_paragraph_parts_with_body_slot(para, vert_start, ctx, false)
++}
++
++fn render_paragraph_parts_with_body_slot(
++    para: &Paragraph,
++    vert_start: u32,
++    ctx: &mut SerializeContext,
++    scoped_first_body: bool,
+ ) -> (String, String, u32) {
+     if ctx.sub_list_depth == 0 && !ctx.body_coldef_template_pending {
+         if let Some(Control::SectionDef(definition)) = para.controls.iter()
+@@ -949,8 +966,22 @@ pub(crate) fn render_paragraph_parts(
+     let authored_native_synthetic = ctx.preserve_native_source_synthetic_rows
+         && ctx.native_source_synthetic_context
+             .is_some_and(|context| para.owns_native_source_synthetic_rows(context));
++    // The scoped copy can use only the exact authorized row selected by the
++    // normal position/dirty/tab pipeline. A mismatch leaves the permit unused.
++    let scoped_source_vpos = ctx.a021_body_row.as_ref().and_then(|(owner, row)| {
++        (*owner == para as *const Paragraph as usize
++            && scoped_first_body && ctx.sub_list_depth == 0
++            && all_synthetic && position_axis_intact
++            && !fresh_projection && !para.exports_completed_native_rows()
++            && axis_line_segs == std::slice::from_ref(row))
++            .then_some(row.vertical_pos)
++    });
++    if scoped_source_vpos.is_some() {
++        ctx.a021_body_row = None;
++    }
+     if !axis_line_segs.is_empty() && position_axis_intact
+-        && (!all_synthetic || authored_native_synthetic || para.exports_completed_native_rows() || fresh_projection) {
++        && (!all_synthetic || authored_native_synthetic || para.exports_completed_native_rows() || fresh_projection
++            || scoped_source_vpos.is_some()) {
+         // IR 기반 출력 — 원본 lineseg 값 보존 (#177)
+         //
+         // [#5847] reflow 의 구역 단위 vpos 재계산이 원본 캐시 보유 문단의
+@@ -965,6 +996,7 @@ pub(crate) fn render_paragraph_parts(
+             .as_deref()
+             .filter(|v| v.len() == para.line_segs.len())
+             .map(|v| &v[..axis_line_segs.len()])));
++        let source_vpos = scoped_source_vpos.as_ref().map(std::slice::from_ref).or(source_vpos);
+         let linesegs = format!(
+             "{}{}{}",
+             LINESEG_SLOT_OPEN,

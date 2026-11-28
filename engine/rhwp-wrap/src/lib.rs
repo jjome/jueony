@@ -1381,6 +1381,16 @@ pub fn open_document(bytes: &[u8]) -> Result<Document, OpenDocumentError> {
     Ok(Document { inner })
 }
 
+/// Creates a detached HWPX review copy with one blank direct story in its second section.
+/// Returns None when the source lies outside the scoped native writer's input contract.
+#[doc(hidden)]
+pub fn encode_blank_story_review_copy(
+    source: &[u8], kind: HeaderFooterKind,
+) -> Result<Option<Vec<u8>>, EncodeDocumentError> {
+    ::rhwp::DocumentCore::encode_blank_story_review_copy_native(source, kind == HeaderFooterKind::Header)
+        .map_err(|_| EncodeDocumentError::SerializationFailed)
+}
+
 /// Reopens password-protected HWPX bytes for verification without producing an editable document.
 pub fn verify_password_protected_hwpx(bytes: &[u8], password: &[u8]) -> Result<(), OpenDocumentError> {
     verify_password_protected_copy(bytes, DocumentFormat::Hwpx, password)

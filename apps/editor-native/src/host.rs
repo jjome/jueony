@@ -2553,6 +2553,43 @@ impl Host {
         Ok((receipt, result))
     }
 
+    /// Writes an isolated A021 review copy without rebinding the source document.
+    #[cfg(windows)]
+    pub(crate) fn save_blank_story_review_copy(
+        &self, version: DocumentVersion, source: &crate::view_preferences::VerifiedViewSource,
+        section: usize, kind: HeaderFooterKind, path: PathBuf,
+    ) -> Result<bool, FileError> {
+        self.current_document(version).map_err(FileError::Document)?;
+        if version.revision != 0 || section != 1 {
+            return Ok(false);
+        }
+        let file = self.files.get(&version.document).ok_or(FileError::NoFileBinding)?;
+        if file.format() != DocumentFormat::Hwpx {
+            return Ok(false);
+        }
+
+        let _source_guard = file.hold_verified_source()?;
+        if &file.verified_streaming_view_source()? != source {
+            return Err(FileError::ExternalChange);
+        }
+        let (_, original) = file.verified_history_source(version).map_err(|_| FileError::ReadFailed)?;
+        let kind = match kind {
+            HeaderFooterKind::Header => rhwp_wrap::HeaderFooterKind::Header,
+            HeaderFooterKind::Footer => rhwp_wrap::HeaderFooterKind::Footer,
+        };
+        let Some(bytes) = rhwp_wrap::encode_blank_story_review_copy(&original, kind)
+            .map_err(|_| FileError::Document(DocumentError::EngineFailure))?
+        else {
+            return Ok(false);
+        };
+        let mut target = FileBinding::new_target(path)?;
+        if target.format() != DocumentFormat::Hwpx {
+            return Err(FileError::FormatMismatch);
+        }
+        target.save(version, &bytes)?;
+        Ok(true)
+    }
+
     pub(crate) fn save_new_file(&mut self, version: DocumentVersion, path: PathBuf) -> Result<SaveReceipt, FileError> {
         let document = self.current_document(version).map_err(FileError::Document)?;
         let mut target = FileBinding::new_target(path)?;

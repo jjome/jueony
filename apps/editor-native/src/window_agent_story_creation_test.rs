@@ -185,7 +185,11 @@ fn await_story_provider(state: &WindowState, owner: HWND, command: MenuCommand, 
         }.map_err(|error| error.to_string())
     });
     with_review_driver(owner, ProviderId::OpenAiResponses, Some(model), None, None, || {
-        menu(owner, command);
+        match command {
+            MenuCommand::ModelCreateHeader => run_unpublished_story_creation(state, owner, HeaderFooterKind::Header),
+            MenuCommand::ModelCreateFooter => run_unpublished_story_creation(state, owner, HeaderFooterKind::Footer),
+            _ => menu(owner, command),
+        }
         eprintln!(
             "story provider: tool={tool} tab={} tsf_ready={tsf_ready} protection={protection:?} workspace={workspace_available} prepared={prepared:?} worker={} notice={:?}",
             tab.is_some(), state.model_session.has_request(), state.preview.borrow().notice(),
@@ -202,6 +206,12 @@ fn await_story_provider(state: &WindowState, owner: HWND, command: MenuCommand, 
     state.model_session.test_worker().unwrap().id
 }
 
+fn run_unpublished_story_creation(state: &WindowState, owner: HWND, kind: HeaderFooterKind) {
+    // A021 provider IDs are intentionally absent from the real menu. Enter the
+    // same command handler without depending on WM_COMMAND to resolve those IDs.
+    state.run_model_command(owner, ModelCommand::HeaderFooterCreation(kind), Some(ProviderId::OpenAiResponses));
+}
+
 #[test]
 fn a021_regular_ai_menu_reviews_local_story_creation() {
     window_tabs_test::on_worker_desktop("a021_regular_ai_menu_reviews_local_story_creation", || exercise_creation(false));
@@ -211,6 +221,62 @@ fn a021_regular_ai_menu_reviews_local_story_creation() {
 #[test]
 fn native_openai_a021_creates_empty_header_or_footer_both_formats() {
     window_tabs_test::on_worker_desktop("native_openai_a021_creates_empty_header_or_footer_both_formats", || exercise_creation(true));
+}
+
+#[test]
+fn a021_scoped_review_copy_preserves_bound_file_and_rejects_stale_or_outside_scope() {
+    use rhwp_wrap::{BodyParagraph, DocumentEdit, NewDocument};
+    let source = BodyParagraph { section: 0, paragraph: 0 };
+    let mut seed = rhwp_wrap::new_document(NewDocument::default()).unwrap();
+    seed.apply(DocumentEdit::ReplaceText {
+        range: rhwp_wrap::TextRange { paragraph: source, bytes: 0..0 }, replacement: "FirstSecond",
+    }).unwrap();
+    seed.insert_section_break(rhwp_wrap::TextPosition { paragraph: source, byte: 5 }).unwrap();
+    let bytes = seed.encode(rhwp_wrap::DocumentFormat::Hwpx).unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    let path = scratch.path().join("a021-source.hwpx");
+    std::fs::write(&path, &bytes).unwrap();
+
+    let mut editor = jueony_editor_native::open();
+    let version = editor.open_file(path.clone()).unwrap();
+    let verified = editor.verified_view_source(version).unwrap();
+    let target = scratch.path().join("a021-review.hwpx");
+    assert_eq!(editor.save_blank_story_review_copy(version, &verified, 0, HeaderFooterKind::Header, target.clone()), Ok(false));
+    assert!(!target.exists());
+    assert_eq!(editor.save_blank_story_review_copy(version, &verified, 1, HeaderFooterKind::Header, target.clone()), Ok(true));
+    assert_eq!(editor.verified_view_source(version).unwrap(), verified);
+    assert_eq!(editor.direct_page_header_footer(version, 1, HeaderFooterKind::Header), Ok(None));
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+
+    let mut copy = jueony_editor_native::open();
+    let saved = copy.open_file(target).unwrap();
+    let address = copy.direct_page_header_footer(saved, 1, HeaderFooterKind::Header).unwrap().unwrap();
+    assert_eq!(address.anchor.section, 1);
+    assert_eq!(copy.header_footer_text(saved, address), Ok(""));
+    crate::agent_review::verify_copy(&editor, version, &copy, saved).unwrap();
+
+    let rejected = scratch.path().join("a021-rejected.hwpx");
+    let mut changed = bytes.clone();
+    *changed.last_mut().unwrap() ^= 1;
+    std::fs::write(&path, &changed).unwrap();
+    assert!(editor.save_blank_story_review_copy(version, &verified, 1, HeaderFooterKind::Header, rejected.clone()).is_err());
+    assert!(!rejected.exists());
+    std::fs::write(&path, &bytes).unwrap();
+    let moved = scratch.path().join("a021-old.hwpx");
+    std::fs::rename(&path, &moved).unwrap();
+    std::fs::copy(&moved, &path).unwrap();
+    assert!(editor.save_blank_story_review_copy(version, &verified, 1, HeaderFooterKind::Header, rejected.clone()).is_err());
+    assert!(!rejected.exists());
+
+    seed.insert_section_break(rhwp_wrap::TextPosition {
+        paragraph: BodyParagraph { section: 1, paragraph: 0 }, byte: 3,
+    }).unwrap();
+    let outside = scratch.path().join("a021-three-sections.hwpx");
+    std::fs::write(&outside, seed.encode(rhwp_wrap::DocumentFormat::Hwpx).unwrap()).unwrap();
+    let outside_version = editor.open_file(outside).unwrap();
+    let outside_source = editor.verified_view_source(outside_version).unwrap();
+    assert_eq!(editor.save_blank_story_review_copy(outside_version, &outside_source, 1, HeaderFooterKind::Header, rejected.clone()), Ok(false));
+    assert!(!rejected.exists());
 }
 
 fn exercise_creation(provider: bool) {
@@ -255,7 +321,12 @@ fn exercise_creation(provider: bool) {
                     state.sync_active_tsf(&mut preview);
                 }
                 let (before, _) = state.preview.borrow().body_insertion().unwrap();
-                for case in ["cancel", "stale", "apply"] {
+                let cases: &[_] = if provider && format == rhwp_wrap::DocumentFormat::Hwpx {
+                    &["cancel", "stale", "file-replaced", "hash-changed", "apply"]
+                } else {
+                    &["cancel", "stale", "apply"]
+                };
+                for &case in cases {
                     #[cfg(feature = "model-loopback-tests")]
                     let worker = provider.then(|| await_story_provider(state, owner, command, case,
                         "create_empty_header_footer", "로컬에서 확인한 빈 머리말 또는 꼬리말 만들기를 제안하세요."));
@@ -279,7 +350,26 @@ fn exercise_creation(provider: bool) {
                     let has_apply = unsafe { PeekMessageW(&mut queued, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
                     assert_eq!(has_apply, case != "cancel");
                     if case == "stale" { state.navigate_document_page(owner, PageDirection::Previous); }
-                    if has_apply { unsafe { DispatchMessageW(&queued); } }
+                    if case == "file-replaced" {
+                        let displaced = path.with_extension("hwpx.displaced");
+                        std::fs::rename(&path, &displaced).unwrap();
+                        std::fs::copy(&displaced, &path).unwrap();
+                        assert!(has_apply);
+                        unsafe { DispatchMessageW(&queued); }
+                        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                        std::fs::remove_file(&path).unwrap();
+                        std::fs::rename(displaced, &path).unwrap();
+                    } else if case == "hash-changed" {
+                        let mut changed = bytes.clone();
+                        *changed.last_mut().unwrap() ^= 1;
+                        std::fs::write(&path, &changed).unwrap();
+                        assert!(has_apply);
+                        unsafe { DispatchMessageW(&queued); }
+                        assert_eq!(std::fs::read(&path).unwrap(), changed);
+                        std::fs::write(&path, &bytes).unwrap();
+                    } else if has_apply {
+                        unsafe { DispatchMessageW(&queued); }
+                    }
                     if case == "stale" { state.navigate_document_page(owner, PageDirection::Next); }
                     let (version, caret) = state.preview.borrow().body_insertion().unwrap();
                     assert_eq!(version.revision, before.revision + u64::from(case == "apply"));
@@ -340,8 +430,8 @@ fn exercise_creation(provider: bool) {
                     assert_eq!(preview.body_insertion().unwrap().1, at);
                     preview.document_version()
                 };
-                for command in [MenuCommand::ModelCreateHeader, MenuCommand::ModelCreateFooter] {
-                    menu(owner, command);
+                for kind in [HeaderFooterKind::Header, HeaderFooterKind::Footer] {
+                    run_unpublished_story_creation(state, owner, kind);
                     assert!(!state.model_session.has_request() && !state.model_session.has_review());
                     assert!(state.preview.borrow().is_current_version(version));
                 }

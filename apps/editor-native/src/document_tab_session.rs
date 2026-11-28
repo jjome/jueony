@@ -151,11 +151,12 @@ impl DocumentTabSession {
         dirty
     }
 
-    pub(super) fn poll_parked_recovery(&mut self, now: Instant) {
+    pub(super) fn poll_parked_recovery(&mut self, now: Instant, enabled: bool) {
         for (_, tab) in &mut self.parked {
             if let Some(recovery) = tab.recovery.as_mut() {
                 let preview = &mut tab.preview;
-                let state = recovery.poll(now, preview.dirty_version(), |version| preview.recovery_snapshot(version));
+                let dirty = enabled.then(|| preview.dirty_version()).flatten();
+                let state = recovery.poll(now, dirty, |version| preview.recovery_snapshot(version));
                 if state == RecoveryUpdate::Failed {
                     preview.show_notice(RECOVERY_FAILED);
                 }

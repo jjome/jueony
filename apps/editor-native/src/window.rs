@@ -284,6 +284,7 @@ enum FileCommand {
     PrintOrdered(NUpMode),
     PrintPreview,
     Recover,
+    AutoRecoverySettings,
     ChatHistory,
     MacroReplace,
     CompareBody,
@@ -574,6 +575,7 @@ struct WindowState {
     recent_paths: RefCell<Vec<PathBuf>>,
     print_job: RefCell<Option<JoinHandle<std::result::Result<QueuedPrintJob, PrintWorkflowError>>>>,
     recovery: RefCell<Option<AutoRecovery>>,
+    auto_recovery_enabled: Cell<bool>,
     model_preferences: RefCell<Vec<ModelPreferences>>,
     last_provider: Cell<ProviderId>,
     model_session: ModelSession,
@@ -666,7 +668,7 @@ fn independent_section_selection_menu(command: MenuCommand) -> bool {
         New | Open | NewTab | OpenInNewTab | CloseTab | Close | Save | SaveAs | SavePasswordCopy
         | ExportPdf | Print | PrintOrdered | PrintTwoUp | PrintFourUp | PrintPreview
         | Find | PreviousPage | NextPage | FitPage | FitWidth | ActualSize | SetZoomPercent
-        | SaveStartupView | ExportStartupView | ImportStartupView | DocumentFocusView
+        | SaveStartupView | ExportStartupView | ImportStartupView | DocumentFocusView | AutoRecoverySettings
         | Workspaces | WorkspaceChat | WorkspaceNavigationPane | WorkspaceChatPane
         | FindBodyBookmark | PreviousBodyBookmark | NextBodyBookmark | BackBodyBookmark | ForwardBodyBookmark
         | FindBodyMemo | PreviousBodyMemo | NextBodyMemo | PreviousFootnote | NextFootnote
@@ -794,6 +796,7 @@ impl Window {
             recent_paths: RefCell::new(Vec::new()),
             print_job: RefCell::new(None),
             recovery: RefCell::new(None),
+            auto_recovery_enabled: Cell::new(true),
             model_preferences: RefCell::new(Vec::new()),
             last_provider: Cell::new(ProviderId::OpenAiResponses),
             model_session: ModelSession::default(),
@@ -1210,6 +1213,7 @@ impl WindowState {
             MenuCommand::PrintFourUp => self.run_file_command(hwnd, FileCommand::PrintOrdered(NUpMode::Four)),
             MenuCommand::PrintPreview => self.run_file_command(hwnd, FileCommand::PrintPreview),
             MenuCommand::Recover => self.run_file_command(hwnd, FileCommand::Recover),
+            MenuCommand::AutoRecoverySettings => self.run_file_command(hwnd, FileCommand::AutoRecoverySettings),
             MenuCommand::AuditCells => self.show_cell_audit(hwnd),
             MenuCommand::CompareBody => self.run_file_command(hwnd, FileCommand::CompareBody),
             MenuCommand::Close => self.run_file_command(hwnd, FileCommand::Close),
@@ -3992,20 +3996,26 @@ impl WindowState {
 
     fn start_recovery_timer(&self, hwnd: HWND, profile: ProfileDirectory) {
         if unsafe { SetTimer(Some(hwnd), RECOVERY_TIMER, 1000, None) } != 0 {
+            self.load_auto_recovery_settings(hwnd, &profile);
             self.recovery.replace(Some(AutoRecovery::new(profile)));
         }
     }
 
     fn poll_auto_recovery(&self, hwnd: HWND) {
+        self.poll_auto_recovery_at(hwnd, Instant::now());
+    }
+
+    fn poll_auto_recovery_at(&self, hwnd: HWND, now: Instant) {
         if self.file_prompt.get() || self.tsf_is_composing() {
             return;
         }
-        let now = Instant::now();
         self.poll_background_tabs(now);
+        let enabled = self.auto_recovery_enabled.get();
         let Ok(mut recovery) = self.recovery.try_borrow_mut() else { return };
         let Some(recovery) = recovery.as_mut() else { return };
         let Ok(mut preview) = self.preview.try_borrow_mut() else { return };
-        let state = recovery.poll(now, preview.dirty_version(), |version| {
+        let dirty = enabled.then(|| preview.dirty_version()).flatten();
+        let state = recovery.poll(now, dirty, |version| {
             preview.recovery_snapshot(version)
         });
         match state {
@@ -5625,6 +5635,7 @@ impl WindowState {
             FileCommand::PrintOrdered(mode) => self.print_document(hwnd, mode, true),
             FileCommand::PrintPreview => self.preview_print(hwnd),
             FileCommand::Recover => self.manage_recovery(hwnd),
+            FileCommand::AutoRecoverySettings => self.change_auto_recovery_settings(hwnd),
             FileCommand::CompareBody => self.compare_document(hwnd),
             FileCommand::ChatHistory => self.open_chat_history(hwnd),
             FileCommand::MacroReplace => self.run_body_macro(hwnd),
@@ -9903,6 +9914,8 @@ mod tests {
 
 #[path = "window_page_number_position.rs"]
 mod window_page_number_position;
+#[path = "window_recovery_preferences.rs"]
+mod window_recovery_preferences;
 
 #[path = "window_line_numbers.rs"]
 mod window_line_numbers;

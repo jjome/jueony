@@ -210,7 +210,27 @@ fn native_openai_n007_insert_two_page_first_body_xml() {
     });
 }
 
+#[test]
+#[ignore = "requires generated N007 continuation-span fixtures and an isolated desktop"]
+fn native_openai_n007_insert_two_page_first_body_with_span_binary() {
+    window_tabs_test::on_ignored_worker_desktop("native_openai_n007_insert_two_page_first_body_with_span_binary", || {
+        run_row_menu_case_with_fixture(Some(DocumentFormat::Hwp), false, false, false, false, false, true, true);
+    });
+}
+
+#[test]
+#[ignore = "requires generated N007 continuation-span fixtures and an isolated desktop"]
+fn native_openai_n007_insert_two_page_first_body_with_span_xml() {
+    window_tabs_test::on_ignored_worker_desktop("native_openai_n007_insert_two_page_first_body_with_span_xml", || {
+        run_row_menu_case_with_fixture(Some(DocumentFormat::Hwpx), false, false, false, false, false, true, true);
+    });
+}
+
 fn run_row_menu_case_with_title_fixture(repeated_format: Option<DocumentFormat>, deleting: bool, vertical: bool, first_title: bool, at_end_of_titles: bool, three_titles: bool, two_pages: bool) {
+    run_row_menu_case_with_fixture(repeated_format, deleting, vertical, first_title, at_end_of_titles, three_titles, two_pages, false);
+}
+
+fn run_row_menu_case_with_fixture(repeated_format: Option<DocumentFormat>, deleting: bool, vertical: bool, first_title: bool, at_end_of_titles: bool, three_titles: bool, two_pages: bool, continuation_span: bool) {
     let last_title = at_end_of_titles && deleting;
     let append_title = at_end_of_titles && !deleting;
     let two_page_insert = two_pages && append_title;
@@ -414,6 +434,11 @@ fn run_row_menu_case_with_title_fixture(repeated_format: Option<DocumentFormat>,
                 "stale-across-boundary", "tab", "decline", "apply"]
                 .into_iter().map(|case| (case, format, ext)).collect();
         }
+        if continuation_span {
+            cases = ["wrong-boundary", "later-body", "protected-insert", "crossing-span", "coordinates",
+                "stale-across-boundary", "workspace-switch", "decline", "apply"]
+                .into_iter().map(|case| (case, format, ext)).collect();
+        }
     }
     for (case, format, ext) in cases {
         let two_spans = case == "apply-two-heading-spans";
@@ -421,7 +446,11 @@ fn run_row_menu_case_with_title_fixture(repeated_format: Option<DocumentFormat>,
         let heading_span = case == "apply-heading-span" || two_spans;
         let selected_row = if two_page_insert { 1 } else if three_titles { 2 } else if expanded { 3 } else { selected_row };
         let grid_protected = matches!(case, "protected-cell" | "locked-table");
-        let original = if two_page_insert || two_page_body_insert {
+        let original = if continuation_span {
+            let directory = std::path::PathBuf::from(std::env::var_os("JUEONY_N007_TWO_PAGE_BODY_SPAN_FIXTURES").unwrap());
+            let fixture = if matches!(case, "protected-insert" | "crossing-span") { case } else { "insert" };
+            std::fs::read(directory.join(format!("{fixture}.{ext}"))).unwrap()
+        } else if two_page_insert || two_page_body_insert {
             let fixture_env = if two_page_body_insert { "JUEONY_N007_TWO_PAGE_FIRST_BODY_INSERT_FIXTURES" }
                 else { "JUEONY_N007_TWO_PAGE_INSERT_FIXTURES" };
             let directory = std::path::PathBuf::from(std::env::var_os(fixture_env).unwrap());
@@ -535,9 +564,16 @@ fn run_row_menu_case_with_title_fixture(repeated_format: Option<DocumentFormat>,
             "first-body" if three_titles => 3, "first-body" => 2,
             "continuation" if two_page_insert || two_page_body_insert => 10, "continuation" => 11,
             "later-body" if reverse => 2, "later-body" => 3, _ => selected_row };
+        let mut expected_page = u32::from(case == "continuation");
+        if continuation_span && case == "later-body" {
+            let source = editor.open_document(&original).unwrap();
+            let plan = editor.page_layout(source, 0..2).unwrap();
+            expected_page = plan.pages.iter().find(|page| page.table_cells.iter()
+                .any(|cell| cell.row == row && cell.column == 0)).unwrap().index;
+            if expected_page == 1 { menu(owner, MenuCommand::NextPage); }
+        }
         window_tabs_test::click_table_cell(&window, row, u16::from(vertical || grid_protected), false);
         if two_pages {
-            let expected_page = u32::from(case == "continuation");
             let source = editor.open_document(&original).unwrap();
             let layout = editor.page_layout(source, 0..2).unwrap();
             assert_eq!(layout.total_pages, 2);
@@ -556,7 +592,7 @@ fn run_row_menu_case_with_title_fixture(repeated_format: Option<DocumentFormat>,
             readonly.set_readonly(true);
             std::fs::set_permissions(&path, readonly).unwrap();
         };
-        if matches!(case, "readonly" | "wrong-boundary" | "first-body" | "later-body" | "occupied" | "height-mismatch" | "continuation" | "protected-insert") || grid_protected {
+        if matches!(case, "readonly" | "wrong-boundary" | "first-body" | "later-body" | "occupied" | "height-mismatch" | "continuation" | "protected-insert" | "crossing-span") || grid_protected {
             if case == "readonly" {
                 set_readonly();
                 assert!(matches!(state.preview.borrow().prepare_agent_simple_row(state.active_document_tab(), crate::agent_review::agent_simple_row::RowInsertion::BelowSelection),
@@ -699,6 +735,7 @@ fn run_row_menu_case_with_title_fixture(repeated_format: Option<DocumentFormat>,
         if two_page_body_insert {
             assert!(!sent.to_string().contains(&name));
             assert!(!sent.to_string().contains("가🙂") && !sent.to_string().contains("나😀"));
+            if continuation_span { assert!(!sent.to_string().contains("마지막데이터")); }
         }
         if insert_title || last_title {
             let wire = sent.to_string();
@@ -832,7 +869,26 @@ fn run_row_menu_case_with_title_fixture(repeated_format: Option<DocumentFormat>,
             let middle = if two_page_body_insert || two_page_body_delete { (1, "둘째제목") }
                 else if two_page_insert { (2, "처음데이터") } else { (1, "처음데이터") };
             for (row, marker) in [(0, "첫제목"), middle, (last_body, "마지막데이터")] {
+                if continuation_span && row == last_body {
+                    // Plain cell read intentionally excludes merged representatives.
+                    continue;
+                }
                 assert_eq!(editor.cell_paragraph(saved, CellParagraph { table, row, column: 0, paragraph: 0 }), Ok(marker));
+            }
+            if continuation_span {
+                assert!(baseline.pages[0].merged_cells.is_empty() && layout.pages[0].merged_cells.is_empty());
+                let [before_span] = baseline.pages[1].merged_cells.as_slice() else { panic!("one source span"); };
+                let [saved_span] = layout.pages[1].merged_cells.as_slice() else { panic!("one saved span"); };
+                assert_eq!((before_span.table, before_span.row, before_span.column), (table, 10, 0));
+                assert_eq!((saved_span.table, saved_span.row, saved_span.column), (table, 11, 0));
+                assert!((saved_span.bounds.x - before_span.bounds.x).abs() < 0.02);
+                assert!((saved_span.bounds.width - before_span.bounds.width).abs() < 0.02);
+                assert!((saved_span.bounds.height - before_span.bounds.height).abs() < 0.02);
+                for (page, span) in [(&baseline.pages[1], before_span), (&layout.pages[1], saved_span)] {
+                    let text = heading_frame_runs(page, span.bounds).iter()
+                        .map(|run| run.text.as_str()).collect::<String>();
+                    assert_eq!(text, "마지막데이터");
+                }
             }
             if two_page_body_delete {
                 for row in 0..=last_body {

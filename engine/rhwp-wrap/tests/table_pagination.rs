@@ -946,6 +946,15 @@ fn two_page_first_body_insert_before_later_horizontal_span(format: DocumentForma
     let original = serialized_merge(MERGED, 0, MERGED, 1, false);
     let crossing = serialized_merge(1, 1, INSERT, 1, false);
     let protected = serialized_merge(MERGED, 0, MERGED, 1, true);
+    if let Some(directory) = std::env::var_os("JUEONY_N007_TWO_PAGE_BODY_SPAN_FIXTURES") {
+        use std::io::Write;
+        let directory = std::path::PathBuf::from(directory);
+        let ext = if format == DocumentFormat::Hwp { "hwp" } else { "hwpx" };
+        for (name, bytes) in [("insert", &original), ("crossing-span", &crossing), ("protected-insert", &protected)] {
+            std::fs::OpenOptions::new().write(true).create_new(true)
+                .open(directory.join(format!("{name}.{ext}"))).unwrap().write_all(bytes).unwrap();
+        }
+    }
     for (name, bytes) in [("protected span", &protected), ("crossing title/body", &crossing)] {
         let raw = DocumentCore::from_bytes(bytes).unwrap();
         assert_eq!(raw.page_count(), 2, "{format:?} {name}");

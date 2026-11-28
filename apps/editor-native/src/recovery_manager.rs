@@ -4,7 +4,8 @@ use std::path::Path;
 use std::sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc::{self, Receiver, TryRecvError}};
 use std::thread;
 
-use jueony_editor_native::{DocumentFormat, DraftDiscardApproval, DraftId, DraftRecovery, DraftRecoveryError, DraftSnapshot};
+use jueony_editor_native::{DocumentFormat, DraftDiscardApproval, DraftId, DraftRecovery, DraftRecoveryError};
+use crate::recovery_prompt::ClaimedRecoveryDraft;
 use windows::Win32::Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
@@ -59,7 +60,7 @@ impl std::error::Error for RecoveryManagerError {
 /// Opens an owner-modal catalog of snapshots from an existing dedicated recovery directory.
 pub(crate) fn show_recovery_manager(
     owner: HWND, directory: &Path,
-) -> Result<Option<DraftSnapshot>, RecoveryManagerError> {
+) -> Result<Option<ClaimedRecoveryDraft>, RecoveryManagerError> {
     show_manager(owner, directory, &confirm_discard)
 }
 
@@ -67,7 +68,7 @@ type ConfirmDiscard<'a> = &'a dyn Fn(HWND) -> Result<bool, RecoveryPromptError>;
 
 fn show_manager(
     owner: HWND, directory: &Path, confirm: ConfirmDiscard<'_>,
-) -> Result<Option<DraftSnapshot>, RecoveryManagerError> {
+) -> Result<Option<ClaimedRecoveryDraft>, RecoveryManagerError> {
     windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
     let mut process = 0;
     let thread = unsafe { GetWindowThreadProcessId(owner, Some(&mut process)) };
@@ -103,7 +104,7 @@ struct Manager<'a> {
     confirm: ConfirmDiscard<'a>,
     rows: RefCell<Vec<DraftRow>>,
     scan: RefCell<Option<CatalogScan>>,
-    snapshot: RefCell<Option<DraftSnapshot>>,
+    snapshot: RefCell<Option<ClaimedRecoveryDraft>>,
     native_error: RefCell<Option<Error>>,
     busy: Cell<bool>,
 }
@@ -268,9 +269,14 @@ fn restore_selected(window: HWND, state: &Manager<'_>) -> WinResult<()> {
     let Some(row) = selected(window, state)?.filter(|row| row.format.is_some()) else {
         return set_status(window, "열 수 있는 초안을 선택하세요.");
     };
+    let claim = match state.store.try_claim_restore(&row.id) {
+        Ok(Some(claim)) => claim,
+        Ok(None) => return set_status(window, "다른 창에서 이 초안을 열고 있습니다."),
+        Err(_) => return set_status(window, "초안의 복구 소유권을 확인하지 못했습니다."),
+    };
     match state.store.read(&row.id) {
         Ok(Some(snapshot)) if Some(snapshot.format()) == row.format => {
-            *state.snapshot.borrow_mut() = Some(snapshot);
+            *state.snapshot.borrow_mut() = Some(ClaimedRecoveryDraft { snapshot, claim });
             unsafe { EndDialog(window, RESTORE as isize) }
         }
         Ok(Some(snapshot)) => {
@@ -294,6 +300,12 @@ fn discard_selected(window: HWND, state: &Manager<'_>) -> WinResult<()> {
     };
     let Some(approval) = row.discard else {
         return set_status(window, "새로 고침을 눌러 폐기할 복구 초안을 다시 확인하세요.");
+    };
+    // Keep restore and interactive discard mutually exclusive through confirmation and removal.
+    let _claim = match state.store.try_claim_restore(&row.id) {
+        Ok(Some(claim)) => claim,
+        Ok(None) => return set_status(window, "다른 창에서 이 초안을 사용 중입니다. 복구 항목은 보존했습니다."),
+        Err(_) => return set_status(window, "초안의 복구 소유권을 확인하지 못했습니다. 복구 항목은 보존했습니다."),
     };
     match state.store.check_discard(&approval) {
         Ok(true) => {}
@@ -426,6 +438,7 @@ fn native_template() -> Vec<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jueony_editor_native::DraftSnapshot;
     use jueony_editor_native::{FileError, Paragraph, ReplaceText, TextRange, open};
     use std::collections::BTreeSet;
     use std::fs::{self, OpenOptions};
@@ -499,6 +512,37 @@ mod tests {
         assert!(storage.read(&bad).unwrap().is_none());
         assert_eq!(fs::read(hwp_file).unwrap(), hwp_bytes);
         assert_eq!(fs::read(hwpx_file).unwrap(), hwpx_bytes);
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop"]
+    fn native_discard_leaves_claimed_recovery_draft_untouched() {
+        let scratch = tempfile::tempdir().unwrap();
+        let storage = DraftRecovery::open(scratch.path()).unwrap();
+        let (draft, path) = publish(&storage, scratch.path(), DocumentFormat::Hwpx);
+        let bytes = fs::read(&path).unwrap();
+        let claim = storage.try_claim_restore(&draft).unwrap().unwrap();
+        let commands = Driver::new(Some(1), CANCEL, |dialog| {
+            choose(dialog, 0)?;
+            send(dialog, DISCARD, 0);
+            status_contains(dialog, "복구 항목은 보존했습니다")?;
+            if count_rows(dialog)? != 1 {
+                return Err("discard removed the claimed row".to_owned());
+            }
+            Ok(())
+        });
+        let owner = Owner::new(&commands).unwrap();
+        let confirms = Cell::new(0);
+        let confirm = |_| {
+            confirms.set(confirms.get() + 1);
+            Ok(true)
+        };
+        assert!(show_manager(owner.hwnd, scratch.path(), &confirm).unwrap().is_none());
+        commands.check();
+        assert_eq!(confirms.get(), 0);
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        drop(claim);
+        assert!(storage.try_claim_restore(&draft).unwrap().is_some());
     }
 
     #[test]

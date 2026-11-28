@@ -3922,7 +3922,7 @@ impl WindowState {
             match selected {
                 Ok(draft) => {
                     if let Some(snapshot) = draft.snapshot {
-                        if preview.restore_untitled(&snapshot).is_ok() {
+                        if preview.restore_claimed_untitled(snapshot).is_ok() {
                             self.sync_active_tsf(&mut preview);
                         } else {
                             preview.show_notice("자동 복구 초안을 열지 못했습니다.");
@@ -8328,7 +8328,7 @@ impl WindowState {
             return;
         }
         self.persist_document_view();
-        let result = self.preview.borrow_mut().restore_untitled(&snapshot);
+        let result = self.preview.borrow_mut().restore_claimed_untitled(snapshot);
         match result {
             Ok(()) => {
                 self.document_view.take();

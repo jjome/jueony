@@ -190,6 +190,7 @@ pub struct Preview {
     merged_cell: Option<(DocumentVersion, CellParagraph)>,
     file: Option<PathBuf>,
     recovered_format: Option<DocumentFormat>,
+    recovery_claim: Option<jueony_editor_native::DraftRestoreClaim>,
     page: Option<DocumentPage>,
     notice: Option<String>,
     pending_high_surrogate: Option<u16>,
@@ -404,6 +405,7 @@ impl Preview {
             merged_cell: None,
             file: None,
             recovered_format: None,
+            recovery_claim: None,
             page: Some(page),
             notice: None,
             pending_high_surrogate: None,
@@ -5932,6 +5934,18 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn restore_claimed_untitled(
+        &mut self, draft: crate::recovery_prompt::ClaimedRecoveryDraft,
+    ) -> Result<(), DocumentError> {
+        self.restore_untitled(&draft.snapshot)?;
+        self.recovery_claim = Some(draft.claim);
+        Ok(())
+    }
+
+    fn release_recovery_claim(&mut self) {
+        self.recovery_claim = None;
+    }
+
     pub fn restore_untitled(&mut self, snapshot: &DraftSnapshot) -> Result<(), DocumentError> {
         let version = snapshot.restore(&mut self.editor)?;
         self.activate_document(version)?;
@@ -5985,6 +5999,7 @@ impl Preview {
             }
         };
         self.version = version;
+        self.release_recovery_claim();
         self.draft_text_box = None;
         self.caret = START;
         self.bookmark_history = bookmark_navigation::BookmarkHistory::default();
@@ -6099,6 +6114,7 @@ impl Preview {
     }
 
     fn mark_saved(&mut self, receipt: SaveReceipt) {
+        self.release_recovery_claim();
         self.saved_version = Some(receipt.version);
         self.file = Some(receipt.path);
         self.recovered_format = None;

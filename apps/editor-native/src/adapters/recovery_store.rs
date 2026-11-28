@@ -154,6 +154,12 @@ pub(crate) struct RecoveryStore {
     directory: PathBuf,
 }
 
+#[cfg(windows)]
+pub(crate) struct RecoveryRestoreClaim {
+    _entry_lock: File,
+    _directory: File,
+}
+
 impl RecoveryStore {
     /// The caller supplies an existing directory dedicated to Jueony recovery entries.
     pub(crate) fn open(directory: &Path) -> Result<Self, RecoveryError> {
@@ -176,6 +182,47 @@ impl RecoveryStore {
             return Err(failure(RecoveryErrorKind::InvalidDirectory, &directory).at(RecoveryPhase::Directory));
         }
         Ok(Self { directory })
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn try_claim_restore(&self, id: &RecoveryId) -> Result<Option<RecoveryRestoreClaim>, RecoveryError> {
+        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        const DELETE_ON_CLOSE: u32 = 0x0400_0000;
+        const DELETE: u32 = 0x0001_0000;
+        const READ_ATTRIBUTES: u32 = 0x0000_0080;
+        const REPARSE_POINT: u32 = 0x400;
+        const FILE_EXISTS: i32 = 80;
+        const ALREADY_EXISTS: i32 = 183;
+        const SHARING_VIOLATION: i32 = 32;
+
+        // The sidecar name survives snapshot replacement while the claim is held.
+        // Only a newly created file may carry delete-on-close. Windows removes
+        // that file when the handle closes, including on process termination.
+        let directory = OpenOptions::new().read(true).share_mode(3)
+            .custom_flags(OPEN_REPARSE_POINT | BACKUP_SEMANTICS).open(&self.directory)
+            .map_err(|error| file_failure(&self.directory, error))?;
+        let metadata = directory.metadata().map_err(|error| file_failure(&self.directory, error))?;
+        if !metadata.is_dir() || metadata.file_attributes() & REPARSE_POINT != 0 {
+            return Err(failure(RecoveryErrorKind::InvalidDirectory, &self.directory));
+        }
+        let path = self.directory.join(format!(".restore-{}.lock", id.0));
+        let entry_lock = match OpenOptions::new().write(true).create_new(true)
+            .access_mode(DELETE | READ_ATTRIBUTES).share_mode(0)
+            .custom_flags(OPEN_REPARSE_POINT | DELETE_ON_CLOSE).open(&path)
+        {
+            Ok(lock) => lock,
+            Err(error) if matches!(error.raw_os_error(), Some(FILE_EXISTS | ALREADY_EXISTS | SHARING_VIOLATION)) => {
+                return Ok(None);
+            }
+            Err(error) => return Err(file_failure(&path, error)),
+        };
+        let metadata = entry_lock.metadata().map_err(|error| file_failure(&path, error))?;
+        if !metadata.is_file() || metadata.file_attributes() & REPARSE_POINT != 0 || metadata.len() != 0 {
+            return Err(failure(RecoveryErrorKind::File, &path));
+        }
+        Ok(Some(RecoveryRestoreClaim { _entry_lock: entry_lock, _directory: directory }))
     }
 
     /// Publishes a new recovery entry under a durable key unique to this draft.

@@ -1,5 +1,5 @@
 use crate::profile_directory::{ProfileDirectory, ProfileError};
-use jueony_editor_native::{DocumentFormat, DraftRecovery, DraftRecoveryError, DraftSnapshot};
+use jueony_editor_native::{DocumentFormat, DraftRecovery, DraftRecoveryError, DraftRestoreClaim, DraftSnapshot};
 use std::fmt;
 use windows::{
     Win32::{
@@ -54,8 +54,21 @@ pub(crate) enum RecoveryChoice {
 
 #[derive(Default)]
 pub(crate) struct StartupDraft {
-    pub(crate) snapshot: Option<DraftSnapshot>,
+    pub(crate) snapshot: Option<ClaimedRecoveryDraft>,
     pub(crate) skipped_unreadable: bool,
+}
+
+pub(crate) struct ClaimedRecoveryDraft {
+    pub(crate) snapshot: DraftSnapshot,
+    pub(crate) claim: DraftRestoreClaim,
+}
+
+impl std::ops::Deref for ClaimedRecoveryDraft {
+    type Target = DraftSnapshot;
+
+    fn deref(&self) -> &Self::Target {
+        &self.snapshot
+    }
 }
 
 pub(crate) fn startup_draft(owner: HWND, location: &ProfileDirectory) -> Result<StartupDraft, RecoveryPromptError> {
@@ -73,6 +86,14 @@ fn choose_draft(
     let drafts = store.drafts().map_err(RecoveryPromptError::Storage)?;
     let mut result = StartupDraft::default();
     for (index, id) in drafts.iter().enumerate() {
+        let claim = match store.try_claim_restore(id) {
+            Ok(Some(claim)) => claim,
+            Ok(None) => continue,
+            Err(_) => {
+                result.skipped_unreadable = true;
+                continue;
+            }
+        };
         let snapshot = match store.read(id) {
             Ok(Some(snapshot)) => snapshot,
             Ok(None) => continue,
@@ -83,7 +104,7 @@ fn choose_draft(
         };
         match offer(snapshot.format(), index, drafts.len())? {
             RecoveryChoice::RestoreUntitled => {
-                result.snapshot = Some(snapshot);
+                result.snapshot = Some(ClaimedRecoveryDraft { snapshot, claim });
                 break;
             }
             RecoveryChoice::Next => {}
@@ -220,6 +241,32 @@ mod tests {
         }).unwrap();
         assert!(deferred.snapshot.is_none());
         assert_eq!(store.drafts().unwrap(), original);
+    }
+
+    #[test]
+    fn startup_skips_an_owned_draft_without_blocking_another_draft() {
+        let scratch = tempfile::tempdir().unwrap();
+        let first = DraftRecovery::open(scratch.path()).unwrap();
+        let second = DraftRecovery::open(scratch.path()).unwrap();
+        let mut editor = jueony_editor_native::open();
+        let version = editor.create_document().unwrap();
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let draft = DraftSnapshot::capture(&editor, version, format).unwrap();
+            first.publish(None, &draft).unwrap();
+        }
+        let drafts = first.drafts().unwrap();
+        let held = first.try_claim_restore(&drafts[0]).unwrap().unwrap();
+        assert!(second.try_claim_restore(&drafts[0]).unwrap().is_none());
+        let selected = choose_draft(&second, |_, index, count| {
+            assert_eq!((index, count), (1, 2));
+            Ok(RecoveryChoice::RestoreUntitled)
+        }).unwrap().snapshot.unwrap();
+        assert!(first.try_claim_restore(&drafts[1]).unwrap().is_none());
+        drop(held);
+        assert!(first.try_claim_restore(&drafts[0]).unwrap().is_some());
+        drop(selected);
+        assert!(first.try_claim_restore(&drafts[1]).unwrap().is_some());
+        assert_eq!(first.drafts().unwrap(), drafts);
     }
 
     #[test]

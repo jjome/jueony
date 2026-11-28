@@ -14,6 +14,12 @@ pub struct DraftId(RecoveryId);
 #[derive(Clone)]
 pub struct DraftDiscardApproval(crate::recovery_store::RecoveryDiscardApproval);
 
+/// Owns the Windows restore claim for one draft until it is dropped.
+#[cfg(windows)]
+pub struct DraftRestoreClaim {
+    _claim: crate::recovery_store::RecoveryRestoreClaim,
+}
+
 impl fmt::Debug for DraftId {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
         output.write_str("DraftId(..)")
@@ -124,6 +130,13 @@ impl DraftRecovery {
     /// Opens an existing, dedicated recovery directory.
     pub fn open(directory: &Path) -> Result<Self, DraftRecoveryError> {
         RecoveryStore::open(directory).map(|store| Self { store }).map_err(DraftRecoveryError)
+    }
+
+    #[cfg(windows)]
+    pub fn try_claim_restore(&self, id: &DraftId) -> Result<Option<DraftRestoreClaim>, DraftRecoveryError> {
+        self.store.try_claim_restore(&id.0)
+            .map(|claim| claim.map(|claim| DraftRestoreClaim { _claim: claim }))
+            .map_err(DraftRecoveryError)
     }
 
     pub fn drafts(&self) -> Result<Vec<DraftId>, DraftRecoveryError> {

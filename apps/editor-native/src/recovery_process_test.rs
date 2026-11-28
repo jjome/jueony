@@ -28,6 +28,9 @@ const TEST_NAME: &str = "window::recovery_process_test::forced_editor_exit_resto
 #[path = "recovery_merged_table_test.rs"]
 mod recovery_merged_table_test;
 #[cfg(feature = "native-isolated-desktop-tests")]
+#[path = "recovery_claim_process_test.rs"]
+mod recovery_claim_process_test;
+#[cfg(feature = "native-isolated-desktop-tests")]
 const MIXED_TEST_NAME: &str = "window::recovery_process_test::g035_mixed_drafts_reopen_in_the_owner_workspace";
 const ROOT_ENV: &str = "JUEONY_RECOVERY_PROCESS_TEST_ROOT";
 const ROLE_ENV: &str = "JUEONY_RECOVERY_PROCESS_TEST_ROLE";

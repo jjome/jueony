@@ -1,13 +1,7 @@
-use std::{
-    ffi::{OsStr, c_void},
-    fs::{File, OpenOptions},
-    io::{self, Error, ErrorKind},
-    mem::offset_of,
-    os::windows::{ffi::OsStrExt, fs::{MetadataExt, OpenOptionsExt}, io::AsRawHandle},
-    path::{Path, PathBuf},
-};
+use std::{ffi::OsStr, fs::File, io::{self, Error, ErrorKind}, os::windows::ffi::OsStrExt, path::{Path, PathBuf}};
 
 use super::{Binding, Endpoint, Operation, Prepared, WorkspaceMutations, denied, endpoint, endpoint_once};
+use crate::native_storage::{open_rename_source, rename_handle};
 use crate::workspaces::{FolderRelativePath, LinkedFileIdentity, WorkspaceId, WorkspaceStore};
 
 pub struct PreparedDocumentRename {
@@ -170,52 +164,10 @@ fn same_windows_name(left: &OsStr, right: &OsStr) -> bool {
     unsafe { CompareStringOrdinal(left.as_ptr(), left.len() as i32, right.as_ptr(), right.len() as i32, 1) == 2 }
 }
 
-fn open_rename_source(path: &Path) -> io::Result<File> {
-    const DELETE_AND_READ: u32 = 0x10000 | 0x8000_0000;
-    const SHARE_READ: u32 = 1;
-    const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-    const REPARSE_POINT: u32 = 0x400;
-    let file = OpenOptions::new().access_mode(DELETE_AND_READ).share_mode(SHARE_READ)
-        .custom_flags(OPEN_REPARSE_POINT).open(path)?;
-    let metadata = file.metadata()?;
-    if !metadata.is_file() || metadata.file_attributes() & REPARSE_POINT != 0 || metadata.permissions().readonly() {
-        return Err(Error::new(ErrorKind::PermissionDenied, "source is not a writable regular document"));
-    }
-    Ok(file)
-}
-
-fn rename_handle(file: &File, destination: &Path) -> io::Result<()> {
-    // FileRenameInfo uses an aligned header followed by a variable UTF-16 file name.
-    #[repr(C)]
-    struct RenameInfo {
-        flags: u32,
-        root: *mut c_void,
-        name_bytes: u32,
-        name: [u16; 1],
-    }
-    windows::core::link!("kernel32.dll" "system" fn SetFileInformationByHandle(
-        file: *mut c_void, class: i32, buffer: *const c_void, length: u32,
-    ) -> windows::core::BOOL);
-    let name: Vec<_> = destination.as_os_str().encode_wide().collect();
-    let name_bytes = u32::try_from(name.len() * 2).map_err(Error::other)?;
-    let length = (offset_of!(RenameInfo, name) + name_bytes as usize + size_of::<u16>()).max(size_of::<RenameInfo>());
-    let mut buffer = vec![0usize; length.div_ceil(size_of::<usize>())];
-    let info = buffer.as_mut_ptr().cast::<RenameInfo>();
-    // A zero ReplaceIfExists field is the atomic no-clobber request.
-    unsafe {
-        std::ptr::addr_of_mut!((*info).name_bytes).write(name_bytes);
-        std::ptr::copy_nonoverlapping(name.as_ptr(), std::ptr::addr_of_mut!((*info).name).cast(), name.len());
-        if !SetFileInformationByHandle(file.as_raw_handle(), 3, info.cast(), length as u32).as_bool() {
-            return Err(Error::last_os_error());
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
+    use std::{fs::{self, OpenOptions}, os::windows::fs::OpenOptionsExt};
     use crate::{DocumentFormat, Paragraph, ReplaceText, TextRange, document_history::WorkspaceHistory, open};
     use crate::workspaces::{WorkspaceChange, WorkspaceCommand};
 

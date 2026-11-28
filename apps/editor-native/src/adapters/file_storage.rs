@@ -1,6 +1,8 @@
 use crate::contracts::{DocumentError, DocumentFormat};
 use crate::model::DocumentVersion;
 use crate::native_storage::{BoundDocumentSourceConflict, DocumentFile, UnverifiedDocumentCommit};
+#[cfg(windows)]
+use crate::native_storage::SaveBackupRetained;
 use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
 
@@ -14,11 +16,17 @@ type SaveReadbackObserver = Box<dyn FnOnce(&Path)>;
 thread_local! {
     static NEXT_SAVE_READBACK: std::cell::RefCell<Option<SaveReadbackObserver>> = const { std::cell::RefCell::new(None) };
     static NEXT_SAVE_FINAL_PROBE: std::cell::RefCell<Option<SaveReadbackObserver>> = const { std::cell::RefCell::new(None) };
+    static NEXT_SAVE_PUBLISH: std::cell::RefCell<Option<SaveReadbackObserver>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(all(windows, feature = "native-isolated-desktop-tests"))]
 pub fn observe_next_save_final_probe(observer: impl FnOnce(&Path) + 'static) {
     NEXT_SAVE_FINAL_PROBE.with_borrow_mut(|slot| assert!(slot.replace(Box::new(observer)).is_none()));
+}
+
+#[cfg(all(windows, feature = "native-isolated-desktop-tests"))]
+pub fn observe_next_save_publish(observer: impl FnOnce(&Path) + 'static) {
+    NEXT_SAVE_PUBLISH.with_borrow_mut(|slot| assert!(slot.replace(Box::new(observer)).is_none()));
 }
 
 #[cfg(all(windows, feature = "native-isolated-desktop-tests"))]
@@ -35,6 +43,7 @@ pub enum FileError {
     NotFound,
     TargetExists,
     ExternalChange,
+    SaveBackupRetained,
     PermissionDenied,
     ReadFailed,
     WriteFailed,
@@ -535,6 +544,13 @@ impl FileBinding {
 
     pub(crate) fn save(&mut self, version: DocumentVersion, bytes: &[u8]) -> Result<SaveReceipt, FileError> {
         #[cfg(all(windows, feature = "native-isolated-desktop-tests"))]
+        if let Some(observer) = NEXT_SAVE_PUBLISH.with_borrow_mut(Option::take) {
+            let path = self.file.path.clone();
+            return self.save_then(version, bytes, |file, bytes| {
+                file.write_with_before_publish(bytes, || observer(&path))
+            }, |_, _| ()).map(|(receipt, ())| receipt);
+        }
+        #[cfg(all(windows, feature = "native-isolated-desktop-tests"))]
         if let Some(observer) = NEXT_SAVE_FINAL_PROBE.with_borrow_mut(Option::take) {
             let path = self.file.path.clone();
             return self.save_then(version, bytes, |file, bytes| {
@@ -896,6 +912,10 @@ pub(crate) fn bytes_format(bytes: &[u8]) -> Option<DocumentFormat> {
 
 fn map_file_error(error: &Error, fallback: FileError) -> FileError {
     if let Some(cause) = error.get_ref() {
+        #[cfg(windows)]
+        if cause.is::<SaveBackupRetained>() {
+            return FileError::SaveBackupRetained;
+        }
         if cause.is::<UnverifiedDocumentCommit>() {
             return FileError::OutcomeUnknown;
         }

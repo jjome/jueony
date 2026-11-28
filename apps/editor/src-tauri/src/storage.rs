@@ -1,6 +1,12 @@
 use sha2::{Digest, Sha256};
 use std::{fs, io::{self, Read, Seek, Write}, path::{Path, PathBuf}};
 
+#[cfg(windows)]
+#[path = "windows_file_entry.rs"]
+mod windows_file_entry;
+#[cfg(windows)]
+pub(crate) use windows_file_entry::{open_rename_source, rename_handle};
+
 const MAX_BYTES: u64 = 128 * 1024 * 1024;
 
 pub struct DocumentFile {
@@ -21,6 +27,20 @@ impl std::fmt::Display for UnverifiedDocumentCommit {
 }
 
 impl std::error::Error for UnverifiedDocumentCommit {}
+
+#[cfg(windows)]
+#[derive(Debug)]
+pub(crate) struct SaveBackupRetained(PathBuf);
+
+#[cfg(windows)]
+impl std::fmt::Display for SaveBackupRetained {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "저장을 마치지 못했습니다. 이전 파일의 보관 폴더는 {}입니다.", self.0.display())
+    }
+}
+
+#[cfg(windows)]
+impl std::error::Error for SaveBackupRetained {}
 
 #[derive(Debug)]
 pub enum BoundDocumentSourceConflict {
@@ -179,6 +199,33 @@ fn verify_written_bytes(
         return Err(io::Error::other(UnverifiedDocumentCommit));
     }
     Ok(())
+}
+
+#[cfg(windows)]
+struct ParkedSource {
+    file: fs::File,
+    directory: PathBuf,
+    original_path: PathBuf,
+}
+
+#[cfg(windows)]
+impl ParkedSource {
+    fn restore(self, publication_error: io::Error) -> io::Error {
+        if rename_handle(&self.file, &self.original_path).is_err() {
+            return io::Error::other(SaveBackupRetained(self.directory));
+        }
+        drop(self.file);
+        let _ = fs::remove_dir(self.directory);
+        publication_error
+    }
+
+    fn discard(self) {
+        // Delete only the checked file and remove the folder only if it is empty.
+        if windows_file_entry::remove_on_close(&self.file).is_ok() {
+            drop(self.file);
+            let _ = fs::remove_dir(self.directory);
+        }
+    }
 }
 
 /// Publishes generated output at a validated destination without acquiring a document binding.
@@ -354,24 +401,31 @@ impl DocumentFile {
     fn write_with(
         &mut self, bytes: &[u8], write: impl FnOnce(&mut fs::File, &[u8]) -> io::Result<()>,
     ) -> io::Result<()> {
-        self.write_with_observer(bytes, write, || {}, || {})
+        self.write_with_observer(bytes, write, || {}, || {}, || {})
     }
 
     #[cfg(windows)]
     #[allow(dead_code)]
     pub(crate) fn write_with_before_readback(&mut self, bytes: &[u8], observe: impl FnOnce()) -> io::Result<()> {
-        self.write_with_observer(bytes, Write::write_all, || {}, observe)
+        self.write_with_observer(bytes, Write::write_all, || {}, || {}, observe)
     }
 
     #[cfg(windows)]
     #[allow(dead_code)]
     pub(crate) fn write_with_before_final_probe(&mut self, bytes: &[u8], observe: impl FnOnce()) -> io::Result<()> {
-        self.write_with_observer(bytes, Write::write_all, observe, || {})
+        self.write_with_observer(bytes, Write::write_all, observe, || {}, || {})
+    }
+
+    #[cfg(windows)]
+    #[allow(dead_code)]
+    pub(crate) fn write_with_before_publish(&mut self, bytes: &[u8], observe: impl FnOnce()) -> io::Result<()> {
+        self.write_with_observer(bytes, Write::write_all, || {}, observe, || {})
     }
 
     fn write_with_observer(
         &mut self, bytes: &[u8], write: impl FnOnce(&mut fs::File, &[u8]) -> io::Result<()>,
         before_final_probe: impl FnOnce(),
+        before_publish: impl FnOnce(),
         before_readback: impl FnOnce(),
     ) -> io::Result<()> {
         self.check_write_outcome()?;
@@ -379,22 +433,58 @@ impl DocumentFile {
         let actual = read_optional(&self.path)?.as_ref().map(FileContents::fingerprint);
         if actual != self.fingerprint { return Err(io::Error::other(BoundDocumentSourceConflict::Changed)); }
         let (staged, written_identity) = stage_write(&self.path, bytes, write)?;
+        #[cfg(windows)]
+        let mut parked_source = None;
         // 새 파일은 다른 프로세스가 먼저 만들었을 때 덮어쓰지 않는다.
         if self.fingerprint.is_none() {
             staged.persist_noclobber(&self.path).map_err(|e| e.error)?;
         } else {
             before_final_probe();
-            if read_optional(&self.path)?.as_ref().map(FileContents::fingerprint) != self.fingerprint {
-                return Err(io::Error::other(BoundDocumentSourceConflict::Changed));
+            #[cfg(windows)]
+            {
+                let parked = self.park_checked_source()?;
+                before_publish();
+                if let Err(error) = staged.persist_noclobber(&self.path) {
+                    return Err(parked.restore(error.error));
+                }
+                parked_source = Some(parked);
             }
-            staged.persist(&self.path).map_err(|e| e.error)?;
+            #[cfg(not(windows))]
+            {
+                if read_optional(&self.path)?.as_ref().map(FileContents::fingerprint) != self.fingerprint {
+                    return Err(io::Error::other(BoundDocumentSourceConflict::Changed));
+                }
+                before_publish();
+                staged.persist(&self.path).map_err(|e| e.error)?;
+            }
         }
         // Replacement has already committed. If verification fails, report a
         // failure without advancing the baseline or claiming the old disk bytes
         // survived. The frontend retains its dirty document in this case too.
         before_readback();
         let committed = read_committed(&self.path);
-        self.verify_committed_write(written_identity, bytes, committed)
+        self.verify_committed_write(written_identity, bytes, committed)?;
+        #[cfg(windows)]
+        if let Some(parked) = parked_source {
+            parked.discard();
+        }
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    fn park_checked_source(&self) -> io::Result<ParkedSource> {
+        let file = open_optional_regular_file(&self.path, open_rename_source)?
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, BoundDocumentSourceConflict::Missing))?;
+        self.verify_rename_handle(&file)?;
+        let parent = self.path.parent().ok_or_else(|| invalid("저장 폴더가 없습니다."))?.canonicalize()?;
+        let name = self.path.file_name().ok_or_else(|| invalid("저장 파일 이름이 없습니다."))?;
+        // Keep the original discoverable even if interrupted before publication or readback.
+        let directory = tempfile::Builder::new().prefix(".jueony-save-").tempdir_in(&parent)?.keep();
+        if let Err(error) = rename_handle(&file, &directory.join(name)) {
+            let _ = fs::remove_dir(directory);
+            return Err(error);
+        }
+        Ok(ParkedSource { file, directory, original_path: parent.join(name) })
     }
 
     fn verify_committed_write(
@@ -496,6 +586,35 @@ mod tests {
         }
         bound.write(expected).unwrap();
         assert_eq!(bound.read_bound().unwrap(), expected);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn failed_publication_restores_the_original_name_and_allows_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("original.hwpx");
+        let alias = dir.path().join("alias.hwpx");
+        let abandoned = dir.path().join("staging-moved.tmp");
+        fs::write(&path, b"original bytes").unwrap();
+        fs::hard_link(&path, &alias).unwrap();
+        let mut file = DocumentFile::open(path.clone()).unwrap();
+        let baseline = file.fingerprint;
+        let result = file.write_with_before_publish(b"edited", || {
+            assert!(!path.exists());
+            let staged = fs::read_dir(dir.path()).unwrap().map(|entry| entry.unwrap().path())
+                .find(|entry| entry.is_file() && *entry != alias).unwrap();
+            fs::rename(staged, &abandoned).unwrap();
+        });
+        assert!(result.is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"original bytes");
+        assert_eq!(file.read_bound().unwrap(), b"original bytes");
+        assert!(file.fingerprint == baseline);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3, "source, alias and injected file only");
+        file.write(b"edited").unwrap();
+        assert_eq!(file.read_bound().unwrap(), b"edited");
+        assert_eq!(fs::read(&alias).unwrap(), b"original bytes");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
     }
 
     #[test]

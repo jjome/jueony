@@ -471,6 +471,7 @@ fn n032_bound_save_retry_reports_unknown_in_native_hwnd() {
             let mut editor = open();
             let initial = editor.create_document().unwrap();
             editor.save_new_file(initial, path.clone()).unwrap();
+            let original = fs::read(&path).unwrap();
             assert!(state.create_document_tab(hwnd, Some(path.clone())));
             unsafe { SendMessageW(hwnd, WM_CHAR, Some(WPARAM(usize::from(b'A'))), None); }
             let dirty = state.preview.borrow().dirty_version().unwrap();
@@ -488,6 +489,12 @@ fn n032_bound_save_retry_reports_unknown_in_native_hwnd() {
             save_with_notice();
             assert!(lock.borrow_mut().take().is_some());
             let bytes = fs::read(&path).unwrap();
+            assert_ne!(original, bytes);
+            let backup = fs::read_dir(scratch.path()).unwrap().map(|entry| entry.unwrap().path())
+                .filter(|folder| folder.file_name().unwrap().to_string_lossy().starts_with(".jueony-save-"))
+                .map(|folder| folder.join(path.file_name().unwrap()))
+                .find(|entry| entry.is_file()).expect("original retained after unavailable readback");
+            assert_eq!(fs::read(backup).unwrap(), original);
             save_with_notice();
             assert_eq!(state.preview.borrow().dirty_version(), Some(dirty));
             assert_eq!(state.document_file_session().save(None).err(), Some(FileError::OutcomeUnknown));
@@ -505,9 +512,28 @@ fn n032_bound_save_retry_reports_unknown_in_native_hwnd() {
 #[test]
 fn n043_bound_save_rejects_same_bytes_at_final_source_probe() {
     on_worker_desktop("n043_bound_save_rejects_same_bytes_at_final_source_probe", || {
-        use jueony_editor_native::{Paragraph, observe_next_save_final_probe, open};
+        use jueony_editor_native::{Paragraph, observe_next_save_final_probe, observe_next_save_publish, open};
+        use std::os::windows::io::AsRawHandle;
+
+        fn file_id(path: &Path) -> (u64, [u8; 16]) {
+            #[repr(C)]
+            #[derive(Default)]
+            struct Identity { volume: u64, id: [u8; 16] }
+            windows::core::link!("kernel32.dll" "system" fn GetFileInformationByHandleEx(
+                file: *mut std::ffi::c_void, class: i32, info: *mut Identity, size: u32,
+            ) -> windows::core::BOOL);
+            let file = fs::File::open(path).unwrap();
+            let mut identity = Identity::default();
+            assert!(unsafe {
+                GetFileInformationByHandleEx(file.as_raw_handle(), 18, &mut identity, size_of::<Identity>() as u32)
+            }.as_bool());
+            (identity.volume, identity.id)
+        }
 
         let scratch = tempfile::tempdir().unwrap();
+        let recovery_root = scratch.path().join("recovery");
+        fs::create_dir(&recovery_root).unwrap();
+        let recovery = DraftRecovery::open(&recovery_root).unwrap();
         let window = Window::create().unwrap();
         let state = &window.state;
         let hwnd = window.hwnd;
@@ -521,10 +547,21 @@ fn n043_bound_save_rejects_same_bytes_at_final_source_probe() {
             let initial = editor.create_document().unwrap();
             editor.save_new_file(initial, source.clone()).unwrap();
             let original = fs::read(&source).unwrap();
+            let original_id = file_id(&source);
             assert!(state.create_document_tab(hwnd, Some(source.clone())));
-            unsafe { SendMessageW(hwnd, WM_CHAR, Some(WPARAM(usize::from(b'A'))), Some(LPARAM(1))); }
+            write_text(hwnd, "한📝끝");
+            shortcut(state, hwnd, VK_LEFT.0, false, true);
             let dirty = state.preview.borrow().dirty_version().unwrap();
             let tab = state.active_document_tab();
+            let selection = || {
+                let preview = state.preview.borrow();
+                let selected = preview.text_snapshot().unwrap();
+                (selected.caret, selected.anchor, selected.text.to_owned())
+            };
+            let before = selection();
+            assert!(before.1.is_some());
+            let checkpoint = recovery.publish(None, &state.preview.borrow().recovery_snapshot(dirty).unwrap()).unwrap();
+            let (_, recovery_proof) = recovery.inspect_for_discard(&checkpoint).unwrap().unwrap();
             let expected = source.clone();
             let moved = displaced.clone();
             let initial_bytes = original.clone();
@@ -542,13 +579,55 @@ fn n043_bound_save_rejects_same_bytes_at_final_source_probe() {
             assert_eq!(state.active_document_tab(), tab);
             assert_eq!(state.preview.borrow().file_path(), Some(source.as_path()));
             assert_eq!(state.preview.borrow().dirty_version(), Some(dirty));
-            assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, "A");
+            assert_eq!(selection(), before);
             assert_eq!(fs::read_dir(&parent).unwrap().count(), 2, "only the external entry and the original survive");
-            for path in [source, displaced] {
+            let paragraph = Paragraph { section: 0, index: 0 };
+            for path in [&source, &displaced] {
                 assert_eq!(fs::read(&path).unwrap(), original, "publication must not overwrite either entry");
-                let reopened = editor.open_file(path).unwrap();
-                assert_eq!(editor.paragraph(reopened, Paragraph { section: 0, index: 0 }), Ok(""));
+                let reopened = editor.open_file(path.to_owned()).unwrap();
+                assert_eq!(editor.paragraph(reopened, paragraph), Ok(""));
             }
+            let incoming = parent.join(format!("incoming.{ext}"));
+            let incoming_id = file_id(&source);
+            assert_ne!(incoming_id, original_id);
+            fs::rename(&source, &incoming).unwrap();
+            fs::rename(&displaced, &source).unwrap();
+            let expected = source.clone();
+            observe_next_save_publish(move |path| {
+                assert_eq!(path.file_name(), expected.file_name());
+                assert_eq!(path.parent().unwrap().canonicalize().unwrap(), expected.parent().unwrap().canonicalize().unwrap());
+                assert!(!path.exists(), "the approved original is already parked");
+                fs::rename(incoming, path).unwrap();
+                assert_eq!(file_id(path), incoming_id);
+            });
+            let steps = vec![Step::Message { title: "Jueony", expected: "문서 폴더의 .jueony-save-", button: IDOK.0 }];
+            with_file_modals(hwnd, steps, None, || assert!(!state.save_file(hwnd, false)));
+            assert_eq!(file_id(&source), incoming_id);
+            assert_eq!(fs::read(&source).unwrap(), original);
+            assert_eq!(state.active_document_tab(), tab);
+            assert_eq!(state.preview.borrow().file_path(), Some(source.as_path()));
+            assert_eq!(state.preview.borrow().dirty_version(), Some(dirty));
+            assert_eq!(selection(), before);
+            assert!(recovery.check_discard(&recovery_proof).unwrap());
+            let restored = recovery.read(&checkpoint).unwrap().unwrap().restore(&mut editor).unwrap();
+            assert_eq!(editor.paragraph(restored, paragraph), Ok("한📝끝"));
+
+            let backup_directory = fs::read_dir(&parent).unwrap().map(|entry| entry.unwrap().path())
+                .find(|path| path.file_name().unwrap().to_string_lossy().starts_with(".jueony-save-")).unwrap();
+            let backup = backup_directory.join(source.file_name().unwrap());
+            assert_eq!(file_id(&backup), original_id);
+            assert_eq!(fs::read(&backup).unwrap(), original);
+            assert_eq!(fs::read_dir(&parent).unwrap().count(), 2, "external file and backup folder only");
+
+            let copy = parent.join(format!("edit.{ext}"));
+            let result = state.document_file_session().save(Some(copy.clone())).unwrap();
+            assert!(matches!(result, FileSaveOutcome::Written));
+            assert_eq!(file_id(&source), incoming_id);
+            assert_eq!(fs::read(&source).unwrap(), original);
+            assert_eq!(file_id(&backup), original_id);
+            let reopened = editor.open_file(copy).unwrap();
+            assert_eq!(editor.paragraph(reopened, paragraph), Ok("한📝끝"));
+            println!("{ext}: late external ID, parked source, selection, recovery and Save As verified");
         }
     });
 }

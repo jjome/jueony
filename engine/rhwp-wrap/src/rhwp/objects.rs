@@ -48,36 +48,100 @@ impl EngineDocument {
         }
         let ShapeObject::Rectangle(leaf) = group.children.get(marker.child)? else { return None; };
         let [paragraph] = leaf.drawing.text_box.as_ref()?.paragraphs.as_slice() else { return None; };
-        if !paragraph.controls.is_empty() || has_unmapped_annotations(paragraph)
-            || paragraph.text.chars().any(char::is_control)
-        {
-            return None;
-        }
-        let RenderNodeType::TextRun(run) = &node.node_type else { return None; };
-        if run.is_vertical || run.rotation != 0.0 || run.display_text.is_some()
-            || run.char_overlap.is_some()
-        {
-            return None;
-        }
-        let context = run.cell_context.as_ref()?;
-        let [entry] = context.path.as_slice() else { return None; };
-        if !context.in_textbox || context.parent_para_index != marker.paragraph
-            || entry.control_index != marker.control || entry.cell_index != 0
-            || entry.cell_para_index != 0 || entry.text_direction != 0
-        {
-            return None;
-        }
-        let utf16 = verified_group_run_range(&paragraph.text, run.char_start?, &run.text)?;
-        let bounds = page_rect(node.bbox);
-        let clip = intersect_rects(*clip, page_rect(rectangle.bbox))?;
-        let contains_run = intersect_rects(clip, bounds).is_some()
-            && clip.x <= bounds.x && clip.y <= bounds.y
-            && bounds.x + bounds.width <= clip.x + clip.width
-            && bounds.y + bounds.height <= clip.y + clip.height;
-        contains_run.then_some(crate::DirectGroupTextHit {
-            group: owner, child: marker.child, utf16, bounds,
-        })
+        let (utf16, bounds) = verified_group_run(paragraph, node, *clip, rectangle, owner)?;
+        Some(crate::DirectGroupTextHit { group: owner, child: marker.child, utf16, bounds })
     }
+
+    pub(crate) fn nested_group_text_hit(&self, page: u32, x: f64, y: f64) -> Option<crate::NestedGroupTextHit> {
+        if !x.is_finite() || !y.is_finite() {
+            return None;
+        }
+        let tree = self.core.build_page_render_tree(page).ok()?;
+        let mut hits = Vec::new();
+        collect_group_hit_runs(&tree.root, page_rect(tree.root.bbox), x, y, &mut Vec::new(), &mut hits);
+        let [(node, clip, path)] = hits.as_slice() else { return None; };
+        let [root, tail @ ..] = path.as_slice() else { return None; };
+        if !matches!(&root.node_type, RenderNodeType::Page(_)) {
+            return None;
+        }
+        let (objects, root_float) = match tail {
+            [body, column, objects @ ..]
+                if matches!(&body.node_type, RenderNodeType::Body { clip_rect: Some(_) })
+                    && matches!(&column.node_type, RenderNodeType::Column(_)) => (objects, false),
+            _ => (tail, true),
+        };
+        let [outer, inner, rectangle, story @ ..] = objects else { return None; };
+        if !matches!(&rectangle.node_type, RenderNodeType::Rectangle(_))
+            || !story.iter().all(|node| matches!(&node.node_type,
+                RenderNodeType::TextBox | RenderNodeType::TextLine(_)))
+        {
+            return None;
+        }
+        let marker = rectangle.nested_group_rectangle_source()?;
+        let address = (Some(marker.section), Some(marker.paragraph), Some(marker.control));
+        for group in [outer, inner] {
+            let RenderNodeType::Group(rendered) = &group.node_type else { return None; };
+            if (rendered.section_index, rendered.para_index, rendered.control_index) != address {
+                return None;
+            }
+        }
+        let [only_leaf] = inner.children.as_slice() else { return None; };
+        if !std::ptr::eq(only_leaf, *rectangle)
+            || outer.children.iter().filter(|group| {
+                group.children.iter().any(|leaf| leaf.nested_group_rectangle_source() == Some(marker))
+            }).count() != 1
+        {
+            return None;
+        }
+        let owner = BodyObjectAddress {
+            anchor: BodyParagraph { section: marker.section, paragraph: marker.paragraph },
+            control: marker.control,
+        };
+        let host = body_paragraph(&self.core, owner.anchor)?;
+        let Control::Shape(shape) = host.controls.get(owner.control)? else { return None; };
+        let ShapeObject::Group(outer) = shape.as_ref() else { return None; };
+        if root_float && shape.common().treat_as_char {
+            return None;
+        }
+        let [outer_index, 0] = marker.children else { return None; };
+        let ShapeObject::Group(inner) = outer.children.get(outer_index)? else { return None; };
+        let [ShapeObject::Rectangle(leaf)] = inner.children.as_slice() else { return None; };
+        let [paragraph] = leaf.drawing.text_box.as_ref()?.paragraphs.as_slice() else { return None; };
+        let (utf16, bounds) = verified_group_run(paragraph, node, *clip, rectangle, owner)?;
+        Some(crate::NestedGroupTextHit { group: owner, children: marker.children, utf16, bounds })
+    }
+}
+
+fn verified_group_run(
+    paragraph: &Paragraph, node: &RenderNode, clip: Rect, rectangle: &RenderNode, owner: BodyObjectAddress,
+) -> Option<(Range<usize>, Rect)> {
+    if !paragraph.controls.is_empty() || has_unmapped_annotations(paragraph)
+        || paragraph.text.chars().any(char::is_control)
+    {
+        return None;
+    }
+    let RenderNodeType::TextRun(run) = &node.node_type else { return None; };
+    if run.is_vertical || run.rotation != 0.0 || run.display_text.is_some()
+        || run.char_overlap.is_some()
+    {
+        return None;
+    }
+    let context = run.cell_context.as_ref()?;
+    let [entry] = context.path.as_slice() else { return None; };
+    if !context.in_textbox || context.parent_para_index != owner.anchor.paragraph
+        || entry.control_index != owner.control || entry.cell_index != 0
+        || entry.cell_para_index != 0 || entry.text_direction != 0
+    {
+        return None;
+    }
+    let utf16 = verified_group_run_range(&paragraph.text, run.char_start?, &run.text)?;
+    let bounds = page_rect(node.bbox);
+    let clip = intersect_rects(clip, page_rect(rectangle.bbox))?;
+    let contains_run = intersect_rects(clip, bounds).is_some()
+        && clip.x <= bounds.x && clip.y <= bounds.y
+        && bounds.x + bounds.width <= clip.x + clip.width
+        && bounds.y + bounds.height <= clip.y + clip.height;
+    contains_run.then_some((utf16, bounds))
 }
 
 fn direct_group_hit_ancestors<'a>(
@@ -1861,11 +1925,31 @@ mod tests {
                 assert!(direct_group_hit_ancestors(path).is_none(), "nested ancestry is outside the direct API");
             }
             assert!(document.direct_group_text_hit(0, x, y).is_none());
+            let selected = document.nested_group_text_hit(0, x, y);
+            if overlap {
+                assert!(selected.is_none(), "overlapping hits are ambiguous");
+            } else {
+                let selected = selected.expect("verified nested text run");
+                assert_eq!(selected.group, group);
+                assert_eq!(selected.children, [outer_index, 0]);
+                assert_ne!(selected.children, [1 - outer_index, 0]);
+                let RenderNodeType::TextRun(run) = &node.node_type else { unreachable!(); };
+                let start = run.char_start.unwrap();
+                let end = start + run.text.chars().count();
+                let source: Vec<char> = TEXT.chars().collect();
+                assert!(source[start..end].iter().copied().eq(run.text.chars()));
+                let start16: usize = source[..start].iter().map(|scalar| scalar.len_utf16()).sum();
+                assert_eq!(selected.utf16, start16..start16 + run.text.encode_utf16().count());
+                assert_eq!(selected.bounds, ink);
+            }
+            assert!(document.nested_group_text_hit(u32::MAX, x, y).is_none());
+            assert!(document.nested_group_text_hit(0, -1.0, y).is_none());
             assert!(document.direct_group_text_hit(0, -1.0, y).is_none());
             let other = rendered_outer.children.iter().find(|node| !std::ptr::eq(*node, rendered_inner))
                 .expect("rendered non-text sibling");
             let b = page_rect(other.bbox);
             assert!(document.direct_group_text_hit(0, b.x + b.width / 2.0, b.y + b.height / 2.0).is_none());
+            assert!(document.nested_group_text_hit(0, b.x + b.width / 2.0, b.y + b.height / 2.0).is_none());
             assert_eq!(document.encode(format).unwrap(), before);
         }
     }
@@ -1996,6 +2080,7 @@ mod tests {
                 assert_eq!(intersect_rects(*inherited_clip, page_rect(rectangle.bbox)), Some(clip));
                 assert_eq!(page_rect(node.bbox), ink);
                 let hit = document.direct_group_text_hit(0, x, y).expect("public read-only group hit");
+                assert!(document.nested_group_text_hit(0, x, y).is_none());
                 assert_eq!((hit.group, hit.child, hit.bounds), (group, child_index, ink));
                 assert_eq!(hit.utf16.start, start16);
                 start16 = hit.utf16.end;

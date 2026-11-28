@@ -135,6 +135,15 @@ pub enum DocumentFormat {
     Hwpx,
 }
 
+/// A read-only hit on a rendered run in a rectangle one group below a root body group.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NestedGroupTextHit {
+    pub group: BodyObjectAddress,
+    pub children: [usize; 2],
+    pub utf16: std::ops::Range<usize>,
+    pub bounds: Rect,
+}
+
 /// A read-only hit on a rendered run of a direct child of a root body group.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DirectGroupTextHit {
@@ -151,6 +160,11 @@ impl Document {
     /// A caller holding a previously painted frame must separately validate its revision.
     pub fn direct_group_text_hit(&self, page: u32, x: f64, y: f64) -> Option<DirectGroupTextHit> {
         self.inner.direct_group_text_hit(page, x, y)
+    }
+
+    /// Resolves a verified two-level group hit in this document's current Screen render.
+    pub fn nested_group_text_hit(&self, page: u32, x: f64, y: f64) -> Option<NestedGroupTextHit> {
+        self.inner.nested_group_text_hit(page, x, y)
     }
 }
 

@@ -1,0 +1,81 @@
+diff --git a/src/renderer/render_tree.rs b/src/renderer/render_tree.rs
+index 2d305017e..8bf84920c 100644
+--- a/src/renderer/render_tree.rs
++++ b/src/renderer/render_tree.rs
+@@ -168,6 +168,16 @@ pub struct RenderNode {
+     /// Diagnostic model provenance of a direct Rectangle child of a body group.
+     #[serde(skip)]
+     pub(crate) direct_group_rectangle_source: Option<DirectGroupRectangleSource>,
++    #[serde(skip)]
++    pub(crate) nested_group_rectangle_source: Option<NestedGroupRectangleSource>,
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct NestedGroupRectangleSource {
++    pub section: usize,
++    pub paragraph: usize,
++    pub control: usize,
++    pub children: [usize; 2],
+ }
+ 
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+@@ -199,9 +209,14 @@ impl RenderNode {
+             control_code: ControlCode::Automatic,
+             header_footer_source: None,
+             direct_group_rectangle_source: None,
++            nested_group_rectangle_source: None,
+         }
+     }
+ 
++    pub fn nested_group_rectangle_source(&self) -> Option<NestedGroupRectangleSource> {
++        self.nested_group_rectangle_source
++    }
++
+     pub fn direct_group_rectangle_source(&self) -> Option<DirectGroupRectangleSource> {
+         self.direct_group_rectangle_source
+     }
+diff --git a/src/renderer/layout/shape_layout.rs b/src/renderer/layout/shape_layout.rs
+index f251337d2..f8e5bfa35 100644
+--- a/src/renderer/layout/shape_layout.rs
++++ b/src/renderer/layout/shape_layout.rs
+@@ -2172,6 +2172,40 @@ impl LayoutEngine {
+                             true,
+                             Some(group_origin),
+                         );
++                        if inherited_group_origin.is_none() && group.shape_attr.group_level == 0
++                            && parent_cell_path.is_empty() && table_cell_ref.is_none()
++                            && sa.render_b == 0.0 && sa.render_c == 0.0
++                            && sa.render_sx == 1.0 && sa.render_sy == 1.0
++                        {
++                            let nested_owner = (|| {
++                                let ShapeObject::Group(nested) = child else { return None; };
++                                let [ShapeObject::Rectangle(rect)] = nested.children.as_slice() else { return None; };
++                                if nested.shape_attr.group_level != 1 || rect.drawing.shape_attr.group_level != 2
++                                    || rect.drawing.text_box.is_none()
++                                    || rect.drawing.shape_attr.render_b != 0.0 || rect.drawing.shape_attr.render_c != 0.0
++                                    || rect.drawing.shape_attr.render_sx != 1.0 || rect.drawing.shape_attr.render_sy != 1.0
++                                {
++                                    return None;
++                                }
++                                Some(crate::renderer::render_tree::NestedGroupRectangleSource {
++                                    section: section_index,
++                                    paragraph: para_index,
++                                    control: control_index,
++                                    children: [child_index, 0],
++                                })
++                            })();
++                            if let (Some(owner), [emitted]) =
++                                (nested_owner, &mut group_node.children[emitted_start..])
++                            {
++                                if matches!(&emitted.node_type, RenderNodeType::Group(_)) {
++                                    if let [leaf] = emitted.children.as_mut_slice() {
++                                        if matches!(&leaf.node_type, RenderNodeType::Rectangle(_)) {
++                                            leaf.nested_group_rectangle_source = Some(owner);
++                                        }
++                                    }
++                                }
++                            }
++                        }
+                         if inherited_group_origin.is_none() && group.shape_attr.group_level == 0
+                             && parent_cell_path.is_empty() && table_cell_ref.is_none()
+                             && sa.render_b == 0.0 && sa.render_c == 0.0

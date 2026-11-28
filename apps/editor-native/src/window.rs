@@ -8836,7 +8836,7 @@ fn confirm_text_import(hwnd: HWND, title: PCWSTR, message: &str) -> bool {
 fn file_error_message(error: FileError) -> &'static str {
     match error {
         FileError::ExternalChange => "다른 프로그램에서 파일을 변경했습니다. 새 이름으로 저장하세요.",
-        FileError::SaveBackupRetained => "저장을 마치지 못했습니다. 문서 폴더의 .jueony-save- 폴더에서 이전 파일을 확인하고 편집본은 새 이름으로 저장하세요.",
+        FileError::AtomicSaveUnavailable => "이 저장 위치에서는 원자 저장을 사용할 수 없습니다. 새 이름으로 저장하세요.",
         FileError::NotFound => "파일을 찾을 수 없습니다.",
         FileError::TargetExists => "같은 이름의 파일이 있습니다. 새 파일 이름을 선택하세요.",
         FileError::InvalidTarget | FileError::FormatMismatch => "선택한 파일의 경로와 형식을 확인하세요.",

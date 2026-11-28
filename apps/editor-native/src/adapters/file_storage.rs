@@ -2,7 +2,7 @@ use crate::contracts::{DocumentError, DocumentFormat};
 use crate::model::DocumentVersion;
 use crate::native_storage::{BoundDocumentSourceConflict, DocumentFile, UnverifiedDocumentCommit};
 #[cfg(windows)]
-use crate::native_storage::SaveBackupRetained;
+use crate::native_storage::AtomicSaveUnavailable;
 use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
 
@@ -43,7 +43,7 @@ pub enum FileError {
     NotFound,
     TargetExists,
     ExternalChange,
-    SaveBackupRetained,
+    AtomicSaveUnavailable,
     PermissionDenied,
     ReadFailed,
     WriteFailed,
@@ -913,8 +913,8 @@ pub(crate) fn bytes_format(bytes: &[u8]) -> Option<DocumentFormat> {
 fn map_file_error(error: &Error, fallback: FileError) -> FileError {
     if let Some(cause) = error.get_ref() {
         #[cfg(windows)]
-        if cause.is::<SaveBackupRetained>() {
-            return FileError::SaveBackupRetained;
+        if cause.is::<AtomicSaveUnavailable>() {
+            return FileError::AtomicSaveUnavailable;
         }
         if cause.is::<UnverifiedDocumentCommit>() {
             return FileError::OutcomeUnknown;

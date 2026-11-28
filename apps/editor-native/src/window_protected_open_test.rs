@@ -568,7 +568,7 @@ fn n043_bound_save_rejects_same_bytes_at_final_source_probe() {
             observe_next_save_final_probe(move |path| {
                 assert_eq!(path.canonicalize().unwrap(), expected.canonicalize().unwrap());
                 assert_eq!(fs::read(path).unwrap(), initial_bytes);
-                assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 2, "source and verified staging file");
+                assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1, "transaction staging is private");
                 fs::rename(path, &moved).unwrap();
                 fs::copy(&moved, path).unwrap();
             });
@@ -590,44 +590,43 @@ fn n043_bound_save_rejects_same_bytes_at_final_source_probe() {
             let incoming = parent.join(format!("incoming.{ext}"));
             let incoming_id = file_id(&source);
             assert_ne!(incoming_id, original_id);
-            fs::rename(&source, &incoming).unwrap();
-            fs::rename(&displaced, &source).unwrap();
-            let expected = source.clone();
-            observe_next_save_publish(move |path| {
-                assert_eq!(path.file_name(), expected.file_name());
-                assert_eq!(path.parent().unwrap().canonicalize().unwrap(), expected.parent().unwrap().canonicalize().unwrap());
-                assert!(!path.exists(), "the approved original is already parked");
-                fs::rename(incoming, path).unwrap();
-                assert_eq!(file_id(path), incoming_id);
-            });
-            let steps = vec![Step::Message { title: "Jueony", expected: "문서 폴더의 .jueony-save-", button: IDOK.0 }];
-            with_file_modals(hwnd, steps, None, || assert!(!state.save_file(hwnd, false)));
-            assert_eq!(file_id(&source), incoming_id);
-            assert_eq!(fs::read(&source).unwrap(), original);
-            assert_eq!(state.active_document_tab(), tab);
-            assert_eq!(state.preview.borrow().file_path(), Some(source.as_path()));
-            assert_eq!(state.preview.borrow().dirty_version(), Some(dirty));
-            assert_eq!(selection(), before);
             assert!(recovery.check_discard(&recovery_proof).unwrap());
             let restored = recovery.read(&checkpoint).unwrap().unwrap().restore(&mut editor).unwrap();
             assert_eq!(editor.paragraph(restored, paragraph), Ok("한📝끝"));
 
-            let backup_directory = fs::read_dir(&parent).unwrap().map(|entry| entry.unwrap().path())
-                .find(|path| path.file_name().unwrap().to_string_lossy().starts_with(".jueony-save-")).unwrap();
-            let backup = backup_directory.join(source.file_name().unwrap());
-            assert_eq!(file_id(&backup), original_id);
-            assert_eq!(fs::read(&backup).unwrap(), original);
-            assert_eq!(fs::read_dir(&parent).unwrap().count(), 2, "external file and backup folder only");
+            fs::rename(&source, &incoming).unwrap();
+            fs::rename(&displaced, &source).unwrap();
+            let expected = source.clone();
+            let competitor = incoming.clone();
+            let initial_bytes = original.clone();
+            observe_next_save_publish(move |path| {
+                assert_eq!(path.canonicalize().unwrap(), expected.canonicalize().unwrap());
+                assert_eq!(file_id(path), original_id);
+                assert_eq!(fs::read(path).unwrap(), initial_bytes);
+                assert!(fs::rename(&competitor, path).is_err(), "the original name stays reserved until commit");
+                assert_eq!(file_id(path), original_id);
+                assert_eq!(file_id(&competitor), incoming_id);
+            });
+            with_file_modals(hwnd, Vec::new(), None, || assert!(state.save_file(hwnd, false)));
+            assert_eq!(state.active_document_tab(), tab);
+            assert_eq!(state.preview.borrow().file_path(), Some(source.as_path()));
+            assert_eq!(state.preview.borrow().dirty_version(), None);
+            assert_eq!(selection(), before);
+            assert_ne!(file_id(&source), original_id);
+            assert_eq!(file_id(&incoming), incoming_id);
+            assert_eq!(fs::read(&incoming).unwrap(), original);
+            assert_eq!(fs::read_dir(&parent).unwrap().count(), 2, "source and competing file only");
+            let reopened = editor.open_file(source).unwrap();
+            assert_eq!(editor.paragraph(reopened, paragraph), Ok("한📝끝"));
 
             let copy = parent.join(format!("edit.{ext}"));
             let result = state.document_file_session().save(Some(copy.clone())).unwrap();
             assert!(matches!(result, FileSaveOutcome::Written));
-            assert_eq!(file_id(&source), incoming_id);
-            assert_eq!(fs::read(&source).unwrap(), original);
-            assert_eq!(file_id(&backup), original_id);
+            assert_eq!(file_id(&incoming), incoming_id);
+            assert_eq!(fs::read(&incoming).unwrap(), original);
             let reopened = editor.open_file(copy).unwrap();
             assert_eq!(editor.paragraph(reopened, paragraph), Ok("한📝끝"));
-            println!("{ext}: late external ID, parked source, selection, recovery and Save As verified");
+            println!("{ext}: source name stayed readable before commit; competing ID and recovery were preserved");
         }
     });
 }

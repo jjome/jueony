@@ -6,6 +6,9 @@ use std::{fs, io::{self, Read, Seek, Write}, path::{Path, PathBuf}};
 mod windows_file_entry;
 #[cfg(windows)]
 pub(crate) use windows_file_entry::{open_rename_source, rename_handle};
+#[cfg(windows)]
+#[path = "windows_save_transaction.rs"]
+mod windows_save_transaction;
 
 const MAX_BYTES: u64 = 128 * 1024 * 1024;
 
@@ -30,17 +33,17 @@ impl std::error::Error for UnverifiedDocumentCommit {}
 
 #[cfg(windows)]
 #[derive(Debug)]
-pub(crate) struct SaveBackupRetained(PathBuf);
+pub(crate) struct AtomicSaveUnavailable;
 
 #[cfg(windows)]
-impl std::fmt::Display for SaveBackupRetained {
+impl std::fmt::Display for AtomicSaveUnavailable {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "저장을 마치지 못했습니다. 이전 파일의 보관 폴더는 {}입니다.", self.0.display())
+        formatter.write_str("이 저장 위치에서는 원자 저장을 사용할 수 없습니다. 새 이름으로 저장하세요.")
     }
 }
 
 #[cfg(windows)]
-impl std::error::Error for SaveBackupRetained {}
+impl std::error::Error for AtomicSaveUnavailable {}
 
 #[derive(Debug)]
 pub enum BoundDocumentSourceConflict {
@@ -171,9 +174,15 @@ fn stage_write(
 ) -> io::Result<(tempfile::NamedTempFile, EntryIdentity)> {
     let parent = path.parent().ok_or_else(|| invalid("저장 폴더가 없습니다."))?;
     let mut staged = tempfile::NamedTempFile::new_in(parent)?;
-    write(staged.as_file_mut(), bytes)?;
-    staged.as_file().sync_all()?;
-    let file = staged.as_file_mut();
+    let identity = write_verified_stage(staged.as_file_mut(), bytes, write)?;
+    Ok((staged, identity))
+}
+
+fn write_verified_stage(
+    file: &mut fs::File, bytes: &[u8], write: impl FnOnce(&mut fs::File, &[u8]) -> io::Result<()>,
+) -> io::Result<EntryIdentity> {
+    write(file, bytes)?;
+    file.sync_all()?;
     if file.metadata()?.len() != bytes.len() as u64 {
         return Err(invalid("임시 저장 파일의 크기가 올바르지 않습니다."));
     }
@@ -186,8 +195,7 @@ fn stage_write(
             return Err(invalid("임시 저장 파일의 내용이 올바르지 않습니다."));
         }
     }
-    let identity = entry_identity(staged.as_file())?;
-    Ok((staged, identity))
+    entry_identity(file)
 }
 
 fn verify_written_bytes(
@@ -202,30 +210,44 @@ fn verify_written_bytes(
 }
 
 #[cfg(windows)]
-struct ParkedSource {
-    file: fs::File,
-    directory: PathBuf,
-    original_path: PathBuf,
+struct SaveBackup {
+    path: PathBuf,
+    fingerprint: FileFingerprint,
 }
 
 #[cfg(windows)]
-impl ParkedSource {
-    fn restore(self, publication_error: io::Error) -> io::Error {
-        if rename_handle(&self.file, &self.original_path).is_err() {
-            return io::Error::other(SaveBackupRetained(self.directory));
-        }
-        drop(self.file);
-        let _ = fs::remove_dir(self.directory);
-        publication_error
-    }
-
+impl SaveBackup {
     fn discard(self) {
-        // Delete only the checked file and remove the folder only if it is empty.
-        if windows_file_entry::remove_on_close(&self.file).is_ok() {
-            drop(self.file);
-            let _ = fs::remove_dir(self.directory);
+        // Publication and readback are complete. Check the old file again
+        // before removing it by handle, in case the backup name has changed.
+        if let Ok(file) = open_rename_source(&self.path) {
+            if verify_file_fingerprint(&file, self.fingerprint).is_ok()
+                && windows_file_entry::remove_on_close(&file).is_ok()
+            {
+                drop(file);
+                if let Some(directory) = self.path.parent() { let _ = fs::remove_dir(directory); }
+            }
         }
     }
+}
+
+#[cfg(windows)]
+fn verify_file_fingerprint(file: &fs::File, expected: FileFingerprint) -> io::Result<()> {
+    if expected.identity != entry_identity(file)? || file.metadata()?.len() > MAX_BYTES {
+        return Err(io::Error::other(BoundDocumentSourceConflict::Changed));
+    }
+    let mut hash = Sha256::new();
+    let mut reader = file.take(MAX_BYTES + 1);
+    let mut buffer = [0u8; 8192];
+    loop {
+        let count = reader.read(&mut buffer)?;
+        if count == 0 { break; }
+        hash.update(&buffer[..count]);
+    }
+    if reader.limit() == 0 || <[u8; 32]>::from(hash.finalize()) != expected.hash {
+        return Err(io::Error::other(BoundDocumentSourceConflict::Changed));
+    }
+    Ok(())
 }
 
 /// Publishes generated output at a validated destination without acquiring a document binding.
@@ -370,21 +392,7 @@ impl DocumentFile {
         let Some(expected) = self.fingerprint else {
             return Err(io::Error::other(BoundDocumentSourceConflict::Missing));
         };
-        if expected.identity != entry_identity(file)? || file.metadata()?.len() > MAX_BYTES {
-            return Err(io::Error::other(BoundDocumentSourceConflict::Changed));
-        }
-        let mut hash = Sha256::new();
-        let mut reader = file.take(MAX_BYTES + 1);
-        let mut buffer = [0u8; 8192];
-        loop {
-            let count = reader.read(&mut buffer)?;
-            if count == 0 { break; }
-            hash.update(&buffer[..count]);
-        }
-        if reader.limit() == 0 || <[u8; 32]>::from(hash.finalize()) != expected.hash {
-            return Err(io::Error::other(BoundDocumentSourceConflict::Changed));
-        }
-        Ok(())
+        verify_file_fingerprint(file, expected)
     }
 
     pub fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
@@ -432,59 +440,63 @@ impl DocumentFile {
         validate_write_size(bytes.len() as u64)?;
         let actual = read_optional(&self.path)?.as_ref().map(FileContents::fingerprint);
         if actual != self.fingerprint { return Err(io::Error::other(BoundDocumentSourceConflict::Changed)); }
-        let (staged, written_identity) = stage_write(&self.path, bytes, write)?;
         #[cfg(windows)]
-        let mut parked_source = None;
+        if let Some(original) = self.fingerprint {
+            let (identity, backup) = self.publish_existing_windows(original, bytes, write, before_final_probe, before_publish)?;
+            before_readback();
+            self.verify_committed_write(identity, bytes, read_committed(&self.path))?;
+            backup.discard();
+            return Ok(());
+        }
+        let (staged, written_identity) = stage_write(&self.path, bytes, write)?;
         // 새 파일은 다른 프로세스가 먼저 만들었을 때 덮어쓰지 않는다.
         if self.fingerprint.is_none() {
             staged.persist_noclobber(&self.path).map_err(|e| e.error)?;
         } else {
             before_final_probe();
-            #[cfg(windows)]
-            {
-                let parked = self.park_checked_source()?;
-                before_publish();
-                if let Err(error) = staged.persist_noclobber(&self.path) {
-                    return Err(parked.restore(error.error));
-                }
-                parked_source = Some(parked);
+            if read_optional(&self.path)?.as_ref().map(FileContents::fingerprint) != self.fingerprint {
+                return Err(io::Error::other(BoundDocumentSourceConflict::Changed));
             }
-            #[cfg(not(windows))]
-            {
-                if read_optional(&self.path)?.as_ref().map(FileContents::fingerprint) != self.fingerprint {
-                    return Err(io::Error::other(BoundDocumentSourceConflict::Changed));
-                }
-                before_publish();
-                staged.persist(&self.path).map_err(|e| e.error)?;
-            }
+            before_publish();
+            staged.persist(&self.path).map_err(|e| e.error)?;
         }
         // Replacement has already committed. If verification fails, report a
         // failure without advancing the baseline or claiming the old disk bytes
         // survived. The frontend retains its dirty document in this case too.
         before_readback();
         let committed = read_committed(&self.path);
-        self.verify_committed_write(written_identity, bytes, committed)?;
-        #[cfg(windows)]
-        if let Some(parked) = parked_source {
-            parked.discard();
-        }
-        Ok(())
+        self.verify_committed_write(written_identity, bytes, committed)
     }
 
     #[cfg(windows)]
-    fn park_checked_source(&self) -> io::Result<ParkedSource> {
-        let file = open_optional_regular_file(&self.path, open_rename_source)?
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, BoundDocumentSourceConflict::Missing))?;
-        self.verify_rename_handle(&file)?;
+    fn publish_existing_windows(
+        &self, original: FileFingerprint, bytes: &[u8], write: impl FnOnce(&mut fs::File, &[u8]) -> io::Result<()>,
+        before_final_probe: impl FnOnce(), before_commit: impl FnOnce(),
+    ) -> io::Result<(EntryIdentity, SaveBackup)> {
+        use windows_save_transaction::SaveTransaction;
         let parent = self.path.parent().ok_or_else(|| invalid("저장 폴더가 없습니다."))?.canonicalize()?;
         let name = self.path.file_name().ok_or_else(|| invalid("저장 파일 이름이 없습니다."))?;
-        // Keep the original discoverable even if interrupted before publication or readback.
-        let directory = tempfile::Builder::new().prefix(".jueony-save-").tempdir_in(&parent)?.keep();
-        if let Err(error) = rename_handle(&file, &directory.join(name)) {
-            let _ = fs::remove_dir(directory);
-            return Err(error);
+        let target = parent.join(name);
+        let transaction = SaveTransaction::new()?;
+        let directory = tempfile::Builder::new().prefix(".jueony-save-").disable_cleanup(true)
+            .make_in(&parent, |path| transaction.create_directory(path))?;
+        let staging_path = directory.path().join("staged");
+        let backup = SaveBackup { path: directory.path().join(name), fingerprint: original };
+        let identity = write_verified_stage(&mut transaction.create_file(&staging_path)?, bytes, write)?;
+
+        before_final_probe();
+        // Compare the entry actually reserved by the first move. If a writer
+        // arrived before the reservation, closing the transaction reverts it.
+        // Outside the transaction both moves become visible together at commit.
+        transaction.move_without_replacement(&target, &backup.path)?;
+        verify_file_fingerprint(&transaction.read_file(&backup.path)?, original)?;
+        transaction.move_without_replacement(&staging_path, &target)?;
+        if entry_identity(&transaction.read_file(&target)?)? != identity {
+            return Err(invalid("스테이징한 파일의 ID와 저장 대상의 ID가 일치하지 않습니다."));
         }
-        Ok(ParkedSource { file, directory, original_path: parent.join(name) })
+        before_commit();
+        transaction.commit()?;
+        Ok((identity, backup))
     }
 
     fn verify_committed_write(
@@ -591,30 +603,83 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn failed_publication_restores_the_original_name_and_allows_retry() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("original.hwpx");
-        let alias = dir.path().join("alias.hwpx");
-        let abandoned = dir.path().join("staging-moved.tmp");
-        fs::write(&path, b"original bytes").unwrap();
-        fs::hard_link(&path, &alias).unwrap();
-        let mut file = DocumentFile::open(path.clone()).unwrap();
-        let baseline = file.fingerprint;
-        let result = file.write_with_before_publish(b"edited", || {
-            assert!(!path.exists());
-            let staged = fs::read_dir(dir.path()).unwrap().map(|entry| entry.unwrap().path())
-                .find(|entry| entry.is_file() && *entry != alias).unwrap();
-            fs::rename(staged, &abandoned).unwrap();
-        });
-        assert!(result.is_err());
-        assert_eq!(fs::read(&path).unwrap(), b"original bytes");
-        assert_eq!(file.read_bound().unwrap(), b"original bytes");
-        assert!(file.fingerprint == baseline);
-        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3, "source, alias and injected file only");
-        file.write(b"edited").unwrap();
-        assert_eq!(file.read_bound().unwrap(), b"edited");
-        assert_eq!(fs::read(&alias).unwrap(), b"original bytes");
-        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
+    fn forced_exit_resolves_bound_save_without_a_name_gap() {
+        use std::{process::{Child, Command}, thread, time::{Duration, Instant}};
+
+        const TEST: &str = "native_storage::tests::forced_exit_resolves_bound_save_without_a_name_gap";
+        const SOURCE_ENV: &str = "JUEONY_SAVE_CRASH_TEST_PATH";
+        const PHASE_ENV: &str = "JUEONY_SAVE_CRASH_TEST_PHASE";
+        const CASES: [(&str, &[u8], &[u8]); 2] = [
+            ("hwp", include_bytes!("../../../editor-native/tests/fixtures/g071-following-two.hwp"),
+                include_bytes!("../../../editor-native/tests/fixtures/g071-following-long.hwp")),
+            ("hwpx", include_bytes!("../../../editor-native/tests/fixtures/basic-rectangle.hwpx"),
+                include_bytes!("../../../editor-native/tests/fixtures/basic-rectangle-overlap.hwpx")),
+        ];
+        if let Some(path) = std::env::var_os(SOURCE_ENV) {
+            let path = PathBuf::from(path);
+            let parent = path.parent().unwrap().canonicalize().unwrap();
+            assert_eq!(parent.parent(), Some(std::env::temp_dir().canonicalize().unwrap().as_path()));
+            assert!(parent.file_name().unwrap().to_string_lossy().starts_with("jueony-save-crash-"));
+            let (_, _, bytes) = CASES.into_iter().find(|(ext, _, _)| path.extension().unwrap() == *ext).unwrap();
+            let mut file = DocumentFile::open(path).unwrap();
+            let pause = || {
+                fs::write(parent.join("ready"), b"ready").unwrap();
+                loop { thread::park(); }
+            };
+            match std::env::var(PHASE_ENV).as_deref() {
+                Ok("before-commit") => file.write_with_before_publish(bytes, pause),
+                Ok("after-commit") => file.write_with_before_readback(bytes, pause),
+                _ => panic!("unknown crash test phase"),
+            }.unwrap();
+            panic!("crash test child finished early");
+        }
+
+        struct Worker(Child);
+        impl Drop for Worker {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        for (ext, original, edited) in CASES {
+            for phase in ["before-commit", "after-commit"] {
+                let scratch = tempfile::Builder::new().prefix("jueony-save-crash-").tempdir().unwrap();
+                let path = scratch.path().join(format!("문서.{ext}"));
+                let alias = scratch.path().join(format!("alias.{ext}"));
+                fs::write(&path, original).unwrap();
+                fs::hard_link(&path, &alias).unwrap();
+                let identity = entry_identity(&fs::File::open(&path).unwrap()).unwrap();
+                let mut worker = Worker(Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", TEST, "--nocapture"]).env(SOURCE_ENV, &path).env(PHASE_ENV, phase).spawn().unwrap());
+                let deadline = Instant::now() + Duration::from_secs(15);
+                let ready = scratch.path().join("ready");
+                while !ready.is_file() {
+                    assert!(worker.0.try_wait().unwrap().is_none(), "{ext}/{phase}: worker exited before the seam");
+                    assert!(Instant::now() < deadline, "{ext}/{phase}: worker did not reach the seam");
+                    thread::sleep(Duration::from_millis(10));
+                }
+                let before_commit = phase == "before-commit";
+                let expected = if before_commit { original } else { edited };
+                assert_eq!(fs::read(&path).unwrap(), expected, "{ext}/{phase}: visible file during Save");
+                worker.0.kill().unwrap();
+                worker.0.wait().unwrap();
+                let mut reopened = DocumentFile::open(path.clone()).unwrap();
+                assert_eq!(reopened.read_bound().unwrap(), expected);
+                let backups: Vec<_> = fs::read_dir(scratch.path()).unwrap().map(|entry| entry.unwrap().path())
+                    .filter(|entry| entry.file_name().unwrap().to_string_lossy().starts_with(".jueony-save-")).collect();
+                if before_commit {
+                    assert!(reopened.fingerprint.unwrap().identity == identity);
+                    assert!(backups.is_empty(), "rollback must remove private staging");
+                    reopened.write(edited).unwrap();
+                    assert_eq!(reopened.read_bound().unwrap(), edited);
+                } else {
+                    let [backup] = backups.as_slice() else { panic!("pre-readback backup must remain") };
+                    assert_eq!(fs::read(backup.join(path.file_name().unwrap())).unwrap(), original);
+                }
+                assert_eq!(fs::read(alias).unwrap(), original);
+                println!("{ext}/{phase}: crash recovered the correct file at its original name");
+            }
+        }
     }
 
     #[test]

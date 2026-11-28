@@ -1,7 +1,10 @@
 #![cfg(windows)]
 
 use std::{fs, io::{Cursor, Read, Write}};
-use jueony_editor_native::{DocumentError, DocumentFormat, FileError, Paragraph, ParagraphStyleBasics, open};
+use jueony_editor_native::{
+    DocumentError, DocumentFormat, FileError, Paragraph, ParagraphStyleBasics, ReplaceText,
+    TextRange, open,
+};
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 // Keep the name and ID of B while making its stored paragraph shape different.
@@ -96,4 +99,79 @@ fn n011_hwpx_style_copy_reimports_only_with_matching_next_definition() {
     assert!(matches!(editor.export_paragraph_style_copy(linked_to_unavailable, a, "거절", rejected.clone()),
         Err(FileError::Document(DocumentError::Unsupported))));
     assert!(!rejected.exists());
+}
+
+#[test]
+fn n011_two_portable_copies_preserve_shared_shapes_and_first_import() {
+    let root = tempfile::tempdir().unwrap();
+    let mut editor = open();
+    let body = Paragraph { section: 0, index: 0 };
+    let formats = [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")];
+    for (source_format, source_ext) in formats {
+        let directory = root.path().join(source_ext);
+        fs::create_dir(&directory).unwrap();
+        let blank = editor.create_document().unwrap();
+        let (source, a) = editor.create_paragraph_style(blank, 0, "합성 A").unwrap();
+        let (source, b) = editor.create_paragraph_style(source, 0, "합성 B").unwrap();
+        let source = editor.set_next_paragraph_style(source, a, 0).unwrap();
+        let source_path = directory.join(format!("source.{source_ext}"));
+        editor.save_new_file(source, source_path.clone()).unwrap();
+        let source_bytes = fs::read(&source_path).unwrap();
+        let source = editor.open_file(source_path.clone()).unwrap();
+        let source_shapes = editor.paragraph_style_shape_ids(source, 0).unwrap();
+        assert_eq!(editor.paragraph_style_shape_ids(source, a), Ok(source_shapes));
+        assert_eq!(editor.paragraph_style_shape_ids(source, b), Ok(source_shapes));
+        assert_eq!(editor.next_paragraph_style(source, a), Ok(Some(0)));
+        assert_eq!(editor.next_paragraph_style(source, b), Ok(Some(b)));
+
+        let a_path = directory.join("first.hwpx");
+        let b_path = directory.join("second.hwpx");
+        let (_, a_copy) = editor.export_paragraph_style_copy(source, a, "첫 사본", a_path.clone()).unwrap();
+        let (_, b_copy) = editor.export_paragraph_style_copy(source, b, "둘째 사본", b_path.clone()).unwrap();
+        let a_bytes = fs::read(&a_path).unwrap();
+        let b_bytes = fs::read(&b_path).unwrap();
+
+        for (target_format, target_ext) in formats {
+            let target = editor.create_document().unwrap();
+            let target = editor.replace_text(ReplaceText {
+                version: target,
+                range: TextRange { paragraph: body, bytes: 0..0 },
+                replacement: "대상 본문 📝",
+            }).unwrap();
+            let target_bytes = editor.encode_document(target, target_format).unwrap();
+            let target = editor.open_document(&target_bytes).unwrap();
+            let mut catalog = editor.paragraph_style_declarations(target).unwrap();
+            let shapes = editor.paragraph_style_shape_ids(target, 0).unwrap();
+
+            let (target, first) = editor.import_paragraph_style(target, &a_bytes, a_copy, "첫 이식").unwrap();
+            let target = editor.set_paragraph_style(target, body, first).unwrap();
+            catalog.push((first, "첫 이식".into()));
+            let before_collision = editor.encode_document(target, target_format).unwrap();
+            assert_eq!(
+                editor.import_paragraph_style(target, &b_bytes, b_copy, "첫 이식"),
+                Err(DocumentError::InvalidRange)
+            );
+            assert_eq!(editor.encode_document(target, target_format).unwrap(), before_collision);
+            assert_eq!(editor.paragraph_style_declarations(target).unwrap(), catalog);
+            assert_eq!(editor.paragraph_style(target, body), Ok(first));
+
+            let (target, second) = editor.import_paragraph_style(target, &b_bytes, b_copy, "둘째 이식").unwrap();
+            assert_ne!(first, second);
+            catalog.push((second, "둘째 이식".into()));
+            let output = directory.join(format!("output.{target_ext}"));
+            editor.save_new_file(target, output.clone()).unwrap();
+            let reopened = editor.open_file(output).unwrap();
+            assert_eq!(editor.paragraph_style_declarations(reopened).unwrap(), catalog);
+            assert_eq!(editor.paragraph(reopened, body), Ok("대상 본문 📝"));
+            assert_eq!(editor.paragraph_style(reopened, body), Ok(first));
+            assert_eq!(editor.next_paragraph_style(reopened, first), Ok(Some(0)));
+            assert_eq!(editor.next_paragraph_style(reopened, second), Ok(Some(second)));
+            for id in [0, first, second] {
+                assert_eq!(editor.paragraph_style_shape_ids(reopened, id), Ok(shapes));
+            }
+        }
+        assert_eq!(fs::read(source_path).unwrap(), source_bytes);
+        assert_eq!(fs::read(a_path).unwrap(), a_bytes);
+        assert_eq!(fs::read(b_path).unwrap(), b_bytes);
+    }
 }

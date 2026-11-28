@@ -406,6 +406,8 @@ enum ModelCommand {
     MasterLine { delete: bool },
     HeaderFooterAlignment,
     HeaderFooterBold,
+    HeaderFooterCreation(HeaderFooterKind),
+    HeaderFooterDeletion(HeaderFooterKind),
     HeaderFooterText,
     StyleRename,
     StyleCreate,
@@ -1287,6 +1289,12 @@ impl WindowState {
             MenuCommand::ModelRemoveEmptySection => self.run_model_command(hwnd, ModelCommand::RemoveEmptySection, Some(ProviderId::OpenAiResponses)),
             MenuCommand::AgentCreateHeader => self.review_local_header_footer(hwnd, HeaderFooterKind::Header, false),
             MenuCommand::AgentCreateFooter => self.review_local_header_footer(hwnd, HeaderFooterKind::Footer, false),
+            #[cfg(test)]
+            MenuCommand::ModelCreateHeader => self.run_model_command(hwnd, ModelCommand::HeaderFooterCreation(HeaderFooterKind::Header), Some(ProviderId::OpenAiResponses)),
+            #[cfg(test)]
+            MenuCommand::ModelCreateFooter => self.run_model_command(hwnd, ModelCommand::HeaderFooterCreation(HeaderFooterKind::Footer), Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelDeleteHeader => self.run_model_command(hwnd, ModelCommand::HeaderFooterDeletion(HeaderFooterKind::Header), Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelDeleteFooter => self.run_model_command(hwnd, ModelCommand::HeaderFooterDeletion(HeaderFooterKind::Footer), Some(ProviderId::OpenAiResponses)),
             MenuCommand::AgentDeleteHeader => self.review_local_header_footer(hwnd, HeaderFooterKind::Header, true),
             MenuCommand::AgentDeleteFooter => self.review_local_header_footer(hwnd, HeaderFooterKind::Footer, true),
             MenuCommand::ModelPageHide => self.run_model_command(hwnd, ModelCommand::PageHide, None),
@@ -2234,7 +2242,7 @@ impl WindowState {
         let mut edit = match command {
             ModelCommand::Prompt | ModelCommand::LocalPrompt | ModelCommand::ReadSeed | ModelCommand::ReadSeedParagraph | ModelCommand::ReviewReadParagraph | ModelCommand::EditReadParagraph | ModelCommand::BodyDraft | ModelCommand::WithReference | ModelCommand::Bookmark | ModelCommand::LayoutAudit | ModelCommand::CombinedLayoutAudit
                 | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete | ModelCommand::SimpleCellTextWithExcel
-                | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::FormulaFill | ModelCommand::StoredSum | ModelCommand::MonthFill | ModelCommand::DateIntervalFill | ModelCommand::SectionTabs | ModelCommand::SectionPaper | ModelCommand::SectionMerge | ModelCommand::RemoveEmptySection | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::SectionColumns | ModelCommand::PositionedNestedCaption(_) | ModelCommand::TableRowSplit | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BodyWeight | ModelCommand::BodyParagraphFormat | ModelCommand::BasicListCreate { .. } | ModelCommand::ChangeStoredList | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::AssignTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::RowHeight | ModelCommand::CellPadding | ModelCommand::CellBold | ModelCommand::CellAlignment | ModelCommand::InsertSimpleRow | ModelCommand::InsertRepeatedBodyRow | ModelCommand::InsertVerticalMergeRow | ModelCommand::InsertFirstRepeatedTitleRow | ModelCommand::InsertLastRepeatedTitleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteRepeatedBodyRow | ModelCommand::DeleteVerticalMergeRow | ModelCommand::DeleteEmptyFirstTitleRow | ModelCommand::DeleteEmptyLastTitleRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } | ModelCommand::BoundedSubdivision => None,
+                | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::FormulaFill | ModelCommand::StoredSum | ModelCommand::MonthFill | ModelCommand::DateIntervalFill | ModelCommand::SectionTabs | ModelCommand::SectionPaper | ModelCommand::SectionMerge | ModelCommand::RemoveEmptySection | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::SectionColumns | ModelCommand::PositionedNestedCaption(_) | ModelCommand::TableRowSplit | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BodyWeight | ModelCommand::BodyParagraphFormat | ModelCommand::BasicListCreate { .. } | ModelCommand::ChangeStoredList | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterCreation(_) | ModelCommand::HeaderFooterDeletion(_) | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::AssignTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::RowHeight | ModelCommand::CellPadding | ModelCommand::CellBold | ModelCommand::CellAlignment | ModelCommand::InsertSimpleRow | ModelCommand::InsertRepeatedBodyRow | ModelCommand::InsertVerticalMergeRow | ModelCommand::InsertFirstRepeatedTitleRow | ModelCommand::InsertLastRepeatedTitleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteRepeatedBodyRow | ModelCommand::DeleteVerticalMergeRow | ModelCommand::DeleteEmptyFirstTitleRow | ModelCommand::DeleteEmptyLastTitleRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } | ModelCommand::BoundedSubdivision => None,
             ModelCommand::Rewrite | ModelCommand::CitationRewrite | ModelCommand::BodyCandidates | ModelCommand::ReadSuggestion { .. } => {
                 let captured = self.preview.borrow().capture_agent_tool_review(None);
                 match captured {
@@ -2333,6 +2341,7 @@ impl WindowState {
         let line_numbers = command == ModelCommand::LineNumbers;
         let header_footer_text = command == ModelCommand::HeaderFooterText;
         let header_footer_bold = command == ModelCommand::HeaderFooterBold;
+        let header_footer_structure = matches!(command, ModelCommand::HeaderFooterCreation(_) | ModelCommand::HeaderFooterDeletion(_));
         let header_footer_alignment = command == ModelCommand::HeaderFooterAlignment;
         let master_line = matches!(command, ModelCommand::MasterLine { .. });
         let solid_background = command == ModelCommand::SolidBackground;
@@ -2360,7 +2369,7 @@ impl WindowState {
         let replace_char = command == ModelCommand::ReplacePrimaryChar;
         let replace_primary = replace_char || command == ModelCommand::ReplacePrimary;
         let mut openai_edit = if matches!(command, ModelCommand::FormulaFill | ModelCommand::StoredSum | ModelCommand::MonthFill | ModelCommand::DateIntervalFill | ModelCommand::SectionTabs | ModelCommand::SectionPaper | ModelCommand::SectionMerge | ModelCommand::RemoveEmptySection | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::SectionColumns | ModelCommand::PositionedNestedCaption(_) | ModelCommand::TableRowSplit | ModelCommand::Bookmark | ModelCommand::BookmarkRename
-            | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BodyWeight | ModelCommand::BodyParagraphFormat | ModelCommand::BasicListCreate { .. } | ModelCommand::ChangeStoredList | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::AssignTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::RowHeight | ModelCommand::CellPadding | ModelCommand::CellBold | ModelCommand::CellAlignment | ModelCommand::InsertSimpleRow | ModelCommand::InsertRepeatedBodyRow | ModelCommand::InsertVerticalMergeRow | ModelCommand::InsertFirstRepeatedTitleRow | ModelCommand::InsertLastRepeatedTitleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteRepeatedBodyRow | ModelCommand::DeleteVerticalMergeRow | ModelCommand::DeleteEmptyFirstTitleRow | ModelCommand::DeleteEmptyLastTitleRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } | ModelCommand::BoundedSubdivision)
+            | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BodyWeight | ModelCommand::BodyParagraphFormat | ModelCommand::BasicListCreate { .. } | ModelCommand::ChangeStoredList | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterCreation(_) | ModelCommand::HeaderFooterDeletion(_) | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::AssignTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::RowHeight | ModelCommand::CellPadding | ModelCommand::CellBold | ModelCommand::CellAlignment | ModelCommand::InsertSimpleRow | ModelCommand::InsertRepeatedBodyRow | ModelCommand::InsertVerticalMergeRow | ModelCommand::InsertFirstRepeatedTitleRow | ModelCommand::InsertLastRepeatedTitleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteRepeatedBodyRow | ModelCommand::DeleteVerticalMergeRow | ModelCommand::DeleteEmptyFirstTitleRow | ModelCommand::DeleteEmptyLastTitleRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } | ModelCommand::BoundedSubdivision)
         {
             if provider != ProviderId::OpenAiResponses {
                 let notice = if command == ModelCommand::SimpleCellText { "선택 셀 문구 교체 제안에는 OpenAI 모델을 선택하세요." }
@@ -2446,6 +2455,18 @@ impl WindowState {
                     Ok(None) => return,
                     Err(error) => return self.set_notice(hwnd, error),
                 }
+            } else if let ModelCommand::HeaderFooterCreation(kind) = command {
+                let (Some(tab), Some(workspace)) = (self.active_document_tab(), self.month_fill_workspace()) else {
+                    return self.set_notice(hwnd, "현재 문서 탭이나 입력 상태에서 머리말·꼬리말 생성을 검토할 수 없습니다.");
+                };
+                self.preview.borrow().prepare_provider_header_footer_creation(tab, kind, workspace)
+                    .map(OpenAiEditRequest::HeaderFooterCreation)
+            } else if let ModelCommand::HeaderFooterDeletion(kind) = command {
+                let (Some(tab), Some(workspace)) = (self.active_document_tab(), self.month_fill_workspace()) else {
+                    return self.set_notice(hwnd, "현재 문서 탭이나 입력 상태에서 머리말·꼬리말 삭제를 검토할 수 없습니다.");
+                };
+                self.preview.borrow().prepare_provider_header_footer_deletion(tab, kind, workspace)
+                    .map(|(review, comparison)| OpenAiEditRequest::HeaderFooterDeletion(review, comparison))
             } else if header_footer_bold {
                 match self.capture_header_footer_bold_request(hwnd) {
                     Ok(Some(target)) => Ok(target),
@@ -3106,6 +3127,20 @@ impl WindowState {
                 return self.set_notice(hwnd, "확인한 머리말·꼬리말 위치나 문서가 바뀌어 전송하지 않았습니다.");
             }
         }
+        if let Some(OpenAiEditRequest::HeaderFooterCreation(target)) = &openai_edit {
+            if self.month_fill_workspace().as_ref() != target.workspace()
+                || self.preview.borrow().check_header_footer_creation(self.active_document_tab(), target).is_err()
+            {
+                return self.set_notice(hwnd, "확인한 머리말·꼬리말 위치나 문서가 바뀌어 전송하지 않았습니다.");
+            }
+        }
+        if let Some(OpenAiEditRequest::HeaderFooterDeletion(target, _)) = &openai_edit {
+            if self.month_fill_workspace().as_ref() != target.workspace()
+                || self.preview.borrow().check_header_footer_deletion(self.active_document_tab(), target).is_err()
+            {
+                return self.set_notice(hwnd, "확인한 머리말·꼬리말 위치나 문서가 바뀌어 전송하지 않았습니다.");
+            }
+        }
         if let Some(OpenAiEditRequest::HeaderFooterAlignment(tab, target)) = &openai_edit {
             if *tab != self.active_document_tab().map(|id| id.get()) || self.preview.borrow().check_header_footer_alignment_review(target).is_err() {
                 return self.set_notice(hwnd, "확인한 머리말·꼬리말 위치나 문서가 바뀌어 전송하지 않았습니다.");
@@ -3183,7 +3218,7 @@ impl WindowState {
                 return self.set_notice(hwnd, "확인한 셀이나 업무가 바뀌어 전송하지 않았습니다.");
             }
         }
-        if (stored_sum || formula_fill || date_fill || section_tabs || section_merge || page_hide || simple_row || empty_row_delete || empty_column_delete || simple_column || next_style || apply_style || body_weight || body_paragraph_format || basic_list_create || style_create || style_rename || header_footer_text || header_footer_bold || header_footer_alignment || master_line || solid_background || cell_width || matches!(command, ModelCommand::RowHeight | ModelCommand::CellPadding | ModelCommand::CellBold | ModelCommand::CellAlignment) || line_numbers || subdivision || join_tables || rectangle_merge || repeat_titles || table_page_break) && prompt != openai_edit.as_ref().unwrap().prompt() {
+        if (stored_sum || formula_fill || date_fill || section_tabs || section_merge || page_hide || simple_row || empty_row_delete || empty_column_delete || simple_column || next_style || apply_style || body_weight || body_paragraph_format || basic_list_create || style_create || style_rename || header_footer_text || header_footer_bold || header_footer_structure || header_footer_alignment || master_line || solid_background || cell_width || matches!(command, ModelCommand::RowHeight | ModelCommand::CellPadding | ModelCommand::CellBold | ModelCommand::CellAlignment) || line_numbers || subdivision || join_tables || rectangle_merge || repeat_titles || table_page_break) && prompt != openai_edit.as_ref().unwrap().prompt() {
             return self.set_notice(hwnd, "이 제안은 고정 전송 문구를 사용합니다.");
         }
         if let Some(OpenAiEditRequest::ReplacePrimaryChar(target, expected)) = &openai_edit {
@@ -3602,6 +3637,21 @@ impl WindowState {
             }
             Ok(Ok(ModelOutput::OpenAiHeaderFooterBold(target))) => {
                 let staged = self.model_session.prepare_header_footer_bold(&self.preview.borrow(), self.active_document_tab(), target);
+                self.confirm_staged_agent_review(hwnd, staged);
+            }
+            Ok(Ok(ModelOutput::OpenAiHeaderFooterCreation(target))) => {
+                if self.month_fill_workspace().as_ref() != target.workspace() {
+                    return self.set_notice(hwnd, "확인한 머리말·꼬리말의 업무나 문서 보호가 바뀌었습니다.");
+                }
+                let staged = self.model_session.stage_provider_header_footer_creation(&self.preview.borrow(), self.active_document_tab(), target);
+                self.confirm_staged_agent_review(hwnd, staged);
+            }
+            Ok(Ok(ModelOutput::OpenAiHeaderFooterDeletion(target, comparison))) => {
+                if self.month_fill_workspace().as_ref() != target.workspace() {
+                    return self.set_notice(hwnd, "확인한 머리말·꼬리말의 업무나 문서 보호가 바뀌었습니다.");
+                }
+                let staged = self.model_session.stage_provider_header_footer_deletion(&self.preview.borrow(),
+                    self.active_document_tab(), target, comparison);
                 self.confirm_staged_agent_review(hwnd, staged);
             }
             Ok(Ok(ModelOutput::OpenAiHeaderFooterAlignment(original_tab, target))) => {

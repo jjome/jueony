@@ -211,6 +211,12 @@ pub(crate) enum MenuCommand {
     PasteBodyPagePaper = 1668,
     AgentCreateHeader = 1669,
     AgentCreateFooter = 1670,
+    #[cfg(test)]
+    ModelCreateHeader = 1865,
+    #[cfg(test)]
+    ModelCreateFooter = 1866,
+    ModelDeleteHeader = 1867,
+    ModelDeleteFooter = 1868,
     AgentDeleteHeader = 1671,
     AgentDeleteFooter = 1672,
     AgentCreateBasicNumbering = 1673,
@@ -597,6 +603,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ModelRemoveEmptySection, w!("OpenAI 빈 중간 구역 삭제 제안…")),
         (MenuCommand::AgentCreateHeader, w!("빈 머리말 만들기 검토…")),
         (MenuCommand::AgentCreateFooter, w!("빈 꼬리말 만들기 검토…")),
+        (MenuCommand::ModelDeleteHeader, w!("OpenAI 직접 선언 머리말 삭제 제안…")),
+        (MenuCommand::ModelDeleteFooter, w!("OpenAI 직접 선언 꼬리말 삭제 제안…")),
         (MenuCommand::AgentDeleteHeader, w!("머리말 직접 선언 삭제 검토…")),
         (MenuCommand::AgentDeleteFooter, w!("꼬리말 직접 선언 삭제 검토…")),
         (MenuCommand::ModelPageHide, w!("OpenAI 현재 쪽 감추기 제안…")),
@@ -815,6 +823,12 @@ mod tests {
             }
         }
         assert!(!ids.contains(&900));
+        for id in [1867, 1868] {
+            assert!(ids.contains(&id), "A022 deletion menu ID {id} must be installed");
+        }
+        for id in [1865, 1866] {
+            assert!(!ids.contains(&id), "A021 creation menu ID {id} must stay unpublished");
+        }
         assert!(MenuCommand::from_window_message(WPARAM(900), LPARAM(0)).is_none());
         for (id, command) in [
             (1016, MenuCommand::Find),
@@ -897,6 +911,8 @@ mod tests {
             (1668, MenuCommand::PasteBodyPagePaper),
             (1669, MenuCommand::AgentCreateHeader),
             (1670, MenuCommand::AgentCreateFooter),
+            (1867, MenuCommand::ModelDeleteHeader),
+            (1868, MenuCommand::ModelDeleteFooter),
             (1671, MenuCommand::AgentDeleteHeader),
             (1672, MenuCommand::AgentDeleteFooter),
             (1673, MenuCommand::AgentCreateBasicNumbering),
@@ -1004,7 +1020,7 @@ mod tests {
             (1741, MenuCommand::CaptureBodyFormat),
             (1742, MenuCommand::ApplyBodyFormat),
         ] {
-            assert!(ids.contains(&id));
+            assert!(ids.contains(&id), "expected installed menu ID {id}");
             assert_eq!(MenuCommand::from_window_message(WPARAM(id), LPARAM(0)), Some(command));
         }
         assert!(MenuCommand::from_window_message(WPARAM(0), LPARAM(0)).is_none());

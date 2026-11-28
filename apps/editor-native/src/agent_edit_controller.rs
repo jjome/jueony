@@ -450,6 +450,27 @@ impl ModelSession {
         })
     }
 
+    pub(crate) fn stage_provider_header_footer_creation(
+        &self, preview: &Preview, tab: Option<crate::document_tabs::DocumentTabId>,
+        review: crate::preview::HeaderFooterCreationReview,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            preview.check_header_footer_creation(tab, &review).map_err(story_creation_error)?;
+            let comparison = review.comparison();
+            Ok((PendingDocumentEdit::HeaderFooterCreation(review), comparison))
+        })
+    }
+
+    pub(crate) fn stage_provider_header_footer_deletion(
+        &self, preview: &Preview, tab: Option<crate::document_tabs::DocumentTabId>,
+        review: crate::preview::HeaderFooterDeletionReview, comparison: AgentReviewText,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            preview.check_header_footer_deletion(tab, &review).map_err(|error| format!("{error:?}"))?;
+            Ok((PendingDocumentEdit::HeaderFooterDeletion(review), comparison))
+        })
+    }
+
     pub(crate) fn prepare_header_footer_deletion(
         &self, preview: &Preview, tab: crate::document_tabs::DocumentTabId, kind: jueony_editor_native::HeaderFooterKind,
     ) -> Result<(usize, AgentReviewText), String> {

@@ -262,6 +262,8 @@ impl ModelSession {
             PendingDocumentEdit::FormulaFill(target) => Some(target.workspace.clone()),
             PendingDocumentEdit::StoredSum(target) => Some(target.workspace.clone()),
             PendingDocumentEdit::SectionMerge(_, review) => review.workspace().cloned(),
+            PendingDocumentEdit::HeaderFooterCreation(review) => review.workspace().cloned(),
+            PendingDocumentEdit::HeaderFooterDeletion(review) => review.workspace().cloned(),
             PendingDocumentEdit::SimpleCellText(review) => review.workspace().cloned(),
             _ => None,
         }

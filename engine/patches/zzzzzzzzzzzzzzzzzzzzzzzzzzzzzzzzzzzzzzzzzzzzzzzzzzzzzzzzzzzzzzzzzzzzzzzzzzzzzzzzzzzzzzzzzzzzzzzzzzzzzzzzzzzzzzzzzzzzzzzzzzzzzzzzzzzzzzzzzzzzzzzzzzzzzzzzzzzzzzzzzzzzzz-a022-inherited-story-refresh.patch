@@ -1,0 +1,43 @@
+diff --git a/src/document_core/commands/header_footer_ops.rs b/src/document_core/commands/header_footer_ops.rs
+--- a/src/document_core/commands/header_footer_ops.rs
++++ b/src/document_core/commands/header_footer_ops.rs
+@@ -917,11 +917,39 @@
++        // Resolve downstream owners before removing the control shifts its siblings.
++        let mut affected = Vec::new();
++        if matches!(self.source_format, crate::parser::FileFormat::Hwpx)
++            && matches!(apply, crate::model::header_footer::HeaderFooterApply::Both)
++        {
++            let controls = &self.document.sections[section_idx].paragraphs[pi].controls;
++            for (index, pagination) in self.pagination.iter().enumerate().skip(section_idx + 1) {
++                let depends_on_shift = pagination.pages.iter().any(|page| {
++                    [(&page.active_header, true), (&page.active_footer, false)]
++                        .into_iter().any(|(source, header)| {
++                            source.as_ref().is_some_and(|source| {
++                                source.source_section_index == section_idx
++                                    && source.para_index == pi
++                                    && source.table_path.is_empty()
++                                    && source.control_index >= ci
++                                    && matches!((header, controls.get(source.control_index)),
++                                        (true, Some(Control::Header(_))) | (false, Some(Control::Footer(_))))
++                            })
++                        })
++                });
++                if depends_on_shift {
++                    affected.push(index);
++                }
++            }
++        }
+         self.document.sections[section_idx].paragraphs[pi]
+             .controls
+             .remove(ci);
+         // 컨트롤 1개 = UTF-16 8 code units → char_count 갱신
+         self.document.sections[section_idx].paragraphs[pi].char_count =
+             self.document.sections[section_idx].paragraphs[pi]
+                 .char_count
+                 .saturating_sub(8);
+         self.document.sections[section_idx].raw_stream = None;
+         self.mark_section_dirty(section_idx);
++        for index in affected {
++            self.mark_section_dirty(index);
++        }
+         self.paginate_if_needed();

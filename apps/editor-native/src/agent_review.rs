@@ -487,9 +487,23 @@ pub(crate) fn preflight_document(
     verify_bound_source(editor, current)?;
     let shadow = editor.encode_document(current, format).map_err(|_| AgentEditError::PreflightSave)?;
     let mut copy = open();
-    let version = copy.open_document(&shadow).map_err(|_| AgentEditError::PreflightReadback)?;
-    verify(editor, current, &copy, version)?;
-    let edited = edit(&mut copy, version)?;
+    let version = copy.open_document(&shadow).map_err(|_error| {
+        #[cfg(test)]
+        eprintln!("agent preflight {format:?}: input shadow open failed: {_error:?}");
+        AgentEditError::PreflightReadback
+    })?;
+    let shadow_verification = verify(editor, current, &copy, version);
+    #[cfg(test)]
+    if let Err(error) = &shadow_verification {
+        eprintln!("agent preflight {format:?}: input shadow verification failed: {error:?}");
+    }
+    shadow_verification?;
+    let edit_result = edit(&mut copy, version);
+    #[cfg(test)]
+    if let Err(error) = &edit_result {
+        eprintln!("agent preflight {format:?}: shadow edit or target verification failed: {error:?}");
+    }
+    let edited = edit_result?;
     let scratch = tempfile::tempdir().map_err(|_| AgentEditError::PreflightSave)?;
     let target = scratch.path().join(match format {
         DocumentFormat::Hwp => "review.hwp",
@@ -497,8 +511,17 @@ pub(crate) fn preflight_document(
     });
     save(&mut copy, edited, target.clone())?;
     let mut reopened = open();
-    let reopened_version = reopened.open_file(target).map_err(|_| AgentEditError::PreflightReadback)?;
-    verify(&copy, edited, &reopened, reopened_version)?;
+    let reopened_version = reopened.open_file(target).map_err(|_error| {
+        #[cfg(test)]
+        eprintln!("agent preflight {format:?}: saved shadow reopen failed: {_error:?}");
+        AgentEditError::PreflightReadback
+    })?;
+    let output_verification = verify(&copy, edited, &reopened, reopened_version);
+    #[cfg(test)]
+    if let Err(error) = &output_verification {
+        eprintln!("agent preflight {format:?}: saved shadow verification failed: {error:?}");
+    }
+    output_verification?;
     verify_bound_source(editor, current)
 }
 
@@ -513,21 +536,57 @@ pub(crate) fn verify_bound_source(editor: &Jueony, version: DocumentVersion) -> 
 pub(crate) fn verify_copy(
     before: &Jueony, version: DocumentVersion, after: &Jueony, reopened: DocumentVersion,
 ) -> Result<(), AgentEditError> {
-    let read_error = |_| AgentEditError::PreflightReadback;
-    let count = before.page_layout(version, 0..0).map_err(read_error)?.total_pages;
-    if after.page_layout(reopened, 0..0).map_err(read_error)?.total_pages != count {
+    let read_layout = |editor: &Jueony, version, range, _side| {
+        editor.page_layout(version, range).map_err(|_| {
+            #[cfg(test)]
+            eprintln!("agent copy verification: {_side} layout read failed");
+            AgentEditError::PreflightReadback
+        })
+    };
+    let count = read_layout(before, version, 0..0, "before count")?.total_pages;
+    if read_layout(after, reopened, 0..0, "after count")?.total_pages != count {
+        #[cfg(test)]
+        eprintln!("agent copy verification: document page count differs");
         return Err(AgentEditError::PreflightReadback);
     }
     // Bound memory even when a reviewed paragraph belongs to a long document.
     for page in 0..count {
         let pages = page..page + 1;
-        if before.page_layout(version, pages.clone()).map_err(read_error)?
-            != after.page_layout(reopened, pages).map_err(read_error)?
-        {
+        let left = read_layout(before, version, pages.clone(), "before page")?;
+        let right = read_layout(after, reopened, pages, "after page")?;
+        if left != right {
+            #[cfg(test)]
+            log_copy_layout_difference(page, &left, &right);
             return Err(AgentEditError::PreflightReadback);
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+fn log_copy_layout_difference(page: u32, left: &jueony_editor_native::PageLayout, right: &jueony_editor_native::PageLayout) {
+    let mut fields = Vec::new();
+    if left.total_pages != right.total_pages { fields.push("total_pages"); }
+    if left.pages.len() != right.pages.len() { fields.push("page_slice_len"); }
+    for (left, right) in left.pages.iter().zip(&right.pages) {
+        macro_rules! differences {
+            ($left:expr, $right:expr, $($field:ident),+ $(,)?) => {
+                $(if $left.$field != $right.$field { fields.push(stringify!($field)); })+
+            };
+        }
+        differences!(left, right, index, size, solid_background, cell_backgrounds,
+            paragraph_backgrounds, paragraph_borders, gradient_background, png_background,
+            tables, table_cells, merged_cells, pictures, equations, text_boxes,
+            basic_rectangle, basic_rectangle_pair, basic_rectangle_triple);
+        if left.text.len() != right.text.len() { fields.push("text_run_count"); }
+        for (left_run, right_run) in left.text.iter().zip(&right.text) {
+            differences!(left_run, right_run, text, bounds, baseline_y, font_family,
+                font_size, font_weight, font_slant, underline);
+        }
+    }
+    fields.sort_unstable();
+    fields.dedup();
+    eprintln!("agent copy verification: page index {page}, differing fields {fields:?}");
 }
 
 const MAX_TOOL_ROUNDS: usize = 32;

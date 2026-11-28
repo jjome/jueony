@@ -38,7 +38,19 @@ mod preview {
     pub(crate) enum HeaderFooterAlignmentReview {}
     pub(crate) enum HeaderFooterBoldReview {}
     pub(crate) enum HeaderFooterCreationReview {}
+    impl HeaderFooterCreationReview {
+        pub(crate) fn workspace(&self) -> Option<&crate::window::window_agent_review::RepeatedRowWorkspace> {
+            match *self {}
+        }
+    }
+
     pub(crate) enum HeaderFooterDeletionReview {}
+    impl HeaderFooterDeletionReview {
+        pub(crate) fn workspace(&self) -> Option<&crate::window::window_agent_review::RepeatedRowWorkspace> {
+            match *self {}
+        }
+    }
+
     pub(crate) enum HeaderFooterTextReview {}
     pub(crate) enum SectionColumnsReview {}
     pub(crate) mod table_calculation {

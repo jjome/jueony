@@ -60,6 +60,8 @@ pub(crate) enum ModelOutput {
     OpenAiMasterLine(Option<u64>, crate::preview::MasterLineAgentReview),
     OpenAiHeaderFooterAlignment(Option<u64>, crate::preview::HeaderFooterAlignmentReview),
     OpenAiHeaderFooterBold(crate::preview::HeaderFooterBoldReview),
+    OpenAiHeaderFooterCreation(crate::preview::HeaderFooterCreationReview),
+    OpenAiHeaderFooterDeletion(crate::preview::HeaderFooterDeletionReview, crate::agent_review::AgentReviewText),
     OpenAiHeaderFooterText(crate::preview::HeaderFooterTextReview),
     OpenAiStyleRename(crate::agent_review::style_rename::RenameReview, crate::agent_review::AgentReviewText),
     OpenAiBlankTable(u64, crate::agent_review::blank_table::BlankTableReview),
@@ -138,6 +140,8 @@ pub(crate) enum OpenAiEditRequest {
     MasterLine(Option<u64>, crate::preview::MasterLineAgentReview),
     HeaderFooterAlignment(Option<u64>, crate::preview::HeaderFooterAlignmentReview),
     HeaderFooterBold(crate::preview::HeaderFooterBoldReview),
+    HeaderFooterCreation(crate::preview::HeaderFooterCreationReview),
+    HeaderFooterDeletion(crate::preview::HeaderFooterDeletionReview, crate::agent_review::AgentReviewText),
     HeaderFooterText(crate::preview::HeaderFooterTextReview),
     StyleRename(crate::agent_review::style_rename::RenameReview, crate::agent_review::AgentReviewText),
     BlankTable(u64, crate::agent_review::blank_table::BlankTableReview),
@@ -208,6 +212,8 @@ impl OpenAiEditRequest {
             Self::SectionMerge(..) => OpenAiResponses::SECTION_MERGE_PROMPT,
             Self::PageHide(_) => "로컬 슬롯의 쪽 감추기 설정 적용을 제안하세요.",
             Self::HeaderFooterBold(_) => OpenAiResponses::HEADER_FOOTER_BOLD_PROMPT,
+            Self::HeaderFooterCreation(_) => OpenAiResponses::HEADER_FOOTER_CREATION_PROMPT,
+            Self::HeaderFooterDeletion(..) => OpenAiResponses::HEADER_FOOTER_DELETION_PROMPT,
             Self::HeaderFooterText(_) => OpenAiResponses::HEADER_FOOTER_TEXT_PROMPT,
             Self::LineNumbers(_) => "로컬 슬롯의 줄 번호 설정 적용을 제안하세요.",
             Self::StyleRename(..) => OpenAiResponses::STYLE_RENAME_PROMPT,
@@ -398,6 +404,10 @@ impl ModelJob {
                     .map(|()| ModelOutput::OpenAiHeaderFooterAlignment(tab, target)),
                 OpenAiEditRequest::HeaderFooterBold(target) => provider.generate_header_footer_bold(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiHeaderFooterBold(target)),
+                OpenAiEditRequest::HeaderFooterCreation(target) => provider.generate_header_footer_creation(request, &key, cancellation, REQUEST_TIMEOUT)
+                    .map(|()| ModelOutput::OpenAiHeaderFooterCreation(target)),
+                OpenAiEditRequest::HeaderFooterDeletion(target, comparison) => provider.generate_header_footer_deletion(request, &key, cancellation, REQUEST_TIMEOUT)
+                    .map(|()| ModelOutput::OpenAiHeaderFooterDeletion(target, comparison)),
                 OpenAiEditRequest::HeaderFooterText(target) => provider.generate_header_footer_text(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiHeaderFooterText(target)),
                 OpenAiEditRequest::MasterLine(tab, target) => {

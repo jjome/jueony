@@ -731,6 +731,29 @@ impl OpenAiResponses {
         )
     }
 
+    pub const HEADER_FOOTER_CREATION_PROMPT: &str = "로컬에서 확인한 빈 머리말 또는 꼬리말 만들기를 제안하세요.";
+    pub const HEADER_FOOTER_DELETION_PROMPT: &str = "로컬에서 확인한 직접 선언 머리말 또는 꼬리말 삭제를 제안하세요.";
+
+    pub fn generate_header_footer_deletion(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::HEADER_FOOTER_DELETION_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "delete_direct_header_footer",
+            "Propose deleting the locally verified direct header or footer at slot 0.")
+    }
+
+    pub fn generate_header_footer_creation(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::HEADER_FOOTER_CREATION_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "create_empty_header_footer",
+            "Propose the locally verified empty header or footer at slot 0.")
+    }
+
     pub const HEADER_FOOTER_BOLD_PROMPT: &str = "로컬에서 선택한 머리말 또는 꼬리말을 굵게 하는 도구를 제안하세요.";
 
     pub fn generate_header_footer_bold(

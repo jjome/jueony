@@ -20,6 +20,12 @@ pub(crate) struct HeaderFooterCreationReview {
     caret: TextPosition,
     page: u32,
     kind: HeaderFooterKind,
+    provider: Option<StoryProviderScope>,
+}
+
+struct StoryProviderScope {
+    file: jueony_editor_native::view_preferences::VerifiedViewSource,
+    workspace: crate::window::window_agent_review::RepeatedRowWorkspace,
 }
 
 pub(crate) struct ApprovedHeaderFooterCreation(HeaderFooterCreationReview);
@@ -27,11 +33,16 @@ pub(crate) struct ApprovedHeaderFooterCreation(HeaderFooterCreationReview);
 pub(crate) struct HeaderFooterDeletionReview {
     tab: DocumentTabId,
     target: HeaderFooterSelection,
+    provider: Option<StoryProviderScope>,
 }
 
 pub(crate) struct ApprovedHeaderFooterDeletion(HeaderFooterDeletionReview);
 
 impl HeaderFooterDeletionReview {
+    pub(crate) fn workspace(&self) -> Option<&crate::window::window_agent_review::RepeatedRowWorkspace> {
+        self.provider.as_ref().map(|scope| &scope.workspace)
+    }
+
     pub(crate) fn respond(self, confirmed: bool) -> Option<ApprovedHeaderFooterDeletion> {
         confirmed.then_some(ApprovedHeaderFooterDeletion(self))
     }
@@ -55,7 +66,35 @@ impl Preview {
             after: format!("{scope} 직접 선언 삭제\r\n이 선언을 이어받는 쪽의 표시도 바뀔 수 있습니다. 이전 구역의 정의가 표시될 수 있습니다."),
             changed: 1,
         };
-        Ok((HeaderFooterDeletionReview { tab, target }, comparison))
+        Ok((HeaderFooterDeletionReview { tab, target, provider: None }, comparison))
+    }
+
+    pub(crate) fn prepare_provider_header_footer_deletion(
+        &self, tab: DocumentTabId, kind: HeaderFooterKind,
+        workspace: crate::window::window_agent_review::RepeatedRowWorkspace,
+    ) -> Result<(HeaderFooterDeletionReview, crate::agent_review::AgentReviewText), crate::agent_review::AgentEditError> {
+        use crate::agent_review::{AgentEditError, document_error, preflight_document, verify_copy};
+        let (mut review, comparison) = self.prepare_header_footer_deletion(tab, kind).map_err(document_error)?;
+        let file = self.editor.verified_view_source(review.target.version).map_err(|_| AgentEditError::SourceChanged)?;
+        review.provider = Some(StoryProviderScope { file, workspace });
+        self.check_header_footer_deletion(Some(tab), &review).map_err(document_error)?;
+        let address = review.target.address;
+        let page = review.target.page;
+        let original = review.target.original.as_str();
+        preflight_document(&self.editor, review.target.version, self.preferred_format(),
+            |copy, version| {
+                if copy.direct_page_header_footer(version, page, kind).map_err(document_error)? != Some(address)
+                    || copy.header_footer_text(version, address).map_err(document_error)? != original
+                {
+                    return Err(AgentEditError::PreflightReadback);
+                }
+                copy.delete_header_footer(version, address).map_err(document_error)
+            },
+            |copy, version, path| copy.save_new_file(version, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave),
+            verify_copy,
+        )?;
+        self.check_header_footer_deletion(Some(tab), &review).map_err(document_error)?;
+        Ok((review, comparison))
     }
 
     fn check_header_footer_deletion_context(&self, target: &HeaderFooterSelection) -> Result<(), DocumentError> {
@@ -68,19 +107,38 @@ impl Preview {
         self.verify_header_footer_selection(target, true)
     }
 
-    pub(crate) fn apply_header_footer_deletion(
-        &mut self, tab: Option<DocumentTabId>, approved: ApprovedHeaderFooterDeletion,
+    pub(crate) fn check_header_footer_deletion(
+        &self, tab: Option<DocumentTabId>, review: &HeaderFooterDeletionReview,
     ) -> Result<(), DocumentError> {
-        let ApprovedHeaderFooterDeletion(review) = approved;
         if tab != Some(review.tab) {
             return Err(DocumentError::StaleVersion);
         }
         self.check_header_footer_deletion_context(&review.target)?;
+        if let Some(scope) = &review.provider {
+            self.check_story_provider_source(review.target.version, scope)?;
+            let address = review.target.address;
+            let declared = self.editor.header_footers(review.target.version, address.anchor.section)?;
+            if !declared.iter().filter(|owner| owner.kind == address.kind).copied().eq([address]) {
+                return Err(DocumentError::Unsupported);
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn apply_header_footer_deletion(
+        &mut self, tab: Option<DocumentTabId>, approved: ApprovedHeaderFooterDeletion,
+    ) -> Result<(), DocumentError> {
+        let ApprovedHeaderFooterDeletion(review) = approved;
+        self.check_header_footer_deletion(tab, &review)?;
         self.delete_header_footer(review.target)
     }
 }
 
 impl HeaderFooterCreationReview {
+    pub(crate) fn workspace(&self) -> Option<&crate::window::window_agent_review::RepeatedRowWorkspace> {
+        self.provider.as_ref().map(|scope| &scope.workspace)
+    }
+
     pub(crate) fn respond(self, confirmed: bool) -> Option<ApprovedHeaderFooterCreation> {
         confirmed.then_some(ApprovedHeaderFooterCreation(self))
     }
@@ -122,13 +180,31 @@ impl Preview {
             Ok(_) => return Err(DocumentError::Unsupported),
             Err(error) => return Err(error),
         }
-        Ok(HeaderFooterCreationReview { owner: self.story_view_owner(), tab, version, caret, page, kind })
+        Ok(HeaderFooterCreationReview { owner: self.story_view_owner(), tab, version, caret, page, kind, provider: None })
     }
 
-    pub(crate) fn apply_header_footer_creation(
-        &mut self, tab: Option<DocumentTabId>, approved: ApprovedHeaderFooterCreation,
+    pub(crate) fn prepare_provider_header_footer_creation(
+        &self, tab: DocumentTabId, kind: HeaderFooterKind,
+        workspace: crate::window::window_agent_review::RepeatedRowWorkspace,
+    ) -> Result<HeaderFooterCreationReview, crate::agent_review::AgentEditError> {
+        use crate::agent_review::{AgentEditError, document_error, preflight_document, verify_copy};
+        let mut review = self.prepare_header_footer_creation(tab, kind).map_err(document_error)?;
+        let file = self.editor.verified_view_source(review.version).map_err(|_| AgentEditError::SourceChanged)?;
+        review.provider = Some(StoryProviderScope { file, workspace });
+        self.check_header_footer_creation(Some(tab), &review).map_err(document_error)?;
+        preflight_document(&self.editor, review.version, self.preferred_format(),
+            |copy, version| copy.create_header_footer(version, review.caret.paragraph.section, kind, HeaderFooterPages::All)
+                .map(|receipt| receipt.version).map_err(document_error),
+            |copy, version, path| copy.save_new_file(version, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave),
+            verify_copy,
+        )?;
+        self.check_header_footer_creation(Some(tab), &review).map_err(document_error)?;
+        Ok(review)
+    }
+
+    pub(crate) fn check_header_footer_creation(
+        &self, tab: Option<DocumentTabId>, review: &HeaderFooterCreationReview,
     ) -> Result<(), DocumentError> {
-        let ApprovedHeaderFooterCreation(review) = approved;
         if tab != Some(review.tab) || !Arc::ptr_eq(&review.owner, &self.story_view_owner()) {
             return Err(DocumentError::StaleVersion);
         }
@@ -136,8 +212,29 @@ impl Preview {
         if (version, caret, self.page().map(|page| page.index)) != (review.version, review.caret, Some(review.page)) {
             return Err(DocumentError::StaleVersion);
         }
+        if let Some(scope) = &review.provider {
+            self.check_story_provider_source(version, scope)?;
+        }
         self.prepare_header_footer_creation(review.tab, review.kind)?;
-        self.create_header_footer((version, caret.paragraph.section), review.kind)
+        Ok(())
+    }
+
+    fn check_story_provider_source(&self, version: DocumentVersion, scope: &StoryProviderScope) -> Result<(), DocumentError> {
+        if self.editor.verified_view_source(version).ok().as_ref() != Some(&scope.file) {
+            return Err(DocumentError::StaleVersion);
+        }
+        if std::fs::metadata(&scope.file.path).map_or(true, |info| info.permissions().readonly()) {
+            return Err(DocumentError::ProtectedDocument);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn apply_header_footer_creation(
+        &mut self, tab: Option<DocumentTabId>, approved: ApprovedHeaderFooterCreation,
+    ) -> Result<(), DocumentError> {
+        let ApprovedHeaderFooterCreation(review) = approved;
+        self.check_header_footer_creation(tab, &review)?;
+        self.create_header_footer((review.version, review.caret.paragraph.section), review.kind)
     }
 }
 

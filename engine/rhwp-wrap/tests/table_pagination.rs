@@ -270,6 +270,17 @@ fn verify_two_page_boundary_insert(format: DocumentFormat) {
     let address = two_page_fixture_owner(&seed, &projected, heading);
     seed.delete_empty_last_title_row(address, 1).unwrap();
     let input = seed.encode(format).unwrap();
+    let export = std::env::var_os("JUEONY_N007_TWO_PAGE_INSERT_FIXTURES").map(std::path::PathBuf::from);
+    let export_fixture = |name: &str, bytes: &[u8]| {
+        if let Some(directory) = &export {
+            use std::io::Write;
+            assert!(directory.is_absolute());
+            let ext = match format { DocumentFormat::Hwp => "hwp", DocumentFormat::Hwpx => "hwpx" };
+            std::fs::OpenOptions::new().write(true).create_new(true)
+                .open(directory.join(format!("{name}.{ext}"))).unwrap().write_all(bytes).unwrap();
+        }
+    };
+    export_fixture("insert", &input);
     let (outer_height, mut expected_heights) = table_shape(&input, address);
     assert_eq!(expected_heights.len(), 11);
     assert_eq!(outer_height % 11, 0);
@@ -315,6 +326,7 @@ fn verify_two_page_boundary_insert(format: DocumentFormat) {
             DocumentFormat::Hwp => serialize_hwp(&model).unwrap(),
             DocumentFormat::Hwpx => serialize_hwpx(&model).unwrap(),
         };
+        export_fixture(if protected { "protected-insert" } else { "height-mismatch" }, &rejected);
         let mut rejected = open_document(&rejected).unwrap();
         let before = rejected.encode(format).unwrap();
         let layout = rejected.layout(PageRange(0..2)).unwrap();

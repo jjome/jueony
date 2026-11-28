@@ -162,9 +162,26 @@ fn native_openai_n007_delete_two_page_title_xml() {
     });
 }
 
+#[test]
+#[ignore = "requires generated N007 two-page insertion fixtures and an isolated desktop"]
+fn native_openai_n007_append_two_page_title_binary() {
+    window_tabs_test::on_ignored_worker_desktop("native_openai_n007_append_two_page_title_binary", || {
+        run_row_menu_case_with_title_fixture(Some(DocumentFormat::Hwp), false, false, false, true, false, true);
+    });
+}
+
+#[test]
+#[ignore = "requires generated N007 two-page insertion fixtures and an isolated desktop"]
+fn native_openai_n007_append_two_page_title_xml() {
+    window_tabs_test::on_ignored_worker_desktop("native_openai_n007_append_two_page_title_xml", || {
+        run_row_menu_case_with_title_fixture(Some(DocumentFormat::Hwpx), false, false, false, true, false, true);
+    });
+}
+
 fn run_row_menu_case_with_title_fixture(repeated_format: Option<DocumentFormat>, deleting: bool, vertical: bool, first_title: bool, at_end_of_titles: bool, three_titles: bool, two_pages: bool) {
     let last_title = at_end_of_titles && deleting;
     let append_title = at_end_of_titles && !deleting;
+    let two_page_insert = two_pages && append_title;
     let repeated = repeated_format.is_some();
     let title_delete = deleting && (first_title || last_title);
     let reverse = vertical && deleting;
@@ -350,14 +367,22 @@ fn run_row_menu_case_with_title_fixture(repeated_format: Option<DocumentFormat>,
         cases = ["first-body", "occupied", "decline", "apply"].into_iter()
             .map(|case| (case, format, ext)).collect();
         if two_pages { cases.insert(1, ("continuation", format, ext)); }
+        if two_page_insert {
+            cases = ["wrong-boundary", "continuation", "protected-insert", "height-mismatch", "coordinates", "decline", "apply"]
+                .into_iter().map(|case| (case, format, ext)).collect();
+        }
     }
     for (case, format, ext) in cases {
         let two_spans = case == "apply-two-heading-spans";
         let expanded = case == "apply-expanded" || two_spans;
         let heading_span = case == "apply-heading-span" || two_spans;
-        let selected_row = if three_titles { 2 } else if expanded { 3 } else { selected_row };
+        let selected_row = if two_page_insert { 1 } else if three_titles { 2 } else if expanded { 3 } else { selected_row };
         let grid_protected = matches!(case, "protected-cell" | "locked-table");
-        let original = if two_pages {
+        let original = if two_page_insert {
+            let directory = std::path::PathBuf::from(std::env::var_os("JUEONY_N007_TWO_PAGE_INSERT_FIXTURES").unwrap());
+            let fixture = if matches!(case, "protected-insert" | "height-mismatch") { case } else { "insert" };
+            std::fs::read(directory.join(format!("{fixture}.{ext}"))).unwrap()
+        } else if two_pages {
             let directory = std::path::PathBuf::from(std::env::var_os("JUEONY_N007_TWO_PAGE_FIXTURES").unwrap());
             let fixture = if case == "occupied" { "occupied" } else { "blank" };
             std::fs::read(directory.join(format!("{fixture}.{ext}"))).unwrap()
@@ -459,9 +484,10 @@ fn run_row_menu_case_with_title_fixture(repeated_format: Option<DocumentFormat>,
             if case == "continuation" { menu(owner, MenuCommand::NextPage); }
         }
         if vertical && !reverse && case == "later-body" { continue; }
-        let row = match case { "wrong-boundary" if vertical || last_title => 0, "wrong-boundary" => 1,
+        let row = match case { "wrong-boundary" if vertical || last_title || two_page_insert => 0, "wrong-boundary" => 1,
             "first-body" if three_titles => 3, "first-body" => 2,
-            "continuation" => 11, "later-body" if reverse => 2, "later-body" => 3, _ => selected_row };
+            "continuation" if two_page_insert => 10, "continuation" => 11,
+            "later-body" if reverse => 2, "later-body" => 3, _ => selected_row };
         window_tabs_test::click_table_cell(&window, row, u16::from(vertical || grid_protected), false);
         if two_pages {
             let expected_page = u32::from(case == "continuation");
@@ -483,7 +509,7 @@ fn run_row_menu_case_with_title_fixture(repeated_format: Option<DocumentFormat>,
             readonly.set_readonly(true);
             std::fs::set_permissions(&path, readonly).unwrap();
         };
-        if matches!(case, "readonly" | "wrong-boundary" | "first-body" | "later-body" | "occupied" | "height-mismatch" | "continuation") || grid_protected {
+        if matches!(case, "readonly" | "wrong-boundary" | "first-body" | "later-body" | "occupied" | "height-mismatch" | "continuation" | "protected-insert") || grid_protected {
             if case == "readonly" {
                 set_readonly();
                 assert!(matches!(state.preview.borrow().prepare_agent_simple_row(state.active_document_tab(), crate::agent_review::agent_simple_row::RowInsertion::BelowSelection),
@@ -625,6 +651,7 @@ fn run_row_menu_case_with_title_fixture(repeated_format: Option<DocumentFormat>,
             assert!(!wire.contains(&name) && !wire.contains("제목 둘") && !wire.contains("본문 첫 행")
                 && !wire.contains("한😀") && !wire.contains("2600"));
             if three_titles { assert!(!wire.contains("검수") && !wire.contains("2800")); }
+            if two_page_insert { assert!(!wire.contains("처음데이터") && !wire.contains("첫제목") && !wire.contains("1282")); }
         }
         assert_eq!(sent["tools"].as_array().unwrap().len(), 1);
         assert_eq!(sent["tool_choice"], json!({"type":"function","name":tool}));
@@ -689,7 +716,10 @@ fn run_row_menu_case_with_title_fixture(repeated_format: Option<DocumentFormat>,
                 assert!(old.contains("1열 [셀 값 시작]본문 첫 행[셀 값 끝]"));
                 assert!(old.contains("2열 [셀 값 시작]아래 이웃[셀 값 끝]"));
             }
-            let expected = if insert_title {
+            let expected = if two_page_insert {
+                assert!(old.contains("반복 제목 1행 · 본문 10행"));
+                "마지막 제목과 첫 본문 사이에 빈 제목 행 삽입 · 1282 HWPUNIT · 반복 제목 2행"
+            } else if insert_title {
                 assert!(old.contains(if expanded { "반복 제목 3행 · 본문 2행" } else { "반복 제목 2행 · 본문 2행" }));
                 assert!(proposed.contains("기존 제목과 본문 보존 · 원본 파일 유지"));
                 if expanded { "마지막 제목과 첫 본문 사이에 빈 제목 행 삽입 · 2900 HWPUNIT · 반복 제목 4행" }
@@ -722,7 +752,7 @@ fn run_row_menu_case_with_title_fixture(repeated_format: Option<DocumentFormat>,
             let baseline = editor.page_layout(initial, 0..2).unwrap();
             let table = baseline.pages[0].table_cells[0].table;
             assert_eq!(stamp().revision, before.revision + 1);
-            let output = scratch.path().join(format!("two-page-deleted.{ext}"));
+            let output = scratch.path().join(format!("two-page-edited.{ext}"));
             state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
             let saved_bytes = std::fs::read(&output).unwrap();
             let signature: &[u8] = if format == DocumentFormat::Hwp { b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" } else { b"PK\x03\x04" };
@@ -730,12 +760,23 @@ fn run_row_menu_case_with_title_fixture(repeated_format: Option<DocumentFormat>,
             let saved = editor.open_file(output).unwrap();
             let layout = editor.page_layout(saved, 0..2).unwrap();
             assert_eq!(layout.total_pages, 2);
-            assert_eq!(editor.table_pagination(saved, table), Ok(TablePagination { header_rows: 1, ..heading }));
+            let expected_headings = if two_page_insert { 2 } else { 1 };
+            assert_eq!(editor.table_pagination(saved, table), Ok(TablePagination { header_rows: expected_headings, ..heading }));
             for page in &layout.pages {
                 assert!(page.text.iter().any(|run| run.text == "첫제목"));
             }
-            for (row, marker) in [(0, "첫제목"), (1, "처음데이터"), (10, "마지막데이터")] {
+            let first_body = if two_page_insert { 2 } else { 1 };
+            let last_body = if two_page_insert { 11 } else { 10 };
+            for (row, marker) in [(0, "첫제목"), (first_body, "처음데이터"), (last_body, "마지막데이터")] {
                 assert_eq!(editor.cell_paragraph(saved, CellParagraph { table, row, column: 0, paragraph: 0 }), Ok(marker));
+            }
+            if two_page_insert {
+                for column in 0..2 {
+                    assert_eq!(editor.cell_paragraph(saved, CellParagraph { table, row: 1, column, paragraph: 0 }), Ok(""));
+                    let added = layout.pages[0].table_cells.iter()
+                        .find(|cell| (cell.table, cell.row, cell.column) == (table, 1, column)).unwrap();
+                    assert_eq!((added.bounds.height * 75.0).round() as u32, 1282);
+                }
             }
             let verify_display = |expected: &[jueony_editor_native::DocumentPage]| {
                 assert_eq!(state.preview.borrow().page().unwrap(), &expected[0]);

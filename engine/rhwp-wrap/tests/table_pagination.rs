@@ -684,6 +684,16 @@ fn two_page_first_body_insert_reopens_and_restores(format: DocumentFormat) {
     let address = direct_two_page_owner(&seed, &seed.project_table_cells(PageRange(0..2)).unwrap(), heading);
     assert_eq!(seed.delete_repeated_first_body_row(address, FIRST_BODY), Ok((11, 2)));
     let seed_bytes = seed.encode(format).unwrap();
+    let export = std::env::var_os("JUEONY_N007_TWO_PAGE_FIRST_BODY_INSERT_FIXTURES").map(std::path::PathBuf::from);
+    let write_fixture = |name: &str, bytes: &[u8]| {
+        if let Some(directory) = &export {
+            use std::io::Write;
+            let ext = if format == DocumentFormat::Hwp { "hwp" } else { "hwpx" };
+            std::fs::OpenOptions::new().write(true).create_new(true)
+                .open(directory.join(format!("{name}.{ext}"))).unwrap().write_all(bytes).unwrap();
+        }
+    };
+    write_fixture("insert", &seed_bytes);
     let mut public = open_document(&seed_bytes).unwrap();
     let before_pages = public.project_table_cells(PageRange(0..2)).unwrap();
     assert_eq!(direct_two_page_owner(&public, &before_pages, heading), address);
@@ -755,6 +765,9 @@ fn two_page_first_body_insert_reopens_and_restores(format: DocumentFormat) {
             Err(TableStructureError::UnsupportedContent), "{format:?}: {variant}");
         assert_eq!(rejected.encode(format).unwrap(), before, "{format:?}: {variant}");
         assert_eq!(rejected.layout(PageRange(0..2)).unwrap(), layout, "{format:?}: {variant}");
+        if variant == "protected body" {
+            write_fixture("protected-insert", &bytes);
+        }
     }
 
     let seal = |core: &DocumentCore| {

@@ -122,3 +122,11 @@ HWP·HWPX 지정 표적이 각각 1건 실행, 종료 0이었다. 현 공개 래
 HWP·HWPX 정상 표적이 각각 실제 1건, 종료 0이었다. 전체 `table_pagination` 일반 14건이 통과했고 진단 2건은 제외됐다. 1823 시험과 시료 생성기를 보존한 두 파일을 실행 소스에 대조했다. 실제 메뉴 1821과 Agent 승인 검수는 후속이다.
 
 정규 263 `1963b6163b2aa344`, 래퍼 RLIB SHA-256 `a71d44b340bd0b165685877824960fc5a7a920d40f63e14d4fddc37b8463c58b`, 봉인 EXE SHA-256 `65b85f003f46eb71d74933ee15b54ff8cbaf27252459faa61b8250a1c542cebd`. 원시 `build/nr26/n007-first-body-insert-9a1d6d6b/regular263-first-body-insert-product-460a2039-r2/verification.json` SHA-256 `416abfc541acb7f513cc2409023c3236226821a243df1ea8a54e7f081145421f`.
+
+### 153차 실제 메뉴 1821의 양형식 삽입과 승인
+
+정규 263의 실제 창에서 점유된 첫 본문 셀을 선택하고 메뉴 1821을 호출했다. 승인 한 번으로 반복 제목 두 행 뒤에 빈 행을 삽입하며 기존 데이터·행 높이를 보존했다. 같은 형식의 복사본 재열기, 한 번의 Undo와 Redo, 원본 바이트를 비교했다. 제목행·후속 쪽 선택과 보호 셀은 전송 전에 거절했다. 잘못된 모델 좌표, 경계 밖 재선택, 다른 탭, 승인 취소도 검증했다. 공급자 응답에는 로컬 합성 fixture를 사용했다.
+
+양형식 `native_openai_n007_insert_two_page_first_body_binary`와 `_xml`은 부모·격리 자식 각각 실제 1건, 종료 0이었다. 네 시료는 정규 래퍼에서 생성했고 통합한 시험 파일 두 개는 실행 소스와 일치했다. 1823 양형식 시험도 계속 등록된다.
+
+봉인 EXE SHA-256 `4657b019d41519c2cf12315b712a62fecc8c71840fe22a252bb2d4ce61fc1203`, `actual/results.json` SHA-256 `45bc4856a4d2e9ea849c29eb1bf439faf83ae33a7d44d927c7bf4f1387b434ad`, 영수증 SHA-256 `a129f3dd64ad9809afc1c21cb654820ab633d4a87fe56100b553bc4c0321c97d`. 원시 `build/nr26/preserved-batch153-n007-1821`.

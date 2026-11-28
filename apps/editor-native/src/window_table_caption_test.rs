@@ -1730,6 +1730,33 @@ fn hold_published_direct_object_view(folder: &std::path::Path) -> ! {
     loop { std::thread::park(); }
 }
 
+fn assert_typed_object_selection_preserves_body(window: &Window) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_BACK, VK_DELETE};
+
+    let (state, hwnd) = (&window.state, window.hwnd);
+    let before = {
+        let preview = state.preview.borrow();
+        assert!(preview.has_read_only_direct_objects());
+        let (version, page) = preview.page_with_version().unwrap();
+        (version, page.clone(), preview.body_insertion().ok(),
+            preview.mixed_object_owners(), preview.selected_direct_object_triple())
+    };
+    command(hwnd, MenuCommand::InsertPageBreak);
+    command(hwnd, MenuCommand::Bold);
+    shortcut(state, hwnd, VK_DELETE.0, false, false);
+    shortcut(state, hwnd, VK_BACK.0, false, false);
+    unsafe { SendMessageW(hwnd, WM_CHAR, Some(WPARAM('X' as usize)), Some(LPARAM(1))); }
+    let mut preview = state.preview.borrow_mut();
+    assert!(!preview.insert_character('x'));
+    preview.insert_special_input('y');
+    preview.delete();
+    let (version, page) = preview.page_with_version().unwrap();
+    assert_eq!((version, page.clone(), preview.body_insertion().ok(),
+        preview.mixed_object_owners(), preview.selected_direct_object_triple()), before);
+    assert!(!preview.has_unsaved_changes());
+    assert_eq!(preview.test_read_loop_undo(), Err(DocumentError::HistoryUnavailable));
+}
+
 #[test]
 fn n015_direct_triple_restart_probe() {
     if equation_restart_root().is_none() { return; }
@@ -1775,6 +1802,7 @@ fn n015_direct_triple_restart_probe() {
                 assert!(saved.mixed_object_selection().is_some() && saved.direct_object_view().is_none());
                 assert_eq!(state.preview.borrow().mixed_object_owners(), Some(pair));
                 assert!(!state.preview.borrow().direct_object_triple_active());
+                assert_typed_object_selection_preserves_body(&window);
                 let extend = |point| unsafe {
                     SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(MK_CONTROL | MK_SHIFT | MK_LBUTTON)), Some(point));
                     SendMessageW(hwnd, WM_LBUTTONUP, Some(WPARAM(MK_CONTROL | MK_SHIFT)), Some(point));
@@ -1786,9 +1814,13 @@ fn n015_direct_triple_restart_probe() {
                 window.draw_initial_frame().unwrap();
                 assert_eq!(state.preview.borrow().selected_direct_object_triple(), Some(order));
                 assert!(state.preview.borrow().mixed_object_owners().is_none());
+                assert_typed_object_selection_preserves_body(&window);
                 state.persist_document_view();
                 let promoted = store.load().unwrap();
                 assert!(promoted.direct_object_triple().is_some() && promoted.mixed_object_selection().is_none());
+                shortcut(state, hwnd, VK_ESCAPE.0, false, false);
+                assert!(!state.preview.borrow().has_read_only_direct_objects());
+                assert!(!state.preview.borrow().direct_object_triple_active());
                 assert_eq!(state.preview.borrow().document_version(), version);
                 assert_eq!(std::fs::read(&source).unwrap(), bytes);
             } else if replace {
@@ -1802,18 +1834,7 @@ fn n015_direct_triple_restart_probe() {
                 if direct_triple_has_two_equations() {
                     window.draw_initial_frame().unwrap();
                     assert_eq!(state.preview.borrow().selected_direct_object_triple(), Some(order));
-                    let version = state.preview.borrow().document_version();
-                    assert!(state.preview.borrow().has_read_only_direct_objects());
-                    command(hwnd, MenuCommand::InsertPageBreak);
-                    shortcut(state, hwnd, windows::Win32::UI::Input::KeyboardAndMouse::VK_DELETE.0, false, false);
-                    {
-                        let mut preview = state.preview.borrow_mut();
-                        assert!(!preview.insert_character('x'));
-                        preview.insert_special_input('y');
-                        preview.delete();
-                        assert_eq!(preview.document_version(), version);
-                        assert_eq!(preview.selected_direct_object_triple(), Some(order));
-                    }
+                    assert_typed_object_selection_preserves_body(&window);
                     let original_tab = state.active_document_tab();
                     let sibling = folder.join(format!("sibling.{ext}"));
                     std::fs::write(&sibling, &bytes).unwrap();

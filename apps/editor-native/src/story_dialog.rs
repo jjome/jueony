@@ -107,6 +107,12 @@ pub(crate) fn inspect_cell_input_field(
     Ok(utf16_selection(original, units))
 }
 
+pub(crate) fn inspect_group_text_box(
+    owner: HWND, text: &str, selection: Option<(usize, usize)>,
+) -> Result<Option<(usize, usize)>, StoryDialogError> {
+    confirm_read_only_selection(owner, "그룹 글상자 문단 보기", text, selection)
+}
+
 fn utf16_selection(original: &str, units: Option<(usize, usize)>) -> Option<(usize, usize)> {
     units.and_then(|(anchor, focus)| {
         let byte = |offset| original.char_indices().map(|(index, _)| index).chain([original.len()])
@@ -241,11 +247,17 @@ enum SelectionCapture {
 pub(crate) fn confirm_cell_endnote_selection(
     owner: HWND, original: &str, initial: Option<(usize, usize)>,
 ) -> Result<Option<(usize, usize)>, StoryDialogError> {
+    confirm_read_only_selection(owner, "표 셀 미주 읽기", original, initial)
+}
+
+fn confirm_read_only_selection(
+    owner: HWND, title: &str, original: &str, initial: Option<(usize, usize)>,
+) -> Result<Option<(usize, usize)>, StoryDialogError> {
     if !valid_text(original) {
         return Err(StoryDialogError::InvalidText);
     }
     let (approved, units) = show_native_text(
-        owner, "표 셀 미주 읽기", "읽기 전용 · 확인하면 선택 범위를 기억합니다.",
+        owner, title, "읽기 전용 · 확인하면 선택 범위를 기억합니다.",
         original, true, Some(initial.unwrap_or((0, 0))), SelectionCapture::ConfirmReadOnly, None, false,
     )?;
     Ok(approved.filter(|text| text == original).and_then(|_| utf16_selection(original, units)))

@@ -2,6 +2,61 @@ use super::*;
 use crate::BodyObjectAddress;
 
 const MAX_BYTES: u64 = 2048;
+const GROUP_TEXT_BOX_SELECTION: &str = "group-text-box.json";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroupTextBoxView {
+    view: TextBoxView,
+    generation: ViewSourceGeneration,
+    child: usize,
+    page: u32,
+    bounds: [u64; 4],
+}
+
+impl GroupTextBoxView {
+    pub fn capture(
+        fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration, page: u32,
+        hit: &crate::DirectGroupTextHit, text: &str, range: (usize, usize),
+    ) -> Option<Self> {
+        let bounds = hit.bounds;
+        let geometry = [bounds.x, bounds.y, bounds.width, bounds.height];
+        if text.is_empty() || text.chars().any(char::is_control) || hit.utf16 != (0..text.encode_utf16().count())
+            || !geometry.into_iter().all(f64::is_finite) || bounds.width <= 0.0 || bounds.height <= 0.0
+        {
+            return None;
+        }
+        Some(Self {
+            view: TextBoxView::capture(fingerprint, hit.group, text, range)?, generation,
+            child: hit.child, page, bounds: geometry.map(f64::to_bits),
+        })
+    }
+
+    pub fn restore(
+        self, fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration, page: u32,
+        hit: &crate::DirectGroupTextHit, text: &str,
+    ) -> Option<(usize, usize)> {
+        let range = (self.view.anchor, self.view.focus);
+        (Self::capture(fingerprint, generation, page, hit, text, range)? == self).then_some(range)
+    }
+}
+
+impl ViewPreferencesStore {
+    pub fn load_group_text_box_view(&self) -> Result<footnote_view::ScopedSelectionSnapshot<GroupTextBoxView>, ViewPreferencesError> {
+        self.load_scoped_selection(GROUP_TEXT_BOX_SELECTION, |selection: &GroupTextBoxView| {
+            selection.view.fingerprint.scope == self.cell_scope()
+        })
+    }
+
+    pub fn save_group_text_box_view(
+        &self, expected: &footnote_view::ScopedSelectionSnapshot<GroupTextBoxView>, selection: GroupTextBoxView,
+    ) -> Result<(), ViewPreferencesError> {
+        if selection.view.fingerprint.scope != self.cell_scope() {
+            return Err(ViewPreferencesError::Conflict);
+        }
+        self.save_scoped_selection(GROUP_TEXT_BOX_SELECTION, expected, selection)
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

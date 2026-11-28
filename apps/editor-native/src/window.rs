@@ -526,6 +526,7 @@ struct GroupPaintFrame {
 
 use jueony_editor_native::GroupTextHit;
 
+#[derive(Clone)]
 struct GroupTextHighlight {
     frame: GroupPaintFrame,
     point: (f64, f64),
@@ -4460,6 +4461,12 @@ impl WindowState {
             Input::KeyboardAndMouse::{VK_F10, VK_MENU},
             WindowsAndMessaging::{WM_SYSCHAR, WM_SYSKEYDOWN},
         };
+        if message == WM_COMMAND
+            && MenuCommand::from_window_message(input, parameter) == Some(MenuCommand::ViewTextBoxParagraphs)
+        {
+            // The read-only view consumes the verified highlight itself.
+            return None;
+        }
         let key = input.0 as u16;
         if (message == WM_SYSKEYDOWN && (key == VK_MENU.0 || key == VK_F10.0))
             || message == WM_SYSCHAR || (message == WM_KEYDOWN && key == VK_F10.0)
@@ -4520,6 +4527,21 @@ impl WindowState {
         }
         let hit = preview.group_text_hit(x, y)?;
         preview.group_file_is_current().then_some(GroupTextHighlight { frame, point: (x, y), hit })
+    }
+
+    fn selected_group_text_box_view(
+        &self, hwnd: HWND, preview: &Preview,
+    ) -> Option<(GroupTextHighlight, jueony_editor_native::DirectGroupTextHit, String)> {
+        let selected = self.group_text_highlight.borrow().clone()?;
+        if self.current_group_frame(hwnd, preview) != Some(selected.frame)
+            || self.group_paint_frame.get() != Some(selected.frame)
+            || self.model_session.has_request() || self.model_session.has_review()
+        {
+            return None;
+        }
+        let GroupTextHit::Direct(expected) = &selected.hit else { return None; };
+        let (hit, text) = preview.direct_group_text_view(selected.point.0, selected.point.1)?;
+        (hit == *expected && preview.group_file_is_current()).then_some((selected, hit, text))
     }
 
     fn paint(&self, hwnd: HWND) {
@@ -5311,6 +5333,11 @@ impl WindowState {
         let Some(menu) = crate::document_menu::edit_popup(hwnd, popup) else { return false };
         let preview = self.preview.try_borrow().ok().filter(|_| !self.file_prompt.get() && !self.tsf_is_composing());
         crate::document_menu::refresh_edit_popup(menu, preview.as_deref(), || self.active_document_allows_cell_edit());
+        if self.group_text_highlight.borrow().is_some() {
+            MenuCommand::ViewTextBoxParagraphs.set_available(menu, preview.as_deref().is_some_and(|preview| {
+                self.selected_group_text_box_view(hwnd, preview).is_some()
+            }));
+        }
         let fonts = preview.as_deref().map_or([false; 7], Preview::body_font_menu_availability);
         let fonts = if fonts.contains(&true) && self.body_font_context_allows_edit() { fonts } else { [false; 7] };
         crate::document_menu::refresh_font_submenu(menu, fonts);

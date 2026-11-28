@@ -173,6 +173,11 @@ impl Document {
         self.inner.direct_group_text_hit(page, x, y)
     }
 
+    /// Reads the entire single plain paragraph of a verified, visible direct group child.
+    pub fn direct_group_text_view(&self, page: u32, x: f64, y: f64) -> Option<(DirectGroupTextHit, String)> {
+        self.inner.direct_group_text_view(page, x, y)
+    }
+
     /// Resolves a verified two-level group hit in this document's current Screen render.
     pub fn nested_group_text_hit(&self, page: u32, x: f64, y: f64) -> Option<NestedGroupTextHit> {
         self.inner.nested_group_text_hit(page, x, y)

@@ -2114,6 +2114,13 @@ impl Host {
         RhwpWrap::direct_group_text_hit(self.current_document(version).ok()?.document(), page, x, y)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn direct_group_text_view(
+        &self, version: DocumentVersion, page: u32, x: f64, y: f64,
+    ) -> Option<(crate::DirectGroupTextHit, String)> {
+        RhwpWrap::direct_group_text_view(self.current_document(version).ok()?.document(), page, x, y)
+    }
+
     pub(crate) fn layout(&self, version: DocumentVersion, pages: Range<u32>) -> Result<PageLayout, DocumentError> {
         let doc = self.current_document(version)?;
         self.editing.layout(doc, pages)

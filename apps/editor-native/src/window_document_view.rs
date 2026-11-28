@@ -5,7 +5,7 @@ use jueony_editor_native::field_editing::BodyField;
 use jueony_editor_native::view_preferences::{
     CellDocumentFingerprint, ViewPreferencesError, footnote_view::BodyNoteViewSnapshot,
     input_field_view::{CellInputFieldView, CellInputFieldViewSnapshot, InputFieldViewSnapshot},
-    text_box_view::{TextBoxView, TextBoxViewSnapshot},
+    text_box_view::{GroupTextBoxView, TextBoxView, TextBoxViewSnapshot},
 };
 use std::io::{self, Write};
 use std::sync::Arc;
@@ -458,6 +458,10 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
+        let group_is_selected = self.group_text_highlight.borrow().is_some();
+        if group_is_selected {
+            return self.view_group_text_box(hwnd);
+        }
         let Some((capture, text)) = self.preview.borrow().selected_text_box_paragraphs() else {
             return self.set_notice(hwnd, "평문 두 문단 또는 세 문단이 있는 본문 글상자를 선택하세요.");
         };
@@ -484,6 +488,46 @@ impl WindowState {
         drop(preview);
         if let Some(opened) = opened {
             self.persist_text_box_selection(true, opened, address, &text, range);
+        }
+    }
+
+    fn view_group_text_box(&self, hwnd: HWND) {
+        let Some((selected, hit, text)) = self.selected_group_text_box_view(hwnd, &self.preview.borrow()) else {
+            return self.set_notice(hwnd, "한 줄의 평문이 보이는 그룹 글상자를 선택하세요.");
+        };
+        let scope = self.verified_story_view_source();
+        let opened = scope.as_ref().and_then(|(_, source, fingerprint)| {
+            let binding = self.document_view.borrow();
+            let snapshot = binding.as_ref()?.store.load_group_text_box_view().ok()?;
+            let range = snapshot.value().and_then(|saved| {
+                saved.restore(*fingerprint, source.generation, selected.frame.page, &hit, &text)
+            });
+            Some((snapshot, range))
+        });
+        self.clear_group_text_highlight();
+        invalidate(hwnd);
+        self.file_prompt.set(true);
+        let result = crate::story_dialog::inspect_group_text_box(hwnd, &text, opened.as_ref().and_then(|(_, range)| *range));
+        self.file_prompt.set(false);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let range = match result {
+            Ok(Some(range)) => range,
+            Ok(None) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        let (Some((_, source, fingerprint)), Some((snapshot, _))) = (&scope, opened) else { return; };
+        let preview = self.preview.borrow();
+        let same_frame = self.current_group_frame(hwnd, &preview) == Some(selected.frame)
+            && preview.direct_group_text_view(selected.point.0, selected.point.1)
+                .is_some_and(|(current, displayed)| current == hit && displayed == text);
+        drop(preview);
+        if !same_frame || self.verified_story_view_source() != scope {
+            return;
+        }
+        if let Some(selection) = GroupTextBoxView::capture(*fingerprint, source.generation, selected.frame.page, &hit, &text, range) {
+            if let Some(binding) = self.document_view.borrow().as_ref() {
+                let _ = binding.store.save_group_text_box_view(&snapshot, selection);
+            }
         }
     }
 
@@ -712,7 +756,7 @@ impl WindowState {
         preview.restore_story_view(fingerprint, binding.snapshot.story_selection()?, owner)
     }
 
-    fn verified_two_paragraph_view_source(
+    fn verified_story_view_source(
         &self,
     ) -> Option<(WorkspaceId, jueony_editor_native::view_preferences::VerifiedViewSource, CellDocumentFingerprint)> {
         let binding = self.document_view.borrow();
@@ -747,7 +791,7 @@ impl WindowState {
             (preview.story_view_owner(), target(&preview))
         };
         let opened = marker_page.and_then(|(marker, page)| {
-            let scope = self.verified_two_paragraph_view_source()?;
+            let scope = self.verified_story_view_source()?;
             let binding = self.document_view.borrow();
             let snapshot = binding.as_ref()?.store.load_paragraph_footnote::<PARAGRAPHS>().ok()?;
             Some((scope, snapshot, marker, page))
@@ -777,7 +821,7 @@ impl WindowState {
                 .is_some_and(|(current, owner, _)| current == version && owner == address)
             && preview.paragraph_footnote_view::<PARAGRAPHS>(version, address).ok().flatten().as_deref() == Some(text);
         drop(preview);
-        if !same_projection || self.verified_two_paragraph_view_source().as_ref() != Some(&scope) {
+        if !same_projection || self.verified_story_view_source().as_ref() != Some(&scope) {
             return;
         }
         let (_, source, fingerprint) = scope;
@@ -799,7 +843,7 @@ impl WindowState {
         };
         let (_, page, address, text, styles) = &capture;
         let tab = self.active_document_tab();
-        let source_scope = || self.verified_two_paragraph_view_source();
+        let source_scope = || self.verified_story_view_source();
         let opened = source_scope().and_then(|scope| {
             let binding = self.document_view.borrow();
             let snapshot = binding.as_ref()?.store.load_two_paragraph_story(kind).ok()?;

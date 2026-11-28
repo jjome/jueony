@@ -205,8 +205,8 @@ impl Preview {
     pub(crate) fn direct_object_triple_active(&self) -> bool { self.direct_object_triple.get().is_some() }
 
     pub(crate) fn has_read_only_direct_objects(&self) -> bool {
-        self.direct_object_triple.get().is_some_and(|selection| selection.paint.is_two_equations())
-            || self.pending_direct_object_triple.get().is_some_and(|selection| selection.paint.is_two_equations())
+        self.mixed_object_owners().is_some() || self.pending_mixed_object_restore()
+            || self.direct_object_triple_active() || self.pending_direct_object_triple()
     }
 
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -474,8 +474,7 @@ impl Preview {
     }
 
     pub(crate) fn has_ordered_object_selection(&self) -> bool {
-        self.picture_pair_owners().is_some() || self.mixed_object_owners().is_some()
-            || self.direct_object_triple_active() || self.has_read_only_direct_objects()
+        self.picture_pair_owners().is_some() || self.has_read_only_direct_objects()
     }
 
     pub(crate) fn begin_picture_pair_drag(&mut self, x: f64, y: f64, extend: bool) -> Option<TextDrag> {

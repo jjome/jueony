@@ -83,6 +83,7 @@ enum Step {
     DisableTableHeadingRepeat { slot: u8 },
     ResizeInlinePng { slot: u8 },
     ResizeRectangleAxis { slot: u8 },
+    ResizeRectangleSize { slot: u8 },
     SetSectionPageSetup { slot: u8 },
     SetSectionBackground { slot: u8 },
     SetSectionTabs { slot: u8 },
@@ -126,7 +127,8 @@ impl PreparedManualRequest {
                 | Command::SetTableRowBreak(_) | Command::SetTableCellBreak(_)
                 | Command::EnableTableHeadingRepeat(_) | Command::DisableTableHeadingRepeat(_)
                 | Command::ResizeInlinePng(_)
-                | Command::ResizeRectangleAxis(_) | Command::SetSectionPageSetup(_) | Command::SetSectionBackground(_)
+                | Command::ResizeRectangleAxis(_) | Command::ResizeRectangleSize(_)
+                | Command::SetSectionPageSetup(_) | Command::SetSectionBackground(_)
                 | Command::SetMasterPosition(_) | Command::SetSectionTabs(_) | Command::SetSectionLineNumbers(_)
                 | Command::SetSectionColumns(_) | Command::ReplaceMasterLine(_) | Command::DeleteMasterLine(_)])
         {
@@ -152,6 +154,7 @@ impl PreparedManualRequest {
             [Command::DisableTableHeadingRepeat(_)] => Step::DisableTableHeadingRepeat { slot },
             [Command::ResizeInlinePng(_)] => Step::ResizeInlinePng { slot },
             [Command::ResizeRectangleAxis(_)] => Step::ResizeRectangleAxis { slot },
+            [Command::ResizeRectangleSize(_)] => Step::ResizeRectangleSize { slot },
             [Command::SetSectionPageSetup(_)] => Step::SetSectionPageSetup { slot },
             [Command::SetSectionBackground(_)] => Step::SetSectionBackground { slot },
             [Command::SetMasterPosition(_)] => Step::SetMasterPosition { slot },
@@ -286,6 +289,9 @@ impl PreparedManualRequest {
                 Ok(())
             }
             ManualTarget::InlinePng(owner) => self.recipe.preview_recorded_inline_png_resize(editor, current.version, *owner)
+                .map(|_| ()).map_err(ManualModelError::Replay),
+            ManualTarget::Rectangle(selection) if self.recipe.is_rectangle_size_recording() => self.recipe
+                .preview_recorded_rectangle_size(editor, *selection, current.format)
                 .map(|_| ()).map_err(ManualModelError::Replay),
             ManualTarget::Rectangle(selection) => self.recipe.preview_recorded_rectangle_resize(editor, *selection, current.format)
                 .map(|_| ()).map_err(ManualModelError::Replay),
@@ -509,6 +515,20 @@ impl ManualReplayReview {
             return Ok((describe(change.before), describe(change.after)));
         }
         if let ManualTarget::Rectangle(selection) = self.0.context.target {
+            let owner = selection.owner;
+            let location = format!(
+                "{}쪽 · 구역 {} · 문단 {} · 사각형 {}",
+                selection.page + 1, owner.anchor.section + 1, owner.anchor.index + 1, owner.control + 1,
+            );
+            if self.0.recipe.is_rectangle_size_recording() {
+                let (before, after) = self.0.recipe.preview_recorded_rectangle_size(
+                    editor, selection, self.0.context.format,
+                ).map_err(ManualModelError::Replay)?.review();
+                let describe = |size: (crate::PageLength, crate::PageLength)| format!(
+                    "{location}\n너비 {} × 높이 {} HWPUNIT", size.0.0, size.1.0,
+                );
+                return Ok((describe(before), describe(after)));
+            }
             let (axis, before, after) = self.0.recipe.preview_recorded_rectangle_resize(
                 editor, selection, self.0.context.format,
             ).map_err(ManualModelError::Replay)?.review();
@@ -516,11 +536,7 @@ impl ManualReplayReview {
                 crate::RectangleAxis::Width => "너비",
                 crate::RectangleAxis::Height => "높이",
             };
-            let owner = selection.owner;
-            let describe = |extent: crate::PageLength| format!(
-                "{}쪽 · 구역 {} · 문단 {} · 사각형 {}\n{axis} {} HWPUNIT",
-                selection.page + 1, owner.anchor.section + 1, owner.anchor.index + 1, owner.control + 1, extent.0,
-            );
+            let describe = |extent: crate::PageLength| format!("{location}\n{axis} {} HWPUNIT", extent.0);
             return Ok((describe(before), describe(after)));
         }
         if let ManualTarget::InlinePng(owner) = self.0.context.target {
@@ -624,6 +640,11 @@ impl ApprovedManualReplay {
                 .map_err(ManualModelError::Replay)?.map_err(ManualModelError::Store);
         }
         if let ManualTarget::Rectangle(selection) = current.target {
+            if self.0.recipe.is_rectangle_size_recording() {
+                return self.0.recipe.preview_recorded_rectangle_size(editor, selection, current.format)
+                    .and_then(|review| review.approve().record(editor, selection, publish))
+                    .map_err(ManualModelError::Replay)?.map_err(ManualModelError::Store);
+            }
             return self.0.recipe.preview_recorded_rectangle_resize(editor, selection, current.format)
                 .and_then(|review| review.approve().record(editor, selection, publish))
                 .map_err(ManualModelError::Replay)?.map_err(ManualModelError::Store);
@@ -733,6 +754,9 @@ impl ApprovedManualReplay {
             },
             ManualTarget::InlinePng(owner) => self.0.recipe.preview_recorded_inline_png_resize(editor, version, *owner)
                 .and_then(|review| review.approve().apply(editor, version)).map_err(ManualModelError::Replay),
+            ManualTarget::Rectangle(selection) if self.0.recipe.is_rectangle_size_recording() => self.0.recipe
+                .preview_recorded_rectangle_size(editor, *selection, current.format)
+                .and_then(|review| review.approve().apply(editor, *selection)).map_err(ManualModelError::Replay),
             ManualTarget::Rectangle(selection) => self.0.recipe.preview_recorded_rectangle_resize(editor, *selection, current.format)
                 .and_then(|review| review.approve().apply(editor, *selection)).map_err(ManualModelError::Replay),
             ManualTarget::SectionPaper(section) => self.0.recipe.preview_recorded_section(editor, version, *section)

@@ -164,13 +164,22 @@ impl RhwpWrap {
     pub(crate) fn direct_group_text_hit(
         document: &Document, page: u32, x: f64, y: f64,
     ) -> Option<crate::DirectGroupTextHit> {
-        let hit = document.direct_group_text_hit(page, x, y)?;
-        Some(crate::DirectGroupTextHit {
+        document.direct_group_text_hit(page, x, y).map(Self::app_direct_group_text_hit)
+    }
+
+    pub(crate) fn direct_group_text_view(
+        document: &Document, page: u32, x: f64, y: f64,
+    ) -> Option<(crate::DirectGroupTextHit, String)> {
+        document.direct_group_text_view(page, x, y).map(|(hit, text)| (Self::app_direct_group_text_hit(hit), text))
+    }
+
+    fn app_direct_group_text_hit(hit: rhwp_wrap::DirectGroupTextHit) -> crate::DirectGroupTextHit {
+        crate::DirectGroupTextHit {
             group: crate::BodyObjectAddress { anchor: app_paragraph(hit.group.anchor), control: hit.group.control },
             child: hit.child,
             utf16: hit.utf16,
             bounds: page_rect(hit.bounds),
-        })
+        }
     }
 
     pub(crate) fn is_nested_caption_end_change(source: &str, replacement: &str) -> bool {

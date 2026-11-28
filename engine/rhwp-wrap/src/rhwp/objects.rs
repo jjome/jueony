@@ -23,7 +23,19 @@ impl EngineDocument {
     pub(crate) fn direct_group_text_hit(
         &self, page: u32, x: f64, y: f64,
     ) -> Option<crate::DirectGroupTextHit> {
-        self.with_group_run(page, x, y, |node, clip, path| self.direct_group_run(node, clip, path))
+        self.with_group_run(page, x, y, |node, clip, path| {
+            self.direct_group_run(node, clip, path, false).map(|(hit, _)| hit)
+        })
+    }
+
+    pub(crate) fn direct_group_text_view(&self, page: u32, x: f64, y: f64) -> Option<(crate::DirectGroupTextHit, String)> {
+        let model = self.core.document();
+        if model.header.encrypted || model.header.distribution || model.provenance.hwp3_lineage {
+            return None;
+        }
+        self.with_group_run(page, x, y, |node, clip, path| {
+            self.direct_group_run(node, clip, path, true).map(|(hit, text)| (hit, text.to_owned()))
+        })
     }
 
     pub(crate) fn nested_group_text_hit(&self, page: u32, x: f64, y: f64) -> Option<crate::NestedGroupTextHit> {
@@ -32,7 +44,7 @@ impl EngineDocument {
 
     pub(crate) fn group_text_hit(&self, page: u32, x: f64, y: f64) -> Option<crate::GroupTextHit> {
         self.with_group_run(page, x, y, |node, clip, path| {
-            self.direct_group_run(node, clip, path).map(crate::GroupTextHit::Direct)
+            self.direct_group_run(node, clip, path, false).map(|(hit, _)| crate::GroupTextHit::Direct(hit))
                 .or_else(|| self.nested_group_run(node, clip, path).map(crate::GroupTextHit::Nested))
         })
     }
@@ -54,8 +66,8 @@ impl EngineDocument {
     }
 
     fn direct_group_run(
-        &self, node: &RenderNode, clip: Rect, path: &[&RenderNode],
-    ) -> Option<crate::DirectGroupTextHit> {
+        &self, node: &RenderNode, clip: Rect, path: &[&RenderNode], whole_story: bool,
+    ) -> Option<(crate::DirectGroupTextHit, &str)> {
         let (group, rectangle, root_float) = direct_group_hit_ancestors(path)?;
         let RenderNodeType::Group(rendered_group) = &group.node_type else { return None; };
         let marker = rectangle.direct_group_rectangle_source()?;
@@ -79,7 +91,18 @@ impl EngineDocument {
         let ShapeObject::Rectangle(leaf) = group.children.get(marker.child)? else { return None; };
         let [paragraph] = leaf.drawing.text_box.as_ref()?.paragraphs.as_slice() else { return None; };
         let (utf16, bounds) = verified_group_run(paragraph, node, clip, rectangle, owner)?;
-        Some(crate::DirectGroupTextHit { group: owner, child: marker.child, utf16, bounds })
+        if whole_story {
+            let complete = paragraph.text.encode_utf16().take(4097).count();
+            if utf16 != (0..complete) || complete > 4096 || !plain_text_box_paragraph(paragraph)
+                || group.common.locked || leaf.common.locked || group.caption.is_some() || leaf.drawing.caption.is_some()
+                || [&group.shape_attr, &leaf.drawing.shape_attr].iter().any(|shape| {
+                    shape.rotation_angle != 0 || shape.horz_flip || shape.vert_flip
+                })
+            {
+                return None;
+            }
+        }
+        Some((crate::DirectGroupTextHit { group: owner, child: marker.child, utf16, bounds }, &paragraph.text))
     }
 
     fn nested_group_run(

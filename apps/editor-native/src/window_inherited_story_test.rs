@@ -249,7 +249,7 @@ unsafe extern "system" fn confirm_story_action(owner: HWND, _: u32, timer: usize
     }
 }
 
-fn click_story_body(window: &Window, editor: &jueony_editor_native::Jueony, version: DocumentVersion, section: usize, byte: usize) {
+pub(super) fn click_story_body(window: &Window, editor: &jueony_editor_native::Jueony, version: DocumentVersion, section: usize, byte: usize) {
     let state = &window.state;
     let hwnd = window.hwnd;
     let target = editor.caret_rect(version, TextPosition { paragraph: Paragraph { section, index: 0 }, byte }).unwrap();

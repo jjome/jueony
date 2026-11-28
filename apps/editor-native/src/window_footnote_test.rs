@@ -1066,6 +1066,162 @@ fn exercise_g099_saved_header(root: &std::path::Path, restarted: bool) {
     crate::profile_directory::MACRO_TEST_PROFILE.set(None);
 }
 
+const G099_INHERITED_ROOT: &str = "JUEONY_G099_INHERITED_HEADER_ROOT";
+const G099_INHERITED_PREFIX: &str = "jueony-g099-inherited-header-";
+const G099_INHERITED_PROBE: &str = "window::window_footnote_test::g099_inherited_header_restart_probe";
+
+#[test]
+fn g099_inherited_header_restores_only_on_saved_page_in_both_formats() {
+    window_tabs_test::on_worker_desktop(
+        "g099_inherited_header_restores_only_on_saved_page_in_both_formats",
+        || {
+            let root = tempfile::Builder::new().prefix(G099_INHERITED_PREFIX).tempdir().unwrap();
+            exercise_g099_inherited_header(root.path(), false);
+            let originals = ["hwp", "hwpx"].map(|ext| {
+                let path = root.path().join(format!("inherited.{ext}"));
+                let bytes = std::fs::read(&path).unwrap();
+                (path, bytes)
+            });
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", G099_INHERITED_PROBE, "--nocapture"])
+                .env(G099_INHERITED_ROOT, root.path())
+                .output().unwrap();
+            let stdout = String::from_utf8_lossy(&child.stdout);
+            let stderr = String::from_utf8_lossy(&child.stderr);
+            assert!(child.status.success() && stdout.contains("1 passed")
+                && stderr.contains("hwp: direct rejected, inherited restored")
+                && stderr.contains("hwpx: direct rejected, inherited restored"), "{stdout} {stderr}");
+            for (path, bytes) in originals {
+                assert_eq!(std::fs::read(path).unwrap(), bytes);
+            }
+        },
+    );
+}
+
+#[test]
+fn g099_inherited_header_restart_probe() {
+    if std::env::var_os(G099_INHERITED_ROOT).is_none() { return; }
+    window_tabs_test::on_worker_desktop(G099_INHERITED_PROBE, || {
+        let root = PathBuf::from(std::env::var_os(G099_INHERITED_ROOT).unwrap()).canonicalize().unwrap();
+        assert_eq!(root.parent(), Some(std::env::temp_dir().canonicalize().unwrap().as_path()));
+        assert!(root.file_name().unwrap().to_string_lossy().starts_with(G099_INHERITED_PREFIX));
+        exercise_g099_inherited_header(&root, true);
+    });
+}
+
+fn exercise_g099_inherited_header(root: &std::path::Path, restarted: bool) {
+    use jueony_editor_native::{DocumentFormat, open, workspaces::WorkspaceCommand};
+
+    let kind = HeaderFooterKind::Header;
+    let direct = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+    let inherited_start = TextPosition { paragraph: Paragraph { section: 1, index: 0 }, byte: 0 };
+    let body_return = TextPosition { byte: "둘".len(), ..inherited_start };
+    let range = (3, 1);
+    crate::profile_directory::MACRO_TEST_PROFILE.set(Some(root.to_owned()));
+    let profile = ProfileDirectory::from_local_app_data(root, ProfileArea::ViewPreferences).unwrap();
+    let mut inspector = open();
+    if !restarted {
+        WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap()
+            .apply(WorkspaceCommand::CreateWorkspace { name: "상속 머리말 선택" }).unwrap();
+        let fixture = include_bytes!("../tests/fixtures/inherited-story.hwpx");
+        let version = inspector.open_document(fixture).unwrap();
+        let hwp = inspector.encode_document(version, DocumentFormat::Hwp).unwrap();
+        std::fs::write(root.join("inherited.hwp"), hwp).unwrap();
+        std::fs::write(root.join("inherited.hwpx"), fixture).unwrap();
+    }
+    let window = Window::create().unwrap();
+    let (state, hwnd) = (&window.state, window.hwnd);
+    state.enable_document_tabs(hwnd).unwrap();
+    state.load_view_profile(profile);
+    unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
+
+    for ext in ["hwp", "hwpx"] {
+        let path = root.join(format!("inherited.{ext}"));
+        let bytes = std::fs::read(&path).unwrap();
+        let version = inspector.open_document(&bytes).unwrap();
+        let owner = inspector.page_header_footer(version, 0, kind).unwrap().expect("direct header");
+        assert_eq!(owner.anchor.section, 0);
+        assert!(inspector.header_footers(version, 0).unwrap().contains(&owner));
+        assert!(inspector.header_footers(version, 1).unwrap().is_empty());
+        assert_eq!(inspector.page_header_footer(version, 1, kind).unwrap(), Some(owner));
+        assert_eq!(inspector.header_footer_text(version, owner).unwrap(), G099_TEXT);
+        assert_eq!(inspector.paragraph(version, inherited_start.paragraph), Ok("둘째 구역 본문"));
+        // The direct declaration lives in this paragraph. Its controls are
+        // outside the body geometry port; opening its header is page-scoped.
+        assert_eq!(owner.anchor, direct.paragraph, "{ext}: direct header owner");
+        assert!(matches!(inspector.caret_rect(version, direct), Err(DocumentError::Unsupported)),
+            "{ext}: page 0 direct host ({direct:?}) body geometry guard");
+        for position in [inherited_start, body_return] {
+            let rect = inspector.caret_rect(version, position).unwrap_or_else(|error| {
+                panic!("{ext}: page 1 body caret at {position:?}: {error:?}")
+            });
+            assert_eq!(rect.page_index, 1, "{ext}: inherited body caret at {position:?}");
+        }
+
+        state.open_document_path(hwnd, path.clone());
+        unsafe {
+            let _ = SetActiveWindow(hwnd);
+            let _ = SetFocus(Some(hwnd));
+        }
+        let before = state.preview.borrow().page_with_version().unwrap().0;
+        let show_page = |page| {
+            let displayed = state.preview.borrow().page().unwrap().index;
+            if displayed != page {
+                let direction = if displayed < page { PageDirection::Next } else { PageDirection::Previous };
+                state.navigate_document_page(hwnd, direction);
+            }
+            let preview = state.preview.borrow();
+            let displayed = preview.page().unwrap();
+            assert_eq!(displayed.index, page, "{ext}: displayed page");
+            let painted_text: String = displayed.text.iter().map(|run| run.text.as_str()).collect();
+            assert!(painted_text.contains(G099_TEXT), "{ext}: page {page} header projection");
+            let (current, address, text) = preview.header_footer_for_edit(kind).unwrap().unwrap();
+            assert_eq!((current, address, text.as_str()), (before, owner, G099_TEXT));
+        };
+        let command = MenuCommand::EditHeader;
+        if restarted {
+            show_page(0);
+            state.preview.borrow_mut().return_from_story(direct);
+            assert_eq!(state.preview.borrow().body_insertion().unwrap(), (before, direct));
+            assert!(state.restored_story_selection(owner).is_none());
+            assert_eq!(exercise_story_modal_selection(&window, command, None, false), (0, 0));
+            assert_eq!(state.preview.borrow().body_insertion().unwrap(), (before, direct));
+            show_page(1);
+            state.preview.borrow_mut().return_from_story(inherited_start);
+            assert_eq!(state.preview.borrow().body_insertion().unwrap(), (before, inherited_start));
+        } else {
+            show_page(1);
+            super::window_inherited_story_test::click_story_body(
+                &window, &inspector, version, body_return.paragraph.section, body_return.byte,
+            );
+            assert_eq!(state.preview.borrow().body_insertion().unwrap(), (before, body_return));
+            assert!(state.restored_story_selection(owner).is_none());
+            NOTE_EXACT_REVERSE.set(true);
+            assert_eq!(exercise_story_modal_selection(&window, command, Some(range), true), range);
+            assert!(!NOTE_EXACT_REVERSE.replace(false));
+        }
+        let saved = state.restored_story_selection(owner).expect("selection for inherited page");
+        assert_eq!((saved.page, saved.owner, saved.anchor, saved.focus, saved.body_return),
+            (1, owner, "가😀".len(), "가".len(), body_return));
+        if restarted {
+            assert_eq!(exercise_story_modal_selection(&window, command, None, false), range);
+        }
+        let preview = state.preview.borrow();
+        assert_eq!(preview.body_insertion().unwrap(), (before, body_return));
+        assert_eq!(preview.page().unwrap().index, 1);
+        assert!(!preview.has_unsaved_changes());
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        drop(preview);
+        unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::CloseTab as usize)), None); }
+        if restarted {
+            eprintln!("{ext}: direct rejected, inherited restored");
+        }
+    }
+    unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
+    assert!(!unsafe { IsWindow(Some(hwnd)).as_bool() });
+    crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+}
+
 const G099_ROOT: &str = "JUEONY_G099_STORY_BOUNDARY_ROOT";
 const G099_PREFIX: &str = "jueony-g099-story-";
 const G099_PROBE: &str = "window::window_footnote_test::g099_story_boundary_restart_probe";

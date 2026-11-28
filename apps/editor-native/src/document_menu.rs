@@ -322,6 +322,8 @@ pub(crate) enum MenuCommand {
     OpenReviewBundle = 1872,
     ArchiveReviewBundle = 1873,
     FillTableDatesWeekly = 1874,
+    FillTableFormulaValues = 1876,
+    NewDocumentPaperDefaults = 1875,
     CaptureBodyFormat = 1741,
     ApplyBodyFormat = 1742,
 }
@@ -362,6 +364,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ImportPdfCopy, w!("PDF를 HWPX 텍스트 사본으로 가져오기…")),
         (MenuCommand::ImportPdfOcrCopy, w!("스캔 PDF 한 쪽을 OCR로 가져오기…")),
         (MenuCommand::PageSetup, w!("용지 설정")),
+        (MenuCommand::NewDocumentPaperDefaults, w!("새 문서 용지 기본값…")),
         (MenuCommand::AllSectionsPageSetup, w!("전체 구역 용지 설정...")),
         (MenuCommand::SectionRangePageSetup, w!("선택 구역 범위 용지 설정...")),
         (MenuCommand::SectionPageBorderPolicy, w!("현재 구역 쪽 테두리 범위...")),
@@ -476,6 +479,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::TableDefaultPadding, w!("표 기본 안 여백…")),
         (MenuCommand::CalculateTableCell, w!("표 계산...")),
         (MenuCommand::FillTableFormulas, w!("수식 채우기...")),
+        (MenuCommand::FillTableFormulaValues, w!("계산값 채우기...")),
         (MenuCommand::FillTableIntegers, w!("정수 채우기...")),
         (MenuCommand::FillTableDatesDaily, w!("날짜 채우기 (하루씩)...")),
         (MenuCommand::FillTableDatesWeekly, w!("날짜 채우기 (한 주씩)...")),
@@ -704,7 +708,9 @@ pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_
     }));
     MenuCommand::MarkMergeStart.set_available(menu, preview.is_some_and(Preview::cell_has_focus));
     MenuCommand::MergeTableCells.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(false)));
-    MenuCommand::FillTableFormulas.set_available(menu, preview.is_some_and(|preview| preview.formula_fill_target().is_some()));
+    let formula_fill_available = preview.is_some_and(|preview| preview.formula_fill_target().is_some());
+    MenuCommand::FillTableFormulas.set_available(menu, formula_fill_available);
+    MenuCommand::FillTableFormulaValues.set_available(menu, formula_fill_available);
     MenuCommand::CalculateTableCell.set_available(menu, preview.is_some_and(|preview| {
         preview.calculation_target().is_some() && allows_calculation()
     }));

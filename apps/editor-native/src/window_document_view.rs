@@ -3,7 +3,8 @@ use jueony_editor_native::{BodyObjectAddress, DocumentFormat, DocumentVersion};
 use jueony_editor_native::note_editing::BodyNoteAddress;
 use jueony_editor_native::field_editing::BodyField;
 use jueony_editor_native::view_preferences::{
-    CellDocumentFingerprint, ViewPreferencesError, footnote_view::BodyNoteViewSnapshot,
+    CellDocumentFingerprint, ViewPreferencesError,
+    cell_endnote_selection::{CellEndnoteSelection, CellEndnoteSelectionSnapshot}, footnote_view::BodyNoteViewSnapshot,
     input_field_view::{CellInputFieldView, CellInputFieldViewSnapshot, InputFieldViewSnapshot},
     text_box_view::{GroupTextBoxView, TextBoxView, TextBoxViewSnapshot},
 };
@@ -574,6 +575,44 @@ impl WindowState {
             else { "현재 업무에서 저장된 표 문서를 열어 주세요." });
     }
 
+    fn load_cell_endnote_selection(&self) -> Option<CellEndnoteSelectionSnapshot> {
+        self.document_view.borrow().as_ref()?.store.load_cell_endnote_selection().ok()
+    }
+
+    fn persist_cell_endnote_selection(
+        &self, request: &CellEndnoteReadRequest, snapshot: Option<&CellEndnoteSelectionSnapshot>,
+        source: jueony_editor_native::DirectCellEndnoteText<'_>, range: (usize, usize),
+    ) -> bool {
+        snapshot.zip(CellEndnoteSelection::capture(request.fingerprint, request.generation, source, range))
+            .is_some_and(|(snapshot, selection)| self.document_view.borrow().as_ref().is_some_and(|binding| {
+                binding.store.save_cell_endnote_selection(snapshot, selection).is_ok()
+            }))
+    }
+
+    fn save_cell_endnote_as(
+        &self, hwnd: HWND, dialog: HWND, owner: &CellEndnoteReadRequest,
+        current_owner: impl Fn() -> Option<CellEndnoteReadRequest>,
+    ) -> std::result::Result<Option<CellEndnoteReadRequest>, String> {
+        const STALE: &str = "표 셀 미주 또는 원본이 바뀌었습니다. 문서를 다시 확인하세요.";
+        if current_owner().as_ref() != Some(owner) {
+            return Err(STALE.into());
+        }
+        let format = self.preview.borrow().preferred_format();
+        let selected = file_dialog::save_cell_endnote_document(dialog, format).map_err(|error| error.to_string())?;
+        if current_owner().as_ref() != Some(owner) {
+            return Err(STALE.into());
+        }
+        let Some(path) = selected else { return Ok(None) };
+        self.document_file_session().save(Some(path)).map_err(|error| file_error_message(error).to_owned())?;
+        self.refresh_file_view(hwnd);
+        self.record_recent_document(hwnd);
+        current_owner().filter(|current| {
+            current.tab == owner.tab && current.version == owner.version && current.page == owner.page
+                && current.workspace == owner.workspace && current.workspace_revision == owner.workspace_revision
+                && current.generation != owner.generation
+        }).map(Some).ok_or_else(|| "문서를 저장했지만 새 파일에서 미주 선택 범위를 확인할 수 없습니다.".into())
+    }
+
     /// Returns false when the armed request no longer owns the active workspace, tab, or document version.
     pub(super) fn read_cell_endnote_at(&self, hwnd: HWND, at: LPARAM, mut request: CellEndnoteReadRequest) -> bool {
         let expected = request.expected.take();
@@ -611,14 +650,39 @@ impl WindowState {
             self.set_notice(hwnd, "현재 문서에서 표 셀 미주를 하나로 확인할 수 없습니다.");
             return true;
         };
-        self.file_prompt.set(true);
-        use jueony_editor_native::view_preferences::cell_endnote_selection::CellEndnoteSelection;
         let source = jueony_editor_native::DirectCellEndnoteText { address, text: &text };
-        let snapshot = self.document_view.borrow().as_ref()
-            .and_then(|binding| binding.store.load_cell_endnote_selection().ok());
+        let snapshot = self.load_cell_endnote_selection();
         let initial = snapshot.as_ref().and_then(|snapshot| snapshot.value())
             .and_then(|saved| saved.restore(request.fingerprint, request.generation, source));
-        let result = crate::story_dialog::confirm_cell_endnote_selection(hwnd, &text, initial);
+        let current_owner = || {
+            let preview = self.preview.borrow();
+            let workspace = self.cell_endnote_read_workspace()?;
+            let current = self.cell_endnote_read_request(&preview, &workspace)?;
+            preview.read_cell_endnote_at(x, y, expected).is_some_and(|(owner, displayed)| {
+                owner == address && displayed == text
+            }).then_some(current)
+        };
+        let context = RefCell::new((request, snapshot));
+        let save_as = |dialog, range: (usize, usize)| {
+            let Ok(mut context) = context.try_borrow_mut() else { return String::new() };
+            if !source.contains_selection(range.0, range.1) {
+                return "표 셀 미주의 선택 범위를 확인할 수 없습니다.".into();
+            }
+            match self.save_cell_endnote_as(hwnd, dialog, &context.0, &current_owner) {
+                Ok(Some(saved)) => {
+                    context.0 = saved;
+                    let snapshot = self.load_cell_endnote_selection();
+                    let stored = self.persist_cell_endnote_selection(&context.0, snapshot.as_ref(), source, range);
+                    context.1 = if stored { self.load_cell_endnote_selection() } else { snapshot };
+                    if stored { "다른 이름으로 저장하고 미주 선택 범위를 기억했습니다.".into() }
+                    else { "문서를 저장했지만 미주 선택 범위를 저장할 수 없습니다.".into() }
+                }
+                Ok(None) => "다른 이름으로 저장을 취소했습니다.".into(),
+                Err(message) => message,
+            }
+        };
+        self.file_prompt.set(true);
+        let result = crate::story_dialog::confirm_cell_endnote_selection(hwnd, &text, initial, &save_as);
         self.file_prompt.set(false);
         let _ = unsafe { SetFocus(Some(hwnd)) };
         let range = match result {
@@ -629,25 +693,11 @@ impl WindowState {
                 return true;
             }
         };
-        let approved = {
-            let preview = self.preview.borrow();
-            source.contains_selection(range.0, range.1)
-                && self.cell_endnote_read_workspace()
-                    .and_then(|store| self.cell_endnote_read_request(&preview, &store)).as_ref() == Some(&request)
-                && preview.read_cell_endnote_at(x, y, expected).is_some_and(|(owner, value)| {
-                    owner == address && value == text
-                })
-        };
-        if !approved {
+        let (request, snapshot) = context.into_inner();
+        if !source.contains_selection(range.0, range.1) || current_owner().as_ref() != Some(&request) {
             return true;
         }
-        let stored = snapshot.as_ref().zip(CellEndnoteSelection::capture(
-            request.fingerprint, request.generation, source, range,
-        )).is_some_and(|(snapshot, selection)| {
-            self.document_view.borrow().as_ref().is_some_and(|binding| {
-                binding.store.save_cell_endnote_selection(snapshot, selection).is_ok()
-            })
-        });
+        let stored = self.persist_cell_endnote_selection(&request, snapshot.as_ref(), source, range);
         self.set_notice(hwnd, if stored { "표 셀 미주 선택 범위를 확인했습니다." }
             else { "표 셀 미주 선택 범위를 저장할 수 없습니다." });
         true

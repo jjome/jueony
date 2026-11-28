@@ -304,6 +304,15 @@ pub(crate) fn save_unprotected_copy(owner: HWND, format: DocumentFormat) -> Resu
     save_same_format_copy(owner, format, w!("암호 없는 별도 사본 저장"))
 }
 
+pub(crate) fn save_cell_endnote_document(owner: HWND, format: DocumentFormat) -> Result<Option<PathBuf>, FileDialogError> {
+    let selected = save_same_format_copy(owner, format, w!("다른 이름으로 저장"))?;
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if selected.is_some() && let Some(after_selection) = modal_test::AFTER_CELL_ENDNOTE_SAVE_SELECTION.take() {
+        after_selection();
+    }
+    Ok(selected)
+}
+
 fn save_same_format_copy(
     owner: HWND, format: DocumentFormat, title: PCWSTR,
 ) -> Result<Option<PathBuf>, FileDialogError> {

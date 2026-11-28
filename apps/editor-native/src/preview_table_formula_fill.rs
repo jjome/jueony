@@ -28,15 +28,17 @@ impl Preview {
             return Err(DocumentError::StaleVersion);
         }
         let formulas = self.editor.preview_table_formulas(target.0.version, target.request(template))?;
-        let sample = |formula: &str| -> String {
-            if formula.len() <= 40 {
-                return formula.to_owned();
-            }
-            format!("{}…", &formula[..formula.floor_char_boundary(39)])
-        };
-        let first = formulas.first().ok_or(DocumentError::InvalidRange)?;
-        let last = formulas.last().ok_or(DocumentError::InvalidRange)?;
-        Ok(format!("{}셀  {} → {}", formulas.len(), sample(first), sample(last)))
+        formula_fill_summary(&formulas)
+    }
+
+    pub(crate) fn preview_formula_value_fill(
+        &self, target: FormulaFillTarget, template: &str,
+    ) -> Result<(String, Vec<String>), DocumentError> {
+        if self.formula_fill_target() != Some(target) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let values = self.editor.preview_table_formula_values(target.0.version, target.request(template))?;
+        Ok((formula_fill_summary(&values)?, values))
     }
 
     pub(crate) fn apply_formula_fill(
@@ -50,6 +52,30 @@ impl Preview {
         self.apply_edit(Ok(EditReceipt { version, caret }));
         Ok(())
     }
+
+    pub(crate) fn apply_formula_value_fill(
+        &mut self, target: FormulaFillTarget, template: &str, approved: &[String],
+    ) -> Result<bool, DocumentError> {
+        if self.formula_fill_target() != Some(target) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let receipt = self.editor.edit_table_values(target.0.version,
+            TableValueEdit::FillFormulaValues { request: target.request(template), approved })?;
+        let TableValueOutcome::FormulaValuesFilled(changed) = receipt.outcome else { return Err(DocumentError::EngineFailure); };
+        if changed == 0 { return Ok(false); }
+        let caret = TextPosition { paragraph: target.0.first.table.anchor, byte: 0 };
+        self.apply_edit(Ok(EditReceipt { version: receipt.version, caret }));
+        Ok(true)
+    }
+}
+
+fn formula_fill_summary(values: &[String]) -> Result<String, DocumentError> {
+    let sample = |value: &str| {
+        if value.len() <= 40 { value.to_owned() } else { format!("{}…", &value[..value.floor_char_boundary(39)]) }
+    };
+    let first = values.first().ok_or(DocumentError::InvalidRange)?;
+    let last = values.last().ok_or(DocumentError::InvalidRange)?;
+    Ok(format!("{}셀  {} → {}", values.len(), sample(first), sample(last)))
 }
 
 #[cfg(test)]

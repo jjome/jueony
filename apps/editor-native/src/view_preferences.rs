@@ -1041,6 +1041,18 @@ pub struct NewDocumentDefaults {
     pub font_ids: Option<[u16; 7]>,
 }
 
+/// The profile and exact settings bytes observed before editing the defaults.
+pub struct NewDocumentDefaultsSetting {
+    profile: PathBuf,
+    _profile_hold: CheckedDirectory,
+    bytes: Option<Vec<u8>>,
+    defaults: NewDocumentDefaults,
+}
+
+impl NewDocumentDefaultsSetting {
+    pub fn value(&self) -> NewDocumentDefaults { self.defaults }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DefaultsSnapshot {
@@ -1073,17 +1085,28 @@ struct StartupViewBackup {
 
 impl ViewPreferencesStore {
     pub fn load_new_document_defaults(&self) -> Result<NewDocumentDefaults, ViewPreferencesError> {
+        Ok(self.load_new_document_defaults_setting()?.value())
+    }
+
+    pub fn load_new_document_defaults_setting(&self) -> Result<NewDocumentDefaultsSetting, ViewPreferencesError> {
         if self.document {
             return Err(ViewPreferencesError::InvalidEntry);
         }
-        let _directory = checked_directory(&self.directory)?;
+        let directory = checked_directory(&self.directory)?;
         let bytes = snapshot_bytes(&self.directory.join(NEW_DOCUMENT_DEFAULTS), MAX_BYTES)?;
-        Ok(bytes.as_deref().map(decode_defaults).transpose()?.unwrap_or_default())
+        let defaults = bytes.as_deref().map(decode_defaults).transpose()?.unwrap_or_default();
+        Ok(NewDocumentDefaultsSetting { profile: self.directory.clone(), _profile_hold: directory, bytes, defaults })
     }
 
     pub fn save_new_document_defaults(&self, defaults: NewDocumentDefaults) -> Result<(), ViewPreferencesError> {
-        if self.document {
-            return Err(ViewPreferencesError::InvalidEntry);
+        self.save_new_document_defaults_if_current(&self.load_new_document_defaults_setting()?, defaults)
+    }
+
+    pub fn save_new_document_defaults_if_current(
+        &self, expected: &NewDocumentDefaultsSetting, defaults: NewDocumentDefaults,
+    ) -> Result<(), ViewPreferencesError> {
+        if self.document || expected.profile != self.directory {
+            return Err(ViewPreferencesError::Conflict);
         }
         let _directory = checked_directory(&self.directory)?;
         rhwp_wrap::new_document_with_defaults(defaults.paper.map(crate::adapters::engine_page_setup), defaults.font_ids)
@@ -1091,10 +1114,11 @@ impl ViewPreferencesStore {
         let _writer = lock_writers(&self.directory.join("new-document-defaults.lock"))?;
         let target = self.directory.join(NEW_DOCUMENT_DEFAULTS);
         let previous = snapshot_bytes(&target, MAX_BYTES)?;
-        if let Some(bytes) = &previous {
-            if decode_defaults(bytes)? == defaults {
-                return Ok(());
-            }
+        if previous != expected.bytes {
+            return Err(ViewPreferencesError::Conflict);
+        }
+        if previous.is_some() && expected.defaults == defaults {
+            return Ok(());
         }
         let bytes = serde_json::to_vec(&DefaultsSnapshot { schema: 1, defaults })
             .map_err(|_| ViewPreferencesError::CorruptSnapshot)?;

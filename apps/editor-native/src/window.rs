@@ -690,7 +690,7 @@ fn independent_section_selection_menu(command: MenuCommand) -> bool {
         New | Open | NewTab | OpenInNewTab | CloseTab | Close | Save | SaveAs | SavePasswordCopy
         | ExportPdf | ExportReviewBundle | OpenReviewBundle | ArchiveReviewBundle | Print | PrintOrdered | PrintTwoUp | PrintFourUp | PrintPreview
         | Find | PreviousPage | NextPage | FitPage | FitWidth | ActualSize | SetZoomPercent
-        | SaveStartupView | ExportStartupView | ImportStartupView | DocumentFocusView | AutoRecoverySettings
+        | SaveStartupView | ExportStartupView | ImportStartupView | DocumentFocusView | AutoRecoverySettings | NewDocumentPaperDefaults
         | Workspaces | WorkspaceChat | WorkspaceNavigationPane | WorkspaceChatPane
         | FindBodyBookmark | PreviousBodyBookmark | NextBodyBookmark | BackBodyBookmark | ForwardBodyBookmark
         | FindBodyMemo | PreviousBodyMemo | NextBodyMemo | PreviousFootnote | NextFootnote
@@ -1127,6 +1127,7 @@ impl WindowState {
             MenuCommand::ImportPdfCopy => self.run_file_command(hwnd, FileCommand::ImportPdfCopy),
             MenuCommand::ImportPdfOcrCopy => self.run_file_command(hwnd, FileCommand::ImportPdfOcrCopy),
             MenuCommand::PageSetup => self.run_file_command(hwnd, FileCommand::PageSetup),
+            MenuCommand::NewDocumentPaperDefaults => self.change_new_document_paper_defaults(hwnd),
             MenuCommand::SectionPngBackground => self.run_file_command(hwnd, FileCommand::SectionPngBackground),
             MenuCommand::SectionRangePageSetup => self.run_file_command(hwnd, FileCommand::SectionRangePageSetup),
             MenuCommand::AllSectionsPageSetup => self.run_file_command(hwnd, FileCommand::AllSectionsPageSetup),
@@ -1167,7 +1168,8 @@ impl WindowState {
             MenuCommand::MergeBodySection => self.merge_body_section(hwnd),
             MenuCommand::MarkMergeStart => self.run_table_span_command(hwnd, Preview::mark_table_merge_start),
             MenuCommand::MergeTableCells => self.run_table_span_command(hwnd, |preview| preview.edit_table_span(false)),
-            MenuCommand::FillTableFormulas => self.run_table_formula_fill(hwnd),
+            MenuCommand::FillTableFormulas => self.run_table_formula_fill(hwnd, window_table_calculation::FormulaFillOutput::StoredFormula),
+            MenuCommand::FillTableFormulaValues => self.run_table_formula_fill(hwnd, window_table_calculation::FormulaFillOutput::PlainValue),
             MenuCommand::CalculateTableCell => self.run_table_calculation(hwnd),
             MenuCommand::TablePagination => self.run_table_pagination(hwnd),
             MenuCommand::TableCellSize => self.run_table_cell_size(hwnd),
@@ -8067,15 +8069,24 @@ impl WindowState {
                     self.record_recent_document(hwnd);
                     Ok(Some("기본 초안을 저장했습니다."))
                 }
-                MacroLibraryAction::CopyForm(index) | MacroLibraryAction::CopyFormFromFile(index) => {
+                MacroLibraryAction::CopyForm(index) | MacroLibraryAction::CopyFormFromFile(index)
+                | MacroLibraryAction::CopyFormStory(index) => {
                     use jueony_editor_native::{business_form::BusinessFormTemplate, macro_replay::{DocumentMacro, VariableType}};
                     let from_file = matches!(action, MacroLibraryAction::CopyFormFromFile(_));
+                    let story_page = if matches!(action, MacroLibraryAction::CopyFormStory(_)) {
+                        Some(self.preview.borrow().page().ok_or("양식에서 사용할 쪽을 먼저 여세요.")?.index)
+                    } else {
+                        None
+                    };
                     let definition = definitions.get(index).ok_or("사용할 치환 정의를 다시 선택하세요.")?;
                     let store = store.as_ref().ok_or("업무 양식 정의를 다시 선택하세요.")?;
                     let check_context = |workspaces: &mut WorkspaceStore| -> std::result::Result<(), Box<dyn std::error::Error>> {
                         current_macro_workspace(workspaces, workspace, revision)?;
                         if !from_file && (self.active_document_tab(), self.preview.borrow().document_version()) != library_document {
                             return Err("양식 원본 탭이나 문서가 변경되었습니다. 다시 선택하세요.".into());
+                        }
+                        if story_page.is_some_and(|page| self.preview.borrow().page().is_none_or(|current| current.index != page)) {
+                            return Err("양식 원본의 쪽이 바뀌었습니다. 다시 선택하세요.".into());
                         }
                         if !store.list(workspace)?.contains(definition) {
                             return Err("업무 양식 정의가 변경되었습니다. 다시 선택하세요.".into());
@@ -8098,6 +8109,18 @@ impl WindowState {
                     };
                     let template = BusinessFormTemplate::open(source_path.clone()).map_err(file_error_message)?;
                     let format = template.format();
+                    let story_kind = if story_page.is_some() {
+                        let Some(kind) = crate::story_dialog::edit_single_line(
+                            hwnd, "양식 머리말·꼬리말 선택", "현재 쪽의 머리말 또는 꼬리말", "머리말",
+                        )? else { return Ok(None) };
+                        Some(match kind.trim() {
+                            "머리말" => HeaderFooterKind::Header,
+                            "꼬리말" => HeaderFooterKind::Footer,
+                            _ => return Ok(Some("머리말 또는 꼬리말을 입력하세요.")),
+                        })
+                    } else {
+                        None
+                    };
                     let Some(input) = read_template_recipe(hwnd, Some((definition.needle_template(), definition.replacement_template())))?
                         else { return Ok(None) };
                     let check_active_source = |workspaces: &mut WorkspaceStore| -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -8117,37 +8140,56 @@ impl WindowState {
                     if needle == replacement {
                         return Ok(Some("양식에 적용할 치환 값이 원래 문구와 같습니다."));
                     }
-                    let mut recipe = DocumentMacro::default();
-                    for name in input.variables.keys() {
-                        recipe.declare_variable(name, VariableType::Text).map_err(|_| "양식 변수 이름을 확인하세요.")?;
-                    }
-                    recipe.add_replacement(definition.needle_template(), definition.replacement_template())
-                        .map_err(|_| "양식 치환 정의를 확인하세요.")?;
-                    let form = template.with_recipe(recipe);
-                    let check_file_source = || -> std::result::Result<(), Box<dyn std::error::Error>> {
-                        if from_file {
-                            form.verify_source().map_err(|_| "양식 원본이 변경되었습니다. 다시 여세요.")?;
+                    let mut approved = if let Some((page, kind)) = story_page.zip(story_kind) {
+                        let review = template.preview_story_replacement(page, kind, &needle, &replacement)
+                            .map_err(|error| match error {
+                                jueony_editor_native::macro_replay::ReplayError::MissingMatch => "현재 쪽의 머리말 또는 꼬리말에서 찾을 문구를 확인하세요.",
+                                _ => "한 줄로 된 직접 머리말 또는 꼬리말에서 찾을 문구와 입력 값을 확인하세요.",
+                            })?;
+                        let address = review.story();
+                        let kind = match kind { HeaderFooterKind::Header => "머리말", HeaderFooterKind::Footer => "꼬리말" };
+                        let pages = match address.pages {
+                            HeaderFooterPages::All => "모든 쪽", HeaderFooterPages::Odd => "홀수 쪽", HeaderFooterPages::Even => "짝수 쪽",
+                        };
+                        let location = format!("{}쪽 · {}구역 · {pages} {kind}", u64::from(page) + 1, address.anchor.section + 1);
+                        let (before, after) = review.text();
+                        if !crate::model_dialog::confirm_template_copy(
+                            hwnd, definition.name(), &source_path, &format!("{location}\n{before}"), &format!("{location}\n{after}"),
+                        )? { return Ok(None); }
+                        check_active_source(&mut workspaces)?;
+                        review.approve()
+                    } else {
+                        let mut recipe = DocumentMacro::default();
+                        for name in input.variables.keys() {
+                            recipe.declare_variable(name, VariableType::Text).map_err(|_| "양식 변수 이름을 확인하세요.")?;
                         }
-                        Ok(())
+                        recipe.add_replacement(definition.needle_template(), definition.replacement_template())
+                            .map_err(|_| "양식 치환 정의를 확인하세요.")?;
+                        let form = template.with_recipe(recipe);
+                        let check_file_source = || -> std::result::Result<(), Box<dyn std::error::Error>> {
+                            if from_file {
+                                form.verify_source().map_err(|_| "양식 원본이 변경되었습니다. 다시 여세요.")?;
+                            }
+                            Ok(())
+                        };
+                        check_file_source()?;
+                        let review = form.preview(&input.variables).map_err(|error| match error {
+                            jueony_editor_native::macro_replay::ReplayError::MissingMatch => "원본에 찾을 문구가 없습니다.",
+                            _ => "양식 변수와 원본 내용을 확인하세요.",
+                        })?;
+                        if !crate::model_dialog::confirm_template_copy(hwnd, definition.name(), &source_path, &needle, &replacement)? {
+                            return Ok(None);
+                        }
+                        check_active_source(&mut workspaces)?;
+                        check_file_source()?;
+                        review.approve()
                     };
-                    check_file_source()?;
-                    let review = form.preview(&input.variables).map_err(|error| match error {
-                        jueony_editor_native::macro_replay::ReplayError::MissingMatch => "원본에 찾을 문구가 없습니다.",
-                        _ => "양식 변수와 원본 내용을 확인하세요.",
-                    })?;
-                    if !crate::model_dialog::confirm_template_copy(
-                        hwnd, definition.name(), &source_path, &needle, &replacement,
-                    )? {
-                        return Ok(None);
-                    }
-                    check_active_source(&mut workspaces)?;
-                    check_file_source()?;
                     let Some(output) = file_dialog::save_new_document(hwnd, format)
                         .map_err(|error| error.to_string())? else { return Ok(None) };
                     check_active_source(&mut workspaces)?;
                     let saved = {
                         let _workspace = workspaces.guard_workspace_activation(workspace.get(), revision)?;
-                        review.approve().save_new_file(output).map_err(file_error_message)?
+                        approved.save_new_file(output).map_err(file_error_message)?
                     };
                     if !self.create_document_tab(hwnd, Some(saved.path)) {
                         return Ok(Some("업무 양식 사본을 저장했습니다. 새 탭에서 열지 못했습니다."));
@@ -8301,6 +8343,42 @@ impl WindowState {
         let Some(profile) = profile.as_ref() else { return Ok(Default::default()) };
         let Some(directory) = profile.existing()? else { return Ok(Default::default()) };
         Ok(ViewPreferencesStore::open(&directory)?.load_new_document_defaults()?)
+    }
+
+    fn change_new_document_paper_defaults(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() { return; }
+        let opened = || {
+            let profile = self.view_profile.borrow().clone()?;
+            let directory = profile.ensure().ok()?;
+            let store = ViewPreferencesStore::open(&directory).ok()?;
+            let expected = store.load_new_document_defaults_setting().ok()?;
+            let paper = match expected.value().paper {
+                Some(paper) => paper,
+                None => {
+                    let mut editor = jueony_editor_native::open();
+                    let blank = editor.create_document().ok()?;
+                    editor.section_page_setup(blank, 0).ok()?
+                }
+            };
+            Some((directory, store, expected, paper))
+        };
+        let Some((directory, store, expected, initial)) = opened() else {
+            return self.set_notice(hwnd, "새 문서 용지 기본값을 읽을 수 없습니다.");
+        };
+        self.file_prompt.set(true);
+        let selected = crate::page_setup_dialog::edit_page_setup_with_title(hwnd, initial, "새 문서 용지 기본값");
+        self.file_prompt.set(false);
+        let paper = match selected {
+            Ok(Some(paper)) => paper,
+            Ok(None) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        let profile = self.view_profile.borrow().as_ref().and_then(|profile| profile.existing().ok().flatten());
+        let defaults = jueony_editor_native::view_preferences::NewDocumentDefaults { paper: Some(paper), ..expected.value() };
+        if profile.as_ref() != Some(&directory) || store.save_new_document_defaults_if_current(&expected, defaults).is_err() {
+            return self.set_notice(hwnd, "용지 기본값을 저장할 수 없습니다. 현재 설정을 다시 확인하세요.");
+        }
+        self.set_notice(hwnd, "이후 새 문서에 적용할 용지 기본값을 저장했습니다.");
     }
 
     fn load_view_profile(&self, profile: ProfileDirectory) {

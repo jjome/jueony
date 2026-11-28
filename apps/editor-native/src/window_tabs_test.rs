@@ -947,12 +947,47 @@ fn native_current_file_session_preserves_failed_saves_and_rebinds_both_formats()
 #[test]
 fn new_document_defaults_leave_open_dirty_and_recovered_documents_unchanged() {
     on_test_desktop("NewDocDefaults", |_| {
-        use jueony_editor_native::{DocumentFormat, PageLength, Paragraph, ReplaceText, TextPosition, TextRange};
+        use jueony_editor_native::{DocumentFormat, PageLength, PageOrientation, Paragraph, ReplaceText, TextPosition, TextRange};
         use jueony_editor_native::view_preferences::NewDocumentDefaults;
         use jueony_editor_native::workspaces::WorkspaceCommand;
+        use windows::Win32::UI::WindowsAndMessaging::{GW_ENABLEDPOPUP, GW_OWNER, GetDlgItem, GetWindow, IDCANCEL, SetDlgItemTextW};
+
+        enum PaperAction {
+            Apply,
+            Cancel,
+            Peer(PathBuf, NewDocumentDefaults),
+        }
+
+        thread_local! {
+            static PAPER_ACTION: RefCell<Option<PaperAction>> = const { RefCell::new(None) };
+        }
+
+        unsafe extern "system" fn drive_paper_defaults(owner: HWND, message: u32, timer: usize, tick: u32) {
+            let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
+            if unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(owner)
+                || unsafe { GetDlgItem(Some(dialog), 562) }.is_err()
+            { return; }
+            let Some(action) = PAPER_ACTION.take() else { return };
+            let _ = unsafe { KillTimer(Some(owner), timer) };
+            let _ = unsafe { SetDlgItemTextW(dialog, 562, w!("223.52")) };
+            if matches!(action, PaperAction::Cancel) {
+                unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDCANCEL.0 as usize)), None); }
+                return;
+            }
+            if let PaperAction::Peer(directory, defaults) = action {
+                let saved = ViewPreferencesStore::open(&directory).and_then(|store| store.save_new_document_defaults(defaults));
+                if saved.is_err() {
+                    unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDCANCEL.0 as usize)), None); }
+                    return;
+                }
+            }
+            unsafe { crate::page_setup_dialog::apply_landscape_in_test(owner, message, timer, tick) };
+        }
+
         let scratch = tempfile::tempdir().unwrap();
         let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
-        let store = ViewPreferencesStore::open(&profile.ensure().unwrap()).unwrap();
+        let settings_directory = profile.ensure().unwrap();
+        let store = ViewPreferencesStore::open(&settings_directory).unwrap();
         let mut workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
         workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "첫 업무" }).unwrap();
         let first = workspaces.state().active_workspace().unwrap();
@@ -971,12 +1006,17 @@ fn new_document_defaults_leave_open_dirty_and_recovered_documents_unchanged() {
             }
         }
         assert_ne!(fonts, original_fonts, "blank fixture must declare a different font");
-        let paper = jueony_editor_native::SectionPageSetup { paper_width: PageLength(original_paper.paper_width.0 + 1000), ..original_paper };
+        let paper = jueony_editor_native::SectionPageSetup {
+            paper_width: PageLength(63360), orientation: PageOrientation::Landscape,
+            margins: jueony_editor_native::PageMargins { left: PageLength(7200), ..original_paper.margins },
+            ..original_paper
+        };
+        let font_only = NewDocumentDefaults { paper: None, font_ids: Some(fonts) };
         let defaults = NewDocumentDefaults { paper: Some(paper), font_ids: Some(fonts) };
         let edited = editor.replace_text(ReplaceText { version: blank, range: TextRange { paragraph: p, bytes: 0..0 }, replacement: "원문" }).unwrap();
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: first }).unwrap();
-            store.save_new_document_defaults(NewDocumentDefaults::default()).unwrap();
+            store.save_new_document_defaults(font_only).unwrap();
             let source = scratch.path().join(format!("source.{ext}"));
             let bytes = editor.encode_document(edited, format).unwrap();
             std::fs::write(&source, &bytes).unwrap();
@@ -990,11 +1030,36 @@ fn new_document_defaults_leave_open_dirty_and_recovered_documents_unchanged() {
                 window
             };
             let window = open();
+            unsafe { let _ = ShowWindow(window.hwnd, SW_SHOWNOACTIVATE); }
+            window.draw_initial_frame().unwrap();
             assert!(window.state.create_document_tab(window.hwnd, Some(source.clone())));
             unsafe { SendMessageW(window.hwnd, WM_CHAR, Some(WPARAM('가' as usize)), Some(LPARAM(1))) };
             let dirty = window.state.preview.borrow().dirty_version().unwrap();
             let recovery = window.state.preview.borrow().recovery_snapshot(dirty).unwrap();
-            store.save_new_document_defaults(defaults).unwrap();
+            let change_paper = |action| {
+                let tab = window.state.active_document_tab();
+                PAPER_ACTION.replace(Some(action));
+                let timer = unsafe { SetTimer(Some(window.hwnd), 0x617, 25, Some(drive_paper_defaults)) };
+                assert_ne!(timer, 0);
+                command(window.hwnd, MenuCommand::NewDocumentPaperDefaults);
+                let _ = unsafe { KillTimer(Some(window.hwnd), timer) };
+                assert!(PAPER_ACTION.take().is_none(), "{ext}: settings modal must open on its owner");
+                assert_eq!(window.state.active_document_tab(), tab);
+                assert_eq!(window.state.preview.borrow().dirty_version(), Some(dirty));
+                assert_eq!(window.state.preview.borrow().current_page_setup().unwrap().2, original_paper);
+            };
+            if ext == "hwp" {
+                let settings = settings_directory.join("new-document-defaults.json");
+                let before = std::fs::read(&settings).unwrap();
+                change_paper(PaperAction::Cancel);
+                assert_eq!(std::fs::read(settings).unwrap(), before);
+                let peer = NewDocumentDefaults { paper: Some(original_paper), ..font_only };
+                change_paper(PaperAction::Peer(settings_directory.clone(), peer));
+                assert_eq!(store.load_new_document_defaults().unwrap(), peer);
+                assert!(window.state.preview.borrow().notice().unwrap_or_default().contains("다시 확인"));
+            }
+            change_paper(PaperAction::Apply);
+            assert_eq!(store.load_new_document_defaults().unwrap(), defaults);
             workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: second }).unwrap();
             assert!(window.state.create_document_tab(window.hwnd, None));
             assert!(window.state.preview.borrow().dirty_version().is_none());

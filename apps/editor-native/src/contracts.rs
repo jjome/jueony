@@ -949,6 +949,12 @@ pub(crate) trait DocumentEngine {
         &self, document: &mut Self::Document, request: crate::model::TableFormulaFill<'_>,
     ) -> Result<(), DocumentError>;
 
+    fn preview_table_formula_values(
+        &self, _document: &Self::Document, _request: crate::model::TableFormulaFill<'_>,
+    ) -> Result<Vec<String>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn preview_table_calculation(
         &self, document: &Self::Document, target: CellParagraph, formula: &str,
         precision: crate::model::TablePrecision, group_thousands: bool,

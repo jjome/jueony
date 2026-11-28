@@ -1,7 +1,10 @@
-use ::rhwp::model::{control::Control, document::Section, raw_provenance::section_model_digest};
+use std::collections::BTreeMap;
+
+use ::rhwp::model::{control::{Control, FieldType}, document::Section, paragraph::Paragraph, raw_provenance::section_model_digest};
 
 use super::preservation::{copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild};
 use super::table_fill::resolve_fill_cell;
+use super::table_calculation::parse_table_number;
 use super::table_rows::simple_grid_page;
 use super::{body_table, EngineDocument};
 use crate::{CellParagraph, EditDocumentError, TableAddress, TableCalculationError, TableNumberFormat, TablePrecision};
@@ -9,6 +12,13 @@ use crate::{CellParagraph, EditDocumentError, TableAddress, TableCalculationErro
 struct FormulaFillPlan {
     cells: Vec<(CellParagraph, String)>,
     grid_page: Option<u32>,
+}
+
+fn fixed_value_style(paragraph: &Paragraph) -> Option<(u8, u16, u32)> {
+    let font = paragraph.char_shapes.first().map_or(0, |shape| shape.char_shape_id);
+    (!paragraph.text.chars().any(char::is_control)
+        && paragraph.char_shapes.iter().all(|shape| shape.char_shape_id == font))
+        .then_some((paragraph.style_id, paragraph.para_shape_id, font))
 }
 
 #[cfg(test)]
@@ -619,6 +629,94 @@ impl EngineDocument {
             resolve_fill_cell(&self.core, target).map_err(TableCalculationError::Edit)?;
             Ok(formula)
         }).collect()
+    }
+
+    pub(crate) fn preview_table_formula_values(
+        &self, first: CellParagraph, through: (u16, u16), template: &str, format: TableNumberFormat,
+    ) -> Result<Vec<String>, TableCalculationError> {
+        let (_, values) = self.table_formula_value_plan(first, through, template, format)?;
+        Ok(values.into_iter().map(|(_, value)| value).collect())
+    }
+
+    pub(crate) fn fill_table_formula_values(
+        &mut self, first: CellParagraph, through: (u16, u16), template: &str, format: TableNumberFormat,
+        approved: &[String],
+    ) -> Result<usize, TableCalculationError> {
+        use EditDocumentError::{EditFailed, UnsupportedContent};
+        use TableCalculationError::{Edit, InvalidTarget};
+
+        let (page, plan) = self.table_formula_value_plan(first, through, template, format)?;
+        if !plan.iter().map(|(_, value)| value).eq(approved) {
+            return Err(InvalidTarget);
+        }
+        let address = first.table;
+        let section_index = address.anchor.section;
+        let page_count = self.core.page_count();
+        let document = self.core.document();
+        let section = &document.sections[section_index];
+        let mut outside = copy_section_model(section);
+        if !raw_section_can_rebuild(section, &outside) {
+            return Err(Edit(UnsupportedContent));
+        }
+        mask_targets(&mut outside, address, &plan).ok_or(InvalidTarget)?;
+        let outside = section_model_digest(&outside);
+        let neighbors = other_section_state(document, section_index);
+        let resources = document_resource_state(document);
+        let styles = plan.iter().map(|(cell, _)| {
+            fixed_value_style(resolve_fill_cell(&self.core, *cell)?.paragraph).ok_or(UnsupportedContent)
+        }).collect::<Result<Vec<_>, _>>().map_err(Edit)?;
+
+        self.apply_table_fill_checked(address, &plan, |core| {
+            let document = core.document();
+            let table = body_table(core, address).ok_or(EditFailed)?;
+            let mut section = copy_section_model(&document.sections[section_index]);
+            mask_targets(&mut section, address, &plan).ok_or(EditFailed)?;
+            if section_model_digest(&section) != outside || other_section_state(document, section_index) != neighbors
+                || document_resource_state(document) != resources || core.page_count() != page_count
+                || simple_grid_page(core, address, table.row_count, table.col_count)? != Some(page)
+            {
+                return Err(EditFailed);
+            }
+            for ((cell, value), style) in plan.iter().zip(styles) {
+                let paragraph = resolve_fill_cell(core, *cell)?.paragraph;
+                if paragraph.text != *value || fixed_value_style(paragraph) != Some(style) {
+                    return Err(EditFailed);
+                }
+            }
+            Ok(())
+        }).map_err(Edit)
+    }
+
+    fn table_formula_value_plan(
+        &self, first: CellParagraph, through: (u16, u16), template: &str, format: TableNumberFormat,
+    ) -> Result<(u32, Vec<(CellParagraph, String)>), TableCalculationError> {
+        use TableCalculationError::{Edit, InvalidFormula, InvalidTarget};
+        let table = body_table(&self.core, first.table).ok_or(InvalidTarget)?;
+        if table.cells.iter().flat_map(|cell| &cell.paragraphs).flat_map(|paragraph| &paragraph.controls)
+            .any(|control| matches!(control, Control::Field(field) if field.field_type == FieldType::Formula))
+        {
+            return Err(Edit(EditDocumentError::UnsupportedContent));
+        }
+        let FormulaFillPlan { cells, grid_page } = self.formula_fill_plan(first, through, template)?;
+        let page = match grid_page {
+            Some(page) => page,
+            None => self.flat_fill_grid_page(first.table).map_err(Edit)?,
+        };
+        let mut prior_values = BTreeMap::new();
+        let mut values = Vec::with_capacity(cells.len());
+        for (cell, formula) in cells {
+            let paragraph = resolve_fill_cell(&self.core, cell).map_err(Edit)?.paragraph;
+            fixed_value_style(paragraph).ok_or(Edit(EditDocumentError::UnsupportedContent))?;
+            let self_reference = std::cell::Cell::new(false);
+            let value = self.preview_table_calculation_with(cell, &formula, format, |row, col| {
+                if (row, col) == (cell.row, cell.column) { self_reference.set(true); }
+                prior_values.get(&(row, col)).copied()
+            })?;
+            if self_reference.get() { return Err(InvalidFormula); }
+            prior_values.insert((cell.row, cell.column), parse_table_number(&value).ok_or(InvalidFormula)?);
+            values.push((cell, value));
+        }
+        Ok((page, values))
     }
 
     fn formula_fill_plan(

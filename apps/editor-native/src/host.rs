@@ -1488,6 +1488,12 @@ impl Host {
         self.editing.fill_table_formulas(doc, version, request)
     }
 
+    pub(crate) fn preview_table_formula_values(
+        &self, version: DocumentVersion, request: crate::model::TableFormulaFill<'_>,
+    ) -> Result<Vec<String>, DocumentError> {
+        self.editing.preview_table_formula_values(self.current_document(version)?, request)
+    }
+
     pub(crate) fn preview_table_calculation(
         &self, version: DocumentVersion, target: CellParagraph, formula: &str,
         precision: crate::model::TablePrecision, group_thousands: bool,

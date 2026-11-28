@@ -17,6 +17,13 @@ impl EngineDocument {
     pub(crate) fn preview_table_calculation(
         &self, target: CellParagraph, formula: &str, format: TableNumberFormat,
     ) -> Result<String, TableCalculationError> {
+        self.preview_table_calculation_with(target, formula, format, |_, _| None)
+    }
+
+    pub(super) fn preview_table_calculation_with(
+        &self, target: CellParagraph, formula: &str, format: TableNumberFormat,
+        prior_value: impl Fn(u16, u16) -> Option<f64>,
+    ) -> Result<String, TableCalculationError> {
         if target.paragraph != 0 {
             return Err(TableCalculationError::InvalidTarget);
         }
@@ -31,19 +38,24 @@ impl EngineDocument {
             current_col: usize::from(target.column),
         };
         let read_number = |col: usize, row: usize| {
-            let index = table.cell_index_at(u16::try_from(row).ok()?, u16::try_from(col).ok()?)?;
+            let (row, col) = (u16::try_from(row).ok()?, u16::try_from(col).ok()?);
+            if let Some(value) = prior_value(row, col) { return Some(value); }
+            let index = table.cell_index_at(row, col)?;
             let cell = table.cells.get(index)?;
-            if (usize::from(cell.row), usize::from(cell.col)) != (row, col) {
+            if (cell.row, cell.col) != (row, col) {
                 return None;
             }
-            let cleaned: String = cell.paragraphs.first()?.text.chars()
-                .filter(|character| !character.is_whitespace() && *character != ',').collect();
-            cleaned.parse::<f64>().ok().filter(|number| number.is_finite())
+            parse_table_number(&cell.paragraphs.first()?.text)
         };
         let value = evaluate_formula(formula, &context, &read_number)
             .ok().filter(|number| number.is_finite()).ok_or(TableCalculationError::InvalidFormula)?;
         Ok(format_table_number(value, format))
     }
+}
+
+pub(super) fn parse_table_number(text: &str) -> Option<f64> {
+    let cleaned: String = text.chars().filter(|character| !character.is_whitespace() && *character != ',').collect();
+    cleaned.parse::<f64>().ok().filter(|number| number.is_finite())
 }
 
 fn validate_calculation_references(formula: &str, rows: u16, columns: u16) -> Option<()> {

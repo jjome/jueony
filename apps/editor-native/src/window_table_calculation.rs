@@ -5,8 +5,14 @@ mod dialog;
 
 const CALCULATION_STALE: &str = "선택 또는 원본이 바뀌었거나 원본을 읽을 수 없습니다. 다시 계산하세요.";
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum FormulaFillOutput {
+    StoredFormula,
+    PlainValue,
+}
+
 impl WindowState {
-    pub(super) fn run_table_formula_fill(&self, hwnd: HWND) {
+    pub(super) fn run_table_formula_fill(&self, hwnd: HWND, output: FormulaFillOutput) {
         if self.file_prompt.get() || self.tsf_is_composing() {
             return self.set_notice(hwnd, "현재 수식 채우기를 실행할 수 없습니다.");
         }
@@ -29,11 +35,24 @@ impl WindowState {
             Err(jueony_editor_native::FileError::NoFileBinding) => None,
             Err(_) => return self.set_notice(hwnd, CALCULATION_STALE),
         };
-        let approval = dialog::approve_formula_fill(hwnd, &|template| {
-            self.preview.try_borrow().map_err(|_| "현재 표를 읽을 수 없습니다.")?
-                .preview_formula_fill(target, template).map_err(|error| match error {
+        let approved_values = RefCell::new(None);
+        let approval = dialog::approve_formula_fill(hwnd, output, &|template| {
+            let preview = self.preview.try_borrow().map_err(|_| "현재 표를 읽을 수 없습니다.")?;
+            let result = match output {
+                FormulaFillOutput::StoredFormula => preview.preview_formula_fill(target, template),
+                FormulaFillOutput::PlainValue => {
+                    approved_values.replace(None);
+                    preview.preview_formula_value_fill(target, template).map(|(summary, values)| {
+                        approved_values.replace(Some(values));
+                        summary
+                    })
+                }
+            };
+            result.map_err(|error| match error {
                     DocumentError::StaleVersion => "선택이 바뀌었습니다. 창을 닫고 다시 선택하세요.",
                     DocumentError::InvalidTableFormula => "수식 또는 표 범위 밖의 참조를 확인하세요.",
+                    DocumentError::Unsupported if output == FormulaFillOutput::PlainValue =>
+                        "이 표 구조에서는 계산값 채우기를 지원하지 않습니다.",
                     DocumentError::Unsupported => "이 표 구조에서는 수식 채우기를 지원하지 않습니다.",
                     _ => "선택한 셀을 채울 수 없습니다.",
                 })
@@ -49,6 +68,7 @@ impl WindowState {
         if self.active_document_tab() != tab || !self.active_document_allows_cell_edit() {
             return self.set_notice(hwnd, CALCULATION_STALE);
         }
+        let approved_values = approved_values.into_inner();
         self.run_edit_key(hwnd, |preview| {
             let unchanged = match preview.view_source() {
                 Ok(current) => source.as_ref() == Some(&current),
@@ -58,9 +78,20 @@ impl WindowState {
             if !unchanged {
                 return preview.show_notice(CALCULATION_STALE);
             }
-            match preview.apply_formula_fill(target, &approval.formula, &approval.value) {
-                Ok(()) => preview.show_notice("수식 채우기를 적용했습니다."),
+            let result = match output {
+                FormulaFillOutput::StoredFormula => preview.apply_formula_fill(target, &approval.formula, &approval.value)
+                    .map(|()| "수식 채우기를 적용했습니다."),
+                FormulaFillOutput::PlainValue => {
+                    let Some(values) = approved_values.as_deref() else { return preview.show_notice(CALCULATION_STALE); };
+                    preview.apply_formula_value_fill(target, &approval.formula, values).map(|changed| {
+                        if changed { "계산값 채우기를 적용했습니다." } else { "계산값이 기존 셀 값과 같습니다." }
+                    })
+                }
+            };
+            match result {
+                Ok(notice) => preview.show_notice(notice),
                 Err(DocumentError::StaleVersion) => preview.show_notice("선택이 바뀌었습니다. 다시 미리 보세요."),
+                Err(_) if output == FormulaFillOutput::PlainValue => preview.show_notice("선택한 셀에 계산값을 저장할 수 없습니다."),
                 Err(_) => preview.show_notice("선택한 셀에 수식을 저장할 수 없습니다."),
             }
         });
@@ -154,7 +185,8 @@ mod tests {
         Format { precision: TablePrecision, grouped: bool, expected: &'static str },
         FormulaApply,
         FormulaCancel,
-        FormulaGrid { stale: bool },
+        FormulaGrid { stale: bool, output: FormulaFillOutput },
+        FixedValuesDependent,
         CalculationUnchanged,
         RecalculateAdjacentSum,
         StoredRefresh { supported: bool, stale: bool },
@@ -526,12 +558,13 @@ mod tests {
                     assert_eq!(revision(), before);
                     assert_eq!(std::fs::read(&input).unwrap(), original);
                 }
-                exercise_formula_grid(&window, scratch.path(), extension);
+                exercise_formula_grid(&window, scratch.path(), extension, FormulaFillOutput::StoredFormula);
+                exercise_formula_grid(&window, scratch.path(), extension, FormulaFillOutput::PlainValue);
             }
         });
     }
 
-    fn exercise_formula_grid(window: &Window, scratch: &std::path::Path, extension: &str) {
+    fn exercise_formula_grid(window: &Window, scratch: &std::path::Path, extension: &str, output: FormulaFillOutput) {
         use super::super::window_tabs_test::edit_menu_enabled;
         use jueony_editor_native::{CellTextRange, PageLength, ReplaceCellText, open};
         use windows::Win32::UI::Input::KeyboardAndMouse::{SetActiveWindow, SetFocus, VK_UP};
@@ -543,7 +576,7 @@ mod tests {
         let inserted = editor.insert_table_with_width(blank, at, 4, 4, PageLength(41_500)).unwrap();
         let table = inserted.table;
         let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
-        let inputs = [(0, 0, "2"), (0, 1, "3"), (1, 0, "5"), (1, 1, "7"), (3, 1, "이웃")];
+        let inputs = [(0, 0, "2"), (0, 1, "3"), (1, 0, "5"), (1, 1, "7"), (2, 1, "3"), (3, 1, "이웃")];
         let mut version = inserted.version;
         for (row, column, replacement) in inputs {
             version = editor.replace_cell_text(ReplaceCellText {
@@ -552,7 +585,26 @@ mod tests {
         }
         let format = if extension == "hwp" { DocumentFormat::Hwp } else { DocumentFormat::Hwpx };
         let bytes = editor.encode_document(version, format).unwrap();
-        let input = scratch.join(format!("grid-input.{extension}"));
+        if output == FormulaFillOutput::PlainValue {
+            use jueony_editor_native::{TableFormulaFill, TableValueEdit};
+            let request = TableFormulaFill {
+                first: cell(2, 2), through: (2, 3), template: "=B3+$A$1",
+                precision: TablePrecision::TwoDecimals, group_thousands: false,
+            };
+            assert_eq!(editor.preview_table_formula_values(version, request).unwrap(), ["5.00", "7.00"]);
+            assert_eq!(editor.preview_table_formula_values(version, TableFormulaFill { template: "=C3+1", ..request }),
+                Err(DocumentError::InvalidTableFormula));
+            let changed_approval = ["4.00", "50.00", "7.00", "9.00"].map(str::to_owned);
+            assert_eq!(editor.edit_table_values(version, TableValueEdit::FillFormulaValues {
+                request: TableFormulaFill { through: (3, 3), template: "=A1+$A$1", ..request }, approved: &changed_approval,
+            }), Err(DocumentError::InvalidRange));
+            assert_eq!(editor.encode_document(version, format).unwrap(), bytes);
+        }
+        let (mode, fill) = match output {
+            FormulaFillOutput::StoredFormula => ("formula", MenuCommand::FillTableFormulas),
+            FormulaFillOutput::PlainValue => ("values", MenuCommand::FillTableFormulaValues),
+        };
+        let input = scratch.join(format!("grid-{mode}-input.{extension}"));
         std::fs::write(&input, &bytes).unwrap();
         state.open_document_path(hwnd, input.clone());
         let select = || {
@@ -566,16 +618,16 @@ mod tests {
         let command = |menu: MenuCommand| unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(menu as usize)), None) };
         let revision = || state.preview.borrow().document_version().revision;
         select();
-        assert!(edit_menu_enabled(hwnd, MenuCommand::FillTableFormulas));
+        assert!(edit_menu_enabled(hwnd, fill));
         let before = revision();
         let old_page = state.preview.borrow().page().unwrap().clone();
         for (cancel, stale) in [(true, false), (false, true), (false, false)] {
             select();
             DRIVER.replace(Some(Driver {
-                preview: &state.preview, mode: Mode::FormulaGrid { stale }, cancel, attempts: 0, observed: false,
+                preview: &state.preview, mode: Mode::FormulaGrid { stale, output }, cancel, attempts: 0, observed: false,
             }));
             assert_ne!(unsafe { SetTimer(Some(hwnd), 222, 25, Some(drive)) }, 0);
-            command(MenuCommand::FillTableFormulas);
+            command(fill);
             let _ = unsafe { KillTimer(Some(hwnd), 222) };
             assert!(DRIVER.take().is_some_and(|driver| driver.observed), "{extension}: grid preview, cancel={cancel}, stale={stale}");
             assert_eq!(revision(), before + u64::from(!cancel && !stale));
@@ -590,16 +642,23 @@ mod tests {
         command(MenuCommand::Redo);
         assert_eq!(state.preview.borrow().page(), Some(&edited_page));
 
-        let output = scratch.join(format!("grid-output.{extension}"));
-        state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
-        let saved = editor.open_file(output).unwrap();
+        let saved_path = scratch.join(format!("grid-{mode}-output.{extension}"));
+        state.preview.borrow_mut().save_new_file(saved_path.clone()).unwrap();
+        let saved = editor.open_file(saved_path).unwrap();
         let page = editor.page_layout(saved, 0..1).unwrap().pages.remove(0);
-        for (row, column, formula, text) in [
+        let expected = [
             (2, 2, "=A1+A1", "4.00"), (2, 3, "=B1+A1", "5.00"),
             (3, 2, "=A2+A1", "7.00"), (3, 3, "=B2+A1", "9.00"),
-        ] {
-            assert_eq!(editor.stored_formula_parts(saved, cell(row, column)), Some((formula, "%.2f", text)),
-                "{extension}: stored formula in cell {row},{column}");
+        ];
+        for (row, column, formula, text) in expected {
+            let target = cell(row, column);
+            if output == FormulaFillOutput::StoredFormula {
+                assert_eq!(editor.stored_formula_parts(saved, target), Some((formula, "%.2f", text)),
+                    "{extension}: stored formula in cell {row},{column}");
+            } else {
+                assert_eq!(editor.stored_formula_parts(saved, target), None);
+                assert_eq!(editor.cell_paragraph(saved, target), Ok(text));
+            }
             let bounds = page.table_cells.iter().find(|cell| (cell.table, cell.row, cell.column) == (table, row, column)).unwrap().bounds;
             assert!(page.text.iter().any(|run| run.text == text && run.bounds.x >= bounds.x
                 && run.bounds.x < bounds.x + bounds.width && run.bounds.y >= bounds.y
@@ -609,7 +668,40 @@ mod tests {
             assert_eq!(editor.cell_paragraph(saved, cell(row, column)), Ok(text));
         }
         assert_eq!(std::fs::read(input).unwrap(), bytes);
-        println!("{extension}: rectangular formula overflow, cancellation, stale selection, one Undo, and four saved owners/results");
+        if output == FormulaFillOutput::PlainValue {
+            let changed = editor.replace_cell_text(ReplaceCellText {
+                version: saved, range: CellTextRange { paragraph: cell(0, 0), bytes: 0..1 }, replacement: "99",
+            }).unwrap().version;
+            for (row, column, _, text) in expected {
+                assert_eq!(editor.cell_paragraph(changed, cell(row, column)), Ok(text));
+            }
+
+            let original = editor.open_document(&bytes).unwrap();
+            let seeded = editor.replace_cell_text(ReplaceCellText {
+                version: original, range: CellTextRange { paragraph: cell(2, 2), bytes: 0..0 }, replacement: "1",
+            }).unwrap().version;
+            let formula = editor.fill_table_formulas(seeded, jueony_editor_native::TableFormulaFill {
+                first: cell(0, 3), through: (0, 3), template: "=C3",
+                precision: TablePrecision::TwoDecimals, group_thousands: false,
+            }).unwrap();
+            let dependent = scratch.join(format!("grid-values-dependent.{extension}"));
+            let dependent_bytes = editor.encode_document(formula, format).unwrap();
+            std::fs::write(&dependent, &dependent_bytes).unwrap();
+            state.open_document_path(hwnd, dependent.clone());
+            select();
+            let before = revision();
+            DRIVER.replace(Some(Driver {
+                preview: &state.preview, mode: Mode::FixedValuesDependent, cancel: true, attempts: 0, observed: false,
+            }));
+            assert_ne!(unsafe { SetTimer(Some(hwnd), 222, 25, Some(drive)) }, 0);
+            command(fill);
+            let _ = unsafe { KillTimer(Some(hwnd), 222) };
+            assert!(DRIVER.take().is_some_and(|driver| driver.observed), "{extension}: existing dependent was not rejected");
+            command(MenuCommand::Undo);
+            assert_eq!(revision(), before);
+            assert_eq!(std::fs::read(dependent).unwrap(), dependent_bytes);
+        }
+        println!("{extension}/{mode}: rectangular overflow, cancellation, stale selection, one Undo, and four saved owners/results");
     }
 
     fn exercise(extension: &str, mode: Mode) {
@@ -942,9 +1034,10 @@ mod tests {
             press(if observed { IDOK.0 } else { IDCANCEL.0 } as usize);
             return;
         }
-        if matches!(mode, Some(Mode::CalculationOverflow | Mode::FormulaOverflow)) {
+        if matches!(mode, Some(Mode::CalculationOverflow | Mode::FormulaOverflow | Mode::FixedValuesDependent)) {
             let (expression, error) = match mode {
                 Some(Mode::CalculationOverflow) => (w!("=SUM(A1:A3)"), "수식과 참조 셀을 확인하세요."),
+                Some(Mode::FixedValuesDependent) => (w!("=A1+$A$1"), "이 표 구조에서는 계산값 채우기를 지원하지 않습니다."),
                 _ => (w!("=A2"), "수식 또는 표 범위 밖의 참조를 확인하세요."),
             };
             let observed = set(expression) && {
@@ -964,6 +1057,7 @@ mod tests {
         let formula = grid || matches!(mode, Some(Mode::FormulaApply | Mode::FormulaCancel));
         let (expression, expected) = match mode {
             Some(Mode::Format { expected, .. }) => (w!("=A1+1232.46"), expected),
+            Some(Mode::FormulaGrid { output: FormulaFillOutput::PlainValue, .. }) => (w!("=A1+$A$1"), "4셀  4.00 → 9.00"),
             _ if grid => (w!("=A1+$A$1"), "4셀  =A1+A1 → =B2+A1"),
             _ if formula => (w!("=A1+$A$1"), "=A2+A1"),
             _ => (w!("=SUM(A1,1)"), "3.00"),
@@ -1032,7 +1126,7 @@ mod tests {
             if observed && let Some(preview) = unsafe { driver.preview.as_ref() } {
                 match driver.mode {
                     Mode::Stale => { preview.borrow_mut().move_table_cell(false); }
-                    Mode::FormulaGrid { stale: true } => { preview.borrow_mut().move_cell_view(1, 0); }
+                    Mode::FormulaGrid { stale: true, .. } => { preview.borrow_mut().move_cell_view(1, 0); }
                     _ => {}
                 }
             }

@@ -2,7 +2,10 @@ use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 use crate::file_storage::FileBinding;
 use crate::macro_replay::{DocumentMacro, ReplayError};
-use crate::{DocumentError, DocumentFormat, DocumentVersion, FileError, Jueony, SaveReceipt};
+use crate::{
+    DocumentError, DocumentFormat, DocumentVersion, FileError, HeaderFooterAddress, HeaderFooterKind,
+    Jueony, ReplaceHeaderFooterText, SaveReceipt,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BasicDraft {
@@ -104,6 +107,59 @@ impl BusinessFormTemplate {
     pub fn with_recipe(self, recipe: DocumentMacro) -> BusinessForm {
         BusinessForm { template: self.bytes, recipe, source: Some(self.source) }
     }
+
+    pub fn preview_story_replacement(
+        self, page: u32, kind: HeaderFooterKind, needle: &str, replacement: &str,
+    ) -> Result<StoryFormReview, ReplayError> {
+        if needle.is_empty() || needle == replacement || needle.chars().chain(replacement.chars())
+            .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+        {
+            return Err(ReplayError::ChangedText);
+        }
+        let replay_error = |error| ReplayError::Recipe(crate::macro_recipe::document_error(error));
+        let mut editor = crate::open();
+        let version = editor.open_document(&self.bytes).map_err(replay_error)?;
+        let address = editor.direct_page_header_footer(version, page, kind).map_err(replay_error)?
+            .ok_or(ReplayError::MissingMatch)?;
+        let before = editor.header_footer_text(version, address).map_err(replay_error)?.to_owned();
+        let mut matches = before.match_indices(needle);
+        let (start, _) = matches.next().ok_or(ReplayError::MissingMatch)?;
+        if matches.next().is_some() {
+            return Err(ReplayError::Recipe(crate::macro_recipe::MacroRecipeError::ChangedMatches));
+        }
+        let range = start..start + needle.len();
+        let mut after = before.clone();
+        after.replace_range(range.clone(), replacement);
+        let version = editor.replace_single_line_header_footer_text(ReplaceHeaderFooterText {
+            version, address, bytes: range, replacement,
+        }).map_err(replay_error)?;
+
+        let encoded = editor.encode_document(version, self.format()).map_err(replay_error)?;
+        let mut reopened = crate::open();
+        let saved = reopened.open_document(&encoded).map_err(replay_error)?;
+        if reopened.direct_page_header_footer(saved, page, kind).map_err(replay_error)? != Some(address)
+            || reopened.header_footer_text(saved, address).map_err(replay_error)? != after
+        {
+            return Err(ReplayError::ChangedText);
+        }
+        let form = FormReview { editor, version, source: Some(self.source) };
+        Ok(StoryFormReview { form, address, before, after })
+    }
+}
+
+pub struct StoryFormReview {
+    form: FormReview,
+    address: HeaderFooterAddress,
+    before: String,
+    after: String,
+}
+
+impl StoryFormReview {
+    pub fn story(&self) -> HeaderFooterAddress { self.address }
+
+    pub fn text(&self) -> (&str, &str) { (&self.before, &self.after) }
+
+    pub fn approve(self) -> ApprovedForm { self.form.approve() }
 }
 
 impl BusinessForm {

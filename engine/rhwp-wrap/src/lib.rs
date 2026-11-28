@@ -2156,6 +2156,21 @@ impl Document {
         self.inner.fill_table_formulas(first, through, template, format)
     }
 
+    /// Preview ordinary cell values calculated from a shifted A1 template.
+    pub fn preview_table_formula_values(
+        &self, first: CellParagraph, through: (u16, u16), template: &str, format: TableNumberFormat,
+    ) -> Result<Vec<String>, TableCalculationError> {
+        self.inner.preview_table_formula_values(first, through, template, format)
+    }
+
+    /// Atomically apply the approved plain numbers to the selected simple table.
+    pub fn fill_table_formula_values(
+        &mut self, first: CellParagraph, through: (u16, u16), template: &str, format: TableNumberFormat,
+        approved: &[String],
+    ) -> Result<usize, TableCalculationError> {
+        self.inner.fill_table_formula_values(first, through, template, format, approved)
+    }
+
     /// Preview the destination values inferred from two signed integer seeds per line.
     pub fn preview_table_integers(
         &self, first: CellParagraph, through: (u16, u16),

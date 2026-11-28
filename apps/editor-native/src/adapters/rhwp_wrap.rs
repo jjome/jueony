@@ -1253,6 +1253,16 @@ impl DocumentEngine for RhwpWrap {
         document.preview_table_calculation(engine_cell(target), formula, format).map_err(table_calculation_error)
     }
 
+    fn preview_table_formula_values(
+        &self, document: &Document, request: crate::model::TableFormulaFill<'_>,
+    ) -> Result<Vec<String>, DocumentError> {
+        let format = rhwp_wrap::TableNumberFormat {
+            precision: engine_table_precision(request.precision), group_thousands: request.group_thousands,
+        };
+        document.preview_table_formula_values(engine_cell(request.first), request.through, request.template, format)
+            .map_err(table_calculation_error)
+    }
+
     fn preview_table_dates(
         &self, document: &Document, seed: CellParagraph, through: (u16, u16), step: crate::model::TableDateStep,
     ) -> Result<Vec<String>, DocumentError> {
@@ -1298,6 +1308,14 @@ impl DocumentEngine for RhwpWrap {
                 let result = document.calculate_table_cell(target, formula, format).map_err(table_calculation_error)?;
                 let changed = before.as_deref() != Some(result.as_str());
                 Ok((TableValueOutcome::Calculated(result), changed))
+            }
+            TableValueEdit::FillFormulaValues { request, approved } => {
+                let format = rhwp_wrap::TableNumberFormat {
+                    precision: engine_table_precision(request.precision), group_thousands: request.group_thousands,
+                };
+                let changed = document.fill_table_formula_values(engine_cell(request.first), request.through,
+                    request.template, format, approved).map_err(table_calculation_error)?;
+                Ok((TableValueOutcome::FormulaValuesFilled(changed), changed != 0))
             }
             TableValueEdit::FillDates { seed, through, step } => {
                 let changed = document.fill_table_dates(engine_cell(seed), through, engine_table_date_step(step))

@@ -1736,6 +1736,13 @@ impl Jueony {
         self.host.preview_table_formulas(version, request)
     }
 
+    /// Preview the plain results of resolving and evaluating a table formula template.
+    pub fn preview_table_formula_values(
+        &self, version: DocumentVersion, request: crate::model::TableFormulaFill<'_>,
+    ) -> Result<Vec<String>, DocumentError> {
+        self.host.preview_table_formula_values(version, request)
+    }
+
     /// Compare a forward, one-page formula plan with its current cell text without editing.
     pub(crate) fn compare_table_formula_plan(
         &self, version: DocumentVersion, request: crate::model::TableFormulaFill<'_>,

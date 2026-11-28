@@ -8,15 +8,16 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Accessibility::{CAccPropServices, IAccPropServices, Name_Property_GUID};
 use windows::Win32::UI::Controls::{EM_GETSEL, EM_POSFROMCHAR, EM_SETLIMITTEXT, EM_SETSEL};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetFocus, GetKeyboardState, SetFocus, SetKeyboardState, VK_CONTROL, VK_LEFT, VK_MENU, VK_SHIFT,
+    GetFocus, GetKeyState, GetKeyboardState, SetFocus, SetKeyboardState, VK_CONTROL, VK_LEFT, VK_MENU, VK_SHIFT, VK_V,
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     BS_DEFPUSHBUTTON, DLGTEMPLATE, DS_CENTER, DS_MODALFRAME, DS_SETFONT, DialogBoxIndirectParamW,
     ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_NOHIDESEL, ES_READONLY, ES_WANTRETURN, EndDialog,
-    GetCaretPos, GetDlgItem, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
+    GetCaretPos, GetDlgItem, GetParent, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
     GetWindowThreadProcessId, IDCANCEL, IDOK, OBJID_CLIENT, PostMessageW, SendMessageW, SetDlgItemTextW, SetWindowLongPtrW,
-    WINDOW_LONG_PTR_INDEX, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_INITDIALOG, WM_KEYDOWN, WM_KILLFOCUS, WS_BORDER, WS_CAPTION, WS_CHILD,
+    WINDOW_LONG_PTR_INDEX, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_INITDIALOG, WM_KEYDOWN, WM_KILLFOCUS, WM_SYSCHAR, WM_SYSKEYDOWN,
+    WS_BORDER, WS_CAPTION, WS_CHILD,
     WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
 };
 use windows::core::{Error, PCWSTR, Result as WinResult, w};
@@ -246,8 +247,17 @@ enum SelectionCapture {
 
 pub(crate) fn confirm_cell_endnote_selection(
     owner: HWND, original: &str, initial: Option<(usize, usize)>,
+    save_as: &dyn Fn(HWND, (usize, usize)) -> String,
 ) -> Result<Option<(usize, usize)>, StoryDialogError> {
-    confirm_read_only_selection(owner, "표 셀 미주 읽기", original, initial)
+    if !valid_text(original) {
+        return Err(StoryDialogError::InvalidText);
+    }
+    let (approved, units) = show_native_text(
+        owner, "표 셀 미주 읽기", "읽기 전용 · Alt+V 다른 이름으로 저장 · 확인하면 선택 범위를 기억합니다.",
+        original, true, Some(initial.unwrap_or((0, 0))), SelectionCapture::ConfirmReadOnly,
+        Some(TextDialogAction::CellEndnoteSaveAs(save_as)), false,
+    )?;
+    Ok(approved.filter(|text| text == original).and_then(|_| utf16_selection(original, units)))
 }
 
 fn confirm_read_only_selection(
@@ -288,6 +298,7 @@ enum TextDialogAction<'a> {
     StyleMove(StyleMove<'a>),
     Child(&'a str, &'a dyn Fn(HWND) -> Result<String, String>),
     EditName(&'a str),
+    CellEndnoteSaveAs(&'a dyn Fn(HWND, (usize, usize)) -> String),
 }
 
 pub(crate) fn edit_single_line_with_child(
@@ -531,8 +542,37 @@ pub(super) fn restore_reverse_directed_selection(edit: HWND, anchor: usize, focu
 unsafe extern "system" fn selection_edit_proc(
     edit: HWND, message: u32, word: WPARAM, data: LPARAM, _: usize, reference: usize,
 ) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::Foundation::LRESULT;
+
+    let state = unsafe { &*(reference as *const DialogState) };
+    if let Some(TextDialogAction::CellEndnoteSaveAs(save_as)) = state.action.as_ref()
+        && (message == WM_SYSKEYDOWN && word.0 == usize::from(VK_V.0)
+            || message == WM_SYSCHAR && word.0 == usize::from(b'v'))
+        && data.0 & (1 << 29) != 0 && unsafe { GetFocus() } == edit
+        && unsafe { GetKeyState(i32::from(VK_CONTROL.0)) } >= 0
+        && unsafe { GetKeyState(i32::from(VK_SHIFT.0)) } >= 0
+    {
+        if message == WM_SYSKEYDOWN && data.0 & (1 << 30) == 0
+            && let Ok(dialog) = unsafe { GetParent(edit) }
+        {
+            remember_directed_selection(edit, state);
+            if let Some((anchor, focus)) = state.directed_selection.get()
+                && let Ok(original) = String::from_utf16(&state.initial[..state.initial.len() - 1])
+                && let Some(range) = utf16_selection(&original, Some((anchor, focus)))
+            {
+                let notice: Vec<_> = save_as(dialog, range).encode_utf16().chain([0]).collect();
+                let _ = unsafe { SetDlgItemTextW(dialog, MESSAGE.into(), PCWSTR(notice.as_ptr())) };
+                let _ = unsafe { SetFocus(Some(edit)) };
+                if anchor > focus {
+                    restore_reverse_directed_selection(edit, anchor, focus);
+                } else {
+                    set_edit_selection(edit, anchor, focus);
+                }
+            }
+        }
+        return LRESULT(0);
+    }
     if message == WM_KILLFOCUS {
-        let state = unsafe { &*(reference as *const DialogState) };
         remember_directed_selection(edit, state);
     }
     unsafe { DefSubclassProc(edit, message, word, data) }
@@ -692,13 +732,19 @@ fn native_template(
     const STATIC: u16 = 0x82;
     let tracked = capture != SelectionCapture::Off;
     let (height, mut fields) = if read_only && capture == SelectionCapture::ConfirmReadOnly {
-        (72, vec![
-            (u16::MAX, STATIC, [10, 10, 282, 12], 0, label),
-            (EDIT, FIELD, [10, 25, 282, 17], WS_TABSTOP.0 | WS_BORDER.0
+        let save_as = matches!(action, Some(TextDialogAction::CellEndnoteSaveAs(_)));
+        let (height, help_height, edit_y, button_y) = if save_as { (108, 20, 35, 84) } else { (72, 12, 25, 48) };
+        let mut fields = vec![
+            (u16::MAX, STATIC, [10, 10, 282, help_height], 0, label),
+            (EDIT, FIELD, [10, edit_y, 282, 17], WS_TABSTOP.0 | WS_BORDER.0
                 | (ES_READONLY | ES_AUTOHSCROLL | ES_NOHIDESEL) as u32, ""),
-            (APPLY, BUTTON, [150, 48, 72, 16], WS_TABSTOP.0, "범위 기억"),
-            (CANCEL, BUTTON, [230, 48, 62, 16], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "닫기"),
-        ])
+            (APPLY, BUTTON, [150, button_y, 72, 16], WS_TABSTOP.0, "범위 기억"),
+            (CANCEL, BUTTON, [230, button_y, 62, 16], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "닫기"),
+        ];
+        if save_as {
+            fields.push((MESSAGE, STATIC, [10, 57, 282, 22], 0, ""));
+        }
+        (height, fields)
     } else if read_only && multiline && tracked {
         (144, vec![
             (u16::MAX, STATIC, [10, 12, 282, 20], 0, label),

@@ -1593,6 +1593,12 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(version)
     }
 
+    pub(crate) fn preview_table_formula_values(
+        &self, document: &EngineDocument<E>, request: crate::model::TableFormulaFill<'_>,
+    ) -> Result<Vec<String>, DocumentError> {
+        self.engine.preview_table_formula_values(&document.document, request)
+    }
+
     pub(crate) fn preview_table_calculation(
         &self, document: &EngineDocument<E>, target: CellParagraph, formula: &str,
         precision: crate::model::TablePrecision, group_thousands: bool,

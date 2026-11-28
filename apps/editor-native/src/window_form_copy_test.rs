@@ -22,6 +22,7 @@ thread_local! {
     static MACRO_INDEX: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static MACRO_ALIGNMENT_TARGET: Cell<Option<usize>> = const { Cell::new(None) };
     static DRAFT_VALUES: RefCell<Option<Vec<u16>>> = const { RefCell::new(None) };
+    static FORM_STORY_KIND: Cell<Option<&'static str>> = const { Cell::new(None) };
     static REPLACE_EXCHANGE: RefCell<Option<(PathBuf, Vec<u8>)>> = const { RefCell::new(None) };
     static CHANGE_TWO_LINE_RECORD: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
     static REPLACE_TWO_LINE_SOURCE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
@@ -59,7 +60,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
             }
         }
         unsafe {
-            if matches!(command, 617 | 619 | 620 | 621 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649 | 651 | 652 | 653 | 654 | 656 | 658 | 659 | 660 | 661 | 662 | 663 | 664 | 665 | 666 | 667 | 668 | 669 | 670 | 671 | 672 | 673 | 674..=680 | 1511 | 1514 | 1518 | 1574 | 1643 | 1690 | 1826 | 1834) {
+            if matches!(command, 617 | 619 | 620 | 621 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649 | 651 | 652 | 653 | 654 | 656 | 658 | 659 | 660 | 661 | 662 | 663 | 664 | 665 | 666 | 667 | 668 | 669 | 670 | 671 | 672 | 673 | 674..=682 | 1511 | 1514 | 1518 | 1574 | 1643 | 1690 | 1826 | 1834) {
                 let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(MACRO_INDEX.get()), LPARAM(0));
                 if let Some(target) = MACRO_ALIGNMENT_TARGET.get() {
                     let selected = SendDlgItemMessageW(popup, 655, 0x014e, WPARAM(target), LPARAM(0));
@@ -84,13 +85,18 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                 if command == IDYES.0 as usize && let Some(inject) = BEFORE_RECORDING_DELETE.take() { inject(); }
             } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 610).is_ok()
                 && { let mut title = [0u16; 64]; let len = windows::Win32::UI::WindowsAndMessaging::GetWindowTextW(popup, &mut title).max(0) as usize;
-                    matches!(String::from_utf16_lossy(&title[..len]).as_str(), "본문 한 줄 입력 기록" | "검토 묶음 메모") }
+                    matches!(String::from_utf16_lossy(&title[..len]).as_str(), "본문 한 줄 입력 기록" | "검토 묶음 메모" | "셀 세로 정렬 선택" | "양식 머리말·꼬리말 선택") }
             {
-                DRAFT_VALUES.with_borrow(|value| {
-                    if let Some(text) = value {
-                        SetDlgItemTextW(popup, 610, PCWSTR(text.as_ptr())).unwrap();
-                    }
-                });
+                if let Some(kind) = FORM_STORY_KIND.take() {
+                    let value: Vec<_> = kind.encode_utf16().chain([0]).collect();
+                    SetDlgItemTextW(popup, 610, PCWSTR(value.as_ptr())).unwrap();
+                } else {
+                    DRAFT_VALUES.with_borrow(|value| {
+                        if let Some(text) = value {
+                            SetDlgItemTextW(popup, 610, PCWSTR(text.as_ptr())).unwrap();
+                        }
+                    });
+                }
             } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 580).is_ok() {
                 let rows: Vec<_> = TABLE_ROWS.get().to_string().encode_utf16().chain([0]).collect();
                 SetDlgItemTextW(popup, 580, PCWSTR(rows.as_ptr())).unwrap();
@@ -567,6 +573,62 @@ fn native_business_form_menu_saves_only_approved_new_paths() {
                 Some((discarded.clone(), false)), false, || window.state.close_active_tab(window.hwnd));
             assert_eq!(window.state.active_document_tab(), source_tab);
             assert!(!discarded.exists());
+
+            use jueony_editor_native::{HeaderFooterKind, HeaderFooterPages, ReplaceHeaderFooterText};
+            let WorkspaceChange::WorkspaceCreated(story_workspace) = store.apply(
+                WorkspaceCommand::CreateWorkspace { name: &format!("양식 쪽 영역 {ext}") },
+            ).unwrap() else { panic!("workspace") };
+            MacroStore::open(&macros).unwrap().save(story_workspace, "쪽 영역 양식", "상태표식", "${term}").unwrap();
+            let (kind, sibling_kind, story_label) = if format == DocumentFormat::Hwp {
+                (HeaderFooterKind::Header, HeaderFooterKind::Footer, "머리말")
+            } else {
+                (HeaderFooterKind::Footer, HeaderFooterKind::Header, "꼬리말")
+            };
+            let original = editor.open_file(source.clone()).unwrap();
+            let original = editor.replace_text(ReplaceText {
+                version: original, range: TextRange { paragraph, bytes: 0..UNFILLED.len() }, replacement: "본문 상태표식",
+            }).unwrap();
+            let story = editor.create_header_footer(original, 0, kind, HeaderFooterPages::All).unwrap();
+            let sibling = editor.create_header_footer(story.version, 0, sibling_kind, HeaderFooterPages::All).unwrap();
+            let original = editor.replace_header_footer_text(ReplaceHeaderFooterText {
+                version: sibling.version, address: story.address, bytes: 0..0, replacement: "소속 상태표식",
+            }).unwrap();
+            let original = editor.replace_header_footer_text(ReplaceHeaderFooterText {
+                version: original, address: sibling.address, bytes: 0..0, replacement: "별도 상태표식",
+            }).unwrap();
+            let original = editor.bold_header_footer(original, story.address).unwrap();
+            let story_source = scratch.path().join(format!("story-source.{ext}"));
+            let story_output = scratch.path().join(format!("story-output.{ext}"));
+            editor.save_new_file(original, story_source.clone()).unwrap();
+            let original_bytes = std::fs::read(&story_source).unwrap();
+            window.state.open_document_path(window.hwnd, story_source.clone());
+            let story_version = window.state.preview.borrow().document_version();
+            let run_story = |approve| {
+                FORM_STORY_KIND.set(Some(story_label));
+                run_macro_steps(&window, VecDeque::from([
+                    ("저장된 반복 치환", 682), ("양식 머리말·꼬리말 선택", IDOK.0 as usize),
+                    ("본문 반복 치환", IDOK.0 as usize),
+                    ("업무 양식 사본 확인", if approve { IDOK.0 } else { IDCANCEL.0 } as usize),
+                ]), Some((story_output.clone(), false)), approve);
+                assert!(FORM_STORY_KIND.take().is_none());
+            };
+            run_story(false);
+            assert!(!story_output.exists());
+            assert_eq!(window.state.preview.borrow().document_version(), story_version);
+            let (before, after) = MASTER_REVIEW.take().unwrap();
+            assert!(before.contains(story_label) && before.ends_with("소속 상태표식"));
+            assert!(after.ends_with("소속 검토 완료"));
+            run_story(true);
+            assert_eq!(window.state.preview.borrow().file_path(), Some(story_output.as_path()));
+            let saved = editor.open_file(story_output).unwrap();
+            assert_eq!(editor.header_footer_text(saved, story.address), Ok("소속 검토 완료"));
+            assert_eq!(editor.header_footer_text(saved, sibling.address), Ok("별도 상태표식"));
+            assert_eq!(editor.header_footer_bold(saved, story.address), Ok(true));
+            assert_eq!(editor.paragraph(saved, paragraph), Ok("본문 상태표식"));
+            assert_eq!(std::fs::read(story_source).unwrap(), original_bytes);
+            window.state.close_active_tab(window.hwnd);
+            window.state.close_active_tab(window.hwnd);
+            store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
         }
         let WorkspaceChange::WorkspaceCreated(other) = store.apply(
             WorkspaceCommand::CreateWorkspace { name: "별도 업무" }

@@ -349,6 +349,7 @@ pub enum TablePrecision {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TableValueEdit<'a> {
     Calculate { target: CellParagraph, formula: &'a str, precision: TablePrecision, group_thousands: bool },
+    FillFormulaValues { request: TableFormulaFill<'a>, approved: &'a [String] },
     FillDates { seed: CellParagraph, through: (u16, u16), step: TableDateStep },
     FillDatesTwoRows { top_left: CellParagraph, step: TableDateStep },
     FillDateGrid { top_left: CellParagraph, bottom_right: (u16, u16), step: TableDateStep },
@@ -357,6 +358,7 @@ pub enum TableValueEdit<'a> {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TableValueOutcome {
     Calculated(String),
+    FormulaValuesFilled(usize),
     DatesFilled(usize),
 }
 

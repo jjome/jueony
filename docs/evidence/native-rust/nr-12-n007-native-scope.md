@@ -146,3 +146,9 @@ HWP·HWPX 정상 표적이 각각 실제 1건, 종료 0이었다. 전체 `table_
 정규 263의 HWP·HWPX 정상 표적이 각각 실제 1건, 종료 0이고 전체 `table_pagination`의 일반 16건이 통과했다. 기존 진단 2건은 제외됐다. 반영한 래퍼·시험 파일을 실행 소스와 대조했다. 병합 시료의 실제 1821 메뉴 승인 검수는 후속이다.
 
 래퍼 RLIB SHA-256 `7b1cec40b963c3d1d77ca5086f5d0ccb70699cdd27c6721a99e9daca11bbd7cc`, 봉인 EXE SHA-256 `9d187b9aa3b9fa019310a84cb5210da44b0cc52c2f981484975386ef61edca21`, 원시 `build/nr26/n007-1821-later-body-span-a7717873/regular263-public-later-span/verification.json` SHA-256 `d52d0dc97c1cd57a8b0a19c1bf082a7078ef8659f815e7a72b9533b35a599c3e`.
+
+### 실제 창 시험용 가로 병합 시료
+
+같은 정규 263 래퍼 RLIB에 시료 출력만 추가한 `table_pagination`을 링크했다. HWP와 HWPX의 지정 표적을 각각 실행해 실제 1건, 종료 0을 확인했다. 각 형식에 둘째 쪽의 가로 병합을 유지하는 양성 `insert`, 제목·본문 경계를 가로지르는 `crossing-span`, 후속 병합 셀의 보호를 확인하는 `protected-insert`를 생성했다. 여섯 시료와 실행 파일의 SHA-256을 기록했다. 실제 창의 1821 승인은 별도 표적에서 확인한다.
+
+시험 소스 blob `682d9ae823815c58aec4adba33f0db2321491f39`, 봉인 EXE SHA-256 `36b6575af7886844714669d0554abfae1c5e16940e4528e3390cfb1835e4ddf6`, 원시 `build/nr26/n007-1821-span-six-fixtures-263/verification.json` SHA-256 `8f78ebe6a3d16bb79f48d06f00668b19bfbdfc4ec5f42ae5dfc495a3ea3352a5`.

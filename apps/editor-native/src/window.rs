@@ -7512,11 +7512,17 @@ impl WindowState {
                     }))
                 }
                 MacroLibraryAction::RecordTableRowBreak(index) | MacroLibraryAction::RecordTableCellBreak(index)
-                | MacroLibraryAction::RunTableRowBreak(index) => {
+                | MacroLibraryAction::RecordTableNoBreak(index) | MacroLibraryAction::RunTableRowBreak(index) => {
+                    use jueony_editor_native::TablePageBreak;
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
                     let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
-                    let record = !matches!(action, MacroLibraryAction::RunTableRowBreak(_));
-                    let record_cell_break = matches!(action, MacroLibraryAction::RecordTableCellBreak(_));
+                    let record_mode = match action {
+                        MacroLibraryAction::RecordTableRowBreak(_) => Some(TablePageBreak::Row),
+                        MacroLibraryAction::RecordTableCellBreak(_) => Some(TablePageBreak::Cell),
+                        MacroLibraryAction::RecordTableNoBreak(_) => Some(TablePageBreak::None),
+                        _ => None,
+                    };
+                    let record = record_mode.is_some();
                     let saved = store.load_recording(workspace, definition.name())?;
                     if record && saved.is_some() {
                         return Ok(Some("이 이름에 이미 업무 기록이 있습니다. 다른 정의를 선택하세요."));
@@ -7526,18 +7532,12 @@ impl WindowState {
                     if !record && saved.is_none() {
                         return Ok(Some("이 정의에 저장된 표 쪽 나눔 기록이 없습니다."));
                     }
-                    let describe = |mode| match mode {
-                        jueony_editor_native::TablePageBreak::None => "나누지 않음",
-                        jueony_editor_native::TablePageBreak::Cell => "셀 단위로 나눔",
-                        jueony_editor_native::TablePageBreak::Row => "행 단위로 나눔",
-                    };
                     let epoch = self.manual_model_tab_epoch.get();
                     let format = self.preview.borrow().preferred_format();
-                    let proposal = self.preview.borrow().preview_table_row_break_macro(version, cell, saved.as_ref(), record_cell_break)
+                    let proposal = self.preview.borrow().preview_table_row_break_macro(version, cell, saved.as_ref(), record_mode)
                         .map_err(|_| "기록과 일치하는 셀과 변경 전 쪽 나눔을 확인하세요.")?;
                     let (before, after) = proposal.review();
-                    let cell_break = after == jueony_editor_native::TablePageBreak::Cell;
-                    if !crate::model_dialog::confirm_table_page_break_macro(hwnd, describe(before), describe(after), cell_break)? {
+                    if !crate::model_dialog::confirm_table_page_break_macro(hwnd, (before, after))? {
                         return Ok(None);
                     }
                     current_macro_workspace(&mut workspaces, workspace, revision)?;
@@ -7561,9 +7561,10 @@ impl WindowState {
                     }
                     self.sync_active_tsf(&mut self.preview.borrow_mut());
                     self.refresh_file_view(hwnd);
-                    Ok(Some(match (record, cell_break) {
-                        (true, true) => "표 쪽 나눔을 셀 단위로 바꾸고 업무에 기록했습니다.",
-                        (true, false) => "표 행 나눔을 바꾸고 업무에 기록했습니다.",
+                    Ok(Some(match (record, after) {
+                        (true, TablePageBreak::Row) => "표 행 나눔을 바꾸고 업무에 기록했습니다.",
+                        (true, TablePageBreak::Cell) => "표 쪽 나눔을 셀 단위로 바꾸고 업무에 기록했습니다.",
+                        (true, TablePageBreak::None) => "표 쪽을 나누지 않도록 바꾸고 업무에 기록했습니다.",
                         (false, _) => "표 쪽 나눔 기록을 실행했습니다.",
                     }))
                 }

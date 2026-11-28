@@ -79,6 +79,7 @@ enum Step {
     SetCellAlignment { slot: u8 },
     SetTableRowBreak { slot: u8 },
     SetTableCellBreak { slot: u8 },
+    SetTableNoBreak { slot: u8 },
     EnableTableHeadingRepeat { slot: u8 },
     DisableTableHeadingRepeat { slot: u8 },
     ResizeInlinePng { slot: u8 },
@@ -124,7 +125,7 @@ impl PreparedManualRequest {
             [Command::InsertSimpleTableRow(_) | Command::InsertSimpleTableColumn(_) | Command::InsertLeftTableColumn(_)
                 | Command::DeleteEmptyTableRow(_) | Command::DeleteEmptyTableColumn(_) | Command::ReplaceCellParagraph(_)
                 | Command::SetCellBold(_) | Command::CenterTableCell(_) | Command::AlignTableCell(_)
-                | Command::SetTableRowBreak(_) | Command::SetTableCellBreak(_)
+                | Command::SetTableRowBreak(_) | Command::SetTableCellBreak(_) | Command::SetTableNoBreak(_)
                 | Command::EnableTableHeadingRepeat(_) | Command::DisableTableHeadingRepeat(_)
                 | Command::ResizeInlinePng(_)
                 | Command::ResizeRectangleAxis(_) | Command::ResizeRectangleSize(_)
@@ -150,6 +151,7 @@ impl PreparedManualRequest {
                 Step::SetCellAlignment { slot },
             [Command::SetTableRowBreak(_)] => Step::SetTableRowBreak { slot },
             [Command::SetTableCellBreak(_)] => Step::SetTableCellBreak { slot },
+            [Command::SetTableNoBreak(_)] => Step::SetTableNoBreak { slot },
             [Command::EnableTableHeadingRepeat(_)] => Step::EnableTableHeadingRepeat { slot },
             [Command::DisableTableHeadingRepeat(_)] => Step::DisableTableHeadingRepeat { slot },
             [Command::ResizeInlinePng(_)] => Step::ResizeInlinePng { slot },
@@ -176,7 +178,7 @@ impl PreparedManualRequest {
                 let ManualTarget::Table(cell) = context.target else { return Err(ManualModelError::ChangedContext) };
                 Some(review_flat_cell(&recipe, editor, &context, cell)?)
             }
-            Step::SetTableRowBreak { .. } | Step::SetTableCellBreak { .. }
+            Step::SetTableRowBreak { .. } | Step::SetTableCellBreak { .. } | Step::SetTableNoBreak { .. }
             | Step::EnableTableHeadingRepeat { .. } | Step::DisableTableHeadingRepeat { .. }
             | Step::SetSectionPageSetup { .. } | Step::SetSectionBackground { .. } | Step::SetMasterPosition { .. }
             | Step::SetSectionTabs { .. } | Step::SetSectionLineNumbers { .. } | Step::SetSectionColumns { .. }
@@ -254,7 +256,7 @@ impl PreparedManualRequest {
                 }
                 Ok(())
             }
-            ManualTarget::Table(cell) if matches!(self.plan.steps[0], Step::SetTableRowBreak { .. } | Step::SetTableCellBreak { .. }) => {
+            ManualTarget::Table(cell) if matches!(self.plan.steps[0], Step::SetTableRowBreak { .. } | Step::SetTableCellBreak { .. } | Step::SetTableNoBreak { .. }) => {
                 self.recipe.preview_recorded_table_row_break(editor, current.version, *cell)
                     .map_err(ManualModelError::Replay)?;
                 if self.source_fingerprint != Some(document_fingerprint(editor, current)?) {
@@ -580,7 +582,7 @@ impl ManualReplayReview {
                 );
                 return Ok((describe(before), describe(after)));
             }
-            if matches!(self.0.plan.steps[0], Step::SetTableRowBreak { .. } | Step::SetTableCellBreak { .. }) {
+            if matches!(self.0.plan.steps[0], Step::SetTableRowBreak { .. } | Step::SetTableCellBreak { .. } | Step::SetTableNoBreak { .. }) {
                 let (before, after) = self.0.recipe.preview_recorded_table_row_break(editor, self.0.context.version, cell)
                     .map_err(ManualModelError::Replay)?.review();
                 let label = |mode| match mode {
@@ -697,7 +699,7 @@ impl ApprovedManualReplay {
             Step::EnableTableHeadingRepeat { .. } | Step::DisableTableHeadingRepeat { .. } =>
                 self.0.recipe.preview_recorded_table_heading_repeat(editor, version, cell)
                 .and_then(|review| review.approve().record(editor, version, publish)),
-            Step::SetTableRowBreak { .. } | Step::SetTableCellBreak { .. } =>
+            Step::SetTableRowBreak { .. } | Step::SetTableCellBreak { .. } | Step::SetTableNoBreak { .. } =>
                 self.0.recipe.preview_recorded_table_row_break(editor, version, cell)
                 .and_then(|review| review.approve().record(editor, version, publish)),
             Step::SetCellBold { .. } => self.0.recipe.preview_recorded_cell_bold(editor, version, cell, current.format)
@@ -736,7 +738,7 @@ impl ApprovedManualReplay {
                 Step::EnableTableHeadingRepeat { .. } | Step::DisableTableHeadingRepeat { .. } =>
                     self.0.recipe.preview_recorded_table_heading_repeat(editor, version, *cell)
                     .and_then(|review| review.approve().apply(editor, version)).map_err(ManualModelError::Replay),
-                Step::SetTableRowBreak { .. } | Step::SetTableCellBreak { .. } =>
+                Step::SetTableRowBreak { .. } | Step::SetTableCellBreak { .. } | Step::SetTableNoBreak { .. } =>
                     self.0.recipe.preview_recorded_table_row_break(editor, version, *cell)
                     .and_then(|review| review.approve().apply(editor, version)).map_err(ManualModelError::Replay),
                 Step::SetCellBold { .. } => self.0.recipe.preview_recorded_cell_bold(editor, version, *cell, current.format)

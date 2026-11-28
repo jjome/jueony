@@ -512,10 +512,20 @@ pub(crate) fn confirm_nested_caption_macro(
 }
 
 pub(crate) fn confirm_table_page_break_macro(
-    owner: HWND, before: &str, after: &str, cell_break: bool,
+    owner: HWND, (before, after): (jueony_editor_native::TablePageBreak, jueony_editor_native::TablePageBreak),
 ) -> Result<bool, ModelDialogError> {
-    let title = if cell_break { "표 셀 나눔 기록 확인" } else { "표 행 나눔 기록 확인" };
-    confirm_text_change(owner, title, before, after, &POSITION_AND_ROW_BREAK_CONTROLS)
+    use jueony_editor_native::TablePageBreak;
+    let title = match after {
+        TablePageBreak::Row => "표 행 나눔 기록 확인",
+        TablePageBreak::Cell => "표 셀 나눔 기록 확인",
+        TablePageBreak::None => "표 나누지 않음 기록 확인",
+    };
+    let describe = |mode| match mode {
+        TablePageBreak::Row => "행 단위로 나눔",
+        TablePageBreak::Cell => "셀 단위로 나눔",
+        TablePageBreak::None => "나누지 않음",
+    };
+    confirm_text_change(owner, title, describe(before), describe(after), &POSITION_AND_ROW_BREAK_CONTROLS)
 }
 
 pub(crate) fn confirm_rectangle_macro(

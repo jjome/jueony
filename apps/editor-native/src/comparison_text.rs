@@ -1,6 +1,6 @@
 use std::fmt::Write;
 
-use jueony_editor_native::{FontWeight, ParagraphAlignment, document_compare::{
+use jueony_editor_native::{FontWeight, HeaderFooterKind, ParagraphAlignment, document_compare::{
     ComparedParagraph, ComparisonSelection, DocumentComparison, FlatTableComparison, ParagraphAlignmentChange, ParagraphChangeKind,
     ParagraphMarginChange, TableDefaultPaddingChange,
 }};
@@ -72,6 +72,7 @@ pub(crate) fn comparison_text(comparison: &DocumentComparison) -> (String, Strin
             && comparison.paragraph_spacing_after_changes().is_empty()
             && comparison.paragraph_margin_changes().is_empty()
             && comparison.section_column_changes().is_empty()
+            && comparison.direct_story_text_changes().is_empty()
         {
             "비교한 일반 본문에 변경이 없습니다."
         } else {
@@ -106,6 +107,11 @@ pub(crate) fn comparison_text(comparison: &DocumentComparison) -> (String, Strin
         comparison.section_column_changes().iter().map(|change| {
             let row = |settings| format!("{}구역 · {}\n", change.section + 1, section_columns_label(settings));
             (row(change.before), row(change.after))
+        }));
+    append_format_rows(&mut before, &mut after, "\n\n1구역 1쪽 · 머리말·꼬리말 문구 변경\n", "\n이후 문구 변경은 표시 한도를 넘었습니다.",
+        comparison.direct_story_text_changes().iter().map(|change| {
+            let label = direct_story_label(change.owner.kind);
+            (format!("{label} · {}\n", change.before), format!("{label} · {}\n", change.after))
         }));
     append_paragraph_alignment(&mut before, &mut after, comparison.paragraph_alignment_changes());
     append_format_rows(&mut before, &mut after, "\n\n본문 굵기 변경\n", "\n이후 굵기 변경은 표시 한도를 넘었습니다.",
@@ -149,6 +155,13 @@ pub(crate) fn comparison_text(comparison: &DocumentComparison) -> (String, Strin
             (old, new)
         }));
     (before, after)
+}
+
+pub(crate) fn direct_story_label(kind: HeaderFooterKind) -> &'static str {
+    match kind {
+        HeaderFooterKind::Header => "머리말",
+        HeaderFooterKind::Footer => "꼬리말",
+    }
 }
 
 pub(crate) fn paragraph_length_label(spacing: i32) -> String {

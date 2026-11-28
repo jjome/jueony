@@ -2,7 +2,8 @@ use std::{collections::HashMap, fmt, ops::Range, sync::Arc};
 
 use crate::{
     CellParagraph, DocumentError, DocumentSourceLocation, DocumentVersion, Jueony, Paragraph,
-    FontWeight, PageLength, PageOrientation, ParagraphAlignment, ParagraphTabs, TableAddress, TablePageBreak, TextPosition, TextRange,
+    FontWeight, HeaderFooterAddress, HeaderFooterKind, PageLength, PageOrientation, ParagraphAlignment, ParagraphTabs,
+    TableAddress, TablePageBreak, TextPosition, TextRange,
 };
 
 const MAX_BODY_PARAGRAPHS: usize = 2_048;
@@ -111,6 +112,7 @@ pub struct DocumentComparison {
     paragraph_margin_changes: Vec<ParagraphMarginChange>,
     first_page_setup_change: Option<FirstPageSetupChange>,
     section_column_changes: Vec<SectionColumnsChange>,
+    direct_story_text_changes: Vec<DirectStoryTextChange>,
     table: Option<FlatTableComparison>,
 }
 
@@ -131,6 +133,13 @@ pub struct SectionColumnsChange {
     pub section: usize,
     pub before: (u8, PageLength),
     pub after: (u8, PageLength),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DirectStoryTextChange {
+    pub owner: HeaderFooterAddress,
+    pub before: String,
+    pub after: String,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -366,6 +375,11 @@ impl DocumentComparison {
         &self.section_column_changes
     }
 
+    /// Text at matching direct one-page header and footer declarations. These rows have no body destination.
+    pub fn direct_story_text_changes(&self) -> &[DirectStoryTextChange] {
+        &self.direct_story_text_changes
+    }
+
     pub fn flat_table(&self) -> Option<&FlatTableComparison> {
         self.table.as_ref()
     }
@@ -492,6 +506,7 @@ fn compare_with_text_budget(
         compare_paragraph_decoration(before_editor, &before, after_editor, &after, &hunks);
     let first_page_setup_change = compare_first_page_setup(before_editor, &before, after_editor, &after);
     let section_column_changes = compare_section_columns(before_editor, &before, after_editor, &after);
+    let direct_story_text_changes = compare_direct_story_text(before_editor, &before, after_editor, &after).unwrap_or_default();
     let table = if include_table {
         Some(compare_flat_table(before_editor, &before, after_editor, &after)?)
     } else {
@@ -500,8 +515,55 @@ fn compare_with_text_budget(
     Ok(DocumentComparison {
         before, after, hunks, paragraph_alignment_changes, paragraph_weight_changes, paragraph_background_changes,
         paragraph_border_changes, paragraph_tab_changes, paragraph_spacing_after_changes, paragraph_margin_changes, first_page_setup_change,
-        section_column_changes, table,
+        section_column_changes, direct_story_text_changes, table,
     })
+}
+
+fn compare_direct_story_text(
+    before_editor: &Jueony, before: &Snapshot, after_editor: &Jueony, after: &Snapshot,
+) -> Option<Vec<DirectStoryTextChange>> {
+    if before.paragraphs.is_empty() || before.paragraphs != after.paragraphs
+        || before.paragraphs.iter().any(|paragraph| paragraph.address.section != 0)
+    {
+        return None;
+    }
+    let left = before_editor.header_footers(before.version, 0).ok()?;
+    let right = after_editor.header_footers(after.version, 0).ok()?;
+    if left.is_empty() || left != right
+        || before_editor.section_page_setup(before.version, 0).ok()? != after_editor.section_page_setup(after.version, 0).ok()?
+        || before_editor.section_columns(before.version, 0).ok()? != after_editor.section_columns(after.version, 0).ok()?
+        || !before_editor.source_locations(before.version).ok()?.eq(after_editor.source_locations(after.version).ok()?)
+    {
+        return None;
+    }
+    let sole_page = |editor: &Jueony, version| {
+        if editor.section_page_setup(version, 1) != Err(DocumentError::InvalidRange) { return None; }
+        let layout = editor.page_layout(version, 0..1).ok()?;
+        let [page] = layout.pages.as_slice() else { return None; };
+        (layout.total_pages == 1 && page.index == 0).then_some(page.size)
+    };
+    if sole_page(before_editor, before.version)? != sole_page(after_editor, after.version)? {
+        return None;
+    }
+    let short_plain = |text: &str| !text.trim().is_empty() && text.chars().take(65).count() <= 64
+        && !text.chars().any(|ch| ch.is_control() || matches!(ch,
+            '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{fffc}'));
+    Some([HeaderFooterKind::Header, HeaderFooterKind::Footer].into_iter().filter_map(|kind| {
+        let mut declared = left.iter().filter(|owner| owner.kind == kind);
+        let &owner = declared.next()?;
+        if declared.next().is_some()
+            || before_editor.direct_page_header_footer(before.version, 0, kind).ok().flatten()? != owner
+            || after_editor.direct_page_header_footer(after.version, 0, kind).ok().flatten()? != owner
+        {
+            return None;
+        }
+        let old = before_editor.header_footer_text(before.version, owner).ok()?;
+        let new = after_editor.header_footer_text(after.version, owner).ok()?;
+        (old != new && short_plain(old) && short_plain(new)
+            && before_editor.header_footer_alignment(before.version, owner).ok()? == after_editor.header_footer_alignment(after.version, owner).ok()?
+            && before_editor.header_footer_bold(before.version, owner).ok()? == after_editor.header_footer_bold(after.version, owner).ok()?)
+            .then(|| DirectStoryTextChange { owner, before: old.to_owned(), after: new.to_owned() })
+    }).collect())
 }
 
 fn compare_section_columns(

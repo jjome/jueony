@@ -392,8 +392,13 @@ fn representative(
         let _ = writeln!(text, "\n대표 다단 변경 · {}구역\n기준 {}\n비교 {}",
             change.section + 1, section_columns_label(change.before), section_columns_label(change.after));
     }
+    let stories = report.direct_story_text_changes();
+    for change in stories {
+        let label = crate::comparison_text::direct_story_label(change.owner.kind);
+        let _ = writeln!(text, "\n{label} 문구 변경 · 1구역 1쪽\n기준 {}\n비교 {}", excerpt(&change.before), excerpt(&change.after));
+    }
     if !has_table_format_change && margins.is_empty() && orientation.is_none() && paper_size.is_none()
-        && columns.is_none()
+        && columns.is_none() && stories.is_empty()
         && spacing_after.is_none() && paragraph_margins.is_none() && tabs.is_none()
         && decorations.iter().all(|(_, change)| change.is_none()) && targets == [None; 2]
         && report.hunks().iter().all(|hunk| hunk.kind == ParagraphChangeKind::Equal)
@@ -412,6 +417,93 @@ mod tests {
     use jueony_editor_native::ParagraphAlignment;
     use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, PageLength, ReplaceCellText, TextPosition, open,
         document_compare::{ComparedColumnWidth, compare_documents_with_flat_table}};
+
+    #[test]
+    fn saved_direct_story_text_appears_in_comparison_and_history_without_a_body_jump() {
+        use jueony_editor_native::{HeaderFooterKind, HeaderFooterPages, ReplaceHeaderFooterText, ReplaceText, TextRange,
+            document_compare::DirectStoryTextChange};
+
+        let original = "공통🙂 문구";
+        let changed = "수정🙂 문구";
+        let mut seed = open();
+        let blank = seed.create_document().unwrap();
+        let body = Paragraph { section: 0, index: 0 };
+        let source = seed.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph: body, bytes: 0..0 }, replacement: "공통🙂 문구본문 이웃",
+        }).unwrap();
+        let separated = seed.split_paragraph(source, TextPosition { paragraph: body, byte: original.len() }).unwrap();
+        let header = seed.create_header_footer(separated.version, 0, HeaderFooterKind::Header, HeaderFooterPages::All).unwrap();
+        let footer = seed.create_header_footer(header.version, 0, HeaderFooterKind::Footer, HeaderFooterPages::All).unwrap();
+        let header_value = seed.replace_header_footer_text(ReplaceHeaderFooterText {
+            version: footer.version, address: header.address, bytes: 0..0, replacement: original,
+        }).unwrap();
+        let ready = seed.replace_header_footer_text(ReplaceHeaderFooterText {
+            version: header_value, address: footer.address, bytes: 0..0, replacement: original,
+        }).unwrap();
+        let base = seed.encode_document(ready, DocumentFormat::Hwpx).unwrap();
+
+        for (ext, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
+            let temp = tempfile::tempdir().unwrap();
+            let mut editor = open();
+            let base_model = seed.open_document(&base).unwrap();
+            let write = |editor: &Jueony, version, label| {
+                let bytes = editor.encode_document(version, format).unwrap();
+                let path = temp.path().join(format!("{label}.{ext}"));
+                std::fs::write(&path, &bytes).unwrap();
+                (path, bytes)
+            };
+            let (baseline_path, baseline_bytes) = write(&seed, base_model, "baseline");
+            let before = editor.open_file(baseline_path.clone()).unwrap();
+            for (kind, sibling, label) in [
+                (HeaderFooterKind::Header, HeaderFooterKind::Footer, "머리말"),
+                (HeaderFooterKind::Footer, HeaderFooterKind::Header, "꼬리말"),
+            ] {
+                let model = seed.open_document(&base).unwrap();
+                let source_owner = seed.direct_page_header_footer(model, 0, kind).unwrap().unwrap();
+                let new = seed.replace_single_line_header_footer_text(ReplaceHeaderFooterText {
+                    version: model, address: source_owner, bytes: 0..original.len(), replacement: changed,
+                }).unwrap();
+                let (path, changed_bytes) = write(&seed, new, label);
+                let after = editor.open_file(path.clone()).unwrap();
+                let unchanged = editor.direct_page_header_footer(after, 0, sibling).unwrap().unwrap();
+                assert_eq!(editor.header_footer_text(after, unchanged), Ok(original));
+                assert_eq!(editor.paragraph(after, body), Ok(original));
+                let owner = editor.direct_page_header_footer(after, 0, kind).unwrap().unwrap();
+                assert_eq!(editor.direct_page_header_footer(before, 0, kind).unwrap(), Some(owner));
+                for (left, right, old, new) in [(before, after, original, changed), (after, before, changed, original)] {
+                    let report = compare_documents_with_flat_table(&editor, left, &editor, right).unwrap();
+                    assert_eq!(report.direct_story_text_changes(), &[DirectStoryTextChange {
+                        owner, before: old.into(), after: new.into(),
+                    }]);
+                    let (before_column, after_column) = crate::comparison_text::comparison_text(&report);
+                    assert!(before_column.contains(&format!("{label} · {old}\n")));
+                    assert!(after_column.contains(&format!("{label} · {new}\n")));
+                    assert!(crate::comparison_text::comparison_targets(&report).is_empty());
+                    let (summary, targets) = representative(&report, ["현재본", "저장본"], true);
+                    assert!(summary.contains(&format!("{label} 문구 변경 · 1구역 1쪽\r\n기준 {old}\r\n비교 {new}")));
+                    assert!(!summary.contains("표시할 변경이 없습니다"));
+                    assert_eq!(targets, [None; 2]);
+                }
+                let body_changed = seed.replace_text(ReplaceText {
+                    version: new, range: TextRange { paragraph: separated.caret.paragraph, bytes: 0..0 }, replacement: "새 ",
+                }).unwrap();
+                let excluded = editor.open_document(&seed.encode_document(body_changed, format).unwrap()).unwrap();
+                assert!(compare_documents_with_flat_table(&editor, before, &editor, excluded).unwrap().direct_story_text_changes().is_empty());
+                assert_eq!(std::fs::read(path).unwrap(), changed_bytes);
+            }
+            let inherited = seed.open_document(include_bytes!("../tests/fixtures/inherited-story.hwpx")).unwrap();
+            let inherited_owner = seed.page_header_footer(inherited, 1, HeaderFooterKind::Header).unwrap().unwrap();
+            assert!(seed.direct_page_header_footer(inherited, 1, HeaderFooterKind::Header).unwrap().is_none());
+            let original_inherited = seed.header_footer_text(inherited, inherited_owner).unwrap().len();
+            let first = editor.open_document(&seed.encode_document(inherited, format).unwrap()).unwrap();
+            let new = seed.replace_single_line_header_footer_text(ReplaceHeaderFooterText {
+                version: inherited, address: inherited_owner, bytes: 0..original_inherited, replacement: changed,
+            }).unwrap();
+            let second = editor.open_document(&seed.encode_document(new, format).unwrap()).unwrap();
+            assert!(compare_documents_with_flat_table(&editor, first, &editor, second).unwrap().direct_story_text_changes().is_empty());
+            assert_eq!(std::fs::read(baseline_path).unwrap(), baseline_bytes);
+        }
+    }
 
     #[test]
     fn saved_section_columns_are_shared_by_comparison_and_named_history() {

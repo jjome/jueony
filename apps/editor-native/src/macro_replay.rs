@@ -127,6 +127,7 @@ enum Command {
     AlignTableCell(CellSideAlignmentChange),
     SetTableRowBreak(TableRowBreakChange),
     SetTableCellBreak(TableRowBreakChange),
+    SetTableNoBreak(TableRowBreakChange),
     EnableTableHeadingRepeat(TableRowBreakChange),
     DisableTableHeadingRepeat(TableRowBreakChange),
     ResizeInlinePng(InlinePngResize),
@@ -196,7 +197,7 @@ impl TableRowBreakChange {
         self.target.paragraph == 0 && match mode {
             crate::TablePageBreak::Row => self.before < 2,
             crate::TablePageBreak::Cell => self.before == 2,
-            crate::TablePageBreak::None => false,
+            crate::TablePageBreak::None => matches!(self.before, 1 | 2),
         }
     }
 
@@ -294,7 +295,7 @@ impl TableRowBreakProposal {
         Self::preview_mode(editor, version, target, crate::TablePageBreak::Cell)
     }
 
-    fn preview_mode(
+    pub fn preview_mode(
         editor: &Jueony, version: DocumentVersion, target: CellParagraph, mode: crate::TablePageBreak,
     ) -> Result<Self, ReplayError> {
         Ok(Self { owner: editor.host_identity(), version, change: TableRowBreakChange::capture(editor, version, target, mode)?, mode })
@@ -337,7 +338,7 @@ impl ApprovedTableRowBreak {
         let command = match mode {
             crate::TablePageBreak::Row => Command::SetTableRowBreak(change),
             crate::TablePageBreak::Cell => Command::SetTableCellBreak(change),
-            crate::TablePageBreak::None => return Err(ReplayError::ChangedTableRowBreak),
+            crate::TablePageBreak::None => Command::SetTableNoBreak(change),
         };
         let recipe = DocumentMacro { variables: BTreeMap::new(), commands: vec![command] };
         editor.set_table_row_break_with_recording(version, table, settings, || publish(&recipe))
@@ -1162,6 +1163,7 @@ impl DocumentMacro {
         let (change, mode) = match self.commands.as_slice() {
             [Command::SetTableRowBreak(change)] => (change, crate::TablePageBreak::Row),
             [Command::SetTableCellBreak(change)] => (change, crate::TablePageBreak::Cell),
+            [Command::SetTableNoBreak(change)] => (change, crate::TablePageBreak::None),
             _ => return Err(ReplayError::ChangedTableRowBreak),
         };
         if !self.variables.is_empty() || target != change.target {
@@ -1392,6 +1394,7 @@ impl DocumentMacro {
             Command::SetMasterPosition(_) => 8,
             Command::SetTableRowBreak(_) => 9,
             Command::SetTableCellBreak(_) => 34,
+            Command::SetTableNoBreak(_) => 35,
             Command::EnableTableHeadingRepeat(_) => 12,
             Command::DisableTableHeadingRepeat(_) => 33,
             Command::ResizeInlinePng(_) => 10,
@@ -1509,6 +1512,8 @@ impl DocumentMacro {
                 Command::SetTableRowBreak(change) => self.variables.is_empty() && change.valid_for(crate::TablePageBreak::Row),
                 Command::SetTableCellBreak(change) => self.commands.len() == 1 && self.variables.is_empty()
                     && change.valid_for(crate::TablePageBreak::Cell),
+                Command::SetTableNoBreak(change) => self.commands.len() == 1 && self.variables.is_empty()
+                    && change.valid_for(crate::TablePageBreak::None),
                 Command::EnableTableHeadingRepeat(change) => self.variables.is_empty() && change.valid_heading_repeat(true),
                 Command::DisableTableHeadingRepeat(change) => self.variables.is_empty() && change.valid_heading_repeat(false),
                 Command::ResizeInlinePng(change) => self.variables.is_empty() && change.valid(),
@@ -1598,6 +1603,7 @@ impl DocumentMacro {
                 Command::SetMasterPosition(change) => change.apply(&mut editor, version)?,
                 Command::SetTableRowBreak(change) => change.apply(&mut editor, version, crate::TablePageBreak::Row)?,
                 Command::SetTableCellBreak(change) => change.apply(&mut editor, version, crate::TablePageBreak::Cell)?,
+                Command::SetTableNoBreak(change) => change.apply(&mut editor, version, crate::TablePageBreak::None)?,
                 Command::EnableTableHeadingRepeat(change) => change.apply_heading_repeat(&mut editor, version, true)?,
                 Command::DisableTableHeadingRepeat(change) => change.apply_heading_repeat(&mut editor, version, false)?,
                 Command::ResizeInlinePng(change) => change.apply(&mut editor, version)?,

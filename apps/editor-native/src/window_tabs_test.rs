@@ -5812,6 +5812,55 @@ fn native_page_agent_approval_rejects_other_tab_during_review() {
 }
 
 #[test]
+fn n014_group_text_hit_keeps_direct_rectangle_edit_closed_in_both_formats() {
+    on_worker_desktop("n014_group_text_hit_keeps_direct_rectangle_edit_closed_in_both_formats", || {
+        use jueony_editor_native::{DocumentFormat, open};
+
+        let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let mut editor = open();
+        let seed = editor.open_document(include_bytes!("../tests/fixtures/grouped-textbox.hwpx")).unwrap();
+        let window = Window::create().unwrap();
+        let (hwnd, state) = (window.hwnd, &window.state);
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        state.load_view_profile(profile);
+        state.enable_document_tabs(hwnd).unwrap();
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+
+        for (format, name) in [(DocumentFormat::Hwp, "group.hwp"), (DocumentFormat::Hwpx, "group.hwpx")] {
+            let path = scratch.path().join(name);
+            let bytes = editor.encode_document(seed, format).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            let (version, bounds) = {
+                let preview = state.preview.borrow();
+                let page = preview.page().unwrap();
+                assert!(page.text_boxes.is_empty(), "{format:?}");
+                // The synthetic label locates a mouse point only.
+                let run = page.text.iter().find(|run| run.text.contains("그룹 표시")).unwrap();
+                (preview.document_version(), run.bounds)
+            };
+            picture_boundary_click(&window, bounds, false);
+            let f2 = windows::Win32::UI::Input::KeyboardAndMouse::VK_F2;
+            assert!(!state.rectangle_caret_key(hwnd, WPARAM(f2.0 as usize), LPARAM(0)), "{format:?}");
+            assert!(state.rectangle_caret.get().is_none(), "{format:?}");
+            assert!(!state.story_writes_suspended.get(), "{format:?}");
+            {
+                let preview = state.preview.borrow();
+                assert!(preview.visible_selected_text_box().is_none(), "{format:?}");
+                assert!(preview.selected_text_box_for_edit().is_err(), "{format:?}");
+                assert_eq!(preview.document_version(), version, "{format:?}");
+                assert!(!preview.has_unsaved_changes(), "{format:?}");
+            }
+            assert_eq!(std::fs::read(path).unwrap(), bytes, "{format:?}");
+        }
+        drop(window);
+        crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+    });
+}
+
+#[test]
 fn n015_rectangle_triple_ctrl_click_tracks_order_without_edit_focus() {
     on_worker_desktop("n015_rectangle_triple_ctrl_click_tracks_order_without_edit_focus", || {
         use jueony_editor_native::{DocumentFormat, open};

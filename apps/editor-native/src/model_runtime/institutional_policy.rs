@@ -5,7 +5,8 @@ use super::{
     NetworkConsent, OpenAiResponses, ProviderId, ProviderPort,
 };
 use serde::Deserialize;
-use std::{collections::{HashMap, HashSet}, fmt, fs::File, io::Read, path::Path, time::Duration};
+use sha2::{Digest, Sha256};
+use std::{collections::{HashMap, HashSet}, ffi::OsString, fmt, fs::File, io::Read, path::{Path, PathBuf}, time::Duration};
 
 const MAX_POLICY_BYTES: u64 = 64 * 1024;
 
@@ -40,6 +41,35 @@ impl fmt::Display for PolicyError {
 
 pub const POLICY_PATH_VARIABLE: &str = "JUEONY_INSTITUTION_POLICY";
 
+/// Captures the configured path and exact bytes for later approval revalidation.
+/// An explicit override can supply a path or suppress environment lookup.
+pub fn configured_policy_snapshot(
+    path_override: Option<Option<OsString>>,
+) -> Result<Option<(PathBuf, [u8; 32])>, PolicyError> {
+    read_policy_snapshot(path_override.unwrap_or_else(|| std::env::var_os(POLICY_PATH_VARIABLE)))
+}
+
+fn read_policy_snapshot(path: Option<OsString>) -> Result<Option<(PathBuf, [u8; 32])>, PolicyError> {
+    let Some(path) = path.map(PathBuf::from) else {
+        return Ok(None);
+    };
+    let bytes = read_policy_file(&path)?;
+    Ok(Some((path, Sha256::digest(&bytes).into())))
+}
+
+fn read_policy_file(path: &Path) -> Result<Vec<u8>, PolicyError> {
+    read_policy_bytes(File::open(path).map_err(|_| PolicyError::Read)?)
+}
+
+fn read_policy_bytes(reader: impl Read) -> Result<Vec<u8>, PolicyError> {
+    let mut bytes = Vec::new();
+    reader.take(MAX_POLICY_BYTES + 1).read_to_end(&mut bytes).map_err(|_| PolicyError::Read)?;
+    if bytes.len() as u64 > MAX_POLICY_BYTES {
+        return Err(PolicyError::InvalidConfiguration);
+    }
+    Ok(bytes)
+}
+
 /// A missing setting leaves the ordinary app path available. A set value must
 /// resolve to a readable absolute policy path or the managed request stops.
 pub fn check_configured_request(
@@ -50,7 +80,7 @@ pub fn check_configured_request(
     if !path.is_absolute() {
         return Err(PolicyError::InvalidConfiguration);
     }
-    let policy = InstitutionalPolicy::read(File::open(path).map_err(|_| PolicyError::Read)?)?;
+    let policy = InstitutionalPolicy::decode(&read_policy_file(path)?)?;
     let classes = upload_classes(includes_selected_body, includes_references);
     policy.authorize(request.selection, &request.selection.destination(), &classes, request.prompt, request.consent)?;
     Ok(())
@@ -143,12 +173,11 @@ impl InstitutionalPolicy {
 
     /// Reads a locally provisioned policy snapshot. An empty rules list denies all.
     pub fn read(reader: impl Read) -> Result<Self, PolicyError> {
-        let mut body = Vec::new();
-        reader.take(MAX_POLICY_BYTES + 1).read_to_end(&mut body).map_err(|_| PolicyError::Read)?;
-        if body.len() as u64 > MAX_POLICY_BYTES {
-            return Err(PolicyError::InvalidConfiguration);
-        }
-        let config: Configuration = serde_json::from_slice(&body).map_err(|_| PolicyError::InvalidConfiguration)?;
+        Self::decode(&read_policy_bytes(reader)?)
+    }
+
+    fn decode(body: &[u8]) -> Result<Self, PolicyError> {
+        let config: Configuration = serde_json::from_slice(body).map_err(|_| PolicyError::InvalidConfiguration)?;
         if config.version != 1 {
             return Err(PolicyError::InvalidConfiguration);
         }
@@ -199,6 +228,46 @@ impl InstitutionalPolicy {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn configured_snapshot_without_policy_is_available() {
+        assert_eq!(read_policy_snapshot(None), Ok(None));
+        assert_eq!(configured_policy_snapshot(Some(None)), Ok(None));
+    }
+
+    #[test]
+    fn configured_snapshot_distinguishes_read_failure_and_size_limit() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("policy.json");
+        let snapshot = || configured_policy_snapshot(Some(Some(path.clone().into_os_string())));
+        assert_eq!(snapshot(), Err(PolicyError::Read));
+        let mut bytes = vec![b' '; MAX_POLICY_BYTES as usize];
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(matches!(snapshot(), Ok(Some((captured, _))) if captured == path));
+        bytes.push(b' ');
+        std::fs::write(&path, &bytes).unwrap();
+        assert_eq!(snapshot(), Err(PolicyError::InvalidConfiguration));
+    }
+
+    #[test]
+    fn configured_snapshot_detects_raw_byte_change_between_approval_checks() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("policy.json");
+        let snapshot = || configured_policy_snapshot(Some(Some(path.clone().into_os_string())));
+        let mut body = br#"{"version":1,"rules":[]} "#.to_vec();
+        std::fs::write(&path, &body).unwrap();
+        let first = snapshot().unwrap().unwrap();
+        assert_eq!(first.0, path);
+        assert_eq!(snapshot(), Ok(Some(first.clone())));
+        assert!(InstitutionalPolicy::read(body.as_slice()).is_ok());
+
+        *body.last_mut().unwrap() = b'\n';
+        std::fs::write(&path, &body).unwrap();
+        assert!(InstitutionalPolicy::read(body.as_slice()).is_ok());
+        let changed = snapshot().unwrap().unwrap();
+        assert_eq!(changed.0, path);
+        assert_ne!(changed.1, first.1);
+    }
 
     #[test]
     fn rejects_bad_configuration_and_exact_destination_mismatches() {

@@ -8887,20 +8887,11 @@ impl ModelCommand {
 }
 
 fn read_range_policy_snapshot() -> Option<Option<(PathBuf, [u8; 32])>> {
-    use sha2::{Digest, Sha256};
-    use std::io::Read;
-    use jueony_editor_native::model_runtime::institutional_policy::POLICY_PATH_VARIABLE;
     #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
     let fixture = window_model_agent_test::institutional_policy_fixture();
     #[cfg(not(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests")))]
-    let fixture: Option<Option<std::ffi::OsString>> = None;
-    let Some(path) = fixture.unwrap_or_else(|| std::env::var_os(POLICY_PATH_VARIABLE)).map(PathBuf::from) else {
-        return Some(None);
-    };
-    const LIMIT: u64 = 64 * 1024;
-    let mut bytes = Vec::new();
-    std::fs::File::open(&path).ok()?.take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
-    (bytes.len() as u64 <= LIMIT).then(|| Some((path, Sha256::digest(&bytes).into())))
+    let fixture = None;
+    jueony_editor_native::model_runtime::institutional_policy::configured_policy_snapshot(fixture).ok()
 }
 fn load_window_model_key(provider: ProviderId) -> std::result::Result<Option<ApiKey>, Box<dyn std::error::Error>> {
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]

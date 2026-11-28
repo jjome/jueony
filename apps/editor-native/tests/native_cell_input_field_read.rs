@@ -192,7 +192,9 @@ fn verify_cell_view_boundary(root: &std::path::Path, publish: bool) {
 
 #[test]
 fn root_cell_input_field_hit_resolves_exact_layout_owner() {
-    use jueony_editor_native::view_preferences::{CellCoordinate, CellTablePath};
+    use jueony_editor_native::view_preferences::{
+        CellCoordinate, CellTablePath, DocumentCellViewResolver, EngineCellViewResolver,
+    };
 
     let mut writer = open();
     let source = writer.open_document(&fixture()).unwrap();
@@ -202,7 +204,8 @@ fn root_cell_input_field_hit_resolves_exact_layout_owner() {
         let version = editor.open_document(&bytes).unwrap();
         let table = editor.tables(version, Paragraph { section: 0, index: 1 }).unwrap()[0];
         let path = CellTablePath::new(table, &[]).unwrap();
-        let resolver = editor.cell_view_resolver(version).unwrap();
+        let resolver: DocumentCellViewResolver<'_> = editor.cell_view_resolver(version).unwrap();
+        let resolver: &EngineCellViewResolver<'_> = &resolver;
         for column in [0, 1] {
             let cell = CellCoordinate { row: 0, column };
             let (page, regions) = resolver.block(&path, cell, cell).unwrap();

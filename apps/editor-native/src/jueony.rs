@@ -2107,7 +2107,7 @@ impl Jueony {
     #[cfg(windows)]
     pub fn cell_view_resolver(
         &self, version: DocumentVersion,
-    ) -> Result<crate::view_preferences::EngineCellViewResolver<'_>, DocumentError> {
+    ) -> Result<crate::view_preferences::DocumentCellViewResolver<'_>, DocumentError> {
         self.host.cell_view_resolver(version)
     }
 

@@ -18,9 +18,12 @@ mod cell_view_state;
 mod header_footer_view_state;
 pub use header_footer_view_state::{RestoredHeaderFooterSelection, StoredHeaderFooterSelection};
 pub use header_footer_view_state::{TwoParagraphStorySelection, TwoParagraphStorySnapshot};
+pub use crate::adapters::DocumentCellViewResolver;
+pub use crate::adapters::DocumentCellViewResolver as EngineCellViewResolver;
+pub(crate) use cell_view_state::validate_cell_view_location;
 pub use cell_view_state::{
     CellCoordinate, CellDocumentFingerprint, CellTablePath, CellViewLocation, CellViewResolver,
-    EngineCellViewResolver, NestedTableOwner, StoredCellSelection,
+    NestedTableOwner, StoredCellSelection,
 };
 
 const SCHEMA: u32 = 1;

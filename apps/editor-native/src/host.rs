@@ -1738,10 +1738,9 @@ impl Host {
     #[cfg(windows)]
     pub(crate) fn cell_view_resolver(
         &self, version: DocumentVersion,
-    ) -> Result<crate::view_preferences::EngineCellViewResolver<'_>, DocumentError> {
-        Ok(crate::view_preferences::EngineCellViewResolver {
-            document: self.current_document(version)?.engine_document(),
-        })
+    ) -> Result<crate::view_preferences::DocumentCellViewResolver<'_>, DocumentError> {
+        let document = self.current_document(version)?.engine_document();
+        Ok(crate::view_preferences::DocumentCellViewResolver::new(document))
     }
 
     pub(crate) fn cell_caret_rect(

@@ -17,6 +17,12 @@ use rhwp_wrap::{
 };
 use std::ops::Range;
 
+#[cfg(windows)]
+#[path = "cell_view.rs"]
+mod cell_view;
+#[cfg(windows)]
+pub use cell_view::DocumentCellViewResolver;
+
 pub(crate) struct RhwpWrap;
 
 /// Engine-owned evidence for one explicitly approved stored SUM refresh.

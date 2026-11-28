@@ -8,6 +8,9 @@ use jueony_editor_native::{
 use std::io::{Cursor, Read, Write};
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
+#[path = "window_cell_input_field_depth_test.rs"]
+mod depth_test;
+
 const RESTART_ROOT: &str = "JUEONY_N016_SYNTHETIC_CELL_FIELD_ROOT";
 const RESTART_TEST: &str = "window::window_input_field_test::cell_input_field_test::cell_input_field_boundary_probe";
 const NOTE: TextPosition = TextPosition { paragraph: Paragraph { section: 0, index: 1 }, byte: 7 };
@@ -1030,8 +1033,17 @@ fn click_cell_input_field(
     let hwnd = window.hwnd;
     let resolver = editor.cell_view_resolver(version).unwrap();
     let cell = CellCoordinate { row: 0, column };
-    let (page, bounds) = resolver.block(path, cell, cell).unwrap();
-    let bounds = bounds[0];
+    let frame_counts = || (0..=path.owners().len()).map(|depth| {
+        let parent = CellTablePath::new(path.root(), &path.owners()[..depth]).unwrap();
+        let coordinate = path.owners().get(depth).map_or(cell, |owner| owner.cell);
+        resolver.block(&parent, coordinate, coordinate).map(|(page, frames)| (page, frames.len()))
+    }).collect::<Vec<_>>();
+    let (page, bounds) = resolver.block(path, cell, cell).unwrap_or_else(|| {
+        panic!("no rendered field cell {cell:?} on {path:?}; frame counts along the path {:?}", frame_counts());
+    });
+    let [bounds] = bounds.as_slice() else {
+        panic!("expected one rendered field cell {cell:?} on {path:?}, page {page}; frames {bounds:?}");
+    };
     let (width, height) = state.document_viewport(hwnd).unwrap();
     let client = state.document_client_size(hwnd).unwrap();
     let (sheet, page_view) = {
@@ -1059,7 +1071,10 @@ fn click_cell_input_field(
             };
             (field.address.paragraph.column == column).then_some(packed)
         })
-    }).unwrap();
+    }).unwrap_or_else(|| {
+        panic!("no selectable field in {cell:?} on {path:?}, page {page}; frame {bounds:?}; frame counts along the path {:?}",
+            frame_counts());
+    });
     unsafe {
         SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point));
         SendMessageW(hwnd, WM_LBUTTONUP, None, Some(point));

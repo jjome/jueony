@@ -9,12 +9,13 @@ pub(crate) enum RowInsertion {
     BeforeFirstRepeatedTableBodyRow,
     InsideVerticalMerge,
     BeforeFirstRepeatedTitleRow,
+    BeforeLastRepeatedTitleRow,
     AfterLastRepeatedTitleRow,
 }
 
 impl RowInsertion {
     fn is_title(self) -> bool {
-        matches!(self, Self::BeforeFirstRepeatedTitleRow | Self::AfterLastRepeatedTitleRow)
+        matches!(self, Self::BeforeFirstRepeatedTitleRow | Self::BeforeLastRepeatedTitleRow | Self::AfterLastRepeatedTitleRow)
     }
 
     fn apply(
@@ -26,6 +27,7 @@ impl RowInsertion {
             Self::BeforeFirstRepeatedTableBodyRow => editor.insert_repeated_first_body_row(version, table, row),
             Self::InsideVerticalMerge => editor.insert_table_row(version, table, row),
             Self::BeforeFirstRepeatedTitleRow => editor.insert_first_repeated_title_row(version, table),
+            Self::BeforeLastRepeatedTitleRow => editor.insert_before_last_repeated_title_row(version, table, row),
             Self::AfterLastRepeatedTitleRow => editor.insert_last_repeated_title_row(version, table),
         };
         result.map(|receipt| receipt.version).map_err(document_error)
@@ -51,11 +53,18 @@ impl SimpleRowReview {
         self.insertion == RowInsertion::AfterLastRepeatedTitleRow
     }
 
+    pub(crate) fn inserts_before_last_title(&self) -> bool {
+        self.insertion == RowInsertion::BeforeLastRepeatedTitleRow
+    }
+
     pub(crate) fn prepare(editor: &Jueony, selection: Selection, insertion: RowInsertion) -> Result<(Self, AgentReviewText), AgentEditError> {
         let Selection { version, page, cell, format } = selection;
         let heading_rows = if insertion.is_title() {
             editor.table_pagination(version, cell.table).map_err(document_error)?.header_rows
         } else { 0 };
+        let insertion = if insertion == RowInsertion::AfterLastRepeatedTitleRow && heading_rows == 2 && cell.row == 1 {
+            RowInsertion::BeforeLastRepeatedTitleRow
+        } else { insertion };
         let row = match insertion {
             RowInsertion::BelowSelection => cell.row.checked_add(1).ok_or(AgentEditError::InvalidRange)?,
             RowInsertion::BeforeFirstRepeatedTableBodyRow | RowInsertion::InsideVerticalMerge => cell.row,
@@ -65,10 +74,14 @@ impl SimpleRowReview {
                 }
                 0
             }
-            RowInsertion::AfterLastRepeatedTitleRow => {
+            RowInsertion::BeforeLastRepeatedTitleRow | RowInsertion::AfterLastRepeatedTitleRow => {
                 let options = editor.table_pagination(version, cell.table).map_err(document_error)?;
+                let matches_boundary = match insertion {
+                    RowInsertion::BeforeLastRepeatedTitleRow => heading_rows == 2 && cell.row == 1,
+                    _ => heading_rows > 0 && cell.row == heading_rows,
+                };
                 if page != 0 || cell.paragraph != 0 || !options.repeat_header
-                    || heading_rows == 0 || cell.row != heading_rows
+                    || !matches_boundary
                 {
                     return Err(AgentEditError::ProtectedRange);
                 }
@@ -152,8 +165,12 @@ impl SimpleRowReview {
                 RowInsertion::BelowSelection => format!("선택 행 바로 아래에 빈 행 하나 삽입 ({}행)", u32::from(row) + 1),
                 RowInsertion::BeforeFirstRepeatedTableBodyRow => format!("반복 제목을 유지하고 첫 본문 행 앞에 빈 행 하나 삽입 ({}행)", u32::from(row) + 1),
                 RowInsertion::InsideVerticalMerge => "두 행 사이에 빈 행을 삽입하고 왼쪽 병합을 한 행 늘림".into(),
-                RowInsertion::BeforeFirstRepeatedTitleRow | RowInsertion::AfterLastRepeatedTitleRow => {
-                    let location = if insertion == RowInsertion::AfterLastRepeatedTitleRow { "마지막 제목과 첫 본문 사이에" } else { "맨 위에" };
+                RowInsertion::BeforeFirstRepeatedTitleRow | RowInsertion::BeforeLastRepeatedTitleRow | RowInsertion::AfterLastRepeatedTitleRow => {
+                    let location = match insertion {
+                        RowInsertion::AfterLastRepeatedTitleRow => "마지막 제목과 첫 본문 사이에",
+                        RowInsertion::BeforeLastRepeatedTitleRow => "마지막 제목 행 바로 앞에",
+                        _ => "맨 위에",
+                    };
                     let height = title_height.ok_or(AgentEditError::PreflightReadback)?;
                     format!("{location} 빈 제목 행 삽입 · {height} HWPUNIT · 반복 제목 {}행\r\n기존 제목과 본문 보존 · 원본 파일 유지", heading_rows + 1)
                 }

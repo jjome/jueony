@@ -1212,6 +1212,10 @@ impl DocumentEngine for RhwpWrap {
         document.insert_last_repeated_title_row(engine_table(table)).map(|row| (row.inserted_row, TableDimensions { rows: row.rows, columns: row.columns })).map_err(table_structure_error)
     }
 
+    fn insert_before_last_repeated_title_row(&self, document: &mut Document, table: TableAddress, row: u16) -> Result<TableDimensions, DocumentError> {
+        table_row_dimensions(document.insert_before_last_repeated_title_row(engine_table(table), row))
+    }
+
     fn insert_simple_table_row(&self, document: &mut Document, table: TableAddress, row: u16) -> Result<TableDimensions, DocumentError> {
         table_row_dimensions(document.insert_simple_table_row(engine_table(table), row))
     }

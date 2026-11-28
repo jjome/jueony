@@ -2449,6 +2449,13 @@ impl Document {
         self.inner.insert_last_repeated_title_row(table)
     }
 
+    /// Inserts a blank title before the selected last title of a verified flat two-title table.
+    pub fn insert_before_last_repeated_title_row(
+        &mut self, table: TableAddress, selected_row: u16,
+    ) -> Result<AppliedTableRowInsertion, TableStructureError> {
+        self.inner.insert_before_last_repeated_title_row(table, selected_row)
+    }
+
     /// Adds an empty column to the requested side of an existing column, preserving
     /// the original column widths. The table must still fit within its original body.
     /// A036's HWP-only original owner and empty raw body tail.

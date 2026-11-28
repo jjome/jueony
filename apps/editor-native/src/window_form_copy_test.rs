@@ -450,7 +450,19 @@ fn native_business_form_menu_saves_only_approved_new_paths() {
             assert_eq!(Sha256::digest(std::fs::read(&source).unwrap()), baseline);
             drop(held.borrow_mut().take());
 
+            let readback_checked = std::rc::Rc::new(Cell::new(false));
+            let checked = readback_checked.clone();
+            let guarded_source = source.clone();
+            let published_target = target.clone();
+            jueony_editor_native::observe_next_save_readback(move |path| {
+                assert_eq!(path, published_target.as_path());
+                assert!(std::fs::OpenOptions::new().write(true).open(&guarded_source).is_err());
+                assert!(std::fs::rename(&guarded_source, guarded_source.with_extension("racing")).is_err());
+                checked.set(true);
+            });
             run_menu(&window, Some(true), Some((target.clone(), false)));
+            assert!(readback_checked.get());
+            assert!(std::fs::OpenOptions::new().write(true).open(&source).is_ok());
             assert_eq!(window.state.preview.borrow().file_path(), Some(target.as_path()));
             window.state.close_active_tab(window.hwnd);
             let again = scratch.path().join(format!("repeat.{ext}"));

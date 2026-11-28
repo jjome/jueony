@@ -748,7 +748,7 @@ impl EngineDocument {
         if !supports_simple_table(table) {
             return Err(TableStructureError::UnsupportedContent);
         }
-        self.insert_table_row_checked(address, index, true, false, None)
+        self.insert_table_row_checked(address, index, true, None, None)
     }
 
     pub(crate) fn insert_repeated_first_body_row(
@@ -769,7 +769,7 @@ impl EngineDocument {
         {
             return Err(TableStructureError::UnsupportedContent);
         }
-        self.insert_table_row_checked(address, index, true, false, two_pages.then_some(index))
+        self.insert_table_row_checked(address, index, true, None, two_pages.then_some(index))
     }
 
     pub(crate) fn insert_first_repeated_title_row(
@@ -788,11 +788,21 @@ impl EngineDocument {
         self.insert_repeated_title_row(address, headings, headings)
     }
 
+    pub(crate) fn insert_before_last_repeated_title_row(
+        &mut self, address: TableAddress, row: u16,
+    ) -> Result<AppliedTableRowInsertion, TableStructureError> {
+        let table = body_table(&self.core, address).ok_or(TableStructureError::TableNotFound)?;
+        if row != 1 || !self.is_repeated_first_body_row(address, 2, table) {
+            return Err(TableStructureError::UnsupportedContent);
+        }
+        self.insert_repeated_title_row(address, row, 2)
+    }
+
     fn insert_repeated_title_row(
         &mut self, address: TableAddress, index: u16, headings: u16,
     ) -> Result<AppliedTableRowInsertion, TableStructureError> {
         let table = body_table(&self.core, address).ok_or(TableStructureError::TableNotFound)?;
-        let two_pages = self.core.page_count() == 2 && matches!((index, headings), (1, 1) | (0, 2))
+        let two_pages = self.core.page_count() == 2 && matches!((index, headings), (1, 1) | (0 | 1, 2))
             && self.is_repeated_first_body_row(address, headings, table)
             && exact_two_page_insert_height(table).is_some();
         if !matches!(self.opened_format, Some(crate::DocumentFormat::Hwp | crate::DocumentFormat::Hwpx))
@@ -808,7 +818,7 @@ impl EngineDocument {
         {
             return Err(TableStructureError::UnsupportedContent);
         }
-        self.insert_table_row_checked(address, index, true, true, two_pages.then_some(headings))
+        self.insert_table_row_checked(address, index, true, Some(headings), two_pages.then_some(headings))
     }
 
     pub(crate) fn insert_table_row(
@@ -816,7 +826,7 @@ impl EngineDocument {
         address: TableAddress,
         index: u16,
     ) -> Result<AppliedTableRowInsertion, TableStructureError> {
-        self.insert_table_row_checked(address, index, false, false, None)
+        self.insert_table_row_checked(address, index, false, None, None)
     }
 
     fn insert_table_row_checked(
@@ -824,7 +834,7 @@ impl EngineDocument {
         address: TableAddress,
         index: u16,
         preserve_page: bool,
-        inserted_title: bool,
+        old_title_rows: Option<u16>,
         two_page_heading_rows: Option<u16>,
     ) -> Result<AppliedTableRowInsertion, TableStructureError> {
         let document = self.core.document();
@@ -834,6 +844,7 @@ impl EngineDocument {
         }
         let rows = table.row_count.checked_add(1).ok_or(TableStructureError::UnsupportedContent)?;
         let columns = table.col_count;
+        let inserted_title = old_title_rows.is_some();
         if !simple_table_anchor(&self.core, address) {
             return Err(TableStructureError::UnsupportedContent);
         }
@@ -880,13 +891,14 @@ impl EngineDocument {
         let template = index.min(old_table.row_count - 1);
         let append = index == old_table.row_count;
         let format = self.opened_format;
-        let title_layout = (inserted_title && two_page_before.is_none()).then(|| title_bands(&self.core, address, &old_table))
-            .transpose().map_err(|_| TableStructureError::UnsupportedContent)?;
+        let title_layout = old_title_rows.filter(|_| two_page_before.is_none()).map(|headings| {
+            title_bands(&self.core, address, &old_table).map(|bands| (headings + 1, bands))
+        }).transpose().map_err(|_| TableStructureError::UnsupportedContent)?;
         let split = old_table.cells.partition_point(|cell| cell.row < index);
         self.atomic_edit(|core| {
             core.insert_table_row_native(section_index, address.anchor.paragraph, address.control, template, append)
                 .map_err(|_| EditDocumentError::EditFailed)?;
-            if inserted_title && index != 0 {
+            if old_title_rows == Some(index) {
                 // Native insertion at the title/body boundary creates a body row.
                 // Promote only the new band while still inside the atomic edit.
                 core.begin_batch_native().map_err(|_| EditDocumentError::EditFailed)?;
@@ -934,8 +946,8 @@ impl EngineDocument {
             if preserve_page && (new_page != page || core.page_count() != page_count) {
                 return Err(EditDocumentError::EditFailed);
             }
-            if let Some((before, old_bands)) = &title_layout {
-                if table.cells.iter().any(|cell| cell.is_header != (cell.row < if index == 0 { 3 } else { index + 1 })) {
+            if let Some((headings, (before, old_bands))) = &title_layout {
+                if table.cells.iter().any(|cell| cell.is_header != (cell.row < *headings)) {
                     return Err(EditDocumentError::UnsupportedContent);
                 }
                 let (after, new_bands) = title_bands(core, address, &table)?;

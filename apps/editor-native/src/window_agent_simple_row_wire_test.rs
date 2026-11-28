@@ -201,6 +201,28 @@ fn native_openai_n007_append_two_page_title_xml() {
 }
 
 #[test]
+#[ignore = "requires generated first-title fixtures and an isolated desktop"]
+fn native_openai_n007_insert_before_last_title_binary() {
+    window_tabs_test::on_ignored_worker_desktop("native_openai_n007_insert_before_last_title_binary", || {
+        exercise_before_last_title_menu(DocumentFormat::Hwp);
+    });
+}
+
+#[test]
+#[ignore = "requires generated first-title fixtures and an isolated desktop"]
+fn native_openai_n007_insert_before_last_title_xml() {
+    window_tabs_test::on_ignored_worker_desktop("native_openai_n007_insert_before_last_title_xml", || {
+        exercise_before_last_title_menu(DocumentFormat::Hwpx);
+    });
+}
+
+fn exercise_before_last_title_menu(format: DocumentFormat) {
+    for two_pages in [false, true] {
+        run_row_menu_case_with_fixture(Some(format), false, false, false, true, false, two_pages, false, true);
+    }
+}
+
+#[test]
 #[ignore = "requires generated N007 two-page first-body fixtures and an isolated desktop"]
 fn native_openai_n007_delete_two_page_first_body_binary() {
     window_tabs_test::on_ignored_worker_desktop("native_openai_n007_delete_two_page_first_body_binary", || {
@@ -236,7 +258,7 @@ fn native_openai_n007_insert_two_page_first_body_xml() {
 #[ignore = "requires generated N007 continuation-span fixtures and an isolated desktop"]
 fn native_openai_n007_insert_two_page_first_body_with_span_binary() {
     window_tabs_test::on_ignored_worker_desktop("native_openai_n007_insert_two_page_first_body_with_span_binary", || {
-        run_row_menu_case_with_fixture(Some(DocumentFormat::Hwp), false, false, false, false, false, true, true);
+        run_row_menu_case_with_fixture(Some(DocumentFormat::Hwp), false, false, false, false, false, true, true, false);
     });
 }
 
@@ -244,7 +266,7 @@ fn native_openai_n007_insert_two_page_first_body_with_span_binary() {
 #[ignore = "requires generated N007 continuation-span fixtures and an isolated desktop"]
 fn native_openai_n007_insert_two_page_first_body_with_span_xml() {
     window_tabs_test::on_ignored_worker_desktop("native_openai_n007_insert_two_page_first_body_with_span_xml", || {
-        run_row_menu_case_with_fixture(Some(DocumentFormat::Hwpx), false, false, false, false, false, true, true);
+        run_row_menu_case_with_fixture(Some(DocumentFormat::Hwpx), false, false, false, false, false, true, true, false);
     });
 }
 
@@ -252,7 +274,7 @@ fn native_openai_n007_insert_two_page_first_body_with_span_xml() {
 #[ignore = "requires generated N007 continuation-span deletion fixtures and an isolated desktop"]
 fn native_openai_n007_delete_two_page_first_body_with_span_binary() {
     window_tabs_test::on_ignored_worker_desktop("native_openai_n007_delete_two_page_first_body_with_span_binary", || {
-        run_row_menu_case_with_fixture(Some(DocumentFormat::Hwp), true, false, false, false, false, true, true);
+        run_row_menu_case_with_fixture(Some(DocumentFormat::Hwp), true, false, false, false, false, true, true, false);
     });
 }
 
@@ -260,15 +282,15 @@ fn native_openai_n007_delete_two_page_first_body_with_span_binary() {
 #[ignore = "requires generated N007 continuation-span deletion fixtures and an isolated desktop"]
 fn native_openai_n007_delete_two_page_first_body_with_span_xml() {
     window_tabs_test::on_ignored_worker_desktop("native_openai_n007_delete_two_page_first_body_with_span_xml", || {
-        run_row_menu_case_with_fixture(Some(DocumentFormat::Hwpx), true, false, false, false, false, true, true);
+        run_row_menu_case_with_fixture(Some(DocumentFormat::Hwpx), true, false, false, false, false, true, true, false);
     });
 }
 
 fn run_row_menu_case_with_title_fixture(repeated_format: Option<DocumentFormat>, deleting: bool, vertical: bool, first_title: bool, at_end_of_titles: bool, three_titles: bool, two_pages: bool) {
-    run_row_menu_case_with_fixture(repeated_format, deleting, vertical, first_title, at_end_of_titles, three_titles, two_pages, false);
+    run_row_menu_case_with_fixture(repeated_format, deleting, vertical, first_title, at_end_of_titles, three_titles, two_pages, false, false);
 }
 
-fn run_row_menu_case_with_fixture(repeated_format: Option<DocumentFormat>, deleting: bool, vertical: bool, first_title: bool, at_end_of_titles: bool, three_titles: bool, two_pages: bool, continuation_span: bool) {
+fn run_row_menu_case_with_fixture(repeated_format: Option<DocumentFormat>, deleting: bool, vertical: bool, first_title: bool, at_end_of_titles: bool, three_titles: bool, two_pages: bool, continuation_span: bool, before_selected_title: bool) {
     let last_title = at_end_of_titles && deleting;
     let append_title = at_end_of_titles && !deleting;
     let two_page_leading_title = two_pages && first_title;
@@ -281,7 +303,10 @@ fn run_row_menu_case_with_fixture(repeated_format: Option<DocumentFormat>, delet
     use jueony_editor_native::{TablePageBreak, TablePagination};
     let prepend_title = first_title && !deleting;
     let insert_title = prepend_title || append_title;
-    let (command, tool, prompt, selected_row) = if append_title {
+    let (command, tool, prompt, selected_row) = if before_selected_title {
+        (MenuCommand::ModelInsertLastRepeatedTitleRow, "insert_last_repeated_title_row",
+         "로컬에서 지정한 반복 제목 표의 마지막 제목 행 바로 앞에 빈 제목 행 삽입을 제안하세요.", 1)
+    } else if append_title {
         (MenuCommand::ModelInsertLastRepeatedTitleRow, "insert_last_repeated_title_row",
          "로컬에서 지정한 반복 제목 표의 마지막 제목과 첫 본문 사이에 빈 제목 행 삽입을 제안하세요.", 2)
     } else if prepend_title {
@@ -486,6 +511,12 @@ fn run_row_menu_case_with_fixture(repeated_format: Option<DocumentFormat>, delet
                 .into_iter().map(|case| (case, format, ext)).collect();
         }
     }
+    if before_selected_title {
+        let format = repeated_format.unwrap();
+        let ext = if format == DocumentFormat::Hwp { "hwp" } else { "hwpx" };
+        cases = ["wrong-boundary", "coordinates", "stale-across-boundary", "decline", "apply"]
+            .into_iter().map(|case| (case, format, ext)).collect();
+    }
     for (case, format, ext) in cases {
         let two_spans = case == "apply-two-heading-spans";
         let expanded = case == "apply-expanded" || two_spans;
@@ -500,6 +531,9 @@ fn run_row_menu_case_with_fixture(repeated_format: Option<DocumentFormat>, delet
             let directory = std::path::PathBuf::from(std::env::var_os("JUEONY_N007_TWO_PAGE_BODY_SPAN_FIXTURES").unwrap());
             let fixture = if matches!(case, "protected-insert" | "crossing-span") { case } else { "insert" };
             std::fs::read(directory.join(format!("{fixture}.{ext}"))).unwrap()
+        } else if before_selected_title && two_pages {
+            let directory = std::path::PathBuf::from(std::env::var_os("JUEONY_N007_LEADING_TITLE_FIXTURES").unwrap());
+            std::fs::read(directory.join(format!("leading-insert.{ext}"))).unwrap()
         } else if two_page_insert || two_page_body_insert {
             let fixture_env = if two_page_body_insert { "JUEONY_N007_TWO_PAGE_FIRST_BODY_INSERT_FIXTURES" }
                 else { "JUEONY_N007_TWO_PAGE_INSERT_FIXTURES" };
@@ -614,7 +648,7 @@ fn run_row_menu_case_with_fixture(repeated_format: Option<DocumentFormat>, delet
             if case == "continuation" { menu(owner, MenuCommand::NextPage); }
         }
         if vertical && !reverse && case == "later-body" { continue; }
-        let row = match case { "wrong-boundary" if vertical || last_title || two_page_insert => 0, "wrong-boundary" => 1,
+        let row = match case { "wrong-boundary" if vertical || last_title || append_title => 0, "wrong-boundary" => 1,
             "first-body" if three_titles => 3, "first-body" => 2,
             "continuation" if two_page_insert || two_page_body_insert => 10, "continuation" => 11,
             "later-body" if reverse => 2, "later-body" => 3, _ => selected_row };
@@ -734,7 +768,7 @@ fn run_row_menu_case_with_fixture(repeated_format: Option<DocumentFormat>, delet
         if case == "stale-across-boundary" {
             // Keep the column and document fixed. Cross the title/body boundary
             // only after the request captured the original row.
-            window_tabs_test::click_table_cell(&window, if last_title { 2 } else { 1 }, 0, false);
+            window_tabs_test::click_table_cell(&window, if last_title || before_selected_title { 2 } else { 1 }, 0, false);
             assert_eq!(stamp(), before);
         }
         if case == "tab" {
@@ -797,10 +831,13 @@ fn run_row_menu_case_with_fixture(repeated_format: Option<DocumentFormat>, delet
             assert!(!wire.contains(&name) && !wire.contains("제목 둘") && !wire.contains("본문 첫 행")
                 && !wire.contains("한😀") && !wire.contains("2600"));
             if three_titles { assert!(!wire.contains("검수") && !wire.contains("2800")); }
-            if two_page_insert { assert!(!wire.contains("처음데이터") && !wire.contains("첫제목") && !wire.contains("1282")); }
+            if two_page_insert { assert!(!wire.contains("처음데이터") && !wire.contains("첫제목") && !wire.contains("둘째제목") && !wire.contains("1282")); }
         }
         assert_eq!(sent["tools"].as_array().unwrap().len(), 1);
         assert_eq!(sent["tool_choice"], json!({"type":"function","name":tool}));
+        if before_selected_title {
+            assert_eq!(sent["tools"][0]["description"], "Propose inserting a blank heading immediately before the locally selected last title row at slot 0.");
+        }
         assert_eq!(sent["tools"][0]["parameters"], json!({
             "type":"object","properties":{"slot":{"type":"integer","enum":[0]}},
             "required":["slot"],"additionalProperties":false
@@ -868,7 +905,11 @@ fn run_row_menu_case_with_fixture(repeated_format: Option<DocumentFormat>, delet
                     assert!(old.contains("2열 [셀 값 시작]아래 이웃[셀 값 끝]"));
                 }
             }
-            let expected = if two_page_insert {
+            let expected = if before_selected_title {
+                assert!(old.contains(if two_pages { "반복 제목 2행 · 본문 9행" } else { "반복 제목 2행 · 본문 2행" }));
+                assert!(proposed.contains("반복 제목 3행"));
+                "마지막 제목 행 바로 앞에 빈 제목 행 삽입"
+            } else if two_page_insert {
                 assert!(old.contains("반복 제목 1행 · 본문 10행"));
                 "마지막 제목과 첫 본문 사이에 빈 제목 행 삽입 · 1282 HWPUNIT · 반복 제목 2행"
             } else if two_page_leading_title && prepend_title {
@@ -898,6 +939,9 @@ fn run_row_menu_case_with_fixture(repeated_format: Option<DocumentFormat>, delet
                 "1–3행 병합 · 7600 HWPUNIT · 추가 행 2800 HWPUNIT"
             } else if deleting { "반복 제목 유지 · 첫 본문 행 삭제 (3행)" } else if repeated { "첫 본문 행 앞에 빈 행 하나 삽입 (3행)" } else { "바로 아래에 빈 행 하나 삽입 (2행)" };
             assert!(proposed.contains(expected));
+            if before_selected_title && apply {
+                assert_eq!(state.preview.borrow().notice(), Some("마지막 제목 행 바로 앞에 빈 제목 행을 추가했습니다."));
+            }
             if vertical {
                 displayed_heights = Some((old, proposed));
             }
@@ -916,19 +960,19 @@ fn run_row_menu_case_with_fixture(repeated_format: Option<DocumentFormat>, delet
             let saved = editor.open_file(output).unwrap();
             let layout = editor.page_layout(saved, 0..2).unwrap();
             assert_eq!(layout.total_pages, 2);
-            let expected_headings = if two_page_leading_title && prepend_title { 3 }
+            let expected_headings = if two_page_leading_title && prepend_title || before_selected_title { 3 }
                 else if two_page_insert || two_page_body_insert || two_page_body_delete { 2 } else { 1 };
             assert_eq!(editor.table_pagination(saved, table), Ok(TablePagination { header_rows: expected_headings, ..heading }));
             let first_heading = if two_page_leading_title && deleting { (0, "둘째제목") }
                 else if two_page_leading_title { (1, "첫제목") } else { (0, "첫제목") };
             for page in &layout.pages {
                 assert!(page.text.iter().any(|run| run.text == first_heading.1));
-                if two_page_body_delete || two_page_leading_title && prepend_title {
+                if two_page_body_delete || two_page_leading_title && prepend_title || before_selected_title {
                     assert!(page.text.iter().any(|run| run.text == "둘째제목"));
                 }
             }
             let last_body = if two_page_insert || two_page_body_insert || two_page_leading_title && prepend_title { 11 } else { 10 };
-            let middle = if two_page_leading_title && prepend_title { (2, "둘째제목") }
+            let middle = if two_page_leading_title && prepend_title || before_selected_title { (2, "둘째제목") }
                 else if two_page_body_insert || two_page_body_delete { (1, "둘째제목") }
                 else if two_page_insert { (2, "처음데이터") } else { (1, "처음데이터") };
             for (row, marker) in [first_heading, middle, (last_body, "마지막데이터")] {
@@ -997,7 +1041,13 @@ fn run_row_menu_case_with_fixture(repeated_format: Option<DocumentFormat>, delet
                     assert_eq!(editor.cell_paragraph(saved, CellParagraph { table, row: 1, column, paragraph: 0 }), Ok(""));
                     let added = layout.pages[0].table_cells.iter()
                         .find(|cell| (cell.table, cell.row, cell.column) == (table, 1, column)).unwrap();
-                    assert_eq!((added.bounds.height * 75.0).round() as u32, 1282);
+                    if before_selected_title {
+                        let prior = baseline.pages[0].table_cells.iter()
+                            .find(|cell| (cell.table, cell.row, cell.column) == (table, 1, column)).unwrap();
+                        assert!((added.bounds.height - prior.bounds.height).abs() < 0.02);
+                    } else {
+                        assert_eq!((added.bounds.height * 75.0).round() as u32, 1282);
+                    }
                 }
             }
             if two_page_leading_title && prepend_title {
@@ -1133,6 +1183,7 @@ fn run_row_menu_case_with_fixture(repeated_format: Option<DocumentFormat>, delet
                 let heights: Vec<_> = layout.pages[0].merged_cells.iter().chain(&layout.pages[0].table_cells).filter(|cell| cell.column == 0)
                     .map(|cell| units(cell.bounds.height)).collect();
                 let expected: &[u32] = if expanded { &[2600, 2700, 2800, 2900, 2900, 3000] }
+                    else if before_selected_title { &[2600, 2700, 2700, 2800, 2900] }
                     else if append_title { &[2600, 2700, 2800, 2800, 2900] }
                     else { &[2600, 2600, 2700, 2800, 2900] };
                 assert_eq!(heights, expected);
@@ -1171,7 +1222,7 @@ fn run_row_menu_case_with_fixture(repeated_format: Option<DocumentFormat>, delet
             let undone = stamp();
             menu(owner, MenuCommand::Undo);
             assert_eq!(stamp(), undone);
-            if expanded || heading_span || last_title {
+            if expanded || heading_span || last_title || before_selected_title {
                 menu(owner, MenuCommand::Redo);
                 assert_eq!(stamp().revision, undone.revision + 1);
                 assert_eq!(state.preview.borrow().page().unwrap(), &layout.pages[0]);

@@ -572,7 +572,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ModelDeleteEmptyLastTitleRow, w!("OpenAI 반복 제목 표의 마지막 빈 제목 행 삭제 제안…")),
         (MenuCommand::ModelInsertVerticalMergeRow, w!("OpenAI 세로 병합을 유지하며 행 추가 제안…")),
         (MenuCommand::ModelInsertFirstRepeatedTitleRow, w!("OpenAI 반복 제목 맨 위에 빈 제목 행 추가 제안…")),
-        (MenuCommand::ModelInsertLastRepeatedTitleRow, w!("OpenAI 반복 제목 마지막 제목과 첫 본문 사이에 빈 제목 행 추가 제안…")),
+        (MenuCommand::ModelInsertLastRepeatedTitleRow, w!("OpenAI 선택한 마지막 제목 또는 첫 본문 행 앞에 빈 제목 행 추가 제안…")),
         (MenuCommand::ModelDeleteEmptyRow, w!("OpenAI 선택한 빈 행 삭제 제안…")),
         (MenuCommand::ModelDeleteEmptyColumn, w!("OpenAI 선택한 빈 열 삭제 제안…")),
         (MenuCommand::ModelInsertSimpleColumn, w!("OpenAI 오른쪽에 빈 열 추가 제안…")),

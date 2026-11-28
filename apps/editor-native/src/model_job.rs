@@ -169,6 +169,8 @@ impl OpenAiEditRequest {
             Self::RepeatedBodyRow(_) => OpenAiResponses::REPEATED_BODY_ROW_PROMPT,
             Self::VerticalMergeRow(_) => OpenAiResponses::VERTICAL_MERGE_ROW_PROMPT,
             Self::FirstRepeatedTitleRow(_) => OpenAiResponses::FIRST_REPEATED_TITLE_ROW_PROMPT,
+            Self::LastRepeatedTitleRow(target) if target.review.inserts_before_last_title() =>
+                OpenAiResponses::BEFORE_LAST_REPEATED_TITLE_ROW_PROMPT,
             Self::LastRepeatedTitleRow(_) => OpenAiResponses::LAST_REPEATED_TITLE_ROW_PROMPT,
             Self::SimpleRow(_) => OpenAiResponses::SIMPLE_ROW_PROMPT,
             Self::RepeatedBodyRowDelete(_) => OpenAiResponses::REPEATED_BODY_ROW_DELETE_PROMPT,

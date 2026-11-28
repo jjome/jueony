@@ -134,7 +134,10 @@ impl ApprovedForm {
         if source.format() != target.format() {
             return Err(FileError::FormatMismatch);
         }
+        #[cfg(windows)]
+        let _source_guard = source.hold_verified_source()?;
         let bytes = self.0.document_bytes(target.format()).map_err(FileError::Document)?;
+        #[cfg(not(windows))]
         source.verify_source()?;
         target.save(self.0.version, &bytes)
     }

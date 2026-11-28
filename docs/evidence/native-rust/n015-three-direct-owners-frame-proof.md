@@ -5,3 +5,11 @@
 exact `window::window_tabs_test::window_table_caption_test::n015_three_direct_owners_have_ordered_hits_with_one_frame_in_both_formats`는 기존 합성 수식 시료에서 직속 수식 한 개를 제외하고, 별도 평문 문단 두 개에 서로 다른 빨강·파랑 PNG를 넣는다. HWP·HWPX를 실제 격리 창에서 열어 3개 주소와 겹치지 않는 경계를 확인한다. 성공 프레임 하나에서 두 PNG의 구별되는 픽셀 및 두 PNG와 수식의 소유 증표를 읽는다. 이어 실제 세 클릭 순서를 테스트에서만 기록하고 각각 수식 지문 또는 PNG 주소·payload 확인을 수행한다. 클릭이 요구하는 실제 다시 그리기와 최초 공동 프레임 증표는 별개다. 창 표시 갱신 뒤 증표 무효화, 같은 바이트의 물리 원본 교체 거절, 개정·쪽·업무·탭 및 원본 바이트도 검증한다.
 
 제품에는 세 개체 제스처나 직렬화를 추가하지 않았다. v9–v12와 기존 두 개체 경로는 그대로다. `git diff --cached --check`와 원본 합성 HWPX XML 구조 확인을 수행했다. 실제 양형식 렌더·클릭은 #17 검수 대기다.
+
+## 141차 두 직속 수식과 한 인라인 PNG
+
+정규 262의 HWP·HWPX에서 같은 프레임의 두 수식을 각 주소와 수식 지문으로 구별하고, 인라인 PNG의 주소·저장 지문과 실제 픽셀을 확인했다. 그림의 순서가 앞·가운데·뒤인 세 조합을 실제 클릭으로 대조했다. 창 갱신 뒤 프레임 증표는 무효화됐고 원본 바이트, 현재 문서·쪽 및 업무 소유가 유지됐다.
+
+기존 수식 쌍과 수식 하나·그림 두 개의 저장 형식이 이 조합을 받지 않는 조건을 확인했다. 두 수식과 한 그림의 선택 저장·복원은 후속이다.
+
+`n015_two_equations_and_one_png_share_a_frame_but_not_a_triple_view_in_both_formats`가 부모·자식 각 1건, 종료 0이었다. 통합 시험 소스 두 개를 실제 실행 소스에 대조했다. EXE SHA-256 `9b66cfcc96524860bb50dd7720c358ab5e824e98a97a1f62e27c62c7f9565206`, 원시 `build/nr26/preserved-batch141-n015/results.json` SHA-256 `928e480157f56e0362910c7a14849e504db446f777027689b5efacdb60715e8c`.

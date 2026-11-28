@@ -792,6 +792,115 @@ fn n015_two_direct_equations_select_in_click_order_from_one_frame_in_both_format
 const DIRECT_TRIPLE_RED: [u8; 4] = [255, 0, 0, 255];
 const DIRECT_TRIPLE_BLUE: [u8; 4] = [0, 0, 255, 255];
 
+#[test]
+#[ignore = "requires an inactive Win32 desktop and disposable profile"]
+fn n015_two_equations_and_one_png_share_a_frame_but_not_a_triple_view_in_both_formats() {
+    on_ignored_caption_desktop("n015_two_equations_and_one_png_share_a_frame_but_not_a_triple_view_in_both_formats", || {
+        use crate::render::PaintedEquation;
+        use jueony_editor_native::view_preferences::{BodyPictureAddress, StoredPictureSelection, ViewPreferencesStore};
+        use jueony_editor_native::workspaces::{WorkspaceCommand, WorkspaceStore};
+
+        let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let mut workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "N015 합성 업무" }).unwrap();
+        let workspace = workspaces.state().active_workspace().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let seed = editor.open_document(include_bytes!("../tests/fixtures/equation-inspector.hwpx")).unwrap();
+        let at = TextPosition { paragraph: Paragraph { section: 0, index: 2 }, byte: 0 };
+        assert_eq!(editor.paragraph(seed, at.paragraph), Ok(""));
+        let mut png = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut png, 1, 1);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.write_header().unwrap().write_image_data(&DIRECT_TRIPLE_RED).unwrap();
+        }
+        let authored = editor.insert_inline_png(seed, at, PageLength(4800), PageLength(2800), &png).unwrap();
+
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let path = scratch.path().join(format!("two-equations-one-png.{ext}"));
+            let bytes = editor.encode_document(authored, format).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            let encoded = editor.open_document(&bytes).unwrap();
+            let window = Window::create().unwrap();
+            let state = &window.state;
+            let hwnd = window.hwnd;
+            state.enable_document_tabs(hwnd).unwrap();
+            state.load_view_profile(profile.clone());
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+            state.open_document_path(hwnd, path.clone());
+            window.draw_initial_frame().unwrap();
+            let page = state.preview.borrow().page().unwrap().clone();
+            let [first, second] = page.equations.as_slice() else { panic!("{ext}: two direct equations") };
+            let [picture] = page.pictures.as_slice() else { panic!("{ext}: one embedded PNG") };
+            let picture_owner = picture.owner.unwrap();
+            let equation_owners = [first.owner, second.owner];
+            let equations = [first, second].map(|entry| PaintedEquation::from_equation(entry).unwrap());
+            assert_ne!(equation_owners[0], equation_owners[1]);
+            assert!(equations[0].payload != equations[1].payload);
+            assert!(!equation_owners.contains(&picture_owner) && picture.inline);
+            let bounds = [first.bounds, second.bounds, picture.bounds];
+            for (a, b) in [(bounds[0], bounds[1]), (bounds[0], bounds[2]), (bounds[1], bounds[2])] {
+                assert!(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y);
+            }
+            let points = bounds.map(|bounds| point_for_bounds(&window, bounds).0);
+            let (binding, version) = {
+                let preview = state.preview.borrow();
+                (state.mixed_restore_frame_scope(&preview).unwrap(), preview.document_version())
+            };
+            let store = ViewPreferencesStore::open_document(&profile.ensure().unwrap(), workspace, &binding.2.path).unwrap();
+            let fingerprint = store.cell_fingerprint_for_content(binding.2.content).unwrap();
+            let address = BodyPictureAddress {
+                section: picture_owner.anchor.section.try_into().unwrap(),
+                paragraph: picture_owner.anchor.index.try_into().unwrap(),
+                control: picture_owner.control.try_into().unwrap(),
+            };
+            let stamped = StoredPictureSelection::capture(fingerprint, &editor, encoded, address).unwrap();
+            assert_eq!(stamped.restore(fingerprint, &editor, encoded).unwrap(), address);
+            let point = points[2];
+            state.renderer.borrow_mut().sample_window_pixels(vec![(i32::from(point.0 as u16), i32::from((point.0 >> 16) as u16))]);
+            window.draw_initial_frame().unwrap();
+            assert_eq!(state.renderer.borrow().sampled_window_pixels(), [0x000000ff]);
+            let preview = state.preview.borrow();
+            assert!(preview.has_painted_two_equations_and_picture(equations, picture_owner), "{ext}: one frame carries both payloads and the PNG");
+            assert!(!preview.has_painted_equation_pair(equation_owners), "{ext}: v12 excludes pictures");
+            drop(preview);
+
+            unsafe {
+                let _ = SetActiveWindow(hwnd);
+                let _ = SetFocus(Some(hwnd));
+            }
+            // Exercise each picture position. The current triple path accepts only
+            // two pictures, so it cannot publish this roster or a triple sidecar.
+            for [a, b, c] in [[2, 0, 1], [0, 2, 1], [0, 1, 2]] {
+                click(hwnd, points[a]);
+                window.draw_initial_frame().unwrap();
+                for index in [b, c] {
+                    unsafe {
+                        SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(MK_CONTROL | MK_SHIFT | MK_LBUTTON)), Some(points[index]));
+                        SendMessageW(hwnd, WM_LBUTTONUP, Some(WPARAM(MK_CONTROL | MK_SHIFT)), Some(points[index]));
+                    }
+                    window.draw_initial_frame().unwrap();
+                }
+                let preview = state.preview.borrow();
+                assert_eq!(state.mixed_restore_frame_scope(&preview), Some(binding.clone()));
+                assert_eq!(preview.document_version(), version);
+                assert!(preview.selected_direct_object_triple().is_none());
+                assert!(store.load().unwrap().direct_object_triple().is_none());
+                assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                drop(preview);
+                shortcut(state, hwnd, VK_ESCAPE.0, false, false);
+            }
+            state.change_view(hwnd, |_, _, _, _| {});
+            assert!(!state.preview.borrow().has_painted_two_equations_and_picture(equations, picture_owner));
+            drop(window);
+            clear_quit();
+        }
+        crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+    });
+}
+
 fn direct_triple_fixture(
     editor: &mut jueony_editor_native::Jueony,
     equation: &str,

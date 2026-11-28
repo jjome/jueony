@@ -156,6 +156,18 @@ impl Preview {
 
     pub(crate) fn direct_object_triple_active(&self) -> bool { self.direct_object_triple.get().is_some() }
 
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    pub(crate) fn has_painted_two_equations_and_picture(
+        &self, equations: [PaintedEquation; 2], picture: BodyObjectAddress,
+    ) -> bool {
+        self.painted_object_owners.borrow().as_ref().is_some_and(|(version, index, painted)| {
+            *version == self.version && self.page().is_some_and(|page| page.index == *index)
+                && (painted.equations.as_slice() == equations
+                    || painted.equations.as_slice() == [equations[1], equations[0]])
+                && painted.pictures.as_slice() == [picture]
+        })
+    }
+
     pub(crate) fn capture_direct_object_triple(
         &self, fingerprint: CellDocumentFingerprint, scope: TripleScope,
     ) -> Option<StoredDirectObjectTriple> {

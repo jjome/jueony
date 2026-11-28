@@ -1764,6 +1764,13 @@ impl Preview {
         }
     }
 
+    pub(crate) fn two_paragraph_footnote_view(
+        &self, version: DocumentVersion, address: jueony_editor_native::note_editing::BodyNoteAddress,
+    ) -> Result<Option<String>, DocumentError> {
+        let page = self.page().ok_or(DocumentError::InvalidRange)?.index;
+        self.editor.two_paragraph_footnote_view(version, page, address)
+    }
+
     pub(crate) fn body_note_for_edit(
         &self, kind: jueony_editor_native::note_editing::BodyNoteKind,
     ) -> Result<Option<(DocumentVersion, jueony_editor_native::note_editing::BodyNoteAddress, String)>, DocumentError> {

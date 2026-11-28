@@ -2867,6 +2867,12 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
 }
 
 impl RhwpWrap {
+    pub(crate) fn two_paragraph_footnote_view(
+        document: &Document, page: u32, address: BodyNoteAddress,
+    ) -> Result<Option<String>, DocumentError> {
+        document.two_paragraph_footnote_view(page, engine_note(address)).map_err(note_error)
+    }
+
     pub(crate) fn two_paragraph_header_footer(
         document: &Document, page: u32, address: HeaderFooterAddress,
     ) -> Option<(String, [[u8; 32]; 2])> {

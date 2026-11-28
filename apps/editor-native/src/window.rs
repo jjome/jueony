@@ -6034,6 +6034,20 @@ impl WindowState {
             Ok(None) => return self.set_notice(hwnd, format!("편집할 본문 {name} 표시 위치에 캐럿을 놓으세요.")),
             Err(_) => return self.set_notice(hwnd, format!("현재 위치의 {name}를 하나로 확인할 수 없습니다.")),
         };
+        if kind == BodyNoteKind::Footnote {
+            // Multi-paragraph viewing is supplemental to the existing first-paragraph editor.
+            let view = self.preview.borrow().two_paragraph_footnote_view(version, address);
+            if let Ok(Some(text)) = view {
+                let result = crate::story_dialog::inspect_two_paragraph_footnote(hwnd, &text);
+                if self.active_document_tab() == tab && self.preview.borrow().is_current_version(version) {
+                    let _ = unsafe { SetFocus(Some(hwnd)) };
+                    if result.is_err() {
+                        self.set_notice(hwnd, "각주 두 문단 보기 창을 열 수 없습니다.");
+                    }
+                }
+                return;
+            }
+        }
         let opened = self.open_body_note_view(version, address);
         let edited = crate::story_dialog::edit_tracked_single_line(
             hwnd, &format!("{name} 첫 문단 편집"), &format!("선택한 본문 {name}에 적용"), &original,

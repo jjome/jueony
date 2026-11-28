@@ -1366,6 +1366,13 @@ impl Jueony {
         self.host.body_note_text(version, address)
     }
 
+    /// Read exactly two verified paragraphs of a root footnote on the displayed page.
+    pub fn two_paragraph_footnote_view(
+        &self, version: DocumentVersion, page: u32, address: crate::note_editing::BodyNoteAddress,
+    ) -> Result<Option<String>, DocumentError> {
+        self.host.two_paragraph_footnote_view(version, page, address)
+    }
+
     pub(crate) fn body_note_view_text(
         &self, version: DocumentVersion, address: crate::note_editing::BodyNoteAddress,
     ) -> Result<&str, DocumentError> {

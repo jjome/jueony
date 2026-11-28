@@ -52,7 +52,7 @@ impl Document {
     }
 }
 
-fn plain_style(paragraph: &Paragraph, info: &DocInfo) -> Option<[u8; 32]> {
+pub(super) fn plain_style(paragraph: &Paragraph, info: &DocInfo) -> Option<[u8; 32]> {
     if paragraph.text.is_empty() || paragraph.text.chars().any(|ch| ch.is_control() || ch == '\u{fffc}')
         || has_unmapped_annotations(paragraph) || !paragraph.tab_extended.is_empty()
         || paragraph.numbering_restart.is_some() || paragraph.ctrl_data_records.iter().any(Option::is_some)

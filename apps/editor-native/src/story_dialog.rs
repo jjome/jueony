@@ -136,6 +136,16 @@ pub(crate) fn view_text_box_paragraph_selection(
     Ok(confirmed.and_then(|_| utf16_selection(text, units)).filter(|&range| valid(range)))
 }
 
+pub(crate) fn inspect_two_paragraph_footnote(owner: HWND, text: &str) -> Result<(), StoryDialogError> {
+    if text.split("\r\n").count() != 2 || !valid_multiline_text(text) {
+        return Err(StoryDialogError::InvalidText);
+    }
+    show_native_text(
+        owner, "각주 두 문단 보기", "읽기 전용",
+        text, true, Some((0, 0)), SelectionCapture::Off, None, true,
+    ).map(|_| ())
+}
+
 pub(crate) fn view_two_paragraph_header_footer(
     owner: HWND, title: &str, text: &str, initial: Option<(usize, usize)>,
 ) -> Result<Option<(usize, usize)>, StoryDialogError> {

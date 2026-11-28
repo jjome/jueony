@@ -1826,3 +1826,126 @@ fn endnote_view_restart_probe() {
         assert!(!unsafe { IsWindow(Some(window.hwnd)).as_bool() });
     });
 }
+
+#[derive(Debug)]
+struct TwoParagraphFootnoteHwnd {
+    text: String,
+    after_key: String,
+    multiline: bool,
+    read_only: bool,
+    has_apply: bool,
+}
+
+thread_local! {
+    static TWO_PARAGRAPH_FOOTNOTE_HWND: RefCell<Option<TwoParagraphFootnoteHwnd>> = const { RefCell::new(None) };
+}
+
+unsafe extern "system" fn inspect_two_paragraph_footnote_hwnd(owner: HWND, _: u32, timer: usize, _: u32) {
+    use windows::Win32::UI::WindowsAndMessaging::{ES_MULTILINE, ES_READONLY, GWL_STYLE, WM_CHAR};
+
+    let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
+    if unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(owner) {
+        return;
+    }
+    unsafe { let _ = KillTimer(Some(owner), timer); }
+    if let Ok(edit) = unsafe { GetDlgItem(Some(dialog), 610) } {
+        let read = || {
+            let mut buffer = [0; 96];
+            let len = unsafe { GetWindowTextW(edit, &mut buffer) };
+            String::from_utf16_lossy(&buffer[..len.max(0) as usize])
+        };
+        let style = unsafe { GetWindowLongPtrW(edit, GWL_STYLE) };
+        let text = read();
+        // Only try an actual input key in the read-only dialog. The legacy
+        // single-line control is observed and cancelled without editing.
+        let read_only = style & ES_READONLY as isize != 0;
+        if read_only {
+            unsafe { SendMessageW(edit, WM_CHAR, Some(WPARAM('X' as usize)), Some(LPARAM(1))); }
+        }
+        TWO_PARAGRAPH_FOOTNOTE_HWND.set(Some(TwoParagraphFootnoteHwnd {
+            text,
+            after_key: read(),
+            multiline: style & ES_MULTILINE as isize != 0,
+            read_only,
+            has_apply: unsafe { GetDlgItem(Some(dialog), IDOK.0) }.is_ok(),
+        }));
+    }
+    unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDCANCEL.0 as usize)), None); }
+}
+
+#[test]
+#[ignore = "run with both G099 synthetic wrapper fixture formats"]
+fn g099_root_two_paragraph_footnote_read_only_hwnd_both_formats() {
+    window_tabs_test::on_worker_desktop("g099_root_two_paragraph_footnote_read_only_hwnd_both_formats", || {
+        let fixtures = PathBuf::from(std::env::var_os("JUEONY_G099_TWO_PARAGRAPH_FOOTNOTE_FIXTURES")
+            .expect("fixture directory exported by the two wrapper exact tests"));
+        let root = tempfile::Builder::new().prefix("jueony-g099-footnote-read-").tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(root.path().to_owned()));
+        let profile = ProfileDirectory::from_local_app_data(root.path(), ProfileArea::ViewPreferences).unwrap();
+        let window = Window::create().unwrap();
+        let (state, hwnd) = (&window.state, window.hwnd);
+        state.enable_document_tabs(hwnd).unwrap();
+        state.load_view_profile(profile);
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
+
+        for ext in ["hwp", "hwpx"] {
+            for tag in ["two", "three"] {
+                let name = format!("root-{tag}-paragraph-note.{ext}");
+                let source_path = fixtures.join(&name);
+                let bytes = std::fs::read(&source_path).unwrap();
+                let path = root.path().join(&name);
+                std::fs::write(&path, &bytes).unwrap();
+                let mut reader = jueony_editor_native::open();
+                let source = reader.open_document(&bytes).unwrap();
+                let body = Paragraph { section: 0, index: 0 };
+                let notes = reader.body_notes(source, body).unwrap();
+                assert_eq!(notes.len(), if tag == "two" { 2 } else { 3 });
+                let [first, second, ..] = notes.as_slice() else { panic!("synthetic root note") };
+                assert_eq!(first.control, second.control);
+                let marker = reader.body_note_return_position(source, *first).unwrap();
+                assert_eq!(marker.byte, "본문".len());
+                assert_eq!(reader.body_note_text(source, *first), Ok("  가🙂다"));
+                assert_eq!(reader.body_note_text(source, *second), Ok("라😀끝"));
+
+                state.open_document_path(hwnd, path.clone());
+                unsafe { let _ = SetActiveWindow(hwnd); let _ = SetFocus(Some(hwnd)); }
+                state.preview.borrow_mut().return_from_story(marker);
+                let snapshot = || {
+                    let preview = state.preview.borrow();
+                    let caret = preview.body_insertion().unwrap();
+                    let (_, page) = preview.page_with_version().unwrap();
+                    assert!(!preview.has_unsaved_changes());
+                    (state.active_document_tab().unwrap(), caret, page.clone())
+                };
+                let before = snapshot();
+                assert_eq!(before.1.1, marker);
+                assert_eq!(before.2.index, 0);
+                let (_, captured, initial) = state.preview.borrow().body_note_for_edit(BodyNoteKind::Footnote).unwrap().unwrap();
+                assert_eq!((captured, initial.as_str()), (*first, "  가🙂다"));
+
+                TWO_PARAGRAPH_FOOTNOTE_HWND.set(None);
+                assert_ne!(unsafe { SetTimer(Some(hwnd), 0x396, 40, Some(inspect_two_paragraph_footnote_hwnd)) }, 0);
+                unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::EditFootnote as usize)), None); }
+                unsafe { let _ = KillTimer(Some(hwnd), 0x396); }
+                let dialog = TWO_PARAGRAPH_FOOTNOTE_HWND.take().expect("owned native note dialog");
+                if tag == "two" {
+                    assert!(dialog.multiline && dialog.read_only && !dialog.has_apply, "{ext}: {dialog:?}");
+                    assert_eq!(dialog.text, "  가🙂다\r\n라😀끝");
+                } else {
+                    assert!(!dialog.multiline && !dialog.read_only && dialog.has_apply, "{ext}: existing first-paragraph command: {dialog:?}");
+                    assert_eq!(dialog.text, "  가🙂다");
+                }
+                assert_eq!(dialog.after_key, dialog.text);
+                assert_eq!(unsafe { GetFocus() }, hwnd);
+                assert_eq!(snapshot(), before);
+                assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(DocumentError::HistoryUnavailable));
+                assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                assert_eq!(std::fs::read(&source_path).unwrap(), bytes);
+                unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::CloseTab as usize)), None); }
+                eprintln!("{ext}: {tag} paragraph note inspected and cancelled");
+            }
+        }
+        unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
+        crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+    });
+}

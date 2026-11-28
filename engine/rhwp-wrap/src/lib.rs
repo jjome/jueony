@@ -1635,6 +1635,14 @@ impl Document {
         self.body_note_view_text(address)
     }
 
+    /// Read the two verified paragraphs of a rendered root footnote.
+    /// A valid single-paragraph footnote returns `Ok(None)`.
+    pub fn two_paragraph_footnote_view(
+        &self, page: u32, address: BodyNoteAddress,
+    ) -> Result<Option<String>, BodyNoteError> {
+        self.inner.two_paragraph_footnote_view(page, address)
+    }
+
     pub fn body_note_view_text(&self, address: BodyNoteAddress) -> Result<&str, BodyNoteError> {
         self.inner.body_note_view_text(address)
     }

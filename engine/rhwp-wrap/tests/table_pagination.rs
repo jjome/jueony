@@ -138,15 +138,7 @@ fn row_break_repeats_both_heading_rows_on_continuation_page() {
     let options = TablePagination { page_break: TablePageBreak::Cell, header_rows: 2, repeat_header: true };
     document.set_table_pagination(table, options).unwrap();
     document.set_table_page_break(table, TablePageBreak::Row).unwrap();
-    for _ in 0..35 {
-        document.apply(DocumentEdit::SplitParagraph {
-            at: TextPosition { paragraph: FIRST, byte: 0 },
-        }).unwrap();
-        document.apply(DocumentEdit::ReplaceText {
-            range: TextRange { paragraph: FIRST, bytes: 0..0 },
-            replacement: "본문",
-        }).unwrap();
-    }
+    move_table_near_page_end(&mut document);
     for format in FORMATS {
         let reopened = open_document(&document.encode(format).unwrap()).unwrap();
         let layout = reopened.layout(PageRange(0..2)).unwrap();
@@ -157,5 +149,134 @@ fn row_break_repeats_both_heading_rows_on_continuation_page() {
         }
         assert!(layout.pages[0].text.iter().any(|run| run.text == "처음데이터"));
         assert!(layout.pages[1].text.iter().any(|run| run.text == "마지막데이터"));
+    }
+}
+
+fn move_table_near_page_end(document: &mut Document) {
+    for _ in 0..35 {
+        document.apply(DocumentEdit::SplitParagraph {
+            at: TextPosition { paragraph: FIRST, byte: 0 },
+        }).unwrap();
+        document.apply(DocumentEdit::ReplaceText {
+            range: TextRange { paragraph: FIRST, bytes: 0..0 },
+            replacement: "본문",
+        }).unwrap();
+    }
+}
+
+#[test]
+fn n007_two_page_last_empty_title_rejects_without_changing_either_fragment() {
+    let (source, heading) = two_page_empty_title_fixture();
+    for format in FORMATS {
+        let original = source.encode(format).unwrap();
+        let mut opened = open_document(&original).unwrap();
+        let before_bytes = opened.encode(format).unwrap();
+        let before = opened.layout(PageRange(0..2)).unwrap();
+        assert_eq!(before.total_pages, 2, "{format:?}");
+        let pages = opened.project_table_cells(PageRange(0..2)).unwrap();
+        let table = two_page_fixture_owner(&opened, &pages, heading);
+        assert_eq!(opened.table_pagination(table), Ok(heading));
+        for column in 0..2 {
+            assert_eq!(opened.cell_paragraph_text(CellParagraph { table, row: 1, column, paragraph: 0 }), Ok(""));
+        }
+        for (page, body) in before.pages.iter().zip(["처음데이터", "마지막데이터"]) {
+            assert!(page.text.iter().any(|run| run.text == "첫제목"), "{format:?} page {}", page.index);
+            assert!(page.text.iter().any(|run| run.text == body), "{format:?} page {}", page.index);
+            assert!(page.merged_cells.is_empty());
+        }
+        assert_eq!(opened.delete_empty_last_title_row(table, 1), Err(rhwp_wrap::EditDocumentError::UnsupportedContent));
+        assert_eq!(opened.table_pagination(table), Ok(heading));
+        assert_eq!(opened.layout(PageRange(0..2)).unwrap(), before);
+        assert_eq!(opened.encode(format).unwrap(), before_bytes);
+        assert_eq!(open_document(&original).unwrap().layout(PageRange(0..2)).unwrap(), before);
+    }
+}
+
+fn two_page_empty_title_fixture() -> (Document, TablePagination) {
+    let (mut source, table) = sample();
+    let heading = TablePagination { page_break: TablePageBreak::Row, header_rows: 2, repeat_header: true };
+    source.set_table_pagination(table, TablePagination { page_break: TablePageBreak::Cell, ..heading }).unwrap();
+    source.set_table_page_break(table, TablePageBreak::Row).unwrap();
+    source.replace_cell_text(CellTextRange {
+        paragraph: CellParagraph { table, row: 1, column: 0, paragraph: 0 },
+        bytes: 0.."둘째제목".len(),
+    }, "").unwrap();
+    move_table_near_page_end(&mut source);
+    (source, heading)
+}
+
+fn two_page_fixture_owner(
+    opened: &Document, pages: &[rhwp_wrap::TableCellPage], heading: TablePagination,
+) -> TableAddress {
+    assert_eq!(pages.len(), 2);
+    assert_eq!((pages[0].index, pages[1].index), (0, 1));
+    let owner = &pages[0].cells.first().expect("first page table cell").owner;
+    let table = TableAddress { anchor: owner.anchor, control: owner.control };
+    assert_eq!(table.anchor.section, 0);
+    assert!(owner.ancestors.is_empty());
+    for page in pages {
+        assert!(!page.cells.is_empty());
+        assert!(page.cells.iter().all(|cell| &cell.owner == owner), "page {} table ownership", page.index);
+    }
+    assert_eq!(opened.tables_in_paragraph(table.anchor).unwrap(), [table]);
+    assert_eq!(opened.table_pagination(table), Ok(heading));
+    for (row, column, value) in [(0, 0, "첫제목"), (1, 0, ""), (1, 1, ""),
+        (2, 0, "처음데이터"), (11, 0, "마지막데이터")]
+    {
+        assert_eq!(opened.cell_paragraph_text(CellParagraph { table, row, column, paragraph: 0 }), Ok(value));
+    }
+    table
+}
+
+#[test]
+fn n007_two_page_title_projection_distinguishes_source_and_body_owners() {
+    let (source, heading) = two_page_empty_title_fixture();
+    for format in FORMATS {
+        let bytes = source.encode(format).unwrap();
+        let opened = open_document(&bytes).unwrap();
+        let pages = opened.project_table_cells(PageRange(0..2)).unwrap();
+        let table = two_page_fixture_owner(&opened, &pages, heading);
+        let mut body = std::collections::BTreeMap::new();
+        let mut title = [None; 2];
+        for page in &pages {
+            let mut seen = std::collections::BTreeSet::new();
+            for (index, cell) in page.cells.iter().enumerate() {
+                assert_eq!((cell.owner.anchor, cell.owner.control), (table.anchor, table.control));
+                assert!(cell.owner.ancestors.is_empty());
+                let (row, column) = (cell.rows.start, cell.columns.start);
+                assert_eq!((cell.rows.end, cell.columns.end), (row + 1, column + 1));
+                assert!(row < 12 && column < 2 && seen.insert((row, column)));
+                assert_eq!(cell.model_cell, (row * 2 + column) as usize);
+                let r = cell.bounds;
+                assert!([r.x, r.y, r.width, r.height].into_iter().all(f64::is_finite));
+                assert!(r.width > 0.0 && r.height > 0.0);
+                assert!(page.cells[..index].iter().all(|prior| {
+                    let s = prior.bounds;
+                    r.x.max(s.x) + 0.01 >= (r.x + r.width).min(s.x + s.width)
+                        || r.y.max(s.y) + 0.01 >= (r.y + r.height).min(s.y + s.height)
+                }), "{format:?} page {} overlapping cells", page.index);
+                if (row, column) == (0, 0) {
+                    assert_eq!(cell.repeated_title.is_some(), page.index == 1);
+                    assert_eq!(cell.text.is_empty(), page.index == 1);
+                    title[page.index as usize] = Some(cell.model_cell);
+                } else if row >= 2 {
+                    assert!(!cell.page_fragment && cell.repeated_title.is_none(), "{format:?} split body cell {row}/{column}");
+                    assert!(body.insert((row, column), (page.index, r.height)).is_none());
+                }
+            }
+            assert!(seen.contains(&(0, 0)));
+            println!("{format:?} page {} empty-title cells projected={}", page.index,
+                seen.iter().filter(|&&(row, _)| row == 1).count());
+        }
+        assert_eq!(title, [Some(0), Some(0)]);
+        let mut previous = 0;
+        for row in 2..12 {
+            let (page, height) = body[&(row, 0)];
+            let (other_page, other_height) = body[&(row, 1)];
+            assert_eq!(page, other_page);
+            assert!((height - other_height).abs() < 0.01 && page >= previous);
+            previous = page;
+        }
+        assert_eq!((body[&(2, 0)].0, previous), (0, 1));
     }
 }

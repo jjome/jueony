@@ -21,3 +21,12 @@ N007 전체 상태는 **부분 완료**다. 아래의 좁은 네이티브 승인
 정규 엔진 259의 격리 Windows 실행에서 1849의 HWPX 5×2 표 검증을 통과했다. 제목 3행 중 빈 세 번째 제목행을 승인 삭제하고, 제목 2행과 본문 2행의 내용·역할 및 원래 높이 2600·2700·2900·3000을 확인했다. 편집본을 같은 HWPX 형식으로 다시 열어 확인했으며 단일 Undo/Redo와 원본 파일 바이트 보존도 통과했다. 첫 본문행과 내용이 든 세 번째 제목행은 합성 로컬 전송 전에 차단됐고, 승인 거절은 작업과 Undo를 생성하지 않았다.
 
 동결 소스 `8f53ecb5bc883e4d421c741b3fde2652ddf7048f`, 검증 실행 파일 SHA-256 `d4c2512dd776886ca4ef8f683b39346075537007f5dd9f244802abe233f69fb3`, 부모·자식 각 1건과 종료 코드 0을 기록했다. 이 구성의 HWP 실창과 다쪽·복합 병합 표는 후속 범위다. 원시 로그는 로컬 `build/nr26/preserved-batch116-n007`에 보관한다.
+
+## 120차 두 쪽 표의 원본과 반복 투영
+
+정규 259 래퍼와 동결 `f2cfdaa6af6f0cc61187d4a2bf160cf28574ba9b`의 Windows `table_pagination`에서 두 표적이 각각 1건, 종료 0이었다. HWP·HWPX 두 쪽의 모든 직속 셀에서 같은 표 소유자를 찾아 [119차의 이전 문단 주소 문제](nr-26-batch119-independent.md#n007-두-쪽-제목-행-거절)를 교정했다.
+
+- `n007_two_page_last_empty_title_rejects_without_changing_either_fragment`는 빈 둘째 제목행 삭제가 거절되고 두 쪽 레이아웃, 반복 설정 및 저장 바이트가 유지되는지 확인했다.
+- `n007_two_page_title_projection_distinguishes_source_and_body_owners`는 첫 제목의 두 쪽 표시가 같은 논리 셀을 가리키는지 확인했다. 두 열에서 본문 행의 높이와 쪽이 일치했고 중복·누락·분할·겹침이 없었다. 내용 없는 마지막 제목행의 표시 개수는 기록만 했으므로 그 반복 역할과 실제 삭제는 별도 후속 범위다.
+
+원시 `build/nr26/preserved-batch120-n007-table`, 봉인 EXE SHA-256 `d72ae22bff93142ecc1f5af3a82b325ace5f837026ead63c1665792641ee72aa`.

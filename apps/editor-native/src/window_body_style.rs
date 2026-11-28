@@ -2068,6 +2068,117 @@ mod tests {
     }
 
     #[test]
+    fn n012_reopened_character_style_menu_uses_repointed_shape_in_both_formats() {
+        use crate::profile_directory::MACRO_TEST_PROFILE;
+        use jueony_editor_native::{CharacterFormat, CharacterStyleSelection, FontWeight, FormatBodyText};
+
+        on_test_desktop("N012RepointedCharacterStyle", |_| {
+            const NAME: &str = "쪽 번호";
+            let scratch = tempfile::tempdir().unwrap();
+            MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+            super::STYLE_TEST_ANCHOR.set(Some(super::POINT { x: 64, y: 64 }));
+            let window = Window::create().unwrap();
+            let (state, hwnd) = (&window.state, window.hwnd);
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+            window.draw_initial_frame().unwrap();
+
+            let mut editor = jueony_editor_native::open();
+            let body = Paragraph { section: 0, index: 0 };
+            let at = |byte| TextPosition { paragraph: body, byte };
+            let blank = editor.create_document().unwrap();
+            let text = editor.paste_body(blank, at(0), at(0), "앞한🙂끝\n이웃").unwrap().version;
+            let marked = editor.set_body_underline(text, TextRange { paragraph: body, bytes: 0..13 }, true).unwrap();
+            let source = editor.set_body_character_format(FormatBodyText {
+                version: marked, range: TextRange { paragraph: body, bytes: 0..3 },
+                format: CharacterFormat { weight: Some(FontWeight::Bold), slant: None },
+            }).unwrap();
+            let declarations = editor.character_style_declarations(source).unwrap();
+            let (id, name) = &declarations[0];
+            assert_eq!(name, NAME);
+            let (old_shape, original_catalog, original_runs) = shape_snapshot(&editor, source, *id, NAME);
+            let new_shape = original_runs[0][0].1;
+            assert_ne!(old_shape, new_shape);
+            assert!(original_runs[0][1..3].iter().all(|&(_, shape)| shape != new_shape));
+            let repointed = rewrite_style_header(&editor.encode_document(source, DocumentFormat::Hwpx).unwrap(), |mut header| {
+                let xml = roxmltree::Document::parse(&header).unwrap();
+                let id = id.to_string();
+                let reference = xml.descendants().find(|node| node.has_tag_name("style")
+                    && node.attribute("type") == Some("CHAR") && node.attribute("id") == Some(id.as_str()))
+                    .unwrap().attribute_node("charPrIDRef").unwrap();
+                assert_eq!(reference.value().parse::<u16>().unwrap(), old_shape);
+                let range = reference.range_value();
+                header.replace_range(range, &new_shape.to_string());
+                header
+            });
+            let repointed = editor.open_document(&repointed).unwrap();
+            let (shape, catalog, runs) = shape_snapshot(&editor, repointed, *id, NAME);
+            assert_eq!(shape, new_shape);
+            assert_eq!(&catalog[1..], &original_catalog[1..]);
+            assert_eq!(runs, original_runs);
+            let mut expected = original_runs.clone();
+            for (_, shape) in &mut expected[0][1..3] {
+                *shape = new_shape;
+            }
+
+            let revision = || state.preview.borrow().document_version();
+            let select = || {
+                for _ in 0..3 { shortcut(state, hwnd, VK_RIGHT.0, false, false); }
+                for _ in 0..2 { shortcut(state, hwnd, VK_LEFT.0, false, true); }
+                assert_eq!(state.preview.borrow().capture_character_style_selection().unwrap().0,
+                    CharacterStyleSelection::Body { anchor: at(10), caret: at(3) });
+            };
+            for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+                let path = scratch.path().join(format!("source.{ext}"));
+                let old_bytes = editor.encode_document(source, format).unwrap();
+                let new_bytes = editor.encode_document(repointed, format).unwrap();
+                assert_ne!(old_bytes, new_bytes);
+                let old_document = editor.open_document(&old_bytes).unwrap();
+                let (shape, _, runs) = shape_snapshot(&editor, old_document, *id, NAME);
+                assert_eq!((shape, runs), (old_shape, original_runs.clone()));
+                std::fs::write(&path, &old_bytes).unwrap();
+                state.open_document_path(hwnd, path.clone());
+                select();
+                let before = revision();
+                CHARACTER_FILE_REPLACEMENT.replace(Some((path.clone(), new_bytes.clone())));
+                operate_popup_with(hwnd, MenuCommand::CharacterStyle, Some(b'1'), Some(replace_character_style_file));
+                assert!(CHARACTER_FILE_REPLACEMENT.take().is_none());
+                assert_eq!(revision(), before);
+                assert!(state.preview.borrow().notice().unwrap().contains("대상이 변경"));
+                assert_eq!(std::fs::read(&path).unwrap(), new_bytes);
+
+                let actual = editor.open_document(&new_bytes).unwrap();
+                assert_eq!(editor.character_style_declarations(actual).unwrap(), declarations);
+                let (shape, resources, unchanged) = shape_snapshot(&editor, actual, *id, NAME);
+                assert_eq!((shape, unchanged), (new_shape, original_runs.clone()));
+                let para_style = editor.paragraph_style(actual, body).unwrap();
+                state.open_document_path(hwnd, path.clone());
+                select();
+                let reopened = revision();
+                operate_popup(hwnd, MenuCommand::CharacterStyle, Some(b'1'));
+                assert_eq!(revision().revision, reopened.revision + 1);
+                assert_eq!(std::fs::read(&path).unwrap(), new_bytes);
+                for (undo, wanted) in [(false, &expected), (true, &original_runs)] {
+                    if undo { send_command(hwnd, MenuCommand::Undo); }
+                    send_command(hwnd, MenuCommand::Save);
+                    let mut saved = jueony_editor_native::open();
+                    let readback = saved.open_file(path.clone()).unwrap();
+                    assert_eq!(saved.character_style_declarations(readback).unwrap(), declarations);
+                    assert_eq!(saved.paragraph_style(readback, body), Ok(para_style));
+                    let (shape, catalog, ranges) = shape_snapshot(&saved, readback, *id, NAME);
+                    assert_eq!(shape, new_shape);
+                    assert_eq!(catalog, resources);
+                    assert_eq!(&ranges, wanted);
+                }
+                let undone = revision();
+                send_command(hwnd, MenuCommand::Undo);
+                assert_eq!(revision(), undone);
+                assert_eq!(std::fs::read(path.with_extension("displaced")).unwrap(), old_bytes);
+            }
+            MACRO_TEST_PROFILE.set(None);
+        });
+    }
+
+    #[test]
     fn n012_native_body_character_style_keeps_exact_stored_shape_and_undo() {
         use crate::file_dialog::modal_test::FORM_SAVE_REQUEST;
         use jueony_editor_native::{CharacterStyleSelection, DocumentError};

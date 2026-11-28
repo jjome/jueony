@@ -15,3 +15,16 @@ PNG나 중첩 그룹, 회전·반전, 실제 자식 재정렬과 개별 런의 �
 `window::window_tabs_test::n014_group_text_hit_keeps_direct_rectangle_edit_closed_in_both_formats`는 부모·자식 각각 실제 1건, 종료 0이었다. 시험 후보 `1fd1ab4cb91e97bc9164e7d73d9e43d74702d396`에서 앱 시험 파일을 대조했다. 봉인 EXE SHA-256 `baa1f5ed26201bd211cd9cd82813c0f0cf9738491ee1ceb9c1c88626a94600c1`, `actual/results.json` SHA-256 `91514ef4637f3494f7c1bc0048ceea13ce7e6840a04bfadf9c55792b57e95907`, 최종 영수증 SHA-256 `e9466b1e4822e11045db1db33be404ed2451f4f955b3e093449cb8e9bf645310`. 원시는 격리 `build/nr26/batch127-app-retry/app`이다.
 
 이번 앱 검증은 기존 직속 글상자 편집과 TSF 경계를 다룬다. 그룹 자식의 읽기 전용 선택과 실제 자식 순서에 대한 양성은 후속 범위다.
+
+## 130차 저장된 그룹 자식 순서와 가시 범위
+
+정규 260 `ed7cf5317d29dd09`의 폐기 사본에 121차 엔진·래퍼 소유 패치와 저장 자식 순서 시험을 적용했다. 세 패치의 원시 SHA-256은 순서대로 `e2ee2e1cbc1075c42abd68e615eafa367481482fd011638e6c8a925b2378b24c`, `2c46211b264919ecf8e268a1852b5da48e779ee6ed5904cce08cab7046473cfc`, `f91ed3ac8b34d2489136f674ac5cb9f27aadee42fc16d0a72e8451d5a3100122`다.
+
+| 래퍼 표적 | 확인 결과 |
+| --- | --- |
+| `n014_group_run_ranges_follow_saved_child_order_hwp` | 저장·재열기 뒤 표지가 실제 두 자식 순서를 따랐다. 같은 문구의 직속 사각형과 그룹 자식 소유를 구분했다. |
+| `n014_group_run_ranges_follow_saved_child_order_hwpx` | 별도 HWPX에서 동일한 소유와 순서 조건을 검증했다. |
+
+두 형식에서 가시 런의 UTF-16 범위와 페이지·문서·사각형 클립, 런 사이 및 독립 사각형과의 비겹침을 확인했다. 각각 실제 1건, 종료 0이었다. 앱에서 그룹 자식을 읽기 전용으로 선택하는 양성 경로는 이어서 구현한다.
+
+봉인 EXE SHA-256 `2f6b5dc77e6327ded8c7ec0386d81aa33dd045a4a5da749e2ad94c139260ba54`, `actual/results.json` SHA-256 `6e031b5c437b1e5cbb3eaafa834be06b824eaa65f01dd093be626300be05514b`. 원시 `build/nr26/batch130-runtime/n014`.

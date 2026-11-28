@@ -20,3 +20,11 @@
 `n038_cell_side_alignment_records_exact_before_and_target_in_both_formats`와 `n038_cell_center_recording_replays_only_the_reviewed_cell_in_both_formats`는 각각 실제 1건, 종료 0이었다. 첫 앱 빌드는 공통 ModelJob의 합성 시험 가져오기와 가시성 컴파일 오류에서 중단됐다. 격리 Win32 업무 기록 창의 좌우·가운데 대조와 제품 반영은 후속이다. [합성 시험 빌드 교정](nr-21-r12-modeljob-cancel-wire.md#143차-합성-시험-빌드-교정)
 
 후보 패치 SHA-256 `49b2f8cd69eaa6a296f690e78e128c0b663146aec0585793e193e257c9044fcd`, 봉인 EXE SHA-256 `4731afc83e8d7fea8266c63f3c7fdd32d41847f93799ea3e6bfceb70e8025563`, 라이브러리 결과 `d376a1644f3bf46efb0be59db169a46d490be1073bebac50cfc4468697347b58`. 원시 `build/nr26/preserved-batch143-n038-library`.
+
+## 149차 실제 목록 선택과 격리 데스크톱 종료
+
+144차 좌우 정렬의 Windows 드라이버는 가운데 버튼에서만 목록의 항목을 선택했다. 좌우 버튼에도 같은 절차를 추가해 정규 263에서 두 표적을 다시 실행했다. 가운데 정렬은 실제 1건, 종료 0이었다. 좌우 정렬은 실제 1건을 실행하고 공용 `CloseDesktop` 단언에서 종료 101이었다. 같은 봉인 EXE를 별도 프로필과 프로세스로 다시 실행했을 때도 같은 결과를 얻었다.
+
+공용 하니스는 데스크톱 닫기 결과를 먼저 단언하므로 내부 검수 결과를 확정할 수 없다. 닫기 검사를 유지한 채 방향, Win32 오류, 남은 스레드와 앞선 시험 단언을 기록하는 다음 실행을 준비했다.
+
+봉인 EXE SHA-256 `9a1abd3f58eaead4e97ce072239cf882228bc0f3b95418a68817333e940f5cb2`, 원시 `build/nr26/preserved-batch149-n038/actual/results.json` SHA-256 `e97cc190d214ea631b5c8ae294a7934375f281636fc24984fe9e5a92eb885328`, 재실행 `build/nr26/n038-b149-fresh/during-b152/results.json` SHA-256 `f53d2db0cd4d88553b1c9d0b7024f85b36e9d7e47b20ef9b848f9a650c62c63d`.

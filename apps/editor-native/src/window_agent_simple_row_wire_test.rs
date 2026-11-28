@@ -129,6 +129,17 @@ fn run_row_menu_case(repeated_format: Option<DocumentFormat>, deleting: bool, ve
 }
 
 fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deleting: bool, vertical: bool, first_title: bool, at_end_of_titles: bool) {
+    run_row_menu_case_with_title_fixture(repeated_format, deleting, vertical, first_title, at_end_of_titles, false);
+}
+
+#[test]
+fn native_openai_n007_delete_third_title_xml() {
+    window_tabs_test::on_worker_desktop("native_openai_n007_delete_third_title_xml", || {
+        run_row_menu_case_with_title_fixture(Some(DocumentFormat::Hwpx), true, false, false, true, true);
+    });
+}
+
+fn run_row_menu_case_with_title_fixture(repeated_format: Option<DocumentFormat>, deleting: bool, vertical: bool, first_title: bool, at_end_of_titles: bool, three_titles: bool) {
     let last_title = at_end_of_titles && deleting;
     let append_title = at_end_of_titles && !deleting;
     let repeated = repeated_format.is_some();
@@ -310,13 +321,24 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
         cases.push(("apply-heading-span", format, ext));
         cases.push(("apply-two-heading-spans", format, ext));
     }
+    if three_titles {
+        cases = ["first-body", "occupied", "decline", "apply"].into_iter()
+            .map(|case| (case, DocumentFormat::Hwpx, "hwpx")).collect();
+    }
     for (case, format, ext) in cases {
         let two_spans = case == "apply-two-heading-spans";
         let expanded = case == "apply-expanded" || two_spans;
         let heading_span = case == "apply-heading-span" || two_spans;
-        let selected_row = if expanded { 3 } else { selected_row };
+        let selected_row = if three_titles { 2 } else if expanded { 3 } else { selected_row };
         let grid_protected = matches!(case, "protected-cell" | "locked-table");
-        let original = if two_spans {
+        let original = if three_titles {
+            let empty_rows: &[u16] = match case {
+                "first-body" => &[2, 3],
+                "occupied" => &[],
+                _ => &[2],
+            };
+            expanded_title_fixture_with_blank(&mut editor, format, heading, 2, empty_rows)
+        } else if two_spans {
             let flat = expanded_title_fixture(&mut editor, DocumentFormat::Hwpx, heading, 2);
             let source = editor.open_document(&flat).unwrap();
             earlier_heading_span_fixture(&mut editor, source, format, 2)
@@ -404,7 +426,8 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
         assert!(state.create_document_tab(owner, Some(path.clone())));
         if vertical && !reverse && case == "later-body" { continue; }
         let row = match case { "wrong-boundary" if vertical || last_title => 0, "wrong-boundary" => 1,
-            "first-body" => 2, "later-body" if reverse => 2, "later-body" => 3, _ => selected_row };
+            "first-body" if three_titles => 3, "first-body" => 2,
+            "later-body" if reverse => 2, "later-body" => 3, _ => selected_row };
         window_tabs_test::click_table_cell(&window, row, u16::from(vertical || grid_protected), false);
         let invoke = || menu(owner, command);
         let stamp = || state.preview.borrow().page_with_version().unwrap().0;
@@ -421,7 +444,20 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
                 assert!(matches!(state.preview.borrow().prepare_agent_simple_row(state.active_document_tab(), crate::agent_review::agent_simple_row::RowInsertion::BelowSelection),
                     Err(crate::agent_review::AgentEditError::ProtectedRange)));
             }
-            invoke();
+            if three_titles {
+                let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                listener.set_nonblocking(true).unwrap();
+                let port = listener.local_addr().unwrap().port();
+                OPENAI_WIRE.set(Some(port));
+                set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
+                invoke();
+                set_institutional_policy_fixture(None);
+                assert_eq!(OPENAI_WIRE.take(), Some(port), "{case}: transport was consumed");
+                assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+                assert!(!state.model_session.has_review());
+            } else {
+                invoke();
+            }
             assert!(!state.model_session.has_request());
             menu(owner, MenuCommand::Undo);
             assert_eq!(stamp(), before);
@@ -543,6 +579,7 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
             let wire = sent.to_string();
             assert!(!wire.contains(&name) && !wire.contains("제목 둘") && !wire.contains("본문 첫 행")
                 && !wire.contains("한😀") && !wire.contains("2600"));
+            if three_titles { assert!(!wire.contains("검수") && !wire.contains("2800")); }
         }
         assert_eq!(sent["tools"].as_array().unwrap().len(), 1);
         assert_eq!(sent["tool_choice"], json!({"type":"function","name":tool}));
@@ -613,6 +650,9 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
                 if expanded { "마지막 제목과 첫 본문 사이에 빈 제목 행 삽입 · 2900 HWPUNIT · 반복 제목 4행" }
                 else if append_title { "마지막 제목과 첫 본문 사이에 빈 제목 행 삽입 · 2800 HWPUNIT · 반복 제목 3행" }
                 else { "맨 위에 빈 제목 행 삽입 · 2600 HWPUNIT · 반복 제목 3행" }
+            } else if three_titles {
+                assert!(old.contains("마지막 제목 행: 빈 셀 · 반복 제목 3행"));
+                "마지막 빈 제목 행 삭제 · 앞 제목 행 유지 · 반복 제목 2행"
             } else if last_title {
                 assert!(old.contains("마지막 제목 행: 빈 셀 · 반복 제목 2행"));
                 "마지막 빈 제목 행 삭제 · 앞 제목 행 유지 · 반복 제목 1행"
@@ -631,7 +671,56 @@ fn run_row_menu_case_with_title(repeated_format: Option<DocumentFormat>, deletin
                 displayed_heights = Some((old, proposed));
             }
         }
-        if matches!(case, "apply" | "apply-expanded" | "apply-heading-span" | "apply-two-heading-spans") && (first_title || at_end_of_titles) {
+        if three_titles && case == "apply" {
+            use jueony_editor_native::CellParagraph;
+            let initial = editor.open_document(&original).unwrap();
+            let table = editor.tables(initial, fixture::BODY).unwrap()[0];
+            let baseline = editor.page_layout(initial, 0..1).unwrap();
+            let addresses = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+            let heights = |page: &jueony_editor_native::DocumentPage| {
+                page.table_cells.iter().filter(|cell| cell.column == 0)
+                    .map(|cell| (cell.bounds.height * 75.0).round() as u32).collect::<Vec<_>>()
+            };
+            assert_eq!(baseline.total_pages, 1);
+            assert_eq!(baseline.pages[0].table_cells.len(), 10);
+            assert_eq!(heights(&baseline.pages[0]), [2600, 2700, 2800, 2900, 3000]);
+            assert_eq!(editor.table_pagination(initial, table), Ok(TablePagination { header_rows: 3, ..heading }));
+            for column in 0..2 { assert_eq!(editor.cell_paragraph(initial, addresses(2, column)), Ok("")); }
+            assert_eq!(stamp().revision, before.revision + 1);
+            let output = scratch.path().join("three-title-deleted.hwpx");
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let saved = editor.open_file(output).unwrap();
+            let layout = editor.page_layout(saved, 0..1).unwrap();
+            assert_eq!(layout.total_pages, 1);
+            assert_eq!(editor.table_pagination(saved, table), Ok(heading));
+            assert_eq!(layout.pages[0].table_cells.len(), 8);
+            assert_eq!(heights(&layout.pages[0]), [2600, 2700, 2900, 3000]);
+            for (row, old_row) in [0, 1, 3, 4].into_iter().enumerate() {
+                for column in 0..2 {
+                    let label = format!("검수{old_row}{column}");
+                    assert_eq!(editor.cell_paragraph(initial, addresses(old_row, column)), Ok(label.as_str()));
+                    assert_eq!(editor.cell_paragraph(saved, addresses(row as u16, column)), Ok(label.as_str()));
+                }
+            }
+            assert_eq!(state.preview.borrow().page().unwrap(), &layout.pages[0]);
+            menu(owner, MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().page().unwrap(), &baseline.pages[0]);
+            let undone = stamp();
+            menu(owner, MenuCommand::Undo);
+            assert_eq!(stamp(), undone);
+            menu(owner, MenuCommand::Redo);
+            assert_eq!(stamp().revision, undone.revision + 1);
+            assert_eq!(state.preview.borrow().page().unwrap(), &layout.pages[0]);
+            let redone = stamp();
+            menu(owner, MenuCommand::Redo);
+            assert_eq!(stamp(), redone);
+            let output = scratch.path().join("three-title-redone.hwpx");
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let saved_again = editor.open_file(output).unwrap();
+            assert_eq!(editor.page_layout(saved_again, 0..1).unwrap(), layout);
+            assert_eq!(editor.table_pagination(saved_again, table), Ok(heading));
+            assert_eq!(std::fs::read(&path).unwrap(), original);
+        } else if matches!(case, "apply" | "apply-expanded" | "apply-heading-span" | "apply-two-heading-spans") && (first_title || at_end_of_titles) {
             assert_eq!(stamp().revision, before.revision + 1);
             let initial = editor.open_document(&original).unwrap();
             let baseline = editor.page_layout(initial, 0..1).unwrap();
@@ -910,6 +999,16 @@ fn expanded_title_fixture(
     heading: jueony_editor_native::TablePagination,
     columns: u16,
 ) -> Vec<u8> {
+    expanded_title_fixture_with_blank(editor, format, heading, columns, &[])
+}
+
+fn expanded_title_fixture_with_blank(
+    editor: &mut jueony_editor_native::Jueony,
+    format: DocumentFormat,
+    heading: jueony_editor_native::TablePagination,
+    columns: u16,
+    blank_rows: &[u16],
+) -> Vec<u8> {
     use jueony_editor_native::{CellParagraph, CellTextRange, PageLength, Paragraph, ReplaceCellText, TextPosition};
     let blank = editor.create_document().unwrap();
     let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
@@ -920,6 +1019,7 @@ fn expanded_title_fixture(
         let cell = CellParagraph { table: created.table, row, column: 0, paragraph: 0 };
         let (width, _) = editor.table_cell_size(version, cell).unwrap();
         version = editor.set_table_cell_size(version, cell, (width, PageLength(height))).unwrap();
+        if blank_rows.contains(&row) { continue; }
         for column in 0..columns {
             version = editor.replace_cell_text(ReplaceCellText {
                 version,

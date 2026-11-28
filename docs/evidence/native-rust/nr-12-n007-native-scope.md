@@ -15,3 +15,9 @@ N007 전체 상태는 **부분 완료**다. 아래의 좁은 네이티브 승인
 #17의 `24c6db6423f629e1395b7d0fa7eb2819cc0dea65` 격리 Win32 로그에서 1849 삭제 및 1850 삽입의 `binary`/ `xml` 네 종료 코드가 모두 0이었다. 실행 디렉터리는 `C:/Users/jjome/.codex/worktrees/jueony-nr26-g019-n022/jueony/build/nr26/24c6db642/approved-hwnd`다.
 
 소형 검수에서는 기존 `table-rows-unit.exe`의 `trailing_title_delete_keeps_distinct_heights_and_rejects_protection`을 폐기 프로필에서 재실행했다. HWP·HWPX에서 서로 다른 높이의 제목 3행 중 빈 마지막 행을 제거한 양성, 대상 또는 생존 셀이 보호된 거절 대조를 통과했다. 원시 로그는 이 작업트리 `build/n007-1850/wrapper-three-title-boundary.log`에 있다. 이 점검에서 새 링크는 실행하지 않았다.
+
+## 116차 HWPX 제목 3행의 마지막 제목행 삭제
+
+정규 엔진 259의 격리 Windows 실행에서 1849의 HWPX 5×2 표 검증을 통과했다. 제목 3행 중 빈 세 번째 제목행을 승인 삭제하고, 제목 2행과 본문 2행의 내용·역할 및 원래 높이 2600·2700·2900·3000을 확인했다. 편집본을 같은 HWPX 형식으로 다시 열어 확인했으며 단일 Undo/Redo와 원본 파일 바이트 보존도 통과했다. 첫 본문행과 내용이 든 세 번째 제목행은 합성 로컬 전송 전에 차단됐고, 승인 거절은 작업과 Undo를 생성하지 않았다.
+
+동결 소스 `8f53ecb5bc883e4d421c741b3fde2652ddf7048f`, 검증 실행 파일 SHA-256 `d4c2512dd776886ca4ef8f683b39346075537007f5dd9f244802abe233f69fb3`, 부모·자식 각 1건과 종료 코드 0을 기록했다. 이 구성의 HWP 실창과 다쪽·복합 병합 표는 후속 범위다. 원시 로그는 로컬 `build/nr26/preserved-batch116-n007`에 보관한다.

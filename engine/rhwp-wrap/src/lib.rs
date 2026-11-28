@@ -1643,6 +1643,14 @@ impl Document {
         self.inner.two_paragraph_footnote_view(page, address)
     }
 
+    /// Read exactly three plain paragraphs of the sole rendered root footnote.
+    /// The two CRLF separators are part of the read-only view text.
+    pub fn three_paragraph_footnote_view(
+        &self, page: u32, address: BodyNoteAddress,
+    ) -> Result<String, BodyNoteError> {
+        self.inner.three_paragraph_footnote_view(page, address)
+    }
+
     pub fn body_note_view_text(&self, address: BodyNoteAddress) -> Result<&str, BodyNoteError> {
         self.inner.body_note_view_text(address)
     }

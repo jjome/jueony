@@ -1,6 +1,6 @@
 use ::rhwp::model::control::{AutoNumberType, Control};
 
-use super::{TWO_PARAGRAPH_FOOTNOTE_MAX_UTF16, direct_footnote_on_page, rendered_root_footnote_paragraphs, supports_body_caret};
+use super::{FOOTNOTE_VIEW_MAX_UTF16, direct_footnote_on_page, rendered_root_footnote_paragraphs, supports_body_caret, three_paragraph_paint_matches_model};
 use super::super::header_footer_view::plain_style;
 use crate::{
     BodyNoteAddress, BodyNoteError, BodyNoteKind, BodyParagraph, Document, DocumentFormat, NewDocument, PageRange,
@@ -104,7 +104,7 @@ fn g099_two_paragraph_footnote_rejects_extra_opaque_oversized_and_combined_host(
                     note.paragraphs[1].raw_header_extra[10] = 1;
                 }
                 2 => {
-                    note.paragraphs[1].insert_text_at(0, &"x".repeat(TWO_PARAGRAPH_FOOTNOTE_MAX_UTF16));
+                    note.paragraphs[1].insert_text_at(0, &"x".repeat(FOOTNOTE_VIEW_MAX_UTF16));
                 }
                 _ => unreachable!(),
             }
@@ -116,7 +116,7 @@ fn g099_two_paragraph_footnote_rejects_extra_opaque_oversized_and_combined_host(
                 0 => assert_eq!(note.paragraphs.len(), 3),
                 1 => assert!(plain_style(&note.paragraphs[1], &model.doc_info).is_none()),
                 2 => {
-                    assert!(note.paragraphs[1].text.encode_utf16().count() > TWO_PARAGRAPH_FOOTNOTE_MAX_UTF16);
+                    assert!(note.paragraphs[1].text.encode_utf16().count() > FOOTNOTE_VIEW_MAX_UTF16);
                     assert!(plain_style(&note.paragraphs[1], &model.doc_info).is_some());
                 }
                 _ => unreachable!(),
@@ -163,4 +163,116 @@ fn export_windows_fixtures(format: DocumentFormat, two: &[u8]) {
         file.write_all(bytes).unwrap();
         file.sync_all().unwrap();
     }
+}
+
+#[test]
+#[ignore = "requires the sealed three-paragraph HWP fixture from B132"]
+fn g099_sealed_three_paragraph_root_footnote_hwp() {
+    exercise_sealed_three_paragraph_note(
+        DocumentFormat::Hwp,
+        "root-three-paragraph-note.hwp",
+        "28ed2cfebb643492a7cf551018262d95faf2d879557677b475ed6f71674edfec",
+    );
+}
+
+#[test]
+#[ignore = "requires the sealed three-paragraph HWPX fixture from B132"]
+fn g099_sealed_three_paragraph_root_footnote_hwpx() {
+    exercise_sealed_three_paragraph_note(
+        DocumentFormat::Hwpx,
+        "root-three-paragraph-note.hwpx",
+        "a0277f516995c75ec9df3feeeec5f97dadeef3dace048cf75f079a839089f5e9",
+    );
+}
+
+fn exercise_sealed_three_paragraph_note(format: DocumentFormat, name: &str, digest: &str) {
+    use sha2::{Digest, Sha256};
+
+    let fixtures = std::path::PathBuf::from(
+        std::env::var_os("JUEONY_G099_THREE_PARAGRAPH_FOOTNOTE_FIXTURES")
+            .expect("disposable B132 fixture directory"),
+    );
+    assert!(fixtures.is_absolute());
+    let path = fixtures.join(name);
+    let input = std::fs::read(&path).unwrap();
+    let sha256 = Sha256::digest(&input).iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    assert_eq!(sha256, digest);
+    let document = open_document(&input).unwrap();
+    let before = document.encode(format).unwrap();
+    let layout = document.inner.layout(PageRange(0..1)).unwrap();
+    let addresses = document.body_notes(BODY).unwrap();
+    let [first, second, third] = addresses.as_slice() else { panic!("three saved root note paragraphs") };
+    for (index, address) in addresses.iter().enumerate() {
+        assert_eq!(*address, BodyNoteAddress { paragraph: index, ..*first });
+    }
+    let expected = [NOTE_FIRST, SECOND, "지원 범위 밖"];
+    assert_eq!([*first, *second, *third].map(|address| document.body_note_text(address).unwrap()), expected);
+    assert_eq!(document.two_paragraph_footnote_view(0, *first), Err(BodyNoteError::UnsupportedContent));
+    assert!(document.body_note_view_text(*first).is_err());
+
+    let text = document.three_paragraph_footnote_view(0, *first).expect("exact source-to-render scalar coverage");
+    assert_eq!(text, "  가🙂다\r\n라😀끝\r\n지원 범위 밖");
+    let mut split = text.split("\r\n");
+    let source = [split.next().unwrap(), split.next().unwrap(), split.next().unwrap()];
+    assert!(split.next().is_none());
+    assert_eq!(source, expected);
+    let tree = document.inner.core.build_page_render_tree(0).unwrap();
+
+    // Equal scalar counts are insufficient evidence. Keep the original paint
+    // tree while changing one model scalar without changing UTF-8/UTF-16 length.
+    let wrong = [source[0], source[1], "주원 범위 밖"];
+    assert_eq!(wrong[2].len(), source[2].len());
+    assert!(three_paragraph_paint_matches_model(&tree.root, source, "1)"));
+    assert!(!three_paragraph_paint_matches_model(&tree.root, wrong, "1)"));
+
+    let logical_point = |units: usize| {
+        let mut start = 0;
+        for (index, text) in source.into_iter().enumerate() {
+            let mut offset = start;
+            for (byte, scalar) in text.char_indices() {
+                if offset == units {
+                    return Some((index, byte));
+                }
+                offset += scalar.len_utf16();
+            }
+            if offset == units {
+                return Some((index, text.len()));
+            }
+            start = offset + 2;
+        }
+        None
+    };
+    assert_eq!((logical_point(16), logical_point(3)), (Some((2, "지원".len())), Some((0, "  가".len()))));
+    assert_eq!((logical_point(6), logical_point(8)), (Some((0, NOTE_FIRST.len())), Some((1, 0))));
+    assert_eq!((logical_point(12), logical_point(14)), (Some((1, SECOND.len())), Some((2, 0))));
+    for invalid in [4, 7, 10, 13, 22, usize::MAX] {
+        assert_eq!(logical_point(invalid), None);
+    }
+    let unsupported = Err(BodyNoteError::UnsupportedContent);
+    assert_eq!(document.three_paragraph_footnote_view(1, *first), unsupported);
+    assert_eq!(document.three_paragraph_footnote_view(0, *second), unsupported);
+    assert_eq!(document.three_paragraph_footnote_view(0, BodyNoteAddress { kind: BodyNoteKind::Endnote, ..*first }), unsupported);
+    assert_eq!(document.three_paragraph_footnote_view(0, BodyNoteAddress { control: usize::MAX, ..*first }), Err(BodyNoteError::NoteNotFound));
+
+    for update in [0, 1, 2] {
+        let mut disposable = open_document(&input).unwrap();
+        let host = &mut disposable.inner.core.document_mut().sections[0].paragraphs[0];
+        let Control::Footnote(note) = &mut host.controls[first.control] else { panic!("disposable root note") };
+        match update {
+            0 => note.paragraphs.push(note.paragraphs[2].clone()),
+            1 => {
+                note.paragraphs[2].raw_header_extra.resize(12, 0);
+                note.paragraphs[2].raw_header_extra[10] = 1;
+            }
+            2 => {
+                note.paragraphs[2].insert_text_at(0, &"x".repeat(FOOTNOTE_VIEW_MAX_UTF16));
+            }
+            _ => unreachable!(),
+        }
+        assert_eq!(direct_footnote_on_page(&disposable.inner.core, 0), Ok(*first));
+        assert_eq!(disposable.three_paragraph_footnote_view(0, *first), unsupported);
+    }
+    assert_eq!(document.inner.layout(PageRange(0..1)).unwrap(), layout);
+    assert_eq!(document.encode(format).unwrap(), before);
+    assert_eq!(std::fs::read(path).unwrap(), input);
 }

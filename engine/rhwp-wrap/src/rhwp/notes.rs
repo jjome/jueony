@@ -272,7 +272,7 @@ impl EngineDocument {
             || note.list_header_property != 0 || direct_footnote_on_page(&self.core, page).ok() != Some(address)
             || !matches!(first.controls.as_slice(), [Control::AutoNumber(number)] if number.number_type == AutoNumberType::Footnote)
             || first.control_text_positions() != [0] || !second.controls.is_empty()
-            || first.text.encode_utf16().count() + 2 + second.text.encode_utf16().count() > TWO_PARAGRAPH_FOOTNOTE_MAX_UTF16
+            || first.text.encode_utf16().count() + 2 + second.text.encode_utf16().count() > FOOTNOTE_VIEW_MAX_UTF16
             || plain_style(first, &model.doc_info).is_none() || plain_style(second, &model.doc_info).is_none()
         {
             return Err(unsupported);
@@ -284,6 +284,48 @@ impl EngineDocument {
             return Err(unsupported);
         }
         Ok(Some(format!("{}\r\n{}", first.text, second.text)))
+    }
+
+    pub(crate) fn three_paragraph_footnote_view(
+        &self, page: u32, address: BodyNoteAddress,
+    ) -> Result<String, BodyNoteError> {
+        let unsupported = BodyNoteError::UnsupportedContent;
+        if address.kind != BodyNoteKind::Footnote || address.paragraph != 0 {
+            return Err(unsupported);
+        }
+        let host = body(&self.core, address.anchor)?;
+        let Some(Control::Footnote(note)) = host.controls.get(address.control) else {
+            return Err(BodyNoteError::NoteNotFound);
+        };
+        let [first, second, third] = note.paragraphs.as_slice() else { return Err(unsupported) };
+        let [Control::AutoNumber(marker)] = first.controls.as_slice() else { return Err(unsupported) };
+        let model = self.core.document();
+        let paragraphs = [first, second, third];
+        let source = paragraphs.map(|paragraph| paragraph.text.as_str());
+        let max_text_units = FOOTNOTE_VIEW_MAX_UTF16 - 4; // Two CRLF separators.
+        if model.header.encrypted || model.header.distribution || model.provenance.hwp3_lineage
+            || direct_footnote_on_page(&self.core, page).ok() != Some(address)
+            || !supports_body_caret(host) || host.ctrl_data_records.get(address.control).is_some_and(Option::is_some)
+            || note.list_header_property != 0 || note.number != 1
+            || marker.number_type != AutoNumberType::Footnote || marker.format != 0
+            || marker.superscript || marker.prefix_char != '\0' || marker.suffix_char != ')'
+            || first.control_text_positions() != [0] || !source[0].starts_with(' ')
+            || !second.controls.is_empty() || !third.controls.is_empty()
+            || source.iter().flat_map(|text| text.encode_utf16()).take(max_text_units + 1).count() > max_text_units
+            || paragraphs.iter().any(|paragraph| plain_style(paragraph, &model.doc_info).is_none())
+        {
+            return Err(unsupported);
+        }
+        let rendered_number = format!("{}{}", note.number, marker.suffix_char);
+        let marker = self.body_note_return_position(address)?;
+        if !self.caret_rect(marker).is_ok_and(|rect| rect.page_index == page) {
+            return Err(unsupported);
+        }
+        let paint = self.core.build_page_render_tree(page).map_err(|_| unsupported)?;
+        if !three_paragraph_paint_matches_model(&paint.root, source, &rendered_number) {
+            return Err(unsupported);
+        }
+        Ok(source.join("\r\n"))
     }
 
     pub(crate) fn body_note_view_text(&self, address: BodyNoteAddress) -> Result<&str, BodyNoteError> {
@@ -420,13 +462,14 @@ impl EngineDocument {
 }
 
 const UNSUPPORTED: EditDocumentError = EditDocumentError::UnsupportedContent;
-const TWO_PARAGRAPH_FOOTNOTE_MAX_UTF16: usize = 4096;
+const FOOTNOTE_VIEW_MAX_UTF16: usize = 4096;
+// The pinned renderer uses this base for the first paragraph of each footnote.
+const FIRST_FOOTNOTE_PARAGRAPH: usize = usize::MAX - 2000;
 
 fn rendered_root_footnote_paragraphs(core: &DocumentCore, page: u32, section: usize) -> Option<[String; 2]> {
     use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
 
-    // The pinned renderer uses this paragraph base for footnote index zero.
-    const FIRST_FOOTNOTE_PARAGRAPH: usize = usize::MAX - 2000;
+
     fn collect(node: &RenderNode, section: usize, text: &mut [String; 2]) {
         if !node.visible || node.editor_only {
             return;
@@ -456,6 +499,63 @@ fn rendered_root_footnote_paragraphs(core: &DocumentCore, page: u32, section: us
     let mut text = [String::new(), String::new()];
     collect(area, section, &mut text);
     text.iter().all(|paragraph| !paragraph.is_empty()).then_some(text)
+}
+
+fn three_paragraph_paint_matches_model(
+    root: &::rhwp::renderer::render_tree::RenderNode, source: [&str; 3], number: &str,
+) -> bool {
+    use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
+
+    fn match_runs(
+        node: &RenderNode, source: [&str; 3], number: &str, offsets: &mut [usize; 3], numbered: &mut bool,
+    ) -> Option<()> {
+        if !node.visible || node.editor_only {
+            return Some(());
+        }
+        if let RenderNodeType::TextRun(run) = &node.node_type {
+            if !run.display_or_text().is_empty() {
+                // The sole rendered note is page note zero, independently of its section.
+                let index = FIRST_FOOTNOTE_PARAGRAPH.checked_sub(run.para_index?)?;
+                let paragraph = source.get(index)?;
+                let offset = offsets.get_mut(index)?;
+                if run.section_index != Some(0) || run.char_start != Some(*offset)
+                    || run.cell_context.is_some() || run.is_vertical || run.rotation != 0.0
+                    || run.char_overlap.is_some() || run.text.is_empty()
+                    || ![node.bbox.x, node.bbox.y, node.bbox.width, node.bbox.height].iter().all(|value| value.is_finite())
+                    || node.bbox.width <= 0.0 || node.bbox.height <= 0.0
+                {
+                    return None;
+                }
+                let count = run.text.chars().count();
+                if !paragraph.chars().skip(*offset).take(count).eq(run.text.chars()) {
+                    return None;
+                }
+                if index == 0 && *offset == 0 {
+                    if *numbered || run.text != " " || run.display_text.as_deref() != Some(number) {
+                        return None;
+                    }
+                    *numbered = true;
+                } else if run.display_or_text() != run.text {
+                    return None;
+                }
+                *offset += count;
+            }
+        }
+        for child in &node.children {
+            match_runs(child, source, number, offsets, numbered)?;
+        }
+        Some(())
+    }
+
+    let mut areas = root.children.iter().filter(|node| matches!(node.node_type, RenderNodeType::FootnoteArea));
+    let Some(area) = areas.next() else { return false };
+    if areas.next().is_some() {
+        return false;
+    }
+    let mut offsets = [0; 3];
+    let mut numbered = false;
+    match_runs(area, source, number, &mut offsets, &mut numbered).is_some()
+        && numbered && offsets == source.map(|text| text.chars().count())
 }
 
 fn direct_footnote_on_page(core: &DocumentCore, page: u32) -> Result<BodyNoteAddress, EditDocumentError> {

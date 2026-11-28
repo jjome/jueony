@@ -510,6 +510,21 @@ struct ReadSuggestionScope {
     workspace: Option<(PathBuf, Option<crate::model_job::BodyDraftGeneration>)>,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct GroupPaintFrame {
+    tab: crate::document_tabs::DocumentTabId,
+    version: DocumentVersion,
+    page: u32,
+    view: View,
+    viewport: (u32, u32, u32, u32, i32),
+}
+
+struct GroupTextHighlight {
+    frame: GroupPaintFrame,
+    point: (f64, f64),
+    hit: jueony_editor_native::DirectGroupTextHit,
+}
+
 struct WindowState {
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     synthetic_connection: RefCell<Option<window_n024_connection_test::PendingConnection>>,
@@ -540,6 +555,8 @@ struct WindowState {
     paint_error: Cell<Option<HRESULT>>,
     user_style_shortcuts: RefCell<Option<jueony_editor_native::user_style_shortcuts::UserStyleShortcuts>>,
     file_prompt: Cell<bool>,
+    group_paint_frame: Cell<Option<GroupPaintFrame>>,
+    group_text_highlight: RefCell<Option<GroupTextHighlight>>,
     rectangle_caret: Cell<Option<crate::render::SelectedTextBoxFrame>>,
     story_writes_suspended: Rc<Cell<bool>>,
     rectangle_caret_painted: Cell<bool>,
@@ -589,6 +606,10 @@ pub fn run(launch: LaunchArguments) -> Result<()> {
 
 impl Window {
     fn dispatch_message(&self, message: &MSG) {
+        if message.hwnd == self.hwnd && self.state.group_highlight_blocks_input(message.message) {
+            unsafe { DispatchMessageW(message) };
+            return;
+        }
         if self.state.route_find_dialog(message) {
             return;
         }
@@ -749,6 +770,8 @@ impl Window {
             paint_error: Cell::new(None),
             user_style_shortcuts: RefCell::new(None),
             file_prompt: Cell::new(false),
+            group_paint_frame: Cell::new(None),
+            group_text_highlight: RefCell::new(None),
             rectangle_caret: Cell::new(None),
             story_writes_suspended: Rc::new(Cell::new(false)),
             rectangle_caret_painted: Cell::new(false),
@@ -860,6 +883,12 @@ unsafe extern "system" fn window_proc(
         return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
     };
 
+    if state.group_highlight_blocks_input(message)
+        && let Some(result) = state.route_group_highlight_input(hwnd, message, wparam, lparam)
+    {
+        return result;
+    }
+
     match message {
         WM_PAINT => state.paint(hwnd),
         WM_SIZE => {
@@ -881,6 +910,8 @@ unsafe extern "system" fn window_proc(
             if state.tsf_attaching.get() {
                 state.tsf_attach_lost_focus.set(true);
             }
+            state.group_paint_frame.set(None);
+            state.clear_group_text_highlight();
             state.clear_rectangle_caret();
             state.cancel_text_drag(hwnd);
             if let Ok(mut preview) = state.preview.try_borrow_mut() {
@@ -4362,7 +4393,86 @@ impl WindowState {
         }
     }
 
+    fn group_highlight_blocks_input(&self, message: u32) -> bool {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            WM_CLEAR, WM_CUT, WM_IME_CHAR, WM_PASTE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_UNICHAR,
+        };
+        matches!(message, WM_COMMAND | WM_KEYDOWN | WM_SYSKEYDOWN | WM_CHAR | WM_SYSCHAR
+            | WM_UNICHAR | WM_IME_CHAR | WM_CUT | WM_CLEAR | WM_PASTE)
+            && self.group_text_highlight.borrow().is_some()
+    }
+
+    fn route_group_highlight_input(
+        &self, hwnd: HWND, message: u32, input: WPARAM, parameter: LPARAM,
+    ) -> Option<LRESULT> {
+        use windows::Win32::UI::{
+            Input::KeyboardAndMouse::{VK_F10, VK_MENU},
+            WindowsAndMessaging::{WM_SYSCHAR, WM_SYSKEYDOWN},
+        };
+        let key = input.0 as u16;
+        if (message == WM_SYSKEYDOWN && (key == VK_MENU.0 || key == VK_F10.0))
+            || message == WM_SYSCHAR || (message == WM_KEYDOWN && key == VK_F10.0)
+        {
+            // Let the Win32 menu handle access keys. The resulting command is checked below.
+            return Some(unsafe { DefWindowProcW(hwnd, message, input, parameter) });
+        }
+        let allowed = match message {
+            WM_COMMAND => parameter.0 != 0 || recent_menu_index(input, parameter).is_some()
+                || MenuCommand::from_window_message(input, parameter).is_some_and(independent_section_selection_menu),
+            WM_KEYDOWN => {
+                let control = pressed(VK_CONTROL.0);
+                let shift = pressed(VK_SHIFT.0);
+                self.independent_read_only_shortcut(input, key, control, shift)
+                    || matches!(key, k if [VK_TAB.0, VK_LEFT.0, VK_RIGHT.0, VK_UP.0, VK_DOWN.0,
+                        VK_PRIOR.0, VK_NEXT.0].contains(&k))
+            }
+            _ => false,
+        };
+        if allowed || (message == WM_KEYDOWN && key == VK_ESCAPE.0) {
+            self.clear_group_text_highlight();
+            invalidate(hwnd);
+        }
+        if allowed { None } else { Some(LRESULT(0)) }
+    }
+
+    fn clear_group_text_highlight(&self) {
+        if self.group_text_highlight.borrow_mut().take().is_some() {
+            self.story_writes_suspended.set(self.rectangle_caret.get().is_some());
+        }
+    }
+
+    fn current_group_frame(&self, hwnd: HWND, preview: &Preview) -> Option<GroupPaintFrame> {
+        if self.file_prompt.get() || self.tsf_is_composing() || preview.cell_view_active()
+            || unsafe { GetFocus() } != hwnd
+        {
+            return None;
+        }
+        let size = self.document_client_size(hwnd)?;
+        Some(GroupPaintFrame {
+            tab: self.active_document_tab()?,
+            version: preview.document_version(),
+            page: preview.page()?.index,
+            view: self.view.get(),
+            viewport: (size.width, size.height, dpi(hwnd), self.tab_height.get(), self.document_client_left(hwnd)),
+        })
+    }
+
+    fn group_hit_in_painted_frame(
+        &self, hwnd: HWND, preview: &Preview, x: f64, y: f64,
+    ) -> Option<GroupTextHighlight> {
+        if self.model_session.has_request() || self.model_session.has_review() {
+            return None;
+        }
+        let frame = self.group_paint_frame.get()?;
+        if self.current_group_frame(hwnd, preview) != Some(frame) {
+            return None;
+        }
+        let hit = preview.direct_group_text_hit(x, y)?;
+        preview.group_file_is_current().then_some(GroupTextHighlight { frame, point: (x, y), hit })
+    }
+
     fn paint(&self, hwnd: HWND) {
+        self.group_paint_frame.set(None);
         self.rectangle_caret_painted.set(false);
         if let Ok(preview) = self.preview.try_borrow() {
             preview.record_painted_object_owners(None);
@@ -4438,6 +4548,18 @@ impl WindowState {
                         tab: self.active_document_tab(),
                     });
                 let text_box_caret = self.rectangle_caret.get().filter(|scope| Some(*scope) == selected_text_box);
+                let group_frame = self.current_group_frame(hwnd, &preview);
+                let mut group = self.group_text_highlight.borrow_mut();
+                if group.as_ref().is_some_and(|selection| {
+                    group_frame != Some(selection.frame)
+                        || preview.direct_group_text_hit(selection.point.0, selection.point.1).as_ref() != Some(&selection.hit)
+                        || !preview.group_file_is_current()
+                }) {
+                    *group = None;
+                    self.story_writes_suspended.set(self.rectangle_caret.get().is_some());
+                }
+                let group_bounds = group.as_ref().map(|selection| selection.hit.bounds);
+                drop(group);
                 let frame = Frame {
                     view: self.view.get(),
                     sheet: preview.sheet(),
@@ -4448,15 +4570,15 @@ impl WindowState {
                         protected_notice.as_deref().or_else(|| preview.notice())
                     },
                     focused,
-                    caret,
-                    anchor,
-                    preedit: preedit.as_ref(),
+                    caret: caret.filter(|_| group_bounds.is_none()),
+                    anchor: anchor.filter(|_| group_bounds.is_none()),
+                    preedit: preedit.as_ref().filter(|_| group_bounds.is_none()),
                     search: if preview.has_body_span() {
                         body_span.as_ref()
                     } else {
                         preview.cell_search_fragments()
                     },
-                    cell_block: if picture.is_some() { picture.as_slice() } else { cell_block },
+                    cell_block: if picture.is_some() { picture.as_slice() } else if let Some(bounds) = group_bounds.as_ref() { std::slice::from_ref(bounds) } else { cell_block },
                     selected_picture_pair: picture_pair,
                     selected_direct_objects: direct_objects,
                     selected_equation: preview.selected_equation().map(|equation| equation.owner),
@@ -4470,6 +4592,7 @@ impl WindowState {
                 };
                 match renderer.draw_in_viewport(hwnd, surface, dpi, &frame, self.tab_height.get(), self.document_client_left(hwnd), size.width) {
                     Ok(carets) => {
+                        self.group_paint_frame.set(group_frame);
                         preview.record_painted_object_owners(Some(painted_object_owners.into_inner()));
                         let restored_mixed = restore_scope.is_some_and(|before| {
                             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -4494,7 +4617,7 @@ impl WindowState {
                         self.first_frame.set(true);
                         self.paint_error.set(None);
                         if self.rectangle_caret.get().is_some() || cell_view || picture.is_some()
-                            || picture_pair.is_some() || direct_highlight || restored_mixed {
+                            || picture_pair.is_some() || direct_highlight || restored_mixed || group_bounds.is_some() {
                             self.clear_tsf_viewport();
                         } else {
                             self.publish_tsf_viewport(hwnd, size, dpi, carets);
@@ -4551,6 +4674,7 @@ impl WindowState {
     }
 
     fn begin_text_drag(&self, hwnd: HWND, input: WPARAM, lparam: LPARAM) -> bool {
+        self.clear_group_text_highlight();
         let request = self.cell_endnote_read.borrow_mut().take();
         if let Some(request) = request
             && self.read_cell_endnote_at(hwnd, lparam, request)
@@ -4563,25 +4687,41 @@ impl WindowState {
         }
         let extend = input.0 & MK_CONTROL != 0;
         let picture_pair = input.0 & (MK_CONTROL | MK_SHIFT) == (MK_CONTROL | MK_SHIFT);
-        let Some(drag) = self.update_pointer(hwnd, lparam, |preview, x, y| {
-            if picture_pair && unsafe { GetFocus() } == hwnd
+        enum PointerSelection {
+            GroupHighlight,
+            Drag(TextDrag),
+        }
+        let Some(selection) = self.with_pointer(hwnd, lparam, |preview, x, y| {
+            if input.0 & (MK_CONTROL | MK_SHIFT) == 0
+                && let Some(hit) = self.group_hit_in_painted_frame(hwnd, preview, x, y)
+            {
+                preview.clear_pointer_object_focus();
+                *self.group_text_highlight.borrow_mut() = Some(hit);
+                self.story_writes_suspended.set(true);
+                self.clear_tsf_viewport();
+                return Some(PointerSelection::GroupHighlight);
+            }
+            let drag = if picture_pair && unsafe { GetFocus() } == hwnd
                 && let Some(drag) = preview.begin_direct_object_triple_drag(x, y, |preview| {
                     let (tab, workspace, source) = self.mixed_restore_frame_scope(preview)?;
                     Some((tab, workspace, source.generation))
                 })
             {
-                return Some(drag);
-            }
-            let mixed = picture_pair && unsafe { GetFocus() } == hwnd
-                && !self.file_prompt.get() && !self.tsf_is_composing()
-                && self.document_view.try_borrow().is_ok_and(|binding| {
-                    self.picture_pair_binding_is_current(preview, binding.as_ref())
-                });
-            mixed.then(|| preview.begin_mixed_object_drag(x, y)).flatten()
-                .or_else(|| preview.begin_picture_pair_drag(x, y, picture_pair))
-                .or_else(|| preview.begin_rectangle_triple_drag(x, y, extend))
-                .or_else(|| preview.begin_rectangle_pair_drag(x, y, extend))
-                .or_else(|| preview.begin_text_drag(x, y))
+                Some(drag)
+            } else {
+                let mixed = picture_pair && unsafe { GetFocus() } == hwnd
+                    && !self.file_prompt.get() && !self.tsf_is_composing()
+                    && self.document_view.try_borrow().is_ok_and(|binding| {
+                        self.picture_pair_binding_is_current(preview, binding.as_ref())
+                    });
+                mixed.then(|| preview.begin_mixed_object_drag(x, y)).flatten()
+                    .or_else(|| preview.begin_picture_pair_drag(x, y, picture_pair))
+                    .or_else(|| preview.begin_rectangle_triple_drag(x, y, extend))
+                    .or_else(|| preview.begin_rectangle_pair_drag(x, y, extend))
+                    .or_else(|| preview.begin_text_drag(x, y))
+            }?;
+            self.sync_active_tsf(preview);
+            Some(PointerSelection::Drag(drag))
         }) else {
             if let Ok(mut preview) = self.preview.try_borrow_mut() {
                 preview.clear_rectangle_focus();
@@ -4591,6 +4731,7 @@ impl WindowState {
             invalidate(hwnd);
             return false;
         };
+        let PointerSelection::Drag(drag) = selection else { return true; };
         unsafe {
             if GetFocus() != hwnd {
                 let _ = SetFocus(Some(hwnd));
@@ -4621,6 +4762,17 @@ impl WindowState {
         &self, hwnd: HWND, lparam: LPARAM,
         select: impl FnOnce(&mut Preview, f64, f64) -> Option<T>,
     ) -> Option<T> {
+        self.with_pointer(hwnd, lparam, |preview, x, y| {
+            let selected = select(preview, x, y)?;
+            self.sync_active_tsf(preview);
+            Some(selected)
+        })
+    }
+
+    fn with_pointer<T>(
+        &self, hwnd: HWND, lparam: LPARAM,
+        select: impl FnOnce(&mut Preview, f64, f64) -> Option<T>,
+    ) -> Option<T> {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false)
             || self.tsf_is_composing()
         {
@@ -4633,7 +4785,6 @@ impl WindowState {
         let (x, y) = point
             .on_page_below((size.width, size.height), dpi(hwnd), self.view.get(), preview.sheet(), self.tab_height.get())?;
         let selected = select(&mut preview, x, y)?;
-        self.sync_active_tsf(&mut preview);
         invalidate(hwnd);
         Some(selected)
     }
@@ -4668,16 +4819,8 @@ impl WindowState {
         }
     }
 
-    fn read_only_section_key(&self, hwnd: HWND, input: WPARAM, flags: LPARAM) -> bool {
-        if !self.preview.try_borrow().is_ok_and(|preview| preview.has_read_only_body_span()) {
-            return false;
-        }
-        let key = input.0 as u16;
-        let control = pressed(VK_CONTROL.0);
-        let shift = pressed(VK_SHIFT.0);
-        if key == VK_ESCAPE.0 {
-            self.run_edit_key(hwnd, Preview::cancel_read_only_body_span);
-        } else if self.reference_focus_key(WM_KEYDOWN, input)
+    fn independent_read_only_shortcut(&self, input: WPARAM, key: u16, control: bool, shift: bool) -> bool {
+        self.reference_focus_key(WM_KEYDOWN, input)
             || workspace_shortcut(key, control, shift)
             || matches!(find_shortcut(key, control, shift), Some(FindDialogMode::Find))
             || (key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F6.0 && control == shift)
@@ -4687,6 +4830,18 @@ impl WindowState {
                 Some(FileCommand::Save | FileCommand::SaveNew | FileCommand::Open | FileCommand::New
                     | FileCommand::NewTab | FileCommand::OpenInNewTab | FileCommand::CloseTab | FileCommand::Close
                     | FileCommand::ExportPdf | FileCommand::Print(_)))
+    }
+
+    fn read_only_section_key(&self, hwnd: HWND, input: WPARAM, flags: LPARAM) -> bool {
+        if !self.preview.try_borrow().is_ok_and(|preview| preview.has_read_only_body_span()) {
+            return false;
+        }
+        let key = input.0 as u16;
+        let control = pressed(VK_CONTROL.0);
+        let shift = pressed(VK_SHIFT.0);
+        if key == VK_ESCAPE.0 {
+            self.run_edit_key(hwnd, Preview::cancel_read_only_body_span);
+        } else if self.independent_read_only_shortcut(input, key, control, shift)
         {
             if flags.0 & PREVIOUS_KEY_STATE == 0 {
                 self.release_read_only_section_selection(hwnd);
@@ -4746,7 +4901,7 @@ impl WindowState {
     }
 
     fn clear_rectangle_caret(&self) -> bool {
-        self.story_writes_suspended.set(false);
+        self.story_writes_suspended.set(self.group_text_highlight.borrow().is_some());
         self.rectangle_caret.take().is_some()
     }
 

@@ -586,6 +586,14 @@ pub struct SectionPageSetup {
     pub margins: PageMargins,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct DirectGroupTextHit {
+    pub group: BodyObjectAddress,
+    pub child: usize,
+    pub utf16: std::ops::Range<usize>,
+    pub bounds: PageRect,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PageRect {
     pub x: f64,

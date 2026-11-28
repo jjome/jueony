@@ -420,6 +420,21 @@ impl Preview {
         })
     }
 
+    pub(crate) fn direct_group_text_hit(&self, x: f64, y: f64) -> Option<jueony_editor_native::DirectGroupTextHit> {
+        let page = self.page()?;
+        if page.text_boxes.iter().any(|item| {
+            let b = item.bounds;
+            x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height
+        }) {
+            return None;
+        }
+        self.editor.direct_group_text_hit(self.version, page.index, x, y)
+    }
+
+    pub(crate) fn group_file_is_current(&self) -> bool {
+        self.editor.verified_streaming_view_source(self.version).is_ok()
+    }
+
     pub fn page(&self) -> Option<&DocumentPage> {
         self.page.as_ref()
     }
@@ -3118,14 +3133,18 @@ impl Preview {
         self.clear_rectangle_triple_focus();
     }
 
-    pub fn begin_text_drag(&mut self, x: f64, y: f64) -> Option<TextDrag> {
+    pub(crate) fn clear_pointer_object_focus(&mut self) {
         self.clear_rectangle_focus();
         self.block_selection = None;
         self.text_box_focus = None;
-        let version = self.version;
         self.equation_focus = None;
         self.picture_focus = None;
         self.clear_picture_pair_focus();
+    }
+
+    pub fn begin_text_drag(&mut self, x: f64, y: f64) -> Option<TextDrag> {
+        self.clear_pointer_object_focus();
+        let version = self.version;
         let picture = self.page().and_then(|page| {
             let contains = |bounds: jueony_editor_native::PageRect| {
                 x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height

@@ -24,14 +24,14 @@ impl Sheet {
     };
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct View {
     zoom: Zoom,
     scroll_x: f32,
     scroll_y: f32,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Zoom {
     Fit,
     FitWidth,

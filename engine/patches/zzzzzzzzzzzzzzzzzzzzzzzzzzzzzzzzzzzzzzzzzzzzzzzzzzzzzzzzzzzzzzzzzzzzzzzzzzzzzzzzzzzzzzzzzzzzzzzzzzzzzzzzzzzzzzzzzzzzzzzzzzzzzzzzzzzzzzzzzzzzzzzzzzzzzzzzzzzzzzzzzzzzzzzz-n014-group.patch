@@ -1,0 +1,84 @@
+diff --git a/src/renderer/render_tree.rs b/src/renderer/render_tree.rs
+index 7f03ce572..2d305017e 100644
+--- a/src/renderer/render_tree.rs
++++ b/src/renderer/render_tree.rs
+@@ -165,6 +165,17 @@ pub struct RenderNode {
+     /// Public source provenance, separate from header/footer layout cache keys.
+     #[serde(skip)]
+     pub header_footer_source: Option<(usize, HeaderFooterImageRef)>,
++    /// Diagnostic model provenance of a direct Rectangle child of a body group.
++    #[serde(skip)]
++    pub(crate) direct_group_rectangle_source: Option<DirectGroupRectangleSource>,
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct DirectGroupRectangleSource {
++    pub section: usize,
++    pub paragraph: usize,
++    pub control: usize,
++    pub child: usize,
+ }
+
+ #[derive(Debug, Default, Clone, Copy, Serialize)]
+@@ -187,9 +198,14 @@ impl RenderNode {
+             editor_only: false,
+             control_code: ControlCode::Automatic,
+             header_footer_source: None,
++            direct_group_rectangle_source: None,
+         }
+     }
+
++    pub fn direct_group_rectangle_source(&self) -> Option<DirectGroupRectangleSource> {
++        self.direct_group_rectangle_source
++    }
++
+     /// 레이어 메타데이터를 부여한 노드를 반환한다.
+     pub fn with_layer(mut self, layer: RenderLayerInfo) -> Self {
+         self.layer = Some(layer);
+diff --git a/src/renderer/layout/shape_layout.rs b/src/renderer/layout/shape_layout.rs
+index 39b525112..f251337d2 100644
+--- a/src/renderer/layout/shape_layout.rs
++++ b/src/renderer/layout/shape_layout.rs
+@@ -2118,7 +2118,7 @@ impl LayoutEngine {
+                     }),
+                     BoundingBox::new(base_x, base_y, w, h),
+                 );
+-                for (_ci, child) in group.children.iter().enumerate() {
++                for (child_index, child) in group.children.iter().enumerate() {
+                     let sa = child.shape_attr();
+                     let has_rotation = sa.render_b.abs() > 1e-6 || sa.render_c.abs() > 1e-6;
+
+@@ -2151,6 +2151,7 @@ impl LayoutEngine {
+                         let child_y = group_origin.1 + hwpunit_to_px(y0.min(y1) as i32, self.dpi);
+                         let child_w = hwpunit_to_px((x1 - x0).abs() as i32, self.dpi);
+                         let child_h = hwpunit_to_px((y1 - y0).abs() as i32, self.dpi);
++                        let emitted_start = group_node.children.len();
+                         let empty_map = std::collections::HashMap::new();
+                         self.layout_shape_object_with_group_origin(
+                             tree,
+@@ -2171,6 +2172,25 @@ impl LayoutEngine {
+                             true,
+                             Some(group_origin),
+                         );
++                        if inherited_group_origin.is_none() && group.shape_attr.group_level == 0
++                            && parent_cell_path.is_empty() && table_cell_ref.is_none()
++                            && sa.render_b == 0.0 && sa.render_c == 0.0
++                            && sa.render_sx == 1.0 && sa.render_sy == 1.0
++                            && matches!(child, ShapeObject::Rectangle(rect) if rect.drawing.text_box.is_some())
++                        {
++                            if let [node] = &mut group_node.children[emitted_start..] {
++                                if matches!(&node.node_type, RenderNodeType::Rectangle(_)) {
++                                    node.direct_group_rectangle_source = Some(
++                                        crate::renderer::render_tree::DirectGroupRectangleSource {
++                                            section: section_index,
++                                            paragraph: para_index,
++                                            control: control_index,
++                                            child: child_index,
++                                        },
++                                    );
++                                }
++                            }
++                        }
+                     }
+                 }
+                 parent.children.push(group_node);

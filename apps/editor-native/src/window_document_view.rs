@@ -957,6 +957,8 @@ impl DocumentFileSession<'_> {
             self.with_save_policy(&path, false)?;
         } else {
             self.persist_view();
+            #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+            super::window_tabs_test::N014_UNCHANGED_SAVE_COUNT.with(|count| count.set(count.get() + 1));
             return Ok(FileSaveOutcome::Unchanged);
         }
         self.persist_view();

@@ -5811,6 +5811,155 @@ fn native_page_agent_approval_rejects_other_tab_during_review() {
     }
 }
 
+thread_local! {
+    pub(super) static N014_UNCHANGED_SAVE_COUNT: Cell<usize> = const { Cell::new(0) };
+}
+
+#[test]
+#[ignore = "requires the 04 synthetic fixtures and an isolated Windows desktop"]
+fn n014_group_child_click_highlights_current_frame_in_both_formats() {
+    on_ignored_worker_desktop("n014_group_child_click_highlights_current_frame_in_both_formats", || {
+        let fixtures = std::path::PathBuf::from(std::env::var_os("JUEONY_N014_FIXTURE_DIR")
+            .expect("04 synthetic N014 fixtures"));
+        let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let window = Window::create().unwrap();
+        let (hwnd, state) = (window.hwnd, &window.state);
+        state.load_view_profile(ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap());
+        state.enable_document_tabs(hwnd).unwrap();
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        for extension in ["hwp", "hwpx"] {
+            for child in [0, 1] {
+                let name = format!("n014-group-child-{child}.{extension}");
+                let path = scratch.path().join(&name);
+                let bytes = std::fs::read(fixtures.join(name)).unwrap();
+                std::fs::write(&path, &bytes).unwrap();
+                state.open_document_path(hwnd, path.clone());
+                unsafe { let _ = SetActiveWindow(hwnd); let _ = SetFocus(Some(hwnd)); }
+                invalidate(hwnd);
+                let _ = unsafe { UpdateWindow(hwnd) };
+                let (group, direct, version) = {
+                    let preview = state.preview.borrow();
+                    let page = preview.page().unwrap();
+                    let hit = page.text.iter().find_map(|run| {
+                        let b = run.bounds;
+                        preview.direct_group_text_hit(b.x + b.width / 2.0, b.y + b.height / 2.0)
+                    }).expect("group run");
+                    assert_eq!(hit.child, child);
+                    (hit, page.text_boxes[0].bounds, preview.document_version())
+                };
+                picture_boundary_click(&window, group.bounds, false);
+                let _ = unsafe { UpdateWindow(hwnd) };
+                assert_eq!(state.group_text_highlight.borrow().as_ref().map(|s| &s.hit), Some(&group));
+                assert!(state.preview.borrow().visible_selected_text_box().is_none());
+                assert!(state.rectangle_caret.get().is_none());
+                assert!(state.story_writes_suspended.get());
+                unsafe {
+                    SendMessageW(hwnd, WM_CHAR, Some(WPARAM(u16::from(b'X').into())), Some(LPARAM(1)));
+                    SendMessageW(hwnd, WM_COMMAND,
+                        Some(WPARAM(MenuCommand::ModelSimpleCellTextWithExcel as usize)), Some(LPARAM(0)));
+                }
+                assert_eq!(state.preview.borrow().document_version(), version);
+                assert!(!state.model_session.has_request());
+                assert!(!state.model_session.has_review());
+                let painted = state.group_paint_frame.get().expect("successful group paint");
+                state.view.set(View::from_preference(ViewPreferences::FitWidth));
+                assert!(state.group_hit_in_painted_frame(hwnd, &state.preview.borrow(),
+                    group.bounds.x + group.bounds.width / 2.0, group.bounds.y + group.bounds.height / 2.0).is_none());
+                state.view.set(painted.view);
+                let mut old = painted;
+                old.version.revision = old.version.revision.wrapping_add(1);
+                state.group_paint_frame.set(Some(old));
+                assert!(state.group_hit_in_painted_frame(hwnd, &state.preview.borrow(),
+                    group.bounds.x + group.bounds.width / 2.0, group.bounds.y + group.bounds.height / 2.0).is_none());
+                state.group_paint_frame.set(Some(painted));
+                state.group_text_highlight.borrow_mut().as_mut().unwrap().hit.bounds.width += 1.0;
+                invalidate(hwnd);
+                let _ = unsafe { UpdateWindow(hwnd) };
+                assert!(state.group_text_highlight.borrow().is_none());
+                picture_boundary_click(&window, direct, false);
+                assert!(state.group_text_highlight.borrow().is_none());
+                assert!(state.preview.borrow().visible_selected_text_box().is_some());
+                assert_eq!(state.preview.borrow().document_version(), version);
+                assert!(!state.preview.borrow().has_unsaved_changes());
+                assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                invalidate(hwnd);
+                let _ = unsafe { UpdateWindow(hwnd) };
+                let tab = state.active_document_tab().unwrap();
+                let menu = |command: MenuCommand| unsafe {
+                    SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(command as usize)), Some(LPARAM(0)));
+                };
+                picture_boundary_click(&window, group.bounds, false);
+                assert!(state.group_text_highlight.borrow().is_some());
+                menu(MenuCommand::NewTab);
+                assert_ne!(state.active_document_tab(), Some(tab));
+                assert!(state.group_text_highlight.borrow().is_none());
+                assert!(!state.story_writes_suspended.get());
+                menu(MenuCommand::CloseTab);
+                assert_eq!(state.active_document_tab(), Some(tab));
+                unsafe { let _ = SetFocus(Some(hwnd)); }
+                invalidate(hwnd);
+                let _ = unsafe { UpdateWindow(hwnd) };
+                let source = state.preview.borrow().verified_view_source().unwrap();
+                assert_eq!(source.path, path.canonicalize().unwrap());
+                let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+                let assert_clean_source = || {
+                    let preview = state.preview.borrow();
+                    assert_eq!(state.active_document_tab(), Some(tab));
+                    assert_eq!(preview.document_version(), version);
+                    assert_eq!(preview.file_path(), Some(path.as_path()));
+                    assert_eq!(preview.verified_view_source().unwrap(), source);
+                    assert!(!preview.has_unsaved_changes());
+                    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                    assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), modified);
+                };
+                assert_clean_source();
+                assert!(state.document_file_session().save_dialog_target(false).is_none());
+                assert!(state.group_text_highlight.borrow().is_none());
+                let count = N014_UNCHANGED_SAVE_COUNT.get();
+                let stock_notice = state.preview.borrow().notice().map(str::to_owned);
+                menu(MenuCommand::Save);
+                assert_eq!(N014_UNCHANGED_SAVE_COUNT.get(), count + 1, "stock clean Save");
+                assert_eq!(state.preview.borrow().notice(), stock_notice.as_deref());
+                assert_clean_source();
+
+                picture_boundary_click(&window, group.bounds, false);
+                assert_eq!(state.group_text_highlight.borrow().as_ref().map(|s| &s.hit), Some(&group));
+                let group_notice = state.preview.borrow().notice().map(str::to_owned);
+                menu(MenuCommand::Save);
+                assert_eq!(N014_UNCHANGED_SAVE_COUNT.get(), count + 2, "clean Save with group highlight");
+                assert_eq!(state.preview.borrow().notice(), group_notice.as_deref());
+                assert!(state.group_text_highlight.borrow().is_none());
+                assert!(!state.story_writes_suspended.get());
+                assert_clean_source();
+                invalidate(hwnd);
+                let _ = unsafe { UpdateWindow(hwnd) };
+                let displaced = path.with_extension(format!("{extension}.old"));
+                let x = group.bounds.x + group.bounds.width / 2.0;
+                let y = group.bounds.y + group.bounds.height / 2.0;
+                let before_replace = state.group_paint_frame.get().expect("painted before replacement");
+                assert!(state.group_hit_in_painted_frame(hwnd, &state.preview.borrow(), x, y).is_some());
+                std::fs::rename(&path, &displaced).unwrap();
+                std::fs::copy(&displaced, &path).unwrap();
+                {
+                    let preview = state.preview.borrow();
+                    assert!(state.current_group_frame(hwnd, &preview) == Some(before_replace));
+                    assert_eq!(preview.direct_group_text_hit(x, y), Some(group.clone()));
+                    assert!(!preview.group_file_is_current());
+                }
+                picture_boundary_click(&window, group.bounds, false);
+                assert!(state.group_text_highlight.borrow().is_none());
+                assert!(!state.preview.borrow().has_unsaved_changes());
+                assert_eq!(std::fs::read(displaced).unwrap(), bytes);
+                assert_eq!(std::fs::read(path).unwrap(), bytes);
+            }
+        }
+        drop(window);
+        crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+    });
+}
+
 #[test]
 fn n014_group_text_hit_keeps_direct_rectangle_edit_closed_in_both_formats() {
     on_worker_desktop("n014_group_text_hit_keeps_direct_rectangle_edit_closed_in_both_formats", || {

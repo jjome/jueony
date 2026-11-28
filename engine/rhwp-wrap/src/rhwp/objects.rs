@@ -15,6 +15,143 @@ use crate::{BodyObject, BodyObjectAddress, BodyObjectKind, BodyParagraph, EditDo
 pub(super) const TABLE_CAPTION_CELL: usize = 65_534;
 
 impl EngineDocument {
+    pub(crate) fn direct_group_text_hit(
+        &self, page: u32, x: f64, y: f64,
+    ) -> Option<crate::DirectGroupTextHit> {
+        if !x.is_finite() || !y.is_finite() {
+            return None;
+        }
+        let tree = self.core.build_page_render_tree(page).ok()?;
+        let mut ancestors = Vec::new();
+        let mut runs = Vec::new();
+        collect_group_hit_runs(&tree.root, page_rect(tree.root.bbox), x, y, &mut ancestors, &mut runs);
+        let [(node, clip, path)] = runs.as_slice() else { return None; };
+        let (group, rectangle, root_float) = direct_group_hit_ancestors(path)?;
+        let RenderNodeType::Group(rendered_group) = &group.node_type else { return None; };
+        let marker = rectangle.direct_group_rectangle_source()?;
+        if (rendered_group.section_index, rendered_group.para_index, rendered_group.control_index)
+            != (Some(marker.section), Some(marker.paragraph), Some(marker.control))
+            || group.children.iter().filter(|child|
+                child.direct_group_rectangle_source() == Some(marker)).count() != 1
+        {
+            return None;
+        }
+        let owner = BodyObjectAddress {
+            anchor: BodyParagraph { section: marker.section, paragraph: marker.paragraph },
+            control: marker.control,
+        };
+        let host = body_paragraph(&self.core, owner.anchor)?;
+        let Control::Shape(shape) = host.controls.get(owner.control)? else { return None; };
+        let ShapeObject::Group(group) = shape.as_ref() else { return None; };
+        if root_float && shape.common().treat_as_char {
+            return None;
+        }
+        let ShapeObject::Rectangle(leaf) = group.children.get(marker.child)? else { return None; };
+        let [paragraph] = leaf.drawing.text_box.as_ref()?.paragraphs.as_slice() else { return None; };
+        if !paragraph.controls.is_empty() || has_unmapped_annotations(paragraph)
+            || paragraph.text.chars().any(char::is_control)
+        {
+            return None;
+        }
+        let RenderNodeType::TextRun(run) = &node.node_type else { return None; };
+        if run.is_vertical || run.rotation != 0.0 || run.display_text.is_some()
+            || run.char_overlap.is_some()
+        {
+            return None;
+        }
+        let context = run.cell_context.as_ref()?;
+        let [entry] = context.path.as_slice() else { return None; };
+        if !context.in_textbox || context.parent_para_index != marker.paragraph
+            || entry.control_index != marker.control || entry.cell_index != 0
+            || entry.cell_para_index != 0 || entry.text_direction != 0
+        {
+            return None;
+        }
+        let utf16 = verified_group_run_range(&paragraph.text, run.char_start?, &run.text)?;
+        let bounds = page_rect(node.bbox);
+        let clip = intersect_rects(*clip, page_rect(rectangle.bbox))?;
+        let contains_run = intersect_rects(clip, bounds).is_some()
+            && clip.x <= bounds.x && clip.y <= bounds.y
+            && bounds.x + bounds.width <= clip.x + clip.width
+            && bounds.y + bounds.height <= clip.y + clip.height;
+        contains_run.then_some(crate::DirectGroupTextHit {
+            group: owner, child: marker.child, utf16, bounds,
+        })
+    }
+}
+
+fn direct_group_hit_ancestors<'a>(
+    path: &[&'a RenderNode],
+) -> Option<(&'a RenderNode, &'a RenderNode, bool)> {
+    let [root, tail @ ..] = path else { return None; };
+    if !matches!(&root.node_type, RenderNodeType::Page(_)) {
+        return None;
+    }
+    let (objects, root_float) = match tail {
+        [body, column, objects @ ..]
+            if matches!(&body.node_type, RenderNodeType::Body { clip_rect: Some(_) })
+                && matches!(&column.node_type, RenderNodeType::Column(_)) => (objects, false),
+        _ => (tail, true),
+    };
+    let [group, rectangle, story @ ..] = objects else { return None; };
+    if !matches!(&group.node_type, RenderNodeType::Group(_))
+        || !matches!(&rectangle.node_type, RenderNodeType::Rectangle(_))
+        || !story.iter().all(|node| matches!(&node.node_type,
+            RenderNodeType::TextBox | RenderNodeType::TextLine(_)))
+    {
+        return None;
+    }
+    Some((*group, *rectangle, root_float))
+}
+
+fn verified_group_run_range(source: &str, scalar_start: usize, rendered: &str) -> Option<Range<usize>> {
+    if rendered.is_empty() {
+        return None;
+    }
+    let mut chars = source.chars();
+    let mut start16 = 0;
+    for _ in 0..scalar_start {
+        start16 += chars.next()?.len_utf16();
+    }
+    let mut end16 = start16;
+    for scalar in rendered.chars() {
+        if chars.next()? != scalar {
+            return None;
+        }
+        end16 += scalar.len_utf16();
+    }
+    Some(start16..end16)
+}
+
+fn collect_group_hit_runs<'a>(
+    node: &'a RenderNode, mut clip: Rect, x: f64, y: f64,
+    ancestors: &mut Vec<&'a RenderNode>, hits: &mut Vec<(&'a RenderNode, Rect, Vec<&'a RenderNode>)>,
+) {
+    if !node.visible || node.editor_only || hits.len() > 1 {
+        return;
+    }
+    if let RenderNodeType::Body { clip_rect: Some(body) } = &node.node_type {
+        let Some(body_clip) = intersect_rects(clip, page_rect(*body)) else { return; };
+        clip = body_clip;
+    }
+    if let RenderNodeType::TextRun(run) = &node.node_type {
+        if !run.display_or_text().is_empty() {
+            let contains = |ink: Rect| {
+                x >= ink.x && x < ink.x + ink.width && y >= ink.y && y < ink.y + ink.height
+            };
+            if intersect_rects(clip, page_rect(node.bbox)).is_some_and(contains) {
+                hits.push((node, clip, ancestors.clone()));
+            }
+        }
+    }
+    ancestors.push(node);
+    for child in &node.children {
+        collect_group_hit_runs(child, clip, x, y, ancestors, hits);
+    }
+    ancestors.pop();
+}
+
+impl EngineDocument {
     pub(super) fn style_order_direct_rectangle(&self) -> Result<(BodyObjectAddress, u8), EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
         let model = self.core.document();
@@ -1503,6 +1640,47 @@ mod tests {
         check_n014_group_leaf_provenance(DocumentFormat::Hwpx);
     }
 
+    fn n014_group_rectangle_node(
+        root: &RenderNode, owner: BodyObjectAddress, child_index: usize,
+    ) -> Option<&RenderNode> {
+        use ::rhwp::renderer::render_tree::DirectGroupRectangleSource;
+        let expected = DirectGroupRectangleSource {
+            section: owner.anchor.section,
+            paragraph: owner.anchor.paragraph,
+            control: owner.control,
+            child: child_index,
+        };
+        let mut pending = vec![root];
+        let mut found = None;
+        while let Some(node) = pending.pop() {
+            if !node.visible || node.editor_only {
+                continue;
+            }
+            if let RenderNodeType::Group(group) = &node.node_type {
+                if (group.section_index, group.para_index, group.control_index)
+                    == (Some(expected.section), Some(expected.paragraph), Some(expected.control))
+                {
+                    for child in &node.children {
+                        if child.visible && !child.editor_only
+                            && child.direct_group_rectangle_source() == Some(expected)
+                            && matches!(&child.node_type, RenderNodeType::Rectangle(_))
+                            && found.replace(child).is_some()
+                        {
+                            return None;
+                        }
+                    }
+                }
+                continue;
+            }
+            if matches!(&node.node_type, RenderNodeType::Page(_)
+                | RenderNodeType::Body { .. } | RenderNodeType::Column(_))
+            {
+                pending.extend(&node.children);
+            }
+        }
+        found
+    }
+
     fn check_n014_group_leaf_provenance(format: DocumentFormat) {
         const TEXT: &str = "그룹 표시";
         let fixture = include_bytes!("../../../../apps/editor-native/tests/fixtures/grouped-textbox.hwpx");
@@ -1537,6 +1715,29 @@ mod tests {
             }).collect();
             assert_eq!(children.len(), 1);
             assert_eq!(children[0].1, TEXT);
+            let child = children[0].0;
+            assert_eq!(child, 0);
+            let tree = document.inner.core.build_page_render_tree(0).unwrap();
+            let leaf = n014_group_rectangle_node(&tree.root, group, child)
+                .unwrap_or_else(|| panic!("{format:?}: page 0 missing group Rectangle {group:?}/{child}"));
+            assert!(n014_group_rectangle_node(&tree.root, direct, child).is_none());
+            assert!(n014_group_rectangle_node(&tree.root, group, child + 1).is_none());
+            fn runs(node: &RenderNode, text: &mut String) {
+                if !node.visible || node.editor_only {
+                    return;
+                }
+                if let RenderNodeType::TextRun(run) = &node.node_type {
+                    assert!(!run.is_vertical && run.rotation == 0.0);
+                    text.push_str(run.display_or_text());
+                }
+                for child in &node.children {
+                    runs(child, text);
+                }
+            }
+            let mut rendered = String::new();
+            runs(leaf, &mut rendered);
+            assert_eq!(rendered, TEXT);
+            assert_eq!(rendered.encode_utf16().count(), children[0].1.encode_utf16().count());
             assert_eq!(document.body_text_box_text(group, 0), Err(EditDocumentError::UnsupportedContent));
             assert_eq!(document.body_text_box_text(direct, 0), Ok(TEXT));
             let layout = document.inner.layout(crate::PageRange(0..1)).unwrap();
@@ -1559,6 +1760,156 @@ mod tests {
         let copy = open_document(&before).unwrap();
         assert_eq!(inspect(&copy), expected);
         assert_eq!(document.encode(format).unwrap(), before);
+    }
+
+    #[test]
+    fn n014_group_run_ranges_follow_saved_child_order_hwp() {
+        check_n014_group_run_ranges(DocumentFormat::Hwp);
+    }
+
+    #[test]
+    fn n014_group_run_ranges_follow_saved_child_order_hwpx() {
+        check_n014_group_run_ranges(DocumentFormat::Hwpx);
+    }
+
+    fn check_n014_group_run_ranges(format: DocumentFormat) {
+        const ORIGINAL: &str = "그룹 표시";
+        const TEXT: &str = "그룹🙂 표시";
+        assert_eq!(verified_group_run_range(TEXT, 2, "🙂"), Some(2..4));
+        assert_eq!(verified_group_run_range(TEXT, 3, " 표시"), Some(4..7));
+        assert!(verified_group_run_range(TEXT, 2, "🙃").is_none());
+        assert!(verified_group_run_range(TEXT, 3, " 표식").is_none());
+        assert!(verified_group_run_range(TEXT, 6, "표").is_none());
+        let fixture = include_bytes!("../../../../apps/editor-native/tests/fixtures/grouped-textbox.hwpx");
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        for child_index in [0, 1] {
+            let mut seed = open_document(fixture).unwrap();
+            let group = seed.body_objects(anchor).unwrap().into_iter()
+                .find(|item| item.kind == BodyObjectKind::Group).unwrap().address;
+            let section = &mut seed.inner.core.document_mut().sections[0];
+            let Control::Shape(shape) = &mut section.paragraphs[0].controls[group.control] else { panic!("Group control") };
+            let ShapeObject::Group(group_model) = shape.as_mut() else { panic!("Group shape") };
+            assert_eq!(group_model.children.len(), 2);
+            let ShapeObject::Rectangle(leaf) = &mut group_model.children[0] else { panic!("Rectangle child") };
+            let [paragraph] = leaf.drawing.text_box.as_mut().unwrap().paragraphs.as_mut_slice()
+                else { panic!("one text paragraph") };
+            assert_eq!(paragraph.text, ORIGINAL);
+            paragraph.insert_text_at(2, "🙂");
+            assert_eq!(paragraph.text, TEXT);
+            group_model.children.swap(0, child_index);
+            section.raw_stream = None;
+            seed.inner.core.create_shape_control_native(
+                0, 0, 0, 18_000, 3_000, 9_000, 33_000, false, "InFrontOfText", "textbox", false, false, &[],
+            ).unwrap();
+            let direct = seed.body_objects(anchor).unwrap().into_iter()
+                .find(|item| item.kind == BodyObjectKind::TextBox).unwrap().address;
+            seed.inner.core.insert_text_in_cell_native(0, 0, direct.control, 0, 0, 0, TEXT).unwrap();
+            let bytes = seed.encode(format).unwrap();
+
+            let document = open_document(&bytes).unwrap();
+            let before = document.encode(format).unwrap();
+            let objects = document.body_objects(anchor).unwrap();
+            let group = objects.iter().find(|item| item.kind == BodyObjectKind::Group).unwrap().address;
+            let direct = objects.iter().find(|item| item.kind == BodyObjectKind::TextBox).unwrap().address;
+            let host = body_paragraph(&document.inner.core, anchor).unwrap();
+            let Control::Shape(shape) = &host.controls[group.control] else { panic!("reopened Group control") };
+            let ShapeObject::Group(model) = shape.as_ref() else { panic!("reopened Group shape") };
+            let ShapeObject::Rectangle(leaf) = &model.children[child_index] else { panic!("reopened Rectangle child") };
+            assert_eq!(leaf.drawing.text_box.as_ref().unwrap().paragraphs[0].text, TEXT);
+            assert_eq!(document.body_text_box_text(group, 0), Err(EditDocumentError::UnsupportedContent));
+            assert_eq!(document.body_text_box_text(direct, 0), Ok(TEXT));
+
+            let tree = document.inner.core.build_page_render_tree(0).unwrap();
+            let leaf = n014_group_rectangle_node(&tree.root, group, child_index).expect("saved child owner marker");
+            assert!(n014_group_rectangle_node(&tree.root, group, 1 - child_index).is_none());
+            assert!(n014_group_rectangle_node(&tree.root, direct, child_index).is_none());
+            let layout = document.inner.layout(crate::PageRange(0..1)).unwrap();
+            let [page] = layout.pages.as_slice() else { panic!("one projected page") };
+            let [direct_box] = page.text_boxes.as_slice() else { panic!("only the independent Rectangle is selectable") };
+            assert_eq!(direct_box.owner, direct);
+            assert!(direct_box.restorable_selection);
+            let proof = direct_box.story_runs.unwrap();
+            assert_eq!(proof.utf16_len as usize, TEXT.encode_utf16().count());
+
+            fn clip_for(root: &RenderNode, leaf: &RenderNode, mut clip: Rect) -> Option<Rect> {
+                if !root.visible || root.editor_only { return None; }
+                if let RenderNodeType::Body { clip_rect: Some(body) } = &root.node_type {
+                    clip = intersect_rects(clip, page_rect(*body))?;
+                }
+                if std::ptr::eq(root, leaf) { return intersect_rects(clip, page_rect(root.bbox)); }
+                root.children.iter().find_map(|node| clip_for(node, leaf, clip))
+            }
+
+            fn verify_runs(
+                node: &RenderNode, source: &[char], clip: Rect, direct: Rect,
+                scalars: &mut usize, utf16: &mut usize, bounds: &mut Vec<Rect>,
+            ) {
+                if !node.visible || node.editor_only { return; }
+                if let RenderNodeType::TextRun(run) = &node.node_type {
+                    let text = run.display_or_text();
+                    if !text.is_empty() {
+                        assert!(!run.is_vertical && run.rotation == 0.0);
+                        assert_eq!(run.char_start, Some(*scalars));
+                        let end = *scalars + text.chars().count();
+                        assert!(source[*scalars..end].iter().copied().eq(text.chars()));
+                        let start16 = source[..*scalars].iter().map(|ch| ch.len_utf16()).sum::<usize>();
+                        let end16 = source[..end].iter().map(|ch| ch.len_utf16()).sum::<usize>();
+                        assert_eq!(start16..end16, *utf16..*utf16 + text.encode_utf16().count());
+                        let ink = page_rect(node.bbox);
+                        assert!(intersect_rects(ink, clip).is_some());
+                        assert!(clip.x <= ink.x && clip.y <= ink.y
+                            && ink.x + ink.width <= clip.x + clip.width
+                            && ink.y + ink.height <= clip.y + clip.height);
+                        assert!(intersect_rects(ink, direct).is_none());
+                        assert!(bounds.iter().all(|previous| intersect_rects(*previous, ink).is_none()));
+                        bounds.push(ink);
+                        *scalars = end;
+                        *utf16 = end16;
+                    }
+                }
+                for child in &node.children {
+                    verify_runs(child, source, clip, direct, scalars, utf16, bounds);
+                }
+            }
+
+            let clip = clip_for(&tree.root, leaf, page.size).expect("visible page/body/Rectangle clip");
+            let source: Vec<_> = TEXT.chars().collect();
+            let (mut scalars, mut utf16, mut bounds) = (0, 0, Vec::new());
+            verify_runs(leaf, &source, clip, direct_box.bounds, &mut scalars, &mut utf16, &mut bounds);
+            assert_eq!(scalars, source.len());
+            assert_eq!(utf16, TEXT.encode_utf16().count());
+            assert!(!bounds.is_empty());
+            let mut start16 = 0;
+            for ink in bounds {
+                let (x, y) = (ink.x + ink.width / 2.0, ink.y + ink.height / 2.0);
+                let mut hits = Vec::new();
+                let page_clip = page_rect(tree.root.bbox);
+                collect_group_hit_runs(&tree.root, page_clip, x, y, &mut Vec::new(), &mut hits);
+                let [(node, inherited_clip, path)] = hits.as_slice()
+                    else { panic!("{format:?} child {child_index}: unique run required"); };
+                let (rendered_group, rectangle, root_float) = direct_group_hit_ancestors(path)
+                    .expect("supported group ancestry");
+                assert!(root_float, "{format:?} child {child_index}: page-direct float");
+                assert!(std::ptr::eq(path[0], &tree.root));
+                assert!(std::ptr::eq(path[1], rendered_group));
+                assert!(std::ptr::eq(path[2], rectangle));
+                assert!(std::ptr::eq(rectangle, leaf));
+                assert_eq!(*inherited_clip, page_clip);
+                assert_eq!(intersect_rects(*inherited_clip, page_rect(rectangle.bbox)), Some(clip));
+                assert_eq!(page_rect(node.bbox), ink);
+                let hit = document.direct_group_text_hit(0, x, y).expect("public read-only group hit");
+                assert_eq!((hit.group, hit.child, hit.bounds), (group, child_index, ink));
+                assert_eq!(hit.utf16.start, start16);
+                start16 = hit.utf16.end;
+            }
+            assert_eq!(start16, TEXT.encode_utf16().count());
+            assert!(document.direct_group_text_hit(0, -1.0, -1.0).is_none());
+            assert!(document.direct_group_text_hit(u32::MAX, 0.0, 0.0).is_none());
+            let direct = direct_box.bounds;
+            assert!(document.direct_group_text_hit(0, direct.x + direct.width / 2.0,
+                direct.y + direct.height / 2.0).is_none());
+            assert_eq!(document.encode(format).unwrap(), before);
+        }
     }
 
     #[test]

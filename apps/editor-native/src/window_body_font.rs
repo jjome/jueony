@@ -1158,7 +1158,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn g113_representative_menu_adds_verified_hwpx_language_slots() {
+    fn g113_representative_menu_adds_verified_language_slots() {
         on_test_desktop("RepresentativeFontSlot", |_| {
             let scratch = tempfile::tempdir().unwrap();
             let profile = crate::profile_directory::ProfileDirectory::from_local_app_data(
@@ -1206,10 +1206,17 @@ pub(super) mod tests {
             let missing = g113_slot_fixture(&base, None);
             let hwp_source = editor.open_document(&missing).unwrap();
             let hwp = editor.encode_document(hwp_source, DocumentFormat::Hwp).unwrap();
+            let whole_hwp_text = "한AB끝";
+            let blank = editor.create_document().unwrap();
+            let whole_hwp = editor.replace_text(ReplaceText {
+                version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: whole_hwp_text,
+            }).unwrap();
+            let whole_hwp = editor.encode_document(whole_hwp, DocumentFormat::Hwp).unwrap();
             let at = |byte| TextPosition { paragraph, byte };
             for (case, ext, bytes) in [
                 ("legacy", "hwpx", base.clone()), ("hwp", "hwp", hwp),
                 ("rep", "hwpx", g113_slot_fixture(&base, Some("REP"))), ("apply", "hwpx", base),
+                ("hwp-whole", "hwp", whole_hwp),
             ] {
                 if case == "legacy" {
                     store.save_representative_fonts(Some(&verified), fonts.clone()).unwrap();
@@ -1222,23 +1229,35 @@ pub(super) mod tests {
                 let file = scratch.path().join(format!("{case}.{ext}"));
                 std::fs::write(&file, &bytes).unwrap();
                 state.open_document_path(hwnd, file.clone());
-                let selection = select();
+                let (selected_text, selected_range) = if case == "hwp-whole" {
+                    (whole_hwp_text, 0..whole_hwp_text.len())
+                } else {
+                    (text, start..end)
+                };
+                let selection = if case == "hwp-whole" {
+                    for _ in whole_hwp_text.chars() { shortcut(state, hwnd, VK_RIGHT.0, false, true); }
+                    let selection = state.tsf.borrow().as_ref().unwrap().staging_view().1;
+                    assert_eq!((selection.start, selection.end), (0, 4));
+                    selection
+                } else {
+                    select()
+                };
                 let before = state.preview.borrow().page_with_version().unwrap().0;
                 choose(b'a');
                 let after = state.preview.borrow().page_with_version().unwrap().0;
                 assert_eq!(state.tsf.borrow().as_ref().unwrap().staging_view().1, selection, "{case}");
-                if case == "apply" {
-                    assert_eq!(after.revision, before.revision + 1);
-                    let output = scratch.path().join("verified.hwpx");
+                if matches!(case, "apply" | "hwp-whole") {
+                    assert_eq!(after.revision, before.revision + 1, "{case}: {:?}", state.preview.borrow().notice());
+                    let output = scratch.path().join(format!("verified.{ext}"));
                     state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
                     let mut read = jueony_editor_native::open();
                     let original = read.open_document(&bytes).unwrap();
                     let declarations: [_; 7] = std::array::from_fn(|slot| read.font_declarations(original, slot).unwrap());
                     let expected = std::array::from_fn(|slot| u16::try_from(declarations[slot].len()).unwrap());
                     let stored = read.open_file(output.clone()).unwrap();
-                    assert_eq!(read.paragraph(stored, paragraph).unwrap(), text);
-                    for (byte, _) in text.char_indices() {
-                        assert_eq!(read.body_font_ids_at(stored, at(byte)).unwrap(), if (start..end).contains(&byte) {
+                    assert_eq!(read.paragraph(stored, paragraph).unwrap(), selected_text);
+                    for (byte, _) in selected_text.char_indices() {
+                        assert_eq!(read.body_font_ids_at(stored, at(byte)).unwrap(), if selected_range.contains(&byte) {
                             expected
                         } else {
                             read.body_font_ids_at(original, at(byte)).unwrap()
@@ -1251,12 +1270,12 @@ pub(super) mod tests {
                         assert_eq!(actual.last(), Some(&(expected[slot], fonts.0[slot].clone())));
                         assert!(read.is_plain_ttf_font(stored, slot, expected[slot]).unwrap());
                     }
-                    assert_hwpx_representative_face_ids(&output, &fonts.0, expected);
+                    if ext == "hwpx" { assert_hwpx_representative_face_ids(&output, &fonts.0, expected); }
                     shortcut(state, hwnd, VK_Z.0, true, false);
-                    let undo = scratch.path().join("undone.hwpx");
+                    let undo = scratch.path().join(format!("undone.{ext}"));
                     state.preview.borrow_mut().save_new_file(undo.clone()).unwrap();
                     let undone = read.open_file(undo).unwrap();
-                    for (byte, _) in text.char_indices() {
+                    for (byte, _) in selected_text.char_indices() {
                         assert_eq!(read.body_font_ids_at(undone, at(byte)), read.body_font_ids_at(original, at(byte)));
                     }
                     for (slot, faces) in declarations.iter().enumerate() {
@@ -1265,13 +1284,13 @@ pub(super) mod tests {
                     let reverted = state.preview.borrow().page_with_version().unwrap().0;
                     shortcut(state, hwnd, VK_Z.0, true, false);
                     assert_eq!(state.preview.borrow().page_with_version().unwrap().0, reverted);
+                    println!("{ext}: one representative-font edit added and restored all seven language declarations and selection references");
                 } else {
                     assert_eq!(after, before, "{case}");
                 }
                 assert_eq!(std::fs::read(file).unwrap(), bytes, "{case}");
             }
             assert_eq!(std::fs::read(donor_file).unwrap(), donor_bytes);
-            println!("HWPX: one representative-font edit added and restored all seven language declarations and selection references");
         });
     }
 

@@ -3785,14 +3785,22 @@ fn exercise_native_n010_grid_fill<const DATES: bool>(desktop: &'static str) {
         let mut version = inserted.version;
         let table = inserted.table;
         let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
-        let (inputs, expected, fill): (&[(u16, u16, &str)], &[(u16, u16, &str)], MenuCommand) = if DATES {
-            (&[(0, 0, "2024년 1월 31일 (수)"), (1, 0, "2023.01.30"), (2, 0, "2020-02-29"), (0, 3, "이웃")],
-             &[(0, 1, "2024년 2월 29일 (목)"), (0, 2, "2024년 3월 31일 (일)"),
-                (1, 1, "2023.02.28"), (1, 2, "2023.03.30"), (2, 1, "2020-03-29"), (2, 2, "2020-04-29")],
-             MenuCommand::FillTableDatesMonthly)
+        let inputs: &[(u16, u16, &str)] = if DATES {
+            &[(0, 0, "2024년 1월 31일 (수)"), (1, 0, "2023.01.30"), (2, 0, "2020-02-29"), (0, 3, "이웃")]
         } else {
-            (&[(0, 0, "001"), (0, 1, "003"), (1, 0, "-3"), (1, 1, "-5"), (2, 0, "07"), (2, 1, "07"), (0, 3, "이웃")],
-             &[(0, 2, "005"), (1, 2, "-7"), (2, 2, "07")], MenuCommand::FillTableIntegers)
+            &[(0, 0, "001"), (0, 1, "003"), (1, 0, "-3"), (1, 1, "-5"), (2, 0, "07"), (2, 1, "07"), (0, 3, "이웃")]
+        };
+        let variants: &[(&str, MenuCommand, &[(u16, u16, &str)])] = if DATES {
+            &[
+                ("monthly", MenuCommand::FillTableDatesMonthly,
+                    &[(0, 1, "2024년 2월 29일 (목)"), (0, 2, "2024년 3월 31일 (일)"),
+                      (1, 1, "2023.02.28"), (1, 2, "2023.03.30"), (2, 1, "2020-03-29"), (2, 2, "2020-04-29")]),
+                ("weekly", MenuCommand::FillTableDatesWeekly,
+                    &[(0, 1, "2024년 2월 07일 (수)"), (0, 2, "2024년 2월 14일 (수)"),
+                      (1, 1, "2023.02.06"), (1, 2, "2023.02.13"), (2, 1, "2020-03-07"), (2, 2, "2020-03-14")]),
+            ]
+        } else {
+            &[("integer", MenuCommand::FillTableIntegers, &[(0, 2, "005"), (1, 2, "-7"), (2, 2, "07")])]
         };
         for &(row, column, value) in inputs {
             version = editor.replace_cell_text(ReplaceCellText {
@@ -3806,22 +3814,25 @@ fn exercise_native_n010_grid_fill<const DATES: bool>(desktop: &'static str) {
                 shortcut(state, hwnd, key.0, false, false);
             }
         };
-        let invoke = || {
+        let invoke = |fill| {
             OBSERVED.set(false);
             assert_ne!(unsafe { SetTimer(Some(hwnd), 251, 20, Some(approve)) }, 0);
             command(hwnd, fill);
             let _ = unsafe { KillTimer(Some(hwnd), 251) };
             OBSERVED.get()
         };
-        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
-            let source = scratch.path().join(format!("original.{ext}"));
+        for ((variant, fill, expected), (format, ext)) in variants.iter().copied().flat_map(|variant| {
+            [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")].into_iter().map(move |format| (variant, format))
+        }) {
+            let source = scratch.path().join(format!("original-{variant}.{ext}"));
             let input = editor.encode_document(version, format).unwrap();
             std::fs::write(&source, &input).unwrap();
             assert!(state.create_document_tab(hwnd, Some(source.clone())));
             select();
             let before = active();
             let old_page = state.preview.borrow().page().unwrap().clone();
-            assert!(invoke(), "{ext}: grid fill confirmation");
+            assert!(edit_menu_enabled(hwnd, fill));
+            assert!(invoke(fill), "{ext}/{variant}: grid fill confirmation");
             assert_eq!(active().revision, before.revision + 1);
             let new_page = state.preview.borrow().page().unwrap().clone();
             assert_eq!(new_page.table_cells, old_page.table_cells);
@@ -3832,7 +3843,7 @@ fn exercise_native_n010_grid_fill<const DATES: bool>(desktop: &'static str) {
             assert_eq!(active(), undone);
             command(hwnd, MenuCommand::Redo);
             assert_eq!(state.preview.borrow().page().unwrap(), &new_page);
-            let output = scratch.path().join(format!("saved.{ext}"));
+            let output = scratch.path().join(format!("saved-{variant}.{ext}"));
             state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
             let saved = editor.open_file(output).unwrap();
             for &(row, column, value) in inputs.iter().chain(expected) {
@@ -3851,13 +3862,13 @@ fn exercise_native_n010_grid_fill<const DATES: bool>(desktop: &'static str) {
                 assert!(state.create_document_tab(hwnd, Some(invalid.clone())));
                 select();
                 let before = active();
-                assert!(!invoke(), "{ext}: a later invalid integer seed must reject the entire plan");
+                assert!(!invoke(fill), "{ext}: a later invalid integer seed must reject the entire plan");
                 command(hwnd, MenuCommand::Undo);
                 assert_eq!(active(), before);
                 assert_eq!(std::fs::read(invalid).unwrap(), invalid_bytes);
             }
 
-            let stale = scratch.path().join(format!("stale-{ext}.{ext}"));
+            let stale = scratch.path().join(format!("stale-{variant}.{ext}"));
             std::fs::write(&stale, &input).unwrap();
             assert!(state.create_document_tab(hwnd, Some(stale.clone())));
             select();
@@ -3865,13 +3876,13 @@ fn exercise_native_n010_grid_fill<const DATES: bool>(desktop: &'static str) {
             let mut permissions = std::fs::metadata(&stale).unwrap().permissions();
             permissions.set_readonly(true);
             std::fs::set_permissions(&stale, permissions.clone()).unwrap();
-            let observed = invoke();
+            let observed = invoke(fill);
             permissions.set_readonly(false);
             std::fs::set_permissions(&stale, permissions).unwrap();
             assert!(!observed, "{ext}: read-only file must not show a confirmation");
             assert_eq!(active(), before);
             REPLACE_SOURCE.set(Some(stale.clone()));
-            assert!(invoke(), "{ext}: source replacement during confirmation");
+            assert!(invoke(fill), "{ext}/{variant}: source replacement during confirmation");
             assert!(REPLACE_SOURCE.take().is_none());
             assert_eq!(active(), before);
             command(hwnd, MenuCommand::Undo);

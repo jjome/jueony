@@ -26,19 +26,29 @@ fn insertion_after_contiguous(records: &[Record], tag: u16, expected: usize, aft
 }
 
 // Independent oracle for the only binary differences the typed writer may emit.
+#[cfg(test)]
 pub(super) fn expected_doc_info(
     raw: &[u8], faces: &[usize; 7], language: usize, shape_count: usize, face: &[u8], shape: Option<&[u8]>,
 ) -> Option<Vec<u8>> {
+    expected_doc_info_with_faces(raw, faces, shape_count, &[(language, face)], shape)
+}
+
+fn expected_doc_info_with_faces(
+    raw: &[u8], faces: &[usize; 7], shape_count: usize, additions: &[(usize, &[u8])], shape: Option<&[u8]>,
+) -> Option<Vec<u8>> {
     let mut records = Record::read_all(raw).ok()?;
-    if write_records(&records) != raw || faces.get(language).is_none_or(|count| *count == 0) {
+    if write_records(&records) != raw || additions.is_empty() {
         return None;
     }
+    let mut pending_faces = [None; 7];
+    for &(slot, data) in additions {
+        if *faces.get(slot)? == 0 || pending_faces[slot].replace(data).is_some() {
+            return None;
+        }
+    }
     let face_count: usize = faces.iter().sum();
-    let prefix_count: usize = faces[..=language].iter().sum();
-    let face_at = insertion_after_contiguous(&records, tags::HWPTAG_FACE_NAME,
-        face_count, prefix_count)?;
-    let face_start = face_at.checked_sub(prefix_count)?;
-    let face_end = face_start.checked_add(face_count)?;
+    let face_end = insertion_after_contiguous(&records, tags::HWPTAG_FACE_NAME, face_count, face_count)?;
+    let face_start = face_end.checked_sub(face_count)?;
     let shape_at = insertion_after_contiguous(&records, tags::HWPTAG_CHAR_SHAPE, shape_count, shape_count)?;
     let shape_start = shape_at - shape_count;
     // The typed writer emits binary data, faces, borders, then character shapes.
@@ -56,15 +66,21 @@ pub(super) fn expected_doc_info(
     if mapping.level != 0 || mapping_at >= face_start || mappings.next().is_some() {
         return None;
     }
+    let mut insertion_points = Vec::new();
+    let mut offset = face_start;
     for (slot, count) in faces.iter().copied().enumerate() {
-        advance_count(&mut mapping.data, FONT_COUNT_START + 4 * slot, count, u32::from(slot == language))?;
+        advance_count(&mut mapping.data, FONT_COUNT_START + 4 * slot, count, u32::from(pending_faces[slot].is_some()))?;
+        offset = offset.checked_add(count)?;
+        if let Some(data) = pending_faces[slot] {
+            insertion_points.push((offset, data));
+        }
     }
     advance_count(&mut mapping.data, CHAR_SHAPE_COUNT, shape_count, u32::from(shape.is_some()))?;
     let mut encoded = Vec::new();
     for (index, record) in records.iter().enumerate() {
         encoded.extend(write_record(record.tag_id, record.level, &record.data));
-        if index + 1 == face_at {
-            encoded.extend(write_record(tags::HWPTAG_FACE_NAME, 1, face));
+        if let Some((_, data)) = insertion_points.iter().find(|(next, _)| *next == index + 1) {
+            encoded.extend(write_record(tags::HWPTAG_FACE_NAME, 1, data));
         }
         if let Some(shape) = shape.filter(|_| index + 1 == shape_at) {
             encoded.extend(write_record(tags::HWPTAG_CHAR_SHAPE, 1, shape));
@@ -136,35 +152,43 @@ pub(super) struct FontRunProof {
 impl FontRunProof {
     pub(super) fn prepare(
         core: &DocumentCore, target: BodyParagraph, range: Range<usize>, selected: &str,
-        ids: [u16; 7], language: usize, face: &Font, planned: &DocInfo,
+        ids: [u16; 7], additions: &[(usize, Font)], planned: &DocInfo,
     ) -> Option<Self> {
-        let context = FontContext::for_slot(language)?;
-        if core.page_count() != 1 || target.section != 0 || target.paragraph != 0
-            || selected.is_empty() || !selected.chars().all(|ch| context.accepts(ch))
-        {
+        if core.page_count() != 1 || target.section != 0 || target.paragraph != 0 || selected.is_empty() {
             return None;
         }
         let model = core.document();
         let [section] = model.sections.as_slice() else { return None };
         let [para] = section.paragraphs.as_slice() else { return None };
         let [old_run] = para.char_shapes.as_slice() else { return None };
-        let before = range.start.checked_sub(1)?;
-        if context.continues(para.text.chars().nth(before)?)
-            || context.continues(para.text.chars().nth(range.end)?)
-        {
-            return None;
-        }
         let info = &model.doc_info;
-        let old_refs = info.char_shapes.get(old_run.char_shape_id as usize)?.font_ids;
-        if ids.iter().zip(old_refs).enumerate().any(|(slot, (&id, old))| slot != language && id != old) {
+        let whole_paragraph = range.start == 0 && selected == para.text.as_str() && range.end == para.text.chars().count();
+        if whole_paragraph && (para.line_segs.len() != 1 || para.char_offsets.len() != range.end) {
             return None;
         }
+        if !whole_paragraph {
+            let [(language, _)] = additions else { return None };
+            let context = FontContext::for_slot(*language)?;
+            let before = range.start.checked_sub(1)?;
+            if !selected.chars().all(|ch| context.accepts(ch)) || context.continues(para.text.chars().nth(before)?)
+                || context.continues(para.text.chars().nth(range.end)?)
+            {
+                return None;
+            }
+            let old_refs = info.char_shapes.get(old_run.char_shape_id as usize)?.font_ids;
+            if ids.iter().zip(old_refs).enumerate().any(|(slot, (&id, old))| slot != *language && id != old) {
+                return None;
+            }
+        }
+        let first_text_offset = *para.char_offsets.first()?;
+        let new_run_count = if whole_paragraph { 1 + u16::from(first_text_offset != 0) } else { 3 };
         let [new_shape] = planned.char_shapes.get(info.char_shapes.len()..)? else { return None };
         let new_id = u32::try_from(info.char_shapes.len()).ok()?;
         let counts = std::array::from_fn(|slot| info.font_faces[slot].len());
-        let doc_info = expected_doc_info(
-            info.raw_stream.as_deref()?, &counts, language, info.char_shapes.len(),
-            &serialize_face_name(face), Some(&serialize_char_shape(new_shape)),
+        let faces: Vec<_> = additions.iter().map(|(slot, face)| (*slot, serialize_face_name(face))).collect();
+        let face_records: Vec<_> = faces.iter().map(|(slot, face)| (*slot, face.as_slice())).collect();
+        let doc_info = expected_doc_info_with_faces(
+            info.raw_stream.as_deref()?, &counts, info.char_shapes.len(), &face_records, Some(&serialize_char_shape(new_shape)),
         )?;
         let raw = section.raw_stream.as_deref()?;
         let mut records = Record::read_all(raw).ok()?;
@@ -182,16 +206,27 @@ impl FontRunProof {
                     if &*count != 1u16.to_le_bytes().as_slice() {
                         return None;
                     }
-                    count.copy_from_slice(&3u16.to_le_bytes());
+                    count.copy_from_slice(&new_run_count.to_le_bytes());
                 }
                 tags::HWPTAG_PARA_CHAR_SHAPE => {
                     shape_count += 1;
                     if record.data.len() != 8 || record.data[4..] != old_run.char_shape_id.to_le_bytes() {
                         return None;
                     }
-                    for (offset, id) in [(range.start, new_id), (range.end, old_run.char_shape_id)] {
-                        record.data.extend(para.char_offsets.get(offset)?.to_le_bytes());
-                        record.data.extend(id.to_le_bytes());
+                    if whole_paragraph {
+                        if record.data[..4] != [0; 4] || old_run.start_pos != 0 { return None; }
+                        if first_text_offset == 0 {
+                            record.data[4..].copy_from_slice(&new_id.to_le_bytes());
+                        } else {
+                            // A leading section or column control retains its original shape.
+                            record.data.extend(first_text_offset.to_le_bytes());
+                            record.data.extend(new_id.to_le_bytes());
+                        }
+                    } else {
+                        for (offset, id) in [(range.start, new_id), (range.end, old_run.char_shape_id)] {
+                            record.data.extend(para.char_offsets.get(offset)?.to_le_bytes());
+                            record.data.extend(id.to_le_bytes());
+                        }
                     }
                     record.size = u32::try_from(record.data.len()).ok()?;
                 }

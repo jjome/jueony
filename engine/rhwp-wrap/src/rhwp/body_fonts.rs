@@ -97,7 +97,7 @@ impl EngineDocument {
                     }
                     id
                 }
-                None if confirmed && (!hwp || additions.is_empty()) && table.len() < usize::from(u16::MAX) => {
+                None if confirmed && table.len() < usize::from(u16::MAX) => {
                     let id = table.len() as u16;
                     let face = Font {
                         name: name.to_owned(), alt_type: 1,
@@ -199,14 +199,12 @@ impl EngineDocument {
         if planned.doc_info.char_shapes.len() != resources.char_shapes.len() && !doc_info_can_rebuild(document) {
             return Err(EditDocumentError::UnsupportedContent);
         }
-        let hwp_proof = match (self.opened_format, additions.as_slice()) {
-            (Some(crate::DocumentFormat::Hwp), [(language, face)]) => {
-                Some(hwp::FontRunProof::prepare(
-                    &self.core, target, start..end, selected, font_ids, *language, face, &planned.doc_info,
-                ).ok_or(EditDocumentError::UnsupportedContent)?)
-            }
-            (Some(crate::DocumentFormat::Hwp), [_, _, ..]) => return Err(EditDocumentError::UnsupportedContent),
-            _ => None,
+        let hwp_proof = if self.opened_format == Some(crate::DocumentFormat::Hwp) && !additions.is_empty() {
+            Some(hwp::FontRunProof::prepare(
+                &self.core, target, start..end, selected, font_ids, &additions, &planned.doc_info,
+            ).ok_or(EditDocumentError::UnsupportedContent)?)
+        } else {
+            None
         };
         let expected_resources = document_resource_state_with_doc_info(document, &planned.doc_info);
         let expected_faces = (!additions.is_empty()).then(|| font_table_state(&planned.doc_info.font_faces));

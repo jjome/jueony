@@ -321,6 +321,7 @@ pub(crate) enum MenuCommand {
     ExportReviewBundle = 1871,
     OpenReviewBundle = 1872,
     ArchiveReviewBundle = 1873,
+    FillTableDatesWeekly = 1874,
     CaptureBodyFormat = 1741,
     ApplyBodyFormat = 1742,
 }
@@ -477,6 +478,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::FillTableFormulas, w!("수식 채우기...")),
         (MenuCommand::FillTableIntegers, w!("정수 채우기...")),
         (MenuCommand::FillTableDatesDaily, w!("날짜 채우기 (하루씩)...")),
+        (MenuCommand::FillTableDatesWeekly, w!("날짜 채우기 (한 주씩)...")),
         (MenuCommand::FillTableDatesMonthly, w!("날짜 채우기 (한 달씩)...")),
         (MenuCommand::FillTableDatesYearly, w!("날짜 채우기 (한 해씩)...")),
         (MenuCommand::SplitTableCell, w!("셀 나누기")),
@@ -708,7 +710,8 @@ pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_
     }));
     MenuCommand::FillTableIntegers.set_available(menu, preview.is_some_and(|preview| preview.can_fill_table(TableFillKind::Integers)));
     let date_available = preview.is_some_and(|preview| preview.can_fill_table(TableFillKind::Dates(TableDateStep::Days(1))));
-    for command in [MenuCommand::FillTableDatesDaily, MenuCommand::FillTableDatesMonthly, MenuCommand::FillTableDatesYearly] {
+    for command in [MenuCommand::FillTableDatesDaily, MenuCommand::FillTableDatesWeekly,
+        MenuCommand::FillTableDatesMonthly, MenuCommand::FillTableDatesYearly] {
         command.set_available(menu, date_available);
     }
     MenuCommand::SplitTableCell.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(true)));

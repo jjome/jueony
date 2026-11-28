@@ -370,7 +370,14 @@ fn representative(
         let _ = writeln!(text, "\n용지 크기 변경 · 1구역 1쪽\n기준 {} · 비교 {}",
             paper_size_label(change.before), paper_size_label(change.after));
     }
+    let columns = report.section_column_changes().first();
+    if let Some(change) = columns {
+        use crate::comparison_text::section_columns_label;
+        let _ = writeln!(text, "\n대표 다단 변경 · {}구역\n기준 {}\n비교 {}",
+            change.section + 1, section_columns_label(change.before), section_columns_label(change.after));
+    }
     if !has_table_format_change && margins.is_empty() && orientation.is_none() && paper_size.is_none()
+        && columns.is_none()
         && spacing_after.is_none() && tabs.is_none() && decorations.iter().all(|(_, change)| change.is_none()) && targets == [None; 2]
         && report.hunks().iter().all(|hunk| hunk.kind == ParagraphChangeKind::Equal)
     {
@@ -388,6 +395,66 @@ mod tests {
     use jueony_editor_native::ParagraphAlignment;
     use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, PageLength, ReplaceCellText, TextPosition, open,
         document_compare::{ComparedColumnWidth, compare_documents_with_flat_table}};
+
+    #[test]
+    fn saved_section_columns_are_shared_by_comparison_and_named_history() {
+        use jueony_editor_native::{ReplaceText, TextRange, document_compare::SectionColumnsChange};
+
+        let (single, double, wider) = ((1, PageLength(0)), (2, PageLength(1200)), (2, PageLength(1440)));
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut seed = open();
+            let blank = seed.create_document().unwrap();
+            let first = Paragraph { section: 0, index: 0 };
+            let first_text = "첫 구역 본문";
+            let second_text = "둘째 구역 본문";
+            let first_version = seed.replace_text(ReplaceText {
+                version: blank, range: TextRange { paragraph: first, bytes: 0..0 }, replacement: &format!("{first_text}{second_text}"),
+            }).unwrap();
+            let split = seed.insert_section_break(first_version, TextPosition { paragraph: first, byte: first_text.len() }).unwrap();
+            let second = split.caret.paragraph;
+            assert_eq!(second, Paragraph { section: 1, index: 0 });
+            let base_version = split.version;
+            let base = seed.encode_document(base_version, format).unwrap();
+            let two_version = seed.set_section_columns(base_version, second.section, double.0, double.1).unwrap();
+            let two = seed.encode_document(two_version, format).unwrap();
+            let wide_version = seed.set_section_columns(two_version, second.section, wider.0, wider.1).unwrap();
+            let wide = seed.encode_document(wide_version, format).unwrap();
+            let ambiguous_version = seed.replace_text(ReplaceText {
+                version: wide_version, range: TextRange { paragraph: second, bytes: 0..0 }, replacement: "본문 변경 ",
+            }).unwrap();
+            let ambiguous = seed.encode_document(ambiguous_version, format).unwrap();
+
+            let mut editor = open();
+            let before = editor.open_document(&base).unwrap();
+            let after = editor.open_document(&two).unwrap();
+            let wide_gap = editor.open_document(&wide).unwrap();
+            let changed_text = editor.open_document(&ambiguous).unwrap();
+            assert_eq!(editor.section_columns(before, second.section), Ok(single));
+            assert_eq!(editor.section_columns(after, second.section), Ok(double));
+            assert_eq!(editor.section_columns(wide_gap, second.section), Ok(wider));
+            for (left, right, old, new, old_label, new_label) in [
+                (before, after, single, double, "1단", "동일 너비 2단 · 단 간격 4.233 mm"),
+                (after, before, double, single, "동일 너비 2단 · 단 간격 4.233 mm", "1단"),
+                (after, wide_gap, double, wider, "동일 너비 2단 · 단 간격 4.233 mm", "동일 너비 2단 · 단 간격 5.080 mm"),
+            ] {
+                let report = compare_documents_with_flat_table(&editor, left, &editor, right).unwrap();
+                assert_eq!(report.section_column_changes(), &[SectionColumnsChange { section: 1, before: old, after: new }]);
+                assert!(report.hunks().iter().all(|hunk| hunk.kind == ParagraphChangeKind::Equal));
+                let (before_text, after_text) = crate::comparison_text::comparison_text(&report);
+                assert!(before_text.contains(&format!("다단 변경\n2구역 · {old_label}\n")));
+                assert!(after_text.contains(&format!("다단 변경\n2구역 · {new_label}\n")));
+                let (summary, targets) = representative(&report, ["현재 문서", "결재 제출본"], true);
+                assert!(summary.contains(&format!("대표 다단 변경 · 2구역\r\n기준 {old_label}\r\n비교 {new_label}\r\n")));
+                assert!(!summary.contains("표시할 변경이 없습니다"));
+                assert_eq!(targets, [None; 2]);
+            }
+            let copy = editor.open_document(&base).unwrap();
+            assert!(compare_documents_with_flat_table(&editor, before, &editor, copy).unwrap().section_column_changes().is_empty());
+            let changed = compare_documents_with_flat_table(&editor, before, &editor, changed_text).unwrap();
+            assert!(changed.section_column_changes().is_empty());
+            assert!(changed.hunks().iter().any(|hunk| hunk.kind != ParagraphChangeKind::Equal));
+        }
+    }
 
     #[test]
     fn saved_first_page_orientation_is_shared_by_comparison_and_named_history() {

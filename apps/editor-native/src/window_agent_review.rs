@@ -81,13 +81,13 @@ impl WindowState {
         let step = if month_shortcut {
             TableDateStep::Months(1)
         } else {
-            let selection = self.preview.borrow().table_fill_selection(1)
-                .ok_or("날짜 기준 셀에서 한 행이나 열의 셀을 선택하세요.")?;
+            let selection = self.preview.borrow().agent_date_fill_selection()
+                .ok_or("날짜 기준 셀이 있는 행·열이나 직사각형 범위를 선택하세요.")?;
             let Some(input) = crate::story_dialog::edit_single_line(
                 hwnd, "AI 표 날짜 채우기 간격", "1 = 하루, 2 = 1년, 3 = 한 주. 간격과 날짜는 전송되지 않습니다.", "1",
             ).map_err(|error| error.to_string())? else { return Ok(None); };
             if tab != self.active_document_tab() || self.month_fill_workspace().as_ref() != Some(&workspace)
-                || self.preview.borrow().table_fill_selection(1) != Some(selection)
+                || self.preview.borrow().agent_date_fill_selection() != Some(selection)
             {
                 return Err("현재 표나 업무가 바뀌었습니다.".into());
             }

@@ -69,6 +69,7 @@ pub(crate) fn comparison_text(comparison: &DocumentComparison) -> (String, Strin
             && comparison.paragraph_border_changes().is_empty()
             && comparison.paragraph_tab_changes().is_empty()
             && comparison.paragraph_spacing_after_changes().is_empty()
+            && comparison.section_column_changes().is_empty()
         {
             "비교한 일반 본문에 변경이 없습니다."
         } else {
@@ -99,6 +100,11 @@ pub(crate) fn comparison_text(comparison: &DocumentComparison) -> (String, Strin
                 format!("{}\n", paper_size_label(change.after)),
             )));
     }
+    append_format_rows(&mut before, &mut after, "\n\n다단 변경\n", "\n이후 다단 변경은 표시 한도를 넘었습니다.",
+        comparison.section_column_changes().iter().map(|change| {
+            let row = |settings| format!("{}구역 · {}\n", change.section + 1, section_columns_label(settings));
+            (row(change.before), row(change.after))
+        }));
     append_paragraph_alignment(&mut before, &mut after, comparison.paragraph_alignment_changes());
     append_format_rows(&mut before, &mut after, "\n\n본문 굵기 변경\n", "\n이후 굵기 변경은 표시 한도를 넘었습니다.",
         comparison.paragraph_weight_changes().iter().enumerate().map(|(index, change)| {
@@ -140,6 +146,14 @@ pub(crate) fn paragraph_spacing_after_label(spacing: i32) -> String {
 
 pub(crate) fn page_margin_label(length: jueony_editor_native::PageLength) -> String {
     format!("{:.3} mm", f64::from(length.0) * 25.4 / 7200.0)
+}
+
+pub(crate) fn section_columns_label((count, gap): (u8, jueony_editor_native::PageLength)) -> String {
+    if count == 1 {
+        "1단".into()
+    } else {
+        format!("동일 너비 {count}단 · 단 간격 {}", page_margin_label(gap))
+    }
 }
 
 pub(crate) fn paper_size_label((width, height): (jueony_editor_native::PageLength, jueony_editor_native::PageLength)) -> String {

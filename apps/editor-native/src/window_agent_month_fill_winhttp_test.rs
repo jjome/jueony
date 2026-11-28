@@ -21,6 +21,12 @@ fn native_openai_n010_date_grid_preserves_atomic_approval_in_both_formats() {
     verify_native_date_fill::<false, true>();
 }
 
+#[test]
+#[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
+fn native_openai_n010_date_interval_grid_preserves_atomic_approval_in_both_formats() {
+    verify_native_date_fill::<true, true>();
+}
+
 fn verify_native_date_fill<const INTERVAL: bool, const TWO_ROWS: bool>() {
     use super::super::super::window_tabs_test::{click_table_cell, shortcut};
     use super::super::window_institution_policy_test::set_institutional_policy_fixture;
@@ -116,7 +122,10 @@ fn verify_native_date_fill<const INTERVAL: bool, const TWO_ROWS: bool>() {
             }
         };
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
-            let scenarios: &[&str] = if two_rows {
+            let scenarios: &[&str] = if two_rows && interval {
+                &["protected", "decline", "late-selection", "late-document-revision", "late-source",
+                    "apply", "apply-day", "apply-year"]
+            } else if two_rows {
                 &["protected", "decline", "late-selection", "late-document-revision", "late-source", "apply"]
             } else {
                 &["invalid", "overflow", "rectangle", "protected", "readonly", "deny-send", "decline", "forged", "duplicate",
@@ -132,14 +141,21 @@ fn verify_native_date_fill<const INTERVAL: bool, const TWO_ROWS: bool>() {
                 let reverse = matches!(scenario, "day-reverse" | "year-reverse" | "week-reverse" | "dotted-month-reverse" | "korean-month-reverse" | "weekday-month-reverse");
                 let anchor = if reverse { 2 } else { 0 };
                 let end = if reverse { 0 } else { 2 };
-                let apply = reverse || matches!(scenario, "apply" | "year");
+                let apply = reverse || scenario.starts_with("apply") || scenario == "year";
                 let second_seed = "2023.01.30";
                 let second_before = "bottom original";
-                let top_tail = "2024년 03월 31일 (일)";
-                let bottom_tail = "2023.03.30";
+                let (top_tail, bottom_tail) = match (interval, scenario) {
+                    (true, "apply-day") => ("2024.03.01", "2023.02.01"),
+                    (true, "apply-year") => ("2026.02.28", "2025.01.30"),
+                    (true, _) => ("2024년 03월 07일 (목)", "2023.02.13"),
+                    (false, _) => ("2024년 03월 31일 (일)", "2023.03.30"),
+                };
                 let neighbor_column = if two_rows { 3 } else { 2 };
                 let (choice, start, first, last, label) = match (interval, scenario) {
                     (false, _) if two_rows => (0, "2024년 01월 31일 (수)", "2024년 02월 29일 (목)", "2023.02.28", "한 달"),
+                    (true, "apply-day") => (1, "2024.02.28", "2024.02.29", "2023.01.31", "하루"),
+                    (true, "apply-year") => (2, "2024.02.29", "2025.02.28", "2024.01.30", "1년"),
+                    (true, _) if two_rows => (3, "2024년 02월 22일 (목)", "2024년 02월 29일 (목)", "2023.02.06", "한 주"),
                     (true, "invalid") => (1, "2024.02.30", "", "", "하루"),
                     (true, "overflow") => (2, "9998.12.31", "", "", "1년"),
                     (true, "day-reverse") => (1, "2024-02-28", "2024-02-29", "2024-03-01", "하루"),
@@ -214,9 +230,8 @@ fn verify_native_date_fill<const INTERVAL: bool, const TWO_ROWS: bool>() {
                     assert_eq!(block.len(), expected.len(), "{ext}: protected 2×3 selection");
                     assert!(expected.iter().all(|bounds| block.contains(bounds)),
                         "{ext}: selection must include the protected destination");
-                    assert!(preview.can_fill_table(crate::preview::TableFillKind::Dates(
-                        jueony_editor_native::TableDateStep::Months(1),
-                    )), "{ext}: the selected rectangle must qualify for the date fill");
+                    assert!(preview.agent_date_fill_selection().is_some_and(|(_, rectangle)| rectangle),
+                        "{ext}: the selected rectangle must qualify for the date fill");
                 } else {
                     select(scenario == "rectangle", reverse);
                 }

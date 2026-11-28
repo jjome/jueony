@@ -109,6 +109,7 @@ pub struct DocumentComparison {
     paragraph_tab_changes: Vec<ParagraphTabsChange>,
     paragraph_spacing_after_changes: Vec<ParagraphSpacingAfterChange>,
     first_page_setup_change: Option<FirstPageSetupChange>,
+    section_column_changes: Vec<SectionColumnsChange>,
     table: Option<FlatTableComparison>,
 }
 
@@ -122,6 +123,13 @@ enum FirstPageSetupChange {
 pub struct PaperSizeChange {
     pub before: (PageLength, PageLength),
     pub after: (PageLength, PageLength),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SectionColumnsChange {
+    pub section: usize,
+    pub before: (u8, PageLength),
+    pub after: (u8, PageLength),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -323,6 +331,11 @@ impl DocumentComparison {
         }
     }
 
+    /// Equal-width column changes at corresponding section starts with unchanged body text and addresses.
+    pub fn section_column_changes(&self) -> &[SectionColumnsChange] {
+        &self.section_column_changes
+    }
+
     pub fn flat_table(&self) -> Option<&FlatTableComparison> {
         self.table.as_ref()
     }
@@ -447,6 +460,7 @@ fn compare_with_text_budget(
     let (paragraph_background_changes, paragraph_border_changes, paragraph_tab_changes) =
         compare_paragraph_decoration(before_editor, &before, after_editor, &after, &hunks);
     let first_page_setup_change = compare_first_page_setup(before_editor, &before, after_editor, &after);
+    let section_column_changes = compare_section_columns(before_editor, &before, after_editor, &after);
     let table = if include_table {
         Some(compare_flat_table(before_editor, &before, after_editor, &after)?)
     } else {
@@ -454,8 +468,26 @@ fn compare_with_text_budget(
     };
     Ok(DocumentComparison {
         before, after, hunks, paragraph_alignment_changes, paragraph_weight_changes, paragraph_background_changes,
-        paragraph_border_changes, paragraph_tab_changes, paragraph_spacing_after_changes, first_page_setup_change, table,
+        paragraph_border_changes, paragraph_tab_changes, paragraph_spacing_after_changes, first_page_setup_change,
+        section_column_changes, table,
     })
+}
+
+fn compare_section_columns(
+    before_editor: &Jueony, before: &Snapshot, after_editor: &Jueony, after: &Snapshot,
+) -> Vec<SectionColumnsChange> {
+    // A section number alone cannot identify a moved section across revisions.
+    if before.paragraphs != after.paragraphs {
+        return Vec::new();
+    }
+    before.paragraphs.iter().filter(|paragraph| paragraph.address.index == 0).filter_map(|paragraph| {
+        let section = paragraph.address.section;
+        let old = before_editor.section_columns(before.version, section).ok()?;
+        let new = after_editor.section_columns(after.version, section).ok()?;
+        // Single-column settings must have a zero gap.
+        (old != new && (old.0 > 1 || old.1 == PageLength(0)) && (new.0 > 1 || new.1 == PageLength(0)))
+            .then_some(SectionColumnsChange { section, before: old, after: new })
+    }).collect()
 }
 
 fn compare_first_page_setup(

@@ -83,6 +83,25 @@ impl CellAlignmentProposal {
         DocumentMacro { variables: BTreeMap::new(), commands: vec![command] }
     }
 
+    #[cfg(windows)]
+    pub(super) fn review_text(&self, text: &str) -> (String, String) {
+        let cell = self.change.target;
+        let describe = |alignment| {
+            let label = match alignment {
+                ParagraphAlignment::Left => "왼쪽",
+                ParagraphAlignment::Center => "가운데",
+                ParagraphAlignment::Right => "오른쪽",
+                ParagraphAlignment::Justify => "양쪽",
+                ParagraphAlignment::Distribute => "배분",
+                ParagraphAlignment::Split => "나눔",
+            };
+            format!("구역 {} · 문단 {} · 2행 × 2열 표 {} · 셀 {}행 {}열\n가로 정렬 {label}\n{text}",
+                cell.table.anchor.section + 1, cell.table.anchor.index + 1, cell.table.control + 1,
+                u32::from(cell.row) + 1, u32::from(cell.column) + 1)
+        };
+        (describe(self.change.before), describe(self.alignment))
+    }
+
     /// Apply after the caller revalidates the directly selected cell and its reviewed layout.
     pub fn apply_confirmed<P>(
         self, editor: &mut Jueony, version: DocumentVersion, cell: CellParagraph, format: DocumentFormat,
@@ -100,6 +119,20 @@ impl CellAlignmentProposal {
             editor.set_cell_alignment(version, cell, self.alignment).map(Ok)
         };
         changed.map_err(document_error).map_err(ReplayError::Recipe)
+    }
+}
+
+#[cfg(windows)]
+impl DocumentMacro {
+    pub(super) fn preview_recorded_cell_alignment(
+        &self, editor: &Jueony, version: DocumentVersion, cell: CellParagraph, format: DocumentFormat,
+    ) -> Result<CellAlignmentProposal, ReplayError> {
+        let alignment = match self.commands.as_slice() {
+            [Command::CenterTableCell(_)] => ParagraphAlignment::Center,
+            [Command::AlignTableCell(change)] => change.alignment,
+            _ => return Err(ReplayError::ChangedCellCenter),
+        };
+        CellAlignmentProposal::preview_alignment(editor, version, cell, format, alignment, Some(self))
     }
 }
 

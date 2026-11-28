@@ -50,6 +50,11 @@ impl MonthFillTarget {
 }
 
 impl Preview {
+    pub(crate) fn agent_date_fill_selection(&self) -> Option<(TableFillSelection, bool)> {
+        self.date_grid_selection().map(|selection| (selection, true))
+            .or_else(|| self.table_fill_selection(1).map(|selection| (selection, false)))
+    }
+
     pub(crate) fn capture_agent_month_fill(
         &self, tab: Option<u64>, workspace: RepeatedRowWorkspace, step: TableDateStep,
     ) -> Result<MonthFillTarget, AgentEditError> {
@@ -57,29 +62,19 @@ impl Preview {
             return Err(AgentEditError::InvalidRange);
         }
         let kind = TableFillKind::Dates(step);
-        let date_grid = if matches!(step, TableDateStep::Months(1)) {
-            self.date_grid_selection()
-        } else {
-            None
-        };
-        let selection = date_grid.or_else(|| self.table_fill_selection(kind.minimum_distance()))
-            .ok_or(AgentEditError::InvalidRange)?;
+        let (selection, date_grid) = self.agent_date_fill_selection().ok_or(AgentEditError::InvalidRange)?;
         let TableFillSelection { version, page, first, through } = selection;
         let dr = i32::from(through.0) - i32::from(first.row);
         let dc = i32::from(through.1) - i32::from(first.column);
         let steps = dr.abs().max(dc.abs());
-        let destinations = if date_grid.is_some() { (dr.abs() + 1) * dc.abs() } else { steps };
+        let destinations = if date_grid { (dr.abs() + 1) * dc.abs() } else { steps };
         if page != 0 || destinations > 24 {
             return Err(AgentEditError::InvalidRange);
         }
         validate_flat_table(&self.editor, version, first.table)?;
         let source = source(&self.editor, version)?;
         let format = self.preferred_format();
-        let proposal = if date_grid.is_some() {
-            self.preview_manual_table_fill(kind)
-        } else {
-            self.preview_table_fill(kind)
-        }.map_err(document_error)?;
+        let proposal = self.preview_manual_table_fill(kind).map_err(document_error)?;
         let read_cell = |cell| -> Result<_, AgentEditError> {
             Ok((cell, checked_cell(&self.editor, version, cell)?.to_owned()))
         };
@@ -114,10 +109,8 @@ impl Preview {
         let proposal = &target.proposal;
         if !Arc::ptr_eq(&proposal.editor, &self.editor.review_identity()) { return Err(AgentEditError::StaleDocument); }
         if proposal.selection.version != self.version { return Err(AgentEditError::StaleRevision); }
-        let selection = if proposal.date_grid { self.date_grid_selection() }
-            else { self.table_fill_selection(proposal.kind.minimum_distance()) };
         if target.tab != tab || target.format != self.preferred_format()
-            || selection != Some(proposal.selection)
+            || self.agent_date_fill_selection() != Some((proposal.selection, proposal.date_grid))
         {
             return Err(AgentEditError::ChangedContext);
         }

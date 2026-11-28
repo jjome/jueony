@@ -54,9 +54,12 @@ mod tests {
 
     const TITLE: &str = "쪽 번호 위치";
     const FIRST: BodyParagraph = BodyParagraph { section: 0, paragraph: 0 };
+    const BODY_TEXT: &str = "쪽 번호와 별도인 원문";
 
     thread_local! {
         static CHANGE: RefCell<Option<(&'static str, PathBuf)>> = const { RefCell::new(None) };
+        static CARET_AFTER_CAPTURE: std::cell::Cell<Option<jueony_editor_native::TextPosition>> =
+            const { std::cell::Cell::new(None) };
     }
 
     fn command(hwnd: HWND, command: MenuCommand) {
@@ -103,13 +106,76 @@ mod tests {
         }
         let mut seed = rhwp_wrap::new_document(NewDocument::default()).unwrap();
         seed.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: FIRST, bytes: 0..0 },
-            replacement: "쪽 번호와 별도인 원문" }).unwrap();
+            replacement: BODY_TEXT }).unwrap();
         if numbered {
             let mut hwp = rhwp_wrap::open_document(&seed.encode(DocumentFormat::Hwp).unwrap()).unwrap();
             assert!(hwp.set_page_number_placement(FIRST, None, rhwp_wrap::PageNumberLocation::TopCenter).unwrap());
             return hwp.encode(format).unwrap();
         }
         seed.encode(format).unwrap()
+    }
+
+    fn move_body_caret_before_page_number_confirmation(hwnd: HWND) {
+        let Some(state) = (unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState).as_ref() })
+            .filter(|state| state.file_prompt.get()) else { return };
+        if let Some(caret) = CARET_AFTER_CAPTURE.take() {
+            state.preview.borrow_mut().return_from_story(caret);
+        }
+    }
+
+    #[test]
+    fn n021_page_number_approval_rejects_late_body_caret_in_both_formats() {
+        use jueony_editor_native::{Paragraph, TextPosition};
+
+        crate::window::window_tabs_test::on_worker_desktop(
+            "n021_page_number_approval_rejects_late_body_caret_in_both_formats",
+            || {
+                let scratch = tempfile::tempdir().unwrap();
+                let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+                let window = Window::create().unwrap();
+                let (state, hwnd) = (&window.state, window.hwnd);
+                state.load_view_profile(profile);
+                state.enable_document_tabs(hwnd).unwrap();
+                unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+                let menu = MenuCommand::PageNumberPlacement;
+                let paragraph = Paragraph { section: 0, index: 0 };
+                let initial = TextPosition { paragraph, byte: 0 };
+                let moved = TextPosition { paragraph, byte: BODY_TEXT.len() };
+                for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+                    let original = fixture(format, true);
+                    let path = scratch.path().join(format!("numbered.{ext}"));
+                    std::fs::write(&path, &original).unwrap();
+                    assert!(state.create_document_tab(hwnd, Some(path.clone())));
+                    state.preview.borrow_mut().return_from_story(initial);
+                    let placement = || state.preview.borrow().current_page_number_placement().unwrap();
+                    let before = placement();
+                    let tab = state.active_document_tab().unwrap();
+                    assert_eq!(before.1, initial);
+                    assert_eq!(before.2.unwrap().location, TopCenter);
+
+                    CARET_AFTER_CAPTURE.set(Some(moved));
+                    drive_single_line_dialog(&window, menu, TITLE, Some("2"),
+                        Some(move_body_caret_before_page_number_confirmation));
+                    assert!(CARET_AFTER_CAPTURE.take().is_none(), "{ext}: modal callback did not run");
+                    assert_eq!(state.active_document_tab(), Some(tab));
+                    assert_eq!(placement(), (before.0, moved, before.2));
+                    assert_eq!(state.preview.borrow().notice(), Some("서식을 열었을 때의 대상이 변경되었습니다."));
+                    command(hwnd, MenuCommand::Undo);
+                    assert_eq!(placement(), (before.0, moved, before.2));
+                    assert!(!state.preview.borrow().has_unsaved_changes());
+                    assert_eq!(std::fs::read(&path).unwrap(), original);
+
+                    drive_single_line_dialog(&window, menu, TITLE, Some("2"), None);
+                    let after = placement();
+                    assert_eq!(after.0.revision, before.0.revision + 1);
+                    assert_eq!(after.2.unwrap().location, BottomCenter);
+                    command(hwnd, MenuCommand::Undo);
+                    assert_eq!(placement().2, before.2);
+                    assert_eq!(std::fs::read(path).unwrap(), original);
+                    eprintln!("{ext}: late caret rejected without Undo, fresh approval accepted");
+                }
+            },
+        );
     }
 
     #[test]

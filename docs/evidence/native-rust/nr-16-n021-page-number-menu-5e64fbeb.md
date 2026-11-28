@@ -15,3 +15,9 @@
 - ID 회귀는 1822를 포함한 Win32 메뉴 ID의 유일성과 명령 매핑을 통과했다.
 
 로그는 `build/n021-page-number-menu`의 Menu-run.log, Key-run.log, Id-run.log와 대응 exit 로그에 있다. 운영 사용자 데이터 및 정규 설치본은 검수 범위 밖이다.
+
+## 정규 261의 대화상자 중 캐럿 이동
+
+135차 격리 Win32에서 메뉴 1822를 연 뒤 같은 탭·문서·리비전에서 본문 캐럿만 움직였다. HWP·HWPX 모두 이전 승인이 거절돼 번호·리비전·원본과 Undo 이력이 유지됐다. 새 위치에서 다시 열어 승인하면 위 가운데에서 아래 가운데로 한 번 바뀌었고 Undo로 기존 위치가 돌아왔다.
+
+`n021_page_number_approval_rejects_late_body_caret_in_both_formats`의 부모·자식 각 1건이 종료 0이었다. 통합한 시험 파일은 실제 실행 소스와 일치한다. 봉인 EXE의 SHA-256은 `70d95ffce800a9217e73915418ef87a608e872d35faf8b9f4a6b8a27f8ae74ed`, 함께 실행한 표적 전체 `results.json`은 `3f013ae7ae684ce4d471edfbda843d4ef2b0be97543053401a8e1aa5758e89c4`다. 원시 `build/nr26/preserved-batch135-app`. [연속 단축키의 제품 결정](nr-16-n021-ctrl-n-prefix-decision.md)

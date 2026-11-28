@@ -6,38 +6,48 @@ use serde_json::{Value, json};
 #[test]
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
 fn native_agent_candidate_menu_winhttp_roundtrip() {
-    candidate_menu_roundtrip::<false, false, false, false, false>();
+    candidate_menu_roundtrip::<false, false, false, false, ALL_CASES>();
 }
 
 #[test]
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
 fn native_agent_candidate_menu_delayed_document_identity() {
-    candidate_menu_roundtrip::<true, false, false, false, false>();
+    candidate_menu_roundtrip::<true, false, false, false, ALL_CASES>();
 }
 
 #[test]
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
 fn native_agent_candidate_menu_bounded_calls() {
-    candidate_menu_roundtrip::<false, true, false, false, false>();
+    candidate_menu_roundtrip::<false, true, false, false, ALL_CASES>();
 }
 
 #[test]
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
 fn native_agent_candidate_menu_stops_when_policy_revoked() {
-    candidate_menu_roundtrip::<false, true, false, false, true>();
+    candidate_menu_roundtrip::<false, true, false, false, POLICY_REVOKED>();
+}
+
+#[test]
+#[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
+fn native_agent_candidate_menu_stops_on_output_overreport() {
+    candidate_menu_roundtrip::<false, true, false, false, OUTPUT_OVERREPORT>();
 }
 
 #[test]
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
 fn native_agent_candidate_activity_save_dialog() {
-    candidate_menu_roundtrip::<false, true, true, false, false>();
+    candidate_menu_roundtrip::<false, true, true, false, ALL_CASES>();
 }
 
 #[test]
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
 fn native_agent_candidate_record_busy_does_not_replay_applied_edit() {
-    candidate_menu_roundtrip::<false, true, true, true, false>();
+    candidate_menu_roundtrip::<false, true, true, true, ALL_CASES>();
 }
+
+const ALL_CASES: u8 = 0;
+const POLICY_REVOKED: u8 = 1;
+const OUTPUT_OVERREPORT: u8 = 2;
 
 enum ModalAction {
     Escape,
@@ -104,7 +114,7 @@ fn select_middle(state: &WindowState) {
 
 fn candidate_menu_roundtrip<
     const IDENTITY_ONLY: bool, const BOUNDED: bool, const REAL_RECORD_MODAL: bool, const RECORD_BUSY: bool,
-    const REVOKED_POLICY: bool,
+    const FOCUSED_CASE: u8,
 >() {
     on_test_desktop("AgentCandidateWinHttp", |_| {
         let scratch = tempfile::tempdir().unwrap();
@@ -122,7 +132,7 @@ fn candidate_menu_roundtrip<
             provider, model: model.into(), key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
         });
         use super::super::window_candidate_activity::TEST_RECORD_DECISION;
-        use jueony_editor_native::workspaces::{ActivityEditOutcome, ActivityEnd};
+        use jueony_editor_native::{model_runtime::BODY_CANDIDATE_OUTPUT_TOKENS_PER_CALL, workspaces::{ActivityEditOutcome, ActivityEnd}};
         let activity_owner = BOUNDED.then(|| {
             let directory = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
             let mut store = WorkspaceStore::open(&directory).unwrap();
@@ -151,8 +161,10 @@ fn candidate_menu_roundtrip<
             version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "zABCDq",
         }).unwrap();
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
-            let cases: &[&str] = if REVOKED_POLICY {
+            let cases: &[&str] = if FOCUSED_CASE == POLICY_REVOKED {
                 &["policy-revoked"]
+            } else if FOCUSED_CASE == OUTPUT_OVERREPORT {
+                &["output-overreport"]
             } else if RECORD_BUSY {
                 &["apply"]
             } else if REAL_RECORD_MODAL {
@@ -198,6 +210,11 @@ fn candidate_menu_roundtrip<
                             "failure" => assert_eq!(record.end, ActivityEnd::InvalidResponse),
                             "policy-revoked" => {
                                 assert_eq!(record.end, ActivityEnd::RequestFailed);
+                                assert_eq!(record.edit, ActivityEditOutcome::NotApplied);
+                                assert_eq!(record.calls.len(), 1);
+                            }
+                            "output-overreport" => {
+                                assert_eq!(record.end, ActivityEnd::InvalidResponse);
                                 assert_eq!(record.edit, ActivityEditOutcome::NotApplied);
                                 assert_eq!(record.calls.len(), 1);
                             }
@@ -249,6 +266,7 @@ fn candidate_menu_roundtrip<
                     "decline" => &["첫 후보", "둘째 후보"],
                     _ => &["첫 후보", "둘째 후보", "셋째 후보"],
                 };
+                let output_tokens = if case == "output-overreport" { BODY_CANDIDATE_OUTPUT_TOKENS_PER_CALL + 1 } else { 3 };
                 let reply = |text: Value| {
                     let reported = text == json!("\"첫 후보\"");
                     let mut body = json!({"status":"completed","output":[{
@@ -257,7 +275,7 @@ fn candidate_menu_roundtrip<
                     }]
                     }]});
                     if reported {
-                        body["usage"] = json!({"input_tokens": 12, "output_tokens": 3, "total_tokens": 15});
+                        body["usage"] = json!({"input_tokens": 12, "output_tokens": output_tokens, "total_tokens": 12 + output_tokens});
                     }
                     body.to_string().into_bytes()
                 };
@@ -266,7 +284,7 @@ fn candidate_menu_roundtrip<
                         "duplicate" => vec![reply(json!("\"첫 후보\"")), reply(json!("\"둘째 후보\"")), reply(json!("\"첫 후보\""))],
                         "converge-apply" | "converge-decline" => vec![reply(json!("\"첫 후보\"")), reply(json!("\"첫 후보\""))],
                         "failure" => vec![reply(json!("\"첫 후보\"")), b"{".to_vec()],
-                        "policy-revoked" => vec![reply(json!("\"첫 후보\""))],
+                        "policy-revoked" | "output-overreport" => vec![reply(json!("\"첫 후보\""))],
                         "cancel-wire" => vec![reply(json!("\"첫 후보\"")), reply(json!("\"둘째 후보\""))],
                         "stale-wire" | "revision-race" | "nested-borrow" | "workspace-switch" => vec![reply(json!("\"첫 후보\""))],
                         "stale-third" | "stale-inflight" => vec![reply(json!("\"첫 후보\"")), reply(json!("\"둘째 후보\""))],
@@ -290,10 +308,10 @@ fn candidate_menu_roundtrip<
                 };
                 let cancelled_wire: Option<CancelledCandidateWire> =
                     cancellation_cause.as_ref().map(|_| Arc::new(std::sync::OnceLock::new()));
-                let mut policy_probe = None;
-                let (port, wire, server, cancel_worker_finished) = if case == "policy-revoked" {
+                let mut early_stop_probe = None;
+                let (port, wire, server, cancel_worker_finished) = if matches!(case, "policy-revoked" | "output-overreport") {
                     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-                    policy_probe = Some(listener.try_clone().unwrap());
+                    early_stop_probe = Some(listener.try_clone().unwrap());
                     let responses = responses.into_iter().map(|body| ("200 OK", body)).collect();
                     let (port, wire, server) = synthetic_model_server_on(listener, responses, false, Some(gate), false, String::new());
                     (port, wire, server, None)
@@ -321,6 +339,7 @@ fn candidate_menu_roundtrip<
                         let shown = String::from_utf16(&text[..len]).unwrap();
                         assert!(shown.contains(&format!("OpenAI에 최대 {rounds}회")));
                         assert!(shown.contains("전체 입력 최대 12000자, 전체 대기 최대 120초"));
+                        assert!(shown.contains(&format!("요청 출력 한도 합계 {}토큰", rounds as u32 * BODY_CANDIDATE_OUTPUT_TOKENS_PER_CALL)));
                         assert!(shown.ends_with("ABCD"));
                     })
                 });
@@ -335,6 +354,7 @@ fn candidate_menu_roundtrip<
                 if BOUNDED {
                     assert!(prompt.starts_with(&format!("아래 선택 본문을 OpenAI에 최대 {rounds}회 보냅니다.")));
                     assert!(prompt.contains("전체 입력 최대 12000자, 전체 대기 최대 120초"));
+                    assert_eq!(payload["max_output_tokens"], BODY_CANDIDATE_OUTPUT_TOKENS_PER_CALL);
                     for index in 1..request_count {
                         assert!(!state.model_session.has_review());
                         assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "zABCDq");
@@ -463,7 +483,7 @@ fn candidate_menu_roundtrip<
                         .is_some_and(|worker| worker.cancellation.is_cancelled());
                     eprintln!("{ext}/{case}: releasing final response gate after {request_count} request bodies, worker cancelled={cancelled}");
                 }
-                if policy_probe.is_some() {
+                if case == "policy-revoked" {
                     std::fs::copy(&denied_policy, &policy).unwrap();
                 }
                 release.send(()).unwrap();
@@ -491,7 +511,7 @@ fn candidate_menu_roundtrip<
                 if cancel_worker_finished.is_some() {
                     eprintln!("{ext}/{case}: loopback worker joined");
                 }
-                if let Some(probe) = policy_probe {
+                if let Some(probe) = early_stop_probe {
                     let deadline = Instant::now() + Duration::from_secs(3);
                     while state.model_session.has_request() && Instant::now() < deadline {
                         unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker_id)), None); }
@@ -503,11 +523,17 @@ fn candidate_menu_roundtrip<
                     assert!(matches!(probe.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
                     let summary = state.model_session.candidate_summary(worker_id).unwrap();
                     assert_eq!(summary.calls, [Some(jueony_editor_native::model_runtime::OpenAiUsage::Reported {
-                        input_tokens: 12, output_tokens: 3,
+                        input_tokens: 12, output_tokens: u64::from(output_tokens),
                     })]);
-                    assert_eq!(summary.end, Some(crate::model_job::CandidateEnd::RequestFailed));
+                    use crate::model_job::CandidateEnd;
+                    let (end, notice) = if case == "policy-revoked" {
+                        let error = jueony_editor_native::model_runtime::institutional_policy::PolicyError::UploadDenied;
+                        (CandidateEnd::RequestFailed, error.to_string())
+                    } else {
+                        (CandidateEnd::InvalidResponse, "공급자가 요청 한도보다 많은 출력 토큰을 보고해 후보 생성을 중지했습니다.".into())
+                    };
+                    assert_eq!(summary.end, Some(end));
                     assert_eq!(summary.review, None);
-                    let notice = jueony_editor_native::model_runtime::institutional_policy::PolicyError::UploadDenied.to_string();
                     assert_eq!(state.preview.borrow().notice(), Some(notice.as_str()));
                     let mut msg = MSG::default();
                     assert!(!unsafe { PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool());
@@ -519,7 +545,7 @@ fn candidate_menu_roundtrip<
                     assert_eq!(count_activity(), saved_before);
                     let _ = TEST_RECORD_DECISION.take();
                     std::fs::write(&policy, &allowed_policy).unwrap();
-                    println!("{ext}/{case}: policy stopped the next call before transmission");
+                    println!("{ext}/{case}: stopped the next call before transmission");
                     continue;
                 }
                 if BOUNDED && matches!(case, "stale-wire" | "revision-race" | "stale-third" | "stale-inflight" | "nested-borrow") {

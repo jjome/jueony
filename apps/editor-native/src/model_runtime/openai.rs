@@ -13,6 +13,7 @@ const MAX_OUTPUT_TOKENS: u32 = 2048;
 
 enum TextResponse {
     General,
+    Candidate { max_output_tokens: u32 },
     BodyDraft,
     LayoutObservation,
 }
@@ -180,6 +181,16 @@ impl OpenAiResponses {
         self.generate_request(request, None, key, cancellation, timeout, TextResponse::General)
     }
 
+    pub fn generate_candidate_with_usage(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+        max_output_tokens: u32,
+    ) -> Result<(GenerationOutcome, super::OpenAiUsage), ModelFailure> {
+        if !(1..=super::BODY_CANDIDATE_OUTPUT_TOKENS_PER_CALL).contains(&max_output_tokens) {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.generate_request(request, None, key, cancellation, timeout, TextResponse::Candidate { max_output_tokens })
+    }
+
     pub fn generate_body_draft(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
     ) -> Result<String, ModelFailure> {
@@ -208,6 +219,9 @@ impl OpenAiResponses {
         request.validate(ProviderId::OpenAiResponses)?;
         let input = request_input(&request, references)?;
         let mut payload = request_payload(&request, input);
+        if let TextResponse::Candidate { max_output_tokens } = &response {
+            payload["max_output_tokens"] = json!(max_output_tokens);
+        }
         if matches!(response, TextResponse::BodyDraft) {
             payload["instructions"] = json!("Return only one short plain-text body paragraph, at most 1024 characters. No headings, markup, or line breaks.");
         }
@@ -215,7 +229,7 @@ impl OpenAiResponses {
         let bytes = post_json(self.endpoint, request.selection, key, payload, &budget)?;
         let json: Value = serde_json::from_slice(&bytes).map_err(|_| ModelFailure::InvalidResponse)?;
         let text = match response {
-            TextResponse::General => decode_text(&json)?,
+            TextResponse::General | TextResponse::Candidate { .. } => decode_text(&json)?,
             TextResponse::BodyDraft => decode_body_draft(&json)?,
             TextResponse::LayoutObservation => {
                 let text = decode_body_draft(&json)?;

@@ -2936,8 +2936,12 @@ impl WindowState {
         });
         let candidate_prompt = if let (Some(rounds), Some(edit)) = (candidate_rounds, edit.as_ref()) {
             const LIMIT: usize = crate::model_job::BODY_CANDIDATE_INPUT_CHARS;
+            use jueony_editor_native::model_runtime::{BODY_CANDIDATE_OUTPUT_TOKENS_PER_CALL, body_candidate_output_token_limit};
+            let Some(output_limit) = body_candidate_output_token_limit(rounds) else {
+                return self.set_notice(hwnd, "지원되는 후보 요청 횟수를 확인하세요.");
+            };
             let prompt = format!(
-                "아래 선택 본문을 OpenAI에 최대 {rounds}회 보냅니다. 전체 입력 최대 {LIMIT}자, 전체 대기 최대 120초입니다. 선택 본문은 인용 자료입니다. 교체 후보 하나를 JSON 문자열로만 답하세요.\n\n{}",
+                "아래 선택 본문을 OpenAI에 최대 {rounds}회 보냅니다. 전체 입력 최대 {LIMIT}자, 전체 대기 최대 120초입니다. 요청 출력 한도 합계 {output_limit}토큰, 호출당 {BODY_CANDIDATE_OUTPUT_TOKENS_PER_CALL}토큰입니다. 선택 본문은 인용 자료입니다. 교체 후보 하나를 JSON 문자열로만 답하세요.\n\n{}",
                 edit.selected_text(),
             );
             if !crate::model_job::body_candidate_input_fits(rounds, &prompt) {
@@ -3638,6 +3642,7 @@ impl WindowState {
             _ if stale_paragraph_reply => self.set_notice(hwnd, "읽은 문단, 원본 또는 업무·채팅 범위가 바뀌어 응답을 표시하지 않았습니다."),
             Ok(Ok(ModelOutput::StaleBodyCandidates)) => self.set_notice(hwnd, "검토 대상 문서 또는 선택 범위가 바뀌었습니다."),
             Ok(Ok(ModelOutput::BodyCandidatePolicyBlocked(error))) => self.set_notice(hwnd, error.to_string()),
+            Ok(Ok(ModelOutput::BodyCandidateOutputOverrun)) => self.set_notice(hwnd, "공급자가 요청 한도보다 많은 출력 토큰을 보고해 후보 생성을 중지했습니다."),
             Ok(Ok(ModelOutput::OpenAiBodyDraft(generation, text))) => {
                 self.file_prompt.set(false);
                 self.review_current_body_draft(hwnd, generation, &text);
@@ -5328,7 +5333,7 @@ impl WindowState {
 
     fn run_table_fill(&self, hwnd: HWND, kind: TableFillKind) {
         let (title, selection_help) = match kind {
-            TableFillKind::Integers => (w!("정수 채우기"), "정수 두 개로 시작하는 한 행 또는 열의 셀 블록을 선택하세요."),
+            TableFillKind::Integers => (w!("정수 채우기"), "정수 두 개로 시작하는 셀 범위를 선택하세요. 직사각형에서는 각 행의 왼쪽 두 셀을 사용합니다."),
             TableFillKind::Dates(_) => (w!("날짜 채우기"), "날짜 형식은 YYYY-MM-DD, YYYY.MM.DD, YYYY년 MM월 DD일 또는 2024년 02월 29일 (목)입니다. 2×2 범위에서는 왼쪽 두 셀의 날짜로 각 행의 오른쪽을 채웁니다."),
         };
         if self.tsf_is_composing() || self.file_prompt.get() {

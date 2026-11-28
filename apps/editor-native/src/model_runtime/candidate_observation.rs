@@ -4,6 +4,12 @@ use serde_json::Value;
 
 pub const BODY_CANDIDATE_INPUT_CHARS: usize = 12_000;
 pub const BODY_CANDIDATE_TIME_LIMIT: Duration = Duration::from_secs(120);
+pub const BODY_CANDIDATE_OUTPUT_TOKENS_PER_CALL: u32 = 2048;
+
+/// Sum of the requested output limits, independent of reported usage or billing.
+pub fn body_candidate_output_token_limit(rounds: usize) -> Option<u32> {
+    (2..=3).contains(&rounds).then(|| (rounds as u32) * BODY_CANDIDATE_OUTPUT_TOKENS_PER_CALL)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CandidateRunEnd {
@@ -13,7 +19,7 @@ pub enum CandidateRunEnd {
 }
 
 pub fn check_candidate_input(rounds: usize, prompt: &str) -> Result<(), CandidateRunEnd> {
-    if !(2..=3).contains(&rounds) {
+    if body_candidate_output_token_limit(rounds).is_none() {
         return Err(CandidateRunEnd::InvalidCallCount);
     }
     if prompt.chars().count() > BODY_CANDIDATE_INPUT_CHARS / rounds {

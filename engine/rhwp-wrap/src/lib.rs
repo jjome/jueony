@@ -2151,14 +2151,15 @@ impl Document {
         self.inner.fill_table_formulas(first, through, template, format)
     }
 
-    /// Preview the destination values inferred from the first two signed integers.
+    /// Preview the destination values inferred from two signed integer seeds per line.
     pub fn preview_table_integers(
         &self, first: CellParagraph, through: (u16, u16),
     ) -> Result<Vec<String>, EditDocumentError> {
         self.inner.preview_table_integers(first, through)
     }
 
-    /// Fill the rest of one row or column and return the number of changed cells.
+    /// Fill one row or column in selection order, or fill each row of a flat grid from its left two cells.
+    /// Return the number of changed cells.
     pub fn fill_table_integers(
         &mut self, first: CellParagraph, through: (u16, u16),
     ) -> Result<usize, EditDocumentError> {

@@ -1,7 +1,4 @@
-use ::rhwp::model::{control::Control, table::TablePageBreak};
-
 use super::table_fill::resolve_fill_cell;
-use super::table_rows::{simple_grid_page, simple_table_anchor};
 use super::{body_table, has_unmapped_annotations, resolve_cell_paragraph, EngineDocument};
 use crate::{CellParagraph, TableDateFillError, TableDateStep};
 
@@ -45,27 +42,14 @@ impl EngineDocument {
     pub(crate) fn fill_table_date_grid(
         &mut self, top_left: CellParagraph, bottom_right: (u16, u16), step: TableDateStep,
     ) -> Result<usize, TableDateFillError> {
-        use crate::EditDocumentError::UnsupportedContent;
         let (page, plan) = self.date_grid_plan(top_left, bottom_right, step)?;
-        let address = top_left.table;
-        let count = self.core.page_count();
-        self.apply_table_fill_checked(address, &plan, |core| {
-            let table = body_table(core, address).ok_or(UnsupportedContent)?;
-            if core.page_count() != count
-                || simple_grid_page(core, address, table.row_count, table.col_count)? != Some(page)
-            {
-                return Err(UnsupportedContent);
-            }
-            Ok(())
-        }).map_err(TableDateFillError::Edit)
+        self.apply_table_grid_fill(top_left.table, page, &plan).map_err(TableDateFillError::Edit)
     }
 
     fn date_grid_plan(
         &self, top_left: CellParagraph, (bottom, right): (u16, u16), step: TableDateStep,
     ) -> Result<(u32, Vec<(CellParagraph, String)>), TableDateFillError> {
         use TableDateFillError::{Edit, InvalidRange};
-        use crate::EditDocumentError::UnsupportedContent;
-
         let address = top_left.table;
         let table = body_table(&self.core, address).ok_or(InvalidRange)?;
         if top_left.paragraph != 0 || bottom >= table.row_count || right >= table.col_count
@@ -73,17 +57,7 @@ impl EngineDocument {
         {
             return Err(InvalidRange);
         }
-        let count = usize::from(table.row_count) * usize::from(table.col_count);
-        if !simple_table_anchor(&self.core, address) || count > 200 || table.cells.len() != count
-            || table.repeat_header || table.page_break != TablePageBreak::None || table.caption.is_some()
-            || !table.zones.is_empty() || table.common.locked || table.common.size_protect || table.common.treat_as_char
-            || table.cells.iter().any(|cell| cell.row_span != 1 || cell.col_span != 1 || cell.is_header
-                || cell.paragraphs.iter().any(|p| p.controls.iter().any(|c| matches!(c, Control::Table(_)))))
-        {
-            return Err(Edit(UnsupportedContent));
-        }
-        let page = simple_grid_page(&self.core, address, table.row_count, table.col_count)
-            .map_err(Edit)?.ok_or(Edit(UnsupportedContent))?;
+        let page = self.flat_fill_grid_page(address).map_err(Edit)?;
 
         let mut plan = Vec::new();
         for row in top_left.row..=bottom {
@@ -273,6 +247,7 @@ fn month_length(year: i64, month: i64) -> i64 {
 #[cfg(test)]
 #[test]
 fn n010_two_date_rows_use_independent_seeds_and_one_atomic_edit() {
+    use ::rhwp::model::control::Control;
     use crate::{BodyParagraph, CellTextRange, Document, DocumentFormat, EditDocumentError, NewDocument, PageRange};
 
     let mut seed = EngineDocument::create(NewDocument::default()).unwrap();

@@ -38,7 +38,8 @@ mod winhttp;
 pub use anthropic::AnthropicMessages;
 #[cfg(windows)]
 pub use candidate_observation::{
-    BODY_CANDIDATE_INPUT_CHARS, BODY_CANDIDATE_TIME_LIMIT, CandidateRunEnd, OpenAiUsage,
+    BODY_CANDIDATE_INPUT_CHARS, BODY_CANDIDATE_OUTPUT_TOKENS_PER_CALL, BODY_CANDIDATE_TIME_LIMIT, CandidateRunEnd, OpenAiUsage,
+    body_candidate_output_token_limit,
     check_candidate_input, remaining_candidate_time,
 };
 #[cfg(windows)]

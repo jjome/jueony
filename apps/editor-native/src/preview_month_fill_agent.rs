@@ -51,7 +51,7 @@ impl MonthFillTarget {
 
 impl Preview {
     pub(crate) fn agent_date_fill_selection(&self) -> Option<(TableFillSelection, bool)> {
-        self.date_grid_selection().map(|selection| (selection, true))
+        self.table_fill_grid_selection().map(|selection| (selection, true))
             .or_else(|| self.table_fill_selection(1).map(|selection| (selection, false)))
     }
 
@@ -78,7 +78,7 @@ impl Preview {
         let read_cell = |cell| -> Result<_, AgentEditError> {
             Ok((cell, checked_cell(&self.editor, version, cell)?.to_owned()))
         };
-        let (seeds, targets) = if proposal.date_grid {
+        let (seeds, targets) = if proposal.selection.is_grid() {
             let top = selection.top_left();
             let (bottom, right) = selection.bottom_right();
             let mut seeds = Vec::new();
@@ -110,7 +110,7 @@ impl Preview {
         if !Arc::ptr_eq(&proposal.editor, &self.editor.review_identity()) { return Err(AgentEditError::StaleDocument); }
         if proposal.selection.version != self.version { return Err(AgentEditError::StaleRevision); }
         if target.tab != tab || target.format != self.preferred_format()
-            || self.agent_date_fill_selection() != Some((proposal.selection, proposal.date_grid))
+            || self.agent_date_fill_selection() != Some((proposal.selection, proposal.selection.is_grid()))
         {
             return Err(AgentEditError::ChangedContext);
         }
@@ -126,7 +126,7 @@ impl Preview {
         preflight_document(
             &self.editor, version, target.format,
             |copy, copy_version| {
-                let (values, edit) = if target.proposal.date_grid {
+                let (values, edit) = if selection.is_grid() {
                     let top_left = selection.top_left();
                     let bottom_right = selection.bottom_right();
                     (copy.preview_table_date_grid(copy_version, top_left, bottom_right, step)
@@ -148,7 +148,7 @@ impl Preview {
                         return Err(AgentEditError::PreflightReadback);
                     }
                 }
-                if target.proposal.date_grid {
+                if selection.is_grid() {
                     let layout = self.editor.page_layout(version, page..page + 1).map_err(document_error)?;
                     let [page] = layout.pages.as_slice() else { return Err(AgentEditError::PreflightReadback); };
                     for region in &page.table_cells {

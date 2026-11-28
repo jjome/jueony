@@ -1,4 +1,4 @@
-use super::{has_unmapped_annotations, resolve_cell_paragraph, EngineDocument};
+use super::{body_table, has_unmapped_annotations, resolve_cell_paragraph, EngineDocument};
 use super::table_fill::resolve_fill_cell;
 use crate::{CellParagraph, EditDocumentError};
 
@@ -9,20 +9,61 @@ impl EngineDocument {
     pub(crate) fn preview_table_integers(
         &self, first: CellParagraph, through: (u16, u16),
     ) -> Result<Vec<String>, EditDocumentError> {
-        self.integer_fill_plan(first, through)?.into_iter().map(|(target, value)| {
-            resolve_fill_cell(&self.core, target)?;
-            Ok(value)
-        }).collect()
+        let (_, plan) = self.integer_plan(first, through)?;
+        Ok(plan.into_iter().map(|(_, value)| value).collect())
     }
 
     pub(crate) fn fill_table_integers(
         &mut self, first: CellParagraph, through: (u16, u16),
     ) -> Result<usize, EditDocumentError> {
-        let plan = self.integer_fill_plan(first, through)?;
-        self.apply_table_fill(first.table, &plan)
+        let (grid_page, plan) = self.integer_plan(first, through)?;
+        match grid_page {
+            Some(page) => self.apply_table_grid_fill(first.table, page, &plan),
+            None => self.apply_table_fill(first.table, &plan),
+        }
     }
 
-    fn integer_fill_plan(
+    fn integer_plan(
+        &self, first: CellParagraph, through: (u16, u16),
+    ) -> Result<(Option<u32>, Vec<(CellParagraph, String)>), EditDocumentError> {
+        if first.row != through.0 && first.column != through.1 {
+            let (page, plan) = self.integer_grid_plan(first, through)?;
+            return Ok((Some(page), plan));
+        }
+        let plan = self.integer_line_plan(first, through)?;
+        for (target, _) in &plan {
+            resolve_fill_cell(&self.core, *target)?;
+        }
+        Ok((None, plan))
+    }
+
+    fn integer_grid_plan(
+        &self, first: CellParagraph, through: (u16, u16),
+    ) -> Result<(u32, Vec<(CellParagraph, String)>), EditDocumentError> {
+        use EditDocumentError::{InvalidRange, UnsupportedContent};
+        let table = body_table(&self.core, first.table).ok_or(InvalidRange)?;
+        let (top, bottom) = (first.row.min(through.0), first.row.max(through.0));
+        let (left, right) = (first.column.min(through.1), first.column.max(through.1));
+        if first.paragraph != 0 || right - left < 2 || bottom >= table.row_count || right >= table.col_count {
+            return Err(InvalidRange);
+        }
+        let page = self.flat_fill_grid_page(first.table)?;
+        let mut plan = Vec::new();
+        for row in top..=bottom {
+            for column in left..=right {
+                let cell = resolve_fill_cell(&self.core, CellParagraph { row, column, ..first })?;
+                if !cell.paragraph.controls.is_empty() || cell.paragraph.text.chars().any(char::is_control)
+                    || cell.paragraph.char_shapes.windows(2).any(|run| run[0].char_shape_id != run[1].char_shape_id)
+                {
+                    return Err(UnsupportedContent);
+                }
+            }
+            plan.extend(self.integer_line_plan(CellParagraph { row, column: left, ..first }, (row, right))?);
+        }
+        Ok((page, plan))
+    }
+
+    fn integer_line_plan(
         &self, first: CellParagraph, through: (u16, u16),
     ) -> Result<Vec<(CellParagraph, String)>, EditDocumentError> {
         let rows = i32::from(through.0) - i32::from(first.row);

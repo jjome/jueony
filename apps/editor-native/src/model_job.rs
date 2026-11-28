@@ -87,6 +87,7 @@ pub(crate) enum ModelOutput {
     ConvergedBodyCandidate(String),
     StaleBodyCandidates,
     BodyCandidatePolicyBlocked(PolicyError),
+    BodyCandidateOutputOverrun,
     AnthropicRewrite(Vec<u8>),
     GeminiRewrite(Vec<u8>),
     HyperClovaRewrite(Vec<u8>),
@@ -321,6 +322,7 @@ impl CandidateEnd {
             Ok(ModelOutput::ConvergedBodyCandidate(_)) => Self::Converged,
             Ok(ModelOutput::StaleBodyCandidates) => Self::Stale,
             Ok(ModelOutput::BodyCandidatePolicyBlocked(_)) => Self::RequestFailed,
+            Ok(ModelOutput::BodyCandidateOutputOverrun) => Self::InvalidResponse,
             Err(ModelFailure::Cancelled) => Self::Cancelled,
             Err(ModelFailure::TimedOut) => Self::TimeLimit,
             Err(ModelFailure::InvalidPrompt) => Self::InputLimit,
@@ -522,13 +524,16 @@ impl ModelJob {
         #[cfg(not(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests")))]
         let provider = OpenAiResponses::new();
         Self::spawn_body_candidates_with(selection, prompt, consent, rounds, tab, policy_path,
-            move |request, cancellation, timeout| provider.generate_with_usage(request, &key, cancellation, timeout))
+            move |request, cancellation, timeout, max_output_tokens| match max_output_tokens {
+                Some(limit) => provider.generate_candidate_with_usage(request, &key, cancellation, timeout, limit),
+                None => provider.generate_with_usage(request, &key, cancellation, timeout),
+            })
     }
 
     fn spawn_body_candidates_with(
         selection: ModelSelection, prompt: String, consent: NetworkConsent,
         rounds: Option<usize>, tab: Option<u64>, policy_path: Option<PathBuf>,
-        mut generate: impl FnMut(GenerationRequest<'_>, &Cancellation, Duration)
+        mut generate: impl FnMut(GenerationRequest<'_>, &Cancellation, Duration, Option<u32>)
             -> Result<(GenerationOutcome, OpenAiUsage), ModelFailure> + Send + 'static,
     ) -> io::Result<Self> {
         let (dispatch, pending) = mpsc::channel();
@@ -550,7 +555,7 @@ impl ModelJob {
                 }
                 return result;
             }
-            let (response, _) = generate(request, cancellation, REQUEST_TIMEOUT)?;
+            let (response, _) = generate(request, cancellation, REQUEST_TIMEOUT, None)?;
             let response = Self::complete_text(&selection, response)?;
             let candidates: Vec<String> = serde_json::from_str(&response.text)
                 .map_err(|_| ModelFailure::InvalidResponse)?;
@@ -949,7 +954,7 @@ pub(crate) fn body_candidate_input_fits(rounds: usize, prompt: &str) -> bool {
 }
 
 fn collect_body_candidates(
-    generate: &mut impl FnMut(GenerationRequest<'_>, &Cancellation, Duration)
+    generate: &mut impl FnMut(GenerationRequest<'_>, &Cancellation, Duration, Option<u32>)
         -> Result<(GenerationOutcome, OpenAiUsage), ModelFailure>,
     request: GenerationRequest<'_>,
     cancellation: &Cancellation, rounds: usize, dispatch: mpsc::Sender<SyncSender<Option<NextCandidateRequest>>>,
@@ -958,7 +963,10 @@ fn collect_body_candidates(
     if !body_candidate_input_fits(rounds, request.prompt) {
         return Err(ModelFailure::InvalidPrompt);
     }
-    use jueony_editor_native::model_runtime::{BODY_CANDIDATE_TIME_LIMIT, remaining_candidate_time};
+    use jueony_editor_native::model_runtime::{
+        BODY_CANDIDATE_OUTPUT_TOKENS_PER_CALL, BODY_CANDIDATE_TIME_LIMIT, body_candidate_output_token_limit, remaining_candidate_time,
+    };
+    let mut unrequested_output = body_candidate_output_token_limit(rounds).ok_or(ModelFailure::InvalidPrompt)?;
     let started = std::time::Instant::now();
     let deadline = started + BODY_CANDIDATE_TIME_LIMIT;
     let mut candidates = Vec::with_capacity(rounds);
@@ -978,13 +986,19 @@ fn collect_body_candidates(
         if permit.is_some_and(|permit| !permit.consume(cancellation)) {
             return Ok(ModelOutput::StaleBodyCandidates);
         }
+        // Reserve the maximum in the payload even if usage is missing or lower.
+        let output_limit = BODY_CANDIDATE_OUTPUT_TOKENS_PER_CALL;
+        unrequested_output = unrequested_output.checked_sub(output_limit).ok_or(ModelFailure::InvalidPrompt)?;
         if let Ok(mut summary) = summary.lock() { summary.calls.push(None); }
         let (response, usage) = generate(
             GenerationRequest { selection: request.selection, prompt: request.prompt, consent: request.consent },
-            cancellation, remaining.min(REQUEST_TIMEOUT),
+            cancellation, remaining.min(REQUEST_TIMEOUT), Some(output_limit),
         )?;
         let response = ModelJob::complete_text(request.selection, response)?;
         if let Ok(mut summary) = summary.lock() { summary.calls[round] = Some(usage); }
+        if matches!(usage, OpenAiUsage::Reported { output_tokens, .. } if output_tokens > u64::from(output_limit)) {
+            return Ok(ModelOutput::BodyCandidateOutputOverrun);
+        }
         let candidate: String = serde_json::from_str(&response.text).map_err(|_| ModelFailure::InvalidResponse)?;
         if candidate.trim().is_empty() {
             return Err(ModelFailure::InvalidResponse);
@@ -1037,12 +1051,13 @@ fn bounded_candidate_transport_keeps_order_and_stops_on_failure_or_convergence()
         let request = GenerationRequest { selection: &model, prompt: "approved", consent: Some(&consent) };
         let summary = Mutex::new(CandidateRunSummary { limit: 3, calls: Vec::new(), end: None, review: None });
         let mut calls = 0;
-        let result = collect_body_candidates(&mut |request, cancellation, timeout| {
+        let result = collect_body_candidates(&mut |request, cancellation, timeout, output_limit| {
             assert_eq!(request.selection, &model);
             assert_eq!(request.prompt, "approved");
             assert!(std::ptr::eq(request.consent.unwrap(), &consent));
             assert!(!cancellation.is_cancelled());
             assert!(timeout > Duration::ZERO && timeout <= REQUEST_TIMEOUT);
+            assert_eq!(output_limit, Some(jueony_editor_native::model_runtime::BODY_CANDIDATE_OUTPUT_TOKENS_PER_CALL));
             let response = responses[calls];
             calls += 1;
             response.map(|text| (GenerationOutcome { selection: model.clone(),
@@ -1282,11 +1297,12 @@ mod tests {
                 let selected = model.clone();
                 let job = ModelJob::spawn_body_candidates_with(
                     model.clone(), "합성 승인".into(), NetworkConsent::from_user_approval(approved),
-                    rounds, Some(42), None, move |request, _, _| {
+                    rounds, Some(42), None, move |request, _, _, output_limit| {
                         worker_calls.fetch_add(1, Ordering::Relaxed);
                         assert_eq!(request.selection, &selected);
                         assert_eq!(request.prompt, "합성 승인");
                         assert!(request.consent.is_some_and(|approval| approval.permits(&selected)));
+                        assert_eq!(output_limit, rounds.map(|_| jueony_editor_native::model_runtime::BODY_CANDIDATE_OUTPUT_TOKENS_PER_CALL));
                         let text = if rounds.is_some() { r#""합성 후보""# } else { r#"["합성 후보"]"# };
                         Ok((GenerationOutcome { selection: claimed_model.clone(), text: text.into() }, OpenAiUsage::Missing))
                     },

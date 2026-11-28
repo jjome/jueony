@@ -3739,6 +3739,15 @@ fn native_table_fill_modals_cancel_and_apply_in_both_formats() {
 
 #[test]
 fn native_n010_date_grid_menu_round_trips_both_formats() {
+    exercise_native_n010_grid_fill::<true>("N010DateGrid");
+}
+
+#[test]
+fn native_n010_integer_grid_menu_round_trips_both_formats() {
+    exercise_native_n010_grid_fill::<false>("N010IntegerGrid");
+}
+
+fn exercise_native_n010_grid_fill<const DATES: bool>(desktop: &'static str) {
     use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, PageLength, Paragraph, ReplaceCellText};
     use windows::Win32::UI::Input::KeyboardAndMouse::VK_UP;
     use windows::Win32::UI::WindowsAndMessaging::{GetWindow, GW_ENABLEDPOPUP};
@@ -3761,7 +3770,7 @@ fn native_n010_date_grid_menu_round_trips_both_formats() {
             SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDYES.0 as usize)), None);
         }
     }
-    on_test_desktop("N010DateGrid", |_| {
+    on_test_desktop(desktop, |_| {
         let window = Window::create().unwrap();
         let hwnd = window.hwnd;
         let state = &window.state;
@@ -3776,9 +3785,16 @@ fn native_n010_date_grid_menu_round_trips_both_formats() {
         let mut version = inserted.version;
         let table = inserted.table;
         let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
-        for (row, column, value) in [(0, 0, "2024년 1월 31일 (수)"), (1, 0, "2023.01.30"),
-            (2, 0, "2020-02-29"), (0, 3, "이웃")]
-        {
+        let (inputs, expected, fill): (&[(u16, u16, &str)], &[(u16, u16, &str)], MenuCommand) = if DATES {
+            (&[(0, 0, "2024년 1월 31일 (수)"), (1, 0, "2023.01.30"), (2, 0, "2020-02-29"), (0, 3, "이웃")],
+             &[(0, 1, "2024년 2월 29일 (목)"), (0, 2, "2024년 3월 31일 (일)"),
+                (1, 1, "2023.02.28"), (1, 2, "2023.03.30"), (2, 1, "2020-03-29"), (2, 2, "2020-04-29")],
+             MenuCommand::FillTableDatesMonthly)
+        } else {
+            (&[(0, 0, "001"), (0, 1, "003"), (1, 0, "-3"), (1, 1, "-5"), (2, 0, "07"), (2, 1, "07"), (0, 3, "이웃")],
+             &[(0, 2, "005"), (1, 2, "-7"), (2, 2, "07")], MenuCommand::FillTableIntegers)
+        };
+        for &(row, column, value) in inputs {
             version = editor.replace_cell_text(ReplaceCellText {
                 version, range: CellTextRange { paragraph: cell(row, column), bytes: 0..0 }, replacement: value,
             }).unwrap().version;
@@ -3793,7 +3809,7 @@ fn native_n010_date_grid_menu_round_trips_both_formats() {
         let invoke = || {
             OBSERVED.set(false);
             assert_ne!(unsafe { SetTimer(Some(hwnd), 251, 20, Some(approve)) }, 0);
-            command(hwnd, MenuCommand::FillTableDatesMonthly);
+            command(hwnd, fill);
             let _ = unsafe { KillTimer(Some(hwnd), 251) };
             OBSERVED.get()
         };
@@ -3805,7 +3821,7 @@ fn native_n010_date_grid_menu_round_trips_both_formats() {
             select();
             let before = active();
             let old_page = state.preview.borrow().page().unwrap().clone();
-            assert!(invoke(), "{ext}: date confirmation");
+            assert!(invoke(), "{ext}: grid fill confirmation");
             assert_eq!(active().revision, before.revision + 1);
             let new_page = state.preview.borrow().page().unwrap().clone();
             assert_eq!(new_page.table_cells, old_page.table_cells);
@@ -3819,15 +3835,27 @@ fn native_n010_date_grid_menu_round_trips_both_formats() {
             let output = scratch.path().join(format!("saved.{ext}"));
             state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
             let saved = editor.open_file(output).unwrap();
-            for (row, column, value) in [
-                (0, 0, "2024년 1월 31일 (수)"), (0, 1, "2024년 2월 29일 (목)"), (0, 2, "2024년 3월 31일 (일)"),
-                (1, 0, "2023.01.30"), (1, 1, "2023.02.28"), (1, 2, "2023.03.30"),
-                (2, 0, "2020-02-29"), (2, 1, "2020-03-29"), (2, 2, "2020-04-29"), (0, 3, "이웃"),
-            ]
-            {
+            for &(row, column, value) in inputs.iter().chain(expected) {
                 assert_eq!(editor.cell_paragraph(saved, cell(row, column)), Ok(value));
             }
             assert_eq!(std::fs::read(source).unwrap(), input);
+
+            if !DATES {
+                let invalid = scratch.path().join(format!("invalid-seed.{ext}"));
+                let seed = editor.open_document(&input).unwrap();
+                let changed = editor.replace_cell_text(ReplaceCellText {
+                    version: seed, range: CellTextRange { paragraph: cell(2, 1), bytes: 0..2 }, replacement: "문구",
+                }).unwrap().version;
+                let invalid_bytes = editor.encode_document(changed, format).unwrap();
+                std::fs::write(&invalid, &invalid_bytes).unwrap();
+                assert!(state.create_document_tab(hwnd, Some(invalid.clone())));
+                select();
+                let before = active();
+                assert!(!invoke(), "{ext}: a later invalid integer seed must reject the entire plan");
+                command(hwnd, MenuCommand::Undo);
+                assert_eq!(active(), before);
+                assert_eq!(std::fs::read(invalid).unwrap(), invalid_bytes);
+            }
 
             let stale = scratch.path().join(format!("stale-{ext}.{ext}"));
             std::fs::write(&stale, &input).unwrap();

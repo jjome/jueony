@@ -326,6 +326,10 @@ impl TableFillKind {
 }
 
 impl TableFillSelection {
+    fn is_grid(self) -> bool {
+        self.first.row != self.through.0 && self.first.column != self.through.1
+    }
+
     fn top_left(self) -> CellParagraph {
         CellParagraph {
             row: self.first.row.min(self.through.0),
@@ -343,7 +347,6 @@ pub(crate) struct TableFillPreview {
     kind: TableFillKind,
     editor: Arc<()>,
     selection: TableFillSelection,
-    date_grid: bool,
     pub(crate) values: Vec<String>,
 }
 
@@ -3761,10 +3764,16 @@ impl Preview {
 
     pub(crate) fn can_fill_table(&self, kind: TableFillKind) -> bool {
         self.table_fill_selection(kind.minimum_distance()).is_some()
-            || matches!(kind, TableFillKind::Dates(_)) && self.date_grid_selection().is_some()
+            || self.manual_fill_grid_selection(kind).is_some()
     }
 
-    fn date_grid_selection(&self) -> Option<TableFillSelection> {
+    fn manual_fill_grid_selection(&self, kind: TableFillKind) -> Option<TableFillSelection> {
+        self.table_fill_grid_selection().filter(|selection| {
+            selection.first.column.abs_diff(selection.through.1) >= kind.minimum_distance()
+        })
+    }
+
+    fn table_fill_grid_selection(&self) -> Option<TableFillSelection> {
         let selected = self.active_cell_view()?;
         let CellViewLocation::Block { anchor, focus } = selected.location else { return None };
         let rows = usize::from(anchor.row.abs_diff(focus.row)) + 1;
@@ -3794,11 +3803,12 @@ impl Preview {
     }
 
     pub(crate) fn preview_manual_table_fill(&self, kind: TableFillKind) -> Result<TableFillPreview, DocumentError> {
-        if let (TableFillKind::Dates(step), Some(selection)) = (kind, self.date_grid_selection()) {
-            let values = self.editor.preview_table_date_grid(selection.version, selection.top_left(), selection.bottom_right(), step)?;
-            return Ok(TableFillPreview { kind, editor: self.editor.review_identity(), selection, date_grid: true, values });
-        }
-        self.preview_table_fill(kind)
+        let Some(selection) = self.manual_fill_grid_selection(kind) else { return self.preview_table_fill(kind); };
+        let values = match kind {
+            TableFillKind::Integers => self.editor.preview_table_integers(selection.version, selection.first, selection.through),
+            TableFillKind::Dates(step) => self.editor.preview_table_date_grid(selection.version, selection.top_left(), selection.bottom_right(), step),
+        }?;
+        Ok(TableFillPreview { kind, editor: self.editor.review_identity(), selection, values })
     }
 
     pub(crate) fn preview_table_fill(&self, kind: TableFillKind) -> Result<TableFillPreview, DocumentError> {
@@ -3808,11 +3818,11 @@ impl Preview {
             TableFillKind::Integers => self.editor.preview_table_integers(version, first, through),
             TableFillKind::Dates(step) => self.editor.preview_table_dates(version, first, through, step),
         }?;
-        Ok(TableFillPreview { kind, editor: self.editor.review_identity(), selection, date_grid: false, values })
+        Ok(TableFillPreview { kind, editor: self.editor.review_identity(), selection, values })
     }
 
     pub(crate) fn apply_table_fill(&mut self, proposal: TableFillPreview) -> Result<bool, DocumentError> {
-        let current = if proposal.date_grid { self.date_grid_selection() }
+        let current = if proposal.selection.is_grid() { self.manual_fill_grid_selection(proposal.kind) }
             else { self.table_fill_selection(proposal.kind.minimum_distance()) };
         if !Arc::ptr_eq(&proposal.editor, &self.editor.review_identity()) || current != Some(proposal.selection)
         {
@@ -3826,7 +3836,7 @@ impl Preview {
                 (receipt.version, receipt.changed_cells)
             }
             TableFillKind::Dates(step) => {
-                let edit = if proposal.date_grid {
+                let edit = if proposal.selection.is_grid() {
                     TableValueEdit::FillDateGrid {
                         top_left: proposal.selection.top_left(), bottom_right: proposal.selection.bottom_right(), step,
                     }

@@ -556,6 +556,10 @@ pub(crate) fn confirm_heading_repeat_macro(owner: HWND, before: &str, after: &st
     confirm_text_change(owner, "제목 행 반복 기록 확인", before, after, &POSITION_AND_ROW_BREAK_CONTROLS)
 }
 
+pub(crate) fn confirm_cell_center_macro(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
+    confirm_text_change(owner, "셀 가운데 정렬 기록 확인", before, after, &MACRO_EDIT_CONTROLS)
+}
+
 /// Local scope approval only. Destination and transport approval are separate.
 pub(crate) fn confirm_read_seed_scope(owner: HWND, section: usize) -> Result<bool, ModelDialogError> {
     use jueony_editor_native::document_context::{MAX_PARAGRAPHS, MAX_READ_CHARACTERS};

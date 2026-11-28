@@ -1773,6 +1773,15 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn center_table_cell_with_recording<P>(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, cell: CellParagraph,
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.publish_recorded_edit(document, version, |engine, document| {
+            engine.set_cell_alignment(document, cell, ParagraphAlignment::Center)
+        }, publish)
+    }
+
     pub(crate) fn set_table_cell_padding(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, cell: CellParagraph, padding: Option<[i16; 4]>,
     ) -> Result<DocumentVersion, DocumentError> {

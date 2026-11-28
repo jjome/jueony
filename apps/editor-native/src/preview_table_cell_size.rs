@@ -523,6 +523,39 @@ impl Preview {
         })
     }
 
+    pub(crate) fn prepare_cell_center_recording(
+        &self, saved: Option<&jueony_editor_native::macro_replay::DocumentMacro>,
+    ) -> Result<(
+        TableCellTarget,
+        crate::agent_review::agent_cell_alignment::CellAlignmentReview,
+        crate::agent_review::AgentReviewText,
+        jueony_editor_native::macro_replay::CellCenterProposal,
+    ), crate::agent_review::AgentEditError> {
+        use crate::agent_review::AgentEditError;
+        let (target, review, comparison) =
+            self.prepare_agent_cell_alignment(jueony_editor_native::ParagraphAlignment::Center)?;
+        let proposal = jueony_editor_native::macro_replay::CellCenterProposal::preview(
+            &self.editor, target.version, target.cell, self.preferred_format(), saved,
+        ).map_err(|_| AgentEditError::ProtectedRange)?;
+        Ok((target, review, comparison, proposal))
+    }
+
+    pub(crate) fn apply_cell_center_recording(
+        &mut self, target: TableCellTarget,
+        review: crate::agent_review::agent_cell_alignment::CellAlignmentReview,
+        proposal: jueony_editor_native::macro_replay::CellCenterProposal,
+        publish: Option<impl FnOnce(&jueony_editor_native::macro_replay::DocumentMacro)
+            -> Result<(), jueony_editor_native::macro_store::MacroStoreError>>,
+    ) -> Result<bool, DocumentError> {
+        self.verify_agent_cell_alignment(&target, &review).map_err(|_| DocumentError::StaleVersion)?;
+        let format = self.preferred_format();
+        self.apply_to_table_cell(target, |editor, version, cell| {
+            proposal.apply_confirmed(editor, version, cell, format, publish)
+                .map_err(|_| DocumentError::StaleVersion)?
+                .map_err(|_| DocumentError::Unsupported)
+        })
+    }
+
     pub(crate) fn prepare_agent_cell_padding(&self, units: [i16; 4]) -> Result<
         (TableCellTarget, crate::agent_review::agent_cell_padding::CellPaddingReview, crate::agent_review::AgentReviewText),
         crate::agent_review::AgentEditError,

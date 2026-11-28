@@ -740,6 +740,112 @@ fn n038_model_cell_bold_records_and_replays_both_formats() {
     exercise_model_table_recording::<false, false, true>("N038CellBold");
 }
 
+#[test]
+#[ignore = "requires an isolated Win32 desktop"]
+fn n038_cell_center_library_button_records_and_replays_both_formats() {
+    use crate::window::window_form_copy_test::run_macro_steps;
+    use jueony_editor_native::{CellParagraph, CellTextRange, PageLength, ParagraphAlignment, ReplaceCellText, TextPosition};
+
+    on_test_desktop("N038CellCenter", |desktop| {
+        windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+        assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut c_void)) }.as_bool());
+        let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let workspace_path = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let macro_path = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions).unwrap().ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&workspace_path).unwrap();
+        let store = MacroStore::open(&macro_path).unwrap();
+        let window = Window::create().unwrap();
+        let (owner, state) = (window.hwnd, &window.state);
+        state.enable_document_tabs(owner).unwrap();
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        unsafe { let _ = SetFocus(Some(owner)); }
+        window.draw_initial_frame().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let blank = editor.create_document().unwrap();
+        let created = editor.insert_table_with_width(blank, TextPosition { paragraph, byte: 0 }, 2, 2, PageLength(24000)).unwrap();
+        let cell = CellParagraph { table: created.table, row: 0, column: 0, paragraph: 0 };
+        let neighbor = CellParagraph { column: 1, ..cell };
+        let mut seeded = created.version;
+        for (paragraph, replacement) in [(cell, "한🙂"), (neighbor, "이웃")] {
+            seeded = editor.replace_cell_text(ReplaceCellText {
+                version: seeded, range: CellTextRange { paragraph, bytes: 0..0 }, replacement,
+            }).unwrap().version;
+        }
+
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+                WorkspaceCommand::CreateWorkspace { name: &format!("합성 셀 정렬 {ext}") },
+            ).unwrap() else { panic!("workspace") };
+            let root = scratch.path().join(format!("work-{ext}"));
+            std::fs::create_dir(&root).unwrap();
+            workspaces.set_work_root(workspace, Some(&root)).unwrap();
+            let source = root.join(format!("source.{ext}"));
+            let replay = root.join(format!("replay.{ext}"));
+            let bytes = editor.encode_document(seeded, format).unwrap();
+            for path in [&source, &replay] { std::fs::write(path, &bytes).unwrap(); }
+            let initial = editor.open_file(source.clone()).unwrap();
+            let original_layout = editor.page_layout(initial, 0..1).unwrap();
+            let table = original_layout.pages[0].table_cells[0].table;
+            let cell = CellParagraph { table, ..cell };
+            let neighbor = CellParagraph { table, ..neighbor };
+            let neighbor_alignment = editor.cell_alignment(initial, neighbor).unwrap();
+            let name = "합성 셀 정렬 기록";
+            store.save(workspace, name, "전", "후").unwrap();
+            let recording = macro_path.join(format!("macro-definitions-{}.recordings.json", workspace.get()));
+            let revision = || state.preview.borrow().page_with_version().unwrap().0;
+            let select = |path| {
+                assert!(state.create_document_tab(owner, Some(path)));
+                crate::window::window_tabs_test::click_table_cell(&window, 0, 0, false);
+                assert_eq!(state.preview.borrow().current_table_row_break_macro().unwrap().1, cell);
+            };
+            let respond = |answer: usize| run_macro_steps(&window, VecDeque::from([
+                ("저장된 반복 치환", 674), ("셀 가운데 정렬 기록 확인", answer),
+            ]), None, true);
+
+            select(source.clone());
+            let before = revision();
+            respond(IDCANCEL.0 as usize);
+            assert_eq!(revision(), before);
+            assert!(store.load_recording(workspace, name).unwrap().is_none());
+            assert!(!recording.exists());
+            respond(IDOK.0 as usize);
+            assert_eq!(revision().revision, before.revision + 1);
+            let recording_bytes = std::fs::read(&recording).unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&recording_bytes).unwrap()["schema"], 31);
+            assert!(store.load_recording(workspace, name).unwrap().is_some());
+            let recorded_page = state.preview.borrow().page().unwrap().clone();
+            assert_ne!(recorded_page, original_layout.pages[0]);
+
+            select(replay.clone());
+            let before = revision();
+            respond(IDCANCEL.0 as usize);
+            assert_eq!(revision(), before);
+            assert_eq!(std::fs::read(&recording).unwrap(), recording_bytes);
+            respond(IDOK.0 as usize);
+            assert_eq!(revision().revision, before.revision + 1);
+            assert_eq!(state.preview.borrow().page().unwrap(), &recorded_page);
+            let copy = root.join(format!("confirmed.{ext}"));
+            state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
+            let reopened = editor.open_file(copy).unwrap();
+            assert_eq!(editor.cell_alignment(reopened, cell), Ok(ParagraphAlignment::Center));
+            assert_eq!(editor.cell_alignment(reopened, neighbor), Ok(neighbor_alignment));
+            assert_eq!(editor.cell_paragraph(reopened, cell), Ok("한🙂"));
+            assert_eq!(editor.cell_paragraph(reopened, neighbor), Ok("이웃"));
+            assert_eq!(editor.page_layout(reopened, 0..1).unwrap().pages, [recorded_page]);
+            menu(owner, MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().page().unwrap(), &original_layout.pages[0]);
+            let undone = revision();
+            menu(owner, MenuCommand::Undo);
+            assert_eq!(revision(), undone);
+            for path in [&source, &replay] { assert_eq!(std::fs::read(path).unwrap(), bytes); }
+            assert_eq!(std::fs::read(recording).unwrap(), recording_bytes);
+        }
+        crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+    });
+}
+
 fn exercise_model_table_recording<const ROW_BREAK: bool, const HEADING: bool, const BOLD: bool>(desktop_name: &'static str) {
     use crate::window::window_form_copy_test::{run_macro_steps, set_macro_test_input};
     use super::window_institution_policy_test::set_institutional_policy_fixture;

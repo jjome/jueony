@@ -1956,6 +1956,12 @@ impl Jueony {
     }
 
     /// Set four custom margins or use the table defaults while keeping the stored cell values.
+    pub(crate) fn center_table_cell_with_recording<P>(
+        &mut self, version: DocumentVersion, cell: CellParagraph, publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.host.center_table_cell_with_recording(version, cell, publish)
+    }
+
     pub fn set_table_cell_padding(
         &mut self, version: DocumentVersion, cell: CellParagraph, padding: Option<[i16; 4]>,
     ) -> Result<DocumentVersion, DocumentError> {

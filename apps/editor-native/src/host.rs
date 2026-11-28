@@ -1596,6 +1596,13 @@ impl Host {
         self.editing.table_cell_padding(self.current_document(version)?, cell)
     }
 
+    pub(crate) fn center_table_cell_with_recording<P>(
+        &mut self, version: DocumentVersion, cell: CellParagraph, publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.center_table_cell_with_recording(document, version, cell, publish)
+    }
+
     pub(crate) fn set_table_cell_padding(
         &mut self, version: DocumentVersion, cell: CellParagraph, padding: Option<[i16; 4]>,
     ) -> Result<DocumentVersion, DocumentError> {

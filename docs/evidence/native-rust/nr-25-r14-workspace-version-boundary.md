@@ -19,3 +19,15 @@
 | 격리 실행 `build/nr25/p259/verify-r14-future-versions.ps1` | `ca85abcb70857a5745ea2dffcb087bd3178aa5cd2dc519a6d040883ff65e8f85` |
 
 검증 범위는 배포 업무 CLI의 미래 버전 거절과 기존 데이터 보존이다. GUI 전체 상태 복원, 혼합 레거시 프로필, Windows DPAPI와 기존 실제 자격증명 검증이 남아 있다.
+
+## 정규 261의 업무 소유와 Windows 보호 저장소
+
+정규 261의 132차 봉인 라이브러리 실행 파일로 각각 별도의 폐기 디렉터리에서 3건을 실행했다. AppContainer와 폐기 Known Folder 설정을 확인했다. 각 표적은 1건을 실행해 종료 0이었다.
+
+| 표적 | 확인 범위 |
+| --- | --- |
+| `imports_legacy_workspace_and_chat_ownership_across_process_restart` | 레거시 가져오기 뒤 별도 프로세스가 두 업무와 채팅의 각 소유 관계를 다시 읽음. |
+| `plaintext_at_native_slot_is_rejected_without_rewrite` | 네이티브 슬롯의 합성 평문을 손상 입력으로 거절하고 바이트를 그대로 보존. |
+| `current_user_key_restores_in_a_new_process` | 별도의 쓰기·읽기 자식 프로세스가 각 1건을 통과. Windows DPAPI로 보호한 합성 키를 같은 OS 사용자 경계에서 다시 읽음. |
+
+시험 로그에 키 값을 남기지 않았다. 실행 파일 SHA-256은 `5ac43e2c214bf5ce6fc77db4d9ec622e4c4c2d375672c493da04c686bc0fd6df`, `build/nr25/r14-b132-sealed-restart/r14-results.json` SHA-256은 `2ef299f62a942f418cf771aefec35113e0397d7d21590630f713e825087d9a3f`다. 동일 프로필에서 업무 가져오기와 DPAPI를 함께 대조하는 실기 및 실제 자격증명은 후속이다.

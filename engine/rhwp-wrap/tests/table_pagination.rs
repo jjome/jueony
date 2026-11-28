@@ -488,6 +488,18 @@ fn two_page_native_delete_trial(format: DocumentFormat, first_body: bool) {
     let (removed, headings_after, blank) = if first_body { (2, 2, "처음데이터") } else { (1, 1, "둘째제목") };
     let (source, heading) = two_page_fixture_with_blank(Some((removed, blank)));
     let original = source.encode(format).unwrap();
+    if first_body {
+        if let Some(directory) = std::env::var_os("JUEONY_N007_TWO_PAGE_FIRST_BODY_FIXTURES") {
+            use std::io::Write;
+            let directory = std::path::PathBuf::from(directory);
+            let ext = if format == DocumentFormat::Hwp { "hwp" } else { "hwpx" };
+            let occupied = two_page_title_fixture(false).0.encode(format).unwrap();
+            for (name, bytes) in [("blank", &original), ("occupied", &occupied)] {
+                std::fs::OpenOptions::new().write(true).create_new(true)
+                    .open(directory.join(format!("{name}.{ext}"))).unwrap().write_all(bytes).unwrap();
+            }
+        }
+    }
     let untouched = open_document(&original).unwrap();
     let pages = untouched.project_table_cells(PageRange(0..2)).unwrap();
     let address = direct_two_page_owner(&untouched, &pages, heading);

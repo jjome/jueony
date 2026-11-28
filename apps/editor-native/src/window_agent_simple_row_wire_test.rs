@@ -178,10 +178,27 @@ fn native_openai_n007_append_two_page_title_xml() {
     });
 }
 
+#[test]
+#[ignore = "requires generated N007 two-page first-body fixtures and an isolated desktop"]
+fn native_openai_n007_delete_two_page_first_body_binary() {
+    window_tabs_test::on_ignored_worker_desktop("native_openai_n007_delete_two_page_first_body_binary", || {
+        run_row_menu_case_with_title_fixture(Some(DocumentFormat::Hwp), true, false, false, false, false, true);
+    });
+}
+
+#[test]
+#[ignore = "requires generated N007 two-page first-body fixtures and an isolated desktop"]
+fn native_openai_n007_delete_two_page_first_body_xml() {
+    window_tabs_test::on_ignored_worker_desktop("native_openai_n007_delete_two_page_first_body_xml", || {
+        run_row_menu_case_with_title_fixture(Some(DocumentFormat::Hwpx), true, false, false, false, false, true);
+    });
+}
+
 fn run_row_menu_case_with_title_fixture(repeated_format: Option<DocumentFormat>, deleting: bool, vertical: bool, first_title: bool, at_end_of_titles: bool, three_titles: bool, two_pages: bool) {
     let last_title = at_end_of_titles && deleting;
     let append_title = at_end_of_titles && !deleting;
     let two_page_insert = two_pages && append_title;
+    let two_page_body_delete = two_pages && deleting && !at_end_of_titles && !first_title && !vertical;
     let repeated = repeated_format.is_some();
     let title_delete = deleting && (first_title || last_title);
     let reverse = vertical && deleting;
@@ -371,6 +388,10 @@ fn run_row_menu_case_with_title_fixture(repeated_format: Option<DocumentFormat>,
             cases = ["wrong-boundary", "continuation", "protected-insert", "height-mismatch", "coordinates", "decline", "apply"]
                 .into_iter().map(|case| (case, format, ext)).collect();
         }
+        if two_page_body_delete {
+            cases = ["wrong-boundary", "continuation", "occupied", "coordinates", "stale-across-boundary", "tab", "decline", "apply"]
+                .into_iter().map(|case| (case, format, ext)).collect();
+        }
     }
     for (case, format, ext) in cases {
         let two_spans = case == "apply-two-heading-spans";
@@ -383,7 +404,9 @@ fn run_row_menu_case_with_title_fixture(repeated_format: Option<DocumentFormat>,
             let fixture = if matches!(case, "protected-insert" | "height-mismatch") { case } else { "insert" };
             std::fs::read(directory.join(format!("{fixture}.{ext}"))).unwrap()
         } else if two_pages {
-            let directory = std::path::PathBuf::from(std::env::var_os("JUEONY_N007_TWO_PAGE_FIXTURES").unwrap());
+            let fixture_env = if two_page_body_delete { "JUEONY_N007_TWO_PAGE_FIRST_BODY_FIXTURES" }
+                else { "JUEONY_N007_TWO_PAGE_FIXTURES" };
+            let directory = std::path::PathBuf::from(std::env::var_os(fixture_env).unwrap());
             let fixture = if case == "occupied" { "occupied" } else { "blank" };
             std::fs::read(directory.join(format!("{fixture}.{ext}"))).unwrap()
         } else if three_titles {
@@ -645,6 +668,9 @@ fn run_row_menu_case_with_title_fixture(repeated_format: Option<DocumentFormat>,
         if deleting {
             let wire = sent.to_string();
             assert!(!wire.contains("본문 첫 행") && !wire.contains("아래 이웃") && !wire.contains(&name));
+            if two_page_body_delete {
+                assert!(!wire.contains("첫제목") && !wire.contains("둘째제목") && !wire.contains("처음데이터"));
+            }
         }
         if insert_title || last_title {
             let wire = sent.to_string();
@@ -713,8 +739,14 @@ fn run_row_menu_case_with_title_fixture(repeated_format: Option<DocumentFormat>,
                 else if deleting { "AI 반복 제목 표 첫 본문 행 삭제 확인" } else { "AI 빈 행 추가 확인" });
             assert!(old.contains(&format!("{case}.{ext}")));
             if deleting && !reverse && !title_delete {
-                assert!(old.contains("1열 [셀 값 시작]본문 첫 행[셀 값 끝]"));
-                assert!(old.contains("2열 [셀 값 시작]아래 이웃[셀 값 끝]"));
+                if two_page_body_delete {
+                    assert!(old.contains("1쪽 · 3행 1열"));
+                    assert!(old.contains("1열 [셀 값 시작][셀 값 끝]"));
+                    assert!(old.contains("2열 [셀 값 시작][셀 값 끝]"));
+                } else {
+                    assert!(old.contains("1열 [셀 값 시작]본문 첫 행[셀 값 끝]"));
+                    assert!(old.contains("2열 [셀 값 시작]아래 이웃[셀 값 끝]"));
+                }
             }
             let expected = if two_page_insert {
                 assert!(old.contains("반복 제목 1행 · 본문 10행"));
@@ -760,15 +792,37 @@ fn run_row_menu_case_with_title_fixture(repeated_format: Option<DocumentFormat>,
             let saved = editor.open_file(output).unwrap();
             let layout = editor.page_layout(saved, 0..2).unwrap();
             assert_eq!(layout.total_pages, 2);
-            let expected_headings = if two_page_insert { 2 } else { 1 };
+            let expected_headings = if two_page_insert || two_page_body_delete { 2 } else { 1 };
             assert_eq!(editor.table_pagination(saved, table), Ok(TablePagination { header_rows: expected_headings, ..heading }));
             for page in &layout.pages {
                 assert!(page.text.iter().any(|run| run.text == "첫제목"));
+                if two_page_body_delete {
+                    assert!(page.text.iter().any(|run| run.text == "둘째제목"));
+                }
             }
-            let first_body = if two_page_insert { 2 } else { 1 };
             let last_body = if two_page_insert { 11 } else { 10 };
-            for (row, marker) in [(0, "첫제목"), (first_body, "처음데이터"), (last_body, "마지막데이터")] {
+            let middle = if two_page_body_delete { (1, "둘째제목") }
+                else if two_page_insert { (2, "처음데이터") } else { (1, "처음데이터") };
+            for (row, marker) in [(0, "첫제목"), middle, (last_body, "마지막데이터")] {
                 assert_eq!(editor.cell_paragraph(saved, CellParagraph { table, row, column: 0, paragraph: 0 }), Ok(marker));
+            }
+            if two_page_body_delete {
+                for row in 0..=last_body {
+                    let old_row = if row < 2 { row } else { row + 1 };
+                    for column in 0..2 {
+                        let cell = CellParagraph { table, row, column, paragraph: 0 };
+                        assert_eq!(editor.cell_paragraph(saved, cell),
+                            editor.cell_paragraph(initial, CellParagraph { row: old_row, ..cell }));
+                        let bounds = |pages: &[jueony_editor_native::DocumentPage], row| {
+                            let cell = pages.iter().flat_map(|page| &page.table_cells)
+                                .find(|cell| (cell.table, cell.row, cell.column) == (table, row, column)).unwrap();
+                            (cell.bounds.width, cell.bounds.height)
+                        };
+                        let (width, height) = bounds(&layout.pages, row);
+                        let (old_width, old_height) = bounds(&baseline.pages, old_row);
+                        assert!((width - old_width).abs() < 0.02 && (height - old_height).abs() < 0.02);
+                    }
+                }
             }
             if two_page_insert {
                 for column in 0..2 {
@@ -800,7 +854,14 @@ fn run_row_menu_case_with_title_fixture(repeated_format: Option<DocumentFormat>,
             state.preview.borrow_mut().save_new_file(redone_copy.clone()).unwrap();
             let reopened = editor.open_file(redone_copy).unwrap();
             assert_eq!(editor.page_layout(reopened, 0..2).unwrap(), layout);
-            assert_eq!(std::fs::read(&path).unwrap(), original);
+            let source_after = std::fs::read(&path).unwrap();
+            assert_eq!(source_after, original);
+            if two_page_body_delete {
+                use sha2::{Digest, Sha256};
+                println!("{ext}/apply: source_sha256={:x} saved_sha256={:x} redone_sha256={:x}",
+                    Sha256::digest(&source_after), Sha256::digest(&saved_bytes),
+                    Sha256::digest(std::fs::read(scratch.path().join(format!("two-page-redone.{ext}"))).unwrap()));
+            }
         } else if three_titles && case == "apply" {
             use jueony_editor_native::CellParagraph;
             use sha2::{Digest, Sha256};

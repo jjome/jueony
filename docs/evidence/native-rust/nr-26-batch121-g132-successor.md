@@ -28,3 +28,11 @@
 각 HWP의 해당 문단에서 `tac_reconcile::measure`는 합계에 `fmt.total_height` 28.9 DIP 제한을 적용한다. `effective_cap`에서 같은 실측 표 높이까지 올리고, 로그의 `clamp=true`는 현재 쪽 전체 높이로 다시 올리는 예외가 적용되지 않았음을 보여 준다. 최종 높이 상한도 4 DIP 바뀌도록 요구한 추가 진단은 실패했다. 이 지문을 보존하고, 제품 기준인 셀 주소·구조·행 높이·쪽 경계·실패 보존은 실제 래퍼에서 별도로 검증한다.
 
 봉인 EXE SHA-256 `5b4803d7d94a330ff098b1208a4d50925e08b41a95400934f8579d0cfe2b6482`. `stock.json` SHA-256 `f875999fd935b1abba77d0fe1e4ca930454dfb28295f6bd2e4d93258ab802324`, `candidate.json` SHA-256 `5d7267e9750ffc0c5d2b33d9db36da3a1357922a726e682189480fb7819abe4d`. 앵커 대조 `receipt-check.log` SHA-256 `b8f7c6c7a67100ac1522b09c03ea6008e6b7199354461913199fc5184b090f57`, 상한 대조 `cap-check.log` SHA-256 `1b3fcd22d07822c1b69c0c657bc8dc3608b51a19e36e07d21080880da4618150`. 원시 `build/nr26/batch127-g132-stock259/candidate`.
+
+## 127차 원본이 전체 간격을 가진 대조
+
+후속 HWP 문단에 태그 없는 실제 저장 줄 레코드를 둔 합성 원본을 만들었다. 문단 헤더의 줄 수, 원시 레코드, 파서의 저장 줄과 기존 호스트 신원을 대조했다. 후속 줄 위치만 1 HWPUNIT 다른 원본도 만들었다. 표의 기존 그리기 경로는 전체 간격 조건이 참인 원본에서 8 DIP, 1 HWPUNIT 대조에서 4 DIP를 선택했다.
+
+동일한 봉인 EXE의 플래그 끔·켬 각 1회가 종료 0이었다. 전체 간격인 원본은 편집·저장 후 재열기에서 모두 8 DIP를 유지했고, 편집 상태와 재열기 앵커도 일치했다. 최초 probe 구성의 함수 이름 중복을 고친 뒤 동일 엔진 라이브러리로 다시 링크했다. 이 대조는 실제 전체 간격이 있는 원본에 후보가 절반 간격을 적용하지 않는 범위를 확인한다.
+
+봉인 EXE SHA-256 `e6fa56152c49bc438aa7524441e19de1c97d6818a9755c1ff9203f3cbea676ec`, probe SHA-256 `daab28b2c8c5b03055d28ec1b703b0903f304f7538f21cfae548ebcbb6450734`. 끈 상태의 `stock.json` SHA-256 `5456ce2c3600d960635ca0abfc0dd04e334c692df56565d8ab25c88eb9b07da9`, 켠 상태의 `candidate.json` SHA-256 `056ccd446ef79e52c19f58b32dc549448922e3720295e5cbabb2ce4358ec8b3a`. 원시 `build/nr26/batch127-g132-full-gap-link-fix`.

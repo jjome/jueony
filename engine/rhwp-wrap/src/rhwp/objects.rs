@@ -1772,6 +1772,104 @@ mod tests {
         check_n014_group_run_ranges(DocumentFormat::Hwpx);
     }
 
+    #[test]
+    fn n014_nested_group_saved_path_stays_read_only_hwp() {
+        check_n014_nested_group_saved_path(DocumentFormat::Hwp);
+    }
+
+    #[test]
+    fn n014_nested_group_saved_path_stays_read_only_hwpx() {
+        check_n014_nested_group_saved_path(DocumentFormat::Hwpx);
+    }
+
+    fn check_n014_nested_group_saved_path(format: DocumentFormat) {
+        use ::rhwp::model::shape::GroupShape;
+
+        const FIXTURE: &[u8] = include_bytes!("../../../../apps/editor-native/tests/fixtures/grouped-textbox.hwpx");
+        const TEXT: &str = "그룹🙂 표시";
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        assert!(direct_group_hit_ancestors(&[]).is_none());
+
+        // Separate saved documents. The second moves the same nested group
+        // past the original non-text sibling, invalidating the old child path.
+        for (outer_index, overlap) in [(0, false), (1, false), (0, true)] {
+            let mut seed = open_document(FIXTURE).unwrap();
+            let group = seed.body_objects(anchor).unwrap().into_iter()
+                .find(|object| object.kind == BodyObjectKind::Group).unwrap().address;
+            let section = &mut seed.inner.core.document_mut().sections[0];
+            let Control::Shape(shape) = &mut section.paragraphs[0].controls[group.control] else { panic!("group control"); };
+            let ShapeObject::Group(outer) = shape.as_mut() else { panic!("root group"); };
+            assert_eq!(outer.children.len(), 2);
+            let mut leaf = outer.children[0].clone();
+            let nested_attr = leaf.shape_attr().clone();
+            let ShapeObject::Rectangle(rectangle) = &mut leaf else { panic!("rectangle"); };
+            let [paragraph] = rectangle.drawing.text_box.as_mut().unwrap().paragraphs.as_mut_slice()
+                else { panic!("one text paragraph"); };
+            paragraph.insert_text_at(2, "🙂");
+            assert_eq!(paragraph.text, TEXT);
+            leaf.shape_attr_mut().group_level = 2;
+            let mut inner = GroupShape { shape_attr: nested_attr, ..GroupShape::default() };
+            inner.shape_attr.group_level = 1;
+            inner.children = if overlap { vec![leaf.clone(), leaf] } else { vec![leaf] };
+            outer.children[0] = ShapeObject::Group(inner);
+            outer.children.swap(0, outer_index);
+            section.raw_stream = None;
+
+            let bytes = seed.encode(format).unwrap();
+            let document = open_document(&bytes).unwrap();
+            let before = document.encode(format).unwrap();
+            let group = document.body_objects(anchor).unwrap().into_iter()
+                .find(|object| object.kind == BodyObjectKind::Group).unwrap().address;
+            let host = body_paragraph(&document.inner.core, anchor).unwrap();
+            let Control::Shape(shape) = &host.controls[group.control] else { panic!("reopened group control"); };
+            let ShapeObject::Group(outer) = shape.as_ref() else { panic!("reopened group"); };
+            let nested_text = |index: usize| {
+                let ShapeObject::Group(inner) = outer.children.get(index)? else { return None; };
+                let ShapeObject::Rectangle(leaf) = inner.children.first()? else { return None; };
+                Some(leaf.drawing.text_box.as_ref()?.paragraphs.first()?.text.as_str())
+            };
+            assert_eq!(nested_text(outer_index), Some(TEXT));
+            assert_eq!(nested_text(1 - outer_index), None, "other child or stale saved index");
+            assert_eq!(document.body_text_box_text(group, 0), Err(EditDocumentError::UnsupportedContent));
+
+            let tree = document.inner.core.build_page_render_tree(0).unwrap();
+            let root = &tree.root;
+            let page_clip = page_rect(root.bbox);
+            let rendered_outer = root.children.iter().find(|node| matches!(&node.node_type,
+                RenderNodeType::Group(owner) if (owner.section_index, owner.para_index, owner.control_index)
+                    == (Some(0), Some(0), Some(group.control)))).expect("page-direct root group");
+            let rendered_inner = rendered_outer.children.iter().find(|node|
+                matches!(&node.node_type, RenderNodeType::Group(_))).expect("rendered nested group");
+            assert_eq!(rendered_inner.children.len(), if overlap { 2 } else { 1 });
+            let mut node = &rendered_inner.children[0];
+            assert!(matches!(&node.node_type, RenderNodeType::Rectangle(_)));
+            assert!(node.direct_group_rectangle_source().is_none());
+            let leaf_clip = intersect_rects(page_clip, page_rect(node.bbox)).expect("visible rectangle");
+            while !matches!(&node.node_type, RenderNodeType::TextRun(_)) {
+                node = node.children.first().expect("nested run chain");
+            }
+            let ink = page_rect(node.bbox);
+            let visible = intersect_rects(leaf_clip, ink).expect("visible nested ink");
+            let (x, y) = (visible.x + visible.width / 2.0, visible.y + visible.height / 2.0);
+            let mut hits = Vec::new();
+            collect_group_hit_runs(root, page_clip, x, y, &mut Vec::new(), &mut hits);
+            assert_eq!(hits.len(), if overlap { 2 } else { 1 });
+            for (_, inherited_clip, path) in &hits {
+                assert!(path.iter().any(|ancestor| std::ptr::eq(*ancestor, rendered_outer)));
+                assert!(path.iter().any(|ancestor| std::ptr::eq(*ancestor, rendered_inner)));
+                assert_eq!(*inherited_clip, page_clip);
+                assert!(direct_group_hit_ancestors(path).is_none(), "nested ancestry is outside the direct API");
+            }
+            assert!(document.direct_group_text_hit(0, x, y).is_none());
+            assert!(document.direct_group_text_hit(0, -1.0, y).is_none());
+            let other = rendered_outer.children.iter().find(|node| !std::ptr::eq(*node, rendered_inner))
+                .expect("rendered non-text sibling");
+            let b = page_rect(other.bbox);
+            assert!(document.direct_group_text_hit(0, b.x + b.width / 2.0, b.y + b.height / 2.0).is_none());
+            assert_eq!(document.encode(format).unwrap(), before);
+        }
+    }
+
     fn check_n014_group_run_ranges(format: DocumentFormat) {
         const ORIGINAL: &str = "그룹 표시";
         const TEXT: &str = "그룹🙂 표시";

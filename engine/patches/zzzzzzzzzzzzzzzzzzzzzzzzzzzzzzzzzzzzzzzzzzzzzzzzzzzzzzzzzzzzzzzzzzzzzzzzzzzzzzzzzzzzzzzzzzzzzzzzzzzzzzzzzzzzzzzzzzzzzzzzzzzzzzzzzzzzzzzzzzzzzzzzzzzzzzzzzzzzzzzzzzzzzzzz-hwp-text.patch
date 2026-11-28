@@ -1,0 +1,463 @@
+diff --git a/src/document_core/commands/document.rs b/src/document_core/commands/document.rs
+index 0c16328..eec461b 100644
+--- a/src/document_core/commands/document.rs
++++ b/src/document_core/commands/document.rs
+@@ -399,6 +399,7 @@ impl DocumentCore {
+             snapshot_store: Vec::new(),
+             native_endnote_color_paint: None,
+             nested_tac_spacing: None,
++            ordinary_tac_successor: None,
+             next_snapshot_id: 0,
+             fragment_store: Vec::new(),
+             next_fragment_id: 0,
+@@ -2066,6 +2067,7 @@ impl DocumentCore {
+         self.para_column_map = Vec::new();
+         self.invalidate_page_tree_cache();
+         self.snapshot_store.clear();
++        self.ordinary_tac_successor = None;
+         self.native_endnote_color_paint = None;
+         self.nested_tac_spacing = None;
+         self.next_snapshot_id = 0;
+@@ -2776,8 +2778,11 @@ impl DocumentCore {
+     pub fn export_hwp_with_adapter_snapshot_with_report(
+         &self,
+     ) -> Result<crate::serializer::SerializedDocument, HwpError> {
+-        self.prepare_hwp_export_with_signed_bounded161()?
+-            .serialize_with(crate::serializer::serialize_document_with_report)
++        let snapshot = self.prepare_hwp_export_with_signed_bounded161()?;
++        if let Some(candidate) = self.export_ordinary_tac_successor(snapshot.document()) {
++            return Ok(candidate);
++        }
++        snapshot.serialize_with(crate::serializer::serialize_document_with_report)
+     }
+ 
+     /// 비밀번호 HWP 스냅숏 저장 + 내용 손실 보고 (#4430).
+@@ -3503,6 +3508,7 @@ impl DocumentCore {
+     /// [Task #741 후속] 문서의 IR mutable 참조를 반환한다.
+     /// WASM 영역 영역 외부 image inject 영역 의 영역 영역 영역.
+     pub fn document_mut(&mut self) -> &mut Document {
++        self.ordinary_tac_successor = None;
+         self.flush_cell_format_vpos();
+         &mut self.document
+     }
+@@ -3514,6 +3520,7 @@ impl DocumentCore {
+     /// dirty 표시만 다시 만들고 측정 캐시를 그대로 둬 새 문서의 문단이 **이전 문서의
+     /// 측정값**을 재사용했다.
+     pub fn set_document(&mut self, doc: Document) {
++        self.ordinary_tac_successor = None;
+         self.document = doc;
+         self.nested_tac_spacing = None;
+         self.canvas_metrics = None;
+@@ -3789,6 +3796,7 @@ impl DocumentCore {
+             self.text_reflowed_table_paths_for_snapshot(),
+             self.native_endnote_color_paint,
+             self.nested_tac_spacing.clone(),
++            self.ordinary_tac_successor.clone(),
+         ));
+         // 초과 시 가장 오래된 스냅샷 제거. 상한은 `Self::MAX_SNAPSHOTS` 하나뿐이고
+         // studio 는 `snapshotCapacity()` 로 그 값을 받아 예산을 계산한다(#7002 후속).
+@@ -3823,10 +3831,11 @@ impl DocumentCore {
+         let idx = self
+             .snapshot_store
+             .iter()
+-            .position(|(sid, _, _, _, _)| *sid == id)
++            .position(|(sid, _, _, _, _, _)| *sid == id)
+             .ok_or_else(|| HwpError::RenderError(format!("스냅샷 {} 없음", id)))?;
+-        let (_, doc, text_reflowed_table_paths, native_endnote_color_paint, nested_tac_spacing) =
++        let (_, doc, text_reflowed_table_paths, native_endnote_color_paint, nested_tac_spacing, ordinary_tac_successor) =
+             self.snapshot_store[idx].clone();
++        self.ordinary_tac_successor = None;
+         self.nested_tac_spacing = nested_tac_spacing;
+         self.document = doc;
+         self.native_endnote_color_paint = native_endnote_color_paint;
+@@ -3834,12 +3843,15 @@ impl DocumentCore {
+         self.bump_bin_data_epoch();
+         // 문서를 통째로 갈아끼웠으므로 파생 상태는 전부 새 원본에서 다시 만든다.
+         self.rebuild_derived_state();
++        if let Some(proof) = ordinary_tac_successor {
++            self.restore_ordinary_tac_successor(proof);
++        }
+         Ok(super::super::helpers::json_ok())
+     }
+ 
+     /// 지정 ID의 스냅샷을 저장소에서 제거하여 메모리를 해제한다.
+     pub fn discard_snapshot_native(&mut self, id: u32) {
+-        self.snapshot_store.retain(|(sid, _, _, _, _)| *sid != id);
++        self.snapshot_store.retain(|(sid, _, _, _, _, _)| *sid != id);
+     }
+ 
+     pub fn measure_width_diagnostic_native(
+diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
+index 8494568..61f3e8d 100644
+--- a/src/document_core/commands/text_editing.rs
++++ b/src/document_core/commands/text_editing.rs
+@@ -1472,6 +1472,9 @@ impl DocumentCore {
+             )));
+         }
+ 
++        let ordinary_tac_successor = self.capture_ordinary_tac_successor(
++            section_idx, para_idx, char_offset, after_inline_control, text,
++        );
+         let completed_native_edit=self.begin_completed_native_edit(section_idx,para_idx);
+         // 텍스트 삽입
+         let new_chars_count = text.chars().count();
+@@ -1571,6 +1574,7 @@ impl DocumentCore {
+         }
+ 
+         self.finish_completed_native_edit(section_idx,completed_native_edit);
++        self.finish_ordinary_tac_successor(ordinary_tac_successor);
+         let new_offset = char_offset + new_chars_count;
+ 
+         // 캐럿 위치 갱신 (DocProperties)
+diff --git a/src/document_core/mod.rs b/src/document_core/mod.rs
+index b39a36a..6bdbb55 100644
+--- a/src/document_core/mod.rs
++++ b/src/document_core/mod.rs
+@@ -14,6 +14,7 @@ mod canvas_metrics;
+ mod native_computed_rows;
+ mod font_environment;
+ pub(crate) mod nested_tac_spacing;
++mod ordinary_tac_successor;
+ pub use canvas_metric_requests::{CanvasMetricBatch, CanvasMetricReply, CanvasMetricRequest};
+ mod commands;
+ 
+@@ -308,9 +309,10 @@ pub struct DocumentCore {
+     pub(crate) overflow_links_cache:
+         RefCell<HashMap<usize, Vec<queries::doc_tree_nav::OverflowLink>>>,
+     /// Undo/Redo용 Document 스냅샷 저장소 (ID → Document 클론)
+-    pub(crate) snapshot_store: Vec<(u32, Document, std::collections::HashSet<RenderPath>, Option<NativeEndnoteColorPaint>, Option<nested_tac_spacing::NestedTacSpacing>)>,
++    pub(crate) snapshot_store: Vec<(u32, Document, std::collections::HashSet<RenderPath>, Option<NativeEndnoteColorPaint>, Option<nested_tac_spacing::NestedTacSpacing>, Option<ordinary_tac_successor::OrdinaryTacSuccessor>)>,
+     pub(crate) native_endnote_color_paint: Option<NativeEndnoteColorPaint>,
+     nested_tac_spacing: Option<nested_tac_spacing::NestedTacSpacing>,
++    ordinary_tac_successor: Option<ordinary_tac_successor::OrdinaryTacSuccessor>,
+     /// 다음 스냅샷 ID
+     pub(crate) next_snapshot_id: u32,
+     /// [#5769] Undo/Redo용 삭제 조각 저장소 (ID → DeleteFragment).
+@@ -598,6 +600,7 @@ impl DocumentCore {
+             snapshot_store: Vec::new(),
+             native_endnote_color_paint: None,
+             nested_tac_spacing: None,
++            ordinary_tac_successor: None,
+             next_snapshot_id: 0,
+             fragment_store: Vec::new(),
+             next_fragment_id: 0,
+diff --git a/src/document_core/nested_tac_spacing.rs b/src/document_core/nested_tac_spacing.rs
+index 38306c6..e6a7cd3 100644
+--- a/src/document_core/nested_tac_spacing.rs
++++ b/src/document_core/nested_tac_spacing.rs
+@@ -53,7 +53,7 @@ fn outer_table(para: &Paragraph) -> Option<&Table> {
+         .then_some(table.as_ref())
+ }
+ 
+-fn host_row(para: &Paragraph) -> Option<&LineSeg> {
++pub(super) fn host_row(para: &Paragraph) -> Option<&LineSeg> {
+     let [row] = para.line_segs.as_slice() else { return None };
+     outer_table(para)?;
+     let end = row.vertical_pos.checked_add(row.line_height)?;
+@@ -73,7 +73,7 @@ fn host_row(para: &Paragraph) -> Option<&LineSeg> {
+         .then_some(row)
+ }
+ 
+-fn omitted_successor(para: &Paragraph) -> bool {
++pub(super) fn omitted_successor(para: &Paragraph) -> bool {
+     !para.text.is_empty()
+         && para.controls.is_empty()
+         && para.field_ranges.is_empty()
+@@ -116,7 +116,7 @@ fn outside_child_digest(section: &Section, parent_cell: ParentCell) -> Option<Di
+     bounded_section_digest(&masked)
+ }
+ 
+-fn native_source_omits_successor(
++pub(super) fn native_source_omits_successor(
+     raw: &[u8], expected_host_row: &LineSeg, successor: &Paragraph,
+ ) -> Option<()> {
+     if raw.len() > 256 * 1024 {
+diff --git a/src/document_core/ordinary_tac_successor.rs b/src/document_core/ordinary_tac_successor.rs
+new file mode 100644
+index 0000000..ceb2f18
+--- /dev/null
++++ b/src/document_core/ordinary_tac_successor.rs
+@@ -0,0 +1,255 @@
++//! Export the single computed body row owned by a proven first ordinary HWP insertion.
++use super::{nested_tac_spacing, DocumentCore};
++use crate::{
++    model::{
++        document::{Document, Section},
++        paragraph::{ColumnBreakType, LineSeg, Paragraph},
++        raw_provenance::{native_endnote_paint_section_digest, record_digest},
++    },
++    paint::RenderProfile,
++    parser::FileFormat,
++    renderer::{
++        pagination::PageItem,
++        render_tree::{RenderNode, RenderNodeType},
++    },
++    serializer::{serialize_document_with_report, SerializedDocument},
++};
++
++const DERIVED_ROW_TAG: u32 = LineSeg::TAG_SINGLE_SEGMENT_LINE | LineSeg::TAG_IMPLEMENTATION_PROPERTY;
++
++#[derive(Clone)]
++pub(super) struct OrdinaryTacSuccessorSource {
++    host: [u8; 32],
++    context: [u8; 32],
++    successor_text: String,
++    host_bounds: [u64; 4],
++}
++
++#[derive(Clone, PartialEq)]
++struct RenderBinding {
++    column: u16,
++    host: [u64; 4],
++    text_line: [u64; 4],
++    baseline: u64,
++    row: (Option<u32>, Option<i32>),
++    runs: Vec<(usize, usize, [u64; 4])>,
++}
++
++#[derive(Clone)]
++pub(crate) struct OrdinaryTacSuccessor {
++    source: OrdinaryTacSuccessorSource,
++    body: [u8; 32],
++    row: LineSeg,
++    physical: RenderBinding,
++    revision: (u64, u64, u64),
++}
++
++fn bounds(node: &RenderNode) -> Option<[u64; 4]> {
++    let bbox = [node.bbox.x, node.bbox.y, node.bbox.width, node.bbox.height];
++    bbox.iter().all(|value| value.is_finite()).then(|| bbox.map(f64::to_bits))
++}
++
++fn physical_binding(core: &DocumentCore, text: &str) -> Option<RenderBinding> {
++    let tree = core.build_page_render_tree(0).ok()?;
++    let RenderNodeType::Page(page) = &tree.root.node_type else { return None };
++    if page.section_index != 0 || page.page_index != 0 { return None; }
++    let mut bodies = tree.root.children.iter().filter(|node| matches!(node.node_type, RenderNodeType::Body { .. }));
++    let body = bodies.next()?;
++    if bodies.next().is_some() { return None; }
++    let mut columns = body.children.iter().filter_map(|node| match node.node_type {
++        RenderNodeType::Column(index) => Some((index, node)),
++        _ => None,
++    });
++    let (column, container) = columns.next()?;
++    if column != 0 || columns.next().is_some() { return None; }
++    let mut tables = container.children.iter().enumerate().filter(|(_, node)| matches!(&node.node_type,
++        RenderNodeType::Table(table) if table.section_index == Some(0) && table.para_index == Some(0)
++            && table.control_index == Some(2) && table.cell_context.is_none()
++    ));
++    let (table_index, table) = tables.next()?;
++    if !table.visible || tables.next().is_some() { return None; }
++    let mut lines = container.children.iter().enumerate().filter_map(|(index, node)| match &node.node_type {
++        RenderNodeType::TextLine(line) if line.section_index == Some(0) && line.para_index == Some(1)
++            && line.caption_owner.is_none() => Some((index, node, line)),
++        _ => None,
++    });
++    let (line_index, node, line) = lines.next()?;
++    if lines.next().is_some() || table_index >= line_index || !node.visible || !line.baseline.is_finite() {
++        return None;
++    }
++
++    let mut text_tail = text;
++    let mut runs = Vec::new();
++    let mut next_scalar = 0;
++    for child in &node.children {
++        let RenderNodeType::TextRun(run) = &child.node_type else { continue };
++        if run.text.is_empty() { continue; }
++        if run.section_index != Some(0) || run.para_index != Some(1) || run.cell_context.is_some()
++            || run.char_start != Some(next_scalar) || !child.visible { return None; }
++        text_tail = text_tail.strip_prefix(run.text.as_str())?;
++        let count = run.text.chars().count();
++        runs.push((next_scalar, count, bounds(child)?));
++        next_scalar += count;
++    }
++    if runs.is_empty() || !text_tail.is_empty() { return None; }
++    Some(RenderBinding {
++        column, host: bounds(table)?, text_line: bounds(node)?, baseline: line.baseline.to_bits(),
++        row: (line.line_index, line.vpos), runs,
++    })
++}
++
++fn plain_row(para: &Paragraph) -> Option<&LineSeg> {
++    let [row] = para.line_segs.as_slice() else { return None };
++    (para.controls.is_empty() && para.field_ranges.is_empty() && para.range_tags.is_empty()
++        && para.tab_extended.is_empty() && !para.cell_format_vpos_dirty
++        && para.column_type == ColumnBreakType::None && para.raw_break_type == 0 && !para.page_break_synthesized
++        && para.source_line_seg_vertical_pos.is_none() && para.hwpx_axis_shift == 0
++        && para.layout_only_fill_lines == 0 && para.completed_native_rows.is_none()
++        && row.tag == DERIVED_ROW_TAG && row.text_start == 0 && row.line_height > 0
++        && row.text_height > 0 && row.line_spacing >= 0 && row.segment_width > 0
++    ).then_some(row)
++}
++
++impl DocumentCore {
++    fn ordinary_tac_section(&self) -> Option<&Section> {
++        if cfg!(target_arch = "wasm32") || self.source_format != FileFormat::Hwp
++            || !self.effective_layout_profile().native_hwp5_layout()
++            || !self.computed_row_resources_supported() || self.opened_with_password
++            || self.document.header.distribution || self.document.header.encrypted
++            || self.nested_tac_spacing.is_some() || self.native_endnote_color_paint.is_some()
++            || self.batch_mode || self.pending_pagination_job.is_some() || self.deferred_pagination_descriptor.is_some()
++            || self.dirty_sections.iter().any(|dirty| *dirty) || self.page_count() != 1
++            || !self.document.bin_data_content.is_empty()
++            || std::env::var("RHWP_USE_PAGINATOR").as_deref() == Ok("1")
++        { return None; }
++        let [section] = self.document.sections.as_slice() else { return None };
++        Some(section)
++    }
++
++    pub(super) fn capture_ordinary_tac_successor(
++        &self, section: usize, paragraph: usize, offset: usize, after_control: bool, text: &str,
++    ) -> Option<OrdinaryTacSuccessorSource> {
++        if (section, paragraph, offset) != (0, 1, 0) || after_control || self.active_field.is_some()
++            || self.effective_layout_profile().session_edited() || self.ordinary_tac_successor.is_some()
++        { return None; }
++        let mut inserted = text.chars();
++        let ch = inserted.next()?;
++        if ch.len_utf16() != 1 || ch.is_whitespace() || ch.is_control() || inserted.next().is_some() { return None; }
++        let section = self.ordinary_tac_section()?;
++        let [host, successor, _, ..] = section.paragraphs.as_slice() else { return None };
++        let row = nested_tac_spacing::host_row(host)?;
++        if !nested_tac_spacing::omitted_successor(successor) || successor.text.len() > 256
++            || successor.text.contains(['\t', '\r', '\n']) || row.line_height != row.text_height
++            || self.document.doc_info.para_shapes.get(usize::from(host.para_shape_id))?.spacing_after != 0
++            || self.document.doc_info.para_shapes.get(usize::from(successor.para_shape_id))?.spacing_before != 0
++        { return None; }
++        nested_tac_spacing::native_source_omits_successor(section.raw_stream.as_deref()?, row, successor)?;
++        if section.raw_provenance.is_none() || !section.raw_provenance_permits_reuse() { return None; }
++        native_endnote_paint_section_digest(section)?;
++        let context = self.document.reset_flow_contexts().first().copied().flatten()?;
++        let host_bounds = physical_binding(self, &successor.text)?.host;
++        let mut successor_text = text.to_owned();
++        successor_text.push_str(&successor.text);
++        Some(OrdinaryTacSuccessorSource { host: record_digest(host), context, successor_text, host_bounds })
++    }
++
++    fn current_ordinary_tac_successor(
++        &self, source: &OrdinaryTacSuccessorSource,
++    ) -> Option<([u8; 32], LineSeg, RenderBinding, (u64, u64, u64))> {
++        let section = self.ordinary_tac_section()?;
++        let profile = self.effective_layout_profile();
++        if !profile.session_edited() || section.raw_stream.is_some()
++            || self.document.reset_flow_contexts().first().copied().flatten()? != source.context
++        { return None; }
++        let body = native_endnote_paint_section_digest(section)?;
++        let [host, successor, _, ..] = section.paragraphs.as_slice() else { return None };
++        let host_row = nested_tac_spacing::host_row(host)?;
++        let row = plain_row(successor)?;
++        let full_gap = host_row.vertical_pos.checked_add(host_row.line_height)?.checked_add(host_row.line_spacing)?;
++        if record_digest(host) != source.host || successor.text != source.successor_text || row.vertical_pos != full_gap {
++            return None;
++        }
++
++        let [result] = self.pagination.as_slice() else { return None };
++        let [page] = result.pages.as_slice() else { return None };
++        let [column] = page.column_contents.as_slice() else { return None };
++        if page.section_index != 0 || page.page_index != 0 || column.column_index != 0 || column.zone_layout.is_some() {
++            return None;
++        }
++        let trace = result.selected_composition_trace.as_ref()?;
++        if trace.section() != 0 || !trace.matches_source(&section.paragraphs, Some(source.context), profile, self.dpi)
++            || !trace.matches_finalized_result(result) { return None; }
++        let mut commits = trace.commits().iter().filter(|commit| commit.paragraph == 1);
++        let commit = commits.next()?;
++        if commits.next().is_some() || commit.section != 0 || commit.page != Some(0) || commit.column != 0
++            || commit.row_start != 0 || commit.row_end != 1 || !commit.paragraph_token_matches
++            || !commit.metrics_still_match_selected_format || !commit.range_inside_selected_composition
++            || commit.final_membership != Some(true) || commit.reused_multicolumn_format
++            || commit.same_format_reused_after_slot_change { return None; }
++        let item = commit.committed_item_index?;
++        if !matches!(column.items.get(item), Some(PageItem::FullParagraph { para_index: 1 }))
++            || !matches!(column.items.get(item.checked_sub(1)?), Some(PageItem::Table { para_index: 0, control_index: 2 }))
++        { return None; }
++        let format = trace.format(commit.format_id)?;
++        let [line] = format.lines.as_slice() else { return None };
++        if format.source_text != successor.text || format.source_char_offsets != successor.char_offsets
++            || format.source_row_count != 1 || !line.exact_source_text_span || line.unicode_utf16_start != Some(0)
++            || line.unicode_utf16_end != Some(u32::try_from(successor.text.encode_utf16().count()).ok()?)
++            || (line.height_hu, line.baseline_hu, line.spacing_hu, line.column_start_hu, line.width_hu)
++                != (row.line_height, row.baseline_distance, row.line_spacing, row.column_start, row.segment_width)
++        { return None; }
++        let physical = physical_binding(self, &successor.text)?;
++        if physical.host != source.host_bounds || physical.row != (Some(0), Some(row.vertical_pos)) { return None; }
++        Some((body, row.clone(), physical, (
++            self.render_normalization.document_epoch, *self.render_normalization.section_revisions.first()?, trace.generation(),
++        )))
++    }
++
++    pub(super) fn finish_ordinary_tac_successor(&mut self, source: Option<OrdinaryTacSuccessorSource>) {
++        self.ordinary_tac_successor = source.and_then(|source| {
++            let (body, row, physical, revision) = self.current_ordinary_tac_successor(&source)?;
++            Some(OrdinaryTacSuccessor { source, body, row, physical, revision })
++        });
++    }
++
++    pub(super) fn restore_ordinary_tac_successor(&mut self, mut proof: OrdinaryTacSuccessor) {
++        if let Some(revision) = self.recheck_ordinary_tac_successor(&proof) {
++            proof.revision = revision;
++            self.ordinary_tac_successor = Some(proof);
++        }
++    }
++
++    fn recheck_ordinary_tac_successor(&self, proof: &OrdinaryTacSuccessor) -> Option<(u64, u64, u64)> {
++        let (body, row, physical, revision) = self.current_ordinary_tac_successor(&proof.source)?;
++        (body == proof.body && row == proof.row && physical == proof.physical).then_some(revision)
++    }
++
++    pub(super) fn export_ordinary_tac_successor(&self, snapshot: &Document) -> Option<SerializedDocument> {
++        let proof = self.ordinary_tac_successor.as_ref()?;
++        if self.recheck_ordinary_tac_successor(proof)? != proof.revision { return None; }
++        let mut output = snapshot.clone();
++        let [section] = output.sections.as_mut_slice() else { return None };
++        let [host, successor, _, ..] = section.paragraphs.as_mut_slice() else { return None };
++        if section.raw_stream.is_some() || record_digest(host) != proof.source.host
++            || successor.text != proof.source.successor_text || plain_row(successor)? != &proof.row
++        { return None; }
++        successor.line_segs[0].tag &= !LineSeg::TAG_IMPLEMENTATION_PROPERTY;
++
++        let candidate = serialize_document_with_report(&output).ok()?;
++        if !candidate.content_loss().is_empty() || candidate.bytes().len() > 2 * 1024 * 1024 { return None; }
++        let reopened = Self::from_bytes(candidate.bytes()).ok()?;
++        let mut expected = proof.row.clone();
++        expected.tag = LineSeg::TAG_SINGLE_SEGMENT_LINE;
++        let reopened_section = reopened.ordinary_tac_section()?;
++        let saved = reopened_section.paragraphs.get(1)?;
++        if saved.line_segs != [expected] || saved.text != proof.source.successor_text
++            || physical_binding(&reopened, &saved.text)? != proof.physical
++        { return None; }
++        for profile in [RenderProfile::Screen, RenderProfile::Print] {
++            if self.get_page_layer_tree_with_profile_native(0, profile).ok()?
++                != reopened.get_page_layer_tree_with_profile_native(0, profile).ok()?
++            { return None; }
++        }
++        Some(candidate)
++    }
++}
+diff --git a/src/document_core/queries/rendering.rs b/src/document_core/queries/rendering.rs
+index cbdac3d..cfd334e 100644
+--- a/src/document_core/queries/rendering.rs
++++ b/src/document_core/queries/rendering.rs
+@@ -4462,6 +4462,7 @@ impl DocumentCore {
+     /// 렌더 정규화의 section revision은 구조/기하 변경을 뜻하므로 여기서는 유지한다.
+     /// 해당 path revision은 mutation 진입점에서 별도로 증가시킨다.
+     pub(crate) fn mark_section_pagination_dirty(&mut self, section_idx: usize) {
++        self.ordinary_tac_successor = None;
+         if section_idx < self.dirty_sections.len() {
+             self.dirty_sections[section_idx] = true;
+         }
+@@ -4729,6 +4730,7 @@ impl DocumentCore {
+ 
+     /// 모든 구역을 dirty로 표시한다.
+     pub(crate) fn mark_all_sections_dirty(&mut self) {
++        self.ordinary_tac_successor = None;
+         for d in &mut self.dirty_sections {
+             *d = true;
+         }
+@@ -5144,6 +5146,7 @@ impl DocumentCore {
+     /// 측정 통일(B). `paginate_pass` 의 `force_break_before` 훅과 `LayoutOverflow` 의
+     /// section_index/is_first_in_column 계측은 측정 통일 작업의 진단·후속용으로 유지한다.
+     pub(crate) fn paginate(&mut self) {
++        self.ordinary_tac_successor = None;
+         self.pending_pagination_job = None;
+         let sec_count = self.document.sections.len().max(1);
+         let empty_breaks: Vec<std::collections::HashSet<usize>> =

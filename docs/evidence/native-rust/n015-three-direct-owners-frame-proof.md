@@ -45,3 +45,9 @@ exact `window::window_tabs_test::window_table_caption_test::n015_three_direct_ow
 통합 소스 10개에서 일곱 개는 실제 소스와 줄바꿈 정규화 후 일치했다. 세 파일의 차이는 이미 검증한 N021의 포커스·단축키 hook과 R04의 셀 보기 타입 노출이다. 새 선택과 두 변경이 함께 있는 앱의 후속 대조를 이어간다.
 
 정규 263 `1963b6163b2aa344`, 봉인 EXE SHA-256 `168daba775aadc85cd61f3253778febbffd98ed17c057833287bd54e6a941c55`, `actual/results.json` SHA-256 `169e257fa224a1741ac9e764b01be21ea5c7e8e2d1b980277b39521e555544fa`, 최종 영수증 SHA-256 `cccce736977cfec800f775385bce50dd319b4cfdde40609790127e5be16c9c70`. 원시 `build/nr26/preserved-batch152-n015-r4`.
+
+### Direct2D 창 렌더 대상 재생성 대조
+
+같은 152차 EXE의 기존 렌더 대상 손실 표적을 실제 비공개 Windows 데스크톱에서 1건 실행했다. `0x8899000c` 이후 HWND의 Direct2D 대상을 다시 만들고 같은 문서의 픽셀 표본 2,902개와 소유자 순서·페이로드를 확인했다. 종료 코드는 0이었다. 첫 샌드박스 실행은 데스크톱을 열기 전에 권한 오류로 중단됐다. 승인된 재실행은 별도 프로필과 명시적인 데스크톱을 사용했다.
+
+원시 `build/nr26/b152-n015-target-loss-independent/approved-retry/result.json` SHA-256 `dae459ed1eb5a4574e2ceceb3c130d5d4a9442806dfe5de2f021b21573593493`.

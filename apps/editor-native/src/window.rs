@@ -210,7 +210,7 @@ use crate::{
     tsf::{CaretRect, TSF_UPDATE_MESSAGE, TsfSession},
     workspace_chat_view::show_workspace_chat,
     workspace_dialog::show_workspace_dialog,
-    workspace_session::WorkspaceSession,
+    workspace_session::{MacroLibraryObservation, WorkspaceSession},
 };
 
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -6460,25 +6460,19 @@ impl WindowState {
 
     fn open_macro_library_in(&self, hwnd: HWND, profile: std::result::Result<ProfileDirectory, ProfileError>) {
         let result = (|| -> std::result::Result<Option<&'static str>, Box<dyn std::error::Error>> {
-            let profile = profile?;
-            let directory = profile.existing()?.ok_or("반복 치환 정의를 관리할 업무를 먼저 선택하세요.")?;
-            let mut workspaces = WorkspaceStore::open(&directory)?;
-            let revision = workspaces.state().revision();
-            let active = workspaces.state().active_workspace().and_then(|id| workspaces.state().workspace(id))
-                .ok_or("반복 치환 정의를 관리할 업무를 먼저 선택하세요.")?;
-            let workspace = active.id();
-            let location = profile.with_area(ProfileArea::MacroDefinitions);
-            let store = location.existing()?.map(|path| MacroStore::open(&path)).transpose()?;
-            let definitions = store.as_ref().map(|store| store.list(workspace)).transpose()?.unwrap_or_default();
-            let recordings = match store.as_ref().map(|store| store.list_final_two_line_recordings(workspace)).transpose() {
-                Ok(recordings) => recordings.unwrap_or_default(),
+            let MacroLibraryObservation {
+                directory, mut workspaces, workspace, revision, workspace_name,
+                location, store, definitions, recordings,
+            } = WorkspaceSession::observe_macro_library(&profile?)?;
+            let recordings = match recordings {
+                Ok(recordings) => recordings,
                 Err(error) => {
                     self.set_notice(hwnd, error.to_string());
                     Vec::new()
                 }
             };
             let library_document = (self.active_document_tab(), self.preview.borrow().document_version());
-            let Some(action) = show_macro_library(hwnd, active.name(), &definitions, &recordings)? else { return Ok(None) };
+            let Some(action) = show_macro_library(hwnd, &workspace_name, &definitions, &recordings)? else { return Ok(None) };
             match action {
                 MacroLibraryAction::RequestManualModel(index) | MacroLibraryAction::RequestManualModelSave(index)
                 | MacroLibraryAction::RequestManualModelColumnsRemap(index) => {
@@ -6503,7 +6497,7 @@ impl WindowState {
                     let Some(source) = file_dialog::manual_macro_exchange_path(hwnd, false).map_err(|error| error.to_string())? else { return Ok(None) };
                     let approved = MacroStore::preview_manual_import(&source, workspace)?;
                     let body: Vec<_> = format!("업무: {}\n기록 이름: {}\n명령: {}\n\n같은 이름의 업무 정의에 기록을 추가할까요?",
-                        active.name(), approved.name(), approved.label()).encode_utf16().chain([0]).collect();
+                        workspace_name, approved.name(), approved.label()).encode_utf16().chain([0]).collect();
                     if unsafe { MessageBoxW(Some(hwnd), PCWSTR(body.as_ptr()), w!("본문·정렬 기록 가져오기 확인"),
                         MB_OKCANCEL | MB_DEFBUTTON2) } != IDOK {
                         return Ok(None);
@@ -6529,7 +6523,7 @@ impl WindowState {
                         jueony_editor_native::macro_store::final_two_line::FinalTwoLineFormat::Hwpx => "HWPX",
                     };
                     let body: Vec<_> = format!("업무: {}\n기록 이름: {}\n형식: {format}\n\n이 업무에 두 줄 기록을 추가할까요?",
-                        active.name(), approved.name()).encode_utf16().chain([0]).collect();
+                        workspace_name, approved.name()).encode_utf16().chain([0]).collect();
                     if unsafe { MessageBoxW(Some(hwnd), PCWSTR(body.as_ptr()), w!("두 줄 기록 가져오기 확인"),
                         MB_OKCANCEL | MB_DEFBUTTON2) } != IDOK {
                         return Ok(None);
@@ -6543,7 +6537,6 @@ impl WindowState {
                     let (version, caret) = self.preview.borrow().body_insertion()
                         .map_err(|_| "마지막 일반 본문 문단의 끝에 캐럿을 놓으세요.")?;
                     let target = FinalTwoLineTarget { workspace, version, caret };
-                    let workspace_name = active.name().to_owned();
                     let recorded = match action {
                         MacroLibraryAction::RunFinalTwoLine(index) =>
                             Some(recordings.get(index).ok_or("실행할 두 줄 기록을 다시 선택하세요.")?),
@@ -6591,7 +6584,7 @@ impl WindowState {
                         else { return Ok(None) };
                     let preview = MacroStore::preview_definition_export(&source, workspace)?;
                     let count = preview.names().count();
-                    let mut summary = format!("업무: {}\n가져올 정의: {count}개", active.name());
+                    let mut summary = format!("업무: {workspace_name}\n가져올 정의: {count}개");
                     for name in preview.names().take(8) {
                         summary.push_str("\n");
                         summary.extend(name.chars().take(60));
@@ -6874,7 +6867,7 @@ impl WindowState {
                     use crate::preview::RectangleMacroProposal;
                     let proposal = self.preview.borrow().preview_rectangle_macro(selection, request)
                         .map_err(|_| "기록과 같은 형식·원본 내용·사각형 및 축 크기를 확인하세요.")?;
-                    let context = format!("업무: {}\n기록 이름: {}\n파일: {}", active.name(), definition.name(), source.0.display());
+                    let context = format!("업무: {workspace_name}\n기록 이름: {}\n파일: {}", definition.name(), source.0.display());
                     let (before, after, both) = match &proposal {
                         RectangleMacroProposal::Axis(proposal) => {
                             let (axis, before, after) = proposal.review();
@@ -6998,7 +6991,7 @@ impl WindowState {
                         .map_err(|_| "기록과 같은 단순 표와 삽입 위치를 확인하세요.")?;
                     let (table, row, dimensions) = review.review();
                     let target = format!("업무: {}\n기록: {}\n구역 {} · 문단 {} · 표 {}",
-                        active.name(), definition.name(), table.anchor.section + 1, table.anchor.index + 1, table.control + 1);
+                        workspace_name, definition.name(), table.anchor.section + 1, table.anchor.index + 1, table.control + 1);
                     let before = format!("{target}\n{}행 × {}열", dimensions.rows - 1, dimensions.columns);
                     let after = format!("{target}\n{}행 위치에 빈 행 삽입 · {}행 × {}열", u32::from(row) + 1, dimensions.rows, dimensions.columns);
                     if !crate::model_dialog::confirm_simple_row_macro(hwnd, &before, &after)? {
@@ -7043,7 +7036,7 @@ impl WindowState {
                     let (source, column, dimensions) = review.review();
                     let table = source.table;
                     let target = format!("업무: {}\n기록: {}\n구역 {} · 문단 {} · 표 {} · {}행 {}열",
-                        active.name(), definition.name(), table.anchor.section + 1, table.anchor.index + 1, table.control + 1, u32::from(source.row) + 1, u32::from(source.column) + 1);
+                        workspace_name, definition.name(), table.anchor.section + 1, table.anchor.index + 1, table.control + 1, u32::from(source.row) + 1, u32::from(source.column) + 1);
                     let before = format!("{target}\n{}행 × {}열", dimensions.rows, if delete { dimensions.columns + 1 } else { dimensions.columns - 1 });
                     let edit = if delete { "삭제" } else if left { "왼쪽 삽입" } else { "오른쪽 삽입" };
                     let after = format!("{target}\n{}열 위치에 빈 열 {edit} · {}행 × {}열", u32::from(column) + 1, dimensions.rows, dimensions.columns);
@@ -7094,7 +7087,7 @@ impl WindowState {
                     let (source, dimensions) = review.review();
                     let table = source.table;
                     let target = format!("업무: {}\n기록: {}\n구역 {} · 문단 {} · 표 {} · {}행 {}열",
-                        active.name(), definition.name(), table.anchor.section + 1, table.anchor.index + 1, table.control + 1, u32::from(source.row) + 1, u32::from(source.column) + 1);
+                        workspace_name, definition.name(), table.anchor.section + 1, table.anchor.index + 1, table.control + 1, u32::from(source.row) + 1, u32::from(source.column) + 1);
                     let before = format!("{target}\n{}행 × {}열", dimensions.rows + 1, dimensions.columns);
                     let after = format!("{target}\n{}행 위치에 빈 행 삭제 · {}행 × {}열", u32::from(source.row) + 1, dimensions.rows, dimensions.columns);
                     if !crate::model_dialog::confirm_empty_row_delete_macro(hwnd, &before, &after)? {

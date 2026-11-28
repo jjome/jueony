@@ -82,3 +82,11 @@
 140차 제품 통합에서 함께 검증된 시험 파일 두 개의 교정이 빠졌다. 143차 정규 262의 `native-isolated-tests`와 `model-loopback-tests` 앱 빌드에서 공통 `ModelJob`이 호출하는 합성 포트의 가시성 때문에 `E0603`이 발생했고, HyperCLOVA 시험의 형식 가져오기가 누락되어 `E0433`도 발생했다. 첫 빌드는 창 시험 실행 전에 중단됐다.
 
 140차에서 실행한 합성 포트의 `pub(crate)` 가시성과 HyperCLOVA 형식 가져오기를 시험 파일에 복구했다. LF로 정규화해 대조한 `window_model_agent_test.rs`의 SHA-256은 `64fd5b67c43f650ec6af2d509ffa7d4b7a9576418a59b8e30e52fc192713ab23`, `window_hyperclova_agent_test.rs`는 `e15eb4e932ea476a58aef890e7776d995fb6d0cf47a8f6f31c6e179806f9f160`으로 실제 140차 컴파일 소스와 일치했다. 143차 첫 오류는 `build/nr26/b143-first-r12-fixture-compile/build.stderr.log`에 보존했다. SHA-256은 `bdf67ebe1863313edbe0d4e2dd34c504808bce76f65a72d2cdd70f5ee9135ee1`이다.
+
+## 정규 263과 같은 엔진의 공급자 회귀
+
+143차 시험 연결을 교정한 뒤 145차 봉인 앱을 재사용했다. 컴파일에 사용한 엔진과 정규 263 `1963b6163b2aa344`의 소스 파일 2,120개가 원시 바이트로 일치했다. 현재 `ModelJob`과 네 공급자·N032의 관련 파일 6개도 시험 소스와 일치했다.
+
+OpenAI·Claude·Gemini·HyperCLOVA 합성 재작성과 일반 읽기·재계획 메뉴의 다섯 표적은 각각 실제 1건, 종료 0이었다. 첫 샌드박스 실행은 격리 데스크톱 생성 권한 `0x80070005`로 중단됐고, 승인된 격리 실행에서 결과를 얻었다. 각 표적은 폐기 프로필과 로컬 합성 통신을 사용했다.
+
+봉인 EXE SHA-256 `c2a6fe371b7502f12d94b4d6b4184299d6dde92dc16ae8dfc36179dc95b6b579`, 결과 `ab8afe7fae993b4cdea95ef691fa1c9dce10f874147e4c1b80367bae408860a1`, 소스 지문 `7e371c56f04884d1b0c5e68ec641201b9d3be0ac2f3654ecd220572677f6cc48`. 원시 `build/nr26/r12-b145-synthetic/approved`.

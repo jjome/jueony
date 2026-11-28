@@ -3583,6 +3583,84 @@ fn drive_two_paragraph_modal(
     OBSERVED.take().expect("read-only text-box dialog did not open")
 }
 
+#[test]
+fn n019_text_box_paragraph_menu_tracks_supported_owner_and_active_tab() {
+    use crate::profile_directory::{ProfileArea, ProfileDirectory};
+    use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations};
+
+    on_caption_desktop("n019_text_box_paragraph_menu_tracks_supported_owner_and_active_tab", || {
+        let scratch = tempfile::tempdir().unwrap();
+        let work = scratch.path().join("work");
+        std::fs::create_dir(&work).unwrap();
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let policies = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&policies).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "합성 글상자 메뉴" }).unwrap();
+        let workspace = workspaces.state().active_workspace().unwrap();
+        workspaces.set_work_root(workspace, Some(&work)).unwrap();
+        let root = workspaces.state().workspace(workspace).unwrap().work_root().unwrap();
+        let protection = WorkspaceMutations::for_workspace(root, &policies, workspace).unwrap();
+        let fixture = add_second_text_box_paragraph(&twin_text_box_fixture(), "나😀끝");
+        let window = Window::create().unwrap();
+        let (state, hwnd) = (&window.state, window.hwnd);
+        state.enable_document_tabs(hwnd).unwrap();
+        state.load_view_profile(profile);
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+        let enabled = || super::edit_menu_enabled(hwnd, MenuCommand::ViewTextBoxParagraphs);
+        let mut editor = jueony_editor_native::open();
+        let source = editor.open_document(&fixture).unwrap();
+        for (format, ext, _) in text_box_fixtures() {
+            let bytes = editor.encode_document(source, format).unwrap();
+            let path = work.join(format!("textbox-menu.{ext}"));
+            std::fs::write(&path, &bytes).unwrap();
+            assert!(state.create_document_tab(hwnd, Some(path.clone())));
+            let tab = state.active_document_tab().unwrap();
+            window.draw_initial_frame().unwrap();
+            let (version, boxes) = {
+                let preview = state.preview.borrow();
+                let (version, page) = preview.page_with_version().unwrap();
+                (version, page.text_boxes.clone())
+            };
+            let [two, one] = boxes.as_slice() else { panic!("{ext}: expected two directly drawn text boxes"); };
+            assert!(two.restorable_second_paragraph && one.restorable_selection);
+            assert!(!enabled(), "{ext}: no selection");
+            select_text_box_item(&window, *one);
+            assert!(!enabled(), "{ext}: single-paragraph owner");
+            select_text_box_item(&window, *two);
+            assert!(enabled(), "{ext}: supported two-paragraph owner");
+
+            protection.protect_directory(&FolderRelativePath::root(), true).unwrap();
+            assert!(!state.active_document_allows_cell_edit());
+            assert!(enabled(), "{ext}: the paragraph view is read-only");
+            protection.protect_directory(&FolderRelativePath::root(), false).unwrap();
+            state.file_prompt.set(true);
+            assert!(!enabled(), "{ext}: an existing modal owns input");
+            state.file_prompt.set(false);
+            assert!(state.create_document_tab(hwnd, None));
+            assert!(!enabled(), "{ext}: switched to an unselected tab");
+            state.cycle_document_tab(hwnd, true);
+            assert_eq!(state.active_document_tab(), Some(tab));
+            select_text_box_item(&window, *two);
+            assert!(enabled(), "{ext}: reselected the supported owner");
+            assert!(state.preview.borrow().is_current_version(version));
+            assert!(!state.preview.borrow().has_unsaved_changes());
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
+    });
+}
+
+fn add_second_text_box_paragraph(seed: &[u8], text: &str) -> Vec<u8> {
+    rewrite_object_stories_section_from(seed, |mut xml| {
+        let second = format!(r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>{text}</hp:t></hp:run></hp:p>"#);
+        let document = roxmltree::Document::parse(&xml).unwrap();
+        let drawing = document.descendants().find(|node| node.tag_name().name() == "drawText").unwrap();
+        let paragraph = drawing.descendants().find(|node| node.tag_name().name() == "p").unwrap();
+        let end = paragraph.range().end;
+        xml.insert_str(end, &second);
+        xml
+    })
+}
+
 fn exercise_saved_second_text_box_paragraph(
     text: &str, utf16: (usize, usize), bytes_range: (usize, usize),
 ) {
@@ -3593,15 +3671,7 @@ fn exercise_saved_second_text_box_paragraph(
     WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap()
         .apply(WorkspaceCommand::CreateWorkspace { name: "빈 글상자 문단 보기" }).unwrap();
     let seed = if text.is_empty() { text_box_fixtures()[1].2.to_vec() } else { twin_text_box_fixture() };
-    let fixture = rewrite_object_stories_section_from(&seed, |mut xml| {
-        let second = format!(r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>{text}</hp:t></hp:run></hp:p>"#);
-        let document = roxmltree::Document::parse(&xml).unwrap();
-        let drawing = document.descendants().find(|node| node.tag_name().name() == "drawText").unwrap();
-        let paragraph = drawing.descendants().find(|node| node.tag_name().name() == "p").unwrap();
-        let end = paragraph.range().end;
-        xml.insert_str(end, &second);
-        xml
-    });
+    let fixture = add_second_text_box_paragraph(&seed, text);
     let open = |path: &std::path::Path| {
         // Dropping the previous test window quits its pump. Each new HWND
         // opens a modal loop on this same isolated test thread.

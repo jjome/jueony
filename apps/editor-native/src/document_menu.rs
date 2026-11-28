@@ -674,6 +674,9 @@ pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_
     MenuCommand::CharacterStyle.set_available(menu, preview.is_some_and(|preview| {
         preview.capture_character_style_selection().is_ok()
     }));
+    MenuCommand::ViewTextBoxParagraphs.set_available(menu, preview.is_some_and(|preview| {
+        preview.selected_text_box_paragraphs().is_some()
+    }));
     MenuCommand::MarkMergeStart.set_available(menu, preview.is_some_and(Preview::cell_has_focus));
     MenuCommand::MergeTableCells.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(false)));
     MenuCommand::FillTableFormulas.set_available(menu, preview.is_some_and(|preview| preview.formula_fill_target().is_some()));

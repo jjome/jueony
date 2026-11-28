@@ -84,6 +84,85 @@ mod tests {
     }
 
     #[test]
+    fn registered_reference_generation_requires_a_new_citation_and_approval() {
+        use crate::reference_approval::review_native;
+        use jueony_editor_native::{DocumentSourceLocation, model_runtime::ModelSelection};
+
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = scratch.path().join("profile");
+        std::fs::create_dir(&profile).unwrap();
+        let mut store = WorkspaceStore::open(&profile).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무" }).unwrap()
+        else { panic!("workspace") };
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let at = TextPosition { paragraph, byte: 0 };
+        let author = |text: &str, format| {
+            let mut editor = open();
+            let blank = editor.create_document().unwrap();
+            let version = editor.paste_body(blank, at, at, text).unwrap().version;
+            editor.encode_document(version, format).unwrap()
+        };
+        let model = ModelSelection::gemini("synthetic-reference".into()).unwrap();
+        let old_excerpt = "근거 101 이전";
+        let new_excerpt = "근거 101 최신";
+        let prefix = "보충 ";
+        for (name, format) in [("source.hwp", DocumentFormat::Hwp), ("source.hwpx", DocumentFormat::Hwpx)] {
+            let path = scratch.path().join(name);
+            let old_bytes = author(old_excerpt, format);
+            let new_bytes = author(&format!("{prefix}{new_excerpt}"), format);
+            std::fs::write(&path, &old_bytes).unwrap();
+            let id = store.attach_reference_file(workspace, &path, "동일 표시명").unwrap();
+            let original = Source {
+                profile: store.directory().to_owned(), workspace, revision: store.state().revision(),
+                id, name: "동일 표시명".into(), path_label: name.into(), format,
+            };
+            let select = |store: &mut WorkspaceStore, query: &str| {
+                let (indexed, mut hits) = original.search(store, query, false).unwrap();
+                assert_eq!(hits.citations.len(), 1);
+                let citation = hits.citations.pop().unwrap();
+                let (file, source_sha256, source_identity) = indexed.source_stamp(&citation).unwrap();
+                assert_eq!(file, id);
+                SelectedWorkspaceCitation {
+                    profile: original.profile.clone(), workspace, workspace_revision: original.revision,
+                    origin: WorkspaceCitationOrigin::File(file), source_sha256, source_identity,
+                    index: indexed.index, citation,
+                }
+            };
+            let old = select(&mut store, old_excerpt);
+            let stale = review_native(&mut store, &old, &model, |review| {
+                assert_eq!(review.entries().next().unwrap().excerpt, old_excerpt);
+                // In-place update during approval: the linked file remains the same file.
+                std::fs::write(&path, &new_bytes)?;
+                Ok::<_, std::io::Error>(Some(review.approve()))
+            });
+            assert!(stale.is_err(), "{format:?}");
+            assert!(review_native::<std::io::Error>(&mut store, &old, &model,
+                |_| panic!("old citation reached approval")).is_err(), "{format:?}");
+            assert_eq!(store.state().revision(), original.revision);
+            let (_, old_hits) = original.search(&mut store, old_excerpt, false).unwrap();
+            assert!(old_hits.citations.is_empty(), "{format:?}");
+
+            let new = select(&mut store, new_excerpt);
+            assert_eq!(new.origin, old.origin);
+            assert_eq!(new.source_identity, old.source_identity);
+            assert_ne!(new.source_sha256, old.source_sha256);
+            assert!(new.index.read(workspace, &old.citation).is_err());
+            let approved = review_native(&mut store, &new, &model, |review| {
+                let entries: Vec<_> = review.entries().collect();
+                let [entry] = entries.as_slice() else { panic!("expected one citation") };
+                assert_eq!(entry.label, "동일 표시명");
+                assert_eq!(entry.location, DocumentSourceLocation::Body(paragraph));
+                assert_eq!(entry.bytes, prefix.len()..prefix.len() + new_excerpt.len());
+                assert_eq!(entry.excerpt, new_excerpt);
+                Ok::<_, std::io::Error>(Some(review.approve()))
+            }).unwrap();
+            assert!(approved.is_some(), "{format:?}");
+            assert_eq!(std::fs::read(path).unwrap(), new_bytes);
+        }
+    }
+
+    #[test]
     fn two_registered_sources_keep_duplicate_hits_bound_to_each_original() {
         let scratch = tempfile::tempdir().unwrap();
         let profile = scratch.path().join("profile");

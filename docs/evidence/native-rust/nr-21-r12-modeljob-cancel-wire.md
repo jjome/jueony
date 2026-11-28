@@ -16,3 +16,16 @@
 | `actual/results.json` | `1afc9ce08c658c36b8571676e9935ee423dfed9f68fb01b22f838050531aca0c` | `41767b14a36d078ac3c43860ad708dfdd165440f7ebafb5e64b9dd1fb872ecdb` |
 
 원시 `build/nr26/batch131-runtime/{stock,modeljob}/actual`에 있다. ModelJob 제품 변경은 재검수 범위다.
+
+## 132차 TCP 리스너 관측
+
+확인된 취소 흐름의 마지막 응답 헤더 오류에만 예외를 허용한 동일 시험 패치 `81aeaec914262df0d791ae204f492510e2a183f8477000f0d9e212d8546af7ef`를 두 사본에 적용했다. 지연 응답의 문서 신원과 일반 메뉴의 읽기·재계획은 양쪽 모두 통과했다. 제한 호출 시험은 양쪽 모두 HWP `cancel-wire`의 요청 본문 2건과 실제 작업 취소를 확인하고 마지막 응답을 해제한 뒤 240초 제한에 걸렸다. 두 사본의 해당 시험 출력 해시가 각각 일치했다.
+
+| 확인 파일 | 정규 대조 SHA-256 | ModelJob 후보 SHA-256 |
+| --- | --- | --- |
+| 봉인 EXE | `7f844c0791ee116a547e2968779bc4f0e040e4779aff55b53b7217a42662e027` | `5c3a15b61cbbc8295f924a44cbc9daa79b62a1a8974d97a4bd9c68b4762eb86f` |
+| `results.json` | `694bbe32139934080346ce82fe044b4e59627ae65fc06fe3f77233c8fa822e19` | `d068c206b485e6d3c7b56fd0fc2dbe17333248bcabff0fab297c142bdef6a170` |
+
+별도 루프백 탐침에서 Windows GNU의 `TcpListener::try_clone` 뒤 원래 리스너를 논블로킹으로 설정하고 연결 1건을 수락했다. 원래 리스너의 다음 `accept`는 `WouldBlock`을 반환했지만 복제본은 새 연결을 보내야 반환했다. 복제본 자체에 논블로킹을 지정한 대조에서는 즉시 `WouldBlock`을 반환했다. 탐침 로그 SHA-256은 `919a6229540a0e1e85e8b046127842edb67201eeafa072fed77a75c1fa8d1b0b`다.
+
+다음 대조에서는 시험 서버가 취소된 작업의 종료를 확인한 뒤 원래 리스너에 논블로킹을 다시 지정해 추가 연결을 검사한다. 132차 제한 호출 결과는 시간 초과로 기록하며 ModelJob 제품 변경은 보류한다. 원시는 `build/nr26/preserved-batch132-r12`, 탐침은 `build/nr26/b132-listener-5ea76f2cb7e6482c94287d2460587ea0`에 보존했다.

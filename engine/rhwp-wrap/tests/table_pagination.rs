@@ -245,6 +245,86 @@ fn n007_two_page_last_empty_title_seals_and_restores_both_formats() {
     }
 }
 
+#[test]
+fn n007_two_page_boundary_insert_hwp_reopens_and_restores() {
+    verify_two_page_boundary_insert(DocumentFormat::Hwp);
+}
+
+#[test]
+fn n007_two_page_boundary_insert_hwpx_reopens_and_restores() {
+    verify_two_page_boundary_insert(DocumentFormat::Hwpx);
+}
+
+fn verify_two_page_boundary_insert(format: DocumentFormat) {
+    use rhwp::{DocumentCore, model::control::Control, serializer::{serialize_hwp, serialize_hwpx}};
+    let table_shape = |bytes: &[u8], address: TableAddress| {
+        let core = DocumentCore::from_bytes(bytes).unwrap();
+        let Control::Table(table) = &core.document().sections[address.anchor.section]
+            .paragraphs[address.anchor.paragraph].controls[address.control] else { panic!("direct table") };
+        (table.common.height, table.get_raw_row_heights())
+    };
+    let (source, heading) = two_page_empty_title_fixture();
+    let original = source.encode(format).unwrap();
+    let mut seed = open_document(&original).unwrap();
+    let projected = seed.project_table_cells(PageRange(0..2)).unwrap();
+    let address = two_page_fixture_owner(&seed, &projected, heading);
+    seed.delete_empty_last_title_row(address, 1).unwrap();
+    let input = seed.encode(format).unwrap();
+    let (outer_height, mut expected_heights) = table_shape(&input, address);
+    assert_eq!(expected_heights.len(), 11);
+    assert_eq!(outer_height % 11, 0);
+    expected_heights.insert(1, expected_heights[1]);
+    let mut opened = open_document(&input).unwrap();
+    let before = opened.layout(PageRange(0..2)).unwrap();
+    let before_bytes = opened.encode(format).unwrap();
+    let wrong = TableAddress { control: address.control + 1, ..address };
+    assert!(opened.insert_last_repeated_title_row(wrong).is_err());
+    assert_eq!(opened.encode(format).unwrap(), before_bytes);
+    let undo = opened.checkpoint().unwrap();
+    let receipt = opened.insert_last_repeated_title_row(address).unwrap();
+    assert_eq!((receipt.table, receipt.inserted_row, receipt.rows, receipt.columns), (address, 1, 12, 2));
+    let edited = opened.encode(format).unwrap();
+    let layout = opened.layout(PageRange(0..2)).unwrap();
+    let redo = opened.checkpoint().unwrap();
+    let saved = open_document(&edited).unwrap();
+    let pages = saved.project_table_cells(PageRange(0..2)).unwrap();
+    assert_eq!(two_page_fixture_owner(&saved, &pages, heading), address);
+    assert_eq!(saved.layout(PageRange(0..2)).unwrap(), layout);
+    assert_eq!(table_shape(&edited, address), (outer_height + outer_height / 11, expected_heights));
+    opened.restore_checkpoint(&undo).unwrap();
+    assert_eq!(opened.encode(format).unwrap(), before_bytes);
+    assert_eq!(opened.layout(PageRange(0..2)).unwrap(), before);
+    opened.restore_checkpoint(&redo).unwrap();
+    assert_eq!(opened.encode(format).unwrap(), edited);
+    assert_eq!(opened.layout(PageRange(0..2)).unwrap(), layout);
+    assert_eq!(source.encode(format).unwrap(), original);
+
+    for protected in [true, false] {
+        let mut model = DocumentCore::from_bytes(&input).unwrap().document().clone();
+        let Control::Table(table) = &mut model.sections[address.anchor.section]
+            .paragraphs[address.anchor.paragraph].controls[address.control] else { panic!("direct table") };
+        if protected {
+            table.cells[2].set_cell_protect(true);
+        } else {
+            // A different first title height is a proof boundary, even though
+            // the native operation would take its template from the body.
+            table.cells[0].height += 1;
+            table.cells[1].height += 1;
+        }
+        let rejected = match format {
+            DocumentFormat::Hwp => serialize_hwp(&model).unwrap(),
+            DocumentFormat::Hwpx => serialize_hwpx(&model).unwrap(),
+        };
+        let mut rejected = open_document(&rejected).unwrap();
+        let before = rejected.encode(format).unwrap();
+        let layout = rejected.layout(PageRange(0..2)).unwrap();
+        assert_eq!(layout.total_pages, 2);
+        assert_eq!(rejected.insert_last_repeated_title_row(address), Err(TableStructureError::UnsupportedContent));
+        assert_eq!(rejected.encode(format).unwrap(), before);
+        assert_eq!(rejected.layout(PageRange(0..2)).unwrap(), layout);
+    }
+}
+
 fn two_page_empty_title_fixture() -> (Document, TablePagination) {
     two_page_title_fixture(true)
 }

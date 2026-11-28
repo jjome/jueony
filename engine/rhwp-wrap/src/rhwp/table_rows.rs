@@ -251,7 +251,7 @@ impl EngineDocument {
                         }
                     }
                 }
-                return verify_two_page_title_reopen(core, address, format, rows, headings - 1);
+                return verify_two_page_title_reopen(core, address, format, rows, headings - 1, None);
             }
             if core.page_count() != 1 {
                 return Err(UnsupportedContent);
@@ -733,16 +733,19 @@ impl EngineDocument {
         &mut self, address: TableAddress, index: u16, headings: u16,
     ) -> Result<AppliedTableRowInsertion, TableStructureError> {
         let table = body_table(&self.core, address).ok_or(TableStructureError::TableNotFound)?;
+        let two_pages = self.core.page_count() == 2 && index == 1 && headings == 1
+            && self.is_repeated_first_body_row(address, headings, table)
+            && exact_two_page_insert_height(table).is_some();
         if !matches!(self.opened_format, Some(crate::DocumentFormat::Hwp | crate::DocumentFormat::Hwpx))
             || (index == 0 && (table.row_count, table.col_count) != (4, 2))
-            || self.core.page_count() != 1
+            || (!two_pages && self.core.page_count() != 1)
             || self.core.document().sections.len() != 1
             || headings >= table.row_count
             || !(self.is_repeated_first_body_row(address, headings, table)
                 || (index != 0 && supports_earlier_heading_spans(table, headings)))
             || table.cells.iter().any(Cell::editable_in_form)
             || table.cells.iter().any(|cell| cell.is_header != (cell.row < headings))
-            || table.get_raw_row_heights().into_iter().try_fold(0_u32, u32::checked_add) != Some(table.common.height)
+            || (!two_pages && table.get_raw_row_heights().into_iter().try_fold(0_u32, u32::checked_add) != Some(table.common.height))
         {
             return Err(TableStructureError::UnsupportedContent);
         }
@@ -788,10 +791,18 @@ impl EngineDocument {
                 simple_grid_page(core, address, table.row_count, columns)
             }
         };
-        let page = grid_page(&self.core, table)
-            .map_err(|_| TableStructureError::UpdateFailed)?
-            .ok_or(TableStructureError::UnsupportedContent)?;
         let page_count = self.core.page_count();
+        let two_page_title = inserted_title && index == 1 && page_count == 2;
+        let two_page_before = if two_page_title {
+            let expected_height = exact_two_page_insert_height(table).ok_or(TableStructureError::UnsupportedContent)?;
+            let bands = two_page_title_cells(&self.core, address, table.row_count, 1)
+                .map_err(|_| TableStructureError::UnsupportedContent)?;
+            Some((expected_height, bands))
+        } else { None };
+        let page = if two_page_title { 0 } else {
+            grid_page(&self.core, table).map_err(|_| TableStructureError::UpdateFailed)?
+                .ok_or(TableStructureError::UnsupportedContent)?
+        };
 
         let section_index = address.anchor.section;
         let section = &document.sections[section_index];
@@ -807,7 +818,7 @@ impl EngineDocument {
         let template = index.min(old_table.row_count - 1);
         let append = index == old_table.row_count;
         let format = self.opened_format;
-        let title_layout = inserted_title.then(|| title_bands(&self.core, address, &old_table))
+        let title_layout = (inserted_title && !two_page_title).then(|| title_bands(&self.core, address, &old_table))
             .transpose().map_err(|_| TableStructureError::UnsupportedContent)?;
         let split = old_table.cells.partition_point(|cell| cell.row < index);
         self.atomic_edit(|core| {
@@ -834,6 +845,25 @@ impl EngineDocument {
                 || document_resource_state(document) != resources
             {
                 return Err(EditDocumentError::EditFailed);
+            }
+            if let Some((height, before)) = &two_page_before {
+                if table.common.height != *height || table.common.width != old_table.common.width
+                    || table.cells.iter().any(|cell| cell.is_header != (cell.row < 2))
+                {
+                    return Err(EditDocumentError::UnsupportedContent);
+                }
+                let after = two_page_title_cells(core, address, rows, 2)?;
+                for (row, band) in after.iter().enumerate() {
+                    let old = &before[match row { 0 => 0, 1 => 1, _ => row - 1 }];
+                    if band.iter().zip(old).any(|(new, old)| {
+                        (new.width - old.width).abs() >= 0.02 || (new.height - old.height).abs() >= 0.02
+                    }) {
+                        return Err(EditDocumentError::UnsupportedContent);
+                    }
+                }
+                return verify_two_page_title_reopen(
+                    core, address, format.ok_or(EditDocumentError::UnsupportedContent)?, rows, 2, Some(index),
+                );
             }
             let new_page = grid_page(core, &table)?.ok_or(EditDocumentError::EditFailed)?;
             if preserve_page && (new_page != page || core.page_count() != page_count) {
@@ -883,6 +913,19 @@ impl EngineDocument {
             && self.table_pagination(address).is_ok_and(|options| options.header_rows == index)
             && supports_repeated_flat_grid(table)
     }
+}
+
+fn exact_two_page_insert_height(table: &Table) -> Option<u32> {
+    if table.col_count != 2 || !(2..128).contains(&table.row_count) { return None; }
+    let heights = table.get_raw_row_heights();
+    let height = *heights.first()?;
+    let rows = u32::from(table.row_count);
+    if height == 0 || heights.iter().any(|&other| other != height)
+        || table.common.height < height.checked_mul(rows)? || table.common.height % rows != 0
+    {
+        return None;
+    }
+    table.common.height.checked_add(table.common.height / rows)
 }
 
 fn two_page_title_cells(
@@ -964,10 +1007,11 @@ fn two_page_title_cells(
 
 fn verify_two_page_title_reopen(
     core: &DocumentCore, address: TableAddress, format: crate::DocumentFormat, rows: u16, headings: u16,
+    inserted_title_row: Option<u16>,
 ) -> Result<(), EditDocumentError> {
     use EditDocumentError::EditFailed;
     let reopened = match format {
-        crate::DocumentFormat::Hwp => reopen_hwp_table_geometry(core, address, None)?,
+        crate::DocumentFormat::Hwp => reopen_hwp_table_geometry(core, address, inserted_title_row)?,
         crate::DocumentFormat::Hwpx => {
             let output = core.export_hwpx_native_with_report().map_err(|_| EditFailed)?;
             if !output.content_loss().is_empty() { return Err(EditFailed); }
@@ -987,8 +1031,18 @@ fn verify_two_page_title_reopen(
     }
     if live.cells.len() != saved.cells.len() { return Err(EditFailed); }
     for (before, after) in live.cells.iter().zip(&saved.cells) {
+        if format == crate::DocumentFormat::Hwp && inserted_title_row == Some(before.row) {
+            // The HWP section comparison already verifies the regenerated list counts.
+            continue;
+        }
         let mut expected = before.clone();
         if format == crate::DocumentFormat::Hwpx {
+            if inserted_title_row == Some(expected.row) {
+                let [old] = expected.paragraphs.as_mut_slice() else { return Err(EditFailed) };
+                let [new] = after.paragraphs.as_slice() else { return Err(EditFailed) };
+                if !old.text.is_empty() || !new.text.is_empty() || new.char_count_msb { return Err(EditFailed); }
+                old.char_count_msb = false;
+            }
             for (old, new) in expected.paragraphs.iter_mut().zip(&after.paragraphs) {
                 // Same moved-paragraph XML ID allowance as the one-page readback.
                 if old.raw_header_extra.len() == 10 && new.raw_header_extra.len() == 10 {

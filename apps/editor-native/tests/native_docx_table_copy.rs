@@ -327,11 +327,23 @@ fn explicit_decimal_labels_reopen_with_proven_start_override() {
 
 #[test]
 fn direct_bold_italic_and_single_underline_runs_reopen_without_changing_text_or_approval() {
-    use jueony_editor_native::{BodyUnderline, FontSlant, FontWeight, TextPosition};
+    use jueony_editor_native::{BodyUnderline, FontSlant, FontWeight, ReplaceText, TextPosition, TextRange};
     use sha2::{Digest, Sha256};
 
     const UNDERLINE_NOTICE: &str = "Explicit single underline on supported body runs is retained.";
+    const COLOR_NOTICE: &str = "Explicit RGB text color on supported body runs is retained.";
+    const FIRST_COLOR: [u8; 4] = [0xef, 0x71, 0x09, 0];
+    const SECOND_COLOR: [u8; 4] = [0x12, 0xab, 0xcd, 0];
 
+    let default_color = {
+        let mut editor = open();
+        let version = editor.create_document().unwrap();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let version = editor.replace_text(ReplaceText {
+            version, range: TextRange { paragraph, bytes: 0..0 }, replacement: "가",
+        }).unwrap();
+        editor.body_text_color_at(version, TextPosition { paragraph, byte: 0 }).unwrap()
+    };
     let scratch = tempfile::tempdir().unwrap();
     use FontWeight::{Bold, Regular};
     let run = |properties: &str, text: &str| format!("<w:r>{properties}<w:t>{text}</w:t></w:r>");
@@ -354,7 +366,7 @@ fn direct_bold_italic_and_single_underline_runs_reopen_without_changing_text_or_
             "😀나", &[Regular, Regular][..]),
         ("two-paragraphs", [
             run("", "다"),
-            run(r#"<w:rPr><w:b/><w:i/><w:u w:val="single"/></w:rPr>"#, "😀라"),
+            run(r#"<w:rPr><w:b/><w:i/><w:u w:val="single"/><w:color w:val="12aBcD"/></w:rPr>"#, "😀라"),
             run("", "마"),
         ].concat(), "다😀라마", &[Regular, Bold, Bold, Regular][..]),
         ("unsupported-second-paragraph", run(r#"<w:rPr><w:u w:val="single" w:color="FF0000"/></w:rPr>"#, "다😀라"),
@@ -363,13 +375,34 @@ fn direct_bold_italic_and_single_underline_runs_reopen_without_changing_text_or_
             "다😀라", &[Regular, Regular, Regular][..]),
         ("duplicate-underline", run(r#"<w:rPr><w:u w:val="single"/><w:u w:val="single"/></w:rPr>"#, "다😀라"),
             "다😀라", &[Regular, Regular, Regular][..]),
+        ("color-range", [
+            run("", "가"),
+            run(r#"<w:rPr><w:color w:val="12ABCD"/></w:rPr>"#, "😀나"),
+            run("", "다"),
+        ].concat(), "가😀나다", &[Regular, Regular, Regular, Regular][..]),
+        ("color-theme", [
+            run(r#"<w:rPr><w:b/><w:color w:val="ef7109"/></w:rPr>"#, "가"),
+            run(r#"<w:rPr><w:color w:val="12ABCD" w:themeColor="accent1"/></w:rPr>"#, "😀나"),
+        ].concat(), "가😀나", &[Regular, Regular, Regular][..]),
+        ("color-theme-tint", run(r#"<w:rPr><w:color w:val="12ABCD" w:themeTint="80"/></w:rPr>"#, "가😀나"),
+            "가😀나", &[Regular, Regular, Regular][..]),
+        ("color-auto", run(r#"<w:rPr><w:b/><w:color w:val="auto"/></w:rPr>"#, "가😀나"),
+            "가😀나", &[Regular, Regular, Regular][..]),
+        ("color-sign", run(r#"<w:rPr><w:color w:val="+12345"/></w:rPr>"#, "가😀나"),
+            "가😀나", &[Regular, Regular, Regular][..]),
+        ("color-duplicate", run(r#"<w:rPr><w:color w:val="12ABCD"/><w:color w:val="EF7109"/></w:rPr>"#, "가😀나"),
+            "가😀나", &[Regular, Regular, Regular][..]),
+        ("color-short", run(r#"<w:rPr><w:color w:val="12345"/></w:rPr>"#, "가😀나"),
+            "가😀나", &[Regular, Regular, Regular][..]),
+        ("color-not-hex", run(r#"<w:rPr><w:color w:val="12GBCD"/></w:rPr>"#, "가😀나"),
+            "가😀나", &[Regular, Regular, Regular][..]),
     ] {
         let two_paragraphs = matches!(name, "two-paragraphs" | "unsupported-second-paragraph");
         let leading = if two_paragraphs {
             let properties = if name == "unsupported-second-paragraph" {
-                r#"<w:rPr><w:b/><w:u w:val="single"/></w:rPr>"#
+                r#"<w:rPr><w:b/><w:u w:val="single"/><w:color w:val="EF7109"/></w:rPr>"#
             } else {
-                "<w:rPr><w:b/></w:rPr>"
+                r#"<w:rPr><w:b/><w:color w:val="ef7109"/></w:rPr>"#
             };
             format!("<w:p>{}{}</w:p>", run("", "가😀"), run(properties, "나"))
         } else {
@@ -389,6 +422,7 @@ fn direct_bold_italic_and_single_underline_runs_reopen_without_changing_text_or_
         fs::write(&source, &bytes).unwrap();
         let review = docx_copy::Reviewed::load(&source).unwrap();
         let underline = matches!(name, "underline-range" | "two-paragraphs");
+        let color = matches!(name, "color-range" | "two-paragraphs");
         let italic = matches!(name, "combined" | "italic-range" | "underline-range" | "two-paragraphs");
         let bold = expected.contains(&Bold) || name == "two-paragraphs";
         let source_hash = format!("{:x}", Sha256::digest(&bytes));
@@ -398,7 +432,9 @@ fn direct_bold_italic_and_single_underline_runs_reopen_without_changing_text_or_
         assert_eq!(report["source_sha256"].as_str(), Some(source_hash.as_str()));
         assert_eq!(report["preserved_direct_underline"], underline, "{name}");
         assert_eq!(review.detailed_losses().iter().any(|loss| loss == UNDERLINE_NOTICE), underline, "{name}");
-        assert_eq!(review.detailed_losses().iter().any(|loss| loss.starts_with("Text only:")), !(bold || italic || underline), "{name}");
+        assert_eq!(report["preserved_direct_text_color"], color, "{name}");
+        assert_eq!(review.detailed_losses().iter().any(|loss| loss == COLOR_NOTICE), color, "{name}");
+        assert_eq!(review.detailed_losses().iter().any(|loss| loss.starts_with("Text only:")), !(bold || italic || underline || color), "{name}");
         assert_eq!(report["preserved_direct_italic"], italic);
         assert_eq!(review.detailed_losses().iter().any(|loss| loss.contains("Explicit italic")), italic);
         assert_eq!(report["preserved_direct_bold"], bold);
@@ -417,6 +453,8 @@ fn direct_bold_italic_and_single_underline_runs_reopen_without_changing_text_or_
                 assert_eq!(format.weight, if bold && character == '나' { Bold } else { Regular });
                 assert_eq!(format.slant, FontSlant::Upright);
                 assert_eq!(editor.body_underline_at(version, TextPosition { paragraph, byte }).unwrap(), BodyUnderline::Off);
+                assert_eq!(editor.body_text_color_at(version, TextPosition { paragraph, byte }).unwrap(),
+                    if color && character == '나' { FIRST_COLOR } else { default_color }, "{name} at byte {byte}");
             }
         }
         let paragraph = Paragraph { section: 0, index: usize::from(two_paragraphs) };
@@ -441,6 +479,8 @@ fn direct_bold_italic_and_single_underline_runs_reopen_without_changing_text_or_
             };
             assert_eq!(editor.body_underline_at(version, TextPosition { paragraph, byte }).unwrap(),
                 expected_underline, "{name} at byte {byte}");
+            assert_eq!(editor.body_text_color_at(version, TextPosition { paragraph, byte }).unwrap(),
+                if color && (1..=2).contains(&index) { SECOND_COLOR } else { default_color }, "{name} at byte {byte}");
         }
         let before = fs::read(&target).unwrap();
         assert_eq!(docx_copy::save(&source, &target, review.source_hash()), Err(docx_copy::DocxCopyError::SaveCopy(FileError::TargetExists)));

@@ -68,6 +68,7 @@ pub struct Reviewed {
 struct DirectFormat {
     character: CharacterFormat,
     underline: bool,
+    text_color: Option<[u8; 3]>,
 }
 
 enum NumberingPlan {
@@ -181,6 +182,9 @@ impl Reviewed {
         if self.has_direct_underline() {
             losses.push("Explicit single underline on supported body runs is retained.".to_owned());
         }
+        if self.has_direct_text_color() {
+            losses.push("Explicit RGB text color on supported body runs is retained.".to_owned());
+        }
         losses
     }
 
@@ -196,6 +200,10 @@ impl Reviewed {
         self.direct_formats.iter().flatten().any(|(_, format)| format.underline)
     }
 
+    fn has_direct_text_color(&self) -> bool {
+        self.direct_formats.iter().flatten().any(|(_, format)| format.text_color.is_some())
+    }
+
     pub fn report(&self) -> Value {
         json!({
             "source_format": "docx", "format": "hwpx", "source_sha256": self.hash,
@@ -204,6 +212,7 @@ impl Reviewed {
             "preserved_direct_bold": self.has_direct_bold(),
             "preserved_direct_italic": self.has_direct_italic(),
             "preserved_direct_underline": self.has_direct_underline(),
+            "preserved_direct_text_color": self.has_direct_text_color(),
             "losses": self.detailed_losses(),
         })
     }
@@ -350,6 +359,12 @@ fn direct_format_ranges(paragraph: roxmltree::Node<'_, '_>, ns: &str, text: &str
                     }
                     ("u", Some("single")) if !format.underline => {
                         format.underline = true;
+                    }
+                    ("color", Some(value)) if format.text_color.is_none()
+                        && value.len() == 6 && value.bytes().all(|byte| byte.is_ascii_hexdigit()) =>
+                    {
+                        let [_, red, green, blue] = u32::from_str_radix(value, 16).ok()?.to_be_bytes();
+                        format.text_color = Some([red, green, blue]);
                     }
                     _ => return None,
                 }
@@ -592,6 +607,9 @@ pub fn save(source: &Path, target: &Path, approved: &str) -> Result<Value, DocxC
                     range: range.clone(),
                     format: format.character,
                 }).map_err(DocxCopyError::Edit)?;
+            }
+            if let Some(rgb) = format.text_color {
+                version = editor.set_body_text_color(version, range.clone(), rgb).map_err(DocxCopyError::Edit)?;
             }
             if format.underline {
                 version = editor.set_body_underline(version, range, true).map_err(DocxCopyError::Edit)?;

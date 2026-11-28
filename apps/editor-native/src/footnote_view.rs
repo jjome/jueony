@@ -26,6 +26,68 @@ pub struct BodyNoteView {
 
 pub type FootnoteView = BodyNoteView;
 
+const TWO_PARAGRAPH_FOOTNOTE_EXTENSION: &str = "footnote-two-paragraphs.json";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RootFootnoteOwner {
+    section: u32,
+    paragraph: u32,
+    control: u32,
+    marker_byte: u32,
+}
+
+/// A directed selection in the read-only two-paragraph root footnote.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TwoParagraphFootnoteSelection {
+    fingerprint: CellDocumentFingerprint,
+    generation: ViewSourceGeneration,
+    owner: RootFootnoteOwner,
+    page: u32,
+    text: DocumentContentFingerprint,
+    range: (usize, usize),
+}
+
+impl TwoParagraphFootnoteSelection {
+    pub fn capture(
+        fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration,
+        address: BodyNoteAddress, marker: TextPosition, page: u32,
+        text: &str, range: (usize, usize),
+    ) -> Option<Self> {
+        if address.kind != BodyNoteKind::Footnote || address.paragraph != 0 || address.anchor != marker.paragraph {
+            return None;
+        }
+        let (first, second) = text.split_once("\r\n")?;
+        if first.is_empty() || second.is_empty() || second.contains("\r\n")
+            || text.encode_utf16().take(4097).count() > 4096
+            || !super::text_box_view::TextBoxView::paragraph_range_is_valid(text, range)
+        {
+            return None;
+        }
+        let narrow = |value| u32::try_from(value).ok();
+        let owner = RootFootnoteOwner {
+            section: narrow(address.anchor.section)?,
+            paragraph: narrow(address.anchor.index)?,
+            control: narrow(address.control)?,
+            marker_byte: narrow(marker.byte)?,
+        };
+        Some(Self {
+            fingerprint, generation, owner, page, text: DocumentContentFingerprint::of(text.as_bytes()), range,
+        })
+    }
+
+    pub fn restore(
+        self, fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration,
+        address: BodyNoteAddress, marker: TextPosition, page: u32, text: &str,
+    ) -> Option<(usize, usize)> {
+        (Self::capture(fingerprint, generation, address, marker, page, text, self.range)? == self)
+            .then_some(self.range)
+    }
+}
+
+pub type TwoParagraphFootnoteSnapshot = ScopedSelectionSnapshot<TwoParagraphFootnoteSelection>;
+
 impl BodyNoteView {
     pub fn capture(
         fingerprint: CellDocumentFingerprint,
@@ -132,6 +194,21 @@ fn note_extension(kind: BodyNoteKind) -> &'static str {
 }
 
 impl ViewPreferencesStore {
+    pub fn load_two_paragraph_footnote(&self) -> Result<TwoParagraphFootnoteSnapshot, ViewPreferencesError> {
+        self.load_scoped_selection(TWO_PARAGRAPH_FOOTNOTE_EXTENSION, |selection: &TwoParagraphFootnoteSelection| {
+            selection.fingerprint.scope == self.cell_scope()
+        })
+    }
+
+    pub fn save_two_paragraph_footnote(
+        &self, expected: &TwoParagraphFootnoteSnapshot, selection: TwoParagraphFootnoteSelection,
+    ) -> Result<(), ViewPreferencesError> {
+        if selection.fingerprint.scope != self.cell_scope() {
+            return Err(ViewPreferencesError::Conflict);
+        }
+        self.save_scoped_selection(TWO_PARAGRAPH_FOOTNOTE_EXTENSION, expected, selection)
+    }
+
     pub fn load_footnote_view(&self) -> Result<FootnoteViewSnapshot, ViewPreferencesError> {
         self.load_body_note_view(BodyNoteKind::Footnote)
     }
@@ -221,6 +298,54 @@ mod tests {
     use super::*;
     use crate::{DocumentFormat, ReplaceText, TextRange};
     use crate::note_editing::ReplaceBodyNoteText;
+
+    #[test]
+    fn g099_two_paragraph_footnote_scope_and_saved_range_are_strict() {
+        let root = tempfile::tempdir().unwrap();
+        let mut workspaces = crate::workspaces::WorkspaceStore::open(root.path()).unwrap();
+        workspaces.apply(crate::workspaces::WorkspaceCommand::CreateWorkspace { name: "범위 보기" }).unwrap();
+        let workspace = workspaces.state().active_workspace().unwrap();
+        let source = root.path().join("fixture.hwpx");
+        std::fs::write(&source, b"synthetic source").unwrap();
+        let store = ViewPreferencesStore::open_document(root.path(), workspace, &source).unwrap();
+        let fingerprint = store.cell_fingerprint_for_content(DocumentContentFingerprint::of(b"synthetic source")).unwrap();
+        let generation = ViewSourceGeneration([9; 32]);
+        let anchor = crate::Paragraph { section: 0, index: 1 };
+        let marker = TextPosition { paragraph: anchor, byte: "본문".len() };
+        let owner = BodyNoteAddress { anchor, control: 2, paragraph: 0, kind: BodyNoteKind::Footnote };
+        let text = "  가🙂다\r\n라😀끝";
+        let range = ("  가🙂다\r\n라😀".len(), "  가".len());
+        let create = |value: &str, range| TwoParagraphFootnoteSelection::capture(
+            fingerprint, generation, owner, marker, 0, value, range,
+        );
+        let selection = create(text, range).unwrap();
+        assert_eq!(selection.restore(fingerprint, generation, owner, marker, 0, text), Some(range));
+        assert_eq!(selection.restore(fingerprint, ViewSourceGeneration([10; 32]), owner, marker, 0, text), None);
+        assert_eq!(selection.restore(fingerprint, generation, owner, marker, 1, text), None);
+        assert_eq!(selection.restore(fingerprint, generation, BodyNoteAddress { control: 3, ..owner }, marker, 0, text), None);
+        assert_eq!(selection.restore(fingerprint, generation, owner, TextPosition { byte: 0, ..marker }, 0, text), None);
+        assert_eq!(selection.restore(fingerprint, generation, owner, marker, 0, "  가🙂다\r\n라😀뒤"), None);
+        assert!(create(text, (range.0, "  가".len() + 1)).is_none()); // Inside the UTF-8 emoji.
+        assert!(create(text, (range.0, "  가🙂다\r".len())).is_none()); // Inside CRLF.
+        assert!(create("가\r\n나\r\n다", (0, 0)).is_none());
+        assert!(create(&format!("{}\r\n나", "x".repeat(4096)), (0, 0)).is_none());
+
+        let absent = store.load_two_paragraph_footnote().unwrap();
+        store.save_two_paragraph_footnote(&absent, selection).unwrap();
+        let saved = store.load_two_paragraph_footnote().unwrap();
+        assert_eq!(saved.value(), Some(selection));
+        assert!(matches!(store.save_two_paragraph_footnote(&absent, selection), Err(ViewPreferencesError::Conflict)));
+        assert!(store.load_body_note_view(BodyNoteKind::Footnote).unwrap().value().is_none());
+        assert!(store.load_body_note_view(BodyNoteKind::Endnote).unwrap().value().is_none());
+
+        let mut unknown: serde_json::Value = serde_json::from_slice(saved.bytes.as_ref().unwrap()).unwrap();
+        unknown["selection"]["owner"]["unknown"] = true.into();
+        std::fs::write(&saved.target, serde_json::to_vec(&unknown).unwrap()).unwrap();
+        assert!(matches!(store.load_two_paragraph_footnote(), Err(ViewPreferencesError::CorruptSnapshot)));
+        std::fs::write(&saved.target, vec![b'x'; MAX_NOTE_BYTES as usize + 1]).unwrap();
+        assert!(matches!(store.load_two_paragraph_footnote(), Err(ViewPreferencesError::TooLarge)));
+        assert_eq!(std::fs::read(source).unwrap(), b"synthetic source");
+    }
 
     #[cfg(windows)]
     #[test]

@@ -710,6 +710,83 @@ impl WindowState {
         preview.restore_story_view(fingerprint, binding.snapshot.story_selection()?, owner)
     }
 
+    fn verified_two_paragraph_view_source(
+        &self,
+    ) -> Option<(WorkspaceId, jueony_editor_native::view_preferences::VerifiedViewSource, CellDocumentFingerprint)> {
+        let binding = self.document_view.borrow();
+        let binding = binding.as_ref()?;
+        let preview = self.preview.borrow();
+        if preview.has_unsaved_changes() || preview.file_path() != Some(binding.source.as_path())
+            || !self.is_active_view_workspace(binding.workspace)
+        {
+            return None;
+        }
+        let source = preview.verified_view_source().ok()?;
+        if source.path != binding.canonical {
+            return None;
+        }
+        let fingerprint = binding.store.cell_fingerprint_for_content(source.content).ok()?;
+        Some((binding.workspace, source, fingerprint))
+    }
+
+    pub(super) fn view_two_paragraph_footnote(
+        &self, hwnd: HWND, version: DocumentVersion, address: BodyNoteAddress, text: &str,
+    ) {
+        use jueony_editor_native::view_preferences::footnote_view::TwoParagraphFootnoteSelection;
+
+        let target = |preview: &Preview| {
+            let (current, marker) = preview.body_insertion().ok()?;
+            let page = preview.page()?.index;
+            (current == version && marker.paragraph == address.anchor).then_some((marker, page))
+        };
+        let tab = self.active_document_tab();
+        let (preview_owner, marker_page) = {
+            let preview = self.preview.borrow();
+            (preview.story_view_owner(), target(&preview))
+        };
+        let opened = marker_page.and_then(|(marker, page)| {
+            let scope = self.verified_two_paragraph_view_source()?;
+            let binding = self.document_view.borrow();
+            let snapshot = binding.as_ref()?.store.load_two_paragraph_footnote().ok()?;
+            Some((scope, snapshot, marker, page))
+        });
+        let initial = opened.as_ref().and_then(|((_, source, fingerprint), snapshot, marker, page)| {
+            snapshot.value()?.restore(*fingerprint, source.generation, address, *marker, *page, text)
+        });
+        let result = crate::story_dialog::view_two_paragraph_footnote(hwnd, text, initial);
+
+        let is_current_owner = |preview: &Preview| {
+            self.active_document_tab() == tab && Arc::ptr_eq(&preview_owner, &preview.story_view_owner())
+                && preview.is_current_version(version)
+        };
+        if !is_current_owner(&self.preview.borrow()) {
+            return;
+        }
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let range = match result {
+            Ok(Some(range)) => range,
+            Ok(None) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        let Some((scope, snapshot, marker, page)) = opened else { return };
+        let preview = self.preview.borrow();
+        let same_projection = is_current_owner(&preview) && target(&preview) == Some((marker, page))
+            && preview.body_note_for_edit(address.kind).ok().flatten()
+                .is_some_and(|(current, owner, _)| current == version && owner == address)
+            && preview.two_paragraph_footnote_view(version, address).ok().flatten().as_deref() == Some(text);
+        drop(preview);
+        if !same_projection || self.verified_two_paragraph_view_source().as_ref() != Some(&scope) {
+            return;
+        }
+        let (_, source, fingerprint) = scope;
+        let Some(selection) = TwoParagraphFootnoteSelection::capture(
+            fingerprint, source.generation, address, marker, page, text, range,
+        ) else { return };
+        if let Some(binding) = self.document_view.borrow().as_ref() {
+            let _ = binding.store.save_two_paragraph_footnote(&snapshot, selection);
+        }
+    }
+
     pub(super) fn view_two_paragraph_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind) -> bool {
         use jueony_editor_native::view_preferences::TwoParagraphStorySelection;
 
@@ -720,22 +797,7 @@ impl WindowState {
         };
         let (_, page, address, text, styles) = &capture;
         let tab = self.active_document_tab();
-        let source_scope = || {
-            let binding = self.document_view.borrow();
-            let binding = binding.as_ref()?;
-            let preview = self.preview.borrow();
-            if preview.has_unsaved_changes() || preview.file_path() != Some(binding.source.as_path())
-                || !self.is_active_view_workspace(binding.workspace)
-            {
-                return None;
-            }
-            let source = preview.verified_view_source().ok()?;
-            if source.path != binding.canonical {
-                return None;
-            }
-            let fingerprint = binding.store.cell_fingerprint_for_content(source.content).ok()?;
-            Some((binding.workspace, source, fingerprint))
-        };
+        let source_scope = || self.verified_two_paragraph_view_source();
         let opened = source_scope().and_then(|scope| {
             let binding = self.document_view.borrow();
             let snapshot = binding.as_ref()?.store.load_two_paragraph_story(kind).ok()?;

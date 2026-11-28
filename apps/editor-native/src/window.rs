@@ -6038,14 +6038,7 @@ impl WindowState {
             // Multi-paragraph viewing is supplemental to the existing first-paragraph editor.
             let view = self.preview.borrow().two_paragraph_footnote_view(version, address);
             if let Ok(Some(text)) = view {
-                let result = crate::story_dialog::inspect_two_paragraph_footnote(hwnd, &text);
-                if self.active_document_tab() == tab && self.preview.borrow().is_current_version(version) {
-                    let _ = unsafe { SetFocus(Some(hwnd)) };
-                    if result.is_err() {
-                        self.set_notice(hwnd, "각주 두 문단 보기 창을 열 수 없습니다.");
-                    }
-                }
-                return;
+                return self.view_two_paragraph_footnote(hwnd, version, address, &text);
             }
         }
         let opened = self.open_body_note_view(version, address);

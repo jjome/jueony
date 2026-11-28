@@ -1,7 +1,7 @@
 use ::rhwp::renderer::layout::{CellContext, EmbeddedTextMeasurer, TextMeasurer};
 use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType, TextRunNode};
 
-use super::{body_table, page_rect, parse_body_caret_rect, scalar_json_field, Control, EngineDocument};
+use super::{body_table, fields::read_simple_cell_field, page_rect, parse_body_caret_rect, scalar_json_field, Control, EngineDocument};
 use crate::{BodyParagraph, CaretRect, CellInputField, CellParagraph, CellViewPosition, NestedTableOwner, TableAddress, TableCellRegion};
 
 type PathEntry = (usize, usize, usize);
@@ -57,6 +57,125 @@ impl EngineDocument {
         // Native hit testing chooses a single cell even where floating tables
         // overlap. A saved field selection must not depend on that tie-break.
         (cells_at_point == 1 && matching == 1).then_some((field, byte))
+    }
+
+    pub(crate) fn nested_cell_input_field(
+        &self, address: crate::CellInputFieldAddress, owners: &[NestedTableOwner],
+    ) -> Option<CellInputField<'_>> {
+        let (field, _, _) = self.nested_field_source(address.paragraph, owners)?;
+        (field.address == address).then_some(field)
+    }
+
+    pub(crate) fn view_nested_cell_input_field(
+        &self, page: u32, x: f64, y: f64,
+    ) -> Option<(Vec<NestedTableOwner>, CellInputField<'_>, usize, CaretRect)> {
+        let (hit, caret) = self.view_cell_hit(page, x, y)?;
+        if caret.page_index != page || hit.owners.is_empty() {
+            return None;
+        }
+        let target = CellParagraph {
+            table: hit.root, row: hit.row, column: hit.column, paragraph: hit.paragraph,
+        };
+        let (field, source, path) = self.nested_field_source(target, &hit.owners)?;
+        let byte = hit.byte.checked_sub(field.bytes.start)?;
+        if !field.value.is_char_boundary(byte) {
+            return None;
+        }
+
+        let tree = self.core.build_page_render_tree(page).ok()?;
+        let body = unique_visible_descendant(&tree.root, |node| matches!(node.node_type, RenderNodeType::Body { .. }))?;
+        let mut parent = body;
+        for (depth, &(control, index, _)) in path.iter().enumerate() {
+            let table = unique_visible_descendant(parent, |node| {
+                let RenderNodeType::Table(table) = &node.node_type else { return false };
+                let matches_owner = match &table.cell_context {
+                    None => depth == 0 && table.para_index == Some(hit.root.anchor.paragraph),
+                    Some(context) => depth != 0
+                        && matches_table_path(context, hit.root.anchor.paragraph, &path[..depth], control),
+                };
+                matches_owner && table.section_index == Some(hit.root.anchor.section)
+                    && table.control_index == Some(control)
+            })?;
+            let mut cells = table.children.iter().filter(|node| {
+                node.visible && !node.editor_only && matches!(&node.node_type, RenderNodeType::TableCell(cell)
+                    if cell.model_cell_index.and_then(|id| usize::try_from(id).ok()) == Some(index)
+                        && cell.row_span == 1 && cell.col_span == 1 && !cell.page_fragment)
+            });
+            parent = cells.next()?;
+            if cells.next().is_some() || !cell_frame_contains(parent, x, y) {
+                return None;
+            }
+        }
+        let mut frames = 0;
+        visit(&tree.root, &mut |node| frames += usize::from(cell_frame_contains(node, x, y)));
+        // The exact ancestor chain already contains the click. Any other cell
+        // at that position makes the owner ambiguous.
+        if frames != path.len() {
+            return None;
+        }
+
+        let start = source.get(..field.bytes.start)?.chars().count();
+        let end = start.checked_add(field.value.chars().count())?;
+        let frame = page_rect(parent.bbox);
+        let mut intervals = Vec::new();
+        visit(parent, &mut |node| {
+            let RenderNodeType::TextRun(run) = &node.node_type else { return };
+            let Some(run_start) = run.char_start else { return };
+            let Some(run_end) = run_start.checked_add(run.text.chars().count()) else { return };
+            let (lo, hi) = (start.max(run_start), end.min(run_end));
+            if lo >= hi {
+                return;
+            }
+            let bounds = page_rect(node.bbox);
+            let edge = |scalar| run_caret(run, bounds, page, hit.root.anchor, &path, source, scalar);
+            if let (Some(left), Some(right)) = (edge(lo), edge(hi)) {
+                if left.x >= frame.x && left.x < right.x && right.x <= frame.x + frame.width
+                    && bounds.y >= frame.y && bounds.y + bounds.height <= frame.y + frame.height
+                {
+                    let contains = left.x <= x && x < right.x && bounds.y <= y && y < bounds.y + bounds.height;
+                    intervals.push((lo, hi, contains));
+                }
+            }
+        });
+        intervals.sort_unstable();
+        let mut next = start;
+        let mut matches = 0;
+        for (lo, hi, contains) in intervals {
+            if lo != next {
+                return None;
+            }
+            next = hi;
+            matches += usize::from(contains);
+        }
+        (next == end && matches == 1).then_some((hit.owners, field, byte, caret))
+    }
+
+    fn nested_field_source(
+        &self, target: CellParagraph, owners: &[NestedTableOwner],
+    ) -> Option<(CellInputField<'_>, &str, Vec<PathEntry>)> {
+        if !(1..=8).contains(&owners.len()) {
+            return None;
+        }
+        let mut table = body_table(&self.core, target.table)?;
+        let mut control = target.table.control;
+        let mut path = Vec::with_capacity(owners.len() + 1);
+        let cells = owners.iter().map(|owner| (owner.row, owner.column, owner.paragraph, Some(owner.control)))
+            .chain(std::iter::once((target.row, target.column, target.paragraph, None)));
+        for (row, col, paragraph, next) in cells {
+            let (index, cell) = super::unmerged_cell(table, row, col).ok()?;
+            if table.common.locked || cell.cell_protect() || cell.text_direction != 0 {
+                return None;
+            }
+            path.push((control, index, paragraph));
+            let paragraph = cell.paragraphs.get(paragraph)?;
+            let Some(next) = next else {
+                return Some((read_simple_cell_field(target, paragraph)?, &paragraph.text, path));
+            };
+            let Control::Table(nested) = paragraph.controls.get(next)? else { return None };
+            control = next;
+            table = nested;
+        }
+        None
     }
 
     pub(crate) fn view_cell_hit(&self, page: u32, x: f64, y: f64) -> Option<(CellViewPosition, CaretRect)> {
@@ -263,6 +382,20 @@ fn cell_frame_contains(node: &RenderNode, x: f64, y: f64) -> bool {
     }
     let bounds = page_rect(node.bbox);
     bounds.x <= x && x < bounds.x + bounds.width && bounds.y <= y && y < bounds.y + bounds.height
+}
+
+fn unique_visible_descendant(node: &RenderNode, predicate: impl Fn(&RenderNode) -> bool) -> Option<&RenderNode> {
+    fn find<'a>(node: &'a RenderNode, predicate: &impl Fn(&RenderNode) -> bool, found: &mut Option<&'a RenderNode>) -> bool {
+        if !node.visible || node.editor_only {
+            return true;
+        }
+        if predicate(node) && found.replace(node).is_some() {
+            return false;
+        }
+        node.children.iter().all(|child| find(child, predicate, found))
+    }
+    let mut found = None;
+    find(node, &predicate, &mut found).then_some(found).flatten()
 }
 
 fn matches_table_path(context: &CellContext, paragraph: usize, path: &[PathEntry], control: usize) -> bool {

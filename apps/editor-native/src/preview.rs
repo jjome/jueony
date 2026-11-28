@@ -3236,6 +3236,9 @@ impl Preview {
         } else if let Some(caret) = self.cell_hit(x, y) {
             self.set_cell_selection(caret, caret.byte)?;
             PointerPosition::Cell(caret)
+        } else if let Some(focus) = self.nested_cell_input_field_at(x, y) {
+            self.publish_cell_view(focus)?;
+            PointerPosition::CellView
         } else if let Some((path, location, caret)) = self.nested_cell_hit(x, y) {
             if matches!(location, CellViewLocation::Block { .. }) {
                 self.set_cell_view(path, location)?;
@@ -3322,6 +3325,27 @@ impl Preview {
         let page = self.page.as_ref()?;
         page.table_cell_at(x, y)?;
         self.editor.hit_test_cell(self.version, page.index, x, y).ok().flatten()
+    }
+
+    fn nested_cell_input_field_at(&self, x: f64, y: f64) -> Option<CellViewFocus> {
+        let page = self.page()?;
+        if !page.tables.iter().any(|rect| {
+            x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height
+        }) {
+            return None;
+        }
+        let resolver = self.editor.cell_view_resolver(self.version).ok()?;
+        let (path, field, byte, caret) = resolver.nested_input_field_hit(page.index, x, y)?;
+        let owner = field.address.paragraph;
+        let location = CellViewLocation::Caret {
+            cell: CellCoordinate { row: owner.row, column: owner.column },
+            paragraph: owner.paragraph.try_into().ok()?,
+            byte: field.bytes.start.checked_add(byte)?.try_into().ok()?,
+        };
+        Some(CellViewFocus {
+            version: self.version, path, location, text_anchor: None, page: page.index, caret: Some(caret), block: Vec::new(),
+            input_field: Some(CellInputFieldFocus { token: Arc::new(()), address: field.address, range: (byte, byte) }),
+        })
     }
 
     fn nested_cell_hit(&self, x: f64, y: f64) -> Option<(CellTablePath, CellViewLocation, BodyCaretRect)> {
@@ -3438,18 +3462,29 @@ impl Preview {
 
     pub(crate) fn cell_input_field_view(&self) -> Option<(CellInputFieldFocus, &str)> {
         let focus = self.active_cell_view()?.input_field.as_ref()?;
-        let field = self.editor.cell_input_field(self.version, focus.address).ok()?;
+        let field = self.selected_cell_input_field(focus)?;
         Some((focus.clone(), field.value))
+    }
+
+    pub(crate) fn cell_input_field_path(&self) -> Option<&CellTablePath> {
+        let view = self.active_cell_view()?;
+        view.input_field.as_ref()?;
+        Some(&view.path)
     }
 
     pub(crate) fn selected_cell_input_field(
         &self, opened: &CellInputFieldFocus,
     ) -> Option<jueony_editor_native::field_editing::CellInputField<'_>> {
-        let current = self.active_cell_view()?.input_field.as_ref()?;
+        let view = self.active_cell_view()?;
+        let current = view.input_field.as_ref()?;
         if !Arc::ptr_eq(&opened.token, &current.token) {
             return None;
         }
-        self.editor.cell_input_field(self.version, current.address).ok()
+        if view.path.owners().is_empty() {
+            self.editor.cell_input_field(self.version, current.address).ok()
+        } else {
+            self.editor.cell_view_resolver(self.version).ok()?.nested_input_field(&view.path, current.address)
+        }
     }
 
     pub(crate) fn clear_cell_input_field_focus(&mut self) {

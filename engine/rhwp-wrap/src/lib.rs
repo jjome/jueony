@@ -242,6 +242,19 @@ impl Document {
         self.inner.view_cell_input_field(page, x, y)
     }
 
+    /// Identifies the nested owner of a laid-out, read-only cell input field.
+    pub fn view_nested_cell_input_field(
+        &self, page: u32, x: f64, y: f64,
+    ) -> Option<(Vec<NestedTableOwner>, CellInputField<'_>, usize, CaretRect)> {
+        self.inner.view_nested_cell_input_field(page, x, y)
+    }
+
+    pub fn nested_cell_input_field(
+        &self, address: CellInputFieldAddress, owners: &[NestedTableOwner],
+    ) -> Option<CellInputField<'_>> {
+        self.inner.nested_cell_input_field(address, owners)
+    }
+
     pub fn view_cell_caret(&self, position: &CellViewPosition) -> Option<CaretRect> {
         self.inner.view_cell_caret(position)
     }

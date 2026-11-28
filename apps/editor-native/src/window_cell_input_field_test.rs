@@ -108,6 +108,7 @@ fn field_xml(id: usize, value: &str) -> String {
 #[test]
 fn n016_depth_two_sibling_fields_have_distinct_read_only_frame_owners() {
     window_tabs_test::on_worker_desktop("n016_depth_two_sibling_fields_have_distinct_read_only_frame_owners", || {
+        use jueony_editor_native::workspaces::WorkspaceCommand;
         let source = section_xml(include_bytes!("../tests/fixtures/nested-cell-state.hwpx"));
         let tree = roxmltree::Document::parse(&source).unwrap();
         let root = tree.descendants().find(|node| node.has_tag_name("tbl")).unwrap();
@@ -168,12 +169,16 @@ fn n016_depth_two_sibling_fields_have_distinct_read_only_frame_owners() {
             xml
         });
         let scratch = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let mut workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "중첩 누름틀" }).unwrap();
         let mut editor = jueony_editor_native::open();
         let seed = editor.open_document(&fixture).unwrap();
         let window = Window::create().unwrap();
         let hwnd = window.hwnd;
         let state = &window.state;
         state.enable_document_tabs(hwnd).unwrap();
+        state.load_view_profile(profile);
         unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
         let outer_cells = [CellCoordinate { row: 0, column: 1 }, CellCoordinate { row: 1, column: 0 }];
         let leaf = CellCoordinate { row: 0, column: 0 };
@@ -283,7 +288,7 @@ fn n016_depth_two_sibling_fields_have_distinct_read_only_frame_owners() {
                     assert!(caret.x >= bounds.x && caret.x <= bounds.x + bounds.width);
                     assert!(caret.y >= bounds.y && caret.y < bounds.y + bounds.height);
                     assert!(resolver.input_field_hit(page.index, caret.x, caret.y + caret.height / 2.0).is_none(),
-                        "shipped input field lookup stays root-only");
+                        "the direct lookup has no nested owner path");
                     (position.byte, caret)
                 });
                 assert_eq!((anchor.0, focus.0, &text[focus.0..anchor.0]), (7, 0, "가😀"));
@@ -295,12 +300,47 @@ fn n016_depth_two_sibling_fields_have_distinct_read_only_frame_owners() {
                     (target.root, target.owners.clone(), target.row, target.column, target.paragraph));
                 assert!(hit.byte <= anchor.0 && text.is_char_boundary(hit.byte));
                 assert!(!text.is_char_boundary(4));
+                let (field_path, field, byte, _) = resolver.nested_input_field_hit(page.index, x, y)
+                    .expect("visible nested input field");
+                assert_eq!(&field_path, cell_path);
+                assert_eq!((field.address.field_id, field.value), (30 + index as u32, VALUE));
+                assert!(field.value.is_char_boundary(byte));
             }
             assert_eq!(preview.document_version(), version);
             assert_eq!(state.active_document_tab(), tab);
             assert!(!preview.has_unsaved_changes());
+            drop(preview);
+
+            let click = |index: usize| {
+                click_cell_input_field(&window, &editor, reopened, &paths[index], 0);
+                let preview = state.preview.borrow();
+                assert_eq!(preview.cell_input_field_path(), Some(&paths[index]));
+                let (owner, value) = preview.cell_input_field_view().unwrap();
+                assert_eq!((owner.address.field_id, value), (30 + index as u32, VALUE));
+                owner
+            };
+            let read = |range| super::super::window_footnote_test::exercise_story_modal_selection(
+                &window, MenuCommand::EditBodyInputField, range, false,
+            );
+            let first = click(0);
+            assert_eq!(read(Some((3, 0))), (3, 0));
+            assert_eq!(state.open_cell_input_field_view(&first).unwrap().range, Some((7, 0)));
+            let second = click(1);
+            assert_eq!(state.open_cell_input_field_view(&second).unwrap().range, None);
+            assert!(!state.preview.borrow_mut().capture_cell_input_field_view(&first, VALUE, (7, 0)));
+            assert_eq!(state.preview.borrow().document_version(), version);
+
+            state.open_document_path(hwnd, path.clone());
+            let first = click(0);
+            assert_eq!(state.open_cell_input_field_view(&first).unwrap().range, Some((7, 0)));
+            let reopened_version = state.preview.borrow().document_version();
+            assert_eq!(read(None), (3, 0));
+            assert_eq!(state.preview.borrow().document_version(), reopened_version);
+            assert!(!state.preview.borrow().has_unsaved_changes());
             assert_eq!(std::fs::read(path).unwrap(), bytes);
         }
+        unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
+        assert!(!unsafe { IsWindow(Some(hwnd)).as_bool() });
     });
 }
 
@@ -901,7 +941,15 @@ fn click_cell_input_field(
             let packed = LPARAM((((origin_y + dy) as isize) << 16) | (origin_x + dx) as isize);
             let (x, y) = ClientPoint::from_mouse_parameter(packed.0)
                 .on_page_below((client.width, client.height), dpi(hwnd), state.view.get(), sheet, state.tab_height.get())?;
-            let (field, _) = resolver.input_field_hit(page, x, y)?;
+            let field = if path.owners().is_empty() {
+                resolver.input_field_hit(page, x, y)?.0
+            } else {
+                let (owner, field, _, _) = resolver.nested_input_field_hit(page, x, y)?;
+                if &owner != path {
+                    return None;
+                }
+                field
+            };
             (field.address.paragraph.column == column).then_some(packed)
         })
     }).unwrap();

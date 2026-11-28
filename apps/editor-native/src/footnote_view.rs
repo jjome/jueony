@@ -188,9 +188,9 @@ pub struct ScopedSelectionSnapshot<T> {
 pub type BodyNoteViewSnapshot = ScopedSelectionSnapshot<BodyNoteView>;
 pub type FootnoteViewSnapshot = BodyNoteViewSnapshot;
 
-impl<T: Copy> ScopedSelectionSnapshot<T> {
+impl<T: Clone> ScopedSelectionSnapshot<T> {
     pub fn value(&self) -> Option<T> {
-        self.value
+        self.value.clone()
     }
 }
 

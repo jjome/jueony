@@ -59,13 +59,15 @@ impl InputFieldView {
 pub type InputFieldViewSnapshot = ScopedSelectionSnapshot<InputFieldView>;
 
 /// Uses its own scoped record so older versions can still read existing views.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CellInputFieldView {
     fingerprint: CellDocumentFingerprint,
     section: usize,
     body_paragraph: usize,
     table_control: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    owners: Vec<crate::view_preferences::NestedTableOwner>,
     row: u16,
     column: u16,
     cell_paragraph: usize,
@@ -82,13 +84,28 @@ impl CellInputFieldView {
     pub fn capture(
         fingerprint: CellDocumentFingerprint, field: &CellInputField<'_>, range: (usize, usize),
     ) -> Option<Self> {
+        Self::capture_with_owners(fingerprint, field, &[], range)
+    }
+
+    pub fn capture_at(
+        fingerprint: CellDocumentFingerprint, field: &CellInputField<'_>, path: &crate::view_preferences::CellTablePath,
+        range: (usize, usize),
+    ) -> Option<Self> {
+        (path.root() == field.address.paragraph.table).then_some(())?;
+        Self::capture_with_owners(fingerprint, field, path.owners(), range)
+    }
+
+    fn capture_with_owners(
+        fingerprint: CellDocumentFingerprint, field: &CellInputField<'_>,
+        owners: &[crate::view_preferences::NestedTableOwner], range: (usize, usize),
+    ) -> Option<Self> {
         if !field.value.is_char_boundary(range.0) || !field.value.is_char_boundary(range.1) {
             return None;
         }
         let owner = field.address.paragraph;
         Some(Self {
             fingerprint, section: owner.table.anchor.section, body_paragraph: owner.table.anchor.index,
-            table_control: owner.table.control, row: owner.row, column: owner.column,
+            table_control: owner.table.control, owners: owners.to_vec(), row: owner.row, column: owner.column,
             cell_paragraph: owner.paragraph, field_control: field.address.control, field_id: field.address.field_id,
             start: field.bytes.start, end: field.bytes.end,
             value_fingerprint: DocumentContentFingerprint::of(field.value.as_bytes()),
@@ -101,6 +118,13 @@ impl CellInputFieldView {
     ) -> Option<(usize, usize)> {
         let range = (self.anchor, self.focus);
         (Self::capture(fingerprint, field, range)? == self).then_some(range)
+    }
+
+    pub fn restore_at(
+        self, fingerprint: CellDocumentFingerprint, field: &CellInputField<'_>, path: &crate::view_preferences::CellTablePath,
+    ) -> Option<(usize, usize)> {
+        let range = (self.anchor, self.focus);
+        (Self::capture_at(fingerprint, field, path, range)? == self).then_some(range)
     }
 }
 

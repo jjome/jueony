@@ -652,9 +652,10 @@ impl WindowState {
         let preview = self.preview.borrow();
         let fingerprint = self.cell_input_field_fingerprint(binding, &preview)?;
         let field = preview.selected_cell_input_field(focus)?;
+        let path = preview.cell_input_field_path()?;
         let snapshot = binding.store.load_cell_input_field_view()
             .map_err(|error| report_view_preferences_error("N016 cell input field view", "load", &error)).ok()?;
-        let range = snapshot.value().and_then(|saved| saved.restore(fingerprint, &field));
+        let range = snapshot.value().and_then(|saved| saved.restore_at(fingerprint, &field, path));
         Some(OpenStoryView { owner: preview.story_view_owner(), fingerprint, snapshot, range })
     }
 
@@ -670,7 +671,8 @@ impl WindowState {
             return Ok(());
         }
         let Some(field) = preview.selected_cell_input_field(focus) else { return Ok(()) };
-        let Some(selection) = CellInputFieldView::capture(opened.fingerprint, &field, range) else {
+        let Some(path) = preview.cell_input_field_path() else { return Ok(()) };
+        let Some(selection) = CellInputFieldView::capture_at(opened.fingerprint, &field, path, range) else {
             return Ok(());
         };
         cell_input_field_publication_result(binding.store.save_cell_input_field_view(&opened.snapshot, selection))

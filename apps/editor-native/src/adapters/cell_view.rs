@@ -2,6 +2,7 @@ use crate::view_preferences::{
     CellCoordinate, CellTablePath, CellViewLocation, CellViewResolver, NestedTableOwner,
     validate_cell_view_location,
 };
+use crate::field_editing::{CellInputField, CellInputFieldAddress};
 
 use super::{Document, app_caret, app_cell, app_table, engine_table, page_rect, read_direct_cell_endnote};
 
@@ -44,25 +45,36 @@ impl<'a> DocumentCellViewResolver<'a> {
     /// The returned byte offset is relative to the field value.
     pub fn input_field_hit(
         &self, page: u32, x: f64, y: f64,
-    ) -> Option<(crate::field_editing::CellInputField<'_>, usize)> {
-        use crate::field_editing::{CellInputField, CellInputFieldAddress};
-
+    ) -> Option<(CellInputField<'a>, usize)> {
         let (field, byte) = self.document.view_cell_input_field(page, x, y)?;
-        let address = CellInputFieldAddress {
-            paragraph: app_cell(field.address.paragraph),
-            control: field.address.control,
-            field_id: field.address.field_id,
-        };
-        Some((CellInputField { address, bytes: field.bytes, value: field.value }, byte))
+        Some((app_field(field), byte))
+    }
+
+    pub fn nested_input_field_hit(
+        &self, page: u32, x: f64, y: f64,
+    ) -> Option<(CellTablePath, CellInputField<'a>, usize, crate::PageCaretRect)> {
+        let (owners, field, byte, caret) = self.document.view_nested_cell_input_field(page, x, y)?;
+        let path = app_path(field.address.paragraph.table, &owners)?;
+        Some((path, app_field(field), byte, app_caret(caret)))
+    }
+
+    pub fn nested_input_field(
+        &self, path: &CellTablePath, address: CellInputFieldAddress,
+    ) -> Option<CellInputField<'a>> {
+        if path.root() != address.paragraph.table {
+            return None;
+        }
+        let (_, owners) = engine_path(path);
+        self.document.nested_cell_input_field(rhwp_wrap::CellInputFieldAddress {
+            paragraph: super::engine_cell(address.paragraph),
+            control: address.control,
+            field_id: address.field_id,
+        }, &owners).map(app_field)
     }
 
     pub fn hit(&self, page: u32, x: f64, y: f64) -> Option<(CellTablePath, CellViewLocation, crate::PageCaretRect)> {
         let (position, caret) = self.document.view_cell_hit(page, x, y)?;
-        let owners = position.owners.iter().map(|owner| Some(NestedTableOwner {
-            cell: CellCoordinate { row: owner.row, column: owner.column },
-            paragraph: owner.paragraph.try_into().ok()?, control: owner.control.try_into().ok()?,
-        })).collect::<Option<Vec<_>>>()?;
-        let path = CellTablePath::new(app_table(position.root), &owners).ok()?;
+        let path = app_path(position.root, &position.owners)?;
         let location = CellViewLocation::Caret {
             cell: CellCoordinate { row: position.row, column: position.column },
             paragraph: position.paragraph.try_into().ok()?, byte: position.byte.try_into().ok()?,
@@ -114,6 +126,23 @@ impl<'a> DocumentCellViewResolver<'a> {
         }
         None
     }
+}
+
+fn app_field(field: rhwp_wrap::CellInputField<'_>) -> CellInputField<'_> {
+    let address = CellInputFieldAddress {
+        paragraph: app_cell(field.address.paragraph),
+        control: field.address.control,
+        field_id: field.address.field_id,
+    };
+    CellInputField { address, bytes: field.bytes, value: field.value }
+}
+
+fn app_path(root: rhwp_wrap::TableAddress, owners: &[rhwp_wrap::NestedTableOwner]) -> Option<CellTablePath> {
+    let owners = owners.iter().map(|owner| Some(NestedTableOwner {
+        cell: CellCoordinate { row: owner.row, column: owner.column },
+        paragraph: owner.paragraph.try_into().ok()?, control: owner.control.try_into().ok()?,
+    })).collect::<Option<Vec<_>>>()?;
+    CellTablePath::new(app_table(root), &owners).ok()
 }
 
 fn engine_path(table: &CellTablePath) -> (rhwp_wrap::TableAddress, Vec<rhwp_wrap::NestedTableOwner>) {

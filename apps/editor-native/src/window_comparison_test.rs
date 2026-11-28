@@ -12,7 +12,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 #[derive(Clone, Copy, Debug)]
-enum Decision { Cancel, Jump, Stale }
+enum Decision { Cancel, Jump, JumpSharedText, Stale }
 
 thread_local! {
     pub(super) static PICKER_RESULT: Cell<Option<Option<PathBuf>>> = const { Cell::new(None) };
@@ -40,7 +40,10 @@ unsafe extern "system" fn drive_comparison(owner: HWND, _: u32, _: usize, _: u32
         String::from_utf16_lossy(&units[..len])
     };
     let count = unsafe { SendDlgItemMessageW(popup, 110, LB_GETCOUNT, WPARAM(0), LPARAM(0)) }.0;
-    REVIEW.set(Some(count == 1 && read(108).contains("2행 1열") && read(109).contains("1,450만 원")));
+    let before = read(108);
+    let after = read(109);
+    REVIEW.set(Some(count == 1 && before.contains("2행 1열") && after.contains("1,450만 원")
+        && (!matches!(decision, Decision::JumpSharedText) || before.contains("1,200만 원"))));
     if matches!(decision, Decision::Stale)
         && let Some(state) = unsafe { (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState).as_ref() }
     {
@@ -57,24 +60,49 @@ unsafe extern "system" fn drive_comparison(owner: HWND, _: u32, _: usize, _: u32
 #[ignore = "requires an isolated Win32 desktop"]
 fn compare_body_menu_selects_cell_in_both_formats() {
     // Closing each editor posts WM_QUIT. Use separate modal message queues.
-    on_test_desktop("CompareHwp", |_| exercise_comparison(DocumentFormat::Hwp, "hwp"));
-    on_test_desktop("CompareHwpx", |_| exercise_comparison(DocumentFormat::Hwpx, "hwpx"));
+    on_test_desktop("CompareHwp", |_| exercise_comparison(DocumentFormat::Hwp, "hwp", false));
+    on_test_desktop("CompareHwpx", |_| exercise_comparison(DocumentFormat::Hwpx, "hwpx", false));
 }
 
-fn exercise_comparison(format: DocumentFormat, extension: &str) {
+#[test]
+#[ignore = "requires an isolated Win32 desktop"]
+fn compare_body_menu_keeps_shared_text_in_the_changed_cell_owner() {
+    on_test_desktop("CompareSharedCellHwp", |_| exercise_comparison(DocumentFormat::Hwp, "hwp", true));
+    on_test_desktop("CompareSharedCellHwpx", |_| exercise_comparison(DocumentFormat::Hwpx, "hwpx", true));
+}
+
+fn exercise_comparison(format: DocumentFormat, extension: &str, shared_body_text: bool) {
     let scratch = tempfile::tempdir().unwrap();
     MACRO_TEST_PROFILE.set(Some(scratch.path().to_path_buf()));
     let [before, after] = ["before", "after"].map(|stem| scratch.path().join(stem).with_extension(extension));
     let mut editor = jueony_editor_native::open();
     let blank = editor.create_document().unwrap();
-    let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+    let first = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+    let (blank, at) = if shared_body_text {
+        let with_body = editor.paste_body(blank, first, first, "1,200만 원\n표 위치").unwrap().version;
+        (with_body, TextPosition { paragraph: Paragraph { index: 1, ..first.paragraph }, ..first })
+    } else {
+        (blank, first)
+    };
     let original = editor.insert_table(blank, at, 2, 2).unwrap();
     let table = editor.tables(original, at.paragraph).unwrap()[0];
     let cell = CellParagraph { table, row: 1, column: 0, paragraph: 0 };
+    let (original, old_cell_text) = if shared_body_text {
+        let old_cell_text = "1,200만 원";
+        let original = editor.replace_cell_text(ReplaceCellText {
+            version: original, range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement: old_cell_text,
+        }).unwrap().version;
+        (original, old_cell_text)
+    } else {
+        (original, "")
+    };
     let original_bytes = editor.encode_document(original, format).unwrap();
     let revised = editor.replace_cell_text(ReplaceCellText {
-        version: original, range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement: "1,450만 원",
+        version: original, range: CellTextRange { paragraph: cell, bytes: 0..old_cell_text.len() }, replacement: "1,450만 원",
     }).unwrap().version;
+    if shared_body_text {
+        assert_eq!(editor.paragraph(revised, first.paragraph).unwrap(), old_cell_text);
+    }
     let revised = editor.encode_document(revised, format).unwrap();
     std::fs::write(&before, &original_bytes).unwrap();
     std::fs::write(&after, &revised).unwrap();
@@ -108,9 +136,14 @@ fn exercise_comparison(format: DocumentFormat, extension: &str) {
     assert_eq!(snapshot(), base);
     command(false, Some(Decision::Cancel));
     assert_eq!(snapshot(), base);
-    command(false, Some(Decision::Jump));
+    command(false, Some(if shared_body_text { Decision::JumpSharedText } else { Decision::Jump }));
     assert_eq!(snapshot(), (base.0, DocumentSourceLocation::Cell(cell), 0));
     assert_eq!(window.state.active_document_tab(), source_tab);
+    if shared_body_text {
+        assert_eq!(window.state.preview.borrow().text_snapshot().unwrap().text, old_cell_text);
+        assert_eq!(window.state.preview.borrow_mut().test_read_loop_undo(),
+            Err(jueony_editor_native::DocumentError::HistoryUnavailable));
+    }
     command(false, Some(Decision::Stale));
     assert_eq!(window.state.active_document_tab(), blank_tab);
     assert!(matches!(snapshot().1, DocumentSourceLocation::Body(_)));

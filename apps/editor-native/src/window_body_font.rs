@@ -87,7 +87,7 @@ impl WindowState {
                 }
             }),
             Ok(Some(BodyFontChoice::DisplayOptions)) => {
-                self.choose_recent_font_display(hwnd, point, recent);
+                self.choose_recent_font_display(hwnd, recent);
             }
             Ok(None) => {}
             Err(_) => self.set_notice(hwnd, "글꼴 메뉴를 열 수 없습니다."),
@@ -114,7 +114,11 @@ impl WindowState {
         Ok(ViewPreferencesStore::open(&profile.ensure()?)?)
     }
 
-    fn choose_recent_font_display(&self, hwnd: HWND, point: POINT, recent: RecentFonts) {
+    fn choose_recent_font_display(&self, hwnd: HWND, recent: RecentFonts) {
+        // The declaration popup pumps resize and DPI messages before it returns.
+        let Some(point) = self.body_font_popup_anchor(hwnd) else {
+            return self.set_notice(hwnd, "글꼴 메뉴 위치를 확인할 수 없습니다.");
+        };
         let options: Vec<_> = std::iter::once((0u16, "숨기기".to_owned()))
             .chain((1..=LIMIT).map(|count| (u16::from(count), format!("{count}개 표시"))))
             .collect();
@@ -166,6 +170,8 @@ pub(super) mod tests {
         static OPTION_KEY: Cell<Option<u8>> = const { Cell::new(None) };
         static BEFORE_KEY: Cell<Option<fn(HWND)>> = const { Cell::new(None) };
         static FORMAT_CHANGE: std::cell::RefCell<Option<(&'static str, std::path::PathBuf)>> = const { std::cell::RefCell::new(None) };
+        static OPTIONS_RESIZE: Cell<Option<u32>> = const { Cell::new(None) };
+        static OPTIONS_FRESH_ANCHOR: Cell<Option<POINT>> = const { Cell::new(None) };
     }
 
     unsafe extern "system" fn drive_popup(hwnd: HWND, _: u32, timer: usize, _: u32) {
@@ -254,6 +260,99 @@ pub(super) mod tests {
             }
             _ => unreachable!(),
         }
+    }
+
+    fn resize_during_font_declarations(hwnd: HWND) {
+        use windows::Win32::{
+            Foundation::RECT,
+            UI::WindowsAndMessaging::{GetWindowRect, WM_DPICHANGED},
+        };
+        let Some(dpi) = OPTIONS_RESIZE.take() else { return };
+        let Some(state) = (unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState).as_ref() }) else {
+            return;
+        };
+        let mut current = RECT::default();
+        if unsafe { GetWindowRect(hwnd, &mut current) }.is_err() {
+            return;
+        }
+        let frame = RECT {
+            left: current.left + 120, top: current.top + 32,
+            right: current.left + 680, bottom: current.top + 492,
+        };
+        crate::window::TEST_WINDOW_DPI.set(Some((hwnd, dpi)));
+        unsafe {
+            SendMessageW(hwnd, WM_DPICHANGED, Some(WPARAM((dpi | dpi << 16) as usize)),
+                Some(LPARAM(&frame as *const RECT as isize)));
+        }
+        OPTIONS_FRESH_ANCHOR.set(state.body_font_popup_anchor(hwnd));
+    }
+
+    #[test]
+    fn n023_recent_font_options_reanchor_after_resize_during_declarations() {
+        use crate::preview::body_font_menu::DECLARATION_POPUP_ANCHOR;
+        use crate::profile_directory::{ProfileArea, ProfileDirectory};
+        use windows::Win32::{Foundation::RECT, UI::WindowsAndMessaging::{GetWindowRect, WM_DPICHANGED}};
+
+        super::super::window_tabs_test::on_worker_desktop(
+            "n023_recent_font_options_reanchor_after_resize_during_declarations",
+            || {
+                let root = tempfile::tempdir().unwrap();
+                let window = Window::create().unwrap();
+                let (state, hwnd) = (&window.state, window.hwnd);
+                state.enable_document_tabs(hwnd).unwrap();
+                let profile = ProfileDirectory::from_local_app_data(root.path(), ProfileArea::ViewPreferences).unwrap();
+                state.load_view_profile(profile);
+                unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+                let mut editor = jueony_editor_native::open();
+                let paragraph = Paragraph { section: 0, index: 0 };
+                let blank = editor.create_document().unwrap();
+                let source = editor.replace_text(ReplaceText {
+                    version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "본문 AB",
+                }).unwrap();
+                let mut original_frame = RECT::default();
+                unsafe { GetWindowRect(hwnd, &mut original_frame).unwrap(); }
+                for (format, ext, start_dpi, next_dpi) in [
+                    (DocumentFormat::Hwp, "hwp", 144u32, 125u32),
+                    (DocumentFormat::Hwpx, "hwpx", 192u32, 96u32),
+                ] {
+                    let bytes = editor.encode_document(source, format).unwrap();
+                    let path = root.path().join(format!("source.{ext}"));
+                    std::fs::write(&path, &bytes).unwrap();
+                    assert!(state.create_document_tab(hwnd, Some(path.clone())));
+                    crate::window::TEST_WINDOW_DPI.set(Some((hwnd, start_dpi)));
+                    unsafe {
+                        SendMessageW(hwnd, WM_DPICHANGED, Some(WPARAM((start_dpi | start_dpi << 16) as usize)),
+                            Some(LPARAM(&original_frame as *const RECT as isize)));
+                    }
+                    window.draw_initial_frame().unwrap();
+                    shortcut(state, hwnd, VK_RIGHT.0, false, true);
+                    assert!(state.preview.borrow().capture_body_font_menu(1).is_ok());
+                    let version = state.preview.borrow().document_version();
+                    let target = state.preview.borrow().body_formatting_target();
+                    let tab = state.active_document_tab();
+                    let old = state.body_font_popup_anchor(hwnd).unwrap();
+                    DECLARATION_POPUP_ANCHOR.take();
+                    OPTIONS_FRESH_ANCHOR.take();
+                    OPTIONS_RESIZE.set(Some(next_dpi));
+                    OPTION_KEY.set(None);
+                    choose_last_popup_entry(hwnd, MenuCommand::FontLatin, Some(resize_during_font_declarations));
+                    let fresh = OPTIONS_FRESH_ANCHOR.take().expect("declaration popup did not process the DPI change");
+                    let current = state.body_font_popup_anchor(hwnd).unwrap();
+                    let mut narrowed = RECT::default();
+                    unsafe { GetWindowRect(hwnd, &mut narrowed).unwrap(); }
+                    assert_eq!((narrowed.right - narrowed.left, crate::window::dpi(hwnd)), (560, next_dpi));
+                    crate::window::TEST_WINDOW_DPI.take();
+                    assert_eq!((fresh.x, fresh.y), (current.x, current.y), "{ext}: current geometry");
+                    assert_ne!((old.x, old.y), (fresh.x, fresh.y), "{ext}: stale and current anchors");
+                    assert_eq!(DECLARATION_POPUP_ANCHOR.take(), Some((hwnd, fresh.x, fresh.y)), "{ext}");
+                    assert_eq!(state.active_document_tab(), tab);
+                    assert_eq!(state.preview.borrow().document_version(), version);
+                    assert!(state.preview.borrow().matches_body_formatting_target(&target));
+                    assert!(!state.preview.borrow().has_unsaved_changes());
+                    assert_eq!(std::fs::read(path).unwrap(), bytes);
+                }
+            },
+        );
     }
 
     #[test]

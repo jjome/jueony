@@ -13,3 +13,13 @@ cargo test --offline --locked --jobs 1 --manifest-path apps/editor-native/Cargo.
 ```
 
 이번 차수에서는 전체 GUI를 링크하지 않았다. 실제 팝업 화면의 모니터 작업 영역 재배치, 탭을 전환하며 실제 메뉴를 열었을 때의 양형식 결과는 후속 검증이 필요하다.
+
+## 125차 최신 글꼴 표시 옵션 재배치
+
+글꼴 선언 목록을 연 동안 창 위치나 DPI가 바뀌면, 이어서 열린 최근 글꼴 표시 옵션은 앞선 팝업의 좌표를 사용했다. 두 번째 팝업을 열기 직전에 기존 문서 앵커 계산을 다시 호출하게 바꿨다.
+
+정규 259의 격리 HWND 실기에서 HWP는 144→125, HWPX는 192→96 DPI 전환 메시지를 첫 팝업에 보냈다. 창을 실제로 이동하고 너비를 560px로 좁혔다. 두 번째 팝업의 소유 HWND와 좌표가 현재 문서 영역 계산과 같고 첫 팝업 좌표와 다른지 확인했다. 취소 후 탭·선택·리비전·미저장 상태·원본 파일 바이트가 유지됐다.
+
+`window::window_body_font::tests::n023_recent_font_options_reanchor_after_resize_during_declarations`는 부모·자식 각각 실제 1건, 종료 0이었다. 기준 `5630d6fe848bf1d14e7100a7f36bf9d8d5cc47d3`, 후보 `18da69754e0fae1cd9ca44f8172c1c90f01ac5cc`. 적용한 앱 소스는 실행에 사용한 봉인 소스와 줄바꿈 정규화 후 일치했다. 봉인 EXE SHA-256 `37308c7952f445b995b4bb5a9696b98c792245478702589d3e5c56df85c15896`, `actual/results.json` SHA-256 `2c41d46b20b429a0474bc744e6dfba16b5bff9339a5a5f7d6801743165eda8e9`.
+
+원시 결과는 격리 작업 트리 `build/nr26/batch125-runtime/n023`에 있다. 두 팝업 사이의 Windows DPI 메시지 처리를 검증했다. 물리 모니터 전환과 독립 한글 비교는 남아 있다.

@@ -507,7 +507,20 @@ impl ModelJob {
         })
     }
 
-    pub(crate) fn spawn_body_candidates_with(
+    pub(crate) fn spawn_openai_body_candidates(
+        selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
+        rounds: Option<usize>, tab: Option<u64>,
+    ) -> io::Result<Self> {
+        #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+        let provider = OpenAiResponses::loopback(crate::window::take_openai_edit_test_port()
+            .ok_or_else(|| io::Error::other("missing OpenAI candidate loopback port"))?);
+        #[cfg(not(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests")))]
+        let provider = OpenAiResponses::new();
+        Self::spawn_body_candidates_with(selection, prompt, consent, rounds, tab,
+            move |request, cancellation, timeout| provider.generate_with_usage(request, &key, cancellation, timeout))
+    }
+
+    fn spawn_body_candidates_with(
         selection: ModelSelection, prompt: String, consent: NetworkConsent,
         rounds: Option<usize>, tab: Option<u64>,
         mut generate: impl FnMut(GenerationRequest<'_>, &Cancellation, Duration)
@@ -541,7 +554,19 @@ impl ModelJob {
         Ok(job)
     }
 
-    pub(crate) fn spawn_read_suggestion_with(
+    pub(crate) fn spawn_openai_read_suggestion(
+        selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
+        tab: Option<u64>, retry: bool,
+    ) -> io::Result<Self> {
+        #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+        let provider = OpenAiResponses::loopback(crate::window::take_openai_edit_test_port()
+            .ok_or_else(|| io::Error::other("missing N032 loopback port"))?);
+        #[cfg(not(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests")))]
+        let provider = OpenAiResponses::new();
+        Self::spawn_read_suggestion_with(provider, selection, prompt, consent, key, tab, retry)
+    }
+
+    fn spawn_read_suggestion_with(
         provider: impl ProviderPort + Send + 'static,
         selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
         tab: Option<u64>, retry: bool,

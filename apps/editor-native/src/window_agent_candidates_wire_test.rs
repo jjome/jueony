@@ -160,6 +160,16 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool, cons
                     store.state().thread(*workspace, *chat).unwrap().activity().len()
                 });
                 let saved_before = count_activity();
+                let workspace_history = || {
+                    let (directory, workspace, chat, other) = activity_owner.as_ref().unwrap();
+                    let store = WorkspaceStore::open(directory).unwrap();
+                    let other_chat = store.state().workspace(*other).unwrap().active_thread();
+                    (
+                        store.state().thread(*workspace, *chat).unwrap().activity().to_vec(),
+                        store.state().thread(*other, other_chat).unwrap().activity().to_vec(),
+                    )
+                };
+                let history_before = (case == "workspace-switch").then(|| workspace_history());
                 let reviewed = std::rc::Rc::new(Cell::new(0));
                 if BOUNDED && !REAL_RECORD_MODAL {
                     let reviewed = std::rc::Rc::clone(&reviewed);
@@ -250,7 +260,26 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool, cons
                 };
                 let request_count = responses.len();
                 let (release, gate) = mpsc::channel();
-                let (port, wire, server) = openai_server_with_responses(responses, case == "stale-inflight", Some(gate));
+                let cancellation_cause = match (BOUNDED, case) {
+                    (true, "cancel-wire") => Some(CandidateCancellation::Explicit),
+                    (true, "workspace-switch") => Some(CandidateCancellation::WorkspaceSwitch),
+                    _ => None,
+                };
+                let cancelled_wire: Option<CancelledCandidateWire> =
+                    cancellation_cause.as_ref().map(|_| Arc::new(std::sync::OnceLock::new()));
+                let (port, wire, server, cancel_worker_finished) = if let (Some(cause), Some(proof)) = (cancellation_cause, &cancelled_wire) {
+                    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                    let (worker_finished, observe_finished) = mpsc::channel();
+                    let responses = responses.into_iter().map(|body| ("200 OK", body)).collect();
+                    let (port, wire, server) = synthetic_model_server_with_cancel_proof(
+                        listener, responses, false, Some(gate), false, String::new(),
+                        Some((cause, Arc::clone(proof), observe_finished)), |_, body| body,
+                    );
+                    (port, wire, server, Some(worker_finished))
+                } else {
+                    let (port, wire, server) = openai_server_with_responses(responses, case == "stale-inflight", Some(gate));
+                    (port, wire, server, None)
+                };
                 OPENAI_WIRE.set(Some(port));
                 set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
                 let check_review = BOUNDED.then(|| -> Box<dyn FnOnce()> {
@@ -317,18 +346,30 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool, cons
                     assert!(state.create_document_tab(owner, Some(other.clone())));
                     select_middle(state);
                     assert_ne!(state.active_document_tab(), request_tab);
-                    assert!(state.preview.borrow().is_current_version(request_version));
+                    let current = state.preview.borrow().document_version();
+                    assert_ne!(current.document, request_version.document);
+                    assert_eq!(current.revision, request_version.revision);
                     unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker_id)), None); }
                     assert!(!state.preview.borrow().notice().unwrap_or_default().contains("회 시작"));
                     assert_eq!(std::fs::read(other).unwrap(), bytes);
                 }
                 if case == "workspace-switch" {
+                    assert_eq!(request_count, 1);
+                    let worker = state.model_session.test_worker().unwrap();
+                    assert_eq!(worker.id, worker_id);
+                    assert!(!worker.cancellation.is_cancelled());
                     state.show_candidate_progress(owner, worker_id);
                     assert!(state.preview.borrow().notice().unwrap().contains("1/3회 시작"));
                     let (directory, workspace, _, other) = activity_owner.as_ref().unwrap();
                     let mut store = WorkspaceStore::open(directory).unwrap();
                     store.apply(WorkspaceCommand::SwitchWorkspace { workspace: *other }).unwrap();
+                    assert_eq!(store.state().active_workspace(), Some(*other));
                     state.candidate_workspace_changed(owner);
+                    assert_eq!(state.model_session.test_worker().unwrap().id, worker_id);
+                    assert!(worker.cancellation.is_cancelled());
+                    assert!(cancelled_wire.as_ref().unwrap().set(worker.cancellation).is_ok());
+                    assert_eq!(state.active_document_tab(), request_tab);
+                    assert!(state.preview.borrow().is_current_version(request_version));
                     store.apply(WorkspaceCommand::SwitchWorkspace { workspace: *workspace }).unwrap();
                     state.show_candidate_progress(owner, worker_id);
                     assert_eq!(state.preview.borrow().notice(), Some("업무 또는 채팅이 바뀌어 AI 후보 요청을 중지했습니다."));
@@ -349,14 +390,48 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool, cons
                     select_middle(state);
                     assert_ne!(state.active_document_tab(), request_tab);
                     let preview = state.preview.borrow();
-                    assert!(preview.is_current_version(request_version));
+                    let current = preview.document_version();
+                    assert_ne!(current.document, request_version.document);
+                    assert_eq!(current.revision, request_version.revision);
                     assert!(!preview.matches_agent_review_selection(&captured));
                     assert_eq!(preview.capture_agent_tool_review(None).unwrap().selected_text(), "ABCD");
                     assert_eq!(std::fs::read(other).unwrap(), bytes);
                 }
-                if case == "cancel-wire" { assert!(state.model_session.cancel_request()); }
+                if case == "cancel-wire" {
+                    let worker = state.model_session.test_worker().unwrap();
+                    assert_eq!(worker.id, worker_id);
+                    assert!(!worker.cancellation.is_cancelled());
+                    assert!(state.model_session.cancel_request());
+                    assert!(worker.cancellation.is_cancelled());
+                    if let Some(proof) = &cancelled_wire {
+                        assert_eq!(request_count, 2);
+                        assert!(proof.set(worker.cancellation).is_ok());
+                    }
+                }
+                if BOUNDED {
+                    let cancelled = state.model_session.test_worker()
+                        .is_some_and(|worker| worker.cancellation.is_cancelled());
+                    eprintln!("{ext}/{case}: releasing final response gate after {request_count} request bodies, worker cancelled={cancelled}");
+                }
                 release.send(()).unwrap();
-                server.join().unwrap();
+                let notified_server = if let Some(finished) = &cancel_worker_finished {
+                    eprintln!("{ext}/{case}: waiting for cancelled candidate worker");
+                    wait_for_worker(state);
+                    eprintln!("{ext}/{case}: candidate worker finished");
+                    finished.send(()).is_ok()
+                } else {
+                    true
+                };
+                let join_deadline = Instant::now() + Duration::from_secs(6);
+                while !server.is_finished() {
+                    assert!(Instant::now() < join_deadline, "{ext}/{case}: loopback worker did not finish");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                server.join().unwrap_or_else(|_| panic!("{ext}/{case}: loopback worker failed"));
+                assert!(notified_server, "{ext}/{case}: loopback server stopped before extra-call check");
+                if cancel_worker_finished.is_some() {
+                    eprintln!("{ext}/{case}: loopback worker joined");
+                }
                 if BOUNDED && matches!(case, "stale-wire" | "revision-race" | "stale-third" | "stale-inflight" | "nested-borrow") {
                     let deadline = Instant::now() + Duration::from_secs(3);
                     while state.model_session.has_request() && Instant::now() < deadline {
@@ -424,9 +499,15 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool, cons
                 });
                 let timer = unsafe { SetTimer(Some(owner), 139, 25, Some(drive_candidates)) };
                 assert_ne!(timer, 0);
+                if cancel_worker_finished.is_some() {
+                    eprintln!("{ext}/{case}: dispatching cancelled completion timer");
+                }
                 unsafe {
                     SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None);
                     let _ = KillTimer(Some(owner), timer);
+                }
+                if cancel_worker_finished.is_some() {
+                    eprintln!("{ext}/{case}: cancelled completion timer returned");
                 }
                 let shown = matches!(case, "apply" | "decline");
                 let converged = matches!(case, "converge-apply" | "converge-decline");
@@ -491,6 +572,14 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool, cons
                 let mut msg = MSG::default();
                 let queued = unsafe { PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
                 assert_eq!(queued, matches!(case, "apply" | "converge-apply"));
+                if cancel_worker_finished.is_some() {
+                    let (directory, workspace, chat, _) = activity_owner.as_ref().unwrap();
+                    let store = WorkspaceStore::open(directory).unwrap();
+                    assert_eq!(store.state().active_workspace(), Some(*workspace));
+                    assert_eq!(store.state().workspace(*workspace).unwrap().active_thread(), *chat);
+                    assert_eq!(state.active_document_tab(), request_tab);
+                    assert!(state.preview.borrow().is_current_version(request_version));
+                }
                 if queued {
                     unsafe { DispatchMessageW(&msg); }
                     let expected = if converged { "z첫 후보q" } else { "z둘째 후보q" };
@@ -561,6 +650,9 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool, cons
                 assert!(state.preview.borrow().is_current_version(restored));
                 assert!(!state.model_session.has_review());
                 assert_eq!(std::fs::read(file).unwrap(), bytes);
+                if let Some(before) = history_before {
+                    assert_eq!(workspace_history(), before);
+                }
                 println!("{ext}/{case}: verified");
             }
         }

@@ -216,12 +216,38 @@ fn synthetic_model_server_responding(
     gate: Option<Receiver<()>>, local: bool, headers: String,
     respond: impl Fn(&[u8], Vec<u8>) -> Vec<u8> + Send + 'static,
 ) -> (u16, Receiver<Vec<u8>>, JoinHandle<()>) {
+    synthetic_model_server_with_cancel_proof(listener, responses, stalled, gate, local, headers, None, respond)
+}
+
+type CancelledCandidateWire = Arc<std::sync::OnceLock<jueony_editor_native::model_runtime::Cancellation>>;
+
+enum CandidateCancellation {
+    Explicit,
+    WorkspaceSwitch,
+}
+
+impl CandidateCancellation {
+    fn response_round(&self) -> usize {
+        match self {
+            Self::Explicit => 2,
+            Self::WorkspaceSwitch => 1,
+        }
+    }
+}
+
+fn synthetic_model_server_with_cancel_proof(
+    listener: TcpListener, responses: Vec<(&'static str, Vec<u8>)>, stalled: bool,
+    gate: Option<Receiver<()>>, local: bool, headers: String,
+    cancelled_candidate: Option<(CandidateCancellation, CancelledCandidateWire, Receiver<()>)>,
+    respond: impl Fn(&[u8], Vec<u8>) -> Vec<u8> + Send + 'static,
+) -> (u16, Receiver<Vec<u8>>, JoinHandle<()>) {
     listener.set_nonblocking(true).unwrap();
     let port = listener.local_addr().unwrap().port();
     let (sent, observed) = mpsc::channel();
     let server = std::thread::spawn(move || {
         let count = responses.len();
         for (index, (status, response)) in responses.into_iter().enumerate() {
+            let round = index + 1;
             let stalled = stalled && index + 1 == count;
             let timeout = Duration::from_secs(5);
             let deadline = Instant::now() + timeout;
@@ -242,14 +268,16 @@ fn synthetic_model_server_responding(
             stream.set_write_timeout(Some(timeout)).unwrap();
             let mut reader = BufReader::new(&mut stream);
             let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
+            reader.read_line(&mut line).unwrap_or_else(|error| panic!("loopback round {round}: reading request line: {error}"));
             assert_eq!(line, if local { "POST /v1/chat/completions HTTP/1.1\r\n" } else { "POST /v1/responses HTTP/1.1\r\n" });
             let mut length = None;
             let mut authorization = None;
             let mut content_type = false;
             loop {
                 line.clear();
-                assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                assert_ne!(reader.read_line(&mut line).unwrap_or_else(|error| {
+                    panic!("loopback round {round}: reading request headers: {error}")
+                }), 0, "loopback round {round}: EOF in request headers");
                 if line == "\r\n" { break; }
                 let (name, value) = line.split_once(':').unwrap();
                 match name.to_ascii_lowercase().as_str() {
@@ -265,18 +293,32 @@ fn synthetic_model_server_responding(
             let length = length.unwrap();
             assert!(length <= 16 * 1024);
             let mut bytes = vec![0; length];
-            reader.read_exact(&mut bytes).unwrap();
+            reader.read_exact(&mut bytes).unwrap_or_else(|error| panic!("loopback round {round}: reading request body: {error}"));
             let response = respond(&bytes, response);
             let pending_request = if let Some(gate) = &gate {
                 sent.send(bytes).unwrap();
-                gate.recv_timeout(timeout).unwrap();
+                gate.recv_timeout(timeout).unwrap_or_else(|error| panic!("loopback round {round}: waiting for response gate: {error}"));
                 None
             } else {
                 Some(bytes)
             };
             let declared = if stalled { response.len() + 1 } else { response.len() };
-            write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {declared}\r\nConnection: close\r\n{headers}\r\n").unwrap();
-            stream.write_all(&response).unwrap();
+            if cancelled_candidate.is_some() && round == count {
+                eprintln!("loopback round {round}: final gate received; writing response headers");
+            }
+            if let Err(error) = write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {declared}\r\nConnection: close\r\n{headers}\r\n") {
+                if error.raw_os_error() == Some(10054) && round == count
+                    && cancelled_candidate.as_ref().is_some_and(|(cause, proof, _)| {
+                        round == cause.response_round() && proof.get().is_some_and(|token| token.is_cancelled())
+                    })
+                {
+                    eprintln!("loopback round {round}: confirmed candidate cancellation reset while writing response headers");
+                    continue;
+                }
+                panic!("loopback round {round}: writing response headers: {error}");
+            }
+            stream.write_all(&response)
+                .unwrap_or_else(|error| panic!("loopback round {round}: writing response body: {error}"));
             if let Some(bytes) = pending_request { sent.send(bytes).unwrap(); }
             if stalled {
                 match stream.read(&mut [0]) {
@@ -286,7 +328,24 @@ fn synthetic_model_server_responding(
                 }
             }
         }
-        assert!(matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
+        if let Some((_, _, worker_finished)) = &cancelled_candidate {
+            eprintln!("loopback round {count}: response socket dropped; waiting for candidate worker");
+            worker_finished.recv_timeout(Duration::from_secs(5))
+                .expect("candidate worker did not finish before extra-call check");
+            eprintln!("loopback round {count}: checking original listener for extra calls");
+        }
+        // On Windows a cloned listener can still block after the original is
+        // made nonblocking. Set the mode on the socket we actually inspect.
+        listener.set_nonblocking(true).expect("restore nonblocking mode for final accept");
+        match listener.accept() {
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                if cancelled_candidate.is_some() {
+                    eprintln!("loopback round {count}: no extra connection pending");
+                }
+            }
+            Ok(_) => panic!("loopback after round {count}: unexpected extra connection"),
+            Err(error) => panic!("loopback after round {count}: extra-call check failed: {error}"),
+        }
     });
     (port, observed, server)
 }

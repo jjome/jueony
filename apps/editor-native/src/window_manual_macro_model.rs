@@ -192,5 +192,5 @@ fn spawn_manual_macro_job(
         let provider = jueony_editor_native::model_runtime::OpenAiResponses::loopback(port);
         return ModelJob::spawn_with(provider, selection, prompt, consent, key, None);
     }
-    spawn_window_model(selection, prompt, consent, key, None, false)
+    ModelJob::spawn_chat_or_rewrite(selection, prompt, consent, key, None, false)
 }

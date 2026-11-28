@@ -708,6 +708,91 @@ impl ModelJob {
         })
     }
 
+    pub(crate) fn spawn_chat_or_rewrite(
+        selection: ModelSelection, prompt: String,
+        consent: NetworkConsent,
+        key: Arc<ApiKey>, references: Option<ModelReferenceData>, rewrite: bool,
+    ) -> io::Result<Self> {
+        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+        use crate::window::window_model_agent_test;
+        #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+        if selection.provider() == ProviderId::HyperClovaChatCompletions {
+            if let Some(port) = window_model_agent_test::take_hyperclova_loopback_port() {
+                let adapter = HyperClovaChatCompletions::loopback(port);
+                return if rewrite && HyperClovaChatCompletions::supports_body_tools(&selection) {
+                    Self::spawn_hyperclova_rewrite(adapter, selection, prompt, consent, key)
+                } else {
+                    Self::spawn_with(adapter, selection, prompt, consent, key, references)
+                };
+            }
+        }
+        if rewrite && HyperClovaChatCompletions::supports_body_tools(&selection) {
+            #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+            if window_model_agent_test::fixture_active() {
+                return Err(io::Error::other("missing synthetic HyperCLOVA transport"));
+            }
+            return Self::spawn_hyperclova_rewrite(HyperClovaChatCompletions::new(), selection, prompt, consent, key);
+        }
+        #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+        if selection.provider() == ProviderId::GeminiGenerateContent {
+            if let Some(port) = window_model_agent_test::take_gemini_loopback_port() {
+                let adapter = GeminiGenerateContent::loopback(port);
+                return if rewrite {
+                    Self::spawn_gemini_rewrite(adapter, selection, prompt, consent, key)
+                } else {
+                    Self::spawn_with(adapter, selection, prompt, consent, key, references)
+                };
+            }
+        }
+        if rewrite && selection.provider() == ProviderId::GeminiGenerateContent {
+            #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+            if let Some(port) = window_model_agent_test::fixture_port() {
+                return window_model_agent_test::spawn_gemini_fixture(port, selection, prompt, consent);
+            }
+            return Self::spawn_gemini_rewrite(GeminiGenerateContent::new(), selection, prompt, consent, key);
+        }
+        if rewrite && selection.provider() == ProviderId::OpenAiResponses {
+            #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+            if window_model_agent_test::fixture_active() {
+                return window_model_agent_test::spawn_openai_fixture(selection, prompt, consent);
+            }
+            return Self::spawn_openai_rewrite(
+                OpenAiResponses::new(), selection, prompt, consent, key, REQUEST_TIMEOUT,
+            );
+        }
+        if rewrite && selection.provider() == ProviderId::AnthropicMessages {
+            #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+            if window_model_agent_test::fixture_active() {
+                #[cfg(feature = "model-loopback-tests")]
+                if let Some(port) = window_model_agent_test::take_claude_loopback_port() {
+                    return Self::spawn_anthropic_rewrite(AnthropicMessages::loopback(port), selection, prompt, consent, key);
+                }
+                return Err(io::Error::other("missing synthetic Claude transport"));
+            }
+            return Self::spawn_anthropic_rewrite(AnthropicMessages::new(), selection, prompt, consent, key);
+        }
+        #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+        if selection.provider() == ProviderId::AnthropicMessages {
+            if let Some(port) = window_model_agent_test::take_claude_loopback_port() {
+                return Self::spawn_with(AnthropicMessages::loopback(port), selection, prompt, consent, key, references);
+            }
+        }
+        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+        if selection.provider() == ProviderId::OpenAiResponses && references.is_some() {
+            if let Some(port) = window_model_agent_test::take_openai_loopback_port() {
+                return Self::spawn_with(OpenAiResponses::loopback(port), selection, prompt, consent, key, references);
+            }
+        }
+        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+        if let Some(port) = window_model_agent_test::fixture_port() {
+            return Self::spawn_with(port, selection, prompt, consent, key, references);
+        }
+        match references {
+            Some(data) => Self::spawn_with_references(selection, prompt, consent, key, data),
+            None => Self::spawn(selection, prompt, consent, key),
+        }
+    }
+
     pub(crate) fn spawn(
         selection: ModelSelection,
         prompt: String,

@@ -12,7 +12,7 @@ use std::thread::JoinHandle;
 use std::time::Instant;
 
 use jueony_editor_native::{BodyCaretRect, DocumentError, DocumentPage, DocumentVersion, FileError, HeaderFooterKind, HeaderFooterPages, ParagraphAlignment, SectionPageSetup, TableColumnSide, TableDateStep, TextPosition};
-use jueony_editor_native::model_runtime::{AnthropicMessages, ApiKey, GeminiGenerateContent, HyperClovaChatCompletions, ModelReferenceData, ModelSelection, ProviderId};
+use jueony_editor_native::model_runtime::{ApiKey, ModelReferenceData, ModelSelection, ProviderId};
 use jueony_editor_native::note_editing::BodyNoteKind;
 use jueony_editor_native::macro_store::MacroStore;
 use jueony_editor_native::view_preferences::{ViewPreferences, ViewPreferencesStore};
@@ -114,7 +114,7 @@ pub(crate) fn take_openai_edit_test_port() -> Option<u16> {
 }
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_model_agent_test.rs"]
-mod window_model_agent_test;
+pub(crate) mod window_model_agent_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_split_table_test.rs"]
 mod window_split_table_test;
@@ -1828,7 +1828,7 @@ impl WindowState {
             if unsafe { SetTimer(Some(hwnd), id, 125, None) } == 0 {
                 return Err("AI 작업 상태 확인을 시작할 수 없습니다.");
             }
-            spawn_window_model(selection, prompt, consent, key, None, true).map_err(|_| {
+            ModelJob::spawn_chat_or_rewrite(selection, prompt, consent, key, None, true).map_err(|_| {
                 let _ = unsafe { KillTimer(Some(hwnd), id) };
                 "읽은 구간의 교체 제안을 시작할 수 없습니다."
             })
@@ -3426,7 +3426,7 @@ impl WindowState {
                 None if layout.is_some() => ModelJob::spawn_openai_layout_audit(
                     layout.unwrap().0, selection, prompt, consent, Arc::clone(&key),
                 ),
-                None => spawn_window_model(selection, prompt, consent, Arc::clone(&key), references, rewrite),
+                None => ModelJob::spawn_chat_or_rewrite(selection, prompt, consent, Arc::clone(&key), references, rewrite),
             };
             if job.is_ok() {
                 self.read_suggestion_scope.replace(read_scope);
@@ -8722,91 +8722,6 @@ fn load_window_model_key(provider: ProviderId) -> std::result::Result<Option<Api
         return Ok(None);
     }
     load_saved_key(provider)
-}
-
-fn spawn_window_model(
-    selection: ModelSelection, prompt: String,
-    consent: jueony_editor_native::model_runtime::NetworkConsent,
-    key: Arc<ApiKey>, references: Option<ModelReferenceData>, rewrite: bool,
-) -> std::io::Result<ModelJob> {
-    #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
-    if selection.provider() == ProviderId::HyperClovaChatCompletions {
-        if let Some(port) = window_model_agent_test::take_hyperclova_loopback_port() {
-            let adapter = HyperClovaChatCompletions::loopback(port);
-            return if rewrite && HyperClovaChatCompletions::supports_body_tools(&selection) {
-                ModelJob::spawn_hyperclova_rewrite(adapter, selection, prompt, consent, key)
-            } else {
-                ModelJob::spawn_with(adapter, selection, prompt, consent, key, references)
-            };
-        }
-    }
-    if rewrite && HyperClovaChatCompletions::supports_body_tools(&selection) {
-        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
-        if window_model_agent_test::fixture_active() {
-            return Err(std::io::Error::other("missing synthetic HyperCLOVA transport"));
-        }
-        return ModelJob::spawn_hyperclova_rewrite(HyperClovaChatCompletions::new(), selection, prompt, consent, key);
-    }
-    #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
-    if selection.provider() == ProviderId::GeminiGenerateContent {
-        if let Some(port) = window_model_agent_test::take_gemini_loopback_port() {
-            let adapter = GeminiGenerateContent::loopback(port);
-            return if rewrite {
-                ModelJob::spawn_gemini_rewrite(adapter, selection, prompt, consent, key)
-            } else {
-                ModelJob::spawn_with(adapter, selection, prompt, consent, key, references)
-            };
-        }
-    }
-    if rewrite && selection.provider() == ProviderId::GeminiGenerateContent {
-        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
-        if let Some(port) = window_model_agent_test::fixture_port() {
-            return window_model_agent_test::spawn_gemini_fixture(port, selection, prompt, consent);
-        }
-        return ModelJob::spawn_gemini_rewrite(GeminiGenerateContent::new(), selection, prompt, consent, key);
-    }
-    if rewrite && selection.provider() == ProviderId::OpenAiResponses {
-        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
-        if window_model_agent_test::fixture_active() {
-            return window_model_agent_test::spawn_openai_fixture(selection, prompt, consent);
-        }
-        use jueony_editor_native::model_runtime::OpenAiResponses;
-        return ModelJob::spawn_openai_rewrite(
-            OpenAiResponses::new(), selection, prompt, consent, key, crate::model_job::REQUEST_TIMEOUT,
-        );
-    }
-    if rewrite && selection.provider() == ProviderId::AnthropicMessages {
-        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
-        if window_model_agent_test::fixture_active() {
-            #[cfg(feature = "model-loopback-tests")]
-            if let Some(port) = window_model_agent_test::take_claude_loopback_port() {
-                return ModelJob::spawn_anthropic_rewrite(AnthropicMessages::loopback(port), selection, prompt, consent, key);
-            }
-            return Err(std::io::Error::other("missing synthetic Claude transport"));
-        }
-        return ModelJob::spawn_anthropic_rewrite(AnthropicMessages::new(), selection, prompt, consent, key);
-    }
-    #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
-    if selection.provider() == ProviderId::AnthropicMessages {
-        if let Some(port) = window_model_agent_test::take_claude_loopback_port() {
-            return ModelJob::spawn_with(AnthropicMessages::loopback(port), selection, prompt, consent, key, references);
-        }
-    }
-    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
-    if selection.provider() == ProviderId::OpenAiResponses && references.is_some() {
-        if let Some(port) = window_model_agent_test::take_openai_loopback_port() {
-            use jueony_editor_native::model_runtime::OpenAiResponses;
-            return ModelJob::spawn_with(OpenAiResponses::loopback(port), selection, prompt, consent, key, references);
-        }
-    }
-    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
-    if let Some(port) = window_model_agent_test::fixture_port() {
-        return ModelJob::spawn_with(port, selection, prompt, consent, key, references);
-    }
-    match references {
-        Some(data) => ModelJob::spawn_with_references(selection, prompt, consent, key, data),
-        None => ModelJob::spawn(selection, prompt, consent, key),
-    }
 }
 
 fn parse_solid_background(input: &str) -> std::result::Result<Option<[u8; 3]>, &'static str> {

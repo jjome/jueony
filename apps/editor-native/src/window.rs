@@ -62,6 +62,11 @@ use window_tabs::WindowTabs;
 mod document_tab_session;
 #[path = "window_document_view.rs"]
 mod window_document_view;
+#[path = "window_business_review_bundle.rs"]
+mod window_business_review_bundle;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_business_review_bundle_test.rs"]
+mod window_business_review_bundle_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_cell_endnote_read_test.rs"]
 mod window_cell_endnote_read_test;
@@ -255,6 +260,7 @@ enum FileCommand {
     Save,
     SaveNew,
     SavePasswordCopy,
+    ExportReviewBundle,
     PageSetup,
     AllSectionsPageSetup,
     SectionRangePageSetup,
@@ -678,7 +684,7 @@ fn independent_section_selection_menu(command: MenuCommand) -> bool {
     use MenuCommand::*;
     matches!(command,
         New | Open | NewTab | OpenInNewTab | CloseTab | Close | Save | SaveAs | SavePasswordCopy
-        | ExportPdf | Print | PrintOrdered | PrintTwoUp | PrintFourUp | PrintPreview
+        | ExportPdf | ExportReviewBundle | Print | PrintOrdered | PrintTwoUp | PrintFourUp | PrintPreview
         | Find | PreviousPage | NextPage | FitPage | FitWidth | ActualSize | SetZoomPercent
         | SaveStartupView | ExportStartupView | ImportStartupView | DocumentFocusView | AutoRecoverySettings
         | Workspaces | WorkspaceChat | WorkspaceNavigationPane | WorkspaceChatPane
@@ -1110,6 +1116,7 @@ impl WindowState {
             MenuCommand::Save => self.run_file_command(hwnd, FileCommand::Save),
             MenuCommand::SaveAs => self.run_file_command(hwnd, FileCommand::SaveNew),
             MenuCommand::SavePasswordCopy => self.run_file_command(hwnd, FileCommand::SavePasswordCopy),
+            MenuCommand::ExportReviewBundle => self.run_file_command(hwnd, FileCommand::ExportReviewBundle),
             MenuCommand::ImportDocxCopy => self.run_file_command(hwnd, FileCommand::ImportDocxCopy),
             MenuCommand::ImportPdfCopy => self.run_file_command(hwnd, FileCommand::ImportPdfCopy),
             MenuCommand::ImportPdfOcrCopy => self.run_file_command(hwnd, FileCommand::ImportPdfOcrCopy),
@@ -3497,9 +3504,19 @@ impl WindowState {
                     selection, prompt, consent, Arc::clone(&key), read_tab.map(|tab| tab.get()),
                     command == (ModelCommand::ReadSuggestion { retry: true }),
                 ),
-                None if draft.is_some() => ModelJob::spawn_openai_body_draft(
-                    draft.unwrap(), selection, prompt, consent, Arc::clone(&key),
-                ),
+                None if draft.is_some() => {
+                    use jueony_editor_native::model_runtime::OpenAiResponses;
+                    #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+                    let provider = take_openai_edit_test_port().map(OpenAiResponses::loopback)
+                        .ok_or_else(|| std::io::Error::other("missing A001 loopback port"));
+                    #[cfg(not(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests")))]
+                    let provider = Ok(OpenAiResponses::new());
+                    provider.and_then(|provider| {
+                        let key = Arc::clone(&key);
+                        ModelJob::spawn_body_draft_with(draft.unwrap(), selection, prompt, consent,
+                            move |request, cancellation, timeout| provider.generate_body_draft(request, &key, cancellation, timeout))
+                    })
+                }
                 None if layout.is_some() => ModelJob::spawn_openai_layout_audit(
                     layout.unwrap().0, selection, prompt, consent, Arc::clone(&key),
                 ),
@@ -5690,6 +5707,7 @@ impl WindowState {
             FileCommand::Save => { self.save_file(hwnd, false); }
             FileCommand::SaveNew => { self.save_file(hwnd, true); }
             FileCommand::SavePasswordCopy => self.save_password_copy(hwnd),
+            FileCommand::ExportReviewBundle => self.export_business_review_bundle(hwnd),
             FileCommand::ImportDocxCopy => self.import_docx_copy(hwnd),
             FileCommand::ImportPdfCopy => self.import_pdf_copy(hwnd),
             FileCommand::ImportPdfOcrCopy => self.import_pdf_ocr_copy(hwnd),

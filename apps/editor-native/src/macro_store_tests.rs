@@ -776,7 +776,15 @@ fn n038_table_row_break_records_and_replays_atomically_in_both_formats() {
         assert_eq!(fs::read(&path).unwrap(), existing);
         drop(blocker);
 
-        let edited = approved(&editor).record(&mut editor, version, |r| store.insert_recording(workspace, ext, r)).unwrap().unwrap();
+        let source_write = || OpenOptions::new().write(true).share_mode(7).open(&source);
+        let renamed = scratch.path().join(format!("renamed-source.{ext}"));
+        assert!(source_write().is_ok());
+        let edited = approved(&editor).record(&mut editor, version, |recipe| {
+            assert_eq!(source_write().unwrap_err().raw_os_error(), Some(32));
+            assert!(fs::rename(&source, &renamed).is_err());
+            store.insert_recording(workspace, ext, recipe)
+        }).unwrap().unwrap();
+        assert!(source_write().is_ok());
         assert_eq!(edited.revision, version.revision + 1);
         assert_eq!(editor.table_pagination(edited, table).unwrap().page_break, TablePageBreak::Row);
         let undone = editor.undo(edited).unwrap();

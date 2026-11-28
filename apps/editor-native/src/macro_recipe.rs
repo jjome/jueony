@@ -193,6 +193,15 @@ pub(crate) fn check_bound_source(editor: &Jueony, version: DocumentVersion) -> R
     }
 }
 
+#[cfg(windows)]
+pub(crate) fn hold_bound_source(editor: &Jueony, version: DocumentVersion) -> Result<Option<std::fs::File>, MacroRecipeError> {
+    match editor.hold_verified_source(version) {
+        Ok(file) => Ok(Some(file)),
+        Err(crate::FileError::NoFileBinding) => Ok(None),
+        Err(_) => Err(MacroRecipeError::ChangedSource),
+    }
+}
+
 enum TemplatePart {
     Literal(String),
     Variable(String),

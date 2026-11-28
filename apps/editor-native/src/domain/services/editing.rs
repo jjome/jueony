@@ -1785,6 +1785,21 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.cell_alignment(&document.document, cell)
     }
 
+    pub(crate) fn cell_paragraph_geometry(&self, document: &EngineDocument<E>, cell: CellParagraph) -> Result<ParagraphGeometry, DocumentError> {
+        self.engine.cell_paragraph_geometry(&document.document, cell)
+    }
+
+    pub(crate) fn set_cell_paragraph_margins(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, cell: CellParagraph, left: i32, right: i32,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.set_cell_paragraph_margins(document, cell, left, right).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn set_cell_alignment(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, cell: CellParagraph, alignment: ParagraphAlignment,
     ) -> Result<DocumentVersion, DocumentError> {

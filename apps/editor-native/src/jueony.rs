@@ -1993,6 +1993,16 @@ impl Jueony {
         self.host.cell_alignment(version, cell)
     }
 
+    pub fn cell_paragraph_geometry(&self, version: DocumentVersion, cell: CellParagraph) -> Result<ParagraphGeometry, DocumentError> {
+        self.host.cell_paragraph_geometry(version, cell)
+    }
+
+    pub fn set_cell_paragraph_margins(
+        &mut self, version: DocumentVersion, cell: CellParagraph, left: i32, right: i32,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_cell_paragraph_margins(version, cell, left, right)
+    }
+
     pub fn set_cell_alignment(
         &mut self, version: DocumentVersion, cell: CellParagraph, alignment: ParagraphAlignment,
     ) -> Result<DocumentVersion, DocumentError> {

@@ -1047,6 +1047,14 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn cell_paragraph_geometry(&self, _: &Self::Document, _: CellParagraph) -> Result<ParagraphGeometry, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_cell_paragraph_margins(&self, _: &mut Self::Document, _: CellParagraph, _: i32, _: i32) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn table_cell_padding(&self, _document: &Self::Document, _cell: CellParagraph) -> Result<crate::CellPadding, DocumentError> {
         Err(DocumentError::Unsupported)
     }

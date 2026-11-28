@@ -2,7 +2,7 @@ use ::rhwp::model::{
     control::Control,
     document::Document,
     raw_provenance::{bytes_digest, section_model_digest},
-    style::{Alignment, ParaShapeMods},
+    style::{Alignment, ParaShape, ParaShapeMods},
 };
 
 use super::{EngineDocument, resolve_cell_paragraph, table_rows::simple_grid_page};
@@ -10,7 +10,7 @@ use super::preservation::{
     copy_section_model, doc_info_can_rebuild, document_resource_state,
     document_resource_state_with_doc_info, other_section_state, raw_section_can_rebuild,
 };
-use crate::{CellParagraph, EditDocumentError, ParagraphAlignment};
+use crate::{CellParagraph, EditDocumentError, ParagraphAlignment, ParagraphGeometry};
 
 impl EngineDocument {
     pub(crate) fn cell_centered(&self, cell: CellParagraph) -> Result<bool, EditDocumentError> {
@@ -18,20 +18,24 @@ impl EngineDocument {
     }
 
     pub(crate) fn cell_alignment(&self, cell: CellParagraph) -> Result<ParagraphAlignment, EditDocumentError> {
+        let shape = self.simple_cell_paragraph_shape(cell)?;
+        Ok(match shape.alignment {
+            Alignment::Justify => ParagraphAlignment::Justify,
+            Alignment::Left => ParagraphAlignment::Left,
+            Alignment::Right => ParagraphAlignment::Right,
+            Alignment::Center => ParagraphAlignment::Center,
+            Alignment::Distribute => ParagraphAlignment::Distribute,
+            Alignment::Split => ParagraphAlignment::Split,
+        })
+    }
+
+    fn simple_cell_paragraph_shape(&self, cell: CellParagraph) -> Result<&ParaShape, EditDocumentError> {
         self.simple_cell_bold_source(cell)?;
         if simple_grid_page(&self.core, cell.table, 2, 2)?.is_none() {
             return Err(EditDocumentError::UnsupportedContent);
         }
         let paragraph = resolve_cell_paragraph(&self.core, cell)?.paragraph;
         self.core.document().doc_info.para_shapes.get(usize::from(paragraph.para_shape_id))
-            .map(|shape| match shape.alignment {
-                Alignment::Justify => ParagraphAlignment::Justify,
-                Alignment::Left => ParagraphAlignment::Left,
-                Alignment::Right => ParagraphAlignment::Right,
-                Alignment::Center => ParagraphAlignment::Center,
-                Alignment::Distribute => ParagraphAlignment::Distribute,
-                Alignment::Split => ParagraphAlignment::Split,
-            })
             .ok_or(EditDocumentError::UnsupportedContent)
     }
 
@@ -48,6 +52,40 @@ impl EngineDocument {
         if self.cell_alignment(target)? == requested_alignment {
             return Ok(false);
         }
+        let (alignment, properties) = super::paragraph_alignment::native_alignment(requested_alignment);
+        let mods = ParaShapeMods { alignment: Some(alignment), ..ParaShapeMods::default() };
+        self.apply_simple_cell_paragraph_shape(target, &mods, properties)
+    }
+
+    pub(crate) fn cell_paragraph_geometry(&self, target: CellParagraph) -> Result<ParagraphGeometry, EditDocumentError> {
+        let shape = self.simple_cell_paragraph_shape(target)?;
+        Ok(ParagraphGeometry {
+            margin_left: shape.margin_left, margin_right: shape.margin_right, indent: shape.indent,
+            spacing_before: shape.spacing_before, spacing_after: shape.spacing_after,
+        })
+    }
+
+    pub(crate) fn set_cell_paragraph_margins(
+        &mut self, target: CellParagraph, left: i32, right: i32,
+    ) -> Result<bool, EditDocumentError> {
+        if !(0..=999 * 200).contains(&left) || !(0..=999 * 200).contains(&right) {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let shape = self.simple_cell_paragraph_shape(target)?;
+        if (shape.margin_left, shape.margin_right) == (left, right) {
+            return Ok(false);
+        }
+        if !super::paragraph_alignment::raw_shape_can_rebuild(shape) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let mods = ParaShapeMods { margin_left: Some(left), margin_right: Some(right), ..ParaShapeMods::default() };
+        let properties = format!(r#"{{"marginLeft":{left},"marginRight":{right}}}"#);
+        self.apply_simple_cell_paragraph_shape(target, &mods, &properties)
+    }
+
+    fn apply_simple_cell_paragraph_shape(
+        &mut self, target: CellParagraph, mods: &ParaShapeMods, properties: &str,
+    ) -> Result<bool, EditDocumentError> {
         let page = simple_grid_page(&self.core, target.table, 2, 2)?
             .ok_or(EditDocumentError::UnsupportedContent)?;
         let resolved = resolve_cell_paragraph(&self.core, target)?;
@@ -56,10 +94,8 @@ impl EngineDocument {
         let document = self.core.document();
         let info = &document.doc_info;
         let mut plan = Document { doc_info: info.clone(), ..Document::default() };
-        let (alignment, properties) = super::paragraph_alignment::native_alignment(requested_alignment);
-        let mods = ParaShapeMods { alignment: Some(alignment), ..ParaShapeMods::default() };
         let requested = mods.apply_to(&info.para_shapes[usize::from(paragraph_id)]);
-        let mapped = plan.find_or_create_para_shape(paragraph_id, &mods);
+        let mapped = plan.find_or_create_para_shape(paragraph_id, mods);
         if plan.doc_info.para_shapes.get(usize::from(mapped)) != Some(&requested) {
             return Err(EditDocumentError::UnsupportedContent);
         }

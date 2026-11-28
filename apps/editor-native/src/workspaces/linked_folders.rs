@@ -365,7 +365,7 @@ impl CheckedDirectory {
         Ok(FolderListing { entries, skipped })
     }
 
-    pub(super) fn open_regular_readonly(&self, name: &OsStr) -> Result<(File, fs::Metadata), LinkedFolderError> {
+    pub(crate) fn open_regular_readonly(&self, name: &OsStr) -> Result<(File, fs::Metadata), LinkedFolderError> {
         let file = OpenOptions::new().read(true).share_mode(FILE_SHARE_READ)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(self.path.join(name))?;
         let metadata = file.metadata()?;

@@ -321,7 +321,7 @@ impl ApprovedTableRowBreak {
     pub fn apply(self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, ReplayError> {
         check_approval(&self.0.owner, self.0.version, editor, version)?;
         #[cfg(windows)]
-        crate::macro_recipe::check_bound_source(editor, version).map_err(ReplayError::Recipe)?;
+        let _source = crate::macro_recipe::hold_bound_source(editor, version).map_err(ReplayError::Recipe)?;
         self.0.change.apply(editor, version, self.0.mode)
     }
 
@@ -330,7 +330,7 @@ impl ApprovedTableRowBreak {
     ) -> Result<Result<DocumentVersion, E>, ReplayError> {
         check_approval(&self.0.owner, self.0.version, editor, version)?;
         #[cfg(windows)]
-        crate::macro_recipe::check_bound_source(editor, version).map_err(ReplayError::Recipe)?;
+        let _source = crate::macro_recipe::hold_bound_source(editor, version).map_err(ReplayError::Recipe)?;
         let change = self.0.change;
         let mode = self.0.mode;
         change.check(editor, version, mode)?;
@@ -386,14 +386,14 @@ pub struct ApprovedTableHeadingRepeat(TableHeadingRepeatProposal);
 impl ApprovedTableHeadingRepeat {
     fn check(&self, editor: &Jueony, version: DocumentVersion) -> Result<(), ReplayError> {
         check_approval(&self.0.owner, self.0.version, editor, version)?;
-        #[cfg(windows)]
-        crate::macro_recipe::check_bound_source(editor, version).map_err(ReplayError::Recipe)?;
         let change = &self.0.change;
         change.check_heading_repeat(editor, version, !change.repeat_header)
     }
 
     pub fn apply(self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, ReplayError> {
         self.check(editor, version)?;
+        #[cfg(windows)]
+        let _source = crate::macro_recipe::hold_bound_source(editor, version).map_err(ReplayError::Recipe)?;
         let change = self.0.change;
         editor.set_table_pagination(version, change.target.table, change.heading_repeat_settings())
             .map_err(document_error).map_err(ReplayError::Recipe)
@@ -403,6 +403,8 @@ impl ApprovedTableHeadingRepeat {
         self, editor: &mut Jueony, version: DocumentVersion, publish: impl FnOnce(&DocumentMacro) -> Result<(), E>,
     ) -> Result<Result<DocumentVersion, E>, ReplayError> {
         self.check(editor, version)?;
+        #[cfg(windows)]
+        let _source = crate::macro_recipe::hold_bound_source(editor, version).map_err(ReplayError::Recipe)?;
         let change = self.0.change;
         let (table, settings) = (change.target.table, change.heading_repeat_settings());
         let command = if settings.repeat_header {

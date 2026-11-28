@@ -528,6 +528,15 @@ pub(crate) fn confirm_table_page_break_macro(
     confirm_text_change(owner, title, describe(before), describe(after), &POSITION_AND_ROW_BREAK_CONTROLS)
 }
 
+pub(crate) fn confirm_business_review_bundle(
+    owner: HWND, bundle: &jueony_editor_native::business_review_bundle::BusinessReviewBundle,
+) -> Result<bool, ModelDialogError> {
+    let attachment = bundle.attachment_path().map_or_else(|| "없음".into(), |path| path.display().to_string());
+    let files = format!("본문: {}\n붙임: {attachment}", bundle.document_path().display());
+    let details = format!("초안 검토용 ZIP으로 저장\n검토 메모: {}", bundle.memo());
+    confirm_text_change(owner, "문서 검토 묶음 확인", &files, &details, &POSITION_AND_ROW_BREAK_CONTROLS)
+}
+
 pub(crate) fn confirm_rectangle_macro(
     owner: HWND, before: &str, after: &str, both: bool,
 ) -> Result<bool, ModelDialogError> {

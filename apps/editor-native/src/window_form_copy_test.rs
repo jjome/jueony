@@ -83,7 +83,8 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                 assert_eq!(default.0 as u16, IDNO.0 as u16);
                 if command == IDYES.0 as usize && let Some(inject) = BEFORE_RECORDING_DELETE.take() { inject(); }
             } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 610).is_ok()
-                && { let mut title = [0u16; 64]; let len = windows::Win32::UI::WindowsAndMessaging::GetWindowTextW(popup, &mut title).max(0) as usize; String::from_utf16_lossy(&title[..len]) == "본문 한 줄 입력 기록" }
+                && { let mut title = [0u16; 64]; let len = windows::Win32::UI::WindowsAndMessaging::GetWindowTextW(popup, &mut title).max(0) as usize;
+                    matches!(String::from_utf16_lossy(&title[..len]).as_str(), "본문 한 줄 입력 기록" | "검토 묶음 메모") }
             {
                 DRAFT_VALUES.with_borrow(|value| {
                     if let Some(text) = value {
@@ -222,7 +223,7 @@ pub(super) fn run_macro_steps(window: &Window, steps: VecDeque<(&str, usize)>, o
     });
 }
 
-fn drive_macro_steps<T>(
+pub(super) fn drive_macro_steps<T>(
     window: &Window, steps: VecDeque<(&str, usize)>, output: Option<(PathBuf, bool)>,
     pick_expected: bool, invoke: impl FnOnce() -> T,
 ) -> T {

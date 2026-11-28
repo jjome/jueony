@@ -318,6 +318,7 @@ pub(crate) enum MenuCommand {
     SetZoomPercent = 1860,
     AutoRecoverySettings = 1869,
     InsertCalendarStamp = 1870,
+    ExportReviewBundle = 1871,
     CaptureBodyFormat = 1741,
     ApplyBodyFormat = 1742,
 }
@@ -377,6 +378,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::SectionOneColumn, w!("1단으로 되돌리기")),
         (MenuCommand::SectionColumnsDialog, w!("구역 단 설정...")),
         (MenuCommand::ExportPdf, w!("PDF 내보내기\tCtrl+Shift+E")),
+        (MenuCommand::ExportReviewBundle, w!("문서 검토 묶음 저장...")),
         (MenuCommand::PrintPreview, w!("인쇄 미리보기")),
         (MenuCommand::Print, w!("인쇄\tCtrl+P")),
         (MenuCommand::PrintOrdered, w!("쪽 순서 지정 인쇄")),

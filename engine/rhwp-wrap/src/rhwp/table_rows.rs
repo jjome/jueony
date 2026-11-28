@@ -792,13 +792,14 @@ impl EngineDocument {
         &mut self, address: TableAddress, row: u16,
     ) -> Result<AppliedTableRowInsertion, TableStructureError> {
         let table = body_table(&self.core, address).ok_or(TableStructureError::TableNotFound)?;
+        let headings = self.table_pagination(address)?.header_rows;
+        if headings < 2 || row != headings - 1 { return Err(TableStructureError::UnsupportedContent); }
         let merged_last = row == 1 && self.core.page_count() == 1 && (table.row_count, table.col_count) == (4, 2)
-            && self.table_pagination(address).is_ok_and(|options| options.header_rows == 2)
             && supports_single_merged_title(table, row);
-        if row != 1 || !(self.is_repeated_first_body_row(address, 2, table) || merged_last) {
+        if !(self.is_repeated_first_body_row(address, headings, table) || merged_last) {
             return Err(TableStructureError::UnsupportedContent);
         }
-        self.insert_repeated_title_row(address, row, 2, merged_last)
+        self.insert_repeated_title_row(address, row, headings, merged_last)
     }
 
     fn insert_repeated_title_row(

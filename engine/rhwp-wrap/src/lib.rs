@@ -2664,6 +2664,14 @@ impl Document {
         self.inner.set_cell_alignment(target, alignment)
     }
 
+    pub fn cell_paragraph_geometry(&self, target: CellParagraph) -> Result<ParagraphGeometry, EditDocumentError> {
+        self.inner.cell_paragraph_geometry(target)
+    }
+
+    pub fn set_cell_paragraph_margins(&mut self, target: CellParagraph, left: i32, right: i32) -> Result<bool, EditDocumentError> {
+        self.inner.set_cell_paragraph_margins(target, left, right)
+    }
+
     pub fn cell_centered(&self, target: CellParagraph) -> Result<bool, EditDocumentError> {
         self.inner.cell_centered(target)
     }

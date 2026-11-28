@@ -1621,6 +1621,17 @@ impl Host {
         self.editing.cell_alignment(self.current_document(version)?, cell)
     }
 
+    pub(crate) fn cell_paragraph_geometry(&self, version: DocumentVersion, cell: CellParagraph) -> Result<ParagraphGeometry, DocumentError> {
+        self.editing.cell_paragraph_geometry(self.current_document(version)?, cell)
+    }
+
+    pub(crate) fn set_cell_paragraph_margins(
+        &mut self, version: DocumentVersion, cell: CellParagraph, left: i32, right: i32,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_cell_paragraph_margins(document, version, cell, left, right)
+    }
+
     pub(crate) fn set_cell_alignment(
         &mut self, version: DocumentVersion, cell: CellParagraph, alignment: ParagraphAlignment,
     ) -> Result<DocumentVersion, DocumentError> {

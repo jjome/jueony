@@ -595,18 +595,14 @@ impl ModelJob {
         Ok(job)
     }
 
-    pub(crate) fn spawn_openai_body_draft(
+    pub(crate) fn spawn_body_draft_with(
         generation: BodyDraftContext,
-        selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
+        selection: ModelSelection, prompt: String, consent: NetworkConsent,
+        complete: impl FnOnce(GenerationRequest<'_>, &Cancellation, Duration) -> Result<String, ModelFailure> + Send + 'static,
     ) -> io::Result<Self> {
-        #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
-        let provider = OpenAiResponses::loopback(crate::window::take_openai_edit_test_port()
-            .ok_or_else(|| io::Error::other("missing A001 loopback port"))?);
-        #[cfg(not(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests")))]
-        let provider = OpenAiResponses::new();
         Self::start(move |cancellation| {
             let request = Self::approved_request(&selection, &prompt, &consent)?;
-            provider.generate_body_draft(request, &key, cancellation, REQUEST_TIMEOUT)
+            complete(request, cancellation, REQUEST_TIMEOUT)
                 .map(|text| ModelOutput::OpenAiBodyDraft(generation, text))
         })
     }

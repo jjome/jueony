@@ -1408,6 +1408,17 @@ impl DocumentEngine for RhwpWrap {
         document.set_cell_alignment(engine_cell(cell), engine_paragraph_alignment(alignment)).map_err(edit_error)
     }
 
+    fn cell_paragraph_geometry(&self, document: &Document, cell: CellParagraph) -> Result<ParagraphGeometry, DocumentError> {
+        document.cell_paragraph_geometry(engine_cell(cell)).map(|geometry| ParagraphGeometry {
+            margin_left: geometry.margin_left, margin_right: geometry.margin_right, indent: geometry.indent,
+            spacing_before: geometry.spacing_before, spacing_after: geometry.spacing_after,
+        }).map_err(edit_error)
+    }
+
+    fn set_cell_paragraph_margins(&self, document: &mut Document, cell: CellParagraph, left: i32, right: i32) -> Result<bool, DocumentError> {
+        document.set_cell_paragraph_margins(engine_cell(cell), left, right).map_err(edit_error)
+    }
+
     fn table_cell_padding(&self, document: &Document, cell: CellParagraph) -> Result<crate::CellPadding, DocumentError> {
         document.table_cell_padding(engine_table(cell.table), (cell.row, cell.column))
             .map(|padding| crate::CellPadding {

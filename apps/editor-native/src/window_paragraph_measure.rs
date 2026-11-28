@@ -44,32 +44,63 @@ impl WindowState {
     }
 
     fn apply_paragraph_measure(&self, hwnd: HWND, measure: ParagraphMeasure) {
+        let (left, right, indent) = match measure {
+            ParagraphMeasure::Left(delta) => (delta, 0, 0),
+            ParagraphMeasure::Right(delta) => (0, delta, 0),
+            ParagraphMeasure::Both(delta) => (delta, delta, 0),
+            ParagraphMeasure::FirstLine(delta) => (0, 0, delta),
+        };
+        if indent == 0 && self.cell_has_focus() {
+            self.apply_cell_margin_shortcut(hwnd, left, right);
+            return;
+        }
         self.run_body_format_shortcut(hwnd, |preview| {
-            let (left, right, indent) = match measure {
-                ParagraphMeasure::Left(delta) => (delta, 0, 0),
-                ParagraphMeasure::Right(delta) => (0, delta, 0),
-                ParagraphMeasure::Both(delta) => (delta, delta, 0),
-                ParagraphMeasure::FirstLine(delta) => (0, 0, delta),
-            };
             preview.adjust_body_paragraph_measure(left, right, indent);
         });
     }
 
-    pub(super) fn run_body_format_shortcut(&self, hwnd: HWND, edit: impl FnOnce(&mut super::Preview)) {
-        if self.file_prompt.get() || self.tsf_is_composing() || self.text_drag.get().is_some()
-            || !self.find_dialog.try_borrow().is_ok_and(|dialog| dialog.as_ref().and_then(FindDialog::window).is_none())
+    fn apply_cell_margin_shortcut(&self, hwnd: HWND, left: i32, right: i32) {
+        use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
+        if !self.format_shortcut_available() || unsafe { GetFocus() } != hwnd
+            || !self.active_document_allows_cell_edit()
         {
             return;
         }
+        let Some(target) = self.preview.try_borrow().ok().and_then(|preview| preview.editable_cell_margin_target()) else { return };
+        let tab = self.active_document_tab();
+        if !self.drain_tsf(hwnd, false) || self.active_document_tab() != tab
+            || !self.format_shortcut_available() || !self.format_shortcut_tsf_ready()
+            || unsafe { GetFocus() } != hwnd || !self.active_document_allows_cell_edit()
+        {
+            return;
+        }
+        let Ok(mut preview) = self.preview.try_borrow_mut() else { return };
+        match preview.adjust_cell_paragraph_margins(target, left, right) {
+            Ok(true) => self.sync_active_tsf(&mut preview),
+            Ok(false) => preview.show_notice("현재 셀 문단의 위치가 조절 한계에 있습니다."),
+            Err(_) => preview.show_notice("선택한 셀 문단의 여백을 바꿀 수 없습니다."),
+        }
+        invalidate(hwnd);
+    }
+
+    fn format_shortcut_available(&self) -> bool {
+        !self.file_prompt.get() && !self.tsf_is_composing() && self.text_drag.get().is_none()
+            && self.find_dialog.try_borrow().is_ok_and(|dialog| dialog.as_ref().and_then(FindDialog::window).is_none())
+    }
+
+    fn format_shortcut_tsf_ready(&self) -> bool {
+        self.tsf.try_borrow().is_ok_and(|tsf| tsf.as_ref().is_none_or(|session| {
+            !session.lock_is_active() && session.document_change_ready()
+        }))
+    }
+
+    pub(super) fn run_body_format_shortcut(&self, hwnd: HWND, edit: impl FnOnce(&mut super::Preview)) {
+        if !self.format_shortcut_available() { return; }
         let Ok(preview) = self.preview.try_borrow() else { return };
         let target = preview.body_formatting_target();
         let tab = self.active_document_tab();
         drop(preview);
-        if !self.drain_tsf(hwnd, false) || self.active_document_tab() != tab
-            || !self.tsf.try_borrow().is_ok_and(|tsf| tsf.as_ref().is_none_or(|session| {
-                !session.lock_is_active() && session.document_change_ready()
-            }))
-        {
+        if !self.drain_tsf(hwnd, false) || self.active_document_tab() != tab || !self.format_shortcut_tsf_ready() {
             return;
         }
         let Ok(mut preview) = self.preview.try_borrow_mut() else { return };

@@ -43,6 +43,7 @@ thread_local! {
     pub(crate) static DOCUMENT_OPEN_STAGE: Cell<&'static str> = const { Cell::new("idle") };
     pub(crate) static DOCUMENT_OPEN_REQUEST: Cell<Option<PathBuf>> = const { Cell::new(None) };
     pub(crate) static FORM_SAVE_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
+    pub(crate) static REVIEW_ATTACHMENT_REQUEST: Cell<Option<PathBuf>> = const { Cell::new(None) };
     pub(crate) static WORK_IMPORT_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
     pub(crate) static DOCX_SOURCE_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
     pub(crate) static PDF_SOURCE_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
@@ -95,6 +96,11 @@ pub(super) fn drive_view_backup(dialog: &IFileDialog, owner: HWND, path: &Path, 
 #[cfg(feature = "native-isolated-desktop-tests")]
 pub(super) fn drive_form_save(dialog: &IFileDialog, owner: HWND, path: &Path, cancel: bool) -> Option<PathBuf> {
     drive_save(dialog, owner, path, cancel, selected_path)
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+pub(super) fn drive_filesystem_picker(dialog: &IFileDialog, owner: HWND, path: &Path, cancel: bool) -> Option<PathBuf> {
+    drive_save(dialog, owner, path, cancel, selected_filesystem_path)
 }
 
 #[cfg(feature = "native-isolated-desktop-tests")]

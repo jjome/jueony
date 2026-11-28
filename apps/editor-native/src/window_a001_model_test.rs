@@ -111,6 +111,8 @@ fn a001_openai_menu_sends_only_approved_prompt_and_opens_an_approved_new_tab() {
                     with_review_driver(owner, provider, Some(model), None, None, launch);
                     let payload: Value = serde_json::from_slice(&observed.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
                     assert_eq!(payload["input"], "합성 질문");
+                    assert_eq!(payload["instructions"],
+                        "Return only one short plain-text body paragraph, at most 1024 characters. No headings, markup, or line breaks.");
                     assert_eq!(payload["model"], model);
                     assert_eq!(payload["store"], false);
                     assert!(payload.get("tools").is_none());

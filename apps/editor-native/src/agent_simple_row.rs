@@ -62,7 +62,8 @@ impl SimpleRowReview {
         let heading_rows = if insertion.is_title() {
             editor.table_pagination(version, cell.table).map_err(document_error)?.header_rows
         } else { 0 };
-        let insertion = if insertion == RowInsertion::AfterLastRepeatedTitleRow && heading_rows == 2 && cell.row == 1 {
+        let selected_last_title = heading_rows >= 2 && cell.row == heading_rows - 1;
+        let insertion = if insertion == RowInsertion::AfterLastRepeatedTitleRow && selected_last_title {
             RowInsertion::BeforeLastRepeatedTitleRow
         } else { insertion };
         let row = match insertion {
@@ -77,7 +78,7 @@ impl SimpleRowReview {
             RowInsertion::BeforeLastRepeatedTitleRow | RowInsertion::AfterLastRepeatedTitleRow => {
                 let options = editor.table_pagination(version, cell.table).map_err(document_error)?;
                 let matches_boundary = match insertion {
-                    RowInsertion::BeforeLastRepeatedTitleRow => heading_rows == 2 && cell.row == 1,
+                    RowInsertion::BeforeLastRepeatedTitleRow => selected_last_title,
                     _ => heading_rows > 0 && cell.row == heading_rows,
                 };
                 if page != 0 || cell.paragraph != 0 || !options.repeat_header

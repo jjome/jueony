@@ -36,3 +36,25 @@ N007 전체 상태는 **부분 완료**다. 아래의 좁은 네이티브 승인
 정규 259에서 `n007_two_page_native_last_title_delete_hwp_trial`과 `n007_two_page_native_last_title_delete_hwpx_trial`을 실제 1건씩 실행했고 두 종료 코드는 0이었다. 같은 두 쪽 합성 표에서 마지막 빈 제목행을 폐기 문서에서 삭제했다. 생존 셀의 모델, 높이, 반복 제목과 본문 순서·소유를 대조했고, 두 쪽을 유지한 채 같은 형식으로 재열었을 때 렌더 트리가 일치했다. 편집 전후 엔진 체크포인트의 원복과 재적용도 통과했다. 실제 메뉴 승인·편집기의 Undo와 제품 두 쪽 지원을 후속 범위로 둔다. 빈 제목의 두 셀이 각 쪽에 투영됐으며 제목의 화면 문구 자체로 판정할 수 없는 모델 항목으로 다뤘다.
 
 시험 소스 `dd7bd871caaf3ce7a81c9c0b9564369e52c74f3c`, 봉인 EXE SHA-256 `0c3c29655fd5a754a79ddfa5572564d3f7b268c1ced3b1bda815772c46bde3b0`, 원시 `build/nr26/preserved-batch123-n007`. `actual/results.json` SHA-256 `c238d104ecb6a577de43f2697d55fe53782f5daf9ff1d16aa41b589c42a5851a`. 123차 실제 10건의 최종 영수증 SHA-256은 `a82280adb1d65af5934c4bace32973298db7d6360101e5d63f9f5545b029ed91`이다.
+
+## 125차 실제 메뉴의 두 쪽 빈 제목행 삭제
+
+1849가 첫 구역의 분할·겹침 없는 직속 2열 표 두 조각에서 두 번째 반복 제목행을 삭제할 수 있다. 대상은 첫 쪽의 빈 마지막 제목행이다. 두 쪽에서 같은 표의 셀 소유와 반복 제목을 확인한 뒤 생존 셀·행 높이·쪽 수, 저장·재열기 결과를 대조한다. 내용 있는 제목행, 첫 본문행, 후속 쪽의 본문 또는 다른 표 상태는 승인 전에 거절한다.
+
+| 정규 259 Windows 표적 | 결과 |
+| --- | --- |
+| `n007_two_page_last_empty_title_seals_and_restores_both_formats` | 양형식 저장·재열기, 모델 및 렌더 비교, Undo와 Redo 통과. HWP와 HWPX의 빈 제목·내용 있는 제목 시료 네 개를 생성했다. |
+| `n007_two_page_last_title_wrong_scope_preserves_both_fragments` | 범위 밖 요청 뒤 두 조각과 저장 바이트 보존을 확인했다. |
+| `n007_two_page_last_title_approval_seals_and_undoes_in_both_formats` | 양형식 승인 적용과 단일 원복을 통과했다. |
+| `native_openai_n007_delete_two_page_title_binary`와 `_xml` | 각 형식에서 실제 창에서 셀 클릭으로 대상을 정하고, 합성 루프백과 메뉴 승인 취소·적용, 원본 보존, 재열기와 단일 Undo·Redo를 실행했다. |
+
+지정 5건이 모두 종료 0이었다. 동일 래퍼 실행 파일의 `table_pagination` 전체 실행도 8건 통과, 진단 전용 2건 제외였다. 두 실제 창 시험에는 같은 네 시료를 사용했으며 지문이 실행 전후 일치했다. 이번 변경은 두 쪽의 이 편집 범위를 제품에 연결했다. 복합 격자·다른 쪽 수·병합·삽입의 일반화와 독립 한글 비교는 남아 있다.
+
+| 확인 파일 | SHA-256 |
+| --- | --- |
+| 래퍼 봉인 EXE | `badaf44045118e6e347c7f084d408f40018470891e345d7f1c713c9e857f6796` |
+| 래퍼 `actual/results.json` | `cd6c84a46f4b2ae1c8517f1cebb04d792035b974536da46f341ac22ff4adc27b` |
+| 편집기 봉인 EXE | `94fe33ea9854f525a2cfc16a3e022ebc5593bda57149c28c35f5ae6a970b3dce` |
+| 편집기 `actual/results.json` | `1575f163459a895fba10134995f24d465cd5995ca086690648854b10538355bc` |
+
+기준 `5630d6fe848bf1d14e7100a7f36bf9d8d5cc47d3`에 `9435e97f1559cf5c92152e45e94acac00064dd89`, `dd26efbdb8c10a6ef686c13c578db70f83472f5d` 변경을 검증했다. 적용한 원본 다섯 개를 검증 트리와 줄바꿈 정규화 후 모두 대조했다. 원시 결과는 격리 작업 트리 `build/nr26/batch125-runtime/n007`에 있다.

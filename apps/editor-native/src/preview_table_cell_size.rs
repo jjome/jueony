@@ -800,6 +800,11 @@ impl Preview {
         Some(self.capture_table_cell_target(page, cell, location))
     }
 
+    #[cfg(all(test, feature = "model-loopback-tests"))]
+    pub(crate) fn test_single_table_cell_owner(&self) -> Option<(u32, CellParagraph)> {
+        self.single_table_cell_target().map(|target| (target.page, target.cell))
+    }
+
     fn capture_table_cell_target(&self, page: u32, cell: CellParagraph, location: CellViewLocation) -> TableCellTarget {
         TableCellTarget {
             editor: self.editor.review_identity(),

@@ -165,7 +165,7 @@ fn move_table_near_page_end(document: &mut Document) {
 }
 
 #[test]
-fn n007_two_page_last_empty_title_rejects_without_changing_either_fragment() {
+fn n007_two_page_last_title_wrong_scope_preserves_both_fragments() {
     let (source, heading) = two_page_empty_title_fixture();
     for format in FORMATS {
         let original = source.encode(format).unwrap();
@@ -184,7 +184,11 @@ fn n007_two_page_last_empty_title_rejects_without_changing_either_fragment() {
             assert!(page.text.iter().any(|run| run.text == body), "{format:?} page {}", page.index);
             assert!(page.merged_cells.is_empty());
         }
-        assert_eq!(opened.delete_empty_last_title_row(table, 1), Err(rhwp_wrap::EditDocumentError::UnsupportedContent));
+        assert_eq!(opened.delete_empty_last_title_row(table, 2), Err(rhwp_wrap::EditDocumentError::UnsupportedContent));
+        let wrong_section = TableAddress { anchor: BodyParagraph { section: 1, ..table.anchor }, ..table };
+        let wrong_control = TableAddress { control: table.control + 1, ..table };
+        assert!(opened.delete_empty_last_title_row(wrong_section, 1).is_err());
+        assert!(opened.delete_empty_last_title_row(wrong_control, 1).is_err());
         assert_eq!(opened.table_pagination(table), Ok(heading));
         assert_eq!(opened.layout(PageRange(0..2)).unwrap(), before);
         assert_eq!(opened.encode(format).unwrap(), before_bytes);
@@ -192,15 +196,70 @@ fn n007_two_page_last_empty_title_rejects_without_changing_either_fragment() {
     }
 }
 
+#[test]
+fn n007_two_page_last_empty_title_seals_and_restores_both_formats() {
+    let (source, heading) = two_page_empty_title_fixture();
+    let fixture_directory = std::env::var_os("JUEONY_N007_TWO_PAGE_FIXTURES").map(std::path::PathBuf::from);
+    if let Some(directory) = &fixture_directory {
+        assert!(directory.is_absolute(), "use an absolute disposable fixture directory");
+        assert!(std::fs::read_dir(directory).unwrap().next().is_none(), "fixture directory must be empty");
+    }
+    for format in FORMATS {
+        let bytes = source.encode(format).unwrap();
+        if let Some(directory) = &fixture_directory {
+            use std::io::Write;
+            let ext = match format { DocumentFormat::Hwp => "hwp", DocumentFormat::Hwpx => "hwpx" };
+            let (occupied, _) = two_page_title_fixture(false);
+            let occupied_bytes = occupied.encode(format).unwrap();
+            for (name, data) in [("blank", &bytes), ("occupied", &occupied_bytes)] {
+                std::fs::OpenOptions::new().write(true).create_new(true)
+                    .open(directory.join(format!("{name}.{ext}"))).unwrap().write_all(data).unwrap();
+            }
+        }
+        let mut document = open_document(&bytes).unwrap();
+        let pages = document.project_table_cells(PageRange(0..2)).unwrap();
+        let table = two_page_fixture_owner(&document, &pages, heading);
+        let original = document.encode(format).unwrap();
+        let before = document.layout(PageRange(0..2)).unwrap();
+        let undo = document.checkpoint().unwrap();
+        assert_eq!(document.delete_empty_last_title_row(table, 1), Ok((11, 2)), "{format:?}");
+        let edited = document.encode(format).unwrap();
+        let after = document.layout(PageRange(0..2)).unwrap();
+        let redo = document.checkpoint().unwrap();
+        let saved = open_document(&edited).unwrap();
+        assert_eq!(saved.layout(PageRange(0..2)).unwrap(), after);
+        assert_eq!(after.total_pages, 2);
+        assert_eq!(saved.table_pagination(table), Ok(TablePagination { header_rows: 1, ..heading }));
+        for (row, value) in [(0, "첫제목"), (1, "처음데이터"), (10, "마지막데이터")] {
+            assert_eq!(saved.cell_paragraph_text(CellParagraph {
+                table, row, column: 0, paragraph: 0,
+            }), Ok(value));
+        }
+        document.restore_checkpoint(&undo).unwrap();
+        assert_eq!(document.encode(format).unwrap(), original);
+        assert_eq!(document.layout(PageRange(0..2)).unwrap(), before);
+        document.restore_checkpoint(&redo).unwrap();
+        assert_eq!(document.encode(format).unwrap(), edited);
+        assert_eq!(document.layout(PageRange(0..2)).unwrap(), after);
+        assert_eq!(source.encode(format).unwrap(), bytes);
+    }
+}
+
 fn two_page_empty_title_fixture() -> (Document, TablePagination) {
+    two_page_title_fixture(true)
+}
+
+fn two_page_title_fixture(blank: bool) -> (Document, TablePagination) {
     let (mut source, table) = sample();
     let heading = TablePagination { page_break: TablePageBreak::Row, header_rows: 2, repeat_header: true };
     source.set_table_pagination(table, TablePagination { page_break: TablePageBreak::Cell, ..heading }).unwrap();
     source.set_table_page_break(table, TablePageBreak::Row).unwrap();
-    source.replace_cell_text(CellTextRange {
-        paragraph: CellParagraph { table, row: 1, column: 0, paragraph: 0 },
-        bytes: 0.."둘째제목".len(),
-    }, "").unwrap();
+    if blank {
+        source.replace_cell_text(CellTextRange {
+            paragraph: CellParagraph { table, row: 1, column: 0, paragraph: 0 },
+            bytes: 0.."둘째제목".len(),
+        }, "").unwrap();
+    }
     move_table_near_page_end(&mut source);
     (source, heading)
 }

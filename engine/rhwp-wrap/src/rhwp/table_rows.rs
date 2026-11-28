@@ -189,8 +189,9 @@ impl EngineDocument {
         let document = self.core.document();
         let table = body_table(&self.core, address).ok_or(InvalidRange)?;
         let headings = self.table_pagination(address).map_err(|_| UnsupportedContent)?.header_rows;
+        let two_pages = self.core.page_count() == 2 && headings == 2 && table.col_count == 2;
         if headings < 2 || headings >= table.row_count || index != headings - 1
-            || self.core.page_count() != 1 || document.sections.len() != 1
+            || (!two_pages && self.core.page_count() != 1) || document.sections.len() != 1
             || !simple_table_anchor(&self.core, address) || !supports_repeated_flat_grid(table)
             || table.cells.iter().any(|cell| cell.editable_in_form() || cell.is_header != (cell.row < headings))
         {
@@ -213,7 +214,11 @@ impl EngineDocument {
         let removed_height = u64::from(heights[usize::from(index)]) * outer_height / raw_height;
         let new_height = u32::try_from(outer_height - removed_height).map_err(|_| UnsupportedContent)?;
         let rows = table.row_count - 1;
-        let before = flat_title_bands(&self.core, address, table.row_count, columns)?;
+        let (before, two_page_before) = if two_pages {
+            (None, Some(two_page_title_cells(&self.core, address, table.row_count, headings)?))
+        } else {
+            (Some(flat_title_bands(&self.core, address, table.row_count, columns)?), None)
+        };
         let mut expected = table.clone();
         expected.delete_row(index).map_err(|_| EditFailed)?;
         if expected.row_count != rows || expected.col_count != columns || expected.common.height != new_height
@@ -235,11 +240,24 @@ impl EngineDocument {
             let anchor = address.anchor;
             core.delete_table_row_native(anchor.section, anchor.paragraph, address.control, index)
                 .map_err(|_| EditFailed)?;
+            if let Some(previous) = &two_page_before {
+                let after = two_page_title_cells(core, address, rows, headings - 1)?;
+                for (row, band) in after.iter().enumerate() {
+                    let old = &previous[row + usize::from(row >= usize::from(index))];
+                    for column in 0..2 {
+                        if (band[column].width - old[column].width).abs() >= 0.02
+                            || (band[column].height - old[column].height).abs() >= 0.02 {
+                            return Err(UnsupportedContent);
+                        }
+                    }
+                }
+                return verify_two_page_title_reopen(core, address, format, rows, headings - 1);
+            }
             if core.page_count() != 1 {
                 return Err(UnsupportedContent);
             }
             let after = flat_title_bands(core, address, rows, columns)?;
-            verify_removed_title_bands(&before, &after, first..through)?;
+            verify_removed_title_bands(before.as_ref().ok_or(EditFailed)?, &after, first..through)?;
             match format {
                 crate::DocumentFormat::Hwp => {
                     let saved = reopen_hwp_table_geometry(core, address, None)?;
@@ -865,6 +883,128 @@ impl EngineDocument {
             && self.table_pagination(address).is_ok_and(|options| options.header_rows == index)
             && supports_repeated_flat_grid(table)
     }
+}
+
+fn two_page_title_cells(
+    core: &DocumentCore, address: TableAddress, rows: u16, headings: u16,
+) -> Result<Vec<[Rect; 2]>, EditDocumentError> {
+    use EditDocumentError::UnsupportedContent;
+    use serde_json::json;
+
+    fn tables<'a>(node: &'a RenderNode, found: &mut Vec<&'a RenderNode>) {
+        if matches!(node.node_type, RenderNodeType::Table(_)) { found.push(node); }
+        for child in &node.children { tables(child, found); }
+    }
+    let [section] = core.document().sections.as_slice() else { return Err(UnsupportedContent) };
+    if address.anchor.section != 0 || core.page_count() != 2 || rows > 128
+        || section.paragraphs.iter().flat_map(|p| &p.controls).filter(|c| matches!(c, Control::Table(_))).count() != 1
+    {
+        return Err(UnsupportedContent);
+    }
+    let mut source = vec![[None; 2]; usize::from(rows)];
+    let mut boundary = 0;
+    for page in 0..2 {
+        let dump = core.dump_page_items_json(Some(page));
+        let [layout] = dump.as_array().ok_or(UnsupportedContent)?.as_slice() else { return Err(UnsupportedContent) };
+        if layout["section"] != 0 || layout["pageIndex"] != page { return Err(UnsupportedContent); }
+        let items = layout["columns"].as_array().ok_or(UnsupportedContent)?.iter()
+            .filter_map(|column| column["items"].as_array()).flatten();
+        let mut partial = items.filter(|item| item["kind"] == "partialTable");
+        let item = partial.next().ok_or(UnsupportedContent)?;
+        let start = item["startRow"].as_u64().and_then(|n| u16::try_from(n).ok()).ok_or(UnsupportedContent)?;
+        let end = item["endRow"].as_u64().and_then(|n| u16::try_from(n).ok()).ok_or(UnsupportedContent)?;
+        if partial.next().is_some() || item["paraIndex"] != json!(address.anchor.paragraph)
+            || item["controlIndex"] != json!(address.control) || item["isEndnote"] != false
+            || item["isContinuation"] != (page == 1)
+            || !item["startCut"].as_array().is_some_and(Vec::is_empty)
+            || !item["endCut"].as_array().is_some_and(Vec::is_empty)
+            || start != boundary || start >= end || end > rows || (page == 0 && end <= headings)
+        {
+            return Err(UnsupportedContent);
+        }
+        boundary = end;
+        let tree = core.build_page_render_tree(page).map_err(|_| UnsupportedContent)?;
+        let mut found = Vec::new();
+        tables(&tree.root, &mut found);
+        let [node] = found.as_slice() else { return Err(UnsupportedContent) };
+        let RenderNodeType::Table(owner) = &node.node_type else { return Err(UnsupportedContent) };
+        if (owner.section_index, owner.para_index, owner.control_index) != (Some(0), Some(address.anchor.paragraph), Some(address.control))
+            || owner.cell_context.is_some() { return Err(UnsupportedContent); }
+        let mut seen = std::collections::BTreeSet::new();
+        let mut placed: Vec<Rect> = Vec::new();
+        for child in &node.children {
+            let RenderNodeType::TableCell(cell) = &child.node_type else { continue };
+            let repeated = page == 1 && cell.row < headings;
+            let rect = page_rect(child.bbox);
+            if cell.row >= rows || cell.col >= 2 || cell.row_span != 1 || cell.col_span != 1
+                || cell.page_fragment || cell.model_cell_index != Some(u32::from(cell.row) * 2 + u32::from(cell.col))
+                || !seen.insert((cell.row, cell.col)) || (!repeated && !(start..end).contains(&cell.row))
+                || ![rect.x, rect.y, rect.width, rect.height].into_iter().all(f64::is_finite)
+                || rect.width <= 0.0 || rect.height <= 0.0
+                || placed.iter().any(|old| {
+                    rect.x.max(old.x) + 0.01 < (rect.x + rect.width).min(old.x + old.width)
+                        && rect.y.max(old.y) + 0.01 < (rect.y + rect.height).min(old.y + old.height)
+                })
+            {
+                return Err(UnsupportedContent);
+            }
+            placed.push(rect);
+            if !repeated { source[usize::from(cell.row)][usize::from(cell.col)] = Some(rect); }
+        }
+        // The continuation starts in the body. Only the canonical heading rows
+        // may be drawn before that start, including the blank heading cells.
+        if !((start..end).chain(0..if page == 1 { headings } else { 0 }))
+            .all(|row| (0..2).all(|column| seen.contains(&(row, column)))) {
+            return Err(UnsupportedContent);
+        }
+    }
+    if boundary != rows { return Err(UnsupportedContent); }
+    source.into_iter().map(|[left, right]| Ok([left.ok_or(UnsupportedContent)?, right.ok_or(UnsupportedContent)?])).collect()
+}
+
+fn verify_two_page_title_reopen(
+    core: &DocumentCore, address: TableAddress, format: crate::DocumentFormat, rows: u16, headings: u16,
+) -> Result<(), EditDocumentError> {
+    use EditDocumentError::EditFailed;
+    let reopened = match format {
+        crate::DocumentFormat::Hwp => reopen_hwp_table_geometry(core, address, None)?,
+        crate::DocumentFormat::Hwpx => {
+            let output = core.export_hwpx_native_with_report().map_err(|_| EditFailed)?;
+            if !output.content_loss().is_empty() { return Err(EditFailed); }
+            EngineDocument::open(&output.into_bytes()).map_err(|_| EditFailed)?
+        }
+    };
+    let live = body_table(core, address).ok_or(EditFailed)?;
+    let saved = body_table(&reopened.core, address).ok_or(EditFailed)?;
+    if (saved.row_count, saved.col_count, saved.common.height, saved.common.width)
+        != (rows, 2, live.common.height, live.common.width)
+        || saved.get_raw_row_heights() != live.get_raw_row_heights()
+        || (format == crate::DocumentFormat::Hwpx && table_metadata(live) != table_metadata(saved))
+        || !saved.repeat_header || saved.cells.iter().any(|cell| cell.is_header != (cell.row < headings))
+        || document_resource_state(core.document()) != document_resource_state(reopened.core.document())
+    {
+        return Err(EditFailed);
+    }
+    if live.cells.len() != saved.cells.len() { return Err(EditFailed); }
+    for (before, after) in live.cells.iter().zip(&saved.cells) {
+        let mut expected = before.clone();
+        if format == crate::DocumentFormat::Hwpx {
+            for (old, new) in expected.paragraphs.iter_mut().zip(&after.paragraphs) {
+                // Same moved-paragraph XML ID allowance as the one-page readback.
+                if old.raw_header_extra.len() == 10 && new.raw_header_extra.len() == 10 {
+                    old.raw_header_extra[6..].copy_from_slice(&new.raw_header_extra[6..]);
+                }
+            }
+        }
+        if record_digest(&expected) != record_digest(after) { return Err(EditFailed); }
+    }
+    two_page_title_cells(&reopened.core, address, rows, headings)?;
+    for page in 0..2 {
+        let left = core.build_page_render_tree(page).map_err(|_| EditFailed)?;
+        let right = reopened.core.build_page_render_tree(page).map_err(|_| EditFailed)?;
+        if record_digest(&left.root) != record_digest(&right.root) { return Err(EditFailed); }
+    }
+    Ok(())
 }
 
 fn flat_title_bands(core: &DocumentCore, address: TableAddress, rows: u16, columns: u16) -> Result<(Rect, Vec<Rect>), EditDocumentError> {

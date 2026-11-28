@@ -28,3 +28,9 @@
 공용 하니스는 데스크톱 닫기 결과를 먼저 단언하므로 내부 검수 결과를 확정할 수 없다. 닫기 검사를 유지한 채 방향, Win32 오류, 남은 스레드와 앞선 시험 단언을 기록하는 다음 실행을 준비했다.
 
 봉인 EXE SHA-256 `9a1abd3f58eaead4e97ce072239cf882228bc0f3b95418a68817333e940f5cb2`, 원시 `build/nr26/preserved-batch149-n038/actual/results.json` SHA-256 `e97cc190d214ea631b5c8ae294a7934375f281636fc24984fe9e5a92eb885328`, 재실행 `build/nr26/n038-b149-fresh/during-b152/results.json` SHA-256 `f53d2db0cd4d88553b1c9d0b7024f85b36e9d7e47b20ef9b848f9a650c62c63d`.
+
+## 155차 정리 실패 위치 확인
+
+정규 263의 149차 후보에 진단을 추가해 같은 가운데 표적과 좌우 표적을 각각 한 건 실행했다. 가운데는 종료 0이었다. 좌우 표적은 오른쪽 데스크톱의 시험 본문 종료와 작업 스레드 합류를 확인한 뒤 `CloseDesktop`에서 `0x800700AA`를 반환해 종료 101이었다. 진단 시점에 같은 데스크톱 핸들이 연결된 프로세스 스레드 두 개를 확인했고, 두 스레드 모두 시험 호출자와 합류한 작업 스레드와 달랐다. 실패 단언을 유지했으며 좌우 표적은 검증 대기 상태다.
+
+진단 패치 SHA-256 `4d005c4e0809d4a36d2ec94161414e2aec7676ac005bf2998b882d98be79ee32`. 원시 `build/nr26/preserved-batch155-n038/actual/results.json` SHA-256 `4201010a6b412598aefaa6c0c7e4db374ac884bd03b1d5f924ee72ec64ebd265`, 종료 진단 stderr SHA-256 `7567d9df057206fbf4b7111a202bcaec2cf90f2b13d4218117c389a2c240cee8`.

@@ -22,7 +22,7 @@
 | `a021-stock-control/actual/results.json` SHA-256 | `e7955c5574df0283b4e4cd9f553c1209d91ddd431fda978779da312a5cdf9e58` |
 | `a021-harness/actual/results.json` SHA-256 | `bcc93f461233894706557854b8fc0ceb04d561aa8050b960422e86e7340a61c6` |
 | `a021-local-menu/actual/results.json` SHA-256 | `187f8f76a5fc3a0f832157df42dd1749eaf00b0bcf55fb7cc2c94cc8d26726d6` |
-| 정규 260 준비본 | `f7ab0fb35573ac6f`, 매니페스트 SHA-256 `c5e29cf51c6a145652c6c8e4ef7ee8fa79d594d069550c08dcf763018dd06afc` |
-| 정규 writer 패치 SHA-256 | `784285d9146321f8219898693f1ba6593c511ba770a521fef295664c8a9f8bb1` |
+| 정규 260 준비본 | `ed7cf5317d29dd09`, 매니페스트 SHA-256 `409a3f41a9a64bcf56dab29dfeb843feb616a30918ed4a1e5c971890b85fcfb8` |
+| 정규 writer 패치 SHA-256 | `b38284dfeefc7d9c1a73bffdbf6a04389c223e1f65d834859c0795a02f7dd57a` |
 
-정규 259 뒤에 writer 패치 하나를 등록했다. `Build-DocumentEngine.ps1 -PrepareOnly`로 정규 260의 소스 2,118개를 만들고 실행에 사용한 격리 엔진과 바이트 단위로 대조했다. 변경된 엔진 소스 7개와 앱·래퍼 소스 5개도 봉인 Git 트리의 줄바꿈을 정규화해 대조했다. 원시 결과는 격리 작업 트리 `build/nr26/batch125-runtime`에 있다. 이 검증은 A021의 공개 로컬 메뉴와 합성 공급자에 대한 내부 진입 범위다. 실제 공급자 계정과 A021 공급자 메뉴 노출은 별도 범위다.
+정규 259 뒤에 writer 패치 하나를 등록했다. 줄바꿈이 섞인 최초 작업 파일로 한 차례 준비한 뒤, Git이 기록한 LF 패치로 `Build-DocumentEngine.ps1 -PrepareOnly`를 다시 실행했다. 이 정규 260 소스 2,118개는 실행에 사용한 격리 엔진과 바이트 단위로 일치했다. 변경된 엔진 소스 7개와 앱·래퍼 소스 5개도 봉인 Git 트리의 줄바꿈을 정규화해 대조했다. 원시 결과는 격리 작업 트리 `build/nr26/batch125-runtime`에 있다. 이 검증은 A021의 공개 로컬 메뉴와 합성 공급자에 대한 내부 진입 범위다. 실제 공급자 계정과 A021 공급자 메뉴 노출은 별도 범위다.

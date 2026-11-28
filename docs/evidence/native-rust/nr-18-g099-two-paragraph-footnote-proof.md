@@ -101,3 +101,5 @@
 같은 길이의 바뀐 원문, 숨김·잘림·범위 오류, 잘못된 소유자·번호, 여러 각주와 여러 쪽, 길이 초과·다섯 문단을 거절했다. 새 HWP·HWPX 조회 두 건과 기존 두 문단·세 문단 및 음성 대조 다섯 건이 각각 실제 1건, 종료 0이었다. 적용한 래퍼 세 파일을 검증 소스와 대조했다. 실제 메뉴와 네 문단 선택 복원은 후속이다.
 
 정규 263 `1963b6163b2aa344`, 봉인 EXE SHA-256 `f20f8f7b9c4dc34a1cfe685a654317fdcae42e3cf688ec63c08d8b0332a98a8e`. 원시 `build/nr26/g099-four-paragraph-root-footnote-263/actual-263/result.json` SHA-256 `535a9dfef04785162a3da5865f64982da0a7dbeed112757d74e05a6eacd68fa7`. 같은 폴더에 HWP·HWPX의 합성 시료 두 개를 봉인했다.
+
+같은 봉인 EXE에서 `rhwp::notes::`의 일반 표적 16건이 모두 통과했고 5건은 지정 제외였다. 첫 일괄 실행에서는 실행 환경이 선택적 시료 출력 변수를 빈 문자열로 넘겨 네 건이 출력 경로 검사에서 실패했다. 자식 환경에서 변수를 제거하고 같은 EXE로 재실행했다. 원시 `build/nr26/g099-four-paragraph-root-footnote-263/all-notes-263-retry`, stdout SHA-256 `ba3b8a5922b71a315aeb60c614a584ba437485ecd73ab1e7ed814abe30ffcd04`.

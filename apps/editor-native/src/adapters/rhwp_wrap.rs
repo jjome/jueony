@@ -547,12 +547,9 @@ fn picture_error(error: rhwp_wrap::PictureError) -> DocumentError {
 
 pub(crate) fn edit_error(error: EditDocumentError) -> DocumentError {
     match error {
-        EditDocumentError::ParagraphNotFound | EditDocumentError::InvalidRange => {
-            DocumentError::InvalidRange
-        }
-        EditDocumentError::UnsupportedContent | EditDocumentError::InvalidTableSize => {
-            DocumentError::Unsupported
-        }
+        EditDocumentError::ParagraphNotFound | EditDocumentError::InvalidRange
+        | EditDocumentError::InvalidTableSize => DocumentError::InvalidRange,
+        EditDocumentError::UnsupportedContent => DocumentError::Unsupported,
         EditDocumentError::EditFailed | EditDocumentError::RecoveryFailed => {
             DocumentError::EngineFailure
         }

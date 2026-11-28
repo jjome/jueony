@@ -8,6 +8,30 @@ const BODY: Paragraph = Paragraph { section: 0, index: 0 };
 #[path = "support/cell_subdivision_fixture.rs"]
 mod row_fixture;
 
+#[test]
+fn r04_invalid_table_dimensions_are_invalid_range_in_both_formats() {
+    use jueony_editor_native::PageLength;
+
+    let at = TextPosition { paragraph: BODY, byte: 0 };
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let mut editor = open();
+        let blank = editor.create_document().unwrap();
+        let bytes = editor.encode_document(blank, format).unwrap();
+        let saved = editor.open_document(&bytes).unwrap();
+        let before = editor.encode_document(saved, format).unwrap();
+        for (rows, columns) in [(0, 1), (1, 0), (1, 257)] {
+            assert_eq!(editor.insert_table(saved, at, rows, columns), Err(DocumentError::InvalidRange), "{format:?}");
+            assert_eq!(editor.insert_table_with_width(saved, at, rows, columns, PageLength(7200)).err(),
+                Some(DocumentError::InvalidRange), "{format:?}");
+        }
+        assert_eq!(editor.encode_document(saved, format).unwrap(), before, "{format:?}");
+        assert_eq!(editor.undo(saved), Err(DocumentError::HistoryUnavailable));
+        let changed = editor.insert_table(saved, at, 1, 1).unwrap();
+        assert_eq!(changed.revision, saved.revision + 1);
+        assert!(editor.undo(changed).is_ok());
+    }
+}
+
 fn first_cell(editor: &Jueony, version: DocumentVersion) -> CellParagraph {
     let tables = editor.tables(version, BODY).unwrap();
     assert_eq!(tables.len(), 1);

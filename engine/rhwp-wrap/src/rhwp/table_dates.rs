@@ -128,9 +128,10 @@ struct Date {
     day: i64,
 }
 
+#[derive(Clone, Copy)]
 enum DateNotation {
     Separated(char),
-    Korean { with_weekday: bool },
+    Korean { month_width: usize, day_width: usize, with_weekday: bool },
 }
 
 impl Date {
@@ -142,7 +143,9 @@ impl Date {
         let (year, month, day, notation) = if let Some(date) = date_text.strip_suffix('일') {
             let (year, rest) = date.split_once("년 ")?;
             let (month, day) = rest.split_once("월 ")?;
-            (year, month, day, DateNotation::Korean { with_weekday: weekday.is_some() })
+            (year, month, day, DateNotation::Korean {
+                month_width: month.len(), day_width: day.len(), with_weekday: weekday.is_some(),
+            })
         } else {
             if weekday.is_some() {
                 return None;
@@ -156,8 +159,9 @@ impl Date {
             let (month, day) = rest.split_once(separator)?;
             (year, month, day, DateNotation::Separated(separator))
         };
-        for (part, length) in [(year, 4), (month, 2), (day, 2)] {
-            if part.len() != length || !part.bytes().all(|byte| byte.is_ascii_digit()) {
+        let minimum = if matches!(notation, DateNotation::Korean { .. }) { 1 } else { 2 };
+        for (part, widths) in [(year, 4..=4), (month, minimum..=2), (day, minimum..=2)] {
+            if !widths.contains(&part.len()) || !part.bytes().all(|byte| byte.is_ascii_digit()) {
                 return None;
             }
         }
@@ -176,12 +180,11 @@ impl Date {
 
     fn format(self, notation: &DateNotation) -> String {
         let Self { year, month, day } = self;
-        match notation {
+        match *notation {
             DateNotation::Separated(separator) => format!("{year:04}{separator}{month:02}{separator}{day:02}"),
-            DateNotation::Korean { with_weekday: false } => format!("{year:04}년 {month:02}월 {day:02}일"),
-            DateNotation::Korean { with_weekday: true } => {
-                let weekday = self.weekday();
-                format!("{year:04}년 {month:02}월 {day:02}일 ({weekday})")
+            DateNotation::Korean { month_width, day_width, with_weekday } => {
+                let date = format!("{year:04}년 {month:0month_width$}월 {day:0day_width$}일");
+                if with_weekday { format!("{date} ({})", self.weekday()) } else { date }
             }
         }
     }

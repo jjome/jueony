@@ -12,3 +12,7 @@
 | 래퍼 단위 | `rhwp::table_dates::korean_date_fill_rejects_a_protected_last_cell_in_both_formats` |
 | 앱 라이브러리 | `n010_date_fill_retains_seed_separator_in_both_formats` |
 | 격리 Win32 | `native_openai_n010_month_fill_menu_uses_a_local_plan`, `native_openai_n010_date_interval_fill_uses_a_local_plan` |
+
+## 한 자리 월·일과 요일
+
+표 날짜 채우기에서 `2024년 1월 31일 (수)`처럼 월이나 일이 한 자리인 한국어 날짜를 사용할 수 있다. 각 행은 자기 시작값의 월·일 자릿수와 요일 표기를 이어받는다. 171차 HWP·HWPX의 실제 월 채우기 메뉴에서 한글 시작값은 `2024년 2월 29일 (목)`, 독립된 점 구분 시작값은 `2023.02.28`로 채웠다. 한 단계 Undo·Redo, 동형식 사본 재열기, 원본 파일과 보호 경합을 함께 확인했다. `build/nr26/native-integration/b171/actual/results.json` SHA-256 `cc9d5f150b437841303326880e37aa25214f852e0cd7dad5bf4648ad63e5da00`.

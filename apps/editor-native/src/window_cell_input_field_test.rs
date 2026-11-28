@@ -107,8 +107,17 @@ fn field_xml(id: usize, value: &str) -> String {
 
 #[test]
 fn n016_depth_two_sibling_fields_have_distinct_read_only_frame_owners() {
-    window_tabs_test::on_worker_desktop("n016_depth_two_sibling_fields_have_distinct_read_only_frame_owners", || {
+    const ROOT: &str = "JUEONY_N016_SIBLING_FIELD_RESTART_ROOT";
+    const TEST: &str = "window::window_input_field_test::cell_input_field_test::n016_depth_two_sibling_fields_have_distinct_read_only_frame_owners";
+    window_tabs_test::on_worker_desktop(TEST, || {
         use jueony_editor_native::workspaces::WorkspaceCommand;
+        if let Some(root) = std::env::var_os(ROOT) {
+            let root = PathBuf::from(root).canonicalize().unwrap();
+            assert_eq!(root.parent(), Some(std::env::temp_dir().canonicalize().unwrap().as_path()));
+            assert!(root.file_name().unwrap().to_string_lossy().starts_with("n016-sibling-fields-"));
+            reopen_nested_sibling_fields(&root);
+            return;
+        }
         let source = section_xml(include_bytes!("../tests/fixtures/nested-cell-state.hwpx"));
         let tree = roxmltree::Document::parse(&source).unwrap();
         let root = tree.descendants().find(|node| node.has_tag_name("tbl")).unwrap();
@@ -168,7 +177,7 @@ fn n016_depth_two_sibling_fields_have_distinct_read_only_frame_owners() {
             xml.replace_range(span, &table);
             xml
         });
-        let scratch = tempfile::tempdir().unwrap();
+        let scratch = tempfile::Builder::new().prefix("n016-sibling-fields-").tempdir().unwrap();
         let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
         let mut workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
         workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "중첩 누름틀" }).unwrap();
@@ -341,7 +350,48 @@ fn n016_depth_two_sibling_fields_have_distinct_read_only_frame_owners() {
         }
         unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
         assert!(!unsafe { IsWindow(Some(hwnd)).as_bool() });
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", TEST, "--nocapture", "--test-threads=1"])
+            .env(ROOT, scratch.path()).output().unwrap();
+        assert!(result.status.success() && String::from_utf8_lossy(&result.stdout).contains("1 passed"),
+            "{} {}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
+        print!("{}", String::from_utf8_lossy(&result.stdout));
     });
+}
+
+fn reopen_nested_sibling_fields(root: &std::path::Path) {
+    let profile = ProfileDirectory::from_local_app_data(root, ProfileArea::ViewPreferences).unwrap();
+    let window = Window::create().unwrap();
+    let hwnd = window.hwnd;
+    let state = &window.state;
+    state.enable_document_tabs(hwnd).unwrap();
+    state.load_view_profile(profile);
+    unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
+    let mut editor = jueony_editor_native::open();
+    for ext in ["hwp", "hwpx"] {
+        let path = root.join(format!("depth-two-siblings.{ext}"));
+        let bytes = std::fs::read(&path).unwrap();
+        let reopened = editor.open_document(&bytes).unwrap();
+        let table = editor.tables(reopened, TABLE).unwrap()[0];
+        state.open_document_path(hwnd, path.clone());
+        let initial = state.preview.borrow().document_version();
+        let siblings = [CellCoordinate { row: 1, column: 0 }, CellCoordinate { row: 0, column: 1 }];
+        for (cell, field_id, range) in [(siblings[0], 31, None), (siblings[1], 30, Some((7, 0)))] {
+            let owner = CellTablePath::new(table, &[NestedTableOwner { cell, paragraph: 0, control: 0 }]).unwrap();
+            click_cell_input_field(&window, &editor, reopened, &owner, 0);
+            let focus = state.preview.borrow().cell_input_field_view().unwrap().0;
+            assert_eq!(focus.address.field_id, field_id);
+            assert_eq!(state.open_cell_input_field_view(&focus).unwrap().range, range);
+        }
+        assert_eq!(super::super::window_footnote_test::exercise_story_modal_selection(
+            &window, MenuCommand::EditBodyInputField, None, false,
+        ), (3, 0));
+        assert_eq!(state.preview.borrow().document_version(), initial);
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+        println!("{ext}: fresh process restored the original nested field's reverse selection");
+    }
+    unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
+    assert!(!unsafe { IsWindow(Some(hwnd)).as_bool() });
 }
 
 fn verify_depth_one_fixture(bytes: &[u8], changed: &[u8], store: &ViewPreferencesStore) -> [StoredCellSelection; 2] {

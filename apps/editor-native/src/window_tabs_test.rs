@@ -3775,7 +3775,7 @@ fn native_n010_two_row_date_menu_round_trips_both_formats() {
         let mut version = editor.insert_table(blank, TextPosition { paragraph: anchor, byte: 0 }, 2, 3).unwrap();
         let table = editor.tables(version, anchor).unwrap()[0];
         let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
-        for (row, column, value) in [(0, 0, "2024-01-31"), (1, 0, "2023.01.30"), (0, 2, "이웃")] {
+        for (row, column, value) in [(0, 0, "2024년 1월 31일 (수)"), (1, 0, "2023.01.30"), (0, 2, "이웃")] {
             version = editor.replace_cell_text(ReplaceCellText {
                 version, range: CellTextRange { paragraph: cell(row, column), bytes: 0..0 }, replacement: value,
             }).unwrap().version;
@@ -3815,8 +3815,8 @@ fn native_n010_two_row_date_menu_round_trips_both_formats() {
             let output = scratch.path().join(format!("saved.{ext}"));
             state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
             let saved = editor.open_file(output).unwrap();
-            for (row, column, value) in [(0, 0, "2024-01-31"), (1, 0, "2023.01.30"),
-                (0, 1, "2024-02-29"), (1, 1, "2023.02.28"), (0, 2, "이웃")]
+            for (row, column, value) in [(0, 0, "2024년 1월 31일 (수)"), (1, 0, "2023.01.30"),
+                (0, 1, "2024년 2월 29일 (목)"), (1, 1, "2023.02.28"), (0, 2, "이웃")]
             {
                 assert_eq!(editor.cell_paragraph(saved, cell(row, column)), Ok(value));
             }

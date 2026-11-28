@@ -48,6 +48,13 @@ fn agent_approved_budget_cell_reopens_named_history_and_jumps_in_both_formats() 
 
 #[cfg(feature = "model-loopback-tests")]
 #[test]
+fn agent_approved_named_history_keeps_cell_owner_when_body_text_matches() {
+    on_worker_desktop("agent_approved_named_history_keeps_cell_owner_when_body_text_matches",
+        || exercise_approval_submission_budget_cell(BudgetEdit::AgentSharedBody));
+}
+
+#[cfg(feature = "model-loopback-tests")]
+#[test]
 #[ignore = "requires inactive Win32 desktop and localhost WinHTTP"]
 fn excel_approved_budget_cell_reopens_named_history_and_jumps_in_both_formats() {
     use super::super::{window_model_agent_test::with_citation_desktop, window_tabs_test::on_test_desktop};
@@ -58,7 +65,7 @@ fn excel_approved_budget_cell_reopens_named_history_and_jumps_in_both_formats() 
 
 #[cfg(feature = "model-loopback-tests")]
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum BudgetEdit { Paste, Agent, Excel }
+enum BudgetEdit { Paste, Agent, AgentSharedBody, Excel }
 
 #[cfg(feature = "model-loopback-tests")]
 fn exercise_approval_submission_budget_cell(edit: BudgetEdit) {
@@ -74,6 +81,10 @@ fn exercise_approval_submission_budget_cell(edit: BudgetEdit) {
     const LABEL: &str = "결재 제출본";
     let agent = edit != BudgetEdit::Paste;
     let excel = edit == BudgetEdit::Excel;
+    let shared_body = edit == BudgetEdit::AgentSharedBody;
+    let initial_body = if shared_body { OLD.strip_prefix('1').unwrap() } else { "예산" };
+    let initial_keystroke = if shared_body { b'1' } else { b'X' };
+    let saved_body = if shared_body { OLD } else { "X예산" };
     struct AmountClipboard;
     impl TextClipboard for AmountClipboard {
         fn read(&mut self) -> Result<Option<String>, ClipboardError> { Ok(Some(NEW.into())) }
@@ -145,9 +156,9 @@ fn exercise_approval_submission_budget_cell(edit: BudgetEdit) {
             let path = root.join("equipment-budget").with_extension(extension);
             let blank = editor.create_document().unwrap();
             let body = editor.replace_text(ReplaceText {
-                version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "예산",
+                version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: initial_body,
             }).unwrap();
-            let split = editor.split_paragraph(body, TextPosition { paragraph, byte: "예산".len() }).unwrap();
+            let split = editor.split_paragraph(body, TextPosition { paragraph, byte: initial_body.len() }).unwrap();
             let table_version = editor.insert_table(split.version, split.caret, 2, 2).unwrap();
             let table = editor.tables(table_version, split.caret.paragraph).unwrap()[0];
             let cell = CellParagraph { table, row: 1, column: 1, paragraph: 0 };
@@ -161,7 +172,10 @@ fn exercise_approval_submission_budget_cell(edit: BudgetEdit) {
             fs::write(&path, editor.encode_document(seeded, format).unwrap()).unwrap();
             assert!(state.create_document_tab(hwnd, Some(path.clone())));
             let tab = state.active_document_tab();
-            assert!(state.preview.borrow_mut().committed_unit(u16::from(b'X')));
+            assert!(state.preview.borrow_mut().committed_unit(u16::from(initial_keystroke)));
+            if shared_body {
+                assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, saved_body);
+            }
             state.run_file_command(hwnd, FileCommand::Save);
             let before = fs::read(&path).unwrap();
             let document = state.preview.borrow().workspace_history_document_id(&mut store, workspace).unwrap().unwrap();
@@ -195,7 +209,7 @@ fn exercise_approval_submission_budget_cell(edit: BudgetEdit) {
                 }
             };
             let unchanged = state.preview.borrow().document_version();
-            if edit == BudgetEdit::Agent {
+            if matches!(edit, BudgetEdit::Agent | BudgetEdit::AgentSharedBody) {
                 select_amount("decline local apply");
                 budget_cell_agent_review(state, hwnd, OLD, NEW, false, || {}, false);
                 assert_eq!(state.preview.borrow().document_version(), unchanged);
@@ -223,8 +237,10 @@ fn exercise_approval_submission_budget_cell(edit: BudgetEdit) {
                 let after_edit = history.read_version(&document, format, &event.id).unwrap().unwrap();
                 let before_edit = editor.open_document(&before_edit).unwrap();
                 assert_eq!(editor.cell_paragraph(before_edit, cell).unwrap(), OLD);
+                if shared_body { assert_eq!(editor.paragraph(before_edit, paragraph).unwrap(), saved_body); }
                 let after_edit = editor.open_document(&after_edit).unwrap();
                 assert_eq!(editor.cell_paragraph(after_edit, cell).unwrap(), NEW);
+                if shared_body { assert_eq!(editor.paragraph(after_edit, paragraph).unwrap(), saved_body); }
                 assert_eq!(fs::read(&path).unwrap(), before);
             } else {
                 select_amount("paste");
@@ -245,6 +261,7 @@ fn exercise_approval_submission_budget_cell(edit: BudgetEdit) {
             assert_eq!(cell.table.anchor.section, 0);
             assert_eq!(editor.cell_paragraph(reopened, label_cell).unwrap(), "장비비");
             assert_eq!(editor.cell_paragraph(reopened, cell).unwrap(), NEW);
+            if shared_body { assert_eq!(editor.paragraph(reopened, paragraph).unwrap(), saved_body); }
             let archived = editor.open_document(&before).unwrap();
             assert_eq!(editor.cell_paragraph(archived, cell).unwrap(), OLD);
             let versions = history.versions(&document, format).unwrap();
@@ -259,6 +276,7 @@ fn exercise_approval_submission_budget_cell(edit: BudgetEdit) {
                 let mut preview = state.preview.borrow_mut();
                 let _ = preview.begin_text_drag(rect.x, rect.y + rect.height / 2.0);
                 assert_eq!(preview.text_snapshot().unwrap().paragraph, DocumentSourceLocation::Body(paragraph));
+                if shared_body { assert_eq!(preview.text_snapshot().unwrap().text, saved_body); }
             };
             move_to_body();
             let revision = state.preview.borrow().document_version();
@@ -305,6 +323,9 @@ fn exercise_approval_submission_budget_cell(edit: BudgetEdit) {
             assert_eq!(cell_text(&preview), OLD);
             preview.restore_history(true);
             assert_eq!(cell_text(&preview), NEW);
+            if shared_body {
+                assert_eq!(preview.reference_editor().paragraph(preview.document_version(), paragraph).unwrap(), saved_body);
+            }
             assert_eq!(hash(&fs::read(path).unwrap()), after_sha);
             assert_eq!(hash(&history.read_version(&document, format, &submitted.id).unwrap().unwrap()), before_sha);
             assert_eq!(hash(&history.read_version(&document, format, &current.id).unwrap().unwrap()), after_sha);

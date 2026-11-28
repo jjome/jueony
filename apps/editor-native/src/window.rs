@@ -974,7 +974,9 @@ unsafe extern "system" fn window_proc(
             return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
         WM_KEYDOWN if state.read_only_section_key(hwnd, wparam, lparam) => (),
         windows::Win32::UI::WindowsAndMessaging::WM_SYSKEYDOWN
-            if state.preview.try_borrow().is_ok_and(|preview| preview.has_read_only_body_span())
+            if state.preview.try_borrow().is_ok_and(|preview| {
+                preview.has_read_only_body_span() || preview.has_read_only_direct_objects()
+            })
                 && (window_special_input::special_character(message, wparam).is_some()
                     || window_paragraph_measure::measure_shortcut(message, wparam).is_some()
                     || window_body_size::body_size_shortcut(message, wparam).is_some()
@@ -1069,9 +1071,13 @@ impl WindowState {
         if self.file_prompt.get() {
             return true;
         }
-        let Ok(read_only) = self.preview.try_borrow().map(|preview| preview.has_read_only_body_span())
-            else { return true };
-        if read_only && command != MenuCommand::Copy {
+        let Ok((section_view, object_view)) = self.preview.try_borrow().map(|preview| {
+            (preview.has_read_only_body_span(), preview.has_read_only_direct_objects())
+        }) else { return true };
+        if object_view && !independent_section_selection_menu(command) {
+            return true;
+        }
+        if section_view && command != MenuCommand::Copy {
             if !independent_section_selection_menu(command) {
                 return true;
             }
@@ -4848,14 +4854,21 @@ impl WindowState {
     }
 
     fn read_only_section_key(&self, hwnd: HWND, input: WPARAM, flags: LPARAM) -> bool {
-        if !self.preview.try_borrow().is_ok_and(|preview| preview.has_read_only_body_span()) {
+        let Ok((section_view, object_view)) = self.preview.try_borrow().map(|preview| {
+            (preview.has_read_only_body_span(), preview.has_read_only_direct_objects())
+        }) else { return false };
+        if !section_view && !object_view {
             return false;
         }
         let key = input.0 as u16;
         let control = pressed(VK_CONTROL.0);
         let shift = pressed(VK_SHIFT.0);
         if key == VK_ESCAPE.0 {
-            self.run_edit_key(hwnd, Preview::cancel_read_only_body_span);
+            if object_view {
+                self.run_edit_key(hwnd, Preview::clear_picture_pair_focus);
+            } else {
+                self.run_edit_key(hwnd, Preview::cancel_read_only_body_span);
+            }
         } else if self.independent_read_only_shortcut(input, key, control, shift)
         {
             if flags.0 & PREVIOUS_KEY_STATE == 0 {
@@ -4864,7 +4877,8 @@ impl WindowState {
             }
         } else if key == VK_LEFT.0 || key == VK_RIGHT.0 || key == VK_UP.0 || key == VK_DOWN.0
             || key == VK_PRIOR.0 || key == VK_NEXT.0
-            || (control && (key == VK_C.0 || key == VK_TAB.0 || body_selection_edge_key(key, shift).is_some()))
+            || (control && (key == VK_TAB.0 || (section_view
+                && (key == VK_C.0 || body_selection_edge_key(key, shift).is_some()))))
         {
             self.key(hwnd, input, flags);
         }

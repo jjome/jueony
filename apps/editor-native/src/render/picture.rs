@@ -1,7 +1,8 @@
+use std::cell::OnceCell;
 use std::io::Cursor;
 use std::mem;
 
-use jueony_editor_native::{BodyObjectAddress, PagePicture, PagePngBackground, PageRect};
+use jueony_editor_native::{BodyObjectAddress, PagePicture, PagePngBackground, PageRect, view_preferences::DocumentContentFingerprint};
 use windows::Win32::Foundation::D2DERR_RECREATE_TARGET;
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT,
@@ -12,7 +13,7 @@ use windows::Win32::Graphics::Direct2D::{
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::core::Result;
 
-use super::{Page, document_rect, page_rect};
+use super::{Page, PaintedPicture, document_rect, page_rect};
 
 // Match the wrapper's static PNG bounds before allocating a pixel buffer.
 const MAX_PNG_BYTES: usize = 16 * 1024 * 1024;
@@ -30,14 +31,25 @@ pub(super) struct PictureCache {
 
 struct CachedBitmap {
     source: Vec<u8>,
+    payload: OnceCell<DocumentContentFingerprint>,
     bitmap: ID2D1Bitmap,
     bytes: usize,
+}
+
+impl CachedBitmap {
+    fn draw_picture(&self, destination: D2D_RECT_F, inline_owner: Option<BodyObjectAddress>) -> DrawPicture {
+        let inline_picture = inline_owner.map(|owner| PaintedPicture {
+            owner,
+            payload: *self.payload.get_or_init(|| DocumentContentFingerprint::of(&self.source)),
+        });
+        DrawPicture { destination, bitmap: self.bitmap.clone(), inline_picture }
+    }
 }
 
 pub(super) struct DrawPicture {
     destination: D2D_RECT_F,
     bitmap: ID2D1Bitmap,
-    inline_owner: Option<BodyObjectAddress>,
+    inline_picture: Option<PaintedPicture>,
 }
 
 pub(super) struct DrawPageBackground {
@@ -98,7 +110,7 @@ impl PictureCache {
             }
             png_left -= png.len();
             if let Some(entry) = self.entries.iter().find(|entry| &entry.source == png) {
-                drawn.push(DrawPicture { destination, bitmap: entry.bitmap.clone(), inline_owner });
+                drawn.push(entry.draw_picture(destination, inline_owner));
                 continue;
             }
 
@@ -118,13 +130,13 @@ impl PictureCache {
                     Err(error) if error.code() == D2DERR_RECREATE_TARGET => return Err(error),
                     Err(_) => continue,
                 };
-                CachedBitmap { source, bitmap, bytes: decoded.bytes.len() }
+                CachedBitmap { source, payload: OnceCell::new(), bitmap, bytes: decoded.bytes.len() }
             };
             let Some(remaining) = bitmap_left.checked_sub(entry.bytes) else {
                 continue;
             };
             bitmap_left = remaining;
-            drawn.push(DrawPicture { destination, bitmap: entry.bitmap.clone(), inline_owner });
+            drawn.push(entry.draw_picture(destination, inline_owner));
             self.entries.push(entry);
         }
         Ok(drawn)
@@ -132,9 +144,9 @@ impl PictureCache {
 }
 
 impl DrawPicture {
-    pub(super) fn fully_visible_inline_owner(&self, paper: D2D_RECT_F, viewport: D2D_RECT_F) -> Option<BodyObjectAddress> {
+    pub(super) fn fully_visible_inline_picture(&self, paper: D2D_RECT_F, viewport: D2D_RECT_F) -> Option<PaintedPicture> {
         let bounds = self.destination;
-        self.inline_owner.filter(|_| {
+        self.inline_picture.filter(|_| {
             bounds.left >= paper.left.max(viewport.left) && bounds.top >= paper.top.max(viewport.top)
                 && bounds.right <= paper.right.min(viewport.right) && bounds.bottom <= paper.bottom.min(viewport.bottom)
         })

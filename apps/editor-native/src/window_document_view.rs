@@ -1119,9 +1119,9 @@ impl DocumentFileSession<'_> {
             if let Some(selection) = state.selection {
                 preview.restore_view_selection(fingerprint, selection);
             } else if let (Some(selection), Ok(fingerprint)) =
-                (snapshot.direct_object_triple(), store.cell_fingerprint_for_content(fingerprint))
+                (snapshot.direct_object_view(), store.cell_fingerprint_for_content(fingerprint))
             {
-                preview.restore_direct_object_triple(fingerprint, selection);
+                preview.restore_direct_object_view(fingerprint, selection, self.tab, workspace);
             } else if let (Some(selection), Ok(fingerprint)) =
                 (snapshot.equation_pair(), store.cell_fingerprint_for_content(fingerprint))
             {
@@ -1206,9 +1206,9 @@ impl DocumentFileSession<'_> {
             if preview.has_unsaved_changes() || source.path != binding.canonical { return; }
             let Ok(fingerprint) = binding.store.cell_fingerprint_for_content(source.content) else { return; };
             let scope = (self.tab, binding.workspace, source.generation);
-            let Some(selection) = preview.capture_direct_object_triple(fingerprint, scope) else { return; };
+            let Some(selection) = preview.capture_direct_object_view(fingerprint, scope) else { return; };
             let view = self.view.get();
-            match binding.store.save_document_direct_object_triple_state(
+            match binding.store.save_document_direct_object_view(
                 &binding.snapshot, view.preference(), view.saved_scroll(), selection,
             ) {
                 Ok(committed) => binding.snapshot = committed,
@@ -1336,7 +1336,7 @@ impl DocumentFileSession<'_> {
             && binding.snapshot.equation_selection().is_none()
             && binding.snapshot.mixed_object_selection().is_none()
             && binding.snapshot.equation_pair().is_none()
-            && binding.snapshot.direct_object_triple().is_none()
+            && binding.snapshot.direct_object_view().is_none()
             && binding.snapshot.rectangle_selection().is_none()
             && binding.snapshot.rectangle_pair().is_none()
         {

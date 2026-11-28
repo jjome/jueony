@@ -148,7 +148,10 @@ fn check_recreation() {
     // Inject the same error seen from native EndDraw, after a successful real draw.
     renderer.target_probe.as_mut().unwrap().inject_after_draw = Some(D2DERR_RECREATE_TARGET);
     let recovered = renderer.draw(window.0, size, DPI, &frame).unwrap();
-    assert_eq!(painted.borrow().pictures, first_picture_owners);
+    assert!(
+        painted.borrow().pictures.as_slice() == first_picture_owners.as_slice(),
+        "redrawn picture receipts must preserve their order and payloads",
+    );
     let rebuilt = &renderer.surface.as_ref().unwrap().target;
     assert_target(rebuilt, &window, size, DPI);
     assert_eq!(tags(rebuilt), (0, 0), "the previous target's native tags did not carry over");

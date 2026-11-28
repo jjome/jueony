@@ -62,7 +62,7 @@ pub(crate) struct SelectedTextBoxFrame {
 #[derive(Default)]
 pub(crate) struct PaintedObjectOwners {
     pub(crate) equations: Vec<PaintedEquation>,
-    pub(crate) pictures: Vec<jueony_editor_native::BodyObjectAddress>,
+    pub(crate) pictures: Vec<PaintedPicture>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -81,9 +81,33 @@ impl PaintedEquation {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PaintedPicture {
+    pub(crate) owner: jueony_editor_native::BodyObjectAddress,
+    pub(crate) payload: jueony_editor_native::view_preferences::DocumentContentFingerprint,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DirectObjectPaint {
+    TwoPictures { equation: PaintedEquation, pictures: [jueony_editor_native::BodyObjectAddress; 2] },
+    TwoEquations { equations: [PaintedEquation; 2], picture: PaintedPicture },
+}
+
+impl DirectObjectPaint {
+    pub(crate) fn matches(self, equations: &[PaintedEquation], pictures: &[PaintedPicture]) -> bool {
+        match self {
+            Self::TwoPictures { equation, pictures: owners } => equations == [equation]
+                && pictures.len() == 2 && owners.iter().all(|owner| pictures.iter().any(|entry| entry.owner == *owner)),
+            Self::TwoEquations { equations: [first, second], picture } =>
+                (equations == [first, second] || equations == [second, first]) && pictures == [picture],
+        }
+    }
+
+    pub(crate) fn is_two_equations(self) -> bool { matches!(self, Self::TwoEquations { .. }) }
+}
+
 pub(crate) struct DirectObjectHighlight {
-    pub(crate) equation: PaintedEquation,
-    pub(crate) pictures: [jueony_editor_native::BodyObjectAddress; 2],
+    pub(crate) paint: DirectObjectPaint,
     pub(crate) bounds: [jueony_editor_native::PageRect; 3],
     pub(crate) complete: bool,
 }
@@ -503,7 +527,7 @@ impl Surface {
                 for picture in pictures {
                     picture.draw(&self.target);
                     if frame.painted_object_owners.is_some() {
-                        painted_pictures.extend(picture.fully_visible_inline_owner(paper, viewport));
+                        painted_pictures.extend(picture.fully_visible_inline_picture(paper, viewport));
                     }
                 }
                 if let Some([first, active]) = frame.selected_picture_pair {
@@ -512,10 +536,7 @@ impl Surface {
                     }
                 }
                 if let Some(selected) = direct_objects {
-                    if painted_equations.as_slice() == [selected.equation]
-                        && painted_pictures.len() == 2
-                        && selected.pictures.iter().all(|owner| painted_pictures.contains(owner))
-                    {
+                    if selected.paint.matches(&painted_equations, &painted_pictures) {
                         let count = if selected.complete { 3 } else { 2 };
                         for (index, &bounds) in selected.bounds[..count].iter().enumerate() {
                             let width = if index + 1 == count { 2.0 } else { 1.0 };

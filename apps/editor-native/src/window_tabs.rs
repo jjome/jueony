@@ -211,6 +211,8 @@ impl WindowState {
         })();
         match result {
             Ok(()) => {
+                // The detached preview read its sidecar before the tab ID existed.
+                self.preview.borrow().attach_direct_object_restore_tab(self.active_document_tab());
                 self.stamp_open_tab_scopes();
                 self.refresh_active_tab(hwnd);
                 true

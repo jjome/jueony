@@ -2848,7 +2848,7 @@ impl Preview {
     }
 
     pub fn text_snapshot(&self) -> Result<TextSnapshot<'_>, DocumentError> {
-        if self.has_read_only_body_span() {
+        if self.has_read_only_body_span() || self.has_read_only_direct_objects() {
             return Err(DocumentError::InvalidRange);
         }
         self.tsf_text_snapshot()
@@ -2984,7 +2984,8 @@ impl Preview {
     pub(crate) fn has_painted_equation_pair(&self, owners: [BodyObjectAddress; 2]) -> bool {
         let Some(page) = self.page() else { return false; };
         let [first, second] = page.equations.as_slice() else { return false; };
-        if !page.pictures.is_empty() || first.owner == second.owner
+        let Some(companion) = jueony_editor_native::view_preferences::equation_pair_companion(page) else { return false; };
+        if first.owner == second.owner
             || first.script.is_empty() || second.script.is_empty() || first.script == second.script
             || (owners != [first.owner, second.owner] && owners != [second.owner, first.owner])
         {
@@ -2994,15 +2995,25 @@ impl Preview {
             crate::render::PaintedEquation::from_equation(second)) else { return false; };
         self.painted_object_owners.borrow().as_ref().is_some_and(|(version, index, painted)| {
             *version == self.version && *index == page.index && first.payload != second.payload
-                && (painted.equations.as_slice() == [first, second]
-                    || painted.equations.as_slice() == [second, first])
+                && if let Some(picture) = companion {
+                    picture.owner.is_some_and(|owner| crate::render::DirectObjectPaint::TwoEquations {
+                        equations: [first, second],
+                        picture: crate::render::PaintedPicture {
+                            owner,
+                            payload: jueony_editor_native::view_preferences::DocumentContentFingerprint::of(&picture.png),
+                        },
+                    }.matches(&painted.equations, &painted.pictures))
+                } else {
+                    painted.equations.as_slice() == [first, second]
+                        || painted.equations.as_slice() == [second, first]
+                }
         })
     }
 
     pub(crate) fn has_painted_inline_pictures(&self, owners: &[BodyObjectAddress]) -> bool {
         self.painted_object_owners.borrow().as_ref().is_some_and(|(version, page, painted)| {
             *version == self.version && self.page().is_some_and(|current| current.index == *page)
-                && owners.iter().all(|owner| painted.pictures.iter().filter(|current| *current == owner).count() == 1)
+                && owners.iter().all(|owner| painted.pictures.iter().filter(|current| current.owner == *owner).count() == 1)
         })
     }
 
@@ -5252,7 +5263,7 @@ impl Preview {
     }
 
     fn has_paste_target(&self) -> bool {
-        !self.has_read_only_body_span() && !self.has_rectangle_triple_focus()
+        !self.has_read_only_body_span() && !self.has_read_only_direct_objects() && !self.has_rectangle_triple_focus()
             && !self.cell_view_active() && self.merged_cell.is_none() && !self.has_picture_focus()
             && self.equation_focus.is_none() && self.text_box_focus.is_none()
     }
@@ -6202,7 +6213,8 @@ impl Preview {
     }
 
     pub(crate) fn insert_special_input(&mut self, character: char) {
-        if self.has_read_only_body_span() || self.cell_view_active() || self.merged_cell.is_some() || self.has_picture_focus()
+        if self.has_read_only_body_span() || self.has_read_only_direct_objects()
+            || self.cell_view_active() || self.merged_cell.is_some() || self.has_picture_focus()
             || self.equation_focus.is_some() || self.text_box_focus.is_some()
         {
             return;
@@ -6219,7 +6231,7 @@ impl Preview {
     }
 
     pub fn insert_character(&mut self, character: char) -> bool {
-        if character.is_control() {
+        if character.is_control() || self.has_read_only_direct_objects() {
             return false;
         }
         self.cancel_pending_input();
@@ -6302,6 +6314,9 @@ impl Preview {
     }
 
     pub fn delete(&mut self) {
+        if self.has_read_only_direct_objects() {
+            return;
+        }
         self.cancel_pending_input();
         if self.exit_empty_block_selection() {
             return;

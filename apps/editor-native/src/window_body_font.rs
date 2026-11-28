@@ -356,6 +356,133 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn n023_narrow_font_options_and_declarations_accept_keyboard_input_in_both_formats() {
+        use crate::preview::body_font_menu::DECLARATION_POPUP_ANCHOR;
+        use crate::profile_directory::{ProfileArea, ProfileDirectory};
+        use windows::Win32::{Foundation::RECT, UI::WindowsAndMessaging::{GetWindowRect, WM_DPICHANGED}};
+
+        super::super::window_tabs_test::on_worker_desktop(
+            "n023_narrow_font_options_and_declarations_accept_keyboard_input_in_both_formats",
+            || {
+                let scratch = tempfile::tempdir().unwrap();
+                crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+                let profile = ProfileDirectory::from_local_app_data(
+                    scratch.path(), ProfileArea::ViewPreferences,
+                ).unwrap();
+                let window = Window::create().unwrap();
+                let (state, hwnd) = (&window.state, window.hwnd);
+                state.enable_document_tabs(hwnd).unwrap();
+                state.load_view_profile(profile.clone());
+                unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+                let mut original_frame = RECT::default();
+                unsafe { GetWindowRect(hwnd, &mut original_frame).unwrap(); }
+
+                let mut editor = jueony_editor_native::open();
+                let paragraph = Paragraph { section: 0, index: 0 };
+                let at = |byte| TextPosition { paragraph, byte };
+                let text = "앞A📝끝";
+                let blank = editor.create_document().unwrap();
+                let source = editor.replace_text(ReplaceText {
+                    version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: text,
+                }).unwrap();
+                let show_options = |key, before: Option<fn(HWND)>| {
+                    OPTION_KEY.set(key);
+                    choose_last_popup_entry(hwnd, MenuCommand::FontLatin, before);
+                };
+
+                for (format, ext, start_dpi, next_dpi) in [
+                    (DocumentFormat::Hwp, "hwp", 144u32, 125u32),
+                    (DocumentFormat::Hwpx, "hwpx", 192u32, 96u32),
+                ] {
+                    let source_bytes = editor.encode_document(source, format).unwrap();
+                    let mut inspection = jueony_editor_native::open();
+                    let original = inspection.open_document(&source_bytes).unwrap();
+                    let baseline = [0, 3, 4, 8].map(|byte| inspection.body_font_ids_at(original, at(byte)).unwrap());
+                    let languages: [_; 7] = std::array::from_fn(|slot| inspection.font_declarations(original, slot).unwrap());
+                    let (choice_index, (chosen, name)) = languages[1].iter().take(9).enumerate()
+                        .find(|(_, (id, _))| *id != baseline[1][1]).expect("fixture has an alternate Latin declaration");
+                    let key = b'1' + u8::try_from(choice_index).unwrap();
+                    let path = scratch.path().join(format!("typed-source.{ext}"));
+                    std::fs::write(&path, &source_bytes).unwrap();
+                    assert!(state.create_document_tab(hwnd, Some(path.clone())));
+                    let start_frame = LPARAM(&original_frame as *const RECT as isize);
+                    crate::window::TEST_WINDOW_DPI.set(Some((hwnd, start_dpi)));
+                    unsafe {
+                        SendMessageW(hwnd, WM_DPICHANGED, Some(WPARAM((start_dpi | start_dpi << 16) as usize)), Some(start_frame));
+                    }
+                    window.draw_initial_frame().unwrap();
+                    for _ in 0..3 { shortcut(state, hwnd, VK_RIGHT.0, false, false); }
+                    for _ in 0..2 { shortcut(state, hwnd, VK_LEFT.0, false, true); }
+
+                    let selection = || state.tsf.borrow().as_ref().unwrap().staging_view().1;
+                    let selected = selection();
+                    assert_eq!((selected.start, selected.end), (1, 4));
+                    let version = state.preview.borrow().document_version();
+                    let tab = state.active_document_tab();
+                    let initial = state.body_font_popup_anchor(hwnd).unwrap();
+                    let store = state.font_preferences_store().unwrap();
+                    store.set_recent_font_display(Some(LIMIT)).unwrap();
+                    let preferences = profile.ensure().unwrap().join("recent-fonts.json");
+
+                    DECLARATION_POPUP_ANCHOR.take();
+                    OPTIONS_FRESH_ANCHOR.take();
+                    OPTIONS_RESIZE.set(Some(next_dpi));
+                    show_options(Some(b'3'), Some(resize_during_font_declarations));
+                    let anchor = OPTIONS_FRESH_ANCHOR.take().expect("declaration popup did not process the DPI change");
+                    let mut narrowed = RECT::default();
+                    unsafe { GetWindowRect(hwnd, &mut narrowed).unwrap(); }
+                    assert_eq!((narrowed.right - narrowed.left, crate::window::dpi(hwnd)), (560, next_dpi));
+                    assert_ne!((initial.x, initial.y), (anchor.x, anchor.y));
+                    assert_eq!(DECLARATION_POPUP_ANCHOR.take(), Some((hwnd, anchor.x, anchor.y)));
+                    let two = store.load_recent_fonts().unwrap();
+                    assert_eq!((two.shown, two.count), (true, 2));
+                    show_options(Some(b'1'), None);
+                    let hidden = store.load_recent_fonts().unwrap();
+                    assert_eq!((hidden.shown, hidden.count), (false, 2));
+                    let hidden_bytes = std::fs::read(&preferences).unwrap();
+                    show_options(None, None);
+                    assert_eq!(std::fs::read(&preferences).unwrap(), hidden_bytes);
+                    assert_eq!(state.active_document_tab(), tab);
+                    assert_eq!(selection(), selected);
+                    assert_eq!(state.preview.borrow().document_version(), version);
+                    assert!(!state.preview.borrow().has_unsaved_changes());
+
+                    operate_popup(hwnd, MenuCommand::FontLatin, Some(key));
+                    assert_eq!(state.preview.borrow().document_version().revision, version.revision + 1);
+                    assert_eq!(selection(), selected);
+                    assert_eq!(state.active_document_tab(), tab);
+                    assert!(state.preview.borrow().has_unsaved_changes());
+                    let recent = store.load_recent_fonts().unwrap();
+                    assert_eq!((recent.shown, recent.count), (false, 2));
+                    assert_eq!(recent.visible(1).count(), 0);
+                    show_options(Some(b'3'), None);
+                    let updated = store.load_recent_fonts().unwrap();
+                    assert_eq!(updated.visible(1).next(), Some(name.as_str()));
+                    assert_eq!(updated.visible(0).count(), 0);
+                    assert_eq!(state.preview.borrow().document_version().revision, version.revision + 1);
+
+                    let copy = scratch.path().join(format!("typed-copy.{ext}"));
+                    state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
+                    let reopened = inspection.open_file(copy).unwrap();
+                    assert_eq!(inspection.paragraph(reopened, paragraph), Ok(text));
+                    for (slot, declarations) in languages.iter().enumerate() {
+                        assert_eq!(&inspection.font_declarations(reopened, slot).unwrap(), declarations);
+                    }
+                    for (index, byte) in [0, 3, 4, 8].into_iter().enumerate() {
+                        let mut expected = baseline[index];
+                        if matches!(byte, 3 | 4) { expected[1] = *chosen; }
+                        assert_eq!(inspection.body_font_ids_at(reopened, at(byte)), Ok(expected), "{ext}: byte {byte}");
+                    }
+                    assert_eq!(std::fs::read(&path).unwrap(), source_bytes);
+                    crate::window::TEST_WINDOW_DPI.take();
+                }
+                drop(window);
+                crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+            },
+        );
+    }
+
+    #[test]
     fn g120_format_modal_checks_bound_source_and_scope() {
         use crate::profile_directory::{MACRO_TEST_PROFILE, ProfileArea, ProfileDirectory};
         use crate::window::window_tabs_test::drive_single_line_dialog;

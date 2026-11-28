@@ -23,3 +23,9 @@ cargo test --offline --locked --jobs 1 --manifest-path apps/editor-native/Cargo.
 `window::window_body_font::tests::n023_recent_font_options_reanchor_after_resize_during_declarations`는 부모·자식 각각 실제 1건, 종료 0이었다. 기준 `5630d6fe848bf1d14e7100a7f36bf9d8d5cc47d3`, 후보 `18da69754e0fae1cd9ca44f8172c1c90f01ac5cc`. 적용한 앱 소스는 실행에 사용한 봉인 소스와 줄바꿈 정규화 후 일치했다. 봉인 EXE SHA-256 `37308c7952f445b995b4bb5a9696b98c792245478702589d3e5c56df85c15896`, `actual/results.json` SHA-256 `2c41d46b20b429a0474bc744e6dfba16b5bff9339a5a5f7d6801743165eda8e9`.
 
 원시 결과는 격리 작업 트리 `build/nr26/batch125-runtime/n023`에 있다. 두 팝업 사이의 Windows DPI 메시지 처리를 검증했다. 물리 모니터 전환과 독립 한글 비교는 남아 있다.
+
+## 147차 좁은 창에서 글꼴 옵션의 키보드 적용
+
+정규 263의 실제 Win32 팝업에서 창을 좁히고 두 팝업 사이에 DPI 변경 메시지를 보냈다. HWP·HWPX에서 키보드로 최근 글꼴 표시 개수를 두 개로 바꾸고, 숨김을 적용하고, 다음 변경을 취소했다. 숨김 상태에서 다른 라틴 글꼴 선언을 골라 현재 유니코드 범위에만 적용했다. 문서 개정 한 번, 원래 탭·선택과 이웃 글꼴 슬롯, 재열기 사본과 원본 바이트, 설정 다시 읽기를 대조했다.
+
+지정 표적 `n023_narrow_font_options_and_declarations_accept_keyboard_input_in_both_formats`의 부모·격리 자식 모두 실제 1건, 종료 0이었다. 앱 시험 파일을 동결 소스와 대조했다. 봉인 EXE SHA-256 `9ae76b602f23d820e43bf435281f56ae1ded76c9b25c3295804f77477254feb9`, 원시 `build/nr26/preserved-batch147/n023/actual/results.json` SHA-256 `50598a882a66f2495482b41c054cc41c8960292f090a351669ba5a0b0951d405`. 실모니터 전환과 독립 한글 비교는 별도다.

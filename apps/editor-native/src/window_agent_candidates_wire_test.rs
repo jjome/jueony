@@ -754,14 +754,33 @@ fn candidate_menu_roundtrip<
                         let _ = TEST_RECORD_DECISION.take();
                     }
                     assert_eq!(count_activity(), saved_before + usize::from(!RECORD_BUSY && matches!(case, "cancel-wire" | "failure" | "apply")));
+                    if REAL_RECORD_MODAL && !RECORD_BUSY && saved_before == 0 && case == "converge-apply" {
+                        let [_, _, transcript] = super::super::read_active_history(owner);
+                        assert_eq!(transcript, "저장된 메시지가 없습니다.", "declined activity must stay out of chat history");
+                    }
                     if REAL_RECORD_MODAL && !RECORD_BUSY && case == "apply" {
-                        let (directory, workspace, chat, _) = activity_owner.as_ref().unwrap();
-                        let reopened = WorkspaceStore::open(directory).unwrap();
+                        let (directory, workspace, chat, other) = activity_owner.as_ref().unwrap();
+                        let mut reopened = WorkspaceStore::open(directory).unwrap();
                         let records = reopened.state().thread(*workspace, *chat).unwrap().activity();
                         let saved = &records[saved_before];
                         assert_eq!(saved.end, ActivityEnd::Completed);
                         assert_eq!(saved.edit, ActivityEditOutcome::Applied);
                         assert_eq!(saved.calls.len(), rounds);
+                        let [name, _, transcript] = super::super::read_active_history(owner);
+                        assert_eq!(name, "합성 후보 업무");
+                        let (_, summary) = transcript.split_once("저장된 AI 실행 요약").unwrap();
+                        assert!(summary.contains("후보 생성 완료 · 편집 적용 완료"));
+                        assert!(summary.contains(&format!("시작한 요청 {rounds}/{rounds}회")));
+                        assert!(summary.contains("공급자 보고 입력 12 · 출력 3 토큰"));
+                        assert!(summary.contains("사용량 미보고"));
+                        for private in ["zABCDq", "첫 후보", "둘째 후보", "synthetic-only"] {
+                            assert!(!summary.contains(private));
+                        }
+                        reopened.apply(WorkspaceCommand::SwitchWorkspace { workspace: *other }).unwrap();
+                        let [name, _, transcript] = super::super::read_active_history(owner);
+                        assert_eq!(name, "다른 합성 업무");
+                        assert_eq!(transcript, "저장된 메시지가 없습니다.");
+                        reopened.apply(WorkspaceCommand::SwitchWorkspace { workspace: *workspace }).unwrap();
                     }
                 }
                 if queued || case == "revision-race" { menu(owner, MenuCommand::Undo); }

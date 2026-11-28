@@ -1,6 +1,7 @@
 use std::{cell::Cell, fmt};
 
-use jueony_editor_native::workspaces::{ChatMessage, MessageRole, ThreadId, Workspace};
+use jueony_editor_native::workspaces::{ActivityEditOutcome, ActivityEnd, ActivityRecord, ActivityUsage,
+    ChatMessage, ChatThread, MessageRole, ThreadId, Workspace};
 use windows::{
     Win32::{
         Foundation::{HINSTANCE, HWND, LPARAM, WPARAM},
@@ -63,7 +64,7 @@ pub(crate) fn show_workspace_chat(
 
     let chat = workspace.threads().iter().find(|chat| chat.id() == thread_id)
         .ok_or(WorkspaceChatViewError::ThreadNotInWorkspace)?;
-    let (transcript, shown) = recent_transcript(chat.messages());
+    let (transcript, shown) = recent_transcript(chat);
     let count = chat.messages().len();
     let status = if shown < count {
         format!("최근 {shown}개 표시 · 전체 {count}개")
@@ -142,25 +143,72 @@ fn initialize(window: HWND, state: &ViewState) -> Result<(), WorkspaceChatViewEr
     Ok(())
 }
 
-pub(crate) fn recent_transcript(messages: &[ChatMessage]) -> (Vec<u16>, usize) {
+pub(crate) fn recent_transcript(chat: &ChatThread) -> (Vec<u16>, usize) {
+    let mut activity = Vec::new();
+    if !chat.activity().is_empty() {
+        activity.extend("\r\n\r\n저장된 AI 실행 요약\r\n".encode_utf16());
+        for (index, record) in chat.activity().iter().enumerate() {
+            let block = format!("\r\n{}번째 실행\r\n{}\r\n", index + 1, describe_activity_record(record));
+            let length = block.encode_utf16().count();
+            if length > MAX_TRANSCRIPT_UNITS - activity.len() { break; }
+            activity.extend(block.encode_utf16());
+        }
+    }
+    let (mut transcript, shown) = recent_messages(chat.messages(), MAX_TRANSCRIPT_UNITS - activity.len());
+    transcript.extend(activity);
+    transcript.push(0);
+    (transcript, shown)
+}
+
+fn recent_messages(messages: &[ChatMessage], limit: usize) -> (Vec<u16>, usize) {
     if messages.is_empty() {
-        return ("저장된 메시지가 없습니다.".encode_utf16().chain([0]).collect(), 0);
+        return ("저장된 메시지가 없습니다.".encode_utf16().take(limit).collect(), 0);
     }
     let mut recent = Vec::with_capacity(messages.len().min(MAX_VISIBLE_MESSAGES));
     let mut units = 0;
     for message in messages.iter().rev().take(MAX_VISIBLE_MESSAGES) {
         let block = message_block(message);
         let length = block.encode_utf16().count();
-        if length > MAX_TRANSCRIPT_UNITS - units {
+        if length > limit - units {
             break;
         }
         recent.push(block);
         units += length;
     }
-    let mut transcript = Vec::with_capacity(units + 1);
+    let mut transcript = Vec::with_capacity(units);
     transcript.extend(recent.iter().rev().flat_map(|block| block.encode_utf16()));
-    transcript.push(0);
     (transcript, recent.len())
+}
+
+pub(crate) fn describe_activity_record(record: &ActivityRecord) -> String {
+    use fmt::Write;
+    let end = match record.end {
+        ActivityEnd::Completed => "후보 생성 완료",
+        ActivityEnd::Converged => "후보 생성 수렴",
+        ActivityEnd::Cancelled => "요청 취소",
+        ActivityEnd::InputLimit => "입력 한도",
+        ActivityEnd::TimeLimit => "시간 한도",
+        ActivityEnd::InvalidResponse => "응답 검증 실패",
+        ActivityEnd::RequestFailed => "요청 실패",
+        ActivityEnd::Stale => "검토 대상 변경",
+    };
+    let edit = match record.edit {
+        ActivityEditOutcome::NotApplied => "편집 미적용",
+        ActivityEditOutcome::Applied => "편집 적용 완료",
+        ActivityEditOutcome::Failed => "편집 적용 실패",
+    };
+    let mut message = format!("{end} · {edit}\r\n시작한 요청 {}/{}회", record.calls.len(), record.limit);
+    for (index, usage) in record.calls.iter().enumerate() {
+        let usage = match usage {
+            ActivityUsage::Unconfirmed => "사용량 미확인".into(),
+            ActivityUsage::Missing => "사용량 미보고".into(),
+            ActivityUsage::Malformed => "사용량 형식 오류".into(),
+            ActivityUsage::Reported { input_tokens, output_tokens } =>
+                format!("공급자 보고 입력 {input_tokens} · 출력 {output_tokens} 토큰"),
+        };
+        let _ = write!(message, "\r\n{}회 · {usage}", index + 1);
+    }
+    message
 }
 
 fn message_block(message: &ChatMessage) -> String {

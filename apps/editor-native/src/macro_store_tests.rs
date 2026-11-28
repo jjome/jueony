@@ -156,7 +156,8 @@ fn invalid_inputs_do_not_create_files_and_definition_counts_are_bounded() {
     assert_eq!(fs::read_dir(&profile).unwrap().count(), 0);
 
     let definitions: Vec<_> = (0..MAX_DEFINITIONS).map(|index| Entry {
-        name: format!("{index:03}"), needle_template: "찾기".into(), replacement_template: String::new(), local_template: None,
+        name: format!("{index:03}"), needle_template: "찾기".into(), replacement_template: String::new(),
+        local_template: None, recording_key: None,
     }).collect();
     let full = serde_json::to_vec(&Snapshot { schema: SCHEMA, workspace, definitions }).unwrap();
     let path = store.workspace_path(workspace, "json").unwrap();
@@ -186,12 +187,20 @@ fn malformed_foreign_and_future_snapshots_remain_untouched() {
     duplicate["definitions"].as_array_mut().unwrap().push(original["definitions"][0].clone());
     let mut unsafe_field = original.clone();
     unsafe_field["definitions"][0]["variables"] = json!({"new":"synthetic binding"});
+    let mut legacy_with_alias = original.clone();
+    legacy_with_alias["schema"] = json!(LOCAL_TEMPLATE_SCHEMA);
+    legacy_with_alias["definitions"][0]["recording_key"] = json!("기존 이름");
+    let mut duplicate_alias = duplicate.clone();
+    duplicate_alias["schema"] = json!(RECORDING_ALIAS_SCHEMA);
+    duplicate_alias["definitions"][0]["name"] = json!("가");
+    duplicate_alias["definitions"][0]["recording_key"] = json!("기존 이름");
+    duplicate_alias["definitions"][1]["recording_key"] = json!("기존 이름");
     let mut bad_template = original.clone();
     bad_template["definitions"][0]["needle_template"] = json!("${bad name}");
     let mut missing_workspace = original;
     missing_workspace.as_object_mut().unwrap().remove("workspace");
     let mut bad_inputs = vec![b"[bad JSON".to_vec()];
-    bad_inputs.extend([foreign, duplicate, unsafe_field, bad_template, missing_workspace].iter().map(|value| {
+    bad_inputs.extend([foreign, duplicate, unsafe_field, legacy_with_alias, duplicate_alias, bad_template, missing_workspace].iter().map(|value| {
         serde_json::to_vec(value).unwrap()
     }));
     for bytes in bad_inputs {
@@ -201,8 +210,8 @@ fn malformed_foreign_and_future_snapshots_remain_untouched() {
         assert!(matches!(store.remove(first, &selected), Err(MacroStoreError::CorruptSnapshot)));
         assert_eq!(fs::read(&path).unwrap(), bytes);
     }
-    fs::write(&path, br#"{"schema":2,"future":[]}"#).unwrap();
-    assert!(matches!(store.list(first), Err(MacroStoreError::UnsupportedSchema(2))));
+    fs::write(&path, br#"{"schema":99,"future":[]}"#).unwrap();
+    assert!(matches!(store.list(first), Err(MacroStoreError::UnsupportedSchema(99))));
     let oversized_length = MAX_SNAPSHOT_BYTES as u64 + 1;
     File::create(&path).unwrap().set_len(oversized_length).unwrap();
     assert!(matches!(store.save(first, "확인", "A", "B"), Err(MacroStoreError::TooLarge)));

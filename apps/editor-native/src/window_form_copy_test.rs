@@ -1455,6 +1455,12 @@ fn native_center_paragraph_recipe_replays_with_one_undo() {
 #[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
 fn native_workspace_macro_rename_is_scoped_and_confirmed() {
+    use jueony_editor_native::{
+        TextPosition, business_form::BusinessFormTemplate, macro_replay::DocumentMacro,
+        macro_store::{MacroStoreError, final_two_line::{FinalTwoLineDirection, FinalTwoLineFormat, FinalTwoLineRecording}},
+    };
+    use std::{fs::OpenOptions, os::windows::fs::OpenOptionsExt};
+
     on_test_desktop("WorkspaceMacroRename", |_| {
         let scratch = tempfile::tempdir().unwrap();
         MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
@@ -1467,19 +1473,89 @@ fn native_workspace_macro_rename_is_scoped_and_confirmed() {
             else { panic!("workspace creation") };
         let store = MacroStore::open(&directory).unwrap();
         store.save(other, "원래", "다른", "업무").unwrap();
-        store.save(active, "원래", "전", "후").unwrap();
+        let original = store.save(active, "원래", "전", "후").unwrap();
+        let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: "전".len() };
+        let mut editor = jueony_editor_native::open();
+        let blank = editor.create_document().unwrap();
+        let seed = editor.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph: at.paragraph, bytes: 0..0 }, replacement: "전",
+        }).unwrap();
+        let source = scratch.path().join("rename-replay.hwpx");
+        let original_bytes = editor.encode_document(seed, DocumentFormat::Hwpx).unwrap();
+        std::fs::write(&source, &original_bytes).unwrap();
+        let template = BusinessFormTemplate::open(source.clone()).unwrap();
+        let binding = template.local_binding().unwrap();
+        store.set_local_template(active, &original, Some((&template, &binding))).unwrap();
+        let mut recipe = DocumentMacro::default();
+        recipe.record_replace(&mut editor, ReplaceText {
+            version: seed, range: TextRange { paragraph: at.paragraph, bytes: at.byte..at.byte }, replacement: "후",
+        }).unwrap();
+        store.save_recording(active, "원래", &recipe).unwrap();
+        store.save_recording(active, "이미 사용", &recipe).unwrap();
+        let two_line = FinalTwoLineRecording {
+            direction: FinalTwoLineDirection::Default, format: FinalTwoLineFormat::Hwpx,
+            source: "원문".into(), lines: ["첫 줄".into(), "둘째 줄".into()],
+            local_style: "본문".into(), english_style: String::new(), resolved_format: Some([1; 32]),
+        };
+        store.save_final_two_line_recording(active, "원래", &two_line).unwrap();
+        store.save_final_two_line_recording(active, "바뀐 이름", &two_line).unwrap();
+        let definition_path = directory.join(format!("macro-definitions-{}.json", active.get()));
+        let ordinary_path = directory.join(format!("macro-definitions-{}.recordings.json", active.get()));
+        let two_line_path = directory.join(format!("macro-definitions-{}.final-two-line-recordings.json", active.get()));
+        let definitions = std::fs::read(&definition_path).unwrap();
+        let ordinary_bytes = std::fs::read(&ordinary_path).unwrap();
+        let two_line_bytes = std::fs::read(&two_line_path).unwrap();
         let window = Window::create().unwrap();
+        window.state.enable_document_tabs(window.hwnd).unwrap();
         let run = |command| run_macro_steps(&window, VecDeque::from([
             ("저장된 반복 치환", 673), ("업무 반복 치환 이름 변경", command),
         ]), None, true);
         run(IDCANCEL.0 as usize);
         assert_eq!(store.list(active).unwrap()[0].name(), "원래");
+        set_macro_test_input(Some("이미 사용"));
+        run(IDOK.0 as usize);
+        assert_eq!(std::fs::read(&definition_path).unwrap(), definitions);
+        let held = OpenOptions::new().read(true).share_mode(1 | 2).open(&definition_path).unwrap();
         set_macro_test_input(Some("바뀐 이름"));
         run(IDOK.0 as usize);
+        assert_eq!(std::fs::read(&definition_path).unwrap(), definitions);
+        assert!(store.load_recording(active, "원래").unwrap().is_some());
+        drop(held);
+        run(IDOK.0 as usize);
         set_macro_test_input(None);
-        assert_eq!(store.list(active).unwrap()[0].name(), "바뀐 이름");
-        assert_eq!(store.list(active).unwrap()[0].needle_template(), "전");
+        let store = MacroStore::open(&directory).unwrap();
+        let renamed = store.list(active).unwrap().remove(0);
+        assert_eq!(renamed.name(), "바뀐 이름");
+        assert_eq!(renamed.needle_template(), "전");
+        assert_eq!(renamed.local_template(), Some(&binding));
         assert_eq!(store.list(other).unwrap()[0].name(), "원래");
+        assert_eq!(std::fs::read(&ordinary_path).unwrap(), ordinary_bytes);
+        assert_eq!(std::fs::read(&two_line_path).unwrap(), two_line_bytes);
+        assert_eq!(store.load_recording(active, "바뀐 이름").unwrap().as_ref(), Some(&recipe));
+        assert!(store.load_recording(active, "원래").unwrap().is_none());
+        assert!(matches!(store.save(active, "원래", "다른", "문구"), Err(MacroStoreError::RecordingNameReserved)));
+        assert!(matches!(store.remove(active, &renamed), Err(MacroStoreError::RemoveRecordingFirst)));
+        assert_eq!(store.load_final_two_line_recording(active, "원래").unwrap(), Some(two_line.clone()));
+        assert_eq!(store.load_final_two_line_recording(active, "바뀐 이름").unwrap(), Some(two_line));
+        let exchange = scratch.path().join("renamed-manual.json");
+        store.export_manual_recording(active, "바뀐 이름", &recipe, &exchange).unwrap();
+        let export = MacroStore::preview_manual_import(&exchange, active).unwrap();
+        assert_eq!(export.name(), "바뀐 이름");
+        assert!(matches!(MacroStore::preview_definition_export(&definition_path, active),
+            Err(MacroStoreError::UnsupportedSchema(3))));
+
+        window.state.open_document_path(window.hwnd, source.clone());
+        window.state.preview.borrow_mut().return_from_story(at);
+        run_macro_steps(&window, VecDeque::from([
+            ("저장된 반복 치환", 629), ("본문 선택 치환 확인", IDOK.0 as usize),
+        ]), None, true);
+        assert_eq!(window.state.preview.borrow().paragraph_snapshot().unwrap().text, "전후");
+        assert_eq!(std::fs::read(source).unwrap(), original_bytes);
+        let deletion = store.review_recording_removal(&renamed).unwrap().unwrap();
+        store.remove_reviewed_recording(deletion).unwrap();
+        assert!(store.remove(active, &renamed).unwrap());
+        assert!(store.load_recording(active, "원래").unwrap().is_none());
+        assert_eq!(std::fs::read(two_line_path).unwrap(), two_line_bytes);
     });
 }
 

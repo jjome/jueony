@@ -8302,12 +8302,15 @@ impl WindowState {
                 MacroLibraryAction::Rename(index) => {
                     let definition = definitions.get(index).ok_or("이름을 바꿀 정의를 다시 선택하세요.")?;
                     current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    let store = store.ok_or("선택한 치환 정의 저장소를 찾을 수 없습니다.")?;
+                    let recording = store.load_recording(workspace, definition.name())?;
+                    let prompt = if recording.is_some() { "일반 업무 기록과 함께 바꿀 새 정의 이름" } else { "새 정의 이름" };
                     let Some(name) = crate::story_dialog::edit_single_line(
-                        hwnd, "업무 반복 치환 이름 변경", "새 정의 이름", definition.name(),
+                        hwnd, "업무 반복 치환 이름 변경", prompt, definition.name(),
                     )? else { return Ok(None) };
                     current_macro_workspace(&mut workspaces, workspace, revision)?;
-                    let store = store.ok_or("선택한 치환 정의 저장소를 찾을 수 없습니다.")?;
-                    let renamed = store.rename_definition(workspace, definition, &name)?;
+                    let _workspace = workspaces.guard_workspace_activation(workspace.get(), revision)?;
+                    let renamed = store.rename_reviewed_definition(workspace, definition, &name, recording.as_ref())?;
                     Ok((renamed.name() != definition.name()).then_some("업무 반복 치환 정의 이름을 변경했습니다."))
                 }
                 MacroLibraryAction::DeleteRecording(index) => {

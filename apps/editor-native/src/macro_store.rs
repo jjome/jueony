@@ -22,6 +22,7 @@ mod diagnostic;
 
 const SCHEMA: u32 = 1;
 const LOCAL_TEMPLATE_SCHEMA: u32 = 2;
+const RECORDING_ALIAS_SCHEMA: u32 = 3;
 const LATEST_RECORDING_SCHEMA: u32 = 36;
 const MAX_NAME_BYTES: usize = 512;
 const MAX_DEFINITIONS: usize = 128;
@@ -46,6 +47,7 @@ pub enum MacroStoreError {
     ChangedDefinition,
     ChangedTemplate,
     RecordingNameReserved,
+    RemoveRecordingFirst,
     ChangedRecording,
     UnsupportedSchema(u32),
     CorruptSnapshot,
@@ -65,7 +67,8 @@ impl fmt::Display for MacroStoreError {
             InvalidDefinition(error) => return write!(output, "{error}"),
             InvalidRecording => "기록된 명령과 변수 선언을 확인하세요.",
             NameInUse => "이 업무에 같은 이름의 반복 치환 정의가 있습니다.",
-            RecordingNameReserved => "원래 이름이나 새 이름에 저장된 업무 기록이 있습니다. 기록을 보존하기 위해 이름을 변경할 수 없습니다.",
+            RecordingNameReserved => "다른 일반 업무 기록에서 이 이름을 사용하고 있습니다.",
+            RemoveRecordingFirst => "이 정의에 연결된 일반 업무 기록을 먼저 삭제하세요.",
             ChangedRecording => "승인한 업무 기록이 바뀌었습니다. 목록을 다시 확인하세요.",
             ChangedDefinition => "선택한 정의가 바뀌었습니다. 목록을 다시 확인하세요.",
             ChangedTemplate => "연결할 양식 파일이 변경되었습니다. 파일을 다시 선택하세요.",
@@ -170,6 +173,12 @@ struct Entry {
     replacement_template: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     local_template: Option<LocalBusinessFormBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recording_key: Option<String>,
+}
+
+impl Entry {
+    fn recording_key(&self) -> &str { self.recording_key.as_deref().unwrap_or(&self.name) }
 }
 
 #[derive(Deserialize)]
@@ -182,7 +191,24 @@ struct LegacyEntry {
 
 impl From<LegacyEntry> for Entry {
     fn from(entry: LegacyEntry) -> Self {
-        Self { name: entry.name, needle_template: entry.needle_template, replacement_template: entry.replacement_template, local_template: None }
+        Self { name: entry.name, needle_template: entry.needle_template, replacement_template: entry.replacement_template,
+            local_template: None, recording_key: None }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyLocalEntry {
+    name: String,
+    needle_template: String,
+    replacement_template: String,
+    local_template: Option<LocalBusinessFormBinding>,
+}
+
+impl From<LegacyLocalEntry> for Entry {
+    fn from(entry: LegacyLocalEntry) -> Self {
+        Self { name: entry.name, needle_template: entry.needle_template, replacement_template: entry.replacement_template,
+            local_template: entry.local_template, recording_key: None }
     }
 }
 
@@ -326,8 +352,11 @@ impl MacroStore {
             if definitions.len() == MAX_DEFINITIONS {
                 return Err(MacroStoreError::TooLarge);
             }
+            if definitions.iter().any(|entry| entry.recording_key.as_deref() == Some(name)) {
+                return Err(MacroStoreError::RecordingNameReserved);
+            }
             let entry = Entry { name: name.into(), needle_template: needle_template.into(),
-                replacement_template: replacement_template.into(), local_template: None };
+                replacement_template: replacement_template.into(), local_template: None, recording_key: None };
             definitions.insert(insertion, entry.clone());
             Ok((entry, true))
         })?;
@@ -359,9 +388,19 @@ impl MacroStore {
         Ok(MacroDefinition { workspace, entry, snapshot: snapshot.ok_or(MacroStoreError::ChangedSnapshot)? })
     }
 
-    /// Rename a definition with no recording attached to either name.
+    /// Rename a definition and keep any ordinary recording under its stable storage key.
     pub fn rename_definition(
         &self, workspace: WorkspaceId, selected: &MacroDefinition, name: &str,
+    ) -> Result<MacroDefinition, MacroStoreError> {
+        if selected.workspace() != workspace { return Err(MacroStoreError::WrongWorkspace); }
+        if !valid_name(name) { return Err(MacroStoreError::InvalidName); }
+        let recording = self.load_recording(workspace, selected.name())?;
+        self.rename_reviewed_definition(workspace, selected, name, recording.as_ref())
+    }
+
+    /// Rename only while the selected ordinary recording still matches the catalog review.
+    pub fn rename_reviewed_definition(
+        &self, workspace: WorkspaceId, selected: &MacroDefinition, name: &str, reviewed: Option<&DocumentMacro>,
     ) -> Result<MacroDefinition, MacroStoreError> {
         if selected.workspace() != workspace {
             return Err(MacroStoreError::WrongWorkspace);
@@ -369,7 +408,7 @@ impl MacroStore {
         if !valid_name(name) {
             return Err(MacroStoreError::InvalidName);
         }
-        // Keep the recording gate alive until update has published the definition snapshot.
+        // Keep the gate and exact ordinary sidecar alive through the single definition publication.
         let ((entry, _recordings), snapshot) = self.update(workspace, |definitions, snapshot| {
             let source = definitions.binary_search_by(|entry| entry.name.as_str().cmp(selected.name()))
                 .map_err(|_| MacroStoreError::ChangedDefinition)?;
@@ -382,17 +421,22 @@ impl MacroStore {
             let destination = definitions.binary_search_by(|entry| entry.name.as_str().cmp(name))
                 .err().ok_or(MacroStoreError::NameInUse)?;
             let recordings = lock_writers(&self.workspace_path(workspace, "recordings.lock")?)?;
-            for candidate in [selected.name(), name] {
-                if self.load_recording(workspace, candidate)?.is_some()
-                    || self.load_final_two_line_recording(workspace, candidate)?.is_some()
-                {
-                    return Err(MacroStoreError::RecordingNameReserved);
-                }
+            let (sidecar, entries) = self.hold_ordinary_recordings(workspace)?;
+            let key = selected.entry.recording_key();
+            let recipe = ordinary_recipe(&entries, selected.name(), key)?;
+            if reviewed != recipe {
+                return Err(MacroStoreError::ChangedRecording);
+            }
+            if (name != key && entries.iter().any(|entry| entry.name == name))
+                || definitions.iter().enumerate().any(|(index, entry)| index != source && entry.recording_key.as_deref() == Some(name))
+            {
+                return Err(MacroStoreError::RecordingNameReserved);
             }
             let mut entry = definitions.remove(source);
             entry.name = name.into();
+            entry.recording_key = (name != key && (recipe.is_some() || entry.recording_key.is_some())).then(|| key.to_owned());
             definitions.insert(destination - usize::from(source < destination), entry.clone());
-            Ok(((entry, Some(recordings)), true))
+            Ok(((entry, Some((recordings, sidecar))), true))
         })?;
         Ok(MacroDefinition { workspace, entry, snapshot: snapshot.ok_or(MacroStoreError::ChangedSnapshot)? })
     }
@@ -402,15 +446,25 @@ impl MacroStore {
         if selected.workspace() != workspace {
             return Err(MacroStoreError::WrongWorkspace);
         }
-        let (removed, _) = self.update(workspace, |definitions, snapshot| {
+        let ((removed, _recordings), _) = self.update(workspace, |definitions, snapshot| {
             let Ok(index) = definitions.binary_search_by(|entry| entry.name.as_str().cmp(selected.name())) else {
-                return Ok((false, false));
+                return Ok(((false, None), false));
             };
             if definitions[index] != selected.entry || snapshot != Some(selected.snapshot) {
                 return Err(MacroStoreError::ChangedDefinition);
             }
+            let gate = if let Some(key) = selected.entry.recording_key.as_deref() {
+                let gate = lock_writers(&self.workspace_path(workspace, "recordings.lock")?)?;
+                let (sidecar, entries) = self.hold_ordinary_recordings(workspace)?;
+                if ordinary_recipe(&entries, selected.name(), key)?.is_some() {
+                    return Err(MacroStoreError::RemoveRecordingFirst);
+                }
+                Some((gate, sidecar))
+            } else {
+                None
+            };
             definitions.remove(index);
-            Ok((true, true))
+            Ok(((true, gate), true))
         })?;
         Ok(removed)
     }
@@ -421,11 +475,30 @@ impl MacroStore {
         if !valid_name(name) {
             return Err(MacroStoreError::InvalidName);
         }
-        let path = self.workspace_path(workspace, "recordings.json")?;
         let _directory = diagnose_io("directory", CheckedDirectory::open_for_store(&self.directory))?;
-        let bytes = snapshot_bytes(&path)?;
-        Ok(decode_recordings(bytes.as_deref(), workspace)?.into_iter()
-            .find(|entry| entry.name == name).map(|entry| entry.recipe))
+        let path = self.workspace_path(workspace, "json")?;
+        let selected = read_stamped_snapshot(&path)?;
+        let definitions = decode_snapshot(selected.as_ref().map(|(_, bytes)| bytes.as_slice()), workspace)?;
+        let recordings = self.ordinary_recordings(workspace)?;
+        let recipe = recording_key(&definitions, name).map(|key| ordinary_recipe(&recordings, name, key))
+            .transpose()?.flatten().cloned();
+        if read_stamped_snapshot(&path)?.map(|(stamp, _)| stamp) != selected.map(|(stamp, _)| stamp) {
+            return Err(MacroStoreError::ChangedDefinition);
+        }
+        Ok(recipe)
+    }
+
+    fn ordinary_recordings(&self, workspace: WorkspaceId) -> Result<Vec<Recording>, MacroStoreError> {
+        let path = self.workspace_path(workspace, "recordings.json")?;
+        decode_recordings(snapshot_bytes(&path)?.as_deref(), workspace)
+    }
+
+    fn hold_ordinary_recordings(&self, workspace: WorkspaceId) -> Result<(Option<File>, Vec<Recording>), MacroStoreError> {
+        let path = self.workspace_path(workspace, "recordings.json")?;
+        let file = open_snapshot_with_sharing(&path, SHARE_READ)?;
+        let bytes = file.as_ref().map(read_bounded).transpose()?;
+        let entries = decode_recordings(bytes.as_deref(), workspace)?;
+        Ok((file, entries))
     }
 
     /// Binds removal to the selected definition and this exact ordinary recording snapshot.
@@ -440,7 +513,7 @@ impl MacroStore {
         let path = self.workspace_path(workspace, "recordings.json")?;
         let Some((snapshot, bytes)) = read_stamped_snapshot(&path)? else { return Ok(None) };
         let recordings = decode_recordings(Some(&bytes), workspace)?;
-        Ok(recordings.iter().any(|entry| entry.name == selected.name())
+        Ok(ordinary_recipe(&recordings, selected.name(), selected.entry.recording_key())?.is_some()
             .then_some(ReviewedRecordingRemoval { definition: selected, snapshot }))
     }
 
@@ -459,7 +532,9 @@ impl MacroStore {
             return Err(MacroStoreError::ChangedRecording);
         }
         let mut recordings = decode_recordings(Some(&bytes), workspace)?;
-        let index = recordings.binary_search_by(|entry| entry.name.as_str().cmp(selected.name()))
+        let key = selected.entry.recording_key();
+        ordinary_recipe(&recordings, selected.name(), key)?;
+        let index = recordings.binary_search_by(|entry| entry.name.as_str().cmp(key))
             .map_err(|_| MacroStoreError::ChangedRecording)?;
         recordings.remove(index);
         let schema = recordings.iter().map(|entry| entry.recipe.recording_schema()).max().unwrap_or(SCHEMA);
@@ -527,10 +602,13 @@ impl MacroStore {
         let lock = self.workspace_path(workspace, "recordings.lock")?;
         let _directory = diagnose_io("directory", CheckedDirectory::open_for_store(&self.directory))?;
         let _writer = lock_writers(&lock)?;
+        let definition_path = self.workspace_path(workspace, "json")?;
+        let definitions = decode_snapshot(snapshot_bytes(&definition_path)?.as_deref(), workspace)?;
+        let key = recording_key(&definitions, name).ok_or(MacroStoreError::RecordingNameReserved)?;
         let previous = snapshot_bytes(&path)?;
         let mut recordings = decode_recordings(previous.as_deref(), workspace)?;
-        let position = recordings.binary_search_by(|entry| entry.name.as_str().cmp(name));
-        let existing = position.ok().map(|index| &recordings[index].recipe);
+        let existing = ordinary_recipe(&recordings, name, key)?;
+        let position = recordings.binary_search_by(|entry| entry.name.as_str().cmp(key));
         if matches!(write, RecordingWrite::SaveReviewed(expected) if expected != existing) {
             return Err(MacroStoreError::ChangedRecording);
         }
@@ -542,7 +620,7 @@ impl MacroStore {
         if recordings.len() == MAX_DEFINITIONS {
             return Err(MacroStoreError::TooLarge);
         }
-        recordings.insert(insertion, Recording { name: name.into(), recipe: recipe.clone() });
+        recordings.insert(insertion, Recording { name: key.into(), recipe: recipe.clone() });
         let schema = recordings.iter().map(|entry| entry.recipe.recording_schema()).max().unwrap_or(SCHEMA);
         self.publish(&path, previous.as_deref(), workspace, schema, &recordings, decode_recordings)
     }
@@ -561,7 +639,9 @@ impl MacroStore {
         let mut definitions = decode_snapshot(bytes, workspace)?;
         let (result, changed) = edit(&mut definitions, snapshot)?;
         let snapshot = if changed {
-            let schema = if definitions.iter().any(|entry| entry.local_template.is_some()) {
+            let schema = if definitions.iter().any(|entry| entry.recording_key.is_some()) {
+                RECORDING_ALIAS_SCHEMA
+            } else if definitions.iter().any(|entry| entry.local_template.is_some()) {
                 LOCAL_TEMPLATE_SCHEMA
             } else {
                 SCHEMA
@@ -630,6 +710,20 @@ fn valid_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= MAX_NAME_BYTES && name.trim() == name && !name.chars().any(char::is_control)
 }
 
+fn recording_key<'a>(definitions: &'a [Entry], name: &'a str) -> Option<&'a str> {
+    if let Ok(index) = definitions.binary_search_by(|entry| entry.name.as_str().cmp(name)) {
+        return Some(definitions[index].recording_key());
+    }
+    (!definitions.iter().any(|entry| entry.recording_key.as_deref() == Some(name))).then_some(name)
+}
+
+fn ordinary_recipe<'a>(entries: &'a [Recording], name: &str, key: &str) -> Result<Option<&'a DocumentMacro>, MacroStoreError> {
+    if name != key && entries.iter().any(|entry| entry.name == name) {
+        return Err(MacroStoreError::RecordingNameReserved);
+    }
+    Ok(entries.iter().find(|entry| entry.name == key).map(|entry| &entry.recipe))
+}
+
 fn decode_snapshot(bytes: Option<&[u8]>, workspace: WorkspaceId) -> Result<Vec<Entry>, MacroStoreError> {
     decode_definitions(bytes, workspace, true)
 }
@@ -642,7 +736,11 @@ fn decode_definitions(bytes: Option<&[u8]>, workspace: WorkspaceId, allow_local_
             let legacy: Snapshot<Vec<LegacyEntry>> = serde_json::from_slice(bytes).map_err(|_| MacroStoreError::CorruptSnapshot)?;
             Snapshot { schema: legacy.schema, workspace: legacy.workspace, definitions: legacy.definitions.into_iter().map(Entry::from).collect() }
         }
-        LOCAL_TEMPLATE_SCHEMA if allow_local_templates => serde_json::from_slice(bytes).map_err(|_| MacroStoreError::CorruptSnapshot)?,
+        LOCAL_TEMPLATE_SCHEMA if allow_local_templates => {
+            let legacy: Snapshot<Vec<LegacyLocalEntry>> = serde_json::from_slice(bytes).map_err(|_| MacroStoreError::CorruptSnapshot)?;
+            Snapshot { schema: legacy.schema, workspace: legacy.workspace, definitions: legacy.definitions.into_iter().map(Entry::from).collect() }
+        }
+        RECORDING_ALIAS_SCHEMA if allow_local_templates => serde_json::from_slice(bytes).map_err(|_| MacroStoreError::CorruptSnapshot)?,
         _ => return Err(MacroStoreError::UnsupportedSchema(header.schema)),
     };
     if saved.workspace != workspace || saved.definitions.len() > MAX_DEFINITIONS
@@ -653,6 +751,13 @@ fn decode_definitions(bytes: Option<&[u8]>, workspace: WorkspaceId, allow_local_
         })
     {
         return Err(MacroStoreError::CorruptSnapshot);
+    }
+    let mut keys = std::collections::BTreeSet::new();
+    let names: std::collections::BTreeSet<_> = saved.definitions.iter().map(|entry| entry.name.as_str()).collect();
+    for key in saved.definitions.iter().filter_map(|entry| entry.recording_key.as_deref()) {
+        if !valid_name(key) || !keys.insert(key) || names.contains(key) {
+            return Err(MacroStoreError::CorruptSnapshot);
+        }
     }
     Ok(saved.definitions)
 }
@@ -702,7 +807,11 @@ fn snapshot_bytes(path: &Path) -> Result<Option<Vec<u8>>, MacroStoreError> {
 }
 
 fn open_snapshot(path: &Path) -> Result<Option<File>, MacroStoreError> {
-    match OpenOptions::new().read(true).share_mode(SHARE_READ | SHARE_DELETE)
+    open_snapshot_with_sharing(path, SHARE_READ | SHARE_DELETE)
+}
+
+fn open_snapshot_with_sharing(path: &Path, share_mode: u32) -> Result<Option<File>, MacroStoreError> {
+    match OpenOptions::new().read(true).share_mode(share_mode)
         .custom_flags(OPEN_REPARSE_POINT | BACKUP_SEMANTICS).open(path)
     {
         Ok(file) => {

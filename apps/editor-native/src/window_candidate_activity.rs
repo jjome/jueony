@@ -129,33 +129,9 @@ fn record_for(run: ActivityRunId, summary: CandidateRunSummary, edit: ActivityEd
 }
 
 fn confirm_record(hwnd: HWND, record: &ActivityRecord) -> bool {
-    let end = match record.end {
-        ActivityEnd::Completed => "후보 생성 완료",
-        ActivityEnd::Converged => "후보 생성 수렴",
-        ActivityEnd::Cancelled => "요청 취소",
-        ActivityEnd::InputLimit => "입력 한도",
-        ActivityEnd::TimeLimit => "시간 한도",
-        ActivityEnd::InvalidResponse => "응답 검증 실패",
-        ActivityEnd::RequestFailed => "요청 실패",
-        ActivityEnd::Stale => return false,
-    };
-    let edit = match record.edit {
-        ActivityEditOutcome::NotApplied => "편집 미적용",
-        ActivityEditOutcome::Applied => "편집 적용 완료",
-        ActivityEditOutcome::Failed => "편집 적용 실패",
-    };
-    let mut message = format!("현재 업무 채팅에 실행 요약을 저장할까요?\n{end} · {edit}\n시작한 요청 {}/{}회",
-        record.calls.len(), record.limit);
-    for (index, usage) in record.calls.iter().enumerate() {
-        let usage = match usage {
-            ActivityUsage::Unconfirmed => "사용량 미확인".into(),
-            ActivityUsage::Missing => "사용량 미보고".into(),
-            ActivityUsage::Malformed => "사용량 형식 오류".into(),
-            ActivityUsage::Reported { input_tokens, output_tokens } =>
-                format!("공급자 보고 입력 {input_tokens} · 출력 {output_tokens} 토큰"),
-        };
-        message.push_str(&format!("\n{}회 · {usage}", index + 1));
-    }
+    if record.end == ActivityEnd::Stale { return false; }
+    let message = format!("현재 업무 채팅에 실행 요약을 저장할까요?\r\n{}",
+        crate::workspace_chat_view::describe_activity_record(record));
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     if let Some(answer) = TEST_RECORD_DECISION.with_borrow_mut(|slot| slot.as_mut().map(|answer| answer(record, &message))) {
         return answer;

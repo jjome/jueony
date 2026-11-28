@@ -431,7 +431,7 @@ impl WindowState {
             .ok_or("기록을 볼 업무 채팅을 먼저 선택하세요.")?;
         let chat = workspace.threads().iter().find(|chat| chat.id() == thread)
             .ok_or("선택한 업무에서 해당 채팅을 찾을 수 없습니다.")?;
-        let (transcript, _) = crate::workspace_chat_view::recent_transcript(chat.messages());
+        let (transcript, _) = crate::workspace_chat_view::recent_transcript(chat);
         let mut text: Vec<_> = format!("{} · {}\r\n\r\n", workspace.name(), chat.title()).encode_utf16().collect();
         text.extend(transcript);
         let width = self.read_chat_setting(WIDTH_FILE).and_then(|value| value.trim().parse::<i32>().ok());

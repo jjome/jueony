@@ -169,7 +169,8 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool, cons
                         store.state().thread(*other, other_chat).unwrap().activity().to_vec(),
                     )
                 };
-                let history_before = (case == "workspace-switch").then(|| workspace_history());
+                let guarded_stale = BOUNDED && matches!(case, "revision-race" | "stale-third" | "stale-inflight" | "nested-borrow");
+                let history_before = (case == "workspace-switch" || guarded_stale).then(|| workspace_history());
                 let reviewed = std::rc::Rc::new(Cell::new(0));
                 if BOUNDED && !REAL_RECORD_MODAL {
                     let reviewed = std::rc::Rc::clone(&reviewed);
@@ -263,16 +264,21 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool, cons
                 let cancellation_cause = match (BOUNDED, case) {
                     (true, "cancel-wire") => Some(CandidateCancellation::Explicit),
                     (true, "workspace-switch") => Some(CandidateCancellation::WorkspaceSwitch),
+                    (true, "revision-race") => Some(CandidateCancellation::DocumentRevision),
+                    (true, "stale-third") => Some(CandidateCancellation::DocumentTab),
+                    (true, "stale-inflight") => Some(CandidateCancellation::InFlightSelection),
+                    (true, "nested-borrow") => Some(CandidateCancellation::UnobservableTarget),
                     _ => None,
                 };
                 let cancelled_wire: Option<CancelledCandidateWire> =
                     cancellation_cause.as_ref().map(|_| Arc::new(std::sync::OnceLock::new()));
                 let (port, wire, server, cancel_worker_finished) = if let (Some(cause), Some(proof)) = (cancellation_cause, &cancelled_wire) {
+                    assert_eq!(request_count, cause.response_round());
                     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
                     let (worker_finished, observe_finished) = mpsc::channel();
                     let responses = responses.into_iter().map(|body| ("200 OK", body)).collect();
                     let (port, wire, server) = synthetic_model_server_with_cancel_proof(
-                        listener, responses, false, Some(gate), false, String::new(),
+                        listener, responses, case == "stale-inflight", Some(gate), false, String::new(),
                         Some((cause, Arc::clone(proof), observe_finished)), |_, body| body,
                     );
                     (port, wire, server, Some(worker_finished))
@@ -328,6 +334,12 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool, cons
                 }
                 assert!(prompt.ends_with("\n\nABCD"));
                 assert!(payload.get("tools").is_none());
+                let live_stale_worker = guarded_stale.then(|| {
+                    let worker = state.model_session.test_worker().unwrap();
+                    assert_eq!(worker.id, worker_id);
+                    assert!(!worker.cancellation.is_cancelled());
+                    worker
+                });
                 if case == "stale-wire" {
                     state.preview.borrow_mut().move_horizontal(crate::selection::Direction::Left, false);
                 }
@@ -379,7 +391,10 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool, cons
                     for _ in 0..3 { state.preview.borrow_mut().move_horizontal(Right, false); }
                     unsafe { SendMessageW(owner, WM_CHAR, Some(WPARAM('X' as usize)), Some(LPARAM(1))); }
                     select_middle(state);
-                    assert!(!state.preview.borrow().is_current_version(request_version));
+                    let current = state.preview.borrow().document_version();
+                    assert_eq!(state.active_document_tab(), request_tab);
+                    assert_eq!(current.document, request_version.document);
+                    assert_ne!(current.revision, request_version.revision);
                     assert_eq!(state.preview.borrow().capture_agent_tool_review(None).unwrap().selected_text(), "ABCD");
                 }
                 if case == "tab-race" {
@@ -408,6 +423,16 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool, cons
                         assert!(proof.set(worker.cancellation).is_ok());
                     }
                 }
+                if let Some(worker) = live_stale_worker {
+                    assert!(worker.cancellation.is_cancelled());
+                    if let Some(active) = state.model_session.test_worker() {
+                        assert_eq!(active.id, worker_id);
+                    } else {
+                        let summary = state.model_session.candidate_summary(worker_id).unwrap();
+                        assert_eq!(summary.end, Some(crate::model_job::CandidateEnd::Stale));
+                    }
+                    assert!(cancelled_wire.as_ref().unwrap().set(worker.cancellation).is_ok());
+                }
                 if BOUNDED {
                     let cancelled = state.model_session.test_worker()
                         .is_some_and(|worker| worker.cancellation.is_cancelled());
@@ -416,7 +441,13 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool, cons
                 release.send(()).unwrap();
                 let notified_server = if let Some(finished) = &cancel_worker_finished {
                     eprintln!("{ext}/{case}: waiting for cancelled candidate worker");
-                    wait_for_worker(state);
+                    let deadline = Instant::now() + Duration::from_secs(2);
+                    while let Some(active) = state.model_session.test_worker() {
+                        assert_eq!(active.id, worker_id);
+                        if active.finished { break; }
+                        assert!(Instant::now() < deadline, "{ext}/{case}: cancelled candidate worker did not finish");
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
                     eprintln!("{ext}/{case}: candidate worker finished");
                     finished.send(()).is_ok()
                 } else {
@@ -440,6 +471,8 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool, cons
                     }
                     assert!(!state.model_session.has_request());
                     assert!(!state.model_session.has_review());
+                    let mut msg = MSG::default();
+                    assert!(!unsafe { PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool());
                     let summary = state.model_session.candidate_summary(worker_id).unwrap();
                     assert_eq!(summary.calls.len(), request_count);
                     assert_eq!(summary.end, Some(crate::model_job::CandidateEnd::Stale));
@@ -454,6 +487,9 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool, cons
                     menu(owner, MenuCommand::Undo);
                     assert!(state.preview.borrow().is_current_version(unchanged));
                     assert_eq!(std::fs::read(file).unwrap(), bytes);
+                    if let Some(before) = history_before {
+                        assert_eq!(workspace_history(), before);
+                    }
                     println!("{ext}/{case}: blocked next request");
                     continue;
                 }

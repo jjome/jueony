@@ -224,13 +224,17 @@ type CancelledCandidateWire = Arc<std::sync::OnceLock<jueony_editor_native::mode
 enum CandidateCancellation {
     Explicit,
     WorkspaceSwitch,
+    DocumentRevision,
+    DocumentTab,
+    InFlightSelection,
+    UnobservableTarget,
 }
 
 impl CandidateCancellation {
     fn response_round(&self) -> usize {
         match self {
-            Self::Explicit => 2,
-            Self::WorkspaceSwitch => 1,
+            Self::Explicit | Self::DocumentTab | Self::InFlightSelection => 2,
+            Self::WorkspaceSwitch | Self::DocumentRevision | Self::UnobservableTarget => 1,
         }
     }
 }

@@ -164,3 +164,29 @@ if ((& $sha $policyPath) -cne $emptyPolicyHash -or (& $sha $packageFile) -cne $p
     throw 'Policy or synthetic kit payload changed during audit.'
 }
 "PASS empty uploads rejected with a verified digest (SHA-256 $emptyPolicyHash); synthetic payload SHA-256 $packageFileHash preserved."
+
+$rule.uploads = @('prompt','selected_body','reference_excerpt')
+Write-ManagedPolicy
+$allClassesHash = $policyRecord.sha256
+$result = & $audit -KitDirectory $kit -Declaration $declaration -ExpectedDeclarationSha256 (Write-Declaration)
+if ($result.Status -cne 'OfflineAssetsVerified' -or !$result.InstitutionPolicyPath -or
+    (& $sha $result.InstitutionPolicyPath) -cne $allClassesHash) {
+    throw 'Expected all three distinct Rust upload classes to be accepted.'
+}
+"PASS all three distinct upload classes (SHA-256 $allClassesHash)"
+$invalidUploads = @(
+    @{ name='unknown'; uploads=@('prompt','attachment'); error='Invalid managed policy upload class.' }
+    @{ name='case'; uploads=@('Prompt'); error='Invalid managed policy upload class.' }
+    @{ name='type'; uploads=@(7); error='Invalid managed policy upload class.' }
+    @{ name='duplicate'; uploads=@('prompt','prompt'); error='Duplicate managed policy upload class in one rule.' }
+)
+foreach ($case in $invalidUploads) {
+    $rule.uploads = $case.uploads
+    Write-ManagedPolicy
+    $caseHash = $policyRecord.sha256
+    Assert-Rejected $case.error
+    if ((& $sha $policyPath) -cne $caseHash -or (& $sha $packageFile) -cne $packageFileHash) {
+        throw "Policy or synthetic kit payload changed during case $($case.name)."
+    }
+    "PASS $($case.name) with a verified policy digest (SHA-256 $caseHash)"
+}

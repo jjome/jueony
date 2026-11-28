@@ -13,3 +13,5 @@
 같은 합성 Win64 키트와 목적지 선언에서 각 정책 파일의 SHA-256을 검증했다. `uploads: ["prompt"]`는 `OfflineAssetsVerified`로 통과했고, `uploads: []`는 정책 배열 검사에서 거절됐다. 두 시험의 합성 실행 파일 SHA-256은 `a3dc129f6df7009236e99ee7ef83fae4a90985672beb5ebecabed5888b878b4f`로 같았다. 외부 연결 없이 검수했다.
 
 로컬 `main` 작업 사본에서 [기관 키트 회귀](../../../scripts/test-native-editor-institution-kit.ps1)를 새 작업 폴더로 실행해 20개 확인과 종료 코드 0을 기록했다. 원시 `build/nr25/n045-uploads-audit-91354724.log`의 SHA-256은 `f8b89d2da9d01ab382265ac5bcb6d5e6df6825c9686b21b1996077cec73ece3b`다. 위 휴대 키트 ZIP과 현재 합성 감사 결과는 각각의 실행 자료다.
+
+후속 감사에서 `prompt`, `selected_body`, `reference_excerpt`의 문자열과 대소문자를 확인하고 같은 규칙 안의 중복을 거절했다. 세 값을 모두 넣은 합성 정책은 통과했다. 미등록 문자열, 대문자, 정수, 중복의 각 대조군은 정책 지문을 확인한 뒤 거절됐다. 공급자별 모델 및 목적지 정규화와 여러 규칙에 걸친 중복까지는 이번 대조가 다루지 않았다. 전체 회귀는 종료 0과 `PASS` 기록 29행이었다. 원시 `build/nr25/n045-upload-classes-159e.log`의 SHA-256은 `3928116dcf876a6735a77c82c400b16acd9b7239efd7ef480468376c0567c31d`다.

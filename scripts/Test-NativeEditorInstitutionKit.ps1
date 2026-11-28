@@ -166,6 +166,13 @@ if ($runtime.Contains('institutionPolicy') -or $assets.ContainsKey($policyAsset)
         if ($rule['uploads'] -isnot [Collections.IList] -or $rule['uploads'].Count -eq 0) {
             throw 'Managed policy uploads must be a nonempty array.'
         }
+        $seenUploads = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        foreach ($upload in $rule['uploads']) {
+            if ($upload -isnot [string] -or $upload -cnotin @('prompt','selected_body','reference_excerpt')) {
+                throw 'Invalid managed policy upload class.'
+            }
+            if (!$seenUploads.Add($upload)) { throw 'Duplicate managed policy upload class in one rule.' }
+        }
     }
     $policyPath = $item.FullName
 }

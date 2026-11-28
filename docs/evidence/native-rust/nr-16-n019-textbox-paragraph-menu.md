@@ -7,3 +7,11 @@ HWP·HWPX 합성 파일에 두 문단 글상자와 한 문단 글상자를 넣�
 표적 `window::window_tabs_test::window_table_caption_test::n019_text_box_paragraph_menu_tracks_supported_owner_and_active_tab`의 부모·자식이 각각 실제 1건, 종료 0이었다. 정규 259의 격리 Win32 빌드이며 후보 `b7b7db9c4158498d72a5ffb7196196f1a3c9aefb`의 두 파일을 통합본과 대조했다. 봉인 EXE SHA-256 `f9cf400636183ac27d83571158d78f5754c54b312db14b3097f5db384bcd8295`, `actual/results.json` SHA-256 `a77eeb6dde75fc04cf2dfe90735ff86fb1df565f1aa18d6fddbdcd1b7afaa5d1`.
 
 원시는 격리 작업 트리 `build/nr26/batch125-r04-sum/n019`에 있다. 이 검증은 해당 편집 메뉴 상태를 다룬다. 독립 한글의 전체 메뉴와 문맥 상태 비교는 남아 있다.
+
+## 138차 본문 각주 편집과 읽기 전용 메뉴
+
+편집 메뉴와 본문 각주 명령이 같은 조회로 지원되는 읽기 전용 문단을 확인한다. 캐럿의 각주가 없거나 파일 모달·IME 조합이 진행 중이면 메뉴가 비활성화된다. 쓰기 보호에서는 단일 문단 편집을 거절하고 지원하는 두 문단을 읽기 전용으로 열 수 있다. 단일 문단 변경은 대화상자 뒤에도 탭과 보호를 확인한다.
+
+정규 261의 HWP·HWPX에서 실제 `WM_INITMENUPOPUP`, 각주 위치, 다른 탭, 보호된 단일 문단과 읽기 전용 두 문단을 검사했다. 원본, 리비전과 Undo가 유지됐으며 기존 미주 메뉴와 두 문단 읽기·새 프로세스 복원도 통과했다. 네 지정 표적이 각각 실제 1건, 종료 0이었다.
+
+통합한 앱 파일 세 개를 실행 소스에 대조했다. 공통 봉인 EXE SHA-256 `bc054ab642688361ba05c1526ecaa862ae584afda91e41bf0d517bf609ddc51d`, 최종 영수증 `d0db1dd0900148b7f42404ee47d858a0514b3edc79125181bde066809488847e`. 원시 `build/nr26/preserved-batch138-n007-n019`.

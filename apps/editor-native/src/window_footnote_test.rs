@@ -1957,6 +1957,105 @@ fn g099_root_two_paragraph_footnote_read_only_hwnd_both_formats() {
     });
 }
 
+#[test]
+#[ignore = "run with both G099 synthetic wrapper fixture formats"]
+#[cfg(feature = "model-loopback-tests")]
+fn n019_footnote_menu_distinguishes_edit_and_read_only_in_both_formats() {
+    use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations};
+
+    window_tabs_test::on_ignored_worker_desktop(
+        "n019_footnote_menu_distinguishes_edit_and_read_only_in_both_formats",
+        || {
+            let fixtures = PathBuf::from(std::env::var_os("JUEONY_G099_TWO_PARAGRAPH_FOOTNOTE_FIXTURES")
+                .expect("fixture directory exported by the two G099 wrapper exact tests"));
+            let scratch = tempfile::tempdir().unwrap();
+            let work = scratch.path().join("work");
+            std::fs::create_dir(&work).unwrap();
+            let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+            let policies = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+            let mut store = WorkspaceStore::open(&policies).unwrap();
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 각주 메뉴" }).unwrap();
+            let workspace = store.state().active_workspace().unwrap();
+            store.set_work_root(workspace, Some(&work)).unwrap();
+            let root = store.state().workspace(workspace).unwrap().work_root().unwrap();
+            let policy = WorkspaceMutations::for_workspace(root, &policies, workspace).unwrap();
+            let window = Window::create().unwrap();
+            let (state, hwnd) = (&window.state, window.hwnd);
+            state.enable_document_tabs(hwnd).unwrap();
+            state.load_view_profile(profile);
+            unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
+            let menu = MenuCommand::EditFootnote;
+            let enabled = || window_tabs_test::edit_menu_enabled(hwnd, menu);
+            let command = || unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(menu as usize)), None); };
+
+            for (ext, single) in [
+                ("hwp", include_bytes!("../tests/fixtures/win32-body-footnote.hwp").as_slice()),
+                ("hwpx", include_bytes!("../tests/fixtures/win32-body-footnote.hwpx").as_slice()),
+            ] {
+                let sealed = fixtures.join(format!("root-two-paragraph-note.{ext}"));
+                let two = std::fs::read(&sealed).unwrap();
+                for (read_only, bytes) in [(false, single), (true, two.as_slice())] {
+                    let path = work.join(format!("{read_only}.{ext}"));
+                    std::fs::write(&path, bytes).unwrap();
+                    assert!(state.create_document_tab(hwnd, Some(path.clone())));
+                    unsafe { let _ = SetActiveWindow(hwnd); let _ = SetFocus(Some(hwnd)); }
+                    let mut reader = jueony_editor_native::open();
+                    let source = reader.open_document(bytes).unwrap();
+                    let paragraph = Paragraph { section: 0, index: 0 };
+                    let address = reader.body_notes(source, paragraph).unwrap().into_iter()
+                        .find(|note| note.kind == BodyNoteKind::Footnote).unwrap();
+                    let marker = reader.body_note_return_position(source, address).unwrap();
+                    assert!(marker.byte > 0);
+                    state.preview.borrow_mut().return_from_story(TextPosition { byte: 0, ..marker });
+                    assert!(!enabled(), "{ext}: no marker at the body caret");
+                    state.preview.borrow_mut().return_from_story(marker);
+                    let version = state.preview.borrow().document_version();
+                    assert_eq!(state.preview.borrow().read_only_footnote_dialog_text(version, address).is_some(), read_only);
+                    assert!(enabled(), "{ext}: visible supported footnote");
+
+                    state.file_prompt.set(true);
+                    assert!(!enabled(), "{ext}: file modal");
+                    state.file_prompt.set(false);
+                    state.attach_tsf(hwnd);
+                    assert!(state.tsf.borrow().as_ref().unwrap().set_test_composition(true));
+                    assert!(!enabled(), "{ext}: composing");
+                    let _ = state.tsf.borrow().as_ref().unwrap().set_test_composition(false);
+                    let tab = state.active_document_tab();
+                    assert!(state.create_document_tab(hwnd, None));
+                    assert!(!enabled(), "{ext}: unrelated active tab");
+                    state.cycle_document_tab(hwnd, true);
+                    assert_eq!(state.active_document_tab(), tab);
+                    state.preview.borrow_mut().return_from_story(marker);
+                    assert!(enabled());
+
+                    policy.protect_directory(&FolderRelativePath::root(), true).unwrap();
+                    assert!(!state.active_document_allows_cell_edit());
+                    assert_eq!(enabled(), read_only, "{ext}: protected footnote");
+                    if read_only {
+                        TWO_PARAGRAPH_FOOTNOTE_HWND.set(None);
+                        assert_ne!(unsafe { SetTimer(Some(hwnd), 0x396, 40, Some(inspect_two_paragraph_footnote_hwnd)) }, 0);
+                        command();
+                        unsafe { let _ = KillTimer(Some(hwnd), 0x396); }
+                        let dialog = TWO_PARAGRAPH_FOOTNOTE_HWND.take().expect("protected native read-only dialog");
+                        assert!(dialog.multiline && dialog.read_only);
+                    } else {
+                        command();
+                        assert!(state.preview.borrow().notice().unwrap().contains("보호된 문서"));
+                    }
+                    policy.protect_directory(&FolderRelativePath::root(), false).unwrap();
+                    assert!(enabled());
+                    assert_eq!(state.preview.borrow().document_version(), version);
+                    assert!(!state.preview.borrow().has_unsaved_changes());
+                    assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(DocumentError::HistoryUnavailable));
+                    assert_eq!(std::fs::read(path).unwrap(), bytes);
+                }
+                assert_eq!(std::fs::read(sealed).unwrap(), two);
+                eprintln!("{ext}: menu distinguishes protected edit from read-only viewing");
+            }
+        },
+    );
+}
+
 const TWO_PARAGRAPH_FOOTNOTE_RESTART_ROOT: &str = "JUEONY_G099_TWO_PARAGRAPH_FOOTNOTE_RESTART_ROOT";
 const TWO_PARAGRAPH_FOOTNOTE_RESTART_PREFIX: &str = "jueony-g099-footnote-restart-";
 const TWO_PARAGRAPH_FOOTNOTE_RESTART_PROBE: &str =

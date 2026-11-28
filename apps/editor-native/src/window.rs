@@ -5102,6 +5102,12 @@ impl WindowState {
             matches!(preview.body_note_for_edit(BodyNoteKind::Endnote), Ok(Some(_)))
                 && self.active_document_allows_cell_edit()
         }));
+        MenuCommand::EditFootnote.set_available(menu, preview.as_deref().is_some_and(|preview| {
+            let kind = BodyNoteKind::Footnote;
+            let Ok(Some((version, address, _))) = preview.body_note_for_edit(kind) else { return false };
+            preview.read_only_footnote_dialog_text(version, address).is_some()
+                || self.active_document_allows_cell_edit()
+        }));
         true
     }
 
@@ -6034,12 +6040,12 @@ impl WindowState {
             Ok(None) => return self.set_notice(hwnd, format!("편집할 본문 {name} 표시 위치에 캐럿을 놓으세요.")),
             Err(_) => return self.set_notice(hwnd, format!("현재 위치의 {name}를 하나로 확인할 수 없습니다.")),
         };
-        if kind == BodyNoteKind::Footnote {
-            // Multi-paragraph viewing is supplemental to the existing first-paragraph editor.
-            let view = self.preview.borrow().two_paragraph_footnote_view(version, address);
-            if let Ok(Some(text)) = view {
-                return self.view_two_paragraph_footnote(hwnd, version, address, &text);
-            }
+        let view = self.preview.borrow().read_only_footnote_dialog_text(version, address);
+        if let Some(text) = view {
+            return self.view_two_paragraph_footnote(hwnd, version, address, &text);
+        }
+        if kind == BodyNoteKind::Footnote && !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "보호된 문서에서는 본문 각주를 편집할 수 없습니다.");
         }
         let opened = self.open_body_note_view(version, address);
         let edited = crate::story_dialog::edit_tracked_single_line(
@@ -6051,15 +6057,15 @@ impl WindowState {
             Ok(result) => result,
             Err(_) => return self.set_notice(hwnd, format!("한 줄의 {name} 편집 창을 열 수 없습니다.")),
         };
-        if kind == BodyNoteKind::Endnote && self.active_document_tab() != tab {
-            return self.set_notice(hwnd, "본문 미주를 열었을 때의 문서 탭이 변경되었습니다.");
+        if self.active_document_tab() != tab {
+            return self.set_notice(hwnd, format!("본문 {name}를 열었을 때의 문서 탭이 변경되었습니다."));
         }
         if let (Some(opened), Some(range)) = (opened, range) {
             self.persist_body_note_view(opened, version, address, range);
         }
         let Some(edited) = edited else { return };
-        if kind == BodyNoteKind::Endnote && !self.active_document_allows_cell_edit() {
-            return self.set_notice(hwnd, "보호된 문서에서는 본문 미주를 편집할 수 없습니다.");
+        if !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, format!("보호된 문서에서는 본문 {name}를 편집할 수 없습니다."));
         }
         let result = self.preview.borrow_mut().apply_body_note_text(version, address, &original, &edited);
         match result {

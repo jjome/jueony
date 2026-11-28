@@ -1771,6 +1771,15 @@ impl Preview {
         self.editor.two_paragraph_footnote_view(version, page, address)
     }
 
+    pub(crate) fn read_only_footnote_dialog_text(
+        &self, version: DocumentVersion, address: jueony_editor_native::note_editing::BodyNoteAddress,
+    ) -> Option<String> {
+        if address.kind != jueony_editor_native::note_editing::BodyNoteKind::Footnote {
+            return None;
+        }
+        self.two_paragraph_footnote_view(version, address).ok().flatten()
+    }
+
     pub(crate) fn body_note_for_edit(
         &self, kind: jueony_editor_native::note_editing::BodyNoteKind,
     ) -> Result<Option<(DocumentVersion, jueony_editor_native::note_editing::BodyNoteAddress, String)>, DocumentError> {

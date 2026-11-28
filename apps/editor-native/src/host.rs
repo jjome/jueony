@@ -1500,6 +1500,12 @@ impl Host {
         self.editing.preview_table_dates_two_rows(self.current_document(version)?, top_left, step)
     }
 
+    pub(crate) fn preview_table_date_grid(
+        &self, version: DocumentVersion, top_left: CellParagraph, bottom_right: (u16, u16), step: TableDateStep,
+    ) -> Result<Vec<String>, DocumentError> {
+        self.editing.preview_table_date_grid(self.current_document(version)?, top_left, bottom_right, step)
+    }
+
     pub(crate) fn preview_table_integers(
         &self, version: DocumentVersion, first: CellParagraph, through: (u16, u16),
     ) -> Result<Vec<String>, DocumentError> {

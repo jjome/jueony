@@ -1252,6 +1252,14 @@ impl DocumentEngine for RhwpWrap {
         document.preview_table_dates_two_rows(engine_cell(top_left), engine_table_date_step(step)).map_err(table_date_error)
     }
 
+    fn preview_table_date_grid(
+        &self, document: &Document, top_left: CellParagraph, bottom_right: (u16, u16),
+        step: crate::model::TableDateStep,
+    ) -> Result<Vec<String>, DocumentError> {
+        document.preview_table_date_grid(engine_cell(top_left), bottom_right, engine_table_date_step(step))
+            .map_err(table_date_error)
+    }
+
     fn preview_table_integers(
         &self, document: &Document, first: CellParagraph, through: (u16, u16),
     ) -> Result<Vec<String>, DocumentError> {
@@ -1285,6 +1293,11 @@ impl DocumentEngine for RhwpWrap {
             }
             TableValueEdit::FillDatesTwoRows { top_left, step } => {
                 let changed = document.fill_table_dates_two_rows(engine_cell(top_left), engine_table_date_step(step))
+                    .map_err(table_date_error)?;
+                Ok((TableValueOutcome::DatesFilled(changed), changed != 0))
+            }
+            TableValueEdit::FillDateGrid { top_left, bottom_right, step } => {
+                let changed = document.fill_table_date_grid(engine_cell(top_left), bottom_right, engine_table_date_step(step))
                     .map_err(table_date_error)?;
                 Ok((TableValueOutcome::DatesFilled(changed), changed != 0))
             }

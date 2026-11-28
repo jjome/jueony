@@ -25,15 +25,28 @@ impl EngineDocument {
     pub(crate) fn preview_table_dates_two_rows(
         &self, top_left: CellParagraph, step: TableDateStep,
     ) -> Result<[String; 2], TableDateFillError> {
-        let (_, plan) = self.two_row_date_fill_plan(top_left, step)?;
-        Ok(plan.map(|(_, value)| value))
+        self.preview_table_date_grid(top_left, next_diagonal(top_left)?, step)?
+            .try_into().map_err(|_| TableDateFillError::InvalidRange)
     }
 
     pub(crate) fn fill_table_dates_two_rows(
         &mut self, top_left: CellParagraph, step: TableDateStep,
     ) -> Result<usize, TableDateFillError> {
+        self.fill_table_date_grid(top_left, next_diagonal(top_left)?, step)
+    }
+
+    pub(crate) fn preview_table_date_grid(
+        &self, top_left: CellParagraph, bottom_right: (u16, u16), step: TableDateStep,
+    ) -> Result<Vec<String>, TableDateFillError> {
+        let (_, plan) = self.date_grid_plan(top_left, bottom_right, step)?;
+        Ok(plan.into_iter().map(|(_, value)| value).collect())
+    }
+
+    pub(crate) fn fill_table_date_grid(
+        &mut self, top_left: CellParagraph, bottom_right: (u16, u16), step: TableDateStep,
+    ) -> Result<usize, TableDateFillError> {
         use crate::EditDocumentError::UnsupportedContent;
-        let (page, plan) = self.two_row_date_fill_plan(top_left, step)?;
+        let (page, plan) = self.date_grid_plan(top_left, bottom_right, step)?;
         let address = top_left.table;
         let count = self.core.page_count();
         self.apply_table_fill_checked(address, &plan, |core| {
@@ -47,17 +60,17 @@ impl EngineDocument {
         }).map_err(TableDateFillError::Edit)
     }
 
-    fn two_row_date_fill_plan(
-        &self, top_left: CellParagraph, step: TableDateStep,
-    ) -> Result<(u32, [(CellParagraph, String); 2]), TableDateFillError> {
+    fn date_grid_plan(
+        &self, top_left: CellParagraph, (bottom, right): (u16, u16), step: TableDateStep,
+    ) -> Result<(u32, Vec<(CellParagraph, String)>), TableDateFillError> {
         use TableDateFillError::{Edit, InvalidRange};
         use crate::EditDocumentError::UnsupportedContent;
 
         let address = top_left.table;
         let table = body_table(&self.core, address).ok_or(InvalidRange)?;
-        let bottom = top_left.row.checked_add(1).filter(|&row| row < table.row_count).ok_or(InvalidRange)?;
-        let right = top_left.column.checked_add(1).filter(|&col| col < table.col_count).ok_or(InvalidRange)?;
-        if top_left.paragraph != 0 {
+        if top_left.paragraph != 0 || bottom >= table.row_count || right >= table.col_count
+            || bottom <= top_left.row || right <= top_left.column
+        {
             return Err(InvalidRange);
         }
         let count = usize::from(table.row_count) * usize::from(table.col_count);
@@ -72,14 +85,17 @@ impl EngineDocument {
         let page = simple_grid_page(&self.core, address, table.row_count, table.col_count)
             .map_err(Edit)?.ok_or(Edit(UnsupportedContent))?;
 
-        let fill_row = |row| {
+        let mut plan = Vec::new();
+        for row in top_left.row..=bottom {
             let seed = CellParagraph { row, ..top_left };
-            let target = CellParagraph { row, column: right, ..top_left };
             resolve_fill_cell(&self.core, seed).map_err(Edit)?;
-            resolve_fill_cell(&self.core, target).map_err(Edit)?;
-            self.date_fill_plan(seed, (row, right), step)?.into_iter().next().ok_or(InvalidRange)
-        };
-        Ok((page, [fill_row(top_left.row)?, fill_row(bottom)?]))
+            let destinations = self.date_fill_plan(seed, (row, right), step)?;
+            for (target, _) in &destinations {
+                resolve_fill_cell(&self.core, *target).map_err(Edit)?;
+            }
+            plan.extend(destinations);
+        }
+        Ok((page, plan))
     }
 
     fn date_fill_plan(
@@ -119,6 +135,11 @@ impl EngineDocument {
             Ok((CellParagraph { row, column, ..seed }, date.format(&notation)))
         }).collect()
     }
+}
+
+fn next_diagonal(seed: CellParagraph) -> Result<(u16, u16), TableDateFillError> {
+    let overflow = TableDateFillError::InvalidRange;
+    Ok((seed.row.checked_add(1).ok_or(overflow)?, seed.column.checked_add(1).ok_or(overflow)?))
 }
 
 #[derive(Clone, Copy)]

@@ -57,24 +57,25 @@ impl Preview {
             return Err(AgentEditError::InvalidRange);
         }
         let kind = TableFillKind::Dates(step);
-        let two_rows = if matches!(step, TableDateStep::Months(1)) {
-            self.two_row_date_selection()
+        let date_grid = if matches!(step, TableDateStep::Months(1)) {
+            self.date_grid_selection()
         } else {
             None
         };
-        let selection = two_rows.or_else(|| self.table_fill_selection(kind.minimum_distance()))
+        let selection = date_grid.or_else(|| self.table_fill_selection(kind.minimum_distance()))
             .ok_or(AgentEditError::InvalidRange)?;
         let TableFillSelection { version, page, first, through } = selection;
         let dr = i32::from(through.0) - i32::from(first.row);
         let dc = i32::from(through.1) - i32::from(first.column);
         let steps = dr.abs().max(dc.abs());
-        if page != 0 || steps > 24 {
+        let destinations = if date_grid.is_some() { (dr.abs() + 1) * dc.abs() } else { steps };
+        if page != 0 || destinations > 24 {
             return Err(AgentEditError::InvalidRange);
         }
         validate_flat_table(&self.editor, version, first.table)?;
         let source = source(&self.editor, version)?;
         let format = self.preferred_format();
-        let proposal = if two_rows.is_some() {
+        let proposal = if date_grid.is_some() {
             self.preview_manual_table_fill(kind)
         } else {
             self.preview_table_fill(kind)
@@ -82,12 +83,18 @@ impl Preview {
         let read_cell = |cell| -> Result<_, AgentEditError> {
             Ok((cell, checked_cell(&self.editor, version, cell)?.to_owned()))
         };
-        let (seeds, targets) = if proposal.two_rows {
+        let (seeds, targets) = if proposal.date_grid {
             let top = selection.top_left();
-            let bottom = CellParagraph { row: top.row + 1, ..top };
-            let right = |cell: CellParagraph| CellParagraph { column: cell.column + 1, ..cell };
-            (vec![read_cell(top)?, read_cell(bottom)?],
-                vec![read_cell(right(top))?, read_cell(right(bottom))?])
+            let (bottom, right) = selection.bottom_right();
+            let mut seeds = Vec::new();
+            let mut targets = Vec::new();
+            for row in top.row..=bottom {
+                seeds.push(read_cell(CellParagraph { row, ..top })?);
+                for column in top.column + 1..=right {
+                    targets.push(read_cell(CellParagraph { row, column, ..top })?);
+                }
+            }
+            (seeds, targets)
         } else {
             let targets = (1..=steps).map(|index| {
                 read_cell(CellParagraph {
@@ -107,7 +114,7 @@ impl Preview {
         let proposal = &target.proposal;
         if !Arc::ptr_eq(&proposal.editor, &self.editor.review_identity()) { return Err(AgentEditError::StaleDocument); }
         if proposal.selection.version != self.version { return Err(AgentEditError::StaleRevision); }
-        let selection = if proposal.two_rows { self.two_row_date_selection() }
+        let selection = if proposal.date_grid { self.date_grid_selection() }
             else { self.table_fill_selection(proposal.kind.minimum_distance()) };
         if target.tab != tab || target.format != self.preferred_format()
             || selection != Some(proposal.selection)
@@ -126,11 +133,12 @@ impl Preview {
         preflight_document(
             &self.editor, version, target.format,
             |copy, copy_version| {
-                let (values, edit) = if target.proposal.two_rows {
+                let (values, edit) = if target.proposal.date_grid {
                     let top_left = selection.top_left();
-                    (copy.preview_table_dates_two_rows(copy_version, top_left, step)
-                        .map_err(document_error)?.to_vec(),
-                        TableValueEdit::FillDatesTwoRows { top_left, step })
+                    let bottom_right = selection.bottom_right();
+                    (copy.preview_table_date_grid(copy_version, top_left, bottom_right, step)
+                        .map_err(document_error)?,
+                        TableValueEdit::FillDateGrid { top_left, bottom_right, step })
                 } else {
                     (copy.preview_table_dates(copy_version, first, through, step).map_err(document_error)?,
                         TableValueEdit::FillDates { seed: first, through, step })
@@ -147,7 +155,7 @@ impl Preview {
                         return Err(AgentEditError::PreflightReadback);
                     }
                 }
-                if target.proposal.two_rows {
+                if target.proposal.date_grid {
                     let layout = self.editor.page_layout(version, page..page + 1).map_err(document_error)?;
                     let [page] = layout.pages.as_slice() else { return Err(AgentEditError::PreflightReadback); };
                     for region in &page.table_cells {

@@ -2197,6 +2197,20 @@ impl Document {
         self.inner.fill_table_dates_two_rows(top_left, step)
     }
 
+    /// Preview each row's dates from its leftmost cell, in row order.
+    pub fn preview_table_date_grid(
+        &self, top_left: CellParagraph, bottom_right: (u16, u16), step: TableDateStep,
+    ) -> Result<Vec<String>, TableDateFillError> {
+        self.inner.preview_table_date_grid(top_left, bottom_right, step)
+    }
+
+    /// Fill every row in a rectangular date selection in one transaction.
+    pub fn fill_table_date_grid(
+        &mut self, top_left: CellParagraph, bottom_right: (u16, u16), step: TableDateStep,
+    ) -> Result<usize, TableDateFillError> {
+        self.inner.fill_table_date_grid(top_left, bottom_right, step)
+    }
+
     /// Read the formatted calculation result without changing the destination.
     pub fn preview_table_calculation(
         &self, target: CellParagraph, formula: &str, format: TableNumberFormat,

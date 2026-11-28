@@ -1600,6 +1600,12 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.preview_table_dates_two_rows(&document.document, top_left, step)
     }
 
+    pub(crate) fn preview_table_date_grid(
+        &self, document: &EngineDocument<E>, top_left: CellParagraph, bottom_right: (u16, u16), step: TableDateStep,
+    ) -> Result<Vec<String>, DocumentError> {
+        self.engine.preview_table_date_grid(&document.document, top_left, bottom_right, step)
+    }
+
     pub(crate) fn preview_table_integers(
         &self, document: &EngineDocument<E>, first: CellParagraph, through: (u16, u16),
     ) -> Result<Vec<String>, DocumentError> {

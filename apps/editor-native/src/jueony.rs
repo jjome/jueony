@@ -1878,6 +1878,12 @@ impl Jueony {
         self.host.preview_table_dates_two_rows(version, top_left, step)
     }
 
+    pub fn preview_table_date_grid(
+        &self, version: DocumentVersion, top_left: CellParagraph, bottom_right: (u16, u16), step: TableDateStep,
+    ) -> Result<Vec<String>, DocumentError> {
+        self.host.preview_table_date_grid(version, top_left, bottom_right, step)
+    }
+
     /// Read proposed integer values after the first two cells, in selection order.
     pub fn preview_table_integers(
         &self, version: DocumentVersion, first: CellParagraph, through: (u16, u16),

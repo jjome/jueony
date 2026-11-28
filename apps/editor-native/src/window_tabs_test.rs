@@ -3738,8 +3738,8 @@ fn native_table_fill_modals_cancel_and_apply_in_both_formats() {
 }
 
 #[test]
-fn native_n010_two_row_date_menu_round_trips_both_formats() {
-    use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, Paragraph, ReplaceCellText};
+fn native_n010_date_grid_menu_round_trips_both_formats() {
+    use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, PageLength, Paragraph, ReplaceCellText};
     use windows::Win32::UI::Input::KeyboardAndMouse::VK_UP;
     use windows::Win32::UI::WindowsAndMessaging::{GetWindow, GW_ENABLEDPOPUP};
 
@@ -3761,7 +3761,7 @@ fn native_n010_two_row_date_menu_round_trips_both_formats() {
             SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDYES.0 as usize)), None);
         }
     }
-    on_test_desktop("N010TwoRowDates", |_| {
+    on_test_desktop("N010DateGrid", |_| {
         let window = Window::create().unwrap();
         let hwnd = window.hwnd;
         let state = &window.state;
@@ -3772,18 +3772,21 @@ fn native_n010_two_row_date_menu_round_trips_both_formats() {
         let mut editor = jueony_editor_native::open();
         let anchor = Paragraph { section: 0, index: 0 };
         let blank = editor.create_document().unwrap();
-        let mut version = editor.insert_table(blank, TextPosition { paragraph: anchor, byte: 0 }, 2, 3).unwrap();
-        let table = editor.tables(version, anchor).unwrap()[0];
+        let inserted = editor.insert_table_with_width(blank, TextPosition { paragraph: anchor, byte: 0 }, 3, 4, PageLength(41_500)).unwrap();
+        let mut version = inserted.version;
+        let table = inserted.table;
         let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
-        for (row, column, value) in [(0, 0, "2024년 1월 31일 (수)"), (1, 0, "2023.01.30"), (0, 2, "이웃")] {
+        for (row, column, value) in [(0, 0, "2024년 1월 31일 (수)"), (1, 0, "2023.01.30"),
+            (2, 0, "2020-02-29"), (0, 3, "이웃")]
+        {
             version = editor.replace_cell_text(ReplaceCellText {
                 version, range: CellTextRange { paragraph: cell(row, column), bytes: 0..0 }, replacement: value,
             }).unwrap().version;
         }
         let active = || state.preview.borrow().page_with_version().unwrap().0;
         let select = || {
-            click_table_cell(&window, 1, 1, false);
-            for key in [VK_F5, VK_LEFT, VK_UP] {
+            click_table_cell(&window, 2, 2, false);
+            for key in [VK_F5, VK_LEFT, VK_LEFT, VK_UP, VK_UP] {
                 shortcut(state, hwnd, key.0, false, false);
             }
         };
@@ -3805,6 +3808,7 @@ fn native_n010_two_row_date_menu_round_trips_both_formats() {
             assert!(invoke(), "{ext}: date confirmation");
             assert_eq!(active().revision, before.revision + 1);
             let new_page = state.preview.borrow().page().unwrap().clone();
+            assert_eq!(new_page.table_cells, old_page.table_cells);
             command(hwnd, MenuCommand::Undo);
             assert_eq!(state.preview.borrow().page().unwrap(), &old_page);
             let undone = active();
@@ -3815,8 +3819,11 @@ fn native_n010_two_row_date_menu_round_trips_both_formats() {
             let output = scratch.path().join(format!("saved.{ext}"));
             state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
             let saved = editor.open_file(output).unwrap();
-            for (row, column, value) in [(0, 0, "2024년 1월 31일 (수)"), (1, 0, "2023.01.30"),
-                (0, 1, "2024년 2월 29일 (목)"), (1, 1, "2023.02.28"), (0, 2, "이웃")]
+            for (row, column, value) in [
+                (0, 0, "2024년 1월 31일 (수)"), (0, 1, "2024년 2월 29일 (목)"), (0, 2, "2024년 3월 31일 (일)"),
+                (1, 0, "2023.01.30"), (1, 1, "2023.02.28"), (1, 2, "2023.03.30"),
+                (2, 0, "2020-02-29"), (2, 1, "2020-03-29"), (2, 2, "2020-04-29"), (0, 3, "이웃"),
+            ]
             {
                 assert_eq!(editor.cell_paragraph(saved, cell(row, column)), Ok(value));
             }

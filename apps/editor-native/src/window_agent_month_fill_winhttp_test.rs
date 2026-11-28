@@ -17,14 +17,14 @@ fn native_openai_n010_date_interval_fill_uses_a_local_plan() {
 
 #[test]
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
-fn native_openai_n010_two_row_month_fill_preserves_atomic_approval_in_both_formats() {
+fn native_openai_n010_date_grid_preserves_atomic_approval_in_both_formats() {
     verify_native_date_fill::<false, true>();
 }
 
 fn verify_native_date_fill<const INTERVAL: bool, const TWO_ROWS: bool>() {
     use super::super::super::window_tabs_test::{click_table_cell, shortcut};
     use super::super::window_institution_policy_test::set_institutional_policy_fixture;
-    use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, Paragraph, ReplaceCellText, TextPosition};
+    use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, PageLength, Paragraph, ReplaceCellText, TextPosition};
     use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_F5, VK_LEFT, VK_RIGHT, VK_UP};
     use std::{cell::Cell, fs};
     use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextW, SetDlgItemTextW};
@@ -95,12 +95,12 @@ fn verify_native_date_fill<const INTERVAL: bool, const TWO_ROWS: bool>() {
         set_institutional_policy_fixture(Some(policy.into_os_string()));
         let select_block = |reverse| {
             let (row, column, horizontal, vertical) = if reverse {
-                (1, 1, VK_LEFT, VK_UP)
+                (1, 2, VK_LEFT, VK_UP)
             } else {
                 (0, 0, VK_RIGHT, VK_DOWN)
             };
             click_table_cell(&window, row, column, false);
-            for key in [VK_F5, horizontal, vertical] {
+            for key in [VK_F5, horizontal, horizontal, vertical] {
                 shortcut(state, owner, key.0, false, false);
             }
         };
@@ -135,6 +135,9 @@ fn verify_native_date_fill<const INTERVAL: bool, const TWO_ROWS: bool>() {
                 let apply = reverse || matches!(scenario, "apply" | "year");
                 let second_seed = "2023.01.30";
                 let second_before = "bottom original";
+                let top_tail = "2024년 03월 31일 (일)";
+                let bottom_tail = "2023.03.30";
+                let neighbor_column = if two_rows { 3 } else { 2 };
                 let (choice, start, first, last, label) = match (interval, scenario) {
                     (false, _) if two_rows => (0, "2024년 01월 31일 (수)", "2024년 02월 29일 (목)", "2023.02.28", "한 달"),
                     (true, "invalid") => (1, "2024.02.30", "", "", "하루"),
@@ -171,10 +174,14 @@ fn verify_native_date_fill<const INTERVAL: bool, const TWO_ROWS: bool>() {
                 let mut seed = jueony_editor_native::open();
                 let blank = seed.create_document().unwrap();
                 let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
-                let mut version = seed.insert_table(blank, at, 2, 3).unwrap();
+                let mut version = if two_rows {
+                    seed.insert_table_with_width(blank, at, 2, 4, PageLength(41_500)).unwrap().version
+                } else {
+                    seed.insert_table(blank, at, 2, 3).unwrap()
+                };
                 let table = (0..3).find_map(|index| seed.tables(version, Paragraph { section: 0, index }).ok()?.first().copied()).unwrap();
                 let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
-                let mut inputs = vec![(cell(0, anchor), start), (cell(0, 1), "before"), (cell(1, 2), "이웃보존")];
+                let mut inputs = vec![(cell(0, anchor), start), (cell(0, 1), "before"), (cell(1, neighbor_column), "이웃보존")];
                 if two_rows {
                     inputs.extend([(cell(1, 0), second_seed), (cell(1, 1), second_before)]);
                 }
@@ -186,7 +193,8 @@ fn verify_native_date_fill<const INTERVAL: bool, const TWO_ROWS: bool>() {
                 let protected = matches!(scenario, "protected" | "week-protected");
                 if protected {
                     let xml = seed.encode_document(version, DocumentFormat::Hwpx).unwrap();
-                    let (row, column) = if two_rows { ("1", "1") } else { ("0", "2") };
+                    let row = if two_rows { "1" } else { "0" };
+                    let column = "2";
                     version = seed.open_document(&protect_destination(&xml, row, column)).unwrap();
                 }
                 let bytes = seed.encode_document(version, format).unwrap();
@@ -199,11 +207,11 @@ fn verify_native_date_fill<const INTERVAL: bool, const TWO_ROWS: bool>() {
                     let (_, block) = preview.cell_view_overlay();
                     let page = preview.page().unwrap();
                     let expected: Vec<_> = page.table_cells.iter()
-                        .filter(|region| region.table == table && region.row <= 1 && region.column <= 1)
+                        .filter(|region| region.table == table && region.row <= 1 && region.column <= 2)
                         .map(|region| region.bounds)
                         .collect();
-                    assert_eq!(expected.len(), 4, "{ext}: protected 2×2 fixture");
-                    assert_eq!(block.len(), expected.len(), "{ext}: protected 2×2 selection");
+                    assert_eq!(expected.len(), 6, "{ext}: protected 2×3 fixture");
+                    assert_eq!(block.len(), expected.len(), "{ext}: protected 2×3 selection");
                     assert!(expected.iter().all(|bounds| block.contains(bounds)),
                         "{ext}: selection must include the protected destination");
                     assert!(preview.can_fill_table(crate::preview::TableFillKind::Dates(
@@ -217,9 +225,11 @@ fn verify_native_date_fill<const INTERVAL: bool, const TWO_ROWS: bool>() {
                 let assert_two_row_cells = |top_result: &str, bottom_result: &str| {
                     let preview = state.preview.borrow();
                     let page = preview.page().unwrap();
+                    let (top_end, bottom_end) = if top_result == first { (top_tail, bottom_tail) } else { ("", "") };
                     for (row, column, expected) in [
-                        (0, 0, start), (0, 1, top_result), (0, 2, ""),
-                        (1, 0, second_seed), (1, 1, bottom_result), (1, 2, "이웃보존"),
+                        (0, 0, start), (0, 1, top_result), (0, 2, top_end),
+                        (1, 0, second_seed), (1, 1, bottom_result), (1, 2, bottom_end),
+                        (1, neighbor_column, "이웃보존"),
                     ] {
                         let bounds = page.table_cells.iter().find(|region| {
                             region.table == table && (region.row, region.column) == (row, column)
@@ -275,6 +285,8 @@ fn verify_native_date_fill<const INTERVAL: bool, const TWO_ROWS: bool>() {
                         let saved = reopened.open_file(reopened_path).unwrap();
                         assert_eq!(reopened.cell_paragraph(saved, cell(0, 1)), Ok("before"));
                         assert_eq!(reopened.cell_paragraph(saved, cell(1, 1)), Ok(second_before));
+                        assert_eq!(reopened.cell_paragraph(saved, cell(0, 2)), Ok(""));
+                        assert_eq!(reopened.cell_paragraph(saved, cell(1, 2)), Ok(""));
                     }
                     assert_eq!(fs::read(&path).unwrap(), bytes);
                     println!("{ext}/{scenario}: blocked before transmission");
@@ -304,6 +316,7 @@ fn verify_native_date_fill<const INTERVAL: bool, const TWO_ROWS: bool>() {
                 }
                 if two_rows {
                     assert!(!body.contains(second_seed) && !body.contains(second_before));
+                    assert!(!body.contains(top_tail) && !body.contains(bottom_tail));
                 }
                 if interval {
                     assert!(!body.contains(label), "request leaked the selected interval");
@@ -325,7 +338,7 @@ fn verify_native_date_fill<const INTERVAL: bool, const TWO_ROWS: bool>() {
                     assert!(new.contains(first) && new.contains(last) && new.contains(label));
                     if two_rows {
                         assert!(old.contains(second_seed) && old.contains(second_before));
-                        assert!(new.contains(second_seed));
+                        assert!(new.contains(second_seed) && new.contains(top_tail) && new.contains(bottom_tail));
                     }
                 }
                 let mut msg = MSG::default();
@@ -339,7 +352,7 @@ fn verify_native_date_fill<const INTERVAL: bool, const TWO_ROWS: bool>() {
                     }
                     "late-selection" if two_rows => select_block(false),
                     "late-document-revision" => {
-                        click_table_cell(&window, 1, 2, false);
+                        click_table_cell(&window, 1, neighbor_column, false);
                         assert!(state.preview.borrow_mut().insert_character('X'));
                         assert_eq!(current().revision, before.revision + 1);
                         menu(owner, MenuCommand::Undo);
@@ -420,9 +433,10 @@ fn verify_native_date_fill<const INTERVAL: bool, const TWO_ROWS: bool>() {
                     state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
                     let mut reopened = jueony_editor_native::open();
                     let version = reopened.open_file(output).unwrap();
-                    let mut expected_cells = vec![(cell(0, anchor), start), (cell(0, 1), first), (cell(1, 2), "이웃보존")];
+                    let mut expected_cells = vec![(cell(0, anchor), start), (cell(0, 1), first), (cell(1, neighbor_column), "이웃보존")];
                     if two_rows {
-                        expected_cells.extend([(cell(1, 0), second_seed), (cell(1, 1), last), (cell(0, 2), "")]);
+                        expected_cells.extend([(cell(1, 0), second_seed), (cell(1, 1), last),
+                            (cell(0, 2), top_tail), (cell(1, 2), bottom_tail)]);
                     } else {
                         expected_cells.push((cell(0, end), last));
                     }

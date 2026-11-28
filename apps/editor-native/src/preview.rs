@@ -333,13 +333,17 @@ impl TableFillSelection {
             ..self.first
         }
     }
+
+    fn bottom_right(self) -> (u16, u16) {
+        (self.first.row.max(self.through.0), self.first.column.max(self.through.1))
+    }
 }
 
 pub(crate) struct TableFillPreview {
     kind: TableFillKind,
     editor: Arc<()>,
     selection: TableFillSelection,
-    two_rows: bool,
+    date_grid: bool,
     pub(crate) values: Vec<String>,
 }
 
@@ -3737,27 +3741,31 @@ impl Preview {
 
     pub(crate) fn can_fill_table(&self, kind: TableFillKind) -> bool {
         self.table_fill_selection(kind.minimum_distance()).is_some()
-            || matches!(kind, TableFillKind::Dates(_)) && self.two_row_date_selection().is_some()
+            || matches!(kind, TableFillKind::Dates(_)) && self.date_grid_selection().is_some()
     }
 
-    fn two_row_date_selection(&self) -> Option<TableFillSelection> {
+    fn date_grid_selection(&self) -> Option<TableFillSelection> {
         let selected = self.active_cell_view()?;
         let CellViewLocation::Block { anchor, focus } = selected.location else { return None };
-        if !selected.path.owners().is_empty() || selected.block.len() != 4
-            || anchor.row.abs_diff(focus.row) != 1 || anchor.column.abs_diff(focus.column) != 1
-            || self.page()?.index != selected.page
+        let rows = usize::from(anchor.row.abs_diff(focus.row)) + 1;
+        let columns = usize::from(anchor.column.abs_diff(focus.column)) + 1;
+        let count = rows.checked_mul(columns)?;
+        let page = self.page()?;
+        if !selected.path.owners().is_empty() || rows == 1 || columns == 1 || count > 200
+            || selected.block.len() != count || page.index != selected.page
         {
             return None;
         }
         let table = selected.path.root();
-        let visible = &self.page()?.table_cells;
-        for row in anchor.row.min(focus.row)..=anchor.row.max(focus.row) {
-            for column in anchor.column.min(focus.column)..=anchor.column.max(focus.column) {
-                if visible.iter().filter(|cell| (cell.table, cell.row, cell.column) == (table, row, column)).count() != 1 {
-                    return None;
-                }
-            }
+        let row_range = anchor.row.min(focus.row)..=anchor.row.max(focus.row);
+        let column_range = anchor.column.min(focus.column)..=anchor.column.max(focus.column);
+        let mut cells = std::collections::BTreeSet::new();
+        for cell in page.table_cells.iter().filter(|cell| {
+            cell.table == table && row_range.contains(&cell.row) && column_range.contains(&cell.column)
+        }) {
+            if !cells.insert((cell.row, cell.column)) { return None; }
         }
+        if cells.len() != count { return None; }
         Some(TableFillSelection {
             version: self.version, page: selected.page,
             first: CellParagraph { table, row: anchor.row, column: anchor.column, paragraph: 0 },
@@ -3766,9 +3774,9 @@ impl Preview {
     }
 
     pub(crate) fn preview_manual_table_fill(&self, kind: TableFillKind) -> Result<TableFillPreview, DocumentError> {
-        if let (TableFillKind::Dates(step), Some(selection)) = (kind, self.two_row_date_selection()) {
-            let values = self.editor.preview_table_dates_two_rows(selection.version, selection.top_left(), step)?;
-            return Ok(TableFillPreview { kind, editor: self.editor.review_identity(), selection, two_rows: true, values: values.into() });
+        if let (TableFillKind::Dates(step), Some(selection)) = (kind, self.date_grid_selection()) {
+            let values = self.editor.preview_table_date_grid(selection.version, selection.top_left(), selection.bottom_right(), step)?;
+            return Ok(TableFillPreview { kind, editor: self.editor.review_identity(), selection, date_grid: true, values });
         }
         self.preview_table_fill(kind)
     }
@@ -3780,11 +3788,11 @@ impl Preview {
             TableFillKind::Integers => self.editor.preview_table_integers(version, first, through),
             TableFillKind::Dates(step) => self.editor.preview_table_dates(version, first, through, step),
         }?;
-        Ok(TableFillPreview { kind, editor: self.editor.review_identity(), selection, two_rows: false, values })
+        Ok(TableFillPreview { kind, editor: self.editor.review_identity(), selection, date_grid: false, values })
     }
 
     pub(crate) fn apply_table_fill(&mut self, proposal: TableFillPreview) -> Result<bool, DocumentError> {
-        let current = if proposal.two_rows { self.two_row_date_selection() }
+        let current = if proposal.date_grid { self.date_grid_selection() }
             else { self.table_fill_selection(proposal.kind.minimum_distance()) };
         if !Arc::ptr_eq(&proposal.editor, &self.editor.review_identity()) || current != Some(proposal.selection)
         {
@@ -3798,8 +3806,10 @@ impl Preview {
                 (receipt.version, receipt.changed_cells)
             }
             TableFillKind::Dates(step) => {
-                let edit = if proposal.two_rows {
-                    TableValueEdit::FillDatesTwoRows { top_left: proposal.selection.top_left(), step }
+                let edit = if proposal.date_grid {
+                    TableValueEdit::FillDateGrid {
+                        top_left: proposal.selection.top_left(), bottom_right: proposal.selection.bottom_right(), step,
+                    }
                 } else {
                     TableValueEdit::FillDates { seed: first, through, step }
                 };

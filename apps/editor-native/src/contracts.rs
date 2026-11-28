@@ -958,6 +958,13 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn preview_table_date_grid(
+        &self, _document: &Self::Document, _top_left: CellParagraph, _bottom_right: (u16, u16),
+        _step: crate::model::TableDateStep,
+    ) -> Result<Vec<String>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn preview_table_integers(
         &self, document: &Self::Document, first: CellParagraph, through: (u16, u16),
     ) -> Result<Vec<String>, DocumentError>;

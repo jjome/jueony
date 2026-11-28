@@ -141,12 +141,29 @@ fn n016_depth_two_sibling_fields_have_distinct_read_only_frame_owners() {
         let second_run = second.descendants().find(|node| node.has_tag_name("run")).unwrap().range();
         let second_range = second.range();
         let mut sibling = source[second_range.clone()].to_owned();
-        sibling.replace_range(second_run.start - second_range.start..second_run.end - second_range.start, &field_run(31));
+        let row = second.children().find(|node| node.has_tag_name("tr")).unwrap();
+        let cells: Vec<_> = row.children().filter(|node| node.has_tag_name("tc")).collect();
+        let [owner, covered] = cells.as_slice() else { panic!("two cells in the sibling's first row") };
+        let span = owner.children().find(|node| node.has_tag_name("cellSpan")).unwrap();
+        let size = owner.children().find(|node| node.has_tag_name("cellSz")).unwrap();
+        assert_eq!(span.attribute("colSpan"), Some("1"));
+        assert_eq!(size.attribute("width"), Some("9000"));
+        assert_eq!(covered.children().find(|node| node.has_tag_name("cellSz")).unwrap().attribute("width"), Some("12500"));
+        let mut sibling_edits = [
+            (second_run, field_run(31)),
+            (span.range(), source[span.range()].replacen("colSpan=\"1\"", "colSpan=\"2\"", 1)),
+            (size.range(), source[size.range()].replacen("width=\"9000\"", "width=\"21500\"", 1)),
+            (covered.range(), String::new()),
+        ];
+        sibling_edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
+        for (range, replacement) in sibling_edits {
+            sibling.replace_range(range.start - second_range.start..range.end - second_range.start, &replacement);
+        }
         let insertion = destination_run.range().end - "</hp:run>".len();
         assert!(source[insertion..].starts_with("</hp:run>"));
         let mut replacements = vec![(first_run, field_run(30)), (second_range, String::new()), (insertion..insertion, sibling)];
-        // Give the relocated table more room in its parent column. Keep the
-        // nested grid, sibling text, row heights and cell margins unchanged.
+        // Give the relocated table more room in its parent column while keeping
+        // the row heights and cell margins unchanged.
         let table_size = root.children().find(|node| node.has_tag_name("sz")).unwrap();
         assert_eq!(table_size.attribute("width"), Some("21500"));
         let size_range = table_size.range();
@@ -231,6 +248,9 @@ fn n016_depth_two_sibling_fields_have_distinct_read_only_frame_owners() {
                 let field = tree.descendants().find(|node| node.has_tag_name("fieldBegin")
                     && node.attribute("id") == Some(id.as_str())).unwrap();
                 assert_eq!(field.ancestors().filter(|node| node.has_tag_name("tbl")).count(), 2);
+                let leaf_cell = field.ancestors().find(|node| node.has_tag_name("tc")).unwrap();
+                let span = leaf_cell.children().find(|node| node.has_tag_name("cellSpan")).unwrap();
+                assert_eq!(span.attribute("colSpan"), Some(if index == 1 { "2" } else { "1" }));
                 let coordinates: Vec<_> = field.ancestors().filter(|node| node.has_tag_name("tc"))
                     .map(|cell| {
                         let addr = cell.children().find(|node| node.has_tag_name("cellAddr")).unwrap();
@@ -331,17 +351,17 @@ fn n016_depth_two_sibling_fields_have_distinct_read_only_frame_owners() {
             let read = |range| super::super::window_footnote_test::exercise_story_modal_selection(
                 &window, MenuCommand::EditBodyInputField, range, false,
             );
-            let first = click(0);
+            let merged = click(1);
             assert_eq!(read(Some((3, 0))), (3, 0));
-            assert_eq!(state.open_cell_input_field_view(&first).unwrap().range, Some((7, 0)));
-            let second = click(1);
-            assert_eq!(state.open_cell_input_field_view(&second).unwrap().range, None);
-            assert!(!state.preview.borrow_mut().capture_cell_input_field_view(&first, VALUE, (7, 0)));
+            assert_eq!(state.open_cell_input_field_view(&merged).unwrap().range, Some((7, 0)));
+            let other = click(0);
+            assert_eq!(state.open_cell_input_field_view(&other).unwrap().range, None);
+            assert!(!state.preview.borrow_mut().capture_cell_input_field_view(&merged, VALUE, (7, 0)));
             assert_eq!(state.preview.borrow().document_version(), version);
 
             state.open_document_path(hwnd, path.clone());
-            let first = click(0);
-            assert_eq!(state.open_cell_input_field_view(&first).unwrap().range, Some((7, 0)));
+            let merged = click(1);
+            assert_eq!(state.open_cell_input_field_view(&merged).unwrap().range, Some((7, 0)));
             let reopened_version = state.preview.borrow().document_version();
             assert_eq!(read(None), (3, 0));
             assert_eq!(state.preview.borrow().document_version(), reopened_version);
@@ -375,8 +395,9 @@ fn reopen_nested_sibling_fields(root: &std::path::Path) {
         let table = editor.tables(reopened, TABLE).unwrap()[0];
         state.open_document_path(hwnd, path.clone());
         let initial = state.preview.borrow().document_version();
-        let siblings = [CellCoordinate { row: 1, column: 0 }, CellCoordinate { row: 0, column: 1 }];
-        for (cell, field_id, range) in [(siblings[0], 31, None), (siblings[1], 30, Some((7, 0)))] {
+        let other = CellCoordinate { row: 0, column: 1 };
+        let merged = CellCoordinate { row: 1, column: 0 };
+        for (cell, field_id, range) in [(other, 30, None), (merged, 31, Some((7, 0)))] {
             let owner = CellTablePath::new(table, &[NestedTableOwner { cell, paragraph: 0, control: 0 }]).unwrap();
             click_cell_input_field(&window, &editor, reopened, &owner, 0);
             let focus = state.preview.borrow().cell_input_field_view().unwrap().0;
@@ -388,7 +409,7 @@ fn reopen_nested_sibling_fields(root: &std::path::Path) {
         ), (3, 0));
         assert_eq!(state.preview.borrow().document_version(), initial);
         assert_eq!(std::fs::read(path).unwrap(), bytes);
-        println!("{ext}: fresh process restored the original nested field's reverse selection");
+        println!("{ext}: fresh process restored the merged nested field's reverse selection");
     }
     unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
     assert!(!unsafe { IsWindow(Some(hwnd)).as_bool() });

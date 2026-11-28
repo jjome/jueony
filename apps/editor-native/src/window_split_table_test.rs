@@ -99,6 +99,10 @@ fn nested_horizontal_span_menus_round_trip_both_formats() {
     use jueony_editor_native::view_preferences::{CellCoordinate, CellTablePath, CellViewLocation, CellViewResolver};
 
     on_test_desktop("NestedHorizontalSpan", |_| {
+        let export = std::env::var_os("JUEONY_G132_HWND_ARTIFACTS").map(std::path::PathBuf::from);
+        if let Some(path) = &export {
+            assert!(path.is_absolute() && std::fs::read_dir(path).unwrap().next().is_none());
+        }
         let window = Window::create().unwrap();
         let hwnd = window.hwnd;
         let state = &window.state;
@@ -195,16 +199,9 @@ fn nested_horizontal_span_menus_round_trip_both_formats() {
             shortcut(state, hwnd, VK_RIGHT.0, false, false);
             assert!(state.preview.borrow().can_edit_table_span(false));
             command(MenuCommand::MergeTableCells);
-            if format == DocumentFormat::Hwp {
-                assert_eq!(version(), before);
-                assert_eq!(state.preview.borrow().page().unwrap(), page);
-                command(MenuCommand::Undo);
-                assert_eq!(version(), before);
-                assert_eq!(std::fs::read(input).unwrap(), bytes);
-                continue;
-            }
             assert_eq!(version().revision, before.revision + 1);
             command(MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().page().unwrap(), page);
             let undone = version();
             command(MenuCommand::Undo);
             assert_eq!(version(), undone);
@@ -217,6 +214,8 @@ fn nested_horizontal_span_menus_round_trip_both_formats() {
             assert!((width(&resolver, &path, left) - widths.0 - widths.1).abs() < 0.1);
             assert!(!resolver.contains_cell(&path, right));
             let layout = editor.page_layout(merged, 0..1).unwrap();
+            assert_eq!(layout.total_pages, 1);
+            assert_eq!(layout.pages, [live_merged.clone()], "{format:?} caption={captioned} merge");
             assert!(layout.pages[0].text.iter().any(|run| run.text == "왼쪽"));
             assert_eq!(style(&layout.pages[0]), original_style);
             assert_eq!(caption(&layout.pages[0]), original_caption);
@@ -250,10 +249,12 @@ fn nested_horizontal_span_menus_round_trip_both_formats() {
             command(MenuCommand::SplitTableCell);
             assert_eq!(version().revision, before.revision + 1);
             command(MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().page().unwrap(), &layout.pages[0]);
             let undone = version();
             command(MenuCommand::Undo);
             assert_eq!(version(), undone);
             command(MenuCommand::Redo);
+            let live_split = state.preview.borrow().page().unwrap().clone();
             state.preview.borrow_mut().save_new_file(split_file.clone()).unwrap();
             let split = editor.open_document(&std::fs::read(&split_file).unwrap()).unwrap();
             let resolver = editor.cell_view_resolver(split).unwrap();
@@ -262,6 +263,8 @@ fn nested_horizontal_span_menus_round_trip_both_formats() {
             assert_eq!(resolver.cell_paragraph(&path, left, 1), Some("오른쪽"));
             assert_eq!(resolver.cell_paragraph(&path, right, 0), Some(""));
             let layout = editor.page_layout(split, 0..1).unwrap();
+            assert_eq!(layout.total_pages, 1);
+            assert_eq!(layout.pages, [live_split], "{format:?} caption={captioned} split");
             assert_eq!(style(&layout.pages[0]), original_style);
             assert_eq!(caption(&layout.pages[0]), original_caption);
             assert_eq!(neighbor(&layout.pages[0]), neighbor_width);
@@ -269,7 +272,16 @@ fn nested_horizontal_span_menus_round_trip_both_formats() {
             for text in ["바깥본문", "이웃셀", "다음본문", "폭기준", "나머지"] {
                 assert!(layout.pages[0].text.iter().any(|run| run.text == text));
             }
-            assert!(std::fs::read(input).unwrap() == bytes);
+            assert_eq!(std::fs::read(&input).unwrap(), bytes);
+            if let Some(directory) = &export {
+                use std::io::Write;
+                assert_eq!(std::fs::read(&merged_file).unwrap(), saved_merged);
+                for path in [&input, &merged_file, &split_file] {
+                    std::fs::OpenOptions::new().write(true).create_new(true)
+                        .open(directory.join(path.file_name().unwrap())).unwrap()
+                        .write_all(&std::fs::read(path).unwrap()).unwrap();
+                }
+            }
         }
     });
 }

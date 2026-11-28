@@ -1,0 +1,492 @@
+diff --git a/src/document_core/commands/document.rs b/src/document_core/commands/document.rs
+index 42c6d49..0c16328 100644
+--- a/src/document_core/commands/document.rs
++++ b/src/document_core/commands/document.rs
+@@ -398,6 +398,7 @@ impl DocumentCore {
+             overflow_links_cache: RefCell::new(HashMap::new()),
+             snapshot_store: Vec::new(),
+             native_endnote_color_paint: None,
++            nested_tac_spacing: None,
+             next_snapshot_id: 0,
+             fragment_store: Vec::new(),
+             next_fragment_id: 0,
+@@ -2066,6 +2067,7 @@ impl DocumentCore {
+         self.invalidate_page_tree_cache();
+         self.snapshot_store.clear();
+         self.native_endnote_color_paint = None;
++        self.nested_tac_spacing = None;
+         self.next_snapshot_id = 0;
+         self.source_format = crate::parser::FileFormat::Hwp;
+         self.validation_report = ValidationReport::new();
+@@ -3513,6 +3515,7 @@ impl DocumentCore {
+     /// 측정값**을 재사용했다.
+     pub fn set_document(&mut self, doc: Document) {
+         self.document = doc;
++        self.nested_tac_spacing = None;
+         self.canvas_metrics = None;
+         self.render_normalization.text_reflowed_tables.clear();
+         self.bump_bin_data_epoch();
+@@ -3785,6 +3788,7 @@ impl DocumentCore {
+             self.document.clone(),
+             self.text_reflowed_table_paths_for_snapshot(),
+             self.native_endnote_color_paint,
++            self.nested_tac_spacing.clone(),
+         ));
+         // 초과 시 가장 오래된 스냅샷 제거. 상한은 `Self::MAX_SNAPSHOTS` 하나뿐이고
+         // studio 는 `snapshotCapacity()` 로 그 값을 받아 예산을 계산한다(#7002 후속).
+@@ -3819,9 +3823,11 @@ impl DocumentCore {
+         let idx = self
+             .snapshot_store
+             .iter()
+-            .position(|(sid, _, _, _)| *sid == id)
++            .position(|(sid, _, _, _, _)| *sid == id)
+             .ok_or_else(|| HwpError::RenderError(format!("스냅샷 {} 없음", id)))?;
+-        let (_, doc, text_reflowed_table_paths, native_endnote_color_paint) = self.snapshot_store[idx].clone();
++        let (_, doc, text_reflowed_table_paths, native_endnote_color_paint, nested_tac_spacing) =
++            self.snapshot_store[idx].clone();
++        self.nested_tac_spacing = nested_tac_spacing;
+         self.document = doc;
+         self.native_endnote_color_paint = native_endnote_color_paint;
+         self.restore_text_reflowed_tables_from_snapshot(&text_reflowed_table_paths);
+@@ -3833,7 +3839,7 @@ impl DocumentCore {
+ 
+     /// 지정 ID의 스냅샷을 저장소에서 제거하여 메모리를 해제한다.
+     pub fn discard_snapshot_native(&mut self, id: u32) {
+-        self.snapshot_store.retain(|(sid, _, _, _)| *sid != id);
++        self.snapshot_store.retain(|(sid, _, _, _, _)| *sid != id);
+     }
+ 
+     pub fn measure_width_diagnostic_native(
+diff --git a/src/document_core/commands/table_ops.rs b/src/document_core/commands/table_ops.rs
+index 9c4521b..22f38ba 100644
+--- a/src/document_core/commands/table_ops.rs
++++ b/src/document_core/commands/table_ops.rs
+@@ -2696,6 +2696,7 @@ impl DocumentCore {
+             return Err(invalid());
+         }
+         let count = updated.cells.len();
++        let original_spacing = self.capture_nested_tac_spacing(section, paragraph, path);
+         *self.resolve_table_mut_by_cell_path(section,paragraph,path)? = updated;
+         let mut leaf = path.to_vec();
+         let depth = leaf.len()-1;
+@@ -2709,7 +2710,18 @@ impl DocumentCore {
+         }
+         self.document.sections[section].raw_stream = None;
+         self.recompose_section(section);
++        self.nested_tac_spacing =
++            original_spacing.and_then(|source| self.finish_nested_tac_spacing(section, source));
+         self.paginate_if_needed();
++        // A changed page topology or revision cannot retain the one-page
++        // source spacing. Reconcile and paint the ordinary result instead.
++        if self.nested_tac_spacing.is_some()
++            && (self.page_count() != 1 || self.nested_tac_spacing_for_section(section).is_none())
++        {
++            self.nested_tac_spacing = None;
++            self.recompose_section(section);
++            self.paginate_if_needed();
++        }
+         Ok(serde_json::json!({"ok":true,"cellCount":count}).to_string())
+     }
+ 
+diff --git a/src/document_core/mod.rs b/src/document_core/mod.rs
+index 96ba5d9..b39a36a 100644
+--- a/src/document_core/mod.rs
++++ b/src/document_core/mod.rs
+@@ -13,6 +13,7 @@ mod canvas_metric_requests;
+ mod canvas_metrics;
+ mod native_computed_rows;
+ mod font_environment;
++pub(crate) mod nested_tac_spacing;
+ pub use canvas_metric_requests::{CanvasMetricBatch, CanvasMetricReply, CanvasMetricRequest};
+ mod commands;
+ 
+@@ -307,8 +308,9 @@ pub struct DocumentCore {
+     pub(crate) overflow_links_cache:
+         RefCell<HashMap<usize, Vec<queries::doc_tree_nav::OverflowLink>>>,
+     /// Undo/Redo용 Document 스냅샷 저장소 (ID → Document 클론)
+-    pub(crate) snapshot_store: Vec<(u32, Document, std::collections::HashSet<RenderPath>, Option<NativeEndnoteColorPaint>)>,
++    pub(crate) snapshot_store: Vec<(u32, Document, std::collections::HashSet<RenderPath>, Option<NativeEndnoteColorPaint>, Option<nested_tac_spacing::NestedTacSpacing>)>,
+     pub(crate) native_endnote_color_paint: Option<NativeEndnoteColorPaint>,
++    nested_tac_spacing: Option<nested_tac_spacing::NestedTacSpacing>,
+     /// 다음 스냅샷 ID
+     pub(crate) next_snapshot_id: u32,
+     /// [#5769] Undo/Redo용 삭제 조각 저장소 (ID → DeleteFragment).
+@@ -595,6 +597,7 @@ impl DocumentCore {
+             overflow_links_cache: RefCell::new(HashMap::new()),
+             snapshot_store: Vec::new(),
+             native_endnote_color_paint: None,
++            nested_tac_spacing: None,
+             next_snapshot_id: 0,
+             fragment_store: Vec::new(),
+             next_fragment_id: 0,
+diff --git a/src/document_core/nested_tac_spacing.rs b/src/document_core/nested_tac_spacing.rs
+new file mode 100644
+index 0000000..38306c6
+--- /dev/null
++++ b/src/document_core/nested_tac_spacing.rs
+@@ -0,0 +1,272 @@
++//! Preserve the original host row's half-spacing across an isolated nested cell span edit.
++use super::DocumentCore;
++use crate::model::{
++    control::Control,
++    document::Section,
++    paragraph::{ColumnBreakType, LineSeg, Paragraph},
++    provenance::LayoutCompatibilityProfile,
++    raw_provenance::{
++        native_endnote_paint_section_digest as bounded_section_digest, record_digest,
++    },
++    table::Table,
++};
++use crate::parser::{
++    body_text::parse_paragraph,
++    record::Record,
++    tags::{HWPTAG_PARA_HEADER, HWPTAG_PARA_LINE_SEG},
++    FileFormat,
++};
++use crate::renderer::{height_measurer::MeasuredTable, style_resolver::ResolvedStyleSet};
++
++type Digest = [u8; 32];
++type ParentCell = (usize, usize);
++
++#[derive(Clone, Debug)]
++pub(crate) struct NestedTacSpacing {
++    source: SourceSpacing,
++    revision: Digest,
++}
++
++#[derive(Clone, Debug)]
++pub(super) struct SourceSpacing {
++    host_row: LineSeg,
++    parent_cell: ParentCell,
++    outside_child: Digest,
++    flow_context: Digest,
++}
++
++fn outer_table(para: &Paragraph) -> Option<&Table> {
++    let [Control::SectionDef(_), Control::ColumnDef(column), Control::Table(table)] =
++        para.controls.as_slice()
++    else {
++        return None;
++    };
++    (column.column_count == 1
++        && table.common.treat_as_char
++        && !table.repeat_header
++        && table.row_count == 1
++        && table.common.width > 0
++        && table.common.height > 0
++        && table.common.height <= i32::MAX as u32
++        && table.common.horizontal_offset == 0
++        && table.common.vertical_offset == 0)
++        .then_some(table.as_ref())
++}
++
++fn host_row(para: &Paragraph) -> Option<&LineSeg> {
++    let [row] = para.line_segs.as_slice() else { return None };
++    outer_table(para)?;
++    let end = row.vertical_pos.checked_add(row.line_height)?;
++    (para.text.is_empty()
++        && !para.stored_text_partition_is_dirty()
++        && !para.cell_format_vpos_dirty
++        && para.field_ranges.is_empty()
++        && para.range_tags.is_empty()
++        && para.tab_extended.is_empty()
++        && para.source_line_seg_vertical_pos.is_none()
++        && row.tag & LineSeg::TAG_IMPLEMENTATION_PROPERTY == 0
++        && row.text_start == 0
++        && row.vertical_pos >= 0
++        && row.line_height > 0
++        && row.line_spacing > 0
++        && end.checked_add(row.line_spacing).is_some())
++        .then_some(row)
++}
++
++fn omitted_successor(para: &Paragraph) -> bool {
++    !para.text.is_empty()
++        && para.controls.is_empty()
++        && para.field_ranges.is_empty()
++        && para.range_tags.is_empty()
++        && para.tab_extended.is_empty()
++        && !para.stored_text_partition_is_dirty()
++        && !para.cell_format_vpos_dirty
++        && para.line_segs.is_empty()
++        && para.layout_only_fill_lines == 0
++        && para.source_line_seg_vertical_pos.is_none()
++        && para.hwpx_axis_shift == 0
++        && para.column_type == ColumnBreakType::None
++        && para.raw_break_type == 0
++        && !para.page_break_synthesized
++}
++
++fn outside_child_digest(section: &Section, parent_cell: ParentCell) -> Option<Digest> {
++    let table = outer_table(section.paragraphs.first()?)?;
++    for (cell_index, cell) in table.cells.iter().enumerate() {
++        for (para_index, para) in cell.paragraphs.iter().enumerate() {
++            match para.controls.as_slice() {
++                [Control::Table(_)] if (cell_index, para_index) == parent_cell => {}
++                [] if (cell_index, para_index) != parent_cell => {}
++                _ => return None,
++            }
++        }
++    }
++    // Bound serialization before cloning the model. The raw section bytes
++    // are intentionally excluded from this outside-child comparison.
++    bounded_section_digest(section)?;
++    let mut masked = Section {
++        section_def: section.section_def.clone(),
++        paragraphs: section.paragraphs.clone(),
++        ..Section::default()
++    };
++    let Control::Table(table) = &mut masked.paragraphs.first_mut()?.controls[2]
++    else { return None };
++    let target = table.cells.get_mut(parent_cell.0)?.paragraphs.get_mut(parent_cell.1)?;
++    target.controls.clear();
++    bounded_section_digest(&masked)
++}
++
++fn native_source_omits_successor(
++    raw: &[u8], expected_host_row: &LineSeg, successor: &Paragraph,
++) -> Option<()> {
++    if raw.len() > 256 * 1024 {
++        return None;
++    }
++    let records = Record::read_all(raw).ok()?;
++    let mut roots = records.iter().enumerate().filter(|(_, record)| record.level == 0);
++    let (0, host_header) = roots.next()? else { return None };
++    let (next_start, next_header) = roots.next()?;
++    let (next_end, next_boundary) = roots.next()?;
++    if [host_header, next_header, next_boundary].iter()
++        .any(|record| record.tag_id != HWPTAG_PARA_HEADER)
++    {
++        return None;
++    }
++
++    // The second top-level paragraph must declare zero rows and carry no row
++    // record. A stored or malformed row that the parser discarded is different.
++    let declared = u16::from_le_bytes(next_header.data.get(16..18)?.try_into().ok()?);
++    let next_records = &records[next_start..next_end];
++    if declared != 0 || next_records.iter().any(|record| record.tag_id == HWPTAG_PARA_LINE_SEG) {
++        return None;
++    }
++    let raw_host = parse_paragraph(&records[..next_start]).ok()?;
++    let raw_next = parse_paragraph(next_records).ok()?;
++    (host_row(&raw_host) == Some(expected_host_row)
++        && omitted_successor(&raw_next)
++        && raw_next.text == successor.text
++        && raw_next.char_offsets == successor.char_offsets
++        && raw_next.char_count == successor.char_count
++        && raw_next.para_shape_id == successor.para_shape_id
++        && raw_next.style_id == successor.style_id
++        && record_digest(&raw_next.char_shapes) == record_digest(&successor.char_shapes))
++        .then_some(())
++}
++
++impl DocumentCore {
++    fn nested_tac_section(&self, index: usize) -> Option<&Section> {
++        if index != 0
++            || self.document.sections.len() != 1
++            || self.source_format != FileFormat::Hwp
++            || !self.effective_layout_profile().native_hwp5_layout()
++            || !self.computed_row_resources_supported()
++            || self.batch_mode
++            || self.pending_pagination_job.is_some()
++            || self.deferred_pagination_descriptor.is_some()
++            || std::env::var("RHWP_USE_PAGINATOR").as_deref() == Ok("1")
++        {
++            return None;
++        }
++        self.document.sections.first()
++    }
++
++    pub(super) fn capture_nested_tac_spacing(
++        &self, section_index: usize, paragraph: usize, path: &[(usize, usize, usize)],
++    ) -> Option<SourceSpacing> {
++        let &[(2, cell_index, para_index), (0, _, _)] = path else { return None };
++        if paragraph != 0 || self.page_count() != 1 || self.dirty_sections.iter().any(|dirty| *dirty) {
++            return None;
++        }
++        let parent_cell = (cell_index, para_index);
++        let section = self.nested_tac_section(section_index)?;
++        let row = host_row(section.paragraphs.first()?)?;
++        let successor = section.paragraphs.get(1).filter(|para| omitted_successor(para))?;
++        if self.effective_layout_profile().session_edited() {
++            // The original seal belongs to this owner and the exact most
++            // recent revision. A new owner or any other edit cannot renew it.
++            let preceding = self.nested_tac_spacing_for_section(section_index)?;
++            return (preceding.source.parent_cell == parent_cell).then_some(preceding.source);
++        }
++        let raw = section.raw_stream.as_deref()?;
++        let outside_child = outside_child_digest(section, parent_cell)?;
++        native_source_omits_successor(raw, row, successor)?;
++        if section.raw_provenance.is_none() || !section.raw_provenance_permits_reuse() {
++            return None;
++        }
++        let flow_context = self.document.reset_flow_contexts().first().copied().flatten()?;
++        Some(SourceSpacing { host_row: row.clone(), parent_cell, outside_child, flow_context })
++    }
++
++    pub(super) fn finish_nested_tac_spacing(
++        &self, section_index: usize, source: SourceSpacing,
++    ) -> Option<NestedTacSpacing> {
++        let section = self.nested_tac_section(section_index)?;
++        let current_row = host_row(section.paragraphs.first()?)?;
++        if section.raw_stream.is_some()
++            || *current_row != source.host_row
++            || !section.paragraphs.get(1).is_some_and(omitted_successor)
++            || outside_child_digest(section, source.parent_cell)? != source.outside_child
++            || self.document.reset_flow_contexts().first().copied().flatten()? != source.flow_context
++        {
++            return None;
++        }
++        Some(NestedTacSpacing { source, revision: bounded_section_digest(section)? })
++    }
++
++    pub(super) fn nested_tac_spacing_for_section(&self, index: usize) -> Option<NestedTacSpacing> {
++        let spacing = self.nested_tac_spacing.as_ref()?;
++        let section = self.nested_tac_section(index)?;
++        if !self.effective_layout_profile().session_edited()
++            || host_row(section.paragraphs.first()?) != Some(&spacing.source.host_row)
++            || !section.paragraphs.get(1).is_some_and(omitted_successor)
++            || bounded_section_digest(section)? != spacing.revision
++            || self.document.reset_flow_contexts().first().copied().flatten()? != spacing.source.flow_context
++        {
++            return None;
++        }
++        Some(spacing.clone())
++    }
++}
++
++impl NestedTacSpacing {
++    #[allow(clippy::too_many_arguments)]
++    pub(crate) fn permits_half_gap(
++        &self, index: usize, para: &Paragraph, next: Option<&Paragraph>, control: usize,
++        row: &LineSeg, tables: &[MeasuredTable], styles: &ResolvedStyleSet,
++        profile: LayoutCompatibilityProfile, dpi: f64,
++    ) -> bool {
++        let Some(next) = next.filter(|para| omitted_successor(para)) else { return false };
++        if index != 0 || control != 2
++            || !host_row(para).is_some_and(|host| std::ptr::eq(row, host))
++            || *row != self.source.host_row
++            || !profile.session_edited()
++            || !profile.native_hwp5_layout()
++            || dpi != crate::renderer::DEFAULT_DPI
++            || styles.supplemental_metrics.is_some()
++            || styles.kerning_measurement_context.is_some()
++            || styles.horizontal_shaping_context.is_some()
++            || styles.reset_flow_context != Some(self.source.flow_context)
++        {
++            return false;
++        }
++        if !styles.para_styles.get(usize::from(para.para_shape_id))
++            .is_some_and(|style| style.spacing_after.is_finite())
++            || !styles.para_styles.get(usize::from(next.para_shape_id))
++                .is_some_and(|style| style.spacing_before.is_finite())
++        {
++            return false;
++        }
++        let mut owners = tables.iter().filter(|table| table.para_index == index && table.control_index == control);
++        let Some(measured) = owners.next() else { return false };
++        owners.next().is_none()
++            && measured.total_height.is_finite()
++            && measured.total_height > 0.0
++            && matches!(measured.row_heights.as_slice(), [height] if height.is_finite() && *height > 0.0)
++            && measured.caption_height.is_finite()
++            && measured.caption_height >= 0.0
++            && measured.cell_spacing.is_finite()
++            && measured.cell_spacing >= 0.0
++            && measured.cumulative_heights.len() == 2
++            && measured.cumulative_heights.iter().all(|height| height.is_finite())
++    }
++}
+diff --git a/src/document_core/queries/rendering.rs b/src/document_core/queries/rendering.rs
+index 17feee2..cbdac3d 100644
+--- a/src/document_core/queries/rendering.rs
++++ b/src/document_core/queries/rendering.rs
+@@ -5179,6 +5179,14 @@ impl DocumentCore {
+             &mut self.document.sections,
+             &self.styles,
+         );
++        if self.nested_tac_spacing.is_some() && self.nested_tac_spacing_for_section(0).is_none() {
++            self.nested_tac_spacing = None;
++            self.mark_section_dirty(0);
++            if let Some(dirty) = self.dirty_paragraphs.first_mut() {
++                *dirty = None;
++            }
++            self.invalidate_page_tree_cache();
++        }
+         #[cfg(not(target_arch = "wasm32"))]
+         let issue2424_profile_enabled =
+             std::env::var("RHWP_2424_PROFILE").is_ok_and(|value| !value.is_empty() && value != "0");
+@@ -5312,7 +5320,8 @@ impl DocumentCore {
+         let mut issue2424_typeset_elapsed = std::time::Duration::ZERO;
+         let mut issue2424_postprocess_elapsed = std::time::Duration::ZERO;
+         for (idx, section) in self.document.sections.iter().enumerate() {
+-            let default_tab_styles = self.styles.for_section(idx);
++            let mut default_tab_styles = self.styles.for_section(idx);
++            default_tab_styles.nested_tac_spacing = self.nested_tac_spacing_for_section(idx);
+             if !self.dirty_sections[idx] {
+                 // dirty가 아닌 구역에서도 carry를 업데이트
+                 if let Some(pages) = self.pagination.get(idx) {
+@@ -7863,6 +7872,10 @@ impl DocumentCore {
+             }));
+         let (base_page_content, paragraphs, composed) = self.find_page(page_num)?;
+         let mut default_tab_styles = self.styles.for_section(base_page_content.section_index);
++        if page_num == 0 && self.page_count() == 1 && header_footer_override.is_none() {
++            default_tab_styles.nested_tac_spacing =
++                self.nested_tac_spacing_for_section(base_page_content.section_index);
++        }
+         if let Some(scope) = self.native_endnote_color_paint.filter(|scope|
+             scope.section == base_page_content.section_index && !self.effective_layout_profile().hangul2024_layout())
+         {
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+index 8118e4f..9a49339 100644
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -15024,7 +15024,11 @@ impl LayoutEngine {
+                                 control_index,
+                                 seg,
+                                 self.profile.get().hwpx_stored_layout(),
+-                                native_stored_layout,
++                                native_stored_layout || (page_content.page_index == 0
++                                    && styles.nested_tac_spacing.as_ref().is_some_and(|spacing|
++                                        spacing.permits_half_gap(para_index, para, paragraphs.get(para_index + 1),
++                                            control_index, seg, measured_tables, styles,
++                                            self.profile.get(), self.dpi))),
+                                 self.dpi,
+                             ))
+                         };
+diff --git a/src/renderer/style_resolver.rs b/src/renderer/style_resolver.rs
+index 0b11726..c8d4811 100644
+--- a/src/renderer/style_resolver.rs
++++ b/src/renderer/style_resolver.rs
+@@ -446,6 +446,7 @@ pub struct ResolvedStyleSet {
+     pub(crate) reset_flow_contexts: Vec<Option<[u8; 32]>>,
+     pub(crate) reset_flow_context: Option<[u8; 32]>,
+     pub(crate) native_endnote_color_paint_host: Option<usize>,
++    pub(crate) nested_tac_spacing: Option<crate::document_core::nested_tac_spacing::NestedTacSpacing>,
+     /// 테두리/배경 스타일 목록 (border_fills[id]에 대응)
+     pub border_styles: Vec<ResolvedBorderStyle>,
+     /// 문단 번호 정의 목록 (numberings[id]에 대응)
+@@ -665,6 +666,7 @@ pub fn resolve_styles_with_variant(
+         reset_flow_contexts: Vec::new(),
+         reset_flow_context: None,
+         native_endnote_color_paint_host: None,
++        nested_tac_spacing: None,
+         border_styles,
+         numberings,
+         bullets,
+diff --git a/src/renderer/typeset/controls/tac_reconcile.rs b/src/renderer/typeset/controls/tac_reconcile.rs
+index ba449ba..e22adcb 100644
+--- a/src/renderer/typeset/controls/tac_reconcile.rs
++++ b/src/renderer/typeset/controls/tac_reconcile.rs
+@@ -73,7 +73,10 @@ pub(super) fn measure(
+                             profile.hwpx_stored_layout(),
+                             profile.hwp5_stored_pagination_layout() && (!profile.session_edited() || current_owned_row == Some(seg_index)
+                                 || (profile.native_hwp5_layout() && crate::renderer::composer::unchanged_native_tac_spacing(para_idx,para,next_para,ci,seg,
+-                                    measured_tables,styles,dpi))),
++                                    measured_tables,styles,dpi))
++                                || styles.nested_tac_spacing.as_ref().is_some_and(|spacing|
++                                    spacing.permits_half_gap(para_idx, para, next_para, ci, seg,
++                                        measured_tables, styles, profile, dpi))),
+                             dpi,
+                         ))
+                     } else {

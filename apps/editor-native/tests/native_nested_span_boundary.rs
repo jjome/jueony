@@ -92,7 +92,7 @@ fn g132_hwpx_round_trips_and_rejects_repeat_merge() {
 }
 
 #[test]
-fn g132_hwp_reopen_drift_rolls_back_without_history() {
+fn g132_hwp_narrow_span_round_trips_with_one_history_entry() {
     let scratch = tempfile::tempdir().unwrap();
     let merge = TableSpanEdit::Merge { start: (0, 0), end: (0, 1) };
     let split = TableSpanEdit::Split { cell: (0, 0) };
@@ -117,14 +117,41 @@ fn g132_hwp_reopen_drift_rolls_back_without_history() {
             let baseline = editor.encode_document(source, DocumentFormat::Hwp).unwrap();
             let control = editor.open_document(&baseline).unwrap();
             assert_eq!(editor.page_layout(control, 0..1).unwrap(), layout);
-            assert!(editor.can_edit_nested_table_span(source, &path, edit));
-            assert_eq!(editor.edit_nested_table_span(source, &path, edit), Err(DocumentError::EngineFailure));
-            assert_eq!(editor.page_layout(source, 0..1).unwrap(), layout);
-            assert_eq!(editor.encode_document(source, DocumentFormat::Hwp).unwrap(), baseline);
+            let original_cells = cell_snapshot(&editor, source, &path);
+            let wrong_range = TableSpanEdit::Merge { start: (0, 0), end: (1, 0) };
+            assert!(!editor.can_edit_nested_table_span(source, &path, wrong_range));
+            assert!(editor.edit_nested_table_span(source, &path, wrong_range).is_err());
+            let wrong_owner = CellTablePath::new(path.root(), &[]).unwrap();
+            assert!(!editor.can_edit_nested_table_span(source, &wrong_owner, edit));
+            assert!(editor.edit_nested_table_span(source, &wrong_owner, edit).is_err());
             assert_eq!(editor.undo(source), Err(DocumentError::HistoryUnavailable));
             assert_eq!(editor.redo(source), Err(DocumentError::HistoryUnavailable));
+            assert!(editor.can_edit_nested_table_span(source, &path, edit));
+            assert_eq!(editor.encode_document(source, DocumentFormat::Hwp).unwrap(), baseline);
+            let edited = editor.edit_nested_table_span(source, &path, edit).unwrap();
+            assert_eq!(edited.revision, source.revision + 1);
+            let live = editor.page_layout(edited, 0..1).unwrap();
+            let live_cells = cell_snapshot(&editor, edited, &path);
+            assert_ne!(live_cells, original_cells);
+            assert!(!editor.can_edit_nested_table_span(edited, &path, edit));
+            assert!(editor.edit_nested_table_span(edited, &path, edit).is_err());
+            assert_eq!(editor.page_layout(edited, 0..1).unwrap(), live);
+            let output = scratch.path().join(format!("edited-{captioned}-{case}.hwp"));
+            editor.save_new_file(edited, output.clone()).unwrap();
+            let saved = editor.open_file(output).unwrap();
+            assert_eq!(editor.page_layout(saved, 0..1).unwrap(), live);
+            assert_eq!(cell_snapshot(&editor, saved, &path), live_cells);
+            assert_eq!(editor.undo(saved), Err(DocumentError::HistoryUnavailable));
+            let undone = editor.undo(edited).unwrap();
+            assert_eq!(editor.page_layout(undone, 0..1).unwrap(), layout);
+            assert_eq!(cell_snapshot(&editor, undone, &path), original_cells);
+            assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+            let redone = editor.redo(undone).unwrap();
+            assert_eq!(editor.page_layout(redone, 0..1).unwrap(), live);
+            assert_eq!(cell_snapshot(&editor, redone, &path), live_cells);
+            assert_eq!(editor.redo(redone), Err(DocumentError::HistoryUnavailable));
             assert_eq!(fs::read(file).unwrap(), bytes);
-            eprintln!("HWP caption={captioned} {edit:?}: unchanged control and rollback verified");
+            eprintln!("HWP caption={captioned} {edit:?}: strict reopen, refusal and one Undo/Redo verified");
         }
     }
 }

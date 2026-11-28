@@ -15,4 +15,4 @@ pwsh -NoProfile -File scripts/Build-RhwpWrap.ps1 -Action Test -Offline
 - 손상·보호·미지원 바이트를 구별하고, 거절한 범위 편집에서 원문이 보존됐다.
 - 체크포인트에서 서식·조판을 복구했다. 다른 문서의 토큰, 폐기한 토큰은 거절했다. 체크포인트 수 한도에서도 원자적 편집에 필요한 엔진 예약 공간이 유지됐다.
 
-래퍼가 내보내는 텍스트·표의 페이지 기하는 첫 미리보기 범위다. 글리프 정밀 배치와 특수 영역은 후속 작업에서 검증한다. [래퍼 계약](../../../engine/rhwp-wrap/.dosa/lib.md) · [작업표](../../native-rust-progress.md#nr-01)
+래퍼가 내보내는 텍스트·표의 페이지 기하는 첫 미리보기 범위다. 글리프 정밀 배치와 특수 영역은 후속 작업에서 검증한다. [래퍼 계약](../../../engine/rhwp-wrap/.dosa/lib.md) · [작업표](../../native-rust-work/nr-01.md)

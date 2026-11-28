@@ -4,7 +4,7 @@
 
 ## 작업 01의 검증 범위
 
-- 실제 격리 Win32 탭에서 Ctrl+Tab·Shift+Ctrl+Tab, 닫기 취소, 탭별 Undo·파일 바인딩·선택·배율·스크롤 및 UIA·TSF 노출 격리를 검증했다. 최초 탭 후보는 `69327c45`다. 파일·업무·프로필에 맞춰 복원하는 보기와 강제 종료 후 HWP/HWPX 복구에는 별도 통합 검증 근거가 있다. [NR-16](../../native-rust-progress.md#nr-16) · [NR-17](../../native-rust-progress.md#nr-17) · [독립 릴리스·복구 검수](nr-26-59c36598-release-desktop.md)
+- 실제 격리 Win32 탭에서 Ctrl+Tab·Shift+Ctrl+Tab, 닫기 취소, 탭별 Undo·파일 바인딩·선택·배율·스크롤 및 UIA·TSF 노출 격리를 검증했다. 최초 탭 후보는 `69327c45`다. 파일·업무·프로필에 맞춰 복원하는 보기와 강제 종료 후 HWP/HWPX 복구에는 별도 통합 검증 근거가 있다. [NR-16](../../native-rust-work/nr-16.md) · [NR-17](../../native-rust-work/nr-17.md) · [독립 릴리스·복구 검수](nr-26-59c36598-release-desktop.md)
 - 후속 Win32 합류의 기능별 근거는 진행 문서에 기록돼 있다. 최근 범위는 시작 보기 백업·가져오기, 양형식 문자 글머리표·점 메모 삭제, 문단 간 드래그 및 테스트 프로세스 종료 수정이다. [보기·메모 독립 검수](nr-26-69bee461-memo-view-release.md) · [글머리표·메모 삭제 독립 검수](nr-26-1e233aa2-bullet-memo-release.md)
 
 ## 고정 기준의 일반 릴리스와 전체 Cargo 회귀
@@ -45,16 +45,16 @@ cargo test --manifest-path apps/editor-native/Cargo.toml --locked --offline --jo
 | 출력·변환·교정 | 3 | 0 | 3 | 0 |
 | 구조·배포·최종 검수 | 25 | 1 | 12 | 12 |
 
-소스 후속 작업의 근거로는 [NR-11](../../native-rust-progress.md#nr-11)의 개요·그림/체크 글머리표·새 번호 정의·교차 형식 스타일 리소스 이식, [NR-14](../../native-rust-progress.md#nr-14)의 복합·중첩 누름틀 및 범위·표 셀 메모, [NR-16](../../native-rust-progress.md#nr-16)의 Session과 UI controller 분리(`R12`), [배포 체크리스트](../../native-rust-progress.md#모듈실행-기반배포최종-검수)의 기관 배포용 오프라인 자산·허용 서버 정책(`N045`)이 있다.
+소스 후속 작업의 근거로는 [NR-11](../../native-rust-work/nr-11.md)의 개요·그림/체크 글머리표·새 번호 정의·교차 형식 스타일 리소스 이식, [NR-14](../../native-rust-work/nr-14.md)의 복합·중첩 누름틀 및 범위·표 셀 메모, [NR-16](../../native-rust-work/nr-16.md)의 Session과 UI controller 분리(`R12`), [배포 체크리스트](../../native-rust-progress.md#모듈실행-기반배포최종-검수)의 기관 배포용 오프라인 자산·허용 서버 정책(`N045`)이 있다.
 
 ## 실환경 검수 대기
 
 | 필요한 환경 | 남은 검수와 진입 조건 |
 | --- | --- |
-| 독립 한글 2024와 비교 문서 | 복합 HWP/HWPX 코퍼스 재편집·재열기·인쇄/PDF 조판 비교. 설치된 한글의 버전을 확인하고 동일 원본·복구본과 결과를 대조한다. [NR-08](../../native-rust-progress.md#nr-08) · [NR-26](../../native-rust-progress.md#nr-26) |
-| 실제 Windows 입력과 접근성·표시 장치 | 물리 두벌식, 앱 간 클립보드, 화면 읽기, 다중 모니터·DPI와 실제 장치 전환. 입력과 포커스를 소유할 테스트 세션과 클립보드 검수 권한이 필요하다. [NR-04](../../native-rust-progress.md#nr-04) · [NR-16](../../native-rust-progress.md#nr-16) |
-| 실제 프린터·드라이버 | 1·2·4쪽 모아찍기와 홀짝·역순의 물리 출력. 실제 프린터 및 큐를 지정한 뒤 메모리 GDI에서 확인한 순서·배치와 대조한다. [NR-07](../../native-rust-progress.md#nr-07) · [NR-19](../../native-rust-progress.md#nr-19) |
-| 별도 Windows 계정·공유 저장소와 공급자 실계정 | 별도 계정의 ACL·공유 잠금, 배포 환경의 실제 연결·인증을 검수한다. 테스트 계정, 공유 경로, 승인된 공급자 자격증명과 연결 환경이 필요하다. [NR-17](../../native-rust-progress.md#nr-17) · [NR-20](../../native-rust-progress.md#nr-20) · [NR-26](../../native-rust-progress.md#nr-26) |
-| 오프라인 클린 설치 환경과 배포 권한 | 원자 교체 가능한 폐기 프로필에서 설치·저장, 실제 파일 연결·서명과 외부 배포를 검수한다. [NR-25](../../native-rust-progress.md#nr-25) · [NR-26](../../native-rust-progress.md#nr-26) |
+| 독립 한글 2024와 비교 문서 | 복합 HWP/HWPX 코퍼스 재편집·재열기·인쇄/PDF 조판 비교. 설치된 한글의 버전을 확인하고 동일 원본·복구본과 결과를 대조한다. [NR-08](../../native-rust-work/nr-08.md) · [NR-26](../../native-rust-work/nr-26.md) |
+| 실제 Windows 입력과 접근성·표시 장치 | 물리 두벌식, 앱 간 클립보드, 화면 읽기, 다중 모니터·DPI와 실제 장치 전환. 입력과 포커스를 소유할 테스트 세션과 클립보드 검수 권한이 필요하다. [NR-04](../../native-rust-work/nr-04.md) · [NR-16](../../native-rust-work/nr-16.md) |
+| 실제 프린터·드라이버 | 1·2·4쪽 모아찍기와 홀짝·역순의 물리 출력. 실제 프린터 및 큐를 지정한 뒤 메모리 GDI에서 확인한 순서·배치와 대조한다. [NR-07](../../native-rust-work/nr-07.md) · [NR-19](../../native-rust-work/nr-19.md) |
+| 별도 Windows 계정·공유 저장소와 공급자 실계정 | 별도 계정의 ACL·공유 잠금, 배포 환경의 실제 연결·인증을 검수한다. 테스트 계정, 공유 경로, 승인된 공급자 자격증명과 연결 환경이 필요하다. [NR-17](../../native-rust-work/nr-17.md) · [NR-20](../../native-rust-work/nr-20.md) · [NR-26](../../native-rust-work/nr-26.md) |
+| 오프라인 클린 설치 환경과 배포 권한 | 원자 교체 가능한 폐기 프로필에서 설치·저장, 실제 파일 연결·서명과 외부 배포를 검수한다. [NR-25](../../native-rust-work/nr-25.md) · [NR-26](../../native-rust-work/nr-26.md) |
 
 작업 01의 완료 판단은 로컬 통합과 그 검증에 적용한다. 전체 이관과 출시 판단은 기능별 구현 및 검수 근거를 따른다.

@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 
 DOCS = Path(__file__).resolve().parents[1] / "docs"
 OUTPUT = DOCS / "native-rust-progress.md"
+WORK_DETAILS = DOCS / "native-rust-work"
 AXES = ("implementation", "verification", "agent")
 LABELS = {
     "implementation": {"PLANNED": "☐ 계획", "PARTIAL": "◐ 진행", "DONE": "☑ 완료"},
@@ -86,8 +87,27 @@ def table_row(*fields):
     return "| " + " | ".join(cell(field) for field in fields) + " |"
 
 
+def work_detail_path(identifier):
+    return WORK_DETAILS / f"{identifier.lower()}.md"
+
+
 def work_links(ids):
-    return " · ".join(f"[{identifier}](#{identifier.lower()})" for identifier in ids) or "—"
+    return " · ".join(
+        f"[{identifier}]({work_detail_path(identifier).relative_to(DOCS).as_posix()})"
+        for identifier in ids
+    ) or "—"
+
+
+def render_work_detail(identifier, row):
+    lines = [f"# {identifier} · {row['title']}", "",
+             "[네이티브 체크리스트](../native-rust-progress.md#단계별-체크리스트)", ""]
+    for field in ("note", "evidence"):
+        if row[field]:
+            # The status CSV stores Markdown paths relative to docs/.
+            content = re.sub(r"(?<=\]\()(?P<angle><?)(?!(?:[a-zA-Z][\w+.-]*:|[/#]))(?=[^<>\s)])",
+                             r"\g<angle>../", row[field])
+            lines.extend([content, ""])
+    return "\n".join(lines)
 
 
 def heading_link(title):
@@ -179,21 +199,20 @@ def render():
             lines.append(table_row(f"{work_links([identifier])} {row['title']}",
                                    work_links(dependencies), *state_labels(row)))
         lines.append("")
-        for identifier in entries:
-            row = statuses[identifier]
-            lines.extend([f"#### {identifier}", "", f"**{row['title']}**", ""])
-            for field in ("note", "evidence"):
-                if row[field]:
-                    lines.extend([row[field], ""])
     lines.extend([
         "## 기능별 세부 체크리스트", "",
         "기능별 표에서 기존 기능 ID와 네이티브 담당 작업을 확인할 수 있다.", "",
         *detail,
         "## 상태 갱신", "",
-        f"{len(statuses)}개 작업의 상태는 [작업 상태 CSV](native-rust-work-status.csv)에서 갱신한다. 기능별 상태와 근거는 [이관표 CSV](native-rust-migration.csv)에서 갱신한다. 다음 착수 가능 표시는 선행 작업의 상태를 기준으로 계산한다.", "",
+        f"{len(statuses)}개 작업의 상태와 NR별 상세 문서는 [작업 상태 CSV](native-rust-work-status.csv)에서 갱신한다. 기능별 상태와 근거는 [이관표 CSV](native-rust-migration.csv)에서 갱신한다. 다음 착수 가능 표시는 선행 작업의 상태를 기준으로 계산한다.", "",
         "```text", "python scripts/render_native_rust_progress.py", "python scripts/render_native_rust_progress.py --check", "```", "",
     ])
-    return "\n".join(lines)
+    outputs = {
+        work_detail_path(identifier): render_work_detail(identifier, statuses[identifier])
+        for identifier in plan_ids
+    }
+    outputs[OUTPUT] = "\n".join(lines)
+    return outputs
 
 
 def main():
@@ -201,15 +220,17 @@ def main():
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     # Windows PowerShell 5.1 uses the system code page for text without a BOM.
-    content = render().encode("utf-8-sig")
-    if args.check:
-        if not OUTPUT.is_file() or OUTPUT.read_bytes().replace(b"\r\n", b"\n") != content:
-            parser.exit(1, f"Stale checklist: {OUTPUT}\n")
-    else:
-        with TemporaryDirectory(dir=OUTPUT.parent) as directory:
-            staged = Path(directory) / OUTPUT.name
+    for output, rendered in render().items():
+        content = rendered.encode("utf-8-sig")
+        if output.is_file() and output.read_bytes().replace(b"\r\n", b"\n") == content:
+            continue
+        if args.check:
+            parser.exit(1, f"Stale checklist output: {output}\n")
+        output.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=output.parent) as directory:
+            staged = Path(directory) / output.name
             staged.write_bytes(content)
-            staged.replace(OUTPUT)
+            staged.replace(output)
 
 
 if __name__ == "__main__":

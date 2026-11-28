@@ -36,3 +36,11 @@
 동일한 봉인 EXE의 플래그 끔·켬 각 1회가 종료 0이었다. 전체 간격인 원본은 편집·저장 후 재열기에서 모두 8 DIP를 유지했고, 편집 상태와 재열기 앵커도 일치했다. 최초 probe 구성의 함수 이름 중복을 고친 뒤 동일 엔진 라이브러리로 다시 링크했다. 이 대조는 실제 전체 간격이 있는 원본에 후보가 절반 간격을 적용하지 않는 범위를 확인한다.
 
 봉인 EXE SHA-256 `e6fa56152c49bc438aa7524441e19de1c97d6818a9755c1ff9203f3cbea676ec`, probe SHA-256 `daab28b2c8c5b03055d28ec1b703b0903f304f7538f21cfae548ebcbb6450734`. 끈 상태의 `stock.json` SHA-256 `5456ce2c3600d960635ca0abfc0dd04e334c692df56565d8ab25c88eb9b07da9`, 켠 상태의 `candidate.json` SHA-256 `056ccd446ef79e52c19f58b32dc549448922e3720295e5cbabb2ce4358ec8b3a`. 원시 `build/nr26/batch127-g132-full-gap-link-fix`.
+
+## 127차 공개 래퍼의 전체 쪽과 저장 수명
+
+같은 G132 엔진 후보와 기존 공개 `merge_nested_table_cells` 및 `split_nested_table_cell`을 별도 래퍼 시험에서 실행했다. 기본·부모 캡션 × HWP·HWPX × 병합·분할 8건이 각각 실제 1건, 종료 0이었다. HWP 경로의 기존 `atomic_edit`와 `verify_split_page`를 유지했다.
+
+잘못된 범위가 입력 바이트·전체 쪽·셀 투영을 보존하는지 먼저 검사했다. 성공 뒤 같은 형식에서 전체 쪽과 셀 투영, 같은 중첩 표 주소, 병합 구조, 원시 행 높이, 1쪽 경계를 재열어 대조했다. 전후 체크포인트를 각각 복원해 바이트와 전체 투영을 대조했고 합성 시료도 바뀌지 않았다. 이 결과는 정규 259에서 파생한 실험 엔진의 공개 래퍼 범위다. 정규 260 제품 후보와 실제 Windows 메뉴에서 같은 조건을 이어서 검증한다.
+
+봉인 EXE SHA-256 `901bffd5ef5c167c3c58c7d6a8650ae45b28fcfb1176415a0582bba3dd194589`, 시험 소스 SHA-256 `fc0fc3544fd43bc9a9b01bacfdcb1c60228af2a95778e7afe29680fcf5177fb9`, `actual/results.json` SHA-256 `da91de6b7011aa2490cd0abb685d96dcb54698aa692673b4a30fafdc2b91b598`. 원시 `build/nr26/batch127-g132-wrapper`.

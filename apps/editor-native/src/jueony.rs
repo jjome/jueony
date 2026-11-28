@@ -2519,7 +2519,7 @@ impl Jueony {
 
     pub(crate) fn project_table_cells(
         &self, version: DocumentVersion, pages: Range<u32>,
-    ) -> Result<Vec<rhwp_wrap::TableCellPage>, DocumentError> {
+    ) -> Result<Vec<crate::model::TableCellPage>, DocumentError> {
         self.host.project_table_cells(version, pages)
     }
 

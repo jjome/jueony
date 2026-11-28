@@ -594,6 +594,60 @@ pub struct PageRect {
     pub height: f64,
 }
 
+/// An outer-to-inner step in the projected table's model ownership.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct TableOwnerStep {
+    pub control: usize,
+    pub cell: usize,
+    pub paragraph: usize,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TableOwner {
+    pub anchor: Paragraph,
+    pub ancestors: Vec<TableOwnerStep>,
+    pub control: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RightCaption {
+    pub owner: TableOwner,
+    pub bounds: PageRect,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RightTextBox {
+    pub owner: BodyObjectAddress,
+    pub bounds: PageRect,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ProjectedCellText {
+    pub(crate) paragraph: usize,
+    pub(crate) characters: Range<usize>,
+    pub(crate) byte_start: usize,
+    pub(crate) bounds: PageRect,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ProjectedTableCell {
+    pub(crate) owner: TableOwner,
+    pub(crate) model_cell: usize,
+    pub(crate) rows: Range<u32>,
+    pub(crate) columns: Range<u32>,
+    pub(crate) bounds: PageRect,
+    pub(crate) page_fragment: bool,
+    pub(crate) text: Vec<ProjectedCellText>,
+    pub(crate) repeated_title: Option<PageRect>,
+}
+
+pub(crate) struct TableCellPage {
+    pub(crate) index: u32,
+    pub(crate) cells: Vec<ProjectedTableCell>,
+    pub(crate) right_text_boxes: Vec<RightTextBox>,
+    pub(crate) right_captions: Vec<RightCaption>,
+}
+
 /// Parity of the displayed page number used by the section's background.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BackgroundParity {

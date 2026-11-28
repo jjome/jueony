@@ -2274,7 +2274,7 @@ impl<E: DocumentEngine> Editing<E> {
 
     pub(crate) fn project_table_cells(
         &self, document: &EngineDocument<E>, pages: Range<u32>,
-    ) -> Result<Vec<rhwp_wrap::TableCellPage>, DocumentError> {
+    ) -> Result<Vec<crate::model::TableCellPage>, DocumentError> {
         self.engine.project_table_cells(&document.document, pages)
     }
 

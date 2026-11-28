@@ -2510,8 +2510,42 @@ impl DocumentEngine for RhwpWrap {
 
     fn project_table_cells(
         &self, document: &Document, pages: Range<u32>,
-    ) -> Result<Vec<rhwp_wrap::TableCellPage>, DocumentError> {
-        document.project_table_cells(PageRange(pages)).map_err(layout_error)
+    ) -> Result<Vec<crate::model::TableCellPage>, DocumentError> {
+        use crate::model::{
+            ProjectedCellText, ProjectedTableCell, RightCaption, RightTextBox, TableCellPage, TableOwner, TableOwnerStep,
+        };
+
+        let owner = |anchor, ancestors: Vec<rhwp_wrap::TableOwnerStep>, control| TableOwner {
+            anchor: app_paragraph(anchor),
+            ancestors: ancestors.into_iter().map(|step| TableOwnerStep {
+                control: step.control, cell: step.cell, paragraph: step.paragraph,
+            }).collect(),
+            control,
+        };
+        let projection = document.project_table_cells(PageRange(pages)).map_err(layout_error)?;
+        Ok(projection.into_iter().map(|page| TableCellPage {
+            index: page.index,
+            cells: page.cells.into_iter().map(|cell| ProjectedTableCell {
+                owner: owner(cell.owner.anchor, cell.owner.ancestors, cell.owner.control),
+                model_cell: cell.model_cell, rows: cell.rows, columns: cell.columns,
+                bounds: page_rect(cell.bounds), page_fragment: cell.page_fragment,
+                text: cell.text.into_iter().map(|run| ProjectedCellText {
+                    paragraph: run.paragraph, characters: run.characters, byte_start: run.byte_start,
+                    bounds: page_rect(run.bounds),
+                }).collect(),
+                repeated_title: cell.repeated_title.map(page_rect),
+            }).collect(),
+            right_text_boxes: page.right_text_boxes.into_iter().map(|text_box| RightTextBox {
+                owner: BodyObjectAddress {
+                    anchor: app_paragraph(text_box.owner.anchor), control: text_box.owner.control,
+                },
+                bounds: page_rect(text_box.bounds),
+            }).collect(),
+            right_captions: page.right_captions.into_iter().map(|caption| RightCaption {
+                owner: owner(caption.anchor, caption.ancestors, caption.control),
+                bounds: page_rect(caption.bounds),
+            }).collect(),
+        }).collect())
     }
 
     fn pdf(&self, document: &Document, pages: Range<u32>) -> Result<Vec<u8>, DocumentError> {

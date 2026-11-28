@@ -594,6 +594,20 @@ pub struct DirectGroupTextHit {
     pub bounds: PageRect,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum GroupTextHit {
+    Direct(DirectGroupTextHit),
+    Nested(NestedGroupTextHit),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct NestedGroupTextHit {
+    pub group: BodyObjectAddress,
+    pub children: [usize; 2],
+    pub utf16: std::ops::Range<usize>,
+    pub bounds: PageRect,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PageRect {
     pub x: f64,

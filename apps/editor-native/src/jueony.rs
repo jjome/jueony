@@ -2489,6 +2489,19 @@ impl Jueony {
     }
 
     #[cfg(windows)]
+    pub fn group_text_hit(&self, version: DocumentVersion, page: u32, x: f64, y: f64)
+        -> Option<crate::GroupTextHit> {
+        self.host.group_text_hit(version, page, x, y)
+    }
+
+    #[cfg(windows)]
+    pub fn nested_group_text_hit(
+        &self, version: DocumentVersion, page: u32, x: f64, y: f64,
+    ) -> Option<crate::NestedGroupTextHit> {
+        self.host.nested_group_text_hit(version, page, x, y)
+    }
+
+    #[cfg(windows)]
     pub fn direct_group_text_hit(
         &self, version: DocumentVersion, page: u32, x: f64, y: f64,
     ) -> Option<crate::DirectGroupTextHit> {

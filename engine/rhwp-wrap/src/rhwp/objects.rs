@@ -14,18 +14,48 @@ use crate::{BodyObject, BodyObjectAddress, BodyObjectKind, BodyParagraph, EditDo
 
 pub(super) const TABLE_CAPTION_CELL: usize = 65_534;
 
+#[cfg(test)]
+thread_local! {
+    static GROUP_SCREEN_RENDER_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl EngineDocument {
     pub(crate) fn direct_group_text_hit(
         &self, page: u32, x: f64, y: f64,
     ) -> Option<crate::DirectGroupTextHit> {
+        self.with_group_run(page, x, y, |node, clip, path| self.direct_group_run(node, clip, path))
+    }
+
+    pub(crate) fn nested_group_text_hit(&self, page: u32, x: f64, y: f64) -> Option<crate::NestedGroupTextHit> {
+        self.with_group_run(page, x, y, |node, clip, path| self.nested_group_run(node, clip, path))
+    }
+
+    pub(crate) fn group_text_hit(&self, page: u32, x: f64, y: f64) -> Option<crate::GroupTextHit> {
+        self.with_group_run(page, x, y, |node, clip, path| {
+            self.direct_group_run(node, clip, path).map(crate::GroupTextHit::Direct)
+                .or_else(|| self.nested_group_run(node, clip, path).map(crate::GroupTextHit::Nested))
+        })
+    }
+
+    fn with_group_run<T>(
+        &self, page: u32, x: f64, y: f64,
+        resolve: impl FnOnce(&RenderNode, Rect, &[&RenderNode]) -> Option<T>,
+    ) -> Option<T> {
         if !x.is_finite() || !y.is_finite() {
             return None;
         }
+        #[cfg(test)]
+        GROUP_SCREEN_RENDER_COUNT.with(|count| count.set(count.get() + 1));
         let tree = self.core.build_page_render_tree(page).ok()?;
-        let mut ancestors = Vec::new();
         let mut runs = Vec::new();
-        collect_group_hit_runs(&tree.root, page_rect(tree.root.bbox), x, y, &mut ancestors, &mut runs);
+        collect_group_hit_runs(&tree.root, page_rect(tree.root.bbox), x, y, &mut Vec::new(), &mut runs);
         let [(node, clip, path)] = runs.as_slice() else { return None; };
+        resolve(node, *clip, path)
+    }
+
+    fn direct_group_run(
+        &self, node: &RenderNode, clip: Rect, path: &[&RenderNode],
+    ) -> Option<crate::DirectGroupTextHit> {
         let (group, rectangle, root_float) = direct_group_hit_ancestors(path)?;
         let RenderNodeType::Group(rendered_group) = &group.node_type else { return None; };
         let marker = rectangle.direct_group_rectangle_source()?;
@@ -48,19 +78,14 @@ impl EngineDocument {
         }
         let ShapeObject::Rectangle(leaf) = group.children.get(marker.child)? else { return None; };
         let [paragraph] = leaf.drawing.text_box.as_ref()?.paragraphs.as_slice() else { return None; };
-        let (utf16, bounds) = verified_group_run(paragraph, node, *clip, rectangle, owner)?;
+        let (utf16, bounds) = verified_group_run(paragraph, node, clip, rectangle, owner)?;
         Some(crate::DirectGroupTextHit { group: owner, child: marker.child, utf16, bounds })
     }
 
-    pub(crate) fn nested_group_text_hit(&self, page: u32, x: f64, y: f64) -> Option<crate::NestedGroupTextHit> {
-        if !x.is_finite() || !y.is_finite() {
-            return None;
-        }
-        let tree = self.core.build_page_render_tree(page).ok()?;
-        let mut hits = Vec::new();
-        collect_group_hit_runs(&tree.root, page_rect(tree.root.bbox), x, y, &mut Vec::new(), &mut hits);
-        let [(node, clip, path)] = hits.as_slice() else { return None; };
-        let [root, tail @ ..] = path.as_slice() else { return None; };
+    fn nested_group_run(
+        &self, node: &RenderNode, clip: Rect, path: &[&RenderNode],
+    ) -> Option<crate::NestedGroupTextHit> {
+        let [root, tail @ ..] = path else { return None; };
         if !matches!(&root.node_type, RenderNodeType::Page(_)) {
             return None;
         }
@@ -107,7 +132,7 @@ impl EngineDocument {
         let ShapeObject::Group(inner) = outer.children.get(outer_index)? else { return None; };
         let [ShapeObject::Rectangle(leaf)] = inner.children.as_slice() else { return None; };
         let [paragraph] = leaf.drawing.text_box.as_ref()?.paragraphs.as_slice() else { return None; };
-        let (utf16, bounds) = verified_group_run(paragraph, node, *clip, rectangle, owner)?;
+        let (utf16, bounds) = verified_group_run(paragraph, node, clip, rectangle, owner)?;
         Some(crate::NestedGroupTextHit { group: owner, children: marker.children, utf16, bounds })
     }
 }
@@ -1926,6 +1951,12 @@ mod tests {
             }
             assert!(document.direct_group_text_hit(0, x, y).is_none());
             let selected = document.nested_group_text_hit(0, x, y);
+            let render_count = GROUP_SCREEN_RENDER_COUNT.get();
+            assert_eq!(document.group_text_hit(0, x, y), selected.clone().map(crate::GroupTextHit::Nested));
+            assert_eq!(GROUP_SCREEN_RENDER_COUNT.get(), render_count + 1, "nested or overlapping hit");
+            let render_count = GROUP_SCREEN_RENDER_COUNT.get();
+            assert!(document.group_text_hit(0, -1.0, y).is_none());
+            assert_eq!(GROUP_SCREEN_RENDER_COUNT.get(), render_count + 1, "no hit");
             if overlap {
                 assert!(selected.is_none(), "overlapping hits are ambiguous");
             } else {
@@ -1951,6 +1982,35 @@ mod tests {
             assert!(document.direct_group_text_hit(0, b.x + b.width / 2.0, b.y + b.height / 2.0).is_none());
             assert!(document.nested_group_text_hit(0, b.x + b.width / 2.0, b.y + b.height / 2.0).is_none());
             assert_eq!(document.encode(format).unwrap(), before);
+            if let Some(directory) = std::env::var_os("JUEONY_N014_NESTED_FIXTURE_DIR") {
+                use std::io::Write;
+                let extension = match format { DocumentFormat::Hwp => "hwp", DocumentFormat::Hwpx => "hwpx" };
+                let write = |name: String, data: &[u8]| {
+                    let path = std::path::Path::new(&directory).join(name);
+                    std::fs::OpenOptions::new().write(true).create_new(true).open(path)
+                        .unwrap().write_all(data).unwrap();
+                };
+                let name = if overlap { "nested-overlap".to_owned() } else { format!("nested-{outer_index}") };
+                write(format!("{name}.{extension}"), &bytes);
+                if !overlap && outer_index == 0 {
+                    let mut deeper = open_document(&bytes).unwrap();
+                    let section = &mut deeper.inner.core.document_mut().sections[0];
+                    let Control::Shape(root) = &mut section.paragraphs[0].controls[group.control]
+                        else { panic!("root shape"); };
+                    let ShapeObject::Group(root) = root.as_mut() else { panic!("root group"); };
+                    let ShapeObject::Group(inner) = &mut root.children[outer_index]
+                        else { panic!("inner group"); };
+                    let mut leaf = inner.children[0].clone();
+                    let mut shape_attr = leaf.shape_attr().clone();
+                    shape_attr.group_level = 2;
+                    leaf.shape_attr_mut().group_level = 3;
+                    inner.children[0] = ShapeObject::Group(GroupShape {
+                        shape_attr, children: vec![leaf], ..GroupShape::default()
+                    });
+                    section.raw_stream = None;
+                    write(format!("nested-deeper.{extension}"), &deeper.encode(format).unwrap());
+                }
+            }
         }
     }
 
@@ -2081,6 +2141,9 @@ mod tests {
                 assert_eq!(page_rect(node.bbox), ink);
                 let hit = document.direct_group_text_hit(0, x, y).expect("public read-only group hit");
                 assert!(document.nested_group_text_hit(0, x, y).is_none());
+                let render_count = GROUP_SCREEN_RENDER_COUNT.get();
+                assert_eq!(document.group_text_hit(0, x, y), Some(crate::GroupTextHit::Direct(hit.clone())));
+                assert_eq!(GROUP_SCREEN_RENDER_COUNT.get(), render_count + 1, "direct hit");
                 assert_eq!((hit.group, hit.child, hit.bounds), (group, child_index, ink));
                 assert_eq!(hit.utf16.start, start16);
                 start16 = hit.utf16.end;

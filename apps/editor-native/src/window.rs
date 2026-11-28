@@ -521,10 +521,12 @@ struct GroupPaintFrame {
     viewport: (u32, u32, u32, u32, i32),
 }
 
+use jueony_editor_native::GroupTextHit;
+
 struct GroupTextHighlight {
     frame: GroupPaintFrame,
     point: (f64, f64),
-    hit: jueony_editor_native::DirectGroupTextHit,
+    hit: GroupTextHit,
 }
 
 struct WindowState {
@@ -4498,7 +4500,7 @@ impl WindowState {
         if self.current_group_frame(hwnd, preview) != Some(frame) {
             return None;
         }
-        let hit = preview.direct_group_text_hit(x, y)?;
+        let hit = preview.group_text_hit(x, y)?;
         preview.group_file_is_current().then_some(GroupTextHighlight { frame, point: (x, y), hit })
     }
 
@@ -4583,13 +4585,16 @@ impl WindowState {
                 let mut group = self.group_text_highlight.borrow_mut();
                 if group.as_ref().is_some_and(|selection| {
                     group_frame != Some(selection.frame)
-                        || preview.direct_group_text_hit(selection.point.0, selection.point.1).as_ref() != Some(&selection.hit)
+                        || preview.group_text_hit(selection.point.0, selection.point.1).as_ref() != Some(&selection.hit)
                         || !preview.group_file_is_current()
                 }) {
                     *group = None;
                     self.story_writes_suspended.set(self.rectangle_caret.get().is_some());
                 }
-                let group_bounds = group.as_ref().map(|selection| selection.hit.bounds);
+                let group_bounds = group.as_ref().map(|selection| match &selection.hit {
+                    GroupTextHit::Direct(hit) => hit.bounds,
+                    GroupTextHit::Nested(hit) => hit.bounds,
+                });
                 drop(group);
                 let frame = Frame {
                     view: self.view.get(),

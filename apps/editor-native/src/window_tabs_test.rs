@@ -5885,6 +5885,89 @@ thread_local! {
 }
 
 #[test]
+#[ignore = "requires the 17 synthetic fixtures and an isolated Windows desktop"]
+fn n014_nested_group_click_highlights_only_verified_path_in_both_formats() {
+    on_ignored_worker_desktop("n014_nested_group_click_highlights_only_verified_path_in_both_formats", || {
+        let fixtures = PathBuf::from(std::env::var_os("JUEONY_N014_NESTED_FIXTURE_DIR").unwrap());
+        let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let window = Window::create().unwrap();
+        let (hwnd, state) = (window.hwnd, &window.state);
+        state.load_view_profile(ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap());
+        state.enable_document_tabs(hwnd).unwrap();
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+
+        for extension in ["hwp", "hwpx"] {
+            for (stem, child) in [("nested-0", Some(0)), ("nested-1", Some(1)),
+                ("nested-overlap", None), ("nested-deeper", None)]
+            {
+                let name = format!("{stem}.{extension}");
+                let path = scratch.path().join(&name);
+                let bytes = std::fs::read(fixtures.join(&name)).unwrap();
+                std::fs::write(&path, &bytes).unwrap();
+                state.open_document_path(hwnd, path.clone());
+                unsafe { let _ = SetActiveWindow(hwnd); let _ = SetFocus(Some(hwnd)); }
+                invalidate(hwnd);
+                let _ = unsafe { UpdateWindow(hwnd) };
+                let (version, ink, expected) = {
+                    let preview = state.preview.borrow();
+                    assert_eq!(preview.file_path(), Some(path.as_path()));
+                    let page = preview.page().unwrap();
+                    let ink = page.text.iter().find(|run| run.text.contains("그룹🙂 표시"))
+                        .expect("visible nested fixture run").bounds;
+                    let x = ink.x + ink.width / 2.0;
+                    let y = ink.y + ink.height / 2.0;
+                    assert!(preview.direct_group_text_hit(x, y).is_none());
+                    let expected = preview.nested_group_text_hit(x, y);
+                    assert_eq!(expected.as_ref().map(|hit| hit.children), child.map(|outer| [outer, 0]), "{name}");
+                    if let Some(hit) = expected.as_ref() {
+                        assert_eq!(hit.bounds, ink);
+                        assert_eq!(hit.utf16, 0..7);
+                    }
+                    (preview.document_version(), ink, expected)
+                };
+                picture_boundary_click(&window, ink, false);
+                let _ = unsafe { UpdateWindow(hwnd) };
+                if let Some(hit) = expected {
+                    assert!(matches!(state.group_text_highlight.borrow().as_ref().map(|s| &s.hit),
+                        Some(GroupTextHit::Nested(current)) if current == &hit));
+                    assert!(state.story_writes_suspended.get());
+                    let focus = state.preview.borrow();
+                    assert!(focus.visible_selected_text_box().is_none());
+                    assert!(focus.selected_text_box_for_edit().is_err());
+                    drop(focus);
+                    let original = state.preview.borrow().verified_view_source().unwrap();
+                    let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+                    let saves = N014_UNCHANGED_SAVE_COUNT.get();
+                    unsafe {
+                        SendMessageW(hwnd, WM_CHAR, Some(WPARAM(88)), Some(LPARAM(1)));
+                        SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::ModelSimpleCellTextWithExcel as usize)), Some(LPARAM(0)));
+                    }
+                    assert!(!state.model_session.has_request());
+                    assert!(!state.model_session.has_review());
+                    assert_eq!(state.preview.borrow().document_version(), version);
+                    assert!(state.group_text_highlight.borrow().is_some());
+                    unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Save as usize)), Some(LPARAM(0))); }
+                    assert_eq!(N014_UNCHANGED_SAVE_COUNT.get(), saves + 1);
+                    assert!(state.group_text_highlight.borrow().is_none());
+                    assert!(!state.story_writes_suspended.get());
+                    assert_eq!(state.preview.borrow().verified_view_source().unwrap(), original);
+                    assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), modified);
+                } else {
+                    assert!(state.group_text_highlight.borrow().is_none(), "{name}");
+                }
+                assert_eq!(state.preview.borrow().document_version(), version);
+                assert!(!state.preview.borrow().has_unsaved_changes());
+                assert_eq!(std::fs::read(path).unwrap(), bytes);
+            }
+        }
+        drop(window);
+        crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+    });
+}
+
+#[test]
 #[ignore = "requires the 04 synthetic fixtures and an isolated Windows desktop"]
 fn n014_group_child_click_highlights_current_frame_in_both_formats() {
     on_ignored_worker_desktop("n014_group_child_click_highlights_current_frame_in_both_formats", || {
@@ -5920,7 +6003,8 @@ fn n014_group_child_click_highlights_current_frame_in_both_formats() {
                 };
                 picture_boundary_click(&window, group.bounds, false);
                 let _ = unsafe { UpdateWindow(hwnd) };
-                assert_eq!(state.group_text_highlight.borrow().as_ref().map(|s| &s.hit), Some(&group));
+                assert!(matches!(state.group_text_highlight.borrow().as_ref().map(|s| &s.hit),
+                    Some(GroupTextHit::Direct(hit)) if hit == &group));
                 assert!(state.preview.borrow().visible_selected_text_box().is_none());
                 assert!(state.rectangle_caret.get().is_none());
                 assert!(state.story_writes_suspended.get());
@@ -5943,7 +6027,10 @@ fn n014_group_child_click_highlights_current_frame_in_both_formats() {
                 assert!(state.group_hit_in_painted_frame(hwnd, &state.preview.borrow(),
                     group.bounds.x + group.bounds.width / 2.0, group.bounds.y + group.bounds.height / 2.0).is_none());
                 state.group_paint_frame.set(Some(painted));
-                state.group_text_highlight.borrow_mut().as_mut().unwrap().hit.bounds.width += 1.0;
+                let mut current = state.group_text_highlight.borrow_mut();
+                let GroupTextHit::Direct(hit) = &mut current.as_mut().unwrap().hit else { panic!("direct hit"); };
+                hit.bounds.width += 1.0;
+                drop(current);
                 invalidate(hwnd);
                 let _ = unsafe { UpdateWindow(hwnd) };
                 assert!(state.group_text_highlight.borrow().is_none());
@@ -5994,7 +6081,8 @@ fn n014_group_child_click_highlights_current_frame_in_both_formats() {
                 assert_clean_source();
 
                 picture_boundary_click(&window, group.bounds, false);
-                assert_eq!(state.group_text_highlight.borrow().as_ref().map(|s| &s.hit), Some(&group));
+                assert!(matches!(state.group_text_highlight.borrow().as_ref().map(|s| &s.hit),
+                    Some(GroupTextHit::Direct(hit)) if hit == &group));
                 let group_notice = state.preview.borrow().notice().map(str::to_owned);
                 menu(MenuCommand::Save);
                 assert_eq!(N014_UNCHANGED_SAVE_COUNT.get(), count + 2, "clean Save with group highlight");

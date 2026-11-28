@@ -226,6 +226,22 @@ fn native_openai_n007_insert_two_page_first_body_with_span_xml() {
     });
 }
 
+#[test]
+#[ignore = "requires generated N007 continuation-span deletion fixtures and an isolated desktop"]
+fn native_openai_n007_delete_two_page_first_body_with_span_binary() {
+    window_tabs_test::on_ignored_worker_desktop("native_openai_n007_delete_two_page_first_body_with_span_binary", || {
+        run_row_menu_case_with_fixture(Some(DocumentFormat::Hwp), true, false, false, false, false, true, true);
+    });
+}
+
+#[test]
+#[ignore = "requires generated N007 continuation-span deletion fixtures and an isolated desktop"]
+fn native_openai_n007_delete_two_page_first_body_with_span_xml() {
+    window_tabs_test::on_ignored_worker_desktop("native_openai_n007_delete_two_page_first_body_with_span_xml", || {
+        run_row_menu_case_with_fixture(Some(DocumentFormat::Hwpx), true, false, false, false, false, true, true);
+    });
+}
+
 fn run_row_menu_case_with_title_fixture(repeated_format: Option<DocumentFormat>, deleting: bool, vertical: bool, first_title: bool, at_end_of_titles: bool, three_titles: bool, two_pages: bool) {
     run_row_menu_case_with_fixture(repeated_format, deleting, vertical, first_title, at_end_of_titles, three_titles, two_pages, false);
 }
@@ -434,7 +450,11 @@ fn run_row_menu_case_with_fixture(repeated_format: Option<DocumentFormat>, delet
                 "stale-across-boundary", "tab", "decline", "apply"]
                 .into_iter().map(|case| (case, format, ext)).collect();
         }
-        if continuation_span {
+        if continuation_span && deleting {
+            cases = ["wrong-boundary", "occupied", "protected-delete", "crossing-span", "coordinates",
+                "stale-across-boundary", "tab", "decline", "apply"]
+                .into_iter().map(|case| (case, format, ext)).collect();
+        } else if continuation_span {
             cases = ["wrong-boundary", "later-body", "protected-insert", "crossing-span", "coordinates",
                 "stale-across-boundary", "workspace-switch", "decline", "apply"]
                 .into_iter().map(|case| (case, format, ext)).collect();
@@ -446,7 +466,11 @@ fn run_row_menu_case_with_fixture(repeated_format: Option<DocumentFormat>, delet
         let heading_span = case == "apply-heading-span" || two_spans;
         let selected_row = if two_page_insert { 1 } else if three_titles { 2 } else if expanded { 3 } else { selected_row };
         let grid_protected = matches!(case, "protected-cell" | "locked-table");
-        let original = if continuation_span {
+        let original = if continuation_span && deleting {
+            let directory = std::path::PathBuf::from(std::env::var_os("JUEONY_N007_TWO_PAGE_BODY_SPAN_DELETE_FIXTURES").unwrap());
+            let fixture = if matches!(case, "occupied" | "protected-delete" | "crossing-span") { case } else { "delete" };
+            std::fs::read(directory.join(format!("{fixture}.{ext}"))).unwrap()
+        } else if continuation_span {
             let directory = std::path::PathBuf::from(std::env::var_os("JUEONY_N007_TWO_PAGE_BODY_SPAN_FIXTURES").unwrap());
             let fixture = if matches!(case, "protected-insert" | "crossing-span") { case } else { "insert" };
             std::fs::read(directory.join(format!("{fixture}.{ext}"))).unwrap()
@@ -592,7 +616,7 @@ fn run_row_menu_case_with_fixture(repeated_format: Option<DocumentFormat>, delet
             readonly.set_readonly(true);
             std::fs::set_permissions(&path, readonly).unwrap();
         };
-        if matches!(case, "readonly" | "wrong-boundary" | "first-body" | "later-body" | "occupied" | "height-mismatch" | "continuation" | "protected-insert" | "crossing-span") || grid_protected {
+        if matches!(case, "readonly" | "wrong-boundary" | "first-body" | "later-body" | "occupied" | "height-mismatch" | "continuation" | "protected-insert" | "protected-delete" | "crossing-span") || grid_protected {
             if case == "readonly" {
                 set_readonly();
                 assert!(matches!(state.preview.borrow().prepare_agent_simple_row(state.active_document_tab(), crate::agent_review::agent_simple_row::RowInsertion::BelowSelection),
@@ -730,6 +754,7 @@ fn run_row_menu_case_with_fixture(repeated_format: Option<DocumentFormat>, delet
             assert!(!wire.contains("본문 첫 행") && !wire.contains("아래 이웃") && !wire.contains(&name));
             if two_page_body_delete {
                 assert!(!wire.contains("첫제목") && !wire.contains("둘째제목") && !wire.contains("처음데이터"));
+                if continuation_span { assert!(!wire.contains("마지막데이터")); }
             }
         }
         if two_page_body_insert {
@@ -879,8 +904,9 @@ fn run_row_menu_case_with_fixture(repeated_format: Option<DocumentFormat>, delet
                 assert!(baseline.pages[0].merged_cells.is_empty() && layout.pages[0].merged_cells.is_empty());
                 let [before_span] = baseline.pages[1].merged_cells.as_slice() else { panic!("one source span"); };
                 let [saved_span] = layout.pages[1].merged_cells.as_slice() else { panic!("one saved span"); };
-                assert_eq!((before_span.table, before_span.row, before_span.column), (table, 10, 0));
-                assert_eq!((saved_span.table, saved_span.row, saved_span.column), (table, 11, 0));
+                let (old_row, new_row) = if deleting { (11, 10) } else { (10, 11) };
+                assert_eq!((before_span.table, before_span.row, before_span.column), (table, old_row, 0));
+                assert_eq!((saved_span.table, saved_span.row, saved_span.column), (table, new_row, 0));
                 assert!((saved_span.bounds.x - before_span.bounds.x).abs() < 0.02);
                 assert!((saved_span.bounds.width - before_span.bounds.width).abs() < 0.02);
                 assert!((saved_span.bounds.height - before_span.bounds.height).abs() < 0.02);
@@ -892,6 +918,7 @@ fn run_row_menu_case_with_fixture(repeated_format: Option<DocumentFormat>, delet
             }
             if two_page_body_delete {
                 for row in 0..=last_body {
+                    if continuation_span && row == last_body { continue; }
                     let old_row = if row < 2 { row } else { row + 1 };
                     for column in 0..2 {
                         let cell = CellParagraph { table, row, column, paragraph: 0 };
@@ -1256,7 +1283,7 @@ fn run_row_menu_case_with_fixture(repeated_format: Option<DocumentFormat>, delet
             assert_eq!(stamp(), undone);
         } else {
             assert_eq!(stamp(), active);
-            if case == "stale-across-boundary" || ((vertical || at_end_of_titles || two_page_body_insert) && matches!(case, "stale" | "tab")) {
+            if case == "stale-across-boundary" || ((vertical || at_end_of_titles || two_page_body_insert || continuation_span) && matches!(case, "stale" | "tab")) {
                 menu(owner, MenuCommand::Undo);
                 assert_eq!(stamp(), active);
                 assert!(!state.preview.borrow().has_unsaved_changes());

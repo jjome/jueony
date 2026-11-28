@@ -1055,6 +1055,15 @@ fn two_page_first_body_insert_before_later_horizontal_span(format: DocumentForma
     assert_eq!(public.encode(format).unwrap(), public_bytes);
     assert_eq!(public.layout(PageRange(0..2)).unwrap(), public_layout);
     if inverse_trial {
+        let export = std::env::var_os("JUEONY_N007_TWO_PAGE_BODY_SPAN_DELETE_FIXTURES").map(std::path::PathBuf::from);
+        let write_fixture = |name: &str, bytes: &[u8]| {
+            if let Some(directory) = &export {
+                use std::io::Write;
+                let ext = if format == DocumentFormat::Hwp { "hwp" } else { "hwpx" };
+                std::fs::OpenOptions::new().write(true).create_new(true)
+                    .open(directory.join(format!("{name}.{ext}"))).unwrap().write_all(bytes).unwrap();
+            }
+        };
         let inserted = DocumentCore::from_bytes(&public_bytes).unwrap();
         let inserted_table = table(&inserted, address).clone();
         assert_eq!((inserted_table.row_count, inserted_table.col_count), (12, 2));
@@ -1084,6 +1093,9 @@ fn two_page_first_body_insert_before_later_horizontal_span(format: DocumentForma
             assert!(guarded.delete_repeated_first_body_row(address, INSERT).is_err());
             assert_eq!(guarded.encode(format).unwrap(), baseline);
             assert_eq!(guarded.layout(PageRange(0..2)).unwrap(), layout);
+            if protected_row == MERGED + 1 {
+                write_fixture("protected-delete", &bytes);
+            }
         }
         let mut occupied = open_document(&original).unwrap();
         let occupied_baseline = occupied.encode(format).unwrap();
@@ -1161,6 +1173,9 @@ fn two_page_first_body_insert_before_later_horizontal_span(format: DocumentForma
         }
         assert_eq!(public.encode(format).unwrap(), public_bytes);
         assert_eq!(public.layout(PageRange(0..2)).unwrap(), public_layout);
+        write_fixture("delete", &public_bytes);
+        write_fixture("occupied", &original);
+        write_fixture("crossing-span", &crossing);
         println!("{format:?}: 12→11 rows, two pages, continuation span {bounds:?}; strict reopen, Undo and Redo");
         return;
     }

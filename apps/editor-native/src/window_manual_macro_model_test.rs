@@ -747,13 +747,6 @@ fn n038_cell_center_library_button_records_and_replays_both_formats() {
 }
 
 #[test]
-#[ignore = "requires an isolated Win32 desktop"]
-fn n038_cell_side_alignment_library_buttons_record_and_replay_both_formats() {
-    exercise_n038_cell_alignment_library_button::<675>("N038CellLeft");
-    exercise_n038_cell_alignment_library_button::<676>("N038CellRight");
-}
-
-#[test]
 #[ignore = "run this exact in a separate process for strict desktop teardown"]
 fn n038_cell_left_alignment_library_button_records_and_replays_both_formats() {
     exercise_n038_cell_alignment_library_button::<675>("N038CellLeft");

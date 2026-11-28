@@ -155,7 +155,18 @@ pub struct DirectGroupTextHit {
     pub bounds: Rect,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub enum GroupTextHit {
+    Direct(DirectGroupTextHit),
+    Nested(NestedGroupTextHit),
+}
+
 impl Document {
+    /// Resolves a direct or nested group text hit from one current Screen render.
+    pub fn group_text_hit(&self, page: u32, x: f64, y: f64) -> Option<GroupTextHit> {
+        self.inner.group_text_hit(page, x, y)
+    }
+
     /// Resolves a hit in this document's current Screen render, in page-local DIPs.
     /// A caller holding a previously painted frame must separately validate its revision.
     pub fn direct_group_text_hit(&self, page: u32, x: f64, y: f64) -> Option<DirectGroupTextHit> {

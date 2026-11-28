@@ -137,6 +137,30 @@ impl PageHideTarget {
 
 #[cfg(windows)]
 impl RhwpWrap {
+    pub(crate) fn group_text_hit(document: &Document, page: u32, x: f64, y: f64) -> Option<crate::GroupTextHit> {
+        let owner = |group: rhwp_wrap::BodyObjectAddress| crate::BodyObjectAddress {
+            anchor: app_paragraph(group.anchor), control: group.control,
+        };
+        Some(match document.group_text_hit(page, x, y)? {
+            rhwp_wrap::GroupTextHit::Direct(hit) => crate::GroupTextHit::Direct(crate::DirectGroupTextHit {
+                group: owner(hit.group), child: hit.child, utf16: hit.utf16, bounds: page_rect(hit.bounds),
+            }),
+            rhwp_wrap::GroupTextHit::Nested(hit) => crate::GroupTextHit::Nested(crate::NestedGroupTextHit {
+                group: owner(hit.group), children: hit.children, utf16: hit.utf16, bounds: page_rect(hit.bounds),
+            }),
+        })
+    }
+
+    pub(crate) fn nested_group_text_hit(
+        document: &Document, page: u32, x: f64, y: f64,
+    ) -> Option<crate::NestedGroupTextHit> {
+        let hit = document.nested_group_text_hit(page, x, y)?;
+        Some(crate::NestedGroupTextHit {
+            group: crate::BodyObjectAddress { anchor: app_paragraph(hit.group.anchor), control: hit.group.control },
+            children: hit.children, utf16: hit.utf16, bounds: page_rect(hit.bounds),
+        })
+    }
+
     pub(crate) fn direct_group_text_hit(
         document: &Document, page: u32, x: f64, y: f64,
     ) -> Option<crate::DirectGroupTextHit> {

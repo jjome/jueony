@@ -1,6 +1,7 @@
 use super::{HWND, ProfileArea, ProfileDirectory, ViewPreferencesStore, WindowState};
 
-const TITLE: &str = "자동 복구 저장 설정";
+#[path = "recovery_preferences_dialog.rs"]
+mod dialog;
 
 fn load(profile: &ProfileDirectory) -> Result<bool, Box<dyn std::error::Error>> {
     let Some(directory) = profile.existing()? else { return Ok(true); };
@@ -35,17 +36,10 @@ impl WindowState {
             return self.set_notice(hwnd, "자동 복구 설정을 읽을 수 없어 새 자동 저장을 중지했습니다.");
         };
 
-        let initial = if expected.enabled() { "1" } else { "0" };
-        let label = "1: 사용 · 0: 중지 (이 창과 이후 실행)";
-        let input = match crate::story_dialog::edit_single_line(hwnd, TITLE, label, initial) {
-            Ok(Some(input)) => input,
+        let enabled = match dialog::choose(hwnd, expected.enabled()) {
+            Ok(Some(enabled)) => enabled,
             Ok(None) => return,
             Err(_) => return self.set_notice(hwnd, "자동 복구 설정 창을 열 수 없습니다."),
-        };
-        let enabled = match input.trim() {
-            "1" => true,
-            "0" => false,
-            _ => return self.set_notice(hwnd, "자동 저장 사용은 1, 중지는 0을 입력하세요."),
         };
         if store.save_auto_recovery_setting(&expected, enabled).is_err() {
             let current = store.load_auto_recovery_setting().is_ok_and(|setting| setting.enabled());
@@ -61,10 +55,116 @@ impl WindowState {
 mod tests {
     use super::*;
     use crate::profile_directory::MACRO_TEST_PROFILE;
-    use crate::window::{MenuCommand, Window, window_tabs_test::{drive_single_line_dialog, on_worker_desktop}};
+    use crate::window::{MenuCommand, Window, window_tabs_test::on_worker_desktop};
     use jueony_editor_native::{DraftRecovery, Paragraph};
-    use std::{sync::mpsc, time::{Duration, Instant}};
-    use windows::Win32::UI::WindowsAndMessaging::{SW_SHOWNOACTIVATE, ShowWindow};
+    use std::{cell::Cell, sync::mpsc, time::{Duration, Instant}};
+    use windows::Win32::{
+        Foundation::{LPARAM, WPARAM},
+        UI::{
+            Input::KeyboardAndMouse::{GetFocus, IsWindowEnabled, SetActiveWindow, SetFocus, VK_ESCAPE, VK_RETURN, VK_SPACE, VK_TAB},
+            WindowsAndMessaging::{
+                BM_GETCHECK, GW_ENABLEDPOPUP, GW_OWNER, GetDlgItem, GetNextDlgTabItem, GetWindow, GetWindowTextW,
+                IDCANCEL, IDOK, IsDialogMessageW, KillTimer, MSG, SW_SHOWNOACTIVATE, SendMessageW, SetTimer,
+                ShowWindow, WM_CLOSE, WM_COMMAND, WM_KEYDOWN, WM_KEYUP,
+            },
+        },
+    };
+
+    #[derive(Clone, Copy)]
+    struct Toggle {
+        checked: bool,
+        accept: bool,
+        deadline: Instant,
+    }
+
+    thread_local! {
+        static TOGGLE: Cell<Option<Toggle>> = const { Cell::new(None) };
+        static KEYBOARD_OK: Cell<bool> = const { Cell::new(false) };
+    }
+
+    fn toggle_dialog(window: &Window, checked: bool, accept: bool) {
+        let (hwnd, state) = (window.hwnd, &window.state);
+        let tab = state.active_document_tab();
+        let version = state.preview.borrow().document_version();
+        unsafe {
+            let _ = SetActiveWindow(hwnd);
+            let _ = SetFocus(Some(hwnd));
+        }
+        TOGGLE.set(Some(Toggle { checked, accept, deadline: Instant::now() + Duration::from_secs(6) }));
+        KEYBOARD_OK.set(false);
+        let timer = unsafe { SetTimer(Some(hwnd), 0x62c, 25, Some(drive_toggle)) };
+        assert_ne!(timer, 0);
+        unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::AutoRecoverySettings as usize)), None); }
+        let _ = unsafe { KillTimer(Some(hwnd), timer) };
+        assert!(TOGGLE.take().is_none() && KEYBOARD_OK.replace(false), "owned checkbox and keyboard navigation");
+        assert!(unsafe { IsWindowEnabled(hwnd) }.as_bool());
+        assert_eq!(state.active_document_tab(), tab);
+        assert_eq!(state.preview.borrow().document_version(), version);
+    }
+
+    unsafe extern "system" fn drive_toggle(owner: HWND, _: u32, timer: usize, _: u32) {
+        let Some(toggle) = TOGGLE.get() else { return };
+        let Ok(popup) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
+        if popup == owner || unsafe { GetWindow(popup, GW_OWNER) }.ok() != Some(owner) { return; }
+        let ours = window_text(popup) == dialog::TITLE;
+        if !ours && Instant::now() < toggle.deadline { return; }
+        TOGGLE.take();
+        let _ = unsafe { KillTimer(Some(owner), timer) };
+        let verified = ours && exercise_keyboard(owner, popup, toggle);
+        KEYBOARD_OK.set(verified);
+        if !verified {
+            unsafe { SendMessageW(popup, WM_CLOSE, None, None); }
+        }
+    }
+
+    fn exercise_keyboard(owner: HWND, popup: HWND, toggle: Toggle) -> bool {
+        let (Ok(check), Ok(ok), Ok(cancel)) = (unsafe {
+            (GetDlgItem(Some(popup), dialog::ENABLED), GetDlgItem(Some(popup), IDOK.0), GetDlgItem(Some(popup), IDCANCEL.0))
+        }) else { return false };
+        let checked = || unsafe { SendMessageW(check, BM_GETCHECK, None, None) }.0;
+        if unsafe { IsWindowEnabled(owner) }.as_bool() || unsafe { GetFocus() } != check
+            || window_text(check) != "자동 복구본 저장 사용"
+            || window_text(ok) != "확인" || window_text(cancel) != "취소"
+            || checked() != isize::from(u8::from(toggle.checked))
+        {
+            return false;
+        }
+        for message in [WM_KEYDOWN, WM_KEYUP] {
+            if !dialog_key(popup, check, message, VK_SPACE.0) {
+                let flags = key_flags(message);
+                unsafe { SendMessageW(check, message, Some(WPARAM(usize::from(VK_SPACE.0))), Some(flags)); }
+            }
+        }
+        if checked() != isize::from(u8::from(!toggle.checked))
+            || unsafe { GetNextDlgTabItem(popup, Some(check), false) }.ok() != Some(ok)
+            || !dialog_key(popup, check, WM_KEYDOWN, VK_TAB.0)
+            || unsafe { GetFocus() } != ok
+        {
+            return false;
+        }
+        if toggle.accept {
+            return dialog_key(popup, ok, WM_KEYDOWN, VK_RETURN.0);
+        }
+        unsafe { GetNextDlgTabItem(popup, Some(ok), false) }.ok() == Some(cancel)
+            && dialog_key(popup, ok, WM_KEYDOWN, VK_TAB.0)
+            && unsafe { GetFocus() } == cancel
+            && dialog_key(popup, cancel, WM_KEYDOWN, VK_ESCAPE.0)
+    }
+
+    fn key_flags(message: u32) -> LPARAM {
+        LPARAM(if message == WM_KEYUP { 0xc000_0001u32 as isize } else { 1 })
+    }
+
+    fn dialog_key(dialog: HWND, control: HWND, message: u32, key: u16) -> bool {
+        let event = MSG { hwnd: control, message, wParam: WPARAM(key.into()), lParam: key_flags(message), ..MSG::default() };
+        unsafe { IsDialogMessageW(dialog, &event) }.as_bool()
+    }
+
+    fn window_text(hwnd: HWND) -> String {
+        let mut data = [0; 64];
+        let len = unsafe { GetWindowTextW(hwnd, &mut data) }.max(0) as usize;
+        String::from_utf16_lossy(&data[..len])
+    }
 
     fn await_recovery(mut poll: impl FnMut() -> bool) {
         let deadline = Instant::now() + Duration::from_secs(6);
@@ -89,7 +189,6 @@ mod tests {
             window.draw_initial_frame().unwrap();
             state.start_recovery_timer(hwnd, location.clone());
             assert!(state.auto_recovery_enabled.get());
-            let change = |input| drive_single_line_dialog(&window, MenuCommand::AutoRecoverySettings, TITLE, input, None);
             let store = ViewPreferencesStore::open(&profile.ensure().unwrap()).unwrap();
 
             assert!(state.preview.borrow_mut().insert_character('가'));
@@ -107,10 +206,10 @@ mod tests {
             state.poll_auto_recovery_at(hwnd, start + Duration::from_secs(3));
             reached_rx.recv_timeout(Duration::from_secs(6)).unwrap();
 
-            change(None);
+            toggle_dialog(&window, true, false);
             assert!(state.auto_recovery_enabled.get());
             assert!(!profile.ensure().unwrap().join("auto-recovery.json").exists());
-            change(Some("0"));
+            toggle_dialog(&window, true, true);
             assert!(!state.auto_recovery_enabled.get());
             assert!(!store.load_auto_recovery_setting().unwrap().enabled());
             assert_eq!(state.preview.borrow().dirty_version(), Some(version));
@@ -141,7 +240,7 @@ mod tests {
             assert_eq!(drafts.drafts().unwrap(), [existing.clone()]);
             assert_eq!(read(&existing), "가");
 
-            change(Some("1"));
+            toggle_dialog(&window, false, true);
             assert!(state.auto_recovery_enabled.get());
             assert!(store.load_auto_recovery_setting().unwrap().enabled());
             let resumed = disabled_at + Duration::from_secs(4);

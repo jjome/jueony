@@ -432,6 +432,28 @@ impl Preview {
         self.editor.direct_group_text_hit(self.version, page.index, x, y)
     }
 
+    pub(crate) fn group_text_hit(&self, x: f64, y: f64) -> Option<jueony_editor_native::GroupTextHit> {
+        let page = self.page()?;
+        if page.text_boxes.iter().any(|item| {
+            let b = item.bounds;
+            x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height
+        }) {
+            return None;
+        }
+        self.editor.group_text_hit(self.version, page.index, x, y)
+    }
+
+    pub(crate) fn nested_group_text_hit(&self, x: f64, y: f64) -> Option<jueony_editor_native::NestedGroupTextHit> {
+        let page = self.page()?;
+        if page.text_boxes.iter().any(|item| {
+            let b = item.bounds;
+            x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height
+        }) {
+            return None;
+        }
+        self.editor.nested_group_text_hit(self.version, page.index, x, y)
+    }
+
     pub(crate) fn group_file_is_current(&self) -> bool {
         self.editor.verified_streaming_view_source(self.version).is_ok()
     }

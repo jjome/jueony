@@ -71,6 +71,38 @@ fn date_fill_restores_earlier_targets_when_a_later_cell_is_merged() {
 }
 
 #[test]
+fn n010_straight_date_fill_rejects_a_protected_seed_in_both_formats() {
+    use rhwp::{DocumentCore, model::control::Control, serializer::{serialize_hwp, serialize_hwpx}};
+
+    let (source, seed) = sample("2024-02-28");
+    let bytes = source.encode(DocumentFormat::Hwp).unwrap();
+    let mut model = DocumentCore::from_bytes(&bytes).unwrap().document().clone();
+    let Control::Table(table) = &mut model.sections[0].paragraphs[0].controls[seed.table.control]
+        else { panic!("date fixture table") };
+    let seed_index = table.cell_index_at(0, 0).unwrap();
+    table.cells[seed_index].set_cell_protect(true);
+    for format in FORMATS {
+        let bytes = match format {
+            DocumentFormat::Hwp => serialize_hwp(&model).unwrap(),
+            DocumentFormat::Hwpx => serialize_hwpx(&model).unwrap(),
+        };
+        let parsed = DocumentCore::from_bytes(&bytes).unwrap();
+        let Control::Table(table) = &parsed.document().sections[0].paragraphs[0].controls[seed.table.control]
+            else { panic!("saved date fixture table") };
+        assert!(table.cells[table.cell_index_at(0, 0).unwrap()].cell_protect());
+        assert!((1..4).all(|row| !table.cells[table.cell_index_at(row, 0).unwrap()].cell_protect()));
+        let mut document = open_document(&bytes).unwrap();
+        let seed = CellParagraph { table: document.tables_in_paragraph(ANCHOR).unwrap()[0], ..seed };
+        let before = document.encode(format).unwrap();
+        let step = TableDateStep::Days(1);
+        let error = TableDateFillError::Edit(EditDocumentError::UnsupportedContent);
+        assert_eq!(document.preview_table_dates(seed, (3, 0), step), Err(error));
+        assert_eq!(document.fill_table_dates(seed, (3, 0), step), Err(error));
+        assert_eq!(document.encode(format).unwrap(), before);
+    }
+}
+
+#[test]
 fn invalid_date_and_out_of_range_series_are_rejected() {
     for date in [
         "1900-02-29", "9999-12-31", "1900.02.29", "9999.12.31", "2024.01-31", "2024-01.31", "2024.1.31",

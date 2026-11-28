@@ -99,6 +99,9 @@ impl EngineDocument {
             return Err(InvalidRange);
         }
         let first = resolve_cell_paragraph(&self.core, seed).map_err(Edit)?;
+        if first.cell.cell_protect() {
+            return Err(Edit(crate::EditDocumentError::UnsupportedContent));
+        }
         if first.cell.paragraphs.len() != 1 || has_unmapped_annotations(first.paragraph) {
             return Err(InvalidDate);
         }

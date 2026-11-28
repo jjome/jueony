@@ -599,7 +599,7 @@ fn tab_close_confirmation_rejects_a_different_document_or_revision() {
         state.enable_document_tabs(hwnd).unwrap();
         let tab = state.active_document_tab();
         assert!(state.preview.borrow_mut().insert_character('X'));
-        assert!(!state.confirm_tab_close(hwnd, |_| {
+        assert!(!state.confirm_document_change_with(hwnd, |_| {
             state.preview.borrow_mut().new_document_with_defaults(Default::default()).unwrap();
             IDNO
         }));
@@ -612,7 +612,7 @@ fn tab_close_confirmation_rejects_a_different_document_or_revision() {
         std::fs::write(&path, original).unwrap();
         state.preview.borrow_mut().open_file(path.clone()).unwrap();
         assert!(state.preview.borrow_mut().insert_character('X'));
-        assert!(!state.confirm_tab_close(hwnd, |_| {
+        assert!(!state.confirm_document_change_with(hwnd, |_| {
             assert!(state.preview.borrow_mut().insert_character('Y'));
             IDYES
         }));
@@ -620,7 +620,7 @@ fn tab_close_confirmation_rejects_a_different_document_or_revision() {
         assert_eq!(state.active_document_tab(), tab);
         assert!(state.preview.borrow().has_unsaved_changes());
 
-        assert!(!state.confirm_tab_close(hwnd, |_| {
+        assert!(!state.confirm_document_change_with(hwnd, |_| {
             assert!(state.create_document_tab(hwnd, None));
             IDNO
         }));

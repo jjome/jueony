@@ -25,6 +25,11 @@ use zeroize::Zeroizing;
 #[derive(Clone, Copy)]
 enum PasswordAction { Cancel, Wrong, Correct, Replace, Preview(u32), EditCopy { wrong: bool } }
 
+enum OpenDestinationChange {
+    Append,
+    NewTab(PathBuf),
+}
+
 enum Step {
     Password(PasswordAction),
     Preview { number: u32, replace: bool },
@@ -37,6 +42,7 @@ enum Step {
     CurrentPassword(PasswordAction),
     NewPassword { cancel: bool },
     PlainOpenConfirmation,
+    ChangePlainOpenDestination { change: OpenDestinationChange, button: i32 },
     Message { title: &'static str, expected: &'static str, button: i32 },
 }
 
@@ -62,6 +68,7 @@ impl Step {
             Self::CurrentPassword(_) => "password-change-current",
             Self::NewPassword { .. } => "password-change-new",
             Self::PlainOpenConfirmation => "plain-open-dirty-confirmation",
+            Self::ChangePlainOpenDestination { .. } => "plain-open-destination-change",
             Self::Message { button, .. } if *button == IDYES.0 => "dirty-confirmation",
             Self::Message { title: "보호 문서 정보", .. } => "metadata",
             Self::Message { .. } => "error-message",
@@ -71,6 +78,7 @@ impl Step {
     fn message_response(&self) -> Option<(&str, i32)> {
         match self {
             Self::PlainOpenConfirmation => Some(("저장하지 않은 변경 사항이 있습니다.", IDNO.0)),
+            Self::ChangePlainOpenDestination { button, .. } => Some(("저장하지 않은 변경 사항이 있습니다.", *button)),
             Self::Message { expected, button, .. } => Some((expected, *button)),
             Self::OriginalApproval { path, accept, .. } => Some((path, if *accept { IDYES.0 } else { IDNO.0 })),
             Self::UnprotectedCopyApproval { expected, accept } => Some((expected, if *accept { IDYES.0 } else { IDNO.0 })),
@@ -171,7 +179,7 @@ unsafe extern "system" fn probe_modal(dialog: HWND, context: LPARAM) -> windows:
         Step::CurrentPassword(_) => "보호 원본 현재 암호 확인".to_owned(),
         Step::UnprotectedCopyApproval { .. } => "암호 없는 별도 사본 확인".to_owned(),
         Step::NewPassword { .. } => "보호 원본 새 암호".to_owned(),
-        Step::PlainOpenConfirmation => "Jueony".to_owned(),
+        Step::PlainOpenConfirmation | Step::ChangePlainOpenDestination { .. } => "Jueony".to_owned(),
         Step::Message { title, .. } => (*title).to_owned(),
     };
     if control_text(dialog) != title { return true.into(); }
@@ -213,7 +221,8 @@ unsafe extern "system" fn probe_modal(dialog: HWND, context: LPARAM) -> windows:
             probe.observation.expected_content = replacement_fields && !probe.observation.password_edit;
             if !probe.observation.expected_content { return true.into(); }
         }
-        Step::PlainOpenConfirmation | Step::Message { .. } | Step::OriginalApproval { .. } | Step::UnprotectedCopyApproval { .. } => {
+        Step::PlainOpenConfirmation | Step::ChangePlainOpenDestination { .. } | Step::Message { .. }
+        | Step::OriginalApproval { .. } | Step::UnprotectedCopyApproval { .. } => {
             let (expected, button) = probe.step.message_response().unwrap();
             // A MessageBox can legitimately reuse a numeric ID from a different template.
             // Exclude the password dialog only when that ID actually belongs to its edit control.
@@ -368,16 +377,35 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                     });
                 IDNO.0
             }
+            Step::ChangePlainOpenDestination { button, .. } => {
+                driver.valid &= DOCUMENT_OPEN_STAGE.get() == "shell-returned";
+                *button
+            }
             Step::Message { button, .. } => *button,
             Step::OriginalApproval { accept, .. } | Step::UnprotectedCopyApproval { accept, .. } =>
                 if *accept { IDYES.0 } else { IDNO.0 },
         };
         let response_control = probe.response_control;
         let standard_message = step.message_response().is_some();
-        driver.steps.pop_front();
-        Some((dialog, button, response_control, standard_message))
+        let target_change = match driver.steps.pop_front() {
+            Some(Step::ChangePlainOpenDestination { change, .. }) => Some(change),
+            _ => None,
+        };
+        Some((dialog, button, response_control, standard_message, target_change))
     });
-    if let Some((dialog, button, response_control, standard_message)) = response {
+    if let Some((dialog, button, response_control, standard_message, target_change)) = response {
+        if let Some(change) = target_change {
+            let state = unsafe { (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState).as_ref() };
+            let changed = state.is_some_and(|state| match change {
+                OpenDestinationChange::Append => state.preview.borrow_mut().insert_character('B'),
+                OpenDestinationChange::NewTab(path) => state.create_document_tab(owner, Some(path)),
+            });
+            DRIVER.with_borrow_mut(|driver| {
+                if let Some(driver) = driver {
+                    driver.valid &= changed;
+                }
+            });
+        }
         if button == 0 {
             if let Some(surface) = response_control {
                 unsafe {
@@ -625,6 +653,111 @@ fn plain_open_picker_rejects_same_bytes_replacement_during_dirty_confirmation() 
                 let reopened = editor.open_file(path).unwrap();
                 assert_eq!(editor.paragraph(reopened, Paragraph { section: 0, index: 0 }), Ok(""));
             }
+        }
+        drop(window);
+        MACRO_TEST_PROFILE.set(previous_profile);
+    });
+}
+
+#[test]
+fn n043_plain_open_revalidates_the_destination_after_dirty_confirmation() {
+    on_worker_desktop("n043_plain_open_revalidates_the_destination_after_dirty_confirmation", || {
+        use crate::profile_directory::MACRO_TEST_PROFILE;
+        use jueony_editor_native::Paragraph;
+
+        let scratch = tempfile::tempdir().unwrap();
+        let previous_profile = MACRO_TEST_PROFILE.replace(Some(scratch.path().to_owned()));
+        let window = Window::create().unwrap();
+        let (state, hwnd) = (&window.state, window.hwnd);
+        state.enable_document_tabs(hwnd).unwrap();
+        const NOTICE: &str = "저장 확인 중 문서가 바뀌었습니다. 다시 시도하세요.";
+        for extension in ["hwp", "hwpx"] {
+            let source = scratch.path().join(format!("original.{extension}"));
+            let selected = scratch.path().join(format!("selected.{extension}"));
+            let neighbor = scratch.path().join(format!("neighbor.{extension}"));
+            let next = scratch.path().join(format!("next.{extension}"));
+            let mut editor = jueony_editor_native::open();
+            let blank = editor.create_document().unwrap();
+            editor.save_new_file(blank, source.clone()).unwrap();
+            let original = fs::read(&source).unwrap();
+            for path in [&selected, &neighbor, &next] {
+                fs::write(path, &original).unwrap();
+            }
+
+            assert!(state.create_document_tab(hwnd, Some(source.clone())));
+            unsafe { SendMessageW(hwnd, WM_CHAR, Some(WPARAM(usize::from(b'A'))), Some(LPARAM(1))); }
+            let tab = state.active_document_tab().unwrap();
+            let before = state.preview.borrow().dirty_version().unwrap();
+            open_menu(hwnd, selected.clone(), vec![Step::ChangePlainOpenDestination {
+                change: OpenDestinationChange::Append, button: IDYES.0,
+            }], None);
+            let after = {
+                let preview = state.preview.borrow();
+                let dirty = preview.dirty_version().unwrap();
+                assert_eq!(dirty.document, before.document);
+                assert_eq!(dirty.revision, before.revision + 1);
+                assert_eq!(preview.file_path(), Some(source.as_path()));
+                assert_eq!(preview.paragraph_snapshot().unwrap().text, "AB");
+                assert_eq!(preview.notice(), Some(NOTICE));
+                dirty
+            };
+            assert_eq!(state.active_document_tab(), Some(tab));
+            assert_eq!(fs::read(&source).unwrap(), original, "a stale Yes must not save the revised document");
+
+            open_menu(hwnd, selected.clone(), vec![Step::ChangePlainOpenDestination {
+                change: OpenDestinationChange::NewTab(neighbor.clone()), button: IDNO.0,
+            }], None);
+            assert_ne!(state.active_document_tab(), Some(tab));
+            {
+                let preview = state.preview.borrow();
+                assert_eq!(preview.file_path(), Some(neighbor.as_path()));
+                assert_eq!(preview.paragraph_snapshot().unwrap().text, "");
+                assert!(!preview.has_unsaved_changes());
+                assert_eq!(preview.notice(), Some(NOTICE));
+            }
+            state.cycle_document_tab(hwnd, true);
+            assert_eq!(state.active_document_tab(), Some(tab));
+            {
+                let preview = state.preview.borrow();
+                assert_eq!(preview.file_path(), Some(source.as_path()));
+                assert_eq!(preview.dirty_version(), Some(after));
+                assert_eq!(preview.paragraph_snapshot().unwrap().text, "AB");
+            }
+            for path in [&source, &neighbor, &selected, &next] {
+                assert_eq!(fs::read(path).unwrap(), original);
+            }
+
+            let respond = |path, button| open_menu(hwnd, path, vec![Step::Message {
+                title: "Jueony", expected: "저장하지 않은 변경 사항이 있습니다.", button,
+            }], None);
+            let assert_attached = |path: &std::path::Path| {
+                let preview = state.preview.borrow();
+                assert_eq!(state.active_document_tab(), Some(tab));
+                assert_eq!(preview.file_path(), Some(path));
+                assert_eq!(preview.paragraph_snapshot().unwrap().text, "");
+                assert!(!preview.has_unsaved_changes());
+            };
+
+            respond(selected.clone(), IDYES.0);
+            assert_attached(&selected);
+            assert_ne!(state.preview.borrow().document_version().document, after.document);
+            let saved = fs::read(&source).unwrap();
+            assert_ne!(saved, original);
+            let read_back = editor.open_file(source.clone()).unwrap();
+            assert_eq!(editor.paragraph(read_back, Paragraph { section: 0, index: 0 }), Ok("AB"));
+            assert_eq!(fs::read(&selected).unwrap(), original);
+
+            unsafe { SendMessageW(hwnd, WM_CHAR, Some(WPARAM(usize::from(b'C'))), Some(LPARAM(1))); }
+            let discarded = state.preview.borrow().dirty_version().unwrap();
+            assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, "C");
+            respond(next.clone(), IDNO.0);
+            assert_attached(&next);
+            assert_ne!(state.preview.borrow().document_version().document, discarded.document);
+            assert_eq!(fs::read(&source).unwrap(), saved);
+            for path in [&selected, &neighbor, &next] {
+                assert_eq!(fs::read(path).unwrap(), original);
+            }
+            println!("{extension}: owned Shell picker rejects stale Yes/No and accepts unchanged Yes/No");
         }
         drop(window);
         MACRO_TEST_PROFILE.set(previous_profile);

@@ -5720,7 +5720,13 @@ impl WindowState {
         let prepared = self.preview.borrow().prepare_file_open(path);
         match prepared {
             Ok(PreparedFileOpen::Protected(selected)) => self.show_protected_file_metadata(hwnd, selected),
-            Ok(PreparedFileOpen::Plain(selected)) if self.confirm_document_change(hwnd) => {
+            Ok(PreparedFileOpen::Plain(selected)) => {
+                if !self.confirm_document_change(hwnd) {
+                    return;
+                }
+                if self.active_document_tab() != tab || !self.preview.borrow().is_current_version(version) {
+                    return self.set_notice(hwnd, "열기 확인 중 현재 문서가 바뀌었습니다. 파일을 다시 선택하세요.");
+                }
                 let result = self.document_file_session().attach_prepared_file(selected, self.document_viewport(hwnd));
                 if result == Err(FileError::ExternalChange) {
                     show_file_error(hwnd, "열기 확인 중 선택한 파일이 변경되었습니다. 파일을 다시 선택하세요.");
@@ -5728,7 +5734,6 @@ impl WindowState {
                     self.finish_open_document(hwnd, result);
                 }
             }
-            Ok(PreparedFileOpen::Plain(_)) => {}
             Err(error) => show_file_error(hwnd, file_error_message(error)),
         }
     }
@@ -8738,22 +8743,7 @@ impl WindowState {
     }
 
     fn confirm_document_change(&self, hwnd: HWND) -> bool {
-        if !self.preview.borrow().has_unsaved_changes() {
-            return true;
-        }
-        let choice = Self::ask_document_change(hwnd);
-        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
-        window_tabs_test::trace_r12_close(format_args!("ask_document_change returned {}", choice.0));
-        match choice {
-            IDYES => {
-                let saved = self.save_file(hwnd, false);
-                #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
-                window_tabs_test::trace_r12_close(format_args!("save_file returned {saved}"));
-                saved
-            }
-            IDNO => true,
-            _ => false,
-        }
+        self.confirm_document_change_with(hwnd, Self::ask_document_change)
     }
 
     fn ask_document_change(hwnd: HWND) -> windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_RESULT {

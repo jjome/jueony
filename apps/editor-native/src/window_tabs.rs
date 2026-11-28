@@ -289,11 +289,11 @@ impl WindowState {
         }
         let target = self.tabs.borrow().as_ref().and_then(|tabs| tabs.session.close_target());
         let Some(target) = target else {
-            self.new_document_after_confirmation(hwnd, || self.confirm_tab_close(hwnd, Self::ask_document_change));
+            self.new_document_after_confirmation(hwnd, || self.confirm_document_change(hwnd));
             return;
         };
         let document = self.preview.borrow().document_version().document;
-        if !self.confirm_tab_close(hwnd, Self::ask_document_change) || !self.drain_tsf(hwnd, true)
+        if !self.confirm_document_change(hwnd) || !self.drain_tsf(hwnd, true)
             || self.active_document_tab() != Some(target) || self.preview.borrow().document_version().document != document
         {
             return;
@@ -319,7 +319,7 @@ impl WindowState {
         }
     }
 
-    pub(super) fn confirm_tab_close(&self, hwnd: HWND, ask: impl FnOnce(HWND) -> MESSAGEBOX_RESULT) -> bool {
+    pub(super) fn confirm_document_change_with(&self, hwnd: HWND, ask: impl FnOnce(HWND) -> MESSAGEBOX_RESULT) -> bool {
         let tab = self.active_document_tab();
         let version = {
             let preview = self.preview.borrow();
@@ -329,11 +329,19 @@ impl WindowState {
             preview.document_version()
         };
         let choice = ask(hwnd);
+        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+        super::window_tabs_test::trace_r12_close(format_args!("ask_document_change returned {}", choice.0));
         if self.active_document_tab() != tab || !self.preview.borrow().is_current_version(version) {
+            self.set_notice(hwnd, "저장 확인 중 문서가 바뀌었습니다. 다시 시도하세요.");
             return false;
         }
         match choice {
-            IDYES => self.save_file(hwnd, false),
+            IDYES => {
+                let saved = self.save_file(hwnd, false);
+                #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+                super::window_tabs_test::trace_r12_close(format_args!("save_file returned {saved}"));
+                saved
+            }
             IDNO => true,
             _ => false,
         }

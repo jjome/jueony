@@ -76,3 +76,9 @@
 정규 262를 바탕으로 한 격리 앱에서 OpenAI·Claude·Gemini·HyperCLOVA 재작성 네 건, Word 참조, 호환 로컬 메뉴, N039 수동 매크로가 각각 1건 종료 0이었다. PDF 참조는 첫 실행에 두 시험용 환경 변수가 누락돼 종료 101이었다. 같은 봉인 EXE에 합성 PDF와 검증된 Poppler 경로를 공급해 1건 종료 0으로 다시 확인했다. 응답은 합성 전용이었다.
 
 `model_job.rs`와 매크로 호출 파일을 실제 소스에 대조했다. 창의 이관 패치 ID는 `faa09c8c9ed48f4032e701e7560beb012b899a69`다. 공통 `results.json` SHA-256 `008b862162bd71f72c7c0582a96891acca8751f5da8893102e1b709aad94145c`, PDF 재실행 결과 `f533d19349ba2ac19870f851881bf8f082da886ec5f2f0f07fc43bb482c0d16c`. 원시 `build/nr26/preserved-batch140-r12`. 같은 바이너리의 N014 그룹 글상자는 저장 알림 단언에서 실패해 해당 표적의 재검증이 남아 있다.
+
+## 143차 합성 시험 빌드 교정
+
+140차 제품 통합에서 함께 검증된 시험 파일 두 개의 교정이 빠졌다. 143차 정규 262의 `native-isolated-tests`와 `model-loopback-tests` 앱 빌드에서 공통 `ModelJob`이 호출하는 합성 포트의 가시성 때문에 `E0603`이 발생했고, HyperCLOVA 시험의 형식 가져오기가 누락되어 `E0433`도 발생했다. 첫 빌드는 창 시험 실행 전에 중단됐다.
+
+140차에서 실행한 합성 포트의 `pub(crate)` 가시성과 HyperCLOVA 형식 가져오기를 시험 파일에 복구했다. LF로 정규화해 대조한 `window_model_agent_test.rs`의 SHA-256은 `64fd5b67c43f650ec6af2d509ffa7d4b7a9576418a59b8e30e52fc192713ab23`, `window_hyperclova_agent_test.rs`는 `e15eb4e932ea476a58aef890e7776d995fb6d0cf47a8f6f31c6e179806f9f160`으로 실제 140차 컴파일 소스와 일치했다. 143차 첫 오류는 `build/nr26/b143-first-r12-fixture-compile/build.stderr.log`에 보존했다. SHA-256은 `bdf67ebe1863313edbe0d4e2dd34c504808bce76f65a72d2cdd70f5ee9135ee1`이다.

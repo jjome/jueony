@@ -1,6 +1,7 @@
 use super::*;
 use super::window_claude_agent_test::{serve_wire, serve_wire_status};
 use crate::model_dialog::chat_model_win32_test::decline_network_review;
+use jueony_editor_native::model_runtime::HyperClovaChatCompletions;
 use serde_json::json;
 use std::net::{Ipv4Addr, TcpListener};
 

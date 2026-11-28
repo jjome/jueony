@@ -121,21 +121,21 @@ fn select_fixture_body(state: &WindowState) {
 }
 
 #[cfg(feature = "model-loopback-tests")]
-pub(super) fn take_hyperclova_loopback_port() -> Option<u16> {
+pub(crate) fn take_hyperclova_loopback_port() -> Option<u16> {
     HYPERCLOVA_PORT.take()
 }
 
 #[cfg(feature = "model-loopback-tests")]
-pub(super) fn take_claude_loopback_port() -> Option<u16> {
+pub(crate) fn take_claude_loopback_port() -> Option<u16> {
     CLAUDE_PORT.take()
 }
 
 #[cfg(feature = "model-loopback-tests")]
-pub(super) fn take_gemini_loopback_port() -> Option<u16> {
+pub(crate) fn take_gemini_loopback_port() -> Option<u16> {
     GEMINI_PORT.take()
 }
 
-pub(super) fn spawn_gemini_fixture(
+pub(crate) fn spawn_gemini_fixture(
     port: SyntheticPort, selection: ModelSelection, prompt: String, consent: NetworkConsent,
 ) -> std::io::Result<ModelJob> {
     ModelJob::spawn_tool_rewrite_with(selection, prompt, consent, move |request, _| {
@@ -148,7 +148,7 @@ pub(super) fn spawn_gemini_fixture(
     })
 }
 
-pub(super) fn spawn_openai_fixture(
+pub(crate) fn spawn_openai_fixture(
     selection: ModelSelection, prompt: String, consent: NetworkConsent,
 ) -> std::io::Result<ModelJob> {
     let port = take_openai_loopback_port()
@@ -159,7 +159,7 @@ pub(super) fn spawn_openai_fixture(
     )
 }
 
-pub(super) fn take_openai_loopback_port() -> Option<u16> {
+pub(crate) fn take_openai_loopback_port() -> Option<u16> {
     OPENAI_WIRE.take()
 }
 
@@ -366,7 +366,7 @@ fn queue_openai_reference_response() -> (Receiver<Vec<u8>>, JoinHandle<()>) {
     (request, server)
 }
 
-pub(super) fn fixture_active() -> bool {
+pub(crate) fn fixture_active() -> bool {
     FIXTURE.with_borrow(|fixture| fixture.is_some())
 }
 
@@ -381,14 +381,14 @@ pub(super) fn fixture_reference_source() -> Option<(PathBuf, Option<PathBuf>)> {
     })
 }
 
-pub(super) fn fixture_port() -> Option<SyntheticPort> {
+pub(crate) fn fixture_port() -> Option<SyntheticPort> {
     FIXTURE.with_borrow(|fixture| fixture.as_ref().map(|fixture| fixture.port.clone()))
 }
 
 static LATE_REPLY_GATE: std::sync::Mutex<Option<Receiver<()>>> = std::sync::Mutex::new(None);
 
 #[derive(Clone)]
-pub(super) struct SyntheticPort(Sender<(ModelSelection, String)>);
+pub(crate) struct SyntheticPort(Sender<(ModelSelection, String)>);
 
 impl ProviderPort for SyntheticPort {
     fn generate(

@@ -30,6 +30,7 @@ fn paragraph_footnote_extension<const PARAGRAPHS: u8>() -> Result<&'static str, 
     match PARAGRAPHS {
         2 => Ok("footnote-two-paragraphs.json"),
         3 => Ok("footnote-three-paragraphs.json"),
+        4 => Ok("footnote-four-paragraphs.json"),
         _ => Err(ViewPreferencesError::InvalidEntry),
     }
 }
@@ -64,18 +65,13 @@ impl<const PARAGRAPHS: u8> ParagraphFootnoteSelection<PARAGRAPHS> {
                     && text.encode_utf16().take(4097).count() <= 4096
                     && super::text_box_view::TextBoxView::paragraph_range_is_valid(text, range)
             }
-            3 => {
-                let mut paragraphs = text.split("\r\n");
-                let [Some(first), Some(second), Some(third), None] =
-                    std::array::from_fn(|_| paragraphs.next()) else { return false };
-                let second_end = first.len() + 2 + second.len();
-                [first, second, third].iter().all(|paragraph| {
+            3 | 4 => text.encode_utf16().take(4097).count() <= 4096
+                && text.split("\r\n").count() == usize::from(PARAGRAPHS)
+                && text.split("\r\n").all(|paragraph| {
                     !paragraph.is_empty() && !paragraph.chars().any(char::is_control)
-                }) && text.encode_utf16().take(4097).count() <= 4096
-                    && [range.0, range.1].iter().all(|&byte| {
-                        text.is_char_boundary(byte) && byte != first.len() + 1 && byte != second_end + 1
-                    })
-            }
+                })
+                && [range.0, range.1].into_iter().all(|byte| text.is_char_boundary(byte))
+                && text.match_indices("\r\n").all(|(start, _)| ![range.0, range.1].contains(&(start + 1))),
             _ => false,
         }
     }
@@ -426,6 +422,58 @@ mod tests {
         assert_eq!(std::fs::read(&two_snapshot.target).unwrap(), old_bytes);
         assert_eq!(store.load_two_paragraph_footnote().unwrap().value(), Some(old));
         assert!(matches!(store.save_paragraph_footnote(&three_snapshot, stored), Err(ViewPreferencesError::Conflict)));
+    }
+
+    #[test]
+    fn g099_four_paragraph_footnote_scope_preserves_existing_sidecars() {
+        let root = tempfile::tempdir().unwrap();
+        let mut workspaces = crate::workspaces::WorkspaceStore::open(root.path()).unwrap();
+        workspaces.apply(crate::workspaces::WorkspaceCommand::CreateWorkspace { name: "각주 선택" }).unwrap();
+        let workspace = workspaces.state().active_workspace().unwrap();
+        let source = root.path().join("fixture.hwpx");
+        let original = b"synthetic source";
+        std::fs::write(&source, original).unwrap();
+        let store = ViewPreferencesStore::open_document(root.path(), workspace, &source).unwrap();
+        let fingerprint = store.cell_fingerprint_for_content(DocumentContentFingerprint::of(original)).unwrap();
+        let generation = ViewSourceGeneration([9; 32]);
+        let anchor = crate::Paragraph { section: 0, index: 0 };
+        let owner = BodyNoteAddress { anchor, control: 2, paragraph: 0, kind: BodyNoteKind::Footnote };
+        let marker = TextPosition { paragraph: anchor, byte: "본문".len() };
+        let two_text = "  가🙂다\r\n라😀끝";
+        let three_text = "  가🙂다\r\n라😀끝\r\n셋째 문단";
+        let four_text = "  가🙂다\r\n라😀끝\r\n셋째 문단\r\n마🙂지막 줄";
+        let range = ("  가🙂다\r\n라😀끝\r\n셋째 문단\r\n마🙂".len(), "  가".len());
+
+        let two = TwoParagraphFootnoteSelection::capture(fingerprint, generation, owner, marker, 0, two_text, (1, 0)).unwrap();
+        let three = ParagraphFootnoteSelection::<3>::capture(fingerprint, generation, owner, marker, 0, three_text, (1, 0)).unwrap();
+        let absent_two = store.load_two_paragraph_footnote().unwrap();
+        let absent_three = store.load_paragraph_footnote::<3>().unwrap();
+        store.save_two_paragraph_footnote(&absent_two, two).unwrap();
+        store.save_paragraph_footnote(&absent_three, three).unwrap();
+        let old_bytes = [&absent_two.target, &absent_three.target].map(|path| std::fs::read(path).unwrap());
+
+        let four = ParagraphFootnoteSelection::<4>::capture(fingerprint, generation, owner, marker, 0, four_text, range).unwrap();
+        for invalid in [three_text, "가\r\n나\r\n다\r\n라\r\n마", "가\r\n\r\n다\r\n라", "가\t\r\n나\r\n다\r\n라"] {
+            assert!(!ParagraphFootnoteSelection::<4>::range_is_valid(invalid, (0, 0)));
+        }
+        assert!(!ParagraphFootnoteSelection::<4>::range_is_valid(&format!("{}\r\n나\r\n다\r\n라", "x".repeat(4096)), (0, 0)));
+        let absent_four = store.load_paragraph_footnote::<4>().unwrap();
+        assert!(absent_four.value().is_none());
+        assert_eq!(absent_four.target.extension().unwrap(), "json");
+        assert!(absent_four.target.file_name().unwrap().to_string_lossy().ends_with("footnote-four-paragraphs.json"));
+        assert_ne!(absent_four.target, absent_two.target);
+        assert_ne!(absent_four.target, absent_three.target);
+        store.save_paragraph_footnote(&absent_four, four).unwrap();
+        let restored = store.load_paragraph_footnote::<4>().unwrap().value().unwrap();
+        assert_eq!(restored.restore(fingerprint, generation, owner, marker, 0, four_text), Some(range));
+        assert_eq!(restored.restore(fingerprint, ViewSourceGeneration([10; 32]), owner, marker, 0, four_text), None);
+        assert_eq!(restored.restore(fingerprint, generation, BodyNoteAddress { paragraph: 1, ..owner }, marker, 0, four_text), None);
+        assert_eq!(restored.restore(fingerprint, generation, owner, marker, 1, four_text), None);
+        assert!(matches!(store.save_paragraph_footnote(&absent_four, four), Err(ViewPreferencesError::Conflict)));
+        assert_eq!([&absent_two.target, &absent_three.target].map(|path| std::fs::read(path).unwrap()), old_bytes);
+        assert_eq!(store.load_two_paragraph_footnote().unwrap().value(), Some(two));
+        assert_eq!(store.load_paragraph_footnote::<3>().unwrap().value(), Some(three));
+        assert_eq!(std::fs::read(source).unwrap(), original);
     }
 
     #[cfg(windows)]

@@ -2110,6 +2110,11 @@ const THREE_PARAGRAPH_FOOTNOTE_RESTART_PREFIX: &str = "jueony-g099-three-footnot
 const THREE_PARAGRAPH_FOOTNOTE_RESTART_PROBE: &str =
     "window::window_footnote_test::g099_root_three_paragraph_footnote_selection_restart_probe";
 
+const FOUR_PARAGRAPH_FOOTNOTE_RESTART_ROOT: &str = "JUEONY_G099_FOUR_PARAGRAPH_FOOTNOTE_RESTART_ROOT";
+const FOUR_PARAGRAPH_FOOTNOTE_RESTART_PREFIX: &str = "jueony-g099-four-footnote-restart-";
+const FOUR_PARAGRAPH_FOOTNOTE_RESTART_PROBE: &str =
+    "window::window_footnote_test::g099_root_four_paragraph_footnote_selection_restart_probe";
+
 #[test]
 #[ignore = "run with the two synthetic G099 footnote fixture formats"]
 fn g099_root_two_paragraph_footnote_selection_restarts_in_both_formats() {
@@ -2136,10 +2141,25 @@ fn g099_root_three_paragraph_footnote_selection_restarts_in_both_formats() {
     );
 }
 
+#[test]
+#[ignore = "run with both sealed four-paragraph G099 fixtures"]
+fn g099_root_four_paragraph_footnote_selection_restarts_in_both_formats() {
+    window_tabs_test::on_ignored_worker_desktop(
+        "g099_root_four_paragraph_footnote_selection_restarts_in_both_formats", || {
+            run_g099_footnote_selection_restart(
+                4, FOUR_PARAGRAPH_FOOTNOTE_RESTART_ROOT,
+                FOUR_PARAGRAPH_FOOTNOTE_RESTART_PREFIX, FOUR_PARAGRAPH_FOOTNOTE_RESTART_PROBE,
+            );
+        },
+    );
+}
+
 fn run_g099_footnote_selection_restart(lines: u8, child_root: &str, prefix: &str, probe: &str) {
-    let fixtures = PathBuf::from(std::env::var_os("JUEONY_G099_TWO_PARAGRAPH_FOOTNOTE_FIXTURES").unwrap());
+    let variable = if lines == 4 { "JUEONY_G099_FOUR_PARAGRAPH_FOOTNOTE_FIXTURES" }
+        else { "JUEONY_G099_TWO_PARAGRAPH_FOOTNOTE_FIXTURES" };
+    let fixtures = PathBuf::from(std::env::var_os(variable).unwrap());
     let root = tempfile::Builder::new().prefix(prefix).tempdir().unwrap();
-    let tag = if lines == 3 { "three" } else { "two" };
+    let (tag, _) = g099_footnote_restart_case(lines);
     let originals = ["hwp", "hwpx"].map(|ext| {
         let name = format!("root-{tag}-paragraph-note.{ext}");
         let source = fixtures.join(&name);
@@ -2178,11 +2198,28 @@ fn g099_root_three_paragraph_footnote_selection_restart_probe() {
     });
 }
 
+#[test]
+fn g099_root_four_paragraph_footnote_selection_restart_probe() {
+    if std::env::var_os(FOUR_PARAGRAPH_FOOTNOTE_RESTART_ROOT).is_none() { return; }
+    window_tabs_test::on_worker_desktop(FOUR_PARAGRAPH_FOOTNOTE_RESTART_PROBE, || {
+        run_g099_footnote_restart_child(4, FOUR_PARAGRAPH_FOOTNOTE_RESTART_ROOT, FOUR_PARAGRAPH_FOOTNOTE_RESTART_PREFIX);
+    });
+}
+
 fn run_g099_footnote_restart_child(lines: u8, variable: &str, prefix: &str) {
     let root = PathBuf::from(std::env::var_os(variable).unwrap()).canonicalize().unwrap();
     assert_eq!(root.parent(), Some(std::env::temp_dir().canonicalize().unwrap().as_path()));
     assert!(root.file_name().unwrap().to_string_lossy().starts_with(prefix));
     exercise_g099_footnote_selection_restart(&root, true, lines);
+}
+
+fn g099_footnote_restart_case(lines: u8) -> (&'static str, (usize, usize)) {
+    match lines {
+        2 => ("two", (11, 3)),
+        3 => ("three", (16, 3)),
+        4 => ("four", (24, 3)),
+        _ => panic!("unsupported synthetic note paragraph count"),
+    }
 }
 
 fn exercise_g099_footnote_selection_restart(root: &std::path::Path, restarted: bool, lines: u8) {
@@ -2202,9 +2239,8 @@ fn exercise_g099_footnote_selection_restart(root: &std::path::Path, restarted: b
     let close_tab = || unsafe {
         SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::CloseTab as usize)), None);
     };
-    // The third-paragraph selection crosses both separators, including each astral scalar.
-    let original_range = if lines == 3 { (16, 3) } else { (11, 3) };
-    let tag = if lines == 3 { "three" } else { "two" };
+    // The four-paragraph selection crosses all three separators and each astral scalar.
+    let (tag, original_range) = g099_footnote_restart_case(lines);
     for ext in ["hwp", "hwpx"] {
         let path = root.join(format!("root-{tag}-paragraph-note.{ext}"));
         let bytes = std::fs::read(&path).unwrap();
@@ -2217,6 +2253,11 @@ fn exercise_g099_footnote_selection_restart(root: &std::path::Path, restarted: b
         assert_eq!(reader.body_note_text(source, *second), Ok("라😀끝"));
         if lines == 3 {
             assert_eq!(reader.body_note_text(source, notes[2]), Ok("지원 범위 밖"));
+        } else if lines == 4 {
+            assert_eq!(reader.body_note_text(source, notes[2]), Ok("셋째 문단"));
+            assert_eq!(reader.body_note_text(source, notes[3]), Ok("마🙂지막 줄"));
+            assert_eq!(reader.four_paragraph_footnote_view(source, 0, *first).as_deref(),
+                Ok("  가🙂다\r\n라😀끝\r\n셋째 문단\r\n마🙂지막 줄"));
         }
         let marker = reader.body_note_return_position(source, *first).unwrap();
         let open = || {

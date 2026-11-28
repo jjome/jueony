@@ -2897,6 +2897,12 @@ impl RhwpWrap {
         document.three_paragraph_footnote_view(page, engine_note(address)).map_err(note_error)
     }
 
+    pub(crate) fn four_paragraph_footnote_view(
+        document: &Document, page: u32, address: BodyNoteAddress,
+    ) -> Result<String, DocumentError> {
+        document.four_paragraph_footnote_view(page, engine_note(address)).map_err(note_error)
+    }
+
     pub(crate) fn two_paragraph_header_footer(
         document: &Document, page: u32, address: HeaderFooterAddress,
     ) -> Option<(String, [[u8; 32]; 2])> {

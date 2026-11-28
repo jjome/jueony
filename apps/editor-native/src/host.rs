@@ -1118,6 +1118,12 @@ impl Host {
         RhwpWrap::three_paragraph_footnote_view(self.current_document(version)?.document(), page, address)
     }
 
+    pub(crate) fn four_paragraph_footnote_view(
+        &self, version: DocumentVersion, page: u32, address: BodyNoteAddress,
+    ) -> Result<String, DocumentError> {
+        RhwpWrap::four_paragraph_footnote_view(self.current_document(version)?.document(), page, address)
+    }
+
     pub(crate) fn body_note_view_text(&self, version: DocumentVersion, address: BodyNoteAddress) -> Result<&str, DocumentError> {
         self.editing.body_note_view_text(self.current_document(version)?, address)
     }

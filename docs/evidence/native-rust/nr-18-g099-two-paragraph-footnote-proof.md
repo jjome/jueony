@@ -103,3 +103,11 @@
 정규 263 `1963b6163b2aa344`, 봉인 EXE SHA-256 `f20f8f7b9c4dc34a1cfe685a654317fdcae42e3cf688ec63c08d8b0332a98a8e`. 원시 `build/nr26/g099-four-paragraph-root-footnote-263/actual-263/result.json` SHA-256 `535a9dfef04785162a3da5865f64982da0a7dbeed112757d74e05a6eacd68fa7`. 같은 폴더에 HWP·HWPX의 합성 시료 두 개를 봉인했다.
 
 같은 봉인 EXE에서 `rhwp::notes::`의 일반 표적 16건이 모두 통과했고 5건은 지정 제외였다. 첫 일괄 실행에서는 실행 환경이 선택적 시료 출력 변수를 빈 문자열로 넘겨 네 건이 출력 경로 검사에서 실패했다. 자식 환경에서 변수를 제거하고 같은 EXE로 재실행했다. 원시 `build/nr26/g099-four-paragraph-root-footnote-263/all-notes-263-retry`, stdout SHA-256 `ba3b8a5922b71a315aeb60c614a584ba437485ecd73ab1e7ed814abe30ffcd04`.
+
+## 158차 네 문단 각주의 메뉴와 선택 복원
+
+정규 263에서 네 문단을 읽기 전용으로 열고, 세 CRLF를 가로지르는 역선택을 확인 뒤 저장해 새 프로세스에서 복원했다. HWP·HWPX의 보조 평면 문자 내부와 줄바꿈 내부에서 범위를 거절한다. 취소, 탭 변화 및 같은 바이트의 원본 교체는 이전 선택을 덮어쓰지 못했고, 읽기 전용 실행에서 Undo와 원본 파일은 유지됐다.
+
+네 문단 보기 파일은 별도 경로를 사용한다. 기존 두·세 문단 파일의 원시 바이트와 복원 결과, 현재 파일 세대·쪽·각주 소유와 동시 저장 충돌을 검증했다. 라이브러리 1건과 Win32 앱의 범위 검사 및 두·세·네 문단 5건이 각각 실제 1건, 종료 0이었다. 합본에 포함된 R12는 `window.rs`의 다른 구간을 변경하며, 두 패치의 결과를 실제 소스와 대조했다.
+
+원시 `build/nr26/preserved-batch158`. 라이브러리 `actual/results.json` SHA-256 `e23b263039a1f66322b377a9a510eb38f463123dbfbd5346b40d6d936688d539`, 앱 `actual/results.json` SHA-256 `da7d9a2d66101522baac15214438d11f9c74ad34f7402e49891915fb801c5a64`. 여러 각주나 여러 쪽에 걸친 읽기와 독립 한글 비교는 후속이다.

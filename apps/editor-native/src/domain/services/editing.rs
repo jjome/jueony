@@ -860,10 +860,18 @@ impl<E: DocumentEngine> Editing<E> {
     pub(crate) fn remove_plain_rectangle_for_cut(&self, document: &mut EngineDocument<E>,
         version: DocumentVersion, owner: BodyObjectAddress, fragment: &crate::PlainRectangleFragment,
     ) -> Result<EditReceipt, DocumentError> {
-        if version != document.version() { return Err(DocumentError::StaleVersion); }
-        let (version, caret) = self.record_change(document, |engine, document| {
+        self.commit_rectangle_cut(document, version, |engine, document| {
             engine.remove_plain_rectangle_for_cut(document, owner, fragment)
-        })?;
+        })
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn commit_rectangle_cut(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion,
+        apply: impl FnOnce(&E, &mut E::Document) -> Result<TextPosition, DocumentError>,
+    ) -> Result<EditReceipt, DocumentError> {
+        if version != document.version() { return Err(DocumentError::StaleVersion); }
+        let (version, caret) = self.record_change(document, apply)?;
         Ok(EditReceipt { version, caret })
     }
 
@@ -1384,6 +1392,19 @@ impl<E: DocumentEngine> Editing<E> {
         self.record_optional_change(document, |engine, document| {
             engine.replace_single_line_header_footer_text(document, request.address, request.bytes, request.replacement)
                 .map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn replace_two_paragraph_header_footer_text(
+        &self, document: &mut EngineDocument<E>, page: u32, paragraph: usize, request: ReplaceHeaderFooterText<'_>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != request.version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.replace_two_paragraph_header_footer_text(
+                document, page, request.address, paragraph, request.bytes, request.replacement,
+            ).map(|changed| ((), changed))
         }).map(|(version, ())| version)
     }
 

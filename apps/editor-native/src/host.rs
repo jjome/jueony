@@ -4,6 +4,8 @@ use crate::field_editing::{BodyField, BodyFieldAddress};
 use crate::bookmark_editing::{BodyBookmark, BodyBookmarkAddress, BodyBookmarkReceipt};
 use crate::model::{ParagraphTabs};
 use crate::adapters::{RhwpWrap, StoredSumPlan};
+#[cfg(windows)]
+use crate::adapters::BoundHwpxRectangleCut;
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::editing::{Editing, OpenDocument};
 use crate::factory;
@@ -931,13 +933,42 @@ impl Host {
         -> Result<crate::PlainRectangleFragment, DocumentError>
     {
         self.check_document_edit_policy(version)?;
+        if self.files.get(&version.document).is_some_and(|file| file.format() == DocumentFormat::Hwpx) {
+            let (_source, cut) = self.stage_bound_hwpx_rectangle_cut(version, owner)?;
+            return Ok(cut.fragment());
+        }
         self.editing.prepare_plain_rectangle_cut(self.current_document(version)?, owner)
+    }
+
+    #[cfg(windows)]
+    fn stage_bound_hwpx_rectangle_cut(&self, version: DocumentVersion, owner: BodyObjectAddress)
+        -> Result<(std::fs::File, BoundHwpxRectangleCut), DocumentError>
+    {
+        let document = self.current_document(version)?;
+        let _policy = document.hold_edit_policy()?;
+        let file = self.files.get(&version.document).filter(|file| file.format() == DocumentFormat::Hwpx)
+            .ok_or(DocumentError::Unsupported)?;
+        let source = file.hold_verified_source().map_err(|_| DocumentError::StaleVersion)?;
+        let metadata = source.metadata().map_err(|_| DocumentError::StaleVersion)?;
+        if metadata.permissions().readonly() { return Err(DocumentError::ProtectedDocument); }
+        if metadata.len() > RhwpWrap::HWPX_RECTANGLE_ZIP_LIMIT { return Err(DocumentError::Unsupported); }
+        let (_, bytes) = file.verified_history_source(version).map_err(|_| DocumentError::StaleVersion)?;
+        file.validate_format(&bytes).map_err(|_| DocumentError::Unsupported)?;
+        let cut = RhwpWrap::prepare_bound_hwpx_rectangle_cut(document.document(), &bytes, owner)?;
+        Ok((source, cut))
     }
 
     #[cfg(windows)]
     pub(crate) fn remove_plain_rectangle_for_cut(&mut self, version: DocumentVersion, owner: BodyObjectAddress,
         fragment: &crate::PlainRectangleFragment,
     ) -> Result<EditReceipt, DocumentError> {
+        if self.files.get(&version.document).is_some_and(|file| file.format() == DocumentFormat::Hwpx) {
+            let (_source, cut) = self.stage_bound_hwpx_rectangle_cut(version, owner)?;
+            let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+            return self.editing.commit_rectangle_cut(doc, version, |_, document| {
+                RhwpWrap::commit_bound_hwpx_rectangle_cut(document, cut, fragment)
+            });
+        }
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.remove_plain_rectangle_for_cut(doc, version, owner, fragment)
     }
@@ -1381,6 +1412,13 @@ impl Host {
     pub(crate) fn replace_single_line_header_footer_text(&mut self, request: ReplaceHeaderFooterText<'_>) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&request.version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.replace_single_line_header_footer_text(doc, request)
+    }
+
+    pub(crate) fn replace_two_paragraph_header_footer_text(
+        &mut self, page: u32, paragraph: usize, request: ReplaceHeaderFooterText<'_>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&request.version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_two_paragraph_header_footer_text(doc, page, paragraph, request)
     }
 
     pub(crate) fn can_delete_table_strip(&self, version: DocumentVersion, cell: CellParagraph, by_row: bool) -> bool {

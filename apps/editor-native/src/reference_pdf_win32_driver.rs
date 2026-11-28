@@ -95,6 +95,14 @@ pub fn with_background_search<T>(invoke: impl FnOnce() -> T) -> T {
     result
 }
 
+pub fn with_constrained_review<T>(area: windows::Win32::Foundation::RECT, invoke: impl FnOnce() -> T) -> T {
+    use crate::reference_review_dialog::TEST_REVIEW_WORK_AREA;
+    let previous = TEST_REVIEW_WORK_AREA.replace(Some(area));
+    let result = invoke();
+    TEST_REVIEW_WORK_AREA.set(previous);
+    result
+}
+
 pub fn with_selected_search<T>(inspect: impl FnOnce(HWND) + 'static, invoke: impl FnOnce() -> T) -> T {
     with_refreshed_selection(move |dialog| { inspect(dialog); false }, None, invoke)
 }
@@ -340,6 +348,11 @@ fn exercise(dialog: HWND, search_already_started: bool) -> bool {
             || scenario.excluded.iter().any(|text| excerpts.contains(text)) {
             return false;
         }
+        if let Some(area) = crate::reference_review_dialog::TEST_REVIEW_WORK_AREA.get()
+            && !review_fits_work_area(dialog, area)
+        {
+            return false;
+        }
         PASSED.set(PASSED.get() + 1);
         command(dialog, if DRIVE.with_borrow_mut(|driver| (driver.as_mut().unwrap().1)()) { IDOK.0 } else { IDCANCEL.0 }, 0);
         return true;
@@ -348,6 +361,40 @@ fn exercise(dialog: HWND, search_already_started: bool) -> bool {
     }
     PASSED.set(PASSED.get() + 1);
     command(dialog, IDOK.0, 0);
+    true
+}
+
+fn review_fits_work_area(dialog: HWND, area: windows::Win32::Foundation::RECT) -> bool {
+    use windows::Win32::{
+        Foundation::RECT,
+        UI::{Controls::EM_GETFIRSTVISIBLELINE, WindowsAndMessaging::{GetWindowRect, SB_BOTTOM, SB_TOP, WM_VSCROLL}},
+    };
+    let contains = |outer: RECT, inner: RECT| {
+        inner.left < inner.right && inner.top < inner.bottom && outer.left <= inner.left
+            && inner.right <= outer.right && outer.top <= inner.top && inner.bottom <= outer.bottom
+    };
+    let mut frame = RECT::default();
+    if unsafe { GetWindowRect(dialog, &mut frame) }.is_err() || !contains(area, frame) {
+        eprintln!("Reference approval frame {frame:?} exceeds work area {area:?}");
+        return false;
+    }
+    for id in [IDOK.0, IDCANCEL.0, 100, 101, 102, 103, 104, 105] {
+        let mut child = RECT::default();
+        if unsafe { GetWindowRect(control(dialog, id), &mut child) }.is_err() || !contains(frame, child) {
+            eprintln!("Reference approval control {id} at {child:?} exceeds dialog {frame:?}");
+            return false;
+        }
+    }
+    let excerpt = control(dialog, 102);
+    let before = text(excerpt);
+    unsafe { SendMessageW(excerpt, WM_VSCROLL, Some(WPARAM(SB_BOTTOM.0 as usize)), None) };
+    let line = unsafe { SendMessageW(excerpt, EM_GETFIRSTVISIBLELINE, None, None) }.0;
+    unsafe { SendMessageW(excerpt, WM_VSCROLL, Some(WPARAM(SB_TOP.0 as usize)), None) };
+    if line <= 0 || text(excerpt) != before {
+        eprintln!("Reference approval excerpt did not scroll with its text intact (first line at bottom {line})");
+        return false;
+    }
+    println!("Reference approval fitted {frame:?} inside {area:?}, excerpt scrolled to line {line}");
     true
 }
 

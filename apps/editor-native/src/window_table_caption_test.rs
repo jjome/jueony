@@ -2672,6 +2672,8 @@ fn exercise_png_placement(format: DocumentFormat, ext: &str) {
 fn native_g114_plain_rectangle_cut_checks_publication_and_reopens() {
     use crate::clipboard::{ClipboardCommand, ClipboardError, TextClipboard, SYNTHETIC_RECTANGLE_PASTE, SYNTHETIC_RECTANGLE_WRITE};
     use jueony_editor_native::{DocumentError, PageRect, TextPosition};
+    use sha2::{Digest, Sha256};
+    use std::{collections::BTreeMap, io::{Cursor, Read}};
     use windows::Win32::UI::Input::KeyboardAndMouse::VK_V;
 
     struct Publication<F>(F);
@@ -2686,18 +2688,31 @@ fn native_g114_plain_rectangle_cut_checks_publication_and_reopens() {
         }
     }
 
+    fn raw_parts(bytes: &[u8]) -> BTreeMap<String, Vec<u8>> {
+        let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        (0..zip.len()).map(|index| {
+            let mut entry = zip.by_index(index).unwrap();
+            let mut contents = Vec::new();
+            entry.read_to_end(&mut contents).unwrap();
+            (entry.name().to_owned(), contents)
+        }).collect()
+    }
+
     on_test_desktop("G114RectangleCut", |_| {
         let window = Window::create().unwrap();
         let hwnd = window.hwnd;
         let state = &window.state;
         state.enable_document_tabs(hwnd).unwrap();
         unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
-        let bytes = include_bytes!("../tests/fixtures/g114-plain-rectangle.hwp");
         let mut editor = jueony_editor_native::open();
-        for menu in [false, true] {
+        let hwp = include_bytes!("../tests/fixtures/g114-plain-rectangle.hwp").as_slice();
+        let hwpx = include_bytes!("../tests/fixtures/g114-plain-rectangle-cut.hwpx").as_slice();
+        assert_eq!(format!("{:x}", Sha256::digest(hwpx)), "b9b33b55c718df92a7b02747758396aa82598a34a75791edbfd64dfb7cb35d2a");
+        let mut hwp_destination = None;
+        for (extension, bytes, menu) in [("hwp", hwp, false), ("hwp", hwp, true), ("hwpx", hwpx, false), ("hwpx", hwpx, true)] {
             let scratch = tempfile::tempdir().unwrap();
-            let input = scratch.path().join("source.hwp");
-            let backup = scratch.path().join("original.hwp");
+            let input = scratch.path().join(format!("source.{extension}"));
+            let backup = scratch.path().join(format!("original.{extension}"));
             std::fs::write(&input, bytes).unwrap();
             state.open_document_path(hwnd, input.clone());
             window.draw_initial_frame().unwrap();
@@ -2711,10 +2726,15 @@ fn native_g114_plain_rectangle_cut_checks_publication_and_reopens() {
             };
             click(hwnd, point_for_bounds(&window, rectangle.bounds).0);
             assert_eq!(state.preview.borrow().selected_rectangle().unwrap().0, rectangle);
+            assert!(!state.preview.borrow().has_unsaved_changes(), "{extension}/{menu}: loaded source must be clean");
+            let bound = editor.open_file(input.clone()).unwrap();
+            let prepared = editor.prepare_plain_rectangle_cut(bound, rectangle.owner)
+                .unwrap_or_else(|error| panic!("{extension}/{menu}: direct bound rectangle preparation: {error:?}"));
             for failure in [ClipboardError::Busy, ClipboardError::TransferFailed] {
                 SYNTHETIC_RECTANGLE_WRITE.set(Some(Err(failure)));
                 cut();
-                assert!(SYNTHETIC_RECTANGLE_WRITE.take().is_none());
+                assert!(SYNTHETIC_RECTANGLE_WRITE.take().is_none(), "{extension}/{menu}: clipboard not reached, {:?}",
+                    state.preview.borrow().notice());
                 assert!(SYNTHETIC_RECTANGLE_PASTE.take().is_none());
                 assert_eq!(version(), before);
             }
@@ -2744,8 +2764,8 @@ fn native_g114_plain_rectangle_cut_checks_publication_and_reopens() {
             assert_eq!(SYNTHETIC_RECTANGLE_WRITE.take(), Some(Ok(())));
             assert_eq!(version(), before);
             click(hwnd, point_for_bounds(&window, rectangle.bounds).0);
-            let bound = editor.open_file(input.clone()).unwrap();
             let fragment = editor.prepare_plain_rectangle_cut(bound, rectangle.owner).unwrap();
+            assert_eq!(fragment, prepared);
             editor.bind_workspace_edit_policy(bound, None, input.clone());
             assert_eq!(editor.prepare_plain_rectangle_cut(bound, rectangle.owner), Err(DocumentError::ProtectedDocument));
             assert_eq!(editor.remove_plain_rectangle_for_cut(bound, rectangle.owner, &fragment), Err(DocumentError::ProtectedDocument));
@@ -2756,6 +2776,11 @@ fn native_g114_plain_rectangle_cut_checks_publication_and_reopens() {
             assert_eq!(wire, fragment.encode_clipboard().unwrap());
             assert_eq!(version().revision, before.revision + 1);
             assert_eq!(state.active_document_tab(), Some(tab));
+            {
+                let preview = state.preview.borrow();
+                let caret = preview.paragraph_snapshot().unwrap();
+                assert_eq!((caret.paragraph, caret.caret), (rectangle.owner.anchor, 0));
+            }
             SYNTHETIC_RECTANGLE_WRITE.set(Some(Ok(())));
             cut();
             assert_eq!(SYNTHETIC_RECTANGLE_WRITE.take(), Some(Ok(())));
@@ -2764,17 +2789,31 @@ fn native_g114_plain_rectangle_cut_checks_publication_and_reopens() {
             for (label, visible) in [("cut", false), ("undo", true), ("redo", false)] {
                 if label == "undo" { command(hwnd, MenuCommand::Undo); }
                 if label == "redo" { command(hwnd, MenuCommand::Redo); }
-                let path = scratch.path().join(format!("{label}.hwp"));
+                let path = scratch.path().join(format!("{label}.{extension}"));
                 state.preview.borrow_mut().save_new_file(path.clone()).unwrap();
                 let opened = editor.open_file(path.clone()).unwrap();
                 let page = editor.page_layout(opened, 0..1).unwrap();
                 assert_eq!(page.pages[0].basic_rectangle, visible.then_some(rectangle));
                 assert_eq!(editor.paragraph(opened, Paragraph { section: 0, index: 2 }), Ok("원본 뒤"));
+                if extension == "hwpx" && !visible {
+                    let mut before = raw_parts(bytes);
+                    let mut after = raw_parts(&std::fs::read(&path).unwrap());
+                    const SECTION: &str = "Contents/section0.xml";
+                    before.remove(SECTION).unwrap();
+                    let actual_section = after.remove(SECTION).unwrap();
+                    assert_eq!(after, before, "{label}: non-target ZIP parts changed");
+                    assert_eq!(format!("{:x}", Sha256::digest(actual_section)),
+                        "bf491b11dc59b0c28b1fb92214e5bc11f5f12dae04a7c16e9e6c723736bad1cb");
+                }
                 if label == "cut" { cut_copy = Some(path); }
             }
+            assert_eq!(std::fs::read(&input).unwrap(), bytes);
+            if extension == "hwp" {
+                hwp_destination = Some(std::fs::read(cut_copy.unwrap()).unwrap());
+            }
             let target = scratch.path().join("separate.hwp");
-            let transfer = std::fs::read(cut_copy.unwrap()).unwrap();
-            std::fs::write(&target, &transfer).unwrap();
+            let transfer = hwp_destination.as_deref().unwrap();
+            std::fs::write(&target, transfer).unwrap();
             let opened = editor.open_file(target.clone()).unwrap();
             let at = TextPosition { paragraph: rectangle.owner.anchor, byte: 0 };
             let caret = editor.caret_rect(opened, at).unwrap();

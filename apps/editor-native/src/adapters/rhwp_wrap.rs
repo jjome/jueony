@@ -22,8 +22,21 @@ use std::ops::Range;
 mod cell_view;
 #[cfg(windows)]
 pub use cell_view::DocumentCellViewResolver;
+#[cfg(windows)]
+#[path = "hwpx_rectangle_package.rs"]
+mod hwpx_rectangle_package;
 
 pub(crate) struct RhwpWrap;
+
+#[cfg(windows)]
+pub(crate) struct BoundHwpxRectangleCut(rhwp_wrap::PreparedHwpxRectangleCut);
+
+#[cfg(windows)]
+impl BoundHwpxRectangleCut {
+    pub(crate) fn fragment(&self) -> PlainRectangleFragment {
+        PlainRectangleFragment(self.0.fragment().clone())
+    }
+}
 
 /// Engine-owned evidence for one explicitly approved stored SUM refresh.
 pub(crate) struct StoredSumPlan(rhwp_wrap::StoredSumRefresh);
@@ -42,6 +55,37 @@ impl StoredSumPlan {
 }
 
 impl RhwpWrap {
+    #[cfg(windows)]
+    pub(crate) const HWPX_RECTANGLE_ZIP_LIMIT: u64 = hwpx_rectangle_package::ZIP_LIMIT;
+
+    #[cfg(windows)]
+    pub(crate) fn prepare_bound_hwpx_rectangle_cut(
+        document: &Document, original_zip: &[u8], owner: BodyObjectAddress,
+    ) -> Result<BoundHwpxRectangleCut, DocumentError> {
+        use hwpx_rectangle_package::RectanglePackage;
+        let rejected = |stage: &str| {
+            #[cfg(feature = "native-isolated-desktop-tests")]
+            eprintln!("G114 HWPX rectangle cut rejected at {stage}");
+            let _ = stage;
+            DocumentError::Unsupported
+        };
+        let original = RectanglePackage::read(original_zip).map_err(|_| rejected("original ZIP"))?;
+        let caret = original.saved_caret().map_err(|_| rejected("raw saved caret"))?;
+        let staged = document.prepare_bound_hwpx_rectangle_cut(original_zip, engine_body_object(owner), caret)
+            .map_err(|reason| rejected(&format!("model validation ({reason:?})")))?;
+        let saved = staged.encode().map_err(|_| rejected("staged encode"))?;
+        let saved = RectanglePackage::read(&saved).map_err(|_| rejected("saved ZIP"))?;
+        original.verify_removal(&saved).map_err(|_| rejected("raw package comparison"))?;
+        Ok(BoundHwpxRectangleCut(staged))
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn commit_bound_hwpx_rectangle_cut(
+        document: &mut Document, cut: BoundHwpxRectangleCut, published: &crate::PlainRectangleFragment,
+    ) -> Result<TextPosition, DocumentError> {
+        document.commit_bound_hwpx_rectangle_cut(cut.0, &published.0).map(app_position).map_err(edit_error)
+    }
+
     pub(crate) fn stored_formula_parts(
         document: &Document, source: CellParagraph,
     ) -> Option<(&str, &str, &str)> {
@@ -2599,6 +2643,14 @@ impl DocumentEngine for RhwpWrap {
         &self, document: &mut Document, address: HeaderFooterAddress, bytes: Range<usize>, replacement: &str,
     ) -> Result<bool, DocumentError> {
         document.replace_single_line_header_footer_text(engine_footer(address), bytes, replacement)
+            .map_err(footer_error).map(|edit| edit.changed)
+    }
+
+    fn replace_two_paragraph_header_footer_text(
+        &self, document: &mut Document, page: u32, address: HeaderFooterAddress,
+        paragraph: usize, bytes: Range<usize>, replacement: &str,
+    ) -> Result<bool, DocumentError> {
+        document.replace_two_paragraph_header_footer_text(page, engine_footer(address), paragraph, bytes, replacement)
             .map_err(footer_error).map(|edit| edit.changed)
     }
 

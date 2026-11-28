@@ -7,16 +7,18 @@ use jueony_editor_native::{
 };
 use windows::{
     Win32::{
-        Foundation::{HINSTANCE, HWND, LPARAM, WPARAM},
+        Foundation::{HINSTANCE, HWND, LPARAM, RECT, WPARAM},
+        Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Controls::EM_SETLIMITTEXT,
             WindowsAndMessaging::{
                 BS_DEFPUSHBUTTON, DLGTEMPLATE, DS_CENTER, DS_MODALFRAME, DS_SETFONT,
                 DialogBoxIndirectParamW, ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY, ES_WANTRETURN,
-                EndDialog, GetDlgItem, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
-                GetWindowThreadProcessId, IDCANCEL, IDOK, SendMessageW, SetDlgItemTextW,
-                SetWindowLongPtrW, WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND, WM_INITDIALOG,
+                EndDialog, GetClientRect, GetDlgItem, GetWindowLongPtrW, GetWindowRect,
+                GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IDCANCEL, IDOK,
+                MapDialogRect, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetDlgItemTextW,
+                SetWindowLongPtrW, SetWindowPos, WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND, WM_INITDIALOG,
                 WS_BORDER, WS_CAPTION, WS_CHILD, WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
                 WS_VSCROLL,
             },
@@ -30,10 +32,18 @@ const APPROVE: u16 = IDOK.0 as u16;
 const MODEL: u16 = 100;
 const DESTINATION: u16 = 101;
 const EXCERPTS: u16 = 102;
+const MODEL_LABEL: u16 = 103;
+const DESTINATION_LABEL: u16 = 104;
+const EXCERPTS_LABEL: u16 = 105;
 const FAILED: isize = 3;
 const MAX_DISPLAY_UNITS: usize = 72 * 1024;
 // DWLP_USER follows the dialog result and callback in the dialog's extra data.
 const DIALOG_STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((2 * size_of::<isize>()) as i32);
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+thread_local! {
+    pub(crate) static TEST_REVIEW_WORK_AREA: Cell<Option<RECT>> = const { Cell::new(None) };
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ReferenceReviewDialogError {
@@ -130,6 +140,7 @@ fn confirm(owner: HWND, model: &str, destination: &str, excerpts: &str) -> Resul
     }
 
     let state = DialogState {
+        owner,
         fields: [
             (MODEL, checked_units(model)?),
             (DESTINATION, checked_units(destination)?),
@@ -162,6 +173,7 @@ fn confirm(owner: HWND, model: &str, destination: &str, excerpts: &str) -> Resul
 }
 
 struct DialogState {
+    owner: HWND,
     fields: [(u16, Vec<u16>); 3],
     approved: Cell<bool>,
     failure: Cell<Option<ReferenceReviewDialogError>>,
@@ -214,6 +226,7 @@ fn fail_dialog(window: HWND, state: &DialogState, error: ReferenceReviewDialogEr
 }
 
 fn initialize(window: HWND, state: &DialogState) -> Result<(), ReferenceReviewDialogError> {
+    fit_review_dialog(window, state.owner)?;
     for (id, units) in &state.fields {
         let control = unsafe { GetDlgItem(Some(window), i32::from(*id)) }.map_err(windows_error)?;
         unsafe {
@@ -222,6 +235,100 @@ fn initialize(window: HWND, state: &DialogState) -> Result<(), ReferenceReviewDi
         }.map_err(windows_error)?;
     }
     verify_display(window, state)
+}
+
+fn review_work_area(owner: HWND) -> Result<RECT, ReferenceReviewDialogError> {
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if let Some(area) = TEST_REVIEW_WORK_AREA.get() {
+        return Ok(area);
+    }
+    let monitor = unsafe { MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST) };
+    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    if !unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
+        return Err(ReferenceReviewDialogError::TextUnavailable);
+    }
+    Ok(info.rcWork)
+}
+
+fn fit_review_dialog(window: HWND, owner: HWND) -> Result<(), ReferenceReviewDialogError> {
+    let area = review_work_area(owner)?;
+    let mut frame = RECT::default();
+    unsafe { GetWindowRect(window, &mut frame) }.map_err(windows_error)?;
+    let natural_width = frame.right - frame.left;
+    let natural_height = frame.bottom - frame.top;
+    let width = natural_width.min(area.right - area.left);
+    let height = natural_height.min(area.bottom - area.top);
+    if width <= 0 || height <= 0 {
+        return Err(ReferenceReviewDialogError::TextUnavailable);
+    }
+    let left = frame.left.clamp(area.left, area.right - width);
+    let top = frame.top.clamp(area.top, area.bottom - height);
+    if (left, top, width, height) == (frame.left, frame.top, natural_width, natural_height) {
+        return Ok(());
+    }
+    unsafe { SetWindowPos(window, None, left, top, width, height, SWP_NOACTIVATE | SWP_NOZORDER) }
+        .map_err(windows_error)?;
+    if (width, height) != (natural_width, natural_height) {
+        let mut client = RECT::default();
+        unsafe { GetClientRect(window, &mut client) }.map_err(windows_error)?;
+        reflow_review_controls(window, client.right, client.bottom)?;
+    }
+    Ok(())
+}
+
+fn reflow_review_controls(window: HWND, width: i32, height: i32) -> Result<(), ReferenceReviewDialogError> {
+    let pixels = |x, y| {
+        let mut rect = RECT { right: x, bottom: y, ..Default::default() };
+        unsafe { MapDialogRect(window, &mut rect) }.map_err(windows_error)?;
+        Ok::<_, ReferenceReviewDialogError>((rect.right, rect.bottom))
+    };
+    let (margin_x, margin_y) = pixels(12, 10)?;
+    let (button_gap, label_height) = pixels(4, 10)?;
+    let (approve_width, button_height) = pixels(94, 16)?;
+    let (cancel_width, edit_minimum) = pixels(76, 14)?;
+    let (_, label_gap) = pixels(0, 2)?;
+    let (_, row_gap) = pixels(0, 7)?;
+    let (_, footer_gap) = pixels(0, 9)?;
+    let (_, stack_gap) = pixels(0, 4)?;
+    let (_, excerpt_minimum) = pixels(0, 26)?;
+    let edit_width = width - 2 * margin_x;
+    let stacked = edit_width < approve_width + button_gap + cancel_width;
+    let footer_height = button_height + if stacked { button_height + stack_gap } else { 0 };
+    let labels_height = 3 * (label_height + label_gap) + 2 * row_gap;
+    let edit_space = height - 2 * margin_y - labels_height - footer_gap - footer_height;
+    if edit_width < approve_width.max(cancel_width) || edit_space < 2 * edit_minimum + excerpt_minimum {
+        return Err(ReferenceReviewDialogError::TextUnavailable);
+    }
+    let (_, model_ideal) = pixels(0, 25)?;
+    let (_, destination_ideal) = pixels(0, 34)?;
+    let model_height = model_ideal.min(edit_space - edit_minimum - excerpt_minimum);
+    let destination_height = destination_ideal.min(edit_space - model_height - excerpt_minimum);
+    let excerpt_height = edit_space - model_height - destination_height;
+    let place = |id: u16, x, y, width, height| {
+        let control = unsafe { GetDlgItem(Some(window), i32::from(id)) }.map_err(windows_error)?;
+        unsafe { SetWindowPos(control, None, x, y, width, height, SWP_NOACTIVATE | SWP_NOZORDER) }
+            .map_err(windows_error)
+    };
+    let mut y = margin_y;
+    for (label, field, field_height) in [
+        (MODEL_LABEL, MODEL, model_height),
+        (DESTINATION_LABEL, DESTINATION, destination_height),
+        (EXCERPTS_LABEL, EXCERPTS, excerpt_height),
+    ] {
+        place(label, margin_x, y, edit_width, label_height)?;
+        y += label_height + label_gap;
+        place(field, margin_x, y, edit_width, field_height)?;
+        y += field_height + row_gap;
+    }
+    let right = width - margin_x;
+    let cancel_top = height - margin_y - button_height;
+    let (approve_x, approve_top) = if stacked {
+        (right - approve_width, cancel_top - button_height - stack_gap)
+    } else {
+        (right - cancel_width - button_gap - approve_width, cancel_top)
+    };
+    place(APPROVE, approve_x, approve_top, approve_width, button_height)?;
+    place(CANCEL, right - cancel_width, cancel_top, cancel_width, button_height)
 }
 
 fn verify_display(window: HWND, state: &DialogState) -> Result<(), ReferenceReviewDialogError> {
@@ -324,17 +431,16 @@ struct Control {
 const BUTTON: u16 = 0x0080;
 const EDIT: u16 = 0x0081;
 const STATIC: u16 = 0x0082;
-const LABEL: u16 = 0xffff;
 const TAB: u32 = WS_TABSTOP.0;
 const VIEW: u32 = TAB | WS_BORDER.0 | WS_VSCROLL.0
     | (ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | ES_WANTRETURN) as u32;
 const CONTROLS: [Control; 8] = [
     Control { id: CANCEL, class: BUTTON, geometry: [306, 272, 76, 16], style: TAB | BS_DEFPUSHBUTTON as u32, label: "취소" },
-    Control { id: LABEL, class: STATIC, geometry: [12, 10, 370, 10], style: 0, label: "모델 ID" },
+    Control { id: MODEL_LABEL, class: STATIC, geometry: [12, 10, 370, 10], style: 0, label: "모델 ID" },
     Control { id: MODEL, class: EDIT, geometry: [12, 22, 370, 25], style: VIEW, label: "" },
-    Control { id: LABEL, class: STATIC, geometry: [12, 54, 370, 10], style: 0, label: "공식 외부 전송 주소" },
+    Control { id: DESTINATION_LABEL, class: STATIC, geometry: [12, 54, 370, 10], style: 0, label: "공식 외부 전송 주소" },
     Control { id: DESTINATION, class: EDIT, geometry: [12, 66, 370, 34], style: VIEW, label: "" },
-    Control { id: LABEL, class: STATIC, geometry: [12, 107, 370, 10], style: 0, label: "전송할 참고 자료 인용문" },
+    Control { id: EXCERPTS_LABEL, class: STATIC, geometry: [12, 107, 370, 10], style: 0, label: "전송할 참고 자료 인용문" },
     Control { id: EXCERPTS, class: EDIT, geometry: [12, 119, 370, 144], style: VIEW, label: "" },
     Control { id: APPROVE, class: BUTTON, geometry: [208, 272, 94, 16], style: TAB, label: "인용문 전송 승인" },
 ];

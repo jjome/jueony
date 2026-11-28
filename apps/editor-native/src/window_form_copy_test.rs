@@ -243,7 +243,11 @@ pub(super) fn drive_macro_steps<T>(
     assert_ne!(timer, 0);
     let result = invoke();
     unsafe { let _ = KillTimer(Some(window.hwnd), timer); }
-    assert!(STEPS.take().unwrap().steps.is_empty());
+    let remaining: Vec<_> = STEPS.take().unwrap().steps.into_iter()
+        .map(|(title, _)| String::from_utf16_lossy(&title[..title.len() - 1]))
+        .collect();
+    assert!(remaining.is_empty(), "unconsumed macro dialogs {remaining:?}, editor notice {:?}",
+        window.state.preview.borrow().notice());
     assert_eq!(FORM_SAVE_REQUEST.take().is_none(), pick_expected, "save dialog invocation");
     result
 }
@@ -756,8 +760,84 @@ fn native_business_form_menu_saves_only_approved_new_paths() {
         store.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
         assert!(MacroStore::open(&macros).unwrap().list(other).unwrap().is_empty());
         assert_eq!(MacroStore::open(&macros).unwrap().list(workspace).unwrap().len(), 1);
+        if let Some(fixtures) = std::env::var_os("JUEONY_G099_TWO_PARAGRAPH_FIXTURES") {
+            exercise_two_paragraph_form_copy(&window, &mut store, &macros, scratch.path(), Path::new(&fixtures));
+        }
         MACRO_TEST_PROFILE.set(None);
     });
+}
+
+fn exercise_two_paragraph_form_copy(
+    window: &Window, workspaces: &mut WorkspaceStore, macros: &Path, output_dir: &Path, fixtures: &Path,
+) {
+    use jueony_editor_native::HeaderFooterKind::{Footer, Header};
+    use jueony_editor_native::HeaderFooterPages;
+
+    let ok = IDOK.0 as usize;
+    for (extension, kind, sibling_kind, label, needle, expected, changed_line) in [
+        ("hwp", Header, Footer, "머리말", "🙂", "가검토 완료다\r\n라😀끝", 0),
+        ("hwpx", Footer, Header, "꼬리말", "😀", "가🙂다\r\n라검토 완료끝", 1),
+    ] {
+        let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+            WorkspaceCommand::CreateWorkspace { name: &format!("두 문단 양식 {extension}") },
+        ).unwrap() else { panic!("workspace creation") };
+        MacroStore::open(macros).unwrap().save(workspace, "직접 두 문단 양식", needle, "${term}").unwrap();
+        let source = output_dir.join(format!("two-paragraph-form.{extension}"));
+        let target = output_dir.join(format!("two-paragraph-copy.{extension}"));
+        let original_bytes = std::fs::read(fixtures.join(format!("direct-two-stories.{extension}"))).unwrap();
+        std::fs::write(&source, &original_bytes).unwrap();
+        let mut editor = jueony_editor_native::open();
+        let original = editor.open_file(source.clone()).unwrap();
+        let address = editor.direct_page_header_footer(original, 0, kind).unwrap().unwrap();
+        let sibling = editor.direct_page_header_footer(original, 0, sibling_kind).unwrap().unwrap();
+        assert_eq!(address.pages, HeaderFooterPages::All);
+        let projection = |reader: &jueony_editor_native::Jueony, version, owner| {
+            reader.two_paragraph_header_footer(version, 0, owner).unwrap()
+        };
+        let before = projection(&editor, original, address);
+        let other = projection(&editor, original, sibling);
+        assert_eq!(before.0, "가🙂다\r\n라😀끝");
+        assert_ne!(before.1[0], before.1[1]);
+        window.state.open_document_path(window.hwnd, source.clone());
+        let current = window.state.preview.borrow().document_version();
+        let run = |answer: Option<usize>, pick_save| {
+            FORM_STORY_KIND.set(Some(label));
+            let mut steps = VecDeque::from([
+                ("저장된 반복 치환", 682), ("양식 머리말·꼬리말 선택", ok), ("본문 반복 치환", ok),
+            ]);
+            if let Some(answer) = answer { steps.push_back(("업무 양식 사본 확인", answer)); }
+            run_macro_steps(window, steps, Some((target.clone(), false)), pick_save);
+            assert!(FORM_STORY_KIND.take().is_none());
+        };
+
+        set_macro_test_input(Some(&format!("term={}", "가".repeat(145))));
+        run(None, false);
+        set_macro_test_input(None);
+        assert!(!target.exists());
+        assert_eq!(window.state.preview.borrow().document_version(), current);
+        assert_eq!(window.state.preview.borrow().notice(),
+            Some("현재 쪽에 직접 지정된 한 줄 또는 두 문단의 머리말·꼬리말에서 문구와 표시 범위를 확인하세요."));
+
+        run(Some(IDCANCEL.0 as usize), false);
+        let (review_before, review_after) = MASTER_REVIEW.take().unwrap();
+        assert!(review_before.contains(label) && review_before.ends_with(&before.0));
+        assert!(review_after.ends_with(expected));
+        assert!(!target.exists());
+        assert_eq!(window.state.preview.borrow().document_version(), current);
+
+        run(Some(ok), true);
+        assert_eq!(window.state.preview.borrow().file_path(), Some(target.as_path()));
+        let saved = editor.open_file(target).unwrap();
+        assert_eq!(editor.direct_page_header_footer(saved, 0, kind), Ok(Some(address)));
+        let after = projection(&editor, saved, address);
+        assert_eq!(after.0, expected);
+        assert_eq!(after.1[1 - changed_line], before.1[1 - changed_line]);
+        assert_eq!(projection(&editor, saved, sibling), other);
+        assert_eq!(editor.paragraph(saved, Paragraph { section: 0, index: 0 }), Ok("본문 표시 위치"));
+        assert_eq!(std::fs::read(source).unwrap(), original_bytes);
+        window.state.close_active_tab(window.hwnd);
+        window.state.close_active_tab(window.hwnd);
+    }
 }
 
 #[test]

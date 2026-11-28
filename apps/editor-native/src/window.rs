@@ -8246,7 +8246,7 @@ impl WindowState {
                         let review = template.preview_story_replacement(page, kind, &needle, &replacement)
                             .map_err(|error| match error {
                                 jueony_editor_native::macro_replay::ReplayError::MissingMatch => "현재 쪽의 머리말 또는 꼬리말에서 찾을 문구를 확인하세요.",
-                                _ => "한 줄로 된 직접 머리말 또는 꼬리말에서 찾을 문구와 입력 값을 확인하세요.",
+                                _ => "현재 쪽에 직접 지정된 한 줄 또는 두 문단의 머리말·꼬리말에서 문구와 표시 범위를 확인하세요.",
                             })?;
                         let address = review.story();
                         let kind = match kind { HeaderFooterKind::Header => "머리말", HeaderFooterKind::Footer => "꼬리말" };

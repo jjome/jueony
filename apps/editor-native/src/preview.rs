@@ -5370,6 +5370,9 @@ impl Preview {
     fn cut_single_rectangle(&mut self, clipboard: &mut impl TextClipboard, tab_unchanged: &impl Fn() -> bool)
         -> Result<(), ClipboardError>
     {
+        if self.preferred_format() == DocumentFormat::Hwpx && self.has_unsaved_changes() {
+            return Err(ClipboardError::UnsupportedTarget);
+        }
         let version = self.version;
         let selection = self.rectangle_focus;
         let (rectangle, _) = self.selected_rectangle().ok_or(ClipboardError::UnsupportedTarget)?;

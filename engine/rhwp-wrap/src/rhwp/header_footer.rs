@@ -20,6 +20,9 @@ use super::{has_unmapped_annotations, replacement_source, EngineDocument};
 use super::paragraph_alignment::{raw_shape_can_rebuild, same_target_shape};
 use crate::{AppliedHeaderFooterEdit, BodyParagraph, EditDocumentError, HeaderFooterAddress, HeaderFooterError, HeaderFooterKind, HeaderFooterPages, ParagraphAlignment};
 
+#[path = "header_footer_form.rs"]
+mod form;
+
 impl EngineDocument {
     pub(crate) fn page_header_footer(
         &self, page: u32, kind: HeaderFooterKind, direct_only: bool,

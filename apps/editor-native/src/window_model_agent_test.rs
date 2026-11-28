@@ -1079,11 +1079,20 @@ fn native_word_reference_dispatch() {
 
 fn exercise_word_dispatch() {
     use WordDispatchCase::*;
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
 
     let window = Window::create().unwrap();
     let owner = window.hwnd;
     let state = &window.state;
     unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+    let monitor = unsafe { MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST) };
+    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    assert!(unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool());
+    let mut constrained_area = info.rcWork;
+    constrained_area.left += 24;
+    constrained_area.top += 24;
+    constrained_area.right = constrained_area.right.min(constrained_area.left + (330 * dpi(owner) / 96) as i32);
+    constrained_area.bottom = constrained_area.bottom.min(constrained_area.top + (388 * dpi(owner) / 96) as i32);
     let scratch = tempfile::tempdir().unwrap();
     let linked = scratch.path().join("linked");
     std::fs::create_dir(&linked).unwrap();
@@ -1146,9 +1155,14 @@ fn exercise_word_dispatch() {
             observed_mutation.set(succeeded);
             case != Cancelled
         };
-        let (_, visited) = with_review_driver(owner, provider, Some(model.name()), None, None, || {
+        let open = || with_review_driver(owner, provider, Some(model.name()), None, None, || {
             pdf_driver::drive_reference(owner, scenario, decide, || menu(owner, MenuCommand::ModelWithReference))
         });
+        let (_, visited) = if matches!(case, Approved | Cancelled) {
+            pdf_driver::with_constrained_review(constrained_area, open)
+        } else {
+            open()
+        };
         assert_eq!(visited, 3, "{case:?}");
         assert!(mutation.get(), "{case:?}");
         if case == Approved {

@@ -1593,6 +1593,12 @@ impl Jueony {
         self.host.replace_single_line_header_footer_text(request)
     }
 
+    pub(crate) fn replace_two_paragraph_header_footer_text(
+        &mut self, page: u32, paragraph: usize, request: ReplaceHeaderFooterText<'_>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.replace_two_paragraph_header_footer_text(page, paragraph, request)
+    }
+
     /// Inserts a blank row before the given index, or appends it at the old row count.
     pub fn can_delete_table_strip(&self, version: DocumentVersion, cell: CellParagraph, by_row: bool) -> bool {
         self.host.can_delete_table_strip(version, cell, by_row)

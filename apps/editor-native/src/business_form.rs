@@ -127,30 +127,60 @@ impl BusinessFormTemplate {
         let version = editor.open_document(&self.bytes).map_err(replay_error)?;
         let address = editor.direct_page_header_footer(version, page, kind).map_err(replay_error)?
             .ok_or(ReplayError::MissingMatch)?;
-        let before = editor.header_footer_text(version, address).map_err(replay_error)?.to_owned();
-        let mut matches = before.match_indices(needle);
-        let (start, _) = matches.next().ok_or(ReplayError::MissingMatch)?;
-        if matches.next().is_some() {
-            return Err(ReplayError::Recipe(crate::macro_recipe::MacroRecipeError::ChangedMatches));
-        }
-        let range = start..start + needle.len();
-        let mut after = before.clone();
-        after.replace_range(range.clone(), replacement);
-        let version = editor.replace_single_line_header_footer_text(ReplaceHeaderFooterText {
-            version, address, bytes: range, replacement,
-        }).map_err(replay_error)?;
+        let (before, after, version, after_style) = if let Some((before, original_style)) =
+            editor.two_paragraph_header_footer(version, page, address)
+        {
+            let (first, second) = before.split_once("\r\n").ok_or(ReplayError::ChangedText)?;
+            let (paragraph, range) = find_story_match(&[first, second], needle)?;
+            let offset = if paragraph == 0 { 0 } else { first.len() + 2 };
+            let mut after = before.clone();
+            after.replace_range(offset + range.start..offset + range.end, replacement);
+            let version = editor.replace_two_paragraph_header_footer_text(page, paragraph, ReplaceHeaderFooterText {
+                version, address, bytes: range, replacement,
+            }).map_err(replay_error)?;
+            let (checked, styles) = editor.two_paragraph_header_footer(version, page, address)
+                .ok_or(ReplayError::ChangedText)?;
+            if checked != after || styles[1 - paragraph] != original_style[1 - paragraph] {
+                return Err(ReplayError::ChangedText);
+            }
+            (before, after, version, Some(styles))
+        } else {
+            let before = editor.header_footer_text(version, address).map_err(replay_error)?.to_owned();
+            let (_, range) = find_story_match(&[&before], needle)?;
+            let mut after = before.clone();
+            after.replace_range(range.clone(), replacement);
+            let version = editor.replace_single_line_header_footer_text(ReplaceHeaderFooterText {
+                version, address, bytes: range, replacement,
+            }).map_err(replay_error)?;
+            (before, after, version, None)
+        };
 
         let encoded = editor.encode_document(version, self.format()).map_err(replay_error)?;
         let mut reopened = crate::open();
         let saved = reopened.open_document(&encoded).map_err(replay_error)?;
-        if reopened.direct_page_header_footer(saved, page, kind).map_err(replay_error)? != Some(address)
-            || reopened.header_footer_text(saved, address).map_err(replay_error)? != after
-        {
+        let projection_matches = if let Some(styles) = after_style {
+            reopened.two_paragraph_header_footer(saved, page, address)
+                .is_some_and(|(text, reopened_style)| text == after && reopened_style == styles)
+        } else {
+            reopened.header_footer_text(saved, address).map_err(replay_error)? == after
+        };
+        if !projection_matches || reopened.direct_page_header_footer(saved, page, kind).map_err(replay_error)? != Some(address) {
             return Err(ReplayError::ChangedText);
         }
         let form = FormReview { editor, version, source: Some(self.source) };
         Ok(StoryFormReview { form, address, before, after })
     }
+}
+
+fn find_story_match(rows: &[&str], needle: &str) -> Result<(usize, std::ops::Range<usize>), ReplayError> {
+    let mut matches = rows.iter().enumerate().flat_map(|(paragraph, text)| {
+        text.match_indices(needle).map(move |(start, _)| (paragraph, start..start + needle.len()))
+    });
+    let first = matches.next().ok_or(ReplayError::MissingMatch)?;
+    if matches.next().is_some() {
+        return Err(ReplayError::Recipe(crate::macro_recipe::MacroRecipeError::ChangedMatches));
+    }
+    Ok(first)
 }
 
 pub struct StoryFormReview {

@@ -849,6 +849,13 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn replace_two_paragraph_header_footer_text(
+        &self, _document: &mut Self::Document, _page: u32, _address: HeaderFooterAddress,
+        _paragraph: usize, _bytes: Range<usize>, _replacement: &str,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn tables(
         &self,
         document: &Self::Document,

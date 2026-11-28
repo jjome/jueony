@@ -1842,6 +1842,13 @@ impl Document {
         self.inner.replace_header_footer_text(address, bytes, replacement, true)
     }
 
+    /// Changes a range in one of two fully rendered direct story paragraphs.
+    pub fn replace_two_paragraph_header_footer_text(
+        &mut self, page: u32, address: HeaderFooterAddress, paragraph: usize, bytes: Range<usize>, replacement: &str,
+    ) -> Result<AppliedHeaderFooterEdit, HeaderFooterError> {
+        self.inner.replace_two_paragraph_header_footer_text(page, address, paragraph, bytes, replacement)
+    }
+
     pub fn read_text(&self, range: TextRange) -> Result<String, ReadDocumentError> {
         self.paragraph_text(range.paragraph)?
             .get(range.bytes)
@@ -3496,5 +3503,5 @@ impl FinalTwoLinePasteEvidence {
 }
 
 pub use rhwp::table_fragment::PlainTableFragment;
-pub use rhwp::rectangle_fragment::PlainRectangleFragment;
+pub use rhwp::rectangle_fragment::{HwpxRectangleCutRejection, PlainRectangleFragment, PreparedHwpxRectangleCut};
 pub use rhwp::page_number_position::{PageNumberLocation, PageNumberPlacement};

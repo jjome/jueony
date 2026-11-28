@@ -5,7 +5,7 @@ use ::rhwp::model::{
     style::FillType,
 };
 
-use super::preservation::{copy_section_model, document_resource_state, raw_section_can_rebuild};
+use super::preservation::{ResourceState, copy_section_model, document_resource_state, raw_section_can_rebuild, resource_state};
 use super::{body_paragraph, has_unmapped_annotations, supports_plain_body_edit};
 use crate::{
     BodyObjectAddress, BodyParagraph, Document, DocumentFormat, EditDocumentError,
@@ -20,6 +20,43 @@ pub struct PlainRectangleFragment {
     pub(super) geometry: RectangleGeometry,
     displayed: PageBasicRectangle,
     seal: [u8; 32],
+}
+
+/// A same-format removal readback. The binding and ZIP checks live in the caller.
+pub struct PreparedHwpxRectangleCut {
+    owner: BodyObjectAddress,
+    fragment: PlainRectangleFragment,
+    source_seal: [u8; 32],
+    section: [u8; 32],
+    resources: ResourceState,
+    staged: Document,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HwpxRectangleCutRejection {
+    SourceFormat,
+    OriginalPackage,
+    ShapeOwner,
+    SectionModel,
+    HostParagraph,
+    SavedCaret,
+    RemoveShape,
+    Encode,
+    SavedModel,
+    SavedResources,
+    Projection,
+    ClipboardHwpxRoundTrip,
+    ClipboardHwpxSeal,
+    ClipboardHwpRoundTrip,
+    ClipboardHwpProjection,
+}
+
+impl PreparedHwpxRectangleCut {
+    pub fn fragment(&self) -> &PlainRectangleFragment { &self.fragment }
+
+    pub fn encode(&self) -> Result<Vec<u8>, EditDocumentError> {
+        self.staged.encode(DocumentFormat::Hwpx).map_err(|_| UNSUPPORTED)
+    }
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -279,10 +316,6 @@ fn stage_removal(source: &Document, owner: BodyObjectAddress) -> Result<Document
     page.basic_rectangle = None;
     let layout = reopened.layout(PageRange(0..1)).map_err(|_| UNSUPPORTED)?;
     let [saved_page] = layout.pages.as_slice() else { return Err(UNSUPPORTED) };
-    let same_coordinate = |first: f64, second: f64| {
-        first.is_finite() && second.is_finite()
-            && (first - second).abs() <= 4.0 * f64::EPSILON * first.abs().max(second.abs()).max(1.0)
-    };
     for (before, after) in page.text.iter_mut().zip(&saved_page.text) {
         if !same_coordinate(before.bounds.y, after.bounds.y) || !same_coordinate(before.baseline_y, after.baseline_y) {
             return Err(UNSUPPORTED);
@@ -300,6 +333,11 @@ fn stage_removal(source: &Document, owner: BodyObjectAddress) -> Result<Document
     Ok(staged)
 }
 
+fn same_coordinate(first: f64, second: f64) -> bool {
+    first.is_finite() && second.is_finite()
+        && (first - second).abs() <= 4.0 * f64::EPSILON * first.abs().max(second.abs()).max(1.0)
+}
+
 fn verify_reconstruction(staged: &Document, owner: BodyObjectAddress, fragment: &PlainRectangleFragment)
     -> Result<Document, EditDocumentError>
 {
@@ -314,7 +352,146 @@ fn verify_reconstruction(staged: &Document, owner: BodyObjectAddress, fragment: 
     Ok(reopened)
 }
 
+fn capture_fragment(document: &Document, owner: BodyObjectAddress) -> Result<PlainRectangleFragment, EditDocumentError> {
+    let (geometry, displayed, seal) = inspect(document, owner)?;
+    let fragment = PlainRectangleFragment { geometry, displayed, seal };
+    let mut standard = new_document(NewDocument::default()).map_err(|_| UNSUPPORTED)?;
+    standard.inner.core.split_paragraph_native(0, 0, 0, None).map_err(|_| UNSUPPORTED)?;
+    let canonical = BodyParagraph { section: 0, paragraph: 1 };
+    let recreated = fragment.geometry.create(&mut standard, canonical)?;
+    verify_reconstruction(&standard, recreated, &fragment)?;
+    Ok(fragment)
+}
+
+fn capture_hwpx_cut_fragment(
+    source: &Document, owner: BodyObjectAddress, mut restored: Document,
+) -> Result<(PlainRectangleFragment, [u8; 32]), HwpxRectangleCutRejection> {
+    use HwpxRectangleCutRejection as Reject;
+    let (geometry, displayed, source_seal) = inspect(source, owner).map_err(|_| Reject::ShapeOwner)?;
+    let restored_owner = geometry.create(&mut restored, owner.anchor).map_err(|_| Reject::ClipboardHwpxRoundTrip)?;
+    let bytes = restored.encode(DocumentFormat::Hwpx).map_err(|_| Reject::ClipboardHwpxRoundTrip)?;
+    let restored = open_document(&bytes).map_err(|_| Reject::ClipboardHwpxRoundTrip)?;
+    let (restored_geometry, restored_view, restored_seal) = inspect(&restored, restored_owner)
+        .map_err(|_| Reject::ClipboardHwpxRoundTrip)?;
+    if restored_owner != owner || restored_geometry != geometry || restored_view != displayed {
+        return Err(Reject::ClipboardHwpxRoundTrip);
+    }
+    if restored_seal != source_seal { return Err(Reject::ClipboardHwpxSeal); }
+
+    let mut hwp = new_document(NewDocument::default()).map_err(|_| Reject::ClipboardHwpRoundTrip)?;
+    hwp.inner.core.split_paragraph_native(0, 0, 0, None).map_err(|_| Reject::ClipboardHwpRoundTrip)?;
+    let canonical = BodyParagraph { section: 0, paragraph: 1 };
+    let hwp_owner = geometry.create(&mut hwp, canonical).map_err(|_| Reject::ClipboardHwpRoundTrip)?;
+    let bytes = hwp.encode(DocumentFormat::Hwp).map_err(|_| Reject::ClipboardHwpRoundTrip)?;
+    let reopened_hwp = open_document(&bytes).map_err(|_| Reject::ClipboardHwpRoundTrip)?;
+    let (hwp_geometry, hwp_view, hwp_seal) = inspect(&reopened_hwp, hwp_owner).map_err(|_| Reject::ClipboardHwpRoundTrip)?;
+    if hwp_geometry != geometry || hwp_view != (PageBasicRectangle { owner: hwp_owner, ..displayed }) {
+        return Err(Reject::ClipboardHwpProjection);
+    }
+    let fragment = PlainRectangleFragment { geometry, displayed, seal: hwp_seal };
+    verify_reconstruction(&hwp, hwp_owner, &fragment).map_err(|_| Reject::ClipboardHwpRoundTrip)?;
+    Ok((fragment, source_seal))
+}
+
 impl Document {
+    /// Stage deletion from a verified HWPX source with a known saved body caret.
+    pub fn prepare_bound_hwpx_rectangle_cut(
+        &self, original_zip: &[u8], owner: BodyObjectAddress, saved_caret: [u32; 3],
+    ) -> Result<PreparedHwpxRectangleCut, HwpxRectangleCutRejection> {
+        use HwpxRectangleCutRejection as Reject;
+        if self.inner.opened_format != Some(DocumentFormat::Hwpx)
+            || owner.anchor.paragraph != 1 || saved_caret[0] != 0 || saved_caret[1] != 2
+        {
+            return Err(Reject::SourceFormat);
+        }
+        let mut source = open_document(original_zip).map_err(|_| Reject::OriginalPackage)?;
+        if source.inner.opened_format != Some(DocumentFormat::Hwpx) {
+            return Err(Reject::OriginalPackage);
+        }
+        if inspect(self, owner).map_err(|_| Reject::ShapeOwner)? != inspect(&source, owner).map_err(|_| Reject::ShapeOwner)? {
+            return Err(Reject::ShapeOwner);
+        }
+        let live = self.inner.core.document();
+        let opened = source.inner.core.document();
+        let section = section_model_digest(ordinary_section(self, owner.anchor).map_err(|_| Reject::SectionModel)?);
+        let resources = document_resource_state(live);
+        let opened_section = ordinary_section(&source, owner.anchor).map_err(|_| Reject::SectionModel)?;
+        let mut expected = copy_section_model(opened_section);
+        if opened_section.paragraphs.len() != 3 || section_model_digest(opened_section) != section
+            || document_resource_state(opened) != resources || !raw_section_can_rebuild(opened_section, &expected)
+        {
+            return Err(Reject::SectionModel);
+        }
+        let host = &mut expected.paragraphs[1];
+        if host.char_count != 9 || host.control_mask != 0 || !host.char_offsets.is_empty() || host.line_segs.len() != 1 {
+            return Err(Reject::HostParagraph);
+        }
+        host.controls.clear();
+        host.ctrl_data_records.clear();
+        host.char_count = 1;
+        host.has_para_text = false;
+        host.line_segs.clear();
+        let mut expected_props = opened.doc_properties.clone();
+        if (expected_props.caret_list_id, expected_props.caret_para_id, expected_props.caret_char_pos) != (0, 0, 0) {
+            return Err(Reject::SavedCaret);
+        }
+        (expected_props.caret_list_id, expected_props.caret_para_id, expected_props.caret_char_pos) =
+            (saved_caret[0], saved_caret[1], saved_caret[2]);
+        source.inner.atomic_edit(|core| {
+            core.delete_shape_control_native(owner.anchor.section, owner.anchor.paragraph, owner.control)
+                .map(|_| ()).map_err(|_| UNSUPPORTED)
+        }).map_err(|_| Reject::RemoveShape)?;
+        let bytes = source.encode(DocumentFormat::Hwpx).map_err(|_| Reject::Encode)?;
+        let reopened = open_document(&bytes).map_err(|_| Reject::SavedModel)?;
+        let actual = reopened.inner.core.document();
+        if section_model_digest(&expected) != section_model_digest(ordinary_section(&reopened, owner.anchor).map_err(|_| Reject::SavedModel)?) {
+            return Err(Reject::SavedModel);
+        }
+        if record_digest(&expected_props) != record_digest(&actual.doc_properties) {
+            return Err(Reject::SavedCaret);
+        }
+        if resource_state(live, &live.doc_info, &expected_props) != document_resource_state(actual) {
+            return Err(Reject::SavedResources);
+        }
+        let mut before = self.layout(PageRange(0..1)).map_err(|_| Reject::Projection)?;
+        let after = reopened.layout(PageRange(0..1)).map_err(|_| Reject::Projection)?;
+        let ([before_page], [after_page]) = (before.pages.as_mut_slice(), after.pages.as_slice()) else {
+            return Err(Reject::Projection);
+        };
+        if before_page.basic_rectangle.take().map(|shape| shape.owner) != Some(owner) {
+            return Err(Reject::Projection);
+        }
+        for (before_run, after_run) in before_page.text.iter_mut().zip(&after_page.text) {
+            if !same_coordinate(before_run.bounds.y, after_run.bounds.y) || !same_coordinate(before_run.baseline_y, after_run.baseline_y) {
+                return Err(Reject::Projection);
+            }
+            before_run.bounds.y = after_run.bounds.y;
+            before_run.baseline_y = after_run.baseline_y;
+        }
+        if before != after { return Err(Reject::Projection); }
+        let (fragment, source_seal) = capture_hwpx_cut_fragment(self, owner, reopened)?;
+        Ok(PreparedHwpxRectangleCut { owner, fragment, source_seal, section, resources, staged: source })
+    }
+
+    /// Installs the staged model only if the published fragment and current owner still match.
+    pub fn commit_bound_hwpx_rectangle_cut(
+        &mut self, cut: PreparedHwpxRectangleCut, published: &PlainRectangleFragment,
+    ) -> Result<TextPosition, EditDocumentError> {
+        let owner = cut.owner;
+        let (geometry, displayed, seal) = inspect(self, owner)?;
+        if self.inner.opened_format != Some(DocumentFormat::Hwpx) || published != &cut.fragment
+            || geometry != published.geometry || displayed != published.displayed || seal != cut.source_seal
+            || section_model_digest(ordinary_section(self, owner.anchor)?) != cut.section
+            || document_resource_state(self.inner.core.document()) != cut.resources
+        {
+            return Err(UNSUPPORTED);
+        }
+        self.inner.atomic_edit(|core| {
+            core.set_document(cut.staged.inner.core.document().clone());
+            Ok(TextPosition { paragraph: owner.anchor, byte: 0 })
+        })
+    }
+
     /// Captures a plain, independently visible rectangle in an opened HWP.
     pub fn extract_plain_rectangle_fragment(&self, owner: BodyObjectAddress)
         -> Result<PlainRectangleFragment, EditDocumentError>
@@ -322,14 +499,7 @@ impl Document {
         if self.inner.opened_format != Some(DocumentFormat::Hwp) {
             return Err(UNSUPPORTED);
         }
-        let (geometry, displayed, seal) = inspect(self, owner)?;
-        let fragment = PlainRectangleFragment { geometry, displayed, seal };
-        let mut standard = new_document(NewDocument::default()).map_err(|_| UNSUPPORTED)?;
-        standard.inner.core.split_paragraph_native(0, 0, 0, None).map_err(|_| UNSUPPORTED)?;
-        let canonical = BodyParagraph { section: 0, paragraph: 1 };
-        let recreated = fragment.geometry.create(&mut standard, canonical)?;
-        verify_reconstruction(&standard, recreated, &fragment)?;
-        Ok(fragment)
+        capture_fragment(self, owner)
     }
 
     /// Rebuilds the fragment at an empty body paragraph in a compatible HWP.

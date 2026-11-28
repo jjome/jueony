@@ -31,3 +31,9 @@
 | `current_user_key_restores_in_a_new_process` | 별도의 쓰기·읽기 자식 프로세스가 각 1건을 통과. Windows DPAPI로 보호한 합성 키를 같은 OS 사용자 경계에서 다시 읽음. |
 
 시험 로그에 키 값을 남기지 않았다. 실행 파일 SHA-256은 `5ac43e2c214bf5ce6fc77db4d9ec622e4c4c2d375672c493da04c686bc0fd6df`, `build/nr25/r14-b132-sealed-restart/r14-results.json` SHA-256은 `2ef299f62a942f418cf771aefec35113e0397d7d21590630f713e825087d9a3f`다. 동일 프로필에서 업무 가져오기와 DPAPI를 함께 대조하는 실기 및 실제 자격증명은 후속이다.
+
+## 135차 동일 프로필의 혼합 레거시 가져오기
+
+정규 261의 실제 업무 CLI로 한 폐기 프로필의 v1 업무·채팅, 매크로와 보기 상태를 가져왔다. 가져오기 전 네이티브 Windows DPAPI 슬롯을 만들어 둔 뒤 암호문 지문과 파일 목록, 공개 자격증명 포트의 합성 키 복원을 대조했다. 현재 프로세스와 새 프로세스에서 같은 슬롯을 읽었고, 기존 불투명 레거시 표식과 분리된 스코프를 보존했다. 실제 키나 보호된 원문을 로그에 남기지 않았다.
+
+`mixed_legacy_imports_preserve_native_dpapi_slot_after_restart`가 지정 실행 1건, 종료 0이었다. 같은 동결 소스에서 빌드한 업무 CLI SHA-256 `71e69c1cc8219667afd9dee7cadeb7e068eb8beeaac7d2991bb118c0282cba7a`, 시험 EXE SHA-256 `7c8ed2c5701d16bdc017bad9e8e54411ad5629506cb95478a16e2250904df5be`, 원시 `build/nr26/preserved-batch135-r14/results.json` SHA-256 `6b8313760a9813da5744e8b5285bda1659dc3adf25978cd5529a69fb2f52eaaa`. 실제 사용자 자격증명 승계와 전체 GUI 상태 호환은 후속이다.

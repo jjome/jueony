@@ -134,7 +134,19 @@ fn public_preview_requires_an_explicit_versioned_webview_export_projection() {
 
 #[test]
 fn mixed_legacy_imports_preserve_workspace_and_document_selection_after_restart() {
+    verify_mixed_legacy_imports(false);
+}
+
+#[test]
+#[ignore = "requires Windows DPAPI in a disposable profile"]
+fn mixed_legacy_imports_preserve_native_dpapi_slot_after_restart() {
+    verify_mixed_legacy_imports(true);
+}
+
+fn verify_mixed_legacy_imports(verify_dpapi: bool) {
     use jueony_editor_native::{Paragraph, TextPosition};
+    use jueony_editor_native::model_runtime::{ApiKey, ProviderId, model_credentials::CredentialStore};
+    use sha2::{Digest, Sha256};
     use jueony_editor_native::macro_store::{MacroStore, MacroStoreError};
     use jueony_editor_native::view_preferences::{
         DocumentContentFingerprint, DocumentViewState, StoredBodySelection, ViewPreferences,
@@ -143,8 +155,24 @@ fn mixed_legacy_imports_preserve_workspace_and_document_selection_after_restart(
 
     const CHILD: &str = "JUEONY_R14_MIXED_SYNTHETIC_FIXTURE";
     const FAKE_KEY_STORE: &[u8] = b"R14 synthetic opaque key-store marker";
+    const DPAPI_FIXTURE_PREFIX: &str = "jueony-r14-mixed-dpapi-";
+    const PROVIDER_SLOT: &str = "openai-responses.dpapi";
+    let provider = ProviderId::OpenAiResponses;
+    let verify_native_slot = |root: &Path| {
+        if !verify_dpapi {
+            return;
+        }
+        let directory = root.join("credentials");
+        let ciphertext = fs::read(directory.join(PROVIDER_SLOT)).unwrap();
+        let expected = fs::read(root.join("native-slot.sha256")).unwrap();
+        assert_eq!(Sha256::digest(&ciphertext).to_vec(), expected);
+        assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
+        let credentials = CredentialStore::open(&directory).unwrap();
+        assert!(credentials.get(provider).unwrap().is_some(), "the seeded DPAPI slot should remain readable");
+    };
     let check = |root: &Path| {
         assert_eq!(fs::read(root.join("fake-legacy-key-store.bin")).unwrap(), FAKE_KEY_STORE);
+        verify_native_slot(root);
         let workspaces = WorkspaceStore::open(&root.join("workspaces")).unwrap();
         let active = workspaces.state().active_workspace().unwrap();
         let [a, b] = workspaces.state().workspaces() else { panic!("expected two workspaces") };
@@ -180,14 +208,32 @@ fn mixed_legacy_imports_preserve_workspace_and_document_selection_after_restart(
     if let Some(root) = std::env::var_os(CHILD) {
         let root = Path::new(&root);
         assert_eq!(fs::read(root.join("synthetic-marker")).unwrap(), b"R14 test fixture");
+        if verify_dpapi {
+            assert!(root.is_absolute());
+            assert!(root.file_name().unwrap().to_string_lossy().starts_with(DPAPI_FIXTURE_PREFIX));
+        }
         check(root);
         return;
     }
-    let trial = tempfile::tempdir().unwrap();
+    let trial = if verify_dpapi {
+        tempfile::Builder::new().prefix(DPAPI_FIXTURE_PREFIX).tempdir().unwrap()
+    } else {
+        tempfile::tempdir().unwrap()
+    };
     let root = trial.path();
     fs::write(root.join("synthetic-marker"), b"R14 test fixture").unwrap();
     for name in ["workspaces", "macros", "views"] { fs::create_dir(root.join(name)).unwrap(); }
     fs::write(root.join("fake-legacy-key-store.bin"), FAKE_KEY_STORE).unwrap();
+    if verify_dpapi {
+        let directory = root.join("credentials");
+        fs::create_dir(&directory).unwrap();
+        let credentials = CredentialStore::open(&directory).unwrap();
+        let synthetic = format!("r14-credential-fixture-{}", std::process::id());
+        credentials.set(provider, &ApiKey::new(synthetic.clone()).unwrap()).unwrap();
+        let ciphertext = fs::read(directory.join(PROVIDER_SLOT)).unwrap();
+        assert!(!ciphertext.windows(synthetic.len()).any(|part| part == synthetic.as_bytes()));
+        fs::write(root.join("native-slot.sha256"), Sha256::digest(&ciphertext)).unwrap();
+    }
     let workspace_file = root.join("workspaces.json");
     fs::write(&workspace_file, EXPORT).unwrap();
     let review = json(preview(&workspace_file));
@@ -306,9 +352,15 @@ fn mixed_legacy_imports_preserve_workspace_and_document_selection_after_restart(
     assert_eq!(fs::read(workspace_file).unwrap(), EXPORT.as_bytes());
     assert_eq!(fs::read(macro_file).unwrap(), macro_bytes);
     assert_eq!(fs::read(settings_file).unwrap(), settings);
-    let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "mixed_legacy_imports_preserve_workspace_and_document_selection_after_restart"])
-        .env(CHILD, root).output().unwrap();
+    verify_native_slot(root);
+    let mut child = Command::new(std::env::current_exe().unwrap());
+    let name = if verify_dpapi {
+        child.arg("--ignored");
+        "mixed_legacy_imports_preserve_native_dpapi_slot_after_restart"
+    } else {
+        "mixed_legacy_imports_preserve_workspace_and_document_selection_after_restart"
+    };
+    let output = child.args(["--exact", name]).env(CHILD, root).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
     assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 }

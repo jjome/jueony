@@ -1,0 +1,7 @@
+# NR-26 118차 Windows 앱 검수
+
+정규 엔진 259 `41f7050456583572`와 매니페스트 `5c8742db797993e987d434fbb6c3c48d081228f35488124e3091ce8b8054c492`. 동결 소스 `8f54023dafe392dd34a01b74ea4040eb696a5208`, 트리 `45fcc2d88ee324d2c75e70a44a00d3f1a7e628ba`. Windows GNU locked/offline/jobs 1로 다시 링크한 실제 격리 실행이다. 봉인 EXE SHA-256 `9df24d314cf3a51793245f6ad1b0d4f27879e10889a668d6753929ac28c03ff7`. 원시 `build/nr26/preserved-batch118-app`, `results.json` SHA-256 `cf49b59e3de4878088f75dc9d9caa1c53dd192256db22760a033cd9428c56df4`.
+
+## N007 양형식 반복 제목 3행 삭제
+
+`native_openai_n007_delete_third_title_binary`, `native_openai_n007_delete_third_title_xml`은 각각 부모와 격리 자식 1건씩, 모두 종료 0이었다. 5×2 합성 표에서 첫 본문행과 내용 있는 셋째 제목행은 전송 전에 거절됐다. 사용자가 승인을 취소하면 원본 및 Undo 이력을 보존했다. 빈 셋째 제목행은 실제 메뉴에서 승인해 삭제했고 원래 행 높이와 남은 내용·역할, Undo/Redo, 같은 형식 저장 사본과 재열기를 확인했다. 바이너리 사본의 CFB 서명과 양형식 원본 지문도 일치했다. 이번에 [116차 HWPX 시험](nr-12-n007-native-scope.md#116차-hwpx-제목-3행의-마지막-제목행-삭제)을 HWP까지 확장했다. 다쪽과 복합 병합은 N007의 후속 범위다.

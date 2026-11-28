@@ -139,6 +139,13 @@ fn native_openai_n007_delete_third_title_xml() {
     });
 }
 
+#[test]
+fn native_openai_n007_delete_third_title_binary() {
+    window_tabs_test::on_worker_desktop("native_openai_n007_delete_third_title_binary", || {
+        run_row_menu_case_with_title_fixture(Some(DocumentFormat::Hwp), true, false, false, true, true);
+    });
+}
+
 fn run_row_menu_case_with_title_fixture(repeated_format: Option<DocumentFormat>, deleting: bool, vertical: bool, first_title: bool, at_end_of_titles: bool, three_titles: bool) {
     let last_title = at_end_of_titles && deleting;
     let append_title = at_end_of_titles && !deleting;
@@ -322,8 +329,10 @@ fn run_row_menu_case_with_title_fixture(repeated_format: Option<DocumentFormat>,
         cases.push(("apply-two-heading-spans", format, ext));
     }
     if three_titles {
+        let format = repeated_format.expect("three-title deletion requires a file format");
+        let ext = match format { DocumentFormat::Hwp => "hwp", DocumentFormat::Hwpx => "hwpx" };
         cases = ["first-body", "occupied", "decline", "apply"].into_iter()
-            .map(|case| (case, DocumentFormat::Hwpx, "hwpx")).collect();
+            .map(|case| (case, format, ext)).collect();
     }
     for (case, format, ext) in cases {
         let two_spans = case == "apply-two-heading-spans";
@@ -673,6 +682,8 @@ fn run_row_menu_case_with_title_fixture(repeated_format: Option<DocumentFormat>,
         }
         if three_titles && case == "apply" {
             use jueony_editor_native::CellParagraph;
+            use sha2::{Digest, Sha256};
+            let source_digest = Sha256::digest(&original);
             let initial = editor.open_document(&original).unwrap();
             let table = editor.tables(initial, fixture::BODY).unwrap()[0];
             let baseline = editor.page_layout(initial, 0..1).unwrap();
@@ -687,8 +698,11 @@ fn run_row_menu_case_with_title_fixture(repeated_format: Option<DocumentFormat>,
             assert_eq!(editor.table_pagination(initial, table), Ok(TablePagination { header_rows: 3, ..heading }));
             for column in 0..2 { assert_eq!(editor.cell_paragraph(initial, addresses(2, column)), Ok("")); }
             assert_eq!(stamp().revision, before.revision + 1);
-            let output = scratch.path().join("three-title-deleted.hwpx");
+            let output = scratch.path().join(format!("three-title-deleted.{ext}"));
             state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            if format == DocumentFormat::Hwp {
+                assert!(std::fs::read(&output).unwrap().starts_with(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"));
+            }
             let saved = editor.open_file(output).unwrap();
             let layout = editor.page_layout(saved, 0..1).unwrap();
             assert_eq!(layout.total_pages, 1);
@@ -714,12 +728,14 @@ fn run_row_menu_case_with_title_fixture(repeated_format: Option<DocumentFormat>,
             let redone = stamp();
             menu(owner, MenuCommand::Redo);
             assert_eq!(stamp(), redone);
-            let output = scratch.path().join("three-title-redone.hwpx");
+            let output = scratch.path().join(format!("three-title-redone.{ext}"));
             state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
             let saved_again = editor.open_file(output).unwrap();
             assert_eq!(editor.page_layout(saved_again, 0..1).unwrap(), layout);
             assert_eq!(editor.table_pagination(saved_again, table), Ok(heading));
-            assert_eq!(std::fs::read(&path).unwrap(), original);
+            let source_after = std::fs::read(&path).unwrap();
+            assert_eq!(Sha256::digest(&source_after), source_digest);
+            assert_eq!(source_after, original);
         } else if matches!(case, "apply" | "apply-expanded" | "apply-heading-span" | "apply-two-heading-spans") && (first_title || at_end_of_titles) {
             assert_eq!(stamp().revision, before.revision + 1);
             let initial = editor.open_document(&original).unwrap();

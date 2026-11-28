@@ -511,10 +511,11 @@ pub(crate) fn confirm_nested_caption_macro(
     confirm_text_change(owner, title, &before, after, &POSITION_AND_ROW_BREAK_CONTROLS)
 }
 
-pub(crate) fn confirm_table_row_break_macro(
-    owner: HWND, before: &str, after: &str,
+pub(crate) fn confirm_table_page_break_macro(
+    owner: HWND, before: &str, after: &str, cell_break: bool,
 ) -> Result<bool, ModelDialogError> {
-    confirm_text_change(owner, "표 행 나눔 기록 확인", before, after, &POSITION_AND_ROW_BREAK_CONTROLS)
+    let title = if cell_break { "표 셀 나눔 기록 확인" } else { "표 행 나눔 기록 확인" };
+    confirm_text_change(owner, title, before, after, &POSITION_AND_ROW_BREAK_CONTROLS)
 }
 
 pub(crate) fn confirm_rectangle_macro(

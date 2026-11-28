@@ -109,7 +109,6 @@ impl DirectObjectPaint {
 pub(crate) struct DirectObjectHighlight {
     pub(crate) paint: DirectObjectPaint,
     pub(crate) bounds: [jueony_editor_native::PageRect; 3],
-    pub(crate) complete: bool,
 }
 
 pub struct Frame<'a> {
@@ -537,9 +536,8 @@ impl Surface {
                 }
                 if let Some(selected) = direct_objects {
                     if selected.paint.matches(&painted_equations, &painted_pictures) {
-                        let count = if selected.complete { 3 } else { 2 };
-                        for (index, &bounds) in selected.bounds[..count].iter().enumerate() {
-                            let width = if index + 1 == count { 2.0 } else { 1.0 };
+                        for (index, &bounds) in selected.bounds.iter().enumerate() {
+                            let width = if index + 1 == selected.bounds.len() { 2.0 } else { 1.0 };
                             self.target.DrawRectangle(&document_rect(bounds, &page), &self.focus, width, None::<&ID2D1StrokeStyle>);
                         }
                     }

@@ -2,7 +2,7 @@ use std::fmt::Write;
 
 use jueony_editor_native::{FontWeight, ParagraphAlignment, document_compare::{
     ComparedParagraph, ComparisonSelection, DocumentComparison, FlatTableComparison, ParagraphAlignmentChange, ParagraphChangeKind,
-    TableDefaultPaddingChange,
+    ParagraphMarginChange, TableDefaultPaddingChange,
 }};
 
 const MAX_DISPLAY_BYTES: usize = 120 * 1024;
@@ -70,6 +70,7 @@ pub(crate) fn comparison_text(comparison: &DocumentComparison) -> (String, Strin
             && comparison.paragraph_border_changes().is_empty()
             && comparison.paragraph_tab_changes().is_empty()
             && comparison.paragraph_spacing_after_changes().is_empty()
+            && comparison.paragraph_margin_changes().is_empty()
             && comparison.section_column_changes().is_empty()
         {
             "비교한 일반 본문에 변경이 없습니다."
@@ -134,15 +135,34 @@ pub(crate) fn comparison_text(comparison: &DocumentComparison) -> (String, Strin
     append_format_rows(&mut before, &mut after, "\n\n문단 뒤 간격 변경\n", "\n이후 문단 뒤 간격 변경은 표시 한도를 넘었습니다.",
         comparison.paragraph_spacing_after_changes().iter().map(|change| {
             let row = |at: jueony_editor_native::Paragraph, spacing| format!("{}구역 {}문단 · {}\n",
-                at.section + 1, at.index + 1, paragraph_spacing_after_label(spacing));
+                at.section + 1, at.index + 1, paragraph_length_label(spacing));
             (row(change.before_address, change.before), row(change.after_address, change.after))
+        }));
+    append_format_rows(&mut before, &mut after, "\n\n문단 여백·첫 줄 변경\n", "\n이후 문단 여백·첫 줄 변경은 표시 한도를 넘었습니다.",
+        comparison.paragraph_margin_changes().iter().map(|change| {
+            let format_row = |at: jueony_editor_native::Paragraph| format!("{}구역 {}문단\n", at.section + 1, at.index + 1);
+            let (mut old, mut new) = (format_row(change.before_address), format_row(change.after_address));
+            for (label, before, after) in paragraph_margin_rows(change) {
+                let _ = writeln!(old, "{label} · {}", paragraph_length_label(before));
+                let _ = writeln!(new, "{label} · {}", paragraph_length_label(after));
+            }
+            (old, new)
         }));
     (before, after)
 }
 
-pub(crate) fn paragraph_spacing_after_label(spacing: i32) -> String {
+pub(crate) fn paragraph_length_label(spacing: i32) -> String {
     let points = format!("{:.3}", f64::from(spacing) / 200.0);
     format!("{}pt", points.trim_end_matches('0').trim_end_matches('.'))
+}
+
+pub(crate) fn paragraph_margin_rows(change: &ParagraphMarginChange) -> impl Iterator<Item = (&'static str, i32, i32)> {
+    let (before, after) = (change.before, change.after);
+    [
+        ("왼쪽 여백", before.left, after.left),
+        ("오른쪽 여백", before.right, after.right),
+        ("첫 줄 들여쓰기", before.first_line_indent, after.first_line_indent),
+    ].into_iter().filter(|&(_, old, new)| old != new)
 }
 
 pub(crate) fn page_margin_label(length: jueony_editor_native::PageLength) -> String {

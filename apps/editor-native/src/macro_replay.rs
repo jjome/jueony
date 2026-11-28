@@ -126,6 +126,7 @@ enum Command {
     CenterTableCell(CellCenterChange),
     AlignTableCell(CellSideAlignmentChange),
     SetTableRowBreak(TableRowBreakChange),
+    SetTableCellBreak(TableRowBreakChange),
     EnableTableHeadingRepeat(TableRowBreakChange),
     DisableTableHeadingRepeat(TableRowBreakChange),
     ResizeInlinePng(InlinePngResize),
@@ -191,8 +192,12 @@ struct TableRowBreakChange {
 }
 
 impl TableRowBreakChange {
-    fn valid(&self) -> bool {
-        self.target.paragraph == 0 && self.before < 2
+    fn valid_for(&self, mode: crate::TablePageBreak) -> bool {
+        self.target.paragraph == 0 && match mode {
+            crate::TablePageBreak::Row => self.before < 2,
+            crate::TablePageBreak::Cell => self.before == 2,
+            crate::TablePageBreak::None => false,
+        }
     }
 
     fn read(editor: &Jueony, version: DocumentVersion, target: CellParagraph) -> Result<Self, ReplayError> {
@@ -216,9 +221,11 @@ impl TableRowBreakChange {
         })
     }
 
-    fn capture(editor: &Jueony, version: DocumentVersion, target: CellParagraph) -> Result<Self, ReplayError> {
+    fn capture(
+        editor: &Jueony, version: DocumentVersion, target: CellParagraph, mode: crate::TablePageBreak,
+    ) -> Result<Self, ReplayError> {
         let change = Self::read(editor, version, target)?;
-        if !change.valid() {
+        if !change.valid_for(mode) {
             return Err(ReplayError::ChangedTableRowBreak);
         }
         Ok(change)
@@ -246,23 +253,28 @@ impl TableRowBreakChange {
     }
 
     fn settings(&self) -> crate::TablePagination {
+        self.settings_for(crate::TablePageBreak::Row)
+    }
+
+    fn settings_for(&self, page_break: crate::TablePageBreak) -> crate::TablePagination {
         crate::TablePagination {
-            page_break: crate::TablePageBreak::Row,
+            page_break,
             header_rows: self.header_rows,
             repeat_header: self.repeat_header,
         }
     }
 
-    fn check(&self, editor: &Jueony, version: DocumentVersion) -> Result<(), ReplayError> {
-        if Self::capture(editor, version, self.target)? != *self {
+    fn check(&self, editor: &Jueony, version: DocumentVersion, mode: crate::TablePageBreak) -> Result<(), ReplayError> {
+        if Self::capture(editor, version, self.target, mode)? != *self {
             return Err(ReplayError::ChangedTableRowBreak);
         }
         Ok(())
     }
 
-    fn apply(&self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, ReplayError> {
-        self.check(editor, version)?;
-        editor.set_table_pagination(version, self.target.table, self.settings()).map_err(document_error).map_err(ReplayError::Recipe)
+    fn apply(&self, editor: &mut Jueony, version: DocumentVersion, mode: crate::TablePageBreak) -> Result<DocumentVersion, ReplayError> {
+        self.check(editor, version, mode)?;
+        editor.set_table_pagination(version, self.target.table, self.settings_for(mode))
+            .map_err(document_error).map_err(ReplayError::Recipe)
     }
 }
 
@@ -270,16 +282,31 @@ pub struct TableRowBreakProposal {
     owner: Arc<()>,
     version: DocumentVersion,
     change: TableRowBreakChange,
+    mode: crate::TablePageBreak,
 }
 
 impl TableRowBreakProposal {
     pub fn preview(editor: &Jueony, version: DocumentVersion, target: CellParagraph) -> Result<Self, ReplayError> {
-        Ok(Self { owner: editor.host_identity(), version, change: TableRowBreakChange::capture(editor, version, target)? })
+        Self::preview_mode(editor, version, target, crate::TablePageBreak::Row)
+    }
+
+    pub fn preview_cell_break(editor: &Jueony, version: DocumentVersion, target: CellParagraph) -> Result<Self, ReplayError> {
+        Self::preview_mode(editor, version, target, crate::TablePageBreak::Cell)
+    }
+
+    fn preview_mode(
+        editor: &Jueony, version: DocumentVersion, target: CellParagraph, mode: crate::TablePageBreak,
+    ) -> Result<Self, ReplayError> {
+        Ok(Self { owner: editor.host_identity(), version, change: TableRowBreakChange::capture(editor, version, target, mode)?, mode })
     }
 
     pub fn review(&self) -> (crate::TablePageBreak, crate::TablePageBreak) {
-        let before = if self.change.before == 0 { crate::TablePageBreak::None } else { crate::TablePageBreak::Cell };
-        (before, crate::TablePageBreak::Row)
+        let before = match self.change.before {
+            0 => crate::TablePageBreak::None,
+            1 => crate::TablePageBreak::Cell,
+            _ => crate::TablePageBreak::Row,
+        };
+        (before, self.mode)
     }
 
     pub fn approve(self) -> ApprovedTableRowBreak {
@@ -292,17 +319,27 @@ pub struct ApprovedTableRowBreak(TableRowBreakProposal);
 impl ApprovedTableRowBreak {
     pub fn apply(self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, ReplayError> {
         check_approval(&self.0.owner, self.0.version, editor, version)?;
-        self.0.change.apply(editor, version)
+        #[cfg(windows)]
+        crate::macro_recipe::check_bound_source(editor, version).map_err(ReplayError::Recipe)?;
+        self.0.change.apply(editor, version, self.0.mode)
     }
 
     pub fn record<E>(
         self, editor: &mut Jueony, version: DocumentVersion, publish: impl FnOnce(&DocumentMacro) -> Result<(), E>,
     ) -> Result<Result<DocumentVersion, E>, ReplayError> {
         check_approval(&self.0.owner, self.0.version, editor, version)?;
+        #[cfg(windows)]
+        crate::macro_recipe::check_bound_source(editor, version).map_err(ReplayError::Recipe)?;
         let change = self.0.change;
-        change.check(editor, version)?;
-        let (table, settings) = (change.target.table, change.settings());
-        let recipe = DocumentMacro { variables: BTreeMap::new(), commands: vec![Command::SetTableRowBreak(change)] };
+        let mode = self.0.mode;
+        change.check(editor, version, mode)?;
+        let (table, settings) = (change.target.table, change.settings_for(mode));
+        let command = match mode {
+            crate::TablePageBreak::Row => Command::SetTableRowBreak(change),
+            crate::TablePageBreak::Cell => Command::SetTableCellBreak(change),
+            crate::TablePageBreak::None => return Err(ReplayError::ChangedTableRowBreak),
+        };
+        let recipe = DocumentMacro { variables: BTreeMap::new(), commands: vec![command] };
         editor.set_table_row_break_with_recording(version, table, settings, || publish(&recipe))
             .map_err(document_error).map_err(ReplayError::Recipe)
     }
@@ -1122,13 +1159,15 @@ impl DocumentMacro {
     pub fn preview_recorded_table_row_break(
         &self, editor: &Jueony, v: DocumentVersion, target: CellParagraph,
     ) -> Result<TableRowBreakProposal, ReplayError> {
-        let [Command::SetTableRowBreak(change)] = self.commands.as_slice() else {
-            return Err(ReplayError::ChangedTableRowBreak);
+        let (change, mode) = match self.commands.as_slice() {
+            [Command::SetTableRowBreak(change)] => (change, crate::TablePageBreak::Row),
+            [Command::SetTableCellBreak(change)] => (change, crate::TablePageBreak::Cell),
+            _ => return Err(ReplayError::ChangedTableRowBreak),
         };
         if !self.variables.is_empty() || target != change.target {
             return Err(ReplayError::ChangedTableRowBreak);
         }
-        let proposal = TableRowBreakProposal::preview(editor, v, target)?;
+        let proposal = TableRowBreakProposal::preview_mode(editor, v, target, mode)?;
         if proposal.change != *change {
             return Err(ReplayError::ChangedTableRowBreak);
         }
@@ -1352,6 +1391,7 @@ impl DocumentMacro {
             Command::SetSectionBackground(_) => 5,
             Command::SetMasterPosition(_) => 8,
             Command::SetTableRowBreak(_) => 9,
+            Command::SetTableCellBreak(_) => 34,
             Command::EnableTableHeadingRepeat(_) => 12,
             Command::DisableTableHeadingRepeat(_) => 33,
             Command::ResizeInlinePng(_) => 10,
@@ -1466,7 +1506,9 @@ impl DocumentMacro {
                 Command::SetSectionTabs(change) => self.commands.len() == 1 && self.variables.is_empty() && change.valid(),
                 Command::SetSectionBackground(change) => change.before != change.after,
                 Command::SetMasterPosition(change) => change.valid_offsets(),
-                Command::SetTableRowBreak(change) => self.variables.is_empty() && change.valid(),
+                Command::SetTableRowBreak(change) => self.variables.is_empty() && change.valid_for(crate::TablePageBreak::Row),
+                Command::SetTableCellBreak(change) => self.commands.len() == 1 && self.variables.is_empty()
+                    && change.valid_for(crate::TablePageBreak::Cell),
                 Command::EnableTableHeadingRepeat(change) => self.variables.is_empty() && change.valid_heading_repeat(true),
                 Command::DisableTableHeadingRepeat(change) => self.variables.is_empty() && change.valid_heading_repeat(false),
                 Command::ResizeInlinePng(change) => self.variables.is_empty() && change.valid(),
@@ -1554,7 +1596,8 @@ impl DocumentMacro {
                 Command::SetSectionTabs(_) => return Err(ReplayError::ChangedSectionTabs),
                 Command::SetSectionBackground(change) => change.apply(&mut editor, version)?,
                 Command::SetMasterPosition(change) => change.apply(&mut editor, version)?,
-                Command::SetTableRowBreak(change) => change.apply(&mut editor, version)?,
+                Command::SetTableRowBreak(change) => change.apply(&mut editor, version, crate::TablePageBreak::Row)?,
+                Command::SetTableCellBreak(change) => change.apply(&mut editor, version, crate::TablePageBreak::Cell)?,
                 Command::EnableTableHeadingRepeat(change) => change.apply_heading_repeat(&mut editor, version, true)?,
                 Command::DisableTableHeadingRepeat(change) => change.apply_heading_repeat(&mut editor, version, false)?,
                 Command::ResizeInlinePng(change) => change.apply(&mut editor, version)?,

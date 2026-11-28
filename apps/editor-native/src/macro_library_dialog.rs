@@ -65,6 +65,7 @@ const RECORD_MASTER_POSITION: u16 = 637;
 const RUN_MASTER_POSITION: u16 = 638;
 const RECORD_TABLE_ROW_BREAK: u16 = 639;
 const RUN_TABLE_ROW_BREAK: u16 = 640;
+const RECORD_TABLE_CELL_BREAK: u16 = 678;
 const RECORD_PNG_RESIZE: u16 = 641;
 const RUN_PNG_RESIZE: u16 = 642;
 const RECORD_PARAGRAPH_STYLE: u16 = 643;
@@ -130,6 +131,7 @@ pub(crate) enum MacroLibraryAction {
     RecordMasterPosition(usize),
     RunMasterPosition(usize),
     RecordTableRowBreak(usize),
+    RecordTableCellBreak(usize),
     RunTableRowBreak(usize),
     RecordRectangleAxis(usize),
     RunRectangleAxis(usize),
@@ -293,6 +295,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         (IMPORT_MANUAL, 0) => close_with(window, state, MacroLibraryAction::ImportManual),
         (IMPORT_FINAL_TWO_LINE, 0) => close_with(window, state, MacroLibraryAction::ImportFinalTwoLine),
         (IMPORT_DEFINITION, 0) => close_with(window, state, MacroLibraryAction::ImportDefinition),
+        (RECORD_TABLE_CELL_BREAK, 0) => choose_displayed(window, state, id),
         (NESTED_BOTTOM_CAPTION_END | NESTED_CAPTION_END | RECORD_MASTER_LINE | RUN_MASTER_LINE | RUN_MASTER_LINE_INSTITUTION | RECORD_FIXED_COLUMNS | RUN_FIXED_COLUMNS | RECORD_SECTION_LINE_NUMBERS | RUN_SECTION_LINE_NUMBERS | RECORD_SECTION_TABS | RUN_SECTION_TABS | CELL_BOLD_RECORDING | CELL_CENTER_RECORDING | CELL_LEFT_RECORDING | CELL_RIGHT_RECORDING | RECORD_BODY_LINE | REQUEST_MANUAL_MODEL | REQUEST_MANUAL_MODEL_COLUMNS_REMAP | REQUEST_MANUAL_MODEL_SAVE | EXPORT_MANUAL | EXPORT_FINAL_TWO_LINE | RUN_FINAL_TWO_LINE | RUN | RUN_CELL | RECORD_SECTION | RUN_SECTION | COPY_FORM | RECORD_BODY | RUN_BODY | RECORD_BACKGROUND | RUN_BACKGROUND | SAVE_BLANK_TABLE | RUN_BLANK_TABLE | RUN_RECORDED_CELL | RECORD_CENTER | RUN_CENTER | RECORD_MASTER_POSITION | RUN_MASTER_POSITION | RECORD_TABLE_ROW_BREAK | RUN_TABLE_ROW_BREAK | RECORD_RECTANGLE_AXIS | RUN_RECTANGLE_AXIS | RECORD_PNG_RESIZE | RUN_PNG_RESIZE | RECORD_PARAGRAPH_STYLE | RUN_PARAGRAPH_STYLE | RECORD_HEADING_REPEAT | RUN_HEADING_REPEAT | RECORD_SIMPLE_ROW | RUN_SIMPLE_ROW | RECORD_LEFT_COLUMN | RECORD_SIMPLE_COLUMN | RUN_SIMPLE_COLUMN | RECORD_EMPTY_COLUMN_DELETE | RUN_EMPTY_COLUMN_DELETE | RECORD_EMPTY_ROW_DELETE | RUN_EMPTY_ROW_DELETE | RENAME | DELETE | DELETE_RECORDING, 0) => choose_displayed(window, state, id),
         _ => return 0,
     };
@@ -380,6 +383,8 @@ fn refresh_selection(window: HWND, state: &Catalog<'_>) -> Result<(), MacroLibra
         let _ = unsafe { EnableWindow(button, definition.is_some()) };
     }
     let has_evidence = recording.is_some_and(|(_, recipe)| recipe.resolved_format.is_some());
+    let cell_break = unsafe { GetDlgItem(Some(window), RECORD_TABLE_CELL_BREAK.into())? };
+    let _ = unsafe { EnableWindow(cell_break, definition.is_some()) };
     for id in [RUN_FINAL_TWO_LINE, EXPORT_FINAL_TWO_LINE] {
         let button = unsafe { GetDlgItem(Some(window), id.into())? };
         let _ = unsafe { EnableWindow(button, has_evidence) };
@@ -442,6 +447,7 @@ fn choose_displayed(window: HWND, state: &Catalog<'_>, command: u16) -> Result<(
         RECORD_MASTER_POSITION => MacroLibraryAction::RecordMasterPosition(index),
         RUN_MASTER_POSITION => MacroLibraryAction::RunMasterPosition(index),
         RECORD_TABLE_ROW_BREAK => MacroLibraryAction::RecordTableRowBreak(index),
+        RECORD_TABLE_CELL_BREAK => MacroLibraryAction::RecordTableCellBreak(index),
         RUN_TABLE_ROW_BREAK => MacroLibraryAction::RunTableRowBreak(index),
         RECORD_RECTANGLE_AXIS => MacroLibraryAction::RecordRectangleAxis(index),
         RUN_RECTANGLE_AXIS => MacroLibraryAction::RunRectangleAxis(index),
@@ -565,8 +571,9 @@ fn native_template() -> Vec<u32> {
         (RUN_CENTER, BUTTON, [145, 394, 124, 18], TAB, "문단 정렬 기록 실행"),
         (RECORD_MASTER_POSITION, BUTTON, [12, 417, 124, 18], TAB, "바탕쪽 위치 기록"),
         (RUN_MASTER_POSITION, BUTTON, [145, 417, 124, 18], TAB, "바탕쪽 위치 기록 실행"),
-        (RECORD_TABLE_ROW_BREAK, BUTTON, [12, 440, 124, 18], TAB, "표 행 나눔 기록"),
-        (RUN_TABLE_ROW_BREAK, BUTTON, [145, 440, 124, 18], TAB, "표 행 나눔 기록 실행"),
+        (RECORD_TABLE_ROW_BREAK, BUTTON, [12, 440, 60, 18], TAB, "행 나눔 기록"),
+        (RECORD_TABLE_CELL_BREAK, BUTTON, [75, 440, 61, 18], TAB, "셀 나눔 기록"),
+        (RUN_TABLE_ROW_BREAK, BUTTON, [145, 440, 124, 18], TAB, "표 쪽 나눔 기록 실행"),
         (RECORD_PNG_RESIZE, BUTTON, [12, 463, 124, 18], TAB, "PNG 크기 기록"),
         (RUN_PNG_RESIZE, BUTTON, [145, 463, 124, 18], TAB, "PNG 크기 기록 실행"),
         (RECORD_PARAGRAPH_STYLE, BUTTON, [12, 486, 124, 18], TAB, "본문 스타일 기록"),

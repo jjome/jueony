@@ -147,7 +147,7 @@ impl StoredPictureSelection {
     }
 }
 
-/// Exactly one direct equation and one embedded inline PNG on a single page.
+/// A selected direct equation and embedded inline PNG on the same page.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct StoredMixedObjectSelection {
@@ -165,6 +165,19 @@ impl StoredMixedObjectSelection {
         equation_first: bool, generation: ViewSourceGeneration,
     ) -> Option<Self> {
         if equation == picture { return None; }
+        let narrow = |owner: crate::BodyObjectAddress| Some(BodyPictureAddress {
+            section: owner.anchor.section.try_into().ok()?,
+            paragraph: owner.anchor.index.try_into().ok()?,
+            control: owner.control.try_into().ok()?,
+        });
+        if let [first, last] = page.pictures.as_slice() {
+            let paired = StoredDirectObjectTriple::capture(fingerprint, editor, version, page, equation,
+                [narrow(first.owner?)?, narrow(last.owner?)?], 2, generation)?;
+            let owner = narrow(picture)?;
+            let (picture, picture_bounds) = paired.pictures.order.into_iter().zip(paired.picture_bounds)
+                .find(|(candidate, _)| candidate.owner == owner)?;
+            return Some(Self { equation: paired.equation, picture, generation, picture_bounds, equation_first });
+        }
         let [image] = page.pictures.as_slice() else { return None; };
         if !image.inline || image.owner != Some(picture) { return None; }
         let bounds = image.bounds;
@@ -177,11 +190,7 @@ impl StoredMixedObjectSelection {
             return None;
         }
         let equation = StoredEquationSelection::capture(fingerprint, page, equation)?;
-        let picture = StoredPictureSelection::capture(fingerprint, editor, version, BodyPictureAddress {
-            section: picture.anchor.section.try_into().ok()?,
-            paragraph: picture.anchor.index.try_into().ok()?,
-            control: picture.control.try_into().ok()?,
-        }).ok()?;
+        let picture = StoredPictureSelection::capture(fingerprint, editor, version, narrow(picture)?).ok()?;
         Some(Self { equation, picture, equation_first, generation,
             picture_bounds: [bounds.x.to_bits(), bounds.y.to_bits(), bounds.width.to_bits(), bounds.height.to_bits()],
         })

@@ -4961,13 +4961,14 @@ impl Preview {
     }
 
     pub(crate) fn preview_table_row_break_macro(
-        &self, version: DocumentVersion, cell: CellParagraph, recording: Option<&DocumentMacro>,
+        &self, version: DocumentVersion, cell: CellParagraph, recording: Option<&DocumentMacro>, cell_break: bool,
     ) -> Result<jueony_editor_native::macro_replay::TableRowBreakProposal, ReplayError> {
         if self.current_table_row_break_macro()? != (version, cell) {
             return Err(ReplayError::ChangedTableRowBreak);
         }
         match recording {
             Some(recording) => recording.preview_recorded_table_row_break(&self.editor, version, cell),
+            None if cell_break => jueony_editor_native::macro_replay::TableRowBreakProposal::preview_cell_break(&self.editor, version, cell),
             None => jueony_editor_native::macro_replay::TableRowBreakProposal::preview(&self.editor, version, cell),
         }
     }

@@ -15,7 +15,6 @@ pub(super) struct DirectObjectTriple {
     scope: TripleScope,
     paint: DirectObjectPaint,
     order: [MixedObjectOwner; 3],
-    complete: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -49,8 +48,12 @@ fn mixed_object_bounds(page: &DocumentPage, owner: MixedObjectOwner) -> Option<P
                 .then_some(equation.bounds)
         }
         MixedObjectOwner::InlinePicture(owner) => {
-            let [picture] = page.pictures.as_slice() else { return None; };
-            (picture.inline && picture.owner == Some(owner)).then_some(picture.bounds)
+            if let [picture] = page.pictures.as_slice() {
+                return (picture.inline && picture.owner == Some(owner)).then_some(picture.bounds);
+            }
+            direct_object_frame(page)?.into_iter().find(|(candidate, _)| {
+                *candidate == MixedObjectOwner::InlinePicture(owner)
+            }).map(|(_, bounds)| bounds)
         }
     }
 }
@@ -151,20 +154,18 @@ impl Preview {
             x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height
         })?.0;
         let drag = TextDrag { version: self.version, anchor: PointerPosition::Picture };
-        let previous = self.direct_object_triple.get();
-        let (order, complete) = if let Some(previous) = previous {
+        if let Some(previous) = self.direct_object_triple.get() {
             if previous.version != self.version || previous.page != index || previous.paint != paint { return None; }
-            (previous.order, true)
-        } else if paint.is_two_equations() {
-            // The second click belongs to the existing view pair. Promote it
-            // only when the third, distinct owner is explicitly clicked.
-            let [first, last] = self.mixed_object_owners()?;
+            return (previous.scope == verify_scope(self)?).then_some(drag);
+        }
+        // A view pair becomes a triple only when a third distinct owner is clicked.
+        let order = if let Some([first, last]) = self.mixed_object_owners() {
             if first == last || hit == first || hit == last
                 || ![first, last].into_iter().all(|owner| objects.iter().any(|entry| entry.0 == owner))
             {
                 return None;
             }
-            ([first, last, hit], true)
+            [first, last, hit]
         } else if let Some([first, last]) = self.picture_pair_owners() {
             // Keep the existing persistent v9 pair until the equation is explicitly added.
             if !matches!(hit, MixedObjectOwner::Equation(_))
@@ -174,37 +175,22 @@ impl Preview {
             {
                 return None;
             }
-            ([MixedObjectOwner::InlinePicture(first), MixedObjectOwner::InlinePicture(last), hit], true)
+            [MixedObjectOwner::InlinePicture(first), MixedObjectOwner::InlinePicture(last), hit]
         } else {
-            let prior = self.selected_equation().map(|item| MixedObjectOwner::Equation(item.owner))
-                .or_else(|| {
-                    self.picture_selection_bounds()?;
-                    Some(MixedObjectOwner::InlinePicture(self.picture_focus?.2))
-                })?;
-            if prior == hit || !objects.iter().any(|(owner, _)| *owner == prior)
-                || matches!((prior, hit), (MixedObjectOwner::InlinePicture(_), MixedObjectOwner::InlinePicture(_)))
-            {
-                return None;
-            }
-            let remaining = objects.into_iter().find(|(owner, _)| *owner != hit && *owner != prior)?.0;
-            ([prior, hit, remaining], false)
+            return None;
         };
         let scope = verify_scope(self)?;
-        if let Some(previous) = previous {
-            if previous.scope != scope { return None; }
-            if previous.complete || hit != previous.order[2] { return Some(drag); }
-        }
         if paint.is_two_equations() {
             self.mixed_object_focus.set(None);
         } else {
             let caret = TextPosition { paragraph: hit.address().anchor, byte: 0 };
             self.set_pointer_selection(caret, caret)?;
         }
-        self.direct_object_triple.set(Some(DirectObjectTriple { version: self.version, page: index, scope, paint, order, complete }));
-        self.show_notice(match (complete, paint.is_two_equations()) {
-            (true, true) => "수식 두 개와 그림을 선택했습니다.",
-            (true, false) => "그림 두 개와 수식을 선택했습니다.",
-            _ => "두 개체를 선택했습니다.",
+        self.direct_object_triple.set(Some(DirectObjectTriple { version: self.version, page: index, scope, paint, order }));
+        self.show_notice(if paint.is_two_equations() {
+            "수식 두 개와 그림을 선택했습니다."
+        } else {
+            "그림 두 개와 수식을 선택했습니다."
         });
         Some(drag)
     }
@@ -237,7 +223,7 @@ impl Preview {
         let selection = self.direct_object_triple.get()?;
         let frame = self.direct_object_highlight(scope)?;
         let page = self.page()?;
-        if !selection.complete || direct_object_paint(page)? != frame.paint
+        if direct_object_paint(page)? != frame.paint
             || !self.direct_object_frame_was_painted(frame.paint)
         {
             return None;
@@ -313,7 +299,7 @@ impl Preview {
         let Some(page) = self.page().filter(|page| page.index == pending.page) else { return false; };
         if direct_object_frame(page).is_none() || !self.direct_object_frame_was_painted(pending.paint) { return false; }
         self.direct_object_triple.set(Some(DirectObjectTriple {
-            version: pending.version, page: pending.page, scope, paint: pending.paint, order: pending.order, complete: true,
+            version: pending.version, page: pending.page, scope, paint: pending.paint, order: pending.order,
         }));
         true
     }
@@ -327,14 +313,13 @@ impl Preview {
         let [first, second, third] = selection.order;
         Some(DirectObjectHighlight {
             paint: selection.paint,
-            bounds: [bounds(first)?, bounds(second)?, bounds(third)?], complete: selection.complete,
+            bounds: [bounds(first)?, bounds(second)?, bounds(third)?],
         })
     }
 
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     pub(crate) fn selected_direct_object_triple(&self) -> Option<[MixedObjectOwner; 3]> {
-        let selection = self.direct_object_triple.get()?;
-        selection.complete.then_some(selection.order)
+        self.direct_object_triple.get().map(|selection| selection.order)
     }
 
     pub(crate) fn begin_mixed_object_drag(&mut self, x: f64, y: f64) -> Option<TextDrag> {
@@ -367,8 +352,7 @@ impl Preview {
         let notice = match (a, b) {
             (MixedObjectOwner::Equation(equation), MixedObjectOwner::InlinePicture(picture))
             | (MixedObjectOwner::InlinePicture(picture), MixedObjectOwner::Equation(equation))
-                if equation != picture && self.has_painted_equation(equation)
-                    && self.has_painted_inline_pictures(&[picture]) => "수식과 그림을 선택했습니다.",
+                if equation != picture && self.mixed_owners_were_painted(order) => "수식과 그림을 선택했습니다.",
             (MixedObjectOwner::Equation(first), MixedObjectOwner::Equation(second))
                 if self.has_painted_equation_pair([first, second]) => "수식 두 개를 선택했습니다.",
             _ => return None,
@@ -419,6 +403,12 @@ impl Preview {
     fn mixed_owners_were_painted(&self, owners: [MixedObjectOwner; 2]) -> bool {
         if let [MixedObjectOwner::Equation(first), MixedObjectOwner::Equation(second)] = owners {
             return self.has_painted_equation_pair([first, second]);
+        }
+        if let Some(page) = self.page() && page.pictures.len() == 2 {
+            return direct_object_frame(page).is_some_and(|frame| {
+                owners.into_iter().all(|owner| frame.iter().any(|(present, _)| *present == owner))
+            })
+                && direct_object_paint(page).is_some_and(|paint| self.direct_object_frame_was_painted(paint));
         }
         owners.into_iter().all(|owner| match owner {
             MixedObjectOwner::Equation(owner) => self.has_painted_equation(owner),

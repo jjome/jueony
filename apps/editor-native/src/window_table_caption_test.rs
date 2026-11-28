@@ -1159,12 +1159,11 @@ fn n015_three_direct_owners_have_ordered_hits_with_one_frame_in_both_formats() {
                     let preview = state.preview.borrow();
                     if order[2] == 1 {
                         assert_eq!(preview.picture_pair_highlights(), Some([bounds[order[0]], bounds[order[1]]]));
-                        assert!(!preview.direct_object_triple_active());
                     } else {
-                        let selection = preview.direct_object_highlight(checked_scope).unwrap();
-                        assert!(!selection.complete);
-                        assert_eq!(selection.bounds[..2], [bounds[order[0]], bounds[order[1]]]);
+                        assert_eq!(preview.mixed_object_owners(), Some([expected[order[0]], expected[order[1]]]));
+                        assert_eq!(preview.mixed_object_highlights(), Some([bounds[order[0]], bounds[order[1]]]));
                     }
+                    assert!(!preview.direct_object_triple_active());
                     assert!(preview.selected_direct_object_triple().is_none());
                 }
                 extend_click(points[order[1]]);
@@ -1175,7 +1174,6 @@ fn n015_three_direct_owners_have_ordered_hits_with_one_frame_in_both_formats() {
                     let preview = state.preview.borrow();
                     assert_eq!(preview.selected_direct_object_triple(), Some(order.map(|index| expected[index])));
                     let selection = preview.direct_object_highlight(checked_scope).unwrap();
-                    assert!(selection.complete);
                     assert_eq!(selection.bounds, order.map(|index| bounds[index]));
                     assert!(preview.has_ordered_object_selection());
                     assert!(preview.picture_pair_owners().is_none() && preview.mixed_object_owners().is_none());
@@ -1228,7 +1226,7 @@ fn n015_three_direct_owners_have_ordered_hits_with_one_frame_in_both_formats() {
             window.draw_initial_frame().unwrap();
             extend_click(points[1]);
             window.draw_initial_frame().unwrap();
-            assert!(state.preview.borrow().direct_object_triple_active());
+            assert_eq!(state.preview.borrow().mixed_object_owners(), Some([expected[0], expected[1]]));
             let held = scratch.path().join(format!("held.{ext}"));
             std::fs::rename(&path, &held).unwrap();
             std::fs::write(&path, &bytes).unwrap();
@@ -1542,6 +1540,7 @@ const DIRECT_TRIPLE_WRITER: &str = "window::window_tabs_test::window_table_capti
 const DIRECT_TRIPLE_PROBE: &str = "window::window_tabs_test::window_table_caption_test::n015_direct_triple_restart_probe";
 const DIRECT_TRIPLE_ORDER: &str = "JUEONY_N015_DIRECT_TRIPLE_ORDER";
 const DIRECT_TRIPLE_EQUATIONS: &str = "JUEONY_N015_DIRECT_TRIPLE_EQUATIONS";
+const DIRECT_TRIPLE_STOP_AT_MIXED_PAIR: &str = "JUEONY_N015_DIRECT_TRIPLE_STOP_AT_MIXED_PAIR";
 
 fn direct_triple_has_two_equations() -> bool {
     std::env::var(DIRECT_TRIPLE_EQUATIONS).is_ok_and(|value| value == "1")
@@ -1557,11 +1556,23 @@ fn n015_equation_picture_triple_survives_cold_restart_in_both_formats() {
     exercise_direct_triple_restart("1");
 }
 
+#[test]
+fn n015_each_mixed_pair_restarts_and_promotes_with_either_png_in_both_formats() {
+    // The other two permutations start with a pair of PNGs and keep their v9 route.
+    run_direct_object_restart_cases("0", "1", [("0", "0"), ("2", "0"), ("3", "0"), ("4", "0")]);
+}
+
 fn exercise_direct_triple_restart(two_equations: &str) {
     let mut cases = vec![("0", "0"), ("1", "0"), ("2", "0"), ("1", "1")];
     if two_equations == "1" {
         cases.extend([("3", "0"), ("4", "0"), ("5", "0")]);
     }
+    run_direct_object_restart_cases(two_equations, "0", cases);
+}
+
+fn run_direct_object_restart_cases<'a>(
+    two_equations: &str, stop_at_pair: &str, cases: impl IntoIterator<Item = (&'a str, &'a str)>,
+) {
     for (order, replace) in cases {
         let root = tempfile::Builder::new().prefix(EQUATION_RESTART_PREFIX).tempdir().unwrap();
         for ext in ["hwp", "hwpx"] {
@@ -1569,17 +1580,23 @@ fn exercise_direct_triple_restart(two_equations: &str) {
                 .args(["--exact", DIRECT_TRIPLE_WRITER, "--nocapture"])
                 .env(EQUATION_RESTART_ROOT, root.path()).env(EQUATION_RESTART_FORMAT, ext)
                 .env(DIRECT_TRIPLE_ORDER, order).env(DIRECT_TRIPLE_EQUATIONS, two_equations)
+                .env(DIRECT_TRIPLE_STOP_AT_MIXED_PAIR, stop_at_pair)
                 .env(DESKTOP_TEST_CHILD, "1").spawn().unwrap();
             interrupt_after_view_publication(writer, &root.path().join(ext).join("ready"), "direct triple view");
         }
         let result = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", DIRECT_TRIPLE_PROBE, "--nocapture"])
             .env(EQUATION_RESTART_ROOT, root.path()).env(DIRECT_TRIPLE_ORDER, order)
+            .env(DIRECT_TRIPLE_STOP_AT_MIXED_PAIR, stop_at_pair)
             .env(DIRECT_TRIPLE_EQUATIONS, two_equations).env(MIXED_REPLACE_DURING_PAINT, replace).output().unwrap();
         let stdout = String::from_utf8_lossy(&result.stdout);
         let stderr = String::from_utf8_lossy(&result.stderr);
         assert!(result.status.success() && stdout.contains("1 passed"), "{stdout} {stderr}");
     }
+}
+
+fn direct_triple_stops_at_mixed_pair() -> bool {
+    std::env::var(DIRECT_TRIPLE_STOP_AT_MIXED_PAIR).is_ok_and(|value| value == "1")
 }
 
 fn direct_triple_restart_order(window: &Window) -> ([crate::preview::MixedObjectOwner; 3], [LPARAM; 3]) {
@@ -1659,7 +1676,7 @@ fn n015_direct_triple_restart_writer() {
         };
         let source_stamp = state.preview.borrow().verified_view_source().unwrap();
         extend(points[1]);
-        if two_equations {
+        if two_equations || direct_triple_stops_at_mixed_pair() {
             use crate::preview::MixedObjectOwner::Equation;
             let pair = [order[0], order[1]];
             assert_eq!(state.preview.borrow().mixed_object_owners(), Some(pair));
@@ -1671,6 +1688,10 @@ fn n015_direct_triple_restart_writer() {
             assert_eq!(saved.equation_pair().is_some(), equation_pair);
             assert_eq!(saved.mixed_object_selection().is_some(), !equation_pair);
             assert!(saved.direct_object_view().is_none());
+        }
+        if direct_triple_stops_at_mixed_pair() {
+            assert_eq!(std::fs::read(&source).unwrap(), bytes);
+            hold_published_direct_object_view(&folder);
         }
         let before_third = two_equations.then(caret);
         extend(points[2]);
@@ -1700,9 +1721,13 @@ fn n015_direct_triple_restart_writer() {
             _ => panic!("saved the wrong direct-object layout"),
         }
         assert_eq!(std::fs::read(source).unwrap(), bytes);
-        std::fs::write(folder.join("ready"), std::process::id().to_le_bytes()).unwrap();
-        loop { std::thread::park(); }
+        hold_published_direct_object_view(&folder);
     });
+}
+
+fn hold_published_direct_object_view(folder: &std::path::Path) -> ! {
+    std::fs::write(folder.join("ready"), std::process::id().to_le_bytes()).unwrap();
+    loop { std::thread::park(); }
 }
 
 #[test]
@@ -1735,8 +1760,38 @@ fn n015_direct_triple_restart_probe() {
                 })));
             }
             state.open_document_path(hwnd, source.clone());
+            if direct_triple_stops_at_mixed_pair() {
+                unsafe { let _ = SetActiveWindow(hwnd); let _ = SetFocus(Some(hwnd)); }
+                assert_eq!(unsafe { GetFocus() }, hwnd);
+            }
             window.draw_initial_frame().unwrap();
-            if replace {
+            if direct_triple_stops_at_mixed_pair() {
+                let (order, points) = direct_triple_restart_order(&window);
+                let pair = [order[0], order[1]];
+                let version = state.preview.borrow().document_version();
+                let source_stamp = state.preview.borrow().verified_view_source().unwrap();
+                let store = ViewPreferencesStore::open_document(&profile.ensure().unwrap(), workspace, &source_stamp.path).unwrap();
+                let saved = store.load().unwrap();
+                assert!(saved.mixed_object_selection().is_some() && saved.direct_object_view().is_none());
+                assert_eq!(state.preview.borrow().mixed_object_owners(), Some(pair));
+                assert!(!state.preview.borrow().direct_object_triple_active());
+                let extend = |point| unsafe {
+                    SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(MK_CONTROL | MK_SHIFT | MK_LBUTTON)), Some(point));
+                    SendMessageW(hwnd, WM_LBUTTONUP, Some(WPARAM(MK_CONTROL | MK_SHIFT)), Some(point));
+                };
+                extend(points[1]);
+                assert_eq!(state.preview.borrow().mixed_object_owners(), Some(pair));
+                assert!(!state.preview.borrow().direct_object_triple_active());
+                extend(points[2]);
+                window.draw_initial_frame().unwrap();
+                assert_eq!(state.preview.borrow().selected_direct_object_triple(), Some(order));
+                assert!(state.preview.borrow().mixed_object_owners().is_none());
+                state.persist_document_view();
+                let promoted = store.load().unwrap();
+                assert!(promoted.direct_object_triple().is_some() && promoted.mixed_object_selection().is_none());
+                assert_eq!(state.preview.borrow().document_version(), version);
+                assert_eq!(std::fs::read(&source).unwrap(), bytes);
+            } else if replace {
                 assert_eq!(std::fs::read(displaced).unwrap(), bytes);
                 assert!(!state.preview.borrow().direct_object_triple_active());
                 assert!(!state.preview.borrow().pending_direct_object_triple());

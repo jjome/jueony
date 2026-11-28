@@ -108,6 +108,7 @@ pub struct DocumentComparison {
     paragraph_border_changes: Vec<ParagraphColorChange>,
     paragraph_tab_changes: Vec<ParagraphTabsChange>,
     paragraph_spacing_after_changes: Vec<ParagraphSpacingAfterChange>,
+    paragraph_margin_changes: Vec<ParagraphMarginChange>,
     first_page_setup_change: Option<FirstPageSetupChange>,
     section_column_changes: Vec<SectionColumnsChange>,
     table: Option<FlatTableComparison>,
@@ -186,6 +187,22 @@ pub struct ParagraphSpacingAfterChange {
     pub after_address: Paragraph,
     pub before: i32,
     pub after: i32,
+}
+
+/// Horizontal paragraph distances in 200 units per point.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ParagraphMargins {
+    pub left: i32,
+    pub right: i32,
+    pub first_line_indent: i32,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ParagraphMarginChange {
+    pub before_address: Paragraph,
+    pub after_address: Paragraph,
+    pub before: ParagraphMargins,
+    pub after: ParagraphMargins,
 }
 
 /// Zero-based indices into the report. A paragraph offset is relative to the
@@ -308,6 +325,11 @@ impl DocumentComparison {
     /// the matched text must be unique on both sides.
     pub fn paragraph_spacing_after_changes(&self) -> &[ParagraphSpacingAfterChange] {
         &self.paragraph_spacing_after_changes
+    }
+
+    /// Left and right margins and first-line indent at matched body paragraphs.
+    pub fn paragraph_margin_changes(&self) -> &[ParagraphMarginChange] {
+        &self.paragraph_margin_changes
     }
 
     pub fn paragraph_tab_changes(&self) -> &[ParagraphTabsChange] {
@@ -462,7 +484,8 @@ fn compare_with_text_budget(
     let before = Snapshot::capture(before_editor, before_owner, before, ComparisonSide::Before, text_budget)?;
     let after = Snapshot::capture(after_editor, after_owner, after, ComparisonSide::After, text_budget)?;
     let hunks = compare_paragraphs(&before.paragraphs, &after.paragraphs)?;
-    let paragraph_spacing_after_changes = compare_paragraph_spacing_after(before_editor, &before, after_editor, &after, &hunks);
+    let (paragraph_spacing_after_changes, paragraph_margin_changes) =
+        compare_paragraph_geometry(before_editor, &before, after_editor, &after, &hunks);
     let paragraph_alignment_changes = compare_paragraph_alignment(before_editor, &before, after_editor, &after, &hunks);
     let paragraph_weight_changes = compare_paragraph_weight(before_editor, &before, after_editor, &after, &hunks);
     let (paragraph_background_changes, paragraph_border_changes, paragraph_tab_changes) =
@@ -476,7 +499,7 @@ fn compare_with_text_budget(
     };
     Ok(DocumentComparison {
         before, after, hunks, paragraph_alignment_changes, paragraph_weight_changes, paragraph_background_changes,
-        paragraph_border_changes, paragraph_tab_changes, paragraph_spacing_after_changes, first_page_setup_change,
+        paragraph_border_changes, paragraph_tab_changes, paragraph_spacing_after_changes, paragraph_margin_changes, first_page_setup_change,
         section_column_changes, table,
     })
 }
@@ -674,13 +697,17 @@ fn compare_paragraph_decoration(
     (backgrounds, borders, tabs)
 }
 
-fn compare_paragraph_spacing_after(
+fn compare_paragraph_geometry(
     before_editor: &Jueony, before: &Snapshot, after_editor: &Jueony, after: &Snapshot,
     hunks: &[ParagraphChange],
-) -> Vec<ParagraphSpacingAfterChange> {
+) -> (Vec<ParagraphSpacingAfterChange>, Vec<ParagraphMarginChange>) {
     let same_body_sequence = hunks.iter().all(|hunk| hunk.kind == ParagraphChangeKind::Equal);
     let counts = (!same_body_sequence).then(|| (body_text_counts(&before.paragraphs), body_text_counts(&after.paragraphs)));
-    let mut changes = Vec::new();
+    let mut spacing_after_changes = Vec::new();
+    let mut margin_changes = Vec::new();
+    let margins = |geometry: crate::ParagraphGeometry| ParagraphMargins {
+        left: geometry.margin_left, right: geometry.margin_right, first_line_indent: geometry.indent,
+    };
     for hunk in hunks.iter().filter(|hunk| hunk.kind == ParagraphChangeKind::Equal) {
         for (left, right) in before.paragraphs[hunk.before.clone()].iter().zip(&after.paragraphs[hunk.after.clone()]) {
             if let Some((before_counts, after_counts)) = &counts {
@@ -696,16 +723,22 @@ fn compare_paragraph_spacing_after(
                 after_editor.paragraph_geometry(after.version, right.address),
             ) else { continue };
             if old.spacing_after != new.spacing_after {
-                changes.push(ParagraphSpacingAfterChange {
+                spacing_after_changes.push(ParagraphSpacingAfterChange {
                     before_address: left.address,
                     after_address: right.address,
                     before: old.spacing_after,
                     after: new.spacing_after,
                 });
             }
+            let (old, new) = (margins(old), margins(new));
+            if old != new {
+                margin_changes.push(ParagraphMarginChange {
+                    before_address: left.address, after_address: right.address, before: old, after: new,
+                });
+            }
         }
     }
-    changes
+    (spacing_after_changes, margin_changes)
 }
 
 fn compare_paragraph_alignment(

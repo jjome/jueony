@@ -425,10 +425,24 @@ mod tests {
 
         let mut two_missing = open_document(&target_bytes).unwrap();
         two_missing.inner.core.document_mut().doc_info.font_faces[5].pop().unwrap();
+        let part = "Scripts/g113-two-slots.xml";
+        let auxiliary = br#"<test xmlns="urn:jueony:g113">preserved</test>"#;
+        two_missing.inner.core.document_mut().hwpx_aux_entries.push((part.to_owned(), auxiliary.to_vec()));
         let before_two_missing = capture(&two_missing, DocumentFormat::Hwpx);
-        assert!(matches!(two_missing.inner.transfer_plain_ttf_body_fonts(range(), &donor.inner, ids),
-            Err(EditDocumentError::UnsupportedContent)));
-        assert!(capture(&two_missing, DocumentFormat::Hwpx) == before_two_missing, "two-slot rejection changed the opened target");
+        let checkpoint = two_missing.checkpoint().unwrap();
+        assert!(two_missing.inner.transfer_plain_ttf_body_fonts(range(), &donor.inner, ids).unwrap().changed);
+        let reopened = open_document(&two_missing.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        assert_eq!(reopened.body_font_range_ids(range()).unwrap(), (ids, [false; 7]));
+        assert_eq!(reopened.body_font_ids_at(at(end)).unwrap(), original_refs);
+        let model = reopened.inner.core.document();
+        assert_eq!(model.hwpx_aux_entry(part), Some(auxiliary.as_slice()));
+        let after_faces = font_table_state(&model.doc_info.font_faces);
+        for (slot, (after, before)) in after_faces.iter().zip(&before_two_missing.2).enumerate() {
+            assert_eq!(after.len(), before.len() + usize::from(slot >= 5));
+            assert!(after.starts_with(before));
+        }
+        two_missing.restore_checkpoint(&checkpoint).unwrap();
+        assert!(capture(&two_missing, DocumentFormat::Hwpx) == before_two_missing, "two-slot checkpoint did not restore the target");
 
         let mut collision = open_document(&target_bytes).unwrap();
         collision.inner.core.document_mut().doc_info.font_faces[6].push(::rhwp::model::style::Font {

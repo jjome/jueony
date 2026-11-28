@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 fn native_openai_n010_formula_fill_preserves_the_local_plan() {
     use super::super::super::window_tabs_test::{click_table_cell, shortcut};
     use super::super::window_institution_policy_test::set_institutional_policy_fixture;
-    use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, Paragraph, ReplaceCellText, TextPosition};
-    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_F5, VK_RIGHT};
+    use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, PageLength, Paragraph, ReplaceCellText, TextPosition};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_F5, VK_LEFT, VK_RIGHT, VK_UP};
     use std::{cell::Cell, fs};
     use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextW, SetDlgItemTextW};
 
@@ -73,25 +73,33 @@ fn native_openai_n010_formula_fill_preserves_the_local_plan() {
         }]}).to_string()).unwrap();
         set_institutional_policy_fixture(Some(policy.into_os_string()));
         let select = |rectangle, horizontal| {
-            click_table_cell(&window, 0, 1, false);
+            let (row, column) = if rectangle { (3, 3) } else { (0, 1) };
+            click_table_cell(&window, row, column, false);
             shortcut(state, owner, VK_F5.0, false, false);
-            let directions = if rectangle { &[VK_DOWN, VK_RIGHT][..] }
+            let directions = if rectangle { &[VK_LEFT, VK_UP][..] }
                 else if horizontal { &[VK_RIGHT] } else { &[VK_DOWN] };
             for key in directions {
                 shortcut(state, owner, key.0, false, false);
             }
         };
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
-            for scenario in ["invalid", "overflow", "rectangle", "protected", "readonly", "deny-send", "decline", "forged", "duplicate",
+            for scenario in ["invalid", "overflow", "protected-grid", "protected", "readonly", "deny-send", "decline", "decline-grid", "forged", "duplicate",
                 "late-selection", "late-tab", "late-source", "send-workspace", "result-workspace",
-                "late-workspace", "late-revision", "late-protection", "late-lock", "late-tsf-pending", "apply", "apply-row"]
+                "late-workspace", "late-revision", "late-protection", "late-lock", "late-tsf-pending", "late-grid-selection", "apply", "apply-row", "apply-grid"]
             {
+                let grid = scenario.ends_with("-grid") || scenario == "late-grid-selection";
                 switch(original_workspace);
                 let mut seed = jueony_editor_native::open();
                 let blank = seed.create_document().unwrap();
                 let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
-                let mut version = seed.insert_table(blank, at, 3, 3).unwrap();
-                let table = (0..3).find_map(|index| seed.tables(version, Paragraph { section: 0, index }).ok()?.first().copied()).unwrap();
+                let (mut version, table) = if grid {
+                    let inserted = seed.insert_table_with_width(blank, at, 4, 4, PageLength(41_500)).unwrap();
+                    (inserted.version, inserted.table)
+                } else {
+                    let version = seed.insert_table(blank, at, 3, 3).unwrap();
+                    let table = (0..3).find_map(|index| seed.tables(version, Paragraph { section: 0, index }).ok()?.first().copied()).unwrap();
+                    (version, table)
+                };
                 let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
                 let template = match scenario {
                     "invalid" => "=A4",
@@ -106,24 +114,28 @@ fn native_openai_n010_formula_fill_preserves_the_local_plan() {
                     unsafe { let _ = KillTimer(Some(owner), 149); }
                     TEMPLATE.take();
                 };
-                for (address, replacement) in [(cell(0, 0), "2"), (cell(1, 0), "4"), (cell(0, 1), "before"),
-                    (cell(1, 1), "2"), (cell(1, 2), "4"), (cell(2, 2), "이웃보존")] {
+                let values: &[(u16, u16, &str)] = if grid {
+                    &[(0, 0, "2"), (0, 1, "3"), (1, 0, "5"), (1, 1, "7"), (2, 2, "before"), (3, 1, "이웃보존")]
+                } else {
+                    &[(0, 0, "2"), (1, 0, "4"), (0, 1, "before"), (1, 1, "2"), (1, 2, "4"), (2, 2, "이웃보존")]
+                };
+                for &(row, column, replacement) in values {
                     version = seed.replace_cell_text(ReplaceCellText {
-                        version, range: CellTextRange { paragraph: address, bytes: 0..0 }, replacement,
+                        version, range: CellTextRange { paragraph: cell(row, column), bytes: 0..0 }, replacement,
                     }).unwrap().version;
                 }
-                if scenario == "protected" {
+                if matches!(scenario, "protected" | "protected-grid") {
                     let xml = seed.encode_document(version, DocumentFormat::Hwpx).unwrap();
-                    version = seed.open_document(&protect_last_destination(&xml)).unwrap();
+                    version = seed.open_document(&protect_last_destination(&xml, if grid { "3" } else { "1" })).unwrap();
                 }
                 let bytes = seed.encode_document(version, format).unwrap();
                 let path = root.join(format!("{scenario}.{ext}"));
                 fs::write(&path, &bytes).unwrap();
                 assert!(state.create_document_tab(owner, Some(path.clone())));
-                select(scenario == "rectangle", scenario == "apply-row");
+                select(grid, scenario == "apply-row");
                 let current = || state.preview.borrow().page_with_version().unwrap().0;
                 let before = current();
-                if matches!(scenario, "invalid" | "overflow" | "rectangle" | "protected" | "readonly" | "deny-send" | "send-workspace") {
+                if matches!(scenario, "invalid" | "overflow" | "protected-grid" | "protected" | "readonly" | "deny-send" | "send-workspace") {
                     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
                     listener.set_nonblocking(true).unwrap();
                     OPENAI_WIRE.set(Some(listener.local_addr().unwrap().port()));
@@ -174,13 +186,13 @@ fn native_openai_n010_formula_fill_preserves_the_local_plan() {
                 assert_eq!(payload["tools"][0]["name"], "fill_table_formulas");
                 assert_eq!(payload["tools"][0]["parameters"]["properties"], json!({"slot":{"type":"integer","enum":[0]}}));
                 assert_eq!(payload["tools"][0]["parameters"]["additionalProperties"], false);
-                for local in [template, "before", "이웃보존", "4.00", "6.00"] {
+                for local in [template, "before", "이웃보존", "4.00", "5.00", "6.00", "7.00", "9.00"] {
                     assert!(!payload.to_string().contains(local));
                 }
                 wait_for_worker(state);
                 let worker = state.model_session.test_worker().unwrap().id;
                 if scenario == "result-workspace" { switch(other_workspace); }
-                let apply = matches!(scenario, "apply" | "apply-row");
+                let apply = matches!(scenario, "apply" | "apply-row" | "apply-grid");
                 let approve = apply || scenario.starts_with("late-");
                 REVIEW_ACTION.set(Some((approve, Instant::now() + Duration::from_secs(5))));
                 let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
@@ -191,8 +203,17 @@ fn native_openai_n010_formula_fill_preserves_the_local_plan() {
                 assert_eq!(REVIEW_ACTION.take().is_some(), rejected_reply);
                 if !rejected_reply {
                     let [_, old, new] = OBSERVED.take().unwrap();
-                    assert!(old.contains("1행 2열") && old.contains("before"));
-                    assert!(new.contains(template) && new.contains("4.00") && new.contains("6.00"));
+                    assert!(old.contains("before") && new.contains(template));
+                    if grid {
+                        for (address, formula, value) in [
+                            ("3행 3열", "=A1+A1", "4.00"), ("3행 4열", "=B1+A1", "5.00"),
+                            ("4행 3열", "=A2+A1", "7.00"), ("4행 4열", "=B2+A1", "9.00"),
+                        ] {
+                            assert!(old.contains(address) && new.contains(&format!("{address} · {formula} → {value}")));
+                        }
+                    } else {
+                        assert!(old.contains("1행 2열") && new.contains("4.00") && new.contains("6.00"));
+                    }
                 }
                 let mut msg = MSG::default();
                 let queued = unsafe { PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
@@ -203,8 +224,8 @@ fn native_openai_n010_formula_fill_preserves_the_local_plan() {
                         fs::rename(&path, &displaced).unwrap();
                         fs::copy(displaced, &path).unwrap();
                     }
-                    "late-selection" => {
-                        shortcut(state, owner, VK_DOWN.0, false, false);
+                    "late-selection" | "late-grid-selection" => {
+                        shortcut(state, owner, if grid { VK_RIGHT.0 } else { VK_DOWN.0 }, false, false);
                     }
                     "late-tab" => assert!(state.create_document_tab(owner, None)),
                     "late-workspace" => { switch(other_workspace); }
@@ -248,7 +269,7 @@ fn native_openai_n010_formula_fill_preserves_the_local_plan() {
                 let has = |text: &str| state.preview.borrow().page().unwrap().text.iter().any(|run| run.text == text);
                 if apply {
                     assert_eq!(current().revision, before.revision + 1);
-                    assert!(has("4.00") && has("6.00"));
+                    assert!(has("4.00") && has(if grid { "9.00" } else { "6.00" }));
                     menu(owner, MenuCommand::Undo);
                     assert!(has("before") && !has("4.00"));
                     assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(jueony_editor_native::DocumentError::HistoryUnavailable));
@@ -257,16 +278,19 @@ fn native_openai_n010_formula_fill_preserves_the_local_plan() {
                     state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
                     let mut reopened = jueony_editor_native::open();
                     let version = reopened.open_file(output).unwrap();
-                    let (first, second) = if scenario == "apply-row" {
-                        ((cell(0, 1), "=B2+A1", "4.00"), (cell(0, 2), "=C2+A1", "6.00"))
+                    let expected: &[(CellParagraph, &str, &str)] = if grid {
+                        &[(cell(2, 2), "=A1+A1", "4.00"), (cell(2, 3), "=B1+A1", "5.00"),
+                            (cell(3, 2), "=A2+A1", "7.00"), (cell(3, 3), "=B2+A1", "9.00")]
+                    } else if scenario == "apply-row" {
+                        &[(cell(0, 1), "=B2+A1", "4.00"), (cell(0, 2), "=C2+A1", "6.00")]
                     } else {
-                        ((cell(0, 1), "=A1+A1", "4.00"), (cell(1, 1), "=A2+A1", "6.00"))
+                        &[(cell(0, 1), "=A1+A1", "4.00"), (cell(1, 1), "=A2+A1", "6.00")]
                     };
-                    for (address, expression, value) in [first, second] {
+                    for &(address, expression, value) in expected {
                         assert_eq!(reopened.stored_formula_parts(version, address), Some((expression, "%.2f", value)));
                     }
                     assert_eq!(reopened.cell_paragraph(version, cell(0, 0)), Ok("2"));
-                    assert_eq!(reopened.cell_paragraph(version, cell(2, 2)), Ok("이웃보존"));
+                    assert_eq!(reopened.cell_paragraph(version, if grid { cell(3, 1) } else { cell(2, 2) }), Ok("이웃보존"));
                 } else {
                     assert_eq!(current(), captured);
                     assert!(!has("4.00"));
@@ -297,7 +321,7 @@ fn native_openai_n010_formula_fill_preserves_the_local_plan() {
     });
 }
 
-fn protect_last_destination(bytes: &[u8]) -> Vec<u8> {
+fn protect_last_destination(bytes: &[u8], coordinate: &str) -> Vec<u8> {
     use std::io::{Cursor, Read, Write};
 
     let mut input = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
@@ -314,8 +338,8 @@ fn protect_last_destination(bytes: &[u8]) -> Vec<u8> {
         entry.read_to_string(&mut xml).unwrap();
         let tree = roxmltree::Document::parse(&xml).unwrap();
         let target = tree.descendants().find(|node| {
-            node.tag_name().name() == "cellAddr" && node.attribute("colAddr") == Some("1")
-                && node.attribute("rowAddr") == Some("1")
+            node.tag_name().name() == "cellAddr" && node.attribute("colAddr") == Some(coordinate)
+                && node.attribute("rowAddr") == Some(coordinate)
         }).unwrap().parent_element().unwrap();
         let value = target.attribute_node("protect").unwrap().range_value();
         xml.replace_range(value, "1");

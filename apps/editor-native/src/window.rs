@@ -264,6 +264,7 @@ enum FileCommand {
     SavePasswordCopy,
     ExportReviewBundle,
     OpenReviewBundle,
+    ArchiveReviewBundle,
     PageSetup,
     AllSectionsPageSetup,
     SectionRangePageSetup,
@@ -687,7 +688,7 @@ fn independent_section_selection_menu(command: MenuCommand) -> bool {
     use MenuCommand::*;
     matches!(command,
         New | Open | NewTab | OpenInNewTab | CloseTab | Close | Save | SaveAs | SavePasswordCopy
-        | ExportPdf | ExportReviewBundle | OpenReviewBundle | Print | PrintOrdered | PrintTwoUp | PrintFourUp | PrintPreview
+        | ExportPdf | ExportReviewBundle | OpenReviewBundle | ArchiveReviewBundle | Print | PrintOrdered | PrintTwoUp | PrintFourUp | PrintPreview
         | Find | PreviousPage | NextPage | FitPage | FitWidth | ActualSize | SetZoomPercent
         | SaveStartupView | ExportStartupView | ImportStartupView | DocumentFocusView | AutoRecoverySettings
         | Workspaces | WorkspaceChat | WorkspaceNavigationPane | WorkspaceChatPane
@@ -1121,6 +1122,7 @@ impl WindowState {
             MenuCommand::SavePasswordCopy => self.run_file_command(hwnd, FileCommand::SavePasswordCopy),
             MenuCommand::ExportReviewBundle => self.run_file_command(hwnd, FileCommand::ExportReviewBundle),
             MenuCommand::OpenReviewBundle => self.run_file_command(hwnd, FileCommand::OpenReviewBundle),
+            MenuCommand::ArchiveReviewBundle => self.run_file_command(hwnd, FileCommand::ArchiveReviewBundle),
             MenuCommand::ImportDocxCopy => self.run_file_command(hwnd, FileCommand::ImportDocxCopy),
             MenuCommand::ImportPdfCopy => self.run_file_command(hwnd, FileCommand::ImportPdfCopy),
             MenuCommand::ImportPdfOcrCopy => self.run_file_command(hwnd, FileCommand::ImportPdfOcrCopy),
@@ -5713,6 +5715,7 @@ impl WindowState {
             FileCommand::SavePasswordCopy => self.save_password_copy(hwnd),
             FileCommand::ExportReviewBundle => self.export_business_review_bundle(hwnd),
             FileCommand::OpenReviewBundle => self.open_business_review_bundle(hwnd),
+            FileCommand::ArchiveReviewBundle => self.archive_business_review_bundle(hwnd),
             FileCommand::ImportDocxCopy => self.import_docx_copy(hwnd),
             FileCommand::ImportPdfCopy => self.import_pdf_copy(hwnd),
             FileCommand::ImportPdfOcrCopy => self.import_pdf_ocr_copy(hwnd),

@@ -1,6 +1,8 @@
 use std::{path::PathBuf, sync::Arc};
 
-use jueony_editor_native::{EditReceipt, Jueony, NestedCellAddress, NestedCellTextMatch, TextPosition, workspaces::{ThreadId, WorkspaceId}};
+use jueony_editor_native::{EditReceipt, Jueony, NestedCaptionDirection, NestedCellAddress, NestedCellTextMatch,
+    NestedVerticalCaption, TextPosition, is_manual_nested_hangul_caption_end_change, is_nested_caption_end_change,
+    workspaces::{ThreadId, WorkspaceId}};
 
 use crate::agent_review::{AgentEditError, preflight_document, verify_copy};
 use crate::agent_review::{AgentReviewText, document_error, next_paragraph_style::NextStyleScope, verify_bound_source};
@@ -45,6 +47,13 @@ pub(crate) struct PositionedNestedCaptionTarget {
 pub(crate) struct PositionedNestedCaptionReview {
     target: PositionedNestedCaptionTarget,
     replacement: String,
+    operation: PositionedNestedCaptionOperation,
+}
+
+enum PositionedNestedCaptionOperation {
+    EqualLength,
+    TopHangulEnd,
+    BottomAsciiEnd,
 }
 
 impl PositionedNestedCaptionTarget {
@@ -64,6 +73,22 @@ impl PositionedNestedCaptionReview {
             u32::from(parent.row) + 1, u32::from(parent.column) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1);
         AgentReviewText { before: format!("{owner}\n{}", target.source),
             after: format!("{owner}\n{}", self.replacement), changed: 1 }
+    }
+
+    fn apply_to(&self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, DocumentError> {
+        let target = &self.target;
+        let (page, address, source, replacement) = (target.page, &target.address, &target.source, &self.replacement);
+        match self.operation {
+            PositionedNestedCaptionOperation::EqualLength => {
+                editor.replace_positioned_nested_caption(version, page, address, source, replacement, target.direction)
+            }
+            PositionedNestedCaptionOperation::TopHangulEnd => {
+                editor.change_nested_top_caption_hangul_end(version, page, address, source, replacement)
+            }
+            PositionedNestedCaptionOperation::BottomAsciiEnd => {
+                editor.change_nested_bottom_caption_end(version, page, address, source, replacement)
+            }
+        }
     }
 }
 
@@ -155,21 +180,30 @@ impl Preview {
     pub(crate) fn prepare_agent_positioned_nested_caption(
         &self, scope: NextStyleScope, target: PositionedNestedCaptionTarget, replacement: String,
     ) -> Result<PositionedNestedCaptionReview, AgentEditError> {
-        if replacement == target.source || replacement.trim() != replacement
-            || replacement.chars().any(char::is_control)
-            || !replacement.chars().map(char::len_utf16).eq(target.source.chars().map(char::len_utf16))
-        {
+        if replacement == target.source || replacement.trim() != replacement || replacement.chars().any(char::is_control) {
             return Err(AgentEditError::InvalidReplacement);
         }
-        let review = PositionedNestedCaptionReview { target, replacement };
+        let operation = if replacement.chars().map(char::len_utf16).eq(target.source.chars().map(char::len_utf16)) {
+            PositionedNestedCaptionOperation::EqualLength
+        } else {
+            match target.direction {
+                NestedCaptionDirection::Vertical(NestedVerticalCaption::Top)
+                    if is_manual_nested_hangul_caption_end_change(&target.source, &replacement) =>
+                    PositionedNestedCaptionOperation::TopHangulEnd,
+                NestedCaptionDirection::Vertical(NestedVerticalCaption::Bottom)
+                    if is_nested_caption_end_change(&target.source, &replacement) =>
+                    PositionedNestedCaptionOperation::BottomAsciiEnd,
+                _ => return Err(AgentEditError::InvalidReplacement),
+            }
+        };
+        let review = PositionedNestedCaptionReview { target, replacement, operation };
         self.check_agent_positioned_nested_caption(scope, &review)?;
         let target = &review.target;
         let bytes = self.editor.encode_document(target.version, self.preferred_format())
             .map_err(|_| AgentEditError::PreflightSave)?;
         let mut copy = jueony_editor_native::open();
         let version = copy.open_document(&bytes).map_err(|_| AgentEditError::PreflightReadback)?;
-        copy.replace_positioned_nested_caption(version, target.page, &target.address, &target.source, &review.replacement, target.direction)
-            .map_err(document_error)?;
+        review.apply_to(&mut copy, version).map_err(document_error)?;
         Ok(review)
     }
 
@@ -195,9 +229,8 @@ impl Preview {
         -> Result<bool, AgentEditError>
     {
         self.check_agent_positioned_nested_caption(scope, &review)?;
-        let target = review.target;
-        let version = self.editor.replace_positioned_nested_caption(target.version, target.page, &target.address,
-            &target.source, &review.replacement, target.direction).map_err(document_error)?;
+        let target = &review.target;
+        let version = review.apply_to(&mut self.editor, target.version).map_err(document_error)?;
         self.apply_edit(Ok(EditReceipt { version, caret: TextPosition { paragraph: target.address.anchor, byte: 0 } }));
         Ok(version != target.version)
     }

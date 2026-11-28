@@ -17,7 +17,7 @@ use crate::workspaces::{CheckedDirectory, FolderRelativePath, LinkedFileIdentity
 
 #[path = "business_review_bundle_reader.rs"]
 mod reader;
-pub use reader::VerifiedBusinessReviewBundle;
+pub use reader::{BusinessReviewArchive, ReviewArchiveOutcome, VerifiedBusinessReviewBundle};
 
 const MAX_BYTES: u64 = 50_000_000;
 const MANIFEST: &str = "검토 기록.json";

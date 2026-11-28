@@ -17,7 +17,7 @@ impl WindowState {
         }
         let (target, source) = {
             let preview = self.preview.borrow();
-            let target = preview.manual_formula_fill_target();
+            let target = preview.formula_fill_target();
             let source = preview.view_source();
             (target, source)
         };
@@ -561,8 +561,7 @@ mod tests {
             click_table_cell(window, 3, 3, false);
             for key in [VK_F5, VK_LEFT, VK_UP] { shortcut(state, hwnd, key.0, false, false); }
             let preview = state.preview.borrow();
-            assert!(preview.formula_fill_target().is_none(), "{extension}: Agent still requires a single axis");
-            assert!(preview.manual_formula_fill_target().is_some(), "{extension}: visible formula grid");
+            assert!(preview.formula_fill_target().is_some(), "{extension}: visible formula grid");
         };
         let command = |menu: MenuCommand| unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(menu as usize)), None) };
         let revision = || state.preview.borrow().document_version().revision;

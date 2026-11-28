@@ -62,9 +62,9 @@ impl WindowState {
     pub(super) fn capture_agent_formula_fill_request(&self, hwnd: HWND) -> Result<Option<crate::preview::formula_fill_agent::FormulaFillReview>, String> {
         let workspace = self.month_fill_workspace().ok_or("현재 표나 업무를 편집할 수 없습니다.")?;
         let tab = self.active_document_tab();
-        let selection = self.preview.borrow().formula_fill_target().ok_or("한 행이나 열의 셀을 선택하세요.")?;
+        let selection = self.preview.borrow().formula_fill_target().ok_or("행·열 또는 직사각형 셀 범위를 선택하세요.")?;
         let Some(template) = crate::story_dialog::edit_single_line(
-            hwnd, "AI 표 수식 채우기", "선택의 첫 셀에 넣을 수식. 입력은 전송되지 않습니다.", "",
+            hwnd, "AI 표 수식 채우기", "선택의 첫 셀에 넣을 수식입니다. 직사각형은 왼쪽 위 셀이 기준입니다. 입력은 전송되지 않습니다.", "",
         ).map_err(|error| error.to_string())? else { return Ok(None); };
         if tab != self.active_document_tab() || self.month_fill_workspace().as_ref() != Some(&workspace) {
             return Err("현재 표나 업무가 바뀌었습니다.".into());

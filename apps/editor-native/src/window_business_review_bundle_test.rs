@@ -1,10 +1,11 @@
 use super::*;
 
 use crate::{file_dialog::modal_test::{REVIEW_ARCHIVE_REQUEST, REVIEW_ATTACHMENT_REQUEST}, profile_directory::MACRO_TEST_PROFILE};
+use crate::folder_picker::REVIEW_ARCHIVE_FOLDER;
 use jueony_editor_native::{DocumentFormat, Paragraph, ReplaceText, TextRange};
 use jueony_editor_native::business_review_bundle::{BusinessReviewDocument, MAX_REVIEW_ATTACHMENTS};
 use sha2::{Digest, Sha256};
-use std::{collections::VecDeque, io::{Cursor, Read, Write}};
+use std::{collections::VecDeque, io::{Cursor, Read, Write}, os::windows::fs::OpenOptionsExt};
 use windows::Win32::UI::WindowsAndMessaging::{IDCANCEL, IDOK, SendMessageW};
 
 use super::window_form_copy_test::{before_macro_review_response, drive_macro_steps, set_macro_test_input};
@@ -220,6 +221,55 @@ fn native_review_bundle_saves_only_approved_new_zip_in_both_formats() {
                 assert_eq!(window.state.active_document_tab(), tab);
                 assert!(window.state.preview.borrow().notice().unwrap().contains("파일 목록과 용량"));
             }
+
+            let destination = if ext == "hwp" {
+                scratch.path().to_owned()
+            } else {
+                let separate = scratch.path().join("별도 보관 폴더");
+                std::fs::create_dir(&separate).unwrap();
+                separate
+            };
+            let target = destination.join(format!("검토-{:x}.zip", Sha256::digest(&bytes)));
+            run_review_archive(&window, &output, &destination, true, None);
+            run_review_archive(&window, &output, &destination, false, Some(IDCANCEL.0 as usize));
+            assert!(!target.exists());
+
+            let stale = output.clone();
+            before_macro_review_response(move || {
+                let previous = stale.with_extension("before-archive");
+                std::fs::rename(&stale, &previous).unwrap();
+                std::fs::copy(previous, stale).unwrap();
+            });
+            run_review_archive(&window, &output, &destination, false, Some(IDOK.0 as usize));
+            assert!(!target.exists());
+            assert_eq!(window.state.preview.borrow().notice(), Some("검토 묶음 파일이 변경되었습니다. 다시 선택하세요."));
+
+            let occupied_target = target.clone();
+            before_macro_review_response(move || std::fs::write(occupied_target, b"").unwrap());
+            run_review_archive(&window, &output, &destination, false, Some(IDOK.0 as usize));
+            assert_eq!(std::fs::read(&target).unwrap(), b"");
+            assert_eq!(window.state.preview.borrow().notice(), Some("보관 폴더의 같은 이름 파일과 검토 묶음이 다릅니다."));
+            std::fs::remove_file(&target).unwrap();
+
+            if ext == "hwpx" {
+                let held_folder = destination.clone();
+                let renamed_folder = scratch.path().join("이동 시도 폴더");
+                before_macro_review_response(move || assert!(std::fs::rename(held_folder, renamed_folder).is_err()));
+            }
+            run_review_archive(&window, &output, &destination, false, Some(IDOK.0 as usize));
+            assert_eq!(window.state.preview.borrow().notice(), Some("문서 검토 묶음을 보관했습니다."));
+            assert_eq!(std::fs::read(&output).unwrap(), bytes);
+            assert_eq!(std::fs::read(&target).unwrap(), bytes);
+
+            let held_target = std::fs::OpenOptions::new().read(true).share_mode(1).open(&target).unwrap();
+            run_review_archive(&window, &target, &destination, false, Some(IDOK.0 as usize));
+            assert_eq!(window.state.preview.borrow().notice(), Some("같은 내용의 검토 묶음이 이미 보관되어 있습니다."));
+            drop(held_target);
+            assert_eq!(std::fs::read(&target).unwrap(), bytes);
+            run_review_open(&window, &target, Some(IDOK.0 as usize));
+            assert_eq!(window.state.preview.borrow().paragraph_snapshot().unwrap().text, BODY);
+            close_detached_body(&window);
+            assert_eq!(window.state.active_document_tab(), tab);
         }
         if let Some(path) = std::env::var_os("JUEONY_LEGACY_REVIEW_ZIP") {
             let path = PathBuf::from(path);
@@ -251,6 +301,17 @@ fn run_review_open(window: &Window, path: &Path, answer: Option<usize>) {
         SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::OpenReviewBundle as usize)), None);
     });
     assert!(REVIEW_ARCHIVE_REQUEST.take().is_none());
+}
+
+fn run_review_archive(window: &Window, path: &Path, folder: &Path, cancel_folder: bool, answer: Option<usize>) {
+    REVIEW_ARCHIVE_REQUEST.set(Some(path.to_owned()));
+    REVIEW_ARCHIVE_FOLDER.set(Some((folder.to_owned(), cancel_folder)));
+    let steps = answer.map(|answer| ("문서 검토 묶음 보관 확인", answer)).into_iter().collect();
+    drive_macro_steps(window, steps, None, true, || unsafe {
+        SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::ArchiveReviewBundle as usize)), None);
+    });
+    assert!(REVIEW_ARCHIVE_REQUEST.take().is_none());
+    assert!(REVIEW_ARCHIVE_FOLDER.take().is_none());
 }
 
 fn close_detached_body(window: &Window) {

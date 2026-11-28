@@ -18,8 +18,15 @@ impl WindowState {
         let scope = self.next_style_scope().map_err(|_| AgentEditError::ChangedContext)?;
         let target = self.preview.borrow().capture_agent_positioned_nested_caption(scope, vertical.map(NestedCaptionDirection::Vertical))?;
         let title = format!("AI 중첩 표 {} 캡션", nested_caption_label(target.direction()));
+        let instruction = match target.direction() {
+            NestedCaptionDirection::Vertical(NestedVerticalCaption::Top) =>
+                "같은 길이로 바꾸거나 지원되는 한글 캡션의 끝 글자 한 자를 추가·삭제하세요. 입력값은 이 장치에만 남습니다.",
+            NestedCaptionDirection::Vertical(NestedVerticalCaption::Bottom) =>
+                "같은 길이로 바꾸거나 캡션 끝의 영문자 한 자를 추가·삭제하세요. 입력값은 이 장치에만 남습니다.",
+            _ => "같은 길이의 새 캡션을 입력하세요. 입력값은 이 장치에만 남습니다.",
+        };
         let Some(replacement) = crate::story_dialog::edit_single_line(
-            hwnd, &title, "같은 길이의 새 캡션을 입력하세요. 입력값은 이 장치에만 남습니다.", target.source(),
+            hwnd, &title, instruction, target.source(),
         ).map_err(|_| AgentEditError::InvalidReplacement)? else { return Ok(None); };
         if self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
             return Err(AgentEditError::ChangedContext);

@@ -551,6 +551,14 @@ pub(crate) fn confirm_open_business_review_bundle(
     confirm_text_change(owner, "검토 묶음 본문 열기 확인", &files.join("\n"), &details, &POSITION_AND_ROW_BREAK_CONTROLS)
 }
 
+pub(crate) fn confirm_archive_business_review_bundle(
+    owner: HWND, archive: &jueony_editor_native::business_review_bundle::BusinessReviewArchive,
+) -> Result<bool, ModelDialogError> {
+    let source = archive.source_path().display().to_string();
+    let target = archive.target_path().display().to_string();
+    confirm_text_change(owner, "문서 검토 묶음 보관 확인", &source, &target, &REVIEW_BUNDLE_ARCHIVE_CONTROLS)
+}
+
 pub(crate) fn confirm_rectangle_macro(
     owner: HWND, before: &str, after: &str, both: bool,
 ) -> Result<bool, ModelDialogError> {
@@ -1598,6 +1606,15 @@ const REVIEW_BUNDLE_SAVE_CONTROLS: [Control; 6] = [
     control(LABEL, STATIC, [12, 165, 354, 11], 0, "저장 내용"),
     control(EDIT_AFTER, EDIT, [12, 178, 354, 56], MULTILINE | ES_READONLY as u32, ""),
     control(ACTION, BUTTON, [222, 248, 70, 15], WS_TABSTOP.0, "저장"),
+];
+
+const REVIEW_BUNDLE_ARCHIVE_CONTROLS: [Control; 6] = [
+    control(CANCEL, BUTTON, [296, 248, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
+    control(LABEL, STATIC, [12, 12, 354, 11], 0, "검증한 원본 ZIP"),
+    control(EDIT_BEFORE, EDIT, [12, 25, 354, 72], MULTILINE | ES_READONLY as u32, ""),
+    control(LABEL, STATIC, [12, 104, 354, 11], 0, "보관할 파일"),
+    control(EDIT_AFTER, EDIT, [12, 117, 354, 117], MULTILINE | ES_READONLY as u32, ""),
+    control(ACTION, BUTTON, [222, 248, 70, 15], WS_TABSTOP.0, "보관"),
 ];
 
 const COMPARISON_CONTROLS: [Control; 5] = [

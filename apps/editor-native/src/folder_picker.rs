@@ -63,6 +63,15 @@ pub(crate) fn pick_work_root(owner: HWND) -> Result<Option<PathBuf>, FolderPicke
 thread_local! {
     pub(crate) static MOVE_DESTINATION: std::cell::Cell<Option<(PathBuf, bool)>> = const { std::cell::Cell::new(None) };
     pub(crate) static LINKED_FOLDER_REQUEST: std::cell::Cell<Option<(PathBuf, bool)>> = const { std::cell::Cell::new(None) };
+    pub(crate) static REVIEW_ARCHIVE_FOLDER: std::cell::Cell<Option<(PathBuf, bool)>> = const { std::cell::Cell::new(None) };
+}
+
+pub(crate) fn pick_review_archive_folder(owner: HWND) -> Result<Option<PathBuf>, FolderPickerError> {
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if let Some((path, cancel)) = REVIEW_ARCHIVE_FOLDER.take() {
+        return tests::drive_owned_picker(owner, &path, cancel);
+    }
+    pick_with_title(owner, w!("검토 묶음 보관 폴더 선택"))
 }
 
 pub(crate) fn pick_work_move_destination(owner: HWND) -> Result<Option<PathBuf>, FolderPickerError> {

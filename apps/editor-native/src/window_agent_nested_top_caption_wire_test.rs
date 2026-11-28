@@ -10,6 +10,7 @@ mod fixture;
 
 thread_local! {
     static INPUT_SHOWN: Cell<bool> = const { Cell::new(false) };
+    static CAPTION_INPUT: Cell<&'static str> = const { Cell::new("") };
 }
 
 unsafe extern "system" fn enter_caption(owner: HWND, _: u32, timer: usize, _: u32) {
@@ -20,8 +21,9 @@ unsafe extern "system" fn enter_caption(owner: HWND, _: u32, timer: usize, _: u3
         | "AI 중첩 표 왼쪽 캡션" | "AI 중첩 표 오른쪽 캡션") { return; }
     let Ok(input) = (unsafe { FindWindowExW(Some(dialog), None, w!("Edit"), PCWSTR::null()) }) else { return; };
     INPUT_SHOWN.set(true);
+    let replacement: Vec<_> = CAPTION_INPUT.get().encode_utf16().chain([0]).collect();
     unsafe {
-        SetWindowTextW(input, w!("Nested porof")).unwrap();
+        SetWindowTextW(input, PCWSTR(replacement.as_ptr())).unwrap();
         let _ = KillTimer(Some(owner), timer);
         SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None);
     }
@@ -61,6 +63,12 @@ fn native_openai_n006_nested_top_caption() {
         assert_eq!(MenuCommand::ModelNestedBottomCaption as u32, 1835);
         assert_eq!(MenuCommand::ModelNestedSideCaption as u32, 1840);
         let stamp = || state.preview.borrow().page_with_version().unwrap().0;
+        let close_clean_case_tab = |tab| {
+            if state.active_document_tab() == tab && !state.preview.borrow().has_unsaved_changes() {
+                state.close_active_tab(owner);
+                assert_ne!(state.active_document_tab(), tab);
+            }
+        };
         let click = |fraction: f64| {
             let (width, height) = state.document_viewport(owner).unwrap();
             let point = {
@@ -78,7 +86,7 @@ fn native_openai_n006_nested_top_caption() {
             }
         };
         let mut reader = jueony_editor_native::open();
-        for (side, label, command, wrong, tool_name, prompt) in [
+        let directions = [
             ("TOP", "위쪽", MenuCommand::ModelNestedTopCaption, MenuCommand::ModelNestedBottomCaption,
                 "replace_nested_top_caption", "로컬에서 선택한 중첩 표의 위쪽 캡션 변경을 제안하세요."),
             ("BOTTOM", "아래쪽", MenuCommand::ModelNestedBottomCaption, MenuCommand::ModelNestedTopCaption,
@@ -87,43 +95,73 @@ fn native_openai_n006_nested_top_caption() {
                 "replace_nested_left_caption", "로컬에서 선택한 중첩 표의 왼쪽 캡션 변경을 제안하세요."),
             ("RIGHT", "오른쪽", MenuCommand::ModelNestedSideCaption, MenuCommand::ModelNestedBottomCaption,
                 "replace_nested_right_caption", "로컬에서 선택한 중첩 표의 오른쪽 캡션 변경을 제안하세요."),
-        ] {
+        ];
+        for ((side, label, command, wrong, tool_name, prompt), (variant, original_caption, replacement)) in
+            directions.into_iter().flat_map(|direction| {
+                let edits: &[(&str, &str, &str)] = match direction.0 {
+                    "TOP" => &[
+                        ("equal", "Nested proof", "Nested porof"),
+                        ("hangul-append", "과일 표 🍎 설명서", "과일 표 🍎 설명서용"),
+                        ("hangul-delete", "과일 표 🍎 설명서", "과일 표 🍎 설명"),
+                    ],
+                    "BOTTOM" => &[
+                        ("equal", "Nested proof", "Nested porof"),
+                        ("ascii-append", "Nested proof", "Nested proofx"),
+                        ("ascii-delete", "Nested proof", "Nested proo"),
+                    ],
+                    _ => &[("equal", "Nested proof", "Nested porof")],
+                };
+                edits.iter().copied().map(move |edit| (direction, edit))
+            })
+        {
             let invoke = || menu(owner, command);
-            let synthetic = if matches!(side, "TOP" | "BOTTOM") { fixture::nested_centered_vertical_caption(side) }
-                else { fixture::nested_side_caption(side, 0, false) };
+            let synthetic = match variant {
+                "hangul-append" | "hangul-delete" => fixture::nested_top_hangul_caption(),
+                "ascii-append" | "ascii-delete" => fixture::nested_spaced_bottom_caption(),
+                _ if matches!(side, "TOP" | "BOTTOM") => fixture::nested_centered_vertical_caption(side),
+                _ => fixture::nested_side_caption(side, 0, false),
+            };
             let seed = reader.open_document(&synthetic).unwrap();
+            let cases: &[&str] = if variant == "equal" {
+                &["wrong-direction", "deny-send", "wrong-tool", "injected", "duplicate", "decline", "range", "font", "tab", "workspace", "source", "policy", "locked", "tsf", "apply"]
+            } else {
+                &["invalid-local-length", "decline", "source", "apply"]
+            };
             for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
                 let input = reader.encode_document(seed, format).unwrap();
-                for case in ["wrong-direction", "deny-send", "wrong-tool", "injected", "duplicate", "decline", "range", "font", "tab", "workspace", "source", "policy", "locked", "tsf", "apply"] {
+                for &case in cases {
                     if matches!(side, "TOP" | "BOTTOM")
                         && matches!(case, "font" | "tab" | "workspace" | "policy" | "locked" | "tsf")
                     {
                         continue;
                     }
-                    let twins = side != "TOP" && case == "apply";
+                    let twins = variant == "equal" && side != "TOP" && case == "apply";
                     let twin_input;
                     let input = if twins {
                         let version = reader.open_document(&fixture::nested_caption_twins(side)).unwrap();
                         twin_input = reader.encode_document(version, format).unwrap();
                         twin_input.as_slice()
                     } else { input.as_slice() };
-                    let filename = format!("private-caption-{side}-{case}.{extension}");
+                    let filename = format!("private-caption-{side}-{variant}-{case}.{extension}");
                     let path = scratch.path().join(&filename);
                     std::fs::write(&path, input).unwrap();
                     assert!(state.create_document_tab(owner, Some(path.clone())));
+                    let case_tab = state.active_document_tab();
                     click(0.2);
                     let before = stamp();
                     INPUT_SHOWN.set(false);
+                    CAPTION_INPUT.set(if case == "invalid-local-length" { "잘못" } else { replacement });
                     assert_ne!(unsafe { SetTimer(Some(owner), 1832, 20, Some(enter_caption)) }, 0);
-                    if case == "wrong-direction" {
-                        menu(owner, wrong);
+                    if matches!(case, "wrong-direction" | "invalid-local-length") {
+                        menu(owner, if case == "wrong-direction" { wrong } else { command });
                         let _ = unsafe { KillTimer(Some(owner), 1832) };
                         assert!(!state.model_session.has_request());
                         assert!(!state.model_session.has_review());
-                        assert!(!INPUT_SHOWN.get());
+                        assert_eq!(INPUT_SHOWN.get(), case == "invalid-local-length");
                         assert_eq!(stamp(), before);
                         assert_eq!(std::fs::read(&path).unwrap(), input);
-                        println!("{side}/{extension}/{case}: verified");
+                        close_clean_case_tab(case_tab);
+                        println!("{side}/{variant}/{extension}/{case}: verified");
                         continue;
                     }
                     if case == "deny-send" {
@@ -139,6 +177,7 @@ fn native_openai_n006_nested_top_caption() {
                         assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
                         assert!(INPUT_SHOWN.get());
                         assert_eq!(stamp(), before);
+                        close_clean_case_tab(case_tab);
                         continue;
                     }
                     let args = if case == "injected" { json!({"slot":0,"replacement":"forged"}) } else { json!({"slot":0}) };
@@ -167,7 +206,7 @@ fn native_openai_n006_nested_top_caption() {
                         "required":["slot"],"additionalProperties":false,
                     }));
                     let wire = request.to_string();
-                    for local in ["Nested proof", "Nested porof", &filename, "부모 셀", "캡션 업무"] {
+                    for local in [original_caption, replacement, &filename, "부모 셀", "캡션 업무"] {
                         assert!(!wire.contains(local), "{local} was sent");
                     }
                     // The fixed left prompt itself uses the same word as the synthetic cell.
@@ -186,7 +225,7 @@ fn native_openai_n006_nested_top_caption() {
                     } else {
                         assert!(REVIEW_ACTION.take().is_none(), "{extension}/{case}: {:?}", state.preview.borrow().notice());
                         let [_, old, new] = OBSERVED.take().unwrap();
-                        assert!(old.contains("Nested proof") && new.contains("Nested porof"));
+                        assert!(old.contains(original_caption) && new.contains(replacement));
                         assert!(old.contains(label) && new.contains(label));
                     }
                     assert_eq!(stamp(), before, "approval is separate from the model response");
@@ -222,20 +261,20 @@ fn native_openai_n006_nested_top_caption() {
                         unsafe { DispatchMessageW(&message); }
                         assert_eq!(stamp().revision, before.revision + 1, "approval was already consumed");
                         for (step, command, expected) in [
-                            ("edit", None, "Nested porof"),
-                            ("undo", Some(MenuCommand::Undo), "Nested proof"),
-                            ("redo", Some(MenuCommand::Redo), "Nested porof"),
+                            ("edit", None, replacement),
+                            ("undo", Some(MenuCommand::Undo), original_caption),
+                            ("redo", Some(MenuCommand::Redo), replacement),
                         ] {
                             if let Some(command) = command { menu(owner, command); }
-                            let output = scratch.path().join(format!("{side}-{step}.{extension}"));
+                            let output = scratch.path().join(format!("{side}-{variant}-{step}.{extension}"));
                             state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
                             let reopened = reader.open_file(output).unwrap();
                             let layout = reader.page_layout(reopened, 0..1).unwrap();
                             let text = &layout.pages[0].text;
                             assert!(text.iter().any(|run| run.text == expected));
                             if twins {
-                                let old = text.iter().filter(|run| run.text == "Nested proof").count();
-                                let new = text.iter().filter(|run| run.text == "Nested porof").count();
+                                let old = text.iter().filter(|run| run.text == original_caption).count();
+                                let new = text.iter().filter(|run| run.text == replacement).count();
                                 assert_eq!((old, new), if step == "undo" { (2, 0) } else { (1, 1) });
                             }
                         }
@@ -244,7 +283,8 @@ fn native_openai_n006_nested_top_caption() {
                     }
                     let original = if case == "source" { b"external replacement".as_slice() } else { input };
                     assert_eq!(std::fs::read(path).unwrap(), original);
-                    println!("{side}/{extension}/{case}: verified");
+                    close_clean_case_tab(case_tab);
+                    println!("{side}/{variant}/{extension}/{case}: verified");
                 }
             }
         }

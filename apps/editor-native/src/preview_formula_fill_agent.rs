@@ -51,23 +51,28 @@ impl Preview {
     pub(crate) fn capture_agent_formula_fill(
         &self, tab: Option<u64>, workspace: RepeatedRowWorkspace, selection: FormulaFillTarget, template: String,
     ) -> Result<FormulaFillReview, AgentEditError> {
-        let TableFillSelection { version, page, first, through } = selection.0;
-        let dr = i32::from(through.0) - i32::from(first.row);
-        let dc = i32::from(through.1) - i32::from(first.column);
+        let TableFillSelection { version, page, .. } = selection.0;
+        let request = selection.request(&template);
+        let first = request.first;
+        let dr = i32::from(request.through.0) - i32::from(first.row);
+        let dc = i32::from(request.through.1) - i32::from(first.column);
+        let columns = dc.unsigned_abs() as usize + 1;
+        let count = (dr.unsigned_abs() as usize + 1) * columns;
+        let maximum_cells = if selection.0.is_grid() { 24 } else { 8 };
         if self.formula_fill_target() != Some(selection) || page != 0
-            || dr.abs().max(dc.abs()) > 7 || template.len() > 128
+            || count > maximum_cells || template.len() > 128
         {
             return Err(AgentEditError::InvalidRange);
         }
         validate_flat_table(&self.editor, version, first.table)?;
         let binding = source(&self.editor, version)?;
         let format = self.preferred_format();
-        let request = selection.request(&template);
         let expressions = self.editor.preview_table_formulas(version, request).map_err(document_error)?;
+        if expressions.len() != count { return Err(AgentEditError::PreflightReadback); }
         let mut cells = expressions.into_iter().enumerate().map(|(index, expression)| {
             let cell = CellParagraph {
-                row: (i32::from(first.row) + dr.signum() * index as i32) as u16,
-                column: (i32::from(first.column) + dc.signum() * index as i32) as u16,
+                row: (i32::from(first.row) + dr.signum() * (index / columns) as i32) as u16,
+                column: (i32::from(first.column) + dc.signum() * (index % columns) as i32) as u16,
                 ..first
             };
             Ok(ReviewedFormula { cell, before: checked_cell(&self.editor, version, cell)?.to_owned(),

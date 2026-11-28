@@ -4,8 +4,8 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use zip::ZipArchive;
 
-use super::{MANIFEST, MAX_BYTES, MAX_REVIEW_ATTACHMENTS, ReviewInput, bytes_format, normalized_name};
-use crate::{DocumentFormat, workspaces::FolderRelativePath};
+use super::{MANIFEST, MAX_BYTES, MAX_REVIEW_ATTACHMENTS, ReviewInput, bytes_format, normalized_name, write_new_output};
+use crate::{DocumentFormat, workspaces::{CheckedDirectory, FolderRelativePath, LinkedFolderError}};
 
 const MAX_ARCHIVE_BYTES: u64 = MAX_BYTES + 128_000;
 const MAX_MANIFEST_BYTES: u64 = 64_000;
@@ -45,6 +45,75 @@ impl VerifiedBusinessReviewBundle {
         let _source = self.source.hold_verified()
             .map_err(|_| io::Error::other("검토 묶음 파일이 변경되었습니다. 다시 선택하세요."))?;
         Ok(open(&self.document, self.format))
+    }
+
+    pub fn prepare_archive(self, folder: &Path) -> io::Result<BusinessReviewArchive> {
+        let directory = CheckedDirectory::open_for_store(folder).map_err(io::Error::other)?;
+        let path = directory.canonical_path().map_err(io::Error::other)?;
+        let name = format!("검토-{:x}.zip", Sha256::digest(&self.source.bytes));
+        Ok(BusinessReviewArchive { source: self.source, directory, target: path.join(name) })
+    }
+}
+
+pub struct BusinessReviewArchive {
+    source: ReviewInput,
+    directory: CheckedDirectory,
+    target: PathBuf,
+}
+
+impl BusinessReviewArchive {
+    pub fn source_path(&self) -> &Path { &self.source.path }
+
+    pub fn target_path(&self) -> &Path { &self.target }
+
+    pub fn approve(self) -> ApprovedBusinessReviewArchive { ApprovedBusinessReviewArchive(self) }
+
+    fn same_existing_file(&self) -> io::Result<bool> {
+        let name = self.target.file_name().ok_or_else(invalid_archive)?;
+        let (mut file, metadata) = match self.directory.open_regular_readonly(name) {
+            Ok(input) => input,
+            Err(LinkedFolderError::Io(error)) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(io::Error::other(error)),
+        };
+        let different = || io::Error::new(io::ErrorKind::AlreadyExists,
+            "보관 폴더의 같은 이름 파일과 검토 묶음이 다릅니다.");
+        if metadata.len() != self.source.bytes.len() as u64 {
+            return Err(different());
+        }
+        let mut buffer = [0; 8192];
+        for expected in self.source.bytes.chunks(buffer.len()) {
+            let observed = &mut buffer[..expected.len()];
+            file.read_exact(observed)?;
+            if observed != expected {
+                return Err(different());
+            }
+        }
+        Ok(true)
+    }
+}
+
+pub struct ApprovedBusinessReviewArchive(BusinessReviewArchive);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReviewArchiveOutcome {
+    Created,
+    Existing,
+}
+
+impl ApprovedBusinessReviewArchive {
+    pub fn store(self) -> io::Result<ReviewArchiveOutcome> {
+        let archive = self.0;
+        let _source = archive.source.hold_verified()
+            .map_err(|_| io::Error::other("검토 묶음 파일이 변경되었습니다. 다시 선택하세요."))?;
+        if archive.same_existing_file()? {
+            return Ok(ReviewArchiveOutcome::Existing);
+        }
+        match write_new_output(&archive.target, &archive.source.bytes) {
+            Ok(()) => Ok(ReviewArchiveOutcome::Created),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists && archive.same_existing_file()? =>
+                Ok(ReviewArchiveOutcome::Existing),
+            Err(error) => Err(error),
+        }
     }
 }
 

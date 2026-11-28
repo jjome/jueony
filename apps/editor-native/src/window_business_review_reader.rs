@@ -1,8 +1,30 @@
 use super::*;
 
-use jueony_editor_native::business_review_bundle::VerifiedBusinessReviewBundle;
+use jueony_editor_native::business_review_bundle::{ReviewArchiveOutcome, VerifiedBusinessReviewBundle};
 
 impl WindowState {
+    pub(super) fn archive_business_review_bundle(&self, hwnd: HWND) {
+        let result = (|| -> std::result::Result<Option<ReviewArchiveOutcome>, String> {
+            let Some(path) = file_dialog::open_business_review_bundle(hwnd).map_err(|error| error.to_string())?
+                else { return Ok(None) };
+            let verified = VerifiedBusinessReviewBundle::open(path).map_err(|error| error.to_string())?;
+            let Some(folder) = crate::folder_picker::pick_review_archive_folder(hwnd).map_err(|error| error.to_string())?
+                else { return Ok(None) };
+            let archive = verified.prepare_archive(&folder).map_err(|error| error.to_string())?;
+            if !crate::model_dialog::confirm_archive_business_review_bundle(hwnd, &archive).map_err(|error| error.to_string())? {
+                return Ok(None);
+            }
+            let outcome = archive.approve().store().map_err(|error| error.to_string())?;
+            Ok(Some(outcome))
+        })();
+        match result {
+            Ok(Some(ReviewArchiveOutcome::Created)) => self.set_notice(hwnd, "문서 검토 묶음을 보관했습니다."),
+            Ok(Some(ReviewArchiveOutcome::Existing)) => self.set_notice(hwnd, "같은 내용의 검토 묶음이 이미 보관되어 있습니다."),
+            Ok(None) => {}
+            Err(message) => self.set_notice(hwnd, message),
+        }
+    }
+
     pub(super) fn open_business_review_bundle(&self, hwnd: HWND) {
         let result = (|| -> std::result::Result<bool, String> {
             let context = || (

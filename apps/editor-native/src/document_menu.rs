@@ -320,6 +320,7 @@ pub(crate) enum MenuCommand {
     InsertCalendarStamp = 1870,
     ExportReviewBundle = 1871,
     OpenReviewBundle = 1872,
+    ArchiveReviewBundle = 1873,
     CaptureBodyFormat = 1741,
     ApplyBodyFormat = 1742,
 }
@@ -381,6 +382,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ExportPdf, w!("PDF 내보내기\tCtrl+Shift+E")),
         (MenuCommand::ExportReviewBundle, w!("문서 검토 묶음 저장...")),
         (MenuCommand::OpenReviewBundle, w!("문서 검토 묶음 열기...")),
+        (MenuCommand::ArchiveReviewBundle, w!("문서 검토 묶음 보관...")),
         (MenuCommand::PrintPreview, w!("인쇄 미리보기")),
         (MenuCommand::Print, w!("인쇄\tCtrl+P")),
         (MenuCommand::PrintOrdered, w!("쪽 순서 지정 인쇄")),
@@ -700,7 +702,7 @@ pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_
     }));
     MenuCommand::MarkMergeStart.set_available(menu, preview.is_some_and(Preview::cell_has_focus));
     MenuCommand::MergeTableCells.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(false)));
-    MenuCommand::FillTableFormulas.set_available(menu, preview.is_some_and(|preview| preview.manual_formula_fill_target().is_some()));
+    MenuCommand::FillTableFormulas.set_available(menu, preview.is_some_and(|preview| preview.formula_fill_target().is_some()));
     MenuCommand::CalculateTableCell.set_available(menu, preview.is_some_and(|preview| {
         preview.calculation_target().is_some() && allows_calculation()
     }));

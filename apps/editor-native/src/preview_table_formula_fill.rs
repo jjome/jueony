@@ -20,15 +20,11 @@ impl FormulaFillTarget {
 
 impl Preview {
     pub(crate) fn formula_fill_target(&self) -> Option<FormulaFillTarget> {
-        self.table_fill_selection(1).map(FormulaFillTarget)
-    }
-
-    pub(crate) fn manual_formula_fill_target(&self) -> Option<FormulaFillTarget> {
-        self.table_fill_grid_selection().map(FormulaFillTarget).or_else(|| self.formula_fill_target())
+        self.table_fill_grid_selection().or_else(|| self.table_fill_selection(1)).map(FormulaFillTarget)
     }
 
     pub(crate) fn preview_formula_fill(&self, target: FormulaFillTarget, template: &str) -> Result<String, DocumentError> {
-        if self.manual_formula_fill_target() != Some(target) {
+        if self.formula_fill_target() != Some(target) {
             return Err(DocumentError::StaleVersion);
         }
         let formulas = self.editor.preview_table_formulas(target.0.version, target.request(template))?;

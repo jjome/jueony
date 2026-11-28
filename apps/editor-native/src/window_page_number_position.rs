@@ -1,7 +1,166 @@
-use super::{HWND, WindowState};
+use super::{FileCommand, HWND, PREVIOUS_KEY_STATE, WindowState, pressed, window_paragraph_tabs::FormattingTarget};
 use jueony_editor_native::PageNumberLocation::{BottomCenter, TopCenter};
+use std::time::{Duration, Instant};
+use windows::Win32::UI::{
+    Input::KeyboardAndMouse::{GetFocus, VK_CONTROL, VK_LCONTROL, VK_MENU, VK_N, VK_P, VK_RCONTROL, VK_SHIFT},
+    WindowsAndMessaging::{KillTimer, MSG, SetTimer, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN},
+};
+
+pub(super) const PAGE_NUMBER_PREFIX_TIMER: usize = 3;
+const PAGE_NUMBER_PREFIX_MS: u32 = 500;
+
+pub(super) struct PageNumberPrefix {
+    deadline: Instant,
+    key_time: u32,
+    target: FormattingTarget,
+    page_key_pressed: bool,
+}
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_page_number_prefix_test.rs"]
+mod prefix_tests;
 
 impl WindowState {
+    pub(super) fn route_page_number_prefix(&self, hwnd: HWND, message: &MSG) -> bool {
+        if message.hwnd != hwnd {
+            return false;
+        }
+        let key = message.wParam.0 as u16;
+        match message.message {
+            WM_KEYDOWN => self.page_number_prefix_keydown(hwnd, key, message.lParam.0, message.time),
+            WM_KEYUP if key == VK_N.0 => {
+                self.page_number_prefix_key_held.set(false);
+                false
+            }
+            WM_KEYUP if key == VK_P.0 => {
+                if self.page_number_prefix.borrow().as_ref().is_none_or(|prefix| !prefix.page_key_pressed) {
+                    return false;
+                }
+                if let Some(prefix) = self.page_number_prefix.take() {
+                    self.finish_page_number_prefix(hwnd, prefix);
+                }
+                true
+            }
+            WM_SYSKEYDOWN => {
+                self.cancel_page_number_prefix(hwnd);
+                false
+            }
+            _ => false,
+        }
+    }
+
+    fn page_number_prefix_keydown(&self, hwnd: HWND, key: u16, flags: isize, key_time: u32) -> bool {
+        let repeated = flags & PREVIOUS_KEY_STATE != 0;
+        if key == VK_N.0 {
+            if !repeated {
+                self.page_number_prefix_key_held.set(false);
+            } else if self.page_number_prefix_key_held.get() {
+                return true;
+            }
+        }
+        let pending = self.page_number_prefix.take();
+        if pending.is_none() && key != VK_N.0 {
+            return false;
+        }
+        let control = pressed(VK_CONTROL.0);
+        let shift = pressed(VK_SHIFT.0);
+        let alt = pressed(VK_MENU.0) || flags & (1 << 29) != 0;
+        let starts_prefix = key == VK_N.0 && control && !shift && !alt;
+
+        if let Some(mut prefix) = pending {
+            if prefix.page_key_pressed {
+                if key == VK_P.0 && repeated && !control && !shift && !alt {
+                    self.page_number_prefix.replace(Some(prefix));
+                    return true;
+                }
+            } else if Self::page_number_prefix_key_expired(&prefix, key_time) {
+                self.finish_page_number_prefix(hwnd, prefix);
+                if !starts_prefix {
+                    return false;
+                }
+            } else {
+                if [VK_CONTROL.0, VK_LCONTROL.0, VK_RCONTROL.0].contains(&key) || (starts_prefix && repeated) {
+                    self.page_number_prefix.replace(Some(prefix));
+                    return starts_prefix;
+                }
+                if key == VK_P.0 && !control && !shift && !alt && !repeated
+                    && self.page_number_prefix_target_is_current(hwnd, &prefix.target)
+                {
+                    prefix.page_key_pressed = true;
+                    self.page_number_prefix.replace(Some(prefix));
+                    let _ = unsafe { KillTimer(Some(hwnd), PAGE_NUMBER_PREFIX_TIMER) };
+                    // Consume repeat messages before the dialog gets focus.
+                    return true;
+                }
+            }
+            let _ = unsafe { KillTimer(Some(hwnd), PAGE_NUMBER_PREFIX_TIMER) };
+        }
+
+        if !starts_prefix || repeated || !self.page_number_prefix_ready(hwnd)
+            || !self.drain_tsf(hwnd, false)
+            || !self.preview.try_borrow().is_ok_and(|preview| preview.current_page_number_placement().is_ok())
+        {
+            return false;
+        }
+        let Some(target) = self.capture_formatting_target(hwnd) else { return false };
+        let deadline = Instant::now() + Duration::from_millis(u64::from(PAGE_NUMBER_PREFIX_MS));
+        if unsafe { SetTimer(Some(hwnd), PAGE_NUMBER_PREFIX_TIMER, PAGE_NUMBER_PREFIX_MS, None) } == 0 {
+            return false;
+        }
+        self.page_number_prefix.replace(Some(PageNumberPrefix { deadline, key_time, target, page_key_pressed: false }));
+        self.page_number_prefix_key_held.set(true);
+        true
+    }
+
+    fn page_number_prefix_key_expired(prefix: &PageNumberPrefix, key_time: u32) -> bool {
+        if prefix.key_time == 0 || key_time == 0 {
+            return Instant::now() >= prefix.deadline;
+        }
+        key_time.wrapping_sub(prefix.key_time) >= PAGE_NUMBER_PREFIX_MS
+    }
+
+    fn page_number_prefix_ready(&self, hwnd: HWND) -> bool {
+        (unsafe { GetFocus() == hwnd })
+            && !self.file_prompt.get() && !self.tsf_is_composing() && self.rectangle_caret.get().is_none()
+            && self.group_text_highlight.borrow().is_none() && self.paint_error.get().is_none()
+            && self.find_dialog.borrow().is_none()
+    }
+
+    fn page_number_prefix_target_is_current(&self, hwnd: HWND, target: &FormattingTarget) -> bool {
+        self.page_number_prefix_ready(hwnd) && self.preview.try_borrow().is_ok_and(|preview| {
+            self.formatting_target_matches(&preview, target) && preview.current_page_number_placement().is_ok()
+        })
+    }
+
+    pub(super) fn cancel_page_number_prefix(&self, hwnd: HWND) {
+        if self.page_number_prefix.take().is_some() {
+            let _ = unsafe { KillTimer(Some(hwnd), PAGE_NUMBER_PREFIX_TIMER) };
+        }
+    }
+
+    pub(super) fn expire_page_number_prefix(&self, hwnd: HWND) {
+        let expired = self.page_number_prefix.borrow().as_ref().is_some_and(|prefix| {
+            !prefix.page_key_pressed && Instant::now() >= prefix.deadline
+        });
+        if expired && let Some(prefix) = self.page_number_prefix.take() {
+            self.finish_page_number_prefix(hwnd, prefix);
+        }
+    }
+
+    fn finish_page_number_prefix(&self, hwnd: HWND, prefix: PageNumberPrefix) {
+        let _ = unsafe { KillTimer(Some(hwnd), PAGE_NUMBER_PREFIX_TIMER) };
+        if !self.page_number_prefix_ready(hwnd) || !self.drain_tsf(hwnd, false)
+            || !self.page_number_prefix_target_is_current(hwnd, &prefix.target)
+        {
+            return;
+        }
+        if prefix.page_key_pressed {
+            self.change_page_number_placement(hwnd);
+        } else {
+            self.run_file_command(hwnd, FileCommand::New);
+        }
+    }
+
     pub(super) fn change_page_number_placement(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
@@ -100,7 +259,7 @@ mod tests {
         }
     }
 
-    fn fixture(format: DocumentFormat, numbered: bool) -> Vec<u8> {
+    pub(super) fn fixture(format: DocumentFormat, numbered: bool) -> Vec<u8> {
         if format == DocumentFormat::Hwpx && numbered {
             return include_bytes!("../tests/fixtures/n021-numbered.hwpx").to_vec();
         }

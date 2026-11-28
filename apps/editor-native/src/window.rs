@@ -42,8 +42,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MB_OK, MB_YESNO, MB_YESNOCANCEL, MSG, MessageBoxW, PostQuitMessage, RegisterClassW, SW_SHOW,
     SWP_NOACTIVATE, SWP_NOZORDER, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
     TranslateMessage, UnregisterClassW, WINDOW_EX_STYLE, WM_CANCELMODE, WM_CAPTURECHANGED,
-    WM_CHAR, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_INITMENUPOPUP, WM_KEYDOWN,
-    WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE,
+    WM_CHAR, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DPICHANGED, WM_ENTERMENULOOP, WM_ERASEBKGND,
+    WM_IME_STARTCOMPOSITION, WM_INITMENUPOPUP, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE, WM_RBUTTONDOWN,
     WM_NCCREATE, WM_NCDESTROY, WM_NOTIFY, WM_PAINT, WM_SETFOCUS,
     WM_SIZE, WM_TIMER, WNDCLASSW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
 };
@@ -555,6 +556,8 @@ struct WindowState {
     paint_error: Cell<Option<HRESULT>>,
     user_style_shortcuts: RefCell<Option<jueony_editor_native::user_style_shortcuts::UserStyleShortcuts>>,
     file_prompt: Cell<bool>,
+    page_number_prefix: RefCell<Option<window_page_number_position::PageNumberPrefix>>,
+    page_number_prefix_key_held: Cell<bool>,
     group_paint_frame: Cell<Option<GroupPaintFrame>>,
     group_text_highlight: RefCell<Option<GroupTextHighlight>>,
     rectangle_caret: Cell<Option<crate::render::SelectedTextBoxFrame>>,
@@ -606,6 +609,9 @@ pub fn run(launch: LaunchArguments) -> Result<()> {
 
 impl Window {
     fn dispatch_message(&self, message: &MSG) {
+        if self.state.route_page_number_prefix(self.hwnd, message) {
+            return;
+        }
         if message.hwnd == self.hwnd && self.state.group_highlight_blocks_input(message.message) {
             unsafe { DispatchMessageW(message) };
             return;
@@ -770,6 +776,8 @@ impl Window {
             paint_error: Cell::new(None),
             user_style_shortcuts: RefCell::new(None),
             file_prompt: Cell::new(false),
+            page_number_prefix: RefCell::new(None),
+            page_number_prefix_key_held: Cell::new(false),
             group_paint_frame: Cell::new(None),
             group_text_highlight: RefCell::new(None),
             rectangle_caret: Cell::new(None),
@@ -883,6 +891,11 @@ unsafe extern "system" fn window_proc(
         return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
     };
 
+    if matches!(message, WM_KILLFOCUS | WM_CANCELMODE | WM_ENTERMENULOOP | WM_INITMENUPOPUP | WM_COMMAND
+        | WM_CLOSE | WM_NCDESTROY | WM_LBUTTONDOWN | WM_MBUTTONDOWN | WM_RBUTTONDOWN | WM_IME_STARTCOMPOSITION)
+    {
+        state.cancel_page_number_prefix(hwnd);
+    }
     if state.group_highlight_blocks_input(message)
         && let Some(result) = state.route_group_highlight_input(hwnd, message, wparam, lparam)
     {
@@ -907,6 +920,7 @@ unsafe extern "system" fn window_proc(
             invalidate(hwnd);
         }
         WM_KILLFOCUS => {
+            state.page_number_prefix_key_held.set(false);
             if state.tsf_attaching.get() {
                 state.tsf_attach_lost_focus.set(true);
             }
@@ -1012,6 +1026,7 @@ unsafe extern "system" fn window_proc(
         WM_CLOSE => state.run_file_command(hwnd, FileCommand::Close),
         WM_TIMER if wparam.0 == PRINT_POLL_TIMER => state.finish_print_if_ready(hwnd),
         WM_TIMER if wparam.0 == RECOVERY_TIMER => state.poll_auto_recovery(hwnd),
+        WM_TIMER if wparam.0 == window_page_number_position::PAGE_NUMBER_PREFIX_TIMER => state.expire_page_number_prefix(hwnd),
         WM_TIMER if wparam.0 == window_history_summary::SUMMARY_TIMER => state.check_history_summary(hwnd, true),
         WM_TIMER => state.finish_model_if_ready(hwnd, wparam.0),
         WM_DESTROY => {
@@ -5632,6 +5647,7 @@ impl WindowState {
     }
 
     fn begin_file_prompt(&self, hwnd: HWND) -> bool {
+        self.cancel_page_number_prefix(hwnd);
         // Shell and confirmation dialogs pump messages. Keep the preview borrow free while open.
         if self.file_prompt.replace(true) {
             return false;

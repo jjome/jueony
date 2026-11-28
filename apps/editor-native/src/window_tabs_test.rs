@@ -3142,9 +3142,20 @@ pub(super) fn drive_single_line_dialog(
     drive_single_line_dialogs(window, menu, &[(title, input, before_submit)]);
 }
 
+pub(super) fn drive_single_line_dialog_with(
+    window: &Window, title: &'static str, input: Option<&str>, before_submit: Option<fn(HWND)>,
+    trigger: impl FnOnce(),
+) {
+    drive_single_line_dialog_steps_with(window, &[(title, input, before_submit)], trigger);
+}
+
 type DialogStep<'a> = (&'static str, Option<&'a str>, Option<fn(HWND)>);
 
 fn drive_single_line_dialogs(window: &Window, menu: MenuCommand, steps: &[DialogStep<'_>]) {
+    drive_single_line_dialog_steps_with(window, steps, || command(window.hwnd, menu));
+}
+
+fn drive_single_line_dialog_steps_with(window: &Window, steps: &[DialogStep<'_>], trigger: impl FnOnce()) {
     use std::collections::VecDeque;
     use windows::Win32::UI::WindowsAndMessaging::{GetDlgItem, IDOK, SetDlgItemTextW};
 
@@ -3181,7 +3192,7 @@ fn drive_single_line_dialogs(window: &Window, menu: MenuCommand, steps: &[Dialog
     }
     SAMPLE.with_borrow_mut(|pending| pending.extend(steps.iter().map(|&(title, text, before)| (title, text.map(str::to_owned), before))));
     assert_ne!(unsafe { SetTimer(Some(window.hwnd), 125, 10, Some(submit)) }, 0);
-    command(window.hwnd, menu);
+    trigger();
     let _ = unsafe { KillTimer(Some(window.hwnd), 125) };
     assert!(SAMPLE.take().is_empty(), "native text dialog did not receive an answer");
 }
@@ -6399,43 +6410,6 @@ fn n023_body_caret_uses_one_device_scale_in_a_narrow_hwnd() {
         assert_eq!(std::fs::read(primary).unwrap(), original);
         assert_eq!(std::fs::read(neighbor).unwrap(), other);
         TEST_WINDOW_DPI.take();
-    });
-}
-
-#[test]
-fn n021_ctrl_n_opens_a_new_document_without_arming_page_number_position() {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_N, VK_P};
-    use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_CHAR};
-    use jueony_editor_native::{DocumentFormat, Paragraph, ReplaceText, TextRange};
-
-    on_test_desktop("N021NewDocumentPrefix", |_| {
-        let scratch = tempfile::tempdir().unwrap();
-        let mut editor = jueony_editor_native::open();
-        let initial = editor.create_document().unwrap();
-        let initial = editor.replace_text(ReplaceText {
-            version: initial,
-            range: TextRange { paragraph: Paragraph { section: 0, index: 0 }, bytes: 0..0 },
-            replacement: "기존 문서",
-        }).unwrap();
-        let original = editor.encode_document(initial, DocumentFormat::Hwp).unwrap();
-        let path = scratch.path().join("original.hwp");
-        std::fs::write(&path, &original).unwrap();
-        let window = Window::create().unwrap();
-        let state = &window.state;
-        let hwnd = window.hwnd;
-        unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
-        state.open_document_path(hwnd, path.clone());
-        window.draw_initial_frame().unwrap();
-        let before = state.preview.borrow().document_version();
-        shortcut(state, hwnd, VK_N.0, true, false);
-        let new_document = state.preview.borrow().document_version();
-        assert_ne!(before, new_document);
-        assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "");
-        shortcut(state, hwnd, VK_P.0, false, false);
-        unsafe { let _ = SendMessageW(hwnd, WM_CHAR, Some(WPARAM(usize::from(b'p'))), Some(LPARAM(1))); }
-        assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "p");
-        assert_eq!(std::fs::read(&path).unwrap(), original);
-        println!("Ctrl+N immediately opened an empty document; following P was ordinary input");
     });
 }
 

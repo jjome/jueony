@@ -1285,6 +1285,13 @@ fn two_page_leading_title_trial(format: DocumentFormat, inserting: bool) {
     } else {
         original.clone()
     };
+    if let Some(directory) = std::env::var_os("JUEONY_N007_LEADING_TITLE_FIXTURES") {
+        use std::io::Write;
+        let name = if inserting { "leading-insert" } else { "leading-delete" };
+        let extension = if format == DocumentFormat::Hwp { "hwp" } else { "hwpx" };
+        let path = std::path::PathBuf::from(directory).join(format!("{name}.{extension}"));
+        std::fs::OpenOptions::new().write(true).create_new(true).open(path).unwrap().write_all(&input).unwrap();
+    }
     let mut opened = open_document(&input).unwrap();
     assert_eq!(direct_two_page_owner(&opened, &opened.project_table_cells(PageRange(0..2)).unwrap(), headings), address);
     let before_layout = opened.layout(PageRange(0..2)).unwrap();

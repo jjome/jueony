@@ -1967,6 +1967,78 @@ fn g099_root_two_paragraph_footnote_read_only_hwnd_both_formats() {
 }
 
 #[test]
+#[ignore = "run with both sealed paired G099 footnote fixtures"]
+fn g099_paired_root_footnotes_keep_selections_bound_to_each_owner() {
+    window_tabs_test::on_ignored_worker_desktop("g099_paired_root_footnotes_keep_selections_bound_to_each_owner", || {
+        use jueony_editor_native::workspaces::WorkspaceCommand;
+
+        let fixtures = PathBuf::from(std::env::var_os("JUEONY_G099_PAIRED_FOOTNOTE_FIXTURES").unwrap());
+        let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap()
+            .apply(WorkspaceCommand::CreateWorkspace { name: "같은 쪽 각주" }).unwrap();
+        let window = Window::create().unwrap();
+        let (state, hwnd) = (&window.state, window.hwnd);
+        state.enable_document_tabs(hwnd).unwrap();
+        state.load_view_profile(profile);
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
+
+        for extension in ["hwp", "hwpx"] {
+            let name = format!("paired-root-two-paragraph-footnotes.{extension}");
+            let sealed = fixtures.join(&name);
+            let bytes = std::fs::read(&sealed).unwrap();
+            let path = scratch.path().join(name);
+            std::fs::write(&path, &bytes).unwrap();
+            let mut reader = jueony_editor_native::open();
+            let source = reader.open_document(&bytes).unwrap();
+            let notes = reader.body_notes(source, Paragraph { section: 0, index: 0 }).unwrap();
+            let [first, _, second, _] = notes.as_slice() else { panic!("two two-paragraph footnotes") };
+            let [first_marker, second_marker] = [*first, *second].map(|note| reader.body_note_return_position(source, note).unwrap());
+            assert_ne!(first_marker, second_marker);
+            state.open_document_path(hwnd, path.clone());
+            unsafe { let _ = SetActiveWindow(hwnd); let _ = SetFocus(Some(hwnd)); }
+            let version = state.preview.borrow().document_version();
+            let select = |marker, note| {
+                state.preview.borrow_mut().return_from_story(marker);
+                let (_, owner, _) = state.preview.borrow().body_note_for_edit(BodyNoteKind::Footnote).unwrap().unwrap();
+                assert_eq!(owner, note);
+            };
+            let show = |input: Option<(usize, usize)>, apply| {
+                STORY_PARAGRAPH_LINES.set(Some(2));
+                NOTE_EXACT_REVERSE.set(input.is_some());
+                let selected = exercise_story_modal_selection(&window, MenuCommand::EditFootnote, input, apply);
+                STORY_PARAGRAPH_LINES.set(None);
+                assert!(!NOTE_EXACT_REVERSE.replace(false));
+                selected
+            };
+            select(first_marker, *first);
+            assert_eq!(show(Some((11, 3)), true), (11, 3));
+            select(second_marker, *second);
+            assert_eq!(show(None, false), (0, 0));
+            TWO_PARAGRAPH_FOOTNOTE_HWND.set(None);
+            assert_ne!(unsafe { SetTimer(Some(hwnd), 0x396, 40, Some(inspect_two_paragraph_footnote_hwnd)) }, 0);
+            unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::EditFootnote as usize)), None); }
+            unsafe { let _ = KillTimer(Some(hwnd), 0x396); }
+            let dialog = TWO_PARAGRAPH_FOOTNOTE_HWND.take().expect("second owned note dialog");
+            assert!(dialog.multiline && dialog.read_only);
+            assert_eq!(dialog.text, "  다른🚀 각주\r\n끝🧪둘");
+            assert_eq!(dialog.after_key, dialog.text);
+            select(first_marker, *first);
+            assert_eq!(show(None, false), (11, 3));
+            assert_eq!(state.preview.borrow().document_version(), version);
+            assert!(!state.preview.borrow().has_unsaved_changes());
+            assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(DocumentError::HistoryUnavailable));
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+            assert_eq!(std::fs::read(sealed).unwrap(), bytes);
+            unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::CloseTab as usize)), None); }
+        }
+        drop(window);
+        crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+    });
+}
+
+#[test]
 #[ignore = "run with both G099 synthetic wrapper fixture formats"]
 #[cfg(feature = "model-loopback-tests")]
 fn n019_footnote_menu_distinguishes_edit_and_read_only_in_both_formats() {

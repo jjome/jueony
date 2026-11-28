@@ -109,7 +109,7 @@ impl SimpleRowReview {
                 title_height = Some((height * 75.0).round() as u32);
                 let first_page_last = shown.table_cells.iter().filter(|part| part.table == cell.table)
                     .map(|part| part.row).max().ok_or(AgentEditError::PreflightReadback)?;
-                let last = if insertion == RowInsertion::AfterLastRepeatedTitleRow && layout.total_pages == 2 {
+                let last = if layout.total_pages == 2 {
                     let continuation = copy.page_layout(version, 1..2).map_err(document_error)?;
                     let [second] = continuation.pages.as_slice() else { return Err(AgentEditError::PreflightReadback) };
                     second.table_cells.iter().filter(|part| part.table == cell.table)

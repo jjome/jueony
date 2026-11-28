@@ -23,3 +23,9 @@
 - final-native_openai_n007_prepend_title_binary.log SHA-256 32367e57c5157f052081e23d0a5b06921b5acdf7763d0704f345507d065b68f8
 - final-native_openai_n007_prepend_title_xml.log SHA-256 15767cdfa305c5b6036ee89124eb0d081bcb4c9eb658f37f15181950f0b79ff1
 - probe.log SHA-256 763b4b9b4e891ce87f257e5d5385e0688308ec0a409800b4ca12af974ed6ce7f
+
+### 168차 실제 창의 두 쪽 첫 제목행 메뉴
+
+고정 엔진 264의 HWP·HWPX에서 1848(첫 제목행 앞에 빈 제목행 삽입)과 1847(첫 빈 제목행 삭제)을 실제 Windows 메뉴와 별도 전송·편집 승인으로 확인했다. 두 쪽 표의 삽입 확인창은 첫 쪽 수치에서 멈춰 본문 행 수를 적게 표시했다. 반복 제목 작업의 검토가 두 번째 쪽의 동일 표 소유자를 확인한 뒤 전체 본문 9행을 표시하도록 수정했다.
+
+두 형식에서 첫 본문행의 잘못된 선택은 전송 전에 거절됐다. 승인 취소, 편집 이후 두 쪽과 반복 제목 분류, 동형식 다른 이름으로 저장·재열기, Undo·Redo도 확인했다. 기존 시료와 격리 프로필을 사용한 두 정확 테스트가 한 실행 파일에서 모두 종료 0이었다. `build/nr26/native-integration/b168/actual/results.json` SHA-256 `c651110997bcde045d9f2ab4c325a5a81d7b7a0566601eb27c899d4207232f76`.

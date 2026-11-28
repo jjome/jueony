@@ -31,3 +31,9 @@
 정규 263 `1963b6163b2aa344`에서 새 표적 세 건과 기존 메뉴 표적 두 건이 각각 실제 1건, 종료 0이었다. HWP·HWPX에서 지연 처리된 정상 `P`와 32비트 메시지 시각 경계, 자동 반복 억제와 쪽 번호 변경의 한 번 Undo, 늦은 탭·선택·개정·포커스·모달·합성 IME의 적용 거절을 확인했다. `Ctrl+P`의 기존 인쇄 매핑과 지원 밖 HWPX·시간 만료의 새 문서 동작을 대조했다. 양형식 원본 바이트와 일반 메뉴의 승인 경계를 유지했다.
 
 제품 소스는 150차와 같고, 교정된 시험을 포함해 반영한 여섯 파일을 151차 실행 소스와 대조했다. 봉인 EXE SHA-256 `c5e910ed6fbcf92d6d200980d217656ee2f4c75028fedd88a12640f6d5e5bd18`, `actual/results.json` SHA-256 `c580e475dfa4d7c6ced42d89490134226a79f802627337edac3db30338f55ecd`, 최종 영수증 SHA-256 `d8f2602d1e234d270dee79f8961767f0153f477e16f11759b91123bea9ba080a`. 원시 `build/nr26/preserved-batch151-n021`. 다른 단축키와 독립 한글 키 타이밍은 후속 범위다.
+
+## 166차 쪽 번호 위치 입력란의 접근성 이름
+
+165차의 HWP·HWPX 시험에서 입력란의 UI Automation 이름이 비어 있었다. 166차는 현재 위치와 선택 방법을 설명하는 문구를 입력란의 접근성 이름으로 지정한다. 96 DPI의 격리 Win32에서 두 형식의 메뉴·`Ctrl+N,P` 양쪽을 열어 이름·역할·값과 Tab·Esc·Enter를 확인했다. 로컬 포커스는 실제 Win32 입력으로 확인했다. 활성 데스크톱의 화면 낭독기와 독립 한글 비교는 남아 있다. [Microsoft 구현 문서](https://learn.microsoft.com/en-us/accessibility-tools-docs/items/win32/edit_name)
+
+정규 264 통합 앱 시험 한 건이 종료 0이었다. 원시 `build/nr26/native-integration/b166/actual/results.json` SHA-256 `8021cefc64f4e0ee06881d6db6f1d170d51c4b3e0842732027eb69f43f24f707`.

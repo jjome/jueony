@@ -1680,6 +1680,7 @@ impl Document {
     }
 
     /// Read the two verified paragraphs of a rendered root footnote.
+    /// A page containing two such notes requires distinct owners and exact rendered text for both.
     /// A valid single-paragraph footnote returns `Ok(None)`.
     pub fn two_paragraph_footnote_view(
         &self, page: u32, address: BodyNoteAddress,

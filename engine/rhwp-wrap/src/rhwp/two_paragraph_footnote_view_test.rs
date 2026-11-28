@@ -1,6 +1,6 @@
 use ::rhwp::model::control::{AutoNumberType, Control};
 
-use super::{FOOTNOTE_VIEW_MAX_UTF16, direct_footnote_on_page, rendered_root_footnote_paragraphs, root_footnote_paint_matches_model, supports_body_caret};
+use super::{FOOTNOTE_VIEW_MAX_UTF16, direct_footnote_on_page, page_root_footnote_owner, paired_footnote_paint_matches_model, rendered_root_footnote_paragraphs, root_footnote_paint_matches_model, supports_body_caret};
 use super::super::header_footer_view::plain_style;
 use crate::{
     BodyNoteAddress, BodyNoteError, BodyNoteKind, BodyParagraph, Document, DocumentFormat, NewDocument, PageRange,
@@ -445,6 +445,169 @@ fn invalid_four_paragraph_paints(
                 let last = area.children.iter_mut().position(|child| first_run(child, 3).is_some()).unwrap();
                 assert_ne!(first, last);
                 area.children.swap(first, last);
+            }
+            _ => unreachable!(),
+        }
+        invalid
+    }).collect()
+}
+
+const OTHER_FIRST: &str = "  다른🚀 각주";
+const OTHER_LAST: &str = "끝🧪둘";
+
+fn paired_note_seed(second_marker: usize) -> Document {
+    let mut document = note_seed();
+    let first = document.body_notes(BODY).unwrap()[0];
+    let core = &mut document.inner.core;
+    let made = core.insert_footnote_native(0, 0, second_marker).unwrap();
+    let made: serde_json::Value = serde_json::from_str(&made).unwrap();
+    let control = usize::try_from(made["controlIdx"].as_u64().unwrap()).unwrap();
+    assert_ne!(control, first.control);
+    core.insert_text_in_footnote_native(0, 0, control, 0, 2, &OTHER_FIRST[2..]).unwrap();
+    core.split_paragraph_in_footnote_native(0, 0, control, 0, OTHER_FIRST.chars().count() + 1, None).unwrap();
+    core.insert_text_in_footnote_native(0, 0, control, 1, 0, OTHER_LAST).unwrap();
+    document
+}
+
+#[test]
+fn g099_two_root_two_paragraph_footnotes_hwp() {
+    exercise_paired_note(DocumentFormat::Hwp, "hwp");
+}
+
+#[test]
+fn g099_two_root_two_paragraph_footnotes_hwpx() {
+    exercise_paired_note(DocumentFormat::Hwpx, "hwpx");
+}
+
+fn exercise_paired_note(format: DocumentFormat, extension: &str) {
+    let input = paired_note_seed(4).encode(format).unwrap();
+    let mut document = open_document(&input).unwrap();
+    let encoded_before = document.encode(format).unwrap();
+    let baseline_layout = document.layout(PageRange(0..1)).unwrap();
+    let undo = document.checkpoint().unwrap();
+    let unsupported = Err(BodyNoteError::UnsupportedContent);
+    let [first, first_last, second, second_last] = document.body_notes(BODY).unwrap().try_into().unwrap();
+    let owners = [first, second];
+    let sources = [[NOTE_FIRST, SECOND], [OTHER_FIRST, OTHER_LAST]];
+    let view = |doc: &Document, address| doc.two_paragraph_footnote_view(0, address).unwrap().unwrap();
+    let core = &document.inner.core;
+    assert_eq!(core.page_count(), 1);
+    assert_eq!([page_root_footnote_owner(core, 0, 0), page_root_footnote_owner(core, 0, 1)], owners.map(Ok));
+    assert!(core.get_page_footnote_info_native(0, 2).is_err());
+    let return_to = owners.map(|owner| document.body_note_return_position(owner).unwrap());
+    assert_eq!(return_to, ["본문", "본문 표"].map(|prefix| TextPosition { paragraph: BODY, byte: prefix.len() }));
+    for (slot, (owner, source)) in owners.into_iter().zip(sources).enumerate() {
+        let text = view(&document, owner);
+        assert_eq!(text, source.join("\r\n"));
+        assert_eq!(text.encode_utf16().count(), [12, 15][slot]);
+        assert_eq!(document.two_paragraph_footnote_view(1, owner), unsupported);
+        assert_eq!(document.two_paragraph_footnote_view(0, BodyNoteAddress { kind: BodyNoteKind::Endnote, ..owner }), unsupported);
+        assert_eq!(document.two_paragraph_footnote_view(0, BodyNoteAddress { control: usize::MAX, ..owner }), Err(BodyNoteError::NoteNotFound));
+    }
+    assert_eq!(document.two_paragraph_footnote_view(0, first_last), unsupported);
+    assert_eq!(document.two_paragraph_footnote_view(0, second_last), unsupported);
+    assert_ne!(view(&document, first), view(&document, second));
+
+    let paint = core.build_page_render_tree(0).unwrap();
+    assert!(paired_footnote_paint_matches_model(&paint.root, owners, sources));
+    assert!(!paired_footnote_paint_matches_model(&paint.root, [second, first], sources));
+    assert!(!paired_footnote_paint_matches_model(&paint.root, owners, [sources[1], sources[0]]));
+    assert!(!paired_footnote_paint_matches_model(&paint.root, owners,
+        [sources[0], [OTHER_FIRST, "틀🧪둘"]]), "same UTF-16 length and stale sibling content");
+    for invalid in invalid_paired_note_paints(&paint.root) {
+        assert!(!paired_footnote_paint_matches_model(&invalid, owners, sources));
+    }
+
+    assert_eq!(document.encode(format).unwrap(), encoded_before);
+    assert_eq!(document.layout(PageRange(0..1)).unwrap(), baseline_layout);
+    let edit = document.replace_body_note_text(second_last, 0.."끝".len(), "새").unwrap();
+    assert!(edit.changed);
+    assert_eq!(edit.return_to, return_to[1]);
+    assert_eq!(view(&document, first), sources[0].join("\r\n"));
+    assert_eq!(view(&document, second), [OTHER_FIRST, "새🧪둘"].join("\r\n"));
+    let redo = document.checkpoint().unwrap();
+    document.restore_checkpoint(&undo).unwrap();
+    assert_eq!(document.encode(format).unwrap(), encoded_before);
+    assert_eq!(document.layout(PageRange(0..1)).unwrap(), baseline_layout);
+    assert_eq!(view(&document, second), sources[1].join("\r\n"));
+    document.restore_checkpoint(&redo).unwrap();
+    assert_eq!(view(&document, first), sources[0].join("\r\n"));
+    assert_eq!(view(&document, second), [OTHER_FIRST, "새🧪둘"].join("\r\n"));
+
+    let ambiguous = open_document(&paired_note_seed(2).encode(format).unwrap()).unwrap();
+    let [a, _, b, _] = ambiguous.body_notes(BODY).unwrap().try_into().unwrap();
+    assert_ne!(a, b);
+    assert_eq!(ambiguous.inner.core.page_count(), 1);
+    assert_eq!(ambiguous.body_note_return_position(a), ambiguous.body_note_return_position(b));
+    for owner in [a, b] { assert_eq!(ambiguous.two_paragraph_footnote_view(0, owner), unsupported); }
+
+    let mut extra = paired_note_seed(4);
+    extra.inner.core.insert_footnote_native(0, 0, 6).unwrap();
+    let extra = open_document(&extra.encode(format).unwrap()).unwrap();
+    assert!(extra.inner.core.get_page_footnote_info_native(0, 2).is_ok());
+    let first = extra.body_notes(BODY).unwrap()[0];
+    assert_eq!(extra.two_paragraph_footnote_view(0, first), unsupported);
+
+    if let Some(directory) = std::env::var_os("JUEONY_G099_EXPORT_PAIRED_TWO_PARAGRAPH_FOOTNOTES") {
+        use std::io::Write;
+        let directory = std::path::PathBuf::from(directory);
+        assert!(directory.is_absolute() && directory.is_dir());
+        let path = directory.join(format!("paired-root-two-paragraph-footnotes.{extension}"));
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).unwrap();
+        file.write_all(&input).unwrap();
+        file.sync_all().unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), input);
+    }
+}
+
+fn invalid_paired_note_paints(
+    root: &::rhwp::renderer::render_tree::RenderNode,
+) -> Vec<::rhwp::renderer::render_tree::RenderNode> {
+    use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
+    use super::FIRST_FOOTNOTE_PARAGRAPH;
+
+    fn text_run(node: &mut RenderNode, slot: usize, paragraph: usize) -> Option<&mut RenderNode> {
+        if matches!(&node.node_type, RenderNodeType::TextRun(run)
+            if run.section_index == Some(slot) && run.para_index == Some(FIRST_FOOTNOTE_PARAGRAPH - paragraph)
+                && !run.text.is_empty())
+        {
+            return Some(node);
+        }
+        node.children.iter_mut().find_map(|child| text_run(child, slot, paragraph))
+    }
+
+    fn body_marker(node: &mut RenderNode, number: u16) -> Option<&mut RenderNode> {
+        if matches!(&node.node_type, RenderNodeType::FootnoteMarker(marker) if marker.number == number) {
+            return Some(node);
+        }
+        node.children.iter_mut().find_map(|child| body_marker(child, number))
+    }
+
+    (0..6).map(|case| {
+        let mut invalid = root.clone();
+        let area = invalid.children.iter_mut().find(|node| matches!(node.node_type, RenderNodeType::FootnoteArea)).unwrap();
+        match case {
+            0 => text_run(area, 1, 1).unwrap().visible = false,
+            1 => text_run(area, 1, 1).unwrap().bbox.y += 10_000.0,
+            2 => {
+                let RenderNodeType::TextRun(run) = &mut text_run(area, 1, 1).unwrap().node_type else { unreachable!() };
+                run.section_index = Some(0);
+            }
+            3 => {
+                let RenderNodeType::TextRun(run) = &mut text_run(area, 1, 0).unwrap().node_type else { unreachable!() };
+                run.display_text = Some("1)".to_owned());
+            }
+            4 => {
+                let y = text_run(area, 0, 1).unwrap().bbox.y;
+                text_run(area, 1, 0).unwrap().bbox.y = y;
+            }
+            5 => {
+                let control = match &body_marker(&mut invalid, 1).unwrap().node_type {
+                    RenderNodeType::FootnoteMarker(marker) => marker.control_index,
+                    _ => unreachable!(),
+                };
+                let RenderNodeType::FootnoteMarker(marker) = &mut body_marker(&mut invalid, 2).unwrap().node_type else { unreachable!() };
+                marker.control_index = control;
             }
             _ => unreachable!(),
         }

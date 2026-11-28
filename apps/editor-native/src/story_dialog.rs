@@ -3,7 +3,9 @@ use std::fmt;
 
 use jueony_editor_native::{HeaderFooterKind, HeaderFooterPages};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Accessibility::{CAccPropServices, IAccPropServices, Name_Property_GUID};
 use windows::Win32::UI::Controls::{EM_GETSEL, EM_POSFROMCHAR, EM_SETLIMITTEXT, EM_SETSEL};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, GetKeyboardState, SetFocus, SetKeyboardState, VK_CONTROL, VK_LEFT, VK_MENU, VK_SHIFT,
@@ -13,8 +15,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     BS_DEFPUSHBUTTON, DLGTEMPLATE, DS_CENTER, DS_MODALFRAME, DS_SETFONT, DialogBoxIndirectParamW,
     ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_NOHIDESEL, ES_READONLY, ES_WANTRETURN, EndDialog,
     GetCaretPos, GetDlgItem, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
-    GetWindowThreadProcessId, IDCANCEL, IDOK, PostMessageW, SendMessageW, SetDlgItemTextW, SetWindowLongPtrW,
-    WINDOW_LONG_PTR_INDEX, WM_APP, WM_CLOSE, WM_COMMAND, WM_INITDIALOG, WM_KEYDOWN, WM_KILLFOCUS, WS_BORDER, WS_CAPTION, WS_CHILD,
+    GetWindowThreadProcessId, IDCANCEL, IDOK, OBJID_CLIENT, PostMessageW, SendMessageW, SetDlgItemTextW, SetWindowLongPtrW,
+    WINDOW_LONG_PTR_INDEX, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_INITDIALOG, WM_KEYDOWN, WM_KILLFOCUS, WS_BORDER, WS_CAPTION, WS_CHILD,
     WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
 };
 use windows::core::{Error, PCWSTR, Result as WinResult, w};
@@ -79,6 +81,13 @@ pub(crate) fn edit_single_line(
     show_native_text(owner, title, label, original, false, None, SelectionCapture::Off, None, false).map(|(text, _)| text)
 }
 
+pub(crate) fn edit_labeled_single_line(
+    owner: HWND, title: &str, label: &str, original: &str,
+) -> Result<Option<String>, StoryDialogError> {
+    show_native_text(owner, title, label, original, false, None, SelectionCapture::Off,
+        Some(TextDialogAction::EditName(label)), false).map(|(text, _)| text)
+}
+
 pub(crate) fn edit_tracked_single_line(
     owner: HWND, title: &str, label: &str, original: &str, view: Option<Option<(usize, usize)>>,
 ) -> Result<(Option<String>, Option<(usize, usize)>), StoryDialogError> {
@@ -126,6 +135,23 @@ fn g099_four_paragraph_native_utf16_selection_rejects_partial_units() {
         let between = utf16_selection(text, Some((24, separator + 1))).unwrap();
         assert!(!ParagraphFootnoteSelection::<4>::range_is_valid(text, between));
         assert!(!ParagraphFootnoteSelection::<4>::range_is_valid(text, (between.1, between.0)));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn g099_paired_footnotes_keep_their_own_native_utf16_ranges() {
+    use jueony_editor_native::view_preferences::footnote_view::TwoParagraphFootnoteSelection;
+
+    for (text, units, bytes, partial, separator) in [
+        ("  가🙂다\r\n라😀끝", (12, 3), ("  가🙂다\r\n라😀끝".len(), "  가".len()), 4, 7),
+        ("  다른🚀 각주\r\n끝🧪둘", (14, 4), ("  다른🚀 각주\r\n끝🧪".len(), "  다른".len()), 5, 10),
+    ] {
+        assert_eq!(utf16_selection(text, Some(units)), Some(bytes));
+        assert!(TwoParagraphFootnoteSelection::range_is_valid(text, bytes));
+        assert_eq!(utf16_selection(text, Some((units.0, partial))), None);
+        let in_crlf = utf16_selection(text, Some((units.0, separator))).unwrap();
+        assert!(!TwoParagraphFootnoteSelection::range_is_valid(text, in_crlf));
     }
 }
 
@@ -249,6 +275,7 @@ struct StyleMove<'a> {
 enum TextDialogAction<'a> {
     StyleMove(StyleMove<'a>),
     Child(&'a str, &'a dyn Fn(HWND) -> Result<String, String>),
+    EditName(&'a str),
 }
 
 pub(crate) fn edit_single_line_with_child(
@@ -330,6 +357,20 @@ struct DialogState<'a> {
     initial_selection: Option<(usize, usize)>,
 }
 
+fn annotate_edit_name(edit: HWND, name: Option<&str>) {
+    let Ok(_apartment) = crate::file_dialog::DialogApartment::enter() else { return };
+    let Ok(service) = (unsafe { CoCreateInstance::<_, IAccPropServices>(&CAccPropServices, None, CLSCTX_INPROC_SERVER) })
+        else { return };
+    unsafe {
+        if let Some(name) = name {
+            let name: Vec<_> = name.encode_utf16().chain([0]).collect();
+            let _ = service.SetHwndPropStr(edit, OBJID_CLIENT.0 as u32, 0, Name_Property_GUID, PCWSTR(name.as_ptr()));
+        } else {
+            let _ = service.ClearHwndProps(edit, OBJID_CLIENT.0 as u32, 0, &[Name_Property_GUID]);
+        }
+    }
+}
+
 unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, data: LPARAM) -> isize {
     if message == WM_INITDIALOG {
         let state = unsafe { &*(data.0 as *const DialogState) };
@@ -338,6 +379,9 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             let edit = unsafe { GetDlgItem(Some(window), EDIT.into())? };
             unsafe { SendMessageW(edit, EM_SETLIMITTEXT, Some(WPARAM(MAX_UNITS + 1)), None) };
             unsafe { SetDlgItemTextW(window, EDIT.into(), PCWSTR(state.initial.as_ptr()))? };
+            if let Some(TextDialogAction::EditName(name)) = state.action.as_ref() {
+                annotate_edit_name(edit, Some(name));
+            }
             if state.capture != SelectionCapture::Off && !unsafe { SetWindowSubclass(edit, Some(selection_edit_proc), 1, state as *const DialogState as usize) }.as_bool() {
                 return Err(Error::from_thread());
             }
@@ -351,6 +395,14 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     }
     let pointer = unsafe { GetWindowLongPtrW(window, STATE) } as *const DialogState;
     let state = unsafe { pointer.as_ref() };
+    if message == WM_DESTROY {
+        if matches!(state.and_then(|state| state.action.as_ref()), Some(TextDialogAction::EditName(_)))
+            && let Ok(edit) = unsafe { GetDlgItem(Some(window), EDIT.into()) }
+        {
+            annotate_edit_name(edit, None);
+        }
+        return 0;
+    }
     if message == RESTORE_SELECTION {
         if let Some((anchor, focus)) = state.and_then(|state| state.initial_selection) {
             if let Ok(edit) = unsafe { GetDlgItem(Some(window), EDIT.into()) } {

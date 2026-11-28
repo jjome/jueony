@@ -11,6 +11,13 @@ use super::preservation::{copy_section_model, document_resource_state, other_sec
 use super::{body_paragraph, body_table, has_unmapped_annotations, intersect_rects, page_rect, EngineDocument};
 use crate::{AppliedTableRowInsertion, EditDocumentError, Rect, TableAddress, TableStructureError};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RepeatedEmptyRow {
+    FirstTitle,
+    LastTitle,
+    FirstBody,
+}
+
 impl EngineDocument {
     fn exact_vertical_reverse_heights(&self, address: TableAddress, row: u16, table: &Table) -> Option<[u32; 3]> {
         use ::rhwp::model::{paragraph::ColumnBreakType, style::HeadType};
@@ -153,7 +160,7 @@ impl EngineDocument {
         &mut self, address: TableAddress, index: u16,
     ) -> Result<(u16, u16), EditDocumentError> {
         if self.core.page_count() == 2 {
-            return self.delete_repeated_empty_row(address, index, true);
+            return self.delete_repeated_empty_row(address, index, RepeatedEmptyRow::FirstBody);
         }
         let table = body_table(&self.core, address).ok_or(EditDocumentError::InvalidRange)?;
         if self.core.page_count() != 1 || (table.row_count, table.col_count) != (4, 2)
@@ -170,6 +177,9 @@ impl EngineDocument {
         &mut self, address: TableAddress, index: u16,
     ) -> Result<(u16, u16), EditDocumentError> {
         use EditDocumentError::{InvalidRange, UnsupportedContent};
+        if self.core.page_count() == 2 {
+            return self.delete_repeated_empty_row(address, index, RepeatedEmptyRow::FirstTitle);
+        }
         let table = body_table(&self.core, address).ok_or(InvalidRange)?;
         if index != 0 || self.core.page_count() != 1 || (table.row_count, table.col_count) != (4, 2)
             || !table.repeat_header || !supports_repeated_flat_grid(table)
@@ -187,11 +197,11 @@ impl EngineDocument {
     pub(crate) fn delete_empty_last_title_row(
         &mut self, address: TableAddress, index: u16,
     ) -> Result<(u16, u16), EditDocumentError> {
-        self.delete_repeated_empty_row(address, index, false)
+        self.delete_repeated_empty_row(address, index, RepeatedEmptyRow::LastTitle)
     }
 
     fn delete_repeated_empty_row(
-        &mut self, address: TableAddress, index: u16, first_body: bool,
+        &mut self, address: TableAddress, index: u16, kind: RepeatedEmptyRow,
     ) -> Result<(u16, u16), EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
         let format = self.opened_format.ok_or(UnsupportedContent)?;
@@ -199,7 +209,9 @@ impl EngineDocument {
         let table = body_table(&self.core, address).ok_or(InvalidRange)?;
         let headings = self.table_pagination(address).map_err(|_| UnsupportedContent)?.header_rows;
         let two_pages = self.core.page_count() == 2 && headings == 2 && table.col_count == 2;
-        let body_span = if first_body && two_pages { later_body_span(table, headings) } else { None };
+        let body_span = if kind == RepeatedEmptyRow::FirstBody && two_pages {
+            later_body_span(table, headings)
+        } else { None };
         if headings < 2 || headings >= table.row_count
             || (!two_pages && self.core.page_count() != 1) || document.sections.len() != 1
             || !simple_table_anchor(&self.core, address)
@@ -208,18 +220,27 @@ impl EngineDocument {
         {
             return Err(UnsupportedContent);
         }
-        let headings_after = if first_body {
-            if !two_pages || index != headings || table.row_count - headings < 2
-                || exact_two_page_insert_height(table).is_none()
-            {
-                return Err(UnsupportedContent);
+        let headings_after = match kind {
+            RepeatedEmptyRow::FirstTitle => {
+                if !two_pages || index != 0 || exact_two_page_insert_height(table).is_none() {
+                    return Err(UnsupportedContent);
+                }
+                headings - 1
             }
-            headings
-        } else {
-            if index != headings - 1 {
-                return Err(UnsupportedContent);
+            RepeatedEmptyRow::LastTitle => {
+                if index != headings - 1 {
+                    return Err(UnsupportedContent);
+                }
+                headings - 1
             }
-            headings - 1
+            RepeatedEmptyRow::FirstBody => {
+                if !two_pages || index != headings || table.row_count - headings < 2
+                    || exact_two_page_insert_height(table).is_none()
+                {
+                    return Err(UnsupportedContent);
+                }
+                headings
+            }
         };
         let columns = table.col_count;
         let first = usize::from(index) * usize::from(columns);
@@ -771,11 +792,11 @@ impl EngineDocument {
         &mut self, address: TableAddress, index: u16, headings: u16,
     ) -> Result<AppliedTableRowInsertion, TableStructureError> {
         let table = body_table(&self.core, address).ok_or(TableStructureError::TableNotFound)?;
-        let two_pages = self.core.page_count() == 2 && index == 1 && headings == 1
+        let two_pages = self.core.page_count() == 2 && matches!((index, headings), (1, 1) | (0, 2))
             && self.is_repeated_first_body_row(address, headings, table)
             && exact_two_page_insert_height(table).is_some();
         if !matches!(self.opened_format, Some(crate::DocumentFormat::Hwp | crate::DocumentFormat::Hwpx))
-            || (index == 0 && (table.row_count, table.col_count) != (4, 2))
+            || (index == 0 && !two_pages && (table.row_count, table.col_count) != (4, 2))
             || (!two_pages && self.core.page_count() != 1)
             || self.core.document().sections.len() != 1
             || headings >= table.row_count

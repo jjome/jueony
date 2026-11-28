@@ -177,7 +177,7 @@ impl WindowState {
         };
         let label = format!("현재 위치: {current} · 위 가운데: 1 · 아래 가운데: 2");
         self.file_prompt.set(true);
-        let input = crate::story_dialog::edit_single_line(hwnd, "쪽 번호 위치", &label, initial);
+        let input = crate::story_dialog::edit_labeled_single_line(hwnd, "쪽 번호 위치", &label, initial);
         self.file_prompt.set(false);
         let input = match input {
             Ok(Some(input)) => input,

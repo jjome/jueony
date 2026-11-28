@@ -22,3 +22,9 @@ cargo test --offline --locked --jobs 1 --target x86_64-pc-windows-gnu --target-d
 정규 264의 세 표적이 각각 실제 1건, 종료 0이었다. 통합 네 파일의 변경을 실행 소스와 대조했으며 공통 창 세 파일에는 먼저 검증한 네이티브 복구 설정과 격리 데스크톱 회귀도 들어 있다. 저장 게시 직전의 마지막 파일 확인과 교체 사이 경합은 별도 검증 항목이다.
 
 봉인 EXE SHA-256 `0e13a63acb8e4d289e3bc0ffe7f508bb0916c366c15fddc6a7de15064acb4ad2`, 결과 SHA-256 `1bfc2f9b0fd2b62c4c377242ded9b64f57a3029e70b0bf0e3a8535c0a09629ff`. 원시 `build/nr26/preserved-batch163-r10-n043`.
+
+## 165차 원본 최종 확인 뒤의 저장 경합
+
+합성 HWP·HWPX에서 마지막 원본 지문 검사 뒤 같은 바이트의 다른 Windows 파일 ID를 같은 경로에 넣었다. 앱은 양형식 모두 저장 성공을 반환했다. 독립 표적 한 건의 종료 0은 이 결함을 재현했다는 뜻이다. 해당 저장 경합은 수정이 남아 있다.
+
+원시 `build/nr26/preserved-batch165`, 합본 영수증 SHA-256 `3ff80f7d0e40846629e33d2bf0629060251f83f9fc81b71f27822e030380e537`.

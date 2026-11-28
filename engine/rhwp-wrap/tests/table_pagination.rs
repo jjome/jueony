@@ -1243,3 +1243,214 @@ fn two_page_first_body_insert_before_later_horizontal_span(format: DocumentForma
     assert_eq!(seal(&untouched), baseline);
     assert_eq!(render(&untouched), before_render);
 }
+
+#[test]
+fn n007_two_page_leading_title_insert_hwp() {
+    two_page_leading_title_trial(DocumentFormat::Hwp, true);
+}
+
+#[test]
+fn n007_two_page_leading_title_insert_hwpx() {
+    two_page_leading_title_trial(DocumentFormat::Hwpx, true);
+}
+
+#[test]
+fn n007_two_page_leading_title_delete_hwp() {
+    two_page_leading_title_trial(DocumentFormat::Hwp, false);
+}
+
+#[test]
+fn n007_two_page_leading_title_delete_hwpx() {
+    two_page_leading_title_trial(DocumentFormat::Hwpx, false);
+}
+
+fn two_page_leading_title_trial(format: DocumentFormat, inserting: bool) {
+    use rhwp::{DocumentCore, model::{control::Control, raw_provenance::record_digest, table::Table},
+        serializer::{serialize_hwp, serialize_hwpx}};
+
+    fn table(core: &DocumentCore, address: TableAddress) -> &Table {
+        let Control::Table(table) = &core.document().sections[address.anchor.section]
+            .paragraphs[address.anchor.paragraph].controls[address.control] else { panic!("direct table owner"); };
+        table
+    }
+
+    let blank = if inserting { (2, "처음데이터") } else { (0, "첫제목") };
+    let (source, headings) = two_page_fixture_with_blank(Some(blank));
+    let original = source.encode(format).unwrap();
+    let mut seed = open_document(&original).unwrap();
+    let address = direct_two_page_owner(&seed, &seed.project_table_cells(PageRange(0..2)).unwrap(), headings);
+    let input = if inserting {
+        assert_eq!(seed.delete_repeated_first_body_row(address, 2), Ok((11, 2)));
+        seed.encode(format).unwrap()
+    } else {
+        original.clone()
+    };
+    let mut opened = open_document(&input).unwrap();
+    assert_eq!(direct_two_page_owner(&opened, &opened.project_table_cells(PageRange(0..2)).unwrap(), headings), address);
+    let before_layout = opened.layout(PageRange(0..2)).unwrap();
+    let before_bytes = opened.encode(format).unwrap();
+    let wrong = TableAddress { control: address.control + 1, ..address };
+    if inserting {
+        assert!(opened.insert_first_repeated_title_row(wrong).is_err());
+    } else {
+        assert!(opened.delete_empty_first_title_row(wrong, 0).is_err());
+        assert!(opened.delete_empty_first_title_row(address, 1).is_err());
+        let occupied = two_page_title_fixture(false).0.encode(format).unwrap();
+        let mut occupied = open_document(&occupied).unwrap();
+        let pages = occupied.project_table_cells(PageRange(0..2)).unwrap();
+        let occupied_owner = direct_two_page_owner(&occupied, &pages, headings);
+        let bytes = occupied.encode(format).unwrap();
+        assert!(occupied.delete_empty_first_title_row(occupied_owner, 0).is_err());
+        assert_eq!(occupied.encode(format).unwrap(), bytes);
+    }
+    assert_eq!(opened.encode(format).unwrap(), before_bytes);
+    assert_eq!(opened.layout(PageRange(0..2)).unwrap(), before_layout);
+    let mut protected_model = DocumentCore::from_bytes(&input).unwrap().document().clone();
+    let Control::Table(protected_table) = &mut protected_model.sections[address.anchor.section]
+        .paragraphs[address.anchor.paragraph].controls[address.control] else { panic!("protected table owner"); };
+    protected_table.cells[0].set_cell_protect(true);
+    let protected = match format {
+        DocumentFormat::Hwp => serialize_hwp(&protected_model).unwrap(),
+        DocumentFormat::Hwpx => serialize_hwpx(&protected_model).unwrap(),
+    };
+    let raw = DocumentCore::from_bytes(&protected).unwrap();
+    assert_eq!(raw.page_count(), 2);
+    assert!(table(&raw, address).cells[0].cell_protect());
+    let mut protected = open_document(&protected).unwrap();
+    let protected_bytes = protected.encode(format).unwrap();
+    let protected_layout = protected.layout(PageRange(0..2)).unwrap();
+    if inserting {
+        assert!(protected.insert_first_repeated_title_row(address).is_err());
+    } else {
+        assert!(protected.delete_empty_first_title_row(address, 0).is_err());
+    }
+    assert_eq!(protected.encode(format).unwrap(), protected_bytes);
+    assert_eq!(protected.layout(PageRange(0..2)).unwrap(), protected_layout);
+
+    let public_undo = opened.checkpoint().unwrap();
+    if inserting {
+        let receipt = opened.insert_first_repeated_title_row(address).unwrap();
+        assert_eq!((receipt.table, receipt.inserted_row, receipt.rows, receipt.columns), (address, 0, 12, 2));
+    } else {
+        assert_eq!(opened.delete_empty_first_title_row(address, 0), Ok((11, 2)));
+    }
+    let public_bytes = opened.encode(format).unwrap();
+    let public_layout = opened.layout(PageRange(0..2)).unwrap();
+    let mut readback = open_document(&public_bytes).unwrap();
+    assert_eq!(readback.layout(PageRange(0..2)).unwrap(), public_layout);
+    if inserting {
+        assert!(readback.insert_first_repeated_title_row(address).is_err());
+        assert!(readback.delete_empty_first_title_row(address, 0).is_err());
+        assert_eq!(readback.layout(PageRange(0..2)).unwrap(), public_layout);
+    }
+    let public_redo = opened.checkpoint().unwrap();
+    opened.restore_checkpoint(&public_undo).unwrap();
+    assert_eq!(opened.encode(format).unwrap(), before_bytes);
+    assert_eq!(opened.layout(PageRange(0..2)).unwrap(), before_layout);
+    opened.restore_checkpoint(&public_redo).unwrap();
+    assert_eq!(opened.encode(format).unwrap(), public_bytes);
+    assert_eq!(opened.layout(PageRange(0..2)).unwrap(), public_layout);
+
+    let seal = |core: &DocumentCore| {
+        let output = match format {
+            DocumentFormat::Hwp => core.export_hwp_with_adapter_snapshot_with_report(),
+            DocumentFormat::Hwpx => core.export_hwpx_native_with_report(),
+        }.unwrap();
+        assert!(output.content_loss().is_empty());
+        output.into_bytes()
+    };
+    let render = |core: &DocumentCore| (0..core.page_count())
+        .map(|page| record_digest(&core.build_page_render_tree(page).unwrap().root)).collect::<Vec<_>>();
+    let mut scratch = DocumentCore::from_bytes(&input).unwrap();
+    let old = table(&scratch, address).clone();
+    assert_eq!((old.row_count, old.col_count), (if inserting { 11 } else { 12 }, 2));
+    let mut heights = old.get_raw_row_heights();
+    let raw_band = heights[0];
+    assert!(raw_band > 0 && heights.iter().all(|&height| height == raw_band));
+    assert_eq!(old.common.height % u32::from(old.row_count), 0);
+    let band = old.common.height / u32::from(old.row_count);
+    let (rows, title_count, outer_height) = if inserting {
+        heights.insert(0, raw_band);
+        (12, 3, old.common.height + band)
+    } else {
+        assert!(old.cells[..2].iter().all(|cell| cell.row == 0 && cell.is_header && !cell.cell_protect()
+            && cell.paragraphs.len() == 1 && cell.paragraphs[0].text.is_empty()));
+        heights.remove(0);
+        (11, 1, old.common.height - band)
+    };
+    let baseline = seal(&scratch);
+    let baseline_render = render(&scratch);
+    let undo = scratch.save_snapshot_native();
+    let anchor = address.anchor;
+    let result = if inserting {
+        scratch.insert_table_row_native(anchor.section, anchor.paragraph, address.control, 0, false).map(|_| ())
+    } else {
+        scratch.delete_table_row_native(anchor.section, anchor.paragraph, address.control, 0).map(|_| ())
+    };
+    if let Err(error) = result {
+        scratch.restore_snapshot_native(undo).unwrap();
+        assert_eq!(seal(&scratch), baseline);
+        assert_eq!(render(&scratch), baseline_render);
+        panic!("{format:?}: index-zero native edit rejected and restored: {error:?}");
+    }
+    let live = table(&scratch, address);
+    let old_start = if inserting { 0 } else { 2 };
+    let new_start = if inserting { 2 } else { 0 };
+    assert_eq!((live.row_count, live.col_count, live.cells.len()), (rows, 2, usize::from(rows) * 2));
+    for (source, actual) in old.cells[old_start..].iter().zip(&live.cells[new_start..]) {
+        let mut expected = source.clone();
+        expected.row = if inserting { expected.row + 1 } else { expected.row - 1 };
+        assert_eq!(record_digest(actual), record_digest(&expected), "{format:?}: survivor {}/{}", expected.row, expected.col);
+    }
+
+    let edited = seal(&scratch);
+    let edited_render = render(&scratch);
+    let redo = scratch.save_snapshot_native();
+    scratch.restore_snapshot_native(undo).unwrap();
+    assert_eq!(seal(&scratch), baseline);
+    assert_eq!(render(&scratch), baseline_render);
+    scratch.restore_snapshot_native(redo).unwrap();
+    assert_eq!(seal(&scratch), edited);
+    assert_eq!(render(&scratch), edited_render);
+    let saved = DocumentCore::from_bytes(&edited).unwrap();
+    assert_eq!(saved.page_count(), 2);
+    assert_eq!(render(&saved), edited_render);
+    let published = DocumentCore::from_bytes(&public_bytes).unwrap();
+    assert_eq!(render(&published), edited_render);
+    assert_eq!(record_digest(table(&published, address)), record_digest(table(&saved, address)));
+    for grid in [table(&scratch, address), table(&saved, address)] {
+        assert_eq!((grid.row_count, grid.col_count), (rows, 2));
+        assert_eq!((grid.common.width, grid.common.height), (old.common.width, outer_height));
+        assert_eq!(grid.get_raw_row_heights(), heights);
+        assert!(grid.repeat_header && grid.cells.iter().all(|cell| cell.is_header == (cell.row < title_count)));
+        if inserting {
+            assert!(grid.cells[..2].iter().all(|cell| cell.paragraphs.len() == 1
+                && cell.paragraphs[0].text.is_empty() && cell.paragraphs[0].controls.is_empty()));
+        }
+    }
+    let reopened = open_document(&edited).unwrap();
+    let pages = reopened.project_table_cells(PageRange(0..2)).unwrap();
+    assert_eq!(direct_two_page_owner(&reopened, &pages, TablePagination { header_rows: title_count, ..headings }), address);
+    let mut body = std::collections::BTreeSet::new();
+    for page in &pages {
+        for cell in &page.cells {
+            let row = cell.rows.start;
+            let column = cell.columns.start;
+            assert!(!cell.page_fragment && cell.rows.end == row + 1 && cell.columns.end == column + 1);
+            assert_eq!(cell.model_cell, (row * 2 + column) as usize);
+            if row < u32::from(title_count) {
+                assert_eq!(cell.repeated_title.is_some(), page.index == 1 && column == 0 && (!inserting || row > 0));
+            } else {
+                assert!(cell.repeated_title.is_none() && body.insert((row, column)));
+            }
+        }
+        for row in 0..u32::from(title_count) {
+            assert_eq!(page.cells.iter().filter(|cell| cell.rows.start == row).count(), 2);
+        }
+    }
+    assert!(body.into_iter().eq((u32::from(title_count)..u32::from(rows)).flat_map(|row| [(row, 0), (row, 1)])));
+    assert_eq!(source.encode(format).unwrap(), original);
+    assert_eq!(opened.encode(format).unwrap(), public_bytes);
+    println!("{format:?}: index 0, {}→{title_count} titles, heights {heights:?}, outer {outer_height}, exact reopen/Undo/Redo",
+        headings.header_rows);
+}

@@ -269,13 +269,16 @@ impl EngineDocument {
         let [first, second] = note.paragraphs.as_slice() else { return Err(unsupported) };
         if model.header.encrypted || model.header.distribution || model.provenance.hwp3_lineage
             || !supports_body_caret(host) || host.ctrl_data_records.get(address.control).is_some_and(Option::is_some)
-            || note.list_header_property != 0 || direct_footnote_on_page(&self.core, page).ok() != Some(address)
+            || note.list_header_property != 0
             || !matches!(first.controls.as_slice(), [Control::AutoNumber(number)] if number.number_type == AutoNumberType::Footnote)
             || first.control_text_positions() != [0] || !second.controls.is_empty()
             || first.text.encode_utf16().count() + 2 + second.text.encode_utf16().count() > FOOTNOTE_VIEW_MAX_UTF16
             || plain_style(first, &model.doc_info).is_none() || plain_style(second, &model.doc_info).is_none()
         {
             return Err(unsupported);
+        }
+        if direct_footnote_on_page(&self.core, page).ok() != Some(address) {
+            return self.paired_two_paragraph_footnote_view(page, address).map(Some);
         }
         let marker = self.body_note_return_position(address)?;
         if !self.caret_rect(marker).is_ok_and(|rect| rect.page_index == page)
@@ -284,6 +287,32 @@ impl EngineDocument {
             return Err(unsupported);
         }
         Ok(Some(format!("{}\r\n{}", first.text, second.text)))
+    }
+
+    fn paired_two_paragraph_footnote_view(
+        &self, page: u32, address: BodyNoteAddress,
+    ) -> Result<String, BodyNoteError> {
+        let unsupported = BodyNoteError::UnsupportedContent;
+        let core = &self.core;
+        if page != 0 || core.page_count() != 1 || core.get_page_footnote_info_native(page, 2).is_ok() {
+            return Err(unsupported);
+        }
+        let first = page_root_footnote_owner(core, page, 0).map_err(|_| unsupported)?;
+        let second = page_root_footnote_owner(core, page, 1).map_err(|_| unsupported)?;
+        if first == second {
+            return Err(unsupported);
+        }
+        let selected = [first, second].iter().position(|&owner| owner == address).ok_or(unsupported)?;
+        let (one, marker_one) = self.exact_root_footnote_source::<2>(page, first, 1)?;
+        let (two, marker_two) = self.exact_root_footnote_source::<2>(page, second, 2)?;
+        if marker_one == marker_two {
+            return Err(unsupported);
+        }
+        let paint = core.build_page_render_tree(page).map_err(|_| unsupported)?;
+        if !paired_footnote_paint_matches_model(&paint.root, [first, second], [one, two]) {
+            return Err(unsupported);
+        }
+        Ok([one, two][selected].join("\r\n"))
     }
 
     pub(crate) fn three_paragraph_footnote_view(
@@ -302,6 +331,21 @@ impl EngineDocument {
         &self, page: u32, address: BodyNoteAddress,
     ) -> Result<String, BodyNoteError> {
         let unsupported = BodyNoteError::UnsupportedContent;
+        let (source, _) = self.exact_root_footnote_source::<N>(page, address, 1)?;
+        if direct_footnote_on_page(&self.core, page).ok() != Some(address) {
+            return Err(unsupported);
+        }
+        let paint = self.core.build_page_render_tree(page).map_err(|_| unsupported)?;
+        if !root_footnote_paint_matches_model(&paint.root, source, "1)") {
+            return Err(unsupported);
+        }
+        Ok(source.join("\r\n"))
+    }
+
+    fn exact_root_footnote_source<const N: usize>(
+        &self, page: u32, address: BodyNoteAddress, number: u16,
+    ) -> Result<([&str; N], TextPosition), BodyNoteError> {
+        let unsupported = BodyNoteError::UnsupportedContent;
         if address.kind != BodyNoteKind::Footnote || address.paragraph != 0 {
             return Err(unsupported);
         }
@@ -316,9 +360,8 @@ impl EngineDocument {
         let source = paragraphs.each_ref().map(|paragraph| paragraph.text.as_str());
         let max_text_units = FOOTNOTE_VIEW_MAX_UTF16 - (N - 1) * 2;
         if model.header.encrypted || model.header.distribution || model.provenance.hwp3_lineage
-            || direct_footnote_on_page(&self.core, page).ok() != Some(address)
             || !supports_body_caret(host) || host.ctrl_data_records.get(address.control).is_some_and(Option::is_some)
-            || note.list_header_property != 0 || note.number != 1
+            || note.list_header_property != 0 || note.number != number
             || marker.number_type != AutoNumberType::Footnote || marker.format != 0
             || marker.superscript || marker.prefix_char != '\0' || marker.suffix_char != ')'
             || first.control_text_positions() != [0] || !source[0].starts_with(' ')
@@ -328,16 +371,11 @@ impl EngineDocument {
         {
             return Err(unsupported);
         }
-        let rendered_number = format!("{}{}", note.number, marker.suffix_char);
         let marker = self.body_note_return_position(address)?;
         if !self.caret_rect(marker).is_ok_and(|rect| rect.page_index == page) {
             return Err(unsupported);
         }
-        let paint = self.core.build_page_render_tree(page).map_err(|_| unsupported)?;
-        if !root_footnote_paint_matches_model(&paint.root, source, &rendered_number) {
-            return Err(unsupported);
-        }
-        Ok(source.join("\r\n"))
+        Ok((source, marker))
     }
 
     pub(crate) fn body_note_view_text(&self, address: BodyNoteAddress) -> Result<&str, BodyNoteError> {
@@ -516,50 +554,131 @@ fn rendered_root_footnote_paragraphs(core: &DocumentCore, page: u32, section: us
 fn root_footnote_paint_matches_model<const N: usize>(
     root: &::rhwp::renderer::render_tree::RenderNode, source: [&str; N], number: &str,
 ) -> bool {
+    footnote_paint_matches_models(root, [(source, number)], N == 4)
+}
+
+fn paired_footnote_paint_matches_model(
+    root: &::rhwp::renderer::render_tree::RenderNode, owners: [BodyNoteAddress; 2], source: [[&str; 2]; 2],
+) -> bool {
+    let [one, two] = source;
+    root_body_note_markers_match(root, owners)
+        && footnote_paint_matches_models(root, [(one, "1)"), (two, "2)")], true)
+}
+
+fn root_body_note_markers_match(
+    root: &::rhwp::renderer::render_tree::RenderNode, owners: [BodyNoteAddress; 2],
+) -> bool {
+    use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
+
+    fn collect(
+        node: &RenderNode, owners: &[BodyNoteAddress; 2], seen: &mut [bool; 2],
+        page: (f64, f64),
+    ) -> Option<()> {
+        if !node.visible || node.editor_only {
+            return Some(());
+        }
+        match &node.node_type {
+            RenderNodeType::FootnoteMarker(marker) => {
+                let slot = owners.iter().position(|owner| {
+                    (marker.section_index, marker.para_index, marker.control_index)
+                        == (owner.anchor.section, owner.anchor.paragraph, owner.control)
+                })?;
+                if seen[slot] || marker.number != [1, 2][slot] || marker.text != ["1)", "2)"][slot]
+                    || !on_footnote_page(node, page)
+                {
+                    return None;
+                }
+                seen[slot] = true;
+            }
+            RenderNodeType::Body { .. } | RenderNodeType::Column(_) | RenderNodeType::TextLine(_) => {
+                for child in &node.children {
+                    collect(child, owners, seen, page)?;
+                }
+            }
+            _ => {}
+        }
+        Some(())
+    }
+
+    let Some(page) = footnote_page_size(root) else { return false };
+    let mut body = root.children.iter().filter(|node| matches!(node.node_type, RenderNodeType::Body { .. }));
+    let Some(body_node) = body.next() else { return false };
+    if body.next().is_some() {
+        return false;
+    }
+    let mut seen = [false; 2];
+    collect(body_node, &owners, &mut seen, page).is_some() && seen == [true; 2]
+}
+
+const FOOTNOTE_PAINT_EPSILON: f64 = 1e-6;
+
+fn footnote_page_size(root: &::rhwp::renderer::render_tree::RenderNode) -> Option<(f64, f64)> {
+    use ::rhwp::renderer::render_tree::RenderNodeType;
+    let RenderNodeType::Page(page) = &root.node_type else { return None };
+    (page.page_index == 0 && page.width.is_finite() && page.height.is_finite()
+        && page.width > 0.0 && page.height > 0.0).then_some((page.width, page.height))
+}
+
+fn on_footnote_page(node: &::rhwp::renderer::render_tree::RenderNode, (width, height): (f64, f64)) -> bool {
+    let b = node.bbox;
+    [b.x, b.y, b.width, b.height].iter().all(|value| value.is_finite())
+        && b.width > 0.0 && b.height > 0.0
+        && b.x >= -FOOTNOTE_PAINT_EPSILON && b.y >= -FOOTNOTE_PAINT_EPSILON
+        && b.x + b.width <= width + FOOTNOTE_PAINT_EPSILON && b.y + b.height <= height + FOOTNOTE_PAINT_EPSILON
+}
+
+fn footnote_paint_matches_models<const N: usize, const NOTES: usize>(
+    root: &::rhwp::renderer::render_tree::RenderNode,
+    models: [([&str; N], &str); NOTES], require_order: bool,
+) -> bool {
     use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
 
     struct Coverage<const N: usize> {
         offsets: [usize; N],
         numbered: bool,
-        ordered_page: Option<(f64, f64)>,
         next_paragraph: usize,
+        vertical_bounds: Option<(f64, f64)>,
     }
 
-    fn match_runs<const N: usize>(
-        node: &RenderNode, source: [&str; N], number: &str, coverage: &mut Coverage<N>,
+    fn match_runs<const N: usize, const NOTES: usize>(
+        node: &RenderNode, models: &[([&str; N], &str); NOTES], coverage: &mut [Coverage<N>; NOTES],
+        page: Option<(f64, f64)>, next_note: &mut usize,
     ) -> Option<()> {
         if !node.visible || node.editor_only {
             return Some(());
         }
         if let RenderNodeType::TextRun(run) = &node.node_type {
             if !run.display_or_text().is_empty() {
-                // The sole rendered note is page note zero, independently of its section.
+                // Here section_index is the ordinal in PageContent.footnotes.
+                let note = run.section_index?;
+                let (source, number) = models.get(note)?;
+                let coverage = coverage.get_mut(note)?;
                 let index = FIRST_FOOTNOTE_PARAGRAPH.checked_sub(run.para_index?)?;
                 let paragraph = source.get(index)?;
                 let offset = coverage.offsets.get_mut(index)?;
-                if run.section_index != Some(0) || run.char_start != Some(*offset)
-                    || run.cell_context.is_some() || run.is_vertical || run.rotation != 0.0
-                    || run.char_overlap.is_some() || run.text.is_empty()
+                if run.char_start != Some(*offset) || run.cell_context.is_some() || run.is_vertical
+                    || run.rotation != 0.0 || run.char_overlap.is_some() || run.text.is_empty()
                     || ![node.bbox.x, node.bbox.y, node.bbox.width, node.bbox.height].iter().all(|value| value.is_finite())
                     || node.bbox.width <= 0.0 || node.bbox.height <= 0.0
                 {
                     return None;
                 }
-                if let Some((width, height)) = coverage.ordered_page {
-                    let b = node.bbox;
-                    const EPSILON: f64 = 1e-6;
-                    if index != coverage.next_paragraph || b.x < -EPSILON || b.y < -EPSILON
-                        || b.x + b.width > width + EPSILON || b.y + b.height > height + EPSILON
-                    {
+                if let Some(page) = page {
+                    if note != *next_note || index != coverage.next_paragraph || !on_footnote_page(node, page) {
                         return None;
                     }
+                    let top = node.bbox.y;
+                    let bottom = top + node.bbox.height;
+                    coverage.vertical_bounds = Some(coverage.vertical_bounds.map_or(
+                        (top, bottom), |(old_top, old_bottom)| (old_top.min(top), old_bottom.max(bottom)),
+                    ));
                 }
                 let count = run.text.chars().count();
                 if !paragraph.chars().skip(*offset).take(count).eq(run.text.chars()) {
                     return None;
                 }
                 if index == 0 && *offset == 0 {
-                    if coverage.numbered || run.text != " " || run.display_text.as_deref() != Some(number) {
+                    if coverage.numbered || run.text != " " || run.display_text.as_deref() != Some(*number) {
                         return None;
                     }
                     coverage.numbered = true;
@@ -567,13 +686,16 @@ fn root_footnote_paint_matches_model<const N: usize>(
                     return None;
                 }
                 *offset += count;
-                if coverage.ordered_page.is_some() && *offset == paragraph.chars().count() {
+                if page.is_some() && *offset == paragraph.chars().count() {
                     coverage.next_paragraph += 1;
+                    if coverage.next_paragraph == N {
+                        *next_note += 1;
+                    }
                 }
             }
         }
         for child in &node.children {
-            match_runs(child, source, number, coverage)?;
+            match_runs(child, models, coverage, page, next_note)?;
         }
         Some(())
     }
@@ -583,28 +705,35 @@ fn root_footnote_paint_matches_model<const N: usize>(
     if areas.next().is_some() {
         return false;
     }
-    // The four-paragraph view additionally needs ordered, full on-page ink.
-    let ordered_page = if N == 4 {
-        let RenderNodeType::Page(page) = &root.node_type else { return false };
-        if page.page_index != 0 || !page.width.is_finite() || !page.height.is_finite()
-            || page.width <= 0.0 || page.height <= 0.0
-        {
-            return false;
-        }
-        Some((page.width, page.height))
+    let page = if require_order {
+        let Some(size) = footnote_page_size(root) else { return false };
+        Some(size)
     } else {
         None
     };
-    let mut coverage = Coverage { offsets: [0; N], numbered: false, ordered_page, next_paragraph: 0 };
-    match_runs(area, source, number, &mut coverage).is_some()
-        && coverage.numbered && coverage.offsets == source.map(|text| text.chars().count())
+    let mut coverage = std::array::from_fn(|_| Coverage {
+        offsets: [0; N], numbered: false, next_paragraph: 0, vertical_bounds: None,
+    });
+    let mut next_note = 0;
+    match_runs(area, &models, &mut coverage, page, &mut next_note).is_some()
+        && coverage.iter().zip(models).all(|(covered, (source, _))| {
+            covered.numbered && covered.offsets == source.map(|text| text.chars().count())
+        })
+        && coverage.windows(2).all(|pair| {
+            pair[0].vertical_bounds.zip(pair[1].vertical_bounds)
+                .is_some_and(|((_, bottom), (top, _))| bottom <= top + FOOTNOTE_PAINT_EPSILON)
+        })
 }
 
 fn direct_footnote_on_page(core: &DocumentCore, page: u32) -> Result<BodyNoteAddress, EditDocumentError> {
     if page != 0 || core.page_count() != 1 || core.get_page_footnote_info_native(page, 1).is_ok() {
         return Err(UNSUPPORTED);
     }
-    let raw = core.get_page_footnote_info_native(page, 0).map_err(|_| UNSUPPORTED)?;
+    page_root_footnote_owner(core, page, 0)
+}
+
+fn page_root_footnote_owner(core: &DocumentCore, page: u32, slot: usize) -> Result<BodyNoteAddress, EditDocumentError> {
+    let raw = core.get_page_footnote_info_native(page, slot).map_err(|_| UNSUPPORTED)?;
     let owner: serde_json::Value = serde_json::from_str(&raw).map_err(|_| UNSUPPORTED)?;
     if owner["sourceType"].as_str() != Some("body") { return Err(UNSUPPORTED); }
     let index = |field: &str| owner[field].as_u64()

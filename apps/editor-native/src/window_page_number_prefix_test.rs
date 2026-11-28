@@ -17,6 +17,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::w;
 
+#[path = "window_page_number_accessibility_probe.rs"]
+mod accessibility_probe;
+
 const TITLE: &str = "쪽 번호 위치";
 const CTRL: u8 = 1;
 const SHIFT: u8 = 2;

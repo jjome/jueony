@@ -4528,6 +4528,9 @@ fn g091_drawn_rectangle_story_run_utf16_caret_roundtrip() {
     exercise_g091_drawn_rectangle_character::<'X', false, true>("g091_drawn_rectangle_story_run_utf16_caret_roundtrip");
 }
 
+#[path = "window_rectangle_f2_delete_test.rs"]
+mod rectangle_f2_delete_test;
+
 #[test]
 fn g091_f2_caret_moves_across_emoji_before_korean_insertion_in_both_formats() {
     use crate::render::rectangle_story_probe::canvas_caret_bounds;

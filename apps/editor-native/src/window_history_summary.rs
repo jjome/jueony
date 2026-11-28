@@ -326,7 +326,7 @@ fn representative(
     }
     let mut has_table_format_change = false;
     if let Some(FlatTableComparison::Matched {
-        table, row_heights, column_widths, cell_alignments, cell_vertical_alignments, page_break, default_padding, ..
+        table, row_heights, column_widths, cell_alignments, cell_vertical_alignments, page_break, default_padding, outer_margin, ..
     }) = report.flat_table() {
         for row in row_heights {
             let _ = writeln!(text, "\n표 행 높이 변경 · {} · {}행\n기준 {:.3} mm · 비교 {:.3} mm",
@@ -355,15 +355,20 @@ fn representative(
             let _ = writeln!(text, "\n표 쪽 나눔 방식 변경 · {} · 개체 슬롯 {}\n기준 {} · 비교 {}",
                 paragraph(table.anchor), table.control + 1, table_page_break_label(*old), table_page_break_label(*new));
         }
-        if let Some(change) = default_padding {
-            use crate::comparison_text::table_default_padding_rows;
-            let _ = writeln!(text, "\n표 기본 안 여백 변경 · {} · 개체 슬롯 {}", paragraph(table.anchor), table.control + 1);
-            for (side, old, new) in table_default_padding_rows(*change) {
-                let _ = writeln!(text, "{side} · 기준 {old} · 비교 {new}");
+        for (label, change) in [
+            ("표 기본 안 여백 변경", default_padding.map(|change| (change.before, change.after))),
+            ("표 바깥 여백 변경", outer_margin.map(|change| (change.before, change.after))),
+        ] {
+            if let Some((before, after)) = change {
+                let _ = writeln!(text, "\n{label} · {} · 개체 슬롯 {}", paragraph(table.anchor), table.control + 1);
+                for (side, old, new) in crate::comparison_text::table_margin_rows(before, after) {
+                    let _ = writeln!(text, "{side} · 기준 {old} · 비교 {new}");
+                }
             }
         }
         has_table_format_change = !row_heights.is_empty() || !column_widths.is_empty()
-            || !cell_alignments.is_empty() || !cell_vertical_alignments.is_empty() || page_break.is_some() || default_padding.is_some();
+            || !cell_alignments.is_empty() || !cell_vertical_alignments.is_empty() || page_break.is_some()
+            || default_padding.is_some() || outer_margin.is_some();
     }
     let margins = report.first_page_margin_changes();
     if !margins.is_empty() {
@@ -831,7 +836,7 @@ mod tests {
     #[test]
     fn saved_table_default_padding_is_shared_by_comparison_and_named_history() {
         use crate::comparison_text::{comparison_targets, comparison_text, page_margin_label};
-        use jueony_editor_native::document_compare::TableDefaultPaddingChange;
+        use jueony_editor_native::document_compare::{TableDefaultPaddingChange, TableOuterMarginChange};
 
         let scratch = tempfile::tempdir().unwrap();
         let mut seed = open();
@@ -847,6 +852,7 @@ mod tests {
         let baseline = seed.replace_cell_text(ReplaceCellText {
             version: baseline, range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement: "상속 표의 원문",
         }).unwrap().version;
+        let mm = |units: i16| page_margin_label(PageLength(u32::try_from(units).unwrap()));
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             let original = seed.encode_document(baseline, format).unwrap();
             let mut editor = open();
@@ -856,31 +862,43 @@ mod tests {
             let new = [left + 720, right, top + 360, bottom];
             let changed = editor.set_table_default_padding(source, table, new).unwrap();
             let revised = editor.encode_document(changed, format).unwrap();
+            let outer_baseline = editor.open_document(&revised).unwrap();
+            let outer_before = editor.table_outer_margin(outer_baseline, table).unwrap();
+            let [left, right, top, bottom] = outer_before;
+            let outer_after = [left, right + 360, top, bottom + 720];
+            let changed_outer = editor.set_table_outer_margin(outer_baseline, table, outer_after).unwrap();
+            let revised_outer = editor.encode_document(changed_outer, format).unwrap();
             let changed_text = editor.replace_cell_text(ReplaceCellText {
-                version: changed, range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement: "바뀐 ",
+                version: changed_outer, range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement: "바뀐 ",
             }).unwrap().version;
             let changed_cell_bytes = editor.encode_document(changed_text, format).unwrap();
             let before_path = scratch.path().join(format!("before.{ext}"));
             let after_path = scratch.path().join(format!("after.{ext}"));
+            let outer_path = scratch.path().join(format!("outer.{ext}"));
             std::fs::write(&before_path, &original).unwrap();
             std::fs::write(&after_path, &revised).unwrap();
+            std::fs::write(&outer_path, &revised_outer).unwrap();
             let before = editor.open_file(before_path.clone()).unwrap();
             let after = editor.open_file(after_path.clone()).unwrap();
+            let outer = editor.open_file(outer_path.clone()).unwrap();
             assert_eq!(editor.table_default_padding(after, table), Ok(new));
+            assert_eq!(editor.table_default_padding(outer, table), Ok(new));
+            assert_eq!(editor.table_outer_margin(before, table), Ok(outer_before));
+            assert_eq!(editor.table_outer_margin(outer, table), Ok(outer_after));
 
             for (first, second, old, new) in [(before, after, old, new), (after, before, new, old)] {
                 let report = compare_documents_with_flat_table(&editor, first, &editor, second).unwrap();
                 assert!(matches!(report.flat_table(), Some(FlatTableComparison::Matched {
-                    table: owner, changes, default_padding: Some(change), ..
+                    table: owner, changes, default_padding: Some(change), outer_margin: None, ..
                 }) if *owner == table && changes.is_empty() && *change == (TableDefaultPaddingChange { before: old, after: new })));
                 let (left_text, right_text) = comparison_text(&report);
                 let (summary, targets) = representative(&report, ["결재 제출본", "대조 저장본"], false);
                 for direction in [&left_text, &right_text, &summary] {
                     assert!(direction.contains("표 기본 안 여백 변경"));
+                    assert!(!direction.contains("표 바깥 여백 변경"));
                     assert!(!direction.contains("오른쪽 ·") && !direction.contains("아래 ·"));
                 }
                 for (index, side) in [(0, "왼쪽"), (2, "위")] {
-                    let mm = |units: i16| page_margin_label(PageLength(u32::try_from(units).unwrap()));
                     assert!(left_text.contains(&format!("{side} · {}", mm(old[index]))));
                     assert!(right_text.contains(&format!("{side} · {}", mm(new[index]))));
                     assert!(summary.contains(&format!("{side} · 기준 {} · 비교 {}", mm(old[index]), mm(new[index]))));
@@ -890,18 +908,50 @@ mod tests {
                 assert_eq!(targets, [None; 2]);
             }
 
+            for (first, second, old, new) in [(after, outer, outer_before, outer_after), (outer, after, outer_after, outer_before)] {
+                let report = compare_documents_with_flat_table(&editor, first, &editor, second).unwrap();
+                assert!(matches!(report.flat_table(), Some(FlatTableComparison::Matched {
+                    table: owner, changes, default_padding: None, outer_margin: Some(change), ..
+                }) if *owner == table && changes.is_empty() && *change == (TableOuterMarginChange { before: old, after: new })));
+                let (left_text, right_text) = comparison_text(&report);
+                let (summary, targets) = representative(&report, ["결재 제출본", "대조 저장본"], false);
+                assert!(summary.contains(&format!("표 바깥 여백 변경 · 1구역 1문단 · 개체 슬롯 {}", table.control + 1)));
+                for direction in [&left_text, &right_text, &summary] {
+                    assert!(direction.contains("표 바깥 여백 변경"));
+                    assert!(!direction.contains("표 기본 안 여백 변경"));
+                    assert!(!direction.contains("왼쪽 ·") && !direction.contains("위 ·"));
+                }
+                for (index, side) in [(1, "오른쪽"), (3, "아래")] {
+                    assert!(left_text.contains(&format!("{side} · {}", mm(old[index]))));
+                    assert!(right_text.contains(&format!("{side} · {}", mm(new[index]))));
+                    assert!(summary.contains(&format!("{side} · 기준 {} · 비교 {}", mm(old[index]), mm(new[index]))));
+                }
+                assert!(!summary.contains("표시할 변경이 없습니다."));
+                assert!(comparison_targets(&report).is_empty());
+                assert_eq!(targets, [None; 2]);
+            }
+
+            let combined = compare_documents_with_flat_table(&editor, before, &editor, outer).unwrap();
+            assert!(matches!(combined.flat_table(), Some(FlatTableComparison::Matched {
+                default_padding: Some(padding), outer_margin: Some(margin), ..
+            }) if *padding == (TableDefaultPaddingChange { before: old, after: new })
+                && *margin == (TableOuterMarginChange { before: outer_before, after: outer_after })));
+
             let equal = editor.open_document(&original).unwrap();
             let different_cell = editor.open_document(&changed_cell_bytes).unwrap();
             let blank = editor.create_document().unwrap();
             let different_grid = editor.insert_table_with_width(blank, at, 1, 2, PageLength(24000)).unwrap().version;
             for second in [equal, different_cell, different_grid] {
                 let report = compare_documents_with_flat_table(&editor, before, &editor, second).unwrap();
-                assert!(!matches!(report.flat_table(), Some(FlatTableComparison::Matched { default_padding: Some(_), .. })));
-                assert!(!representative(&report, ["결재 제출본", "대조 저장본"], false).0.contains("표 기본 안 여백 변경"));
+                assert!(!matches!(report.flat_table(), Some(FlatTableComparison::Matched { default_padding: Some(_), .. }
+                    | FlatTableComparison::Matched { outer_margin: Some(_), .. })));
+                let (summary, _) = representative(&report, ["결재 제출본", "대조 저장본"], false);
+                assert!(!summary.contains("표 기본 안 여백 변경") && !summary.contains("표 바깥 여백 변경"));
             }
             assert_eq!(std::fs::read(before_path).unwrap(), original);
             assert_eq!(std::fs::read(after_path).unwrap(), revised);
-            assert!(editor.undo(before).is_err() && editor.undo(after).is_err());
+            assert_eq!(std::fs::read(outer_path).unwrap(), revised_outer);
+            assert!(editor.undo(before).is_err() && editor.undo(after).is_err() && editor.undo(outer).is_err());
         }
     }
 

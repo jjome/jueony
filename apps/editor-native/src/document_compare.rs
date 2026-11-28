@@ -250,6 +250,7 @@ pub enum FlatTableComparison {
         cell_vertical_alignments: Vec<ComparedCellVerticalAlignment>,
         page_break: Option<(TablePageBreak, TablePageBreak)>,
         default_padding: Option<TableDefaultPaddingChange>,
+        outer_margin: Option<TableOuterMarginChange>,
     },
 }
 
@@ -283,6 +284,13 @@ pub struct ComparedCellVerticalAlignment {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TableDefaultPaddingChange {
+    /// Left, right, top, and bottom in HWPUNIT.
+    pub before: [i16; 4],
+    pub after: [i16; 4],
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TableOuterMarginChange {
     /// Left, right, top, and bottom in HWPUNIT.
     pub before: [i16; 4],
     pub after: [i16; 4],
@@ -985,8 +993,18 @@ fn compare_flat_table(
     } else {
         None
     };
+    let outer_margin = if same_contents && compare_sizes
+        && let (Ok(old), Ok(new)) = (
+            before_editor.table_outer_margin(before.version, table),
+            after_editor.table_outer_margin(after.version, table),
+        ) && old != new
+    {
+        Some(TableOuterMarginChange { before: old, after: new })
+    } else {
+        None
+    };
     Ok(Matched {
-        table, changes, row_heights, column_widths, cell_alignments, cell_vertical_alignments, page_break, default_padding,
+        table, changes, row_heights, column_widths, cell_alignments, cell_vertical_alignments, page_break, default_padding, outer_margin,
     })
 }
 

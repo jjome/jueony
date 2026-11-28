@@ -1580,12 +1580,32 @@ impl Preview {
     pub(crate) fn insert_at_selected_text_box_caret(
         &mut self, owner: BodyObjectAddress, acp: u32, character: char,
     ) -> Result<bool, DocumentError> {
+        let (capture, byte) = self.selected_text_box_caret_for_edit(owner, acp)?;
+        self.replace_selected_text_box_text(capture, byte..byte, character.encode_utf8(&mut [0; 4]))
+    }
+
+    pub(crate) fn delete_at_selected_text_box_caret(
+        &mut self, owner: BodyObjectAddress, acp: u32, backward: bool,
+    ) -> Result<bool, DocumentError> {
+        let (capture, byte) = self.selected_text_box_caret_for_edit(owner, acp)?;
+        let bytes = if backward {
+            capture.original[..byte].char_indices().next_back().map(|(start, _)| start..byte)
+        } else {
+            capture.original[byte..].chars().next().map(|character| byte..byte + character.len_utf8())
+        };
+        let Some(bytes) = bytes else { return Ok(false) };
+        self.replace_selected_text_box_text(capture, bytes, "")
+    }
+
+    fn selected_text_box_caret_for_edit(
+        &self, owner: BodyObjectAddress, acp: u32,
+    ) -> Result<(SelectedCaptionEdit, usize), DocumentError> {
         let capture = self.selected_text_box_for_edit()?;
         if capture.owner != owner || capture.paragraph != 0 {
             return Err(DocumentError::StaleVersion);
         }
         let byte = text_box_caret_byte(&capture.original, acp).ok_or(DocumentError::InvalidRange)?;
-        self.replace_selected_text_box_text(capture, byte..byte, character.encode_utf8(&mut [0; 4]))
+        Ok((capture, byte))
     }
 
     fn replace_selected_text_box_text(

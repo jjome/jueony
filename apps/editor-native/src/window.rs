@@ -4971,16 +4971,20 @@ impl WindowState {
             if key == VK_ESCAPE.0 {
                 self.clear_rectangle_caret();
                 invalidate(hwnd);
-            } else if (key == VK_LEFT.0 || key == VK_RIGHT.0)
-                && !pressed(VK_CONTROL.0) && !pressed(VK_SHIFT.0)
+            } else if !pressed(VK_CONTROL.0) && !pressed(VK_SHIFT.0)
                 && !pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0)
-                && self.rectangle_caret_target(hwnd) == Some(scope)
             {
-                let current = self.rectangle_caret_acp.get();
-                if let Some(next) = self.preview.borrow().move_selected_text_box_caret(scope.owner, current, key == VK_LEFT.0) {
-                    self.rectangle_caret_acp.set(next);
-                    self.rectangle_caret_painted.set(false);
-                    invalidate(hwnd);
+                if (key == VK_LEFT.0 || key == VK_RIGHT.0) && self.rectangle_caret_target(hwnd) == Some(scope) {
+                    let current = self.rectangle_caret_acp.get();
+                    if let Some(next) = self.preview.borrow().move_selected_text_box_caret(scope.owner, current, key == VK_LEFT.0) {
+                        self.rectangle_caret_acp.set(next);
+                        self.rectangle_caret_painted.set(false);
+                        invalidate(hwnd);
+                    }
+                } else if key == VK_BACK.0 || key == VK_DELETE.0 {
+                    self.apply_rectangle_caret_edit(hwnd, flags, |preview, owner, acp| {
+                        preview.delete_at_selected_text_box_caret(owner, acp, key == VK_BACK.0)
+                    });
                 }
             }
             return true;
@@ -5008,12 +5012,21 @@ impl WindowState {
     }
 
     fn rectangle_caret_character(&self, hwnd: HWND, input: WPARAM, flags: LPARAM) {
-        let Some(scope) = self.rectangle_caret.get() else { return };
-        let acp = self.rectangle_caret_acp.get();
         // This is one committed WM_CHAR code unit. TSF preedit still belongs to TSF.
         let Some(character) = u16::try_from(input.0).ok().and_then(|unit| char::from_u32(u32::from(unit)))
             .filter(|character| character.is_ascii_alphanumeric() || ('\u{ac00}'..='\u{d7a3}').contains(character))
             else { return };
+        self.apply_rectangle_caret_edit(hwnd, flags, |preview, owner, acp| {
+            preview.insert_at_selected_text_box_caret(owner, acp, character)
+        });
+    }
+
+    fn apply_rectangle_caret_edit(
+        &self, hwnd: HWND, flags: LPARAM,
+        edit: impl FnOnce(&mut Preview, jueony_editor_native::BodyObjectAddress, u32) -> std::result::Result<bool, DocumentError>,
+    ) {
+        let Some(scope) = self.rectangle_caret.get() else { return };
+        let acp = self.rectangle_caret_acp.get();
         if flags.0 & PREVIOUS_KEY_STATE != 0 || flags.0 & 0xffff != 1
             || self.rectangle_caret_target(hwnd) != Some(scope) || !self.rectangle_caret_painted.get()
         {
@@ -5029,13 +5042,14 @@ impl WindowState {
         {
             return;
         }
-        let result = self.preview.borrow_mut().insert_at_selected_text_box_caret(scope.owner, acp, character);
+        let result = edit(&mut self.preview.borrow_mut(), scope.owner, acp);
         match result {
             Ok(true) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
             }
-            Ok(false) | Err(_) => self.set_notice(hwnd, "글상자에 문자를 삽입할 수 없습니다."),
+            Ok(false) => self.rectangle_caret_painted.set(true),
+            Err(_) => self.set_notice(hwnd, "글상자 문구를 변경할 수 없습니다."),
         }
     }
 

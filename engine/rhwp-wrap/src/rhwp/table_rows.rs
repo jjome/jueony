@@ -722,19 +722,23 @@ impl EngineDocument {
         if !supports_simple_table(table) {
             return Err(TableStructureError::UnsupportedContent);
         }
-        self.insert_table_row_checked(address, index, true, false)
+        self.insert_table_row_checked(address, index, true, false, None)
     }
 
     pub(crate) fn insert_repeated_first_body_row(
         &mut self, address: TableAddress, index: u16,
     ) -> Result<AppliedTableRowInsertion, TableStructureError> {
         let table = body_table(&self.core, address).ok_or(TableStructureError::TableNotFound)?;
-        if self.core.page_count() != 1 || (table.row_count, table.col_count) != (4, 2)
-            || !self.is_repeated_first_body_row(address, index, table)
-        {
+        let one_page = self.core.page_count() == 1 && (table.row_count, table.col_count) == (4, 2);
+        let two_pages = self.core.page_count() == 2 && index == 2
+            && matches!(self.opened_format, Some(crate::DocumentFormat::Hwp | crate::DocumentFormat::Hwpx))
+            && self.core.document().sections.len() == 1
+            && exact_two_page_insert_height(table).is_some()
+            && table.cells.iter().all(|cell| !cell.editable_in_form() && cell.is_header == (cell.row < index));
+        if !(one_page || two_pages) || !self.is_repeated_first_body_row(address, index, table) {
             return Err(TableStructureError::UnsupportedContent);
         }
-        self.insert_table_row_checked(address, index, true, false)
+        self.insert_table_row_checked(address, index, true, false, two_pages.then_some(index))
     }
 
     pub(crate) fn insert_first_repeated_title_row(
@@ -773,7 +777,7 @@ impl EngineDocument {
         {
             return Err(TableStructureError::UnsupportedContent);
         }
-        self.insert_table_row_checked(address, index, true, true)
+        self.insert_table_row_checked(address, index, true, true, two_pages.then_some(headings))
     }
 
     pub(crate) fn insert_table_row(
@@ -781,7 +785,7 @@ impl EngineDocument {
         address: TableAddress,
         index: u16,
     ) -> Result<AppliedTableRowInsertion, TableStructureError> {
-        self.insert_table_row_checked(address, index, false, false)
+        self.insert_table_row_checked(address, index, false, false, None)
     }
 
     fn insert_table_row_checked(
@@ -790,6 +794,7 @@ impl EngineDocument {
         index: u16,
         preserve_page: bool,
         inserted_title: bool,
+        two_page_heading_rows: Option<u16>,
     ) -> Result<AppliedTableRowInsertion, TableStructureError> {
         let document = self.core.document();
         let table = body_table(&self.core, address).ok_or(TableStructureError::TableNotFound)?;
@@ -816,14 +821,13 @@ impl EngineDocument {
             }
         };
         let page_count = self.core.page_count();
-        let two_page_title = inserted_title && index == 1 && page_count == 2;
-        let two_page_before = if two_page_title {
+        let two_page_before = if let Some(headings) = two_page_heading_rows {
             let expected_height = exact_two_page_insert_height(table).ok_or(TableStructureError::UnsupportedContent)?;
-            let bands = two_page_title_cells(&self.core, address, table.row_count, 1)
+            let bands = two_page_title_cells(&self.core, address, table.row_count, headings)
                 .map_err(|_| TableStructureError::UnsupportedContent)?;
-            Some((expected_height, bands))
+            Some((expected_height, headings + u16::from(inserted_title), bands))
         } else { None };
-        let page = if two_page_title { 0 } else {
+        let page = if two_page_before.is_some() { 0 } else {
             grid_page(&self.core, table).map_err(|_| TableStructureError::UpdateFailed)?
                 .ok_or(TableStructureError::UnsupportedContent)?
         };
@@ -842,7 +846,7 @@ impl EngineDocument {
         let template = index.min(old_table.row_count - 1);
         let append = index == old_table.row_count;
         let format = self.opened_format;
-        let title_layout = (inserted_title && !two_page_title).then(|| title_bands(&self.core, address, &old_table))
+        let title_layout = (inserted_title && two_page_before.is_none()).then(|| title_bands(&self.core, address, &old_table))
             .transpose().map_err(|_| TableStructureError::UnsupportedContent)?;
         let split = old_table.cells.partition_point(|cell| cell.row < index);
         self.atomic_edit(|core| {
@@ -870,15 +874,16 @@ impl EngineDocument {
             {
                 return Err(EditDocumentError::EditFailed);
             }
-            if let Some((height, before)) = &two_page_before {
+            if let Some((height, headings, before)) = &two_page_before {
                 if table.common.height != *height || table.common.width != old_table.common.width
-                    || table.cells.iter().any(|cell| cell.is_header != (cell.row < 2))
+                    || table.cells.iter().any(|cell| cell.is_header != (cell.row < *headings))
                 {
                     return Err(EditDocumentError::UnsupportedContent);
                 }
-                let after = two_page_title_cells(core, address, rows, 2)?;
+                let after = two_page_title_cells(core, address, rows, *headings)?;
                 for (row, band) in after.iter().enumerate() {
-                    let old = &before[match row { 0 => 0, 1 => 1, _ => row - 1 }];
+                    let source_row = row - usize::from(row > usize::from(index));
+                    let old = &before[source_row];
                     if band.iter().zip(old).any(|(new, old)| {
                         (new.width - old.width).abs() >= 0.02 || (new.height - old.height).abs() >= 0.02
                     }) {
@@ -886,7 +891,7 @@ impl EngineDocument {
                     }
                 }
                 return verify_two_page_title_reopen(
-                    core, address, format.ok_or(EditDocumentError::UnsupportedContent)?, rows, 2, Some(index),
+                    core, address, format.ok_or(EditDocumentError::UnsupportedContent)?, rows, *headings, Some(index),
                 );
             }
             let new_page = grid_page(core, &table)?.ok_or(EditDocumentError::EditFailed)?;

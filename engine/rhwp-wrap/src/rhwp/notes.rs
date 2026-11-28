@@ -289,6 +289,18 @@ impl EngineDocument {
     pub(crate) fn three_paragraph_footnote_view(
         &self, page: u32, address: BodyNoteAddress,
     ) -> Result<String, BodyNoteError> {
+        self.exact_root_footnote_view::<3>(page, address)
+    }
+
+    pub(crate) fn four_paragraph_footnote_view(
+        &self, page: u32, address: BodyNoteAddress,
+    ) -> Result<String, BodyNoteError> {
+        self.exact_root_footnote_view::<4>(page, address)
+    }
+
+    fn exact_root_footnote_view<const N: usize>(
+        &self, page: u32, address: BodyNoteAddress,
+    ) -> Result<String, BodyNoteError> {
         let unsupported = BodyNoteError::UnsupportedContent;
         if address.kind != BodyNoteKind::Footnote || address.paragraph != 0 {
             return Err(unsupported);
@@ -297,12 +309,12 @@ impl EngineDocument {
         let Some(Control::Footnote(note)) = host.controls.get(address.control) else {
             return Err(BodyNoteError::NoteNotFound);
         };
-        let [first, second, third] = note.paragraphs.as_slice() else { return Err(unsupported) };
+        let paragraphs: &[Paragraph; N] = note.paragraphs.as_slice().try_into().map_err(|_| unsupported)?;
+        let first = &paragraphs[0];
         let [Control::AutoNumber(marker)] = first.controls.as_slice() else { return Err(unsupported) };
         let model = self.core.document();
-        let paragraphs = [first, second, third];
-        let source = paragraphs.map(|paragraph| paragraph.text.as_str());
-        let max_text_units = FOOTNOTE_VIEW_MAX_UTF16 - 4; // Two CRLF separators.
+        let source = paragraphs.each_ref().map(|paragraph| paragraph.text.as_str());
+        let max_text_units = FOOTNOTE_VIEW_MAX_UTF16 - (N - 1) * 2;
         if model.header.encrypted || model.header.distribution || model.provenance.hwp3_lineage
             || direct_footnote_on_page(&self.core, page).ok() != Some(address)
             || !supports_body_caret(host) || host.ctrl_data_records.get(address.control).is_some_and(Option::is_some)
@@ -310,7 +322,7 @@ impl EngineDocument {
             || marker.number_type != AutoNumberType::Footnote || marker.format != 0
             || marker.superscript || marker.prefix_char != '\0' || marker.suffix_char != ')'
             || first.control_text_positions() != [0] || !source[0].starts_with(' ')
-            || !second.controls.is_empty() || !third.controls.is_empty()
+            || paragraphs[1..].iter().any(|paragraph| !paragraph.controls.is_empty())
             || source.iter().flat_map(|text| text.encode_utf16()).take(max_text_units + 1).count() > max_text_units
             || paragraphs.iter().any(|paragraph| plain_style(paragraph, &model.doc_info).is_none())
         {
@@ -322,7 +334,7 @@ impl EngineDocument {
             return Err(unsupported);
         }
         let paint = self.core.build_page_render_tree(page).map_err(|_| unsupported)?;
-        if !three_paragraph_paint_matches_model(&paint.root, source, &rendered_number) {
+        if !root_footnote_paint_matches_model(&paint.root, source, &rendered_number) {
             return Err(unsupported);
         }
         Ok(source.join("\r\n"))
@@ -501,13 +513,20 @@ fn rendered_root_footnote_paragraphs(core: &DocumentCore, page: u32, section: us
     text.iter().all(|paragraph| !paragraph.is_empty()).then_some(text)
 }
 
-fn three_paragraph_paint_matches_model(
-    root: &::rhwp::renderer::render_tree::RenderNode, source: [&str; 3], number: &str,
+fn root_footnote_paint_matches_model<const N: usize>(
+    root: &::rhwp::renderer::render_tree::RenderNode, source: [&str; N], number: &str,
 ) -> bool {
     use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
 
-    fn match_runs(
-        node: &RenderNode, source: [&str; 3], number: &str, offsets: &mut [usize; 3], numbered: &mut bool,
+    struct Coverage<const N: usize> {
+        offsets: [usize; N],
+        numbered: bool,
+        ordered_page: Option<(f64, f64)>,
+        next_paragraph: usize,
+    }
+
+    fn match_runs<const N: usize>(
+        node: &RenderNode, source: [&str; N], number: &str, coverage: &mut Coverage<N>,
     ) -> Option<()> {
         if !node.visible || node.editor_only {
             return Some(());
@@ -517,7 +536,7 @@ fn three_paragraph_paint_matches_model(
                 // The sole rendered note is page note zero, independently of its section.
                 let index = FIRST_FOOTNOTE_PARAGRAPH.checked_sub(run.para_index?)?;
                 let paragraph = source.get(index)?;
-                let offset = offsets.get_mut(index)?;
+                let offset = coverage.offsets.get_mut(index)?;
                 if run.section_index != Some(0) || run.char_start != Some(*offset)
                     || run.cell_context.is_some() || run.is_vertical || run.rotation != 0.0
                     || run.char_overlap.is_some() || run.text.is_empty()
@@ -526,23 +545,35 @@ fn three_paragraph_paint_matches_model(
                 {
                     return None;
                 }
+                if let Some((width, height)) = coverage.ordered_page {
+                    let b = node.bbox;
+                    const EPSILON: f64 = 1e-6;
+                    if index != coverage.next_paragraph || b.x < -EPSILON || b.y < -EPSILON
+                        || b.x + b.width > width + EPSILON || b.y + b.height > height + EPSILON
+                    {
+                        return None;
+                    }
+                }
                 let count = run.text.chars().count();
                 if !paragraph.chars().skip(*offset).take(count).eq(run.text.chars()) {
                     return None;
                 }
                 if index == 0 && *offset == 0 {
-                    if *numbered || run.text != " " || run.display_text.as_deref() != Some(number) {
+                    if coverage.numbered || run.text != " " || run.display_text.as_deref() != Some(number) {
                         return None;
                     }
-                    *numbered = true;
+                    coverage.numbered = true;
                 } else if run.display_or_text() != run.text {
                     return None;
                 }
                 *offset += count;
+                if coverage.ordered_page.is_some() && *offset == paragraph.chars().count() {
+                    coverage.next_paragraph += 1;
+                }
             }
         }
         for child in &node.children {
-            match_runs(child, source, number, offsets, numbered)?;
+            match_runs(child, source, number, coverage)?;
         }
         Some(())
     }
@@ -552,10 +583,21 @@ fn three_paragraph_paint_matches_model(
     if areas.next().is_some() {
         return false;
     }
-    let mut offsets = [0; 3];
-    let mut numbered = false;
-    match_runs(area, source, number, &mut offsets, &mut numbered).is_some()
-        && numbered && offsets == source.map(|text| text.chars().count())
+    // The four-paragraph view additionally needs ordered, full on-page ink.
+    let ordered_page = if N == 4 {
+        let RenderNodeType::Page(page) = &root.node_type else { return false };
+        if page.page_index != 0 || !page.width.is_finite() || !page.height.is_finite()
+            || page.width <= 0.0 || page.height <= 0.0
+        {
+            return false;
+        }
+        Some((page.width, page.height))
+    } else {
+        None
+    };
+    let mut coverage = Coverage { offsets: [0; N], numbered: false, ordered_page, next_paragraph: 0 };
+    match_runs(area, source, number, &mut coverage).is_some()
+        && coverage.numbered && coverage.offsets == source.map(|text| text.chars().count())
 }
 
 fn direct_footnote_on_page(core: &DocumentCore, page: u32) -> Result<BodyNoteAddress, EditDocumentError> {

@@ -1,6 +1,6 @@
 use ::rhwp::model::control::{AutoNumberType, Control};
 
-use super::{FOOTNOTE_VIEW_MAX_UTF16, direct_footnote_on_page, rendered_root_footnote_paragraphs, supports_body_caret, three_paragraph_paint_matches_model};
+use super::{FOOTNOTE_VIEW_MAX_UTF16, direct_footnote_on_page, rendered_root_footnote_paragraphs, root_footnote_paint_matches_model, supports_body_caret};
 use super::super::header_footer_view::plain_style;
 use crate::{
     BodyNoteAddress, BodyNoteError, BodyNoteKind, BodyParagraph, Document, DocumentFormat, NewDocument, PageRange,
@@ -222,8 +222,8 @@ fn exercise_sealed_three_paragraph_note(format: DocumentFormat, name: &str, dige
     // tree while changing one model scalar without changing UTF-8/UTF-16 length.
     let wrong = [source[0], source[1], "주원 범위 밖"];
     assert_eq!(wrong[2].len(), source[2].len());
-    assert!(three_paragraph_paint_matches_model(&tree.root, source, "1)"));
-    assert!(!three_paragraph_paint_matches_model(&tree.root, wrong, "1)"));
+    assert!(root_footnote_paint_matches_model(&tree.root, source, "1)"));
+    assert!(!root_footnote_paint_matches_model(&tree.root, wrong, "1)"));
 
     let logical_point = |units: usize| {
         let mut start = 0;
@@ -275,4 +275,179 @@ fn exercise_sealed_three_paragraph_note(format: DocumentFormat, name: &str, dige
     assert_eq!(document.inner.layout(PageRange(0..1)).unwrap(), layout);
     assert_eq!(document.encode(format).unwrap(), before);
     assert_eq!(std::fs::read(path).unwrap(), input);
+}
+
+const THIRD: &str = "셋째 문단";
+const FOURTH: &str = "마🙂지막 줄";
+
+fn extended_note_seed(additional: &[&str]) -> Document {
+    let mut seed = note_seed();
+    let [_, last] = seed.body_notes(BODY).unwrap().try_into().unwrap();
+    let mut previous = SECOND;
+    for (index, text) in additional.iter().enumerate() {
+        let old_paragraph = index + 1;
+        let core = &mut seed.inner.core;
+        core.split_paragraph_in_footnote_native(0, 0, last.control, old_paragraph, previous.chars().count(), None).unwrap();
+        core.insert_text_in_footnote_native(0, 0, last.control, old_paragraph + 1, 0, text).unwrap();
+        previous = text;
+    }
+    seed
+}
+
+#[test]
+fn g099_four_paragraph_root_footnote_hwp() {
+    exercise_four_paragraph_note(DocumentFormat::Hwp, "hwp");
+}
+
+#[test]
+fn g099_four_paragraph_root_footnote_hwpx() {
+    exercise_four_paragraph_note(DocumentFormat::Hwpx, "hwpx");
+}
+
+fn exercise_four_paragraph_note(format: DocumentFormat, extension: &str) {
+    let unsupported = Err(BodyNoteError::UnsupportedContent);
+    let original = extended_note_seed(&[THIRD, FOURTH]).encode(format).unwrap();
+    let document = open_document(&original).unwrap();
+    let before = document.encode(format).unwrap();
+    let layout = document.inner.layout(PageRange(0..1)).unwrap();
+    let addresses = document.body_notes(BODY).unwrap();
+    let [first, second, third, fourth] = addresses.as_slice() else { panic!("exactly four sorted note paragraphs") };
+    for (paragraph, address) in addresses.iter().enumerate() {
+        assert_eq!(*address, BodyNoteAddress { paragraph, ..*first });
+    }
+    assert_eq!(document.inner.core.page_count(), 1);
+    assert_eq!(direct_footnote_on_page(&document.inner.core, 0), Ok(*first));
+    let source = [NOTE_FIRST, SECOND, THIRD, FOURTH];
+    assert_eq!([*first, *second, *third, *fourth].map(|at| document.body_note_text(at).unwrap()), source);
+    assert_eq!(document.four_paragraph_footnote_view(0, *first), Ok(source.join("\r\n")));
+    assert_eq!(document.two_paragraph_footnote_view(0, *first), Err(BodyNoteError::UnsupportedContent));
+    assert_eq!(document.three_paragraph_footnote_view(0, *first), unsupported);
+    assert_eq!(document.four_paragraph_footnote_view(1, *first), unsupported);
+    assert_eq!(document.four_paragraph_footnote_view(u32::MAX, *first), unsupported);
+    for address in [second, third, fourth] {
+        assert_eq!(document.four_paragraph_footnote_view(0, *address), unsupported);
+    }
+    assert_eq!(document.four_paragraph_footnote_view(0, BodyNoteAddress { kind: BodyNoteKind::Endnote, ..*first }), unsupported);
+    assert_eq!(document.four_paragraph_footnote_view(0, BodyNoteAddress { control: usize::MAX, ..*first }), Err(BodyNoteError::NoteNotFound));
+    let unknown = BodyNoteAddress { anchor: BodyParagraph { section: usize::MAX, paragraph: 0 }, ..*first };
+    assert_eq!(document.four_paragraph_footnote_view(0, unknown), Err(BodyNoteError::BodyNotFound));
+
+    let tree = document.inner.core.build_page_render_tree(0).unwrap();
+    assert!(root_footnote_paint_matches_model(&tree.root, source, "1)"));
+    for (index, old) in source.into_iter().enumerate() {
+        let mut altered = source.map(str::to_owned);
+        let (offset, scalar) = old.char_indices().nth(if index == 0 { 2 } else { 0 }).unwrap();
+        altered[index].replace_range(offset..offset + scalar.len_utf8(), "틀");
+        assert_eq!(altered[index].len(), old.len());
+        assert_eq!(altered[index].encode_utf16().count(), old.encode_utf16().count());
+        assert!(!root_footnote_paint_matches_model(&tree.root, altered.each_ref().map(String::as_str), "1)"),
+            "same-length but stale model paragraph {index}");
+    }
+    for mutated in invalid_four_paragraph_paints(&tree.root) {
+        assert!(!root_footnote_paint_matches_model(&mutated, source, "1)"));
+    }
+    assert!(!root_footnote_paint_matches_model(&tree.root, source, "2)"));
+
+    for case in 0..4 {
+        let mut malformed = open_document(&original).unwrap();
+        let Control::Footnote(note) = &mut malformed.inner.core.document_mut().sections[0].paragraphs[0].controls[first.control]
+            else { panic!("checked note owner") };
+        match case {
+            0 => note.paragraphs.push(note.paragraphs[3].clone()),
+            1 => {
+                note.paragraphs[3].raw_header_extra.resize(12, 0);
+                note.paragraphs[3].raw_header_extra[10] = 1;
+            }
+            2 => {
+                note.paragraphs[3].insert_text_at(0, &"🙂".repeat(FOOTNOTE_VIEW_MAX_UTF16 / 2));
+            }
+            3 => {
+                let [Control::AutoNumber(marker)] = note.paragraphs[0].controls.as_mut_slice() else { panic!("note number") };
+                marker.suffix_char = '.';
+            }
+            _ => unreachable!(),
+        }
+        assert_eq!(direct_footnote_on_page(&malformed.inner.core, 0), Ok(*first));
+        assert_eq!(malformed.four_paragraph_footnote_view(0, *first), unsupported, "model refusal {case}");
+    }
+
+    let mut second_note = extended_note_seed(&[THIRD, FOURTH]);
+    second_note.inner.core.insert_footnote_native(0, 0, 4).unwrap();
+    let second_note = open_document(&second_note.encode(format).unwrap()).unwrap();
+    assert_eq!(second_note.inner.core.page_count(), 1);
+    assert!(second_note.inner.core.get_page_footnote_info_native(0, 1).is_ok());
+    let second_note_addresses = second_note.body_notes(BODY).unwrap();
+    let owner = second_note_addresses.iter().find(|at| at.paragraph == 3).unwrap();
+    assert_eq!(second_note.four_paragraph_footnote_view(0, BodyNoteAddress { paragraph: 0, ..*owner }), unsupported);
+
+    let mut second_page = extended_note_seed(&[THIRD, FOURTH]);
+    second_page.inner.core.insert_page_break_native(0, 0, 5).unwrap();
+    let second_page = open_document(&second_page.encode(format).unwrap()).unwrap();
+    assert_eq!(second_page.inner.core.page_count(), 2);
+    let owner = second_page.body_notes(BODY).unwrap()[0];
+    assert_eq!(second_page.body_note_text(owner), Ok(NOTE_FIRST));
+    for page in [0, 1] { assert_eq!(second_page.four_paragraph_footnote_view(page, owner), unsupported); }
+
+    let control = open_document(&extended_note_seed(&[THIRD]).encode(format).unwrap()).unwrap();
+    let owner = control.body_notes(BODY).unwrap()[0];
+    assert_eq!(control.three_paragraph_footnote_view(0, owner), Ok(source[..3].join("\r\n")));
+    assert_eq!(control.four_paragraph_footnote_view(0, owner), unsupported);
+    let control = open_document(&note_seed().encode(format).unwrap()).unwrap();
+    let owner = control.body_notes(BODY).unwrap()[0];
+    assert_eq!(control.two_paragraph_footnote_view(0, owner), Ok(Some(source[..2].join("\r\n"))));
+    assert_eq!(control.four_paragraph_footnote_view(0, owner), unsupported);
+
+    assert_eq!(document.inner.layout(PageRange(0..1)).unwrap(), layout);
+    assert_eq!(document.encode(format).unwrap(), before);
+    if let Some(directory) = std::env::var_os("JUEONY_G099_EXPORT_FOUR_PARAGRAPH_FOOTNOTES") {
+        use std::io::Write;
+        let directory = std::path::PathBuf::from(directory);
+        assert!(directory.is_absolute() && directory.is_dir());
+        let path = directory.join(format!("root-four-paragraph-note.{extension}"));
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).unwrap();
+        file.write_all(&original).unwrap();
+        file.sync_all().unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), original);
+    }
+}
+
+fn invalid_four_paragraph_paints(
+    root: &::rhwp::renderer::render_tree::RenderNode,
+) -> Vec<::rhwp::renderer::render_tree::RenderNode> {
+    use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
+    use super::FIRST_FOOTNOTE_PARAGRAPH;
+
+    fn first_run(node: &mut RenderNode, paragraph: usize) -> Option<&mut RenderNode> {
+        if matches!(&node.node_type, RenderNodeType::TextRun(run)
+            if run.para_index == Some(FIRST_FOOTNOTE_PARAGRAPH - paragraph) && !run.text.is_empty())
+        {
+            return Some(node);
+        }
+        node.children.iter_mut().find_map(|child| first_run(child, paragraph))
+    }
+
+    (0..5).map(|case| {
+        let mut invalid = root.clone();
+        let area = invalid.children.iter_mut().find(|node| matches!(node.node_type, RenderNodeType::FootnoteArea)).unwrap();
+        match case {
+            0 => first_run(area, 3).unwrap().visible = false,
+            1 => first_run(area, 3).unwrap().bbox.y += 10_000.0,
+            2 => {
+                let RenderNodeType::TextRun(run) = &mut first_run(area, 3).unwrap().node_type else { unreachable!() };
+                run.section_index = Some(1);
+            }
+            3 => {
+                let RenderNodeType::TextRun(run) = &mut first_run(area, 3).unwrap().node_type else { unreachable!() };
+                run.char_start = Some(1);
+            }
+            4 => {
+                let first = area.children.iter_mut().position(|child| first_run(child, 0).is_some()).unwrap();
+                let last = area.children.iter_mut().position(|child| first_run(child, 3).is_some()).unwrap();
+                assert_ne!(first, last);
+                area.children.swap(first, last);
+            }
+            _ => unreachable!(),
+        }
+        invalid
+    }).collect()
 }

@@ -27,6 +27,7 @@ thread_local! {
     static REPLACE_TWO_LINE_SOURCE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
     static BEFORE_FORM_SELECTION: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     static BEFORE_SECTION_RECORD_APPROVAL: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    static BEFORE_RECORDING_DELETE: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     static CATALOG_DETAILS: RefCell<Option<[String; 3]>> = const { RefCell::new(None) };
     static MASTER_REVIEW: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
     static STEPS: RefCell<Option<ModalSteps>> = const { RefCell::new(None) };
@@ -58,7 +59,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
             }
         }
         unsafe {
-            if matches!(command, 617 | 619 | 620 | 621 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649 | 651 | 652 | 653 | 654 | 656 | 658 | 659 | 660 | 661 | 662 | 663 | 664 | 665 | 666 | 667 | 668 | 669 | 670 | 671 | 672 | 673 | 674..=676 | 1511 | 1514 | 1518 | 1574 | 1643 | 1690 | 1826 | 1834) {
+            if matches!(command, 617 | 619 | 620 | 621 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649 | 651 | 652 | 653 | 654 | 656 | 658 | 659 | 660 | 661 | 662 | 663 | 664 | 665 | 666 | 667 | 668 | 669 | 670 | 671 | 672 | 673 | 674..=677 | 1511 | 1514 | 1518 | 1574 | 1643 | 1690 | 1826 | 1834) {
                 let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(MACRO_INDEX.get()), LPARAM(0));
                 if let Some(target) = MACRO_ALIGNMENT_TARGET.get() {
                     let selected = SendDlgItemMessageW(popup, 655, 0x014e, WPARAM(target), LPARAM(0));
@@ -73,6 +74,14 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                     })));
                 }
                 if command == 622 && let Some(inject) = BEFORE_FORM_SELECTION.take() { inject(); }
+            } else if matches!(command, n if n == IDYES.0 as usize || n == IDNO.0 as usize) && {
+                let mut title = [0; 64];
+                let len = windows::Win32::UI::WindowsAndMessaging::GetWindowTextW(popup, &mut title).max(0) as usize;
+                String::from_utf16_lossy(&title[..len]) == "업무 기록 삭제"
+            } {
+                let default = SendMessageW(popup, windows::Win32::UI::WindowsAndMessaging::DM_GETDEFID, None, None);
+                assert_eq!(default.0 as u16, IDNO.0 as u16);
+                if command == IDYES.0 as usize && let Some(inject) = BEFORE_RECORDING_DELETE.take() { inject(); }
             } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 610).is_ok()
                 && { let mut title = [0u16; 64]; let len = windows::Win32::UI::WindowsAndMessaging::GetWindowTextW(popup, &mut title).max(0) as usize; String::from_utf16_lossy(&title[..len]) == "본문 한 줄 입력 기록" }
             {
@@ -1043,6 +1052,92 @@ fn native_workspace_macro_rename_is_scoped_and_confirmed() {
         assert_eq!(store.list(active).unwrap()[0].name(), "바뀐 이름");
         assert_eq!(store.list(active).unwrap()[0].needle_template(), "전");
         assert_eq!(store.list(other).unwrap()[0].name(), "원래");
+    });
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn native_workspace_recording_delete_keeps_definition_and_same_name_two_line_recording() {
+    use jueony_editor_native::{
+        macro_replay::DocumentMacro,
+        macro_store::final_two_line::{FinalTwoLineDirection, FinalTwoLineFormat, FinalTwoLineRecording},
+    };
+    use std::{fs::OpenOptions, os::windows::fs::OpenOptionsExt};
+
+    on_test_desktop("WorkspaceRecordingDelete", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let directory = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions).unwrap().ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&profile).unwrap();
+        let WorkspaceChange::WorkspaceCreated(other) = workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무" }).unwrap()
+            else { panic!("workspace creation") };
+        let WorkspaceChange::WorkspaceCreated(active) = workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "현재 업무" }).unwrap()
+            else { panic!("workspace creation") };
+        let store = MacroStore::open(&directory).unwrap();
+        let name = "선택한 정의";
+        let retained = "유지할 정의";
+        for (workspace, name) in [(active, name), (active, retained), (other, name)] {
+            store.save(workspace, name, "전", "후").unwrap();
+        }
+        let mut recipe = DocumentMacro::default();
+        recipe.add_replacement("전", "후").unwrap();
+        for (workspace, name) in [(active, name), (active, retained), (other, name)] {
+            store.save_recording(workspace, name, &recipe).unwrap();
+        }
+        let two_line = FinalTwoLineRecording {
+            direction: FinalTwoLineDirection::Default, format: FinalTwoLineFormat::Hwpx,
+            source: "원문".into(), lines: ["첫 줄".into(), "둘째 줄".into()],
+            local_style: "본문".into(), english_style: String::new(), resolved_format: Some([1; 32]),
+        };
+        store.save_final_two_line_recording(active, name, &two_line).unwrap();
+        let path = |workspace: jueony_editor_native::workspaces::WorkspaceId, suffix| {
+            directory.join(format!("macro-definitions-{}.{suffix}", workspace.get()))
+        };
+        let records = path(active, "recordings.json");
+        let before = std::fs::read(&records).unwrap();
+        let protected = [path(active, "json"), path(active, "final-two-line-recordings.json"), path(other, "recordings.json")]
+            .map(|path| {
+                let bytes = std::fs::read(&path).unwrap();
+                (path, bytes)
+            });
+        let window = Window::create().unwrap();
+        let version = window.state.preview.borrow().document_version();
+        set_macro_test_index(store.list(active).unwrap().iter().position(|entry| entry.name() == name).unwrap());
+        let run = |answer| run_macro_steps(&window, VecDeque::from([
+            ("저장된 반복 치환", 677), ("업무 기록 삭제", answer),
+        ]), None, true);
+
+        run(IDNO.0 as usize);
+        assert_eq!(std::fs::read(&records).unwrap(), before);
+
+        let replaced = records.clone();
+        BEFORE_RECORDING_DELETE.set(Some(Box::new(move || {
+            let retired = replaced.with_extension("retired");
+            std::fs::rename(&replaced, &retired).unwrap();
+            std::fs::copy(retired, replaced).unwrap();
+        })));
+        run(IDYES.0 as usize);
+        assert!(BEFORE_RECORDING_DELETE.take().is_none());
+        assert_eq!(window.state.preview.borrow().notice(), Some("승인한 업무 기록이 바뀌었습니다. 목록을 다시 확인하세요."));
+        assert_eq!(std::fs::read(&records).unwrap(), before);
+
+        let blocker = OpenOptions::new().read(true).share_mode(1).open(&records).unwrap();
+        run(IDYES.0 as usize);
+        assert_eq!(std::fs::read(&records).unwrap(), before);
+        drop(blocker);
+
+        run(IDYES.0 as usize);
+        assert_eq!(window.state.preview.borrow().notice(), Some("선택한 업무 기록을 삭제했습니다."));
+        let reopened = MacroStore::open(&directory).unwrap();
+        assert!(reopened.load_recording(active, name).unwrap().is_none());
+        assert!(reopened.load_recording(active, retained).unwrap().as_ref() == Some(&recipe));
+        assert!(reopened.load_recording(other, name).unwrap().as_ref() == Some(&recipe));
+        assert!(reopened.load_final_two_line_recording(active, name).unwrap().as_ref() == Some(&two_line));
+        for (path, bytes) in protected { assert_eq!(std::fs::read(path).unwrap(), bytes); }
+        assert_eq!(window.state.preview.borrow().document_version(), version);
+        set_macro_test_index(0);
+        MACRO_TEST_PROFILE.set(None);
     });
 }
 

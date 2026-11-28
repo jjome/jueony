@@ -8027,6 +8027,26 @@ impl WindowState {
                     let renamed = store.rename_definition(workspace, definition, &name)?;
                     Ok((renamed.name() != definition.name()).then_some("업무 반복 치환 정의 이름을 변경했습니다."))
                 }
+                MacroLibraryAction::DeleteRecording(index) => {
+                    let definition = definitions.get(index).ok_or("삭제할 기록의 정의를 다시 선택하세요.")?;
+                    let store = store.ok_or("선택한 업무 기록 저장소를 찾을 수 없습니다.")?;
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    let Some(removal) = store.review_recording_removal(definition)? else {
+                        return Ok(Some("선택한 정의에 저장된 업무 기록이 없습니다."));
+                    };
+                    let question: Vec<_> = format!(
+                        "‘{workspace_name}’ 업무에서 ‘{}’에 저장된 일반 업무 기록을 삭제할까요?", definition.name(),
+                    ).encode_utf16().chain([0]).collect();
+                    let confirmed = unsafe {
+                        MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), w!("업무 기록 삭제"),
+                            MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING)
+                    } == IDYES;
+                    if !confirmed { return Ok(None); }
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    let _workspace = workspaces.guard_workspace_activation(workspace.get(), revision)?;
+                    store.remove_reviewed_recording(removal)?;
+                    Ok(Some("선택한 업무 기록을 삭제했습니다."))
+                }
                 MacroLibraryAction::Delete(index) => {
                     let definition = definitions.get(index).ok_or("삭제할 치환 정의를 다시 선택하세요.")?;
                     let question: Vec<_> = format!("이 업무에서 선택한 반복 치환 정의를 삭제할까요?\n\n{}", definition.name())

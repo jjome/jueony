@@ -346,7 +346,7 @@ impl ModelJob {
         #[cfg(not(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests")))]
         let provider = OpenAiResponses::new();
         Self::start(move |cancellation| {
-            let request = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
+            let request = Self::approved_request(&selection, &prompt, &consent)?;
             match target {
                 OpenAiEditRequest::Add(target) => provider.generate_bookmark(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|name| ModelOutput::OpenAiBookmark(target, name)),
@@ -534,7 +534,7 @@ impl ModelJob {
         let worker_summary = Arc::clone(&summary);
         let worker_invalidated = Arc::clone(&invalidated);
         let mut job = Self::start(move |cancellation| {
-            let request = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
+            let request = Self::approved_request(&selection, &prompt, &consent)?;
             if let Some(rounds) = rounds {
                 let result = collect_body_candidates(&mut generate, request, cancellation, rounds, dispatch, &worker_summary);
                 let stale = worker_invalidated.lock().map_or(true, |value| *value);
@@ -544,6 +544,7 @@ impl ModelJob {
                 return result;
             }
             let (response, _) = generate(request, cancellation, REQUEST_TIMEOUT)?;
+            let response = Self::complete_text(&selection, response)?;
             let candidates: Vec<String> = serde_json::from_str(&response.text)
                 .map_err(|_| ModelFailure::InvalidResponse)?;
             Ok(ModelOutput::OpenAiBodyCandidates(candidates))
@@ -572,11 +573,8 @@ impl ModelJob {
         tab: Option<u64>, retry: bool,
     ) -> io::Result<Self> {
         let mut job = Self::start(move |cancellation| {
-            if !consent.permits(&selection) {
-                return Ok(ModelOutput::ReadSuggestion { retry, result: Err(ModelFailure::ConsentRequired) });
-            }
-            let request = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
-            let result = provider.generate(request, &key, cancellation, REQUEST_TIMEOUT)
+            let result = Self::approved_request(&selection, &prompt, &consent)
+                .and_then(|request| provider.generate(request, &key, cancellation, REQUEST_TIMEOUT))
                 .and_then(|outcome| Self::complete_text(&selection, outcome));
             Ok(ModelOutput::ReadSuggestion { retry, result })
         })?;
@@ -595,7 +593,7 @@ impl ModelJob {
         #[cfg(not(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests")))]
         let provider = OpenAiResponses::new();
         Self::start(move |cancellation| {
-            let request = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
+            let request = Self::approved_request(&selection, &prompt, &consent)?;
             provider.generate_body_draft(request, &key, cancellation, REQUEST_TIMEOUT)
                 .map(|text| ModelOutput::OpenAiBodyDraft(generation, text))
         })
@@ -611,7 +609,7 @@ impl ModelJob {
         #[cfg(not(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests")))]
         let provider = OpenAiResponses::new();
         Self::start(move |cancellation| {
-            let request = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
+            let request = Self::approved_request(&selection, &prompt, &consent)?;
             provider.generate_layout_observation(request, &key, cancellation, REQUEST_TIMEOUT)
                 .map(|result| ModelOutput::LayoutAudit(target, result))
         })
@@ -703,7 +701,7 @@ impl ModelJob {
                 }
                 _ => return Err(ModelFailure::InvalidModel),
             };
-            let request = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
+            let request = Self::approved_request(&selection, &prompt, &consent)?;
             complete(request, cancellation).map(output)
         })
     }
@@ -884,15 +882,21 @@ impl ModelJob {
         references: Option<ModelReferenceData>,
     ) -> io::Result<Self> {
         Self::start(move |cancellation| {
-            if !consent.permits(&selection) {
-                return Err(ModelFailure::ConsentRequired);
-            }
-            let request = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
+            let request = Self::approved_request(&selection, &prompt, &consent)?;
             match references {
                 Some(data) => provider.generate_with_references(request, data, &key, cancellation, REQUEST_TIMEOUT),
                 None => provider.generate(request, &key, cancellation, REQUEST_TIMEOUT),
             }.and_then(|outcome| Self::complete_text(&selection, outcome)).map(ModelOutput::Text)
         })
+    }
+
+    fn approved_request<'a>(
+        selection: &'a ModelSelection, prompt: &'a str, consent: &'a NetworkConsent,
+    ) -> Result<GenerationRequest<'a>, ModelFailure> {
+        if !consent.permits(selection) {
+            return Err(ModelFailure::ConsentRequired);
+        }
+        Ok(GenerationRequest { selection, prompt, consent: Some(consent) })
     }
 
     fn complete_text(selection: &ModelSelection, outcome: GenerationOutcome) -> Result<GenerationOutcome, ModelFailure> {
@@ -968,6 +972,7 @@ fn collect_body_candidates(
             GenerationRequest { selection: request.selection, prompt: request.prompt, consent: request.consent },
             cancellation, remaining.min(REQUEST_TIMEOUT),
         )?;
+        let response = ModelJob::complete_text(request.selection, response)?;
         if let Ok(mut summary) = summary.lock() { summary.calls[round] = Some(usage); }
         let candidate: String = serde_json::from_str(&response.text).map_err(|_| ModelFailure::InvalidResponse)?;
         if candidate.trim().is_empty() {
@@ -1209,6 +1214,110 @@ mod tests {
                 Arc::new(ApiKey::new("synthetic-key".into()).unwrap()), None,
             ).unwrap();
             assert!(matches!(job.finish().unwrap(), Err(ModelFailure::ConsentRequired)));
+        }
+    }
+
+    #[test]
+    fn r10_tool_rewrite_callback_receives_only_the_selected_model_consent() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let model = ModelSelection::openai("synthetic-model".into()).unwrap();
+        for approved in [
+            model.clone(),
+            ModelSelection::openai("different-model".into()).unwrap(),
+            ModelSelection::gemini("synthetic-model".into()).unwrap(),
+        ] {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let worker_calls = Arc::clone(&calls);
+            let selected = model.clone();
+            let consent = NetworkConsent::from_user_approval(&approved);
+            let job = ModelJob::spawn_tool_rewrite_with(model.clone(), "합성 승인".into(), consent, move |request, _| {
+                worker_calls.fetch_add(1, Ordering::Relaxed);
+                assert_eq!(request.selection, &selected);
+                assert_eq!(request.prompt, "합성 승인");
+                assert!(request.consent.is_some_and(|approval| approval.permits(&selected)));
+                Ok(b"synthetic-structured-response".to_vec())
+            }).unwrap();
+            let result = job.finish().unwrap();
+            if approved == model {
+                assert!(matches!(result, Ok(ModelOutput::OpenAiRewrite(bytes))
+                    if bytes.as_slice() == b"synthetic-structured-response"));
+                assert_eq!(calls.load(Ordering::Relaxed), 1);
+            } else {
+                assert!(matches!(result, Err(ModelFailure::ConsentRequired)));
+                assert_eq!(calls.load(Ordering::Relaxed), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn r10_candidate_callbacks_bind_approval_and_outcome_to_the_same_model() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let model = ModelSelection::openai("synthetic-model".into()).unwrap();
+        let other_model = ModelSelection::openai("different-model".into()).unwrap();
+        let other_provider = ModelSelection::gemini("synthetic-model".into()).unwrap();
+        for rounds in [None, Some(2)] {
+            for (approved, returned) in [
+                (&model, &model),
+                (&other_model, &model),
+                (&other_provider, &model),
+                (&model, &other_model),
+                (&model, &other_provider),
+            ] {
+                let calls = Arc::new(AtomicUsize::new(0));
+                let worker_calls = Arc::clone(&calls);
+                let claimed_model = (*returned).clone();
+                let selected = model.clone();
+                let job = ModelJob::spawn_body_candidates_with(
+                    model.clone(), "합성 승인".into(), NetworkConsent::from_user_approval(approved),
+                    rounds, Some(42), move |request, _, _| {
+                        worker_calls.fetch_add(1, Ordering::Relaxed);
+                        assert_eq!(request.selection, &selected);
+                        assert_eq!(request.prompt, "합성 승인");
+                        assert!(request.consent.is_some_and(|approval| approval.permits(&selected)));
+                        let text = if rounds.is_some() { r#""합성 후보""# } else { r#"["합성 후보"]"# };
+                        Ok((GenerationOutcome { selection: claimed_model.clone(), text: text.into() }, OpenAiUsage::Missing))
+                    },
+                ).unwrap();
+                let deadline = std::time::Instant::now() + Duration::from_secs(3);
+                while !job.is_finished() {
+                    if std::time::Instant::now() >= deadline {
+                        job.cancel();
+                        panic!("synthetic candidate worker did not finish");
+                    }
+                    job.check_candidate_dispatch(true, |tab| {
+                        assert_eq!(tab, Some(42));
+                        Some(true)
+                    });
+                    thread::sleep(Duration::from_millis(1));
+                }
+                let summary = job.candidate_summary();
+                let result = job.finish().unwrap();
+                let count = calls.load(Ordering::Relaxed);
+                if approved != &model {
+                    assert!(matches!(result, Err(ModelFailure::ConsentRequired)));
+                    assert_eq!(count, 0);
+                    assert!(summary.is_none_or(|summary| summary.calls.is_empty()));
+                } else if returned != &model {
+                    assert!(matches!(result, Err(ModelFailure::InvalidResponse)));
+                    assert_eq!(count, 1);
+                    if let Some(summary) = summary {
+                        assert_eq!(summary.end, Some(CandidateEnd::InvalidResponse));
+                        assert_eq!(summary.calls, [None]);
+                    }
+                } else if rounds.is_some() {
+                    assert!(matches!(result, Ok(ModelOutput::ConvergedBodyCandidate(text)) if text == "합성 후보"));
+                    assert_eq!(count, 2);
+                    let summary = summary.unwrap();
+                    assert_eq!(summary.end, Some(CandidateEnd::Converged));
+                    assert_eq!(summary.calls, [Some(OpenAiUsage::Missing); 2]);
+                } else {
+                    assert!(matches!(result, Ok(ModelOutput::OpenAiBodyCandidates(list)) if list == ["합성 후보"]));
+                    assert_eq!(count, 1);
+                    assert!(summary.is_none());
+                }
+            }
         }
     }
 

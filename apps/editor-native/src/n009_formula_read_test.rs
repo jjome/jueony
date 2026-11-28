@@ -110,6 +110,9 @@ fn n009_formula_read_compares_cells_and_rejects_unsupported_targets() {
             }).unwrap().version;
             assert_eq!(editor.apply_stored_sum_refresh(edited, stale), Err(DocumentError::StaleVersion));
             let approval = editor.preview_stored_sum_refresh(edited, refresh_target).unwrap();
+            let debug = format!("{approval:?}");
+            assert!(!debug.contains("StoredSumRefresh") && !debug.contains("command:"),
+                "public approval exposed the engine refresh record: {debug}");
             let field_id = approval.field_id();
             assert_eq!((approval.expression(), approval.stored(), approval.calculated()), ("=SUM(A1:A2)", "5", "32"));
             let refreshed = editor.apply_stored_sum_refresh(edited, approval).unwrap();

@@ -2896,14 +2896,14 @@ pub struct StoredSumApproval {
     editor: std::sync::Arc<()>,
     version: DocumentVersion,
     source: CellParagraph,
-    plan: rhwp_wrap::StoredSumRefresh,
+    plan: crate::adapters::StoredSumPlan,
     #[cfg(windows)]
     binding: Option<crate::view_preferences::VerifiedViewSource>,
 }
 
 impl StoredSumApproval {
-    pub fn field_id(&self) -> u32 { self.plan.field_id }
-    pub fn expression(&self) -> &str { &self.plan.expression }
-    pub fn stored(&self) -> &str { &self.plan.stored }
-    pub fn calculated(&self) -> &str { &self.plan.calculated }
+    pub fn field_id(&self) -> u32 { self.plan.field_id() }
+    pub fn expression(&self) -> &str { self.plan.expression() }
+    pub fn stored(&self) -> &str { self.plan.stored() }
+    pub fn calculated(&self) -> &str { self.plan.calculated() }
 }

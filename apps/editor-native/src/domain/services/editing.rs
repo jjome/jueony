@@ -3297,16 +3297,11 @@ mod tests {
 
 impl Editing<crate::adapters::RhwpWrap> {
     pub(crate) fn apply_stored_sum_refresh(
-        &self, doc: &mut EngineDocument<crate::adapters::RhwpWrap>, source: rhwp_wrap::CellParagraph,
-        approved: &rhwp_wrap::StoredSumRefresh,
+        &self, doc: &mut EngineDocument<crate::adapters::RhwpWrap>, source: CellParagraph,
+        approved: &crate::adapters::StoredSumPlan,
     ) -> Result<DocumentVersion, DocumentError> {
-        self.record_optional_change(doc, |_, document| {
-            document.apply_stored_sum_refresh(source, approved).map(|changed| ((), changed))
-                .map_err(|error| match error {
-                    rhwp_wrap::EditDocumentError::UnsupportedContent => DocumentError::Unsupported,
-                    rhwp_wrap::EditDocumentError::InvalidRange => DocumentError::StaleVersion,
-                    _ => DocumentError::EngineFailure,
-                })
+        self.record_optional_change(doc, |engine, document| {
+            engine.apply_stored_sum_refresh(document, source, approved).map(|changed| ((), changed))
         }).map(|(version, ())| version)
     }
     pub(crate) fn apply_body_page_paper_paste(

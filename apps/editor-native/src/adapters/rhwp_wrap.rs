@@ -19,6 +19,53 @@ use std::ops::Range;
 
 pub(crate) struct RhwpWrap;
 
+/// Engine-owned evidence for one explicitly approved stored SUM refresh.
+pub(crate) struct StoredSumPlan(rhwp_wrap::StoredSumRefresh);
+
+impl std::fmt::Debug for StoredSumPlan {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("StoredSumPlan").finish_non_exhaustive()
+    }
+}
+
+impl StoredSumPlan {
+    pub(crate) fn field_id(&self) -> u32 { self.0.field_id }
+    pub(crate) fn expression(&self) -> &str { &self.0.expression }
+    pub(crate) fn stored(&self) -> &str { &self.0.stored }
+    pub(crate) fn calculated(&self) -> &str { &self.0.calculated }
+}
+
+impl RhwpWrap {
+    pub(crate) fn stored_formula_parts(
+        document: &Document, source: CellParagraph,
+    ) -> Option<(&str, &str, &str)> {
+        document.stored_formula_parts(engine_cell(source))
+    }
+
+    pub(crate) fn stored_table_formula(document: &Document, source: CellParagraph) -> Option<&str> {
+        document.stored_table_formula(engine_cell(source))
+    }
+
+    pub(crate) fn preview_stored_sum_refresh(
+        document: &Document, source: CellParagraph,
+    ) -> Result<StoredSumPlan, DocumentError> {
+        document.preview_stored_sum_refresh(engine_cell(source)).map(StoredSumPlan)
+            .ok_or(DocumentError::Unsupported)
+    }
+
+    pub(crate) fn apply_stored_sum_refresh(
+        &self, document: &mut Document, source: CellParagraph, approved: &StoredSumPlan,
+    ) -> Result<bool, DocumentError> {
+        document
+            .apply_stored_sum_refresh(engine_cell(source), &approved.0)
+            .map_err(|error| match error {
+                EditDocumentError::UnsupportedContent => DocumentError::Unsupported,
+                EditDocumentError::InvalidRange => DocumentError::StaleVersion,
+                _ => DocumentError::EngineFailure,
+            })
+    }
+}
+
 /// A bounded, same-format editable table fragment.
 #[derive(Clone, PartialEq, Eq)]
 pub struct PlainTableFragment(rhwp_wrap::PlainTableFragment);

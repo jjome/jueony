@@ -280,3 +280,126 @@ fn n007_two_page_title_projection_distinguishes_source_and_body_owners() {
         assert_eq!((body[&(2, 0)].0, previous), (0, 1));
     }
 }
+
+#[test]
+#[ignore = "diagnostic only: exercises native deletion on a disposable two-page HWP"]
+fn n007_two_page_native_last_title_delete_hwp_trial() {
+    two_page_native_delete_trial(DocumentFormat::Hwp);
+}
+
+#[test]
+#[ignore = "diagnostic only: exercises native deletion on a disposable two-page HWPX"]
+fn n007_two_page_native_last_title_delete_hwpx_trial() {
+    two_page_native_delete_trial(DocumentFormat::Hwpx);
+}
+
+fn two_page_native_delete_trial(format: DocumentFormat) {
+    use rhwp::{DocumentCore, model::{control::Control, raw_provenance::record_digest, table::Table}};
+
+    fn read_table(core: &DocumentCore, address: TableAddress) -> &Table {
+        let Control::Table(table) = &core.document().sections[address.anchor.section]
+            .paragraphs[address.anchor.paragraph].controls[address.control] else { panic!("table owner") };
+        table
+    }
+    let render = |core: &DocumentCore| {
+        (0..core.page_count()).map(|page| record_digest(&core.build_page_render_tree(page).unwrap().root))
+            .collect::<Vec<_>>()
+    };
+    let seal = |core: &DocumentCore| {
+        let output = match format {
+            DocumentFormat::Hwp => core.export_hwp_with_adapter_snapshot_with_report(),
+            DocumentFormat::Hwpx => core.export_hwpx_native_with_report(),
+        }.unwrap();
+        assert!(output.content_loss().is_empty());
+        output.into_bytes()
+    };
+    let (source, heading) = two_page_empty_title_fixture();
+    let original = source.encode(format).unwrap();
+    let untouched = open_document(&original).unwrap();
+    let pages = untouched.project_table_cells(PageRange(0..2)).unwrap();
+    let address = two_page_fixture_owner(&untouched, &pages, heading);
+    let mut trial = DocumentCore::from_bytes(&original).unwrap();
+    assert_eq!(trial.document().sections.len(), 1);
+    let baseline = seal(&trial);
+    let before_render = render(&trial);
+    let prior = read_table(&trial, address).clone();
+    assert_eq!((prior.row_count, prior.col_count), (12, 2));
+    assert_eq!(prior.cells.len(), 24);
+    let mut expected = prior.clone();
+    expected.delete_row(1).unwrap();
+    for (old, shifted) in prior.cells[..2].iter().chain(&prior.cells[4..]).zip(&expected.cells) {
+        let mut old = old.clone();
+        if old.row > 1 { old.row -= 1; }
+        assert_eq!(record_digest(&old), record_digest(shifted));
+    }
+    let expected_heights = expected.get_raw_row_heights();
+    let prior_heights = prior.get_raw_row_heights();
+    assert_eq!(expected_heights, prior_heights.iter().copied().enumerate()
+        .filter_map(|(row, height)| (row != 1).then_some(height)).collect::<Vec<_>>());
+    let height_sum = prior_heights.iter().copied().map(u64::from).sum::<u64>();
+    let scaled_removed = u64::from(prior_heights[1]) * u64::from(prior.common.height);
+    assert!(height_sum > 0 && scaled_removed % height_sum == 0);
+    assert_eq!(u64::from(prior.common.height) - u64::from(expected.common.height), scaled_removed / height_sum);
+    let blank_projection = pages.iter().map(|page| {
+        page.cells.iter().filter(|cell| cell.rows.start == 1 && matches!(cell.model_cell, 2 | 3))
+            .count()
+    }).collect::<Vec<_>>();
+    println!("{format:?}: blank heading model cells 2/3 projected by page={blank_projection:?}; empty cells carry no text-role proof");
+
+    let checkpoint = trial.save_snapshot_native();
+    let result = trial.delete_table_row_native(address.anchor.section, address.anchor.paragraph, address.control, 1);
+    if let Err(error) = result {
+        trial.restore_snapshot_native(checkpoint).unwrap();
+        assert_eq!(seal(&trial), baseline);
+        assert_eq!(render(&trial), before_render);
+        panic!("{format:?}: native first edit failed: {error:?}");
+    }
+    let live_render = render(&trial);
+    let live = read_table(&trial, address);
+    let live_model_equal = record_digest(live) == record_digest(&expected);
+    let live_heights = live.get_raw_row_heights();
+    let edited_bytes = seal(&trial);
+    let edited_checkpoint = trial.save_snapshot_native();
+    trial.restore_snapshot_native(checkpoint).unwrap();
+    let undo_exact = seal(&trial) == baseline && render(&trial) == before_render;
+    trial.restore_snapshot_native(edited_checkpoint).unwrap();
+    let redo_exact = seal(&trial) == edited_bytes && render(&trial) == live_render;
+    let reopened_core = DocumentCore::from_bytes(&edited_bytes).unwrap();
+    let reopened = open_document(&edited_bytes).unwrap();
+    let saved = reopened.layout(PageRange(0..2)).unwrap();
+    let saved_pages = reopened.project_table_cells(PageRange(0..2)).unwrap();
+    let render_equal = render(&reopened_core) == live_render;
+    println!("{format:?}: live_model={live_model_equal} strict_tree={render_equal} undo={undo_exact} redo={redo_exact} pages={}", saved.total_pages);
+    assert!(undo_exact && redo_exact, "{format:?}: native checkpoints");
+    assert_eq!(source.encode(format).unwrap(), original);
+    assert_eq!(live_heights, expected_heights);
+    assert!(live_model_equal, "{format:?}: live table differs from exact expected model");
+    assert_eq!(saved.total_pages, 2);
+    assert!(render_equal, "{format:?}: live and sealed render trees differ");
+    assert_eq!(saved_pages.len(), 2);
+    let owner = &saved_pages[0].cells[0].owner;
+    let saved_address = TableAddress { anchor: owner.anchor, control: owner.control };
+    assert_eq!(saved_address, address);
+    assert_eq!(reopened.table_pagination(saved_address), Ok(TablePagination { header_rows: 1, ..heading }));
+    let stored = read_table(&reopened_core, saved_address);
+    assert_eq!(stored.get_raw_row_heights(), expected_heights);
+    assert_eq!((stored.row_count, stored.col_count, stored.common.height), (11, 2, expected.common.height));
+    assert!(stored.repeat_header && stored.cells.iter().all(|cell| cell.is_header == (cell.row == 0)));
+    let mut body = std::collections::BTreeSet::new();
+    for page in &saved_pages {
+        assert!(page.cells.iter().all(|cell| &cell.owner == owner));
+        let title = page.cells.iter().find(|cell| cell.model_cell == 0).unwrap();
+        assert_eq!((title.rows.start, title.columns.start), (0, 0));
+        assert_eq!(title.repeated_title.is_some(), page.index == 1);
+        for cell in page.cells.iter().filter(|cell| cell.rows.start > 0) {
+            assert!(!cell.page_fragment && cell.repeated_title.is_none());
+            assert!(body.insert((cell.rows.start, cell.columns.start)));
+        }
+    }
+    assert!(body.into_iter().eq((1..11).flat_map(|row| [(row, 0), (row, 1)])));
+    for (row, value) in [(0, "첫제목"), (1, "처음데이터"), (10, "마지막데이터")] {
+        assert_eq!(reopened.cell_paragraph_text(CellParagraph {
+            table: saved_address, row, column: 0, paragraph: 0,
+        }), Ok(value));
+    }
+}

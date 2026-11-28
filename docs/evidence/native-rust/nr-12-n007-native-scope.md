@@ -30,3 +30,9 @@ N007 전체 상태는 **부분 완료**다. 아래의 좁은 네이티브 승인
 - `n007_two_page_title_projection_distinguishes_source_and_body_owners`는 첫 제목의 두 쪽 표시가 같은 논리 셀을 가리키는지 확인했다. 두 열에서 본문 행의 높이와 쪽이 일치했고 중복·누락·분할·겹침이 없었다. 내용 없는 마지막 제목행의 표시 개수는 기록만 했으므로 그 반복 역할과 실제 삭제는 별도 후속 범위다.
 
 원시 `build/nr26/preserved-batch120-n007-table`, 봉인 EXE SHA-256 `d72ae22bff93142ecc1f5af3a82b325ace5f837026ead63c1665792641ee72aa`.
+
+## 123차 두 쪽 표의 폐기 사본 삭제·재열기
+
+정규 259에서 `n007_two_page_native_last_title_delete_hwp_trial`과 `n007_two_page_native_last_title_delete_hwpx_trial`을 실제 1건씩 실행했고 두 종료 코드는 0이었다. 같은 두 쪽 합성 표에서 마지막 빈 제목행을 폐기 문서에서 삭제했다. 생존 셀의 모델, 높이, 반복 제목과 본문 순서·소유를 대조했고, 두 쪽을 유지한 채 같은 형식으로 재열었을 때 렌더 트리가 일치했다. 편집 전후 엔진 체크포인트의 원복과 재적용도 통과했다. 실제 메뉴 승인·편집기의 Undo와 제품 두 쪽 지원을 후속 범위로 둔다. 빈 제목의 두 셀이 각 쪽에 투영됐으며 제목의 화면 문구 자체로 판정할 수 없는 모델 항목으로 다뤘다.
+
+시험 소스 `dd7bd871caaf3ce7a81c9c0b9564369e52c74f3c`, 봉인 EXE SHA-256 `0c3c29655fd5a754a79ddfa5572564d3f7b268c1ced3b1bda815772c46bde3b0`, 원시 `build/nr26/preserved-batch123-n007`. `actual/results.json` SHA-256 `c238d104ecb6a577de43f2697d55fe53782f5daf9ff1d16aa41b589c42a5851a`. 123차 실제 10건의 최종 영수증 SHA-256은 `a82280adb1d65af5934c4bace32973298db7d6360101e5d63f9f5545b029ed91`이다.

@@ -729,10 +729,10 @@ impl WindowState {
         Some((binding.workspace, source, fingerprint))
     }
 
-    pub(super) fn view_two_paragraph_footnote(
+    pub(super) fn view_paragraph_footnote<const PARAGRAPHS: u8>(
         &self, hwnd: HWND, version: DocumentVersion, address: BodyNoteAddress, text: &str,
     ) {
-        use jueony_editor_native::view_preferences::footnote_view::TwoParagraphFootnoteSelection;
+        use jueony_editor_native::view_preferences::footnote_view::ParagraphFootnoteSelection;
 
         let target = |preview: &Preview| {
             let (current, marker) = preview.body_insertion().ok()?;
@@ -747,13 +747,13 @@ impl WindowState {
         let opened = marker_page.and_then(|(marker, page)| {
             let scope = self.verified_two_paragraph_view_source()?;
             let binding = self.document_view.borrow();
-            let snapshot = binding.as_ref()?.store.load_two_paragraph_footnote().ok()?;
+            let snapshot = binding.as_ref()?.store.load_paragraph_footnote::<PARAGRAPHS>().ok()?;
             Some((scope, snapshot, marker, page))
         });
         let initial = opened.as_ref().and_then(|((_, source, fingerprint), snapshot, marker, page)| {
             snapshot.value()?.restore(*fingerprint, source.generation, address, *marker, *page, text)
         });
-        let result = crate::story_dialog::view_two_paragraph_footnote(hwnd, text, initial);
+        let result = crate::story_dialog::view_paragraph_footnote::<PARAGRAPHS>(hwnd, text, initial);
 
         let is_current_owner = |preview: &Preview| {
             self.active_document_tab() == tab && Arc::ptr_eq(&preview_owner, &preview.story_view_owner())
@@ -773,17 +773,17 @@ impl WindowState {
         let same_projection = is_current_owner(&preview) && target(&preview) == Some((marker, page))
             && preview.body_note_for_edit(address.kind).ok().flatten()
                 .is_some_and(|(current, owner, _)| current == version && owner == address)
-            && preview.two_paragraph_footnote_view(version, address).ok().flatten().as_deref() == Some(text);
+            && preview.paragraph_footnote_view::<PARAGRAPHS>(version, address).ok().flatten().as_deref() == Some(text);
         drop(preview);
         if !same_projection || self.verified_two_paragraph_view_source().as_ref() != Some(&scope) {
             return;
         }
         let (_, source, fingerprint) = scope;
-        let Some(selection) = TwoParagraphFootnoteSelection::capture(
+        let Some(selection) = ParagraphFootnoteSelection::<PARAGRAPHS>::capture(
             fingerprint, source.generation, address, marker, page, text, range,
         ) else { return };
         if let Some(binding) = self.document_view.borrow().as_ref() {
-            let _ = binding.store.save_two_paragraph_footnote(&snapshot, selection);
+            let _ = binding.store.save_paragraph_footnote(&snapshot, selection);
         }
     }
 

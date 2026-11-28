@@ -26,7 +26,13 @@ pub struct BodyNoteView {
 
 pub type FootnoteView = BodyNoteView;
 
-const TWO_PARAGRAPH_FOOTNOTE_EXTENSION: &str = "footnote-two-paragraphs.json";
+fn paragraph_footnote_extension<const PARAGRAPHS: u8>() -> Result<&'static str, ViewPreferencesError> {
+    match PARAGRAPHS {
+        2 => Ok("footnote-two-paragraphs.json"),
+        3 => Ok("footnote-three-paragraphs.json"),
+        _ => Err(ViewPreferencesError::InvalidEntry),
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -37,10 +43,10 @@ struct RootFootnoteOwner {
     marker_byte: u32,
 }
 
-/// A directed selection in the read-only two-paragraph root footnote.
+/// A directed selection in a read-only root footnote with a fixed paragraph count.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct TwoParagraphFootnoteSelection {
+pub struct ParagraphFootnoteSelection<const PARAGRAPHS: u8> {
     fingerprint: CellDocumentFingerprint,
     generation: ViewSourceGeneration,
     owner: RootFootnoteOwner,
@@ -49,7 +55,30 @@ pub struct TwoParagraphFootnoteSelection {
     range: (usize, usize),
 }
 
-impl TwoParagraphFootnoteSelection {
+impl<const PARAGRAPHS: u8> ParagraphFootnoteSelection<PARAGRAPHS> {
+    pub fn range_is_valid(text: &str, range: (usize, usize)) -> bool {
+        match PARAGRAPHS {
+            2 => {
+                let Some((first, second)) = text.split_once("\r\n") else { return false };
+                !first.is_empty() && !second.is_empty() && !second.contains("\r\n")
+                    && text.encode_utf16().take(4097).count() <= 4096
+                    && super::text_box_view::TextBoxView::paragraph_range_is_valid(text, range)
+            }
+            3 => {
+                let mut paragraphs = text.split("\r\n");
+                let [Some(first), Some(second), Some(third), None] =
+                    std::array::from_fn(|_| paragraphs.next()) else { return false };
+                let second_end = first.len() + 2 + second.len();
+                [first, second, third].iter().all(|paragraph| {
+                    !paragraph.is_empty() && !paragraph.chars().any(char::is_control)
+                }) && text.encode_utf16().take(4097).count() <= 4096
+                    && [range.0, range.1].iter().all(|&byte| {
+                        text.is_char_boundary(byte) && byte != first.len() + 1 && byte != second_end + 1
+                    })
+            }
+            _ => false,
+        }
+    }
     pub fn capture(
         fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration,
         address: BodyNoteAddress, marker: TextPosition, page: u32,
@@ -58,11 +87,7 @@ impl TwoParagraphFootnoteSelection {
         if address.kind != BodyNoteKind::Footnote || address.paragraph != 0 || address.anchor != marker.paragraph {
             return None;
         }
-        let (first, second) = text.split_once("\r\n")?;
-        if first.is_empty() || second.is_empty() || second.contains("\r\n")
-            || text.encode_utf16().take(4097).count() > 4096
-            || !super::text_box_view::TextBoxView::paragraph_range_is_valid(text, range)
-        {
+        if !Self::range_is_valid(text, range) {
             return None;
         }
         let narrow = |value| u32::try_from(value).ok();
@@ -86,6 +111,7 @@ impl TwoParagraphFootnoteSelection {
     }
 }
 
+pub type TwoParagraphFootnoteSelection = ParagraphFootnoteSelection<2>;
 pub type TwoParagraphFootnoteSnapshot = ScopedSelectionSnapshot<TwoParagraphFootnoteSelection>;
 
 impl BodyNoteView {
@@ -195,18 +221,32 @@ fn note_extension(kind: BodyNoteKind) -> &'static str {
 
 impl ViewPreferencesStore {
     pub fn load_two_paragraph_footnote(&self) -> Result<TwoParagraphFootnoteSnapshot, ViewPreferencesError> {
-        self.load_scoped_selection(TWO_PARAGRAPH_FOOTNOTE_EXTENSION, |selection: &TwoParagraphFootnoteSelection| {
-            selection.fingerprint.scope == self.cell_scope()
-        })
+        self.load_paragraph_footnote::<2>()
     }
 
     pub fn save_two_paragraph_footnote(
         &self, expected: &TwoParagraphFootnoteSnapshot, selection: TwoParagraphFootnoteSelection,
     ) -> Result<(), ViewPreferencesError> {
+        self.save_paragraph_footnote(expected, selection)
+    }
+
+    pub fn load_paragraph_footnote<const PARAGRAPHS: u8>(
+        &self,
+    ) -> Result<ScopedSelectionSnapshot<ParagraphFootnoteSelection<PARAGRAPHS>>, ViewPreferencesError> {
+        self.load_scoped_selection(paragraph_footnote_extension::<PARAGRAPHS>()?, |selection: &ParagraphFootnoteSelection<PARAGRAPHS>| {
+            selection.fingerprint.scope == self.cell_scope()
+        })
+    }
+
+    pub fn save_paragraph_footnote<const PARAGRAPHS: u8>(
+        &self,
+        expected: &ScopedSelectionSnapshot<ParagraphFootnoteSelection<PARAGRAPHS>>,
+        selection: ParagraphFootnoteSelection<PARAGRAPHS>,
+    ) -> Result<(), ViewPreferencesError> {
         if selection.fingerprint.scope != self.cell_scope() {
             return Err(ViewPreferencesError::Conflict);
         }
-        self.save_scoped_selection(TWO_PARAGRAPH_FOOTNOTE_EXTENSION, expected, selection)
+        self.save_scoped_selection(paragraph_footnote_extension::<PARAGRAPHS>()?, expected, selection)
     }
 
     pub fn load_footnote_view(&self) -> Result<FootnoteViewSnapshot, ViewPreferencesError> {
@@ -345,6 +385,47 @@ mod tests {
         std::fs::write(&saved.target, vec![b'x'; MAX_NOTE_BYTES as usize + 1]).unwrap();
         assert!(matches!(store.load_two_paragraph_footnote(), Err(ViewPreferencesError::TooLarge)));
         assert_eq!(std::fs::read(source).unwrap(), b"synthetic source");
+    }
+
+    #[test]
+    fn g099_three_paragraph_footnote_selection_keeps_both_separator_boundaries() {
+        let root = tempfile::tempdir().unwrap();
+        let mut workspaces = crate::workspaces::WorkspaceStore::open(root.path()).unwrap();
+        workspaces.apply(crate::workspaces::WorkspaceCommand::CreateWorkspace { name: "각주 범위" }).unwrap();
+        let workspace = workspaces.state().active_workspace().unwrap();
+        let source = root.path().join("fixture.hwpx");
+        std::fs::write(&source, b"synthetic source").unwrap();
+        let store = ViewPreferencesStore::open_document(root.path(), workspace, &source).unwrap();
+        let fingerprint = store.cell_fingerprint_for_content(DocumentContentFingerprint::of(b"synthetic source")).unwrap();
+        let generation = ViewSourceGeneration([9; 32]);
+        let anchor = crate::Paragraph { section: 0, index: 0 };
+        let owner = BodyNoteAddress { anchor, control: 2, paragraph: 0, kind: BodyNoteKind::Footnote };
+        let marker = TextPosition { paragraph: anchor, byte: "본문".len() };
+        let two = "  가🙂다\r\n라😀끝";
+        let text = "  가🙂다\r\n라😀끝\r\n지원 범위 밖";
+        let range = ("  가🙂다\r\n라😀끝\r\n지원".len(), "  가".len());
+        let create = |range| ParagraphFootnoteSelection::<3>::capture(fingerprint, generation, owner, marker, 0, text, range);
+        let stored = create(range).unwrap();
+        for invalid in ["  가".len() + 1, "  가🙂다\r".len(), "  가🙂다\r\n라😀끝\r".len()] {
+            assert!(create((range.0, invalid)).is_none());
+        }
+        assert!(!ParagraphFootnoteSelection::<3>::range_is_valid(two, (0, 0)));
+        assert!(!TwoParagraphFootnoteSelection::range_is_valid(text, (0, 0)));
+        let old = TwoParagraphFootnoteSelection::capture(fingerprint, generation, owner, marker, 0, two, (1, 0)).unwrap();
+        let two_snapshot = store.load_two_paragraph_footnote().unwrap();
+        store.save_two_paragraph_footnote(&two_snapshot, old).unwrap();
+        let two_snapshot = store.load_two_paragraph_footnote().unwrap();
+        let old_bytes = std::fs::read(&two_snapshot.target).unwrap();
+        let three_snapshot = store.load_paragraph_footnote::<3>().unwrap();
+        assert_ne!(three_snapshot.target, two_snapshot.target);
+        assert!(three_snapshot.value().is_none());
+        store.save_paragraph_footnote(&three_snapshot, stored).unwrap();
+        let restored = store.load_paragraph_footnote::<3>().unwrap().value().unwrap();
+        assert_eq!(restored.restore(fingerprint, generation, owner, marker, 0, text), Some(range));
+        assert_eq!(restored.restore(fingerprint, ViewSourceGeneration([10; 32]), owner, marker, 0, text), None);
+        assert_eq!(std::fs::read(&two_snapshot.target).unwrap(), old_bytes);
+        assert_eq!(store.load_two_paragraph_footnote().unwrap().value(), Some(old));
+        assert!(matches!(store.save_paragraph_footnote(&three_snapshot, stored), Err(ViewPreferencesError::Conflict)));
     }
 
     #[cfg(windows)]

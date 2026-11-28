@@ -136,10 +136,24 @@ pub(crate) fn view_text_box_paragraph_selection(
     Ok(confirmed.and_then(|_| utf16_selection(text, units)).filter(|&range| valid(range)))
 }
 
-pub(crate) fn view_two_paragraph_footnote(
+pub(crate) fn view_paragraph_footnote<const PARAGRAPHS: u8>(
     owner: HWND, text: &str, initial: Option<(usize, usize)>,
 ) -> Result<Option<(usize, usize)>, StoryDialogError> {
-    view_two_paragraph_selection(owner, "각주 두 문단 보기", text, initial)
+    use jueony_editor_native::view_preferences::footnote_view::ParagraphFootnoteSelection;
+
+    if PARAGRAPHS == 2 {
+        return view_two_paragraph_selection(owner, "각주 두 문단 보기", text, initial);
+    }
+    let valid = |range| ParagraphFootnoteSelection::<PARAGRAPHS>::range_is_valid(text, range);
+    if !valid((0, 0)) {
+        return Err(StoryDialogError::InvalidText);
+    }
+    let (confirmed, units) = show_native_text(
+        owner, "각주 세 문단 보기", "읽기 전용 · 확인하면 선택 위치를 기억합니다.",
+        text, true, Some(initial.filter(|&range| valid(range)).unwrap_or((0, 0))),
+        SelectionCapture::Paragraphs(PARAGRAPHS), None, true,
+    )?;
+    Ok(confirmed.and_then(|_| utf16_selection(text, units)).filter(|&range| valid(range)))
 }
 
 pub(crate) fn view_two_paragraph_header_footer(

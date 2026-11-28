@@ -6040,9 +6040,12 @@ impl WindowState {
             Ok(None) => return self.set_notice(hwnd, format!("편집할 본문 {name} 표시 위치에 캐럿을 놓으세요.")),
             Err(_) => return self.set_notice(hwnd, format!("현재 위치의 {name}를 하나로 확인할 수 없습니다.")),
         };
+        use crate::preview::ReadOnlyFootnoteDialog;
         let view = self.preview.borrow().read_only_footnote_dialog_text(version, address);
-        if let Some(text) = view {
-            return self.view_two_paragraph_footnote(hwnd, version, address, &text);
+        match view {
+            Some(ReadOnlyFootnoteDialog::Two(text)) => return self.view_paragraph_footnote::<2>(hwnd, version, address, &text),
+            Some(ReadOnlyFootnoteDialog::Three(text)) => return self.view_paragraph_footnote::<3>(hwnd, version, address, &text),
+            None => {}
         }
         if kind == BodyNoteKind::Footnote && !self.active_document_allows_cell_edit() {
             return self.set_notice(hwnd, "보호된 문서에서는 본문 각주를 편집할 수 없습니다.");

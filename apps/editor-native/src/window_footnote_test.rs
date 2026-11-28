@@ -609,7 +609,7 @@ thread_local! {
     static STORY_SELECTION_APPLY: Cell<bool> = const { Cell::new(false) };
     static TRACKED_REPLACEMENT: RefCell<Option<String>> = const { RefCell::new(None) };
     static NOTE_EXACT_REVERSE: Cell<bool> = const { Cell::new(false) };
-    static STORY_TWO_PARAGRAPHS: Cell<bool> = const { Cell::new(false) };
+    static STORY_PARAGRAPH_LINES: Cell<Option<u8>> = const { Cell::new(None) };
     static SWITCH_TAB_DURING_NOTE_VIEW: Cell<bool> = const { Cell::new(false) };
     static NOTE_RANGE_INPUT: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
     static NOTE_KEY_TRIAL: Cell<Option<(bool, Option<(Option<char>, char)>)>> = const { Cell::new(None) };
@@ -700,11 +700,11 @@ unsafe extern "system" fn drive_note_selection(owner: HWND, _: u32, timer: usize
         STORY_CARET_RECT_MATCHED.set(valid);
     }
     let reverse = start != end && has_caret && i32::from(start_x) == caret.x;
-    let directed = if STORY_TWO_PARAGRAPHS.get() {
+    let directed = if let Some(lines) = STORY_PARAGRAPH_LINES.get() {
         let style = unsafe { GetWindowLongPtrW(field, windows::Win32::UI::WindowsAndMessaging::GWL_STYLE) };
         let read_only = windows::Win32::UI::WindowsAndMessaging::ES_READONLY as isize;
         if style & read_only == read_only {
-            crate::story_dialog::paragraph_selection_direction(field, start as usize, end as usize, 2)
+            crate::story_dialog::paragraph_selection_direction(field, start as usize, end as usize, lines)
         } else {
             None
         }
@@ -1173,10 +1173,10 @@ fn exercise_g099_two_paragraph_header_footer(root: &std::path::Path, restarted: 
         let header = MenuCommand::EditHeader;
         let footer = MenuCommand::EditFooter;
         let show = |menu, input, confirm| {
-            STORY_TWO_PARAGRAPHS.set(true);
+            STORY_PARAGRAPH_LINES.set(Some(2));
             NOTE_EXACT_REVERSE.set(input == Some((9, 1)));
             let range = exercise_story_modal_selection(&window, menu, input, confirm);
-            STORY_TWO_PARAGRAPHS.set(false);
+            STORY_PARAGRAPH_LINES.set(None);
             assert!(!NOTE_EXACT_REVERSE.replace(false));
             assert_eq!(unsafe { GetFocus() }, hwnd);
             assert_eq!(snapshot(), baseline);
@@ -1207,9 +1207,9 @@ fn exercise_g099_two_paragraph_header_footer(root: &std::path::Path, restarted: 
             std::fs::write(&path, &bytes).unwrap();
             open();
             for menu in [header, footer] {
-                STORY_TWO_PARAGRAPHS.set(true);
+                STORY_PARAGRAPH_LINES.set(Some(2));
                 assert_eq!(exercise_story_modal_selection(&window, menu, None, false), (0, 0));
-                STORY_TWO_PARAGRAPHS.set(false);
+                STORY_PARAGRAPH_LINES.set(None);
             }
             close();
             let replaced = path.with_extension(format!("{ext}.replacement"));
@@ -1883,7 +1883,7 @@ unsafe extern "system" fn inspect_two_paragraph_footnote_hwnd(owner: HWND, _: u3
 #[test]
 #[ignore = "run with both G099 synthetic wrapper fixture formats"]
 fn g099_root_two_paragraph_footnote_read_only_hwnd_both_formats() {
-    window_tabs_test::on_worker_desktop("g099_root_two_paragraph_footnote_read_only_hwnd_both_formats", || {
+    window_tabs_test::on_ignored_worker_desktop("g099_root_two_paragraph_footnote_read_only_hwnd_both_formats", || {
         let fixtures = PathBuf::from(std::env::var_os("JUEONY_G099_TWO_PARAGRAPH_FOOTNOTE_FIXTURES")
             .expect("fixture directory exported by the two wrapper exact tests"));
         let root = tempfile::Builder::new().prefix("jueony-g099-footnote-read-").tempdir().unwrap();
@@ -1896,13 +1896,21 @@ fn g099_root_two_paragraph_footnote_read_only_hwnd_both_formats() {
         unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
 
         for ext in ["hwp", "hwpx"] {
-            for tag in ["two", "three"] {
+            for tag in ["two", "three", "unsupported"] {
                 let name = format!("root-{tag}-paragraph-note.{ext}");
-                let source_path = fixtures.join(&name);
-                let bytes = std::fs::read(&source_path).unwrap();
+                let source_path = if tag == "unsupported" { fixtures.join("root-three-paragraph-note.hwpx") } else { fixtures.join(&name) };
+                let sealed = std::fs::read(&source_path).unwrap();
+                let mut reader = jueony_editor_native::open();
+                let bytes = if tag == "unsupported" {
+                    use jueony_editor_native::DocumentFormat::{Hwp, Hwpx};
+                    let input = three_paragraph_note_with_another_suffix(&sealed);
+                    let document = reader.open_document(&input).unwrap();
+                    reader.encode_document(document, if ext == "hwp" { Hwp } else { Hwpx }).unwrap()
+                } else {
+                    sealed.clone()
+                };
                 let path = root.path().join(&name);
                 std::fs::write(&path, &bytes).unwrap();
-                let mut reader = jueony_editor_native::open();
                 let source = reader.open_document(&bytes).unwrap();
                 let body = Paragraph { section: 0, index: 0 };
                 let notes = reader.body_notes(source, body).unwrap();
@@ -1935,19 +1943,20 @@ fn g099_root_two_paragraph_footnote_read_only_hwnd_both_formats() {
                 unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::EditFootnote as usize)), None); }
                 unsafe { let _ = KillTimer(Some(hwnd), 0x396); }
                 let dialog = TWO_PARAGRAPH_FOOTNOTE_HWND.take().expect("owned native note dialog");
-                if tag == "two" {
-                    assert!(dialog.multiline && dialog.read_only && dialog.primary_button.as_deref() == Some("확인"), "{ext}: {dialog:?}");
-                    assert_eq!(dialog.text, "  가🙂다\r\n라😀끝");
-                } else {
+                if tag == "unsupported" {
+                    assert_eq!(reader.three_paragraph_footnote_view(source, 0, *first), Err(DocumentError::Unsupported));
                     assert!(!dialog.multiline && !dialog.read_only && dialog.primary_button.as_deref() == Some("적용"), "{ext}: existing first-paragraph command: {dialog:?}");
                     assert_eq!(dialog.text, "  가🙂다");
+                } else {
+                    assert!(dialog.multiline && dialog.read_only && dialog.primary_button.as_deref() == Some("확인"), "{ext}: {dialog:?}");
+                    assert_eq!(dialog.text, if tag == "two" { "  가🙂다\r\n라😀끝" } else { "  가🙂다\r\n라😀끝\r\n지원 범위 밖" });
                 }
                 assert_eq!(dialog.after_key, dialog.text);
                 assert_eq!(unsafe { GetFocus() }, hwnd);
                 assert_eq!(snapshot(), before);
                 assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(DocumentError::HistoryUnavailable));
                 assert_eq!(std::fs::read(&path).unwrap(), bytes);
-                assert_eq!(std::fs::read(&source_path).unwrap(), bytes);
+                assert_eq!(std::fs::read(&source_path).unwrap(), sealed);
                 unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::CloseTab as usize)), None); }
                 eprintln!("{ext}: {tag} paragraph note inspected and cancelled");
             }
@@ -1994,8 +2003,12 @@ fn n019_footnote_menu_distinguishes_edit_and_read_only_in_both_formats() {
             ] {
                 let sealed = fixtures.join(format!("root-two-paragraph-note.{ext}"));
                 let two = std::fs::read(&sealed).unwrap();
-                for (read_only, bytes) in [(false, single), (true, two.as_slice())] {
-                    let path = work.join(format!("{read_only}.{ext}"));
+                let sealed_three = fixtures.join(format!("root-three-paragraph-note.{ext}"));
+                let three = std::fs::read(&sealed_three).unwrap();
+                for (tag, read_only, bytes) in [
+                    ("single", false, single), ("two", true, two.as_slice()), ("three", true, three.as_slice()),
+                ] {
+                    let path = work.join(format!("{tag}.{ext}"));
                     std::fs::write(&path, bytes).unwrap();
                     assert!(state.create_document_tab(hwnd, Some(path.clone())));
                     unsafe { let _ = SetActiveWindow(hwnd); let _ = SetFocus(Some(hwnd)); }
@@ -2038,6 +2051,9 @@ fn n019_footnote_menu_distinguishes_edit_and_read_only_in_both_formats() {
                         unsafe { let _ = KillTimer(Some(hwnd), 0x396); }
                         let dialog = TWO_PARAGRAPH_FOOTNOTE_HWND.take().expect("protected native read-only dialog");
                         assert!(dialog.multiline && dialog.read_only);
+                        if tag == "three" {
+                            assert_eq!(dialog.text, "  가🙂다\r\n라😀끝\r\n지원 범위 밖");
+                        }
                     } else {
                         command();
                         assert!(state.preview.borrow().notice().unwrap().contains("보호된 문서"));
@@ -2050,10 +2066,38 @@ fn n019_footnote_menu_distinguishes_edit_and_read_only_in_both_formats() {
                     assert_eq!(std::fs::read(path).unwrap(), bytes);
                 }
                 assert_eq!(std::fs::read(sealed).unwrap(), two);
+                assert_eq!(std::fs::read(sealed_three).unwrap(), three);
                 eprintln!("{ext}: menu distinguishes protected edit from read-only viewing");
             }
         },
     );
+}
+
+fn three_paragraph_note_with_another_suffix(bytes: &[u8]) -> Vec<u8> {
+    use std::io::{Cursor, Read, Write};
+
+    let mut input = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut copy = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..input.len() {
+        let mut entry = input.by_index(index).unwrap();
+        if entry.name() != "Contents/section0.xml" {
+            copy.raw_copy_file(entry).unwrap();
+            continue;
+        }
+        let mut xml = String::new();
+        entry.read_to_string(&mut xml).unwrap();
+        let tree = roxmltree::Document::parse(&xml).unwrap();
+        let [note] = tree.descendants().filter(|node| node.has_tag_name("footNote")).collect::<Vec<_>>().try_into().unwrap();
+        let range = note.range();
+        let original = &xml[range.clone()];
+        assert_eq!(original.matches("suffixChar=\")\"").count(), 1);
+        let adjusted = original.replace("suffixChar=\")\"", "suffixChar=\"]\"")
+            .replace("suffixChar=\"41\"", "suffixChar=\"93\"");
+        xml.replace_range(range, &adjusted);
+        copy.start_file(entry.name(), zip::write::SimpleFileOptions::default()).unwrap();
+        copy.write_all(xml.as_bytes()).unwrap();
+    }
+    copy.finish().unwrap().into_inner()
 }
 
 const TWO_PARAGRAPH_FOOTNOTE_RESTART_ROOT: &str = "JUEONY_G099_TWO_PARAGRAPH_FOOTNOTE_RESTART_ROOT";
@@ -2061,50 +2105,87 @@ const TWO_PARAGRAPH_FOOTNOTE_RESTART_PREFIX: &str = "jueony-g099-footnote-restar
 const TWO_PARAGRAPH_FOOTNOTE_RESTART_PROBE: &str =
     "window::window_footnote_test::g099_root_two_paragraph_footnote_selection_restart_probe";
 
+const THREE_PARAGRAPH_FOOTNOTE_RESTART_ROOT: &str = "JUEONY_G099_THREE_PARAGRAPH_FOOTNOTE_RESTART_ROOT";
+const THREE_PARAGRAPH_FOOTNOTE_RESTART_PREFIX: &str = "jueony-g099-three-footnote-restart-";
+const THREE_PARAGRAPH_FOOTNOTE_RESTART_PROBE: &str =
+    "window::window_footnote_test::g099_root_three_paragraph_footnote_selection_restart_probe";
+
 #[test]
 #[ignore = "run with the two synthetic G099 footnote fixture formats"]
 fn g099_root_two_paragraph_footnote_selection_restarts_in_both_formats() {
     window_tabs_test::on_ignored_worker_desktop(
         "g099_root_two_paragraph_footnote_selection_restarts_in_both_formats", || {
-            let fixtures = PathBuf::from(std::env::var_os("JUEONY_G099_TWO_PARAGRAPH_FOOTNOTE_FIXTURES").unwrap());
-            let root = tempfile::Builder::new().prefix(TWO_PARAGRAPH_FOOTNOTE_RESTART_PREFIX).tempdir().unwrap();
-            let originals = ["hwp", "hwpx"].map(|ext| {
-                let name = format!("root-two-paragraph-note.{ext}");
-                let source = fixtures.join(&name);
-                let bytes = std::fs::read(&source).unwrap();
-                let path = root.path().join(name);
-                std::fs::write(&path, &bytes).unwrap();
-                (path, source, bytes)
-            });
-            exercise_g099_footnote_selection_restart(root.path(), false);
-            let child = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", TWO_PARAGRAPH_FOOTNOTE_RESTART_PROBE, "--nocapture"])
-                .env(TWO_PARAGRAPH_FOOTNOTE_RESTART_ROOT, root.path()).output().unwrap();
-            let stdout = String::from_utf8_lossy(&child.stdout);
-            let stderr = String::from_utf8_lossy(&child.stderr);
-            assert!(child.status.success() && stdout.contains("1 passed")
-                && stderr.contains("hwp: restored; stale tab and replacement refused")
-                && stderr.contains("hwpx: restored; stale tab and replacement refused"), "{stdout} {stderr}");
-            for (path, source, bytes) in originals {
-                assert_eq!(std::fs::read(path).unwrap(), bytes);
-                assert_eq!(std::fs::read(source).unwrap(), bytes);
-            }
+            run_g099_footnote_selection_restart(
+                2, TWO_PARAGRAPH_FOOTNOTE_RESTART_ROOT,
+                TWO_PARAGRAPH_FOOTNOTE_RESTART_PREFIX, TWO_PARAGRAPH_FOOTNOTE_RESTART_PROBE,
+            );
         },
     );
+}
+
+#[test]
+#[ignore = "run with both sealed three-paragraph G099 fixtures"]
+fn g099_root_three_paragraph_footnote_selection_restarts_in_both_formats() {
+    window_tabs_test::on_ignored_worker_desktop(
+        "g099_root_three_paragraph_footnote_selection_restarts_in_both_formats", || {
+            run_g099_footnote_selection_restart(
+                3, THREE_PARAGRAPH_FOOTNOTE_RESTART_ROOT,
+                THREE_PARAGRAPH_FOOTNOTE_RESTART_PREFIX, THREE_PARAGRAPH_FOOTNOTE_RESTART_PROBE,
+            );
+        },
+    );
+}
+
+fn run_g099_footnote_selection_restart(lines: u8, child_root: &str, prefix: &str, probe: &str) {
+    let fixtures = PathBuf::from(std::env::var_os("JUEONY_G099_TWO_PARAGRAPH_FOOTNOTE_FIXTURES").unwrap());
+    let root = tempfile::Builder::new().prefix(prefix).tempdir().unwrap();
+    let tag = if lines == 3 { "three" } else { "two" };
+    let originals = ["hwp", "hwpx"].map(|ext| {
+        let name = format!("root-{tag}-paragraph-note.{ext}");
+        let source = fixtures.join(&name);
+        let bytes = std::fs::read(&source).unwrap();
+        let path = root.path().join(name);
+        std::fs::write(&path, &bytes).unwrap();
+        (path, source, bytes)
+    });
+    exercise_g099_footnote_selection_restart(root.path(), false, lines);
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", probe, "--nocapture"]).env(child_root, root.path()).output().unwrap();
+    let stdout = String::from_utf8_lossy(&child.stdout);
+    let stderr = String::from_utf8_lossy(&child.stderr);
+    assert!(child.status.success() && stdout.contains("1 passed")
+        && stderr.contains(&format!("hwp: restored; stale tab and replacement refused ({lines} paragraphs)"))
+        && stderr.contains(&format!("hwpx: restored; stale tab and replacement refused ({lines} paragraphs)")), "{stdout} {stderr}");
+    for (path, source, bytes) in originals {
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+        assert_eq!(std::fs::read(source).unwrap(), bytes);
+    }
 }
 
 #[test]
 fn g099_root_two_paragraph_footnote_selection_restart_probe() {
     if std::env::var_os(TWO_PARAGRAPH_FOOTNOTE_RESTART_ROOT).is_none() { return; }
     window_tabs_test::on_worker_desktop(TWO_PARAGRAPH_FOOTNOTE_RESTART_PROBE, || {
-        let root = PathBuf::from(std::env::var_os(TWO_PARAGRAPH_FOOTNOTE_RESTART_ROOT).unwrap()).canonicalize().unwrap();
-        assert_eq!(root.parent(), Some(std::env::temp_dir().canonicalize().unwrap().as_path()));
-        assert!(root.file_name().unwrap().to_string_lossy().starts_with(TWO_PARAGRAPH_FOOTNOTE_RESTART_PREFIX));
-        exercise_g099_footnote_selection_restart(&root, true);
+        run_g099_footnote_restart_child(2, TWO_PARAGRAPH_FOOTNOTE_RESTART_ROOT, TWO_PARAGRAPH_FOOTNOTE_RESTART_PREFIX);
     });
 }
 
-fn exercise_g099_footnote_selection_restart(root: &std::path::Path, restarted: bool) {
+#[test]
+fn g099_root_three_paragraph_footnote_selection_restart_probe() {
+    if std::env::var_os(THREE_PARAGRAPH_FOOTNOTE_RESTART_ROOT).is_none() { return; }
+    window_tabs_test::on_worker_desktop(THREE_PARAGRAPH_FOOTNOTE_RESTART_PROBE, || {
+        run_g099_footnote_restart_child(3, THREE_PARAGRAPH_FOOTNOTE_RESTART_ROOT, THREE_PARAGRAPH_FOOTNOTE_RESTART_PREFIX);
+    });
+}
+
+fn run_g099_footnote_restart_child(lines: u8, variable: &str, prefix: &str) {
+    let root = PathBuf::from(std::env::var_os(variable).unwrap()).canonicalize().unwrap();
+    assert_eq!(root.parent(), Some(std::env::temp_dir().canonicalize().unwrap().as_path()));
+    assert!(root.file_name().unwrap().to_string_lossy().starts_with(prefix));
+    exercise_g099_footnote_selection_restart(&root, true, lines);
+}
+
+fn exercise_g099_footnote_selection_restart(root: &std::path::Path, restarted: bool, lines: u8) {
     use jueony_editor_native::workspaces::WorkspaceCommand;
 
     crate::profile_directory::MACRO_TEST_PROFILE.set(Some(root.to_owned()));
@@ -2121,16 +2202,22 @@ fn exercise_g099_footnote_selection_restart(root: &std::path::Path, restarted: b
     let close_tab = || unsafe {
         SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::CloseTab as usize)), None);
     };
-    let original_range = (11, 3); // From after 😀 in the second paragraph to before 🙂 in the first.
+    // The third-paragraph selection crosses both separators, including each astral scalar.
+    let original_range = if lines == 3 { (16, 3) } else { (11, 3) };
+    let tag = if lines == 3 { "three" } else { "two" };
     for ext in ["hwp", "hwpx"] {
-        let path = root.join(format!("root-two-paragraph-note.{ext}"));
+        let path = root.join(format!("root-{tag}-paragraph-note.{ext}"));
         let bytes = std::fs::read(&path).unwrap();
         let mut reader = jueony_editor_native::open();
         let source = reader.open_document(&bytes).unwrap();
         let notes = reader.body_notes(source, Paragraph { section: 0, index: 0 }).unwrap();
-        let [first, second] = notes.as_slice() else { panic!("two original note paragraphs") };
+        assert_eq!(notes.len(), usize::from(lines));
+        let [first, second, ..] = notes.as_slice() else { panic!("original root note paragraphs") };
         assert_eq!(reader.body_note_text(source, *first), Ok("  가🙂다"));
         assert_eq!(reader.body_note_text(source, *second), Ok("라😀끝"));
+        if lines == 3 {
+            assert_eq!(reader.body_note_text(source, notes[2]), Ok("지원 범위 밖"));
+        }
         let marker = reader.body_note_return_position(source, *first).unwrap();
         let open = || {
             state.open_document_path(hwnd, path.clone());
@@ -2145,11 +2232,11 @@ fn exercise_g099_footnote_selection_restart(root: &std::path::Path, restarted: b
             (state.active_document_tab().unwrap(), preview.body_insertion().unwrap(), page.clone())
         };
         let show = |input, accept, switch_tab| {
-            STORY_TWO_PARAGRAPHS.set(true);
+            STORY_PARAGRAPH_LINES.set(Some(lines));
             NOTE_EXACT_REVERSE.set(input == Some(original_range));
             SWITCH_TAB_DURING_NOTE_VIEW.set(switch_tab);
             let range = exercise_story_modal_selection(&window, MenuCommand::EditFootnote, input, accept);
-            STORY_TWO_PARAGRAPHS.set(false);
+            STORY_PARAGRAPH_LINES.set(None);
             assert!(!NOTE_EXACT_REVERSE.replace(false));
             assert!(!SWITCH_TAB_DURING_NOTE_VIEW.replace(false));
             range
@@ -2198,7 +2285,7 @@ fn exercise_g099_footnote_selection_restart(root: &std::path::Path, restarted: b
             std::fs::rename(&path, replaced).unwrap();
             std::fs::rename(&held, &path).unwrap();
             assert_eq!(std::fs::read(&path).unwrap(), bytes);
-            eprintln!("{ext}: restored; stale tab and replacement refused");
+            eprintln!("{ext}: restored; stale tab and replacement refused ({lines} paragraphs)");
         }
     }
     unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }

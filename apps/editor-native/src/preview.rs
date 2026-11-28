@@ -209,6 +209,11 @@ mod agent_blank_table;
 #[path = "preview_history_restore.rs"]
 mod history_restore;
 
+pub(crate) enum ReadOnlyFootnoteDialog {
+    Two(String),
+    Three(String),
+}
+
 #[derive(PartialEq, Eq)]
 pub(crate) struct SelectedCaptionEdit {
     version: DocumentVersion,
@@ -1764,20 +1769,29 @@ impl Preview {
         }
     }
 
-    pub(crate) fn two_paragraph_footnote_view(
+    pub(crate) fn paragraph_footnote_view<const PARAGRAPHS: u8>(
         &self, version: DocumentVersion, address: jueony_editor_native::note_editing::BodyNoteAddress,
     ) -> Result<Option<String>, DocumentError> {
         let page = self.page().ok_or(DocumentError::InvalidRange)?.index;
-        self.editor.two_paragraph_footnote_view(version, page, address)
+        match PARAGRAPHS {
+            2 => self.editor.two_paragraph_footnote_view(version, page, address),
+            3 => self.editor.three_paragraph_footnote_view(version, page, address).map(Some),
+            _ => Err(DocumentError::Unsupported),
+        }
     }
 
     pub(crate) fn read_only_footnote_dialog_text(
         &self, version: DocumentVersion, address: jueony_editor_native::note_editing::BodyNoteAddress,
-    ) -> Option<String> {
+    ) -> Option<ReadOnlyFootnoteDialog> {
         if address.kind != jueony_editor_native::note_editing::BodyNoteKind::Footnote {
             return None;
         }
-        self.two_paragraph_footnote_view(version, address).ok().flatten()
+        match self.paragraph_footnote_view::<2>(version, address) {
+            Ok(Some(text)) => Some(ReadOnlyFootnoteDialog::Two(text)),
+            Err(DocumentError::Unsupported) => self.paragraph_footnote_view::<3>(version, address)
+                .ok().flatten().map(ReadOnlyFootnoteDialog::Three),
+            _ => None,
+        }
     }
 
     pub(crate) fn body_note_for_edit(

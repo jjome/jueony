@@ -136,6 +136,21 @@ pub(crate) fn view_text_box_paragraph_selection(
     Ok(confirmed.and_then(|_| utf16_selection(text, units)).filter(|&range| valid(range)))
 }
 
+pub(crate) fn view_two_paragraph_header_footer(
+    owner: HWND, title: &str, text: &str, initial: Option<(usize, usize)>,
+) -> Result<Option<(usize, usize)>, StoryDialogError> {
+    use jueony_editor_native::view_preferences::text_box_view::TextBoxView;
+    if text.split("\r\n").count() != 2 || !TextBoxView::paragraph_range_is_valid(text, (0, 0)) {
+        return Err(StoryDialogError::InvalidText);
+    }
+    let (confirmed, units) = show_native_text(
+        owner, title, "읽기 전용 · 확인하면 선택 위치를 기억합니다.",
+        text, true, Some(initial.unwrap_or((0, 0))), SelectionCapture::Paragraphs(2), None, true,
+    )?;
+    Ok(confirmed.and_then(|_| utf16_selection(text, units))
+        .filter(|&range| TextBoxView::paragraph_range_is_valid(text, range)))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SelectionCapture {
     Off,

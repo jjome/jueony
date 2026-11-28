@@ -609,6 +609,7 @@ thread_local! {
     static STORY_SELECTION_APPLY: Cell<bool> = const { Cell::new(false) };
     static TRACKED_REPLACEMENT: RefCell<Option<String>> = const { RefCell::new(None) };
     static NOTE_EXACT_REVERSE: Cell<bool> = const { Cell::new(false) };
+    static STORY_TWO_PARAGRAPHS: Cell<bool> = const { Cell::new(false) };
     static NOTE_RANGE_INPUT: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
     static NOTE_KEY_TRIAL: Cell<Option<(bool, Option<(Option<char>, char)>)>> = const { Cell::new(None) };
     static NOTE_HOME: Cell<bool> = const { Cell::new(false) };
@@ -698,7 +699,18 @@ unsafe extern "system" fn drive_note_selection(owner: HWND, _: u32, timer: usize
         STORY_CARET_RECT_MATCHED.set(valid);
     }
     let reverse = start != end && has_caret && i32::from(start_x) == caret.x;
-    NOTE_RANGE_OBSERVED.set(Some(if reverse { (end as usize, start as usize) } else { (start as usize, end as usize) }));
+    let directed = if STORY_TWO_PARAGRAPHS.get() {
+        let style = unsafe { GetWindowLongPtrW(field, windows::Win32::UI::WindowsAndMessaging::GWL_STYLE) };
+        let read_only = windows::Win32::UI::WindowsAndMessaging::ES_READONLY as isize;
+        if style & read_only == read_only {
+            crate::story_dialog::paragraph_selection_direction(field, start as usize, end as usize, 2)
+        } else {
+            None
+        }
+    } else {
+        Some(if reverse { (end as usize, start as usize) } else { (start as usize, end as usize) })
+    };
+    NOTE_RANGE_OBSERVED.set(directed);
     if let Some((true, Some((prefix, replacement)))) = key_trial {
         use windows::Win32::UI::WindowsAndMessaging::WM_CHAR;
         for character in prefix.into_iter().chain([replacement]) {
@@ -1063,6 +1075,145 @@ fn exercise_g099_saved_header(root: &std::path::Path, restarted: bool) {
         unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
         assert!(!unsafe { IsWindow(Some(hwnd)).as_bool() });
     }
+    crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+}
+
+const G099_TWO_PARAGRAPH_ROOT: &str = "JUEONY_G099_TWO_PARAGRAPH_ROOT";
+const G099_TWO_PARAGRAPH_PREFIX: &str = "jueony-g099-two-paragraph-";
+const G099_TWO_PARAGRAPH_PROBE: &str =
+    "window::window_footnote_test::g099_two_paragraph_header_footer_restart_probe";
+
+#[test]
+#[ignore = "run with both synthetic G099 fixtures exported by the wrapper exact"]
+fn g099_direct_two_paragraph_header_footer_view_restarts_in_both_formats() {
+    window_tabs_test::on_ignored_worker_desktop(
+        "g099_direct_two_paragraph_header_footer_view_restarts_in_both_formats",
+        || {
+            let fixtures = PathBuf::from(std::env::var_os("JUEONY_G099_TWO_PARAGRAPH_FIXTURES")
+                .expect("directory exported by g099_direct_two_paragraph_header_footer_fixture_for_win32"));
+            let root = tempfile::Builder::new().prefix(G099_TWO_PARAGRAPH_PREFIX).tempdir().unwrap();
+            let originals = ["hwp", "hwpx"].map(|ext| {
+                let name = format!("direct-two-stories.{ext}");
+                let bytes = std::fs::read(fixtures.join(&name)).unwrap();
+                let path = root.path().join(name);
+                std::fs::write(&path, &bytes).unwrap();
+                (path, bytes)
+            });
+            exercise_g099_two_paragraph_header_footer(root.path(), false);
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", G099_TWO_PARAGRAPH_PROBE, "--nocapture"])
+                .env(G099_TWO_PARAGRAPH_ROOT, root.path())
+                .output().unwrap();
+            let stdout = String::from_utf8_lossy(&child.stdout);
+            let stderr = String::from_utf8_lossy(&child.stderr);
+            assert!(child.status.success() && stdout.contains("1 passed")
+                && stderr.contains("hwp: both direct two-paragraph roles restored")
+                && stderr.contains("hwpx: both direct two-paragraph roles restored"), "{stdout} {stderr}");
+            for (path, bytes) in originals {
+                assert_eq!(std::fs::read(path).unwrap(), bytes);
+            }
+        },
+    );
+}
+
+#[test]
+fn g099_two_paragraph_header_footer_restart_probe() {
+    if std::env::var_os(G099_TWO_PARAGRAPH_ROOT).is_none() { return; }
+    window_tabs_test::on_worker_desktop(G099_TWO_PARAGRAPH_PROBE, || {
+        let root = PathBuf::from(std::env::var_os(G099_TWO_PARAGRAPH_ROOT).unwrap()).canonicalize().unwrap();
+        assert_eq!(root.parent(), Some(std::env::temp_dir().canonicalize().unwrap().as_path()));
+        assert!(root.file_name().unwrap().to_string_lossy().starts_with(G099_TWO_PARAGRAPH_PREFIX));
+        exercise_g099_two_paragraph_header_footer(&root, true);
+    });
+}
+
+fn exercise_g099_two_paragraph_header_footer(root: &std::path::Path, restarted: bool) {
+    use jueony_editor_native::workspaces::WorkspaceCommand;
+
+    crate::profile_directory::MACRO_TEST_PROFILE.set(Some(root.to_owned()));
+    let profile = ProfileDirectory::from_local_app_data(root, ProfileArea::ViewPreferences).unwrap();
+    if !restarted {
+        WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap()
+            .apply(WorkspaceCommand::CreateWorkspace { name: "직속 두 문단 보기" }).unwrap();
+    }
+    let window = Window::create().unwrap();
+    let (state, hwnd) = (&window.state, window.hwnd);
+    state.enable_document_tabs(hwnd).unwrap();
+    state.load_view_profile(profile);
+    unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
+    for ext in ["hwp", "hwpx"] {
+        let path = root.join(format!("direct-two-stories.{ext}"));
+        let bytes = std::fs::read(&path).unwrap();
+        let open = || {
+            state.open_document_path(hwnd, path.clone());
+            unsafe {
+                let _ = SetActiveWindow(hwnd);
+                let _ = SetFocus(Some(hwnd));
+            }
+        };
+        let close = || unsafe {
+            SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::CloseTab as usize)), None);
+        };
+        open();
+        let snapshot = || {
+            let preview = state.preview.borrow();
+            let (version, page) = preview.page_with_version().unwrap();
+            assert_eq!(page.index, 0);
+            assert!(!preview.has_unsaved_changes());
+            (version, page.clone(), preview.body_insertion().unwrap().1)
+        };
+        let baseline = snapshot();
+        let header = MenuCommand::EditHeader;
+        let footer = MenuCommand::EditFooter;
+        let show = |menu, input, confirm| {
+            STORY_TWO_PARAGRAPHS.set(true);
+            NOTE_EXACT_REVERSE.set(input == Some((9, 1)));
+            let range = exercise_story_modal_selection(&window, menu, input, confirm);
+            STORY_TWO_PARAGRAPHS.set(false);
+            assert!(!NOTE_EXACT_REVERSE.replace(false));
+            assert_eq!(unsafe { GetFocus() }, hwnd);
+            assert_eq!(snapshot(), baseline);
+            range
+        };
+        for kind in [HeaderFooterKind::Header, HeaderFooterKind::Footer] {
+            let (_, page, address, text, _) = state.preview.borrow().two_paragraph_header_footer(kind).unwrap();
+            assert_eq!((page, address.kind, text.as_str()), (0, kind, "가🙂다\r\n라😀끝"));
+        }
+        if restarted {
+            assert_eq!(show(header, None, false), (9, 1));
+            assert_eq!(show(footer, None, false), (1, 3));
+        } else {
+            assert_eq!(show(header, Some((9, 1)), true), (9, 1));
+            assert_eq!(show(footer, None, false), (0, 0), "equal-text footer must not read the header's record");
+            assert_eq!(show(footer, Some((1, 3)), true), (1, 3));
+            assert_eq!(show(header, Some((0, 1)), false), (0, 1));
+        }
+        unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None); }
+        assert_eq!(snapshot(), baseline);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        close();
+        if restarted {
+            // Keep the old file alive so a new file containing identical bytes
+            // cannot receive its physical source generation.
+            let held = path.with_extension(format!("{ext}.original"));
+            std::fs::rename(&path, &held).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            open();
+            for menu in [header, footer] {
+                STORY_TWO_PARAGRAPHS.set(true);
+                assert_eq!(exercise_story_modal_selection(&window, menu, None, false), (0, 0));
+                STORY_TWO_PARAGRAPHS.set(false);
+            }
+            close();
+            let replaced = path.with_extension(format!("{ext}.replacement"));
+            std::fs::rename(&path, replaced).unwrap();
+            std::fs::rename(held, &path).unwrap();
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            eprintln!("{ext}: both direct two-paragraph roles restored");
+        }
+    }
+    unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
+    assert!(!unsafe { IsWindow(Some(hwnd)).as_bool() });
     crate::profile_directory::MACRO_TEST_PROFILE.set(None);
 }
 

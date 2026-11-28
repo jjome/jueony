@@ -1507,6 +1507,13 @@ impl Jueony {
         self.host.direct_page_header_footer(version, page, kind)
     }
 
+    #[doc(hidden)]
+    pub fn two_paragraph_header_footer(
+        &self, version: DocumentVersion, page: u32, address: HeaderFooterAddress,
+    ) -> Option<(String, [[u8; 32]; 2])> {
+        self.host.two_paragraph_header_footer(version, page, address)
+    }
+
     pub fn delete_header_footer(
         &mut self, version: DocumentVersion, address: HeaderFooterAddress,
     ) -> Result<DocumentVersion, DocumentError> {

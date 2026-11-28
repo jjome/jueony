@@ -2,7 +2,131 @@ use serde::{Deserialize, Serialize};
 
 use crate::{DocumentVersion, HeaderFooterAddress, HeaderFooterKind, Jueony, TextPosition};
 
-use super::{CellDocumentFingerprint, StoredBodySelection, ViewPreferencesError};
+use std::{io::Write, path::PathBuf};
+
+use super::{
+    CellDocumentFingerprint, DocumentContentFingerprint, StoredBodySelection, ViewPreferencesError,
+    ViewPreferencesStore, ViewSourceGeneration, checked_directory, lock_writers, snapshot_bytes,
+    text_box_view::TextBoxView,
+};
+
+const TWO_PARAGRAPH_RECORD_LIMIT: u64 = 2048;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TwoParagraphStorySelection {
+    fingerprint: CellDocumentFingerprint,
+    generation: ViewSourceGeneration,
+    owner: StoryOwner,
+    page: u32,
+    text: DocumentContentFingerprint,
+    styles: [[u8; 32]; 2],
+    range: (usize, usize),
+}
+
+impl TwoParagraphStorySelection {
+    pub fn capture(
+        fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration,
+        owner: HeaderFooterAddress, page: u32, text: &str, styles: [[u8; 32]; 2],
+        range: (usize, usize),
+    ) -> Option<Self> {
+        if text.split("\r\n").count() != 2 || !TextBoxView::paragraph_range_is_valid(text, range) {
+            return None;
+        }
+        Some(Self {
+            fingerprint, generation, owner: owner.try_into().ok()?, page,
+            text: DocumentContentFingerprint::of(text.as_bytes()), styles, range,
+        })
+    }
+
+    pub fn restore(
+        self, fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration,
+        owner: HeaderFooterAddress, page: u32, text: &str, styles: [[u8; 32]; 2],
+    ) -> Option<(usize, usize)> {
+        (Self::capture(fingerprint, generation, owner, page, text, styles, self.range)? == self)
+            .then_some(self.range)
+    }
+}
+
+pub struct TwoParagraphStorySnapshot {
+    target: PathBuf,
+    bytes: Option<Vec<u8>>,
+    pub selection: Option<TwoParagraphStorySelection>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TwoParagraphStoryRecord {
+    schema: u32,
+    selection: TwoParagraphStorySelection,
+}
+
+impl ViewPreferencesStore {
+    pub fn load_two_paragraph_story(
+        &self, kind: HeaderFooterKind,
+    ) -> Result<TwoParagraphStorySnapshot, ViewPreferencesError> {
+        let target = self.two_paragraph_story_path(kind)?;
+        let _directory = checked_directory(&self.directory)?;
+        let bytes = snapshot_bytes(&target, TWO_PARAGRAPH_RECORD_LIMIT)?;
+        let selection = bytes.as_deref().map(|value| {
+            let record: TwoParagraphStoryRecord = serde_json::from_slice(value)
+                .map_err(|_| ViewPreferencesError::CorruptSnapshot)?;
+            if record.schema != 1 {
+                return Err(ViewPreferencesError::UnsupportedSchema(record.schema));
+            }
+            if record.selection.fingerprint.scope != self.cell_scope()
+                || record.selection.owner.kind != kind.into()
+            {
+                return Err(ViewPreferencesError::Conflict);
+            }
+            Ok(record.selection)
+        }).transpose()?;
+        Ok(TwoParagraphStorySnapshot { target, bytes, selection })
+    }
+
+    pub fn save_two_paragraph_story(
+        &self, expected: &TwoParagraphStorySnapshot, selection: TwoParagraphStorySelection,
+    ) -> Result<(), ViewPreferencesError> {
+        let target = self.two_paragraph_story_path(selection.owner.kind.into())?;
+        let _directory = checked_directory(&self.directory)?;
+        if target != expected.target || selection.fingerprint.scope != self.cell_scope() {
+            return Err(ViewPreferencesError::Conflict);
+        }
+        let _writer = lock_writers(&self.lock)?;
+        let check_snapshot = || {
+            if snapshot_bytes(&target, TWO_PARAGRAPH_RECORD_LIMIT)? != expected.bytes {
+                return Err(ViewPreferencesError::Conflict);
+            }
+            Ok(())
+        };
+        check_snapshot()?;
+        if expected.selection == Some(selection) {
+            return Ok(());
+        }
+        let bytes = serde_json::to_vec(&TwoParagraphStoryRecord { schema: 1, selection })
+            .map_err(|_| ViewPreferencesError::InvalidEntry)?;
+        let mut stage = tempfile::NamedTempFile::new_in(&self.directory)?;
+        stage.write_all(&bytes)?;
+        stage.as_file().sync_all()?;
+        check_snapshot()?;
+        if expected.bytes.is_some() {
+            stage.persist(target)
+        } else {
+            stage.persist_noclobber(target)
+        }.map_err(|error| error.error)?;
+        Ok(())
+    }
+
+    fn two_paragraph_story_path(&self, kind: HeaderFooterKind) -> Result<PathBuf, ViewPreferencesError> {
+        if !self.document {
+            return Err(ViewPreferencesError::InvalidEntry);
+        }
+        Ok(self.target.with_extension(match kind {
+            HeaderFooterKind::Header => "header-two-paragraphs.json",
+            HeaderFooterKind::Footer => "footer-two-paragraphs.json",
+        }))
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

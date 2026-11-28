@@ -710,6 +710,74 @@ impl WindowState {
         preview.restore_story_view(fingerprint, binding.snapshot.story_selection()?, owner)
     }
 
+    pub(super) fn view_two_paragraph_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind) -> bool {
+        use jueony_editor_native::view_preferences::TwoParagraphStorySelection;
+
+        let (capture, preview_owner) = {
+            let preview = self.preview.borrow();
+            let Some(capture) = preview.two_paragraph_header_footer(kind) else { return false };
+            (capture, preview.story_view_owner())
+        };
+        let (_, page, address, text, styles) = &capture;
+        let tab = self.active_document_tab();
+        let source_scope = || {
+            let binding = self.document_view.borrow();
+            let binding = binding.as_ref()?;
+            let preview = self.preview.borrow();
+            if preview.has_unsaved_changes() || preview.file_path() != Some(binding.source.as_path())
+                || !self.is_active_view_workspace(binding.workspace)
+            {
+                return None;
+            }
+            let source = preview.verified_view_source().ok()?;
+            if source.path != binding.canonical {
+                return None;
+            }
+            let fingerprint = binding.store.cell_fingerprint_for_content(source.content).ok()?;
+            Some((binding.workspace, source, fingerprint))
+        };
+        let opened = source_scope().and_then(|scope| {
+            let binding = self.document_view.borrow();
+            let snapshot = binding.as_ref()?.store.load_two_paragraph_story(kind).ok()?;
+            Some((scope, snapshot))
+        });
+        let initial = opened.as_ref().and_then(|((_, source, fingerprint), snapshot)| {
+            snapshot.selection?.restore(*fingerprint, source.generation, *address, *page, text, *styles)
+        });
+        let title = match kind {
+            HeaderFooterKind::Header => "머리말 두 문단 보기",
+            HeaderFooterKind::Footer => "꼬리말 두 문단 보기",
+        };
+        // The existing EditStory command owns the file prompt guard.
+        let result = crate::story_dialog::view_two_paragraph_header_footer(hwnd, title, text, initial);
+        let range = match result {
+            Ok(Some(range)) => range,
+            Ok(None) => return true,
+            Err(error) => {
+                self.set_notice(hwnd, error.to_string());
+                return true;
+            }
+        };
+        let Some((opened_scope, snapshot)) = opened else { return true };
+        let preview = self.preview.borrow();
+        let same_projection = tab == self.active_document_tab()
+            && Arc::ptr_eq(&preview_owner, &preview.story_view_owner())
+            && preview.two_paragraph_header_footer(kind).as_ref() == Some(&capture);
+        drop(preview);
+        if !same_projection || source_scope().as_ref() != Some(&opened_scope) {
+            return true;
+        }
+        let (_, source, fingerprint) = opened_scope;
+        if let Some(selection) = TwoParagraphStorySelection::capture(
+            fingerprint, source.generation, *address, *page, text, *styles, range,
+        ) {
+            if let Some(binding) = self.document_view.borrow().as_ref() {
+                let _ = binding.store.save_two_paragraph_story(&snapshot, selection);
+            }
+        }
+        true
+    }
+
     pub(super) fn persist_story_selection(
         &self, owner: jueony_editor_native::HeaderFooterAddress, range: (usize, usize),
         body_return: Option<TextPosition>,

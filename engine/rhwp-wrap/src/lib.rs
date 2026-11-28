@@ -19,6 +19,7 @@ pub use rhwp::page_border_policy::{PageBorderInclusion, PageBorderPages, Section
 
 mod rhwp;
 pub use rhwp::ReadBodySectionSpan;
+pub use rhwp::header_footer_view::TwoParagraphHeaderFooter;
 
 pub use rhwp::page_paper_paste::BodyPagePaperPaste;
 

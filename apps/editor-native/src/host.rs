@@ -1248,6 +1248,12 @@ impl Host {
         self.editing.header_footer_text(self.current_document(version)?, address)
     }
 
+    pub(crate) fn two_paragraph_header_footer(
+        &self, version: DocumentVersion, page: u32, address: HeaderFooterAddress,
+    ) -> Option<(String, [[u8; 32]; 2])> {
+        RhwpWrap::two_paragraph_header_footer(self.current_document(version).ok()?.document(), page, address)
+    }
+
     pub(crate) fn direct_page_header_footer(
         &self, version: DocumentVersion, page: u32, kind: HeaderFooterKind,
     ) -> Result<Option<HeaderFooterAddress>, DocumentError> {

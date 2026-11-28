@@ -2820,6 +2820,13 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
 }
 
 impl RhwpWrap {
+    pub(crate) fn two_paragraph_header_footer(
+        document: &Document, page: u32, address: HeaderFooterAddress,
+    ) -> Option<(String, [[u8; 32]; 2])> {
+        let view = document.two_paragraph_header_footer(page, engine_footer(address))?;
+        Some((view.text, view.style_fingerprint))
+    }
+
     pub(crate) fn page_after_caret(
         document: &Document, at: TextPosition, displayed: u32,
     ) -> Result<(Option<BodyCaretRect>, PageLayout), DocumentError> {

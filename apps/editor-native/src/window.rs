@@ -6285,6 +6285,7 @@ impl WindowState {
         let (version, address, original) = match captured {
             Ok(Some(captured)) => captured,
             Ok(None) => return self.set_notice(hwnd, "현재 쪽에는 편집할 머리말 또는 꼬리말이 없습니다."),
+            Err(DocumentError::Unsupported) if self.view_two_paragraph_header_footer(hwnd, kind) => return,
             Err(_) => return self.set_notice(hwnd, "현재 머리말·꼬리말의 구조를 편집할 수 없습니다."),
         };
         let owner = self.preview.borrow().story_view_owner();

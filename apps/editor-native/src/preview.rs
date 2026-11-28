@@ -1166,6 +1166,15 @@ impl Preview {
         Ok(Some((self.version, address, original)))
     }
 
+    pub(crate) fn two_paragraph_header_footer(
+        &self, kind: HeaderFooterKind,
+    ) -> Option<(DocumentVersion, u32, HeaderFooterAddress, String, [[u8; 32]; 2])> {
+        let page = self.page()?.index;
+        let owner = self.editor.direct_page_header_footer(self.version, page, kind).ok().flatten()?;
+        let (text, styles) = self.editor.two_paragraph_header_footer(self.version, page, owner)?;
+        Some((self.version, page, owner, text, styles))
+    }
+
     pub(crate) fn header_footer_for_deletion(
         &self, kind: HeaderFooterKind,
     ) -> Result<Option<HeaderFooterSelection>, DocumentError> {

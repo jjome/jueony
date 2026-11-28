@@ -4212,9 +4212,8 @@ impl Preview {
                 let span = self.selection.span(self.caret).map_err(|_| DocumentError::InvalidRange)?
                     .ok_or(DocumentError::InvalidRange)?;
                 let first = span.start.paragraph;
-                let second = span.end.paragraph;
-                if first.section != second.section || first.index.checked_add(1) != Some(second.index)
-                    || span.end.byte == 0
+                let last = span.end.paragraph;
+                if first.section != last.section || first.index >= last.index || span.end.byte == 0
                 {
                     return Err(DocumentError::InvalidRange);
                 }
@@ -4225,8 +4224,10 @@ impl Preview {
                     adjust(&mut geometry.margin_right, right, 0)?;
                     Ok(geometry)
                 };
-                let geometries = [measure(first)?, measure(second)?];
-                self.editor.set_adjacent_paragraph_geometries(self.version, first, geometries)
+                let geometries = (first.index..=last.index)
+                    .map(|index| measure(Paragraph { index, ..first }))
+                    .collect::<Result<Vec<_>, _>>()?;
+                self.editor.set_contiguous_paragraph_geometries(self.version, first, &geometries)
             })();
             match result {
                 Ok(version) if version != self.version => {

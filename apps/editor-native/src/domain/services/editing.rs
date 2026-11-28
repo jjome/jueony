@@ -329,15 +329,20 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.paragraph_numbering_definition_count(&document.document)
     }
 
-    pub(crate) fn set_adjacent_paragraph_geometries(
+    pub(crate) fn set_contiguous_paragraph_geometries(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion,
-        first: Paragraph, geometries: [ParagraphGeometry; 2],
+        first: Paragraph, geometries: &[ParagraphGeometry],
     ) -> Result<DocumentVersion, DocumentError> {
-        let second = Paragraph { index: first.index.checked_add(1).ok_or(DocumentError::InvalidRange)?, ..first };
+        if geometries.len() < 2 {
+            return Err(DocumentError::InvalidRange);
+        }
+        let last = first.index.checked_add(geometries.len() - 1).ok_or(DocumentError::InvalidRange)?;
         self.publish_recorded_edit(document, version, |engine, doc| {
-            let first_changed = engine.set_paragraph_geometry(doc, first, geometries[0])?;
-            let second_changed = engine.set_paragraph_geometry(doc, second, geometries[1])?;
-            Ok(first_changed || second_changed)
+            let mut changed = false;
+            for (index, &geometry) in (first.index..=last).zip(geometries) {
+                changed |= engine.set_paragraph_geometry(doc, Paragraph { index, ..first }, geometry)?;
+            }
+            Ok(changed)
         }, || Ok::<(), DocumentError>(()))?
     }
 
@@ -3426,6 +3431,56 @@ fn n010_date_fill_retains_seed_separator_in_both_formats() {
     }
 }
 
+#[cfg(test)]
+#[test]
+fn n022_contiguous_paragraph_geometries_roll_back_invalid_final_target() {
+    let first = Paragraph { section: 0, index: 0 };
+    let second = Paragraph { index: 1, ..first };
+    let third = Paragraph { index: 2, ..first };
+    let start = TextPosition { paragraph: first, byte: 0 };
+    let second_end = TextPosition { paragraph: second, byte: "둘째".len() };
+    let mut editor = crate::open();
+    let blank = editor.create_document().unwrap();
+    let two = editor.paste_body(blank, start, start, "앞🙂\n둘째").unwrap().version;
+    let three = editor.paste_body(two, second_end, second_end, "\n끝").unwrap().version;
+    let protected = editor.insert_table(three, TextPosition { paragraph: third, byte: 0 }, 2, 2).unwrap();
+
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let blank = editor.create_document().unwrap();
+        let two = editor.paste_body(blank, start, start, "앞🙂\n둘째").unwrap().version;
+        for (source, error) in [(two, DocumentError::InvalidRange), (protected, DocumentError::Unsupported)] {
+            let stored = editor.encode_document(source, format).unwrap();
+            let base = editor.open_document(&stored).unwrap();
+            let before_bytes = editor.encode_document(base, format).unwrap();
+            let before_pages = editor.page_layout(base, 0..1).unwrap();
+            assert_eq!(editor.paragraph_geometry(base, third), Err(error));
+            assert_eq!(editor.body_span_plain_text(base, start, TextPosition { paragraph: third, byte: "끝".len() }), Err(error));
+            let before = [first, second].map(|at| editor.paragraph_geometry(base, at).unwrap());
+            let desired = before.map(|mut geometry| {
+                geometry.margin_left += 200;
+                geometry.margin_right += 400;
+                geometry
+            });
+
+            // Both earlier writes succeed on an independently opened copy of the same bytes.
+            let control = editor.open_document(&stored).unwrap();
+            let applied_pair = editor.set_adjacent_paragraph_geometries(control, first, desired).unwrap();
+            assert_eq!(applied_pair.revision, control.revision + 1);
+            assert_eq!([first, second].map(|at| editor.paragraph_geometry(applied_pair, at).unwrap()), desired);
+
+            let entire = [desired[0], desired[1], desired[0]];
+            assert_eq!(editor.set_contiguous_paragraph_geometries(base, first, &[]), Err(DocumentError::InvalidRange));
+            let overflowing = Paragraph { index: usize::MAX - 1, ..first };
+            assert_eq!(editor.set_contiguous_paragraph_geometries(base, overflowing, &entire), Err(DocumentError::InvalidRange));
+            assert_eq!(editor.set_contiguous_paragraph_geometries(base, first, &entire), Err(error));
+            assert_eq!([first, second].map(|at| editor.paragraph_geometry(base, at).unwrap()), before);
+            assert_eq!(editor.page_layout(base, 0..1).unwrap(), before_pages);
+            assert_eq!(editor.encode_document(base, format).unwrap(), before_bytes);
+            assert_eq!(editor.undo(base), Err(DocumentError::HistoryUnavailable));
+            assert_eq!(editor.redo(base), Err(DocumentError::HistoryUnavailable));
+        }
+    }
+}
 #[cfg(test)]
 #[test]
 fn recorded_edit_rolls_back_post_paste_validation_error() {

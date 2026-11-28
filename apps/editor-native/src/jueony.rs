@@ -469,7 +469,15 @@ impl Jueony {
     pub fn set_adjacent_paragraph_geometries(
         &mut self, version: DocumentVersion, first: Paragraph, geometries: [ParagraphGeometry; 2],
     ) -> Result<DocumentVersion, DocumentError> {
-        self.host.set_adjacent_paragraph_geometries(version, first, geometries)
+        self.set_contiguous_paragraph_geometries(version, first, &geometries)
+    }
+
+    /// Sets the geometry of consecutive body paragraphs in one section as a single edit.
+    /// The slice must contain at least two entries starting at the given paragraph.
+    pub fn set_contiguous_paragraph_geometries(
+        &mut self, version: DocumentVersion, first: Paragraph, geometries: &[ParagraphGeometry],
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_contiguous_paragraph_geometries(version, first, geometries)
     }
 
     pub fn new_basic_bullet_characters(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Vec<char>, DocumentError> {

@@ -274,6 +274,146 @@ fn g021_paragraph_measure_keys_roundtrip_and_preserve_input_target() {
 }
 
 #[test]
+fn n022_three_selected_body_paragraph_margins_are_one_edit_per_chord() {
+    use super::super::Direction;
+    use jueony_editor_native::DocumentSourceLocation;
+
+    const FIRST: Paragraph = Paragraph { section: 0, index: 1 };
+    const LAST: Paragraph = Paragraph { section: 0, index: 3 };
+    const TEXTS: [&str; 5] = ["앞", "한🙂글", "중간", "끝다", "뒤"];
+    on_test_desktop("N022ThreeParagraphMargins", |_| {
+        let addresses = std::array::from_fn::<_, 5, _>(|index| Paragraph { section: 0, index });
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let mut seed = open();
+        let blank = seed.create_document().unwrap();
+        let start = TextPosition { paragraph: BODY, byte: 0 };
+        let mut source = seed.paste_body(blank, start, start, &TEXTS.join("\n")).unwrap().version;
+        for paragraph in addresses {
+            let mut geometry = seed.paragraph_geometry(source, paragraph).unwrap();
+            let index = paragraph.index as i32;
+            geometry.margin_left = 200 * index;
+            geometry.margin_right = 400 + 400 * index;
+            geometry.indent = (index - 2) * 200;
+            geometry.spacing_after = 200 * index;
+            source = seed.set_paragraph_geometry(source, paragraph, geometry).unwrap();
+        }
+
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let bytes = seed.encode_document(source, format).unwrap();
+            let baseline = seed.open_document(&bytes).unwrap();
+            let geometries = addresses.map(|at| seed.paragraph_geometry(baseline, at).unwrap());
+            let styles = addresses.map(|at| seed.paragraph_style(baseline, at).unwrap());
+            let input = scratch.path().join(format!("three-selected-input.{ext}"));
+            std::fs::write(&input, &bytes).unwrap();
+            state.open_document_path(hwnd, input.clone());
+            let snapshot = || {
+                let preview = state.preview.borrow();
+                let text = preview.text_snapshot().unwrap();
+                (text.version, text.paragraph, text.caret)
+            };
+            let extend = |direction, steps| {
+                let mut preview = state.preview.borrow_mut();
+                for _ in 0..steps {
+                    preview.move_horizontal(direction, true);
+                }
+            };
+            let collapse_right = || state.preview.borrow_mut().move_horizontal(Direction::Right, false);
+            assert_eq!((snapshot().1, snapshot().2), (DocumentSourceLocation::Body(BODY), 0));
+
+            // A span ending at the start of its last paragraph still cannot trigger an edit.
+            extend(Direction::Right, 9);
+            let boundary = snapshot();
+            assert_eq!((boundary.1, boundary.2), (DocumentSourceLocation::Body(LAST), 0));
+            assert!(state.preview.borrow().has_body_span());
+            assert!(chord(hwnd, VK_F7.0, false, false, false, true));
+            send_command(hwnd, MenuCommand::Undo);
+            assert_eq!(snapshot(), boundary);
+
+            // Turn the real selection around to cover part of the first and last, all of the middle.
+            extend(Direction::Right, 1);
+            collapse_right();
+            assert_eq!((snapshot().1, snapshot().2), (DocumentSourceLocation::Body(LAST), "끝".len()));
+            extend(Direction::Left, 7);
+            let before = snapshot();
+            assert_eq!((before.1, before.2), (DocumentSourceLocation::Body(FIRST), "한".len()));
+            let fragments = state.preview.borrow().body_span_fragments().into_owned();
+            assert!(fragments.len() >= 3);
+            assert_eq!(fragments.iter().map(|part| part.utf16.end - part.utf16.start).sum::<u32>(), 6);
+
+            state.file_prompt.set(true);
+            let recognized = chord(hwnd, VK_F7.0, false, false, false, true);
+            state.file_prompt.set(false);
+            assert!(recognized);
+            assert!(chord(hwnd, VK_F6.0, false, false, false, true)); // First line is single-paragraph only.
+            assert_eq!(snapshot(), before);
+            assert!(state.preview.borrow().has_body_span());
+
+            let assert_saved = |name, left_delta, right_delta| {
+                let path = scratch.path().join(format!("three-selected-{name}.{ext}"));
+                state.preview.borrow_mut().save_new_file(path.clone()).unwrap();
+                let mut readback = open();
+                let saved = readback.open_file(path).unwrap();
+                for (index, at) in addresses.into_iter().enumerate() {
+                    let mut expected = geometries[index];
+                    if (FIRST.index..=LAST.index).contains(&index) {
+                        expected.margin_left += left_delta;
+                        expected.margin_right += right_delta;
+                    }
+                    assert_eq!(readback.paragraph_geometry(saved, at), Ok(expected), "{ext} {name} paragraph {index}");
+                    assert_eq!(readback.paragraph_style(saved, at), Ok(styles[index]));
+                    assert_eq!(readback.paragraph(saved, at), Ok(TEXTS[index]));
+                }
+            };
+
+            for (step, (name, key, alt, left, right)) in [
+                ("left", VK_F6.0, true, 200, 0),
+                ("both", VK_F7.0, false, 400, 200),
+                ("right", VK_F8.0, true, 400, 0),
+            ].into_iter().enumerate() {
+                assert!(chord(hwnd, key, alt, false, false, true));
+                let after = snapshot();
+                assert_eq!(after.0.revision, before.0.revision + step as u64 + 1);
+                assert_eq!((after.1, after.2), (before.1, before.2));
+                let preview = state.preview.borrow();
+                assert!(preview.has_body_span());
+                let visible = preview.body_span_fragments();
+                assert_eq!(visible.len(), fragments.len());
+                for (new, old) in visible.iter().zip(&fragments) {
+                    assert_eq!(new.page_index, old.page_index);
+                    assert_eq!(new.utf16, old.utf16);
+                    assert!(new.bounds.x > old.bounds.x && new.bounds.y.is_finite());
+                }
+                drop(preview);
+                assert_saved(name, left, right);
+            }
+            collapse_right();
+            assert_eq!((snapshot().1, snapshot().2), (DocumentSourceLocation::Body(LAST), "끝".len()));
+
+            for (name, left, right) in [("undo-right", 400, 200), ("undo-both", 200, 0), ("undo-left", 0, 0)] {
+                let previous = snapshot().0;
+                send_command(hwnd, MenuCommand::Undo);
+                assert_eq!(snapshot().0.revision, previous.revision + 1);
+                assert_saved(name, left, right);
+            }
+            let original = snapshot().0;
+            send_command(hwnd, MenuCommand::Undo);
+            assert_eq!(snapshot().0, original);
+            for (name, left, right) in [("redo-left", 200, 0), ("redo-both", 400, 200), ("redo-right", 400, 0)] {
+                let previous = snapshot().0;
+                send_command(hwnd, MenuCommand::Redo);
+                assert_eq!(snapshot().0.revision, previous.revision + 1);
+                assert_saved(name, left, right);
+            }
+            assert_eq!(std::fs::read(input).unwrap(), bytes);
+        }
+    });
+}
+#[test]
 fn n022_pdf_shortcut_keeps_priority_over_left_margin_alias() {
     use crate::file_dialog::modal_test::PDF_SAVE_REQUEST;
 

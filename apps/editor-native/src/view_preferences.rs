@@ -1672,6 +1672,10 @@ mod tests;
 mod recovery;
 pub use recovery::AutoRecoverySetting;
 
+#[path = "view_preferences_calendar.rs"]
+mod calendar;
+pub use calendar::CalendarStampFormat;
+
 #[path = "view_preferences_recent_fonts.rs"]
 pub mod recent_fonts;
 

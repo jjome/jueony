@@ -68,6 +68,8 @@ mod window_cell_endnote_read_test;
 use window_document_view::{DocumentViewBinding, FileSaveOutcome};
 #[path = "window_paragraph_tabs.rs"]
 mod window_paragraph_tabs;
+#[path = "window_calendar_stamp.rs"]
+mod window_calendar_stamp;
 #[path = "window_basic_list_agent.rs"]
 mod window_basic_list_agent;
 #[path = "window_body_font.rs"]
@@ -278,6 +280,7 @@ enum FileCommand {
     SectionSolidBackground(Option<jueony_editor_native::BackgroundParity>),
     InsertPng,
     InsertSymbol,
+    InsertCalendarStamp,
     InsertTable,
     ExportPdf,
     Print(NUpMode),
@@ -1123,6 +1126,7 @@ impl WindowState {
             MenuCommand::ParagraphTabs => self.change_paragraph_tabs(hwnd),
             MenuCommand::InsertPng => self.run_file_command(hwnd, FileCommand::InsertPng),
             MenuCommand::InsertSymbol => self.run_file_command(hwnd, FileCommand::InsertSymbol),
+            MenuCommand::InsertCalendarStamp => self.run_file_command(hwnd, FileCommand::InsertCalendarStamp),
             MenuCommand::InsertSectionBreak => self.insert_section_break(hwnd),
             MenuCommand::InsertTable => self.run_file_command(hwnd, FileCommand::InsertTable),
             MenuCommand::InsertPageBreak => self.insert_page_break(hwnd),
@@ -5636,6 +5640,7 @@ impl WindowState {
             FileCommand::SectionSolidBackground(parity) => self.change_section_solid_background(hwnd, parity),
             FileCommand::InsertPng => self.insert_png(hwnd),
             FileCommand::InsertSymbol => self.insert_symbol(hwnd),
+            FileCommand::InsertCalendarStamp => self.insert_calendar_stamp(hwnd),
             FileCommand::InsertTable => self.insert_table(hwnd),
             FileCommand::ExportPdf => self.export_pdf(hwnd),
             FileCommand::Print(mode) => self.print_document(hwnd, mode, false),
@@ -7457,7 +7462,11 @@ impl WindowState {
                     }
                     self.sync_active_tsf(&mut self.preview.borrow_mut());
                     self.refresh_file_view(hwnd);
-                    Ok(Some(if record { "제목 행 반복을 켜고 업무에 기록했습니다." } else { "제목 행 반복 기록을 실행했습니다." }))
+                    Ok(Some(match (record, after.repeat_header) {
+                        (true, true) => "제목 행 반복을 켜고 업무에 기록했습니다.",
+                        (true, false) => "제목 행 반복을 끄고 업무에 기록했습니다.",
+                        (false, _) => "제목 행 반복 기록을 실행했습니다.",
+                    }))
                 }
                 MacroLibraryAction::RecordTableRowBreak(index) | MacroLibraryAction::RunTableRowBreak(index) => {
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;

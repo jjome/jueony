@@ -79,6 +79,7 @@ enum Step {
     SetCellAlignment { slot: u8 },
     SetTableRowBreak { slot: u8 },
     EnableTableHeadingRepeat { slot: u8 },
+    DisableTableHeadingRepeat { slot: u8 },
     ResizeInlinePng { slot: u8 },
     ResizeRectangleAxis { slot: u8 },
     SetSectionPageSetup { slot: u8 },
@@ -121,7 +122,8 @@ impl PreparedManualRequest {
             [Command::InsertSimpleTableRow(_) | Command::InsertSimpleTableColumn(_) | Command::InsertLeftTableColumn(_)
                 | Command::DeleteEmptyTableRow(_) | Command::DeleteEmptyTableColumn(_) | Command::ReplaceCellParagraph(_)
                 | Command::SetCellBold(_) | Command::CenterTableCell(_) | Command::AlignTableCell(_)
-                | Command::SetTableRowBreak(_) | Command::EnableTableHeadingRepeat(_) | Command::ResizeInlinePng(_)
+                | Command::SetTableRowBreak(_) | Command::EnableTableHeadingRepeat(_) | Command::DisableTableHeadingRepeat(_)
+                | Command::ResizeInlinePng(_)
                 | Command::ResizeRectangleAxis(_) | Command::SetSectionPageSetup(_) | Command::SetSectionBackground(_)
                 | Command::SetMasterPosition(_) | Command::SetSectionTabs(_) | Command::SetSectionLineNumbers(_)
                 | Command::SetSectionColumns(_) | Command::ReplaceMasterLine(_) | Command::DeleteMasterLine(_)])
@@ -144,6 +146,7 @@ impl PreparedManualRequest {
                 Step::SetCellAlignment { slot },
             [Command::SetTableRowBreak(_)] => Step::SetTableRowBreak { slot },
             [Command::EnableTableHeadingRepeat(_)] => Step::EnableTableHeadingRepeat { slot },
+            [Command::DisableTableHeadingRepeat(_)] => Step::DisableTableHeadingRepeat { slot },
             [Command::ResizeInlinePng(_)] => Step::ResizeInlinePng { slot },
             [Command::ResizeRectangleAxis(_)] => Step::ResizeRectangleAxis { slot },
             [Command::SetSectionPageSetup(_)] => Step::SetSectionPageSetup { slot },
@@ -167,7 +170,10 @@ impl PreparedManualRequest {
                 let ManualTarget::Table(cell) = context.target else { return Err(ManualModelError::ChangedContext) };
                 Some(review_flat_cell(&recipe, editor, &context, cell)?)
             }
-            Step::SetTableRowBreak { .. } | Step::EnableTableHeadingRepeat { .. } | Step::SetSectionPageSetup { .. } | Step::SetSectionBackground { .. } | Step::SetMasterPosition { .. } | Step::SetSectionTabs { .. } | Step::SetSectionLineNumbers { .. } | Step::SetSectionColumns { .. } | Step::ReplaceMasterLine { .. } | Step::DeleteMasterLine { .. } => Some(document_fingerprint(editor, &context)?),
+            Step::SetTableRowBreak { .. } | Step::EnableTableHeadingRepeat { .. } | Step::DisableTableHeadingRepeat { .. }
+            | Step::SetSectionPageSetup { .. } | Step::SetSectionBackground { .. } | Step::SetMasterPosition { .. }
+            | Step::SetSectionTabs { .. } | Step::SetSectionLineNumbers { .. } | Step::SetSectionColumns { .. }
+            | Step::ReplaceMasterLine { .. } | Step::DeleteMasterLine { .. } => Some(document_fingerprint(editor, &context)?),
             _ => None,
         };
         let prepared = Self {
@@ -249,7 +255,7 @@ impl PreparedManualRequest {
                 }
                 Ok(())
             }
-            ManualTarget::Table(cell) if matches!(self.plan.steps[0], Step::EnableTableHeadingRepeat { .. }) => {
+            ManualTarget::Table(cell) if matches!(self.plan.steps[0], Step::EnableTableHeadingRepeat { .. } | Step::DisableTableHeadingRepeat { .. }) => {
                 let table = editor.comparison_source_table(current.version, 256)
                     .map_err(|error| ManualModelError::Replay(ReplayError::Recipe(document_error(error))))?
                     .filter(|table| table.address == cell.table)
@@ -543,7 +549,7 @@ impl ManualReplayReview {
                     .map_err(|error| ManualModelError::Replay(ReplayError::Recipe(document_error(error))))?;
                 return Ok(proposal.review_text(text));
             }
-            if matches!(self.0.plan.steps[0], Step::EnableTableHeadingRepeat { .. }) {
+            if matches!(self.0.plan.steps[0], Step::EnableTableHeadingRepeat { .. } | Step::DisableTableHeadingRepeat { .. }) {
                 let [before, after] = self.0.recipe.preview_recorded_table_heading_repeat(editor, self.0.context.version, cell)
                     .map_err(ManualModelError::Replay)?.review();
                 let describe = |settings: crate::TablePagination| format!(
@@ -663,7 +669,8 @@ impl ApprovedManualReplay {
                 .and_then(|review| review.approve().apply_with_publication(editor, version, cell, current.format, publish)),
             Step::DeleteEmptyColumn { .. } => self.0.recipe.preview_delete_empty_table_column_macro(editor, version, cell, current.format)
                 .and_then(|review| review.approve().apply_with_publication(editor, version, cell, current.format, publish)),
-            Step::EnableTableHeadingRepeat { .. } => self.0.recipe.preview_recorded_table_heading_repeat(editor, version, cell)
+            Step::EnableTableHeadingRepeat { .. } | Step::DisableTableHeadingRepeat { .. } =>
+                self.0.recipe.preview_recorded_table_heading_repeat(editor, version, cell)
                 .and_then(|review| review.approve().record(editor, version, publish)),
             Step::SetTableRowBreak { .. } => self.0.recipe.preview_recorded_table_row_break(editor, version, cell)
                 .and_then(|review| review.approve().record(editor, version, publish)),
@@ -700,7 +707,8 @@ impl ApprovedManualReplay {
                 Step::DeleteEmptyColumn { .. } => self.0.recipe.preview_delete_empty_table_column_macro(editor, version, *cell, current.format)
                     .and_then(|review| review.approve().apply_delete(editor, version, *cell, current.format))
                     .map_err(ManualModelError::Replay),
-                Step::EnableTableHeadingRepeat { .. } => self.0.recipe.preview_recorded_table_heading_repeat(editor, version, *cell)
+                Step::EnableTableHeadingRepeat { .. } | Step::DisableTableHeadingRepeat { .. } =>
+                    self.0.recipe.preview_recorded_table_heading_repeat(editor, version, *cell)
                     .and_then(|review| review.approve().apply(editor, version)).map_err(ManualModelError::Replay),
                 Step::SetTableRowBreak { .. } => self.0.recipe.preview_recorded_table_row_break(editor, version, *cell)
                     .and_then(|review| review.approve().apply(editor, version)).map_err(ManualModelError::Replay),

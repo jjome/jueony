@@ -317,6 +317,7 @@ pub(crate) enum MenuCommand {
     FitWidth = 1760,
     SetZoomPercent = 1860,
     AutoRecoverySettings = 1869,
+    InsertCalendarStamp = 1870,
     CaptureBodyFormat = 1741,
     ApplyBodyFormat = 1742,
 }
@@ -427,6 +428,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::Find, w!("본문 찾기\tCtrl+F")),
         (MenuCommand::Replace, w!("본문 바꾸기\tCtrl+H")),
         (MenuCommand::InsertSymbol, w!("특수 문자 넣기")),
+        (MenuCommand::InsertCalendarStamp, w!("날짜·시간 문자열…")),
         (MenuCommand::InsertPageBreak, w!("쪽 나누기")),
         (MenuCommand::InsertSectionBreak, w!("구역 나누기")),
         (MenuCommand::MergeBodySection, w!("이전 구역과 합치기")),
@@ -673,6 +675,7 @@ pub(crate) fn edit_popup(hwnd: HWND, popup: WPARAM) -> Option<HMENU> {
 
 pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_calculation: impl FnOnce() -> bool) {
     MenuCommand::InsertPageBreak.set_available(menu, preview.is_some_and(Preview::can_insert_page_break));
+    MenuCommand::InsertCalendarStamp.set_available(menu, preview.is_some_and(|preview| preview.calendar_stamp_target().is_ok()));
     MenuCommand::CharacterStyle.set_available(menu, preview.is_some_and(|preview| {
         preview.capture_character_style_selection().is_ok()
     }));

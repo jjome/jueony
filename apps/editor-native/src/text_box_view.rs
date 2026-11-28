@@ -31,7 +31,7 @@ impl TextBoxView {
             return true;
         };
         let second_break = first.len() + 2 + second.len() + 1;
-        !first.is_empty() && !second.is_empty() && !third.is_empty() && !third.contains("\r\n")
+        !first.is_empty() && !third.is_empty() && !third.contains("\r\n")
             && anchor != second_break && focus != second_break
     }
     pub fn capture(
@@ -187,6 +187,17 @@ mod tests {
         for range in [middle, (third_start, third_start), (3, third_start + "마".len()), (third_start + "마".len(), 3)] {
             let view = TextBoxView::capture(fingerprint, owner, three, range).unwrap();
             assert_eq!(view.restore(fingerprint, owner, three), Some(range));
+        }
+        let blank_middle = "가😀다\r\n\r\n마지막";
+        let caret = (middle_start, middle_start);
+        let blank_view = TextBoxView::capture(fingerprint, owner, blank_middle, caret).unwrap();
+        assert_eq!(blank_view.restore(fingerprint, owner, blank_middle), Some(caret));
+        assert_eq!(blank_view.restore(fingerprint, owner, three), None);
+        for range in [(middle_start - 1, middle_start), (middle_start, middle_start + 1)] {
+            assert!(TextBoxView::capture(fingerprint, owner, blank_middle, range).is_none());
+        }
+        for empty_edge in ["\r\n나😀끝\r\n마지막", "가😀다\r\n나😀끝\r\n"] {
+            assert!(TextBoxView::capture(fingerprint, owner, empty_edge, (0, 0)).is_none());
         }
         let first_view = TextBoxView::capture(fingerprint, owner, three, first).unwrap();
         store.save_text_box_selection(true, &previous, first_view).unwrap();

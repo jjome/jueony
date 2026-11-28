@@ -719,31 +719,37 @@ fn exercise_model_table_save_ui<const LEFT_ONLY: bool>() {
 #[test]
 #[ignore = "requires an isolated Win32 desktop and localhost WinHTTP"]
 fn n038_model_cell_save_preserves_flat_table_and_approval_boundaries() {
-    exercise_model_table_recording::<false, false, false, false>("N038CellSave");
+    exercise_model_table_recording::<false, false, false, false, false>("N038CellSave");
 }
 
 #[test]
 #[ignore = "requires an isolated Win32 desktop and localhost WinHTTP"]
 fn n038_model_row_break_replays_with_atomic_recording_and_local_repeat() {
-    exercise_model_table_recording::<true, false, false, false>("N038RowBreak");
+    exercise_model_table_recording::<true, false, false, false, false>("N038RowBreak");
 }
 
 #[test]
 #[ignore = "requires an isolated Win32 desktop and localhost WinHTTP"]
 fn n038_model_heading_repeat_replays_with_atomic_recording_and_local_repeat() {
-    exercise_model_table_recording::<false, true, false, false>("N038HeadingRepeat");
+    exercise_model_table_recording::<false, true, false, false, false>("N038HeadingRepeat");
+}
+
+#[test]
+#[ignore = "requires an isolated Win32 desktop and localhost WinHTTP"]
+fn n038_model_heading_repeat_disable_records_and_replays_in_both_formats() {
+    exercise_model_table_recording::<false, true, false, false, true>("N038DisableHeadingRepeat");
 }
 
 #[test]
 #[ignore = "requires an isolated Win32 desktop and localhost WinHTTP"]
 fn n038_model_cell_bold_records_and_replays_both_formats() {
-    exercise_model_table_recording::<false, false, true, false>("N038CellBold");
+    exercise_model_table_recording::<false, false, true, false, false>("N038CellBold");
 }
 
 #[test]
 #[ignore = "requires an isolated Win32 desktop and localhost WinHTTP"]
 fn n038_model_cell_alignment_replays_the_masked_slot_in_both_formats() {
-    exercise_model_table_recording::<false, false, false, true>("N038AIAlignCell");
+    exercise_model_table_recording::<false, false, false, true, false>("N038AIAlignCell");
 }
 
 #[test]
@@ -877,7 +883,9 @@ fn exercise_n038_cell_alignment_library_button<const BUTTON: usize>(desktop_name
     });
 }
 
-fn exercise_model_table_recording<const ROW_BREAK: bool, const HEADING: bool, const BOLD: bool, const ALIGNMENT: bool>(desktop_name: &'static str) {
+fn exercise_model_table_recording<
+    const ROW_BREAK: bool, const HEADING: bool, const BOLD: bool, const ALIGNMENT: bool, const DISABLE_REPEAT: bool,
+>(desktop_name: &'static str) {
     use crate::window::window_form_copy_test::{run_macro_steps, set_macro_test_input};
     use super::window_institution_policy_test::set_institutional_policy_fixture;
     use jueony_editor_native::{CellParagraph, CellTextRange, CellTextPosition, PageLength, ParagraphAlignment, ReplaceCellText, TablePageBreak, TablePagination, TextPosition, macro_replay::{CellParagraphProposal, DocumentMacro, TableHeadingRepeatProposal, TableRowBreakProposal}};
@@ -921,6 +929,7 @@ fn exercise_model_table_recording<const ROW_BREAK: bool, const HEADING: bool, co
         {
             let plan = if ALIGNMENT { r#"{"steps":[{"command":"set_cell_alignment","slot":1}]}"# }
                 else if BOLD { r#"{"steps":[{"command":"set_cell_bold","slot":1}]}"# }
+                else if DISABLE_REPEAT { r#"{"steps":[{"command":"disable_table_heading_repeat","slot":1}]}"# }
                 else if HEADING { r#"{"steps":[{"command":"enable_table_heading_repeat","slot":1}]}"# }
                 else if ROW_BREAK { r#"{"steps":[{"command":"set_table_row_break","slot":1}]}"# }
                 else { r#"{"steps":[{"command":"replace_cell","slot":1}]}"# };
@@ -959,7 +968,10 @@ fn exercise_model_table_recording<const ROW_BREAK: bool, const HEADING: bool, co
                 let seeded = if ROW_BREAK || HEADING {
                     let settings = editor.table_pagination(seeded, table).unwrap();
                     let styled = editor.set_cell_alignment(seeded, first, jueony_editor_native::ParagraphAlignment::Center).unwrap();
-                    editor.set_table_pagination(styled, table, TablePagination { page_break: original_mode, header_rows: if HEADING { headers } else { settings.header_rows }, repeat_header: false }).unwrap()
+                    editor.set_table_pagination(styled, table, TablePagination {
+                        page_break: original_mode, header_rows: if HEADING { headers } else { settings.header_rows },
+                        repeat_header: DISABLE_REPEAT,
+                    }).unwrap()
                 } else { seeded };
                 let original_bytes = editor.encode_document(seeded, format).unwrap();
                 std::fs::write(&input, &original_bytes).unwrap();
@@ -971,7 +983,7 @@ fn exercise_model_table_recording<const ROW_BREAK: bool, const HEADING: bool, co
                 store.save(workspace, name, "전", "후").unwrap();
                 let original_layout = editor.page_layout(original_version, 0..1).unwrap();
                 let settings = editor.table_pagination(original_version, table).unwrap();
-                if HEADING {
+                if HEADING && !DISABLE_REPEAT {
                     let proposal = TableHeadingRepeatProposal::preview(&editor, original_version, cell).unwrap();
                     assert_eq!(proposal.review(), [settings, TablePagination { repeat_header: true, ..settings }]);
                     assert_eq!(settings.header_rows, headers);
@@ -982,7 +994,7 @@ fn exercise_model_table_recording<const ROW_BREAK: bool, const HEADING: bool, co
                     assert_eq!(proposal.review(), (original_mode, TablePageBreak::Row));
                     proposal.approve().record(&mut editor, original_version, |recipe| store.insert_recording(workspace, name, recipe))
                         .unwrap().unwrap();
-                } else if !BOLD && !ALIGNMENT {
+                } else if !HEADING && !BOLD && !ALIGNMENT {
                     let mut recording = DocumentMacro::default();
                     let approved = CellParagraphProposal::preview(&editor, original_version, cell, "변경").unwrap().approve();
                     recording.record_cell_paragraph(&mut editor, original_version, approved).unwrap();
@@ -992,6 +1004,26 @@ fn exercise_model_table_recording<const ROW_BREAK: bool, const HEADING: bool, co
                 let chosen = || state.preview.borrow().current_table_row_break_macro().unwrap().1;
                 assert_eq!(chosen(), cell);
                 let revision = || state.preview.borrow().page_with_version().unwrap().0;
+
+                if DISABLE_REPEAT {
+                    assert_eq!(settings, TablePagination { page_break: TablePageBreak::Row, header_rows: headers, repeat_header: true });
+                    assert!(TableHeadingRepeatProposal::preview(&editor, original_version, cell).is_err());
+                    let initial = revision();
+                    for answer in [IDCANCEL, IDOK] {
+                        run_macro_steps(&window, VecDeque::from([
+                            ("저장된 반복 치환", 645), ("제목 행 반복 기록 확인", answer.0 as usize),
+                        ]), None, true);
+                        assert_eq!(revision().revision, initial.revision + u64::from(answer == IDOK));
+                        assert_eq!(store.load_recording(workspace, name).unwrap().is_some(), answer == IDOK);
+                        let current = state.preview.borrow().table_pagination_target().unwrap().1;
+                        assert_eq!(current, TablePagination { repeat_header: answer != IDOK, ..settings });
+                    }
+                    let record = std::fs::read(macro_path.join(format!("macro-definitions-{}.recordings.json", workspace.get()))).unwrap();
+                    assert_eq!(serde_json::from_slice::<Value>(&record).unwrap()["schema"], 33);
+                    menu(owner, MenuCommand::Undo);
+                    assert_eq!(chosen(), cell);
+                    assert_eq!(state.preview.borrow().table_pagination_target().unwrap().1, settings);
+                }
 
                 if BOLD {
                     let initial = revision();
@@ -1047,7 +1079,10 @@ fn exercise_model_table_recording<const ROW_BREAK: bool, const HEADING: bool, co
                         assert_eq!(OPENAI_WIRE.take(), Some(port));
                         assert!(matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
                     } else {
-                        let response = if case == "wrong-plan" { plan.replace("slot\":1", "slot\":2") } else { plan.into() };
+                        let response = if case == "wrong-plan" {
+                            if DISABLE_REPEAT { plan.replace("disable_table_heading_repeat", "enable_table_heading_repeat") }
+                            else { plan.replace("slot\":1", "slot\":2") }
+                        } else { plan.into() };
                         let response = json!({"status":"completed","output":[{"type":"message","role":"assistant","status":"completed",
                             "content":[{"type":"output_text","text":response}]}]});
                         let (release, gate) = mpsc::channel();
@@ -1145,7 +1180,8 @@ fn exercise_model_table_recording<const ROW_BREAK: bool, const HEADING: bool, co
                 assert_eq!(editor.cell_paragraph(saved_version, cell), Ok(if ROW_BREAK || HEADING || BOLD || ALIGNMENT { "원문" } else { "변경" }));
                 if ROW_BREAK || HEADING {
                     assert_eq!(editor.paragraph(saved_version, paragraph), Ok(original));
-                    assert_eq!(editor.table_pagination(saved_version, table), Ok(TablePagination { page_break: TablePageBreak::Row, repeat_header: HEADING || settings.repeat_header, ..settings }));
+                    let repeat_header = if HEADING { !DISABLE_REPEAT } else { settings.repeat_header };
+                    assert_eq!(editor.table_pagination(saved_version, table), Ok(TablePagination { page_break: TablePageBreak::Row, repeat_header, ..settings }));
                     assert_eq!(editor.cell_alignment(saved_version, cell), Ok(jueony_editor_native::ParagraphAlignment::Center));
                     let old = &original_layout.pages[0].table_cells;
                     assert_eq!(cells.len(), old.len());
@@ -1215,6 +1251,10 @@ fn exercise_model_table_recording<const ROW_BREAK: bool, const HEADING: bool, co
                     crate::window::window_form_copy_test::set_macro_test_index(0);
                     assert_eq!(revision().revision, undone.revision + 1);
                     assert_eq!(chosen(), cell);
+                    if DISABLE_REPEAT {
+                        assert_eq!(state.preview.borrow().table_pagination_target().unwrap().1,
+                            TablePagination { repeat_header: false, ..settings });
+                    }
                     assert_eq!(OPENAI_WIRE.take(), Some(port));
                     assert!(matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
                 }

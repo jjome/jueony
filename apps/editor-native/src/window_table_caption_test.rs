@@ -3730,20 +3730,23 @@ fn exercise_cross_paragraph_text_box_selection(root: &std::path::Path, restarted
     state.load_view_profile(profile);
     let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
     let mut writer = jueony_editor_native::open();
-    let source = (!restarted).then(|| writer.open_document(&three_paragraph_text_box_fixture()).unwrap());
+    let source = (!restarted).then(|| writer.open_document(&three_paragraph_text_box_fixture("나😀끝")).unwrap());
+    let blank_source = (!restarted).then(|| writer.open_document(&three_paragraph_text_box_fixture("")).unwrap());
     let text = "가😀다\r\n나😀끝\r\n마지막";
+    let blank_middle = "가😀다\r\n\r\n마지막";
     let last_prefix = "가😀다\r\n나😀끝\r\n마";
     let forward = (1, last_prefix.encode_utf16().count());
     let forward_bytes = ("가".len(), last_prefix.len());
-    let saved = |owner| state.open_text_box_selection(true, owner, text).unwrap().range;
     for (format, extension, _) in text_box_fixtures() {
         let encoded = source.map(|source| writer.encode_document(source, format).unwrap());
-        for (direction, range, bytes_range) in [
-            ("forward", forward, forward_bytes),
-            ("reverse", (forward.1, forward.0), (forward_bytes.1, forward_bytes.0)),
+        let blank_encoded = blank_source.map(|source| writer.encode_document(source, format).unwrap());
+        for (case, bytes_on_create, displayed, range, bytes_range) in [
+            ("forward", encoded.as_deref(), text, forward, forward_bytes),
+            ("reverse", encoded.as_deref(), text, (forward.1, forward.0), (forward_bytes.1, forward_bytes.0)),
+            ("empty-middle", blank_encoded.as_deref(), blank_middle, (6, 6), (12, 12)),
         ] {
-            let path = root.join(format!("{direction}.{extension}"));
-            if let Some(bytes) = &encoded {
+            let path = root.join(format!("{case}.{extension}"));
+            if let Some(bytes) = bytes_on_create {
                 std::fs::write(&path, bytes).unwrap();
             }
             let bytes = std::fs::read(&path).unwrap();
@@ -3753,27 +3756,41 @@ fn exercise_cross_paragraph_text_box_selection(root: &std::path::Path, restarted
                 let preview = state.preview.borrow();
                 (preview.document_version(), preview.page().unwrap().text_boxes.clone())
             };
-            let [target, sibling] = boxes.as_slice() else { panic!("{direction}.{extension}: two distinct text boxes") };
+            let [target, sibling] = boxes.as_slice() else { panic!("{case}.{extension}: two distinct text boxes") };
             assert!(target.restorable_middle_paragraph && sibling.restorable_middle_paragraph);
+            let saved = |owner| state.open_text_box_selection(true, owner, displayed).unwrap().range;
             let sibling = select_text_box_item(&window, *sibling);
             assert_eq!(saved(sibling), None);
             let owner = select_text_box_item(&window, *target);
             assert_ne!(owner, sibling);
             assert_eq!(saved(owner), restarted.then_some(bytes_range));
-            assert_eq!(two_paragraph_modal(&window, (!restarted).then_some(range), !restarted), Some(range));
+            let before_confirm = (case == "empty-middle").then_some(assert_empty_middle_text_box_caret_line as fn(HWND));
+            assert_eq!(drive_two_paragraph_modal(&window, (!restarted).then_some(range), !restarted, before_confirm),
+                Some(range), "{case}.{extension}");
             assert_eq!(saved(owner), Some(bytes_range));
             assert_eq!(saved(sibling), None);
             assert_eq!(state.preview.borrow().document_version(), version);
             assert!(!state.preview.borrow().has_unsaved_changes());
             assert_eq!(std::fs::read(path).unwrap(), bytes);
-            println!("{direction}.{extension}: {} three-paragraph span {range:?}", if restarted { "restored" } else { "saved" });
+            println!("{case}.{extension}: {} three-paragraph range {range:?}", if restarted { "restored" } else { "saved" });
         }
     }
     unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
     assert!(!unsafe { IsWindow(Some(hwnd)).as_bool() });
 }
 
-fn three_paragraph_text_box_fixture() -> Vec<u8> {
+fn assert_empty_middle_text_box_caret_line(owner: HWND) {
+    use windows::Win32::UI::Controls::{EM_GETLINECOUNT, EM_LINEFROMCHAR, EM_LINEINDEX};
+    let dialog = unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }.unwrap();
+    let edit = unsafe { GetDlgItem(Some(dialog), CAPTION_EDIT) }.unwrap();
+    let line = unsafe { SendMessageW(edit, EM_LINEFROMCHAR, Some(WPARAM(usize::MAX)), None) }.0;
+    let count = unsafe { SendMessageW(edit, EM_GETLINECOUNT, None, None) }.0;
+    let middle = unsafe { SendMessageW(edit, EM_LINEINDEX, Some(WPARAM(1)), None) }.0;
+    let last = unsafe { SendMessageW(edit, EM_LINEINDEX, Some(WPARAM(2)), None) }.0;
+    assert_eq!((line, count, middle, last), (1, 3, 6, 8));
+}
+
+fn three_paragraph_text_box_fixture(middle: &str) -> Vec<u8> {
     rewrite_object_stories_section_from(&twin_text_box_fixture(), |mut xml| {
         let document = roxmltree::Document::parse(&xml).unwrap();
         let ends: Vec<_> = document.descendants().filter(|node| node.has_tag_name("drawText"))
@@ -3781,7 +3798,7 @@ fn three_paragraph_text_box_fixture() -> Vec<u8> {
             .collect();
         assert_eq!(ends.len(), 2);
         let paragraph = |text| format!(r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>{text}</hp:t></hp:run></hp:p>"#);
-        let added = paragraph("나😀끝") + &paragraph("마지막");
+        let added = paragraph(middle) + &paragraph("마지막");
         for end in ends.into_iter().rev() {
             xml.insert_str(end, &added);
         }
@@ -3796,7 +3813,7 @@ fn exercise_three_paragraph_text_box_selection(first: bool) {
         let profile = ProfileDirectory::from_local_app_data(root.path(), ProfileArea::ViewPreferences).unwrap();
         WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap()
             .apply(WorkspaceCommand::CreateWorkspace { name: "글상자 가운데 문단" }).unwrap();
-        let fixture = three_paragraph_text_box_fixture();
+        let fixture = three_paragraph_text_box_fixture("나😀끝");
         let open = |path: &std::path::Path| {
             let mut quit = MSG::default();
             let _ = unsafe { PeekMessageW(&mut quit, None, WM_QUIT, WM_QUIT, PM_REMOVE) };

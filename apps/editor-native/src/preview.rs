@@ -2188,6 +2188,26 @@ impl Preview {
         self.body_insertion()
     }
 
+    pub(crate) fn calendar_stamp_target(&self) -> Result<(DocumentVersion, TextPosition), DocumentError> {
+        if self.pending_high_surrogate.is_some() {
+            return Err(DocumentError::InvalidRange);
+        }
+        self.unselected_body_page_insertion()
+    }
+
+    pub(crate) fn insert_calendar_stamp(
+        &mut self, target: (DocumentVersion, TextPosition), text: &str,
+    ) -> Result<(), DocumentError> {
+        if self.calendar_stamp_target()? != target {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, at) = target;
+        let receipt = self.editor.paste_body(version, at, at, text)?;
+        self.cancel_pending_input();
+        self.apply_edit(Ok(receipt));
+        Ok(())
+    }
+
     fn body_page_text_insertion(&self) -> Result<(DocumentVersion, TextPosition), DocumentError> {
         let (version, at) = self.unselected_body_page_insertion()?;
         if self.page().map(|current| current.index) != Some(self.editor.caret_rect(version, at)?.page_index) {
@@ -5007,7 +5027,7 @@ impl Preview {
         }
         match recording {
             Some(recording) => recording.preview_recorded_table_heading_repeat(&self.editor, version, cell),
-            None => jueony_editor_native::macro_replay::TableHeadingRepeatProposal::preview(&self.editor, version, cell),
+            None => jueony_editor_native::macro_replay::TableHeadingRepeatProposal::preview_toggle(&self.editor, version, cell),
         }
     }
 

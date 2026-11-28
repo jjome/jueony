@@ -223,6 +223,7 @@ pub enum FlatTableComparison {
         cell_alignments: Vec<ComparedCellAlignment>,
         cell_vertical_alignments: Vec<ComparedCellVerticalAlignment>,
         page_break: Option<(TablePageBreak, TablePageBreak)>,
+        default_padding: Option<TableDefaultPaddingChange>,
     },
 }
 
@@ -252,6 +253,13 @@ pub struct ComparedCellVerticalAlignment {
     pub address: CellParagraph,
     pub before: crate::CellVerticalAlignment,
     pub after: crate::CellVerticalAlignment,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TableDefaultPaddingChange {
+    /// Left, right, top, and bottom in HWPUNIT.
+    pub before: [i16; 4],
+    pub after: [i16; 4],
 }
 
 impl DocumentComparison {
@@ -781,8 +789,8 @@ fn compare_flat_table(
         return Ok(Unavailable);
     }
     let table = left.address;
-    let compare_sizes = left.dimensions == (2, 2) && left.cells.len() == 4
-        && left.cells.iter().all(|cell| cell.span == (1, 1));
+    let flat = left.cells.iter().all(|cell| cell.span == (1, 1));
+    let compare_sizes = left.dimensions == (2, 2) && left.cells.len() == 4 && flat;
     let mut remaining = [before.remaining_text_bytes, after.remaining_text_bytes];
     let mut changes = Vec::new();
     for (left, right) in left.cells.into_iter().zip(right.cells) {
@@ -860,7 +868,8 @@ fn compare_flat_table(
             }
         }
     }
-    let page_break = if changes.is_empty() && before.paragraphs == after.paragraphs
+    let same_contents = changes.is_empty() && before.paragraphs == after.paragraphs;
+    let page_break = if same_contents
         && let (Ok(left), Ok(right)) = (
             before_editor.table_pagination(before.version, table),
             after_editor.table_pagination(after.version, table),
@@ -871,7 +880,19 @@ fn compare_flat_table(
     } else {
         None
     };
-    Ok(Matched { table, changes, row_heights, column_widths, cell_alignments, cell_vertical_alignments, page_break })
+    let default_padding = if same_contents && flat
+        && let (Ok(old), Ok(new)) = (
+            before_editor.table_default_padding(before.version, table),
+            after_editor.table_default_padding(after.version, table),
+        ) && old != new
+    {
+        Some(TableDefaultPaddingChange { before: old, after: new })
+    } else {
+        None
+    };
+    Ok(Matched {
+        table, changes, row_heights, column_widths, cell_alignments, cell_vertical_alignments, page_break, default_padding,
+    })
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]

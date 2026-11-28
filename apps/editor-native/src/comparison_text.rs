@@ -2,6 +2,7 @@ use std::fmt::Write;
 
 use jueony_editor_native::{FontWeight, ParagraphAlignment, document_compare::{
     ComparedParagraph, ComparisonSelection, DocumentComparison, FlatTableComparison, ParagraphAlignmentChange, ParagraphChangeKind,
+    TableDefaultPaddingChange,
 }};
 
 const MAX_DISPLAY_BYTES: usize = 120 * 1024;
@@ -271,7 +272,7 @@ pub(crate) fn table_page_break_label(policy: jueony_editor_native::TablePageBrea
 
 fn append_flat_table(before: &mut String, after: &mut String, comparison: &FlatTableComparison) {
     let FlatTableComparison::Matched {
-        table, changes, row_heights, column_widths, cell_alignments, cell_vertical_alignments, page_break,
+        table, changes, row_heights, column_widths, cell_alignments, cell_vertical_alignments, page_break, default_padding,
     } = comparison else {
         let notice = match comparison {
             FlatTableComparison::TextBudgetExceeded(side) => format!("\n\n표 셀 비교 생략 · {side}의 본문과 표 셀 텍스트 합계가 512 KiB 한도를 넘었습니다."),
@@ -349,6 +350,19 @@ fn append_flat_table(before: &mut String, after: &mut String, comparison: &FlatT
         page_break.iter().map(|&(old, new)| {
             (format!("{}\n", table_page_break_label(old)), format!("{}\n", table_page_break_label(new)))
         }));
+    append_format_rows(before, after, "\n\n표 기본 안 여백 변경\n", "\n표 기본 안 여백 변경은 표시 한도를 넘었습니다.",
+        default_padding.iter().copied().flat_map(table_default_padding_rows).map(|(side, old, new)| {
+            (format!("{side} · {old}\n"), format!("{side} · {new}\n"))
+        }));
+}
+
+pub(crate) fn table_default_padding_rows(change: TableDefaultPaddingChange) -> impl Iterator<Item = (&'static str, String, String)> {
+    ["왼쪽", "오른쪽", "위", "아래"].into_iter().zip(change.before).zip(change.after)
+        .filter(|((_, old), new)| old != new)
+        .map(|((side, old), new)| {
+            let millimetres = |units| format!("{:.3} mm", f64::from(units) * 25.4 / 7200.0);
+            (side, millimetres(old), millimetres(new))
+        })
 }
 
 fn change_text(index: usize, label: &str, paragraphs: &[ComparedParagraph]) -> String {

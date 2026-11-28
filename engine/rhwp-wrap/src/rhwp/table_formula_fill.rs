@@ -2,8 +2,14 @@ use ::rhwp::model::{control::Control, document::Section, raw_provenance::section
 
 use super::preservation::{copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild};
 use super::table_fill::resolve_fill_cell;
+use super::table_rows::simple_grid_page;
 use super::{body_table, EngineDocument};
 use crate::{CellParagraph, EditDocumentError, TableAddress, TableCalculationError, TableNumberFormat, TablePrecision};
+
+struct FormulaFillPlan {
+    cells: Vec<(CellParagraph, String)>,
+    grid_page: Option<u32>,
+}
 
 #[cfg(test)]
 mod stored_sum_probe {
@@ -557,7 +563,8 @@ impl EngineDocument {
     ) -> Result<usize, TableCalculationError> {
         use TableCalculationError::{Edit, InvalidTarget};
 
-        let plan = self.formula_fill_plan(first, through, template)?;
+        let FormulaFillPlan { cells: plan, grid_page } = self.formula_fill_plan(first, through, template)?;
+        let page_count = self.core.page_count();
         let address = first.table;
         let anchor = address.anchor;
         let document = self.core.document();
@@ -596,13 +603,19 @@ impl EngineDocument {
             {
                 return Err(EditDocumentError::EditFailed);
             }
+            if let Some(page) = grid_page {
+                let table = body_table(core, address).ok_or(EditDocumentError::EditFailed)?;
+                if core.page_count() != page_count || simple_grid_page(core, address, table.row_count, table.col_count)? != Some(page) {
+                    return Err(EditDocumentError::EditFailed);
+                }
+            }
             Ok(plan.len())
         }).map_err(Edit)
     }
     pub(crate) fn preview_table_formulas(
         &self, first: CellParagraph, through: (u16, u16), template: &str,
     ) -> Result<Vec<String>, TableCalculationError> {
-        self.formula_fill_plan(first, through, template)?.into_iter().map(|(target, formula)| {
+        self.formula_fill_plan(first, through, template)?.cells.into_iter().map(|(target, formula)| {
             resolve_fill_cell(&self.core, target).map_err(TableCalculationError::Edit)?;
             Ok(formula)
         }).collect()
@@ -610,7 +623,7 @@ impl EngineDocument {
 
     fn formula_fill_plan(
         &self, first: CellParagraph, through: (u16, u16), template: &str,
-    ) -> Result<Vec<(CellParagraph, String)>, TableCalculationError> {
+    ) -> Result<FormulaFillPlan, TableCalculationError> {
         use TableCalculationError::{InvalidFormula, InvalidTarget};
 
         let table = body_table(&self.core, first.table).ok_or(InvalidTarget)?;
@@ -618,7 +631,7 @@ impl EngineDocument {
         let columns = i32::from(table.col_count);
         let dr = i32::from(through.0) - i32::from(first.row);
         let dc = i32::from(through.1) - i32::from(first.column);
-        if first.paragraph != 0 || (dr != 0 && dc != 0) || !(1..=200).contains(&(i64::from(rows) * i64::from(columns)))
+        if first.paragraph != 0 || !(1..=200).contains(&(i64::from(rows) * i64::from(columns)))
             || first.row >= table.row_count || through.0 >= table.row_count
             || first.column >= table.col_count || through.1 >= table.col_count
         {
@@ -633,18 +646,24 @@ impl EngineDocument {
         {
             return Err(TableCalculationError::Edit(EditDocumentError::UnsupportedContent));
         }
-        (0..=dr.abs().max(dc.abs())).map(|index| {
-            let row_offset = dr.signum() * index;
-            let column_offset = dc.signum() * index;
-            let target = CellParagraph {
-                row: (i32::from(first.row) + row_offset) as u16,
-                column: (i32::from(first.column) + column_offset) as u16,
-                ..first
-            };
-            let formula = shift_references(template, row_offset, column_offset, rows, columns)
-                .ok_or(InvalidFormula)?;
-            Ok((target, formula))
-        }).collect()
+        let grid_page = (dr != 0 && dc != 0)
+            .then(|| self.flat_fill_grid_page(first.table)).transpose().map_err(TableCalculationError::Edit)?;
+        let mut cells = Vec::new();
+        for row in 0..=dr.abs() {
+            for column in 0..=dc.abs() {
+                let row_offset = dr.signum() * row;
+                let column_offset = dc.signum() * column;
+                let target = CellParagraph {
+                    row: (i32::from(first.row) + row_offset) as u16,
+                    column: (i32::from(first.column) + column_offset) as u16,
+                    ..first
+                };
+                let formula = shift_references(template, row_offset, column_offset, rows, columns)
+                    .ok_or(InvalidFormula)?;
+                cells.push((target, formula));
+            }
+        }
+        Ok(FormulaFillPlan { cells, grid_page })
     }
 }
 

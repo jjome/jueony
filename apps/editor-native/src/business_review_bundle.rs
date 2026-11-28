@@ -14,6 +14,10 @@ use crate::native_storage::write_new_output;
 use crate::view_preferences::{DocumentContentFingerprint, VerifiedViewSource};
 use crate::workspaces::{CheckedDirectory, FolderRelativePath, LinkedFileIdentity};
 
+#[path = "business_review_bundle_reader.rs"]
+mod reader;
+pub use reader::VerifiedBusinessReviewBundle;
+
 const MAX_BYTES: u64 = 50_000_000;
 const MANIFEST: &str = "검토 기록.json";
 

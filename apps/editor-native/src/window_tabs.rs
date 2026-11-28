@@ -134,6 +134,21 @@ impl WindowState {
         self.publish_document_tab(hwnd, preview)
     }
 
+    pub(super) fn open_reviewed_document_copy(&self, hwnd: HWND, bytes: &[u8], format: jueony_editor_native::DocumentFormat) -> bool {
+        let preview = match Preview::new_reviewed_document_copy(bytes, format) {
+            Ok(preview) => preview,
+            Err(_) => {
+                self.set_notice(hwnd, "검토 묶음의 본문을 열 수 없습니다.");
+                return false;
+            }
+        };
+        if !self.drain_tsf(hwnd, true) {
+            return false;
+        }
+        self.persist_document_view_before_transition(hwnd);
+        self.publish_document_tab(hwnd, preview)
+    }
+
     pub(super) fn body_draft_generation(&self) -> Option<crate::model_job::BodyDraftGeneration> {
         super::WorkspaceSession::existing(super::workspace_session_fixture())
             .ok().flatten().and_then(|session| session.active_generation())

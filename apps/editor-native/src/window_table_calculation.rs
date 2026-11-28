@@ -17,12 +17,12 @@ impl WindowState {
         }
         let (target, source) = {
             let preview = self.preview.borrow();
-            let target = preview.formula_fill_target();
+            let target = preview.manual_formula_fill_target();
             let source = preview.view_source();
             (target, source)
         };
         let Some(target) = target else {
-            return self.set_notice(hwnd, "같은 행이나 열의 셀 블록을 선택하세요.");
+            return self.set_notice(hwnd, "수식을 채울 셀 블록을 선택하세요.");
         };
         let source = match source {
             Ok(source) => Some(source),
@@ -154,6 +154,7 @@ mod tests {
         Format { precision: TablePrecision, grouped: bool, expected: &'static str },
         FormulaApply,
         FormulaCancel,
+        FormulaGrid { stale: bool },
         CalculationUnchanged,
         RecalculateAdjacentSum,
         StoredRefresh { supported: bool, stale: bool },
@@ -525,8 +526,91 @@ mod tests {
                     assert_eq!(revision(), before);
                     assert_eq!(std::fs::read(&input).unwrap(), original);
                 }
+                exercise_formula_grid(&window, scratch.path(), extension);
             }
         });
+    }
+
+    fn exercise_formula_grid(window: &Window, scratch: &std::path::Path, extension: &str) {
+        use super::super::window_tabs_test::edit_menu_enabled;
+        use jueony_editor_native::{CellTextRange, PageLength, ReplaceCellText, open};
+        use windows::Win32::UI::Input::KeyboardAndMouse::{SetActiveWindow, SetFocus, VK_UP};
+
+        let (hwnd, state) = (window.hwnd, &window.state);
+        let mut editor = open();
+        let blank = editor.create_document().unwrap();
+        let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        let inserted = editor.insert_table_with_width(blank, at, 4, 4, PageLength(41_500)).unwrap();
+        let table = inserted.table;
+        let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+        let inputs = [(0, 0, "2"), (0, 1, "3"), (1, 0, "5"), (1, 1, "7"), (3, 1, "이웃")];
+        let mut version = inserted.version;
+        for (row, column, replacement) in inputs {
+            version = editor.replace_cell_text(ReplaceCellText {
+                version, range: CellTextRange { paragraph: cell(row, column), bytes: 0..0 }, replacement,
+            }).unwrap().version;
+        }
+        let format = if extension == "hwp" { DocumentFormat::Hwp } else { DocumentFormat::Hwpx };
+        let bytes = editor.encode_document(version, format).unwrap();
+        let input = scratch.join(format!("grid-input.{extension}"));
+        std::fs::write(&input, &bytes).unwrap();
+        state.open_document_path(hwnd, input.clone());
+        let select = || {
+            unsafe { let _ = SetActiveWindow(hwnd); let _ = SetFocus(Some(hwnd)); }
+            window.draw_initial_frame().unwrap();
+            click_table_cell(window, 3, 3, false);
+            for key in [VK_F5, VK_LEFT, VK_UP] { shortcut(state, hwnd, key.0, false, false); }
+            let preview = state.preview.borrow();
+            assert!(preview.formula_fill_target().is_none(), "{extension}: Agent still requires a single axis");
+            assert!(preview.manual_formula_fill_target().is_some(), "{extension}: visible formula grid");
+        };
+        let command = |menu: MenuCommand| unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(menu as usize)), None) };
+        let revision = || state.preview.borrow().document_version().revision;
+        select();
+        assert!(edit_menu_enabled(hwnd, MenuCommand::FillTableFormulas));
+        let before = revision();
+        let old_page = state.preview.borrow().page().unwrap().clone();
+        for (cancel, stale) in [(true, false), (false, true), (false, false)] {
+            select();
+            DRIVER.replace(Some(Driver {
+                preview: &state.preview, mode: Mode::FormulaGrid { stale }, cancel, attempts: 0, observed: false,
+            }));
+            assert_ne!(unsafe { SetTimer(Some(hwnd), 222, 25, Some(drive)) }, 0);
+            command(MenuCommand::FillTableFormulas);
+            let _ = unsafe { KillTimer(Some(hwnd), 222) };
+            assert!(DRIVER.take().is_some_and(|driver| driver.observed), "{extension}: grid preview, cancel={cancel}, stale={stale}");
+            assert_eq!(revision(), before + u64::from(!cancel && !stale));
+        }
+        let edited_page = state.preview.borrow().page().unwrap().clone();
+        assert_eq!(edited_page.table_cells, old_page.table_cells);
+        command(MenuCommand::Undo);
+        assert_eq!(state.preview.borrow().page(), Some(&old_page));
+        let undone = revision();
+        command(MenuCommand::Undo);
+        assert_eq!(revision(), undone);
+        command(MenuCommand::Redo);
+        assert_eq!(state.preview.borrow().page(), Some(&edited_page));
+
+        let output = scratch.join(format!("grid-output.{extension}"));
+        state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+        let saved = editor.open_file(output).unwrap();
+        let page = editor.page_layout(saved, 0..1).unwrap().pages.remove(0);
+        for (row, column, formula, text) in [
+            (2, 2, "=A1+A1", "4.00"), (2, 3, "=B1+A1", "5.00"),
+            (3, 2, "=A2+A1", "7.00"), (3, 3, "=B2+A1", "9.00"),
+        ] {
+            assert_eq!(editor.stored_formula_parts(saved, cell(row, column)), Some((formula, "%.2f", text)),
+                "{extension}: stored formula in cell {row},{column}");
+            let bounds = page.table_cells.iter().find(|cell| (cell.table, cell.row, cell.column) == (table, row, column)).unwrap().bounds;
+            assert!(page.text.iter().any(|run| run.text == text && run.bounds.x >= bounds.x
+                && run.bounds.x < bounds.x + bounds.width && run.bounds.y >= bounds.y
+                && run.bounds.y < bounds.y + bounds.height), "{extension}: {text} inside cell {row},{column}");
+        }
+        for (row, column, text) in inputs {
+            assert_eq!(editor.cell_paragraph(saved, cell(row, column)), Ok(text));
+        }
+        assert_eq!(std::fs::read(input).unwrap(), bytes);
+        println!("{extension}: rectangular formula overflow, cancellation, stale selection, one Undo, and four saved owners/results");
     }
 
     fn exercise(extension: &str, mode: Mode) {
@@ -877,9 +961,11 @@ mod tests {
             press(IDCANCEL.0 as usize);
             return;
         }
-        let formula = matches!(mode, Some(Mode::FormulaApply | Mode::FormulaCancel));
+        let grid = matches!(mode, Some(Mode::FormulaGrid { .. }));
+        let formula = grid || matches!(mode, Some(Mode::FormulaApply | Mode::FormulaCancel));
         let (expression, expected) = match mode {
             Some(Mode::Format { expected, .. }) => (w!("=A1+1232.46"), expected),
+            _ if grid => (w!("=A1+$A$1"), "4셀  =A1+A1 → =B2+A1"),
             _ if formula => (w!("=A1+$A$1"), "=A2+A1"),
             _ => (w!("=SUM(A1,1)"), "3.00"),
         };
@@ -889,6 +975,11 @@ mod tests {
             true
         };
         let observed = (|| {
+            if grid {
+                if !set(w!("=D4")) { return false; }
+                press(dialog::PREVIEW.into());
+                if !label().is_some_and(|text| text == "수식 또는 표 범위 밖의 참조를 확인하세요.") { return false; }
+            }
             if let Some(Mode::Format { precision, grouped, .. }) = mode {
                 let selected = match precision {
                     TablePrecision::Integer => click(dialog::INTEGER),
@@ -939,9 +1030,11 @@ mod tests {
             let mut driver = driver.borrow_mut();
             let Some(driver) = driver.as_mut() else { return };
             driver.observed = observed;
-            if observed && matches!(driver.mode, Mode::Stale) {
-                if let Some(preview) = unsafe { driver.preview.as_ref() } {
-                    preview.borrow_mut().move_table_cell(false);
+            if observed && let Some(preview) = unsafe { driver.preview.as_ref() } {
+                match driver.mode {
+                    Mode::Stale => { preview.borrow_mut().move_table_cell(false); }
+                    Mode::FormulaGrid { stale: true } => { preview.borrow_mut().move_cell_view(1, 0); }
+                    _ => {}
                 }
             }
         });

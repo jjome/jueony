@@ -249,6 +249,8 @@ pub enum FlatTableComparison {
         cell_alignments: Vec<ComparedCellAlignment>,
         cell_vertical_alignments: Vec<ComparedCellVerticalAlignment>,
         page_break: Option<(TablePageBreak, TablePageBreak)>,
+        header_rows: Option<(u16, u16)>,
+        repeat_header: Option<(bool, bool)>,
         default_padding: Option<TableDefaultPaddingChange>,
         outer_margin: Option<TableOuterMarginChange>,
     },
@@ -972,17 +974,22 @@ fn compare_flat_table(
         }
     }
     let same_contents = changes.is_empty() && before.paragraphs == after.paragraphs;
-    let page_break = if same_contents
-        && let (Ok(left), Ok(right)) = (
-            before_editor.table_pagination(before.version, table),
-            after_editor.table_pagination(after.version, table),
-        )
-        && left.page_break != right.page_break
-    {
-        Some((left.page_break, right.page_break))
+    let pagination = if same_contents {
+        before_editor.table_pagination(before.version, table).ok()
+            .zip(after_editor.table_pagination(after.version, table).ok())
     } else {
         None
     };
+    let page_break = pagination.and_then(|(old, new)| {
+        (old.page_break != new.page_break).then_some((old.page_break, new.page_break))
+    });
+    let headings = pagination.filter(|_| flat);
+    let header_rows = headings.and_then(|(old, new)| {
+        (old.header_rows != new.header_rows).then_some((old.header_rows, new.header_rows))
+    });
+    let repeat_header = headings.and_then(|(old, new)| {
+        (old.repeat_header != new.repeat_header).then_some((old.repeat_header, new.repeat_header))
+    });
     let default_padding = if same_contents && flat
         && let (Ok(old), Ok(new)) = (
             before_editor.table_default_padding(before.version, table),
@@ -1004,7 +1011,8 @@ fn compare_flat_table(
         None
     };
     Ok(Matched {
-        table, changes, row_heights, column_widths, cell_alignments, cell_vertical_alignments, page_break, default_padding, outer_margin,
+        table, changes, row_heights, column_widths, cell_alignments, cell_vertical_alignments,
+        page_break, header_rows, repeat_header, default_padding, outer_margin,
     })
 }
 

@@ -53,10 +53,14 @@ fn same_merged_shape_reports_only_the_cell_start_in_both_saved_formats() {
         let current_snapshot = editor.encode_document(current, format).unwrap();
         let saved_snapshot = editor.encode_document(saved, format).unwrap();
         let comparison = compare_documents_with_flat_table(&editor, current, &editor, saved).unwrap();
-        let Some(FlatTableComparison::Matched { table, changes, row_heights, column_widths, cell_alignments, cell_vertical_alignments, page_break, default_padding, outer_margin }) = comparison.flat_table()
+        let Some(FlatTableComparison::Matched {
+            table, changes, row_heights, column_widths, cell_alignments, cell_vertical_alignments,
+            page_break, header_rows, repeat_header, default_padding, outer_margin,
+        }) = comparison.flat_table()
             else { panic!("{extension}: merged table") };
         assert!(row_heights.is_empty() && column_widths.is_empty() && cell_alignments.is_empty() && cell_vertical_alignments.is_empty());
-        assert!(page_break.is_none() && default_padding.is_none() && outer_margin.is_none());
+        assert!(page_break.is_none() && header_rows.is_none() && repeat_header.is_none()
+            && default_padding.is_none() && outer_margin.is_none());
         assert_eq!(*table, primary.table);
         assert_eq!(changes.len(), 1, "{extension}: one logical cell");
         assert_eq!(changes[0].address, primary);

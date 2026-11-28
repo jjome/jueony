@@ -6,8 +6,13 @@ pub(crate) struct FormulaFillTarget(pub(super) TableFillSelection);
 
 impl FormulaFillTarget {
     pub(super) fn request(self, template: &str) -> TableFormulaFill<'_> {
+        let (first, through) = if self.0.is_grid() {
+            (self.0.top_left(), self.0.bottom_right())
+        } else {
+            (self.0.first, self.0.through)
+        };
         TableFormulaFill {
-            first: self.0.first, through: self.0.through, template,
+            first, through, template,
             precision: TablePrecision::TwoDecimals, group_thousands: false,
         }
     }
@@ -18,8 +23,12 @@ impl Preview {
         self.table_fill_selection(1).map(FormulaFillTarget)
     }
 
+    pub(crate) fn manual_formula_fill_target(&self) -> Option<FormulaFillTarget> {
+        self.table_fill_grid_selection().map(FormulaFillTarget).or_else(|| self.formula_fill_target())
+    }
+
     pub(crate) fn preview_formula_fill(&self, target: FormulaFillTarget, template: &str) -> Result<String, DocumentError> {
-        if self.formula_fill_target() != Some(target) {
+        if self.manual_formula_fill_target() != Some(target) {
             return Err(DocumentError::StaleVersion);
         }
         let formulas = self.editor.preview_table_formulas(target.0.version, target.request(template))?;

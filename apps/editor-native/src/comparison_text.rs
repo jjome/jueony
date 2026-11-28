@@ -303,9 +303,20 @@ pub(crate) fn table_page_break_label(policy: jueony_editor_native::TablePageBrea
     }
 }
 
+pub(crate) fn table_heading_changes(
+    header_rows: Option<(u16, u16)>, repeat_header: Option<(bool, bool)>,
+) -> impl Iterator<Item = (&'static str, String, String)> {
+    let repeat_label = |enabled| if enabled { "켜기" } else { "끄기" };
+    header_rows.into_iter().map(|(old, new)| ("표 제목 행 수 변경", format!("{old}행"), format!("{new}행")))
+        .chain(repeat_header.into_iter().map(move |(old, new)| {
+            ("표 제목 반복 변경", repeat_label(old).to_owned(), repeat_label(new).to_owned())
+        }))
+}
+
 fn append_flat_table(before: &mut String, after: &mut String, comparison: &FlatTableComparison) {
     let FlatTableComparison::Matched {
-        table, changes, row_heights, column_widths, cell_alignments, cell_vertical_alignments, page_break, default_padding, outer_margin,
+        table, changes, row_heights, column_widths, cell_alignments, cell_vertical_alignments,
+        page_break, header_rows, repeat_header, default_padding, outer_margin,
     } = comparison else {
         let notice = match comparison {
             FlatTableComparison::TextBudgetExceeded(side) => format!("\n\n표 셀 비교 생략 · {side}의 본문과 표 셀 텍스트 합계가 512 KiB 한도를 넘었습니다."),
@@ -383,6 +394,10 @@ fn append_flat_table(before: &mut String, after: &mut String, comparison: &FlatT
         page_break.iter().map(|&(old, new)| {
             (format!("{}\n", table_page_break_label(old)), format!("{}\n", table_page_break_label(new)))
         }));
+    for (label, old, new) in table_heading_changes(*header_rows, *repeat_header) {
+        append_format_rows(before, after, &format!("\n\n{label}\n"), &format!("\n{label}은 표시 한도를 넘었습니다."),
+            std::iter::once((format!("{old}\n"), format!("{new}\n"))));
+    }
     for (label, change) in [
         ("표 기본 안 여백 변경", default_padding.map(|change| (change.before, change.after))),
         ("표 바깥 여백 변경", outer_margin.map(|change| (change.before, change.after))),

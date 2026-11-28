@@ -19,6 +19,8 @@ unsafe extern "system" fn drive_release_request(owner: HWND, _: u32, timer: usiz
             143 => w!("1:기존"),
             144 => w!("1:다가"),
             145 => w!("1:다가😀"),
+            146 => w!("1:겨"),
+            147 => w!("1:겨😀"),
             _ => w!("2:둘"),
         }))
     } else if unsafe { GetDlgItem(Some(dialog), 102) }.is_ok() {
@@ -48,7 +50,7 @@ fn native_openai_replace_primary_between_fields() {
     run_replace_primary_wire::<true>();
 }
 
-fn run_replace_primary_wire<const ONLY_BETWEEN: bool>() {
+fn run_replace_primary_wire<const ONLY_TWO_FIELDS: bool>() {
     on_test_desktop("OpenAiReplacePrimaryRelease", |_| {
         use super::super::super::super::window_institution_policy_test::set_institutional_policy_fixture;
         use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceChange, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
@@ -91,7 +93,18 @@ fn run_replace_primary_wire<const ONLY_BETWEEN: bool>() {
         let field_owner = source.page_layout(fields, 0..1).unwrap().pages[0].merged_cells[0].table;
         let field_owner = CellParagraph { table: field_owner, ..primary };
         let same = source.open_document(include_bytes!("../tests/fixtures/n004-between-fields-same.hwpx")).unwrap();
-        let different = source.open_document(include_bytes!("../tests/fixtures/n004-between-fields-different.hwpx")).unwrap();
+        let different_bytes = include_bytes!("../tests/fixtures/n004-between-fields-different.hwpx");
+        let different = source.open_document(different_bytes).unwrap();
+        let front_fields = if ONLY_TWO_FIELDS {
+            let bytes = crate::window::window_table_cell_size::tests::rewrite_table_fixture(different_bytes, |xml| {
+                const MARKER: &str = "<hp:t>가😀</hp:t>";
+                assert_eq!(xml.matches(MARKER).count(), 1);
+                xml.replace(MARKER, "<hp:t>겨😀</hp:t>")
+            });
+            source.open_document(&bytes).unwrap()
+        } else {
+            different
+        };
         for (format, ext, sibling, merged, primary) in [
             (DocumentFormat::Hwp, "hwp", "plain", merged, primary),
             (DocumentFormat::Hwpx, "hwpx", "plain", merged, primary),
@@ -107,25 +120,31 @@ fn run_replace_primary_wire<const ONLY_BETWEEN: bool>() {
             (DocumentFormat::Hwpx, "hwpx", "between-same", same, field_owner),
             (DocumentFormat::Hwp, "hwp", "between-different", different, field_owner),
             (DocumentFormat::Hwpx, "hwpx", "between-different", different, field_owner),
+            (DocumentFormat::Hwp, "hwp", "before-fields", front_fields, field_owner),
+            (DocumentFormat::Hwpx, "hwpx", "before-fields", front_fields, field_owner),
         ] {
             let between = sibling.starts_with("between-");
-            if between != ONLY_BETWEEN {
+            let front = sibling == "before-fields";
+            let two_fields = between || front;
+            if two_fields != ONLY_TWO_FIELDS {
                 continue;
             }
-            let field_tail = sibling == "tail" || between;
+            let field_tail = sibling == "tail" || two_fields;
             let protected_sibling = sibling != "plain";
-            let original_text = if between { "다가" } else if field_tail { "다" }
+            let original_text = if between { "다가" } else if front { "겨" } else if field_tail { "다" }
                 else if protected_sibling { "상단" } else { "둘째" };
+            let protected_prefix = if front { "" } else { "가😀기존나" };
             let protected_suffix = match sibling {
                 "between-same" => "😀기존나다",
                 "between-different" => "😀가상나다",
+                "before-fields" => "😀기존나다가😀가상나다",
                 _ => "",
             };
             let original = source.encode_document(merged, format).unwrap();
             let readback = source.open_document(&original).unwrap();
             let original_layout = source.page_layout(readback, 0..1).unwrap();
             let target = CellParagraph { paragraph: 1, ..primary };
-            let original_shapes = if between { None } else {
+            let original_shapes = if two_fields { None } else {
                 Some(source.merged_primary_paragraph_shape_ids(readback, target).unwrap())
             };
             let blank = source.open_document(&original).unwrap();
@@ -136,6 +155,8 @@ fn run_replace_primary_wire<const ONLY_BETWEEN: bool>() {
             let scenarios: &[&str] = if between {
                 &["field-range", "right-boundary", "address", "slot", "length", "utf16", "decline",
                     "stale-selection", "late-tsf", "late-lock", "stale-source", "apply"]
+            } else if front {
+                &["field-range", "right-boundary", "address", "length", "utf16", "decline", "stale-source", "apply"]
             } else if field_tail {
                 &["field-range", "address", "slot", "length", "utf16", "decline", "late-tab", "late-tsf",
                     "late-lock", "stale-source", "apply"]
@@ -162,8 +183,9 @@ fn run_replace_primary_wire<const ONLY_BETWEEN: bool>() {
                     assert!(state.preview.borrow().capture_agent_replace_primary(0, 0.."가😀".len()).is_err());
                 }
                 let before = state.preview.borrow().document_version();
-                let timer_id = if scenario == "field-range" { 143 } else if scenario == "right-boundary" { 145 }
-                    else if between { 144 } else if field_tail { 142 }
+                let timer_id = if scenario == "field-range" { 143 }
+                    else if scenario == "right-boundary" { if front { 147 } else { 145 } }
+                    else if front { 146 } else if between { 144 } else if field_tail { 142 }
                     else if protected_sibling { 141 } else if reentry || scenario == "blank-nonempty" { 140 } else { 138 };
                 let timer = unsafe { SetTimer(Some(owner), timer_id, 25, Some(drive_release_request)) };
                 assert_ne!(timer, 0);
@@ -223,7 +245,7 @@ fn run_replace_primary_wire<const ONLY_BETWEEN: bool>() {
                 }
                 if sibling == "field" || field_tail {
                     let wire = payload.to_string();
-                    for private in ["신청자", "기존", "합성둘째", "가상", "가😀", "상단", "Clickhere", "field_id"] {
+                    for private in ["신청자", "기존", "합성둘째", "가상", "가😀", "겨😀", "상단", "Clickhere", "field_id"] {
                         assert!(!wire.contains(private));
                     }
                 }
@@ -254,7 +276,7 @@ fn run_replace_primary_wire<const ONLY_BETWEEN: bool>() {
                 let [_, old, new] = OBSERVED.take().unwrap();
                 let end = if reentry { 0 } else { 6 };
                 let location = if field_tail {
-                    let start = "가😀기존나".len();
+                    let start = protected_prefix.len();
                     format!("1쪽 · 1행 1열 · 병합 주 셀 1번째 문단 · UTF-8 {start}–{}", start + original_text.len())
                 } else {
                     format!("1쪽 · 1행 1열 · 병합 주 셀 2번째 문단 · UTF-8 0–{end}")
@@ -332,14 +354,14 @@ fn run_replace_primary_wire<const ONLY_BETWEEN: bool>() {
                         let mut layout = reopened.page_layout(version, 0..1).unwrap();
                         let mut baseline = original_layout.clone();
                         let original_runs = &mut baseline.pages[0].text;
-                        let original_run_text = if field_tail { format!("가😀기존나{original_text}{protected_suffix}") }
+                        let original_run_text = if field_tail { format!("{protected_prefix}{original_text}{protected_suffix}") }
                             else { original_text.to_owned() };
                         let run_index = original_runs.iter().position(|run| run.text == original_run_text).unwrap();
                         if expected.is_empty() {
                             original_runs.remove(run_index);
                         } else {
                             let original_run = &original_runs[run_index];
-                            let edited_text = if field_tail { format!("가😀기존나{expected}{protected_suffix}") } else { expected.to_owned() };
+                            let edited_text = if field_tail { format!("{protected_prefix}{expected}{protected_suffix}") } else { expected.to_owned() };
                             let edited = layout.pages[0].text.iter_mut().find(|run| run.text == edited_text).unwrap();
                             edited.text.clone_from(&original_run.text);
                             edited.bounds.width = original_run.bounds.width;
@@ -349,7 +371,7 @@ fn run_replace_primary_wire<const ONLY_BETWEEN: bool>() {
                     let undone = state.preview.borrow().page_with_version().unwrap().0;
                     menu(owner, MenuCommand::Undo);
                     assert!(state.preview.borrow().is_current_version(undone));
-                    if between {
+                    if two_fields {
                         menu(owner, MenuCommand::Redo);
                         let output = scratch.path().join(format!("{sibling}-redo.{ext}"));
                         state.preview.borrow_mut().save_new_file(output.clone()).unwrap();

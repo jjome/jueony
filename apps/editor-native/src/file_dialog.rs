@@ -46,7 +46,7 @@ impl fmt::Display for FileDialogError {
             Self::UnsupportedFormat => output.write_str("확장자가 .hwp 또는 .hwpx인 파일을 선택하세요."),
             Self::UnsupportedPdfFormat => output.write_str("확장자가 .pdf인 새 파일 이름을 선택하세요."),
             Self::UnsupportedDocxFormat => output.write_str("확장자가 .docx인 Word 문서를 선택하세요."),
-            Self::UnsupportedZipFormat => output.write_str("확장자가 .zip인 새 검토 묶음 파일 이름을 선택하세요."),
+            Self::UnsupportedZipFormat => output.write_str("ZIP 형식의 검토 묶음 파일을 선택하세요."),
             Self::AlreadyExists => output.write_str("같은 이름의 파일이 있습니다. 새 파일 이름을 선택하세요."),
             Self::WorkspaceSaveFolderUnavailable => output.write_str("업무 작업 폴더를 확인할 수 없습니다."),
             Self::InvalidWorkspaceSaveDestination => output.write_str("업무 작업 폴더 안의 접근 가능한 실제 폴더에 저장하세요."),
@@ -375,6 +375,24 @@ pub(crate) fn save_new_review_bundle(owner: HWND) -> Result<Option<PathBuf>, Fil
         return modal_test::drive_filesystem_picker(&dialog, owner, &path, cancel).map(validate).transpose();
     }
     selected_filesystem_path(&dialog, owner)?.map(validate).transpose()
+}
+
+pub(crate) fn open_business_review_bundle(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    let _apartment = DialogApartment::enter()?;
+    let dialog = configured_input_dialog("문서 검토 묶음 열기", &[COMDLG_FILTERSPEC {
+        pszName: w!("검토 묶음 (*.zip)"), pszSpec: w!("*.zip"),
+    }])?;
+    let select = || selected_filesystem_path(&dialog, owner);
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    let select = || match modal_test::REVIEW_ARCHIVE_REQUEST.take() {
+        Some(path) => Ok(modal_test::drive_filesystem_picker(&dialog, owner, &path, false)),
+        None => select(),
+    };
+    let path = select()?;
+    if path.as_ref().is_some_and(|path| !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))) {
+        return Err(FileDialogError::UnsupportedZipFormat);
+    }
+    Ok(path)
 }
 
 fn configured_output_dialog(

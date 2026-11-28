@@ -490,6 +490,15 @@ impl Preview {
         Ok(preview)
     }
 
+    pub(crate) fn new_reviewed_document_copy(bytes: &[u8], format: DocumentFormat) -> Result<Self, DocumentError> {
+        let mut preview = Self::new_with_defaults(Default::default())?;
+        let version = preview.editor.open_document(bytes)?;
+        preview.activate_document(version)?;
+        preview.saved_version = None;
+        preview.recovered_format = Some(format);
+        Ok(preview)
+    }
+
     pub(crate) fn page_with_version(&self) -> Option<(DocumentVersion, &DocumentPage)> {
         self.page().map(|page| (self.version, page))
     }

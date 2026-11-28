@@ -537,6 +537,16 @@ pub(crate) fn confirm_business_review_bundle(
     confirm_text_change(owner, "문서 검토 묶음 확인", &files, &details, &POSITION_AND_ROW_BREAK_CONTROLS)
 }
 
+pub(crate) fn confirm_open_business_review_bundle(
+    owner: HWND, bundle: &jueony_editor_native::business_review_bundle::VerifiedBusinessReviewBundle,
+) -> Result<bool, ModelDialogError> {
+    let display = |name: &str| name.replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029");
+    let mut files = vec![format!("본문: {}", display(bundle.document_name()))];
+    files.extend(bundle.attachment_names().map(|name| format!("붙임: {}", display(name))));
+    let details = format!("파일 목록과 SHA-256 확인 완료\n검토 메모: {}\n본문을 제목 없는 새 탭에 열까요?", bundle.memo());
+    confirm_text_change(owner, "검토 묶음 본문 열기 확인", &files.join("\n"), &details, &POSITION_AND_ROW_BREAK_CONTROLS)
+}
+
 pub(crate) fn confirm_rectangle_macro(
     owner: HWND, before: &str, after: &str, both: bool,
 ) -> Result<bool, ModelDialogError> {

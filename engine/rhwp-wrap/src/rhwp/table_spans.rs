@@ -155,7 +155,7 @@ impl EngineDocument {
     ) -> Result<&str, EditDocumentError> {
         let (_, _, source, _) = self.merged_primary_source_for(target, true)?;
         let bounds = field_edit_bounds(target, source).ok_or(EditDocumentError::UnsupportedContent)?;
-        if range.is_empty() || range.start < bounds.start || range.end > bounds.end {
+        if range.is_empty() || !bounds.iter().any(|bound| range.start >= bound.start && range.end <= bound.end) {
             return Err(EditDocumentError::InvalidRange);
         }
         source.text.get(range).filter(|text| valid_merged_paragraph_text(text) && !text.contains('\u{fffc}'))
@@ -390,11 +390,11 @@ fn field_sibling(target: CellParagraph, paragraph: &Paragraph) -> Option<crate::
         .then_some(field)
 }
 
-fn field_edit_bounds(target: CellParagraph, paragraph: &Paragraph) -> Option<std::ops::Range<usize>> {
+fn field_edit_bounds(target: CellParagraph, paragraph: &Paragraph) -> Option<[std::ops::Range<usize>; 2]> {
     let text = paragraph.text.as_str();
     if let Some(field) = field_sibling(target, paragraph) {
         let boundary = text[field.bytes.end..].chars().next()?;
-        return Some(field.bytes.end + boundary.len_utf8()..text.len());
+        return Some([field.bytes.end + boundary.len_utf8()..text.len(), 0..0]);
     }
     use ::rhwp::model::control::{Control, FieldType};
     let [Control::Field(first), Control::Field(second)] = paragraph.controls.as_slice() else { return None; };
@@ -418,7 +418,9 @@ fn field_edit_bounds(target: CellParagraph, paragraph: &Paragraph) -> Option<std
     let gap = &text[left.end..right.start];
     let begin = left.end + gap.chars().next()?.len_utf8();
     let end = right.start - gap.chars().next_back()?.len_utf8();
-    (begin < end).then_some(begin..end)
+    let between = (begin < end).then_some(begin..end)?;
+    let prefix_end = text[..left.start].char_indices().next_back().map_or(0, |(index, _)| index);
+    Some([between, 0..prefix_end])
 }
 
 #[derive(PartialEq)]

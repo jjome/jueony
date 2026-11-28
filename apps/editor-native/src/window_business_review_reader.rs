@@ -25,7 +25,7 @@ impl WindowState {
         }
     }
 
-    pub(super) fn open_business_review_bundle(&self, hwnd: HWND) {
+    pub(super) fn open_business_review_bundle(&self, hwnd: HWND, attachment: bool) {
         let result = (|| -> std::result::Result<bool, String> {
             let context = || (
                 self.manual_model_tab_epoch.get(),
@@ -49,14 +49,26 @@ impl WindowState {
                 else { return Ok(false) };
             check_context()?;
             let verified = VerifiedBusinessReviewBundle::open(path).map_err(|error| error.to_string())?;
-            if !crate::model_dialog::confirm_open_business_review_bundle(hwnd, &verified).map_err(|error| error.to_string())? {
-                return Ok(false);
+            let open = |bytes: &[u8], format| self.open_reviewed_document_copy(hwnd, bytes, format);
+            if attachment {
+                let available: Vec<_> = verified.attachment_documents().collect();
+                if available.is_empty() {
+                    return Err("검토 묶음에 열 수 있는 HWP·HWPX 붙임이 없습니다.".into());
+                }
+                let Some(selected) = crate::model_dialog::choose_review_bundle_attachment(hwnd, &verified, &available)
+                    .map_err(|error| error.to_string())? else { return Ok(false) };
+                check_context()?;
+                verified.open_attachment(selected, open).map_err(|error| error.to_string())
+            } else {
+                if !crate::model_dialog::confirm_open_business_review_bundle(hwnd, &verified).map_err(|error| error.to_string())? {
+                    return Ok(false);
+                }
+                check_context()?;
+                verified.open_body(open).map_err(|error| error.to_string())
             }
-            check_context()?;
-            verified.open_body(|body, format| self.open_reviewed_document_copy(hwnd, body, format))
-                .map_err(|error| error.to_string())
         })();
         match result {
+            Ok(true) if attachment => self.set_notice(hwnd, "검증한 붙임을 제목 없는 새 탭에 열었습니다."),
             Ok(true) => self.set_notice(hwnd, "검증한 본문을 제목 없는 새 탭에 열었습니다."),
             Ok(false) => {}
             Err(message) => self.set_notice(hwnd, message),

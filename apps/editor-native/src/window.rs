@@ -266,6 +266,7 @@ enum FileCommand {
     SavePasswordCopy,
     ExportReviewBundle,
     OpenReviewBundle,
+    OpenReviewBundleAttachment,
     ArchiveReviewBundle,
     PageSetup,
     AllSectionsPageSetup,
@@ -690,7 +691,7 @@ fn independent_section_selection_menu(command: MenuCommand) -> bool {
     use MenuCommand::*;
     matches!(command,
         New | Open | NewTab | OpenInNewTab | CloseTab | Close | Save | SaveAs | SavePasswordCopy
-        | ExportPdf | ExportReviewBundle | OpenReviewBundle | ArchiveReviewBundle | Print | PrintOrdered | PrintTwoUp | PrintFourUp | PrintPreview
+        | ExportPdf | ExportReviewBundle | OpenReviewBundle | OpenReviewBundleAttachment | ArchiveReviewBundle | Print | PrintOrdered | PrintTwoUp | PrintFourUp | PrintPreview
         | Find | PreviousPage | NextPage | FitPage | FitWidth | ActualSize | SetZoomPercent
         | SaveStartupView | ExportStartupView | ImportStartupView | DocumentFocusView | AutoRecoverySettings | NewDocumentPaperDefaults
         | ExportNewDocumentDefaults | ImportNewDocumentDefaults
@@ -999,7 +1000,8 @@ unsafe extern "system" fn window_proc(
             state.layout_chat_pane(hwnd);
         }
         WM_MOUSEWHEEL => state.wheel(hwnd, wparam),
-        WM_CONTEXTMENU if state.equation_context_menu(hwnd, wparam, lparam) => (),
+        WM_CONTEXTMENU if state.equation_context_menu(hwnd, wparam, lparam)
+            || state.table_cell_size_context_menu(hwnd, wparam, lparam) => (),
         WM_KEYDOWN if state.rectangle_caret_key(hwnd, wparam, lparam) => (),
         WM_CHAR if state.rectangle_caret.get().is_some() => state.rectangle_caret_character(hwnd, wparam, lparam),
         windows::Win32::UI::WindowsAndMessaging::WM_SYSKEYDOWN if state.rectangle_caret.get().is_some() =>
@@ -1126,6 +1128,7 @@ impl WindowState {
             MenuCommand::SavePasswordCopy => self.run_file_command(hwnd, FileCommand::SavePasswordCopy),
             MenuCommand::ExportReviewBundle => self.run_file_command(hwnd, FileCommand::ExportReviewBundle),
             MenuCommand::OpenReviewBundle => self.run_file_command(hwnd, FileCommand::OpenReviewBundle),
+            MenuCommand::OpenReviewBundleAttachment => self.run_file_command(hwnd, FileCommand::OpenReviewBundleAttachment),
             MenuCommand::ArchiveReviewBundle => self.run_file_command(hwnd, FileCommand::ArchiveReviewBundle),
             MenuCommand::ImportDocxCopy => self.run_file_command(hwnd, FileCommand::ImportDocxCopy),
             MenuCommand::ImportPdfCopy => self.run_file_command(hwnd, FileCommand::ImportPdfCopy),
@@ -5724,7 +5727,8 @@ impl WindowState {
             FileCommand::SaveNew => { self.save_file(hwnd, true); }
             FileCommand::SavePasswordCopy => self.save_password_copy(hwnd),
             FileCommand::ExportReviewBundle => self.export_business_review_bundle(hwnd),
-            FileCommand::OpenReviewBundle => self.open_business_review_bundle(hwnd),
+            FileCommand::OpenReviewBundle => self.open_business_review_bundle(hwnd, false),
+            FileCommand::OpenReviewBundleAttachment => self.open_business_review_bundle(hwnd, true),
             FileCommand::ArchiveReviewBundle => self.archive_business_review_bundle(hwnd),
             FileCommand::ImportDocxCopy => self.import_docx_copy(hwnd),
             FileCommand::ImportPdfCopy => self.import_pdf_copy(hwnd),

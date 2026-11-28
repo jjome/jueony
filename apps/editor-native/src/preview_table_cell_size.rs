@@ -931,6 +931,31 @@ impl Preview {
         Some((target, size))
     }
 
+    pub(crate) fn table_cell_size_context_target(&self, x: f64, y: f64) -> Option<(TableCellTarget, (PageLength, PageLength))> {
+        if self.has_read_only_body_span() || self.has_read_only_direct_objects() {
+            return None;
+        }
+        let (target, size) = self.table_cell_size_target()?;
+        let page = self.page()?;
+        let hits = |bounds: jueony_editor_native::PageRect| {
+            x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height
+        };
+        let mut regions = page.table_cells.iter().filter(|region| hits(region.bounds));
+        let region = regions.next()?;
+        let owner = (target.cell.table, target.cell.row, target.cell.column);
+        if (region.table, region.row, region.column) != owner || regions.next().is_some()
+            || page.merged_cell_at(x, y).is_some()
+            || page.equation_at(x, y).is_some()
+            || page.pictures.iter().any(|picture| hits(picture.bounds))
+            || page.text_boxes.iter().any(|text_box| hits(text_box.bounds))
+            || page.basic_rectangle.is_some_and(|rectangle| rectangle.hits(x, y))
+            || self.nested_cell_hit(x, y).is_some_and(|(path, ..)| !path.owners().is_empty())
+        {
+            return None;
+        }
+        Some((target, size))
+    }
+
     pub(crate) fn table_outer_margin_target(&self) -> Option<(TableCellTarget, [i16; 4])> {
         let target = self.single_table_cell_target()?;
         let margin = self.editor.table_outer_margin(self.version, target.cell.table).ok()?;

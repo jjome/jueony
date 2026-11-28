@@ -24,6 +24,7 @@ thread_local! {
     static DRAFT_VALUES: RefCell<Option<Vec<u16>>> = const { RefCell::new(None) };
     static FORM_STORY_KIND: Cell<Option<&'static str>> = const { Cell::new(None) };
     static REGISTERED_FORM_OPERATION: Cell<Option<&'static str>> = const { Cell::new(None) };
+    pub(super) static REVIEW_ATTACHMENT_CHOICE: Cell<Option<usize>> = const { Cell::new(None) };
     static REPLACE_EXCHANGE: RefCell<Option<(PathBuf, Vec<u8>)>> = const { RefCell::new(None) };
     static CHANGE_TWO_LINE_RECORD: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
     static REPLACE_TWO_LINE_SOURCE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
@@ -109,6 +110,10 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                     }
                 });
             } else if GetDlgItem(Some(popup), 108).is_ok() {
+                if let Some(row) = REVIEW_ATTACHMENT_CHOICE.take() {
+                    let selected = SendDlgItemMessageW(popup, 110, LB_SETCURSEL, WPARAM(row), LPARAM(0));
+                    assert_eq!(selected.0, row as isize);
+                }
                 if let Some(inject) = BEFORE_SECTION_RECORD_APPROVAL.take() { inject(); }
                 let read = |id| {
                     let mut text = [0; 1024];

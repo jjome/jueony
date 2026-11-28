@@ -8,9 +8,9 @@ use windows::Win32::{
     },
 };
 
-struct EquationPopup(HMENU);
+struct CanvasPopup(HMENU);
 
-impl Drop for EquationPopup {
+impl Drop for CanvasPopup {
     fn drop(&mut self) {
         let _ = unsafe { DestroyMenu(self.0) };
     }
@@ -18,13 +18,7 @@ impl Drop for EquationPopup {
 
 impl WindowState {
     pub(super) fn equation_context_menu(&self, hwnd: HWND, input: WPARAM, position: LPARAM) -> bool {
-        if input.0 != hwnd.0 as usize || position.0 == -1 || self.file_prompt.get()
-            || !self.equation_context_ready(hwnd)
-        {
-            return false;
-        }
-        let anchor = ClientPoint::from_mouse_parameter(position.0);
-        let screen = POINT { x: anchor.x, y: anchor.y };
+        let Some(screen) = self.canvas_context_anchor(hwnd, input, position) else { return false };
         let tab = self.active_document_tab();
         let capture = self.preview.try_borrow().ok().and_then(|preview| {
             let (page, equation) = self.visible_context_equation(hwnd, screen, &preview)?;
@@ -33,9 +27,9 @@ impl WindowState {
         let Some((page, equation, selection)) = capture else { return false };
 
         self.file_prompt.set(true);
-        match choose_equation_inspector(hwnd, screen) {
+        match choose_canvas_context_action(hwnd, screen, MenuCommand::InspectEquation, w!("선택 수식 정보")) {
             Ok(true) => {
-                let current = self.equation_context_ready(hwnd) && self.active_document_tab() == tab
+                let current = self.canvas_context_ready(hwnd) && self.active_document_tab() == tab
                     && self.preview.try_borrow().is_ok_and(|preview| {
                         preview.matches_body_formatting_target(&selection)
                             && self.visible_context_equation(hwnd, screen, &preview) == Some((page, &equation))
@@ -53,27 +47,41 @@ impl WindowState {
         true
     }
 
-    fn equation_context_ready(&self, hwnd: HWND) -> bool {
+    pub(super) fn canvas_context_ready(&self, hwnd: HWND) -> bool {
         (unsafe { GetFocus() }) == hwnd
             && !self.tsf_is_composing() && self.text_drag.get().is_none()
             && self.rectangle_caret.get().is_none()
             && self.group_text_highlight.try_borrow().is_ok_and(|highlight| highlight.is_none())
     }
 
-    fn visible_context_equation<'a>(
-        &self, hwnd: HWND, mut screen: POINT, preview: &'a Preview,
-    ) -> Option<(u32, &'a PageEquation)> {
-        if preview.cell_has_focus() || preview.cell_view_active() || preview.block_selection_active()
-            || preview.has_body_span() || preview.has_read_only_direct_objects() || preview.has_rectangle_focus()
-            || !unsafe { ScreenToClient(hwnd, &mut screen) }.as_bool()
+    pub(super) fn canvas_context_anchor(&self, hwnd: HWND, input: WPARAM, position: LPARAM) -> Option<POINT> {
+        if input.0 != hwnd.0 as usize || position.0 == -1 || self.file_prompt.get()
+            || !self.canvas_context_ready(hwnd)
         {
+            return None;
+        }
+        let anchor = ClientPoint::from_mouse_parameter(position.0);
+        Some(POINT { x: anchor.x, y: anchor.y })
+    }
+
+    pub(super) fn canvas_context_page_point(&self, hwnd: HWND, mut screen: POINT, preview: &Preview) -> Option<(f64, f64)> {
+        if !unsafe { ScreenToClient(hwnd, &mut screen) }.as_bool() {
             return None;
         }
         let size = self.document_client_size(hwnd)?;
         let point = ClientPoint { x: screen.x.checked_sub(self.document_client_left(hwnd))?, y: screen.y };
-        let (x, y) = point.on_page_below(
-            (size.width, size.height), dpi(hwnd), self.view.get(), preview.sheet(), self.tab_height.get(),
-        )?;
+        point.on_page_below((size.width, size.height), dpi(hwnd), self.view.get(), preview.sheet(), self.tab_height.get())
+    }
+
+    fn visible_context_equation<'a>(
+        &self, hwnd: HWND, screen: POINT, preview: &'a Preview,
+    ) -> Option<(u32, &'a PageEquation)> {
+        if preview.cell_has_focus() || preview.cell_view_active() || preview.block_selection_active()
+            || preview.has_body_span() || preview.has_read_only_direct_objects() || preview.has_rectangle_focus()
+        {
+            return None;
+        }
+        let (x, y) = self.canvas_context_page_point(hwnd, screen, preview)?;
         let (_, page) = preview.page_with_version()?;
         let hits = |bounds: PageRect| {
             x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height
@@ -103,10 +111,10 @@ impl WindowState {
     }
 }
 
-fn choose_equation_inspector(owner: HWND, point: POINT) -> Result<bool> {
-    let popup = EquationPopup(unsafe { CreatePopupMenu()? });
-    let command = MenuCommand::InspectEquation as usize;
-    unsafe { AppendMenuW(popup.0, MF_STRING, command, w!("선택 수식 정보"))? };
+pub(super) fn choose_canvas_context_action(owner: HWND, point: POINT, command: MenuCommand, label: PCWSTR) -> Result<bool> {
+    let popup = CanvasPopup(unsafe { CreatePopupMenu()? });
+    let command = command as usize;
+    unsafe { AppendMenuW(popup.0, MF_STRING, command, label)? };
     let selected = unsafe {
         TrackPopupMenu(popup.0, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | TPM_WORKAREA,
             point.x, point.y, None, owner, None)

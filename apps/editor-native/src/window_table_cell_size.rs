@@ -1,5 +1,7 @@
 use super::*;
+use crate::document_tabs::DocumentTabId;
 use crate::page_setup_dialog::{format_mm, parse_mm};
+use crate::preview::table_cell_size::TableCellTarget;
 use jueony_editor_native::PageLength;
 
 const TITLE: &str = "표·셀 크기";
@@ -7,6 +9,12 @@ const MERGED_NUMBER: &str = "병합 셀 문단 선택";
 const MERGED_REPLACE: &str = "병합 셀 문단 교체";
 const MERGED_STALE: &str = "병합 셀 문단을 선택했을 때의 대상이 변경되었습니다.";
 const MANUAL_SUBDIVISION_CHOICES: &str = "행×열을 입력하세요. 각 축은 1~8이며, 1x1은 제외합니다.";
+
+struct TableCellSizeContext {
+    tab: Option<DocumentTabId>,
+    point: POINT,
+    target: TableCellTarget,
+}
 
 pub(super) fn parse_manual_subdivision(choice: &str) -> Option<(u16, u16)> {
     let [rows @ b'1'..=b'9', b'x', columns @ b'1'..=b'9'] = choice.trim().as_bytes() else {
@@ -257,14 +265,61 @@ impl WindowState {
     }
 
     pub(super) fn run_table_cell_size(&self, hwnd: HWND) {
+        self.run_table_cell_size_for(hwnd, None);
+    }
+
+    pub(super) fn table_cell_size_context_menu(&self, hwnd: HWND, input: WPARAM, position: LPARAM) -> bool {
+        let Some(point) = self.canvas_context_anchor(hwnd, input, position) else { return false };
+        let Some((target, _)) = self.capture_table_cell_size_context(hwnd, point, None) else { return false };
+        let context = TableCellSizeContext { tab: self.active_document_tab(), point, target };
+        self.file_prompt.set(true);
+        let selected = super::window_equation_context::choose_canvas_context_action(
+            hwnd, point, MenuCommand::TableCellSize, w!("표·셀 크기…"),
+        );
+        self.end_file_prompt(hwnd);
+        match selected {
+            Ok(true) => self.run_table_cell_size_for(hwnd, Some(context)),
+            Ok(false) => {}
+            Err(_) => self.set_notice(hwnd, "표의 문맥 메뉴를 열 수 없습니다."),
+        }
+        true
+    }
+
+    fn capture_table_cell_size_context(
+        &self, hwnd: HWND, point: POINT, expected: Option<&TableCellTarget>,
+    ) -> Option<(TableCellTarget, (PageLength, PageLength))> {
+        let preview = self.preview.try_borrow().ok()?;
+        let (x, y) = self.canvas_context_page_point(hwnd, point, &preview)?;
+        let captured = preview.table_cell_size_context_target(x, y)?;
+        if expected.is_some_and(|target| preview.verify_table_cell_target(target).is_err())
+            || self.document_protection.get() != document_tab_session::TabProtection::Unprotected
+            || window_tabs::document_protection(&self.tab_protection_store(), preview.file_path())
+                != document_tab_session::TabProtection::Unprotected
+        {
+            return None;
+        }
+        Some(captured)
+    }
+
+    fn run_table_cell_size_for(&self, hwnd: HWND, context: Option<TableCellSizeContext>) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
             return;
         }
         self.cancel_text_drag(hwnd);
         let tab = self.active_document_tab();
-        let captured = self.preview.borrow().table_cell_size_target();
+        let captured = match &context {
+            Some(context) if context.tab == tab && self.canvas_context_ready(hwnd) => {
+                self.capture_table_cell_size_context(hwnd, context.point, Some(&context.target))
+            }
+            Some(_) => None,
+            None => self.preview.borrow().table_cell_size_target(),
+        };
         let Some((target, original)) = captured else {
-            return self.set_notice(hwnd, "크기를 바꿀 일반 본문 표의 셀 하나를 선택하세요.");
+            return self.set_notice(hwnd, if context.is_some() {
+                "표 크기 메뉴를 연 뒤 대상이 변경되었습니다."
+            } else {
+                "크기를 바꿀 일반 본문 표의 셀 하나를 선택하세요."
+            });
         };
         let initial = format!("{}, {}", format_mm(original.0), format_mm(original.1));
         self.file_prompt.set(true);
@@ -440,7 +495,8 @@ fn parse_size(value: &str) -> Option<(PageLength, PageLength)> {
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 pub(super) mod tests {
     use super::*;
-    use super::super::window_tabs_test::{click_table_cell, edit_menu_enabled, shortcut};
+    use super::super::window_body_font::tests::drive_single_item_popup;
+    use super::super::window_tabs_test::{click_table_cell, edit_menu_enabled, shortcut, table_cell_pointer};
     use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, Paragraph, ReplaceCellText, TableSpanEdit, TextPosition};
     use windows::Win32::UI::WindowsAndMessaging::{
         FindWindowExW, GetDlgItem, GetWindowTextW, IDCANCEL, IDOK, SendMessageW, SetDlgItemTextW, SW_SHOWNOACTIVATE,
@@ -501,12 +557,19 @@ pub(super) mod tests {
                         select_marker(&mut state.preview.borrow_mut());
                     }
                     Action::ReplaceEditor => {
-                        let input = state.preview.borrow().file_path().unwrap().to_path_buf();
-                        let prior = state.preview.borrow().page_with_version().unwrap().0;
+                        let (input, prior, identity, size) = {
+                            let preview = state.preview.borrow();
+                            (preview.file_path().unwrap().to_path_buf(), preview.page_with_version().unwrap().0,
+                                preview.read_paragraph_editor_identity(), preview.table_cell_size_target().unwrap().1)
+                        };
                         let mut next = Preview::new().unwrap();
                         next.open_file(input).unwrap();
                         select_marker(&mut next);
-                        assert_eq!(next.page_with_version().unwrap().0, prior);
+                        let current = next.page_with_version().unwrap().0;
+                        assert_ne!(current.document, prior.document);
+                        assert_eq!(current.revision, prior.revision);
+                        assert!(!Arc::ptr_eq(&next.read_paragraph_editor_identity(), &identity));
+                        assert_eq!(next.table_cell_size_target().unwrap().1, size);
                         state.preview.replace(next);
                     }
                     Action::ReplaceSource(path, bytes) => std::fs::write(path, bytes).unwrap(),
@@ -539,10 +602,14 @@ pub(super) mod tests {
     }
 
     fn open_dialog(window: &Window, action: Action) {
+        open_dialog_with(window, action, || command(window.hwnd, MenuCommand::TableCellSize));
+    }
+
+    fn open_dialog_with(window: &Window, action: Action, trigger: impl FnOnce()) {
         ACTION.replace(Some(action));
         let hwnd = window.hwnd;
         assert_ne!(unsafe { SetTimer(Some(hwnd), 246, 20, Some(submit)) }, 0);
-        command(hwnd, MenuCommand::TableCellSize);
+        trigger();
         let _ = unsafe { KillTimer(Some(hwnd), 246) };
         assert!(ACTION.with_borrow(Option::is_none), "pending {:?}, notice {:?}",
             ACTION.with_borrow(|pending| format!("{pending:?}")), window.state.preview.borrow().notice());
@@ -1947,6 +2014,14 @@ pub(super) mod tests {
     #[test]
     #[ignore = "requires permission to create an inactive Win32 desktop"]
     fn native_table_cell_size_modal_guards_target_and_preserves_units_in_both_formats() {
+        fn change_context_cell(owner: HWND) {
+            let state = unsafe { (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState).as_ref() }.unwrap();
+            let mut preview = state.preview.borrow_mut();
+            let run = preview.page().unwrap().text.iter().find(|run| run.text == "같은 행").unwrap();
+            let bounds = run.bounds;
+            preview.begin_text_drag(bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0).unwrap();
+        }
+
         on_test_desktop("TableCellSize", |_| {
             let window = Window::create().unwrap();
             let hwnd = window.hwnd;
@@ -1954,6 +2029,16 @@ pub(super) mod tests {
             state.enable_document_tabs(hwnd).unwrap();
             unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
             window.draw_initial_frame().unwrap();
+            let sender = WPARAM(hwnd.0 as usize);
+            let context_position = |row, column| {
+                let point = ClientPoint::from_mouse_parameter(table_cell_pointer(&window, row, column, false).0);
+                let mut screen = POINT { x: point.x, y: point.y };
+                assert!(unsafe { ClientToScreen(hwnd, &mut screen) }.as_bool());
+                LPARAM(((screen.y as u16 as isize) << 16) | screen.x as u16 as isize)
+            };
+            let show_context = |position| {
+                unsafe { SendMessageW(hwnd, WM_CONTEXTMENU, Some(sender), Some(position)) };
+            };
             let scratch = tempfile::tempdir().unwrap();
             let anchor = Paragraph { section: 0, index: 0 };
             let mut editor = jueony_editor_native::open();
@@ -2008,6 +2093,24 @@ pub(super) mod tests {
                 assert_eq!(initial, before_sizes[0]);
                 assert_eq!(initial, precise);
                 assert_eq!((format_mm(initial.0), format_mm(initial.1)), ("39.998".to_owned(), "9.003".to_owned()));
+                unsafe {
+                    let _ = SetActiveWindow(hwnd);
+                    let _ = SetFocus(Some(hwnd));
+                }
+                let (selection, _) = state.preview.borrow().table_cell_size_target().unwrap();
+                let context = context_position(0, 0);
+                assert!(!state.table_cell_size_context_menu(hwnd, sender, context_position(0, 1)));
+                drive_single_item_popup(hwnd, false, None, || show_context(context));
+                assert!(state.preview.borrow().verify_table_cell_target(&selection).is_ok());
+                open_dialog_with(&window, Action::Cancel, || {
+                    drive_single_item_popup(hwnd, true, None, || show_context(context));
+                });
+                assert!(state.preview.borrow().verify_table_cell_target(&selection).is_ok());
+                drive_single_item_popup(hwnd, true, Some(change_context_cell), || show_context(context));
+                assert_eq!(state.preview.borrow().notice(), Some("표 크기 메뉴를 연 뒤 대상이 변경되었습니다."));
+                assert_eq!(state.preview.borrow().verify_table_cell_target(&selection), Err(DocumentError::StaleVersion));
+                assert_eq!(version(), original);
+                select_marker(&mut state.preview.borrow_mut());
                 for action in [Action::Cancel, Action::Unchanged(initial)] {
                     open_dialog(&window, action);
                     command(hwnd, MenuCommand::Undo);
@@ -2053,8 +2156,12 @@ pub(super) mod tests {
                 let notice = || state.preview.borrow().notice().map(str::to_owned);
                 let stale = Some("표 크기 창을 열었을 때의 대상이 변경되었습니다.".to_owned());
                 assert_eq!(notice(), stale);
-                assert_eq!(version(), original);
+                let replacement = version();
+                assert_ne!(replacement.document, original.document);
+                assert_eq!(replacement.revision, original.revision);
                 assert_eq!(selected_size(), initial);
+                assert!(!state.preview.borrow().has_unsaved_changes());
+                let original = replacement;
                 shortcut(state, hwnd, VK_F5.0, false, false);
                 open_dialog(&window, Action::MoveSelection);
                 assert_eq!(notice(), stale);
@@ -2085,7 +2192,14 @@ pub(super) mod tests {
                     state.open_document_path(hwnd, input.clone());
                     click_table_cell(&window, 0, 0, false);
                     let before = version();
-                    open_dialog(&window, Action::Input(input_text));
+                    if axis == "width" {
+                        let context = context_position(0, 0);
+                        open_dialog_with(&window, Action::Input(input_text), || {
+                            drive_single_item_popup(hwnd, true, None, || show_context(context));
+                        });
+                    } else {
+                        open_dialog(&window, Action::Input(input_text));
+                    }
                     assert_eq!(version().revision, before.revision + 1, "{ext}/{axis}: {:?}", notice());
                     assert_eq!(selected_size(), applied);
                     command(hwnd, MenuCommand::Undo);
@@ -2138,6 +2252,7 @@ pub(super) mod tests {
                     click_table_cell(&window, 0, 0, false);
                     let before = version();
                     assert!(!edit_menu_enabled(hwnd, MenuCommand::TableCellSize), "{ext}/{case}");
+                    assert!(!state.table_cell_size_context_menu(hwnd, sender, context_position(0, 0)), "{ext}/{case}");
                     command(hwnd, MenuCommand::TableCellSize);
                     command(hwnd, MenuCommand::Undo);
                     assert_eq!(version(), before);

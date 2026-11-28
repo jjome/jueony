@@ -4222,7 +4222,7 @@ fn click_cell_at(window: &Window, point: LPARAM) {
     }
 }
 
-fn table_cell_pointer(window: &Window, row: u16, column: u16, merged: bool) -> LPARAM {
+pub(super) fn table_cell_pointer(window: &Window, row: u16, column: u16, merged: bool) -> LPARAM {
     table_cell_pointer_for(window, None, row, column, merged)
 }
 

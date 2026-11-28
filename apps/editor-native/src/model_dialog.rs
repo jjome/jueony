@@ -555,11 +555,30 @@ pub(crate) fn confirm_business_review_bundle(
 pub(crate) fn confirm_open_business_review_bundle(
     owner: HWND, bundle: &jueony_editor_native::business_review_bundle::VerifiedBusinessReviewBundle,
 ) -> Result<bool, ModelDialogError> {
-    let display = |name: &str| name.replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029");
-    let mut files = vec![format!("본문: {}", display(bundle.document_name()))];
-    files.extend(bundle.attachment_names().map(|name| format!("붙임: {}", display(name))));
+    let mut files = vec![format!("본문: {}", review_bundle_filename(bundle.document_name()))];
+    files.extend(bundle.attachment_names().map(|name| format!("붙임: {}", review_bundle_filename(name))));
     let details = format!("파일 목록과 SHA-256 확인 완료\n검토 메모: {}\n본문을 제목 없는 새 탭에 열까요?", bundle.memo());
     confirm_text_change(owner, "검토 묶음 본문 열기 확인", &files.join("\n"), &details, &POSITION_AND_ROW_BREAK_CONTROLS)
+}
+
+pub(crate) fn choose_review_bundle_attachment(
+    owner: HWND, bundle: &jueony_editor_native::business_review_bundle::VerifiedBusinessReviewBundle,
+    attachments: &[(usize, &str)],
+) -> Result<Option<usize>, ModelDialogError> {
+    let body = review_bundle_filename(bundle.document_name());
+    let labels: Vec<_> = attachments.iter().map(|(_, name)| review_bundle_filename(name)).collect();
+    let targets: Vec<_> = labels.iter().map(String::as_str).collect();
+    let state = DialogState::new(Stage::Comparison { before: &body, after: bundle.memo(), targets: &targets });
+    if !run_dialog(owner, &state, "검토 묶음 붙임 선택", 222, &REVIEW_BUNDLE_ATTACHMENT_CONTROLS)? {
+        return Ok(None);
+    }
+    let selected = state.comparison_target.get().and_then(|index| attachments.get(index))
+        .ok_or(ModelDialogError::TextUnavailable)?;
+    Ok(Some(selected.0))
+}
+
+fn review_bundle_filename(name: &str) -> String {
+    name.replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029")
 }
 
 pub(crate) fn confirm_archive_business_review_bundle(
@@ -1645,6 +1664,18 @@ const COMPARISON_TARGET_CONTROLS: [Control; 3] = [
     control(COMPARISON_TARGET, 0x0083, [12, 258, 354, 65],
         (WS_TABSTOP.0 | WS_BORDER.0 | WS_VSCROLL.0) | LBS_NOTIFY as u32, ""),
     control(ACTION, BUTTON, [202, 330, 90, 15], WS_TABSTOP.0, "현재 문서로 이동"),
+];
+
+const REVIEW_BUNDLE_ATTACHMENT_CONTROLS: [Control; 8] = [
+    control(CANCEL, BUTTON, [296, 198, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
+    control(LABEL, STATIC, [12, 12, 354, 11], 0, "검토 묶음의 본문 이름"),
+    control(EDIT_BEFORE, EDIT, [12, 25, 354, 18], MULTILINE | ES_READONLY as u32, ""),
+    control(LABEL, STATIC, [12, 50, 354, 11], 0, "검토 메모"),
+    control(EDIT_AFTER, EDIT, [12, 63, 354, 44], MULTILINE | ES_READONLY as u32, ""),
+    control(LABEL, STATIC, [12, 114, 354, 11], 0, "새 탭에 열 HWP·HWPX 붙임"),
+    control(COMPARISON_TARGET, 0x0083, [12, 127, 354, 62],
+        (WS_TABSTOP.0 | WS_BORDER.0 | WS_VSCROLL.0) | LBS_NOTIFY as u32, ""),
+    control(ACTION, BUTTON, [222, 198, 70, 15], WS_TABSTOP.0, "붙임 열기"),
 ];
 
 const AGENT_CANDIDATE_CONTROLS: [Control; 6] = [

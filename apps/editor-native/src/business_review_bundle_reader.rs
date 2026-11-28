@@ -38,13 +38,40 @@ impl VerifiedBusinessReviewBundle {
         self.manifest.attachments.iter().map(Member::name)
     }
 
+    /// Identifies the archive members eligible for native document review.
+    pub fn attachment_documents(&self) -> impl Iterator<Item = (usize, &str)> {
+        self.manifest.attachments.iter().enumerate().filter_map(|(index, member)| {
+            (member.bytes != 0 && document_format(member.name()).is_ok()).then_some((index, member.name()))
+        })
+    }
+
     pub fn memo(&self) -> &str { &self.manifest.notes }
 
     /// Recheck and hold the selected archive through opening the detached body.
     pub fn open_body<T>(self, open: impl FnOnce(&[u8], DocumentFormat) -> T) -> io::Result<T> {
-        let _source = self.source.hold_verified()
-            .map_err(|_| io::Error::other("검토 묶음 파일이 변경되었습니다. 다시 선택하세요."))?;
+        let _source = self.hold_source()?;
         Ok(open(&self.document, self.format))
+    }
+
+    /// Holds the verified archive while streaming one explicitly selected HWP/HWPX member.
+    pub fn open_attachment<T>(self, index: usize, open: impl FnOnce(&[u8], DocumentFormat) -> T) -> io::Result<T> {
+        let member = self.manifest.attachments.get(index).filter(|member| member.bytes != 0)
+            .ok_or_else(|| io::Error::other("열 문서 붙임을 다시 선택하세요."))?;
+        let format = document_format(member.name())
+            .map_err(|_| io::Error::other("HWP 또는 HWPX 문서 붙임만 열 수 있습니다."))?;
+        let _source = self.hold_source()?;
+        let mut archive = ZipArchive::new(Cursor::new(self.source.bytes.as_slice())).map_err(|_| invalid_archive())?;
+        let mut bytes = Vec::with_capacity(member.bytes as usize);
+        verify_member(&mut archive, member, Some(&mut bytes))?;
+        if bytes_format(&bytes) != Some(format) {
+            return Err(io::Error::other("붙임의 확장자와 문서 형식이 일치하지 않습니다."));
+        }
+        Ok(open(&bytes, format))
+    }
+
+    fn hold_source(&self) -> io::Result<(CheckedDirectory, std::fs::File)> {
+        self.source.hold_verified()
+            .map_err(|_| io::Error::other("검토 묶음 파일이 변경되었습니다. 다시 선택하세요."))
     }
 
     pub fn prepare_archive(self, folder: &Path) -> io::Result<BusinessReviewArchive> {

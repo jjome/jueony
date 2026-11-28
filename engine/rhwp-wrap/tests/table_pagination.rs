@@ -664,26 +664,7 @@ fn two_page_first_body_insert_reopens_and_restores(format: DocumentFormat) {
     }
 
     const FIRST_BODY: u16 = 2;
-    let (mut source, seed_address) = sample();
-    assert_eq!(source.layout(PageRange(0..1)).unwrap().total_pages, 1);
-    let heading = TablePagination { page_break: TablePageBreak::Row, header_rows: 2, repeat_header: true };
-    source.set_table_pagination(seed_address, TablePagination { page_break: TablePageBreak::Cell, ..heading }).unwrap();
-    source.set_table_page_break(seed_address, TablePageBreak::Row).unwrap();
-    let first = CellParagraph { table: seed_address, row: FIRST_BODY, column: 0, paragraph: 0 };
-    source.replace_cell_text(CellTextRange { paragraph: first, bytes: 0.."처음데이터".len() }, "").unwrap();
-    for (column, text) in [(0, "가🙂"), (1, "나😀")] {
-        let target = CellParagraph { row: FIRST_BODY + 1, column, ..first };
-        source.replace_cell_text(CellTextRange { paragraph: target, bytes: 0..0 }, text).unwrap();
-        if column == 0 {
-            assert!(source.set_cell_bold(target, true).unwrap());
-        }
-    }
-    move_table_near_page_end(&mut source);
-    let original = source.encode(format).unwrap();
-    let mut seed = open_document(&original).unwrap();
-    let address = direct_two_page_owner(&seed, &seed.project_table_cells(PageRange(0..2)).unwrap(), heading);
-    assert_eq!(seed.delete_repeated_first_body_row(address, FIRST_BODY), Ok((11, 2)));
-    let seed_bytes = seed.encode(format).unwrap();
+    let (source, original, seed, seed_bytes, address, heading) = two_page_first_body_insert_seed(format);
     let export = std::env::var_os("JUEONY_N007_TWO_PAGE_FIRST_BODY_INSERT_FIXTURES").map(std::path::PathBuf::from);
     let write_fixture = |name: &str, bytes: &[u8]| {
         if let Some(directory) = &export {
@@ -879,4 +860,239 @@ fn two_page_first_body_insert_reopens_and_restores(format: DocumentFormat) {
         }), "{format:?}: styled survivor in column {column}");
     }
     println!("{format:?}: first body before={before_heights:?}, after={expected_heights:?}, added outer height={added_height}, pages=2, title/body owner exact");
+}
+
+fn two_page_first_body_insert_seed(format: DocumentFormat) -> (Document, Vec<u8>, Document, Vec<u8>, TableAddress, TablePagination) {
+    const FIRST_BODY: u16 = 2;
+    let (mut source, seed_address) = sample();
+    assert_eq!(source.layout(PageRange(0..1)).unwrap().total_pages, 1);
+    let heading = TablePagination { page_break: TablePageBreak::Row, header_rows: 2, repeat_header: true };
+    source.set_table_pagination(seed_address, TablePagination { page_break: TablePageBreak::Cell, ..heading }).unwrap();
+    source.set_table_page_break(seed_address, TablePageBreak::Row).unwrap();
+    let first = CellParagraph { table: seed_address, row: FIRST_BODY, column: 0, paragraph: 0 };
+    source.replace_cell_text(CellTextRange { paragraph: first, bytes: 0.."처음데이터".len() }, "").unwrap();
+    for (column, text) in [(0, "가🙂"), (1, "나😀")] {
+        let target = CellParagraph { row: FIRST_BODY + 1, column, ..first };
+        source.replace_cell_text(CellTextRange { paragraph: target, bytes: 0..0 }, text).unwrap();
+        if column == 0 {
+            assert!(source.set_cell_bold(target, true).unwrap());
+        }
+    }
+    move_table_near_page_end(&mut source);
+    let original = source.encode(format).unwrap();
+    let mut seed = open_document(&original).unwrap();
+    let address = direct_two_page_owner(&seed, &seed.project_table_cells(PageRange(0..2)).unwrap(), heading);
+    assert_eq!(seed.delete_repeated_first_body_row(address, FIRST_BODY), Ok((11, 2)));
+    let seed_bytes = seed.encode(format).unwrap();
+    (source, original, seed, seed_bytes, address, heading)
+}
+
+#[test]
+fn n007_two_page_first_body_insert_before_later_horizontal_span_hwp() {
+    two_page_first_body_insert_before_later_horizontal_span(DocumentFormat::Hwp);
+}
+
+#[test]
+fn n007_two_page_first_body_insert_before_later_horizontal_span_hwpx() {
+    two_page_first_body_insert_before_later_horizontal_span(DocumentFormat::Hwpx);
+}
+
+fn two_page_first_body_insert_before_later_horizontal_span(format: DocumentFormat) {
+    use rhwp::{
+        DocumentCore,
+        model::{control::Control, raw_provenance::record_digest, table::Table},
+        serializer::{serialize_hwp, serialize_hwpx},
+    };
+
+    fn table(core: &DocumentCore, address: TableAddress) -> &Table {
+        let Control::Table(table) = &core.document().sections[address.anchor.section]
+            .paragraphs[address.anchor.paragraph].controls[address.control] else {
+            panic!("direct table owner");
+        };
+        table
+    }
+
+    const INSERT: u16 = 2;
+    const MERGED: u16 = 10;
+    let (_, _, _, flat, address, heading) = two_page_first_body_insert_seed(format);
+    let flat_core = DocumentCore::from_bytes(&flat).unwrap();
+    let heights = table(&flat_core, address).get_raw_row_heights();
+    let serialized_merge = |row, col, last, right, protected| {
+        let mut model = flat_core.document().clone();
+        let Control::Table(table) = &mut model.sections[address.anchor.section]
+            .paragraphs[address.anchor.paragraph].controls[address.control] else {
+            panic!("direct table owner");
+        };
+        table.merge_cells(row, col, last, right).unwrap();
+        if protected {
+            let index = table.cell_index_at(row, col).unwrap();
+            table.cells[index].set_cell_protect(true);
+        }
+        match format {
+            DocumentFormat::Hwp => serialize_hwp(&model).unwrap(),
+            DocumentFormat::Hwpx => serialize_hwpx(&model).unwrap(),
+        }
+    };
+    let original = serialized_merge(MERGED, 0, MERGED, 1, false);
+    let crossing = serialized_merge(1, 1, INSERT, 1, false);
+    let protected = serialized_merge(MERGED, 0, MERGED, 1, true);
+    for (name, bytes) in [("protected span", &protected), ("crossing title/body", &crossing)] {
+        let raw = DocumentCore::from_bytes(bytes).unwrap();
+        assert_eq!(raw.page_count(), 2, "{format:?} {name}");
+        let grid = table(&raw, address);
+        assert_eq!(grid.cells.iter().filter(|cell| (cell.row_span, cell.col_span) != (1, 1)).count(), 1);
+        if name == "crossing title/body" {
+            let index = grid.cell_index_at(1, 1).unwrap();
+            assert_eq!(grid.cell_index_at(INSERT, 1), Some(index));
+            assert_eq!((grid.cells[index].row_span, grid.cells[index].col_span), (2, 1));
+        } else {
+            assert!(grid.cells[grid.cell_index_at(MERGED, 0).unwrap()].cell_protect());
+        }
+        let mut opened = open_document(bytes).unwrap();
+        let baseline = opened.encode(format).unwrap();
+        let layout = opened.layout(PageRange(0..2)).unwrap();
+        assert_eq!(opened.insert_repeated_first_body_row(address, INSERT), Err(TableStructureError::UnsupportedContent), "{format:?} {name}");
+        assert_eq!(opened.encode(format).unwrap(), baseline);
+        assert_eq!(opened.layout(PageRange(0..2)).unwrap(), layout);
+    }
+
+    let seal = |core: &DocumentCore| {
+        let output = match format {
+            DocumentFormat::Hwp => core.export_hwp_with_adapter_snapshot_with_report(),
+            DocumentFormat::Hwpx => core.export_hwpx_native_with_report(),
+        }.unwrap();
+        assert!(output.content_loss().is_empty());
+        output.into_bytes()
+    };
+    let render = |core: &DocumentCore| {
+        (0..core.page_count()).map(|page| record_digest(&core.build_page_render_tree(page).unwrap().root))
+            .collect::<Vec<_>>()
+    };
+    let projected_span = |opened: &Document, row: u16, row_count: u16| {
+        let pages = opened.project_table_cells(PageRange(0..2)).unwrap();
+        assert_eq!(direct_two_page_owner(opened, &pages, heading), address);
+        let row = u32::from(row);
+        let mut logical_body = std::collections::BTreeSet::new();
+        let mut span = None;
+        for page in &pages {
+            for cell in &page.cells {
+                assert!(!cell.page_fragment);
+                if cell.rows.start < u32::from(INSERT) {
+                    assert_eq!(cell.repeated_title.is_some(), page.index == 1 && cell.columns.start == 0);
+                    continue;
+                }
+                assert!(cell.repeated_title.is_none());
+                assert_eq!(cell.rows.end, cell.rows.start + 1);
+                for column in cell.columns.clone() {
+                    assert!(logical_body.insert((cell.rows.start, column)));
+                }
+                if cell.rows.start == row {
+                    assert_eq!(page.index, 1);
+                    assert_eq!(cell.columns, 0..2);
+                    assert!(span.replace((cell.bounds.width, cell.bounds.height)).is_none());
+                } else {
+                    assert_eq!(cell.columns.end, cell.columns.start + 1);
+                }
+                if cell.rows.start == u32::from(INSERT) {
+                    assert_eq!(page.index, 0);
+                }
+            }
+        }
+        assert!(logical_body.into_iter().eq((u32::from(INSERT)..u32::from(row_count))
+            .flat_map(|row| [(row, 0), (row, 1)])));
+        span.expect("one intact, canonical span on the continuation")
+    };
+
+    let mut trial = DocumentCore::from_bytes(&original).unwrap();
+    let before = table(&trial, address).clone();
+    assert_eq!((before.row_count, before.col_count, before.cells.len()), (11, 2, 21));
+    assert_eq!(before.get_raw_row_heights(), heights);
+    assert_eq!(before.common.height, table(&flat_core, address).common.height);
+    let old_span = &before.cells[before.cell_index_at(MERGED, 0).unwrap()];
+    assert_eq!((old_span.row, old_span.col, old_span.row_span, old_span.col_span), (MERGED, 0, 1, 2));
+    assert!(old_span.paragraphs.iter().any(|p| p.text == "마지막데이터"));
+    let before_bounds = projected_span(&open_document(&original).unwrap(), MERGED, 11);
+    let mut public = open_document(&original).unwrap();
+    let public_baseline = public.encode(format).unwrap();
+    let public_before = public.layout(PageRange(0..2)).unwrap();
+    let wrong_owner = TableAddress { control: address.control + 1, ..address };
+    assert_eq!(public.insert_repeated_first_body_row(wrong_owner, INSERT), Err(TableStructureError::TableNotFound));
+    assert_eq!(public.encode(format).unwrap(), public_baseline);
+    assert_eq!(public.layout(PageRange(0..2)).unwrap(), public_before);
+    let public_undo = public.checkpoint().unwrap();
+    let receipt = public.insert_repeated_first_body_row(address, INSERT).unwrap();
+    assert_eq!((receipt.table, receipt.inserted_row, receipt.rows, receipt.columns), (address, INSERT, 12, 2));
+    let public_bytes = public.encode(format).unwrap();
+    let public_layout = public.layout(PageRange(0..2)).unwrap();
+    assert_eq!(open_document(&public_bytes).unwrap().layout(PageRange(0..2)).unwrap(), public_layout);
+    let public_redo = public.checkpoint().unwrap();
+    public.restore_checkpoint(&public_undo).unwrap();
+    assert_eq!(public.encode(format).unwrap(), public_baseline);
+    assert_eq!(public.layout(PageRange(0..2)).unwrap(), public_before);
+    public.restore_checkpoint(&public_redo).unwrap();
+    assert_eq!(public.encode(format).unwrap(), public_bytes);
+    assert_eq!(public.layout(PageRange(0..2)).unwrap(), public_layout);
+    let baseline = seal(&trial);
+    let before_render = render(&trial);
+    let undo = trial.save_snapshot_native();
+    let anchor = address.anchor;
+    let result = trial.insert_table_row_native(anchor.section, anchor.paragraph, address.control, INSERT, false);
+    if let Err(error) = result {
+        trial.restore_snapshot_native(undo).unwrap();
+        assert_eq!(seal(&trial), baseline);
+        assert_eq!(render(&trial), before_render);
+        panic!("{format:?}: native insertion failed and the checkpoint restored: {error:?}");
+    }
+
+    let live_render = render(&trial);
+    let edited = seal(&trial);
+    let redo = trial.save_snapshot_native();
+    trial.restore_snapshot_native(undo).unwrap();
+    assert_eq!(seal(&trial), baseline);
+    assert_eq!(render(&trial), before_render);
+    trial.restore_snapshot_native(redo).unwrap();
+    assert_eq!(seal(&trial), edited);
+    assert_eq!(render(&trial), live_render);
+    let saved = DocumentCore::from_bytes(&edited).unwrap();
+    assert_eq!(saved.page_count(), 2);
+    assert_eq!(render(&saved), live_render, "{format:?}: sealed render tree");
+    let published = DocumentCore::from_bytes(&public_bytes).unwrap();
+    assert_eq!(render(&published), live_render);
+    assert_eq!(record_digest(table(&published, address)), record_digest(table(&saved, address)));
+    let reopened = open_document(&edited).unwrap();
+    let after_bounds = projected_span(&reopened, MERGED + 1, 12);
+    println!("{format:?}: continuation span before={before_bounds:?} after={after_bounds:?}");
+    assert!((after_bounds.0 - before_bounds.0).abs() < 0.02 && (after_bounds.1 - before_bounds.1).abs() < 0.02);
+
+    let live = table(&trial, address);
+    let stored = table(&saved, address);
+    let mut expected_heights = heights.clone();
+    expected_heights.insert(usize::from(INSERT), heights[usize::from(INSERT)]);
+    assert_eq!(before.common.height % u32::from(before.row_count), 0);
+    let added = before.common.height / u32::from(before.row_count);
+    for grid in [live, stored] {
+        assert_eq!((grid.row_count, grid.col_count, grid.cells.len()), (12, 2, 23));
+        assert_eq!(grid.get_raw_row_heights(), expected_heights);
+        assert_eq!((grid.common.width, grid.common.height), (before.common.width, before.common.height + added));
+        assert!(grid.repeat_header && grid.cells.iter().all(|cell| cell.is_header == (cell.row < INSERT)));
+        assert_eq!(grid.cell_index_at(MERGED + 1, 0), grid.cell_index_at(MERGED + 1, 1));
+        let span = &grid.cells[grid.cell_index_at(MERGED + 1, 0).unwrap()];
+        assert_eq!((span.row, span.col, span.row_span, span.col_span, span.width, span.height),
+            (MERGED + 1, 0, 1, 2, old_span.width, old_span.height));
+        assert!(span.paragraphs.iter().map(|p| &p.text).eq(old_span.paragraphs.iter().map(|p| &p.text)));
+        for column in 0..2 {
+            let blank = &grid.cells[grid.cell_index_at(INSERT, column).unwrap()];
+            assert_eq!((blank.row_span, blank.col_span), (1, 1));
+            assert!(!blank.is_header && blank.paragraphs.iter().all(|p| p.text.is_empty()));
+        }
+    }
+    for cell in &before.cells {
+        let mut expected = cell.clone();
+        expected.row += u16::from(expected.row >= INSERT);
+        let survivor = &live.cells[live.cell_index_at(expected.row, expected.col).unwrap()];
+        assert_eq!(record_digest(survivor), record_digest(&expected), "{format:?}: survivor {}/{}", expected.row, expected.col);
+    }
+    let untouched = DocumentCore::from_bytes(&original).unwrap();
+    assert_eq!(seal(&untouched), baseline);
+    assert_eq!(render(&untouched), before_render);
 }

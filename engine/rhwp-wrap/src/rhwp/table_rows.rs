@@ -239,7 +239,7 @@ impl EngineDocument {
         let (before, two_page_before) = if two_pages {
             // The first fragment includes the first body row, and the
             // projection rejects any row split across the page boundary.
-            (None, Some(two_page_title_cells(&self.core, address, table.row_count, headings)?))
+            (None, Some(two_page_title_cells(&self.core, address, table.row_count, headings, None)?))
         } else {
             (Some(flat_title_bands(&self.core, address, table.row_count, columns)?), None)
         };
@@ -265,7 +265,7 @@ impl EngineDocument {
             core.delete_table_row_native(anchor.section, anchor.paragraph, address.control, index)
                 .map_err(|_| EditFailed)?;
             if let Some(previous) = &two_page_before {
-                let after = two_page_title_cells(core, address, rows, headings_after)?;
+                let after = two_page_title_cells(core, address, rows, headings_after, None)?;
                 for (row, band) in after.iter().enumerate() {
                     let old = &previous[row + usize::from(row >= usize::from(index))];
                     for column in 0..2 {
@@ -275,7 +275,7 @@ impl EngineDocument {
                         }
                     }
                 }
-                return verify_two_page_title_reopen(core, address, format, rows, headings_after, None);
+                return verify_two_page_title_reopen(core, address, format, rows, headings_after, None, None);
             }
             if core.page_count() != 1 {
                 return Err(UnsupportedContent);
@@ -735,7 +735,12 @@ impl EngineDocument {
             && self.core.document().sections.len() == 1
             && exact_two_page_insert_height(table).is_some()
             && table.cells.iter().all(|cell| !cell.editable_in_form() && cell.is_header == (cell.row < index));
-        if !(one_page || two_pages) || !self.is_repeated_first_body_row(address, index, table) {
+        let later_span = two_pages
+            && self.table_pagination(address).is_ok_and(|options| options.header_rows == index)
+            && later_body_span(table, index).is_some();
+        if !(one_page || two_pages)
+            || !(self.is_repeated_first_body_row(address, index, table) || later_span)
+        {
             return Err(TableStructureError::UnsupportedContent);
         }
         self.insert_table_row_checked(address, index, true, false, two_pages.then_some(index))
@@ -807,7 +812,10 @@ impl EngineDocument {
             return Err(TableStructureError::UnsupportedContent);
         }
         let repeated_boundary = self.is_repeated_first_body_row(address, index, table);
-        if !supports_simple_table(table) && !repeated_boundary && !inserted_title {
+        let body_span = if !inserted_title && two_page_heading_rows == Some(index) {
+            later_body_span(table, index)
+        } else { None };
+        if !supports_simple_table(table) && !repeated_boundary && !inserted_title && body_span.is_none() {
             let table = table.clone();
             return self.insert_exact_vertical_row(address, index, &table);
         }
@@ -823,7 +831,7 @@ impl EngineDocument {
         let page_count = self.core.page_count();
         let two_page_before = if let Some(headings) = two_page_heading_rows {
             let expected_height = exact_two_page_insert_height(table).ok_or(TableStructureError::UnsupportedContent)?;
-            let bands = two_page_title_cells(&self.core, address, table.row_count, headings)
+            let bands = two_page_title_cells(&self.core, address, table.row_count, headings, body_span)
                 .map_err(|_| TableStructureError::UnsupportedContent)?;
             Some((expected_height, headings + u16::from(inserted_title), bands))
         } else { None };
@@ -867,7 +875,7 @@ impl EngineDocument {
             let updated = document.sections.get(section_index).ok_or(EditDocumentError::EditFailed)?;
             let mut updated = copy_section_model(updated);
             let table = take_table(&mut updated, address).ok_or(EditDocumentError::EditFailed)?;
-            if !matches_inserted_row(&old_table, &table, index, template, inserted_title, heading_span)
+            if !matches_inserted_row(&old_table, &table, index, template, inserted_title, heading_span, body_span)
                 || section_model_digest(&updated) != expected_section
                 || other_section_state(document, section_index) != neighbors
                 || document_resource_state(document) != resources
@@ -880,18 +888,20 @@ impl EngineDocument {
                 {
                     return Err(EditDocumentError::UnsupportedContent);
                 }
-                let after = two_page_title_cells(core, address, rows, *headings)?;
+                let shifted_span = body_span.map(|row| row + 1);
+                let after = two_page_title_cells(core, address, rows, *headings, shifted_span)?;
                 for (row, band) in after.iter().enumerate() {
                     let source_row = row - usize::from(row > usize::from(index));
                     let old = &before[source_row];
                     if band.iter().zip(old).any(|(new, old)| {
                         (new.width - old.width).abs() >= 0.02 || (new.height - old.height).abs() >= 0.02
+                            || (shifted_span == Some(row as u16) && (new.x - old.x).abs() >= 0.02)
                     }) {
                         return Err(EditDocumentError::UnsupportedContent);
                     }
                 }
                 return verify_two_page_title_reopen(
-                    core, address, format.ok_or(EditDocumentError::UnsupportedContent)?, rows, *headings, Some(index),
+                    core, address, format.ok_or(EditDocumentError::UnsupportedContent)?, rows, *headings, Some(index), shifted_span,
                 );
             }
             let new_page = grid_page(core, &table)?.ok_or(EditDocumentError::EditFailed)?;
@@ -958,7 +968,7 @@ fn exact_two_page_insert_height(table: &Table) -> Option<u32> {
 }
 
 fn two_page_title_cells(
-    core: &DocumentCore, address: TableAddress, rows: u16, headings: u16,
+    core: &DocumentCore, address: TableAddress, rows: u16, headings: u16, body_span: Option<u16>,
 ) -> Result<Vec<[Rect; 2]>, EditDocumentError> {
     use EditDocumentError::UnsupportedContent;
     use serde_json::json;
@@ -1008,7 +1018,10 @@ fn two_page_title_cells(
             let RenderNodeType::TableCell(cell) = &child.node_type else { continue };
             let repeated = page == 1 && cell.row < headings;
             let rect = page_rect(child.bbox);
-            if cell.row >= rows || cell.col >= 2 || cell.row_span != 1 || cell.col_span != 1
+            let merged = body_span == Some(cell.row);
+            if cell.row >= rows || cell.col >= 2 || cell.row_span != 1
+                || cell.col_span != (if merged { 2 } else { 1 })
+                || (merged && (page != 1 || cell.col != 0 || repeated))
                 || cell.page_fragment || cell.model_cell_index != Some(u32::from(cell.row) * 2 + u32::from(cell.col))
                 || !seen.insert((cell.row, cell.col)) || (!repeated && !(start..end).contains(&cell.row))
                 || ![rect.x, rect.y, rect.width, rect.height].into_iter().all(f64::is_finite)
@@ -1022,6 +1035,10 @@ fn two_page_title_cells(
             }
             placed.push(rect);
             if !repeated { source[usize::from(cell.row)][usize::from(cell.col)] = Some(rect); }
+            if merged {
+                seen.insert((cell.row, 1));
+                source[usize::from(cell.row)][1] = Some(rect);
+            }
         }
         // The continuation starts in the body. Only the canonical heading rows
         // may be drawn before that start, including the blank heading cells.
@@ -1036,7 +1053,7 @@ fn two_page_title_cells(
 
 fn verify_two_page_title_reopen(
     core: &DocumentCore, address: TableAddress, format: crate::DocumentFormat, rows: u16, headings: u16,
-    inserted_title_row: Option<u16>,
+    inserted_title_row: Option<u16>, body_span: Option<u16>,
 ) -> Result<(), EditDocumentError> {
     use EditDocumentError::EditFailed;
     let reopened = match format {
@@ -1081,7 +1098,7 @@ fn verify_two_page_title_reopen(
         }
         if record_digest(&expected) != record_digest(after) { return Err(EditFailed); }
     }
-    two_page_title_cells(&reopened.core, address, rows, headings)?;
+    two_page_title_cells(&reopened.core, address, rows, headings, body_span)?;
     for page in 0..2 {
         let left = core.build_page_render_tree(page).map_err(|_| EditFailed)?;
         let right = reopened.core.build_page_render_tree(page).map_err(|_| EditFailed)?;
@@ -1314,9 +1331,39 @@ fn supports_earlier_heading_spans(table: &Table, headings: u16) -> bool {
     supports_repeated_flat_grid(&flat)
 }
 
-fn matches_inserted_row(before: &Table, after: &Table, index: u16, template: u16, inserted_title: bool, heading_span: bool) -> bool {
+fn later_body_span(table: &Table, boundary: u16) -> Option<u16> {
+    let mut spans = table.cells.iter().filter(|cell| (cell.row_span, cell.col_span) != (1, 1));
+    let span = spans.next()?;
+    if spans.next().is_some() || table.col_count != 2 || span.row <= boundary
+        || span.row.checked_add(1) != Some(table.row_count)
+        || (span.col, span.row_span, span.col_span) != (0, 1, 2)
+        || span.width != table.common.width || span.is_header || span.cell_protect() || span.editable_in_form()
+        || span.field_name.is_some() || span.text_direction != 0 || span.line_wrap != 0
+        || span.paragraphs.is_empty() || span.paragraphs.iter().any(|paragraph| {
+            !paragraph.controls.is_empty() || has_unmapped_annotations(paragraph)
+                || paragraph.text.chars().any(char::is_control)
+        })
+        || (0..2).any(|column| table.cell_index_at(span.row, column) != Some(table.cells.len() - 1))
+        || table.row_sizes.len() != usize::from(table.row_count)
+        || table.row_sizes.iter().enumerate().any(|(row, &count)| count != if row == usize::from(span.row) { 1 } else { 2 })
+    {
+        return None;
+    }
+    // Reuse the existing flat-grid restrictions on a temporary model. Only
+    // the last band may differ, so earlier canonical model indices stay fixed.
+    let mut flat = table.clone();
+    flat.split_cell(span.row, 0).ok()?;
+    supports_repeated_flat_grid(&flat).then_some(span.row)
+}
+
+fn matches_inserted_row(
+    before: &Table, after: &Table, index: u16, template: u16, inserted_title: bool,
+    heading_span: bool, body_span: Option<u16>,
+) -> bool {
     let supported = if heading_span {
         supports_earlier_heading_spans(after, index + 1)
+    } else if let Some(row) = body_span {
+        later_body_span(after, index) == Some(row + 1)
     } else if before.repeat_header {
         supports_repeated_flat_grid(after)
     } else {

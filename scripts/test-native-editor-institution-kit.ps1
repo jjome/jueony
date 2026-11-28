@@ -129,3 +129,38 @@ if ($result.Status -cne 'OfflineAssetsVerified' -or $result.InstitutionAssetCoun
     throw 'Unexpected audit result for accessory kit without optional OCR.'
 }
 'PASS optional OCR omitted while font and notice remain verified'
+
+# Exercise the managed-policy contract without contacting a provider.
+$policyAsset = 'institution/policy.json'
+$policyPath = Join-Path $kit $policyAsset
+$destination = 'https://api.openai.com/v1/responses'
+$rule = [ordered]@{provider='open_ai'; model='synthetic'; destination=$destination; uploads=@('prompt')}
+$policy = @{version=1; rules=@($rule)}
+$policyRecord = @{path=$policyAsset; sha256=''}
+$manifest.assets += $policyRecord
+$manifest.runtimePaths.institutionPolicy = $policyAsset
+$manifest.externalUrls = @(@{url=$destination;kind='service'})
+$packageFile = Join-Path $kit 'package/jueony-editor-native.exe'
+$packageFileHash = & $sha $packageFile
+
+function Write-ManagedPolicy {
+    $policy | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $policyPath -Encoding utf8NoBOM
+    $policyRecord.sha256 = & $sha $policyPath
+}
+
+Write-ManagedPolicy
+$allowedPolicyHash = $policyRecord.sha256
+$result = & $audit -KitDirectory $kit -Declaration $declaration -ExpectedDeclarationSha256 (Write-Declaration)
+if ($result.Status -cne 'OfflineAssetsVerified' -or !$result.InstitutionPolicyPath -or (& $sha $result.InstitutionPolicyPath) -cne $allowedPolicyHash) {
+    throw 'Expected the verified prompt-only policy to be accepted.'
+}
+"PASS prompt-only managed policy (SHA-256 $allowedPolicyHash)"
+$rule.uploads = @()
+Write-ManagedPolicy
+$emptyPolicyHash = $policyRecord.sha256
+if ($emptyPolicyHash -eq $allowedPolicyHash) { throw 'Policy fixtures unexpectedly share a digest.' }
+Assert-Rejected 'Managed policy uploads must be a nonempty array.'
+if ((& $sha $policyPath) -cne $emptyPolicyHash -or (& $sha $packageFile) -cne $packageFileHash) {
+    throw 'Policy or synthetic kit payload changed during audit.'
+}
+"PASS empty uploads rejected with a verified digest (SHA-256 $emptyPolicyHash); synthetic payload SHA-256 $packageFileHash preserved."

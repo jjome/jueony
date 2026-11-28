@@ -163,6 +163,9 @@ if ($runtime.Contains('institutionPolicy') -or $assets.ContainsKey($policyAsset)
     foreach ($rule in $policy['rules']) {
         if ($rule -isnot [Collections.IDictionary] -or $rule['destination'] -isnot [string] -or
             !$serviceUrls.Contains($rule['destination'])) { throw 'Managed policy destination is not a declared service URL.' }
+        if ($rule['uploads'] -isnot [Collections.IList] -or $rule['uploads'].Count -eq 0) {
+            throw 'Managed policy uploads must be a nonempty array.'
+        }
     }
     $policyPath = $item.FullName
 }

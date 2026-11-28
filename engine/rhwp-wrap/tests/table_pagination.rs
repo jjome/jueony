@@ -342,14 +342,18 @@ fn two_page_empty_title_fixture() -> (Document, TablePagination) {
 }
 
 fn two_page_title_fixture(blank: bool) -> (Document, TablePagination) {
+    two_page_fixture_with_blank(blank.then_some((1, "둘째제목")))
+}
+
+fn two_page_fixture_with_blank(blank: Option<(u16, &str)>) -> (Document, TablePagination) {
     let (mut source, table) = sample();
     let heading = TablePagination { page_break: TablePageBreak::Row, header_rows: 2, repeat_header: true };
     source.set_table_pagination(table, TablePagination { page_break: TablePageBreak::Cell, ..heading }).unwrap();
     source.set_table_page_break(table, TablePageBreak::Row).unwrap();
-    if blank {
+    if let Some((row, text)) = blank {
         source.replace_cell_text(CellTextRange {
-            paragraph: CellParagraph { table, row: 1, column: 0, paragraph: 0 },
-            bytes: 0.."둘째제목".len(),
+            paragraph: CellParagraph { table, row, column: 0, paragraph: 0 },
+            bytes: 0..text.len(),
         }, "").unwrap();
     }
     move_table_near_page_end(&mut source);
@@ -357,6 +361,18 @@ fn two_page_title_fixture(blank: bool) -> (Document, TablePagination) {
 }
 
 fn two_page_fixture_owner(
+    opened: &Document, pages: &[rhwp_wrap::TableCellPage], heading: TablePagination,
+) -> TableAddress {
+    let table = direct_two_page_owner(opened, pages, heading);
+    for (row, column, value) in [(0, 0, "첫제목"), (1, 0, ""), (1, 1, ""),
+        (2, 0, "처음데이터"), (11, 0, "마지막데이터")]
+    {
+        assert_eq!(opened.cell_paragraph_text(CellParagraph { table, row, column, paragraph: 0 }), Ok(value));
+    }
+    table
+}
+
+fn direct_two_page_owner(
     opened: &Document, pages: &[rhwp_wrap::TableCellPage], heading: TablePagination,
 ) -> TableAddress {
     assert_eq!(pages.len(), 2);
@@ -371,11 +387,6 @@ fn two_page_fixture_owner(
     }
     assert_eq!(opened.tables_in_paragraph(table.anchor).unwrap(), [table]);
     assert_eq!(opened.table_pagination(table), Ok(heading));
-    for (row, column, value) in [(0, 0, "첫제목"), (1, 0, ""), (1, 1, ""),
-        (2, 0, "처음데이터"), (11, 0, "마지막데이터")]
-    {
-        assert_eq!(opened.cell_paragraph_text(CellParagraph { table, row, column, paragraph: 0 }), Ok(value));
-    }
     table
 }
 
@@ -435,16 +446,26 @@ fn n007_two_page_title_projection_distinguishes_source_and_body_owners() {
 #[test]
 #[ignore = "diagnostic only: exercises native deletion on a disposable two-page HWP"]
 fn n007_two_page_native_last_title_delete_hwp_trial() {
-    two_page_native_delete_trial(DocumentFormat::Hwp);
+    two_page_native_delete_trial(DocumentFormat::Hwp, false);
 }
 
 #[test]
 #[ignore = "diagnostic only: exercises native deletion on a disposable two-page HWPX"]
 fn n007_two_page_native_last_title_delete_hwpx_trial() {
-    two_page_native_delete_trial(DocumentFormat::Hwpx);
+    two_page_native_delete_trial(DocumentFormat::Hwpx, false);
 }
 
-fn two_page_native_delete_trial(format: DocumentFormat) {
+#[test]
+fn n007_two_page_first_empty_body_delete_hwp_reopens_and_restores() {
+    two_page_native_delete_trial(DocumentFormat::Hwp, true);
+}
+
+#[test]
+fn n007_two_page_first_empty_body_delete_hwpx_reopens_and_restores() {
+    two_page_native_delete_trial(DocumentFormat::Hwpx, true);
+}
+
+fn two_page_native_delete_trial(format: DocumentFormat, first_body: bool) {
     use rhwp::{DocumentCore, model::{control::Control, raw_provenance::record_digest, table::Table}};
 
     fn read_table(core: &DocumentCore, address: TableAddress) -> &Table {
@@ -464,11 +485,46 @@ fn two_page_native_delete_trial(format: DocumentFormat) {
         assert!(output.content_loss().is_empty());
         output.into_bytes()
     };
-    let (source, heading) = two_page_empty_title_fixture();
+    let (removed, headings_after, blank) = if first_body { (2, 2, "처음데이터") } else { (1, 1, "둘째제목") };
+    let (source, heading) = two_page_fixture_with_blank(Some((removed, blank)));
     let original = source.encode(format).unwrap();
     let untouched = open_document(&original).unwrap();
     let pages = untouched.project_table_cells(PageRange(0..2)).unwrap();
-    let address = two_page_fixture_owner(&untouched, &pages, heading);
+    let address = direct_two_page_owner(&untouched, &pages, heading);
+    let public_bytes = if first_body {
+        let occupied = two_page_title_fixture(false).0.encode(format).unwrap();
+        for (bytes, row) in [(&occupied, 2), (&original, 1), (&original, 3)] {
+            let mut guarded = open_document(bytes).unwrap();
+            let projected = guarded.project_table_cells(PageRange(0..2)).unwrap();
+            let table = direct_two_page_owner(&guarded, &projected, heading);
+            let before = guarded.encode(format).unwrap();
+            let layout = guarded.layout(PageRange(0..2)).unwrap();
+            assert!(guarded.delete_repeated_first_body_row(table, row).is_err());
+            assert_eq!(guarded.encode(format).unwrap(), before);
+            assert_eq!(guarded.layout(PageRange(0..2)).unwrap(), layout);
+        }
+        let mut edited = open_document(&original).unwrap();
+        let baseline = edited.encode(format).unwrap();
+        let before_layout = edited.layout(PageRange(0..2)).unwrap();
+        let undo = edited.checkpoint().unwrap();
+        assert_eq!(edited.delete_repeated_first_body_row(address, removed), Ok((11, 2)));
+        assert_eq!(edited.table_pagination(address), Ok(heading));
+        let edited_layout = edited.layout(PageRange(0..2)).unwrap();
+        let output = edited.encode(format).unwrap();
+        let reopened = open_document(&output).unwrap();
+        assert_eq!(reopened.layout(PageRange(0..2)).unwrap(), edited_layout);
+        assert_eq!(direct_two_page_owner(&reopened, &reopened.project_table_cells(PageRange(0..2)).unwrap(), heading), address);
+        let redo = edited.checkpoint().unwrap();
+        edited.restore_checkpoint(&undo).unwrap();
+        assert_eq!(edited.encode(format).unwrap(), baseline);
+        assert_eq!(edited.layout(PageRange(0..2)).unwrap(), before_layout);
+        edited.restore_checkpoint(&redo).unwrap();
+        assert_eq!(edited.encode(format).unwrap(), output);
+        assert_eq!(edited.layout(PageRange(0..2)).unwrap(), edited_layout);
+        Some(output)
+    } else {
+        None
+    };
     let mut trial = DocumentCore::from_bytes(&original).unwrap();
     assert_eq!(trial.document().sections.len(), 1);
     let baseline = seal(&trial);
@@ -477,28 +533,33 @@ fn two_page_native_delete_trial(format: DocumentFormat) {
     assert_eq!((prior.row_count, prior.col_count), (12, 2));
     assert_eq!(prior.cells.len(), 24);
     let mut expected = prior.clone();
-    expected.delete_row(1).unwrap();
-    for (old, shifted) in prior.cells[..2].iter().chain(&prior.cells[4..]).zip(&expected.cells) {
+    expected.delete_row(removed).unwrap();
+    let start = usize::from(removed) * 2;
+    assert!(prior.cells[start..start + 2].iter().all(|cell| cell.is_header != first_body
+        && cell.paragraphs.iter().all(|paragraph| paragraph.text.is_empty())));
+    for (old, shifted) in prior.cells[..start].iter().chain(&prior.cells[start + 2..]).zip(&expected.cells) {
         let mut old = old.clone();
-        if old.row > 1 { old.row -= 1; }
+        if old.row > removed { old.row -= 1; }
         assert_eq!(record_digest(&old), record_digest(shifted));
     }
     let expected_heights = expected.get_raw_row_heights();
     let prior_heights = prior.get_raw_row_heights();
     assert_eq!(expected_heights, prior_heights.iter().copied().enumerate()
-        .filter_map(|(row, height)| (row != 1).then_some(height)).collect::<Vec<_>>());
+        .filter_map(|(row, height)| (row != usize::from(removed)).then_some(height)).collect::<Vec<_>>());
+    if first_body { assert!(prior_heights.iter().all(|&height| height > 0 && height == prior_heights[0])); }
     let height_sum = prior_heights.iter().copied().map(u64::from).sum::<u64>();
-    let scaled_removed = u64::from(prior_heights[1]) * u64::from(prior.common.height);
+    let scaled_removed = u64::from(prior_heights[usize::from(removed)]) * u64::from(prior.common.height);
     assert!(height_sum > 0 && scaled_removed % height_sum == 0);
     assert_eq!(u64::from(prior.common.height) - u64::from(expected.common.height), scaled_removed / height_sum);
     let blank_projection = pages.iter().map(|page| {
-        page.cells.iter().filter(|cell| cell.rows.start == 1 && matches!(cell.model_cell, 2 | 3))
+        page.cells.iter().filter(|cell| cell.rows.start == u32::from(removed) && (start..start + 2).contains(&cell.model_cell))
             .count()
     }).collect::<Vec<_>>();
-    println!("{format:?}: blank heading model cells 2/3 projected by page={blank_projection:?}; empty cells carry no text-role proof");
+    println!("{format:?}: row={removed} blank cells by page={blank_projection:?}; heights={prior_heights:?} -> {expected_heights:?}");
+    if first_body { assert_eq!(blank_projection, [2, 0], "blank body belongs only to the first page"); }
 
     let checkpoint = trial.save_snapshot_native();
-    let result = trial.delete_table_row_native(address.anchor.section, address.anchor.paragraph, address.control, 1);
+    let result = trial.delete_table_row_native(address.anchor.section, address.anchor.paragraph, address.control, removed);
     if let Err(error) = result {
         trial.restore_snapshot_native(checkpoint).unwrap();
         assert_eq!(seal(&trial), baseline);
@@ -516,6 +577,11 @@ fn two_page_native_delete_trial(format: DocumentFormat) {
     trial.restore_snapshot_native(edited_checkpoint).unwrap();
     let redo_exact = seal(&trial) == edited_bytes && render(&trial) == live_render;
     let reopened_core = DocumentCore::from_bytes(&edited_bytes).unwrap();
+    if let Some(bytes) = public_bytes {
+        let published = DocumentCore::from_bytes(&bytes).unwrap();
+        assert_eq!(render(&published), render(&reopened_core));
+        assert_eq!(record_digest(read_table(&published, address)), record_digest(read_table(&reopened_core, address)));
+    }
     let reopened = open_document(&edited_bytes).unwrap();
     let saved = reopened.layout(PageRange(0..2)).unwrap();
     let saved_pages = reopened.project_table_cells(PageRange(0..2)).unwrap();
@@ -531,24 +597,29 @@ fn two_page_native_delete_trial(format: DocumentFormat) {
     let owner = &saved_pages[0].cells[0].owner;
     let saved_address = TableAddress { anchor: owner.anchor, control: owner.control };
     assert_eq!(saved_address, address);
-    assert_eq!(reopened.table_pagination(saved_address), Ok(TablePagination { header_rows: 1, ..heading }));
+    assert_eq!(reopened.table_pagination(saved_address), Ok(TablePagination { header_rows: headings_after, ..heading }));
     let stored = read_table(&reopened_core, saved_address);
     assert_eq!(stored.get_raw_row_heights(), expected_heights);
     assert_eq!((stored.row_count, stored.col_count, stored.common.height), (11, 2, expected.common.height));
-    assert!(stored.repeat_header && stored.cells.iter().all(|cell| cell.is_header == (cell.row == 0)));
+    assert!(stored.repeat_header && stored.cells.iter().all(|cell| cell.is_header == (cell.row < headings_after)));
     let mut body = std::collections::BTreeSet::new();
     for page in &saved_pages {
         assert!(page.cells.iter().all(|cell| &cell.owner == owner));
         let title = page.cells.iter().find(|cell| cell.model_cell == 0).unwrap();
         assert_eq!((title.rows.start, title.columns.start), (0, 0));
         assert_eq!(title.repeated_title.is_some(), page.index == 1);
-        for cell in page.cells.iter().filter(|cell| cell.rows.start > 0) {
+        if first_body {
+            let second = page.cells.iter().find(|cell| cell.model_cell == 2).unwrap();
+            assert_eq!((second.rows.start, second.columns.start), (1, 0));
+            assert_eq!(second.repeated_title.is_some(), page.index == 1);
+        }
+        for cell in page.cells.iter().filter(|cell| cell.rows.start >= u32::from(headings_after)) {
             assert!(!cell.page_fragment && cell.repeated_title.is_none());
             assert!(body.insert((cell.rows.start, cell.columns.start)));
         }
     }
-    assert!(body.into_iter().eq((1..11).flat_map(|row| [(row, 0), (row, 1)])));
-    for (row, value) in [(0, "첫제목"), (1, "처음데이터"), (10, "마지막데이터")] {
+    assert!(body.into_iter().eq((u32::from(headings_after)..11).flat_map(|row| [(row, 0), (row, 1)])));
+    for (row, value) in [(0, "첫제목"), (1, if first_body { "둘째제목" } else { "처음데이터" }), (10, "마지막데이터")] {
         assert_eq!(reopened.cell_paragraph_text(CellParagraph {
             table: saved_address, row, column: 0, paragraph: 0,
         }), Ok(value));

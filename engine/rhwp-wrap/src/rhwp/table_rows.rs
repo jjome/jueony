@@ -152,6 +152,9 @@ impl EngineDocument {
     pub(crate) fn delete_repeated_first_body_row(
         &mut self, address: TableAddress, index: u16,
     ) -> Result<(u16, u16), EditDocumentError> {
+        if self.core.page_count() == 2 {
+            return self.delete_repeated_empty_row(address, index, true);
+        }
         let table = body_table(&self.core, address).ok_or(EditDocumentError::InvalidRange)?;
         if self.core.page_count() != 1 || (table.row_count, table.col_count) != (4, 2)
             || index >= table.row_count - 1 || !self.is_repeated_first_body_row(address, index, table)
@@ -184,19 +187,38 @@ impl EngineDocument {
     pub(crate) fn delete_empty_last_title_row(
         &mut self, address: TableAddress, index: u16,
     ) -> Result<(u16, u16), EditDocumentError> {
+        self.delete_repeated_empty_row(address, index, false)
+    }
+
+    fn delete_repeated_empty_row(
+        &mut self, address: TableAddress, index: u16, first_body: bool,
+    ) -> Result<(u16, u16), EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
         let format = self.opened_format.ok_or(UnsupportedContent)?;
         let document = self.core.document();
         let table = body_table(&self.core, address).ok_or(InvalidRange)?;
         let headings = self.table_pagination(address).map_err(|_| UnsupportedContent)?.header_rows;
         let two_pages = self.core.page_count() == 2 && headings == 2 && table.col_count == 2;
-        if headings < 2 || headings >= table.row_count || index != headings - 1
+        if headings < 2 || headings >= table.row_count
             || (!two_pages && self.core.page_count() != 1) || document.sections.len() != 1
             || !simple_table_anchor(&self.core, address) || !supports_repeated_flat_grid(table)
             || table.cells.iter().any(|cell| cell.editable_in_form() || cell.is_header != (cell.row < headings))
         {
             return Err(UnsupportedContent);
         }
+        let headings_after = if first_body {
+            if !two_pages || index != headings || table.row_count - headings < 2
+                || exact_two_page_insert_height(table).is_none()
+            {
+                return Err(UnsupportedContent);
+            }
+            headings
+        } else {
+            if index != headings - 1 {
+                return Err(UnsupportedContent);
+            }
+            headings - 1
+        };
         let columns = table.col_count;
         let first = usize::from(index) * usize::from(columns);
         let through = first + usize::from(columns);
@@ -215,6 +237,8 @@ impl EngineDocument {
         let new_height = u32::try_from(outer_height - removed_height).map_err(|_| UnsupportedContent)?;
         let rows = table.row_count - 1;
         let (before, two_page_before) = if two_pages {
+            // The first fragment includes the first body row, and the
+            // projection rejects any row split across the page boundary.
             (None, Some(two_page_title_cells(&self.core, address, table.row_count, headings)?))
         } else {
             (Some(flat_title_bands(&self.core, address, table.row_count, columns)?), None)
@@ -241,7 +265,7 @@ impl EngineDocument {
             core.delete_table_row_native(anchor.section, anchor.paragraph, address.control, index)
                 .map_err(|_| EditFailed)?;
             if let Some(previous) = &two_page_before {
-                let after = two_page_title_cells(core, address, rows, headings - 1)?;
+                let after = two_page_title_cells(core, address, rows, headings_after)?;
                 for (row, band) in after.iter().enumerate() {
                     let old = &previous[row + usize::from(row >= usize::from(index))];
                     for column in 0..2 {
@@ -251,7 +275,7 @@ impl EngineDocument {
                         }
                     }
                 }
-                return verify_two_page_title_reopen(core, address, format, rows, headings - 1, None);
+                return verify_two_page_title_reopen(core, address, format, rows, headings_after, None);
             }
             if core.page_count() != 1 {
                 return Err(UnsupportedContent);

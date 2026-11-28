@@ -444,7 +444,25 @@ impl EngineDocument {
         if selected.is_empty() { return Ok(true); }
         let start = before.chars().count();
         let id = paragraph.char_shape_id_at(start).unwrap_or(0);
-        character_shape_ids_match(&self.core, paragraph, start..start + selected.chars().count(), &|candidate, _| Ok(candidate == id))
+        character_shape_ids_match(&self.core, paragraph, start..start + selected.chars().count(), |candidate, _| Ok(candidate == id))
+    }
+
+    pub(super) fn body_font_range_ids(&self, range: TextRange) -> Result<([u16; 7], [bool; 7]), EditDocumentError> {
+        let paragraph = structurally_editable_paragraph(&self.core, range.paragraph)?;
+        let (before, selected) = replacement_source(&paragraph.text, &range.bytes, "")?;
+        let start = before.chars().count();
+        let count = selected.chars().count();
+        if count == 0 { return Err(EditDocumentError::InvalidRange); }
+        let mut first = None;
+        let mut mixed = [false; 7];
+        character_shape_ids_match(&self.core, paragraph, start..start + count, |_, shape| {
+            let first: &[u16; 7] = first.get_or_insert(shape.font_ids);
+            for (slot, (&original, found)) in first.iter().zip(shape.font_ids).enumerate() {
+                mixed[slot] |= original != found;
+            }
+            Ok(true)
+        })?;
+        Ok((first.ok_or(EditDocumentError::UnsupportedContent)?, mixed))
     }
 
     pub(super) fn body_character_format_at(
@@ -1748,14 +1766,14 @@ fn character_shapes_match(
     range: Range<usize>,
     matches: &impl Fn(&CharShape) -> Result<bool, EditDocumentError>,
 ) -> Result<bool, EditDocumentError> {
-    character_shape_ids_match(core, paragraph, range, &|_, shape| matches(shape))
+    character_shape_ids_match(core, paragraph, range, |_, shape| matches(shape))
 }
 
 fn character_shape_ids_match(
     core: &DocumentCore,
     paragraph: &Paragraph,
     range: Range<usize>,
-    matches: &impl Fn(u32, &CharShape) -> Result<bool, EditDocumentError>,
+    mut matches: impl FnMut(u32, &CharShape) -> Result<bool, EditDocumentError>,
 ) -> Result<bool, EditDocumentError> {
     let unsupported = EditDocumentError::UnsupportedContent;
     let offsets = &paragraph.char_offsets;

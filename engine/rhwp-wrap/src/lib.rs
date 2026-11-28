@@ -3112,6 +3112,11 @@ impl Document {
         self.inner.body_font_ids_at(position)
     }
 
+    /// Returns the first run's font IDs and the language slots that differ anywhere in the range.
+    pub fn body_font_range_ids(&self, range: TextRange) -> Result<([u16; 7], [bool; 7]), EditDocumentError> {
+        self.inner.body_font_range_ids(range)
+    }
+
     pub fn font_declarations(&self, language: usize) -> Result<Vec<(u16, String)>, EditDocumentError> {
         self.inner.font_declarations(language)
     }

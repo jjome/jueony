@@ -5,7 +5,7 @@ use ::rhwp::model::{
 use super::has_unmapped_annotations;
 use crate::{Document, HeaderFooterAddress};
 
-/// A read-only projection of the two paragraphs of a direct page declaration.
+/// A read-only projection of the two paragraphs belonging to the rendered page owner.
 pub struct TwoParagraphHeaderFooter {
     pub text: String,
     pub style_fingerprint: [[u8; 32]; 2],
@@ -17,7 +17,7 @@ impl Document {
     ) -> Option<TwoParagraphHeaderFooter> {
         let model = self.inner.core.document();
         if model.header.encrypted || model.header.distribution || model.provenance.hwp3_lineage
-            || self.direct_page_header_footer(page, address.kind).ok().flatten()? != address
+            || self.page_header_footer(page, address.kind).ok().flatten()? != address
         {
             return None;
         }

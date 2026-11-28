@@ -1356,6 +1356,10 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn body_font_range_ids(&self, _: &Self::Document, _: TextRange) -> Result<([u16; 7], [bool; 7]), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn is_plain_ttf_font(&self, _: &Self::Document, _: usize, _: u16) -> Result<bool, DocumentError> {
         Ok(false)
     }

@@ -564,6 +564,7 @@ struct WindowState {
     file_prompt: Cell<bool>,
     page_number_prefix: RefCell<Option<window_page_number_position::PageNumberPrefix>>,
     page_number_prefix_key_held: Cell<bool>,
+    calendar_prefix: Cell<Option<window_calendar_stamp::CalendarPrefix>>,
     group_paint_frame: Cell<Option<GroupPaintFrame>>,
     group_text_highlight: RefCell<Option<GroupTextHighlight>>,
     rectangle_caret: Cell<Option<crate::render::SelectedTextBoxFrame>>,
@@ -617,6 +618,10 @@ pub fn run(launch: LaunchArguments) -> Result<()> {
 impl Window {
     fn dispatch_message(&self, message: &MSG) {
         if self.state.route_page_number_prefix(self.hwnd, message) {
+            self.state.cancel_calendar_prefix();
+            return;
+        }
+        if self.state.route_calendar_prefix(self.hwnd, message) {
             return;
         }
         if message.hwnd == self.hwnd && self.state.group_highlight_blocks_input(message.message) {
@@ -785,6 +790,7 @@ impl Window {
             file_prompt: Cell::new(false),
             page_number_prefix: RefCell::new(None),
             page_number_prefix_key_held: Cell::new(false),
+            calendar_prefix: Cell::new(None),
             group_paint_frame: Cell::new(None),
             group_text_highlight: RefCell::new(None),
             rectangle_caret: Cell::new(None),
@@ -903,6 +909,7 @@ unsafe extern "system" fn window_proc(
         | WM_CLOSE | WM_NCDESTROY | WM_LBUTTONDOWN | WM_MBUTTONDOWN | WM_RBUTTONDOWN | WM_IME_STARTCOMPOSITION)
     {
         state.cancel_page_number_prefix(hwnd);
+        state.cancel_calendar_prefix();
     }
     if state.group_highlight_blocks_input(message)
         && let Some(result) = state.route_group_highlight_input(hwnd, message, wparam, lparam)
@@ -5299,6 +5306,9 @@ impl WindowState {
         let Some(menu) = crate::document_menu::edit_popup(hwnd, popup) else { return false };
         let preview = self.preview.try_borrow().ok().filter(|_| !self.file_prompt.get() && !self.tsf_is_composing());
         crate::document_menu::refresh_edit_popup(menu, preview.as_deref(), || self.active_document_allows_cell_edit());
+        let fonts = preview.as_deref().map_or([false; 7], Preview::body_font_menu_availability);
+        let fonts = if fonts.contains(&true) && self.body_font_context_allows_edit() { fonts } else { [false; 7] };
+        crate::document_menu::refresh_font_submenu(menu, fonts);
         MenuCommand::Paste.set_available(menu, preview.as_deref().is_some_and(|preview| {
             self.active_document_allows_cell_edit()
                 && WindowsClipboard::paste_format().is_some_and(|format| preview.can_paste_format(format))
@@ -5685,6 +5695,7 @@ impl WindowState {
 
     fn begin_file_prompt(&self, hwnd: HWND) -> bool {
         self.cancel_page_number_prefix(hwnd);
+        self.cancel_calendar_prefix();
         // Shell and confirmation dialogs pump messages. Keep the preview borrow free while open.
         if self.file_prompt.replace(true) {
             return false;

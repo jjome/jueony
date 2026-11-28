@@ -85,6 +85,7 @@ pub(crate) struct PreparedSimpleRow {
     pub(crate) target: TableCellTarget,
     pub(crate) review: crate::agent_review::agent_simple_row::SimpleRowReview,
     pub(crate) comparison: crate::agent_review::AgentReviewText,
+    merged: bool,
 }
 
 pub(crate) struct PreparedEmptyRowDelete {
@@ -131,26 +132,53 @@ impl Preview {
     )
         -> Result<PreparedSimpleRow, crate::agent_review::AgentEditError>
     {
-        use crate::agent_review::{AgentEditError, agent_cell_width::Selection, agent_simple_row::SimpleRowReview};
-        let target = self.single_table_cell_target().ok_or(AgentEditError::ProtectedRange)?;
+        use crate::agent_review::{AgentEditError, agent_cell_width::Selection, agent_simple_row::{RowInsertion, SimpleRowReview}};
+        let merged = insertion == RowInsertion::AfterLastRepeatedTitleRow && self.selected_merged_cell().is_some();
+        let (target, insertion) = if merged {
+            let target = self.merged_table_cell_target().filter(|target| {
+                (target.page, target.cell.row, target.cell.column) == (0, 1, 0)
+            }).ok_or(AgentEditError::ProtectedRange)?;
+            (target, RowInsertion::BeforeLastRepeatedTitleRow)
+        } else {
+            (self.single_table_cell_target().ok_or(AgentEditError::ProtectedRange)?, insertion)
+        };
         let name = target.file.as_deref().and_then(std::path::Path::file_name)
             .ok_or(AgentEditError::SourceUnavailable)?.to_string_lossy();
         let selection = Selection { version: target.version, page: target.page, cell: target.cell, format: self.preferred_format() };
         let (review, mut comparison) = SimpleRowReview::prepare(&self.editor, selection, insertion)?;
         comparison.before = format!("{name}\r\n{}", comparison.before);
-        Ok(PreparedSimpleRow { tab, target, review, comparison, repeated_workspace: None })
+        Ok(PreparedSimpleRow { tab, target, review, comparison, repeated_workspace: None, merged })
+    }
+
+    pub(crate) fn verify_agent_simple_row_target(&self, prepared: &PreparedSimpleRow) -> Result<(), DocumentError> {
+        if prepared.merged {
+            self.verify_merged_table_cell_target(&prepared.target)
+        } else {
+            self.verify_table_cell_target(&prepared.target)
+        }
     }
 
     pub(crate) fn apply_agent_simple_row(&mut self, prepared: PreparedSimpleRow) -> Result<bool, DocumentError> {
         use crate::agent_review::{AgentEditError, agent_cell_width::Selection};
-        let page = prepared.target.page;
+        let PreparedSimpleRow { target, review, merged, .. } = prepared;
+        let page = target.page;
         let format = self.preferred_format();
-        self.apply_to_table_cell(prepared.target, |editor, version, cell| {
-            prepared.review.apply_approved(editor, Selection { version, page, cell, format }).map_err(|error| match error {
+        let apply = |editor: &mut jueony_editor_native::Jueony, version, cell| {
+            review.apply_approved(editor, Selection { version, page, cell, format }).map_err(|error| match error {
                 AgentEditError::Engine(error) => error,
                 _ => DocumentError::StaleVersion,
             })
-        })
+        };
+        if merged {
+            self.verify_merged_table_cell_target(&target)?;
+            let table = target.cell.table;
+            let path = CellTablePath::new(table, &[]).map_err(|_| DocumentError::StaleVersion)?;
+            let version = apply(&mut self.editor, target.version, target.cell)?;
+            self.apply_edit(Ok(EditReceipt { version, caret: TextPosition { paragraph: table.anchor, byte: 0 } }));
+            self.set_cell_view(path, target.location);
+            return Ok(true);
+        }
+        self.apply_to_table_cell(target, apply)
     }
 
     pub(crate) fn prepare_agent_empty_row_delete(
@@ -225,10 +253,7 @@ impl Preview {
         use crate::agent_review::{AgentEditError, agent_cell_width::Selection, agent_simple_column::SimpleColumnReview};
         let merged = self.selected_merged_cell().is_some();
         let target = if merged {
-            let cell = self.selected_merged_cell().ok_or(AgentEditError::ProtectedRange)?;
-            let page = self.page().ok_or(AgentEditError::ProtectedRange)?.index;
-            let coordinate = CellCoordinate { row: cell.row, column: cell.column };
-            self.capture_table_cell_target(page, cell, CellViewLocation::Block { anchor: coordinate, focus: coordinate })
+            self.merged_table_cell_target().ok_or(AgentEditError::ProtectedRange)?
         } else {
             self.single_table_cell_target().ok_or(AgentEditError::ProtectedRange)?
         };
@@ -250,13 +275,7 @@ impl Preview {
         if !prepared.merged {
             return self.verify_table_cell_target(target);
         }
-        if !Arc::ptr_eq(&self.editor.review_identity(), &target.editor)
-            || self.version != target.version || self.file != target.file
-            || self.selected_merged_cell() != Some(target.cell)
-            || self.page().map(|page| page.index) != Some(target.page)
-        {
-            return Err(DocumentError::StaleVersion);
-        }
+        self.verify_merged_table_cell_target(target)?;
         prepared.review.verify(&self.editor, Selection {
             version: self.version, page: target.page, cell: target.cell, format: self.preferred_format(),
         }).map_err(|_| DocumentError::StaleVersion)
@@ -816,6 +835,24 @@ impl Preview {
             location,
             text_focus: self.cell_focus,
         }
+    }
+
+    fn merged_table_cell_target(&self) -> Option<TableCellTarget> {
+        let cell = self.selected_merged_cell()?;
+        let page = self.page()?.index;
+        let coordinate = CellCoordinate { row: cell.row, column: cell.column };
+        Some(self.capture_table_cell_target(page, cell, CellViewLocation::Block { anchor: coordinate, focus: coordinate }))
+    }
+
+    fn verify_merged_table_cell_target(&self, target: &TableCellTarget) -> Result<(), DocumentError> {
+        if !Arc::ptr_eq(&self.editor.review_identity(), &target.editor)
+            || self.version != target.version || self.file != target.file
+            || self.selected_merged_cell() != Some(target.cell)
+            || self.page().map(|page| page.index) != Some(target.page)
+        {
+            return Err(DocumentError::StaleVersion);
+        }
+        Ok(())
     }
 
     pub(crate) fn equal_columns_target(&self) -> Option<(TableCellTarget, u16, (u16, u16))> {

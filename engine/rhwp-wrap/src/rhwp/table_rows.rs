@@ -748,7 +748,7 @@ impl EngineDocument {
         if !supports_simple_table(table) {
             return Err(TableStructureError::UnsupportedContent);
         }
-        self.insert_table_row_checked(address, index, true, None, None)
+        self.insert_table_row_checked(address, index, true, None, None, false)
     }
 
     pub(crate) fn insert_repeated_first_body_row(
@@ -769,13 +769,13 @@ impl EngineDocument {
         {
             return Err(TableStructureError::UnsupportedContent);
         }
-        self.insert_table_row_checked(address, index, true, None, two_pages.then_some(index))
+        self.insert_table_row_checked(address, index, true, None, two_pages.then_some(index), false)
     }
 
     pub(crate) fn insert_first_repeated_title_row(
         &mut self, address: TableAddress,
     ) -> Result<AppliedTableRowInsertion, TableStructureError> {
-        self.insert_repeated_title_row(address, 0, 2)
+        self.insert_repeated_title_row(address, 0, 2, false)
     }
 
     pub(crate) fn insert_last_repeated_title_row(
@@ -785,21 +785,24 @@ impl EngineDocument {
         if headings == 0 {
             return Err(TableStructureError::UnsupportedContent);
         }
-        self.insert_repeated_title_row(address, headings, headings)
+        self.insert_repeated_title_row(address, headings, headings, false)
     }
 
     pub(crate) fn insert_before_last_repeated_title_row(
         &mut self, address: TableAddress, row: u16,
     ) -> Result<AppliedTableRowInsertion, TableStructureError> {
         let table = body_table(&self.core, address).ok_or(TableStructureError::TableNotFound)?;
-        if row != 1 || !self.is_repeated_first_body_row(address, 2, table) {
+        let merged_last = row == 1 && self.core.page_count() == 1 && (table.row_count, table.col_count) == (4, 2)
+            && self.table_pagination(address).is_ok_and(|options| options.header_rows == 2)
+            && supports_single_merged_title(table, row);
+        if row != 1 || !(self.is_repeated_first_body_row(address, 2, table) || merged_last) {
             return Err(TableStructureError::UnsupportedContent);
         }
-        self.insert_repeated_title_row(address, row, 2)
+        self.insert_repeated_title_row(address, row, 2, merged_last)
     }
 
     fn insert_repeated_title_row(
-        &mut self, address: TableAddress, index: u16, headings: u16,
+        &mut self, address: TableAddress, index: u16, headings: u16, merged_last: bool,
     ) -> Result<AppliedTableRowInsertion, TableStructureError> {
         let table = body_table(&self.core, address).ok_or(TableStructureError::TableNotFound)?;
         let two_pages = self.core.page_count() == 2 && matches!((index, headings), (1, 1) | (0 | 1, 2))
@@ -811,14 +814,14 @@ impl EngineDocument {
             || self.core.document().sections.len() != 1
             || headings >= table.row_count
             || !(self.is_repeated_first_body_row(address, headings, table)
-                || (index != 0 && supports_earlier_heading_spans(table, headings)))
+                || (index != 0 && supports_earlier_heading_spans(table, headings)) || merged_last)
             || table.cells.iter().any(Cell::editable_in_form)
             || table.cells.iter().any(|cell| cell.is_header != (cell.row < headings))
             || (!two_pages && table.get_raw_row_heights().into_iter().try_fold(0_u32, u32::checked_add) != Some(table.common.height))
         {
             return Err(TableStructureError::UnsupportedContent);
         }
-        self.insert_table_row_checked(address, index, true, Some(headings), two_pages.then_some(headings))
+        self.insert_table_row_checked(address, index, true, Some(headings), two_pages.then_some(headings), merged_last)
     }
 
     pub(crate) fn insert_table_row(
@@ -826,7 +829,7 @@ impl EngineDocument {
         address: TableAddress,
         index: u16,
     ) -> Result<AppliedTableRowInsertion, TableStructureError> {
-        self.insert_table_row_checked(address, index, false, None, None)
+        self.insert_table_row_checked(address, index, false, None, None, false)
     }
 
     fn insert_table_row_checked(
@@ -836,6 +839,7 @@ impl EngineDocument {
         preserve_page: bool,
         old_title_rows: Option<u16>,
         two_page_heading_rows: Option<u16>,
+        merged_last: bool,
     ) -> Result<AppliedTableRowInsertion, TableStructureError> {
         let document = self.core.document();
         let table = body_table(&self.core, address).ok_or(TableStructureError::TableNotFound)?;
@@ -858,7 +862,7 @@ impl EngineDocument {
         }
         let heading_span = inserted_title && index != 0 && supports_earlier_heading_spans(table, index);
         let grid_page = |core: &DocumentCore, table: &Table| {
-            if heading_span {
+            if heading_span || merged_last {
                 let coordinates: Vec<_> = table.cells.iter().map(|cell| (cell.row, cell.col)).collect();
                 complete_grid_page(core, address, table.row_count, columns, &coordinates)
             } else {
@@ -888,15 +892,17 @@ impl EngineDocument {
         let neighbors = other_section_state(document, section_index);
         let resources = document_resource_state(document);
 
-        let template = index.min(old_table.row_count - 1);
-        let append = index == old_table.row_count;
+        // A merged last title cannot supply two independent cell templates.
+        // Inserting below the preceding flat title reaches the same boundary.
+        let template = if merged_last { index - 1 } else { index.min(old_table.row_count - 1) };
+        let below = merged_last || index == old_table.row_count;
         let format = self.opened_format;
         let title_layout = old_title_rows.filter(|_| two_page_before.is_none()).map(|headings| {
             title_bands(&self.core, address, &old_table).map(|bands| (headings + 1, bands))
         }).transpose().map_err(|_| TableStructureError::UnsupportedContent)?;
         let split = old_table.cells.partition_point(|cell| cell.row < index);
         self.atomic_edit(|core| {
-            core.insert_table_row_native(section_index, address.anchor.paragraph, address.control, template, append)
+            core.insert_table_row_native(section_index, address.anchor.paragraph, address.control, template, below)
                 .map_err(|_| EditDocumentError::EditFailed)?;
             if old_title_rows == Some(index) {
                 // Native insertion at the title/body boundary creates a body row.
@@ -913,7 +919,7 @@ impl EngineDocument {
             let updated = document.sections.get(section_index).ok_or(EditDocumentError::EditFailed)?;
             let mut updated = copy_section_model(updated);
             let table = take_table(&mut updated, address).ok_or(EditDocumentError::EditFailed)?;
-            if !matches_inserted_row(&old_table, &table, index, template, inserted_title, heading_span, body_span)
+            if !matches_inserted_row(&old_table, &table, index, template, inserted_title, heading_span, body_span, merged_last)
                 || section_model_digest(&updated) != expected_section
                 || other_section_state(document, section_index) != neighbors
                 || document_resource_state(document) != resources
@@ -951,7 +957,8 @@ impl EngineDocument {
                     return Err(EditDocumentError::UnsupportedContent);
                 }
                 let (after, new_bands) = title_bands(core, address, &table)?;
-                let added = old_bands[split];
+                let template_start = if merged_last { 0 } else { split };
+                let added = old_bands[template_start];
                 let same = |a: f64, b: f64| (a - b).abs() < 0.02;
                 if !same_table_origin_and_width(*before, after)
                     || !same(after.height, before.height + added.height)
@@ -959,8 +966,10 @@ impl EngineDocument {
                         !same(old.x, new.x) || !same(old.y, new.y)
                             || !same(old.width, new.width) || !same(old.height, new.height)
                     })
-                    || old_bands[split..split + usize::from(columns)].iter().zip(&new_bands[split..split + usize::from(columns)]).any(|(old, new)| {
-                        !same(old.x, new.x) || !same(old.y, new.y)
+                    || old_bands[template_start..template_start + usize::from(columns)].iter()
+                        .zip(&new_bands[split..split + usize::from(columns)]).any(|(old, new)| {
+                        let y = if merged_last { old_bands[split].y } else { old.y };
+                        !same(old.x, new.x) || !same(y, new.y)
                             || !same(old.width, new.width) || !same(old.height, new.height)
                     })
                     || old_bands[split..].iter().zip(&new_bands[split + usize::from(columns)..]).any(|(old, new)| {
@@ -1369,6 +1378,13 @@ fn supports_earlier_heading_spans(table: &Table, headings: u16) -> bool {
     supports_repeated_flat_grid(&flat)
 }
 
+fn supports_single_merged_title(table: &Table, row: u16) -> bool {
+    let mut spans = table.cells.iter().filter(|cell| (cell.row_span, cell.col_span) != (1, 1));
+    let Some(span) = spans.next() else { return false };
+    span.row == row && span.paragraphs.len() == 1 && spans.next().is_none()
+        && row.checked_add(2).is_some_and(|end| supports_earlier_heading_spans(table, end))
+}
+
 fn later_body_span(table: &Table, boundary: u16) -> Option<u16> {
     let mut spans = table.cells.iter().filter(|cell| (cell.row_span, cell.col_span) != (1, 1));
     let span = spans.next()?;
@@ -1396,9 +1412,11 @@ fn later_body_span(table: &Table, boundary: u16) -> Option<u16> {
 
 fn matches_inserted_row(
     before: &Table, after: &Table, index: u16, template: u16, inserted_title: bool,
-    heading_span: bool, body_span: Option<u16>,
+    heading_span: bool, body_span: Option<u16>, merged_last: bool,
 ) -> bool {
-    let supported = if heading_span {
+    let supported = if merged_last {
+        supports_single_merged_title(after, index + 1)
+    } else if heading_span {
         supports_earlier_heading_spans(after, index + 1)
     } else if let Some(row) = body_span {
         later_body_span(after, index) == Some(row + 1)

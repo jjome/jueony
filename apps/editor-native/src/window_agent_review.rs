@@ -325,7 +325,7 @@ impl WindowState {
         }
         self.active_document_tab() == prepared.tab
             && self.active_document_allows_cell_edit()
-            && self.preview.borrow().verify_table_cell_target(&prepared.target).is_ok()
+            && self.preview.borrow().verify_agent_simple_row_target(prepared).is_ok()
     }
 
     pub(super) fn confirm_prepared_simple_row(&self, hwnd: HWND, prepared: crate::preview::table_cell_size::PreparedSimpleRow) {

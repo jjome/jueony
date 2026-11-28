@@ -428,7 +428,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::Find, w!("본문 찾기\tCtrl+F")),
         (MenuCommand::Replace, w!("본문 바꾸기\tCtrl+H")),
         (MenuCommand::InsertSymbol, w!("특수 문자 넣기")),
-        (MenuCommand::InsertCalendarStamp, w!("날짜·시간 문자열…")),
+        (MenuCommand::InsertCalendarStamp, w!("날짜·시간 문자열…\tCtrl+K,D")),
         (MenuCommand::InsertPageBreak, w!("쪽 나누기")),
         (MenuCommand::InsertSectionBreak, w!("구역 나누기")),
         (MenuCommand::MergeBodySection, w!("이전 구역과 합치기")),
@@ -673,6 +673,18 @@ pub(crate) fn edit_popup(hwnd: HWND, popup: WPARAM) -> Option<HMENU> {
     (!menu.0.is_null() && menu.0.addr() == popup.0).then_some(menu)
 }
 
+pub(crate) fn refresh_font_submenu(menu: HMENU, available: [bool; 7]) {
+    // The font submenu follows the edit commands and the alignment submenu.
+    let position = MENUS[1].1.len() as u32 + 1;
+    let fonts = unsafe { GetSubMenu(menu, position as i32) };
+    if fonts.0.is_null() { return; }
+    let flags = MF_BYPOSITION | if available.contains(&true) { MF_ENABLED } else { MF_GRAYED };
+    let _ = unsafe { EnableMenuItem(menu, position, flags) };
+    for ((command, _), enabled) in FONT_ITEMS.iter().zip(available) {
+        command.set_available(fonts, enabled);
+    }
+}
+
 pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_calculation: impl FnOnce() -> bool) {
     MenuCommand::InsertPageBreak.set_available(menu, preview.is_some_and(Preview::can_insert_page_break));
     MenuCommand::InsertCalendarStamp.set_available(menu, preview.is_some_and(|preview| preview.calendar_stamp_target().is_ok()));
@@ -743,9 +755,9 @@ fn create_menu_bar() -> Result<(OwnedMenu, HMENU)> {
             std::mem::forget(alignment);
             let fonts = OwnedMenu(unsafe { CreatePopupMenu()? });
             for (command, title) in FONT_ITEMS {
-                unsafe { AppendMenuW(fonts.0, MF_STRING, *command as usize, *title)? };
+                unsafe { AppendMenuW(fonts.0, MF_STRING | MF_GRAYED, *command as usize, *title)? };
             }
-            unsafe { AppendMenuW(popup.0, MF_POPUP, fonts.0.0 as usize, w!("글꼴 선택"))? };
+            unsafe { AppendMenuW(popup.0, MF_POPUP | MF_GRAYED, fonts.0.0 as usize, w!("글꼴 선택"))? };
             std::mem::forget(fonts);
         }
         unsafe { AppendMenuW(menu.0, MF_POPUP, popup.0.0 as usize, *heading)? };

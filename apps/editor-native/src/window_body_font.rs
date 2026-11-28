@@ -34,9 +34,13 @@ impl WindowState {
         })
     }
 
+    pub(super) fn body_font_context_allows_edit(&self) -> bool {
+        !self.file_prompt.get() && !self.tsf_is_composing() && self.active_document_allows_cell_edit()
+    }
+
     pub(super) fn choose_body_font(&self, hwnd: HWND, command: MenuCommand) {
         let Some(language) = command.font_language() else { return };
-        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+        if !self.body_font_context_allows_edit() || !self.drain_tsf(hwnd, false) {
             return;
         }
         let captured = self.preview.borrow().capture_body_font_menu(language);
@@ -240,6 +244,14 @@ pub(super) mod tests {
                 .and_then(|state| state.preview.borrow().notice().map(str::to_owned)));
     }
 
+    fn assert_font_popup_blocked(hwnd: HWND, command: MenuCommand) {
+        ACTION.set(3);
+        assert_ne!(unsafe { SetTimer(Some(hwnd), TIMER, 100, Some(drive_popup)) }, 0);
+        send_command(hwnd, command);
+        let _ = unsafe { KillTimer(Some(hwnd), TIMER) };
+        assert_eq!(ACTION.get(), 3, "unavailable font command opened the popup");
+    }
+
     fn change_formatting_source_during_dialog(hwnd: HWND) {
         use jueony_editor_native::workspaces::{WorkspaceCommand, WorkspaceStore};
         let (scenario, path) = FORMAT_CHANGE.take().unwrap();
@@ -359,7 +371,10 @@ pub(super) mod tests {
     fn n023_narrow_font_options_and_declarations_accept_keyboard_input_in_both_formats() {
         use crate::preview::body_font_menu::DECLARATION_POPUP_ANCHOR;
         use crate::profile_directory::{ProfileArea, ProfileDirectory};
-        use windows::Win32::{Foundation::RECT, UI::WindowsAndMessaging::{GetWindowRect, WM_DPICHANGED}};
+        use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
+        use windows::Win32::{Foundation::RECT, UI::WindowsAndMessaging::{
+            GetMenuState, GetWindowRect, MF_BYPOSITION, MF_GRAYED, WM_DPICHANGED, WM_INITMENUPOPUP,
+        }};
 
         super::super::window_tabs_test::on_worker_desktop(
             "n023_narrow_font_options_and_declarations_accept_keyboard_input_in_both_formats",
@@ -369,6 +384,15 @@ pub(super) mod tests {
                 let profile = ProfileDirectory::from_local_app_data(
                     scratch.path(), ProfileArea::ViewPreferences,
                 ).unwrap();
+                let work_root = scratch.path().join("work");
+                std::fs::create_dir(&work_root).unwrap();
+                let workspaces_path = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+                let mut workspaces = WorkspaceStore::open(&workspaces_path).unwrap();
+                workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "글꼴 메뉴 검수" }).unwrap();
+                let workspace = workspaces.state().active_workspace().unwrap();
+                workspaces.set_work_root(workspace, Some(&work_root)).unwrap();
+                let work_root = workspaces.state().workspace(workspace).unwrap().work_root().unwrap();
+                let protector = WorkspaceMutations::for_workspace(work_root, &workspaces_path, workspace).unwrap();
                 let window = Window::create().unwrap();
                 let (state, hwnd) = (&window.state, window.hwnd);
                 state.enable_document_tabs(hwnd).unwrap();
@@ -389,6 +413,21 @@ pub(super) mod tests {
                     OPTION_KEY.set(key);
                     choose_last_popup_entry(hwnd, MenuCommand::FontLatin, before);
                 };
+                let menu_state = || {
+                    let edit = unsafe { GetSubMenu(GetMenu(hwnd), 1) };
+                    let position = unsafe { GetMenuItemCount(Some(edit)) } - 1;
+                    let fonts = unsafe { GetSubMenu(edit, position) };
+                    unsafe { SendMessageW(hwnd, WM_INITMENUPOPUP, Some(WPARAM(edit.0.addr())), None); }
+                    let parent = unsafe { GetMenuState(edit, position as u32, MF_BYPOSITION) };
+                    assert_ne!(parent, u32::MAX);
+                    assert_eq!(unsafe { GetMenuItemCount(Some(fonts)) }, 7);
+                    let leaves: [bool; 7] = std::array::from_fn(|position| {
+                        let state = unsafe { GetMenuState(fonts, position as u32, MF_BYPOSITION) };
+                        assert_ne!(state, u32::MAX);
+                        state & MF_GRAYED.0 == 0
+                    });
+                    (parent & MF_GRAYED.0 == 0, leaves)
+                };
 
                 for (format, ext, start_dpi, next_dpi) in [
                     (DocumentFormat::Hwp, "hwp", 144u32, 125u32),
@@ -402,7 +441,7 @@ pub(super) mod tests {
                     let (choice_index, (chosen, name)) = languages[1].iter().take(9).enumerate()
                         .find(|(_, (id, _))| *id != baseline[1][1]).expect("fixture has an alternate Latin declaration");
                     let key = b'1' + u8::try_from(choice_index).unwrap();
-                    let path = scratch.path().join(format!("typed-source.{ext}"));
+                    let path = work_root.directory().join(format!("typed-source.{ext}"));
                     std::fs::write(&path, &source_bytes).unwrap();
                     assert!(state.create_document_tab(hwnd, Some(path.clone())));
                     let start_frame = LPARAM(&original_frame as *const RECT as isize);
@@ -411,6 +450,7 @@ pub(super) mod tests {
                         SendMessageW(hwnd, WM_DPICHANGED, Some(WPARAM((start_dpi | start_dpi << 16) as usize)), Some(start_frame));
                     }
                     window.draw_initial_frame().unwrap();
+                    assert_eq!(menu_state(), (false, [false; 7]));
                     for _ in 0..3 { shortcut(state, hwnd, VK_RIGHT.0, false, false); }
                     for _ in 0..2 { shortcut(state, hwnd, VK_LEFT.0, false, true); }
 
@@ -419,6 +459,16 @@ pub(super) mod tests {
                     assert_eq!((selected.start, selected.end), (1, 4));
                     let version = state.preview.borrow().document_version();
                     let tab = state.active_document_tab();
+                    assert_eq!(menu_state(), (true, [true; 7]));
+                    state.file_prompt.set(true);
+                    assert_eq!(menu_state(), (false, [false; 7]));
+                    state.file_prompt.set(false);
+                    protector.protect_directory(&FolderRelativePath::root(), true).unwrap();
+                    assert_eq!(menu_state(), (false, [false; 7]));
+                    assert_font_popup_blocked(hwnd, MenuCommand::FontLatin);
+                    assert_eq!(state.preview.borrow().document_version(), version);
+                    protector.protect_directory(&FolderRelativePath::root(), false).unwrap();
+                    assert_eq!(menu_state(), (true, [true; 7]));
                     let initial = state.body_font_popup_anchor(hwnd).unwrap();
                     let store = state.font_preferences_store().unwrap();
                     store.set_recent_font_display(Some(LIMIT)).unwrap();
@@ -460,6 +510,11 @@ pub(super) mod tests {
                     assert_eq!(updated.visible(1).next(), Some(name.as_str()));
                     assert_eq!(updated.visible(0).count(), 0);
                     assert_eq!(state.preview.borrow().document_version().revision, version.revision + 1);
+                    shortcut(state, hwnd, VK_LEFT.0, false, true);
+                    assert_eq!(menu_state(), (true, [false, true, false, false, false, false, false]));
+                    shortcut(state, hwnd, VK_RIGHT.0, false, true);
+                    assert_eq!(selection(), selected);
+                    assert_eq!(menu_state(), (true, [true; 7]));
 
                     let copy = scratch.path().join(format!("typed-copy.{ext}"));
                     state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
@@ -939,7 +994,7 @@ pub(super) mod tests {
             assert_eq!(selection(), (1, 3));
             protect(true);
             assert!(matches!(edit_policy(), Err(jueony_editor_native::DocumentError::ProtectedDocument)));
-            choose(Some(b'a'));
+            assert_font_popup_blocked(hwnd, command);
             assert_eq!(revision(), before, "the protected workspace allowed a font edit");
             assert_eq!(std::fs::read(&input).unwrap(), original);
             protect(false);

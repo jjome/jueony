@@ -2779,6 +2779,11 @@ impl DocumentEngine for RhwpWrap {
         document.body_font_ids_at(engine_position(at)).map_err(character_query_error)
     }
 
+    fn body_font_range_ids(&self, document: &Document, range: TextRange) -> Result<([u16; 7], [bool; 7]), DocumentError> {
+        let range = rhwp_wrap::TextRange { paragraph: body_paragraph(range.paragraph), bytes: range.bytes };
+        document.body_font_range_ids(range).map_err(edit_error)
+    }
+
     fn is_plain_ttf_font(&self, document: &Document, language: usize, id: u16) -> Result<bool, DocumentError> {
         document.is_plain_ttf_font(language, id).map_err(edit_error)
     }

@@ -415,6 +415,7 @@ impl WindowState {
 
     fn refresh_active_tab(&self, hwnd: HWND) {
         self.cancel_page_number_prefix(hwnd);
+        self.cancel_calendar_prefix();
         self.publish_accessible_page(None);
         self.clear_tsf_viewport();
         self.sync_active_tsf(&mut self.preview.borrow_mut());

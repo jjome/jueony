@@ -5,6 +5,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SendMessageW, SetDlgItemTextW, SW_SHOWNOACTIVATE,
 };
 
+#[path = "window_inherited_two_paragraph_test.rs"]
+mod inherited_two_paragraph_test;
+
 thread_local! {
     static DECISION: Cell<Option<bool>> = const { Cell::new(None) };
     static OBSERVED: RefCell<Option<String>> = const { RefCell::new(None) };

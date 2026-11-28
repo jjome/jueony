@@ -2450,6 +2450,11 @@ impl Jueony {
         self.host.body_font_ids_at(version, at)
     }
 
+    /// Returns the first run's font IDs and the language slots that differ anywhere in the range.
+    pub fn body_font_range_ids(&self, version: DocumentVersion, range: TextRange) -> Result<([u16; 7], [bool; 7]), DocumentError> {
+        self.host.body_font_range_ids(version, range)
+    }
+
     /// Lists declaration IDs and names for one of the seven language slots.
     pub fn is_plain_ttf_font(&self, version: DocumentVersion, language: usize, id: u16) -> Result<bool, DocumentError> {
         self.host.is_plain_ttf_font(version, language, id)

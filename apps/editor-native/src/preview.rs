@@ -1219,7 +1219,7 @@ impl Preview {
         &self, kind: HeaderFooterKind,
     ) -> Option<(DocumentVersion, u32, HeaderFooterAddress, String, [[u8; 32]; 2])> {
         let page = self.page()?.index;
-        let owner = self.editor.direct_page_header_footer(self.version, page, kind).ok().flatten()?;
+        let owner = self.editor.page_header_footer(self.version, page, kind).ok().flatten()?;
         let (text, styles) = self.editor.two_paragraph_header_footer(self.version, page, owner)?;
         Some((self.version, page, owner, text, styles))
     }

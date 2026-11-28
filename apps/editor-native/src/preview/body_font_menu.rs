@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use jueony_editor_native::{DocumentError, DocumentVersion, TextPosition, TextRange};
+use jueony_editor_native::{DocumentError, DocumentVersion, TextRange};
 use windows::{
     Win32::{
         Foundation::HWND,
@@ -38,32 +38,48 @@ pub(crate) struct BodyFontMenu {
     declarations: Vec<(u16, String)>,
 }
 
+struct BodyFontSelection {
+    range: TextRange,
+    source_ids: [u16; 7],
+    mixed: [bool; 7],
+}
+
+impl BodyFontSelection {
+    fn allows_language(&self, language: usize) -> bool {
+        language < self.mixed.len() && self.mixed.iter().enumerate().all(|(slot, &mixed)| slot == language || !mixed)
+    }
+}
+
 impl Preview {
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     pub(crate) fn body_font_test_edit_policy(&self) -> Result<(), DocumentError> {
         self.editor.check_document_edit_policy(self.version)
     }
 
-    pub(crate) fn capture_body_font_menu(&self, language: usize) -> Result<BodyFontMenu, DocumentError> {
-        if self.cell_view_active() {
+    fn body_font_selection(&self) -> Result<BodyFontSelection, DocumentError> {
+        if self.cell_view_active() || self.has_read_only_body_span() || self.has_read_only_direct_objects() {
             return Err(DocumentError::Unsupported);
         }
         let bytes = self.selected_bytes()?.ok_or(DocumentError::InvalidRange)?;
         let range = TextRange { paragraph: self.caret.paragraph, bytes };
-        let declarations = self.editor.font_declarations(self.version, language)?;
-        let text = self.editor.paragraph(self.version, range.paragraph)?;
-        let position = |byte| TextPosition { paragraph: range.paragraph, byte };
-        let source_ids = self.editor.body_font_ids_at(self.version, position(range.bytes.start))?;
-        let mut current = Some(source_ids[language]);
-        for (offset, _) in text[range.bytes.clone()].char_indices().skip(1) {
-            let ids = self.editor.body_font_ids_at(self.version, position(range.bytes.start + offset))?;
-            if ids.iter().zip(source_ids).enumerate().any(|(slot, (&actual, original))| slot != language && actual != original) {
-                return Err(DocumentError::Unsupported);
-            }
-            if current != Some(ids[language]) {
-                current = None;
-            }
+        let (source_ids, mixed) = self.editor.body_font_range_ids(self.version, range.clone())?;
+        Ok(BodyFontSelection { range, source_ids, mixed })
+    }
+
+    pub(crate) fn body_font_menu_availability(&self) -> [bool; 7] {
+        let Ok(selection) = self.body_font_selection() else { return [false; 7] };
+        std::array::from_fn(|language| selection.allows_language(language)
+            && self.editor.font_declarations(self.version, language).is_ok())
+    }
+
+    pub(crate) fn capture_body_font_menu(&self, language: usize) -> Result<BodyFontMenu, DocumentError> {
+        let selection = self.body_font_selection()?;
+        if !selection.allows_language(language) {
+            return Err(DocumentError::Unsupported);
         }
+        let declarations = self.editor.font_declarations(self.version, language)?;
+        let BodyFontSelection { range, source_ids, mixed } = selection;
+        let current = (!mixed[language]).then_some(source_ids[language]);
         Ok(BodyFontMenu {
             owner: self.formatting_owner.clone(), version: self.version, range, language, source_ids, current, declarations,
         })
@@ -250,6 +266,7 @@ fn menu_title(index: usize, id: u16, name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jueony_editor_native::TextPosition;
     use crate::selection::Direction;
     use windows::Win32::UI::WindowsAndMessaging::{GetMenuItemCount, GetMenuStringW, MF_BYCOMMAND};
 

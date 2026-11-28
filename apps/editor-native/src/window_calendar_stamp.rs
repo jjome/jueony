@@ -1,7 +1,9 @@
-use super::{ProfileArea, ProfileDirectory, ViewPreferencesStore, WindowState};
-use jueony_editor_native::{DocumentError, view_preferences::CalendarStampFormat};
+use super::{FileCommand, PREVIOUS_KEY_STATE, ProfileArea, ProfileDirectory, ViewPreferencesStore, WindowState, pressed};
+use jueony_editor_native::{DocumentError, DocumentVersion, TextPosition, view_preferences::CalendarStampFormat};
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, SYSTEMTIME, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, VK_CONTROL, VK_D, VK_K, VK_LCONTROL, VK_MENU, VK_RCONTROL, VK_SHIFT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Error, PCWSTR, Result, w};
 
@@ -13,17 +15,112 @@ const STATUS: i32 = 613;
 const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
 const FAILED: isize = 3;
 const LABELS: [&str; 5] = ["점 구분 날짜", "한글 날짜", "ISO 날짜", "시각", "날짜와 시각"];
+const PREFIX_MS: u32 = 500;
+
+#[derive(Clone, Copy)]
+pub(super) struct CalendarPrefix {
+    target: (DocumentVersion, TextPosition),
+    tab_epoch: u64,
+    started: Instant,
+    key_time: u32,
+    date_key_pressed: bool,
+}
+
+impl CalendarPrefix {
+    fn expired(self, key_time: u32) -> bool {
+        if self.key_time == 0 || key_time == 0 {
+            self.started.elapsed() >= Duration::from_millis(u64::from(PREFIX_MS))
+        } else {
+            key_time.wrapping_sub(self.key_time) >= PREFIX_MS
+        }
+    }
+}
 
 impl WindowState {
-    pub(super) fn insert_calendar_stamp(&self, hwnd: HWND) {
-        let edit_ready = || self.tsf.try_borrow().is_ok_and(|slot| {
+    pub(super) fn route_calendar_prefix(&self, hwnd: HWND, message: &MSG) -> bool {
+        if message.hwnd != hwnd { return false; }
+        let key = message.wParam.0 as u16;
+        match message.message {
+            WM_KEYDOWN => self.calendar_prefix_keydown(hwnd, key, message.lParam.0, message.time),
+            WM_KEYUP if key == VK_D.0 && self.calendar_prefix.get().is_some_and(|prefix| prefix.date_key_pressed) => {
+                let Some(prefix) = self.calendar_prefix.take() else { return false; };
+                if self.calendar_prefix_matches(hwnd, prefix) {
+                    self.run_file_command(hwnd, FileCommand::InsertCalendarStamp);
+                }
+                true
+            }
+            WM_SYSKEYDOWN => {
+                self.cancel_calendar_prefix();
+                false
+            }
+            _ => false,
+        }
+    }
+
+    fn calendar_prefix_keydown(&self, hwnd: HWND, key: u16, flags: isize, key_time: u32) -> bool {
+        let prefix = self.calendar_prefix.take();
+        if prefix.is_none() && key != VK_K.0 { return false; }
+        let repeated = flags & PREVIOUS_KEY_STATE != 0;
+        let control = pressed(VK_CONTROL.0);
+        let shifted_or_alt = pressed(VK_SHIFT.0) || pressed(VK_MENU.0) || flags & (1 << 29) != 0;
+        let starts_prefix = key == VK_K.0 && control && !shifted_or_alt;
+
+        if let Some(mut prefix) = prefix {
+            if prefix.date_key_pressed && key == VK_D.0 && repeated && !control && !shifted_or_alt {
+                self.calendar_prefix.set(Some(prefix));
+                return true;
+            }
+            if !prefix.date_key_pressed && !prefix.expired(key_time) {
+                if [VK_CONTROL.0, VK_LCONTROL.0, VK_RCONTROL.0].contains(&key) || (starts_prefix && repeated) {
+                    self.calendar_prefix.set(Some(prefix));
+                    return starts_prefix;
+                }
+                if key == VK_D.0 && !control && !shifted_or_alt && !repeated && self.calendar_prefix_matches(hwnd, prefix) {
+                    prefix.date_key_pressed = true;
+                    self.calendar_prefix.set(Some(prefix));
+                    return true;
+                }
+            }
+        }
+        if !starts_prefix || repeated || !self.calendar_prefix_ready(hwnd) || !self.drain_tsf(hwnd, false) {
+            return false;
+        }
+        let target = self.preview.try_borrow().ok().and_then(|preview| preview.calendar_stamp_target().ok());
+        let Some(target) = target else { return false; };
+        self.calendar_prefix.set(Some(CalendarPrefix {
+            target, tab_epoch: self.manual_model_tab_epoch.get(), started: Instant::now(), key_time, date_key_pressed: false,
+        }));
+        true
+    }
+
+    fn calendar_prefix_ready(&self, hwnd: HWND) -> bool {
+        (unsafe { GetFocus() == hwnd }) && !self.file_prompt.get()
+            && self.rectangle_caret.get().is_none() && self.group_text_highlight.borrow().is_none()
+            && self.paint_error.get().is_none() && self.find_dialog.borrow().is_none()
+            && self.calendar_input_ready()
+    }
+
+    fn calendar_prefix_matches(&self, hwnd: HWND, prefix: CalendarPrefix) -> bool {
+        self.calendar_prefix_ready(hwnd) && self.manual_model_tab_epoch.get() == prefix.tab_epoch
+            && self.preview.try_borrow().is_ok_and(|preview| preview.calendar_stamp_target().ok() == Some(prefix.target))
+    }
+
+    fn calendar_input_ready(&self) -> bool {
+        self.tsf.try_borrow().is_ok_and(|slot| {
             slot.as_ref().is_none_or(|session| !session.lock_is_active() && session.document_change_ready())
-        });
+        })
+    }
+
+    pub(super) fn cancel_calendar_prefix(&self) {
+        self.calendar_prefix.set(None);
+    }
+
+    pub(super) fn insert_calendar_stamp(&self, hwnd: HWND) {
         let target = self.preview.borrow().calendar_stamp_target();
         let Ok(target) = target else {
             return self.set_notice(hwnd, "날짜·시간을 넣을 일반 본문 위치를 선택하세요.");
         };
-        if !edit_ready() {
+        if !self.calendar_input_ready() {
             return self.set_notice(hwnd, "한글 입력이 끝난 뒤 날짜·시간을 넣으세요.");
         }
         let tab_epoch = self.manual_model_tab_epoch.get();
@@ -38,7 +135,7 @@ impl WindowState {
             Ok(None) => return,
             Err(_) => return self.set_notice(hwnd, "날짜·시간 창을 열 수 없습니다."),
         };
-        if self.manual_model_tab_epoch.get() != tab_epoch || !edit_ready() {
+        if self.manual_model_tab_epoch.get() != tab_epoch || !self.calendar_input_ready() {
             return self.set_notice(hwnd, "문서나 입력 위치가 바뀌었습니다. 날짜·시간을 다시 선택하세요.");
         }
         let result = self.preview.borrow_mut().insert_calendar_stamp(target, &text);
@@ -198,7 +295,8 @@ mod tests {
     use crate::profile_directory::MACRO_TEST_PROFILE;
     use crate::window::{MenuCommand, Window, window_tabs_test::on_worker_desktop};
     use jueony_editor_native::{DocumentFormat, Paragraph, TextPosition, open};
-    use std::{cell::{Cell, RefCell}, path::PathBuf, time::{Duration, Instant}};
+    use std::{cell::{Cell, RefCell}, path::PathBuf};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardState, SetActiveWindow, SetFocus, SetKeyboardState, VK_RIGHT};
 
     const RESTART_PROFILE: &str = "JUEONY_CALENDAR_STAMP_RESTART_PROFILE";
     const TEST: &str = "window::window_calendar_stamp::tests::native_calendar_stamp_keeps_last_successful_format_across_restart";
@@ -224,13 +322,63 @@ mod tests {
     fn dialog_response(
         owner: HWND, initial: CalendarStampFormat, selected: CalendarStampFormat, accept: bool, read_failed: bool,
     ) -> String {
+        dialog_response_with(owner, initial, selected, accept, read_failed, || command(owner, MenuCommand::InsertCalendarStamp))
+    }
+
+    fn dialog_response_with(
+        owner: HWND, initial: CalendarStampFormat, selected: CalendarStampFormat, accept: bool, read_failed: bool,
+        trigger: impl FnOnce(),
+    ) -> String {
         RESPONSE.set(Some(Response { initial, selected, accept, read_failed, deadline: Instant::now() + Duration::from_secs(5) }));
         let timer = unsafe { SetTimer(Some(owner), 0x79b, 25, Some(answer)) };
         assert_ne!(timer, 0);
-        command(owner, MenuCommand::InsertCalendarStamp);
+        trigger();
         let _ = unsafe { KillTimer(Some(owner), timer) };
         assert!(RESPONSE.take().is_none(), "date/time chooser did not open");
         OBSERVED.take().unwrap().unwrap()
+    }
+
+    fn dispatch(window: &Window, message: u32, key: u16, control: bool, flags: isize, time: u32) {
+        struct Keyboard([u8; 256]);
+        impl Drop for Keyboard {
+            fn drop(&mut self) { let _ = unsafe { SetKeyboardState(&self.0) }; }
+        }
+        let mut previous = Keyboard([0; 256]);
+        unsafe { GetKeyboardState(&mut previous.0).unwrap(); }
+        let mut keys = previous.0;
+        for key in [VK_CONTROL, VK_LCONTROL, VK_RCONTROL, VK_MENU, VK_SHIFT] {
+            keys[usize::from(key.0)] = if control && (key == VK_CONTROL || key == VK_LCONTROL) { 0x80 } else { 0 };
+        }
+        unsafe { SetKeyboardState(&keys).unwrap(); }
+        window.dispatch_message(&MSG {
+            hwnd: window.hwnd, message, wParam: WPARAM(usize::from(key)), lParam: LPARAM(1 | flags), time, ..MSG::default()
+        });
+    }
+
+    const KEY_UP: isize = PREVIOUS_KEY_STATE | ((1u32 << 31) as isize);
+
+    fn arm_prefix(window: &Window, time: u32) {
+        unsafe {
+            let _ = SetActiveWindow(window.hwnd);
+            let _ = SetFocus(Some(window.hwnd));
+        }
+        assert_eq!(unsafe { GetFocus() }, window.hwnd);
+        dispatch(window, WM_KEYDOWN, VK_K.0, true, 0, time);
+        dispatch(window, WM_KEYUP, VK_K.0, true, KEY_UP, time);
+        dispatch(window, WM_KEYUP, VK_CONTROL.0, false, KEY_UP, time);
+        assert!(window.state.calendar_prefix.get().is_some());
+    }
+
+    fn trigger_prefix(window: &Window) {
+        let begin = u32::MAX - 10;
+        arm_prefix(window, begin);
+        dispatch(window, WM_KEYDOWN, VK_D.0, false, 0, 10);
+        dispatch(window, WM_KEYDOWN, VK_D.0, false, PREVIOUS_KEY_STATE, 11);
+        assert!(window.state.calendar_prefix.get().is_some_and(|prefix| prefix.date_key_pressed));
+        dispatch(window, WM_KEYUP, VK_D.0, false, KEY_UP, 12);
+        assert!(window.state.calendar_prefix.get().is_none());
+        let mut queued = MSG::default();
+        assert!(!unsafe { PeekMessageW(&mut queued, Some(window.hwnd), WM_CHAR, WM_CHAR, PM_REMOVE) }.as_bool());
     }
 
     unsafe extern "system" fn answer(owner: HWND, _: u32, _: usize, _: u32) {
@@ -316,6 +464,21 @@ mod tests {
             assert_eq!(state.preview.borrow().document_version(), initial);
             assert!(!preference.exists());
 
+            arm_prefix(&window, 20);
+            dispatch(&window, WM_KEYDOWN, VK_RIGHT.0, false, 0, 30);
+            assert!(state.calendar_prefix.get().is_none());
+            arm_prefix(&window, 40);
+            dispatch(&window, WM_KEYDOWN, VK_D.0, false, 0, 540);
+            assert!(state.calendar_prefix.get().is_none());
+            dispatch(&window, WM_KEYUP, VK_D.0, false, KEY_UP, 541);
+            let mut message = MSG::default();
+            while unsafe { PeekMessageW(&mut message, Some(owner), WM_CHAR, WM_CHAR, PM_REMOVE) }.as_bool() {
+                window.dispatch_message(&message);
+            }
+            assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, "d");
+            command(owner, MenuCommand::Undo);
+            assert!(!preference.exists());
+
             let mut editor = open();
             let blank = editor.create_document().unwrap();
             let paragraph = Paragraph { section: 0, index: 0 };
@@ -332,7 +495,20 @@ mod tests {
                 std::fs::write(&source, &bytes).unwrap();
                 state.open_document_path(owner, source.clone());
                 let before = state.preview.borrow().paragraph_snapshot().unwrap().version;
-                let text = dialog_response(owner, initial, selected, true, false);
+                arm_prefix(&window, 100);
+                dispatch(&window, WM_KEYDOWN, VK_D.0, false, 0, 110);
+                state.preview.borrow_mut().return_from_story(TextPosition { byte: original.len(), ..at });
+                RESPONSE.set(Some(Response {
+                    initial, selected, accept: false, read_failed: false, deadline: Instant::now() + Duration::from_secs(5),
+                }));
+                let timer = unsafe { SetTimer(Some(owner), 0x79b, 25, Some(answer)) };
+                assert_ne!(timer, 0);
+                dispatch(&window, WM_KEYUP, VK_D.0, false, KEY_UP, 120);
+                let _ = unsafe { KillTimer(Some(owner), timer) };
+                assert!(RESPONSE.take().is_some(), "the late caret opened the date/time chooser");
+                assert_eq!(state.preview.borrow().document_version(), before);
+                state.preview.borrow_mut().return_from_story(at);
+                let text = dialog_response_with(owner, initial, selected, true, false, || trigger_prefix(&window));
                 let expected = format!("{text}{original}");
                 let snapshot = serde_json::from_slice::<serde_json::Value>(&std::fs::read(&preference).unwrap()).unwrap();
                 assert_eq!(snapshot["format"], id);

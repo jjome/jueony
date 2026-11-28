@@ -2789,6 +2789,12 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.body_font_ids_at(&document.document, at)
     }
 
+    pub(crate) fn body_font_range_ids(
+        &self, document: &EngineDocument<E>, range: TextRange,
+    ) -> Result<([u16; 7], [bool; 7]), DocumentError> {
+        self.engine.body_font_range_ids(&document.document, range)
+    }
+
     pub(crate) fn is_plain_ttf_font(
         &self, document: &EngineDocument<E>, language: usize, id: u16,
     ) -> Result<bool, DocumentError> {

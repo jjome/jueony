@@ -2054,6 +2054,10 @@ impl Host {
         self.editing.body_font_ids_at(self.current_document(version)?, at)
     }
 
+    pub(crate) fn body_font_range_ids(&self, version: DocumentVersion, range: TextRange) -> Result<([u16; 7], [bool; 7]), DocumentError> {
+        self.editing.body_font_range_ids(self.current_document(version)?, range)
+    }
+
     pub(crate) fn is_plain_ttf_font(&self, version: DocumentVersion, language: usize, id: u16) -> Result<bool, DocumentError> {
         self.editing.is_plain_ttf_font(self.current_document(version)?, language, id)
     }

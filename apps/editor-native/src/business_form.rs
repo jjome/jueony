@@ -85,6 +85,27 @@ pub struct BusinessForm {
     source: Option<Arc<FileBinding>>,
 }
 
+pub struct BusinessFormTemplate {
+    bytes: Vec<u8>,
+    source: Arc<FileBinding>,
+}
+
+impl BusinessFormTemplate {
+    /// Read a selected template and remember its file identity before collecting inputs.
+    pub fn open(path: PathBuf) -> Result<Self, FileError> {
+        let (binding, bytes) = FileBinding::open_existing(path)?;
+        Ok(Self { bytes, source: Arc::new(binding) })
+    }
+
+    pub fn format(&self) -> DocumentFormat {
+        self.source.format()
+    }
+
+    pub fn with_recipe(self, recipe: DocumentMacro) -> BusinessForm {
+        BusinessForm { template: self.bytes, recipe, source: Some(self.source) }
+    }
+}
+
 impl BusinessForm {
     pub fn new(template: Vec<u8>, recipe: DocumentMacro) -> Self {
         Self { template, recipe, source: None }
@@ -92,8 +113,11 @@ impl BusinessForm {
 
     /// Capture an existing template through the document file protection boundary.
     pub fn open_template(path: PathBuf, recipe: DocumentMacro) -> Result<Self, FileError> {
-        let (binding, template) = FileBinding::open_existing(path)?;
-        Ok(Self { template, recipe, source: Some(Arc::new(binding)) })
+        Ok(BusinessFormTemplate::open(path)?.with_recipe(recipe))
+    }
+
+    pub fn verify_source(&self) -> Result<(), FileError> {
+        self.source.as_ref().map_or(Ok(()), |source| source.verify_source())
     }
 
     pub fn preview(&self, values: &BTreeMap<String, String>) -> Result<FormReview, ReplayError> {

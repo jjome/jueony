@@ -748,7 +748,7 @@ impl Preview {
         self.editor.check_document_edit_policy(version)?;
         let current = self.editor.page_number_placement(version)?;
         if current.is_none() && self.preferred_format() == DocumentFormat::Hwpx {
-            return Err(DocumentError::Unsupported);
+            self.editor.check_first_hwpx_page_number(version, caret.paragraph)?;
         }
         Ok((version, caret, current))
     }

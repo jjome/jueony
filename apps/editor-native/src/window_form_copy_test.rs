@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    file_dialog::modal_test::FORM_SAVE_REQUEST,
+    file_dialog::modal_test::{DOCUMENT_OPEN_REQUEST, FORM_SAVE_REQUEST},
     profile_directory::MACRO_TEST_PROFILE,
 };
 use jueony_editor_native::{DocumentFormat, Paragraph, ReplaceText, TextRange, workspaces::{WorkspaceChange, WorkspaceCommand}};
@@ -59,7 +59,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
             }
         }
         unsafe {
-            if matches!(command, 617 | 619 | 620 | 621 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649 | 651 | 652 | 653 | 654 | 656 | 658 | 659 | 660 | 661 | 662 | 663 | 664 | 665 | 666 | 667 | 668 | 669 | 670 | 671 | 672 | 673 | 674..=679 | 1511 | 1514 | 1518 | 1574 | 1643 | 1690 | 1826 | 1834) {
+            if matches!(command, 617 | 619 | 620 | 621 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649 | 651 | 652 | 653 | 654 | 656 | 658 | 659 | 660 | 661 | 662 | 663 | 664 | 665 | 666 | 667 | 668 | 669 | 670 | 671 | 672 | 673 | 674..=680 | 1511 | 1514 | 1518 | 1574 | 1643 | 1690 | 1826 | 1834) {
                 let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(MACRO_INDEX.get()), LPARAM(0));
                 if let Some(target) = MACRO_ALIGNMENT_TARGET.get() {
                     let selected = SendDlgItemMessageW(popup, 655, 0x014e, WPARAM(target), LPARAM(0));
@@ -499,7 +499,73 @@ fn native_business_form_menu_saves_only_approved_new_paths() {
             assert_eq!(view.file_path(), Some(source.as_path()));
             assert_eq!(view.paragraph_snapshot().unwrap().version, original_version);
             assert_eq!(view.paragraph_snapshot().unwrap().text, UNFILLED);
-            assert_eq!(Sha256::digest(std::fs::read(source).unwrap()), baseline);
+            assert_eq!(Sha256::digest(std::fs::read(&source).unwrap()), baseline);
+            drop(view);
+
+            let offline_source = scratch.path().join(format!("unopened-template.{ext}"));
+            let offline_output = scratch.path().join(format!("offline-copy.{ext}"));
+            std::fs::copy(&source, &offline_source).unwrap();
+            let source_tab = window.state.active_document_tab();
+            assert!(window.state.create_document_tab(window.hwnd, None));
+            let dirty_tab = window.state.active_document_tab().unwrap();
+            assert!(window.state.preview.borrow_mut().insert_character('별'));
+            let (dirty_version, dirty_text) = {
+                let preview = window.state.preview.borrow();
+                let snapshot = preview.paragraph_snapshot().unwrap();
+                (snapshot.version, snapshot.text.to_owned())
+            };
+            let assert_dirty_tab = || {
+                assert_eq!(window.state.active_document_tab(), Some(dirty_tab));
+                let preview = window.state.preview.borrow();
+                assert!(preview.has_unsaved_changes());
+                assert!(preview.file_path().is_none());
+                let snapshot = preview.paragraph_snapshot().unwrap();
+                assert_eq!(snapshot.version, dirty_version);
+                assert_eq!(snapshot.text, dirty_text);
+            };
+            let run_from_file = |approve, pick_expected| {
+                DOCUMENT_OPEN_REQUEST.set(Some(offline_source.clone()));
+                run_macro_steps(&window, VecDeque::from([
+                    ("저장된 반복 치환", 680), ("본문 반복 치환", IDOK.0 as usize),
+                    ("업무 양식 사본 확인", if approve { IDOK.0 } else { IDCANCEL.0 } as usize),
+                ]), Some((offline_output.clone(), false)), pick_expected);
+                assert!(DOCUMENT_OPEN_REQUEST.take().is_none());
+            };
+            run_from_file(false, false);
+            assert_dirty_tab();
+            assert!(!offline_output.exists());
+            let (before, after) = MASTER_REVIEW.take().expect("파일에서 고른 원본의 검토 내용을 읽어야 합니다");
+            assert!(before.contains(&offline_source.display().to_string()));
+            assert!(before.ends_with(UNFILLED));
+            assert_eq!(after, FILLED);
+
+            let replaced = offline_source.clone();
+            before_macro_review_response(move || {
+                let original = replaced.with_extension("selected-original");
+                std::fs::rename(&replaced, &original).unwrap();
+                std::fs::copy(original, replaced).unwrap();
+            });
+            run_from_file(true, false);
+            assert_dirty_tab();
+            assert_eq!(window.state.preview.borrow().notice(), Some("양식 원본이 변경되었습니다. 다시 여세요."));
+            assert!(!offline_output.exists());
+            std::fs::remove_file(&offline_source).unwrap();
+            std::fs::rename(offline_source.with_extension("selected-original"), &offline_source).unwrap();
+
+            run_from_file(true, true);
+            assert_ne!(window.state.active_document_tab(), Some(dirty_tab));
+            assert_eq!(window.state.preview.borrow().file_path(), Some(offline_output.as_path()));
+            let reopened = editor.open_file(offline_output).unwrap();
+            assert_eq!(editor.paragraph(reopened, paragraph).unwrap(), FILLED);
+            assert_eq!(editor.paragraph(reopened, second).unwrap(), OTHER_ENCLOSURE);
+            assert_eq!(Sha256::digest(std::fs::read(offline_source).unwrap()), baseline);
+            window.state.close_active_tab(window.hwnd);
+            assert_dirty_tab();
+            let discarded = scratch.path().join(format!("discarded-tab.{ext}"));
+            drive_macro_steps(&window, VecDeque::from([("Jueony", IDNO.0 as usize)]),
+                Some((discarded.clone(), false)), false, || window.state.close_active_tab(window.hwnd));
+            assert_eq!(window.state.active_document_tab(), source_tab);
+            assert!(!discarded.exists());
         }
         let WorkspaceChange::WorkspaceCreated(other) = store.apply(
             WorkspaceCommand::CreateWorkspace { name: "별도 업무" }

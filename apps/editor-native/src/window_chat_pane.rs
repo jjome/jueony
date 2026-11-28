@@ -7,13 +7,13 @@ use windows::{
         Graphics::{Direct2D::Common::D2D_SIZE_U, Gdi::ClientToScreen},
         UI::{
             Input::KeyboardAndMouse::{
-                GetCapture, ReleaseCapture, SetCapture, VK_END, VK_ESCAPE, VK_F6, VK_HOME,
+                GetActiveWindow, GetCapture, IsWindowEnabled, ReleaseCapture, SetCapture, VK_END, VK_ESCAPE, VK_F6, VK_HOME,
                 VK_LEFT, VK_RETURN, VK_RIGHT, VK_TAB,
             },
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
                 CheckMenuItem, DestroyWindow, SetWindowTextW, ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY, GetMenu, GetParent,
-                GetWindowTextLengthW, IDC_SIZEWE, LoadCursorW, MA_NOACTIVATEANDEAT,
+                GetWindowTextLengthW, IDC_SIZEWE, IsChild, IsWindowVisible, LoadCursorW, MA_NOACTIVATEANDEAT,
                 MF_BYCOMMAND, MF_CHECKED, MF_UNCHECKED,
                 SB_BOTTOM, SW_HIDE, SW_SHOWNOACTIVATE, SendMessageW, SetCursor, WM_CANCELMODE,
                 WM_CAPTURECHANGED, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_NCDESTROY,
@@ -462,6 +462,26 @@ impl WindowState {
         }
     }
 
+    pub(super) fn focused_recovery_chat_transcript(&self, owner: HWND) -> Option<HWND> {
+        let transcript = self.chat_pane.transcript_window()?;
+        (unsafe { GetFocus() } == transcript && self.is_live_chat_transcript(owner, transcript)).then_some(transcript)
+    }
+
+    pub(super) fn restore_recovery_chat_transcript_focus(&self, owner: HWND, previous: Option<HWND>) {
+        if let Some(transcript) = previous
+            && self.is_live_chat_transcript(owner, transcript) && unsafe { GetFocus() } != transcript
+        {
+            let _ = unsafe { SetFocus(Some(transcript)) };
+        }
+    }
+
+    fn is_live_chat_transcript(&self, owner: HWND, transcript: HWND) -> bool {
+        self.chat_pane.transcript_window() == Some(transcript) && unsafe {
+            GetActiveWindow() == owner && IsChild(owner, transcript).as_bool()
+                && IsWindowVisible(transcript).as_bool() && IsWindowEnabled(transcript).as_bool()
+        }
+    }
+
     pub(super) fn focus_chat_splitter(&self, owner: HWND) -> bool {
         let Some(controls) = self.chat_pane.controls.get() else { return false };
         if self.file_prompt.get() || self.tsf_is_composing()
@@ -544,7 +564,6 @@ impl WindowState {
 }
 
 impl ChatPane {
-    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     pub(super) fn transcript_window(&self) -> Option<HWND> {
         self.controls.get().map(|controls| controls.transcript)
     }

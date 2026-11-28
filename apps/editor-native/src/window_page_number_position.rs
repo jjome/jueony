@@ -167,7 +167,7 @@ impl WindowState {
         }
         let captured = self.preview.borrow().current_page_number_placement();
         let Ok(captured) = captured else {
-            return self.set_notice(hwnd, "편집 가능한 한 쪽 일반 본문에서 쪽 번호 위치를 설정하세요. HWPX는 기존 번호만 변경할 수 있습니다.");
+            return self.set_notice(hwnd, "편집 가능한 한 쪽 일반 본문에서 쪽 번호 위치를 설정하세요. HWP에서 변환한 HWPX의 첫 번호는 저장된 커서가 있는 뒤쪽 문단에서 넣을 수 있습니다.");
         };
         let Some(scope) = self.capture_formatting_target(hwnd) else { return };
         let (current, initial) = match captured.2.map(|placement| placement.location) {
@@ -191,7 +191,11 @@ impl WindowState {
         };
         if self.tsf_is_composing() { return; }
         self.run_formatting_edit(hwnd, scope, |preview| {
-            if preview.apply_page_number_placement(captured, position).is_err() {
+            if let Err(_error) = preview.apply_page_number_placement(captured, position) {
+                #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+                if captured.2.is_none() && preview.preferred_format() == jueony_editor_native::DocumentFormat::Hwpx {
+                    eprintln!("First HWPX page number application returned {_error:?}.");
+                }
                 preview.show_notice("현재 문서에 쪽 번호 위치를 안전하게 적용할 수 없습니다.");
             }
         });
@@ -272,6 +276,46 @@ mod tests {
             return hwp.encode(format).unwrap();
         }
         seed.encode(format).unwrap()
+    }
+
+    fn hwpx_settings(bytes: &[u8]) -> String {
+        use std::io::{Cursor, Read};
+        let mut package = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mut settings = String::new();
+        package.by_name("settings.xml").unwrap().read_to_string(&mut settings).unwrap();
+        settings
+    }
+
+    fn later_hwpx_caret_fixture(position: u32, hwp5_origin: bool) -> Vec<u8> {
+        use std::io::{Cursor, Write};
+        use jueony_editor_native::{Paragraph, TextPosition};
+        use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+
+        let mut editor = jueony_editor_native::open();
+        let blank = editor.create_document().unwrap();
+        let start = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        let body = format!("{BODY_TEXT}\n본문😀 뒤");
+        let version = editor.paste_body(blank, start, start, &body).unwrap().version;
+        let bytes = editor.encode_document(version, jueony_editor_native::DocumentFormat::Hwpx).unwrap();
+        let mut settings = hwpx_settings(&bytes);
+        let xml = roxmltree::Document::parse(&settings).unwrap();
+        let caret_tag = xml.root_element().children().find(|node| node.has_tag_name("CaretPosition")).unwrap().range();
+        settings.replace_range(caret_tag, &format!("<ha:CaretPosition listIDRef=\"0\" paraIDRef=\"1\" pos=\"{position}\"/>"));
+
+        let mut input = ZipArchive::new(Cursor::new(bytes)).unwrap();
+        assert!(input.by_name("META-INF/rhwp-hwp5-origin").is_ok());
+        let mut output = ZipWriter::new(Cursor::new(Vec::new()));
+        for index in 0..input.len() {
+            let entry = input.by_index(index).unwrap();
+            if !hwp5_origin && entry.name() == "META-INF/rhwp-hwp5-origin" { continue; }
+            if entry.name() == "settings.xml" {
+                output.start_file(entry.name(), SimpleFileOptions::default()).unwrap();
+                output.write_all(settings.as_bytes()).unwrap();
+            } else {
+                output.raw_copy_file(entry).unwrap();
+            }
+        }
+        output.finish().unwrap().into_inner()
     }
 
     fn move_body_caret_before_page_number_confirmation(hwnd: HWND) {
@@ -429,6 +473,58 @@ mod tests {
             command(hwnd, menu);
             assert_eq!(state.preview.borrow().document_version(), before);
             assert!(state.preview.borrow().current_page_number_placement().is_err());
+
+            let later = jueony_editor_native::Paragraph { section: 0, index: 1 };
+            let target = jueony_editor_native::TextPosition { paragraph: later, byte: "본문😀".len() };
+            for (label, position, hwp5_origin) in [("invalid-caret", 3, true), ("unmarked-caret", 4, false)] {
+                let path = root.join(format!("{label}.hwpx"));
+                let unsupported = later_hwpx_caret_fixture(position, hwp5_origin);
+                std::fs::write(&path, &unsupported).unwrap();
+                assert!(state.create_document_tab(hwnd, Some(path.clone())));
+                state.preview.borrow_mut().return_from_story(target);
+                let before = state.preview.borrow().document_version();
+                assert!(state.preview.borrow().current_page_number_placement().is_err(), "{label}");
+                command(hwnd, menu);
+                assert_eq!(state.preview.borrow().document_version(), before, "{label}");
+                assert_eq!(std::fs::read(path).unwrap(), unsupported, "{label}");
+            }
+
+            let path = root.join("later-first.hwpx");
+            let original = later_hwpx_caret_fixture(4, true);
+            let original_settings = hwpx_settings(&original);
+            std::fs::write(&path, &original).unwrap();
+            assert!(state.create_document_tab(hwnd, Some(path.clone())));
+            state.preview.borrow_mut().return_from_story(target);
+            let before = state.preview.borrow().current_page_number_placement().unwrap();
+            assert_eq!(before.1, target);
+            assert_eq!(before.2, None);
+            let initial_page = state.preview.borrow().page().unwrap().clone();
+            drive_single_line_dialog(&window, menu, TITLE, Some("2"), None);
+            let applied = state.preview.borrow().current_page_number_placement().unwrap();
+            let expected = Some(jueony_editor_native::PageNumberPlacement { owner: later, location: BottomCenter });
+            assert_eq!(applied.0.revision, before.0.revision + 1, "{:?}", state.preview.borrow().notice());
+            assert_eq!((applied.1, applied.2), (target, expected));
+            for (label, placement) in [("first", expected), ("undo", None), ("redo", expected)] {
+                if label == "undo" { command(hwnd, MenuCommand::Undo); }
+                if label == "redo" { command(hwnd, MenuCommand::Redo); }
+                let output = scratch.path().join(format!("later-{label}.hwpx"));
+                state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                let bytes = std::fs::read(output).unwrap();
+                assert_eq!(hwpx_settings(&bytes), original_settings, "{label}: exact persisted HWPX caret");
+                let mut reopened = jueony_editor_native::open();
+                let version = reopened.open_document(&bytes).unwrap();
+                assert_eq!(reopened.page_number_placement(version).unwrap(), placement);
+                let mut layout = reopened.page_layout(version, 0..1).unwrap();
+                assert_eq!(layout.total_pages, 1);
+                let page = &mut layout.pages[0];
+                let number = page.text.iter().position(|run| run.text == "- 1 -");
+                assert_eq!(number.is_some(), placement.is_some());
+                if let Some(index) = number {
+                    assert!(page.text.remove(index).bounds.y > page.size.height * 0.75);
+                }
+                assert_eq!(*page, initial_page);
+            }
+            assert_eq!(std::fs::read(path).unwrap(), original);
 
             let path = root.join("composition.hwp");
             std::fs::write(&path, fixture(DocumentFormat::Hwp, false)).unwrap();

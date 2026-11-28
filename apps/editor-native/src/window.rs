@@ -3990,6 +3990,7 @@ impl WindowState {
     }
 
     fn restore_on_startup_with(&self, hwnd: HWND, location: std::result::Result<ProfileDirectory, RecoveryPromptError>) {
+        let transcript_focus = self.focused_recovery_chat_transcript(hwnd);
         self.file_prompt.set(true);
         let selected = location.and_then(|path| {
             let selected = startup_draft(hwnd, &path);
@@ -4015,6 +4016,7 @@ impl WindowState {
         }
         self.file_prompt.set(false);
         self.refresh_file_view(hwnd);
+        self.restore_recovery_chat_transcript_focus(hwnd, transcript_focus);
     }
 
     fn start_recovery_timer(&self, hwnd: HWND, profile: ProfileDirectory) {
@@ -8022,14 +8024,14 @@ impl WindowState {
                     self.record_recent_document(hwnd);
                     Ok(Some("기본 초안을 저장했습니다."))
                 }
-                MacroLibraryAction::CopyForm(index) => {
-                    use jueony_editor_native::{business_form::BusinessForm, macro_replay::{DocumentMacro, VariableType}};
+                MacroLibraryAction::CopyForm(index) | MacroLibraryAction::CopyFormFromFile(index) => {
+                    use jueony_editor_native::{business_form::BusinessFormTemplate, macro_replay::{DocumentMacro, VariableType}};
+                    let from_file = matches!(action, MacroLibraryAction::CopyFormFromFile(_));
                     let definition = definitions.get(index).ok_or("사용할 치환 정의를 다시 선택하세요.")?;
                     let store = store.as_ref().ok_or("업무 양식 정의를 다시 선택하세요.")?;
                     let check_context = |workspaces: &mut WorkspaceStore| -> std::result::Result<(), Box<dyn std::error::Error>> {
                         current_macro_workspace(workspaces, workspace, revision)?;
-                        let preview = self.preview.borrow();
-                        if (self.active_document_tab(), preview.document_version()) != library_document {
+                        if !from_file && (self.active_document_tab(), self.preview.borrow().document_version()) != library_document {
                             return Err("양식 원본 탭이나 문서가 변경되었습니다. 다시 선택하세요.".into());
                         }
                         if !store.list(workspace)?.contains(definition) {
@@ -8038,27 +8040,36 @@ impl WindowState {
                         Ok(())
                     };
                     check_context(&mut workspaces)?;
-                    let (source_path, source_fingerprint, format) = {
+                    let (source_path, active_source) = if from_file {
+                        let Some(source) = file_dialog::open_document(hwnd).map_err(|error| error.to_string())?
+                            else { return Ok(None) };
+                        check_context(&mut workspaces)?;
+                        (source, None)
+                    } else {
                         let preview = self.preview.borrow();
                         if preview.file_path().is_none() || preview.has_unsaved_changes() {
                             return Ok(Some("양식 원본을 먼저 파일로 저장하세요."));
                         }
                         let (source, fingerprint) = preview.view_source().map_err(file_error_message)?;
-                        (source, fingerprint, preview.preferred_format())
+                        (source, Some((fingerprint, preview.preferred_format())))
                     };
+                    let template = BusinessFormTemplate::open(source_path.clone()).map_err(file_error_message)?;
+                    let format = template.format();
                     let Some(input) = read_template_recipe(hwnd, Some((definition.needle_template(), definition.replacement_template())))?
                         else { return Ok(None) };
-                    let check_source = |workspaces: &mut WorkspaceStore| -> std::result::Result<(), Box<dyn std::error::Error>> {
+                    let check_active_source = |workspaces: &mut WorkspaceStore| -> std::result::Result<(), Box<dyn std::error::Error>> {
                         check_context(workspaces)?;
-                        let preview = self.preview.borrow();
-                        if preview.has_unsaved_changes() || preview.preferred_format() != format
-                            || !preview.view_source().is_ok_and(|(path, fingerprint)| path == source_path && fingerprint == source_fingerprint)
-                        {
-                            return Err("양식 원본이 변경되었습니다. 다시 여세요.".into());
+                        if let Some((source_fingerprint, source_format)) = active_source {
+                            let preview = self.preview.borrow();
+                            if preview.has_unsaved_changes() || preview.preferred_format() != source_format
+                                || !preview.view_source().is_ok_and(|(path, fingerprint)| path == source_path && fingerprint == source_fingerprint)
+                            {
+                                return Err("양식 원본이 변경되었습니다. 다시 여세요.".into());
+                            }
                         }
                         Ok(())
                     };
-                    check_context(&mut workspaces)?;
+                    check_active_source(&mut workspaces)?;
                     let (needle, replacement) = input.recipe.resolve(&input.variables)?;
                     if needle == replacement {
                         return Ok(Some("양식에 적용할 치환 값이 원래 문구와 같습니다."));
@@ -8069,8 +8080,14 @@ impl WindowState {
                     }
                     recipe.add_replacement(definition.needle_template(), definition.replacement_template())
                         .map_err(|_| "양식 치환 정의를 확인하세요.")?;
-                    let form = BusinessForm::open_template(source_path.clone(), recipe).map_err(file_error_message)?;
-                    check_source(&mut workspaces)?;
+                    let form = template.with_recipe(recipe);
+                    let check_file_source = || -> std::result::Result<(), Box<dyn std::error::Error>> {
+                        if from_file {
+                            form.verify_source().map_err(|_| "양식 원본이 변경되었습니다. 다시 여세요.")?;
+                        }
+                        Ok(())
+                    };
+                    check_file_source()?;
                     let review = form.preview(&input.variables).map_err(|error| match error {
                         jueony_editor_native::macro_replay::ReplayError::MissingMatch => "원본에 찾을 문구가 없습니다.",
                         _ => "양식 변수와 원본 내용을 확인하세요.",
@@ -8080,10 +8097,11 @@ impl WindowState {
                     )? {
                         return Ok(None);
                     }
-                    check_source(&mut workspaces)?;
+                    check_active_source(&mut workspaces)?;
+                    check_file_source()?;
                     let Some(output) = file_dialog::save_new_document(hwnd, format)
                         .map_err(|error| error.to_string())? else { return Ok(None) };
-                    check_source(&mut workspaces)?;
+                    check_active_source(&mut workspaces)?;
                     let saved = {
                         let _workspace = workspaces.guard_workspace_activation(workspace.get(), revision)?;
                         review.approve().save_new_file(output).map_err(file_error_message)?

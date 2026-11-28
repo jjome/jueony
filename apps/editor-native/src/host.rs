@@ -2152,6 +2152,11 @@ impl Host {
     }
 
     #[cfg(windows)]
+    pub(crate) fn check_first_hwpx_page_number(&self, version: DocumentVersion, anchor: Paragraph) -> Result<(), DocumentError> {
+        self.editing.check_first_hwpx_page_number(self.current_document(version)?, anchor)
+    }
+
+    #[cfg(windows)]
     pub(crate) fn set_page_number_placement(&mut self, version: DocumentVersion, anchor: Paragraph,
         previous: Option<crate::PageNumberPlacement>, position: crate::PageNumberLocation,
     ) -> Result<DocumentVersion, DocumentError> {

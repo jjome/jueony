@@ -2564,6 +2564,11 @@ impl Jueony {
     }
 
     #[cfg(windows)]
+    pub fn check_first_hwpx_page_number(&self, version: DocumentVersion, anchor: Paragraph) -> Result<(), DocumentError> {
+        self.host.check_first_hwpx_page_number(version, anchor)
+    }
+
+    #[cfg(windows)]
     pub fn set_page_number_placement(&mut self, version: DocumentVersion, anchor: Paragraph,
         previous: Option<crate::PageNumberPlacement>, position: crate::PageNumberLocation,
     ) -> Result<DocumentVersion, DocumentError> {

@@ -31,6 +31,7 @@ const RUN_CELL: u16 = 619;
 const RECORD_SECTION: u16 = 620;
 const RUN_SECTION: u16 = 621;
 const COPY_FORM: u16 = 622;
+const COPY_FORM_FROM_FILE: u16 = 680;
 const DRAFT_LETTER: u16 = 625;
 const DRAFT_PLAN: u16 = 626;
 const DRAFT_RESULTS: u16 = 627;
@@ -163,6 +164,7 @@ pub(crate) enum MacroLibraryAction {
     RunSectionLineNumbers(usize),
     RunSection(usize),
     CopyForm(usize),
+    CopyFormFromFile(usize),
     RecordBody(usize),
     RecordBodyLine(usize),
     RunBody(usize),
@@ -297,7 +299,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         (IMPORT_MANUAL, 0) => close_with(window, state, MacroLibraryAction::ImportManual),
         (IMPORT_FINAL_TWO_LINE, 0) => close_with(window, state, MacroLibraryAction::ImportFinalTwoLine),
         (IMPORT_DEFINITION, 0) => close_with(window, state, MacroLibraryAction::ImportDefinition),
-        (RECORD_TABLE_CELL_BREAK | RECORD_TABLE_NO_BREAK, 0) => choose_displayed(window, state, id),
+        (RECORD_TABLE_CELL_BREAK | RECORD_TABLE_NO_BREAK | COPY_FORM_FROM_FILE, 0) => choose_displayed(window, state, id),
         (NESTED_BOTTOM_CAPTION_END | NESTED_CAPTION_END | RECORD_MASTER_LINE | RUN_MASTER_LINE | RUN_MASTER_LINE_INSTITUTION | RECORD_FIXED_COLUMNS | RUN_FIXED_COLUMNS | RECORD_SECTION_LINE_NUMBERS | RUN_SECTION_LINE_NUMBERS | RECORD_SECTION_TABS | RUN_SECTION_TABS | CELL_BOLD_RECORDING | CELL_CENTER_RECORDING | CELL_LEFT_RECORDING | CELL_RIGHT_RECORDING | RECORD_BODY_LINE | REQUEST_MANUAL_MODEL | REQUEST_MANUAL_MODEL_COLUMNS_REMAP | REQUEST_MANUAL_MODEL_SAVE | EXPORT_MANUAL | EXPORT_FINAL_TWO_LINE | RUN_FINAL_TWO_LINE | RUN | RUN_CELL | RECORD_SECTION | RUN_SECTION | COPY_FORM | RECORD_BODY | RUN_BODY | RECORD_BACKGROUND | RUN_BACKGROUND | SAVE_BLANK_TABLE | RUN_BLANK_TABLE | RUN_RECORDED_CELL | RECORD_CENTER | RUN_CENTER | RECORD_MASTER_POSITION | RUN_MASTER_POSITION | RECORD_TABLE_ROW_BREAK | RUN_TABLE_ROW_BREAK | RECORD_RECTANGLE_AXIS | RUN_RECTANGLE_AXIS | RECORD_PNG_RESIZE | RUN_PNG_RESIZE | RECORD_PARAGRAPH_STYLE | RUN_PARAGRAPH_STYLE | RECORD_HEADING_REPEAT | RUN_HEADING_REPEAT | RECORD_SIMPLE_ROW | RUN_SIMPLE_ROW | RECORD_LEFT_COLUMN | RECORD_SIMPLE_COLUMN | RUN_SIMPLE_COLUMN | RECORD_EMPTY_COLUMN_DELETE | RUN_EMPTY_COLUMN_DELETE | RECORD_EMPTY_ROW_DELETE | RUN_EMPTY_ROW_DELETE | RENAME | DELETE | DELETE_RECORDING, 0) => choose_displayed(window, state, id),
         _ => return 0,
     };
@@ -385,7 +387,7 @@ fn refresh_selection(window: HWND, state: &Catalog<'_>) -> Result<(), MacroLibra
         let _ = unsafe { EnableWindow(button, definition.is_some()) };
     }
     let has_evidence = recording.is_some_and(|(_, recipe)| recipe.resolved_format.is_some());
-    for id in [RECORD_TABLE_CELL_BREAK, RECORD_TABLE_NO_BREAK] {
+    for id in [RECORD_TABLE_CELL_BREAK, RECORD_TABLE_NO_BREAK, COPY_FORM_FROM_FILE] {
         let button = unsafe { GetDlgItem(Some(window), id.into())? };
         let _ = unsafe { EnableWindow(button, definition.is_some()) };
     }
@@ -484,6 +486,7 @@ fn choose_displayed(window: HWND, state: &Catalog<'_>, command: u16) -> Result<(
         RECORD_SECTION => MacroLibraryAction::RecordSection(index),
         RUN_SECTION => MacroLibraryAction::RunSection(index),
         COPY_FORM => MacroLibraryAction::CopyForm(index),
+        COPY_FORM_FROM_FILE => MacroLibraryAction::CopyFormFromFile(index),
         RECORD_BODY => MacroLibraryAction::RecordBody(index),
         RECORD_BODY_LINE => MacroLibraryAction::RecordBodyLine(index),
         RUN_BODY => MacroLibraryAction::RunBody(index),
@@ -595,7 +598,8 @@ fn native_template() -> Vec<u32> {
         (DRAFT_LETTER, BUTTON, [12, 302, 100, 18], TAB, "공문 기본 초안"),
         (DRAFT_PLAN, BUTTON, [118, 302, 100, 18], TAB, "계획 기본 초안"),
         (DRAFT_RESULTS, BUTTON, [224, 302, 146, 18], TAB, "결과 보고 기본 초안"),
-        (COPY_FORM, BUTTON, [224, 256, 146, 18], TAB, "업무 양식 사본 만들기"),
+        (COPY_FORM, BUTTON, [224, 256, 69, 18], TAB, "열린 양식 사본"),
+        (COPY_FORM_FROM_FILE, BUTTON, [296, 256, 74, 18], TAB, "파일에서 양식 사본"),
         (RECORD_FINAL_TWO_LINE, BUTTON, [148, 279, 222, 18], TAB, "마지막 본문 문단에 두 줄 삽입"),
         (RUN_FINAL_TWO_LINE, BUTTON, [278, 325, 92, 18], TAB, "두 줄 기록 실행"),
         (EXPORT_FINAL_TWO_LINE, BUTTON, [278, 394, 92, 18], TAB, "두 줄 기록 내보내기"),

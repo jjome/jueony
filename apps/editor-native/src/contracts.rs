@@ -1186,6 +1186,10 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn check_first_hwpx_page_number(&self, _: &Self::Document, _: Paragraph) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn set_page_number_placement(&self, _: &mut Self::Document, _: Paragraph,
         _: Option<crate::PageNumberPlacement>, _: crate::PageNumberLocation,
     ) -> Result<bool, DocumentError> {

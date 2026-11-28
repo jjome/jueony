@@ -4454,6 +4454,9 @@ const DRAFT_BOX_TEXT: &str = "새😀글";
 const DRAFT_BOX_BODY: &str = "미저장 본문 ";
 const DRAFT_BOX_TWIN: &str = "JUEONY_G091_TWIN";
 
+#[path = "window_draft_chat_focus_test.rs"]
+mod draft_chat_focus_test;
+
 #[test]
 fn draft_text_box_roundtrips_only_the_verified_dirty_selection() {
     exercise_draft_text_box_process("0");
@@ -4467,6 +4470,11 @@ fn g091_directly_formatted_rectangle_restores_edit_caret_after_restart() {
 #[test]
 fn g091_rectangle_canvas_selection_returns_after_forced_restart() {
     exercise_draft_text_box_process("6");
+}
+
+#[test]
+fn g091_rectangle_recovery_keeps_native_chat_transcript_focus_in_both_formats() {
+    exercise_draft_text_box_process("7");
 }
 
 #[test]
@@ -5273,6 +5281,7 @@ fn draft_text_box_restart_probe() {
         let root = PathBuf::from(std::env::var_os(DRAFT_BOX_ROOT).unwrap());
         let mode = std::env::var(DRAFT_BOX_TWIN).unwrap();
         let canvas_only = mode == "6";
+        let chat_focused = mode == "7";
         let twin = mode == "1";
         let formatted = mode == "5";
         let changes_workspace = mode == "4";
@@ -5283,6 +5292,11 @@ fn draft_text_box_restart_probe() {
             let profile_root = root.join(ext);
             let profile = ProfileDirectory::from_local_app_data(&profile_root, ProfileArea::Recovery).unwrap();
             let workspace_dir = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+            if chat_focused {
+                // Chat commands resolve their workspace through the current-user profile.
+                crate::profile_directory::MACRO_TEST_PROFILE.set(Some(profile_root.clone()));
+                assert_eq!(ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap(), workspace_dir);
+            }
             let mut workspaces = WorkspaceStore::open(&workspace_dir).unwrap();
             let selection_workspace = workspaces.state().active_workspace().unwrap();
             let location = profile.clone().scope_recovery().unwrap();
@@ -5304,6 +5318,7 @@ fn draft_text_box_restart_probe() {
             let state = &window.state;
             let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
             window.draw_initial_frame().unwrap();
+            let chat = chat_focused.then(|| draft_chat_focus_test::RecoveryChatFocus::focus(&window, &profile));
             if canvas_only {
                 unsafe {
                     let _ = SetActiveWindow(hwnd);
@@ -5320,6 +5335,16 @@ fn draft_text_box_restart_probe() {
             let selection = state.preview.borrow().selected_text_box_for_edit().unwrap();
             assert_eq!(selection.owner(), owner);
             assert_eq!(selection.original, DRAFT_BOX_TEXT);
+            if let Some(chat) = chat {
+                let snapshot = || {
+                    let preview = state.preview.borrow();
+                    (preview.document_version(), preview.body_insertion().ok(), preview.page().unwrap().clone())
+                };
+                let before = snapshot();
+                chat.assert_preserved_then_return_to_canvas(&window, owner);
+                assert_eq!(snapshot(), before);
+                println!("{ext}: recovery retained transcript focus and selection before returning to the Rectangle");
+            }
             if canvas_only {
                 // The recovery prompt has closed; no story EDIT dialog has been opened
                 // in this process. Check the restored object and actual canvas input.
@@ -5394,6 +5419,14 @@ fn draft_text_box_restart_probe() {
             assert_eq!(textbox_p_range(&window, None, false), range);
 
             let source = profile_root.join(format!("source.{ext}"));
+            if chat_focused {
+                assert_eq!(std::fs::read(source).unwrap(), bytes);
+                assert_eq!(store.drafts().unwrap(), [id]);
+                drop(window);
+                clear_quit();
+                crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+                continue;
+            }
             if later {
                 assert_eq!(Sha256::digest(std::fs::read(&source).unwrap()).as_slice(),
                     std::fs::read(profile_root.join("source.sha256")).unwrap());

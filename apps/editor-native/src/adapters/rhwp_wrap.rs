@@ -1556,6 +1556,10 @@ impl DocumentEngine for RhwpWrap {
         })).map_err(edit_error)
     }
 
+    fn check_first_hwpx_page_number(&self, document: &Document, anchor: Paragraph) -> Result<(), DocumentError> {
+        document.check_first_hwpx_page_number(body_paragraph(anchor)).map_err(edit_error)
+    }
+
     fn set_page_number_placement(&self, document: &mut Document, anchor: Paragraph,
         previous: Option<crate::PageNumberPlacement>, position: crate::PageNumberLocation,
     ) -> Result<bool, DocumentError> {

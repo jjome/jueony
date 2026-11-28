@@ -1,7 +1,8 @@
 use ::rhwp::model::{
-    control::{Control, PageNumberPos},
+    control::{Control, PageNumberPos}, document::{HWP5_ORIGIN_HWPX_MARKER_PATH, Section},
     raw_provenance::section_model_digest,
 };
+use ::rhwp::parser::hwpx::saved_body_caret;
 
 use super::has_unmapped_annotations;
 use super::preservation::{copy_section_model, document_resource_state, raw_section_can_rebuild};
@@ -29,7 +30,7 @@ impl PageNumberLocation {
     }
 }
 
-fn section(document: &Document) -> Result<&::rhwp::model::document::Section, EditDocumentError> {
+fn section(document: &Document) -> Result<&Section, EditDocumentError> {
     let core = &document.inner.core;
     let [section] = core.document().sections.as_slice() else { return Err(UNSUPPORTED) };
     if document.inner.opened_format.is_none() || core.page_count() != 1
@@ -98,6 +99,34 @@ impl Document {
         Ok(Some(PageNumberPlacement { owner: BodyParagraph { section: 0, paragraph }, location }))
     }
 
+    /// Whether first insertion in an unnumbered HWPX has an exact persisted body caret.
+    pub fn check_first_hwpx_page_number(&self, anchor: BodyParagraph) -> Result<(), EditDocumentError> {
+        if self.inner.opened_format != Some(DocumentFormat::Hwpx) || self.page_number_placement()?.is_some() {
+            return Err(UNSUPPORTED);
+        }
+        self.first_hwpx_page_number_caret(section(self)?, anchor).map(|_| ())
+    }
+
+    fn first_hwpx_page_number_caret(&self, source: &Section, anchor: BodyParagraph) -> Result<(usize, u32), EditDocumentError> {
+        if anchor.section != 0 || anchor.paragraph == 0
+            || source.paragraphs.get(anchor.paragraph).is_none_or(|para| para.text.is_empty() || !para.ctrl_data_records.is_empty())
+        {
+            return Err(UNSUPPORTED);
+        }
+        let document = self.inner.core.document();
+        if document.hwpx_aux_entry(HWP5_ORIGIN_HWPX_MARKER_PATH).is_none() {
+            return Err(UNSUPPORTED);
+        }
+        let (paragraph, position) = saved_body_caret(document).ok_or(UNSUPPORTED)?;
+        let properties = &document.doc_properties;
+        if paragraph != anchor.paragraph || position == 0 || properties.caret_list_id != 0
+            || properties.caret_para_id as usize != paragraph || properties.caret_char_pos != position
+        {
+            return Err(UNSUPPORTED);
+        }
+        Ok((paragraph, position))
+    }
+
     /// Stages a new position or updates the reviewed control in place. A
     /// successful change preserves the body after a same-format round trip.
     pub fn set_page_number_placement(&mut self, anchor: BodyParagraph, expected: Option<PageNumberPlacement>,
@@ -111,13 +140,20 @@ impl Document {
         }
         if current.is_some_and(|placement| placement.location == location) { return Ok(false); }
         let format = self.inner.opened_format.ok_or(UNSUPPORTED)?;
-        // Inserting a first control suppresses restoration of the saved HWPX
-        // caret in the pinned reader. Existing supported controls can move.
-        if format == DocumentFormat::Hwpx && current.is_none() { return Err(UNSUPPORTED); }
+        let saved_caret = if format == DocumentFormat::Hwpx && current.is_none() {
+            Some(self.first_hwpx_page_number_caret(source, anchor)?)
+        } else {
+            None
+        };
+        let report_failure = |_stage: &str, error| {
+            #[cfg(debug_assertions)]
+            if saved_caret.is_some() { eprintln!("First HWPX page number failed at {_stage}: {error:?}."); }
+            error
+        };
         let mut predicted = copy_section_model(source);
-        if !raw_section_can_rebuild(source, &predicted) { return Err(UNSUPPORTED); }
-        let before_layout = body_page(self, current)?;
-        let mut staged = new_document(NewDocument::default()).map_err(|_| UNSUPPORTED)?;
+        if !raw_section_can_rebuild(source, &predicted) { return Err(report_failure("source rebuild check", UNSUPPORTED)); }
+        let before_layout = body_page(self, current).map_err(|error| report_failure("source layout", error))?;
+        let mut staged = new_document(NewDocument::default()).map_err(|_| report_failure("staged document creation", UNSUPPORTED))?;
         staged.inner.core.set_document(original.clone());
         let owner = if let Some(current) = current {
             let host = &mut predicted.paragraphs[current.owner.paragraph];
@@ -136,30 +172,78 @@ impl Document {
                 user_symbol: '\0', prefix_char: '\0', suffix_char: '\0',
             });
             host.controls.insert(0, number);
-            host.ctrl_data_records.insert(0, None);
-            host.control_mask |= 1 << 21;
-            host.char_count = host.char_count.checked_add(8).ok_or(UNSUPPORTED)?;
+            // HWPX pageNum has no HWP CTRL_DATA slot. HWP5-origin HWPX also
+            // skips XML import synthesis of the HWP control mask.
+            if saved_caret.is_none() {
+                host.ctrl_data_records.insert(0, None);
+                host.control_mask |= 1 << 21;
+            }
+            host.char_count = host.char_count.checked_add(8).ok_or_else(|| report_failure("staged character count", UNSUPPORTED))?;
             host.has_para_text = true;
             staged.inner.core.insert_page_number_position_native(0, anchor.paragraph, &location.props())
-                .map_err(|_| UNSUPPORTED)?;
+                .map_err(|_| report_failure("staged page-number insertion", UNSUPPORTED))?;
             anchor
         };
-        let reopened = open_document(&staged.encode(format).map_err(|_| UNSUPPORTED)?).map_err(|_| UNSUPPORTED)?;
-        let actual = section(&reopened)?;
+        let bytes = staged.encode(format).map_err(|_| report_failure("staged serialization", UNSUPPORTED))?;
+        let reopened = open_document(&bytes).map_err(|_| report_failure("staged reopen", UNSUPPORTED))?;
+        let actual = section(&reopened).map_err(|error| report_failure("reopened section shape", error))?;
         let requested = Some(PageNumberPlacement { owner, location });
         let after = reopened.inner.core.document();
-        if reopened.page_number_placement()? != requested
-            || section_model_digest(&predicted) != section_model_digest(actual)
-            || document_resource_state(original) != document_resource_state(after)
-            || body_page(&reopened, requested)? != before_layout
-        {
-            return Err(UNSUPPORTED);
+        let placement = reopened.page_number_placement().map_err(|error| report_failure("reopened page-number read", error))?;
+        let mismatch = if placement != requested {
+            Some("page-number owner")
+        } else if section_model_digest(&predicted) != section_model_digest(actual) {
+            Some("section model")
+        } else if document_resource_state(original) != document_resource_state(after) {
+            Some("document resources")
+        } else if saved_caret.is_some_and(|caret| saved_body_caret(after) != Some(caret)) {
+            Some("persisted caret")
+        } else if body_page(&reopened, requested).ok().as_ref() != Some(&before_layout) {
+            Some("body layout")
+        } else {
+            None
+        };
+        if let Some(mismatch) = mismatch {
+            #[cfg(debug_assertions)]
+            if let Some(caret) = saved_caret {
+                trace_reopened_first_number(original, &predicted, actual, &reopened, requested, caret, &before_layout);
+            }
+            return Err(report_failure(mismatch, UNSUPPORTED));
         }
         self.inner.atomic_edit(|core| {
             core.set_document(reopened.inner.core.document().clone());
             Ok(true)
-        })
+        }).map_err(|error| report_failure("checkpoint publication", error))
     }
+}
+
+#[cfg(debug_assertions)]
+fn trace_reopened_first_number(
+    original: &::rhwp::model::document::Document, predicted: &Section, actual: &Section,
+    reopened: &Document, requested: Option<PageNumberPlacement>, caret: (usize, u32), before: &Page,
+) {
+    let changed_fields = |expected: serde_json::Value, actual: serde_json::Value| {
+        expected.as_object().into_iter().flat_map(|fields| fields.iter())
+            .filter(|(name, value)| actual.get(*name) != Some(*value))
+            .map(|(name, _)| name.to_owned()).collect::<Vec<_>>()
+    };
+    for (index, (old, new)) in predicted.paragraphs.iter().zip(&actual.paragraphs).enumerate() {
+        if let (Ok(old), Ok(new)) = (serde_json::to_value(old), serde_json::to_value(new)) {
+            let fields = changed_fields(old, new);
+            if !fields.is_empty() { eprintln!("Reopened paragraph {index} differs in fields {fields:?}."); }
+        }
+    }
+    let after = reopened.inner.core.document();
+    if let (Ok(old), Ok(new)) = (serde_json::to_value(&original.doc_properties), serde_json::to_value(&after.doc_properties)) {
+        let fields = changed_fields(old, new);
+        if !fields.is_empty() { eprintln!("Reopened document properties differ in fields {fields:?}."); }
+    }
+    let rendered = body_page(reopened, requested);
+    eprintln!("First HWPX page number reopened guards: section={}, resources={}, settings={}, saved caret={}, rendered number={}, body layout={}.",
+        section_model_digest(predicted) == section_model_digest(actual),
+        document_resource_state(original) == document_resource_state(after),
+        original.hwpx_aux_entry("settings.xml") == after.hwpx_aux_entry("settings.xml"),
+        saved_body_caret(after) == Some(caret), rendered.is_ok(), rendered.as_ref().is_ok_and(|page| page == before));
 }
 
 #[cfg(test)]

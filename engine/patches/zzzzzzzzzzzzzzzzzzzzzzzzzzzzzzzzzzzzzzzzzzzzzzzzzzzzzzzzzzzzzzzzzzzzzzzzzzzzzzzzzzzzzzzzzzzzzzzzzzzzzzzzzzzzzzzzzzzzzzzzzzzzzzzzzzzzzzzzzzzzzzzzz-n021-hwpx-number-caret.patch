@@ -1,0 +1,87 @@
+--- a/src/parser/hwpx/caret.rs
++++ b/src/parser/hwpx/caret.rs
+@@ -44,17 +44,40 @@
+         }
+     }
+ }
+-fn supported(doc:&Document)->bool{
++fn trailing_page_number(para: &Paragraph) -> bool {
++    let [Control::PageNumberPos(number)] = para.controls.as_slice() else { return false };
++    if para.text.is_empty() || number.format != 0 || !matches!(number.position, 2 | 5)
++        || number.dash_char != '-' || number.prefix_char != '\0'
++        || number.suffix_char != '\0' || number.user_symbol != '\0'
++    {
++        return false;
++    }
++    // The sole page-number control occupies eight units after the visible text.
++    // Leading or interleaved controls would change the saved caret's text axis.
++    let mut end = 0;
++    for (ch, &offset) in para.text.chars().zip(&para.char_offsets) {
++        if offset != end { return false; }
++        end += ch.len_utf16() as u32;
++    }
++    para.char_count == end + 9
++}
++fn supported(doc:&Document, allow_trailing_number: bool)->bool{
+     if doc.sections.len()!=1||doc.provenance.hwp3_lineage{return false;}
+     let s=&doc.sections[0];
+     if s.paragraphs.is_empty()||s.paragraphs.len()>5000||!s.section_def.master_pages.is_empty(){return false;}
+     let mut count=0;
++    let mut found_number = false;
+     for (i,p) in s.paragraphs.iter().enumerate(){
+         count+=p.text.chars().count();
+         if count>100000||!p.field_ranges.is_empty()||!p.orphan_field_ends.is_empty()||!p.title_marks.is_empty()||!p.range_tags.is_empty()||!p.tab_extended.is_empty()||p.text.chars().any(char::is_control){return false;}
+-        if p.controls.iter().any(|c|i!=0||!matches!(c,Control::SectionDef(_)|Control::ColumnDef(_))){return false;}
+-        if p.controls.iter().filter(|c|matches!(c,Control::SectionDef(_))).count()>1||p.controls.iter().filter(|c|matches!(c,Control::ColumnDef(_))).count()>1{return false;}
+         if p.char_offsets.len()!=p.text.chars().count(){return false;}
++        if i != 0 && !p.controls.is_empty() {
++            if !allow_trailing_number || found_number || !trailing_page_number(p) { return false; }
++            found_number = true;
++            continue;
++        }
++        if p.controls.iter().any(|c|!matches!(c,Control::SectionDef(_)|Control::ColumnDef(_))){return false;}
++        if p.controls.iter().filter(|c|matches!(c,Control::SectionDef(_))).count()>1||p.controls.iter().filter(|c|matches!(c,Control::ColumnDef(_))).count()>1{return false;}
+     }
+     true
+ }
+@@ -69,18 +92,23 @@
+     // of clamping an invalid file location into a seemingly valid saved caret.
+     p.char_offsets.iter().position(|&v|v==pos).or_else(||{let end=p.char_offsets.len();(offset(p,end)==Some(pos)).then_some(end)})
+ }
++/// Returns the persisted body paragraph ordinal and exact UTF-16 offset.
++pub fn saved_body_caret(doc: &Document) -> Option<(usize, u32)> {
++    if !supported(doc, true) { return None; }
++    let caret = doc.hwpx_aux_entry("settings.xml").and_then(read)?;
++    let para = doc.sections[0].paragraphs.get(caret.para)?;
++    index(para, caret.pos)?;
++    Some((caret.para, caret.pos))
++}
+ pub(crate) fn restore(doc:&mut Document){
+-    if !supported(doc){return;}
+-    let Some(c)=doc.hwpx_aux_entry("settings.xml").and_then(read) else{return;};
+-    let Some(p)=doc.sections[0].paragraphs.get(c.para) else{return;};
+-    if index(p,c.pos).is_none(){return;}
++    let Some((para, pos)) = saved_body_caret(doc) else { return; };
+     doc.doc_properties.caret_list_id=0;
+-    doc.doc_properties.caret_para_id=c.para as u32;
+-    doc.doc_properties.caret_char_pos=c.pos;
++    doc.doc_properties.caret_para_id=para as u32;
++    doc.doc_properties.caret_char_pos=pos;
+ }
+ pub(crate) fn updated_settings(doc:&Document,original:&[u8])->Vec<u8>{
+     let unchanged=||original.to_vec();
+-    if !supported(doc)||doc.doc_properties.caret_list_id!=0{return unchanged();}
++    if !supported(doc, false)||doc.doc_properties.caret_list_id!=0{return unchanged();}
+     let para=doc.doc_properties.caret_para_id as usize;
+     let Some(p)=doc.sections[0].paragraphs.get(para) else{return unchanged();};
+     let Some(i)=index(p,doc.doc_properties.caret_char_pos) else{return unchanged();};
+--- a/src/parser/hwpx/mod.rs
++++ b/src/parser/hwpx/mod.rs
+@@ -17,6 +17,7 @@
+ pub mod header;
+ pub(crate) mod raw_namespace;
+ pub(crate) mod caret;
++pub use caret::saved_body_caret;
+ pub mod reader;
+ pub mod section;
+ pub mod utils;

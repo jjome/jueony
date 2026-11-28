@@ -2239,6 +2239,11 @@ impl<E: DocumentEngine> Editing<E> {
     }
 
     #[cfg(windows)]
+    pub(crate) fn check_first_hwpx_page_number(&self, document: &EngineDocument<E>, anchor: Paragraph) -> Result<(), DocumentError> {
+        self.engine.check_first_hwpx_page_number(&document.document, anchor)
+    }
+
+    #[cfg(windows)]
     pub(crate) fn set_page_number_placement(&self, document: &mut EngineDocument<E>, version: DocumentVersion,
         anchor: Paragraph, previous: Option<crate::PageNumberPlacement>, position: crate::PageNumberLocation,
     ) -> Result<DocumentVersion, DocumentError> {

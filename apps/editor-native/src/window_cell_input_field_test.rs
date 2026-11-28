@@ -161,9 +161,23 @@ fn n016_depth_two_sibling_fields_have_distinct_read_only_frame_owners() {
         }
         let insertion = destination_run.range().end - "</hp:run>".len();
         assert!(source[insertion..].starts_with("</hp:run>"));
-        let mut replacements = vec![(first_run, field_run(30)), (second_range, String::new()), (insertion..insertion, sibling)];
-        // Give the relocated table more room in its parent column while keeping
-        // the row heights and cell margins unchanged.
+        let left_cells: Vec<_> = first.children().filter(|node| node.has_tag_name("tr"))
+            .map(|row| row.children().find(|node| node.has_tag_name("tc")).unwrap()).collect();
+        let [vertical_owner, vertical_covered] = left_cells.as_slice() else { panic!("two first-column cells") };
+        assert!(vertical_covered.range().contains(&second_range.start));
+        let vertical_span = vertical_owner.children().find(|node| node.has_tag_name("cellSpan")).unwrap();
+        let vertical_size = vertical_owner.children().find(|node| node.has_tag_name("cellSz")).unwrap();
+        assert_eq!(vertical_span.attribute("rowSpan"), Some("1"));
+        assert_eq!(vertical_size.attribute("height"), Some("282"));
+        let mut replacements = vec![
+            (first_run, field_run(30)),
+            (vertical_span.range(), source[vertical_span.range()].replacen("rowSpan=\"1\"", "rowSpan=\"2\"", 1)),
+            (vertical_size.range(), source[vertical_size.range()].replacen("height=\"282\"", "height=\"564\"", 1)),
+            (vertical_covered.range(), String::new()),
+            (insertion..insertion, sibling),
+        ];
+        // Widen the root's first column and merge both columns of the row
+        // that owns the relocated nested table.
         let table_size = root.children().find(|node| node.has_tag_name("sz")).unwrap();
         assert_eq!(table_size.attribute("width"), Some("21500"));
         let size_range = table_size.range();
@@ -177,7 +191,16 @@ fn n016_depth_two_sibling_fields_have_distinct_read_only_frame_owners() {
             let cell_size = cell.children().find(|node| node.has_tag_name("cellSz")).unwrap();
             assert_eq!(cell_size.attribute("width"), Some("9000"));
             let range = cell_size.range();
-            let size = source[range.clone()].replacen("width=\"9000\"", "width=\"15000\"", 1);
+            let merged = cell == destination;
+            if merged {
+                let span = cell.children().find(|node| node.has_tag_name("cellSpan")).unwrap();
+                assert_eq!(span.attribute("colSpan"), Some("1"));
+                replacements.push((span.range(), source[span.range()].replacen("colSpan=\"1\"", "colSpan=\"2\"", 1)));
+                let covered = row.children().filter(|item| item.has_tag_name("tc")).find(|item| *item != cell).unwrap();
+                replacements.push((covered.range(), String::new()));
+            }
+            let new_width = if merged { "width=\"27500\"" } else { "width=\"15000\"" };
+            let size = source[range.clone()].replacen("width=\"9000\"", new_width, 1);
             replacements.push((range, size));
             widened += 1;
         }
@@ -251,6 +274,10 @@ fn n016_depth_two_sibling_fields_have_distinct_read_only_frame_owners() {
                 let leaf_cell = field.ancestors().find(|node| node.has_tag_name("tc")).unwrap();
                 let span = leaf_cell.children().find(|node| node.has_tag_name("cellSpan")).unwrap();
                 assert_eq!(span.attribute("colSpan"), Some(if index == 1 { "2" } else { "1" }));
+                assert_eq!(span.attribute("rowSpan"), Some(if index == 0 { "2" } else { "1" }));
+                let parent = leaf_cell.ancestors().skip(1).find(|node| node.has_tag_name("tc")).unwrap();
+                let parent_span = parent.children().find(|node| node.has_tag_name("cellSpan")).unwrap();
+                assert_eq!(parent_span.attribute("colSpan"), Some(if index == 1 { "2" } else { "1" }));
                 let coordinates: Vec<_> = field.ancestors().filter(|node| node.has_tag_name("tc"))
                     .map(|cell| {
                         let addr = cell.children().find(|node| node.has_tag_name("cellAddr")).unwrap();
@@ -366,7 +393,15 @@ fn n016_depth_two_sibling_fields_have_distinct_read_only_frame_owners() {
             assert_eq!(read(None), (3, 0));
             assert_eq!(state.preview.borrow().document_version(), reopened_version);
             assert!(!state.preview.borrow().has_unsaved_changes());
-            assert_eq!(std::fs::read(path).unwrap(), bytes);
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+
+            let vertical = scratch.path().join(format!("depth-two-vertical.{ext}"));
+            std::fs::write(&vertical, &bytes).unwrap();
+            state.open_document_path(hwnd, vertical.clone());
+            let owner = click(0);
+            assert_eq!(read(Some((3, 0))), (3, 0));
+            assert_eq!(state.open_cell_input_field_view(&owner).unwrap().range, Some((7, 0)));
+            assert_eq!(std::fs::read(vertical).unwrap(), bytes);
         }
         unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
         assert!(!unsafe { IsWindow(Some(hwnd)).as_bool() });
@@ -388,16 +423,17 @@ fn reopen_nested_sibling_fields(root: &std::path::Path) {
     state.load_view_profile(profile);
     unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
     let mut editor = jueony_editor_native::open();
-    for ext in ["hwp", "hwpx"] {
-        let path = root.join(format!("depth-two-siblings.{ext}"));
+    for (ext, kind) in [("hwp", "siblings"), ("hwp", "vertical"), ("hwpx", "siblings"), ("hwpx", "vertical")] {
+        let path = root.join(format!("depth-two-{kind}.{ext}"));
         let bytes = std::fs::read(&path).unwrap();
         let reopened = editor.open_document(&bytes).unwrap();
         let table = editor.tables(reopened, TABLE).unwrap()[0];
         state.open_document_path(hwnd, path.clone());
         let initial = state.preview.borrow().document_version();
-        let other = CellCoordinate { row: 0, column: 1 };
-        let merged = CellCoordinate { row: 1, column: 0 };
-        for (cell, field_id, range) in [(other, 30, None), (merged, 31, Some((7, 0)))] {
+        let vertical = (CellCoordinate { row: 0, column: 1 }, 30);
+        let horizontal = (CellCoordinate { row: 1, column: 0 }, 31);
+        let owners = if kind == "vertical" { [horizontal, vertical] } else { [vertical, horizontal] };
+        for ((cell, field_id), range) in owners.into_iter().zip([None, Some((7, 0))]) {
             let owner = CellTablePath::new(table, &[NestedTableOwner { cell, paragraph: 0, control: 0 }]).unwrap();
             click_cell_input_field(&window, &editor, reopened, &owner, 0);
             let focus = state.preview.borrow().cell_input_field_view().unwrap().0;
@@ -409,7 +445,7 @@ fn reopen_nested_sibling_fields(root: &std::path::Path) {
         ), (3, 0));
         assert_eq!(state.preview.borrow().document_version(), initial);
         assert_eq!(std::fs::read(path).unwrap(), bytes);
-        println!("{ext}: fresh process restored the merged nested field's reverse selection");
+        println!("{ext}/{kind}: fresh process restored only the saved merged field selection");
     }
     unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
     assert!(!unsafe { IsWindow(Some(hwnd)).as_bool() });

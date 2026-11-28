@@ -10,7 +10,7 @@ struct NestedFieldSource<'a> {
     field: CellInputField<'a>,
     text: &'a str,
     path: Vec<PathEntry>,
-    column_span: u16,
+    spans: Vec<(u16, u16)>,
 }
 
 impl EngineDocument {
@@ -83,7 +83,7 @@ impl EngineDocument {
         let target = CellParagraph {
             table: hit.root, row: hit.row, column: hit.column, paragraph: hit.paragraph,
         };
-        let NestedFieldSource { field, text: source, path, column_span } = self.nested_field_source(target, &hit.owners)?;
+        let NestedFieldSource { field, text: source, path, spans } = self.nested_field_source(target, &hit.owners)?;
         let byte = hit.byte.checked_sub(field.bytes.start)?;
         if !field.value.is_char_boundary(byte) {
             return None;
@@ -92,8 +92,7 @@ impl EngineDocument {
         let tree = self.core.build_page_render_tree(page).ok()?;
         let body = unique_visible_descendant(&tree.root, |node| matches!(node.node_type, RenderNodeType::Body { .. }))?;
         let mut parent = body;
-        for (depth, &(control, index, _)) in path.iter().enumerate() {
-            let expected_span = if depth + 1 == path.len() { column_span } else { 1 };
+        for (depth, (&(control, index, _), &span)) in path.iter().zip(&spans).enumerate() {
             let table = unique_visible_descendant(parent, |node| {
                 let RenderNodeType::Table(table) = &node.node_type else { return false };
                 let matches_owner = match &table.cell_context {
@@ -107,7 +106,7 @@ impl EngineDocument {
             let mut cells = table.children.iter().filter(|node| {
                 node.visible && !node.editor_only && matches!(&node.node_type, RenderNodeType::TableCell(cell)
                     if cell.model_cell_index.and_then(|id| usize::try_from(id).ok()) == Some(index)
-                        && cell.row_span == 1 && cell.col_span == expected_span && !cell.page_fragment)
+                        && (cell.row_span, cell.col_span) == span && !cell.page_fragment)
             });
             parent = cells.next()?;
             if cells.next().is_some() || !cell_frame_contains(parent, x, y) {
@@ -167,6 +166,7 @@ impl EngineDocument {
         let mut table = body_table(&self.core, target.table)?;
         let mut control = target.table.control;
         let mut path = Vec::with_capacity(owners.len() + 1);
+        let mut spans = Vec::with_capacity(owners.len() + 1);
         let cells = owners.iter().map(|owner| (owner.row, owner.column, owner.paragraph, Some(owner.control)))
             .chain(std::iter::once((target.row, target.column, target.paragraph, None)));
         for (row, col, paragraph, next) in cells {
@@ -175,18 +175,21 @@ impl EngineDocument {
             }
             let index = table.cell_index_at(row, col)?;
             let cell = table.cells.get(index)?;
-            if (cell.row, cell.col) != (row, col) || cell.row_span != 1 || cell.col_span == 0
+            let span = (cell.row_span, cell.col_span);
+            if (cell.row, cell.col) != (row, col) || cell.row_span == 0 || cell.col_span == 0
+                || row.checked_add(cell.row_span).is_none_or(|end| end > table.row_count)
                 || col.checked_add(cell.col_span).is_none_or(|end| end > table.col_count)
-                || (cell.col_span > 1 && (next.is_some() || super::cell_geometry::is_repeating_heading(table, cell)))
+                || (span != (1, 1) && super::cell_geometry::is_repeating_heading(table, cell))
                 || table.common.locked || cell.cell_protect() || cell.text_direction != 0
             {
                 return None;
             }
             path.push((control, index, paragraph));
+            spans.push(span);
             let paragraph = cell.paragraphs.get(paragraph)?;
             let Some(next) = next else {
                 return Some(NestedFieldSource {
-                    field: read_simple_cell_field(target, paragraph)?, text: &paragraph.text, path, column_span: cell.col_span,
+                    field: read_simple_cell_field(target, paragraph)?, text: &paragraph.text, path, spans,
                 });
             };
             let Control::Table(nested) = paragraph.controls.get(next)? else { return None };

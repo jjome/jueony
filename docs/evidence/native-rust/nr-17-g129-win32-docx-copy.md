@@ -22,3 +22,9 @@ cargo @check --bin jueony-doc approved_docx_text_reopens_and_failures_preserve_b
 통합 기준 `0c823211702f47d19d537be734ed21b6db34f4ae`에서 동일 표적을 사용한다. 테스트 관찰 스레드가 격리 데스크톱에 붙어 편집기 HWND가 소유한 `Word 텍스트 사본 검토` 창의 텍스트를 읽고 실제 아니요·예 버튼을 호출한다. 양쪽에서 표시된 손실 목록이 같은지 확인하고, 거절 시 대상이 생기지 않으며 원래 HWPX 탭과 175% 보기가 유지되는지 확인한다. 승인 시 별도 탭과 HWPX 재열기를 검사하고 원래 탭으로 돌아가 파일 바이트와 보기를 비교한다. 합성 DOCX 원본과 선점된 대상 보존은 기존 단언으로 확인한다. 원본 교체·대상 선점의 타이밍은 기존 승인 주입을 사용한다.
 
 Windows GNU 오프라인 격리 표적 1건 통과. 새 프로그램 코드는 없으며 기존 시험 표적과 준비 엔진 2d33cc40da36477e/256을 사용했다. 링크는 가용 메모리 2GiB 대기 실행기를 사용했다. 로그는 build/g129/approval-hwnd.log다.
+
+## 정규 263의 가져오기 승인 회귀
+
+147차 앱에서 기존 DOCX 가져오기 시험을 다시 실행했다. 파일 선택 취소와 승인 거절, 원본 교체와 대상 선점, 승인한 HWPX 사본의 재열기, 기존 문서의 탭·보기와 원본 바이트를 확인했다. 지정 표적 `docx_import_shell_selection_approval_and_file_races`는 부모·격리 자식 각각 실제 1건, 종료 0이었다. 같은 빌드의 DOCX 변환 소스는 통합본과 일치한다. 새 RGB 구간은 별도 통합 표적에서 확인했다. [직접 색상 검증](nr-19-dfd31c67c-g129-docx-direct-italic.md#147차-정규-263의-직접-rgb-글자색)
+
+정규 263 `1963b6163b2aa344`, 봉인 EXE SHA-256 `9ae76b602f23d820e43bf435281f56ae1ded76c9b25c3295804f77477254feb9`, 원시 `build/nr26/g129-b147-native-ui/approved/result.json` SHA-256 `10103ac1089212ac63a57c05c03f740049513935a5b883bec22e5c24662c7786`.

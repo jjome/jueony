@@ -199,9 +199,11 @@ impl EngineDocument {
         let table = body_table(&self.core, address).ok_or(InvalidRange)?;
         let headings = self.table_pagination(address).map_err(|_| UnsupportedContent)?.header_rows;
         let two_pages = self.core.page_count() == 2 && headings == 2 && table.col_count == 2;
+        let body_span = if first_body && two_pages { later_body_span(table, headings) } else { None };
         if headings < 2 || headings >= table.row_count
             || (!two_pages && self.core.page_count() != 1) || document.sections.len() != 1
-            || !simple_table_anchor(&self.core, address) || !supports_repeated_flat_grid(table)
+            || !simple_table_anchor(&self.core, address)
+            || (body_span.is_none() && !supports_repeated_flat_grid(table))
             || table.cells.iter().any(|cell| cell.editable_in_form() || cell.is_header != (cell.row < headings))
         {
             return Err(UnsupportedContent);
@@ -239,17 +241,19 @@ impl EngineDocument {
         let (before, two_page_before) = if two_pages {
             // The first fragment includes the first body row, and the
             // projection rejects any row split across the page boundary.
-            (None, Some(two_page_title_cells(&self.core, address, table.row_count, headings, None)?))
+            (None, Some(two_page_title_cells(&self.core, address, table.row_count, headings, body_span)?))
         } else {
             (Some(flat_title_bands(&self.core, address, table.row_count, columns)?), None)
         };
         let mut expected = table.clone();
         expected.delete_row(index).map_err(|_| EditFailed)?;
+        let shifted_span = body_span.map(|row| row - 1);
         if expected.row_count != rows || expected.col_count != columns || expected.common.height != new_height
             || expected.get_raw_row_heights().into_iter().ne(heights.into_iter().enumerate()
                 .filter_map(|(row, height)| (row != usize::from(index)).then_some(height)))
             || table_metadata(&expected) != table_metadata(table)
             || expected.cells.len() != table.cells.len() - usize::from(columns)
+            || (shifted_span.is_some() && later_body_span(&expected, headings_after) != shifted_span)
         {
             return Err(UnsupportedContent);
         }
@@ -265,17 +269,18 @@ impl EngineDocument {
             core.delete_table_row_native(anchor.section, anchor.paragraph, address.control, index)
                 .map_err(|_| EditFailed)?;
             if let Some(previous) = &two_page_before {
-                let after = two_page_title_cells(core, address, rows, headings_after, None)?;
+                let after = two_page_title_cells(core, address, rows, headings_after, shifted_span)?;
                 for (row, band) in after.iter().enumerate() {
                     let old = &previous[row + usize::from(row >= usize::from(index))];
                     for column in 0..2 {
                         if (band[column].width - old[column].width).abs() >= 0.02
-                            || (band[column].height - old[column].height).abs() >= 0.02 {
+                            || (band[column].height - old[column].height).abs() >= 0.02
+                            || (shifted_span == Some(row as u16) && (band[column].x - old[column].x).abs() >= 0.02) {
                             return Err(UnsupportedContent);
                         }
                     }
                 }
-                return verify_two_page_title_reopen(core, address, format, rows, headings_after, None, None);
+                return verify_two_page_title_reopen(core, address, format, rows, headings_after, None, shifted_span);
             }
             if core.page_count() != 1 {
                 return Err(UnsupportedContent);

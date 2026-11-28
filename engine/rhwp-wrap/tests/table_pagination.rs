@@ -889,15 +889,25 @@ fn two_page_first_body_insert_seed(format: DocumentFormat) -> (Document, Vec<u8>
 
 #[test]
 fn n007_two_page_first_body_insert_before_later_horizontal_span_hwp() {
-    two_page_first_body_insert_before_later_horizontal_span(DocumentFormat::Hwp);
+    two_page_first_body_insert_before_later_horizontal_span(DocumentFormat::Hwp, false);
 }
 
 #[test]
 fn n007_two_page_first_body_insert_before_later_horizontal_span_hwpx() {
-    two_page_first_body_insert_before_later_horizontal_span(DocumentFormat::Hwpx);
+    two_page_first_body_insert_before_later_horizontal_span(DocumentFormat::Hwpx, false);
 }
 
-fn two_page_first_body_insert_before_later_horizontal_span(format: DocumentFormat) {
+#[test]
+fn n007_two_page_first_empty_body_delete_with_later_span_hwp() {
+    two_page_first_body_insert_before_later_horizontal_span(DocumentFormat::Hwp, true);
+}
+
+#[test]
+fn n007_two_page_first_empty_body_delete_with_later_span_hwpx() {
+    two_page_first_body_insert_before_later_horizontal_span(DocumentFormat::Hwpx, true);
+}
+
+fn two_page_first_body_insert_before_later_horizontal_span(format: DocumentFormat, inverse_trial: bool) {
     use rhwp::{
         DocumentCore,
         model::{control::Control, raw_provenance::record_digest, table::Table},
@@ -952,6 +962,9 @@ fn two_page_first_body_insert_before_later_horizontal_span(format: DocumentForma
         let baseline = opened.encode(format).unwrap();
         let layout = opened.layout(PageRange(0..2)).unwrap();
         assert_eq!(opened.insert_repeated_first_body_row(address, INSERT), Err(TableStructureError::UnsupportedContent), "{format:?} {name}");
+        if inverse_trial {
+            assert!(opened.delete_repeated_first_body_row(address, INSERT).is_err(), "{format:?} {name}");
+        }
         assert_eq!(opened.encode(format).unwrap(), baseline);
         assert_eq!(opened.layout(PageRange(0..2)).unwrap(), layout);
     }
@@ -1032,6 +1045,116 @@ fn two_page_first_body_insert_before_later_horizontal_span(format: DocumentForma
     public.restore_checkpoint(&public_redo).unwrap();
     assert_eq!(public.encode(format).unwrap(), public_bytes);
     assert_eq!(public.layout(PageRange(0..2)).unwrap(), public_layout);
+    if inverse_trial {
+        let inserted = DocumentCore::from_bytes(&public_bytes).unwrap();
+        let inserted_table = table(&inserted, address).clone();
+        assert_eq!((inserted_table.row_count, inserted_table.col_count), (12, 2));
+        let first = usize::from(INSERT) * 2;
+        for (column, cell) in inserted_table.cells[first..first + 2].iter().enumerate() {
+            assert_eq!((cell.row, usize::from(cell.col), cell.row_span, cell.col_span), (INSERT, column, 1, 1));
+            assert!(!cell.is_header && !cell.cell_protect() && !cell.editable_in_form());
+            let [paragraph] = cell.paragraphs.as_slice() else { panic!("one blank paragraph"); };
+            assert!(paragraph.text.is_empty() && paragraph.controls.is_empty() && paragraph.control_mask == 0);
+        }
+        for protected_row in [INSERT, MERGED + 1] {
+            let mut model = inserted.document().clone();
+            let Control::Table(grid) = &mut model.sections[address.anchor.section]
+                .paragraphs[address.anchor.paragraph].controls[address.control] else { panic!("table owner"); };
+            let index = grid.cell_index_at(protected_row, 0).unwrap();
+            grid.cells[index].set_cell_protect(true);
+            let bytes = match format {
+                DocumentFormat::Hwp => serialize_hwp(&model).unwrap(),
+                DocumentFormat::Hwpx => serialize_hwpx(&model).unwrap(),
+            };
+            let raw = DocumentCore::from_bytes(&bytes).unwrap();
+            assert_eq!(raw.page_count(), 2);
+            assert!(table(&raw, address).cells[index].cell_protect());
+            let mut guarded = open_document(&bytes).unwrap();
+            let baseline = guarded.encode(format).unwrap();
+            let layout = guarded.layout(PageRange(0..2)).unwrap();
+            assert!(guarded.delete_repeated_first_body_row(address, INSERT).is_err());
+            assert_eq!(guarded.encode(format).unwrap(), baseline);
+            assert_eq!(guarded.layout(PageRange(0..2)).unwrap(), layout);
+        }
+        let mut occupied = open_document(&original).unwrap();
+        let occupied_baseline = occupied.encode(format).unwrap();
+        let occupied_layout = occupied.layout(PageRange(0..2)).unwrap();
+        assert!(occupied.delete_repeated_first_body_row(address, INSERT).is_err());
+        assert_eq!(occupied.encode(format).unwrap(), occupied_baseline);
+        assert_eq!(occupied.layout(PageRange(0..2)).unwrap(), occupied_layout);
+
+        let mut deletion = open_document(&public_bytes).unwrap();
+        let deletion_baseline = deletion.encode(format).unwrap();
+        for (target, row) in [(wrong_owner, INSERT), (address, INSERT - 1), (address, INSERT + 1)] {
+            assert!(deletion.delete_repeated_first_body_row(target, row).is_err());
+            assert_eq!(deletion.encode(format).unwrap(), deletion_baseline);
+            assert_eq!(deletion.layout(PageRange(0..2)).unwrap(), public_layout);
+        }
+        let undo_public = deletion.checkpoint().unwrap();
+        assert_eq!(deletion.delete_repeated_first_body_row(address, INSERT), Ok((11, 2)));
+        let deleted_bytes = deletion.encode(format).unwrap();
+        let deleted_layout = deletion.layout(PageRange(0..2)).unwrap();
+        assert_eq!(open_document(&deleted_bytes).unwrap().layout(PageRange(0..2)).unwrap(), deleted_layout);
+        let redo_public = deletion.checkpoint().unwrap();
+        deletion.restore_checkpoint(&undo_public).unwrap();
+        assert_eq!(deletion.encode(format).unwrap(), deletion_baseline);
+        assert_eq!(deletion.layout(PageRange(0..2)).unwrap(), public_layout);
+        deletion.restore_checkpoint(&redo_public).unwrap();
+        assert_eq!(deletion.encode(format).unwrap(), deleted_bytes);
+        assert_eq!(deletion.layout(PageRange(0..2)).unwrap(), deleted_layout);
+
+        let mut scratch = inserted;
+        let baseline = seal(&scratch);
+        let baseline_render = render(&scratch);
+        let undo = scratch.save_snapshot_native();
+        let anchor = address.anchor;
+        if let Err(error) = scratch.delete_table_row_native(anchor.section, anchor.paragraph, address.control, INSERT) {
+            scratch.restore_snapshot_native(undo).unwrap();
+            assert_eq!(seal(&scratch), baseline);
+            assert_eq!(render(&scratch), baseline_render);
+            panic!("{format:?}: native inverse rejected and restored: {error:?}");
+        }
+        let live_tree = render(&scratch);
+        let removed = seal(&scratch);
+        let redo = scratch.save_snapshot_native();
+        scratch.restore_snapshot_native(undo).unwrap();
+        assert_eq!(seal(&scratch), baseline);
+        assert_eq!(render(&scratch), baseline_render);
+        scratch.restore_snapshot_native(redo).unwrap();
+        assert_eq!(seal(&scratch), removed);
+        assert_eq!(render(&scratch), live_tree);
+        let saved = DocumentCore::from_bytes(&removed).unwrap();
+        assert_eq!(saved.page_count(), 2);
+        assert_eq!(render(&saved), live_tree);
+        let published = DocumentCore::from_bytes(&deleted_bytes).unwrap();
+        assert_eq!(render(&published), live_tree);
+        assert_eq!(record_digest(table(&published, address)), record_digest(table(&saved, address)));
+        let reopened = open_document(&removed).unwrap();
+        let bounds = projected_span(&reopened, MERGED, 11);
+        assert!((bounds.0 - before_bounds.0).abs() < 0.02 && (bounds.1 - before_bounds.1).abs() < 0.02);
+        for grid in [table(&scratch, address), table(&saved, address)] {
+            assert_eq!((grid.row_count, grid.col_count, grid.cells.len()), (11, 2, 21));
+            assert_eq!(grid.get_raw_row_heights(), heights);
+            assert_eq!((grid.common.width, grid.common.height), (before.common.width, before.common.height));
+            assert!(grid.repeat_header && grid.cells.iter().all(|cell| cell.is_header == (cell.row < INSERT)));
+            assert_eq!(grid.cell_index_at(MERGED, 0), grid.cell_index_at(MERGED, 1));
+            let span = &grid.cells[grid.cell_index_at(MERGED, 0).unwrap()];
+            assert_eq!((span.row, span.col, span.row_span, span.col_span, span.width, span.height),
+                (MERGED, 0, 1, 2, old_span.width, old_span.height));
+            assert!(span.paragraphs.iter().map(|p| &p.text).eq(old_span.paragraphs.iter().map(|p| &p.text)));
+        }
+        let live = table(&scratch, address);
+        for cell in inserted_table.cells[..first].iter().chain(&inserted_table.cells[first + 2..]) {
+            let mut expected = cell.clone();
+            expected.row -= u16::from(expected.row > INSERT);
+            let survivor = &live.cells[live.cell_index_at(expected.row, expected.col).unwrap()];
+            assert_eq!(record_digest(survivor), record_digest(&expected), "{format:?}: survivor {}/{}", expected.row, expected.col);
+        }
+        assert_eq!(public.encode(format).unwrap(), public_bytes);
+        assert_eq!(public.layout(PageRange(0..2)).unwrap(), public_layout);
+        println!("{format:?}: 12→11 rows, two pages, continuation span {bounds:?}; strict reopen, Undo and Redo");
+        return;
+    }
     let baseline = seal(&trial);
     let before_render = render(&trial);
     let undo = trial.save_snapshot_native();

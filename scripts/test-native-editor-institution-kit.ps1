@@ -190,3 +190,29 @@ foreach ($case in $invalidUploads) {
     }
     "PASS $($case.name) with a verified policy digest (SHA-256 $caseHash)"
 }
+
+$rule.uploads = @('prompt')
+$secondRule = [ordered]@{provider='open_ai'; model='synthetic'; destination=$destination; uploads=@('reference_excerpt')}
+$policy.rules = @($rule,$secondRule)
+function Assert-PolicyAccepted([string]$Name) {
+    Write-ManagedPolicy
+    $digest = $policyRecord.sha256
+    $result = & $audit -KitDirectory $kit -Declaration $declaration -ExpectedDeclarationSha256 (Write-Declaration)
+    if ($result.Status -cne 'OfflineAssetsVerified' -or !$result.InstitutionPolicyPath -or
+        (& $sha $result.InstitutionPolicyPath) -cne $digest) {
+        throw "Expected acceptance: $Name"
+    }
+    "PASS ${Name} with verified policy SHA-256 $digest"
+}
+Assert-PolicyAccepted 'same model and destination with disjoint classes'
+$secondRule.uploads = @('prompt')
+$secondRule.model = 'Synthetic'
+Assert-PolicyAccepted 'same destination with a case-distinct model'
+$secondRule.model = 'synthetic'
+Write-ManagedPolicy
+$duplicateHash = $policyRecord.sha256
+Assert-Rejected 'Duplicate managed policy upload class across rules for one model and destination.'
+if ((& $sha $policyPath) -cne $duplicateHash -or (& $sha $packageFile) -cne $packageFileHash) {
+    throw 'Policy or synthetic kit payload changed during the cross-rule audit.'
+}
+"PASS cross-rule collision with verified policy SHA-256 $duplicateHash; synthetic payload SHA-256 $packageFileHash preserved."

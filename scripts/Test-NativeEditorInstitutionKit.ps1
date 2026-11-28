@@ -160,6 +160,8 @@ if ($runtime.Contains('institutionPolicy') -or $assets.ContainsKey($policyAsset)
     $policy = [Text.UTF8Encoding]::new($false,$true).GetString($policyBytes) | ConvertFrom-Json -AsHashtable
     if ($policy -isnot [Collections.IDictionary] -or $policy['version'] -isnot [long] -or
         $policy['version'] -ne 1 -or $policy['rules'] -isnot [Collections.IList]) { throw 'Invalid managed policy structure.' }
+    # Rust keys validated rules by exact destination and model-name strings.
+    $seenRuleUploads = [Collections.Generic.HashSet[ValueTuple[string,string,string]]]::new()
     foreach ($rule in $policy['rules']) {
         if ($rule -isnot [Collections.IDictionary] -or $rule['destination'] -isnot [string] -or
             !$serviceUrls.Contains($rule['destination'])) { throw 'Managed policy destination is not a declared service URL.' }
@@ -172,6 +174,10 @@ if ($runtime.Contains('institutionPolicy') -or $assets.ContainsKey($policyAsset)
                 throw 'Invalid managed policy upload class.'
             }
             if (!$seenUploads.Add($upload)) { throw 'Duplicate managed policy upload class in one rule.' }
+            if ($rule['model'] -is [string] -and
+                !$seenRuleUploads.Add([ValueTuple[string,string,string]]::new($rule['destination'], $rule['model'], $upload))) {
+                throw 'Duplicate managed policy upload class across rules for one model and destination.'
+            }
         }
     }
     $policyPath = $item.FullName

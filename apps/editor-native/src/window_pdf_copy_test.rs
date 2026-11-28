@@ -98,6 +98,8 @@ fn pdf_ocr_copy_menu_shows_recognition_and_reopens_only_after_approval() {
     };
     use windows::core::w;
 
+    const PAGE_TWO_APPROVAL: usize = 18034;
+
     thread_local! {
         static SHOWN: RefCell<String> = const { RefCell::new(String::new()) };
         static OCCUPY: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
@@ -111,7 +113,11 @@ fn pdf_ocr_copy_menu_shows_recognition_and_reopens_only_after_approval() {
         let title_len = unsafe { GetWindowTextW(popup, &mut units) };
         let title = String::from_utf16_lossy(&units[..title_len.max(0) as usize]);
         if title == "PDF OCR 쪽과 언어" {
-            let selection = if timer == 18033 { w!("1 zz-ZZ") } else { w!("1 ko") };
+            let selection = match timer {
+                18033 => w!("1 zz-ZZ"),
+                PAGE_TWO_APPROVAL => w!("2 ko"),
+                _ => w!("1 ko"),
+            };
             if unsafe { SetDlgItemTextW(popup, 610, selection) }.is_ok() {
                 unsafe { SendMessageW(popup, WM_COMMAND, Some(WPARAM(windows::Win32::UI::WindowsAndMessaging::IDOK.0 as usize)), None); }
             }
@@ -161,24 +167,26 @@ fn pdf_ocr_copy_menu_shows_recognition_and_reopens_only_after_approval() {
         unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
         let active = state.active_document_tab();
         let worker_absent = std::env::var_os("JUEONY_OCR_TEST_WORKER_ABSENT").is_some();
-        let command = |cancel, timer| {
-            PDF_SOURCE_REQUEST.set(Some((source.clone(), cancel)));
+        let import = |source: &std::path::Path, target: &std::path::Path, cancel, timer| {
+            PDF_SOURCE_REQUEST.set(Some((source.to_owned(), cancel)));
             if !cancel {
-                FORM_SAVE_REQUEST.set(Some((target.clone(), false)));
+                FORM_SAVE_REQUEST.set(Some((target.to_owned(), false)));
                 unsafe { assert_ne!(SetTimer(Some(hwnd), timer, 15, Some(drive)), 0); }
             }
             unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::ImportPdfOcrCopy as usize)), None); }
             if !cancel {
                 unsafe { let _ = KillTimer(Some(hwnd), timer); }
             }
-            if !worker_absent && matches!(timer, 18031 | 18032) {
+            if !worker_absent && matches!(timer, 18031 | 18032 | PAGE_TWO_APPROVAL) {
                 let shown = SHOWN.with(|value| value.take());
+                let page = if timer == PAGE_TWO_APPROVAL { 2 } else { 1 };
                 assert!(shown.contains("대한민국 한글 문서"), "{shown}");
-                assert!(shown.contains("쪽: 1    언어: ko") && shown.contains("검토 계획 SHA-256"), "{shown}");
+                assert!(shown.contains(&format!("쪽: {page}    언어: ko")) && shown.contains("검토 계획 SHA-256"), "{shown}");
                 assert!(shown.contains("이미지, 서식, 표, 링크, 주석"), "{shown}");
             }
             assert!(PDF_SOURCE_REQUEST.take().is_none() && FORM_SAVE_REQUEST.take().is_none());
         };
+        let command = |cancel, timer| import(&source, &target, cancel, timer);
         command(true, 0);
         assert!(!target.exists());
         if worker_absent {
@@ -214,10 +222,39 @@ fn pdf_ocr_copy_menu_shows_recognition_and_reopens_only_after_approval() {
         assert_ne!(state.active_document_tab(), active);
         assert_eq!(state.preview.borrow().file_path(), Some(target.as_path()));
         let mut reader = jueony_editor_native::open();
-        let reopened = reader.open_file(target).unwrap();
+        let reopened = reader.open_file(target.clone()).unwrap();
         let layout = reader.page_layout(reopened, 0..1).unwrap();
         assert_eq!(layout.total_pages, 1);
         assert!(layout.pages[0].text.iter().any(|run| run.text.contains("대한민국 한글 문서")));
-        assert_eq!(std::fs::read(source).unwrap(), bytes);
+        assert_eq!(std::fs::read(&source).unwrap(), bytes);
+
+        if let Some(fixture) = std::env::var_os("JUEONY_OCR_TEST_PAGE_TWO_PDF") {
+            assert!(std::env::var_os("JUEONY_PDFTOTEXT").is_some(), "the page-2 case also verifies the text-only menu handoff");
+            let scan = scratch.path().join("scan-page-two.pdf");
+            let copy = scratch.path().join("copy-page-two.hwpx");
+            let fixture = std::fs::read(fixture).unwrap();
+            std::fs::write(&scan, &fixture).unwrap();
+            let first_copy_tab = state.active_document_tab();
+            let first_copy_bytes = std::fs::read(&target).unwrap();
+
+            PDF_SOURCE_REQUEST.set(Some((scan.clone(), false)));
+            FORM_SAVE_REQUEST.set(Some((copy.clone(), true)));
+            unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::ImportPdfCopy as usize)), None); }
+            assert!(PDF_SOURCE_REQUEST.take().is_none());
+            assert_eq!(FORM_SAVE_REQUEST.take(), Some((copy.clone(), true)));
+            assert_eq!(state.preview.borrow().notice(), Some("추출할 텍스트가 없습니다. 파일 메뉴에서 ‘스캔 PDF 한 쪽을 OCR로 가져오기…’를 선택하세요."));
+            assert!(!copy.exists());
+            assert_eq!(state.active_document_tab(), first_copy_tab);
+
+            import(&scan, &copy, false, PAGE_TWO_APPROVAL);
+            assert_ne!(state.active_document_tab(), first_copy_tab);
+            assert_eq!(state.preview.borrow().file_path(), Some(copy.as_path()));
+            let reopened = reader.open_file(copy).unwrap();
+            let layout = reader.page_layout(reopened, 0..1).unwrap();
+            assert_eq!(layout.total_pages, 1);
+            assert!(layout.pages[0].text.iter().any(|run| run.text.contains("대한민국 한글 문서")));
+            assert_eq!(std::fs::read(scan).unwrap(), fixture);
+            assert_eq!(std::fs::read(target).unwrap(), first_copy_bytes);
+        }
     });
 }

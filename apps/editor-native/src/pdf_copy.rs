@@ -5,6 +5,9 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
+/// The text-only import response, also consumed by the CLI error renderer.
+pub const NO_EXTRACTABLE_TEXT: &str = "The PDF contains no extractable text; OCR is unavailable.";
+
 const LOSSES: &[&str] = &[
     "Text only: uses Poppler extraction order, which may differ from visual reading order.",
     "Original geometry, formatting, tables, columns, images, links, forms and annotations are omitted.",
@@ -52,7 +55,7 @@ impl Reviewed {
             pages.push(lines);
         }
         if pages.len() == empty_pages.len() {
-            return Err(PdfCopyError::Import("The PDF contains no extractable text; OCR is unavailable."));
+            return Err(PdfCopyError::Import(NO_EXTRACTABLE_TEXT));
         }
         Ok(Self { source_hash: format!("{source_hash:x}"), plan_hash: format!("{:x}", plan.finalize()), pages, empty_pages })
     }

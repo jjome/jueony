@@ -3808,18 +3808,29 @@ fn exercise_cross_paragraph_text_box_selection(root: &std::path::Path, restarted
     let mut writer = jueony_editor_native::open();
     let source = (!restarted).then(|| writer.open_document(&three_paragraph_text_box_fixture("나😀끝")).unwrap());
     let blank_source = (!restarted).then(|| writer.open_document(&three_paragraph_text_box_fixture("")).unwrap());
+    let mixed_source = (!restarted).then(|| {
+        let source = three_paragraph_text_box_fixture_with_middle_runs(
+            r#"<hp:run charPrIDRef="0"><hp:t>나</hp:t></hp:run><hp:run charPrIDRef="5"><hp:t>😀끝</hp:t></hp:run>"#,
+            true,
+        );
+        writer.open_document(&source).unwrap()
+    });
     let text = "가😀다\r\n나😀끝\r\n마지막";
     let blank_middle = "가😀다\r\n\r\n마지막";
     let last_prefix = "가😀다\r\n나😀끝\r\n마";
+    let mixed_focus = "가😀다\r\n나😀";
     let forward = (1, last_prefix.encode_utf16().count());
     let forward_bytes = ("가".len(), last_prefix.len());
     for (format, extension, _) in text_box_fixtures() {
         let encoded = source.map(|source| writer.encode_document(source, format).unwrap());
         let blank_encoded = blank_source.map(|source| writer.encode_document(source, format).unwrap());
+        let mixed_encoded = mixed_source.map(|source| writer.encode_document(source, format).unwrap());
         for (case, bytes_on_create, displayed, range, bytes_range) in [
             ("forward", encoded.as_deref(), text, forward, forward_bytes),
             ("reverse", encoded.as_deref(), text, (forward.1, forward.0), (forward_bytes.1, forward_bytes.0)),
             ("empty-middle", blank_encoded.as_deref(), blank_middle, (6, 6), (12, 12)),
+            ("mixed-middle", mixed_encoded.as_deref(), text, (forward.1, mixed_focus.encode_utf16().count()),
+                (last_prefix.len(), mixed_focus.len())),
         ] {
             let path = root.join(format!("{case}.{extension}"));
             if let Some(bytes) = bytes_on_create {
@@ -3828,11 +3839,11 @@ fn exercise_cross_paragraph_text_box_selection(root: &std::path::Path, restarted
             let bytes = std::fs::read(&path).unwrap();
             state.open_document_path(hwnd, path.clone());
             window.draw_initial_frame().unwrap();
-            let (version, boxes) = {
+            let (version, page) = {
                 let preview = state.preview.borrow();
-                (preview.document_version(), preview.page().unwrap().text_boxes.clone())
+                (preview.document_version(), preview.page().unwrap().clone())
             };
-            let [target, sibling] = boxes.as_slice() else { panic!("{case}.{extension}: two distinct text boxes") };
+            let [target, sibling] = page.text_boxes.as_slice() else { panic!("{case}.{extension}: two distinct text boxes") };
             assert!(target.restorable_middle_paragraph && sibling.restorable_middle_paragraph);
             let saved = |owner| state.open_text_box_selection(true, owner, displayed).unwrap().range;
             let sibling = select_text_box_item(&window, *sibling);
@@ -3840,13 +3851,30 @@ fn exercise_cross_paragraph_text_box_selection(root: &std::path::Path, restarted
             let owner = select_text_box_item(&window, *target);
             assert_ne!(owner, sibling);
             assert_eq!(saved(owner), restarted.then_some(bytes_range));
+            let caret_before = state.preview.borrow().body_insertion().unwrap();
+            if case == "mixed-middle" {
+                assert!(!target.restorable_selection && !target.restorable_second_paragraph && target.story_runs.is_none());
+                assert!(state.rectangle_caret_target(hwnd).is_none());
+                let bounds = target.bounds;
+                for (glyph, height) in [('나', 1000.0), ('끝', 1600.0)] {
+                    let run = page.text.iter().find(|run| run.text.contains(glyph)
+                        && run.bounds.x >= bounds.x && run.bounds.x < bounds.x + bounds.width
+                        && run.bounds.y >= bounds.y && run.bounds.y < bounds.y + bounds.height)
+                        .unwrap_or_else(|| panic!("{case}.{extension}: {glyph} did not render inside the target {bounds:?}"));
+                    assert!((run.font_size - height / 75.0).abs() < 0.01, "{case}.{extension}: {run:?}");
+                }
+            }
             let before_confirm = (case == "empty-middle").then_some(assert_empty_middle_text_box_caret_line as fn(HWND));
             assert_eq!(drive_two_paragraph_modal(&window, (!restarted).then_some(range), !restarted, before_confirm),
                 Some(range), "{case}.{extension}");
             assert_eq!(saved(owner), Some(bytes_range));
             assert_eq!(saved(sibling), None);
-            assert_eq!(state.preview.borrow().document_version(), version);
-            assert!(!state.preview.borrow().has_unsaved_changes());
+            let mut preview = state.preview.borrow_mut();
+            assert_eq!(preview.document_version(), version);
+            assert_eq!(preview.page(), Some(&page));
+            assert_eq!(preview.body_insertion(), Ok(caret_before));
+            assert!(!preview.has_unsaved_changes());
+            assert_eq!(preview.test_read_loop_undo(), Err(DocumentError::HistoryUnavailable));
             assert_eq!(std::fs::read(path).unwrap(), bytes);
             println!("{case}.{extension}: {} three-paragraph range {range:?}", if restarted { "restored" } else { "saved" });
         }
@@ -3867,16 +3895,34 @@ fn assert_empty_middle_text_box_caret_line(owner: HWND) {
 }
 
 fn three_paragraph_text_box_fixture(middle: &str) -> Vec<u8> {
+    let middle = format!(r#"<hp:run charPrIDRef="0"><hp:t>{middle}</hp:t></hp:run>"#);
+    three_paragraph_text_box_fixture_with_middle_runs(&middle, false)
+}
+
+fn three_paragraph_text_box_fixture_with_middle_runs(middle: &str, tall: bool) -> Vec<u8> {
     rewrite_object_stories_section_from(&twin_text_box_fixture(), |mut xml| {
         let document = roxmltree::Document::parse(&xml).unwrap();
-        let ends: Vec<_> = document.descendants().filter(|node| node.has_tag_name("drawText"))
-            .map(|drawing| drawing.descendants().find(|node| node.has_tag_name("p")).unwrap().range().end)
-            .collect();
-        assert_eq!(ends.len(), 2);
-        let paragraph = |text| format!(r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>{text}</hp:t></hp:run></hp:p>"#);
-        let added = paragraph(middle) + &paragraph("마지막");
-        for end in ends.into_iter().rev() {
-            xml.insert_str(end, &added);
+        let rectangles: Vec<_> = document.descendants().filter(|node| node.has_tag_name("drawText")).map(|drawing| {
+            let rectangle = drawing.parent().filter(|node| node.has_tag_name("rect")).unwrap().range();
+            let first_paragraph_end = drawing.descendants().find(|node| node.has_tag_name("p")).unwrap().range().end;
+            (rectangle, first_paragraph_end)
+        }).collect();
+        assert_eq!(rectangles.len(), 2);
+        let paragraph = |runs| format!(r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">{runs}</hp:p>"#);
+        let last = r#"<hp:run charPrIDRef="0"><hp:t>마지막</hp:t></hp:run>"#;
+        let added = paragraph(middle) + &paragraph(last);
+        for (rectangle, end) in rectangles.into_iter().rev() {
+            if !tall {
+                xml.insert_str(end, &added);
+                continue;
+            }
+            let mut expanded = xml[rectangle.clone()].to_owned();
+            expanded.insert_str(end - rectangle.start, &added);
+            // The two source boxes are inline, so both can expand without overlap.
+            let expanded = expanded.replace(r#"height="2500""#, r#"height="5400""#)
+                .replace(r#"y="2500""#, r#"y="5400""#)
+                .replace(r#"centerY="1250""#, r#"centerY="2700""#);
+            xml.replace_range(rectangle, &expanded);
         }
         xml
     })

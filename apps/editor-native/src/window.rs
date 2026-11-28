@@ -5611,6 +5611,8 @@ impl WindowState {
             match error {
                 PdfCopyError::InvalidSource => "일반 PDF 파일을 선택하세요.".into(),
                 PdfCopyError::InvalidDocumentTarget => "새 HWPX 파일 경로를 선택하세요.".into(),
+                PdfCopyError::Import(pdf_copy::NO_EXTRACTABLE_TEXT) =>
+                    "추출할 텍스트가 없습니다. 파일 메뉴에서 ‘스캔 PDF 한 쪽을 OCR로 가져오기…’를 선택하세요.".into(),
                 PdfCopyError::Import(message) => message.into(),
                 PdfCopyError::SourceChanged => "검토 후 원본 또는 추출 계획이 변경되었습니다. 다시 가져오기를 시작하세요.".into(),
                 PdfCopyError::Edit(_) => "PDF 텍스트를 HWPX 사본으로 옮기지 못했습니다.".into(),

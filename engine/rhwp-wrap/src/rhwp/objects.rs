@@ -513,10 +513,12 @@ pub(super) fn preview_text_box(
         && matches!(text_box.paragraphs.as_slice(), [first, last]
             if !first.text.is_empty()
                 && plain_text_box_paragraph(first) && plain_text_box_paragraph(last));
+    // The three-paragraph view reads logical text without editing the middle paragraph's styles.
     let restorable_middle_paragraph = plain_rectangle
         && matches!(text_box.paragraphs.as_slice(), [first, middle, last]
             if !first.text.is_empty() && !last.text.is_empty()
-                && [first, middle, last].into_iter().all(plain_text_box_paragraph));
+                && plain_text_box_paragraph(first) && plain_text_box_paragraph(last)
+                && text_box_paragraph_has_plain_content(middle) && character_shapes(middle).is_some());
     let bounds = intersect_rects(page_rect(node.bbox), clip)?;
     Some(PageTextBox {
         owner: BodyObjectAddress { anchor, control }, bounds,
@@ -525,9 +527,13 @@ pub(super) fn preview_text_box(
 }
 
 fn plain_text_box_paragraph(paragraph: &Paragraph) -> bool {
+    text_box_paragraph_has_plain_content(paragraph)
+        && character_shapes(paragraph).is_some_and(|styles| styles.windows(2).all(|pair| pair[0] == pair[1]))
+}
+
+fn text_box_paragraph_has_plain_content(paragraph: &Paragraph) -> bool {
     paragraph.controls.is_empty() && !has_unmapped_annotations(paragraph)
         && !paragraph.text.chars().any(char::is_control)
-        && character_shapes(paragraph).is_some_and(|styles| styles.windows(2).all(|pair| pair[0] == pair[1]))
 }
 
 pub(super) fn preview_equation(

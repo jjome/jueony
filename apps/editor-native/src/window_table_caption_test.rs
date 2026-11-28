@@ -4521,6 +4521,89 @@ fn g091_drawn_rectangle_story_run_utf16_caret_roundtrip() {
 }
 
 #[test]
+fn g091_f2_caret_moves_across_emoji_before_korean_insertion_in_both_formats() {
+    use crate::render::rectangle_story_probe::canvas_caret_bounds;
+    use windows::Win32::UI::Input::KeyboardAndMouse::VK_F2;
+
+    on_caption_desktop("g091_f2_caret_moves_across_emoji_before_korean_insertion_in_both_formats", || {
+        for (format, ext, fixture) in text_box_fixtures() {
+            let scratch = tempfile::tempdir().unwrap();
+            let source = scratch.path().join(format!("source.{ext}"));
+            std::fs::write(&source, fixture).unwrap();
+            let window = Window::create().unwrap();
+            let (hwnd, state) = (window.hwnd, &window.state);
+            state.enable_document_tabs(hwnd).unwrap();
+            unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+            state.open_document_path(hwnd, source.clone());
+            let owner = select_text_box_for_view(&window);
+            let before = state.preview.borrow().document_version();
+            let key = |key: u16| shortcut(state, hwnd, key, false, false);
+            let character = |value: char| unsafe {
+                SendMessageW(hwnd, WM_CHAR, Some(WPARAM(value as usize)), Some(LPARAM(1)));
+            };
+            let draw = |acp| {
+                window.draw_initial_frame().unwrap();
+                assert_eq!(state.rectangle_caret_acp.get(), acp, "{ext}: F2 caret ACP");
+                let caret = canvas_caret_bounds().unwrap_or_else(|| panic!("{ext}: no drawn caret at ACP {acp}"));
+                assert!(caret.left < caret.right && caret.top < caret.bottom);
+                assert!(state.rectangle_caret_painted.get());
+                caret
+            };
+            key(VK_F2.0);
+            let first = draw(0);
+            key(VK_LEFT.0);
+            assert_eq!(state.rectangle_caret_acp.get(), 0);
+            key(VK_RIGHT.0);
+            let leading = draw(1);
+            key(VK_RIGHT.0);
+            let trailing = draw(3);
+            key(VK_RIGHT.0);
+            let end = draw(4);
+            assert!(first.left < leading.left && leading.left < trailing.left && trailing.left < end.left);
+            assert!((leading.top - trailing.top).abs() < 1.0);
+            key(VK_RIGHT.0);
+            assert_eq!(state.rectangle_caret_acp.get(), 4);
+            key(VK_LEFT.0);
+            assert_eq!(state.rectangle_caret_acp.get(), 3);
+            assert!(!state.rectangle_caret_painted.get());
+            character('한');
+            assert_eq!(state.preview.borrow().document_version(), before, "{ext}: unpainted moved caret may not edit");
+            let returned = draw(3);
+            assert_eq!((returned.left, returned.top), (trailing.left, trailing.top));
+            assert_eq!(state.preview.borrow().selected_text_box_for_edit().unwrap().original, "가😀다");
+            if let Some(tsf) = state.tsf.borrow().as_ref() {
+                let (viewport, carets) = tsf.geometry_snapshot();
+                assert!(viewport.is_none() && carets.is_empty());
+            }
+
+            character('한');
+            character('글');
+            let after = state.preview.borrow().document_version();
+            assert_eq!(after.revision, before.revision + 1);
+            assert_eq!(state.preview.borrow().selected_text_box_for_edit().unwrap().original, "가😀한다");
+            key(VK_ESCAPE.0);
+            assert!(state.rectangle_caret.get().is_none());
+            let copy = scratch.path().join(format!("inserted.{ext}"));
+            state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
+            let mut inspector = jueony_editor_native::open();
+            let original = inspector.open_document(fixture).unwrap();
+            let reopened = inspector.open_file(copy).unwrap();
+            assert_eq!(state.preview.borrow().preferred_format(), format);
+            assert_eq!(inspector.body_object_text(reopened, owner, BodyObjectStory::TextBox, 0), Ok("가😀한다"));
+            assert_eq!(inspector.paragraph(reopened, owner.anchor), inspector.paragraph(original, owner.anchor));
+            command(hwnd, MenuCommand::Undo);
+            assert_eq!(select_text_box_for_view(&window), owner);
+            assert_eq!(state.preview.borrow().selected_text_box_for_edit().unwrap().original, "가😀다");
+            assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(DocumentError::HistoryUnavailable));
+            assert_eq!(std::fs::read(source).unwrap(), fixture);
+            println!("{ext}: F2 moved across the emoji and inserted one Korean syllable at the restored caret");
+            drop(window);
+            clear_quit();
+        }
+    });
+}
+
+#[test]
 fn g091_drawn_rectangle_committed_hangul_wm_char_roundtrip() {
     exercise_g091_drawn_rectangle_character::<'한', false, false>("g091_drawn_rectangle_committed_hangul_wm_char_roundtrip");
 }

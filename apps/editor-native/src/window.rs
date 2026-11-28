@@ -569,6 +569,7 @@ struct WindowState {
     group_paint_frame: Cell<Option<GroupPaintFrame>>,
     group_text_highlight: RefCell<Option<GroupTextHighlight>>,
     rectangle_caret: Cell<Option<crate::render::SelectedTextBoxFrame>>,
+    rectangle_caret_acp: Cell<u32>,
     story_writes_suspended: Rc<Cell<bool>>,
     rectangle_caret_painted: Cell<bool>,
     cell_endnote_read: RefCell<Option<window_document_view::CellEndnoteReadRequest>>,
@@ -795,6 +796,7 @@ impl Window {
             group_paint_frame: Cell::new(None),
             group_text_highlight: RefCell::new(None),
             rectangle_caret: Cell::new(None),
+            rectangle_caret_acp: Cell::new(0),
             story_writes_suspended: Rc::new(Cell::new(false)),
             rectangle_caret_painted: Cell::new(false),
             cell_endnote_read: RefCell::new(None),
@@ -4662,7 +4664,7 @@ impl WindowState {
                     selected_rectangle_triple: preview.rectangle_triple_highlights(),
                     selected_rectangle: self.visible_selected_rectangle(hwnd, &preview).map(|rectangle| rectangle.owner),
                     selected_text_box,
-                    text_box_caret,
+                    text_box_caret: text_box_caret.map(|scope| (scope, self.rectangle_caret_acp.get())),
                     text_box_caret_painted: Some(&self.rectangle_caret_painted),
                     painted_object_owners: Some(&painted_object_owners),
                 };
@@ -4963,10 +4965,21 @@ impl WindowState {
     fn rectangle_caret_key(&self, hwnd: HWND, input: WPARAM, flags: LPARAM) -> bool {
         use windows::Win32::UI::Input::KeyboardAndMouse::VK_F2;
         let key = input.0 as u16;
-        if self.rectangle_caret.get().is_some() {
+        if let Some(scope) = self.rectangle_caret.get() {
             if key == VK_ESCAPE.0 {
                 self.clear_rectangle_caret();
                 invalidate(hwnd);
+            } else if (key == VK_LEFT.0 || key == VK_RIGHT.0)
+                && !pressed(VK_CONTROL.0) && !pressed(VK_SHIFT.0)
+                && !pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0)
+                && self.rectangle_caret_target(hwnd) == Some(scope)
+            {
+                let current = self.rectangle_caret_acp.get();
+                if let Some(next) = self.preview.borrow().move_selected_text_box_caret(scope.owner, current, key == VK_LEFT.0) {
+                    self.rectangle_caret_acp.set(next);
+                    self.rectangle_caret_painted.set(false);
+                    invalidate(hwnd);
+                }
             }
             return true;
         }
@@ -4976,6 +4989,7 @@ impl WindowState {
         let Some(target) = self.rectangle_caret_target(hwnd) else { return false };
         if flags.0 & PREVIOUS_KEY_STATE == 0 {
             self.rectangle_caret_painted.set(false);
+            self.rectangle_caret_acp.set(0);
             self.story_writes_suspended.set(true);
             self.rectangle_caret.set(Some(target));
             self.clear_tsf_viewport();
@@ -4985,12 +4999,15 @@ impl WindowState {
     }
 
     fn clear_rectangle_caret(&self) -> bool {
+        self.rectangle_caret_acp.set(0);
+        self.rectangle_caret_painted.set(false);
         self.story_writes_suspended.set(self.group_text_highlight.borrow().is_some());
         self.rectangle_caret.take().is_some()
     }
 
     fn rectangle_caret_character(&self, hwnd: HWND, input: WPARAM, flags: LPARAM) {
         let Some(scope) = self.rectangle_caret.get() else { return };
+        let acp = self.rectangle_caret_acp.get();
         // This is one committed WM_CHAR code unit. TSF preedit still belongs to TSF.
         let Some(character) = u16::try_from(input.0).ok().and_then(|unit| char::from_u32(u32::from(unit)))
             .filter(|character| character.is_ascii_alphanumeric() || ('\u{ac00}'..='\u{d7a3}').contains(character))
@@ -5005,11 +5022,12 @@ impl WindowState {
         invalidate(hwnd);
         let _ = unsafe { UpdateWindow(hwnd) };
         if !self.rectangle_caret_painted.replace(false) || self.rectangle_caret.get() != Some(scope)
+            || self.rectangle_caret_acp.get() != acp
             || self.rectangle_caret_target(hwnd) != Some(scope)
         {
             return;
         }
-        let result = self.preview.borrow_mut().insert_at_selected_text_box_start(scope.owner, character);
+        let result = self.preview.borrow_mut().insert_at_selected_text_box_caret(scope.owner, acp, character);
         match result {
             Ok(true) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());

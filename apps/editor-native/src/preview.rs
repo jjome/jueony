@@ -1555,14 +1555,37 @@ impl Preview {
         self.replace_selected_text_box_text(capture, bytes, replacement)
     }
 
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     pub(crate) fn insert_at_selected_text_box_start(
         &mut self, owner: BodyObjectAddress, character: char,
+    ) -> Result<bool, DocumentError> {
+        self.insert_at_selected_text_box_caret(owner, 0, character)
+    }
+
+    pub(crate) fn move_selected_text_box_caret(&self, owner: BodyObjectAddress, acp: u32, backward: bool) -> Option<u32> {
+        let page = self.page()?;
+        let [text_box] = page.text_boxes.as_slice() else { return None; };
+        if text_box.owner != owner { return None; }
+        let capture = self.selected_text_box_for_edit().ok()?;
+        if capture.owner != owner || capture.paragraph != 0 { return None; }
+        let byte = text_box_caret_byte(&capture.original, acp)?;
+        let next = if backward {
+            acp.checked_sub(capture.original[..byte].chars().next_back()?.len_utf16() as u32)
+        } else {
+            acp.checked_add(capture.original[byte..].chars().next()?.len_utf16() as u32)
+        }?;
+        crate::render::rectangle_story_caret_run(page, text_box.story_runs?, next).map(|_| next)
+    }
+
+    pub(crate) fn insert_at_selected_text_box_caret(
+        &mut self, owner: BodyObjectAddress, acp: u32, character: char,
     ) -> Result<bool, DocumentError> {
         let capture = self.selected_text_box_for_edit()?;
         if capture.owner != owner || capture.paragraph != 0 {
             return Err(DocumentError::StaleVersion);
         }
-        self.replace_selected_text_box_text(capture, 0..0, character.encode_utf8(&mut [0; 4]))
+        let byte = text_box_caret_byte(&capture.original, acp).ok_or(DocumentError::InvalidRange)?;
+        self.replace_selected_text_box_text(capture, byte..byte, character.encode_utf8(&mut [0; 4]))
     }
 
     fn replace_selected_text_box_text(
@@ -6594,6 +6617,16 @@ fn body_insert_target(at: TextPosition) -> crate::agent_review::body_paragraph_i
 
 fn body_order(position: TextPosition) -> (usize, usize, usize) {
     (position.paragraph.section, position.paragraph.index, position.byte)
+}
+
+fn text_box_caret_byte(text: &str, acp: u32) -> Option<usize> {
+    let mut units = 0;
+    for (byte, character) in text.char_indices() {
+        if units == acp { return Some(byte); }
+        units += character.len_utf16() as u32;
+        if units > acp { return None; }
+    }
+    (units == acp).then_some(text.len())
 }
 
 fn story_difference<'a>(old: &str, edited: &'a str) -> (Range<usize>, &'a str) {

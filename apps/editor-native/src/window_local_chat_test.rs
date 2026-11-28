@@ -180,15 +180,23 @@ fn n031_verified_completion_does_not_follow_switched_tab() {
     check_read_range_edit::<VERIFIED_TAB_SWITCH>();
 }
 
+#[test]
+#[ignore = "requires an isolated Win32 desktop and loopback sockets"]
+fn n031_verified_completion_does_not_follow_reopened_document() {
+    check_read_range_edit::<VERIFIED_REOPEN>();
+}
+
 const READ_EDIT_APPROVALS: u8 = 0;
 const UNVERIFIED_READ_EDIT: u8 = 1;
 const VERIFIED_TAB_SWITCH: u8 = 2;
+const VERIFIED_REOPEN: u8 = 3;
 
 fn check_read_range_edit<const SUITE: u8>() {
     on_test_desktop("N030ReadRangeEdit", |_| {
         let cases: &[&str] = match SUITE {
             UNVERIFIED_READ_EDIT => &["unverified"],
             VERIFIED_TAB_SWITCH => &["verified-switch"],
+            VERIFIED_REOPEN => &["verified-reopen"],
             READ_EDIT_APPROVALS => &["send-cancel", "policy", "workspace", "slot", "overlong", "apply-cancel",
                 "late-chat", "late-tab", "late-policy", "late-source", "stop-before", "stop-after", "success"],
             _ => unreachable!(),
@@ -334,7 +342,7 @@ fn check_read_range_edit<const SUITE: u8>() {
                     let queued = unsafe {
                         PeekMessageW(&mut message, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE)
                     }.as_bool();
-                    assert_eq!(queued, matches!(case, "success" | "late-chat" | "late-tab" | "late-policy" | "late-source" | "stop-before" | "stop-after" | "unverified" | "verified-switch"));
+                    assert_eq!(queued, matches!(case, "success" | "late-chat" | "late-tab" | "late-policy" | "late-source" | "stop-before" | "stop-after" | "unverified" | "verified-switch" | "verified-reopen"));
                     if case == "late-chat" {
                         store.refresh().unwrap();
                         store.apply(WorkspaceCommand::SwitchThread { workspace, thread: other }).unwrap();
@@ -364,6 +372,70 @@ fn check_read_range_edit<const SUITE: u8>() {
                         assert_eq!(UNREADABLE_APPLIED_RANGE_REVIEW.replace(Some(message.wParam.0)), None);
                     }
                     if queued { unsafe { let _ = DispatchMessageW(&message); } }
+                    if case == "verified-reopen" {
+                        use jueony_editor_native::DocumentSourceLocation::Body;
+                        use windows::Win32::UI::{Controls::edt1, WindowsAndMessaging::GetDlgItem};
+                        let original_sha = Sha256::digest(&bytes);
+                        let original_tab = state.active_document_tab();
+                        assert!(original_tab.is_some());
+                        let applied = state.preview.borrow().document_version();
+                        assert_eq!(applied.revision, version.revision + 1);
+                        assert!(state.model_session.read_range_receipt.borrow().as_ref()
+                            .is_some_and(|receipt| receipt.review_id == message.wParam.0 && receipt.applied == applied));
+                        assert!(state.preview.borrow().notice().is_some_and(|notice| notice.starts_with("AI 제안 적용 완료")));
+
+                        answer_stop_dialog(owner, IDCANCEL.0 as usize, || state.close_active_tab(owner));
+                        assert_eq!(state.active_document_tab(), original_tab);
+                        assert_eq!(state.preview.borrow().document_version(), applied);
+                        assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, AFTER);
+                        assert_eq!(fs::read(&path).unwrap(), bytes);
+                        answer_stop_dialog(owner, IDNO.0 as usize, || state.close_active_tab(owner));
+                        assert_ne!(state.active_document_tab(), original_tab);
+                        assert_eq!(fs::read(&path).unwrap(), bytes);
+
+                        assert!(state.create_document_tab(owner, Some(path.clone())));
+                        let snapshot = || {
+                            let preview = state.preview.borrow();
+                            let current = preview.text_snapshot().unwrap();
+                            (current.version, current.text.to_owned(), preview.notice().map(str::to_owned),
+                                current.paragraph, current.caret, current.anchor)
+                        };
+                        let reopened = snapshot();
+                        assert_ne!(reopened.0.document, applied.document);
+                        assert_eq!(state.preview.borrow().view_source().unwrap().1, fingerprint);
+                        assert_eq!(reopened.1, "UNAPPROVED");
+                        assert_eq!((reopened.3, reopened.4, reopened.5), (Body(at.paragraph), 0, None));
+                        assert!(!reopened.2.as_deref().is_some_and(|notice| notice.starts_with("AI 제안 적용 완료")));
+                        let workspace_before = WorkspaceStore::open(&directory).unwrap().state().clone();
+                        let replay = || unsafe {
+                            let _ = SendMessageW(owner, WM_TIMER, Some(WPARAM(id)), None);
+                            let _ = DispatchMessageW(&message);
+                        };
+                        replay();
+                        assert_eq!(snapshot(), reopened);
+                        assert!(WorkspaceStore::open(&directory).unwrap().state() == &workspace_before);
+                        assert_eq!(Sha256::digest(fs::read(&path).unwrap()), original_sha);
+
+                        menu(owner, MenuCommand::Find);
+                        let find = state.find_dialog.borrow().as_ref().unwrap().window().unwrap();
+                        unsafe {
+                            SetDlgItemTextW(find, edt1 as i32, w!("가🧩를 읽습니다.")).unwrap();
+                            let button = GetDlgItem(Some(find), IDOK.0).unwrap();
+                            let _ = SendMessageW(find, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)),
+                                Some(LPARAM(button.0 as isize)));
+                        }
+                        assert!(state.close_find_dialog());
+                        let selected = snapshot();
+                        assert_eq!(selected.0, reopened.0);
+                        assert_eq!((selected.1.as_str(), selected.3), (BEFORE, Body(paragraph)));
+                        assert!(selected.5.is_some());
+                        replay();
+                        assert_eq!(snapshot(), selected);
+                        assert!(WorkspaceStore::open(&directory).unwrap().state() == &workspace_before);
+                        assert_eq!(Sha256::digest(fs::read(&path).unwrap()), original_sha);
+                        assert_eq!(state.preview.borrow_mut().test_read_loop_undo(),
+                            Err(jueony_editor_native::DocumentError::HistoryUnavailable));
+                    }
                     if case == "verified-switch" {
                         let original_tab = state.active_document_tab();
                         assert!(original_tab.is_some());
@@ -467,6 +539,8 @@ fn check_read_range_edit<const SUITE: u8>() {
                 } else if matches!(case, "stop-after" | "unverified" | "verified-switch") {
                     assert_eq!(text(), AFTER);
                     menu(owner, MenuCommand::Undo);
+                    assert_eq!(text(), BEFORE);
+                } else if case == "verified-reopen" {
                     assert_eq!(text(), BEFORE);
                 } else {
                     assert_eq!(text(), BEFORE);

@@ -26,8 +26,9 @@ pub use cell_bold_recording::{ApprovedCellBold, CellBoldProposal};
 use cell_bold_recording::CellBoldChange;
 #[path = "cell_center_recording.rs"]
 mod cell_center_recording;
-pub use cell_center_recording::CellCenterProposal;
-use cell_center_recording::CellCenterChange;
+pub use cell_center_recording::CellAlignmentProposal;
+pub type CellCenterProposal = CellAlignmentProposal;
+use cell_center_recording::{CellCenterChange, CellSideAlignmentChange};
 #[path = "rectangle_resize_recording.rs"]
 mod rectangle_resize_recording;
 pub use rectangle_resize_recording::{ApprovedRectangleResize, RectangleResizeProposal};
@@ -123,6 +124,7 @@ enum Command {
     ReplaceCellParagraph(CellParagraphChange),
     SetCellBold(CellBoldChange),
     CenterTableCell(CellCenterChange),
+    AlignTableCell(CellSideAlignmentChange),
     SetTableRowBreak(TableRowBreakChange),
     EnableTableHeadingRepeat(TableRowBreakChange),
     ResizeInlinePng(InlinePngResize),
@@ -1334,6 +1336,7 @@ impl DocumentMacro {
             Command::DeleteEmptyTableRow(_) => 18,
             Command::SetCellBold(_) => 19,
             Command::CenterTableCell(_) => 31,
+            Command::AlignTableCell(_) => 32,
             Command::SetParagraphStyle(_) => 11,
             Command::CenterParagraph(_) => 7,
             Command::AlignParagraph { .. } => 15,
@@ -1448,6 +1451,7 @@ impl DocumentMacro {
                 Command::ReplaceCellParagraph(change) => change.before != change.after,
                 Command::SetCellBold(change) => self.commands.len() == 1 && self.variables.is_empty() && change.valid(),
                 Command::CenterTableCell(change) => self.commands.len() == 1 && self.variables.is_empty() && change.valid(),
+                Command::AlignTableCell(change) => self.commands.len() == 1 && self.variables.is_empty() && change.valid(),
             })
     }
 
@@ -1533,7 +1537,7 @@ impl DocumentMacro {
                 Command::InsertBlankTable(recipe) => recipe.apply(&mut editor, version)?,
                 Command::ReplaceCellParagraph(change) => change.apply(&mut editor, version)?,
                 Command::SetCellBold(_) => return Err(ReplayError::ChangedCellBold),
-                Command::CenterTableCell(_) => return Err(ReplayError::ChangedCellCenter),
+                Command::CenterTableCell(_) | Command::AlignTableCell(_) => return Err(ReplayError::ChangedCellCenter),
             };
         }
         Ok((editor, version))

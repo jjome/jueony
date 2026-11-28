@@ -7327,7 +7327,7 @@ impl WindowState {
                     self.refresh_file_view(hwnd);
                     Ok(Some(if record { "빈 행 편집을 업무에 기록했습니다." } else { "빈 행 기록을 실행했습니다." }))
                 }
-                MacroLibraryAction::CellCenterRecording(index) => {
+                MacroLibraryAction::CellAlignmentRecording(index, alignment) => {
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
                     let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
                     let saved = store.load_recording(workspace, definition.name())?;
@@ -7336,14 +7336,14 @@ impl WindowState {
                         return Ok(Some("현재 문서의 편집 잠금을 확인하세요."));
                     }
                     let (target, review, comparison, proposal) =
-                        self.preview.borrow().prepare_cell_center_recording(saved.as_ref())
+                        self.preview.borrow().prepare_cell_alignment_recording(alignment, saved.as_ref())
                             .map_err(|_| "기록과 같은 2×2 표의 단일 셀을 선택하세요.")?;
                     let after = if saved.is_none() {
                         format!("{}\n\n업무 기록 저장 이름: {}", comparison.after, definition.name())
                     } else {
                         comparison.after
                     };
-                    if !crate::model_dialog::confirm_cell_center_macro(hwnd, &comparison.before, &after)? {
+                    if !crate::model_dialog::confirm_cell_alignment_macro(hwnd, &comparison.before, &after, alignment)? {
                         return Ok(None);
                     }
                     current_macro_workspace(&mut workspaces, workspace, revision)?;
@@ -7358,11 +7358,11 @@ impl WindowState {
                     let publish = saved.is_none().then_some(|recipe: &jueony_editor_native::macro_replay::DocumentMacro| {
                         store.insert_recording_for_reviewed_definition(definition, recipe)
                     });
-                    self.preview.borrow_mut().apply_cell_center_recording(target, review, proposal, publish)
-                        .map_err(|_| "셀 가운데 정렬 기록을 적용하지 못했습니다.")?;
+                    self.preview.borrow_mut().apply_cell_alignment_recording(target, review, proposal, publish)
+                        .map_err(|_| "셀 정렬 기록을 적용하지 못했습니다.")?;
                     self.sync_active_tsf(&mut self.preview.borrow_mut());
                     self.refresh_file_view(hwnd);
-                    Ok(Some("승인한 셀 가운데 정렬을 적용했습니다."))
+                    Ok(Some("승인한 셀 정렬을 적용했습니다."))
                 }
                 MacroLibraryAction::CellBoldRecording(index) => {
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;

@@ -4078,16 +4078,74 @@ pub(crate) fn on_test_desktop(label: &'static str, exercise: fn(usize)) {
     windows::core::link!("user32.dll" "system" fn CreateDesktopW(name: PCWSTR, device: PCWSTR,
         mode: *const c_void, flags: u32, access: u32, attributes: *const c_void) -> HANDLE);
     windows::core::link!("user32.dll" "system" fn CloseDesktop(desktop: HANDLE) -> windows::core::BOOL);
+    windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
     configure_dpi().unwrap();
-    let (address, result) = std::thread::spawn(move || {
+    let (address, worker_id, result) = std::thread::spawn(move || {
         let name: Vec<_> = format!("Jueony-{label}-{}", std::process::id()).encode_utf16().chain([0]).collect();
         // Read and write desktop objects and allow test windows and menus.
         let desktop = unsafe { CreateDesktopW(PCWSTR(name.as_ptr()), PCWSTR::null(), null(), 0, 0x0087, null()) };
         assert!(!desktop.is_invalid(), "{}", Error::from_thread());
-        (desktop.0.addr(), std::panic::catch_unwind(|| exercise(desktop.0.addr())))
+        (desktop.0.addr(), unsafe { GetCurrentThreadId() }, std::panic::catch_unwind(|| exercise(desktop.0.addr())))
     }).join().unwrap();
-    assert!(unsafe { CloseDesktop(HANDLE(address as *mut c_void)) }.as_bool());
+    let desktop = HANDLE(address as *mut c_void);
+    let close = unsafe { CloseDesktop(desktop) }.ok();
+    if let Err(error) = &close {
+        eprintln!("CloseDesktop label={label} caller={} joined_worker={worker_id} exercise_ok={} error={error}",
+            unsafe { GetCurrentThreadId() }, result.is_ok());
+        eprintln!("CloseDesktop {label} snapshot (desktop, attached thread and same-handle flag, unqueryable threads): {:?}",
+            same_process_desktop_threads(desktop));
+    }
     result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+    close.expect("CloseDesktop must release the isolated test handle");
+}
+
+fn same_process_desktop_threads(target: HANDLE) -> Option<(String, Vec<(u32, bool)>, Vec<u32>)> {
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::CloseHandle;
+    const UOI_NAME: i32 = 2;
+    const TH32CS_SNAPTHREAD: u32 = 4;
+    #[repr(C)]
+    #[derive(Default)]
+    struct ThreadEntry {
+        size: u32, usage: u32, thread: u32, process: u32, base_priority: i32, delta_priority: i32, flags: u32,
+    }
+    windows::core::link!("kernel32.dll" "system" fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> HANDLE);
+    windows::core::link!("kernel32.dll" "system" fn Thread32First(snapshot: HANDLE, entry: *mut ThreadEntry) -> BOOL);
+    windows::core::link!("kernel32.dll" "system" fn Thread32Next(snapshot: HANDLE, entry: *mut ThreadEntry) -> BOOL);
+    windows::core::link!("user32.dll" "system" fn GetThreadDesktop(thread: u32) -> HANDLE);
+    windows::core::link!("user32.dll" "system" fn GetUserObjectInformationW(object: HANDLE, index: i32,
+        info: *mut c_void, length: u32, needed: *mut u32) -> BOOL);
+    let name = |desktop: HANDLE| {
+        let mut value = [0_u16; 256];
+        let mut needed = 0;
+        unsafe { GetUserObjectInformationW(desktop, UOI_NAME, value.as_mut_ptr().cast(),
+            std::mem::size_of_val(&value) as u32, &mut needed) }.as_bool().then(|| {
+                let end = value.iter().position(|&unit| unit == 0).unwrap_or(value.len());
+                String::from_utf16_lossy(&value[..end])
+            })
+    };
+    let target_name = name(target)?;
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+    if snapshot.is_invalid() { return None; }
+    let size = std::mem::size_of::<ThreadEntry>() as u32;
+    let mut entry = ThreadEntry { size, ..ThreadEntry::default() };
+    let mut attached = Vec::new();
+    let mut unavailable = Vec::new();
+    let mut more = unsafe { Thread32First(snapshot, &mut entry) }.as_bool();
+    while more {
+        if entry.size >= 16 && entry.process == std::process::id() {
+            let desktop = unsafe { GetThreadDesktop(entry.thread) };
+            match name(desktop) {
+                Some(name) if name == target_name => attached.push((entry.thread, desktop.0 == target.0)),
+                Some(_) => (),
+                None => unavailable.push(entry.thread),
+            }
+        }
+        entry.size = size;
+        more = unsafe { Thread32Next(snapshot, &mut entry) }.as_bool();
+    }
+    unsafe { CloseHandle(snapshot) }.ok()?;
+    Some((target_name, attached, unavailable))
 }
 
 fn exercise_document_view(desktop: usize) {

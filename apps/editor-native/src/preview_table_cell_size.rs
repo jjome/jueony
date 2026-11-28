@@ -523,27 +523,28 @@ impl Preview {
         })
     }
 
-    pub(crate) fn prepare_cell_center_recording(
-        &self, saved: Option<&jueony_editor_native::macro_replay::DocumentMacro>,
+    pub(crate) fn prepare_cell_alignment_recording(
+        &self, alignment: jueony_editor_native::ParagraphAlignment,
+        saved: Option<&jueony_editor_native::macro_replay::DocumentMacro>,
     ) -> Result<(
         TableCellTarget,
         crate::agent_review::agent_cell_alignment::CellAlignmentReview,
         crate::agent_review::AgentReviewText,
-        jueony_editor_native::macro_replay::CellCenterProposal,
+        jueony_editor_native::macro_replay::CellAlignmentProposal,
     ), crate::agent_review::AgentEditError> {
         use crate::agent_review::AgentEditError;
         let (target, review, comparison) =
-            self.prepare_agent_cell_alignment(jueony_editor_native::ParagraphAlignment::Center)?;
-        let proposal = jueony_editor_native::macro_replay::CellCenterProposal::preview(
-            &self.editor, target.version, target.cell, self.preferred_format(), saved,
+            self.prepare_agent_cell_alignment(alignment)?;
+        let proposal = jueony_editor_native::macro_replay::CellAlignmentProposal::preview_alignment(
+            &self.editor, target.version, target.cell, self.preferred_format(), alignment, saved,
         ).map_err(|_| AgentEditError::ProtectedRange)?;
         Ok((target, review, comparison, proposal))
     }
 
-    pub(crate) fn apply_cell_center_recording(
+    pub(crate) fn apply_cell_alignment_recording(
         &mut self, target: TableCellTarget,
         review: crate::agent_review::agent_cell_alignment::CellAlignmentReview,
-        proposal: jueony_editor_native::macro_replay::CellCenterProposal,
+        proposal: jueony_editor_native::macro_replay::CellAlignmentProposal,
         publish: Option<impl FnOnce(&jueony_editor_native::macro_replay::DocumentMacro)
             -> Result<(), jueony_editor_native::macro_store::MacroStoreError>>,
     ) -> Result<bool, DocumentError> {

@@ -743,10 +743,39 @@ fn n038_model_cell_bold_records_and_replays_both_formats() {
 #[test]
 #[ignore = "requires an isolated Win32 desktop"]
 fn n038_cell_center_library_button_records_and_replays_both_formats() {
+    exercise_n038_cell_alignment_library_button::<674>("N038CellCenter");
+}
+
+#[test]
+#[ignore = "requires an isolated Win32 desktop"]
+fn n038_cell_side_alignment_library_buttons_record_and_replay_both_formats() {
+    exercise_n038_cell_alignment_library_button::<675>("N038CellLeft");
+    exercise_n038_cell_alignment_library_button::<676>("N038CellRight");
+}
+
+#[test]
+#[ignore = "run this exact in a separate process for strict desktop teardown"]
+fn n038_cell_left_alignment_library_button_records_and_replays_both_formats() {
+    exercise_n038_cell_alignment_library_button::<675>("N038CellLeft");
+}
+
+#[test]
+#[ignore = "run this exact in a separate process for strict desktop teardown"]
+fn n038_cell_right_alignment_library_button_records_and_replays_both_formats() {
+    exercise_n038_cell_alignment_library_button::<676>("N038CellRight");
+}
+
+fn exercise_n038_cell_alignment_library_button<const BUTTON: usize>(desktop_name: &'static str) {
     use crate::window::window_form_copy_test::run_macro_steps;
     use jueony_editor_native::{CellParagraph, CellTextRange, PageLength, ParagraphAlignment, ReplaceCellText, TextPosition};
 
-    on_test_desktop("N038CellCenter", |desktop| {
+    on_test_desktop(desktop_name, |desktop| {
+        let (alignment, title, schema) = match BUTTON {
+            674 => (ParagraphAlignment::Center, "셀 가운데 정렬 기록 확인", 31),
+            675 => (ParagraphAlignment::Left, "셀 왼쪽 정렬 기록 확인", 32),
+            676 => (ParagraphAlignment::Right, "셀 오른쪽 정렬 기록 확인", 32),
+            _ => panic!("unexpected cell alignment recording button"),
+        };
         windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
         assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut c_void)) }.as_bool());
         let scratch = tempfile::tempdir().unwrap();
@@ -772,6 +801,9 @@ fn n038_cell_center_library_button_records_and_replays_both_formats() {
             seeded = editor.replace_cell_text(ReplaceCellText {
                 version: seeded, range: CellTextRange { paragraph, bytes: 0..0 }, replacement,
             }).unwrap().version;
+        }
+        if alignment != ParagraphAlignment::Center {
+            seeded = editor.set_cell_alignment(seeded, cell, ParagraphAlignment::Center).unwrap();
         }
 
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
@@ -801,7 +833,7 @@ fn n038_cell_center_library_button_records_and_replays_both_formats() {
                 assert_eq!(state.preview.borrow().current_table_row_break_macro().unwrap().1, cell);
             };
             let respond = |answer: usize| run_macro_steps(&window, VecDeque::from([
-                ("저장된 반복 치환", 674), ("셀 가운데 정렬 기록 확인", answer),
+                ("저장된 반복 치환", BUTTON), (title, answer),
             ]), None, true);
 
             select(source.clone());
@@ -813,7 +845,7 @@ fn n038_cell_center_library_button_records_and_replays_both_formats() {
             respond(IDOK.0 as usize);
             assert_eq!(revision().revision, before.revision + 1);
             let recording_bytes = std::fs::read(&recording).unwrap();
-            assert_eq!(serde_json::from_slice::<Value>(&recording_bytes).unwrap()["schema"], 31);
+            assert_eq!(serde_json::from_slice::<Value>(&recording_bytes).unwrap()["schema"], schema);
             assert!(store.load_recording(workspace, name).unwrap().is_some());
             let recorded_page = state.preview.borrow().page().unwrap().clone();
             assert_ne!(recorded_page, original_layout.pages[0]);
@@ -829,7 +861,7 @@ fn n038_cell_center_library_button_records_and_replays_both_formats() {
             let copy = root.join(format!("confirmed.{ext}"));
             state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
             let reopened = editor.open_file(copy).unwrap();
-            assert_eq!(editor.cell_alignment(reopened, cell), Ok(ParagraphAlignment::Center));
+            assert_eq!(editor.cell_alignment(reopened, cell), Ok(alignment));
             assert_eq!(editor.cell_alignment(reopened, neighbor), Ok(neighbor_alignment));
             assert_eq!(editor.cell_paragraph(reopened, cell), Ok("한🙂"));
             assert_eq!(editor.cell_paragraph(reopened, neighbor), Ok("이웃"));

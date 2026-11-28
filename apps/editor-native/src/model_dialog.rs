@@ -556,8 +556,17 @@ pub(crate) fn confirm_heading_repeat_macro(owner: HWND, before: &str, after: &st
     confirm_text_change(owner, "제목 행 반복 기록 확인", before, after, &POSITION_AND_ROW_BREAK_CONTROLS)
 }
 
-pub(crate) fn confirm_cell_center_macro(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
-    confirm_text_change(owner, "셀 가운데 정렬 기록 확인", before, after, &MACRO_EDIT_CONTROLS)
+pub(crate) fn confirm_cell_alignment_macro(
+    owner: HWND, before: &str, after: &str, alignment: jueony_editor_native::ParagraphAlignment,
+) -> Result<bool, ModelDialogError> {
+    use jueony_editor_native::ParagraphAlignment;
+    let title = match alignment {
+        ParagraphAlignment::Left => "셀 왼쪽 정렬 기록 확인",
+        ParagraphAlignment::Center => "셀 가운데 정렬 기록 확인",
+        ParagraphAlignment::Right => "셀 오른쪽 정렬 기록 확인",
+        _ => return Err(ModelDialogError::TextUnavailable),
+    };
+    confirm_text_change(owner, title, before, after, &MACRO_EDIT_CONTROLS)
 }
 
 /// Local scope approval only. Destination and transport approval are separate.

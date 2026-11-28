@@ -1778,12 +1778,12 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
-    pub(crate) fn center_table_cell_with_recording<P>(
-        &self, document: &mut EngineDocument<E>, version: DocumentVersion, cell: CellParagraph,
+    pub(crate) fn align_table_cell_with_recording<P>(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, cell: CellParagraph, alignment: ParagraphAlignment,
         publish: impl FnOnce() -> Result<(), P>,
     ) -> Result<Result<DocumentVersion, P>, DocumentError> {
         self.publish_recorded_edit(document, version, |engine, document| {
-            engine.set_cell_alignment(document, cell, ParagraphAlignment::Center)
+            engine.set_cell_alignment(document, cell, alignment)
         }, publish)
     }
 

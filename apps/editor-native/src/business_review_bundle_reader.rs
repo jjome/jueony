@@ -4,12 +4,11 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use zip::ZipArchive;
 
-use super::{MANIFEST, MAX_BYTES, ReviewInput, bytes_format, normalized_name};
+use super::{MANIFEST, MAX_BYTES, MAX_REVIEW_ATTACHMENTS, ReviewInput, bytes_format, normalized_name};
 use crate::{DocumentFormat, workspaces::FolderRelativePath};
 
 const MAX_ARCHIVE_BYTES: u64 = MAX_BYTES + 128_000;
 const MAX_MANIFEST_BYTES: u64 = 64_000;
-const MAX_ATTACHMENTS: usize = 20;
 
 pub struct VerifiedBusinessReviewBundle {
     source: ReviewInput,
@@ -117,7 +116,7 @@ fn verify(bytes: &[u8]) -> io::Result<(Manifest, Vec<u8>, DocumentFormat)> {
         || manifest.notes.encode_utf16().count() > 1000
         || manifest.notes.chars().any(|ch| !matches!(ch, '\n' | '\r' | '\t') && unsafe_manifest_char(ch))
         || manifest.document.bytes == 0 || budget > MAX_BYTES
-        || manifest.attachments.len() > MAX_ATTACHMENTS || manifest.attachments.len() + 2 != count
+        || manifest.attachments.len() > MAX_REVIEW_ATTACHMENTS || manifest.attachments.len() + 2 != count
     {
         return Err(invalid_archive());
     }
@@ -221,7 +220,7 @@ fn checked_central_directory(bytes: &[u8]) -> io::Result<(usize, usize)> {
     let count = zip16(trailer, 10);
     let start = zip32(trailer, 16);
     if zip16(trailer, 4) != 0 || zip16(trailer, 6) != 0 || zip16(trailer, 8) != count
-        || !(2..=MAX_ATTACHMENTS + 2).contains(&count)
+        || !(2..=MAX_REVIEW_ATTACHMENTS + 2).contains(&count)
         || start.checked_add(zip32(trailer, 12)) != Some(end)
     {
         return Err(invalid_archive());
@@ -241,7 +240,7 @@ fn checked_central_directory(bytes: &[u8]) -> io::Result<(usize, usize)> {
 }
 
 // Legacy v1 rejects Unicode control and format characters (Cc and Cf).
-fn unsafe_manifest_char(ch: char) -> bool {
+pub(super) fn unsafe_manifest_char(ch: char) -> bool {
     ch.is_control() || matches!(ch,
         '\u{00ad}' | '\u{0600}'..='\u{0605}' | '\u{061c}' | '\u{06dd}' | '\u{070f}'
         | '\u{0890}'..='\u{0891}' | '\u{08e2}' | '\u{180e}' | '\u{200b}'..='\u{200f}'

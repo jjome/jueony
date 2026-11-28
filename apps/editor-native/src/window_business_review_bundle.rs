@@ -27,22 +27,23 @@ impl WindowState {
             let source = self.preview.borrow().verified_view_source().map_err(file_error_message)?;
             let document = BusinessReviewDocument::capture(&source).map_err(|error| error.to_string())?;
             let choice = unsafe {
-                MessageBoxW(Some(hwnd), w!("검토 묶음에 붙임 파일을 넣을까요?"), w!("검토 묶음 붙임"),
+                MessageBoxW(Some(hwnd), w!("검토 묶음에 넣을 붙임 파일을 선택할까요? 한 번에 20개까지 선택할 수 있습니다."), w!("검토 묶음 붙임"),
                     MB_YESNOCANCEL | MB_ICONINFORMATION | MB_DEFBUTTON2)
             };
-            let attachment = match choice {
+            let paths = match choice {
                 IDYES => {
-                    let Some(path) = file_dialog::open_review_attachment(hwnd).map_err(|error| error.to_string())?
+                    let Some(paths) = file_dialog::open_review_attachments(hwnd).map_err(|error| error.to_string())?
                         else { return Ok(false) };
-                    Some(document.capture_attachment(path).map_err(|error| error.to_string())?)
+                    paths
                 }
-                IDNO => None,
+                IDNO => Vec::new(),
                 _ => return Ok(false),
             };
+            let attachments = document.capture_attachments(paths).map_err(|error| error.to_string())?;
             let Some(memo) = crate::story_dialog::edit_single_line(hwnd, "검토 묶음 메모", "검토 메모 (선택)", "")
                 .map_err(|error| error.to_string())? else { return Ok(false) };
             check_current()?;
-            let review = document.review(attachment, &memo).map_err(|error| error.to_string())?;
+            let review = document.review(attachments, &memo).map_err(|error| error.to_string())?;
             if !crate::model_dialog::confirm_business_review_bundle(hwnd, &review).map_err(|error| error.to_string())? {
                 return Ok(false);
             }

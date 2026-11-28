@@ -66,7 +66,7 @@ impl EngineDocument {
         self.body_character_shape_at(position).map(|shape| shape.font_ids)
     }
 
-    /// Add one missing, verified TTF within the opened format's supported scope.
+    /// Add missing, verified TTF declarations within the opened format's supported scope.
     pub(crate) fn add_verified_ttf_to_body_fonts(
         &mut self, range: TextRange, names: [&str; 7], confirmed_ttf: [bool; 7],
     ) -> Result<AppliedEdit, EditDocumentError> {
@@ -85,7 +85,7 @@ impl EngineDocument {
             return Err(EditDocumentError::UnsupportedContent);
         }
         let mut ids = [0; 7];
-        let mut addition = None;
+        let mut additions = Vec::new();
         for (language, (name, confirmed)) in names.into_iter().zip(confirmed_ttf).enumerate() {
             let table = &doc_info.font_faces[language];
             let mut matches = table.iter().enumerate().filter(|(_, face)| face.name == name);
@@ -97,7 +97,7 @@ impl EngineDocument {
                     }
                     id
                 }
-                None if confirmed && addition.is_none() && table.len() < usize::from(u16::MAX) => {
+                None if confirmed && (!hwp || additions.is_empty()) && table.len() < usize::from(u16::MAX) => {
                     let id = table.len() as u16;
                     let face = Font {
                         name: name.to_owned(), alt_type: 1,
@@ -106,16 +106,16 @@ impl EngineDocument {
                     if ::rhwp::serializer::doc_info::serialize_face_name(&face).first() != Some(&1) {
                         return Err(EditDocumentError::UnsupportedContent);
                     }
-                    addition = Some((language, face));
+                    additions.push((language, face));
                     id
                 }
                 None => return Err(EditDocumentError::UnsupportedContent),
             };
         }
-        if addition.is_none() || range.bytes.is_empty() {
+        if additions.is_empty() || range.bytes.is_empty() {
             return Err(EditDocumentError::InvalidRange);
         }
-        self.set_body_font_ids_with_addition(range, ids, addition)
+        self.set_body_font_ids_with_additions(range, ids, additions)
     }
 
     #[cfg(test)]
@@ -140,11 +140,11 @@ impl EngineDocument {
     pub(crate) fn set_body_font_ids(
         &mut self, range: TextRange, font_ids: [u16; 7],
     ) -> Result<AppliedEdit, EditDocumentError> {
-        self.set_body_font_ids_with_addition(range, font_ids, None)
+        self.set_body_font_ids_with_additions(range, font_ids, Vec::new())
     }
 
-    fn set_body_font_ids_with_addition(
-        &mut self, range: TextRange, font_ids: [u16; 7], addition: Option<(usize, Font)>,
+    fn set_body_font_ids_with_additions(
+        &mut self, range: TextRange, font_ids: [u16; 7], additions: Vec<(usize, Font)>,
     ) -> Result<AppliedEdit, EditDocumentError> {
         let target = range.paragraph;
         let paragraph = structurally_editable_paragraph(&self.core, target)?;
@@ -153,7 +153,7 @@ impl EngineDocument {
         let resources = &document.doc_info;
         if font_ids.iter().enumerate().any(|(language, &id)| {
             let Some(table) = resources.font_faces.get(language) else { return true };
-            let adds_here = addition.as_ref().is_some_and(|(slot, _)| *slot == language);
+            let adds_here = additions.iter().any(|(slot, _)| *slot == language);
             usize::from(id) >= table.len() + usize::from(adds_here)
         }) {
             return Err(EditDocumentError::InvalidRange);
@@ -172,7 +172,7 @@ impl EngineDocument {
         }
         let mods = CharShapeMods { font_ids: Some(font_ids), ..CharShapeMods::default() };
         let mut planned = Document { doc_info: resources.clone(), ..Document::default() };
-        if let Some((language, face)) = &addition {
+        for (language, face) in &additions {
             planned.doc_info.font_faces[*language].push(face.clone());
         }
         // Resolve reuse with the same rules as the engine, including style-owned IDs.
@@ -199,25 +199,25 @@ impl EngineDocument {
         if planned.doc_info.char_shapes.len() != resources.char_shapes.len() && !doc_info_can_rebuild(document) {
             return Err(EditDocumentError::UnsupportedContent);
         }
-        let hwp_proof = match &addition {
-            Some((language, face)) if self.opened_format == Some(crate::DocumentFormat::Hwp) => {
+        let hwp_proof = match (self.opened_format, additions.as_slice()) {
+            (Some(crate::DocumentFormat::Hwp), [(language, face)]) => {
                 Some(hwp::FontRunProof::prepare(
                     &self.core, target, start..end, selected, font_ids, *language, face, &planned.doc_info,
                 ).ok_or(EditDocumentError::UnsupportedContent)?)
             }
+            (Some(crate::DocumentFormat::Hwp), [_, _, ..]) => return Err(EditDocumentError::UnsupportedContent),
             _ => None,
         };
         let expected_resources = document_resource_state_with_doc_info(document, &planned.doc_info);
-        let expected_faces = addition.as_ref().map(|_| font_table_state(&planned.doc_info.font_faces));
+        let expected_faces = (!additions.is_empty()).then(|| font_table_state(&planned.doc_info.font_faces));
         drop(planned);
         let other_sections = other_section_state(document, target.section);
         let raw = resources.raw_stream.as_deref().map(bytes_digest);
         let seal = resources.raw_provenance.clone();
         let properties = serde_json::json!({ "fontIds": font_ids }).to_string();
 
-        let at = TextPosition { paragraph: target, byte: range.bytes.start };
         self.atomic_edit(|core| {
-            if let Some((language, face)) = addition {
+            for (language, face) in additions {
                 core.document_mut().doc_info.font_faces[language].push(face);
             }
             core.apply_char_format_native(target.section, target.paragraph, start, end, &properties)
@@ -262,7 +262,7 @@ impl EngineDocument {
                     .ok_or(EditDocumentError::EditFailed)?.text;
                 if reopened_text != &actual.text
                     || font_table_state(&reopened_document.doc_info.font_faces) != *expected_faces
-                    || reopened.body_font_ids_at(at).ok() != Some(font_ids)
+                    || reopened.body_font_range_ids(range).ok() != Some((font_ids, [false; 7]))
                 {
                     return Err(EditDocumentError::EditFailed);
                 }

@@ -531,10 +531,14 @@ pub(crate) fn confirm_table_page_break_macro(
 pub(crate) fn confirm_business_review_bundle(
     owner: HWND, bundle: &jueony_editor_native::business_review_bundle::BusinessReviewBundle,
 ) -> Result<bool, ModelDialogError> {
-    let attachment = bundle.attachment_path().map_or_else(|| "없음".into(), |path| path.display().to_string());
-    let files = format!("본문: {}\n붙임: {attachment}", bundle.document_path().display());
-    let details = format!("초안 검토용 ZIP으로 저장\n검토 메모: {}", bundle.memo());
-    confirm_text_change(owner, "문서 검토 묶음 확인", &files, &details, &POSITION_AND_ROW_BREAK_CONTROLS)
+    let mut files = vec![format!("본문: {}", bundle.document_path().display())];
+    for path in bundle.attachment_paths() {
+        files.push(format!("붙임: {}", path.display()));
+    }
+    let attachments = files.len() - 1;
+    if attachments == 0 { files.push("붙임: 없음".into()); }
+    let details = format!("초안 검토용 ZIP으로 저장\n붙임 {attachments}개\n검토 메모: {}", bundle.memo());
+    confirm_text_change(owner, "문서 검토 묶음 확인", &files.join("\n"), &details, &REVIEW_BUNDLE_SAVE_CONTROLS)
 }
 
 pub(crate) fn confirm_open_business_review_bundle(
@@ -1585,6 +1589,15 @@ const POSITION_AND_ROW_BREAK_CONTROLS: [Control; 6] = [
     control(LABEL, STATIC, [12, 126, 354, 11], 0, "변경 후"),
     control(EDIT_AFTER, EDIT, [12, 139, 354, 95], MULTILINE | ES_READONLY as u32, ""),
     control(ACTION, BUTTON, [222, 248, 70, 15], WS_TABSTOP.0, "변경 적용"),
+];
+
+const REVIEW_BUNDLE_SAVE_CONTROLS: [Control; 6] = [
+    control(CANCEL, BUTTON, [296, 248, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
+    control(LABEL, STATIC, [12, 12, 354, 11], 0, "묶음에 넣을 파일"),
+    control(EDIT_BEFORE, EDIT, [12, 25, 354, 133], MULTILINE | ES_READONLY as u32, ""),
+    control(LABEL, STATIC, [12, 165, 354, 11], 0, "저장 내용"),
+    control(EDIT_AFTER, EDIT, [12, 178, 354, 56], MULTILINE | ES_READONLY as u32, ""),
+    control(ACTION, BUTTON, [222, 248, 70, 15], WS_TABSTOP.0, "저장"),
 ];
 
 const COMPARISON_CONTROLS: [Control; 5] = [

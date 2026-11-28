@@ -1158,7 +1158,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn g113_representative_menu_only_adds_one_verified_hwpx_slot() {
+    fn g113_representative_menu_adds_verified_hwpx_language_slots() {
         on_test_desktop("RepresentativeFontSlot", |_| {
             let scratch = tempfile::tempdir().unwrap();
             let profile = crate::profile_directory::ProfileDirectory::from_local_app_data(
@@ -1172,20 +1172,27 @@ pub(super) mod tests {
             let mut editor = jueony_editor_native::open();
             let paragraph = Paragraph { section: 0, index: 0 };
             let blank = editor.create_document().unwrap();
+            let text = "외한字あA📝끝";
+            let start = "외".len();
+            let end = "외한字あA📝".len();
             let original = editor.replace_text(ReplaceText {
-                version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "한字あA📝끝",
+                version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: text,
             }).unwrap();
             let base = editor.encode_document(original, DocumentFormat::Hwpx).unwrap();
             let donor = editor.open_document(&g113_slot_fixture(&base, Some("TTF"))).unwrap();
             let desired = std::array::from_fn(|slot| editor.font_declarations(donor, slot).unwrap()
                 .into_iter().find(|(_, name)| name.starts_with("G113 Plain ")).unwrap().0);
-            let styled = editor.set_body_font_ids(donor, TextRange { paragraph, bytes: 0..14 }, desired).unwrap();
+            let styled = editor.set_body_font_ids(donor, TextRange { paragraph, bytes: start..end }, desired).unwrap();
             let donor_bytes = editor.encode_document(styled, DocumentFormat::Hwpx).unwrap();
             let donor_file = scratch.path().join("donor.hwpx");
             std::fs::write(&donor_file, &donor_bytes).unwrap();
             let choose = |key| operate_popup(hwnd, MenuCommand::FontHangul, Some(key));
             let select = || {
+                shortcut(state, hwnd, VK_RIGHT.0, false, false);
                 for _ in 0..5 { shortcut(state, hwnd, VK_RIGHT.0, false, true); }
+                let selection = state.tsf.borrow().as_ref().unwrap().staging_view().1;
+                assert_eq!((selection.start, selection.end), (1, 7));
+                selection
             };
             state.open_document_path(hwnd, donor_file.clone());
             select();
@@ -1201,8 +1208,8 @@ pub(super) mod tests {
             let hwp = editor.encode_document(hwp_source, DocumentFormat::Hwp).unwrap();
             let at = |byte| TextPosition { paragraph, byte };
             for (case, ext, bytes) in [
-                ("legacy", "hwpx", missing.clone()), ("hwp", "hwp", hwp),
-                ("rep", "hwpx", g113_slot_fixture(&base, Some("REP"))), ("apply", "hwpx", missing),
+                ("legacy", "hwpx", base.clone()), ("hwp", "hwp", hwp),
+                ("rep", "hwpx", g113_slot_fixture(&base, Some("REP"))), ("apply", "hwpx", base),
             ] {
                 if case == "legacy" {
                     store.save_representative_fonts(Some(&verified), fonts.clone()).unwrap();
@@ -1215,10 +1222,11 @@ pub(super) mod tests {
                 let file = scratch.path().join(format!("{case}.{ext}"));
                 std::fs::write(&file, &bytes).unwrap();
                 state.open_document_path(hwnd, file.clone());
-                select();
+                let selection = select();
                 let before = state.preview.borrow().page_with_version().unwrap().0;
                 choose(b'a');
                 let after = state.preview.borrow().page_with_version().unwrap().0;
+                assert_eq!(state.tsf.borrow().as_ref().unwrap().staging_view().1, selection, "{case}");
                 if case == "apply" {
                     assert_eq!(after.revision, before.revision + 1);
                     let output = scratch.path().join("verified.hwpx");
@@ -1226,21 +1234,31 @@ pub(super) mod tests {
                     let mut read = jueony_editor_native::open();
                     let original = read.open_document(&bytes).unwrap();
                     let declarations: [_; 7] = std::array::from_fn(|slot| read.font_declarations(original, slot).unwrap());
-                    let neighbor = read.body_font_ids_at(original, at(14)).unwrap();
-                    let stored = read.open_file(output).unwrap();
-                    assert_eq!(read.body_font_ids_at(stored, at(0)).unwrap(), desired);
-                    assert_eq!(read.body_font_ids_at(stored, at(14)).unwrap(), neighbor);
-                    assert_eq!(read.paragraph(stored, paragraph).unwrap(), "한字あA📝끝");
+                    let expected = std::array::from_fn(|slot| u16::try_from(declarations[slot].len()).unwrap());
+                    let stored = read.open_file(output.clone()).unwrap();
+                    assert_eq!(read.paragraph(stored, paragraph).unwrap(), text);
+                    for (byte, _) in text.char_indices() {
+                        assert_eq!(read.body_font_ids_at(stored, at(byte)).unwrap(), if (start..end).contains(&byte) {
+                            expected
+                        } else {
+                            read.body_font_ids_at(original, at(byte)).unwrap()
+                        });
+                    }
                     for (slot, faces) in declarations.iter().enumerate() {
                         let actual = read.font_declarations(stored, slot).unwrap();
-                        assert_eq!(actual.len(), faces.len() + usize::from(slot == 6));
+                        assert_eq!(actual.len(), faces.len() + 1);
                         assert!(actual.starts_with(faces));
+                        assert_eq!(actual.last(), Some(&(expected[slot], fonts.0[slot].clone())));
+                        assert!(read.is_plain_ttf_font(stored, slot, expected[slot]).unwrap());
                     }
+                    assert_hwpx_representative_face_ids(&output, &fonts.0, expected);
                     shortcut(state, hwnd, VK_Z.0, true, false);
                     let undo = scratch.path().join("undone.hwpx");
                     state.preview.borrow_mut().save_new_file(undo.clone()).unwrap();
                     let undone = read.open_file(undo).unwrap();
-                    assert_eq!(read.body_font_ids_at(undone, at(0)).unwrap(), neighbor);
+                    for (byte, _) in text.char_indices() {
+                        assert_eq!(read.body_font_ids_at(undone, at(byte)), read.body_font_ids_at(original, at(byte)));
+                    }
                     for (slot, faces) in declarations.iter().enumerate() {
                         assert_eq!(read.font_declarations(undone, slot).unwrap(), *faces);
                     }
@@ -1253,7 +1271,26 @@ pub(super) mod tests {
                 assert_eq!(std::fs::read(file).unwrap(), bytes, "{case}");
             }
             assert_eq!(std::fs::read(donor_file).unwrap(), donor_bytes);
+            println!("HWPX: one representative-font edit added and restored all seven language declarations and selection references");
         });
+    }
+
+    fn assert_hwpx_representative_face_ids(output: &std::path::Path, names: &[String; 7], ids: [u16; 7]) {
+        use std::io::Read;
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(output).unwrap()).unwrap();
+        let mut xml = String::new();
+        archive.by_name("Contents/header.xml").unwrap().read_to_string(&mut xml).unwrap();
+        let header = roxmltree::Document::parse(&xml).unwrap();
+        let languages = ["HANGUL", "LATIN", "HANJA", "JAPANESE", "OTHER", "SYMBOL", "USER"];
+        for (slot, language) in languages.into_iter().enumerate() {
+            let fonts = header.descendants().find(|node| node.has_tag_name("fontface")
+                && node.attribute("lang") == Some(language)).unwrap();
+            let face = fonts.children().find(|node| node.has_tag_name("font")
+                && node.attribute("face") == Some(names[slot].as_str())).unwrap();
+            assert_eq!(face.attribute("id").unwrap().parse::<u16>().unwrap(), ids[slot]);
+            assert_eq!(face.attribute("type"), Some("TTF"));
+            assert_eq!(face.attribute("isEmbedded"), Some("0"));
+        }
     }
 
     #[test]

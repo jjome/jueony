@@ -43,7 +43,7 @@ thread_local! {
     pub(crate) static DOCUMENT_OPEN_STAGE: Cell<&'static str> = const { Cell::new("idle") };
     pub(crate) static DOCUMENT_OPEN_REQUEST: Cell<Option<PathBuf>> = const { Cell::new(None) };
     pub(crate) static FORM_SAVE_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
-    pub(crate) static REVIEW_ATTACHMENT_REQUEST: Cell<Option<PathBuf>> = const { Cell::new(None) };
+    pub(crate) static REVIEW_ATTACHMENT_REQUEST: Cell<Option<Vec<PathBuf>>> = const { Cell::new(None) };
     pub(crate) static REVIEW_ARCHIVE_REQUEST: Cell<Option<PathBuf>> = const { Cell::new(None) };
     pub(crate) static WORK_IMPORT_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
     pub(crate) static DOCX_SOURCE_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
@@ -102,6 +102,31 @@ pub(super) fn drive_form_save(dialog: &IFileDialog, owner: HWND, path: &Path, ca
 #[cfg(feature = "native-isolated-desktop-tests")]
 pub(super) fn drive_filesystem_picker(dialog: &IFileDialog, owner: HWND, path: &Path, cancel: bool) -> Option<PathBuf> {
     drive_save(dialog, owner, path, cancel, selected_filesystem_path)
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+pub(super) fn drive_review_attachments(dialog: &IFileOpenDialog, owner: HWND, paths: &[PathBuf]) -> Vec<PathBuf> {
+    let parent = paths[0].parent().unwrap();
+    assert!(paths.iter().all(|path| path.parent() == Some(parent)));
+    let folder: Vec<u16> = parent.as_os_str().encode_wide().chain([0]).collect();
+    let item: IShellItem = unsafe { SHCreateItemFromParsingName(PCWSTR(folder.as_ptr()), None) }.unwrap();
+    let mut filename = Vec::new();
+    for path in paths {
+        if !filename.is_empty() { filename.push(u16::from(b' ')); }
+        filename.push(u16::from(b'"'));
+        filename.extend(path.file_name().unwrap().encode_wide());
+        filename.push(u16::from(b'"'));
+    }
+    filename.push(0);
+    let result = drive_selection(dialog, owner, Some(&item), &filename, false,
+        || selected_review_attachments(dialog, owner)).unwrap();
+    let canonical = |paths: &[PathBuf]| {
+        let mut paths: Vec<_> = paths.iter().map(|path| fs::canonicalize(path).unwrap()).collect();
+        paths.sort();
+        paths
+    };
+    assert_eq!(canonical(&result), canonical(paths));
+    result
 }
 
 #[cfg(feature = "native-isolated-desktop-tests")]
@@ -209,6 +234,27 @@ fn check_dialog(
     select: fn(&IFileDialog, HWND) -> Result<Option<PathBuf>, FileDialogError>,
 ) -> Option<PathBuf> {
     let filename: Vec<u16> = path.file_name().unwrap().encode_wide().chain([0]).collect();
+    let result = drive_selection(dialog, owner, folder, &filename, cancel, || select(dialog, owner));
+    if cancel {
+        assert_eq!(result, None);
+        None
+    } else {
+        let selected = result.unwrap();
+        assert!(selected.is_absolute());
+        assert_eq!(selected.file_name(), path.file_name());
+        // The Shell can return canonical directory casing even when the caller's path used aliases.
+        assert_eq!(
+            fs::canonicalize(selected.parent().unwrap()).unwrap(),
+            fs::canonicalize(path.parent().unwrap()).unwrap(),
+        );
+        Some(selected)
+    }
+}
+
+fn drive_selection<T>(
+    dialog: &IFileDialog, owner: HWND, folder: Option<&IShellItem>, filename: &[u16], cancel: bool,
+    select: impl FnOnce() -> Result<Option<T>, FileDialogError>,
+) -> Option<T> {
     unsafe {
         dialog.SetOptions(dialog.GetOptions().unwrap() | FOS_DONTADDTORECENT).unwrap();
         dialog.SetClientGuid(&GUID::from_u128(0x8c0e1d8d_2b09_4ce4_9551_aba6e731fc00)).unwrap();
@@ -226,7 +272,7 @@ fn check_dialog(
         file_accepted: file_accepted.clone(),
     }.into();
     let cookie = unsafe { dialog.Advise(&driver) }.unwrap();
-    let result = select(dialog, owner);
+    let result = select();
     unsafe {
         dialog.Unadvise(cookie).unwrap();
         // Some test hosts restrict Shell registry state. The smoke uses its own client GUID.
@@ -234,21 +280,7 @@ fn check_dialog(
     }
     assert!(folder_changed.get());
     assert_eq!(file_accepted.get(), !cancel);
-    let result = result.unwrap();
-    if cancel {
-        assert_eq!(result, None);
-        None
-    } else {
-        let selected = result.unwrap();
-        assert!(selected.is_absolute());
-        assert_eq!(selected.file_name(), path.file_name());
-        // The Shell can return canonical directory casing even when the caller's path used aliases.
-        assert_eq!(
-            fs::canonicalize(selected.parent().unwrap()).unwrap(),
-            fs::canonicalize(path.parent().unwrap()).unwrap(),
-        );
-        Some(selected)
-    }
+    result.unwrap()
 }
 
 #[implement(IFileDialogEvents)]

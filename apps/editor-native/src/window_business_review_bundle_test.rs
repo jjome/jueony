@@ -2,6 +2,7 @@ use super::*;
 
 use crate::{file_dialog::modal_test::{REVIEW_ARCHIVE_REQUEST, REVIEW_ATTACHMENT_REQUEST}, profile_directory::MACRO_TEST_PROFILE};
 use jueony_editor_native::{DocumentFormat, Paragraph, ReplaceText, TextRange};
+use jueony_editor_native::business_review_bundle::{BusinessReviewDocument, MAX_REVIEW_ATTACHMENTS};
 use sha2::{Digest, Sha256};
 use std::{collections::VecDeque, io::{Cursor, Read, Write}};
 use windows::Win32::UI::WindowsAndMessaging::{IDCANCEL, IDOK, SendMessageW};
@@ -40,6 +41,9 @@ fn native_review_bundle_saves_only_approved_new_zip_in_both_formats() {
             let attachment_name = format!("붙임 {ext}.txt");
             let attachment = scratch.path().join(&attachment_name);
             std::fs::write(&attachment, ATTACHMENT).unwrap();
+            let empty_name = format!("빈 붙임 {ext}.txt");
+            let empty_attachment = scratch.path().join(&empty_name);
+            std::fs::write(&empty_attachment, b"").unwrap();
             window.state.open_document_path(window.hwnd, source.clone());
             let document = window.state.preview.borrow().document_version();
             let tab = window.state.active_document_tab();
@@ -47,11 +51,32 @@ fn native_review_bundle_saves_only_approved_new_zip_in_both_formats() {
             let occupied = scratch.path().join(format!("occupied-{ext}.zip"));
             std::fs::write(&occupied, b"existing ZIP path").unwrap();
 
-            let run = |answer, output: &Path, save_expected| {
-                REVIEW_ATTACHMENT_REQUEST.set(Some(attachment.clone()));
+            if ext == "hwp" {
+                let source = window.state.preview.borrow().verified_view_source().unwrap();
+                let snapshot = BusinessReviewDocument::capture(&source).unwrap();
+                let overflow = vec![attachment.clone(); MAX_REVIEW_ATTACHMENTS + 1];
+                assert!(matches!(snapshot.capture_attachments(overflow), Err(error) if error.to_string().contains("20개")));
+
+                let other = scratch.path().join("other-attachments");
+                std::fs::create_dir(&other).unwrap();
+                let alias = other.join(attachment_name.to_ascii_uppercase());
+                std::fs::write(&alias, b"other file").unwrap();
+                assert!(matches!(snapshot.capture_attachments(vec![attachment.clone(), alias]),
+                    Err(error) if error.to_string().contains("이름이 같은 붙임")));
+
+                let boundary = scratch.path().join("payload-boundary.bin");
+                std::fs::File::create(&boundary).unwrap().set_len(50_000_000 - original.len() as u64).unwrap();
+                assert!(matches!(snapshot.capture_attachments(vec![attachment.clone(), boundary]),
+                    Err(error) if error.to_string().contains("합계는 50MB")));
+            }
+
+            let run = |answer, output: &Path, save_expected, with_attachments| {
+                if with_attachments {
+                    REVIEW_ATTACHMENT_REQUEST.set(Some(vec![attachment.clone(), empty_attachment.clone()]));
+                }
                 set_macro_test_input(Some(MEMO));
                 drive_macro_steps(&window, VecDeque::from([
-                    ("검토 묶음 붙임", IDYES.0 as usize),
+                    ("검토 묶음 붙임", if with_attachments { IDYES.0 } else { IDNO.0 } as usize),
                     ("검토 묶음 메모", IDOK.0 as usize),
                     ("문서 검토 묶음 확인", answer),
                 ]), Some((output.to_owned(), false)), save_expected, invoke);
@@ -62,27 +87,27 @@ fn native_review_bundle_saves_only_approved_new_zip_in_both_formats() {
                 assert_eq!(std::fs::read(&source).unwrap(), original);
             };
 
-            run(IDCANCEL.0 as usize, &output, false);
+            run(IDCANCEL.0 as usize, &output, false, true);
             assert!(!output.exists());
-            let replace = attachment.clone();
+            let replace = empty_attachment.clone();
             before_macro_review_response(move || {
                 let previous = replace.with_extension("old");
                 std::fs::rename(&replace, &previous).unwrap();
                 std::fs::copy(previous, replace).unwrap();
             });
-            run(IDOK.0 as usize, &output, true);
+            run(IDOK.0 as usize, &output, true, true);
             assert!(!output.exists());
             assert_eq!(window.state.preview.borrow().notice(), Some("검토한 본문 또는 붙임 파일이 변경되었습니다. 다시 선택하세요."));
-            std::fs::remove_file(&attachment).unwrap();
-            std::fs::rename(attachment.with_extension("old"), &attachment).unwrap();
-            run(IDOK.0 as usize, &occupied, true);
+            std::fs::remove_file(&empty_attachment).unwrap();
+            std::fs::rename(empty_attachment.with_extension("old"), &empty_attachment).unwrap();
+            run(IDOK.0 as usize, &occupied, true, true);
             assert_eq!(std::fs::read(occupied).unwrap(), b"existing ZIP path");
 
-            run(IDOK.0 as usize, &output, true);
+            run(IDOK.0 as usize, &output, true, true);
             assert_eq!(window.state.preview.borrow().notice(), Some("문서 검토 묶음을 저장했습니다."));
             let bytes = std::fs::read(&output).unwrap();
             let mut archive = zip::ZipArchive::new(Cursor::new(&bytes)).unwrap();
-            assert_eq!(archive.len(), 3);
+            assert_eq!(archive.len(), 4);
             let mut entry = |path: &str| {
                 let mut data = Vec::new();
                 archive.by_name(path).unwrap().read_to_end(&mut data).unwrap();
@@ -96,9 +121,14 @@ fn native_review_bundle_saves_only_approved_new_zip_in_both_formats() {
             assert_eq!(manifest["notes"], MEMO);
             let body_path = format!("본문/{source_name}");
             let attachment_path = format!("붙임/{attachment_name}");
+            let empty_path = format!("붙임/{empty_name}");
+            let attachments = manifest["attachments"].as_array().unwrap();
+            assert_eq!(attachments.len(), 2);
+            let recorded = |path: &str| attachments.iter().find(|record| record["path"] == path).unwrap();
             for (record, path, expected) in [
                 (&manifest["document"], body_path.as_str(), original.as_slice()),
-                (&manifest["attachments"][0], attachment_path.as_str(), ATTACHMENT),
+                (recorded(&attachment_path), attachment_path.as_str(), ATTACHMENT),
+                (recorded(&empty_path), empty_path.as_str(), b"".as_slice()),
             ] {
                 assert_eq!(record["path"], path);
                 assert_eq!(record["bytes"], expected.len());
@@ -107,7 +137,18 @@ fn native_review_bundle_saves_only_approved_new_zip_in_both_formats() {
             }
             let reopened = editor.open_document(&entry(&body_path)).unwrap();
             assert_eq!(editor.paragraph(reopened, paragraph), Ok(BODY));
-            assert_eq!(std::fs::read(attachment).unwrap(), ATTACHMENT);
+            assert_eq!(std::fs::read(&attachment).unwrap(), ATTACHMENT);
+            assert!(std::fs::read(&empty_attachment).unwrap().is_empty());
+
+            if ext == "hwp" {
+                let without = scratch.path().join("without-attachments.zip");
+                run(IDOK.0 as usize, &without, true, false);
+                let bytes = std::fs::read(without).unwrap();
+                let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+                assert_eq!(archive.len(), 2);
+                let manifest: serde_json::Value = serde_json::from_reader(archive.by_name("검토 기록.json").unwrap()).unwrap();
+                assert!(manifest["attachments"].as_array().unwrap().is_empty());
+            }
 
             let expected_format = if ext == "hwp" { DocumentFormat::Hwp } else { DocumentFormat::Hwpx };
             run_review_open(&window, &output, Some(IDCANCEL.0 as usize));
@@ -138,6 +179,7 @@ fn native_review_bundle_saves_only_approved_new_zip_in_both_formats() {
             let members = [
                 (body_path.as_str(), original.as_slice()),
                 (attachment_path.as_str(), b"synthetic attachment\n\r".as_slice()),
+                (empty_path.as_str(), b"".as_slice()),
                 ("검토 기록.json", manifest_bytes.as_slice()),
             ];
             let corrupt = make_archive(&members);
@@ -150,6 +192,7 @@ fn native_review_bundle_saves_only_approved_new_zip_in_both_formats() {
             let listed = [
                 (body_path.as_str(), original.as_slice()),
                 (attachment_path.as_str(), ATTACHMENT),
+                (empty_path.as_str(), b"".as_slice()),
                 ("검토 기록.json", manifest_bytes.as_slice()),
             ];
             let mut extras = listed.to_vec();

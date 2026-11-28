@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use jueony_editor_native::DocumentFormat;
+use jueony_editor_native::{DocumentFormat, business_review_bundle::MAX_REVIEW_ATTACHMENTS};
 use windows::{
     Win32::{
         Foundation::{ERROR_CANCELLED, HWND},
@@ -14,7 +14,7 @@ use windows::{
             CoInitializeEx, CoTaskMemFree, CoUninitialize,
         },
         UI::Shell::{
-            Common::COMDLG_FILTERSPEC, FOS_ALLNONSTORAGEITEMS, FOS_DONTADDTORECENT, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM,
+            Common::COMDLG_FILTERSPEC, FOS_ALLOWMULTISELECT, FOS_ALLNONSTORAGEITEMS, FOS_DONTADDTORECENT, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM,
             FOS_NOCHANGEDIR, FOS_NOTESTFILECREATE, FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST,
             FOS_STRICTFILETYPES, FileOpenDialog, FileSaveDialog, IFileDialog, IFileOpenDialog,
             IFileSaveDialog, SIGDN_FILESYSPATH,
@@ -31,6 +31,7 @@ pub(crate) enum FileDialogError {
     UnsupportedPdfFormat,
     UnsupportedDocxFormat,
     UnsupportedZipFormat,
+    TooManyReviewAttachments,
     AlreadyExists,
     InspectDestination(io::Error),
     WorkspaceSaveFolderUnavailable,
@@ -47,6 +48,7 @@ impl fmt::Display for FileDialogError {
             Self::UnsupportedPdfFormat => output.write_str("확장자가 .pdf인 새 파일 이름을 선택하세요."),
             Self::UnsupportedDocxFormat => output.write_str("확장자가 .docx인 Word 문서를 선택하세요."),
             Self::UnsupportedZipFormat => output.write_str("ZIP 형식의 검토 묶음 파일을 선택하세요."),
+            Self::TooManyReviewAttachments => write!(output, "검토 묶음에는 붙임 파일을 {MAX_REVIEW_ATTACHMENTS}개까지 넣을 수 있습니다."),
             Self::AlreadyExists => output.write_str("같은 이름의 파일이 있습니다. 새 파일 이름을 선택하세요."),
             Self::WorkspaceSaveFolderUnavailable => output.write_str("업무 작업 폴더를 확인할 수 없습니다."),
             Self::InvalidWorkspaceSaveDestination => output.write_str("업무 작업 폴더 안의 접근 가능한 실제 폴더에 저장하세요."),
@@ -348,16 +350,36 @@ pub(crate) fn save_new_pdf(owner: HWND) -> Result<Option<PathBuf>, FileDialogErr
     selected_filesystem_path(&dialog, owner)?.map(new_pdf_destination).transpose()
 }
 
-pub(crate) fn open_review_attachment(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+pub(crate) fn open_review_attachments(owner: HWND) -> Result<Option<Vec<PathBuf>>, FileDialogError> {
     let _apartment = DialogApartment::enter()?;
     let dialog = configured_input_dialog("검토 묶음에 넣을 붙임 선택", &[COMDLG_FILTERSPEC {
         pszName: w!("모든 파일 (*.*)"), pszSpec: w!("*.*"),
     }])?;
+    unsafe { dialog.SetOptions(dialog.GetOptions()? | FOS_ALLOWMULTISELECT)?; }
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
-    if let Some(path) = modal_test::REVIEW_ATTACHMENT_REQUEST.take() {
-        return Ok(modal_test::drive_filesystem_picker(&dialog, owner, &path, false));
+    if let Some(paths) = modal_test::REVIEW_ATTACHMENT_REQUEST.take() {
+        return Ok(Some(modal_test::drive_review_attachments(&dialog, owner, &paths)));
     }
-    selected_filesystem_path(&dialog, owner)
+    selected_review_attachments(&dialog, owner)
+}
+
+fn selected_review_attachments(dialog: &IFileOpenDialog, owner: HWND) -> Result<Option<Vec<PathBuf>>, FileDialogError> {
+    if !show_filesystem_dialog(dialog, owner)? {
+        return Ok(None);
+    }
+    let items = unsafe { dialog.GetResults()? };
+    let count = unsafe { items.GetCount()? };
+    if count as usize > MAX_REVIEW_ATTACHMENTS {
+        return Err(FileDialogError::TooManyReviewAttachments);
+    }
+    if count == 0 {
+        return Err(FileDialogError::InvalidPath);
+    }
+    let paths = (0..count).map(|index| {
+        let item = unsafe { items.GetItemAt(index)? };
+        filesystem_item_path(&item)
+    }).collect::<Result<Vec<_>, FileDialogError>>()?;
+    Ok(Some(paths))
 }
 
 pub(crate) fn save_new_review_bundle(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
@@ -424,14 +446,17 @@ fn selected_path(dialog: &IFileDialog, owner: HWND) -> Result<Option<PathBuf>, F
     Ok(path)
 }
 
-pub(crate) fn selected_filesystem_path(dialog: &IFileDialog, owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+fn show_filesystem_dialog(dialog: &IFileDialog, owner: HWND) -> Result<bool, FileDialogError> {
     // The caller supplies its live top-level HWND on the UI thread that opened the dialog.
     match unsafe { dialog.Show(Some(owner)) } {
-        Ok(()) => {}
-        Err(error) if error.code() == HRESULT::from_win32(ERROR_CANCELLED.0) => return Ok(None),
-        Err(error) => return Err(error.into()),
+        Ok(()) => Ok(true),
+        Err(error) if error.code() == HRESULT::from_win32(ERROR_CANCELLED.0) => Ok(false),
+        Err(error) => Err(error.into()),
     }
+}
 
+pub(crate) fn selected_filesystem_path(dialog: &IFileDialog, owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    if !show_filesystem_dialog(dialog, owner)? { return Ok(None); }
     // Successfully shown dialogs return an item and a task-allocated UTF-16 path.
     let item = unsafe { dialog.GetResult()? };
     Ok(Some(filesystem_item_path(&item)?))

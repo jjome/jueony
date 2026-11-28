@@ -1,4 +1,5 @@
 use std::{
+    collections::HashSet,
     ffi::OsStr,
     fs::File,
     io::{self, Cursor, Read, Write},
@@ -20,6 +21,7 @@ pub use reader::VerifiedBusinessReviewBundle;
 
 const MAX_BYTES: u64 = 50_000_000;
 const MANIFEST: &str = "검토 기록.json";
+pub const MAX_REVIEW_ATTACHMENTS: usize = 20;
 
 pub struct BusinessReviewDocument(ReviewInput);
 
@@ -44,38 +46,53 @@ impl BusinessReviewDocument {
         Ok(Self(ReviewInput { path: verified.path.clone(), name, bytes, identity: LinkedFileIdentity::read(&file)? }))
     }
 
-    pub fn capture_attachment(&self, path: PathBuf) -> io::Result<BusinessReviewAttachment> {
-        let remaining = MAX_BYTES - self.0.bytes.len() as u64;
-        ReviewInput::capture(path, remaining).map(BusinessReviewAttachment)
+    pub fn capture_attachments(&self, paths: Vec<PathBuf>) -> io::Result<BusinessReviewAttachments> {
+        if paths.len() > MAX_REVIEW_ATTACHMENTS {
+            return Err(io::Error::other("검토 묶음에는 붙임 파일을 20개까지 넣을 수 있습니다."));
+        }
+        let mut remaining = MAX_BYTES - self.0.bytes.len() as u64;
+        let mut names = HashSet::with_capacity(paths.len());
+        let mut attachments = Vec::with_capacity(paths.len());
+        for path in paths {
+            let attachment = ReviewInput::capture(path, remaining)?;
+            if !names.insert(attachment.name.to_lowercase()) {
+                return Err(io::Error::other("이름이 같은 붙임은 파일명을 구분해 주세요."));
+            }
+            remaining -= attachment.bytes.len() as u64;
+            attachments.push(attachment);
+        }
+        Ok(BusinessReviewAttachments(attachments))
     }
 
-    pub fn review(self, attachment: Option<BusinessReviewAttachment>, memo: &str) -> io::Result<BusinessReviewBundle> {
+    pub fn review(self, attachments: BusinessReviewAttachments, memo: &str) -> io::Result<BusinessReviewBundle> {
         let memo = memo.trim();
         if memo.encode_utf16().count() > 1000
             || memo.chars().any(|ch| !matches!(ch, '\n' | '\r' | '\t') && unsafe_review_char(ch))
         {
             return Err(io::Error::other("검토 메모에 표시할 수 없는 문자가 있거나 1,000자를 넘습니다."));
         }
-        let attachment = attachment.map(|captured| captured.0);
-        if self.0.bytes.len() as u64 + attachment.as_ref().map_or(0, |file| file.bytes.len() as u64) > MAX_BYTES {
+        let payload = self.0.bytes.len() as u64 + attachments.0.iter().map(|file| file.bytes.len() as u64).sum::<u64>();
+        if payload > MAX_BYTES {
             return Err(size_error());
         }
-        Ok(BusinessReviewBundle { document: self.0, attachment, memo: memo.to_owned() })
+        Ok(BusinessReviewBundle { document: self.0, attachments: attachments.0, memo: memo.to_owned() })
     }
 }
 
-pub struct BusinessReviewAttachment(ReviewInput);
+pub struct BusinessReviewAttachments(Vec<ReviewInput>);
 
 pub struct BusinessReviewBundle {
     document: ReviewInput,
-    attachment: Option<ReviewInput>,
+    attachments: Vec<ReviewInput>,
     memo: String,
 }
 
 impl BusinessReviewBundle {
     pub fn document_path(&self) -> &Path { &self.document.path }
 
-    pub fn attachment_path(&self) -> Option<&Path> { self.attachment.as_ref().map(|file| file.path.as_path()) }
+    pub fn attachment_paths(&self) -> impl Iterator<Item = &Path> {
+        self.attachments.iter().map(|file| file.path.as_path())
+    }
 
     pub fn memo(&self) -> &str { &self.memo }
 
@@ -84,8 +101,8 @@ impl BusinessReviewBundle {
     fn archive(&self) -> io::Result<Vec<u8>> {
         let mut archive = ZipWriter::new(Cursor::new(Vec::new()));
         let document = self.document.append("본문", &mut archive)?;
-        let attachments = self.attachment.as_ref().map(|file| file.append("붙임", &mut archive))
-            .transpose()?.into_iter().collect();
+        let attachments = self.attachments.iter().map(|file| file.append("붙임", &mut archive))
+            .collect::<io::Result<_>>()?;
         let manifest = serde_json::to_vec_pretty(&ReviewManifest {
             version: 1, purpose: "review", status: "draft", notes: &self.memo, document, attachments,
         }).map_err(io::Error::other)?;
@@ -107,7 +124,7 @@ impl ApprovedBusinessReviewBundle {
         }
         let parent = output.parent().ok_or_else(invalid_name)?;
         let _document = self.0.document.hold_verified()?;
-        let _attachment = self.0.attachment.as_ref().map(ReviewInput::hold_verified).transpose()?;
+        let _attachments = self.0.attachments.iter().map(ReviewInput::hold_verified).collect::<io::Result<Vec<_>>>()?;
         let directory = CheckedDirectory::open_for_store(parent).map_err(io::Error::other)?;
         let target = directory.canonical_path().map_err(io::Error::other)?.join(name);
         let bytes = self.0.archive()?;
@@ -232,8 +249,7 @@ fn normalized_name(name: &str) -> io::Result<String> {
 }
 
 fn unsafe_review_char(ch: char) -> bool {
-    ch.is_control() || matches!(ch, '\u{061c}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
-        | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}')
+    reader::unsafe_manifest_char(ch) || matches!(ch, '\u{2028}' | '\u{2029}' | '\u{2065}')
 }
 
 fn invalid_name() -> io::Error { io::Error::other("검토 묶음에 사용할 수 있는 파일 이름을 선택하세요.") }

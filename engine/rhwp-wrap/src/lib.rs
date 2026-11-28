@@ -3140,7 +3140,7 @@ impl Document {
         self.inner.is_plain_ttf_font(language, id)
     }
 
-    /// Apply confirmed representative fonts when one language lacks a plain TTF face.
+    /// Apply confirmed representative fonts and append the missing plain TTF faces supported by this format.
     pub fn add_verified_ttf_to_body_fonts(
         &mut self, range: TextRange, names: [&str; 7], confirmed_ttf: [bool; 7],
     ) -> Result<AppliedEdit, EditDocumentError> {

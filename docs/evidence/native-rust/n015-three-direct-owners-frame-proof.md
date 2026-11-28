@@ -29,3 +29,9 @@ exact `window::window_tabs_test::window_table_caption_test::n015_three_direct_ow
 마지막 표적은 첫 writer가 강제 종료 대기점에 도달하기 전에 두 개체 선택이 비어 실패했다. 기존 선택 경로의 원인과 기준 실행 대조가 남아 있다. 최신 선택 제품은 이 재검증 뒤 반영한다. 첫 146차는 그림 소유·페이로드 비교 단언의 `Debug` 제약 때문에 컴파일이 중단됐다. 같은 비교를 불리언 단언으로 표현한 148차에서 실행했다.
 
 원시 `build/nr26/preserved-batch148-n015`. 봉인 EXE SHA-256 `975baae51c8d54fea4453984d104eaefef533b9fd32617b0096b04f82eda6b84`, `actual/results.json` SHA-256 `e7e4de34be131138af3414344ba9870d2a3959c968074f6a3e58b7257f38e7e2`, 영수증 SHA-256 `1d98d8d7659f8813fa746c6eca2fe6a5e10b1095291b379531fd7f4ccb5f749c`.
+
+### 기존 혼합 선택의 145차 대조
+
+정규 263과 엔진 파일이 같은 145차 앱에서 수식·그림 두 개의 강제 종료 시험을 다시 실행했다. 상위 표적 1건과 HWP·HWPX 두 순서의 writer 네 건이 성공했고, 상위가 종료 0이었다. 두 앱의 writer와 두 개체 선택 함수의 소스를 대조했다. 새 조합에서 앞의 두 클릭이 기존 두 개체 선택보다 먼저 세 개체 후보로 처리되는 경계를 확인했다. 세 번째 소유자를 선택했을 때 승격하도록 후보를 교정하고 양쪽 저장 경로를 재검증한다.
+
+원시 `build/nr26/n015-v11-b145-control/isolated-run`. `result.json` SHA-256 `84b8352278bf33b09a115e37f024da557a27bc0abbf82e2bb1f7a7b9f327a5ec`, `source.json` SHA-256 `3c19525dedaab8a257caa722f995183154be23cc7443aff4837ca57c3259631b`.

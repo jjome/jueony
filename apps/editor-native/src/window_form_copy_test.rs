@@ -23,6 +23,7 @@ thread_local! {
     static MACRO_ALIGNMENT_TARGET: Cell<Option<usize>> = const { Cell::new(None) };
     static DRAFT_VALUES: RefCell<Option<Vec<u16>>> = const { RefCell::new(None) };
     static FORM_STORY_KIND: Cell<Option<&'static str>> = const { Cell::new(None) };
+    static REGISTERED_FORM_OPERATION: Cell<Option<&'static str>> = const { Cell::new(None) };
     static REPLACE_EXCHANGE: RefCell<Option<(PathBuf, Vec<u8>)>> = const { RefCell::new(None) };
     static CHANGE_TWO_LINE_RECORD: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
     static REPLACE_TWO_LINE_SOURCE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
@@ -60,7 +61,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
             }
         }
         unsafe {
-            if matches!(command, 617 | 619 | 620 | 621 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649 | 651 | 652 | 653 | 654 | 656 | 658 | 659 | 660 | 661 | 662 | 663 | 664 | 665 | 666 | 667 | 668 | 669 | 670 | 671 | 672 | 673 | 674..=682 | 1511 | 1514 | 1518 | 1574 | 1643 | 1690 | 1826 | 1834) {
+            if matches!(command, 617 | 619 | 620 | 621 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649 | 651 | 652 | 653 | 654 | 656 | 658 | 659 | 660 | 661 | 662 | 663 | 664 | 665 | 666 | 667 | 668 | 669 | 670 | 671 | 672 | 673 | 674..=683 | 1511 | 1514 | 1518 | 1574 | 1643 | 1690 | 1826 | 1834) {
                 let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(MACRO_INDEX.get()), LPARAM(0));
                 if let Some(target) = MACRO_ALIGNMENT_TARGET.get() {
                     let selected = SendDlgItemMessageW(popup, 655, 0x014e, WPARAM(target), LPARAM(0));
@@ -85,9 +86,9 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                 if command == IDYES.0 as usize && let Some(inject) = BEFORE_RECORDING_DELETE.take() { inject(); }
             } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 610).is_ok()
                 && { let mut title = [0u16; 64]; let len = windows::Win32::UI::WindowsAndMessaging::GetWindowTextW(popup, &mut title).max(0) as usize;
-                    matches!(String::from_utf16_lossy(&title[..len]).as_str(), "본문 한 줄 입력 기록" | "검토 묶음 메모" | "셀 세로 정렬 선택" | "양식 머리말·꼬리말 선택") }
+                    matches!(String::from_utf16_lossy(&title[..len]).as_str(), "본문 한 줄 입력 기록" | "검토 묶음 메모" | "셀 세로 정렬 선택" | "양식 머리말·꼬리말 선택" | "등록 양식 관리") }
             {
-                if let Some(kind) = FORM_STORY_KIND.take() {
+                if let Some(kind) = FORM_STORY_KIND.take().or_else(|| REGISTERED_FORM_OPERATION.take()) {
                     let value: Vec<_> = kind.encode_utf16().chain([0]).collect();
                     SetDlgItemTextW(popup, 610, PCWSTR(value.as_ptr())).unwrap();
                 } else {
@@ -245,6 +246,125 @@ pub(super) fn drive_macro_steps<T>(
     assert!(STEPS.take().unwrap().steps.is_empty());
     assert_eq!(FORM_SAVE_REQUEST.take().is_none(), pick_expected, "save dialog invocation");
     result
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn native_cell_vertical_alignment_recording_menu_round_trip() {
+    use jueony_editor_native::{CellParagraph, CellTextRange, CellVerticalAlignment, PageLength, ReplaceCellText, TextPosition};
+    use std::os::windows::fs::OpenOptionsExt;
+    use super::window_tabs_test::click_table_cell;
+
+    on_test_desktop("VerticalCellMacro", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let workspace_path = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let macro_path = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions).unwrap().ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&workspace_path).unwrap();
+        let store = MacroStore::open(&macro_path).unwrap();
+        let window = Window::create().unwrap();
+        let (hwnd, state) = (window.hwnd, &window.state);
+        state.enable_document_tabs(hwnd).unwrap();
+        unsafe { let _ = ShowWindow(hwnd, windows::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE); }
+        let revision = || state.preview.borrow().document_version();
+        let undo = || unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None); };
+        set_macro_test_index(0);
+
+        for (format, ext, preferred) in [
+            (DocumentFormat::Hwp, "hwp", CellVerticalAlignment::Bottom),
+            (DocumentFormat::Hwpx, "hwpx", CellVerticalAlignment::Center),
+        ] {
+            let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+                WorkspaceCommand::CreateWorkspace { name: &format!("세로 정렬 {ext}") },
+            ).unwrap() else { panic!("workspace") };
+            let name = "셀 세로 정렬";
+            store.save(workspace, name, "전", "후").unwrap();
+            let mut editor = jueony_editor_native::open();
+            let paragraph = Paragraph { section: 0, index: 0 };
+            let blank = editor.create_document().unwrap();
+            let seeded = editor.insert_table_with_width(blank, TextPosition { paragraph, byte: 0 }, 2, 2, PageLength(24000)).unwrap();
+            let cell = CellParagraph { table: seeded.table, row: 0, column: 0, paragraph: 0 };
+            let neighbor = CellParagraph { column: 1, ..cell };
+            let (width, _) = editor.table_cell_size(seeded.version, cell).unwrap();
+            let mut version = editor.set_table_cell_size(seeded.version, cell, (width, PageLength(5000))).unwrap();
+            for (paragraph, replacement) in [(cell, "세로 정렬 한🙂"), (neighbor, "이웃")] {
+                version = editor.replace_cell_text(ReplaceCellText {
+                    version, range: CellTextRange { paragraph, bytes: 0..0 }, replacement,
+                }).unwrap().version;
+            }
+            let source = scratch.path().join(format!("vertical-source.{ext}"));
+            let replay = scratch.path().join(format!("vertical-replay.{ext}"));
+            let original = editor.encode_document(version, format).unwrap();
+            std::fs::write(&source, &original).unwrap();
+            std::fs::write(&replay, &original).unwrap();
+            let read = editor.open_document(&original).unwrap();
+            let before = editor.cell_vertical_alignment(read, cell).unwrap();
+            let changed = if before == preferred { CellVerticalAlignment::Top } else { preferred };
+            let label = match changed {
+                CellVerticalAlignment::Top => "위",
+                CellVerticalAlignment::Center => "가운데",
+                CellVerticalAlignment::Bottom => "아래",
+            };
+            assert!(state.create_document_tab(hwnd, Some(source.clone())));
+            click_table_cell(&window, 0, 0, false);
+            let initial = revision();
+            assert_eq!(state.preview.borrow().current_table_row_break_macro(), Ok((initial, cell)));
+            let record = |answer| {
+                set_macro_test_input(Some(label));
+                run_macro_steps(&window, VecDeque::from([
+                    ("저장된 반복 치환", 681), ("셀 세로 정렬 선택", IDOK.0 as usize),
+                    ("셀 세로 정렬 기록 확인", answer),
+                ]), None, true);
+                set_macro_test_input(None);
+            };
+            record(IDCANCEL.0 as usize);
+            assert_eq!(revision(), initial);
+            assert!(store.load_recording(workspace, name).unwrap().is_none());
+
+            let lock = macro_path.join(format!("macro-definitions-{}.recordings.lock", workspace.get()));
+            let held = std::fs::OpenOptions::new().write(true).create(true).truncate(false).share_mode(0).open(lock).unwrap();
+            record(IDOK.0 as usize);
+            drop(held);
+            assert_eq!(revision(), initial);
+            assert!(store.load_recording(workspace, name).unwrap().is_none());
+            record(IDOK.0 as usize);
+            assert_eq!(revision().revision, initial.revision + 1);
+            let recorded = macro_path.join(format!("macro-definitions-{}.recordings.json", workspace.get()));
+            let recorded = std::fs::read(recorded).unwrap();
+            assert_eq!(serde_json::from_slice::<serde_json::Value>(&recorded).unwrap()["schema"], 36);
+            undo();
+            let undone = revision();
+            undo();
+            assert_eq!(revision(), undone);
+
+            assert!(state.create_document_tab(hwnd, Some(replay.clone())));
+            click_table_cell(&window, 0, 1, false);
+            let initial = revision();
+            assert_eq!(state.preview.borrow().current_table_row_break_macro(), Ok((initial, neighbor)));
+            run_macro_steps(&window, VecDeque::from([("저장된 반복 치환", 681)]), None, true);
+            assert_eq!(revision(), initial);
+            click_table_cell(&window, 0, 0, false);
+            assert_eq!(state.preview.borrow().current_table_row_break_macro(), Ok((initial, cell)));
+            for answer in [IDCANCEL, IDOK] {
+                run_macro_steps(&window, VecDeque::from([
+                    ("저장된 반복 치환", 681), ("셀 세로 정렬 기록 확인", answer.0 as usize),
+                ]), None, true);
+                assert_eq!(revision().revision, initial.revision + u64::from(answer == IDOK));
+            }
+            let output = scratch.path().join(format!("vertical-output.{ext}"));
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let reopened = editor.open_file(output).unwrap();
+            assert_eq!(editor.cell_vertical_alignment(reopened, cell), Ok(changed));
+            assert_eq!(editor.cell_vertical_alignment(reopened, neighbor), editor.cell_vertical_alignment(read, neighbor));
+            assert_eq!(editor.cell_alignment(reopened, cell), editor.cell_alignment(read, cell));
+            assert_eq!(editor.table_cell_size(reopened, cell), editor.table_cell_size(read, cell));
+            assert_eq!(editor.cell_paragraph(reopened, cell), Ok("세로 정렬 한🙂"));
+            assert_eq!(editor.cell_paragraph(reopened, neighbor), Ok("이웃"));
+            assert_eq!(std::fs::read(source).unwrap(), original);
+            assert_eq!(std::fs::read(replay).unwrap(), original);
+        }
+        MACRO_TEST_PROFILE.set(None);
+    });
 }
 
 #[test]
@@ -636,6 +756,105 @@ fn native_business_form_menu_saves_only_approved_new_paths() {
         store.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
         assert!(MacroStore::open(&macros).unwrap().list(other).unwrap().is_empty());
         assert_eq!(MacroStore::open(&macros).unwrap().list(workspace).unwrap().len(), 1);
+        MACRO_TEST_PROFILE.set(None);
+    });
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn native_registered_business_form_reopens_and_rejects_changed_source() {
+    use jueony_editor_native::macro_store::MacroStoreError;
+
+    on_test_desktop("RegisteredBusinessForm", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let workspaces = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let macros = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions).unwrap().ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&workspaces).unwrap();
+        let window = Window::create().unwrap();
+        window.state.enable_document_tabs(window.hwnd).unwrap();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let approve = IDOK.0 as usize;
+
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+                WorkspaceCommand::CreateWorkspace { name: &format!("등록 양식 {extension}") },
+            ).unwrap() else { panic!("workspace creation") };
+            let store = MacroStore::open(&macros).unwrap();
+            store.save(workspace, "초기 업무", "상태표식", "${term}").unwrap();
+            let snapshot = macros.join(format!("macro-definitions-{}.json", workspace.get()));
+            let definition = || MacroStore::open(&macros).unwrap().list(workspace).unwrap().remove(0);
+            let source = scratch.path().join(format!("registered.{extension}"));
+            let new_source = scratch.path().join(format!("relinked.{extension}"));
+            let target = scratch.path().join(format!("complete.{extension}"));
+            let unexpected = scratch.path().join(format!("unexpected.{extension}"));
+            let mut editor = jueony_editor_native::open();
+            let blank = editor.create_document().unwrap();
+            let template = editor.replace_text(ReplaceText {
+                version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "업무 본문 상태표식",
+            }).unwrap();
+            let source_bytes = editor.encode_document(template, format).unwrap();
+            std::fs::write(&source, &source_bytes).unwrap();
+            std::fs::write(&new_source, &source_bytes).unwrap();
+            let unchanged_snapshot = std::fs::read(&snapshot).unwrap();
+            let run_manage = |operation, picked: Option<&Path>, answer: Option<usize>| {
+                REGISTERED_FORM_OPERATION.set(operation);
+                DOCUMENT_OPEN_REQUEST.set(picked.map(Path::to_owned));
+                let mut steps = VecDeque::from([("저장된 반복 치환", 683)]);
+                if operation.is_some() { steps.push_back(("등록 양식 관리", approve)); }
+                if let Some(answer) = answer { steps.push_back(("등록 양식 연결 확인", answer)); }
+                run_macro_steps(&window, steps, Some((unexpected.clone(), false)), false);
+                assert!(REGISTERED_FORM_OPERATION.take().is_none());
+                assert!(DOCUMENT_OPEN_REQUEST.take().is_none());
+            };
+
+            run_manage(None, Some(&source), Some(IDCANCEL.0 as usize));
+            assert_eq!(std::fs::read(&snapshot).unwrap(), unchanged_snapshot);
+            assert!(definition().local_template().is_none());
+            run_manage(None, Some(&source), Some(approve));
+            let selected = definition();
+            assert_eq!(selected.local_template().unwrap().path(), source.canonicalize().unwrap());
+            assert!(matches!(MacroStore::preview_definition_export(&snapshot, workspace),
+                Err(MacroStoreError::UnsupportedSchema(2))));
+            store.rename_definition(workspace, &selected, "이름 변경한 업무").unwrap();
+            let selected = definition();
+            assert_eq!(selected.name(), "이름 변경한 업무");
+            assert_eq!(selected.local_template().unwrap().path(), source.canonicalize().unwrap());
+
+            REGISTERED_FORM_OPERATION.set(Some("사본"));
+            run_macro_steps(&window, VecDeque::from([
+                ("저장된 반복 치환", 683), ("등록 양식 관리", approve),
+                ("본문 반복 치환", approve), ("업무 양식 사본 확인", approve),
+            ]), Some((target.clone(), false)), true);
+            assert!(REGISTERED_FORM_OPERATION.take().is_none());
+            assert!(DOCUMENT_OPEN_REQUEST.take().is_none());
+            assert_eq!(window.state.preview.borrow().file_path(), Some(target.as_path()));
+            let (before, after) = MASTER_REVIEW.take().unwrap();
+            assert!(before.contains("이름 변경한 업무") && before.contains(source.file_name().unwrap().to_str().unwrap()));
+            assert_eq!(after, "검토 완료");
+            let saved = editor.open_file(target).unwrap();
+            assert_eq!(editor.paragraph(saved, paragraph), Ok("업무 본문 검토 완료"));
+            assert_eq!(std::fs::read(&source).unwrap(), source_bytes);
+            window.state.close_active_tab(window.hwnd);
+
+            let old_source = source.with_extension("original");
+            std::fs::rename(&source, &old_source).unwrap();
+            std::fs::copy(&old_source, &source).unwrap();
+            run_manage(Some("사본"), None, None);
+            assert_eq!(window.state.preview.borrow().notice(),
+                Some("등록한 양식 파일이 변경되었습니다. 등록 양식에서 다시 연결하세요."));
+            assert_eq!(definition().local_template(), selected.local_template());
+            assert!(!unexpected.exists());
+
+            run_manage(Some("변경"), Some(&new_source), Some(approve));
+            assert_eq!(definition().local_template().unwrap().path(), new_source.canonicalize().unwrap());
+            run_manage(Some("해제"), None, Some(approve));
+            assert!(definition().local_template().is_none());
+            assert!(MacroStore::preview_definition_export(&snapshot, workspace).is_ok());
+            for path in [&source, &old_source, &new_source] {
+                assert_eq!(std::fs::read(path).unwrap(), source_bytes);
+            }
+        }
         MACRO_TEST_PROFILE.set(None);
     });
 }

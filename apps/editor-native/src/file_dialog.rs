@@ -207,12 +207,22 @@ pub(crate) use startup_view_input::AFTER_VIEW_BACKUP_APPROVAL;
 
 #[path = "file_dialog/startup_view_input.rs"]
 mod startup_view_input;
-pub(crate) use startup_view_input::startup_view_backup_input;
+pub(crate) use startup_view_input::{new_document_defaults_backup_input, startup_view_backup_input};
 
 pub(crate) fn startup_view_backup_destination(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    settings_backup_destination(owner, w!("시작 보기 백업 (*.json)"), w!("시작 보기 백업"))
+}
+
+pub(crate) fn new_document_defaults_backup_destination(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    settings_backup_destination(owner, w!("새 문서 기본값 백업 (*.json)"), w!("새 문서 기본값 백업"))
+}
+
+fn settings_backup_destination(
+    owner: HWND, filter: PCWSTR, title: PCWSTR,
+) -> Result<Option<PathBuf>, FileDialogError> {
     let _apartment = DialogApartment::enter()?;
-    let filters = [COMDLG_FILTERSPEC { pszName: w!("시작 보기 백업 (*.json)"), pszSpec: w!("*.json") }];
-    let dialog: IFileDialog = configured_output_dialog(&filters, 1, w!("json"), w!("시작 보기 백업"))?.into();
+    let filters = [COMDLG_FILTERSPEC { pszName: filter, pszSpec: w!("*.json") }];
+    let dialog: IFileDialog = configured_output_dialog(&filters, 1, w!("json"), title)?.into();
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     if let Some((path, cancel)) = VIEW_BACKUP_REQUEST.take() {
         return Ok(modal_test::drive_view_backup(&dialog, owner, &path, cancel));

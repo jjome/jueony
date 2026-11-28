@@ -11,46 +11,57 @@ thread_local! {
     pub(crate) static AFTER_VIEW_BACKUP_APPROVAL: RefCell<Option<Box<dyn FnOnce()>>> = RefCell::new(None);
 }
 
-pub(crate) struct StartupViewBackupInput {
+pub(crate) struct SettingsBackupInput {
     path: PathBuf,
     bytes: Vec<u8>,
     // No writer or delete can acquire a conflicting handle until the import ends.
     _approved_file: fs::File,
 }
 
-impl StartupViewBackupInput {
+impl SettingsBackupInput {
     pub(crate) fn bytes(&self) -> &[u8] {
         &self.bytes
     }
 
-    fn capture(path: PathBuf) -> io::Result<Self> {
+    fn capture(path: PathBuf, limit: u64) -> io::Result<Self> {
         if !path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("json")) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "확장자가 .json인 파일을 선택하세요."));
         }
         const FILE_SHARE_READ: u32 = 1;
         let mut file = fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(&path)?;
         let mut bytes = Vec::new();
-        (&mut file).take(513).read_to_end(&mut bytes)?;
+        (&mut file).take(limit + 1).read_to_end(&mut bytes)?;
         Ok(Self { path, bytes, _approved_file: file })
     }
 }
 
-type ApprovedInput = Rc<RefCell<Option<Result<StartupViewBackupInput, Box<dyn std::error::Error>>>>>;
+type ApprovedInput = Rc<RefCell<Option<Result<SettingsBackupInput, Box<dyn std::error::Error>>>>>;
 
-pub(crate) fn startup_view_backup_input(owner: HWND) -> Result<Option<StartupViewBackupInput>, Box<dyn std::error::Error>> {
+pub(crate) fn startup_view_backup_input(owner: HWND) -> Result<Option<SettingsBackupInput>, Box<dyn std::error::Error>> {
+    settings_backup_input(owner, "시작 보기 가져오기", w!("시작 보기 백업 (*.json)"), "시작 보기 백업", 512)
+}
+
+pub(crate) fn new_document_defaults_backup_input(owner: HWND) -> Result<Option<SettingsBackupInput>, Box<dyn std::error::Error>> {
+    settings_backup_input(owner, "새 문서 기본값 가져오기", w!("새 문서 기본값 백업 (*.json)"), "새 문서 기본값 백업",
+        jueony_editor_native::view_preferences::NEW_DOCUMENT_DEFAULTS_BACKUP_LIMIT)
+}
+
+fn settings_backup_input(
+    owner: HWND, title: &str, filter: PCWSTR, name: &str, limit: u64,
+) -> Result<Option<SettingsBackupInput>, Box<dyn std::error::Error>> {
     let _apartment = DialogApartment::enter().map_err(|error| error.to_string())?;
-    let dialog: IFileDialog = configured_input_dialog("시작 보기 가져오기", &[COMDLG_FILTERSPEC {
-        pszName: w!("시작 보기 백업 (*.json)"), pszSpec: w!("*.json"),
+    let dialog: IFileDialog = configured_input_dialog(title, &[COMDLG_FILTERSPEC {
+        pszName: filter, pszSpec: w!("*.json"),
     }]).map_err(|error| error.to_string())?.into();
     let approved = ApprovedInput::default();
-    let listener: IFileDialogEvents = Approval { approved: approved.clone() }.into();
+    let listener: IFileDialogEvents = Approval { approved: approved.clone(), limit }.into();
     let subscription = unsafe { dialog.Advise(&listener)? };
     let selection = selected_backup_path(&dialog, owner);
     unsafe { dialog.Unadvise(subscription)? };
     let Some(path) = selection.map_err(|error| error.to_string())? else { return Ok(None) };
-    let input = approved.borrow_mut().take().ok_or("승인한 시작 보기 백업을 확인할 수 없습니다.")??;
+    let input = approved.borrow_mut().take().ok_or_else(|| format!("승인한 {name}을 확인할 수 없습니다."))??;
     if path != input.path {
-        return Err("승인한 시작 보기 백업과 선택한 경로가 다릅니다.".into());
+        return Err(format!("승인한 {name}과 선택한 경로가 다릅니다.").into());
     }
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     if let Some(after_approval) = AFTER_VIEW_BACKUP_APPROVAL.with_borrow_mut(Option::take) {
@@ -70,6 +81,7 @@ fn selected_backup_path(dialog: &IFileDialog, owner: HWND) -> Result<Option<Path
 #[implement(IFileDialogEvents)]
 struct Approval {
     approved: ApprovedInput,
+    limit: u64,
 }
 
 #[allow(non_snake_case)]
@@ -78,7 +90,7 @@ impl IFileDialogEvents_Impl for Approval_Impl {
         let result = (|| {
             let item = unsafe { dialog.ok()?.GetResult()? };
             let path = filesystem_item_path(&item).map_err(|error| error.to_string())?;
-            Ok(StartupViewBackupInput::capture(path)?)
+            Ok(SettingsBackupInput::capture(path, self.limit)?)
         })();
         self.approved.replace(Some(result));
         Ok(())

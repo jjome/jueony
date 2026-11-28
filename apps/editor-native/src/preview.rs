@@ -5073,6 +5073,41 @@ impl Preview {
         }
     }
 
+    pub(crate) fn preview_cell_vertical_alignment_macro(
+        &self, version: DocumentVersion, cell: CellParagraph, saved: Option<&DocumentMacro>,
+        alignment: Option<jueony_editor_native::CellVerticalAlignment>,
+    ) -> Result<jueony_editor_native::macro_replay::CellVerticalAlignmentProposal, ReplayError> {
+        if self.current_table_row_break_macro()? != (version, cell) {
+            return Err(ReplayError::ChangedCellVerticalAlignment);
+        }
+        let format = self.preferred_format();
+        match saved {
+            Some(recipe) => recipe.preview_recorded_cell_vertical_alignment(&self.editor, version, cell, format),
+            None => jueony_editor_native::macro_replay::CellVerticalAlignmentProposal::preview(
+                &self.editor, version, cell, format, alignment.ok_or(ReplayError::ChangedCellVerticalAlignment)?,
+            ),
+        }
+    }
+
+    pub(crate) fn apply_cell_vertical_alignment_macro(
+        &mut self, version: DocumentVersion, cell: CellParagraph,
+        proposal: jueony_editor_native::macro_replay::CellVerticalAlignmentProposal,
+        publish: Option<impl FnOnce(&DocumentMacro) -> Result<(), jueony_editor_native::macro_store::MacroStoreError>>,
+    ) -> Result<Result<(), jueony_editor_native::macro_store::MacroStoreError>, ReplayError> {
+        if self.current_table_row_break_macro()? != (version, cell) {
+            return Err(ReplayError::ChangedCellVerticalAlignment);
+        }
+        let caret = self.cell_focus.ok_or(ReplayError::ChangedCellVerticalAlignment)?.caret;
+        let format = self.preferred_format();
+        let updated = match proposal.apply_confirmed(&mut self.editor, version, cell, format, publish)? {
+            Ok(updated) => updated,
+            Err(error) => return Ok(Err(error)),
+        };
+        self.cancel_pending_input();
+        self.publish_cell_caret(updated, caret);
+        Ok(Ok(()))
+    }
+
     pub(crate) fn apply_cell_bold_macro(
         &mut self, version: DocumentVersion, cell: CellParagraph,
         approval: jueony_editor_native::macro_replay::ApprovedCellBold,

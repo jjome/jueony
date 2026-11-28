@@ -947,6 +947,7 @@ fn native_current_file_session_preserves_failed_saves_and_rebinds_both_formats()
 #[test]
 fn new_document_defaults_leave_open_dirty_and_recovered_documents_unchanged() {
     on_test_desktop("NewDocDefaults", |_| {
+        use crate::file_dialog::{AFTER_VIEW_BACKUP_APPROVAL, VIEW_BACKUP_REQUEST};
         use jueony_editor_native::{DocumentFormat, PageLength, PageOrientation, Paragraph, ReplaceText, TextPosition, TextRange};
         use jueony_editor_native::view_preferences::NewDocumentDefaults;
         use jueony_editor_native::workspaces::WorkspaceCommand;
@@ -1000,10 +1001,15 @@ fn new_document_defaults_leave_open_dirty_and_recovered_documents_unchanged() {
         let original_paper = editor.section_page_setup(blank, 0).unwrap();
         let original_fonts = editor.body_font_ids_at(blank, at).unwrap();
         let mut fonts = original_fonts;
+        let mut font_names = Vec::new();
         for (language, id) in fonts.iter_mut().enumerate() {
-            if let Some((alternative, _)) = editor.font_declarations(blank, language).unwrap().into_iter().find(|(candidate, _)| candidate != id) {
-                *id = alternative;
+            let declarations = editor.font_declarations(blank, language).unwrap();
+            if let Some((alternative, _)) = declarations.iter().find(|(candidate, name)| {
+                *candidate != *id && declarations.iter().filter(|(_, other)| other == name).count() == 1
+            }) {
+                *id = *alternative;
             }
+            font_names.push(declarations.into_iter().find(|(candidate, _)| *candidate == *id).unwrap().1);
         }
         assert_ne!(fonts, original_fonts, "blank fixture must declare a different font");
         let paper = jueony_editor_native::SectionPageSetup {
@@ -1063,18 +1069,7 @@ fn new_document_defaults_leave_open_dirty_and_recovered_documents_unchanged() {
             workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: second }).unwrap();
             assert!(window.state.create_document_tab(window.hwnd, None));
             assert!(window.state.preview.borrow().dirty_version().is_none());
-            unsafe { SendMessageW(window.hwnd, WM_CHAR, Some(WPARAM('새' as usize)), Some(LPARAM(1))) };
-            let target = scratch.path().join(format!("new.{ext}"));
-            window.state.preview.borrow_mut().save_new_file(target.clone()).unwrap();
-            let created = editor.open_file(target).unwrap();
-            assert_eq!(editor.section_page_setup(created, 0).unwrap(), paper);
-            // HWPX can remap resource IDs, so compare the resolved font names.
-            let actual_fonts = editor.body_font_ids_at(created, at).unwrap();
-            for language in 0..7 {
-                let names = |version, id| editor.font_declarations(version, language).unwrap().into_iter()
-                    .find(|(candidate, _)| *candidate == id).unwrap().1;
-                assert_eq!(names(created, actual_fonts[language]), names(edited, fonts[language]));
-            }
+            assert_eq!(window.state.preview.borrow().current_page_setup().unwrap().2, paper);
             window.state.cycle_document_tab(window.hwnd, true);
             assert_eq!(window.state.preview.borrow().dirty_version(), Some(dirty));
             let restored = recovery.restore(&mut editor).unwrap();
@@ -1084,7 +1079,7 @@ fn new_document_defaults_leave_open_dirty_and_recovered_documents_unchanged() {
             drop(window);
             let fresh = open();
             assert_eq!(fresh.state.new_document_defaults().unwrap(), defaults);
-            assert!(fresh.state.create_document_tab(fresh.hwnd, Some(source)));
+            assert!(fresh.state.create_document_tab(fresh.hwnd, Some(source.clone())));
             assert_eq!(fresh.state.preview.borrow().current_page_setup().unwrap().2, original_paper);
             assert!(fresh.state.create_document_tab(fresh.hwnd, None));
             assert_eq!(fresh.state.preview.borrow().current_page_setup().unwrap().2, paper);
@@ -1097,16 +1092,93 @@ fn new_document_defaults_leave_open_dirty_and_recovered_documents_unchanged() {
             assert!(!fresh.state.create_document_tab(fresh.hwnd, None));
             assert_eq!(fresh.state.preview.borrow().page_with_version().unwrap().0, before);
             assert_eq!(std::fs::read(&settings).unwrap(), future);
-            std::fs::write(&settings, good_settings).unwrap();
+            std::fs::write(&settings, &good_settings).unwrap();
 
-            std::fs::create_dir_all(scratch.path().join("other-profile")).unwrap();
-            let separate = ProfileDirectory::from_local_app_data(
-                &scratch.path().join("other-profile"), ProfileArea::ViewPreferences,
-            ).unwrap();
+            let transfer = |menu, path: &std::path::Path, cancel| {
+                VIEW_BACKUP_REQUEST.set(Some((path.to_path_buf(), cancel)));
+                command(fresh.hwnd, menu);
+                assert!(VIEW_BACKUP_REQUEST.take().is_none(), "{ext}: native defaults backup picker must open");
+            };
+            let backup = scratch.path().join(format!("defaults-{ext}.json"));
+            if ext == "hwp" {
+                transfer(MenuCommand::ExportNewDocumentDefaults, &backup, true);
+                assert!(!backup.exists());
+                let existing = scratch.path().join("existing.json");
+                std::fs::write(&existing, b"existing file").unwrap();
+                transfer(MenuCommand::ExportNewDocumentDefaults, &existing, false);
+                assert_eq!(std::fs::read(existing).unwrap(), b"existing file");
+            }
+            transfer(MenuCommand::ExportNewDocumentDefaults, &backup, false);
+            let backup_bytes = std::fs::read(&backup).unwrap();
+            let raw: serde_json::Value = serde_json::from_slice(&backup_bytes).unwrap();
+            assert_eq!(raw, serde_json::json!({
+                "format": "jueony-new-document-defaults", "version": 1, "paper": paper, "font_names": font_names,
+            }));
+
+            let separate_root = scratch.path().join(format!("other-profile-{ext}"));
+            std::fs::create_dir(&separate_root).unwrap();
+            let separate = ProfileDirectory::from_local_app_data(&separate_root, ProfileArea::ViewPreferences).unwrap();
+            let separate_directory = separate.ensure().unwrap();
+            let separate_store = ViewPreferencesStore::open(&separate_directory).unwrap();
+            let startup = ViewPreferences::ActualSize;
+            separate_store.save(&separate_store.load().unwrap(), startup).unwrap();
             fresh.state.load_view_profile(separate);
             assert_eq!(fresh.state.new_document_defaults().unwrap(), NewDocumentDefaults::default());
             assert!(fresh.state.create_document_tab(fresh.hwnd, None));
             assert_eq!(fresh.state.preview.borrow().current_page_setup().unwrap().2, original_paper);
+            let before_tab = fresh.state.active_document_tab();
+            let before_revision = fresh.state.preview.borrow().page_with_version().unwrap().0;
+            let separate_defaults = separate_directory.join("new-document-defaults.json");
+            if ext == "hwp" {
+                transfer(MenuCommand::ImportNewDocumentDefaults, &backup, true);
+                assert!(!separate_defaults.exists());
+                let mut invalid = raw.clone();
+                invalid["version"] = serde_json::json!(9);
+                let invalid_path = scratch.path().join("invalid-defaults.json");
+                std::fs::write(&invalid_path, serde_json::to_vec(&invalid).unwrap()).unwrap();
+                transfer(MenuCommand::ImportNewDocumentDefaults, &invalid_path, false);
+                assert_eq!(fresh.state.preview.borrow().notice(), Some("이 버전의 새 문서 기본값 백업을 열 수 없습니다."));
+                assert!(!separate_defaults.exists());
+                let mut invalid = raw;
+                invalid["font_names"][0] = serde_json::json!("선언되지 않은 테스트 글꼴");
+                std::fs::write(&invalid_path, serde_json::to_vec(&invalid).unwrap()).unwrap();
+                transfer(MenuCommand::ImportNewDocumentDefaults, &invalid_path, false);
+                assert!(!separate_defaults.exists());
+                let locked_source = backup.clone();
+                let peer_directory = separate_directory.clone();
+                AFTER_VIEW_BACKUP_APPROVAL.replace(Some(Box::new(move || {
+                    assert_eq!(std::fs::write(locked_source, b"overwrite").unwrap_err().raw_os_error(), Some(32));
+                    ViewPreferencesStore::open(&peer_directory).unwrap().save_new_document_defaults(font_only).unwrap();
+                })));
+                transfer(MenuCommand::ImportNewDocumentDefaults, &backup, false);
+                assert!(AFTER_VIEW_BACKUP_APPROVAL.with_borrow(Option::is_none));
+                assert_eq!(separate_store.load_new_document_defaults().unwrap(), font_only);
+                assert!(fresh.state.preview.borrow().notice().unwrap_or_default().contains("다시 확인"));
+            }
+            transfer(MenuCommand::ImportNewDocumentDefaults, &backup, false);
+            assert!(AFTER_VIEW_BACKUP_APPROVAL.with_borrow(Option::is_none));
+            assert_eq!(separate_store.load_new_document_defaults().unwrap(), defaults);
+            assert_eq!(separate_store.load().unwrap().value(), Some(startup));
+            assert_eq!(fresh.state.startup_view.get().preference(), startup);
+            assert_eq!(fresh.state.active_document_tab(), before_tab);
+            assert_eq!(fresh.state.preview.borrow().page_with_version().unwrap().0, before_revision);
+            assert_eq!(fresh.state.preview.borrow().current_page_setup().unwrap().2, original_paper);
+            assert_eq!(std::fs::read(&settings).unwrap(), good_settings);
+            assert_eq!(std::fs::read(&backup).unwrap(), backup_bytes);
+            assert_eq!(std::fs::read(&source).unwrap(), bytes);
+
+            assert!(fresh.state.create_document_tab(fresh.hwnd, None));
+            unsafe { SendMessageW(fresh.hwnd, WM_CHAR, Some(WPARAM('새' as usize)), Some(LPARAM(1))) };
+            let target = scratch.path().join(format!("new.{ext}"));
+            fresh.state.preview.borrow_mut().save_new_file(target.clone()).unwrap();
+            let created = editor.open_file(target).unwrap();
+            assert_eq!(editor.section_page_setup(created, 0).unwrap(), paper);
+            // HWPX can remap resource IDs, so compare the resolved font names.
+            for (language, id) in editor.body_font_ids_at(created, at).unwrap().into_iter().enumerate() {
+                let actual = editor.font_declarations(created, language).unwrap().into_iter()
+                    .find(|(candidate, _)| *candidate == id).unwrap().1;
+                assert_eq!(actual, font_names[language]);
+            }
         }
     });
 }

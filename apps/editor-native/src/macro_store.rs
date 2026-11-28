@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 
+use crate::business_form::{BusinessFormTemplate, LocalBusinessFormBinding};
 use crate::macro_recipe::{BodyReplacementRecipe, MacroRecipeError};
 use crate::macro_replay::DocumentMacro;
 use crate::workspaces::{CheckedDirectory, LinkedFileIdentity, LinkedFolderError, WorkspaceId};
@@ -20,7 +21,8 @@ pub mod manual_exchange;
 mod diagnostic;
 
 const SCHEMA: u32 = 1;
-const LATEST_RECORDING_SCHEMA: u32 = 35;
+const LOCAL_TEMPLATE_SCHEMA: u32 = 2;
+const LATEST_RECORDING_SCHEMA: u32 = 36;
 const MAX_NAME_BYTES: usize = 512;
 const MAX_DEFINITIONS: usize = 128;
 const MAX_SNAPSHOT_BYTES: usize = 4 * 1024 * 1024;
@@ -42,6 +44,7 @@ pub enum MacroStoreError {
     NameInUse,
     WrongWorkspace,
     ChangedDefinition,
+    ChangedTemplate,
     RecordingNameReserved,
     ChangedRecording,
     UnsupportedSchema(u32),
@@ -65,6 +68,7 @@ impl fmt::Display for MacroStoreError {
             RecordingNameReserved => "원래 이름이나 새 이름에 저장된 업무 기록이 있습니다. 기록을 보존하기 위해 이름을 변경할 수 없습니다.",
             ChangedRecording => "승인한 업무 기록이 바뀌었습니다. 목록을 다시 확인하세요.",
             ChangedDefinition => "선택한 정의가 바뀌었습니다. 목록을 다시 확인하세요.",
+            ChangedTemplate => "연결할 양식 파일이 변경되었습니다. 파일을 다시 선택하세요.",
             UnsupportedSchema(_) => "이 버전의 반복 치환 정의를 열 수 없습니다.",
             CorruptSnapshot => "저장된 반복 치환 정의를 확인할 수 없습니다.",
             TooLarge => "반복 치환 정의의 개수 또는 저장 크기 제한을 초과했습니다.",
@@ -152,6 +156,10 @@ impl MacroDefinition {
     pub fn replacement_template(&self) -> &str {
         &self.entry.replacement_template
     }
+
+    pub fn local_template(&self) -> Option<&LocalBusinessFormBinding> {
+        self.entry.local_template.as_ref()
+    }
 }
 
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
@@ -160,6 +168,22 @@ struct Entry {
     name: String,
     needle_template: String,
     replacement_template: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    local_template: Option<LocalBusinessFormBinding>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyEntry {
+    name: String,
+    needle_template: String,
+    replacement_template: String,
+}
+
+impl From<LegacyEntry> for Entry {
+    fn from(entry: LegacyEntry) -> Self {
+        Self { name: entry.name, needle_template: entry.needle_template, replacement_template: entry.replacement_template, local_template: None }
+    }
 }
 
 #[derive(Deserialize)]
@@ -224,7 +248,7 @@ impl MacroStore {
             return Err(MacroStoreError::InvalidEntry);
         }
         let bytes = snapshot_bytes(source)?.ok_or(MacroStoreError::InvalidEntry)?;
-        let entries = decode_snapshot(Some(&bytes), workspace)?;
+        let entries = decode_definitions(Some(&bytes), workspace, false)?;
         // Serde also accepts positional arrays for structs. The public export
         // accepts only named definition fields, like the workspace export.
         let document: serde_json::Value = serde_json::from_slice(&bytes)
@@ -303,9 +327,34 @@ impl MacroStore {
                 return Err(MacroStoreError::TooLarge);
             }
             let entry = Entry { name: name.into(), needle_template: needle_template.into(),
-                replacement_template: replacement_template.into() };
+                replacement_template: replacement_template.into(), local_template: None };
             definitions.insert(insertion, entry.clone());
             Ok((entry, true))
+        })?;
+        Ok(MacroDefinition { workspace, entry, snapshot: snapshot.ok_or(MacroStoreError::ChangedSnapshot)? })
+    }
+
+    /// Update the selected local binding in the same transaction as its definition.
+    pub fn set_local_template(
+        &self, workspace: WorkspaceId, selected: &MacroDefinition,
+        reviewed: Option<(&BusinessFormTemplate, &LocalBusinessFormBinding)>,
+    ) -> Result<MacroDefinition, MacroStoreError> {
+        if selected.workspace() != workspace {
+            return Err(MacroStoreError::WrongWorkspace);
+        }
+        let _source = reviewed.map(|(form, binding)| form.hold_local_binding(binding)).transpose()
+            .map_err(|_| MacroStoreError::ChangedTemplate)?;
+        let binding = reviewed.map(|(_, binding)| binding.clone());
+        let (entry, snapshot) = self.update(workspace, |definitions, snapshot| {
+            let index = definitions.binary_search_by(|entry| entry.name.as_str().cmp(selected.name()))
+                .map_err(|_| MacroStoreError::ChangedDefinition)?;
+            let entry = &mut definitions[index];
+            if *entry != selected.entry || snapshot != Some(selected.snapshot) {
+                return Err(MacroStoreError::ChangedDefinition);
+            }
+            let changed = entry.local_template != binding;
+            entry.local_template = binding;
+            Ok((entry.clone(), changed))
         })?;
         Ok(MacroDefinition { workspace, entry, snapshot: snapshot.ok_or(MacroStoreError::ChangedSnapshot)? })
     }
@@ -512,7 +561,12 @@ impl MacroStore {
         let mut definitions = decode_snapshot(bytes, workspace)?;
         let (result, changed) = edit(&mut definitions, snapshot)?;
         let snapshot = if changed {
-            Some(self.publish_with(&path, bytes, workspace, SCHEMA, &definitions, decode_snapshot, |file, bytes| {
+            let schema = if definitions.iter().any(|entry| entry.local_template.is_some()) {
+                LOCAL_TEMPLATE_SCHEMA
+            } else {
+                SCHEMA
+            };
+            Some(self.publish_with(&path, bytes, workspace, schema, &definitions, decode_snapshot, |file, bytes| {
                 if read_stamped_snapshot(&path)?.map(|(stamp, _)| stamp) != snapshot {
                     return Err(MacroStoreError::ChangedSnapshot);
                 }
@@ -577,16 +631,25 @@ fn valid_name(name: &str) -> bool {
 }
 
 fn decode_snapshot(bytes: Option<&[u8]>, workspace: WorkspaceId) -> Result<Vec<Entry>, MacroStoreError> {
+    decode_definitions(bytes, workspace, true)
+}
+
+fn decode_definitions(bytes: Option<&[u8]>, workspace: WorkspaceId, allow_local_templates: bool) -> Result<Vec<Entry>, MacroStoreError> {
     let Some(bytes) = bytes else { return Ok(Vec::new()) };
     let header: SnapshotHeader = serde_json::from_slice(bytes).map_err(|_| MacroStoreError::CorruptSnapshot)?;
-    if header.schema != SCHEMA {
-        return Err(MacroStoreError::UnsupportedSchema(header.schema));
-    }
-    let saved: Snapshot<Vec<Entry>> = serde_json::from_slice(bytes).map_err(|_| MacroStoreError::CorruptSnapshot)?;
+    let saved: Snapshot<Vec<Entry>> = match header.schema {
+        SCHEMA => {
+            let legacy: Snapshot<Vec<LegacyEntry>> = serde_json::from_slice(bytes).map_err(|_| MacroStoreError::CorruptSnapshot)?;
+            Snapshot { schema: legacy.schema, workspace: legacy.workspace, definitions: legacy.definitions.into_iter().map(Entry::from).collect() }
+        }
+        LOCAL_TEMPLATE_SCHEMA if allow_local_templates => serde_json::from_slice(bytes).map_err(|_| MacroStoreError::CorruptSnapshot)?,
+        _ => return Err(MacroStoreError::UnsupportedSchema(header.schema)),
+    };
     if saved.workspace != workspace || saved.definitions.len() > MAX_DEFINITIONS
         || saved.definitions.windows(2).any(|pair| pair[0].name >= pair[1].name)
         || saved.definitions.iter().any(|entry| {
             !valid_name(&entry.name) || BodyReplacementRecipe::new(&entry.needle_template, &entry.replacement_template).is_err()
+                || entry.local_template.as_ref().is_some_and(|template| !template.valid())
         })
     {
         return Err(MacroStoreError::CorruptSnapshot);

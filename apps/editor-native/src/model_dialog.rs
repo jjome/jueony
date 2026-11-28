@@ -414,6 +414,17 @@ pub(crate) fn confirm_form_copy(owner: HWND, before: &str, after: &str) -> Resul
     confirm_text_change(owner, "업무 양식 사본 확인", before, after, &MACRO_EDIT_CONTROLS)
 }
 
+pub(crate) fn confirm_local_template_binding(
+    owner: HWND, definition: &str, before: Option<&std::path::Path>, after: Option<&std::path::Path>,
+) -> Result<bool, ModelDialogError> {
+    let describe = |path: Option<&std::path::Path>| {
+        path.map_or_else(|| "연결된 양식 없음".into(), |path| display_single_line(&path.to_string_lossy()))
+    };
+    let before = format!("업무 정의: {}\r\n{}", display_single_line(definition), describe(before));
+    let after = describe(after);
+    confirm_text_change(owner, "등록 양식 연결 확인", &before, &after, &POSITION_AND_ROW_BREAK_CONTROLS)
+}
+
 pub(crate) fn confirm_template_copy(
     owner: HWND, definition: &str, source: &std::path::Path, before: &str, after: &str,
 ) -> Result<bool, ModelDialogError> {
@@ -592,6 +603,10 @@ pub(crate) fn confirm_simple_row_macro(owner: HWND, before: &str, after: &str) -
 
 pub(crate) fn confirm_cell_bold_macro(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
     confirm_text_change(owner, "셀 굵기 기록 확인", before, after, &MACRO_EDIT_CONTROLS)
+}
+
+pub(crate) fn confirm_cell_vertical_alignment_macro(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
+    confirm_text_change(owner, "셀 세로 정렬 기록 확인", before, after, &MACRO_EDIT_CONTROLS)
 }
 
 pub(crate) fn confirm_heading_repeat_macro(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {

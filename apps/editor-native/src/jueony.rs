@@ -1996,6 +1996,13 @@ impl Jueony {
         self.host.set_cell_vertical_alignment(version, cell, alignment)
     }
 
+    pub(crate) fn set_cell_vertical_alignment_with_recording<P>(
+        &mut self, version: DocumentVersion, cell: CellParagraph,
+        alignment: crate::CellVerticalAlignment, publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.host.set_cell_vertical_alignment_with_recording(version, cell, alignment, publish)
+    }
+
     pub fn cell_alignment(&self, version: DocumentVersion, cell: CellParagraph) -> Result<ParagraphAlignment, DocumentError> {
         self.host.cell_alignment(version, cell)
     }

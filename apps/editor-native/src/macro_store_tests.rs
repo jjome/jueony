@@ -156,7 +156,7 @@ fn invalid_inputs_do_not_create_files_and_definition_counts_are_bounded() {
     assert_eq!(fs::read_dir(&profile).unwrap().count(), 0);
 
     let definitions: Vec<_> = (0..MAX_DEFINITIONS).map(|index| Entry {
-        name: format!("{index:03}"), needle_template: "찾기".into(), replacement_template: String::new(),
+        name: format!("{index:03}"), needle_template: "찾기".into(), replacement_template: String::new(), local_template: None,
     }).collect();
     let full = serde_json::to_vec(&Snapshot { schema: SCHEMA, workspace, definitions }).unwrap();
     let path = store.workspace_path(workspace, "json").unwrap();

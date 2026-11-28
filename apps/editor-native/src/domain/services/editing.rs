@@ -1785,6 +1785,15 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn set_cell_vertical_alignment_with_recording<P>(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, cell: CellParagraph,
+        alignment: crate::CellVerticalAlignment, publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.publish_recorded_edit(document, version, |engine, document| {
+            engine.set_cell_vertical_alignment(document, cell, alignment)
+        }, publish)
+    }
+
     pub(crate) fn cell_alignment(
         &self, document: &EngineDocument<E>, cell: CellParagraph,
     ) -> Result<ParagraphAlignment, DocumentError> {

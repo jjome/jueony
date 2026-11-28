@@ -1623,6 +1623,14 @@ impl Host {
         self.editing.set_cell_vertical_alignment(document, version, cell, alignment)
     }
 
+    pub(crate) fn set_cell_vertical_alignment_with_recording<P>(
+        &mut self, version: DocumentVersion, cell: CellParagraph,
+        alignment: crate::CellVerticalAlignment, publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_cell_vertical_alignment_with_recording(document, version, cell, alignment, publish)
+    }
+
     pub(crate) fn cell_alignment(&self, version: DocumentVersion, cell: CellParagraph) -> Result<ParagraphAlignment, DocumentError> {
         self.editing.cell_alignment(self.current_document(version)?, cell)
     }

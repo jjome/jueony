@@ -88,6 +88,7 @@ pub enum DocumentError {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(rename_all = "snake_case"))]
 pub enum CellVerticalAlignment {
     Top,
     Center,

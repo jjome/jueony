@@ -923,6 +923,8 @@ pub struct ViewPreferencesStore {
 
 const BACKUP_KIND: &str = "jueony-startup-view";
 const NEW_DOCUMENT_DEFAULTS: &str = "new-document-defaults.json";
+const DEFAULTS_BACKUP_KIND: &str = "jueony-new-document-defaults";
+pub const NEW_DOCUMENT_DEFAULTS_BACKUP_LIMIT: u64 = 8 * 1024;
 
 const CHAT_PANE_VIEW: &str = "chat-pane-view-v1.txt";
 
@@ -1070,7 +1072,7 @@ fn decode_defaults(bytes: &[u8]) -> Result<NewDocumentDefaults, ViewPreferencesE
 }
 
 #[derive(Deserialize)]
-struct StartupViewBackupHeader {
+struct SettingsBackupHeader {
     format: String,
     version: u32,
 }
@@ -1081,6 +1083,29 @@ struct StartupViewBackup {
     format: String,
     version: u32,
     view: ViewPreferences,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct NewDocumentDefaultsBackup {
+    format: String,
+    version: u32,
+    #[serde(deserialize_with = "Option::deserialize")]
+    paper: Option<crate::SectionPageSetup>,
+    // The array uses the blank template's seven language slots in their native order.
+    #[serde(deserialize_with = "Option::deserialize")]
+    font_names: Option<[String; 7]>,
+}
+
+fn unique_defaults_font(fonts: &[(u16, String)], name: &str) -> Result<u16, ViewPreferencesError> {
+    if name.trim().is_empty() || name.len() > 512 || name.chars().any(char::is_control) {
+        return Err(ViewPreferencesError::InvalidEntry);
+    }
+    let mut matches = fonts.iter().filter(|(_, candidate)| candidate.as_str() == name);
+    match (matches.next(), matches.next()) {
+        (Some((id, _)), None) => Ok(*id),
+        _ => Err(ViewPreferencesError::InvalidEntry),
+    }
 }
 
 impl ViewPreferencesStore {
@@ -1135,6 +1160,49 @@ impl ViewPreferencesStore {
         }.map_err(|error| error.error)?;
         Ok(())
     }
+    /// Exports paper and named language defaults from the current blank template.
+    pub fn export_new_document_defaults(&self) -> Result<Vec<u8>, ViewPreferencesError> {
+        let NewDocumentDefaults { paper, font_ids } = self.load_new_document_defaults()?;
+        let blank = rhwp_wrap::new_document_with_defaults(paper.map(crate::adapters::engine_page_setup), font_ids)
+            .map_err(|_| ViewPreferencesError::InvalidEntry)?;
+        let font_names = font_ids.map(|ids| {
+            let mut names: [String; 7] = std::array::from_fn(|_| String::new());
+            for (language, (id, name)) in ids.into_iter().zip(&mut names).enumerate() {
+                let fonts = blank.font_declarations(language).map_err(|_| ViewPreferencesError::InvalidEntry)?;
+                let (_, candidate) = fonts.iter().find(|(candidate, _)| *candidate == id)
+                    .ok_or(ViewPreferencesError::InvalidEntry)?;
+                unique_defaults_font(&fonts, candidate)?;
+                name.clone_from(candidate);
+            }
+            Ok::<_, ViewPreferencesError>(names)
+        }).transpose()?;
+        let backup = NewDocumentDefaultsBackup { format: DEFAULTS_BACKUP_KIND.into(), version: 1, paper, font_names };
+        let bytes = serde_json::to_vec(&backup).map_err(|_| ViewPreferencesError::CorruptSnapshot)?;
+        if bytes.len() as u64 > NEW_DOCUMENT_DEFAULTS_BACKUP_LIMIT {
+            return Err(ViewPreferencesError::TooLarge);
+        }
+        Ok(bytes)
+    }
+
+    /// Resolves named fonts in this version's blank template and publishes the new defaults together.
+    pub fn import_new_document_defaults(
+        &self, expected: &NewDocumentDefaultsSetting, bytes: &[u8],
+    ) -> Result<(), ViewPreferencesError> {
+        check_settings_backup(bytes, NEW_DOCUMENT_DEFAULTS_BACKUP_LIMIT, DEFAULTS_BACKUP_KIND)?;
+        let backup: NewDocumentDefaultsBackup = serde_json::from_slice(bytes)
+            .map_err(|_| ViewPreferencesError::CorruptSnapshot)?;
+        let font_ids = backup.font_names.map(|names| {
+            let blank = rhwp_wrap::new_document(rhwp_wrap::NewDocument::default()).map_err(|_| ViewPreferencesError::InvalidEntry)?;
+            let mut ids = [0; 7];
+            for (language, (name, id)) in names.into_iter().zip(&mut ids).enumerate() {
+                let fonts = blank.font_declarations(language).map_err(|_| ViewPreferencesError::InvalidEntry)?;
+                *id = unique_defaults_font(&fonts, &name)?;
+            }
+            Ok::<_, ViewPreferencesError>(ids)
+        }).transpose()?;
+        self.save_new_document_defaults_if_current(expected, NewDocumentDefaults { paper: backup.paper, font_ids })
+    }
+
     /// Exports the effective startup view without creating or modifying profile files.
     pub fn export_startup_view(&self) -> Result<Vec<u8>, ViewPreferencesError> {
         if self.document {
@@ -1152,20 +1220,7 @@ impl ViewPreferencesStore {
         if self.document {
             return Err(ViewPreferencesError::InvalidEntry);
         }
-        if bytes.len() as u64 > MAX_BYTES {
-            return Err(ViewPreferencesError::TooLarge);
-        }
-        if bytes.iter().copied().find(|byte| !byte.is_ascii_whitespace()) != Some(b'{') {
-            return Err(ViewPreferencesError::CorruptSnapshot);
-        }
-        let header: StartupViewBackupHeader = serde_json::from_slice(bytes)
-            .map_err(|_| ViewPreferencesError::CorruptSnapshot)?;
-        if header.format != BACKUP_KIND {
-            return Err(ViewPreferencesError::CorruptSnapshot);
-        }
-        if header.version != 1 {
-            return Err(ViewPreferencesError::UnsupportedSchema(header.version));
-        }
+        check_settings_backup(bytes, MAX_BYTES, BACKUP_KIND)?;
         let backup: StartupViewBackup = serde_json::from_slice(bytes)
             .map_err(|_| ViewPreferencesError::CorruptSnapshot)?;
         self.save(expected, backup.view)
@@ -1558,6 +1613,23 @@ impl ViewPreferencesStore {
     fn max_bytes(&self) -> u64 {
         if self.document { MAX_CELL_DOCUMENT_BYTES } else { MAX_BYTES }
     }
+}
+
+fn check_settings_backup(bytes: &[u8], max_bytes: u64, kind: &str) -> Result<(), ViewPreferencesError> {
+    if bytes.len() as u64 > max_bytes {
+        return Err(ViewPreferencesError::TooLarge);
+    }
+    if bytes.iter().copied().find(|byte| !byte.is_ascii_whitespace()) != Some(b'{') {
+        return Err(ViewPreferencesError::CorruptSnapshot);
+    }
+    let header: SettingsBackupHeader = serde_json::from_slice(bytes).map_err(|_| ViewPreferencesError::CorruptSnapshot)?;
+    if header.format != kind {
+        return Err(ViewPreferencesError::CorruptSnapshot);
+    }
+    if header.version != 1 {
+        return Err(ViewPreferencesError::UnsupportedSchema(header.version));
+    }
+    Ok(())
 }
 
 fn checked_directory(path: &Path) -> Result<CheckedDirectory, ViewPreferencesError> {

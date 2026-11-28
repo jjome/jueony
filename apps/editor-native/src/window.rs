@@ -691,6 +691,7 @@ fn independent_section_selection_menu(command: MenuCommand) -> bool {
         | ExportPdf | ExportReviewBundle | OpenReviewBundle | ArchiveReviewBundle | Print | PrintOrdered | PrintTwoUp | PrintFourUp | PrintPreview
         | Find | PreviousPage | NextPage | FitPage | FitWidth | ActualSize | SetZoomPercent
         | SaveStartupView | ExportStartupView | ImportStartupView | DocumentFocusView | AutoRecoverySettings | NewDocumentPaperDefaults
+        | ExportNewDocumentDefaults | ImportNewDocumentDefaults
         | Workspaces | WorkspaceChat | WorkspaceNavigationPane | WorkspaceChatPane
         | FindBodyBookmark | PreviousBodyBookmark | NextBodyBookmark | BackBodyBookmark | ForwardBodyBookmark
         | FindBodyMemo | PreviousBodyMemo | NextBodyMemo | PreviousFootnote | NextFootnote
@@ -1128,6 +1129,8 @@ impl WindowState {
             MenuCommand::ImportPdfOcrCopy => self.run_file_command(hwnd, FileCommand::ImportPdfOcrCopy),
             MenuCommand::PageSetup => self.run_file_command(hwnd, FileCommand::PageSetup),
             MenuCommand::NewDocumentPaperDefaults => self.change_new_document_paper_defaults(hwnd),
+            MenuCommand::ExportNewDocumentDefaults => self.transfer_new_document_defaults(hwnd, true),
+            MenuCommand::ImportNewDocumentDefaults => self.transfer_new_document_defaults(hwnd, false),
             MenuCommand::SectionPngBackground => self.run_file_command(hwnd, FileCommand::SectionPngBackground),
             MenuCommand::SectionRangePageSetup => self.run_file_command(hwnd, FileCommand::SectionRangePageSetup),
             MenuCommand::AllSectionsPageSetup => self.run_file_command(hwnd, FileCommand::AllSectionsPageSetup),
@@ -7489,6 +7492,64 @@ impl WindowState {
                     self.refresh_file_view(hwnd);
                     Ok(Some("승인한 셀 정렬을 적용했습니다."))
                 }
+                MacroLibraryAction::CellVerticalAlignmentRecording(index) => {
+                    use jueony_editor_native::CellVerticalAlignment;
+                    let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
+                    let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
+                    let saved = store.load_recording(workspace, definition.name())?;
+                    if !self.active_document_allows_cell_edit() {
+                        return Ok(Some("현재 문서의 편집 잠금을 확인하세요."));
+                    }
+                    let epoch = self.manual_model_tab_epoch.get();
+                    let (version, cell) = self.preview.borrow().current_table_row_break_macro()
+                        .map_err(|_| "편집할 표의 셀 첫 문단에 커서를 두세요.")?;
+                    let alignment = if saved.is_none() {
+                        let Some(value) = crate::story_dialog::edit_single_line(
+                            hwnd, "셀 세로 정렬 선택", "위, 가운데, 아래 중 하나", "가운데",
+                        )? else { return Ok(None) };
+                        Some(match value.trim() {
+                            "위" => CellVerticalAlignment::Top,
+                            "가운데" => CellVerticalAlignment::Center,
+                            "아래" => CellVerticalAlignment::Bottom,
+                            _ => return Ok(Some("셀 세로 정렬은 위, 가운데, 아래 중 하나를 입력하세요.")),
+                        })
+                    } else {
+                        None
+                    };
+                    let proposal = self.preview.borrow().preview_cell_vertical_alignment_macro(version, cell, saved.as_ref(), alignment)
+                        .map_err(|_| "기록과 같은 2×2 표의 셀 및 변경 전 세로 정렬을 확인하세요.")?;
+                    let (before, after) = proposal.review();
+                    let label = crate::comparison_text::vertical_alignment_label;
+                    let location = format!("구역 {} · 문단 {} · 표 {} · 셀 {}행 {}열", cell.table.anchor.section + 1,
+                        cell.table.anchor.index + 1, cell.table.control + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1);
+                    let before = format!("{location}\n셀 세로 정렬 {}", label(before));
+                    let mut after = format!("{location}\n셀 세로 정렬 {}", label(after));
+                    if saved.is_none() {
+                        after.push_str(&format!("\n\n업무 기록 저장 이름: {}", definition.name()));
+                    }
+                    if !crate::model_dialog::confirm_cell_vertical_alignment_macro(hwnd, &before, &after)? {
+                        return Ok(None);
+                    }
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    if self.manual_model_tab_epoch.get() != epoch || !self.active_document_allows_cell_edit()
+                        || !store.list(workspace)?.contains(definition) || store.load_recording(workspace, definition.name())? != saved
+                        || !self.tsf.try_borrow().is_ok_and(|slot| slot.as_ref().is_none_or(|session|
+                            !session.lock_is_active() && session.document_change_ready()))
+                    {
+                        return Ok(Some("셀이나 기록이 바뀌었거나 입력 반영이 끝나지 않았습니다."));
+                    }
+                    let publish = saved.is_none().then_some(|recipe: &jueony_editor_native::macro_replay::DocumentMacro| {
+                        store.insert_recording_for_reviewed_definition(definition, recipe)
+                    });
+                    let result = self.preview.borrow_mut().apply_cell_vertical_alignment_macro(version, cell, proposal, publish)
+                        .map_err(|_| "선택한 셀이 변경됐거나 세로 정렬을 적용할 수 없습니다.")?;
+                    if result.is_err() {
+                        return Ok(Some("업무 기록을 저장하지 못해 세로 정렬 변경을 취소했습니다."));
+                    }
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                    Ok(Some(if saved.is_none() { "셀 세로 정렬을 바꾸고 업무에 기록했습니다." } else { "셀 세로 정렬 기록을 실행했습니다." }))
+                }
                 MacroLibraryAction::CellBoldRecording(index) => {
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
                     let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
@@ -8070,9 +8131,10 @@ impl WindowState {
                     Ok(Some("기본 초안을 저장했습니다."))
                 }
                 MacroLibraryAction::CopyForm(index) | MacroLibraryAction::CopyFormFromFile(index)
-                | MacroLibraryAction::CopyFormStory(index) => {
+                | MacroLibraryAction::CopyFormStory(index) | MacroLibraryAction::RegisteredForm(index) => {
                     use jueony_editor_native::{business_form::BusinessFormTemplate, macro_replay::{DocumentMacro, VariableType}};
-                    let from_file = matches!(action, MacroLibraryAction::CopyFormFromFile(_));
+                    let registered = matches!(action, MacroLibraryAction::RegisteredForm(_));
+                    let from_file = matches!(action, MacroLibraryAction::CopyFormFromFile(_)) || registered;
                     let story_page = if matches!(action, MacroLibraryAction::CopyFormStory(_)) {
                         Some(self.preview.borrow().page().ok_or("양식에서 사용할 쪽을 먼저 여세요.")?.index)
                     } else {
@@ -8094,20 +8156,63 @@ impl WindowState {
                         Ok(())
                     };
                     check_context(&mut workspaces)?;
-                    let (source_path, active_source) = if from_file {
+                    if registered {
+                        let current = definition.local_template();
+                        let operation = if current.is_some() {
+                            let Some(operation) = crate::story_dialog::edit_single_line(
+                                hwnd, "등록 양식 관리", "사본, 변경, 해제 중 하나", "사본",
+                            )? else { return Ok(None) };
+                            operation
+                        } else {
+                            String::from("변경")
+                        };
+                        match operation.trim() {
+                            "변경" => {
+                                let Some(path) = file_dialog::open_document(hwnd).map_err(|error| error.to_string())?
+                                    else { return Ok(None) };
+                                let form = BusinessFormTemplate::open(path).map_err(file_error_message)?;
+                                let binding = form.local_binding().map_err(file_error_message)?;
+                                if !crate::model_dialog::confirm_local_template_binding(
+                                    hwnd, definition.name(), current.map(|value| value.path()), Some(binding.path()),
+                                )? { return Ok(None); }
+                                check_context(&mut workspaces)?;
+                                let _workspace = workspaces.guard_workspace_activation(workspace.get(), revision)?;
+                                store.set_local_template(workspace, definition, Some((&form, &binding)))?;
+                                return Ok(Some("업무 정의에 양식을 연결했습니다."));
+                            }
+                            "해제" => {
+                                if !crate::model_dialog::confirm_local_template_binding(
+                                    hwnd, definition.name(), current.map(|value| value.path()), None,
+                                )? { return Ok(None); }
+                                check_context(&mut workspaces)?;
+                                let _workspace = workspaces.guard_workspace_activation(workspace.get(), revision)?;
+                                store.set_local_template(workspace, definition, None)?;
+                                return Ok(Some("업무 정의의 양식 연결을 해제했습니다."));
+                            }
+                            "사본" => {}
+                            _ => return Ok(Some("사본, 변경, 해제 중 하나를 입력하세요.")),
+                        }
+                    }
+                    let (source_path, active_source, template) = if registered {
+                        let binding = definition.local_template().ok_or("업무 정의에 사용할 양식을 먼저 등록하세요.")?;
+                        let template = BusinessFormTemplate::open_registered(binding)
+                            .map_err(|_| "등록한 양식 파일이 변경되었습니다. 등록 양식에서 다시 연결하세요.")?;
+                        (binding.path().to_owned(), None, template)
+                    } else if from_file {
                         let Some(source) = file_dialog::open_document(hwnd).map_err(|error| error.to_string())?
                             else { return Ok(None) };
                         check_context(&mut workspaces)?;
-                        (source, None)
+                        let template = BusinessFormTemplate::open(source.clone()).map_err(file_error_message)?;
+                        (source, None, template)
                     } else {
                         let preview = self.preview.borrow();
                         if preview.file_path().is_none() || preview.has_unsaved_changes() {
                             return Ok(Some("양식 원본을 먼저 파일로 저장하세요."));
                         }
                         let (source, fingerprint) = preview.view_source().map_err(file_error_message)?;
-                        (source, Some((fingerprint, preview.preferred_format())))
+                        let template = BusinessFormTemplate::open(source.clone()).map_err(file_error_message)?;
+                        (source, Some((fingerprint, preview.preferred_format())), template)
                     };
-                    let template = BusinessFormTemplate::open(source_path.clone()).map_err(file_error_message)?;
                     let format = template.format();
                     let story_kind = if story_page.is_some() {
                         let Some(kind) = crate::story_dialog::edit_single_line(
@@ -8381,6 +8486,50 @@ impl WindowState {
         self.set_notice(hwnd, "이후 새 문서에 적용할 용지 기본값을 저장했습니다.");
     }
 
+    fn transfer_new_document_defaults(&self, hwnd: HWND, export: bool) {
+        use jueony_editor_native::view_preferences::ViewPreferencesError;
+
+        if self.file_prompt.get() || self.tsf_is_composing() { return; }
+        self.file_prompt.set(true);
+        let run = || -> std::result::Result<Option<&'static str>, Box<dyn std::error::Error>> {
+            let profile = self.view_profile.borrow().clone().ok_or(ProfileError::InvalidDirectory)?;
+            let directory = profile.ensure()?;
+            let store = ViewPreferencesStore::open(&directory)?;
+            let check_profile = || {
+                let active = self.view_profile.borrow().as_ref().and_then(|profile| profile.existing().ok().flatten());
+                if active.as_ref() != Some(&directory) { return Err(ViewPreferencesError::Conflict); }
+                Ok(())
+            };
+            if export {
+                let bytes = store.export_new_document_defaults()?;
+                let Some(path) = file_dialog::new_document_defaults_backup_destination(hwnd)
+                    .map_err(|error| error.to_string())? else { return Ok(None) };
+                check_profile()?;
+                Self::publish_settings_backup(path, &bytes)?;
+                Ok(Some("새 문서 기본값을 백업했습니다."))
+            } else {
+                let expected = store.load_new_document_defaults_setting()?;
+                let Some(input) = file_dialog::new_document_defaults_backup_input(hwnd)? else { return Ok(None) };
+                check_profile()?;
+                store.import_new_document_defaults(&expected, input.bytes())?;
+                Ok(Some("이후 새 문서에 적용할 기본값을 가져왔습니다."))
+            }
+        };
+        let result = run();
+        self.file_prompt.set(false);
+        match result {
+            Ok(Some(message)) => self.set_notice(hwnd, message),
+            Ok(None) => {}
+            Err(error) => self.set_notice(hwnd, match error.downcast_ref::<ViewPreferencesError>() {
+                Some(ViewPreferencesError::UnsupportedSchema(_)) => "이 버전의 새 문서 기본값 백업을 열 수 없습니다.".into(),
+                Some(ViewPreferencesError::Conflict | ViewPreferencesError::Busy) => "새 문서 기본값을 다시 확인하세요. 설정이 변경되었거나 사용 중입니다.".into(),
+                Some(ViewPreferencesError::InvalidEntry) => "빈 문서 템플릿에서 용지나 글꼴 기본값을 확인할 수 없습니다.".into(),
+                Some(ViewPreferencesError::CorruptSnapshot | ViewPreferencesError::TooLarge) => "새 문서 기본값 백업을 읽을 수 없습니다.".into(),
+                _ => error.to_string(),
+            }),
+        }
+    }
+
     fn load_view_profile(&self, profile: ProfileDirectory) {
         let preference = profile.existing().ok().flatten()
             .and_then(|directory| ViewPreferencesStore::open(&directory).ok())
@@ -8413,8 +8562,6 @@ impl WindowState {
     }
 
     fn transfer_startup_view(&self, hwnd: HWND, export: bool) {
-        use std::io::Write;
-
         let run = || -> std::result::Result<Option<&'static str>, Box<dyn std::error::Error>> {
             let profile = self.view_profile.borrow().clone().ok_or(ProfileError::InvalidDirectory)?;
             let observed = profile.existing()?.map(|dir| {
@@ -8429,15 +8576,9 @@ impl WindowState {
             if export {
                 let Some(path) = file_dialog::startup_view_backup_destination(hwnd)
                     .map_err(|error| error.to_string())? else { return Ok(None) };
-                if !path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("json")) {
-                    return Err("확장자가 .json인 파일을 선택하세요.".into());
-                }
                 let bytes = observed.map(|(bytes, _)| bytes).unwrap_or_else(||
                     br#"{"format":"jueony-startup-view","version":1,"view":{"mode":"fit_page"}}"#.to_vec());
-                let mut staged = tempfile::NamedTempFile::new_in(path.parent().ok_or(ProfileError::InvalidDirectory)?)?;
-                staged.write_all(&bytes)?;
-                staged.as_file().sync_all()?;
-                staged.persist_noclobber(path).map_err(|error| error.error)?;
+                Self::publish_settings_backup(path, &bytes)?;
                 Ok(Some("시작 보기를 백업했습니다."))
             } else {
                 let Some(input) = file_dialog::startup_view_backup_input(hwnd)? else { return Ok(None) };
@@ -8462,6 +8603,20 @@ impl WindowState {
             Ok(None) => {}
             Err(error) => self.set_notice(hwnd, error.to_string()),
         }
+    }
+
+    fn publish_settings_backup(path: PathBuf, bytes: &[u8]) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        use std::io::Write;
+
+        if !path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("json")) {
+            return Err("확장자가 .json인 파일을 선택하세요.".into());
+        }
+        let parent = path.parent().ok_or(ProfileError::InvalidDirectory)?;
+        let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+        staged.write_all(bytes)?;
+        staged.as_file().sync_all()?;
+        staged.persist_noclobber(path).map_err(|error| error.error)?;
+        Ok(())
     }
 
     fn change_page_setup(&self, hwnd: HWND) {

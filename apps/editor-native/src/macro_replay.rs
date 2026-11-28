@@ -29,6 +29,10 @@ mod cell_center_recording;
 pub use cell_center_recording::CellAlignmentProposal;
 pub type CellCenterProposal = CellAlignmentProposal;
 use cell_center_recording::{CellCenterChange, CellSideAlignmentChange};
+#[path = "cell_vertical_alignment_recording.rs"]
+mod cell_vertical_alignment_recording;
+pub use cell_vertical_alignment_recording::CellVerticalAlignmentProposal;
+use cell_vertical_alignment_recording::CellVerticalAlignmentChange;
 #[path = "rectangle_resize_recording.rs"]
 mod rectangle_resize_recording;
 pub use rectangle_resize_recording::{ApprovedRectangleResize, RectangleResizeProposal};
@@ -79,6 +83,7 @@ pub enum ReplayError {
     ChangedCellText,
     ChangedCellBold,
     ChangedCellCenter,
+    ChangedCellVerticalAlignment,
     MissingCellGeometry,
     ChangedCellGeometry,
     ChangedTableRowBreak,
@@ -125,6 +130,7 @@ enum Command {
     SetCellBold(CellBoldChange),
     CenterTableCell(CellCenterChange),
     AlignTableCell(CellSideAlignmentChange),
+    SetCellVerticalAlignment(CellVerticalAlignmentChange),
     SetTableRowBreak(TableRowBreakChange),
     SetTableCellBreak(TableRowBreakChange),
     SetTableNoBreak(TableRowBreakChange),
@@ -1410,6 +1416,7 @@ impl DocumentMacro {
             Command::SetCellBold(_) => 19,
             Command::CenterTableCell(_) => 31,
             Command::AlignTableCell(_) => 32,
+            Command::SetCellVerticalAlignment(_) => 36,
             Command::SetParagraphStyle(_) => 11,
             Command::CenterParagraph(_) => 7,
             Command::AlignParagraph { .. } => 15,
@@ -1530,6 +1537,7 @@ impl DocumentMacro {
                 Command::SetCellBold(change) => self.commands.len() == 1 && self.variables.is_empty() && change.valid(),
                 Command::CenterTableCell(change) => self.commands.len() == 1 && self.variables.is_empty() && change.valid(),
                 Command::AlignTableCell(change) => self.commands.len() == 1 && self.variables.is_empty() && change.valid(),
+                Command::SetCellVerticalAlignment(change) => self.commands.len() == 1 && self.variables.is_empty() && change.valid(),
             })
     }
 
@@ -1619,6 +1627,7 @@ impl DocumentMacro {
                 Command::ReplaceCellParagraph(change) => change.apply(&mut editor, version)?,
                 Command::SetCellBold(_) => return Err(ReplayError::ChangedCellBold),
                 Command::CenterTableCell(_) | Command::AlignTableCell(_) => return Err(ReplayError::ChangedCellCenter),
+                Command::SetCellVerticalAlignment(_) => return Err(ReplayError::ChangedCellVerticalAlignment),
             };
         }
         Ok((editor, version))

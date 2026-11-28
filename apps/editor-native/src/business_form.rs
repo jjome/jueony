@@ -7,6 +7,12 @@ use crate::{
     Jueony, ReplaceHeaderFooterText, SaveReceipt,
 };
 
+#[cfg(windows)]
+#[path = "business_form_template_binding.rs"]
+mod template_binding;
+#[cfg(windows)]
+pub use template_binding::LocalBusinessFormBinding;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BasicDraft {
     OfficialLetter,

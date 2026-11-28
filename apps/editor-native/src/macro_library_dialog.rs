@@ -33,6 +33,7 @@ const RUN_SECTION: u16 = 621;
 const COPY_FORM: u16 = 622;
 const COPY_FORM_FROM_FILE: u16 = 680;
 const COPY_FORM_STORY: u16 = 682;
+const REGISTERED_FORM: u16 = 683;
 const DRAFT_LETTER: u16 = 625;
 const DRAFT_PLAN: u16 = 626;
 const DRAFT_RESULTS: u16 = 627;
@@ -69,6 +70,7 @@ const RECORD_TABLE_ROW_BREAK: u16 = 639;
 const RUN_TABLE_ROW_BREAK: u16 = 640;
 const RECORD_TABLE_CELL_BREAK: u16 = 678;
 const RECORD_TABLE_NO_BREAK: u16 = 679;
+const CELL_VERTICAL_ALIGNMENT_RECORDING: u16 = 681;
 const RECORD_PNG_RESIZE: u16 = 641;
 const RUN_PNG_RESIZE: u16 = 642;
 const RECORD_PARAGRAPH_STYLE: u16 = 643;
@@ -154,6 +156,7 @@ pub(crate) enum MacroLibraryAction {
     RunSimpleRow(usize),
     CellBoldRecording(usize),
     CellAlignmentRecording(usize, ParagraphAlignment),
+    CellVerticalAlignmentRecording(usize),
     RecordHeadingRepeat(usize),
     RunHeadingRepeat(usize),
     RecordSection(usize),
@@ -167,6 +170,7 @@ pub(crate) enum MacroLibraryAction {
     CopyForm(usize),
     CopyFormFromFile(usize),
     CopyFormStory(usize),
+    RegisteredForm(usize),
     RecordBody(usize),
     RecordBodyLine(usize),
     RunBody(usize),
@@ -301,7 +305,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         (IMPORT_MANUAL, 0) => close_with(window, state, MacroLibraryAction::ImportManual),
         (IMPORT_FINAL_TWO_LINE, 0) => close_with(window, state, MacroLibraryAction::ImportFinalTwoLine),
         (IMPORT_DEFINITION, 0) => close_with(window, state, MacroLibraryAction::ImportDefinition),
-        (RECORD_TABLE_CELL_BREAK | RECORD_TABLE_NO_BREAK | COPY_FORM_FROM_FILE | COPY_FORM_STORY, 0) =>
+        (RECORD_TABLE_CELL_BREAK | RECORD_TABLE_NO_BREAK | COPY_FORM_FROM_FILE | COPY_FORM_STORY | REGISTERED_FORM | CELL_VERTICAL_ALIGNMENT_RECORDING, 0) =>
             choose_displayed(window, state, id),
         (NESTED_BOTTOM_CAPTION_END | NESTED_CAPTION_END | RECORD_MASTER_LINE | RUN_MASTER_LINE | RUN_MASTER_LINE_INSTITUTION | RECORD_FIXED_COLUMNS | RUN_FIXED_COLUMNS | RECORD_SECTION_LINE_NUMBERS | RUN_SECTION_LINE_NUMBERS | RECORD_SECTION_TABS | RUN_SECTION_TABS | CELL_BOLD_RECORDING | CELL_CENTER_RECORDING | CELL_LEFT_RECORDING | CELL_RIGHT_RECORDING | RECORD_BODY_LINE | REQUEST_MANUAL_MODEL | REQUEST_MANUAL_MODEL_COLUMNS_REMAP | REQUEST_MANUAL_MODEL_SAVE | EXPORT_MANUAL | EXPORT_FINAL_TWO_LINE | RUN_FINAL_TWO_LINE | RUN | RUN_CELL | RECORD_SECTION | RUN_SECTION | COPY_FORM | RECORD_BODY | RUN_BODY | RECORD_BACKGROUND | RUN_BACKGROUND | SAVE_BLANK_TABLE | RUN_BLANK_TABLE | RUN_RECORDED_CELL | RECORD_CENTER | RUN_CENTER | RECORD_MASTER_POSITION | RUN_MASTER_POSITION | RECORD_TABLE_ROW_BREAK | RUN_TABLE_ROW_BREAK | RECORD_RECTANGLE_AXIS | RUN_RECTANGLE_AXIS | RECORD_PNG_RESIZE | RUN_PNG_RESIZE | RECORD_PARAGRAPH_STYLE | RUN_PARAGRAPH_STYLE | RECORD_HEADING_REPEAT | RUN_HEADING_REPEAT | RECORD_SIMPLE_ROW | RUN_SIMPLE_ROW | RECORD_LEFT_COLUMN | RECORD_SIMPLE_COLUMN | RUN_SIMPLE_COLUMN | RECORD_EMPTY_COLUMN_DELETE | RUN_EMPTY_COLUMN_DELETE | RECORD_EMPTY_ROW_DELETE | RUN_EMPTY_ROW_DELETE | RENAME | DELETE | DELETE_RECORDING, 0) => choose_displayed(window, state, id),
         _ => return 0,
@@ -390,7 +394,7 @@ fn refresh_selection(window: HWND, state: &Catalog<'_>) -> Result<(), MacroLibra
         let _ = unsafe { EnableWindow(button, definition.is_some()) };
     }
     let has_evidence = recording.is_some_and(|(_, recipe)| recipe.resolved_format.is_some());
-    for id in [RECORD_TABLE_CELL_BREAK, RECORD_TABLE_NO_BREAK, COPY_FORM_FROM_FILE, COPY_FORM_STORY] {
+    for id in [RECORD_TABLE_CELL_BREAK, RECORD_TABLE_NO_BREAK, COPY_FORM_FROM_FILE, COPY_FORM_STORY, REGISTERED_FORM, CELL_VERTICAL_ALIGNMENT_RECORDING] {
         let button = unsafe { GetDlgItem(Some(window), id.into())? };
         let _ = unsafe { EnableWindow(button, definition.is_some()) };
     }
@@ -478,6 +482,7 @@ fn choose_displayed(window: HWND, state: &Catalog<'_>, command: u16) -> Result<(
         CELL_CENTER_RECORDING => MacroLibraryAction::CellAlignmentRecording(index, ParagraphAlignment::Center),
         CELL_LEFT_RECORDING => MacroLibraryAction::CellAlignmentRecording(index, ParagraphAlignment::Left),
         CELL_RIGHT_RECORDING => MacroLibraryAction::CellAlignmentRecording(index, ParagraphAlignment::Right),
+        CELL_VERTICAL_ALIGNMENT_RECORDING => MacroLibraryAction::CellVerticalAlignmentRecording(index),
         RECORD_HEADING_REPEAT => MacroLibraryAction::RecordHeadingRepeat(index),
         RUN_HEADING_REPEAT => MacroLibraryAction::RunHeadingRepeat(index),
         RECORD_SECTION_LINE_NUMBERS => MacroLibraryAction::RecordSectionLineNumbers(index),
@@ -491,6 +496,7 @@ fn choose_displayed(window: HWND, state: &Catalog<'_>, command: u16) -> Result<(
         COPY_FORM => MacroLibraryAction::CopyForm(index),
         COPY_FORM_FROM_FILE => MacroLibraryAction::CopyFormFromFile(index),
         COPY_FORM_STORY => MacroLibraryAction::CopyFormStory(index),
+        REGISTERED_FORM => MacroLibraryAction::RegisteredForm(index),
         RECORD_BODY => MacroLibraryAction::RecordBody(index),
         RECORD_BODY_LINE => MacroLibraryAction::RecordBodyLine(index),
         RUN_BODY => MacroLibraryAction::RunBody(index),
@@ -602,8 +608,9 @@ fn native_template() -> Vec<u32> {
         (DRAFT_LETTER, BUTTON, [12, 302, 100, 18], TAB, "공문 기본 초안"),
         (DRAFT_PLAN, BUTTON, [118, 302, 100, 18], TAB, "계획 기본 초안"),
         (DRAFT_RESULTS, BUTTON, [224, 302, 146, 18], TAB, "결과 보고 기본 초안"),
-        (COPY_FORM, BUTTON, [224, 256, 69, 18], TAB, "열린 양식 사본"),
-        (COPY_FORM_FROM_FILE, BUTTON, [296, 256, 74, 18], TAB, "파일에서 양식 사본"),
+        (COPY_FORM, BUTTON, [224, 256, 54, 18], TAB, "열린 양식 사본"),
+        (COPY_FORM_FROM_FILE, BUTTON, [281, 256, 42, 18], TAB, "파일 사본"),
+        (REGISTERED_FORM, BUTTON, [326, 256, 44, 18], TAB, "등록 양식"),
         (RECORD_FINAL_TWO_LINE, BUTTON, [148, 279, 120, 18], TAB, "마지막 본문 두 줄 삽입"),
         (COPY_FORM_STORY, BUTTON, [274, 279, 96, 18], TAB, "머리말·꼬리말 사본"),
         (RUN_FINAL_TWO_LINE, BUTTON, [278, 325, 92, 18], TAB, "두 줄 기록 실행"),
@@ -635,9 +642,10 @@ fn native_template() -> Vec<u32> {
         (RECORD_SECTION_TABS, BUTTON, [12, 647, 124, 18], TAB, "구역 기본 탭 기록"),
         (RUN_SECTION_TABS, BUTTON, [145, 647, 124, 18], TAB, "기본 탭 기록 실행"),
         (CELL_BOLD_RECORDING, BUTTON, [278, 624, 92, 18], TAB, "셀 굵기 기록·실행"),
-        (CELL_CENTER_RECORDING, BUTTON, [12, 693, 124, 18], TAB, "셀 가운데 정렬 기록·실행"),
-        (CELL_LEFT_RECORDING, BUTTON, [145, 693, 108, 18], TAB, "셀 왼쪽 정렬 기록·실행"),
-        (CELL_RIGHT_RECORDING, BUTTON, [260, 693, 110, 18], TAB, "셀 오른쪽 정렬 기록·실행"),
+        (CELL_CENTER_RECORDING, BUTTON, [12, 693, 87, 18], TAB, "셀 가로 가운데"),
+        (CELL_LEFT_RECORDING, BUTTON, [103, 693, 84, 18], TAB, "셀 가로 왼쪽"),
+        (CELL_RIGHT_RECORDING, BUTTON, [191, 693, 84, 18], TAB, "셀 가로 오른쪽"),
+        (CELL_VERTICAL_ALIGNMENT_RECORDING, BUTTON, [279, 693, 91, 18], TAB, "셀 세로 정렬 기록·실행"),
         (IMPORT_DEFINITION, BUTTON, [12, 279, 130, 18], TAB, "이전 정의 가져오기"),
     ];
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;

@@ -815,8 +815,14 @@ mod tests {
         run_preview_child("print_preview::tests::imposed_preview_rejects_mismatched_stock_before_submission", PreviewTest::RejectMismatchedStock);
     }
 
+    #[test]
+    #[ignore = "explicitly submits one four-up synthetic sheet to Microsoft Print to PDF"]
+    fn four_up_preview_saves_one_sheet_through_microsoft_print_to_pdf() {
+        run_preview_child("print_preview::tests::four_up_preview_saves_one_sheet_through_microsoft_print_to_pdf", PreviewTest::SaveFourUp);
+    }
+
     #[derive(Clone, Copy, PartialEq, Eq)]
-    enum PreviewTest { Navigate, ApproveOneUp, SaveOneUp, ApproveTwoUp, SaveTwoUp, RejectMismatchedStock }
+    enum PreviewTest { Navigate, ApproveOneUp, SaveOneUp, ApproveTwoUp, SaveTwoUp, SaveFourUp, RejectMismatchedStock }
 
     fn run_preview_child(test: &str, action: PreviewTest) {
         if env::var_os(CHILD).is_some() {
@@ -867,7 +873,7 @@ mod tests {
     struct NativePrintDriver {
         start: Instant,
         preview: Cell<Option<HWND>>,
-        two_up: bool,
+        mode: NUpMode,
         stock: OutputSheet,
         phase: Cell<u8>,
     }
@@ -877,15 +883,20 @@ mod tests {
             CreateWindowExW(WINDOW_EX_STYLE::default(), w!("STATIC"), w!("Native print approval test"),
                 WS_OVERLAPPEDWINDOW, 0, 0, 160, 100, None, None, None, None)
         }.unwrap());
-        let two_up = matches!(action, PreviewTest::ApproveTwoUp | PreviewTest::SaveTwoUp | PreviewTest::RejectMismatchedStock);
+        let mode = match action {
+            PreviewTest::SaveFourUp => NUpMode::Four,
+            PreviewTest::ApproveTwoUp | PreviewTest::SaveTwoUp | PreviewTest::RejectMismatchedStock => NUpMode::Two,
+            _ => NUpMode::One,
+        };
         let stock = if action == PreviewTest::RejectMismatchedStock { OutputSheet::LetterLandscape } else { OutputSheet::A4Portrait };
-        let driver = NativePrintDriver { start: Instant::now(), preview: Cell::new(None), two_up, stock, phase: Cell::new(0) };
+        let driver = NativePrintDriver { start: Instant::now(), preview: Cell::new(None), mode, stock, phase: Cell::new(0) };
         unsafe {
             SetWindowLongPtrW(owner.0, GWLP_USERDATA, (&raw const driver) as isize);
             assert_ne!(SetTimer(Some(owner.0), DRIVER_TIMER, 25, Some(drive_native_print)), 0);
         }
-        let pdf = synthetic_pdf();
-        let result = show_print_preview(owner.0, pdf.clone(), vec![4, 2]);
+        let document_pages = if mode == NUpMode::Four { vec![4, 2, 1, 0] } else { vec![4, 2] };
+        let pdf = synthetic_color_pdf(mode == NUpMode::Four);
+        let result = show_print_preview(owner.0, pdf.clone(), document_pages.clone());
         unsafe {
             let _ = KillTimer(Some(owner.0), DRIVER_TIMER);
             SetWindowLongPtrW(owner.0, GWLP_USERDATA, 0);
@@ -893,12 +904,12 @@ mod tests {
         assert_eq!(driver.phase.get(), 5, "native print dialog did not finish");
         let (approved_pdf, settings, layout) = result.unwrap().expect("native Print action returned no approval");
         assert_eq!(settings.device_name_for_test(), "Microsoft Print to PDF");
-        assert_eq!(settings.pages(), if driver.two_up { 0..1 } else { 0..2 });
+        assert_eq!(settings.pages(), if mode == NUpMode::One { 0..2 } else { 0..1 });
         assert_eq!(approved_pdf.as_slice(), pdf.as_slice());
         assert!(unsafe { IsWindowEnabled(owner.0) }.as_bool());
-        println!("approved virtual device and unchanged PDF: offsets [0, 1], document pages [5, 3]");
-        if driver.two_up {
-            assert!(layout.mode == NUpMode::Two && layout.stock == stock && layout.margin == OutputMargin::HalfInch);
+        println!("approved virtual device and unchanged PDF: sheets {:?}, zero-based document order {document_pages:?}", settings.pages());
+        if mode != NUpMode::One {
+            assert!(layout.mode == mode && layout.stock == stock && layout.margin == OutputMargin::HalfInch);
             assert!(layout.compose_selected_sheets(&approved_pdf, 1..2).is_err());
             let (sheets, stock) = layout.compose_selected_sheets(&approved_pdf, settings.pages()).unwrap().unwrap();
             let size = layout.stock.size();
@@ -908,7 +919,11 @@ mod tests {
             let mut rendered = 0;
             crate::print_raster::render_pages(&sheets, 0..1, 96, |page| {
                 assert_eq!((page.width, page.height), if layout.stock == OutputSheet::A4Portrait { (794, 1123) } else { (1056, 816) });
-                for (slot, width, height, color) in [(0, 240.0, 480.0, [0, 0, 255]), (1, 480.0, 240.0, [255, 0, 0])] {
+                let colors = [
+                    (0, 240.0, 480.0, [0, 0, 255]), (1, 480.0, 240.0, [255, 0, 0]),
+                    (2, 240.0, 480.0, [0, 255, 0]), (3, 480.0, 240.0, [0, 255, 255]),
+                ];
+                for (slot, width, height, color) in colors.into_iter().take(mode.pages_per_sheet() as usize) {
                     let placement = grid.place_page(slot, NUpPage { page_index: slot as u32, size: NUpSize { width, height } }).unwrap();
                     let rect = placement.target;
                     let x = (rect.x + rect.width / 2.0) as usize;
@@ -921,7 +936,7 @@ mod tests {
             }).unwrap();
             assert_eq!(rendered, 1);
         }
-        if matches!(action, PreviewTest::SaveOneUp | PreviewTest::SaveTwoUp | PreviewTest::RejectMismatchedStock) {
+        if matches!(action, PreviewTest::SaveOneUp | PreviewTest::SaveTwoUp | PreviewTest::SaveFourUp | PreviewTest::RejectMismatchedStock) {
             save_virtual_print_output(approved_pdf, settings, layout, action == PreviewTest::RejectMismatchedStock);
         }
     }
@@ -1010,12 +1025,12 @@ mod tests {
         if phase == 2 {
             if state.approved_print.borrow().is_some() {
                 send_command(preview, CLOSE);
-            } else if control(preview, if driver.two_up { TWO_UP } else { NEXT }).is_ok_and(click) {
+            } else if control(preview, match driver.mode { NUpMode::One => NEXT, NUpMode::Two => TWO_UP, NUpMode::Four => FOUR_UP }).is_ok_and(click) {
                 driver.phase.set(3);
             }
             return;
         }
-        if phase == 3 && driver.two_up && state.painted.get() == Some(0) {
+        if phase == 3 && driver.mode != NUpMode::One && state.painted.get() == Some(0) {
             if state.stock.get() != driver.stock {
                 if let Some((id, _)) = STOCKS.iter().find(|(_, stock)| *stock == driver.stock) {
                     let _ = control(preview, *id).is_ok_and(click);
@@ -1028,8 +1043,10 @@ mod tests {
             }
         }
         let (offset, expected) = if phase == 0 {
-            (0, "문서 5쪽 (1/2)")
-        } else if driver.two_up {
+            (0, if driver.mode == NUpMode::Four { "문서 5쪽 (1/4)" } else { "문서 5쪽 (1/2)" })
+        } else if driver.mode == NUpMode::Four {
+            (0, "A4 세로 · 4쪽 모아 보기 · 1/1장 · 문서 5, 3, 2, 1쪽")
+        } else if driver.mode == NUpMode::Two {
             (0, if driver.stock == OutputSheet::A4Portrait {
                 "A4 세로 · 2쪽 모아 보기 · 1/1장 · 문서 5, 3쪽"
             } else { "Letter 가로 · 2쪽 모아 보기 · 1/1장 · 문서 5, 3쪽" })
@@ -1233,16 +1250,28 @@ mod tests {
     }
 
     fn synthetic_pdf() -> Vec<u8> {
-        let red = "1 0 0 rg 0 0 180 360 re f\n";
-        let blue = "0 0 1 rg 0 0 360 180 re f\n";
-        let objects = [
-            "<< /Type /Catalog /Pages 2 0 R >>".into(),
-            "<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>".into(),
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 180 360] /Resources << >> /Contents 5 0 R >>".into(),
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 360 180] /Resources << >> /Contents 6 0 R >>".into(),
-            format!("<< /Length {} >>\nstream\n{red}endstream", red.len()),
-            format!("<< /Length {} >>\nstream\n{blue}endstream", blue.len()),
+        synthetic_color_pdf(false)
+    }
+
+    fn synthetic_color_pdf(four: bool) -> Vec<u8> {
+        let pages = [
+            (180, 360, "1 0 0"), (360, 180, "0 0 1"),
+            (180, 360, "0 1 0"), (360, 180, "1 1 0"),
         ];
+        let pages = &pages[..if four { 4 } else { 2 }];
+        let kids = (3..3 + pages.len()).map(|id| format!("{id} 0 R")).collect::<Vec<_>>().join(" ");
+        let mut objects = vec![
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            format!("<< /Type /Pages /Count {} /Kids [{kids}] >>", pages.len()),
+        ];
+        for (index, &(width, height, _)) in pages.iter().enumerate() {
+            let stream = 3 + pages.len() + index;
+            objects.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} {height}] /Resources << >> /Contents {stream} 0 R >>"));
+        }
+        for &(width, height, color) in pages {
+            let fill = format!("{color} rg 0 0 {width} {height} re f\n");
+            objects.push(format!("<< /Length {} >>\nstream\n{fill}endstream", fill.len()));
+        }
         let mut bytes = b"%PDF-1.4\n".to_vec();
         let mut offsets = Vec::new();
         for (index, object) in objects.iter().enumerate() {
@@ -1250,9 +1279,10 @@ mod tests {
             write!(bytes, "{} 0 obj\n{object}\nendobj\n", index + 1).unwrap();
         }
         let xref = bytes.len();
-        bytes.extend_from_slice(b"xref\n0 7\n0000000000 65535 f \n");
+        let size = offsets.len() + 1;
+        write!(bytes, "xref\n0 {size}\n0000000000 65535 f \n").unwrap();
         for offset in offsets { writeln!(bytes, "{offset:010} 00000 n ").unwrap(); }
-        write!(bytes, "trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").unwrap();
+        write!(bytes, "trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").unwrap();
         bytes
     }
 

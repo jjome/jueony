@@ -702,6 +702,11 @@ fn page_break_shortcut(key: u16) -> bool {
     key == VK_RETURN.0 && pressed(VK_CONTROL.0) && !pressed(VK_SHIFT.0) && !pressed(VK_MENU.0)
 }
 
+fn body_select_all_shortcut(key: u16, control: bool, shift: bool) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_A, VK_MENU};
+    key == VK_A.0 && control && !shift && !pressed(VK_MENU.0)
+}
+
 fn body_selection_edge_key(key: u16, shift: bool) -> Option<bool> {
     if !shift || pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0) {
         return None;
@@ -1175,7 +1180,7 @@ impl WindowState {
             return true;
         }
         if section_view && !matches!(command,
-            MenuCommand::Copy | MenuCommand::ManageCommonSnippets
+            MenuCommand::Copy | MenuCommand::SelectAllBody | MenuCommand::ManageCommonSnippets
                 | MenuCommand::ExportCommonSnippets | MenuCommand::ImportCommonSnippets)
         {
             if !independent_section_selection_menu(command) {
@@ -1335,6 +1340,7 @@ impl WindowState {
             MenuCommand::CaptureBodyFormat => self.capture_body_format(hwnd),
             MenuCommand::ApplyBodyFormat => self.confirm_body_format(hwnd),
             MenuCommand::Copy => self.run_clipboard(hwnd, ClipboardCommand::Copy),
+            MenuCommand::SelectAllBody => self.select_all_body(hwnd),
             MenuCommand::RegisterCommonSnippet => self.register_common_snippet(hwnd),
             MenuCommand::InsertCommonSnippet => self.insert_common_snippet(hwnd),
             MenuCommand::ManageCommonSnippets => self.manage_common_snippets(hwnd),
@@ -4566,6 +4572,8 @@ impl WindowState {
                 || workspace_shortcut(key, control, shift)
                 || character_shortcut(key, control, shift).is_some()
                 || page_shortcut(key, control, shift).is_some()
+                || (body_select_all_shortcut(key, control, shift)
+                    && unsafe { GetFocus() } == message.hwnd && !self.tsf_is_composing())
                 || (body_selection_edge_key(key, shift).is_some() && !self.tsf_is_composing())
                 || self.plain_body_line_key(message.hwnd, key, control, shift).is_some()
                 || (word_delete_direction(key, control, shift).is_some() && !self.tsf_is_composing())
@@ -5329,7 +5337,8 @@ impl WindowState {
         } else if key == VK_LEFT.0 || key == VK_RIGHT.0 || key == VK_UP.0 || key == VK_DOWN.0
             || key == VK_PRIOR.0 || key == VK_NEXT.0
             || (control && (key == VK_TAB.0 || (section_view
-                && (key == VK_C.0 || body_selection_edge_key(key, shift).is_some()))))
+                && (key == VK_C.0 || body_select_all_shortcut(key, control, shift)
+                    || body_selection_edge_key(key, shift).is_some()))))
         {
             self.key(hwnd, input, flags);
         }
@@ -5511,6 +5520,12 @@ impl WindowState {
         let key = input.0 as u16;
         let control = pressed(VK_CONTROL.0);
         let shift = pressed(VK_SHIFT.0);
+        if body_select_all_shortcut(key, control, shift) && unsafe { GetFocus() } == hwnd {
+            if state.0 & PREVIOUS_KEY_STATE == 0 {
+                self.select_all_body(hwnd);
+            }
+            return true;
+        }
         if let Some(end) = self.plain_body_line_key(hwnd, key, control, shift) {
             self.run_edit_key(hwnd, |preview| preview.move_body_line_edge(end));
             return true;
@@ -5798,6 +5813,23 @@ impl WindowState {
             let tab = self.active_document_tab();
             preview.clipboard_with_tab_guard(command, &mut WindowsClipboard(hwnd), || self.active_document_tab() == tab);
         });
+    }
+
+    fn select_all_body(&self, hwnd: HWND) {
+        if unsafe { GetFocus() } != hwnd || self.file_prompt.get() || self.tsf_is_composing()
+            || self.paint_error.get().is_some() || !self.document_read_input_ready()
+            || self.group_text_highlight.borrow().is_some()
+        {
+            return;
+        }
+        let Ok(mut preview) = self.preview.try_borrow_mut() else { return; };
+        if !preview.select_all_body() {
+            return;
+        }
+        self.sync_active_tsf(&mut preview);
+        drop(preview);
+        self.cancel_text_drag(hwnd);
+        invalidate(hwnd);
     }
 
     fn prepare_edit_menu(&self, hwnd: HWND, popup: WPARAM) -> bool {

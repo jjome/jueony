@@ -345,6 +345,7 @@ pub(crate) enum MenuCommand {
     ModelLocalLayoutAudit = 1891,
     ModelLocalCellRead = 1892,
     ModelLocalCombinedLayoutAudit = 1897,
+    SelectAllBody = 1898,
     CaptureBodyFormat = 1741,
     ApplyBodyFormat = 1742,
 }
@@ -434,6 +435,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::CaptureBodyFormat, w!("본문 모양 복사")),
         (MenuCommand::ApplyBodyFormat, w!("복사한 본문 모양 적용...")),
         (MenuCommand::Copy, w!("복사\tCtrl+C")),
+        (MenuCommand::SelectAllBody, w!("전체 선택\tCtrl+A")),
         (MenuCommand::ReadSelection, w!("선택 범위 읽기 확인")),
         (MenuCommand::ReplaceNestedWord, w!("중첩 셀 한 단어 바꾸기…")),
         (MenuCommand::ReplaceNestedTopCaption, w!("중첩 표 위쪽 캡션 바꾸기…")),
@@ -741,6 +743,7 @@ pub(crate) fn refresh_font_submenu(menu: HMENU, available: [bool; 7]) {
 
 pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_calculation: impl FnOnce() -> bool) {
     MenuCommand::Cut.set_available(menu, preview.is_none_or(Preview::can_cut_selected_body_span));
+    MenuCommand::SelectAllBody.set_available(menu, preview.is_some_and(Preview::can_select_all_body));
     MenuCommand::InsertPageBreak.set_available(menu, preview.is_some_and(Preview::can_insert_page_break));
     MenuCommand::InsertCalendarStamp.set_available(menu, preview.is_some_and(|preview| preview.calendar_stamp_target().is_ok()));
     MenuCommand::CharacterStyle.set_available(menu, preview.is_some_and(|preview| {

@@ -145,6 +145,120 @@ fn check_read_only_section_edges(format: DocumentFormat, ext: &str) {
     assert!(!window.state.preview.borrow().has_read_only_body_span());
     assert_eq!(std::fs::read(path).unwrap(), bytes);
 }
+#[test]
+fn native_b032_select_all_body_uses_menu_and_keyboard_in_both_formats() {
+    use crate::clipboard::{ClipboardError, TextClipboard};
+    use windows::Win32::UI::Input::KeyboardAndMouse::VK_A;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_CHILD, WS_TABSTOP, WS_VISIBLE,
+    };
+
+    #[derive(Default)]
+    struct CopiedText(String);
+    impl TextClipboard for CopiedText {
+        fn read(&mut self) -> std::result::Result<Option<String>, ClipboardError> { Ok(None) }
+        fn write(&mut self, text: &str) -> std::result::Result<(), ClipboardError> {
+            self.0 = text.to_owned();
+            Ok(())
+        }
+    }
+
+    on_test_desktop("BodySelectAll", |_| {
+        let window = Window::create().unwrap();
+        let (hwnd, state) = (window.hwnd, &window.state);
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = open();
+        let at = |index, byte| TextPosition { paragraph: Paragraph { section: 0, index }, byte };
+        let blank = editor.create_document().unwrap();
+        let plain = editor.paste_body(blank, at(0, 0), at(0, 0), "앞🙂\n가운데\n뒤한").unwrap().version;
+        let inline = editor.create_document().unwrap();
+        let inline = editor.paste_body(inline, at(0, 0), at(0, 0), "앞🙂뒤한").unwrap().version;
+        let multi = editor.insert_section_break(inline, at(0, "앞🙂".len())).unwrap().version;
+        let mixed = editor.create_document().unwrap();
+        let mixed = editor.paste_body(mixed, at(0, 0), at(0, 0), "앞🙂\n가운데\n뒤한").unwrap().version;
+        let mixed = editor.insert_table(mixed, at(1, "가운데".len()), 2, 2).unwrap();
+
+        let command = |menu: MenuCommand| unsafe {
+            SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(menu as usize)), None);
+        };
+        let current = || {
+            let preview = state.preview.borrow();
+            let snapshot = preview.tsf_text_snapshot().unwrap();
+            (snapshot.version, snapshot.paragraph, snapshot.caret, snapshot.anchor, preview.page().unwrap().index,
+                preview.has_body_span(), preview.has_read_only_body_span())
+        };
+        let copy = || {
+            let mut text = CopiedText::default();
+            state.preview.borrow_mut().clipboard(ClipboardCommand::Copy, &mut text);
+            text.0
+        };
+
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            for (label, model, expected) in [
+                ("body", plain, Some(("앞🙂\r\n가운데\r\n뒤한", 0, 2, 0))),
+                ("sections", multi, Some(("앞🙂\r\n뒤한", 1, 0, 1))),
+                ("table", mixed, None),
+            ] {
+                let path = scratch.path().join(format!("{label}.{extension}"));
+                let original = editor.encode_document(model, format).unwrap();
+                std::fs::write(&path, &original).unwrap();
+                state.open_document_path(hwnd, path.clone());
+                let _ = unsafe { SetFocus(Some(hwnd)) };
+                window.draw_initial_frame().unwrap();
+                assert_eq!(unsafe { GetFocus() }, hwnd);
+
+                window_tabs_test::shortcut(state, hwnd, VK_RIGHT.0, false, true);
+                let before = current();
+                assert_eq!(copy(), "앞", "{extension}/{label}: existing selection");
+                if label == "body" {
+                    let child = unsafe {
+                        let instance = HINSTANCE(GetModuleHandleW(None).unwrap().0);
+                        CreateWindowExW(WINDOW_EX_STYLE::default(), w!("EDIT"), w!("별도 입력"),
+                            WS_CHILD | WS_VISIBLE | WS_TABSTOP, 8, 8, 200, 25,
+                            Some(hwnd), None, Some(instance), None)
+                    }.unwrap();
+                    let _ = unsafe { SetFocus(Some(child)) };
+                    assert_eq!(unsafe { GetFocus() }, child);
+                    key(&window, VK_A.0, true);
+                    command(MenuCommand::SelectAllBody);
+                    assert_eq!(current(), before, "{extension}: child focus must keep canvas selection");
+                    unsafe { DestroyWindow(child) }.unwrap();
+                    let _ = unsafe { SetFocus(Some(hwnd)) };
+                }
+                key(&window, VK_A.0, true);
+                match expected {
+                    Some((text, section, index, page)) => {
+                        let selected = current();
+                        assert_eq!(selected, (before.0, DocumentSourceLocation::Body(Paragraph { section, index }),
+                            "뒤한".len(), None, page, true, section != 0), "{extension}/{label}: full keyboard range");
+                        assert_eq!(copy(), text);
+                        key(&window, VK_LEFT.0, false);
+                        assert!(!current().5, "{extension}/{label}: collapse before using the Edit menu");
+                        assert!(window_tabs_test::edit_menu_enabled(hwnd, MenuCommand::SelectAllBody));
+                        command(MenuCommand::SelectAllBody);
+                        assert_eq!(current(), selected, "{extension}/{label}: full range from the Edit menu");
+                        assert_eq!(copy(), text);
+                        key(&window, VK_A.0, true);
+                        assert_eq!(current(), selected, "{extension}/{label}: Ctrl+A is stable when repeated");
+                        if section != 0 {
+                            key(&window, VK_DELETE.0, false);
+                            assert_eq!(current(), selected, "{extension}: cross-section selection remains read only");
+                        }
+                    }
+                    None => {
+                        assert_eq!(current(), before, "{extension}: table in the body must preserve the previous selection");
+                        command(MenuCommand::SelectAllBody);
+                        assert_eq!(current(), before, "{extension}: menu has the same structural guard");
+                        assert_eq!(copy(), "앞");
+                    }
+                }
+                assert_eq!(std::fs::read(path).unwrap(), original);
+            }
+        }
+    });
+}
+
 fn click(window: &Window, rect: BodyCaretRect) {
     let hwnd = window.hwnd;
     let state = &window.state;

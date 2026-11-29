@@ -226,6 +226,32 @@ impl Preview {
         Some(destination)
     }
 
+    fn select_all_body_edges(&self) -> Option<(TextPosition, TextPosition)> {
+        if !self.body_edge_has_focus() || self.has_ordered_object_selection() {
+            return None;
+        }
+        let start = self.editor.body_document_edge(self.version, false)?;
+        let end = self.editor.body_document_edge(self.version, true)?;
+        (start != end).then_some((start, end))
+    }
+
+    pub(crate) fn can_select_all_body(&self) -> bool {
+        self.select_all_body_edges().is_some()
+    }
+
+    pub(crate) fn select_all_body(&mut self) -> bool {
+        let Some((start, end)) = self.select_all_body_edges() else { return false; };
+        if start.paragraph.section != end.paragraph.section {
+            self.select_read_only_body_span(end, start);
+            return self.current_read_only_body_span().is_some_and(|span| span.anchor == start && span.caret == end);
+        }
+        if self.set_body_selection(end, start, true).is_none() {
+            return false;
+        }
+        self.block_selection = None;
+        true
+    }
+
     pub(crate) fn extend_body_document_edge(&mut self, end: bool) {
         if self.cell_view.is_some() {
             let Some(focus) = self.active_cell_view() else { return };

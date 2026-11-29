@@ -232,6 +232,15 @@ impl Preview {
         {
             return None;
         }
+        let paragraph = self.adjacent_editable_body_paragraph(down)?;
+        let target = TextPosition { paragraph, byte: 0 };
+        let destination = self.editor.caret_rect(self.version, target).ok()?;
+        self.set_body_selection(target, target, true)?;
+        self.clear_wrapped_line_end();
+        Some(destination)
+    }
+
+    pub(super) fn adjacent_editable_body_paragraph(&self, down: bool) -> Option<Paragraph> {
         let current = self.caret.paragraph;
         let index = if down { current.index.checked_add(1)? } else { current.index.checked_sub(1)? };
         let paragraph = Paragraph { index, ..current };
@@ -241,12 +250,7 @@ impl Preview {
         {
             return None;
         }
-        drop(addresses);
-        let target = TextPosition { paragraph, byte: 0 };
-        let destination = self.editor.caret_rect(self.version, target).ok()?;
-        self.set_body_selection(target, target, true)?;
-        self.clear_wrapped_line_end();
-        Some(destination)
+        Some(paragraph)
     }
 
     fn select_all_body_edges(&self) -> Option<(TextPosition, TextPosition)> {

@@ -57,9 +57,20 @@ impl Preview {
         }
         let direction = if forward { Direction::Right } else { Direction::Left };
         let text = self.editor.paragraph(self.version, self.caret.paragraph).ok()?;
-        let range = word_range(text, self.caret.byte, direction)?;
-        let byte = if forward { range.end } else { range.start };
-        let target = TextPosition { byte, ..self.caret };
+        if !text.is_char_boundary(self.caret.byte) {
+            return None;
+        }
+        let target = match word_range(text, self.caret.byte, direction) {
+            Some(range) => TextPosition {
+                byte: if forward { range.end } else { range.start },
+                ..self.caret
+            },
+            None => {
+                let paragraph = self.adjacent_editable_body_paragraph(forward)?;
+                let byte = if forward { 0 } else { self.editor.paragraph(self.version, paragraph).ok()?.len() };
+                TextPosition { paragraph, byte }
+            }
+        };
         let destination = self.editor.caret_rect(self.version, target).ok()?;
         self.set_body_selection(target, target, true)?;
         self.clear_wrapped_line_end();

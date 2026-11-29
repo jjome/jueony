@@ -12,6 +12,10 @@ pub fn nested_centered_top_caption() -> Vec<u8> {
     nested_centered_vertical_caption("TOP")
 }
 
+pub fn nested_removable_top_caption() -> Vec<u8> {
+    nested_caption("TOP", 283, false, true, false, "Nested proof")
+}
+
 pub fn nested_centered_vertical_caption(side: &str) -> Vec<u8> {
     nested_caption(side, 0, false, true, false, "Nested proof")
 }
@@ -66,7 +70,14 @@ fn nested_caption(side: &str, gap: u32, split: bool, centered: bool, twins: bool
         let outer = tables.next().unwrap();
         let nested = tables.next().unwrap();
         let before = nested.first_element_child().unwrap().range().start;
-        let caption = format!(r#"<hp:caption side="{side}" fullSz="0" width="8504" gap="{gap}" lastWidth="18000"><hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0"><hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>{text}</hp:t></hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="8504" flags="393216"/></hp:linesegarray></hp:p></hp:subList></hp:caption>"#);
+        let (width, last_width) = if side == "TOP" && gap == 283 {
+            let width = nested.children().find(|node| node.tag_name().name() == "sz")
+                .and_then(|node| node.attribute("width")).unwrap();
+            (width, width)
+        } else {
+            ("8504", "18000")
+        };
+        let caption = format!(r#"<hp:caption side="{side}" fullSz="0" width="{width}" gap="{gap}" lastWidth="{last_width}"><hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0"><hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>{text}</hp:t></hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="{width}" flags="393216"/></hp:linesegarray></hp:p></hp:subList></hp:caption>"#);
         let mut edits = Vec::new();
         if twins {
             let row = outer.children().find(|node| node.tag_name().name() == "tr").unwrap();

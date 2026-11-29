@@ -439,6 +439,17 @@ mod tests {
         let length = unsafe { GetWindowTextW(dialog, &mut title) };
         let title = String::from_utf16_lossy(&title[..length.max(0) as usize]);
         let button = match title.as_str() {
+            "중첩 표 위쪽 캡션 삭제 확인" => {
+                let mut child = None;
+                while let Ok(item) = unsafe { FindWindowExW(Some(dialog), child, w!("Static"), PCWSTR::null()) } {
+                    let mut text = [0; 1024];
+                    let size = unsafe { GetWindowTextW(item, &mut text) };
+                    let text = String::from_utf16_lossy(&text[..size.max(0) as usize]);
+                    if text.contains("삭제할 위쪽 캡션: Nested proof") { CAPTION_TRACE.set(true); }
+                    child = Some(item);
+                }
+                if timer % 10 == 1 { IDCANCEL } else { IDOK }
+            }
             "중첩 표 위쪽 캡션 바꾸기" | "중첩 표 아래쪽 캡션 바꾸기"
             | "중첩 표 왼쪽 캡션 바꾸기" | "중첩 표 오른쪽 캡션 바꾸기" => {
                 let Ok(edit) = (unsafe { FindWindowExW(Some(dialog), None, w!("Edit"), PCWSTR::null()) }) else { return; };
@@ -848,6 +859,8 @@ mod tests {
                 ("BOTTOM-DELETE", MenuCommand::ReplaceNestedBottomCaption, 90, DocumentFormat::Hwpx, "hwpx"),
                 ("PLAIN-HANGUL-APPEND", MenuCommand::ReplaceNestedTopCaption, 100, DocumentFormat::Hwp, "hwp"),
                 ("PLAIN-HANGUL-APPEND", MenuCommand::ReplaceNestedTopCaption, 100, DocumentFormat::Hwpx, "hwpx"),
+                ("REMOVE-TOP", MenuCommand::DeleteNestedTopCaption, 110, DocumentFormat::Hwp, "hwp"),
+                ("REMOVE-TOP", MenuCommand::DeleteNestedTopCaption, 110, DocumentFormat::Hwpx, "hwpx"),
             ] {
                 if (offset == 100) != plain_only {
                     continue;
@@ -856,7 +869,9 @@ mod tests {
                 let plain_hangul = offset == 100;
                 let hangul = (60..80).contains(&offset) || plain_hangul;
                 let bottom_end = (80..100).contains(&offset);
-                let fixture = if plain_hangul { fixture::nested_top_plain_hangul_caption() }
+                let removing = command == MenuCommand::DeleteNestedTopCaption;
+                let fixture = if removing { fixture::nested_removable_top_caption() }
+                    else if plain_hangul { fixture::nested_top_plain_hangul_caption() }
                     else if bottom_end { fixture::nested_spaced_bottom_caption() }
                     else if hangul { fixture::nested_top_hangul_caption() }
                     else if end_edit { fixture::nested_top_emoji_caption() }
@@ -866,7 +881,8 @@ mod tests {
                 let bytes = reader.encode_document(seed, format).unwrap();
                 let file = sources.join(format!("caption-{side}.{ext}"));
                 std::fs::write(&file, &bytes).unwrap();
-                let scenarios: &[usize] = if end_edit || bottom_end || plain_hangul { &[6021, 6023, 6024, 6025, 6026, 6022] }
+                let scenarios: &[usize] = if removing { &[6021, 6022] }
+                    else if end_edit || bottom_end || plain_hangul { &[6021, 6023, 6024, 6025, 6026, 6022] }
                     else if offset < 20 { &[6021, 6023, 6024, 6025, 6022] }
                     else { &[6021, 6022, 6023] };
                 for &timer in scenarios {
@@ -913,6 +929,34 @@ mod tests {
                     assert_eq!(CAPTION_TRACE.get(), timer != 6024, "{side}/{ext}/{timer}");
                     assert_eq!(CHANGED.get(), matches!(timer, 6023 | 6025 | 6026));
                     assert_eq!(std::fs::read(&file).unwrap(), bytes);
+                    if removing {
+                        if timer == 6021 {
+                            assert_eq!(stamp(), before);
+                            unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None); }
+                            assert_eq!(stamp(), before);
+                            continue;
+                        }
+                        assert_eq!(window.state.preview.borrow().notice(), Some("중첩 표 위쪽 캡션을 삭제했습니다."));
+                        assert_eq!(stamp().revision, before.revision + 1);
+                        for (step, present) in [("delete", false), ("undo-delete", true)] {
+                            if present {
+                                unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None); }
+                                assert_eq!(stamp().revision, before.revision + 2);
+                            }
+                            let output = temp.path().join(format!("{step}-{side}.{ext}"));
+                            window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                            let reopened = reader.open_file(output).unwrap();
+                            assert_eq!(reader.nested_cell_text(reopened, &address), Ok("왼쪽"));
+                            let layout = reader.page_layout(reopened, 0..1).unwrap();
+                            assert_eq!(layout.total_pages, 1);
+                            assert_eq!(layout.pages[0].text.iter().any(|run| run.text == "Nested proof"), present);
+                            if present {
+                                assert_eq!(reader.read_nested_table_caption(reopened, 0, &address), Ok("Nested proof"));
+                            }
+                        }
+                        assert_eq!(std::fs::read(&file).unwrap(), bytes);
+                        continue;
+                    }
                     if timer != 6022 {
                         assert_eq!(stamp(), before);
                         let expected = match timer {
@@ -968,7 +1012,7 @@ mod tests {
                 }
                 exercised += 1;
             }
-            assert_eq!(exercised, if plain_only { 2 } else { 20 });
+            assert_eq!(exercised, if plain_only { 2 } else { 22 });
             if plain_only {
                 println!("N006: plain Hangul top caption, HWP/HWPX source preservation and edit/undo/redo");
             } else {

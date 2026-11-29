@@ -315,6 +315,10 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn rename_character_style(&self, _: &mut Self::Document, _: u8, _: &str) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn rename_paragraph_style(&self, _: &mut Self::Document, _: u8, _: &str) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }

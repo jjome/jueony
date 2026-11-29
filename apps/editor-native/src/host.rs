@@ -239,6 +239,20 @@ impl Host {
         self.editing.set_plain_body_style_alignment(document, version, id, shape, alignment)
     }
 
+    pub(crate) fn rename_character_style(
+        &mut self, version: DocumentVersion, id: u8, name: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        #[cfg(windows)]
+        let _target_hold = self.files.get(&version.document)
+            .map(FileBinding::hold_verified_source).transpose().map_err(|error| match error {
+                FileError::ExternalChange | FileError::NotFound => DocumentError::StaleVersion,
+                FileError::PermissionDenied => DocumentError::ProtectedDocument,
+                _ => DocumentError::EngineFailure,
+            })?;
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.rename_character_style(document, version, id, name)
+    }
+
     pub(crate) fn rename_paragraph_style(
         &mut self, version: DocumentVersion, id: u8, name: &str,
     ) -> Result<DocumentVersion, DocumentError> {

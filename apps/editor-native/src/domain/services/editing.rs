@@ -182,6 +182,17 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn rename_character_style(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, id: u8, name: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.rename_character_style(document, id, name).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn rename_paragraph_style(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, id: u8, name: &str,
     ) -> Result<DocumentVersion, DocumentError> {

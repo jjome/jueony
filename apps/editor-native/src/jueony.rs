@@ -385,6 +385,12 @@ impl Jueony {
         self.host.set_plain_body_style_alignment(version, id, shape, alignment)
     }
 
+    pub fn rename_character_style(
+        &mut self, version: DocumentVersion, id: u8, name: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.rename_character_style(version, id, name)
+    }
+
     pub fn rename_paragraph_style(
         &mut self, version: DocumentVersion, id: u8, name: &str,
     ) -> Result<DocumentVersion, DocumentError> {

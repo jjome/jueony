@@ -1996,6 +1996,10 @@ impl Document {
         self.inner.move_paragraph_style(from, to)
     }
 
+    pub fn rename_character_style(&mut self, id: u8, name: &str) -> Result<bool, EditDocumentError> {
+        self.inner.rename_character_style(id, name)
+    }
+
     pub fn rename_paragraph_style(&mut self, id: u8, name: &str) -> Result<bool, EditDocumentError> {
         self.inner.rename_paragraph_style(id, name)
     }

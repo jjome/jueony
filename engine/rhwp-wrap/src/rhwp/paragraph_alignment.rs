@@ -1054,10 +1054,20 @@ impl EngineDocument {
     }
 
     pub(crate) fn rename_paragraph_style(&mut self, id: u8, name: &str) -> Result<bool, EditDocumentError> {
-        let document = self.core.document();
-        let resources = &document.doc_info;
-        style_shapes(resources, id)?;
-        let source = &resources.styles[usize::from(id)];
+        style_shapes(&self.core.document().doc_info, id)?;
+        self.rename_style_definition(id, name)
+    }
+
+    pub(crate) fn rename_character_style(&mut self, id: u8, name: &str) -> Result<bool, EditDocumentError> {
+        if !self.character_style_declarations().iter().any(|(candidate, _)| *candidate == id) {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        self.rename_style_definition(id, name)
+    }
+
+    fn rename_style_definition(&mut self, id: u8, name: &str) -> Result<bool, EditDocumentError> {
+        let resources = &self.core.document().doc_info;
+        let source = resources.styles.get(usize::from(id)).ok_or(EditDocumentError::InvalidRange)?;
         if id == 0 || source.lock_form || !self.core.collect_all_fields().is_empty()
             || source.raw_data.as_ref().is_some_and(|raw| *raw != serialize_style(source))
         {

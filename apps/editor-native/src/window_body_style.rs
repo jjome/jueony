@@ -722,6 +722,44 @@ impl WindowState {
         }
     }
 
+    pub(super) fn rename_stored_character_style(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let Some(target) = self.capture_formatting_target(hwnd) else { return };
+        let choices = self.preview.borrow().stored_character_styles().unwrap_or_default();
+        if choices.is_empty() {
+            return self.set_notice(hwnd, "이름을 바꿀 글자 스타일이 없습니다.");
+        }
+        self.file_prompt.set(true);
+        let selected = (|| {
+            let point = style_menu_position()?;
+            let Some(id) = crate::preview::body_font_menu::choose_declaration(
+                hwnd, point.x, point.y, &choices, None,
+            ).map_err(|_| "글자 스타일 목록을 열 수 없습니다.")? else { return Ok(None) };
+            if !self.formatting_target_matches(&self.preview.borrow(), &target) {
+                return Err("스타일 선택 중 문서가 변경되었습니다.");
+            }
+            let (_, old) = choices.iter().find(|(style, _)| *style == id)
+                .ok_or("선택한 글자 스타일을 찾을 수 없습니다.")?;
+            let name = crate::story_dialog::edit_single_line(hwnd, "글자 스타일 이름 변경", "새 이름", old)
+                .map_err(|_| "글자 스타일 이름 창을 열 수 없습니다.")?;
+            Ok(name.filter(|name| name != old).map(|name| (id, name)))
+        })();
+        self.file_prompt.set(false);
+        match selected {
+            Ok(Some((id, name))) => self.run_formatting_edit(hwnd, target, |preview| {
+                let notice = match preview.rename_stored_character_style(id, &name) {
+                    Ok(()) => "글자 스타일 이름을 변경했습니다.",
+                    Err(error) => style_import_error_notice(error),
+                };
+                preview.show_notice(notice);
+            }),
+            Ok(None) => {}
+            Err(message) => self.set_notice(hwnd, message),
+        }
+    }
+
     pub(super) fn choose_character_style(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;

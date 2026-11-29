@@ -986,6 +986,10 @@ impl DocumentEngine for RhwpWrap {
         document.set_plain_body_style_alignment(id, shape, engine_paragraph_alignment(alignment)).map_err(edit_error)
     }
 
+    fn rename_character_style(&self, document: &mut Document, id: u8, name: &str) -> Result<bool, DocumentError> {
+        document.rename_character_style(id, name).map_err(edit_error)
+    }
+
     fn rename_paragraph_style(&self, document: &mut Document, id: u8, name: &str) -> Result<bool, DocumentError> {
         document.rename_paragraph_style(id, name).map_err(edit_error)
     }

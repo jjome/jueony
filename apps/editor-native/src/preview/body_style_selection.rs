@@ -700,6 +700,12 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn rename_stored_character_style(&mut self, id: u8, name: &str) -> Result<(), DocumentError> {
+        let version = self.editor.rename_character_style(self.version, id, name)?;
+        self.refresh_formatted_body(version);
+        Ok(())
+    }
+
     pub(crate) fn stored_character_styles(&self) -> Result<Vec<(u8, String)>, DocumentError> {
         self.editor.character_style_declarations(self.version)
     }

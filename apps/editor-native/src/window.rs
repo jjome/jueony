@@ -1450,6 +1450,7 @@ impl WindowState {
             MenuCommand::PreviewStyleGallery => self.preview_style_gallery(hwnd),
             MenuCommand::ImportStyleGallery => self.import_gallery_paragraph(hwnd),
             MenuCommand::CharacterStyleCreate => self.create_body_character_style(hwnd),
+            MenuCommand::CharacterStyleRename => self.rename_stored_character_style(hwnd),
             MenuCommand::CharacterStyle => self.choose_character_style(hwnd),
             MenuCommand::ParagraphStyleCreate => self.create_body_style(hwnd),
             MenuCommand::ParagraphStyleImport => self.import_body_style(hwnd),

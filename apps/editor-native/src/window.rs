@@ -741,7 +741,8 @@ impl Window {
             unsafe { DispatchMessageW(message) };
             return;
         }
-        if self.state.route_clipboard_alias_shortcut(self.hwnd, message)
+        if self.state.route_text_box_enter(self.hwnd, message)
+            || self.state.route_clipboard_alias_shortcut(self.hwnd, message)
             || self.state.route_tsf_key(message) || self.state.route_object_properties_key(self.hwnd, message)
         {
             return;
@@ -4735,6 +4736,24 @@ impl WindowState {
     fn detach_tsf(&self) {
         let session = self.tsf.try_borrow_mut().ok().and_then(|mut stored| stored.take());
         drop(session);
+    }
+
+    fn route_text_box_enter(&self, hwnd: HWND, message: &MSG) -> bool {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{VK_MENU, VK_RETURN};
+
+        if message.message != WM_KEYDOWN || message.wParam.0 != usize::from(VK_RETURN.0)
+            || message.hwnd != hwnd || pressed(VK_CONTROL.0) || pressed(VK_SHIFT.0)
+            || pressed(VK_MENU.0) || message.lParam.0 & (1 << 29) != 0
+            || self.file_prompt.get() || !self.canvas_context_ready(hwnd)
+            || !self.document_read_input_ready() || self.paint_error.get().is_some()
+            || !self.preview.try_borrow().is_ok_and(|preview| preview.selected_text_box_for_edit().is_ok())
+        {
+            return false;
+        }
+        if message.lParam.0 & PREVIOUS_KEY_STATE == 0 {
+            self.menu_command(hwnd, WPARAM(MenuCommand::EditTextBox as usize), LPARAM(0));
+        }
+        true
     }
 
     fn route_object_properties_key(&self, hwnd: HWND, message: &MSG) -> bool {

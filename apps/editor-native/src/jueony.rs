@@ -1925,7 +1925,19 @@ impl Jueony {
     pub fn preview_stored_sum_refresh(
         &self, version: DocumentVersion, source: CellParagraph,
     ) -> Result<StoredSumApproval, DocumentError> {
-        let plan = self.host.preview_stored_sum_refresh(version, source)?;
+        self.preview_stored_refresh(version, source, false)
+    }
+
+    pub fn preview_stored_direct_formula_refresh(
+        &self, version: DocumentVersion, source: CellParagraph,
+    ) -> Result<StoredSumApproval, DocumentError> {
+        self.preview_stored_refresh(version, source, true)
+    }
+
+    fn preview_stored_refresh(
+        &self, version: DocumentVersion, source: CellParagraph, include_average: bool,
+    ) -> Result<StoredSumApproval, DocumentError> {
+        let plan = self.host.preview_stored_sum_refresh(version, source, include_average)?;
         Ok(StoredSumApproval {
             editor: self.review_identity(), version, source,
             plan,

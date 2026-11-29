@@ -183,7 +183,7 @@ impl Preview {
     ) -> Option<(CellParagraph, jueony_editor_native::StoredSumApproval)> {
         if !self.calculation_target_is_current(target) { return None; }
         let source = target.left_cell()?;
-        let approval = self.editor.preview_stored_sum_refresh(target.version, source).ok()?;
+        let approval = self.editor.preview_stored_direct_formula_refresh(target.version, source).ok()?;
         Some((source, approval))
     }
 

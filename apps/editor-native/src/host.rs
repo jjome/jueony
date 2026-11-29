@@ -75,9 +75,9 @@ impl Host {
     }
 
     pub(crate) fn preview_stored_sum_refresh(
-        &self, version: DocumentVersion, source: CellParagraph,
+        &self, version: DocumentVersion, source: CellParagraph, include_average: bool,
     ) -> Result<StoredSumPlan, DocumentError> {
-        RhwpWrap::preview_stored_sum_refresh(self.current_document(version)?.engine_document(), source)
+        RhwpWrap::preview_stored_sum_refresh(self.current_document(version)?.engine_document(), source, include_average)
     }
 
     pub(crate) fn apply_stored_sum_refresh(

@@ -149,10 +149,12 @@ impl RhwpWrap {
     }
 
     pub(crate) fn preview_stored_sum_refresh(
-        document: &Document, source: CellParagraph,
+        document: &Document, source: CellParagraph, include_average: bool,
     ) -> Result<StoredSumPlan, DocumentError> {
-        document.preview_stored_sum_refresh(engine_cell(source)).map(StoredSumPlan)
-            .ok_or(DocumentError::Unsupported)
+        let source = engine_cell(source);
+        let plan = if include_average { document.preview_stored_direct_formula_refresh(source) }
+            else { document.preview_stored_sum_refresh(source) };
+        plan.map(StoredSumPlan).ok_or(DocumentError::Unsupported)
     }
 
     pub(crate) fn apply_stored_sum_refresh(

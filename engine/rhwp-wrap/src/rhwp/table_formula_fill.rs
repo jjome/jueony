@@ -643,13 +643,14 @@ impl EngineDocument {
         if self.opened_format != Some(crate::DocumentFormat::Hwpx) || self.core.page_count() != 1 {
             return None;
         }
-        let expression = self.stored_table_formula(source)?;
-        let table = body_table(&self.core, source.table)?;
-        let index = table.cell_index_at(source.row, source.column)?;
-        let paragraph = &table.cells.get(index)?.paragraphs[0];
-        let [Control::Field(field)] = paragraph.controls.as_slice() else { return None };
-        let (_, tail) = field.command.rsplit_once("??")?;
+        let (index, field, text) = self.stored_formula_field(source)?;
+        let (expression, tail) = field.command.rsplit_once("??")?;
         let (format, stored) = tail.split_once(";;")?;
+        if stored != text || !(direct_sum_reference(expression)
+            || direct_aggregate_reference(expression, "=AVERAGE("))
+        {
+            return None;
+        }
         let anchor = source.table.anchor;
         let response = self.core.preview_table_formula_field(anchor.section, anchor.paragraph, source.table.control,
             index, field.field_id, &field.command, expression, format).ok()?;
@@ -662,6 +663,10 @@ impl EngineDocument {
     }
 
     pub(crate) fn preview_stored_sum_refresh(&self, source: CellParagraph) -> Option<crate::StoredSumRefresh> {
+        self.preview_stored_direct_formula_refresh(source).filter(|plan| direct_sum_reference(&plan.expression))
+    }
+
+    pub(crate) fn preview_stored_direct_formula_refresh(&self, source: CellParagraph) -> Option<crate::StoredSumRefresh> {
         let (_, plan) = self.sum_refresh_plan(source)?;
         let bytes = self.encode(crate::DocumentFormat::Hwpx).ok()?;
         let reopened = Self::open(&bytes).ok()?;
@@ -673,7 +678,7 @@ impl EngineDocument {
     ) -> Result<bool, EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
         let (index, current) = self.sum_refresh_plan(source).ok_or(UnsupportedContent)?;
-        if &current != approved || self.preview_stored_sum_refresh(source).as_ref() != Some(approved) {
+        if &current != approved || self.preview_stored_direct_formula_refresh(source).as_ref() != Some(approved) {
             return Err(InvalidRange);
         }
         if current.stored == current.calculated { return Ok(false); }
@@ -723,6 +728,22 @@ impl EngineDocument {
             }
             if grid(core)? != before_grid {
                 return Err(EditFailed);
+            }
+            if current.expression.starts_with("=AVERAGE(") {
+                let output = core.export_hwpx_native_with_report().map_err(|_| EditFailed)?;
+                if !output.content_loss().is_empty() { return Err(EditFailed); }
+                let saved = Self::open(&output.into_bytes()).map_err(|_| EditFailed)?;
+                let saved_model = saved.core.document();
+                if saved.stored_formula_parts_with_id(source)
+                    != Some((current.field_id, current.expression.as_str(), format, current.calculated.as_str()))
+                    || saved_model.sections.get(anchor.section).map(section_model_digest)
+                        != Some(section_model_digest(&core.document().sections[anchor.section]))
+                    || other_section_state(saved_model, anchor.section) != neighbors
+                    || document_resource_state(saved_model) != resources || saved.core.page_count() != 1
+                    || grid(&saved.core)? != before_grid
+                {
+                    return Err(EditFailed);
+                }
             }
             Ok(true)
         })
@@ -1057,7 +1078,11 @@ impl EngineDocument {
 }
 
 fn direct_sum_reference(expression: &str) -> bool {
-    let Some(reference) = expression.strip_prefix("=SUM(")
+    direct_aggregate_reference(expression, "=SUM(")
+}
+
+fn direct_aggregate_reference(expression: &str, prefix: &str) -> bool {
+    let Some(reference) = expression.strip_prefix(prefix)
         .and_then(|range| range.strip_suffix(')'))
     else { return false };
     let address = |cell: &str| {

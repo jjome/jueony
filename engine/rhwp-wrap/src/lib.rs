@@ -2291,6 +2291,10 @@ impl Document {
         self.inner.preview_stored_sum_refresh(source)
     }
 
+    pub fn preview_stored_direct_formula_refresh(&self, source: CellParagraph) -> Option<StoredSumRefresh> {
+        self.inner.preview_stored_direct_formula_refresh(source)
+    }
+
     pub fn apply_stored_sum_refresh(&mut self, source: CellParagraph, approved: &StoredSumRefresh)
         -> Result<bool, EditDocumentError>
     {

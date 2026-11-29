@@ -138,8 +138,9 @@ impl WindowState {
         let Some(target) = target else {
             return self.set_notice(hwnd, "결과를 입력할 단순 표 셀을 선택하세요.");
         };
-        let initial_formula = self.preview.borrow().adjacent_stored_sum(&target);
         let refresh = self.preview.borrow().adjacent_sum_refresh(&target);
+        let initial_formula = refresh.as_ref().map(|(_, approval)| approval.expression().to_owned())
+            .or_else(|| self.preview.borrow().adjacent_stored_sum(&target));
         let summary = refresh.as_ref().map(|(cell, approval)| format!(
             "왼쪽 저장 수식 · {}행 {}열 · 필드 {}\r\n{}   저장 {} → 계산 {}",
             u32::from(cell.row) + 1, u32::from(cell.column) + 1, approval.field_id(),

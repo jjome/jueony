@@ -1909,6 +1909,10 @@ impl Preview {
     fn commit_picture_resize(
         &mut self, capture: PictureResize, size: (PageLength, PageLength),
     ) -> Result<bool, DocumentError> {
+        // The size dialog pumps messages. Hold the verified file through the edit,
+        // so a replacement at the same path cannot authorize a stale picture.
+        let _source = self.file.as_ref().map(|_| self.editor.hold_verified_source(capture.version))
+            .transpose().map_err(|_| DocumentError::StaleVersion)?;
         let updated = self.editor.resize_inline_png(capture.version, capture.owner, size)?;
         if updated == capture.version {
             return Ok(false);

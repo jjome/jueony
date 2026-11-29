@@ -126,14 +126,14 @@ impl Jueony {
                 crate::workspaces::WorkspaceStoreError::StaleState => RestoreError::StaleSelection,
                 error => RestoreError::History(HistoryError::Workspace(error)),
             })?;
+        let history = WorkspaceHistory::open_existing(store, target.workspace).map_err(RestoreError::History)?
+            .ok_or(RestoreError::StaleSelection)?;
         let canonical = target.path.canonicalize().map_err(RestoreError::Policy)?;
         let roots = store.state().workspaces().iter().filter_map(|item| Some((item.id(), item.work_root()?)));
         let (owner, root, relative) = save_owner(&canonical, roots).map_err(RestoreError::Policy)?
             .filter(|(owner, _, _)| *owner == target.workspace).ok_or(RestoreError::StaleSelection)?;
         let policy = WorkspaceMutations::for_workspace(root, store.directory(), owner).map_err(RestoreError::Policy)?;
         let prepared = policy.prepare_edit(relative).map_err(RestoreError::Policy)?;
-        let history = WorkspaceHistory::open_existing(store, target.workspace).map_err(RestoreError::History)?
-            .ok_or(RestoreError::StaleSelection)?;
         let (receipt, stamp) = policy.commit_existing(prepared, || {
             let mut restore = || -> Result<_, RestoreError> {
                 let (original_receipt, original) = self.host.verified_bound_history_bytes(target.version)

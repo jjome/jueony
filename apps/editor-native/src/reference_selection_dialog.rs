@@ -651,7 +651,7 @@ fn search_citation(
     original: Option<OriginalActions<'_>>, background: Option<BackgroundSearch<'_>>,
 ) -> Result<Option<SearchCitation>, ReferenceSelectionDialogError> {
     let can_open_original = original.is_some();
-    let can_open_tab = original.as_ref().is_some_and(|actions| actions.pending_tab.is_some());
+    let can_open_tab = can_open_original;
     let search = DialogState::new(Stage::Search(Search {
         count, questions, refresh, last_mode: Cell::new(None), find, preview, results: RefCell::new(None), selected: RefCell::new(None),
         insufficient: Cell::new(false), original, background, bound_original: RefCell::new(None),
@@ -1103,7 +1103,7 @@ impl Search<'_> {
         self.bound_original.replace(None);
         set_text(window, EXCERPT_LABEL, "선택한 인용문 원문")?;
         if self.original.is_some() { set_buttons(window, [(OPEN_ORIGINAL, false)])?; }
-        if self.original.as_ref().is_some_and(|actions| actions.pending_tab.is_some()) {
+        if self.original.is_some() && control(window, OPEN_ORIGINAL_TAB).is_ok() {
             set_buttons(window, [(OPEN_ORIGINAL_TAB, false)])?;
         }
         Ok(())
@@ -1370,14 +1370,15 @@ impl Search<'_> {
                 {
                     pending.replace(Some(binding));
                     unsafe { EndDialog(window, CANCEL as isize)?; }
+                    return Ok(false);
                 }
-                return Ok(false);
             }
-            if id == OPEN_ORIGINAL || (id == MATCHES && notification == LBN_DBLCLK) {
+            if matches!(id, OPEN_ORIGINAL | OPEN_ORIGINAL_TAB) || (id == MATCHES && notification == LBN_DBLCLK) {
                 let opened = {
                     let bound = self.bound_original.borrow();
                     match (&self.original, citation.original_location(), bound.as_ref()) {
-                        (Some(actions), Some(location), Some((bound, token))) if bound == citation =>
+                        (Some(actions), Some(location), Some((bound, token))) if bound == citation
+                            && (id != OPEN_ORIGINAL_TAB || matches!(token, OriginalBinding::Excel(_))) =>
                             Some((location, (actions.open)(token))),
                         _ => None,
                     }
@@ -1389,6 +1390,12 @@ impl Search<'_> {
                             set_text(window, EXCERPT_LABEL, &format!(
                                 "원본 읽기 전용 · {location}",
                             ))?;
+                            if id == OPEN_ORIGINAL_TAB {
+                                if crate::story_dialog::inspect_reference_cell(window, &location, &visible_text(&text)).is_err() {
+                                    set_text(window, STATUS, "검증한 Excel 셀을 표시할 수 없습니다.")?;
+                                }
+                                return Ok(false);
+                            }
                             let preview = control(window, EXCERPT)?;
                             unsafe {
                                 let _ = SetFocus(Some(preview));
@@ -1421,12 +1428,16 @@ impl Search<'_> {
                     {
                         match (actions.bind)(citation) {
                             Ok(token) => {
-                                let can_open_tab = matches!(&token, OriginalBinding::Native(_))
+                                let excel = matches!(&token, OriginalBinding::Excel(_));
+                                let can_open_tab = actions.pending_tab.is_some()
+                                    && matches!(&token, OriginalBinding::Native(_))
                                     && matches!(citation, SearchCitation::Native(_));
                                 self.bound_original.replace(Some((citation.clone(), token)));
                                 set_buttons(window, [(OPEN_ORIGINAL, true)])?;
-                                if actions.pending_tab.is_some() {
-                                    set_buttons(window, [(OPEN_ORIGINAL_TAB, can_open_tab)])?;
+                                if control(window, OPEN_ORIGINAL_TAB).is_ok() {
+                                    set_text(window, OPEN_ORIGINAL_TAB, if excel { "Excel 원본 셀 보기" }
+                                        else { "원본 문서에서 열기" })?;
+                                    set_buttons(window, [(OPEN_ORIGINAL_TAB, can_open_tab || excel)])?;
                                 }
                             }
                             Err(error) => set_text(window, STATUS, &error)?,

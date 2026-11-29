@@ -673,6 +673,7 @@ struct WindowState {
     model_preferences: RefCell<Vec<ModelPreferences>>,
     last_provider: Cell<ProviderId>,
     model_session: ModelSession,
+    reference_search_return: RefCell<Option<ReferenceSearchReturn>>,
     candidate_activity: RefCell<Option<window_candidate_activity::CandidateActivity>>,
     read_suggestion_scope: RefCell<Option<ReadSuggestionScope>>,
     seed_followup: RefCell<Option<SeedFollowup>>,
@@ -682,6 +683,17 @@ struct WindowState {
     manual_model: RefCell<Option<window_manual_macro_model::PendingManualModel>>,
     pending_form_suggestions: RefCell<Option<window_body_form_fields::PendingFormSuggestions>>,
     manual_model_tab_epoch: Cell<u64>,
+}
+
+struct ReferenceSearchReturn {
+    source_tab: crate::document_tabs::DocumentTabId,
+    source_version: DocumentVersion,
+    request_tab: crate::document_tabs::DocumentTabId,
+    request_version: DocumentVersion,
+    profile: PathBuf,
+    source: jueony_editor_native::workspaces::LinkedOriginal,
+    command: ModelCommand,
+    provider: Option<ProviderId>,
 }
 
 struct Window {
@@ -922,6 +934,7 @@ impl Window {
             model_preferences: RefCell::new(Vec::new()),
             last_provider: Cell::new(ProviderId::OpenAiResponses),
             model_session: ModelSession::default(),
+            reference_search_return: RefCell::new(None),
             candidate_activity: RefCell::new(None),
             read_suggestion_scope: RefCell::new(None),
             seed_followup: RefCell::new(None),
@@ -1634,6 +1647,7 @@ impl WindowState {
             MenuCommand::ModelReplacePrimaryChar => self.run_model_command(hwnd, ModelCommand::ReplacePrimaryChar, None),
             MenuCommand::ModelReplacePrimary => self.run_model_command(hwnd, ModelCommand::ReplacePrimary, None),
             MenuCommand::ModelWithReference => self.run_model_command(hwnd, ModelCommand::WithReference, None),
+            MenuCommand::ResumeReferenceSearch => self.resume_reference_search(hwnd),
             MenuCommand::ModelCitationRewrite => self.run_model_command(hwnd, ModelCommand::CitationRewrite, Some(ProviderId::OpenAiResponses)),
         }
         true
@@ -2259,8 +2273,44 @@ impl WindowState {
             })
     }
 
+    fn resume_reference_search(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.model_session.has_request() || self.model_session.has_review()
+            || self.tsf_is_composing() || !self.drain_tsf(hwnd, true)
+        {
+            return;
+        }
+        let Some(resume) = self.reference_search_return.take() else {
+            return self.set_notice(hwnd, "복귀할 참고 검색이 없습니다.");
+        };
+        if self.active_document_tab() != Some(resume.source_tab)
+            || !self.preview.borrow().is_current_version(resume.source_version)
+        {
+            return self.set_notice(hwnd, "참고 원본 탭에서만 검색으로 돌아갈 수 있습니다.");
+        }
+        let verify = || -> std::io::Result<()> {
+            let mut store = WorkspaceStore::open(&resume.profile).map_err(std::io::Error::other)?;
+            resume.source.open(&mut store).map(drop)
+        };
+        if let Err(error) = verify() {
+            return self.set_notice(hwnd, error.to_string());
+        }
+        let request_is_current = self.tabs.borrow().as_ref()
+            .and_then(|tabs| tabs.session.parked_preview(resume.request_tab))
+            .is_some_and(|preview| preview.is_current_version(resume.request_version));
+        if !request_is_current || self.activate_document_tab(hwnd, resume.request_tab).is_err()
+            || !self.preview.borrow().is_current_version(resume.request_version)
+        {
+            return self.set_notice(hwnd, "검색의 요청 탭 또는 문서가 바뀌었습니다.");
+        }
+        if let Err(error) = verify() {
+            return self.set_notice(hwnd, error.to_string());
+        }
+        self.run_model_command(hwnd, resume.command, resume.provider);
+    }
+
     fn select_active_tab_reference(
         &self, hwnd: HWND, tab: Option<crate::document_tabs::DocumentTabId>, version: DocumentVersion,
+        command: ModelCommand, provider: Option<ProviderId>,
     ) -> std::result::Result<Option<crate::reference_source::ReferenceSource>, Box<dyn std::error::Error>> {
         let capture = |store: &mut WorkspaceStore, workspace, revision, folder, relative: &_| {
             let Some(active_tab) = self.active_document_tab() else { return Ok(None) };
@@ -2328,8 +2378,9 @@ impl WindowState {
         let verify_disk = |store: &mut WorkspaceStore, disk: &crate::reference_approval::OpenPairDisk| {
             self.verify_open_pair_disk(store, disk)
         };
-        let open_original = |snapshot| {
-            if tab.is_none() || self.active_document_tab() != tab || !self.preview.borrow().is_current_version(version) {
+        let open_original = |snapshot, source, profile| {
+            let request_tab = tab.ok_or_else(|| "참고 검색의 요청 탭을 찾을 수 없습니다.".to_owned())?;
+            if self.active_document_tab() != tab || !self.preview.borrow().is_current_version(version) {
                 return Err("참고 자료 선택 중 탭 또는 문서가 바뀌었습니다.".to_owned());
             }
             let (preview, point) = Preview::new_linked_original(snapshot)
@@ -2343,6 +2394,14 @@ impl WindowState {
                 self.view.set(view);
                 self.refresh_file_view(hwnd);
             }
+            let source_tab = self.active_document_tab()
+                .filter(|current| *current != request_tab)
+                .ok_or_else(|| "참고 원본 탭을 확인할 수 없습니다.".to_owned())?;
+            self.reference_search_return.replace(Some(ReferenceSearchReturn {
+                source_tab, source_version: self.preview.borrow().document_version(),
+                request_tab, request_version: version, profile, source, command, provider,
+            }));
+            self.set_notice(hwnd, "참고 원본 탐색 후 AI 메뉴에서 원래 요청 탭의 참고 검색을 다시 시작할 수 있습니다.");
             Ok(())
         };
         let access = crate::reference_selection_dialog::OpenTabAccess {
@@ -2587,7 +2646,7 @@ impl WindowState {
                 w!("로컬 AI 참고 자료"), MB_YESNOCANCEL | MB_DEFBUTTON2 | MB_ICONINFORMATION)
         };
         let source = if choice == IDYES {
-            match self.select_active_tab_reference(hwnd, tab, version) {
+            match self.select_active_tab_reference(hwnd, tab, version, ModelCommand::LocalPrompt, None) {
                 Ok(Some(source)) => Some(source),
                 Ok(None) => return,
                 Err(error) => return self.set_notice(hwnd, error.to_string()),
@@ -2752,7 +2811,7 @@ impl WindowState {
             });
             let choice = if use_open_tab && !cell_with_excel {
                 let version = self.preview.borrow().document_version();
-                self.select_active_tab_reference(hwnd, citation_tab, version)
+                self.select_active_tab_reference(hwnd, citation_tab, version, command, provider)
             } else {
                 open_reference_source(hwnd)
             };

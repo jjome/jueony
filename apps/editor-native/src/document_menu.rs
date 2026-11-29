@@ -358,6 +358,7 @@ pub(crate) enum MenuCommand {
     ModelLocalBodyRead = 1903,
     ModelReopenLocalSummary = 1904,
     ModelClearLocalSummary = 1905,
+    ResumeReferenceSearch = 1917,
     ModelUndoReadRangeEdit = 1906,
     ModelLocalCombinedLayoutAudit = 1897,
     SelectAllBody = 1898,
@@ -732,6 +733,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ModelSimpleCellTextWithExcel, w!("OpenAI Excel 인용으로 선택 셀 교체 제안…")),
         (MenuCommand::ModelReplacePrimary, w!("OpenAI 가로 병합 셀 문구 교체 제안…")),
         (MenuCommand::ModelWithReference, w!("참고 자료와 AI 요청")),
+        (MenuCommand::ResumeReferenceSearch, w!("원래 요청 탭에서 참고 검색 다시 시작…")),
         (MenuCommand::ModelCitationRewrite, w!("OpenAI 인용으로 선택 본문 바꾸기…")),
     ]),
 ];

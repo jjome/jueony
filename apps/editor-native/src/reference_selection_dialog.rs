@@ -137,7 +137,9 @@ type OpenSetVerify<'a> = dyn Fn(
 ) -> std::io::Result<()> + 'a;
 
 pub(crate) struct OpenTabAccess<'a> {
-    pub(crate) open_original: &'a dyn Fn(jueony_editor_native::workspaces::OpenedLinkedOriginal) -> Result<(), String>,
+    pub(crate) open_original: &'a dyn Fn(
+        jueony_editor_native::workspaces::OpenedLinkedOriginal, LinkedOriginal, PathBuf,
+    ) -> Result<(), String>,
     pub(crate) capture: &'a OpenTabCapture<'a>,
     pub(crate) verify_set: Option<&'a OpenSetVerify<'a>>,
     pub(crate) capture_pair: &'a OpenPairCapture<'a>,
@@ -381,7 +383,8 @@ pub(crate) fn select_workspace_citation_with_open_tab(
             if let (Some(access), Some(binding)) = (access, pending_tab.into_inner()) {
                 let fail = |message: String| Windows(Error::new(E_FAIL, message));
                 let snapshot = binding.open(&mut store.borrow_mut()).map_err(|error| fail(error.to_string()))?;
-                (access.open_original)(snapshot).map_err(fail)?;
+                let profile = store.borrow().directory().to_owned();
+                (access.open_original)(snapshot, binding, profile).map_err(fail)?;
             }
             return Ok(None);
         }

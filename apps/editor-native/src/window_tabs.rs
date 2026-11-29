@@ -319,7 +319,7 @@ impl WindowState {
         self.activate_document_tab(hwnd, next).unwrap();
     }
 
-    fn activate_document_tab(&self, hwnd: HWND, id: DocumentTabId) -> Result<(), DocumentTabsError> {
+    pub(super) fn activate_document_tab(&self, hwnd: HWND, id: DocumentTabId) -> Result<(), DocumentTabsError> {
         if self.active_document_tab() == Some(id) {
             return Ok(());
         }

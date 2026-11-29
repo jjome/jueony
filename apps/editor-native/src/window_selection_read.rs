@@ -134,18 +134,18 @@ impl WindowState {
             return self.set_notice(hwnd, "저장된 HWP 또는 HWPX 문서에서 지원되는 중첩 셀을 선택하세요.");
         };
         self.file_prompt.set(true);
-        let input = crate::story_dialog::edit_single_line(hwnd, "중첩 셀 바꿀 단어",
-            "셀 문단 전체를 바꿀 새 단어를 입력하세요.", "");
+        let input = crate::story_dialog::edit_single_line(hwnd, "중첩 셀 바꿀 문구",
+            "셀 문단 전체를 바꿉니다. 문자·숫자·단어 사이 공백만 최대 64자.", "");
         let review = match input {
             Ok(Some(replacement)) => self.preview.borrow().review_nested_word(target, workspace, thread, &replacement),
             Ok(None) | Err(_) => { self.file_prompt.set(false); return; }
         };
         let Ok(review) = review else {
             self.file_prompt.set(false);
-            return self.set_notice(hwnd, "한 단어로 된 대상과 새 단어를 확인하세요.");
+            return self.set_notice(hwnd, "기존 문구와 새 문구에 문자·숫자와 단어 사이 공백 한 칸만 사용하세요. 최대 64자입니다.");
         };
         let summary = format!("파일: {}\n형식: {format:?}\n업무: {name}\n\n{}", file.0.display(), review.description());
-        let approved = review.respond(show(hwnd, w!("중첩 셀 단어 바꾸기 확인"), &summary));
+        let approved = review.respond(show(hwnd, w!("중첩 셀 한 줄 바꾸기 확인"), &summary));
         self.file_prompt.set(false);
         let Some(approved) = approved else { return; };
         let current = live_scope().is_some_and(|(current_workspace, current_thread, _)| {
@@ -161,7 +161,7 @@ impl WindowState {
                 return preview.show_notice("원본이 바뀌었거나 읽기 전용이라 바꾸지 않았습니다.");
             }
             match preview.apply_nested_word(approved, workspace, thread) {
-                Ok(()) => preview.show_notice("중첩 셀 단어를 바꿨습니다."),
+                Ok(()) => preview.show_notice("중첩 셀 문구를 바꿨습니다."),
                 Err(_) => preview.show_notice("문서나 선택이 바뀌었거나 바꾸기를 지원하지 않습니다."),
             }
         });
@@ -451,19 +451,19 @@ mod tests {
                 }
                 if timer % 10 == 1 { IDCANCEL } else { IDOK }
             }
-            "중첩 셀 바꿀 단어" => {
+            "중첩 셀 바꿀 문구" => {
                 let Ok(edit) = (unsafe { FindWindowExW(Some(dialog), None, w!("Edit"), PCWSTR::null()) }) else { return };
-                if unsafe { SetWindowTextW(edit, w!("가쪽")) }.is_err() { return; }
+                if unsafe { SetWindowTextW(edit, w!("가쪽 칸")) }.is_err() { return; }
                 unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None); }
                 return;
             }
-            "중첩 셀 단어 바꾸기 확인" => {
+            "중첩 셀 한 줄 바꾸기 확인" => {
                 let mut child = None;
                 while let Ok(item) = unsafe { FindWindowExW(Some(dialog), child, w!("Static"), PCWSTR::null()) } {
                     let mut text = [0; 1024];
                     let size = unsafe { GetWindowTextW(item, &mut text) };
                     let text = String::from_utf16_lossy(&text[..size.max(0) as usize]);
-                    if ["파일:", "형식:", "업무:", "리비전", "부모 셀", "선택 셀", "왼쪽", "가쪽"]
+                    if ["파일:", "형식:", "업무:", "리비전", "부모 셀", "선택 셀", "왼쪽", "가쪽 칸"]
                         .iter().all(|part| text.contains(part)) {
                         LOCATION.set(true);
                     }
@@ -1079,7 +1079,7 @@ mod tests {
                         let saved = temp.path().join(format!("changed.{ext}"));
                         window.state.preview.borrow_mut().save_new_file(saved.clone()).unwrap();
                         let version = reader.open_file(saved).unwrap();
-                        assert_eq!(reader.nested_cell_text(version, address), Ok("가쪽"));
+                        assert_eq!(reader.nested_cell_text(version, address), Ok("가쪽 칸"));
                         assert_eq!(std::fs::read(&file).unwrap(), bytes);
                         unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(crate::window::MenuCommand::Undo as usize)), None); }
                         let undone = temp.path().join(format!("undone.{ext}"));

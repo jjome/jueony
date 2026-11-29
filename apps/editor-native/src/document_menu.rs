@@ -442,7 +442,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::Copy, w!("복사\tCtrl+C")),
         (MenuCommand::SelectAllBody, w!("전체 선택\tCtrl+A")),
         (MenuCommand::ReadSelection, w!("선택 범위 읽기 확인")),
-        (MenuCommand::ReplaceNestedWord, w!("중첩 셀 한 단어 바꾸기…")),
+        (MenuCommand::ReplaceNestedWord, w!("중첩 셀 한 줄 바꾸기…")),
         (MenuCommand::ReplaceNestedTopCaption, w!("중첩 표 위쪽 캡션 바꾸기…")),
         (MenuCommand::ReplaceNestedBottomCaption, w!("중첩 표 아래쪽 캡션 바꾸기…")),
         (MenuCommand::ReplaceNestedSideCaption, w!("중첩 표 왼쪽·오른쪽 캡션 바꾸기…")),

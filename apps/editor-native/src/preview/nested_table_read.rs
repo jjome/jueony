@@ -94,7 +94,7 @@ impl PositionedNestedCaptionReview {
 
 impl NestedWordReview {
     pub(crate) fn description(&self) -> String {
-        format!("{}\n리비전 {}\n\n기존 단어: {}\n바꿀 단어: {}", self.target.word_location(),
+        format!("{}\n리비전 {}\n\n기존 문구: {}\n바꿀 문구: {}", self.target.word_location(),
             self.target.version.revision, self.source, self.replacement)
     }
 
@@ -242,14 +242,16 @@ impl Preview {
         Ok(())
     }
 
-    /// Prepares one exact whole-cell word. Search alone never authorizes an edit.
+    /// Prepares an exact replacement of the selected cell's single plain paragraph.
     pub(crate) fn review_nested_word(
         &self, target: NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId, replacement: &str,
     ) -> Result<NestedWordReview, DocumentError> {
         let source = self.read_nested_table_target(&target, workspace, thread)?;
-        let word = |text: &str| !text.is_empty() && text.chars().take(65).count() <= 64
-            && text.chars().all(char::is_alphanumeric);
-        if !word(source) || !word(replacement) || source == replacement {
+        let plain_line = |text: &str| {
+            text.chars().take(65).count() <= 64
+                && text.split(' ').all(|word| !word.is_empty() && word.chars().all(char::is_alphanumeric))
+        };
+        if !plain_line(source) || !plain_line(replacement) || source == replacement {
             return Err(DocumentError::InvalidRange);
         }
         let matches = self.editor.find_nested_cell_text(target.version, source)?;

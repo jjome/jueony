@@ -419,7 +419,7 @@ fn native_cell_vertical_alignment_recording_menu_round_trip() {
                 VIEW_BACKUP_REQUEST.set(Some((exchange.clone(), false)));
                 run_macro_steps(&window, VecDeque::from([
                     ("저장된 반복 치환", 657),
-                    ("본문·정렬 기록 가져오기 확인", answer.0 as usize),
+                    ("반복 작업 기록 가져오기 확인", answer.0 as usize),
                 ]), None, true);
                 assert!(VIEW_BACKUP_REQUEST.take().is_none());
                 let imported = store.load_recording(workspace, name).unwrap();
@@ -4252,7 +4252,7 @@ fn native_manual_json_exchange_replays_in_both_formats() {
             VIEW_BACKUP_REQUEST.set(Some((path.to_owned(), save_cancel)));
             let mut steps = VecDeque::from([("저장된 반복 치환", command)]);
             if let Some(accept) = approval {
-                steps.push_back(("본문·정렬 기록 가져오기 확인", if accept { IDOK.0 } else { IDCANCEL.0 } as usize));
+                steps.push_back(("반복 작업 기록 가져오기 확인", if accept { IDOK.0 } else { IDCANCEL.0 } as usize));
             }
             run_macro_steps(&window, steps, None, true);
             assert!(VIEW_BACKUP_REQUEST.take().is_none());

@@ -1513,6 +1513,11 @@ impl DocumentMacro {
             [Command::CenterTableCell(_)] => Some("표 셀 가운데 정렬"),
             [Command::AlignTableCell(change)] => change.exchange_label(),
             [Command::SetCellVerticalAlignment(change)] => Some(change.exchange_label()),
+            [Command::InsertSimpleTableRow(_)] => Some("표에 빈 행 삽입"),
+            [Command::InsertSimpleTableColumn(_)] => Some("표 오른쪽에 빈 열 삽입"),
+            [Command::InsertLeftTableColumn(_)] => Some("표 왼쪽에 빈 열 삽입"),
+            [Command::DeleteEmptyTableColumn(_)] => Some("표의 빈 열 삭제"),
+            [Command::DeleteEmptyTableRow(_)] => Some("표의 빈 행 삭제"),
             [Command::CenterParagraph(_)] => Some("가운데 정렬"),
             [Command::AlignParagraph { target, .. }] => match target {
                 crate::ParagraphAlignment::Left => Some("왼쪽 정렬"),

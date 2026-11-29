@@ -250,7 +250,7 @@ pub(crate) fn save_style_gallery(owner: HWND) -> Result<Option<PathBuf>, FileDia
 }
 
 pub(crate) fn manual_macro_exchange_path(owner: HWND, exporting: bool) -> Result<Option<PathBuf>, FileDialogError> {
-    macro_exchange_path(owner, exporting, w!("본문·정렬 기록 (*.json)"), w!("본문·정렬 기록 내보내기"), "본문·정렬 기록 가져오기")
+    macro_exchange_path(owner, exporting, w!("반복 작업 기록 (*.json)"), w!("반복 작업 기록 내보내기"), "반복 작업 기록 가져오기")
 }
 
 pub(crate) fn legacy_body_exchange_path(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {

@@ -8070,7 +8070,7 @@ impl WindowState {
                     let Some(target) = file_dialog::manual_macro_exchange_path(hwnd, true).map_err(|error| error.to_string())? else { return Ok(None) };
                     current_macro_workspace(&mut workspaces, workspace, revision)?;
                     store.export_manual_recording(workspace, definition.name(), &recipe, &target)?;
-                    Ok(Some("본문·정렬 기록을 새 JSON 파일에 내보냈습니다."))
+                    Ok(Some("반복 작업 기록을 새 JSON 파일에 내보냈습니다."))
                 }
                 MacroLibraryAction::ImportManual => {
                     use windows::Win32::UI::WindowsAndMessaging::{IDOK, MB_DEFBUTTON2, MB_OKCANCEL};
@@ -8080,7 +8080,7 @@ impl WindowState {
                         .ok_or("같은 이름의 업무 정의를 찾을 수 없습니다. 목록을 다시 여세요.")?;
                     let body: Vec<_> = format!("업무: {}\n기록 이름: {}\n명령: {}\n\n같은 이름의 업무 정의에 기록을 추가할까요?",
                         workspace_name, approved.name(), approved.label()).encode_utf16().chain([0]).collect();
-                    if unsafe { MessageBoxW(Some(hwnd), PCWSTR(body.as_ptr()), w!("본문·정렬 기록 가져오기 확인"),
+                    if unsafe { MessageBoxW(Some(hwnd), PCWSTR(body.as_ptr()), w!("반복 작업 기록 가져오기 확인"),
                         MB_OKCANCEL | MB_DEFBUTTON2) } != IDOK {
                         return Ok(None);
                     }
@@ -8088,7 +8088,7 @@ impl WindowState {
                     let store = store.ok_or("선택한 업무 기록 저장소를 찾을 수 없습니다.")?;
                     let _workspace = workspaces.guard_workspace_activation(workspace.get(), revision)?;
                     store.import_manual_recording_for_reviewed_definition(&source, workspace, &approved, definition)?;
-                    Ok(Some("이 업무에 본문·정렬 기록을 가져왔습니다."))
+                    Ok(Some("이 업무에 반복 작업 기록을 가져왔습니다."))
                 }
                 MacroLibraryAction::ReplayLegacyBody => {
                     use jueony_editor_native::macro_store::legacy_body_exchange::LegacyBodyReplay;

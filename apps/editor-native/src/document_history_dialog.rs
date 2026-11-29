@@ -35,6 +35,7 @@ pub(crate) const OPEN_VERSION_COPY: u16 = 105;
 pub(crate) const TOGGLE_NAMED_VERSIONS: u16 = 106;
 const REMOVE_NAME: u16 = 107;
 const TOGGLE_VERSION_ORDER: u16 = 108;
+const SEARCH_VERSION: u16 = 110;
 const CONTROLS: [ControlSpec; 4] = [
     (ROWS, LIST, [12, 12, 368, 113], LIST_STYLE, ""),
     (STATUS, STATIC, [12, 130, 368, 16], 0, ""),
@@ -47,7 +48,7 @@ const REMOVE_NAME_CONTROLS: [ControlSpec; 4] = [
     (CHOOSE, BUTTON, [230, 151, 72, 16], BUTTON_STYLE, "이름 지우기"),
     (CANCEL, BUTTON, [308, 151, 72, 16], BUTTON_STYLE | BS_DEFPUSHBUTTON as u32, "취소"),
 ];
-const COMPARE_CONTROLS: [ControlSpec; 12] = [
+const COMPARE_CONTROLS: [ControlSpec; 13] = [
     (CURRENT_FILE, STATIC, [12, 12, 368, 12], 0, ""),
     (ROWS, LIST, [12, 29, 368, 96], LIST_STYLE, ""),
     CONTROLS[1],
@@ -59,6 +60,7 @@ const COMPARE_CONTROLS: [ControlSpec; 12] = [
     (TOGGLE_NAMED_VERSIONS, BUTTON, [118, 173, 110, 16], BUTTON_STYLE, "이름 있는 저장본만"),
     (REMOVE_NAME, BUTTON, [234, 173, 80, 16], BUTTON_STYLE, "이름 지우기"),
     (TOGGLE_VERSION_ORDER, BUTTON, [12, 195, 106, 16], BUTTON_STYLE, "오래된 저장본부터"),
+    (SEARCH_VERSION, BUTTON, [124, 195, 106, 16], BUTTON_STYLE, "저장본 이름 찾기"),
     (CANCEL, BUTTON, [319, 151, 61, 16], BUTTON_STYLE, "취소"),
 ];
 
@@ -159,6 +161,7 @@ pub(crate) fn choose_workspace_comparison(
     let mut notice = None;
     let mut named_only = false;
     let mut oldest_first = false;
+    let mut search = String::new();
     let (mut rows, choice, index) = loop {
         let history = WorkspaceHistory::open_existing(store, workspace).map_err(history_error)?;
         let mut rows = history.as_ref().map(|history| display_rows(history, document, format, named_only))
@@ -166,9 +169,31 @@ pub(crate) fn choose_workspace_comparison(
         if oldest_first {
             rows.sort_by_key(|row| (row.saved_at_ms.is_none(), row.saved_at_ms));
         }
-        let Some(choice) = choose_rows(owner, &rows, "현재 문서의 버전 이력", Picker::Comparison(file_name), named_only, oldest_first, notice)? else { return Ok(None) };
+        let search_status = if search.is_empty() {
+            None
+        } else {
+            let folded = search.to_lowercase();
+            rows.retain(|row| row.name.to_lowercase().contains(&folded));
+            let visible_search = crate::model_dialog::display_single_line(&search.chars().take(40).collect::<String>());
+            Some(format!("이름 검색 ‘{visible_search}’ · {}개", rows.len()))
+        };
+        let Some(choice) = choose_rows(owner, &rows, "현재 문서의 버전 이력", Picker::Comparison(file_name),
+            named_only, oldest_first, notice.or(search_status.as_deref()))? else { return Ok(None) };
         if !current(store) {
             return Err(ChooseError::Stale);
+        }
+        if choice.command == SEARCH_VERSION {
+            let answer = crate::story_dialog::edit_single_line(
+                owner, "저장본 이름 찾기", "이름의 일부를 입력하세요. 비우면 검색을 해제합니다.", &search,
+            ).map_err(|_| ChooseError::Windows(Error::new(E_FAIL, "저장본 이름 찾기 창을 열 수 없습니다.")))?;
+            if !current(store) {
+                return Err(ChooseError::Stale);
+            }
+            if let Some(answer) = answer {
+                search = answer.trim().to_owned();
+            }
+            notice = None;
+            continue;
         }
         if choice.command == TOGGLE_VERSION_ORDER {
             oldest_first = !oldest_first;
@@ -328,7 +353,7 @@ fn choose_rows<Id, E>(
         .map_err(ChooseError::Windows)?;
     match result {
         result if result == CANCEL as isize => Ok(None),
-        result if matches!(result as u16, CHOOSE | PAIR | LABEL_VERSION | RESTORE_VERSION | OPEN_VERSION_COPY | TOGGLE_NAMED_VERSIONS | REMOVE_NAME | TOGGLE_VERSION_ORDER) => state.selected.get().map(Some).ok_or(ChooseError::Stale),
+        result if matches!(result as u16, CHOOSE | PAIR | LABEL_VERSION | RESTORE_VERSION | OPEN_VERSION_COPY | TOGGLE_NAMED_VERSIONS | REMOVE_NAME | TOGGLE_VERSION_ORDER | SEARCH_VERSION) => state.selected.get().map(Some).ok_or(ChooseError::Stale),
         -1 => Err(ChooseError::Windows(Error::from_thread())),
         _ => Err(ChooseError::Windows(Error::new(E_FAIL, "이력 행을 표시하지 못했습니다."))),
     }
@@ -365,7 +390,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         let _ = unsafe { EndDialog(window, CANCEL as isize) };
         return 1;
     }
-    if message != WM_COMMAND || !matches!(word.0 as u16, CHOOSE | PAIR | LABEL_VERSION | RESTORE_VERSION | OPEN_VERSION_COPY | TOGGLE_NAMED_VERSIONS | REMOVE_NAME | TOGGLE_VERSION_ORDER) || word.0 >> 16 != 0 {
+    if message != WM_COMMAND || !matches!(word.0 as u16, CHOOSE | PAIR | LABEL_VERSION | RESTORE_VERSION | OPEN_VERSION_COPY | TOGGLE_NAMED_VERSIONS | REMOVE_NAME | TOGGLE_VERSION_ORDER | SEARCH_VERSION) || word.0 >> 16 != 0 {
         return 0;
     }
     let state = unsafe { GetWindowLongPtrW(window, DIALOG_STATE) };
@@ -374,7 +399,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     if (command != CHOOSE && !state.comparison) || (command == PAIR && state.labels.len() < 2) {
         return 1;
     }
-    if matches!(command, TOGGLE_NAMED_VERSIONS | TOGGLE_VERSION_ORDER) {
+    if matches!(command, TOGGLE_NAMED_VERSIONS | TOGGLE_VERSION_ORDER | SEARCH_VERSION) {
         state.selected.set(Some(Selection { index: None, command }));
         let _ = unsafe { EndDialog(window, word.0 as isize) };
         return 1;

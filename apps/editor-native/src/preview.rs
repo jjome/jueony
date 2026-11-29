@@ -1805,16 +1805,25 @@ impl Preview {
 
     pub(crate) fn picture_placement_for_edit(&self) -> Option<PicturePlacement> {
         let (_, _, owner) = self.picture_focus?;
-        if self.selected_caption_owner() != Some(owner)
-            || !self.page()?.pictures.iter().any(|picture| picture.owner == Some(owner) && !picture.inline)
-        {
-            return None;
-        }
+        if self.selected_caption_owner() != Some(owner) { return None; }
+        self.picture_placement_for_owner(owner)
+    }
+
+    pub(crate) fn picture_placement_for_owner(&self, owner: BodyObjectAddress) -> Option<PicturePlacement> {
+        let mut pictures = self.page()?.pictures.iter().filter(|picture| picture.owner == Some(owner));
+        if pictures.next()?.inline || pictures.next().is_some() { return None; }
         Some(PicturePlacement { version: self.version, owner })
     }
 
     pub(crate) fn apply_inline_placement(&mut self, capture: PicturePlacement) -> Result<bool, DocumentError> {
         if self.picture_placement_for_edit() != Some(capture) {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.apply_context_picture_placement(capture)
+    }
+
+    pub(crate) fn apply_context_picture_placement(&mut self, capture: PicturePlacement) -> Result<bool, DocumentError> {
+        if self.picture_placement_for_owner(capture.owner) != Some(capture) {
             return Err(DocumentError::StaleVersion);
         }
         let version = self.editor.make_body_png_inline(capture.version, capture.owner)?;
@@ -3180,6 +3189,13 @@ impl Preview {
         self.painted_object_owners.borrow().as_ref().is_some_and(|(version, page, painted)| {
             *version == self.version && self.page().is_some_and(|current| current.index == *page)
                 && owners.iter().all(|owner| painted.pictures.iter().filter(|current| current.owner == *owner).count() == 1)
+        })
+    }
+
+    pub(crate) fn has_painted_floating_picture(&self, owner: BodyObjectAddress) -> bool {
+        self.painted_object_owners.borrow().as_ref().is_some_and(|(version, page, painted)| {
+            *version == self.version && self.page().is_some_and(|current| current.index == *page)
+                && painted.floating_pictures.iter().filter(|current| **current == owner).count() == 1
         })
     }
 

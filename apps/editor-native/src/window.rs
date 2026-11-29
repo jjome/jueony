@@ -1026,7 +1026,7 @@ unsafe extern "system" fn window_proc(
         }
         WM_MOUSEWHEEL => state.wheel(hwnd, wparam),
         WM_CONTEXTMENU if state.equation_context_menu(hwnd, wparam, lparam)
-            || state.picture_size_context_menu(hwnd, wparam, lparam)
+            || state.picture_context_menu(hwnd, wparam, lparam)
             || state.table_cell_size_context_menu(hwnd, wparam, lparam) => (),
         WM_KEYDOWN if state.rectangle_caret_key(hwnd, wparam, lparam) => (),
         WM_CHAR if state.rectangle_caret.get().is_some() => state.rectangle_caret_character(hwnd, wparam, lparam),
@@ -6459,27 +6459,7 @@ impl WindowState {
         let tab = self.active_document_tab();
         let placement = self.preview.borrow().picture_placement_for_edit();
         if let Some(placement) = placement {
-            use windows::Win32::UI::WindowsAndMessaging::{IDOK, MB_OKCANCEL};
-            let choice = unsafe {
-                MessageBoxW(Some(hwnd), w!("선택한 PNG를 기존 본문 위치에서 글자처럼 취급할까요?"),
-                    w!("그림 크기 속성 · 배치"), MB_OKCANCEL)
-            };
-            if choice != IDOK {
-                return;
-            }
-            if tab != self.active_document_tab() {
-                return self.set_notice(hwnd, "선택한 문서 탭이 바뀌어 그림 배치를 적용하지 않았습니다.");
-            }
-            let result = self.preview.borrow_mut().apply_inline_placement(placement);
-            match result {
-                Ok(true) => {
-                    self.sync_active_tsf(&mut self.preview.borrow_mut());
-                    self.refresh_file_view(hwnd);
-                }
-                Ok(false) => {}
-                Err(DocumentError::StaleVersion) => self.set_notice(hwnd, "선택한 그림이 바뀌어 배치를 적용하지 않았습니다."),
-                Err(_) => self.set_notice(hwnd, "선택한 그림을 글자처럼 배치할 수 없습니다."),
-            }
+            self.run_picture_placement_dialog(hwnd, tab, |preview| preview.apply_inline_placement(placement));
             return;
         }
         let capture = self.preview.borrow().picture_resize_for_edit();
@@ -6487,6 +6467,31 @@ impl WindowState {
             return self.set_notice(hwnd, "크기를 바꿀 본문 PNG 그림을 선택하세요.");
         };
         self.run_picture_resize_dialog(hwnd, tab, capture, |preview, size| preview.apply_picture_resize(capture, size));
+    }
+
+    fn run_picture_placement_dialog(
+        &self, hwnd: HWND, tab: Option<crate::document_tabs::DocumentTabId>,
+        apply: impl FnOnce(&mut Preview) -> std::result::Result<bool, DocumentError>,
+    ) {
+        use windows::Win32::UI::WindowsAndMessaging::{IDOK, MB_OKCANCEL};
+        let choice = unsafe {
+            MessageBoxW(Some(hwnd), w!("선택한 PNG를 기존 본문 위치에서 글자처럼 취급할까요?"),
+                w!("그림 크기 속성 · 배치"), MB_OKCANCEL)
+        };
+        if choice != IDOK { return; }
+        if tab != self.active_document_tab() {
+            return self.set_notice(hwnd, "선택한 문서 탭이 바뀌어 그림 배치를 적용하지 않았습니다.");
+        }
+        let result = apply(&mut self.preview.borrow_mut());
+        match result {
+            Ok(true) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => {}
+            Err(DocumentError::StaleVersion) => self.set_notice(hwnd, "선택한 그림이 바뀌어 배치를 적용하지 않았습니다."),
+            Err(_) => self.set_notice(hwnd, "선택한 그림을 글자처럼 배치할 수 없습니다."),
+        }
     }
 
     fn run_picture_resize_dialog(

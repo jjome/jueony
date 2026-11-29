@@ -1202,7 +1202,8 @@ impl EngineDocument {
 
     pub(crate) fn export_portable_paragraph_pair(&self, id: u8) -> Result<Vec<u8>, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
-        if self.opened_format.is_none() || self.core.document().layout_profile().hwp3_native_layout() {
+        let format = self.opened_format.ok_or(unsupported)?;
+        if self.core.document().layout_profile().hwp3_native_layout() {
             return Err(unsupported);
         }
         self.check_style_reference_resources()?;
@@ -1219,13 +1220,14 @@ impl EngineDocument {
         {
             return Err(unsupported);
         }
+        let outline = std::cell::OnceCell::new();
         let entry = |style: &Style, para, chars, next| {
             if style.lang_id != 1042 || !portable_style_label(&style.local_name, false)
                 || !portable_style_label(&style.english_name, true)
             {
                 return Err(unsupported);
             }
-            let (para, chars) = portable_plain_shapes(info, para, chars)?;
+            let (para, chars) = portable_paragraph_shapes(&self.core, format, &outline, para, chars)?;
             Ok(serde_json::json!({
                 "name": style.local_name, "englishName": style.english_name, "type": 0,
                 "next": next, "char": chars, "para": para,
@@ -1259,12 +1261,13 @@ impl EngineDocument {
 
         let mut checked = std::collections::HashSet::new();
         let mut bindings = [None; 2];
+        let outline = std::cell::OnceCell::new();
         for style in &info.styles {
             let ids = (style.para_shape_id, style.char_shape_id);
             if style.style_type != 0 || !checked.insert(ids) {
                 continue;
             }
-            let Ok((para, chars)) = portable_plain_shapes(info, ids.0, ids.1) else { continue; };
+            let Ok((para, chars)) = portable_paragraph_shapes(&self.core, format, &outline, ids.0, ids.1) else { continue; };
             for (slot, requested) in styles.iter().enumerate() {
                 if requested.paragraph == para && requested.character == chars
                     && bindings[slot].replace(ids).is_some()
@@ -2124,11 +2127,14 @@ fn portable_horizontal_geometry(units: i32) -> Option<serde_json::Value> {
     })
 }
 
-fn portable_plain_shapes(
-    info: &DocInfo, para: u16, chars: u16,
+fn portable_paragraph_shapes(
+    core: &DocumentCore, format: crate::DocumentFormat,
+    outline_definition: &std::cell::OnceCell<Result<serde_json::Value, EditDocumentError>>,
+    para: u16, chars: u16,
 ) -> Result<(serde_json::Value, serde_json::Value), EditDocumentError> {
     use ::rhwp::model::style::{LineSpacingType, UnderlineType};
     let unsupported = EditDocumentError::UnsupportedContent;
+    let info = &core.document().doc_info;
     let para = &info.para_shapes[usize::from(para)];
     let chars = &info.char_shapes[usize::from(chars)];
     let tab = info.tab_defs.get(usize::from(para.tab_def_id)).ok_or(unsupported)?;
@@ -2138,10 +2144,23 @@ fn portable_plain_shapes(
     let margin_right = portable_horizontal_geometry(para.margin_right).ok_or(unsupported)?;
     let indent = portable_horizontal_geometry(para.indent).ok_or(unsupported)?;
     const PARA_BITS: u32 = 0x1ff | (0x7f << 16);
-    if !raw_shape_can_rebuild(para) || para.attr1 & !PARA_BITS != 0
+    const OUTLINE_BITS: u32 = 0x1f << 23;
+    let outline_bits = para.attr1 & OUTLINE_BITS;
+    let outline = match para.head_type {
+        HeadType::None if para.para_level == 0 && outline_bits == 0 => None,
+        HeadType::Outline if para.para_level <= 6
+            && (outline_bits == ((1 << 23) | (u32::from(para.para_level) << 25))
+                || para.raw_data.is_none() && outline_bits == 0) =>
+        {
+            let definition = outline_definition.get_or_init(|| portable_section_outline(core, format))
+                .as_ref().map_err(|_| unsupported)?;
+            Some(serde_json::json!({ "level": para.para_level, "definition": definition }))
+        }
+        _ => return Err(unsupported),
+    };
+    if !raw_shape_can_rebuild(para) || para.attr1 & !(PARA_BITS | OUTLINE_BITS) != 0
         || para.attr2 & !0x30 != 0 || para.hwpx_text_direction.is_some()
-        || para.suppress_line_numbers || para.head_type != HeadType::None
-        || para.numbering_id != 0 || para.para_level != 0 || para.line_spacing_type != LineSpacingType::Percent
+        || para.suppress_line_numbers || para.numbering_id != 0 || para.line_spacing_type != LineSpacingType::Percent
         || para.attr3 & !3 != 0 || !(0..=1000).contains(&para.line_spacing)
         || para.line_spacing_v2 != 0 && para.line_spacing_v2 != para.line_spacing as u32
         || para.attr1 & (1 << 8) == 0
@@ -2200,6 +2219,9 @@ fn portable_plain_shapes(
         "englishBreakUnit": english, "koreanBreakUnit": (para.attr1 >> 7) & 1,
         "borderConnect": false, "borderIgnoreMargin": false,
     });
+    if let Some(outline) = outline {
+        paragraph["outline"] = outline;
+    }
     if tab.auto_tab_left || tab.auto_tab_right || !tab.tabs.is_empty() {
         let stops: Vec<_> = tab.tabs.iter().map(|stop| serde_json::json!({
             "position": stop.position, "type": stop.tab_type, "fill": stop.fill_type,
@@ -2300,6 +2322,54 @@ fn certify_section_outline(core: &DocumentCore, id: u16) -> Result<(), EditDocum
         return Err(EditDocumentError::UnsupportedContent);
     }
     Ok(())
+}
+
+fn portable_section_outline(
+    core: &DocumentCore, format: crate::DocumentFormat,
+) -> Result<serde_json::Value, EditDocumentError> {
+    let unsupported = EditDocumentError::UnsupportedContent;
+    let (id, definition) = section_outline_definition(core)?;
+    let mut owners = core.document().sections[0].paragraphs.iter().enumerate().flat_map(|(index, paragraph)| {
+        paragraph.controls.iter().filter_map(move |control| match control {
+            Control::SectionDef(owner) => Some((index, owner.outline_numbering_id)),
+            _ => None,
+        })
+    });
+    if owners.next() != Some((0, id)) || owners.next().is_some() {
+        return Err(unsupported);
+    }
+    // The catalog compares the complete original HWP record or HWPX heads
+    // to the corresponding canonical writer before a projection is permitted.
+    certify_section_outline(core, id)?;
+    let count = match format {
+        crate::DocumentFormat::Hwp if definition.raw_data.is_some() && definition.raw_para_heads.is_none() => 7,
+        crate::DocumentFormat::Hwpx if definition.raw_data.is_none()
+            && definition.raw_para_heads.as_ref().is_some_and(|xml| xml.matches("<hh:paraHead ").count() == 10)
+            && definition.raw_para_heads_namespaces.as_ref().is_some_and(|bindings| {
+                bindings.iter().any(|(prefix, uri)| prefix == "hh" && uri == "http://www.hancom.co.kr/hwpml/2011/head")
+            }) => 10,
+        _ => return Err(unsupported),
+    };
+    if definition.heads.iter().any(|head| (head.attr >> 5) & 15 != u32::from(head.number_format))
+        || definition.level_formats.iter().flat_map(|value| value.chars()).any(|character| {
+            let code = u32::from(character);
+            (0xfdd0..=0xfdef).contains(&code) || code & 0xffff >= 0xfffe
+        })
+    {
+        return Err(unsupported);
+    }
+    // Canonical stored HWPX heads 8–10 have passed the byte-exact check
+    // against the writer's same repeated seventh-head representation above.
+    let levels: Vec<_> = (0..count).map(|level| {
+        let index = level.min(6);
+        let head = &definition.heads[index];
+        serde_json::json!({
+            "attributes": head.attr & 31, "numberFormat": head.number_format,
+            "widthAdjust": head.width_adjust, "textDistance": head.text_distance, "marker": null,
+            "format": definition.level_formats[index], "start": definition.level_start_numbers[index],
+        })
+    }).collect();
+    Ok(serde_json::json!({ "start": definition.start_number, "levels": levels }))
 }
 
 fn same_outline_definition(a: &Numbering, b: &Numbering) -> bool {

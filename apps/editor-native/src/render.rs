@@ -63,6 +63,7 @@ pub(crate) struct SelectedTextBoxFrame {
 pub(crate) struct PaintedObjectOwners {
     pub(crate) equations: Vec<PaintedEquation>,
     pub(crate) pictures: Vec<PaintedPicture>,
+    pub(crate) floating_pictures: Vec<jueony_editor_native::BodyObjectAddress>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -458,6 +459,7 @@ impl Surface {
                 }
             }).collect();
             let mut painted_pictures = Vec::new();
+            let mut painted_floating_pictures = Vec::new();
             let gradient = document_page.and_then(|document| document.gradient_background.as_ref())
                 .map(|gradient| page_gradient::prepare(&self.target, &page, gradient)).transpose()?;
             self.target.BeginDraw();
@@ -526,7 +528,11 @@ impl Surface {
                 for picture in pictures {
                     picture.draw(&self.target);
                     if frame.painted_object_owners.is_some() {
-                        painted_pictures.extend(picture.fully_visible_inline_picture(paper, viewport));
+                        match picture.fully_visible_owner(paper, viewport) {
+                            Some(picture::PaintedPictureOwner::Inline(owner)) => painted_pictures.push(owner),
+                            Some(picture::PaintedPictureOwner::Floating(owner)) => painted_floating_pictures.push(owner),
+                            None => {}
+                        }
                     }
                 }
                 if let Some([first, active]) = frame.selected_picture_pair {
@@ -649,6 +655,7 @@ impl Surface {
                 receipt.replace(PaintedObjectOwners {
                     equations: painted_equations,
                     pictures: painted_pictures,
+                    floating_pictures: painted_floating_pictures,
                 });
             }
             if let Some(receipt) = frame.text_box_caret_painted {

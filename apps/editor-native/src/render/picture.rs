@@ -37,19 +37,30 @@ struct CachedBitmap {
 }
 
 impl CachedBitmap {
-    fn draw_picture(&self, destination: D2D_RECT_F, inline_owner: Option<BodyObjectAddress>) -> DrawPicture {
-        let inline_picture = inline_owner.map(|owner| PaintedPicture {
-            owner,
-            payload: *self.payload.get_or_init(|| DocumentContentFingerprint::of(&self.source)),
+    fn draw_picture(&self, destination: D2D_RECT_F, owner: Option<(BodyObjectAddress, bool)>) -> DrawPicture {
+        let owner = owner.map(|(owner, inline)| {
+            if inline {
+                PaintedPictureOwner::Inline(PaintedPicture {
+                    owner, payload: *self.payload.get_or_init(|| DocumentContentFingerprint::of(&self.source)),
+                })
+            } else {
+                PaintedPictureOwner::Floating(owner)
+            }
         });
-        DrawPicture { destination, bitmap: self.bitmap.clone(), inline_picture }
+        DrawPicture { destination, bitmap: self.bitmap.clone(), owner }
     }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum PaintedPictureOwner {
+    Inline(PaintedPicture),
+    Floating(BodyObjectAddress),
 }
 
 pub(super) struct DrawPicture {
     destination: D2D_RECT_F,
     bitmap: ID2D1Bitmap,
-    inline_picture: Option<PaintedPicture>,
+    owner: Option<PaintedPictureOwner>,
 }
 
 pub(super) struct DrawPageBackground {
@@ -87,13 +98,13 @@ impl PictureCache {
         pictures: &[PagePicture],
     ) -> Result<Vec<DrawPicture>> {
         self.prepare_sources(target, page, viewport, pictures.iter().map(|picture| {
-            (picture.bounds, picture.png.as_slice(), picture.owner.filter(|_| picture.inline))
+            (picture.bounds, picture.png.as_slice(), picture.owner.map(|owner| (owner, picture.inline)))
         }))
     }
 
     pub(super) fn prepare_sources<'a>(
         &mut self, target: &ID2D1RenderTarget, page: &Page, viewport: D2D_RECT_F,
-        sources: impl IntoIterator<Item = (PageRect, &'a [u8], Option<BodyObjectAddress>)>,
+        sources: impl IntoIterator<Item = (PageRect, &'a [u8], Option<(BodyObjectAddress, bool)>)>,
     ) -> Result<Vec<DrawPicture>> {
         let mut previous = mem::take(&mut self.entries);
         let mut drawn = Vec::new();
@@ -101,16 +112,16 @@ impl PictureCache {
         let mut bitmap_left = MAX_FRAME_BITMAP_BYTES;
         let mut decode_left = MAX_FRAME_DECODE_BYTES;
         let max_side = unsafe { target.GetMaximumBitmapSize() }.min(MAX_SIDE);
-        let visible = sources.into_iter().filter_map(|(bounds, png, inline_owner)| {
-            visible_destination(bounds, page, viewport).map(|bounds| (bounds, png, inline_owner))
+        let visible = sources.into_iter().filter_map(|(bounds, png, owner)| {
+            visible_destination(bounds, page, viewport).map(|bounds| (bounds, png, owner))
         });
-        for (destination, png, inline_owner) in visible.take(MAX_FRAME_PICTURES) {
+        for (destination, png, owner) in visible.take(MAX_FRAME_PICTURES) {
             if png.is_empty() || png.len() > MAX_PNG_BYTES || png.len() > png_left {
                 continue;
             }
             png_left -= png.len();
             if let Some(entry) = self.entries.iter().find(|entry| &entry.source == png) {
-                drawn.push(entry.draw_picture(destination, inline_owner));
+                drawn.push(entry.draw_picture(destination, owner));
                 continue;
             }
 
@@ -136,7 +147,7 @@ impl PictureCache {
                 continue;
             };
             bitmap_left = remaining;
-            drawn.push(entry.draw_picture(destination, inline_owner));
+            drawn.push(entry.draw_picture(destination, owner));
             self.entries.push(entry);
         }
         Ok(drawn)
@@ -144,9 +155,9 @@ impl PictureCache {
 }
 
 impl DrawPicture {
-    pub(super) fn fully_visible_inline_picture(&self, paper: D2D_RECT_F, viewport: D2D_RECT_F) -> Option<PaintedPicture> {
+    pub(super) fn fully_visible_owner(&self, paper: D2D_RECT_F, viewport: D2D_RECT_F) -> Option<PaintedPictureOwner> {
         let bounds = self.destination;
-        self.inline_picture.filter(|_| {
+        self.owner.filter(|_| {
             bounds.left >= paper.left.max(viewport.left) && bounds.top >= paper.top.max(viewport.top)
                 && bounds.right <= paper.right.min(viewport.right) && bounds.bottom <= paper.bottom.min(viewport.bottom)
         })

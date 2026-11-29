@@ -1,16 +1,22 @@
 use super::{window_equation_context::choose_canvas_context_action, *};
-use crate::preview::PictureResize;
+use crate::preview::{PicturePlacement, PictureResize};
 use jueony_editor_native::PageRect;
 
 #[derive(Clone, Copy, PartialEq)]
 struct PictureContextTarget {
     page: u32,
     bounds: PageRect,
-    resize: PictureResize,
+    action: PictureContextAction,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum PictureContextAction {
+    Resize(PictureResize),
+    Place(PicturePlacement),
 }
 
 impl WindowState {
-    pub(super) fn picture_size_context_menu(&self, hwnd: HWND, input: WPARAM, position: LPARAM) -> bool {
+    pub(super) fn picture_context_menu(&self, hwnd: HWND, input: WPARAM, position: LPARAM) -> bool {
         let Some(point) = self.canvas_context_anchor(hwnd, input, position) else { return false };
         let Some(target) = self.preview.try_borrow().ok().and_then(|preview| {
             self.visible_context_picture(hwnd, point, &preview, true)
@@ -24,18 +30,26 @@ impl WindowState {
                 && self.formatting_target_matches(preview, &scope)
                 && self.visible_context_picture(hwnd, point, preview, require_paint) == Some(target)
         };
+        let label = match target.action {
+            PictureContextAction::Resize(_) => w!("그림 크기 속성…"),
+            PictureContextAction::Place(_) => w!("글자처럼 배치…"),
+        };
         self.file_prompt.set(true);
-        match choose_canvas_context_action(hwnd, point, MenuCommand::ResizePicture, w!("그림 크기 속성…")) {
+        match choose_canvas_context_action(hwnd, point, MenuCommand::ResizePicture, label) {
             Ok(true) if self.drain_tsf(hwnd, false)
                 && self.preview.try_borrow().is_ok_and(|preview| current(&preview, true)) =>
             {
-                self.run_picture_resize_dialog(hwnd, tab, target.resize, |preview, size| {
-                    // The modal can retire the paint receipt when it takes focus.
-                    if !current(preview, false) {
-                        return Err(DocumentError::StaleVersion);
-                    }
-                    preview.apply_context_picture_resize(target.resize, size)
-                });
+                // The modal can retire the paint receipt when it takes focus.
+                match target.action {
+                    PictureContextAction::Resize(resize) => self.run_picture_resize_dialog(hwnd, tab, resize, |preview, size| {
+                        if !current(preview, false) { return Err(DocumentError::StaleVersion); }
+                        preview.apply_context_picture_resize(resize, size)
+                    }),
+                    PictureContextAction::Place(placement) => self.run_picture_placement_dialog(hwnd, tab, |preview| {
+                        if !current(preview, false) { return Err(DocumentError::StaleVersion); }
+                        preview.apply_context_picture_placement(placement)
+                    }),
+                }
             }
             Ok(true) => self.set_notice(hwnd, "메뉴를 연 뒤 그림이나 문서 위치가 바뀌었습니다."),
             Ok(false) => {}
@@ -64,8 +78,7 @@ impl WindowState {
         let mut pictures = page.pictures.iter().filter(|picture| hits(picture.bounds));
         let picture = pictures.next()?;
         let owner = picture.owner?;
-        if pictures.next().is_some() || !picture.inline
-            || (require_paint && !preview.has_painted_inline_pictures(&[owner]))
+        if pictures.next().is_some()
             || page.equations.iter().any(|equation| hits(equation.bounds))
             || page.text_boxes.iter().any(|text_box| hits(text_box.bounds))
             || page.tables.iter().copied().any(hits)
@@ -74,6 +87,13 @@ impl WindowState {
         {
             return None;
         }
-        Some(PictureContextTarget { page: page.index, bounds: picture.bounds, resize: preview.picture_resize_for_owner(owner).ok()? })
+        let action = if picture.inline {
+            if require_paint && !preview.has_painted_inline_pictures(&[owner]) { return None; }
+            PictureContextAction::Resize(preview.picture_resize_for_owner(owner).ok()?)
+        } else {
+            if require_paint && !preview.has_painted_floating_picture(owner) { return None; }
+            PictureContextAction::Place(preview.picture_placement_for_owner(owner)?)
+        };
+        Some(PictureContextTarget { page: page.index, bounds: picture.bounds, action })
     }
 }

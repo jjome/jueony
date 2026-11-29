@@ -4029,8 +4029,10 @@ mod tests {
         assert_eq!(editor.export_portable_paragraph_pair(unrepresentable, second, &rejected_geometry),
             Err(jueony_editor_native::FileError::Document(jueony_editor_native::DocumentError::Unsupported)));
         assert!(!rejected_geometry.exists());
+        let source_base = editor.encode_document(authored_source, DocumentFormat::Hwpx).unwrap();
+        let target_base = editor.encode_document(authored_target, DocumentFormat::Hwpx).unwrap();
         for (format, ext) in [(DocumentFormat::Hwpx, "hwpx"), (DocumentFormat::Hwp, "hwp")] {
-            let bytes = editor.encode_document(authored_source, format).unwrap();
+            let (bytes, outline_id) = author_portable_pair_outline(&mut editor, &source_base, second, format, false);
             let source = scratch.join(format!("portable-pair-source.{ext}"));
             std::fs::write(&source, &bytes).unwrap();
             state.open_document_path(hwnd, source.clone());
@@ -4054,6 +4056,8 @@ mod tests {
             let authored = editor.open_file(source.clone()).unwrap();
             assert_eq!(editor.next_paragraph_style(authored, second), Ok(Some(first)));
             assert_eq!(editor.next_paragraph_style(authored, first), Ok(Some(second)));
+            let outline = editor.paragraph_outline(authored, paragraph).unwrap();
+            assert_eq!((outline.level, outline.definition_id), (Some(6), outline_id), "{format:?}");
             let direct = scratch.join(format!("portable-pair-direct-{ext}.json"));
             editor.export_portable_paragraph_pair(authored, second, &direct)
                 .unwrap_or_else(|error| panic!("{format:?}: direct export for stored styles {second} -> {first}: {error:?}"));
@@ -4095,6 +4099,18 @@ mod tests {
                         { "position": 7200, "type": 3, "fill": 3 },
                     ],
                 }));
+                let count = if format == DocumentFormat::Hwpx { 10 } else { 7 };
+                let levels: Vec<_> = (0..count).map(|index| {
+                    let level = index.min(6) + 1;
+                    serde_json::json!({
+                        "attributes": 8, "numberFormat": 0, "widthAdjust": 0, "textDistance": 50,
+                        "marker": null, "format": format!("(^{level})"),
+                        "start": if level == 7 { 23 } else { 1 },
+                    })
+                }).collect();
+                assert_eq!(item["para"]["outline"], serde_json::json!({
+                    "level": 6, "definition": { "start": 1, "levels": levels },
+                }), "{format:?}");
                 assert!(item.get("styleId").is_none());
             }
             let mut malformed = typed;
@@ -4122,11 +4138,19 @@ mod tests {
             let no_fill = json.replacen("\"fillType\": \"solid\"", "\"fillType\": \"none\"", 1);
             assert_ne!(no_fill, json);
             assert!(jueony_editor_native::workspaces::read_portable_paragraph_pair(no_fill.as_bytes()).is_err());
+            let omitted_marker = json.replacen("\"marker\": null,", "", 1);
+            assert_ne!(omitted_marker, json);
+            assert!(jueony_editor_native::workspaces::read_portable_paragraph_pair(omitted_marker.as_bytes()).is_err());
 
             let target = scratch.join(format!("portable-pair-target.{ext}"));
-            std::fs::write(&target, editor.encode_document(authored_target, format).unwrap()).unwrap();
+            let (target_bytes, target_outline_id) =
+                author_portable_pair_outline(&mut editor, &target_base, second, format, true);
+            assert_ne!(target_outline_id, outline_id);
+            std::fs::write(&target, target_bytes).unwrap();
             state.open_document_path(hwnd, target.clone());
-            assert_portable_paragraph_pair_import(window, scratch, format, ext, &target, &output, target_resources, geometry);
+            assert_portable_paragraph_pair_import(
+                window, scratch, format, ext, &target, &output, target_resources, geometry, target_outline_id,
+            );
         }
 
         let (paragraph_shape, _) = editor.paragraph_style_shape_ids(cycle, second).unwrap();
@@ -4278,6 +4302,85 @@ mod tests {
         (document, resources)
     }
 
+    fn author_portable_pair_outline(
+        editor: &mut jueony_editor_native::Jueony, canonical: &[u8],
+        style: u8, format: DocumentFormat, shifted: bool,
+    ) -> (Vec<u8>, u16) {
+        use jueony_editor_native::{BasicNumbering, BasicNumberingPattern};
+
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let mut version = editor.open_document(canonical).unwrap();
+        let shape = editor.paragraph_style_shape_ids(version, style).unwrap().0.to_string();
+        if shifted {
+            let (unrelated, _) = editor.create_basic_numbering(version, paragraph, BasicNumbering {
+                pattern: BasicNumberingPattern::Decimal, level: 0, start: 17,
+            }).unwrap();
+            version = editor.set_paragraph_numbering(unrelated, paragraph, None).unwrap();
+        }
+        let (numbered, id) = editor.create_basic_numbering(version, paragraph, BasicNumbering {
+            pattern: BasicNumberingPattern::Parenthesized, level: 6, start: 23,
+        }).unwrap();
+        let unnumbered = editor.set_paragraph_numbering(numbered, paragraph, None).unwrap();
+        let fixture = editor.encode_document(unnumbered, DocumentFormat::Hwpx).unwrap();
+        let wanted_id = id.to_string();
+        let fixture = rewrite_style_header(&fixture, |mut header| {
+            let xml = roxmltree::Document::parse(&header).unwrap();
+            let definition = xml.descendants().find(|node| {
+                node.has_tag_name("numbering") && node.attribute("id") == Some(wanted_id.as_str())
+            }).unwrap();
+            let heads: Vec<_> = definition.children().filter(|node| node.has_tag_name("paraHead")).collect();
+            assert_eq!(heads.len(), 10);
+            let count = if format == DocumentFormat::Hwpx { 10 } else { 7 };
+            let mut edits = Vec::new();
+            for head in &heads[..count] {
+                let marker = head.attribute_node("charPrIDRef").unwrap();
+                assert_eq!(marker.value(), "0");
+                edits.push((marker.range_value(), "4294967295"));
+            }
+            if count == 7 {
+                // The HWP fixture must have a genuine seven-head record.
+                // The HWP writer omits the extension when input heads 8–10 are absent.
+                edits.push((heads[7].range().start..heads[9].range().end, ""));
+            }
+            let paragraph_shape = xml.descendants().find(|node| {
+                node.has_tag_name("paraPr") && node.attribute("id") == Some(shape.as_str())
+            }).unwrap();
+            let headings: Vec<_> = paragraph_shape.descendants().filter(|node| node.has_tag_name("heading")).collect();
+            assert!(!headings.is_empty());
+            for heading in headings {
+                let kind = heading.attribute_node("type").unwrap();
+                let level = heading.attribute_node("level").unwrap();
+                assert_eq!((kind.value(), heading.attribute("idRef"), level.value()), ("NONE", Some("0"), "0"));
+                edits.push((kind.range_value(), "OUTLINE"));
+                edits.push((level.range_value(), "6"));
+            }
+            edits.sort_unstable_by_key(|(range, _)| std::cmp::Reverse(range.start));
+            for (range, value) in edits {
+                header.replace_range(range, value);
+            }
+            header
+        });
+        let fixture = rewrite_style_xml(&fixture, "Contents/section0.xml", |mut section| {
+            let xml = roxmltree::Document::parse(&section).unwrap();
+            let mut owners = xml.descendants().filter(|node| node.has_tag_name("secPr"));
+            let owner = owners.next().unwrap().attribute_node("outlineShapeIDRef").unwrap().range_value();
+            assert!(owners.next().is_none());
+            let body = xml.root_element().children().find(|node| node.has_tag_name("p")).unwrap();
+            let body_shape = body.attribute_node("paraPrIDRef").unwrap().range_value();
+            assert!(body_shape.end < owner.start);
+            section.replace_range(owner, &wanted_id);
+            section.replace_range(body_shape, &shape);
+            section
+        });
+        let fixture = if format == DocumentFormat::Hwpx {
+            fixture
+        } else {
+            let source = editor.open_document(&fixture).unwrap();
+            editor.encode_document(source, format).unwrap()
+        };
+        (fixture, id)
+    }
+
     fn portable_pair_xml(hwpx: &[u8], entry: &str) -> String {
         use std::io::Read;
 
@@ -4323,6 +4426,7 @@ mod tests {
     fn assert_portable_paragraph_pair_import(
         window: &Window, scratch: &Path, format: DocumentFormat, ext: &str,
         original: &Path, package: &Path, resources: PortablePairResources, geometry: jueony_editor_native::ParagraphGeometry,
+        outline_id: u16,
     ) {
         use crate::file_dialog::modal_test::{FORM_SAVE_REQUEST, VIEW_BACKUP_REQUEST};
 
@@ -4336,6 +4440,8 @@ mod tests {
         let paragraph = Paragraph { section: 0, index: 0 };
         let body = reference.paragraph(source, paragraph).unwrap();
         let owner = reference.paragraph_style(source, paragraph).unwrap();
+        let outline = reference.paragraph_outline(source, paragraph).unwrap();
+        assert_eq!((outline.level, outline.definition_id), (Some(6), outline_id), "{format:?}");
         assert_eq!(reference.paragraph_geometry(source, paragraph), Ok(geometry));
         let layout = reference.page_layout(source, 0..1).unwrap();
         let originals = reference.paragraph_style_declarations(source).unwrap();
@@ -4364,6 +4470,7 @@ mod tests {
             }
             assert_eq!(editor.paragraph(saved, paragraph), Ok(body));
             assert_eq!(editor.paragraph_style(saved, paragraph), Ok(owner));
+            assert_eq!(editor.paragraph_outline(saved, paragraph), Ok(outline));
             assert_eq!(editor.paragraph_geometry(saved, paragraph), Ok(geometry));
             assert_eq!(editor.paragraph_solid_border(saved, paragraph), Ok(Some(PORTABLE_PAIR_BORDER)));
             assert_eq!(editor.paragraph_solid_background(saved, paragraph), Ok(Some(PORTABLE_PAIR_BACKGROUND)));
@@ -4393,6 +4500,16 @@ mod tests {
         assert_eq!(encode(), unchanged);
         send_command(hwnd, MenuCommand::Undo);
         assert_eq!(revision(), before);
+
+        let mut different_outline: serde_json::Value = serde_json::from_slice(&package_bytes).unwrap();
+        different_outline["styles"][1]["para"]["outline"]["definition"]["levels"][6]["start"] = serde_json::json!(24);
+        let different_outline = serde_json::to_vec(&different_outline).unwrap();
+        assert!(jueony_editor_native::workspaces::read_portable_paragraph_pair(&different_outline).is_ok());
+        let incompatible = scratch.join(format!("portable-outline-unmatched-{ext}.json"));
+        std::fs::write(&incompatible, different_outline).unwrap();
+        choose(&incompatible, false);
+        assert_eq!(revision(), before, "{:?}", state.preview.borrow().notice());
+        assert_eq!(encode(), unchanged);
 
         choose(package, false);
         assert_eq!(revision().revision, before.revision + 1, "{:?}", state.preview.borrow().notice());

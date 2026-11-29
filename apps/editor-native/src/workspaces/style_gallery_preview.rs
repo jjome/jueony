@@ -180,6 +180,45 @@ impl PortableTabs {
     }
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct PortableOutline {
+    level: u8,
+    definition: PortableOutlineDefinition,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct PortableOutlineDefinition {
+    start: u16,
+    levels: Vec<PortableOutlineLevel>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PortableOutlineLevel {
+    attributes: u8,
+    number_format: u8,
+    width_adjust: i16,
+    text_distance: i16,
+    marker: (),
+    format: String,
+    start: u32,
+}
+
+impl PortableOutline {
+    fn is_supported(&self) -> bool {
+        self.level <= 6 && matches!(self.definition.levels.len(), 7 | 10)
+            && self.definition.levels.iter().all(|level| {
+                level.attributes <= 31 && level.attributes & 3 != 3 && level.number_format <= 14
+                    && !level.format.is_empty() && level.format.chars().count() <= 500
+                    && level.format.chars().all(|character| {
+                        let code = u32::from(character);
+                        !character.is_control() && !(0xfdd0..=0xfdef).contains(&code) && code & 0xffff < 0xfffe
+                    })
+            })
+    }
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -250,6 +289,12 @@ fn unique_shape<'de, D: serde::Deserializer<'de>>(value: D) -> std::result::Resu
                         return Err(serde::de::Error::custom("invalid portable border or fill"));
                     }
                     serde_json::to_value(decoration).map_err(serde::de::Error::custom)?
+                } else if key == "outline" {
+                    let outline: PortableOutline = input.next_value()?;
+                    if !outline.is_supported() {
+                        return Err(serde::de::Error::custom("invalid portable section outline"));
+                    }
+                    serde_json::to_value(outline).map_err(serde::de::Error::custom)?
                 } else {
                     input.next_value()?
                 };
@@ -546,7 +591,7 @@ fn validate_shapes(char: &Map<String, Value>, para: &Map<String, Value>, portabl
         || COLORS.contains(&key) || CHAR_FLAGS.contains(&key)
         || CHAR_NUMBERS.iter().any(|item| item.0 == key) || LANGUAGE_VALUES.iter().any(|item| item.0 == key);
     let para_known = |key: &str| matches!(key, "alignment" | "lineSpacingType")
-        || portable_references && matches!(key, "tabs" | "decoration")
+        || portable_references && matches!(key, "tabs" | "decoration" | "outline")
         || PARA_FLAGS.contains(&key) || OPTIONAL_PARA.contains(&key) || PARA_NUMBERS.iter().any(|item| item.0 == key);
     if char.keys().any(|key| !char_known(key)) || para.keys().any(|key| !para_known(key)) {
         return Err(UnsupportedDefinition);

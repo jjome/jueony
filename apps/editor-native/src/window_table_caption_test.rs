@@ -909,6 +909,7 @@ fn n015_two_equations_and_one_png_keep_click_order_and_require_a_complete_frame_
                 preview.record_painted_object_owners(Some(PaintedObjectOwners {
                     equations: seen_equations,
                     pictures: vec![seen_picture],
+                    floating_pictures: Vec::new(),
                 }));
                 assert!(!preview.has_painted_two_equations_and_picture(equations, painted_picture));
                 assert!(!preview.retain_painted_mixed_objects());
@@ -2573,6 +2574,7 @@ fn native_selected_png_placement_modal_recovers_both_formats() {
 }
 
 fn exercise_png_placement(format: DocumentFormat, ext: &str) {
+    use super::window_body_font::tests::drive_single_item_popup;
     let mut editor = jueony_editor_native::open();
     let seed = editor.open_document(include_bytes!("../tests/fixtures/floating-behind-text-png.hwpx")).unwrap();
     let source = editor.encode_document(seed, format).unwrap();
@@ -2601,6 +2603,47 @@ fn exercise_png_placement(format: DocumentFormat, ext: &str) {
     let anchor = source_engine.body_picture_anchor(address).unwrap();
     assert_eq!(anchor.byte, "앞🙂".len());
     let point = point_for_bounds(&window, picture.bounds).0;
+    let open_context = || {
+        let point = ClientPoint::from_mouse_parameter(point.0);
+        let mut screen = POINT { x: point.x, y: point.y };
+        assert!(unsafe { ClientToScreen(hwnd, &mut screen) }.as_bool());
+        let position = LPARAM(((screen.y as u16 as isize) << 16) | screen.x as u16 as isize);
+        unsafe { let _ = SendMessageW(hwnd, WM_CONTEXTMENU, Some(WPARAM(hwnd.0 as usize)), Some(position)); }
+    };
+    unsafe {
+        let _ = SetActiveWindow(hwnd);
+        let _ = SetFocus(Some(hwnd));
+    }
+    window.draw_initial_frame().unwrap();
+    {
+        let preview = state.preview.borrow();
+        assert!(preview.has_painted_floating_picture(owner));
+        assert!(!preview.has_painted_inline_pictures(&[owner]));
+        assert!(preview.picture_placement_for_edit().is_none());
+    }
+    drive_single_item_popup(hwnd, false, None, open_context);
+    assert!(state.preview.borrow().picture_placement_for_edit().is_none());
+    window.draw_initial_frame().unwrap();
+    drive_object_modal(&window, Action::Cancel, None, || {
+        drive_single_item_popup(hwnd, true, None, open_context);
+    });
+    assert!(state.preview.borrow().picture_placement_for_edit().is_none());
+    assert!(state.preview.borrow().is_current_version(version));
+
+    let other_path = scratch.path().join(format!("other-floating.{ext}"));
+    std::fs::write(&other_path, &source).unwrap();
+    let tab = state.active_document_tab();
+    window.draw_initial_frame().unwrap();
+    drive_object_modal(&window, Action::SwitchTab(other_path), None, || {
+        drive_single_item_popup(hwnd, true, None, open_context);
+    });
+    assert_ne!(state.active_document_tab(), tab);
+    assert!(state.preview.borrow().page().unwrap().pictures.iter().all(|picture| !picture.inline));
+    state.close_active_tab(hwnd);
+    assert_eq!(state.active_document_tab(), tab);
+    assert!(state.preview.borrow().is_current_version(version));
+    assert_eq!(state.preview.borrow().page().unwrap().pictures, [picture.clone()]);
+    unsafe { let _ = SetFocus(Some(hwnd)); }
     click(hwnd, point);
     assert!(state.preview.borrow().picture_placement_for_edit().is_some());
 
@@ -2608,7 +2651,10 @@ fn exercise_png_placement(format: DocumentFormat, ext: &str) {
     assert!(state.preview.borrow().is_current_version(version));
     assert!(!state.preview.borrow().has_unsaved_changes());
     assert!(state.preview.borrow().picture_placement_for_edit().is_some());
-    modal_input(&window, MenuCommand::ResizePicture, Action::Apply, None);
+    window.draw_initial_frame().unwrap();
+    drive_object_modal(&window, Action::Apply, None, || {
+        drive_single_item_popup(hwnd, true, None, open_context);
+    });
     let projected = {
         let preview = state.preview.borrow();
         let (updated, page) = preview.page_with_version().unwrap();

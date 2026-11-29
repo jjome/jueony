@@ -321,7 +321,7 @@ impl WindowState {
     }
 
     fn offer_imported_gallery_paragraph(&self, hwnd: HWND, ids: &[u8]) {
-        let Ok(selection) = self.preview.borrow().capture_body_style_selection() else { return };
+        let Ok(selection) = self.preview.borrow().capture_body_style_application() else { return };
         let mut rows: Vec<_> = ids.iter().filter_map(|id| {
             selection.declarations.iter().find(|(candidate, _)| candidate == id)
                 .map(|(id, name)| (u16::from(*id), format!("선택 문단에 적용: {name}")))
@@ -1107,9 +1107,9 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
-        let captured = self.preview.borrow().capture_body_style_selection();
+        let captured = self.preview.borrow().capture_body_style_application();
         let Ok(captured) = captured else {
-            return self.set_notice(hwnd, "스타일을 바꿀 한 문단의 본문 범위를 확인하세요.");
+            return self.set_notice(hwnd, "스타일을 바꿀 일반 본문 문단에 커서를 놓으세요.");
         };
         let Some(scope) = self.capture_formatting_target(hwnd) else { return };
         let point = match style_menu_position() {

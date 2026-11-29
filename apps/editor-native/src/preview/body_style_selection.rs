@@ -811,10 +811,23 @@ impl Preview {
     }
 
     pub(crate) fn capture_body_style_selection(&self) -> Result<BodyStyleSelection, DocumentError> {
+        self.capture_body_style_target(false)
+    }
+
+    pub(crate) fn capture_body_style_application(&self) -> Result<BodyStyleSelection, DocumentError> {
+        self.check_body_style_target()?;
+        self.capture_body_style_target(true)
+    }
+
+    fn capture_body_style_target(&self, allow_caret: bool) -> Result<BodyStyleSelection, DocumentError> {
         if self.cell_view_active() {
             return Err(DocumentError::Unsupported);
         }
-        let bytes = self.selected_bytes()?.ok_or(DocumentError::InvalidRange)?;
+        let bytes = match self.selected_bytes()? {
+            Some(range) => range,
+            None if allow_caret => self.caret.byte..self.caret.byte,
+            None => return Err(DocumentError::InvalidRange),
+        };
         let range = TextRange { paragraph: self.caret.paragraph, bytes };
         Ok(BodyStyleSelection {
             owner: self.formatting_owner.clone(),
@@ -852,9 +865,14 @@ impl Preview {
         if !Arc::ptr_eq(&self.formatting_owner, &captured.owner) || self.version != captured.version {
             return Err(DocumentError::StaleVersion);
         }
-        if self.cell_view_active() || self.caret.paragraph != captured.range.paragraph
-            || self.selected_bytes()?.as_ref() != Some(&captured.range.bytes)
-        {
+        let current = self.selected_bytes()?;
+        let matches_range = if captured.range.bytes.is_empty() {
+            self.check_body_style_target()?;
+            current.is_none() && self.caret.byte == captured.range.bytes.start
+        } else {
+            current.as_ref() == Some(&captured.range.bytes)
+        };
+        if self.cell_view_active() || self.caret.paragraph != captured.range.paragraph || !matches_range {
             return Err(DocumentError::InvalidRange);
         }
         Ok(())

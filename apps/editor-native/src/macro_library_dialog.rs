@@ -7,15 +7,23 @@ use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
-    BS_DEFPUSHBUTTON, CBS_DROPDOWNLIST, CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL, DLGTEMPLATE, DS_CENTER, DS_MODALFRAME, DS_SETFONT, DialogBoxIndirectParamW,
-    ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY, EndDialog, GetDlgItem,
+    BN_SETFOCUS, BS_DEFPUSHBUTTON, BS_NOTIFY, CBN_SETFOCUS, CBS_DROPDOWNLIST, CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL,
+    DLGTEMPLATE, DS_CENTER, DS_MODALFRAME, DS_SETFONT, DialogBoxIndirectParamW,
+    EN_SETFOCUS, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY, EndDialog, GetDlgItem,
     GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IDCANCEL,
-    IDOK, LBN_SELCHANGE, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LB_ADDSTRING, LB_ERR, LB_GETCURSEL,
+    IDOK, LBN_SELCHANGE, LBN_SETFOCUS, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LB_ADDSTRING, LB_ERR, LB_GETCURSEL,
     SendMessageW, SetDlgItemTextW, SetWindowLongPtrW, WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND,
-    WM_INITDIALOG, WS_BORDER, WS_CAPTION, WS_CHILD, WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+    WM_HSCROLL, WM_INITDIALOG, WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_VSCROLL,
+    WS_BORDER, WS_CAPTION, WS_CHILD, WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
     WS_VSCROLL,
 };
 use windows::core::{Error, PCWSTR};
+
+#[path = "macro_library_dialog/viewport.rs"]
+mod viewport;
+use viewport::CatalogViewport;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+pub(crate) use viewport::TEST_CATALOG_WORK_AREA;
 
 const WORKSPACE: u16 = 610;
 const DEFINITIONS: u16 = 611;
@@ -239,7 +247,7 @@ pub(crate) fn show_macro_library(
     }
     let state = Catalog {
         workspace_name, definitions, two_line, displayed: Cell::new(None),
-        action: Cell::new(None), failure: RefCell::new(None),
+        action: Cell::new(None), failure: RefCell::new(None), viewport: RefCell::new(None),
     };
     let instance = unsafe { GetModuleHandleW(None)? };
     let template = native_template();
@@ -267,13 +275,17 @@ struct Catalog<'a> {
     displayed: Cell<Option<usize>>,
     action: Cell<Option<MacroLibraryAction>>,
     failure: RefCell<Option<MacroLibraryDialogError>>,
+    viewport: RefCell<Option<CatalogViewport>>,
 }
 
 unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, parameter: LPARAM) -> isize {
     if message == WM_INITDIALOG {
         let state = unsafe { &*(parameter.0 as *const Catalog<'_>) };
         unsafe { SetWindowLongPtrW(window, STATE, parameter.0) };
-        match initialize(window, state) {
+        match initialize(window, state).and_then(|cancel| {
+            state.viewport.replace(CatalogViewport::fit(window)?);
+            Ok(cancel)
+        }) {
             Ok(cancel) => {
                 let _ = unsafe { SetFocus(Some(cancel)) };
                 return 0;
@@ -288,11 +300,25 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         let _ = unsafe { EndDialog(window, CANCEL as isize) };
         return 1;
     }
-    if message != WM_COMMAND {
+    let scroll = matches!(message, WM_MOUSEWHEEL | WM_MOUSEHWHEEL)
+        || (parameter.0 == 0 && matches!(message, WM_HSCROLL | WM_VSCROLL));
+    if message != WM_COMMAND && !scroll {
         return 0;
     }
     let state = unsafe { (GetWindowLongPtrW(window, STATE) as *const Catalog<'_>).as_ref() };
     let Some(state) = state else { return 0 };
+    let focus = message == WM_COMMAND && matches!(notification, BN_SETFOCUS | CBN_SETFOCUS | EN_SETFOCUS | LBN_SETFOCUS);
+    if scroll || focus {
+        let Ok(mut viewport) = state.viewport.try_borrow_mut() else { return 0; };
+        let Some(viewport) = viewport.as_mut() else { return 0; };
+        let result = if scroll {
+            viewport.scroll(window, message, word, parameter)
+        } else {
+            viewport.reveal(window, HWND(parameter.0 as *mut _))
+        };
+        if let Err(error) = result { fail(window, state, error); }
+        return 1;
+    }
     let result = match (id, notification) {
         (DEFINITIONS, LBN_SELCHANGE) => refresh_selection(window, state),
         (DRAFT_LETTER | DRAFT_PLAN | DRAFT_RESULTS, 0) => {
@@ -591,7 +617,7 @@ fn native_template() -> Vec<u32> {
         (RUN_SECTION, BUTTON, [118, 256, 100, 18], TAB, "구역 기록 실행"),
         (SAVE_BLANK_TABLE, BUTTON, [12, 371, 124, 18], TAB, "빈 표 레시피 저장"),
         (RECORD_CENTER, BUTTON, [12, 394, 124, 18], TAB, "문단 정렬 기록"),
-        (ALIGNMENT_TARGET, 0x0085, [278, 532, 92, 82], TAB | CBS_DROPDOWNLIST as u32 | WS_VSCROLL.0, ""),
+        (ALIGNMENT_TARGET, 0x0085, [278, 394, 92, 82], TAB | CBS_DROPDOWNLIST as u32 | WS_VSCROLL.0, ""),
         (RUN_CENTER, BUTTON, [145, 394, 124, 18], TAB, "문단 정렬 기록 실행"),
         (RECORD_MASTER_POSITION, BUTTON, [12, 417, 124, 18], TAB, "바탕쪽 위치 기록"),
         (RUN_MASTER_POSITION, BUTTON, [145, 417, 124, 18], TAB, "바탕쪽 위치 기록 실행"),
@@ -620,7 +646,7 @@ fn native_template() -> Vec<u32> {
         (RECORD_FINAL_TWO_LINE, BUTTON, [148, 279, 120, 18], TAB, "마지막 본문 두 줄 삽입"),
         (COPY_FORM_STORY, BUTTON, [274, 279, 96, 18], TAB, "머리말·꼬리말 사본"),
         (RUN_FINAL_TWO_LINE, BUTTON, [278, 325, 92, 18], TAB, "두 줄 기록 실행"),
-        (EXPORT_FINAL_TWO_LINE, BUTTON, [278, 394, 92, 18], TAB, "두 줄 기록 내보내기"),
+        (EXPORT_FINAL_TWO_LINE, BUTTON, [278, 716, 92, 18], TAB, "두 줄 기록 내보내기"),
         (IMPORT_FINAL_TWO_LINE, BUTTON, [278, 417, 92, 18], TAB, "두 줄 기록 가져오기"),
         (RECORD_RECTANGLE_AXIS, BUTTON, [278, 440, 92, 18], TAB, "사각형 크기 기록"),
         (RUN_RECTANGLE_AXIS, BUTTON, [278, 463, 92, 18], TAB, "사각형 기록 실행"),
@@ -664,7 +690,7 @@ fn native_template() -> Vec<u32> {
         if units.len() % 2 != 0 {
             units.push(0);
         }
-        let style = style | (WS_CHILD | WS_VISIBLE).0;
+        let style = style | (WS_CHILD | WS_VISIBLE).0 | if class == BUTTON { BS_NOTIFY as u32 } else { 0 };
         units.extend([style as u16, (style >> 16) as u16, 0, 0]);
         units.extend(bounds);
         units.extend([id, 0xffff, class]);

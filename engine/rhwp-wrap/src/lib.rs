@@ -334,6 +334,12 @@ pub struct PortableParagraphStyleEntry {
     pub next_package_index: usize,
 }
 
+/// A supported standalone v1 package, after checking its names, fields and local links.
+pub enum PortableStylePackage {
+    Paragraphs(Vec<PortableParagraphStyleEntry>),
+    Character(PortableParagraphStyleDefinition),
+}
+
 /// Paragraph distances in the document model's native units (1/14400 inch).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParagraphGeometry {
@@ -2019,6 +2025,17 @@ impl Document {
         }
         let entries: Vec<_> = styles.iter().map(|entry| (&entry.definition, entry.next_package_index)).collect();
         self.inner.import_portable_paragraph_styles(&entries)
+    }
+
+    pub fn export_portable_styles(&self, id: u8) -> Result<Vec<u8>, EditDocumentError> {
+        self.inner.export_portable_styles(id)
+    }
+
+    pub fn import_portable_styles(&mut self, package: &PortableStylePackage) -> Result<Vec<u8>, EditDocumentError> {
+        match package {
+            PortableStylePackage::Paragraphs(styles) => self.import_portable_paragraph_styles(styles),
+            PortableStylePackage::Character(style) => self.inner.import_portable_character_style(style).map(|id| vec![id]),
+        }
     }
 
     pub fn create_paragraph_style(&mut self, source: u8, name: &str) -> Result<u8, EditDocumentError> {

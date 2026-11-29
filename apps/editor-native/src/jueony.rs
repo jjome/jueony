@@ -420,7 +420,14 @@ impl Jueony {
     pub fn import_portable_paragraph_styles(
         &mut self, version: DocumentVersion, source: &std::path::Path,
     ) -> Result<(DocumentVersion, Vec<u8>), DocumentError> {
-        self.host.import_portable_paragraph_styles(version, source, false)
+        self.host.import_portable_styles(version, source, crate::workspaces::PortableStyleScope::Paragraphs)
+    }
+
+    #[cfg(windows)]
+    pub fn import_portable_styles(
+        &mut self, version: DocumentVersion, source: &std::path::Path,
+    ) -> Result<(DocumentVersion, Vec<u8>), DocumentError> {
+        self.host.import_portable_styles(version, source, crate::workspaces::PortableStyleScope::AllSupported)
     }
 
     pub fn import_paragraph_style(
@@ -2617,6 +2624,11 @@ impl Jueony {
         &self, version: DocumentVersion, style: u8, path: &std::path::Path,
     ) -> Result<(), FileError> {
         self.host.export_portable_paragraph_styles(version, style, path)
+    }
+
+    #[cfg(windows)]
+    pub fn export_portable_styles(&self, version: DocumentVersion, style: u8, path: &std::path::Path) -> Result<(), FileError> {
+        self.host.export_portable_styles(version, style, path)
     }
 
     pub fn export_character_style_copy(

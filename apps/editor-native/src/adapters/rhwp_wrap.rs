@@ -63,6 +63,16 @@ impl StoredSumPlan {
 }
 
 impl RhwpWrap {
+    pub(crate) fn nested_bottom_caption_attachment_evidence(
+        document: &Document, page: u32, address: &crate::NestedCellAddress,
+    ) -> Result<(DocumentFormat, [u8; 32]), DocumentError> {
+        let (format, token) = document.nested_bottom_caption_attachment_evidence(page, &engine_nested_cell(address)).map_err(edit_error)?;
+        let format = match format {
+            rhwp_wrap::DocumentFormat::Hwp => DocumentFormat::Hwp,
+            rhwp_wrap::DocumentFormat::Hwpx => DocumentFormat::Hwpx,
+        };
+        Ok((format, token))
+    }
     #[cfg(windows)]
     pub(crate) fn prepare_bound_hwpx_table_cut(document: &Document, original_zip: &[u8], table: TableAddress)
         -> Result<BoundHwpxTableCut, DocumentError>
@@ -989,10 +999,10 @@ impl DocumentEngine for RhwpWrap {
         document.create_paragraph_style(source, name).map_err(edit_error)
     }
 
-    fn import_portable_paragraph_styles(
-        &self, document: &mut Document, styles: &[rhwp_wrap::PortableParagraphStyleEntry],
+    fn import_portable_styles(
+        &self, document: &mut Document, styles: &rhwp_wrap::PortableStylePackage,
     ) -> Result<Vec<u8>, DocumentError> {
-        document.import_portable_paragraph_styles(styles).map_err(edit_error)
+        document.import_portable_styles(styles).map_err(edit_error)
     }
 
     fn import_paragraph_style(

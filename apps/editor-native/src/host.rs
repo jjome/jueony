@@ -268,16 +268,16 @@ impl Host {
     pub(crate) fn import_portable_paragraph_pair(
         &mut self, version: DocumentVersion, source: &std::path::Path,
     ) -> Result<(DocumentVersion, [u8; 2]), DocumentError> {
-        let (version, ids) = self.import_portable_paragraph_styles(version, source, true)?;
+        let (version, ids) = self.import_portable_styles(version, source, crate::workspaces::PortableStyleScope::Pair)?;
         Ok((version, ids.try_into().map_err(|_| DocumentError::EngineFailure)?))
     }
 
     #[cfg(windows)]
-    pub(crate) fn import_portable_paragraph_styles(
-        &mut self, version: DocumentVersion, source: &std::path::Path, pair_only: bool,
+    pub(crate) fn import_portable_styles(
+        &mut self, version: DocumentVersion, source: &std::path::Path, scope: crate::workspaces::PortableStyleScope,
     ) -> Result<(DocumentVersion, Vec<u8>), DocumentError> {
         self.current_document(version)?;
-        let (_source_hold, styles) = crate::workspaces::hold_portable_paragraph_styles(source, pair_only)
+        let (_source_hold, styles) = crate::workspaces::hold_portable_styles(source, scope)
             .map_err(|_| DocumentError::Unsupported)?;
         let _target_hold = self.files.get(&version.document)
             .map(FileBinding::hold_verified_source).transpose().map_err(|error| match error {
@@ -286,7 +286,7 @@ impl Host {
                 _ => DocumentError::EngineFailure,
             })?;
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
-        self.editing.import_portable_paragraph_styles(doc, version, &styles)
+        self.editing.import_portable_styles(doc, version, &styles)
     }
 
     pub(crate) fn import_paragraph_style(
@@ -2689,6 +2689,19 @@ impl Host {
             let bytes = document.export_portable_paragraph_styles(style)
                 .map_err(|error| FileError::Document(crate::adapters::edit_error(error)))?;
             crate::workspaces::read_portable_paragraph_styles(&bytes)
+                .map_err(|_| FileError::Document(DocumentError::EngineFailure))?;
+            Ok(bytes)
+        })
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn export_portable_styles(
+        &self, version: DocumentVersion, style: u8, path: &std::path::Path,
+    ) -> Result<(), FileError> {
+        self.publish_portable_json(version, path, |document| {
+            let bytes = document.export_portable_styles(style)
+                .map_err(|error| FileError::Document(crate::adapters::edit_error(error)))?;
+            crate::workspaces::read_portable_styles(&bytes)
                 .map_err(|_| FileError::Document(DocumentError::EngineFailure))?;
             Ok(bytes)
         })

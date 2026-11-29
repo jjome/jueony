@@ -668,13 +668,13 @@ impl Preview {
         Ok(())
     }
 
-    pub(crate) fn export_portable_paragraph_styles(
+    pub(crate) fn export_portable_styles(
         &self, version: DocumentVersion, style: u8, path: &std::path::Path,
     ) -> Result<(), jueony_editor_native::FileError> {
         if self.version != version {
             return Err(jueony_editor_native::FileError::Document(DocumentError::StaleVersion));
         }
-        self.editor.export_portable_paragraph_styles(version, style, path)
+        self.editor.export_portable_styles(version, style, path)
     }
 
     pub(crate) fn export_paragraph_outline_binding(
@@ -709,13 +709,13 @@ impl Preview {
         Ok(())
     }
 
-    pub(crate) fn import_portable_paragraph_styles(
+    pub(crate) fn import_portable_styles(
         &mut self, version: DocumentVersion, source: &std::path::Path,
     ) -> Result<(), DocumentError> {
         if self.version != version {
             return Err(DocumentError::StaleVersion);
         }
-        let (version, _) = self.editor.import_portable_paragraph_styles(version, source)?;
+        let (version, _) = self.editor.import_portable_styles(version, source)?;
         self.refresh_formatted_body(version);
         Ok(())
     }

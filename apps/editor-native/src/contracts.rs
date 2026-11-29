@@ -333,8 +333,8 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
-    fn import_portable_paragraph_styles(
-        &self, _: &mut Self::Document, _: &[rhwp_wrap::PortableParagraphStyleEntry],
+    fn import_portable_styles(
+        &self, _: &mut Self::Document, _: &rhwp_wrap::PortableStylePackage,
     ) -> Result<Vec<u8>, DocumentError> {
         Err(DocumentError::Unsupported)
     }

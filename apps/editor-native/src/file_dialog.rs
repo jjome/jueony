@@ -308,12 +308,12 @@ pub(crate) fn save_new_document(
     Ok(selected)
 }
 
-pub(crate) fn open_portable_paragraph_styles(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
-    macro_exchange_path(owner, false, w!("문단 스타일 묶음 (*.json)"), w!(""), "문단 스타일 묶음 가져오기")
+pub(crate) fn open_portable_styles(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    macro_exchange_path(owner, false, w!("스타일 (*.json)"), w!(""), "스타일 가져오기")
 }
 
-pub(crate) fn save_portable_paragraph_styles(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
-    macro_exchange_path(owner, true, w!("문단 스타일 묶음 (*.json)"), w!("문단 스타일 묶음 내보내기"), "")?
+pub(crate) fn save_portable_styles(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    macro_exchange_path(owner, true, w!("스타일 (*.json)"), w!("스타일 내보내기"), "")?
         .map(new_destination).transpose()
 }
 

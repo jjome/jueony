@@ -149,11 +149,64 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
             }
             if command == 1643 {
                 click_institution_button(popup);
+            } else if command == 681 && crate::macro_library_dialog::TEST_CATALOG_WORK_AREA.get().is_some() {
+                click_constrained_catalog_action(popup, command as i32);
             } else {
                 let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(command)), Some(LPARAM(0)));
             }
         }
     }
+}
+
+fn click_constrained_catalog_action(dialog: HWND, id: i32) {
+    use windows::Win32::{
+        Foundation::{POINT, RECT},
+        Graphics::Gdi::ClientToScreen,
+        UI::{Input::KeyboardAndMouse::{GetFocus, IsWindowEnabled}, WindowsAndMessaging::{
+            BM_CLICK, GetClientRect, GetWindowRect, SB_BOTTOM, SB_TOP, WM_HSCROLL, WM_NEXTDLGCTL, WM_VSCROLL,
+        }},
+    };
+    let bounds = |window| {
+        let mut rect = RECT::default();
+        unsafe { GetWindowRect(window, &mut rect).unwrap(); }
+        rect
+    };
+    let contains = |outer: RECT, inner: RECT| {
+        outer.left <= inner.left && outer.top <= inner.top && inner.right <= outer.right && inner.bottom <= outer.bottom
+    };
+    let area = crate::macro_library_dialog::TEST_CATALOG_WORK_AREA.get().unwrap();
+    let frame = bounds(dialog);
+    assert!(contains(area, frame), "macro catalog frame {frame:?} escaped work area {area:?}");
+    let mut origin = POINT::default();
+    let mut client = RECT::default();
+    unsafe {
+        GetClientRect(dialog, &mut client).unwrap();
+        assert!(ClientToScreen(dialog, &mut origin).as_bool());
+    }
+    client.left += origin.x;
+    client.top += origin.y;
+    client.right += origin.x;
+    client.bottom += origin.y;
+    let list = unsafe { GetDlgItem(Some(dialog), 611) }.unwrap();
+    let action = unsafe { GetDlgItem(Some(dialog), id) }.unwrap();
+    let alignment = bounds(unsafe { GetDlgItem(Some(dialog), 655) }.unwrap());
+    let legacy = bounds(unsafe { GetDlgItem(Some(dialog), 684) }.unwrap());
+    assert!(alignment.bottom <= legacy.top, "alignment selector overlaps legacy replay");
+    assert!(unsafe { IsWindowEnabled(action) }.as_bool());
+    unsafe {
+        SendMessageW(dialog, WM_HSCROLL, Some(WPARAM(SB_TOP.0 as usize)), None);
+        SendMessageW(dialog, WM_VSCROLL, Some(WPARAM(SB_TOP.0 as usize)), None);
+    }
+    assert!(contains(client, bounds(list)));
+    assert!(!contains(client, bounds(action)), "lower catalog action must begin outside the viewport");
+    unsafe { SendMessageW(dialog, WM_NEXTDLGCTL, Some(WPARAM(action.0 as usize)), Some(LPARAM(1))); }
+    assert_eq!(unsafe { GetFocus() }, action);
+    assert!(contains(client, bounds(action)), "native keyboard focus must reveal the action on both axes");
+    unsafe { SendMessageW(dialog, WM_VSCROLL, Some(WPARAM(SB_TOP.0 as usize)), None); }
+    assert!(!contains(client, bounds(action)));
+    unsafe { SendMessageW(dialog, WM_VSCROLL, Some(WPARAM(SB_BOTTOM.0 as usize)), None); }
+    assert!(contains(client, bounds(action)), "scrolling the real HWND must reveal the lower action");
+    unsafe { SendMessageW(action, BM_CLICK, None, None); }
 }
 
 fn click_institution_button(dialog: HWND) {
@@ -326,7 +379,11 @@ fn native_cell_vertical_alignment_recording_menu_round_trip() {
                 ]), None, true);
                 set_macro_test_input(None);
             };
+            use windows::Win32::Foundation::RECT;
+            let constrained = (format == DocumentFormat::Hwp).then_some(RECT { left: 64, top: 64, right: 484, bottom: 514 });
+            let previous_area = crate::macro_library_dialog::TEST_CATALOG_WORK_AREA.replace(constrained);
             record(IDCANCEL.0 as usize);
+            crate::macro_library_dialog::TEST_CATALOG_WORK_AREA.set(previous_area);
             assert_eq!(revision(), initial);
             assert!(store.load_recording(workspace, name).unwrap().is_none());
 

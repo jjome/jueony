@@ -590,7 +590,7 @@ impl WindowState {
         self.set_notice(hwnd, message);
     }
 
-    pub(super) fn export_portable_paragraph_styles(&self, hwnd: HWND) {
+    pub(super) fn export_portable_styles(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
@@ -598,24 +598,20 @@ impl WindowState {
             return self.set_notice(hwnd, "문서의 문단 스타일을 확인할 수 없습니다.");
         };
         let Some(scope) = self.capture_formatting_target(hwnd) else { return };
-        let rows = declarations.into_iter().map(|(id, name)| (u16::from(id), name)).collect::<Vec<_>>();
-        let point = match style_menu_position() {
-            Ok(point) => point,
-            Err(message) => return self.set_notice(hwnd, message),
-        };
+        let characters = self.preview.borrow().stored_character_styles().unwrap_or_default();
+        let mut catalog = style_transfer_catalog(declarations, characters);
+        catalog.sort_unstable_by_key(|(style, _)| style.id);
         self.file_prompt.set(true);
         let result = (|| {
-            let Some(id) = crate::preview::body_font_menu::choose_declaration(hwnd, point.x, point.y, &rows, None)
-                .map_err(|_| "문단 스타일 목록을 열 수 없습니다.")? else { return Ok(None); };
+            let Some(id) = select_transfer_style(hwnd, &catalog)? else { return Ok(None); };
             let preview = self.preview.borrow();
             if self.tsf_is_composing() || !self.formatting_target_matches(&preview, &scope) {
                 return Err("스타일을 선택할 때의 원본 문서가 변경되었습니다.");
             }
             drop(preview);
-            let style = u8::try_from(id).map_err(|_| "문단 스타일을 다시 선택하세요.")?;
-            let path = crate::file_dialog::save_portable_paragraph_styles(hwnd)
-                .map_err(|_| "문단 스타일 묶음을 저장할 새 JSON 파일을 선택하세요.")?;
-            Ok(path.map(|path| (path, style)))
+            let path = crate::file_dialog::save_portable_styles(hwnd)
+                .map_err(|_| "스타일을 저장할 새 JSON 파일을 선택하세요.")?;
+            Ok(path.map(|path| (path, id)))
         })();
         self.file_prompt.set(false);
         let (path, style) = match result {
@@ -626,17 +622,17 @@ impl WindowState {
         if self.tsf_is_composing() || !self.formatting_target_matches(&self.preview.borrow(), &scope) {
             return self.set_notice(hwnd, "스타일을 선택할 때의 원본 문서가 변경되었습니다.");
         }
-        let result = self.document_file_session().publish_portable_paragraph_styles(&path, version, style);
+        let result = self.document_file_session().publish_portable_styles(&path, version, style);
         let message = match result {
-            Ok(()) => "선택한 문단 스타일과 다음 스타일 연결을 JSON 파일로 저장했습니다.",
+            Ok(()) => "선택한 스타일을 JSON 파일로 저장했습니다.",
             Err(jueony_editor_native::FileError::Document(jueony_editor_native::DocumentError::Unsupported)) =>
-                "선택한 문단 스타일과 다음 스타일의 서식을 확인하세요.",
+                "선택한 스타일의 서식과 다음 스타일 연결을 확인하세요.",
             Err(error) => super::file_error_message(error),
         };
         self.set_notice(hwnd, message);
     }
 
-    pub(super) fn import_portable_paragraph_styles(&self, hwnd: HWND) {
+    pub(super) fn import_portable_styles(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
@@ -645,20 +641,20 @@ impl WindowState {
         };
         let Some(scope) = self.capture_formatting_target(hwnd) else { return };
         self.file_prompt.set(true);
-        let selected = crate::file_dialog::open_portable_paragraph_styles(hwnd);
+        let selected = crate::file_dialog::open_portable_styles(hwnd);
         self.file_prompt.set(false);
         match selected {
             Ok(Some(path)) => self.run_formatting_edit(hwnd, scope, |preview| {
-                let message = match preview.import_portable_paragraph_styles(version, &path) {
-                    Ok(()) => "문단 스타일과 다음 스타일 연결을 가져왔습니다.",
+                let message = match preview.import_portable_styles(version, &path) {
+                    Ok(()) => "스타일을 가져왔습니다.",
                     Err(jueony_editor_native::DocumentError::Unsupported) =>
-                        "문단 스타일의 JSON 형식과 대상 문서의 글꼴·문단 모양을 확인하세요.",
+                        "스타일의 JSON 형식과 대상 문서에 있는 서식을 확인하세요.",
                     Err(error) => style_import_error_notice(error),
                 };
                 preview.show_notice(message);
             }),
             Ok(None) => {}
-            Err(_) => self.set_notice(hwnd, "문단 스타일 파일을 열 수 없습니다."),
+            Err(_) => self.set_notice(hwnd, "스타일 파일을 열 수 없습니다."),
         }
     }
 
@@ -3985,6 +3981,7 @@ mod tests {
             assert_portable_paragraph_pair_export(&window, scratch.path());
             assert_paragraph_outline_binding_exchange(&window, scratch.path());
             assert_portable_paragraph_style_chain(&window, scratch.path());
+            assert_portable_character_style_exchange(&window, scratch.path());
         });
     }
 
@@ -4402,6 +4399,132 @@ mod tests {
         }
     }
 
+
+    fn assert_portable_character_style_exchange(window: &Window, scratch: &Path) {
+        use crate::file_dialog::modal_test::{FORM_SAVE_REQUEST, VIEW_BACKUP_REQUEST};
+
+        const NAME: &str = "합성 휴대 글자";
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        let revision = || state.preview.borrow().page_with_version().unwrap().0;
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let mut editor = jueony_editor_native::open();
+        let blank = editor.create_document().unwrap();
+        let (styled, id) = editor.create_paragraph_style(blank, 0, NAME).unwrap();
+        let styled = editor.replace_text(ReplaceText {
+            version: styled, range: TextRange { paragraph, bytes: 0..0 }, replacement: "글자 스타일과 별개인 본문",
+        }).unwrap();
+        let canonical = editor.encode_document(styled, DocumentFormat::Hwpx).unwrap();
+        let geometry = jueony_editor_native::ParagraphGeometry {
+            margin_left: 4320, margin_right: 2400, indent: -750, spacing_before: 0, spacing_after: 0,
+        };
+        let mut author = |shifted| {
+            let (version, resources) = author_portable_pair_with_tabs(&mut editor, &canonical, &[id], geometry, shifted);
+            let native = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
+            let header = rewrite_style_header(&native, |mut header| {
+                let xml = roxmltree::Document::parse(&header).unwrap();
+                let id = id.to_string();
+                let style = xml.descendants().find(|node| {
+                    node.has_tag_name("style") && node.attribute("id") == Some(id.as_str())
+                }).unwrap();
+                let mut edits = [("type", "CHAR"), ("paraPrIDRef", "0"), ("nextStyleIDRef", "0")].map(|(key, value)| {
+                    (style.attribute_node(key).unwrap().range_value(), value)
+                }).to_vec();
+                if shifted {
+                    let border = resources.paragraph_border.to_string();
+                    let fill = xml.descendants().find(|node| {
+                        node.has_tag_name("borderFill") && node.attribute("id") == Some(border.as_str())
+                    }).unwrap();
+                    for side in ["leftBorder", "rightBorder", "topBorder", "bottomBorder"] {
+                        let attribute = fill.children().find(|node| node.has_tag_name(side)).unwrap().attribute_node("type").unwrap();
+                        assert_eq!(attribute.value(), "SOLID");
+                        edits.push((attribute.range_value(), "DOT"));
+                    }
+                }
+                edits.sort_unstable_by_key(|(range, _)| std::cmp::Reverse(range.start));
+                for (range, value) in edits { header.replace_range(range, value); }
+                header
+            });
+            (editor.open_document(&header).unwrap(), resources.character_shape)
+        };
+        let (source_template, source_shape) = author(false);
+        let (target_template, target_shape) = author(true);
+        assert_ne!(source_shape, target_shape);
+        let choose_import = |path: &Path, cancel| {
+            VIEW_BACKUP_REQUEST.set(Some((path.to_owned(), cancel)));
+            send_command(hwnd, MenuCommand::ImportPortableParagraphStyles);
+            assert!(VIEW_BACKUP_REQUEST.take().is_none());
+        };
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let source_bytes = editor.encode_document(source_template, format).unwrap();
+            let target_bytes = editor.encode_document(target_template, format).unwrap();
+            let source = scratch.join(format!("portable-character-source.{ext}"));
+            let target = scratch.join(format!("portable-character-target.{ext}"));
+            std::fs::write(&source, &source_bytes).unwrap();
+            std::fs::write(&target, &target_bytes).unwrap();
+            state.open_document_path(hwnd, source.clone());
+            let before = revision();
+            let package = scratch.join(format!("portable-character-{ext}.json"));
+            VIEW_BACKUP_REQUEST.set(Some((package.clone(), false)));
+            choose_last_popup_entry(hwnd, MenuCommand::ExportPortableParagraphStyles, None);
+            assert!(VIEW_BACKUP_REQUEST.take().is_none());
+            let json = std::fs::read(&package).unwrap_or_else(|error| panic!("{ext}: {error}, {:?}", state.preview.borrow().notice()));
+            let styles = jueony_editor_native::workspaces::read_portable_styles(&json).unwrap();
+            assert_eq!(styles.len(), 1);
+            assert_eq!((styles[0].name.as_str(), styles[0].style_type, styles[0].next_package_index), (NAME, 1, 0));
+            assert!(jueony_editor_native::workspaces::read_portable_paragraph_styles(&json).is_err());
+            let mut parsed: serde_json::Value = serde_json::from_slice(&json).unwrap();
+            assert!(parsed["styles"][0]["para"].get("decoration").is_none());
+            assert_eq!(parsed["styles"][0]["char"]["decoration"]["fillColor"], "#f8e6d0");
+            assert_eq!(revision(), before);
+
+            state.open_document_path(hwnd, target.clone());
+            let baseline = editor.open_document(&target_bytes).unwrap();
+            let layout = editor.page_layout(baseline, 0..1).unwrap();
+            assert_eq!(editor.paragraph_solid_border(baseline, paragraph), Err(jueony_editor_native::DocumentError::Unsupported));
+            let before = revision();
+            let encode = || state.preview.borrow().serialize_for_page_approval_test(format);
+            let unchanged = encode();
+            parsed["styles"][0]["char"]["fontFamilies"][0] = serde_json::json!("존재하지 않는 합성 글꼴");
+            let invalid = scratch.join(format!("portable-character-rejected-{ext}.json"));
+            std::fs::write(&invalid, serde_json::to_vec(&parsed).unwrap()).unwrap();
+            choose_import(&invalid, false);
+            choose_import(&package, true);
+            assert_eq!(revision(), before);
+            assert_eq!(encode(), unchanged);
+            choose_import(&package, false);
+            assert_eq!(revision().revision, before.revision + 1, "{ext}: {:?}", state.preview.borrow().notice());
+            send_command(hwnd, MenuCommand::Undo);
+            assert_eq!(encode(), unchanged);
+            send_command(hwnd, MenuCommand::Redo);
+            let output = scratch.join(format!("portable-character-imported.{ext}"));
+            FORM_SAVE_REQUEST.set(Some((output.clone(), false)));
+            send_command(hwnd, MenuCommand::SaveAs);
+            assert!(FORM_SAVE_REQUEST.take().is_none());
+            let saved = editor.open_file(output).unwrap();
+            let original = editor.character_style_declarations(baseline).unwrap();
+            let declared = editor.character_style_declarations(saved).unwrap();
+            assert_eq!(&declared[..original.len()], original.as_slice());
+            let [added] = &declared[original.len()..] else { panic!("expected one stored character style") };
+            assert_eq!(added.1, format!("{NAME} (가져옴 1)"));
+            let serialized = editor.encode_document(saved, DocumentFormat::Hwpx).unwrap();
+            let header = portable_pair_xml(&serialized, "Contents/header.xml");
+            let xml = roxmltree::Document::parse(&header).unwrap();
+            let id = added.0.to_string();
+            let declaration = xml.descendants().find(|node| {
+                node.has_tag_name("style") && node.attribute("id") == Some(id.as_str())
+            }).unwrap();
+            assert_eq!(declaration.attribute("type"), Some("CHAR"));
+            assert_eq!(declaration.attribute("paraPrIDRef"), Some("0"));
+            assert_eq!(declaration.attribute("nextStyleIDRef"), Some("0"));
+            assert_eq!(declaration.attribute("charPrIDRef").unwrap().parse::<u16>().unwrap(), target_shape);
+            assert_eq!(editor.paragraph_style_declarations(saved), editor.paragraph_style_declarations(baseline));
+            assert_eq!(editor.paragraph(saved, paragraph), editor.paragraph(baseline, paragraph));
+            assert_eq!(editor.page_layout(saved, 0..1).unwrap(), layout);
+            assert_eq!(std::fs::read(source).unwrap(), source_bytes);
+            assert_eq!(std::fs::read(target).unwrap(), target_bytes);
+        }
+    }
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     struct PortablePairResources {

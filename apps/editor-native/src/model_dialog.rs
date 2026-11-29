@@ -331,6 +331,7 @@ pub(crate) fn confirm_agent_empty_row_delete(owner: HWND, before: &str, after: &
         RowDeletion::VerticalMerge if local => "세로 병합 표 가운데 빈 행 삭제 확인",
         RowDeletion::VerticalMerge => "AI 세로 병합 표 가운데 빈 행 삭제 확인",
         RowDeletion::FirstTitle => "AI 반복 제목 표 첫 빈 제목 행 삭제 확인",
+        RowDeletion::LastTitle if local => "마지막 빈 반복 제목 행 삭제 확인",
         RowDeletion::LastTitle => "AI 반복 제목 표 마지막 빈 제목 행 삭제 확인",
     };
     confirm_text_change(owner, title, before, after, &AGENT_EDIT_CONTROLS)

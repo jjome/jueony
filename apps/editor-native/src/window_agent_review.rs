@@ -421,7 +421,9 @@ impl WindowState {
         self.confirm_empty_row_delete(hwnd, prepared, false);
     }
 
-    pub(super) fn run_local_vertical_merge_row_delete(&self, hwnd: HWND) {
+    pub(super) fn run_local_reviewed_row_delete(
+        &self, hwnd: HWND, kind: crate::agent_review::agent_empty_row_delete::RowDeletion,
+    ) {
         use crate::agent_review::agent_empty_row_delete::RowDeletion;
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
             return;
@@ -435,9 +437,11 @@ impl WindowState {
             Ok(workspace) => workspace,
             Err(_) => return self.set_notice(hwnd, "현재 업무를 확인할 수 없습니다."),
         };
-        let prepared = self.preview.borrow().prepare_agent_empty_row_delete(tab, Some(workspace), RowDeletion::VerticalMerge);
+        let prepared = self.preview.borrow().prepare_agent_empty_row_delete(tab, Some(workspace), kind);
         match prepared {
             Ok(prepared) => self.confirm_empty_row_delete(hwnd, prepared, true),
+            Err(_) if kind == RowDeletion::LastTitle =>
+                self.set_notice(hwnd, "지원되는 표의 마지막 빈 반복 제목 행에서 셀을 선택하세요."),
             Err(_) => self.set_notice(hwnd, "지원되는 세로 병합 표의 오른쪽 가운데 빈 셀을 선택하세요."),
         }
     }

@@ -2768,6 +2768,13 @@ impl Jueony {
     }
 
     #[cfg(windows)]
+    pub fn export_portable_paragraph_style_roots(
+        &self, version: DocumentVersion, roots: &[u8], path: &std::path::Path,
+    ) -> Result<(), FileError> {
+        self.host.export_portable_paragraph_style_roots(version, roots, path)
+    }
+
+    #[cfg(windows)]
     pub fn export_portable_styles(&self, version: DocumentVersion, style: u8, path: &std::path::Path) -> Result<(), FileError> {
         self.host.export_portable_styles(version, style, path)
     }

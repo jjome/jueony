@@ -1284,6 +1284,14 @@ impl DocumentFileSession<'_> {
         })
     }
 
+    pub(super) fn publish_portable_paragraph_style_roots(
+        &self, path: &Path, version: jueony_editor_native::DocumentVersion, roots: &[u8],
+    ) -> std::result::Result<(), FileError> {
+        self.publish_new_copy(path, |target| {
+            self.preview.borrow().export_portable_paragraph_style_roots(version, roots, target)
+        })
+    }
+
     pub(super) fn publish_portable_styles(
         &self, path: &Path, version: jueony_editor_native::DocumentVersion, style: u8,
     ) -> std::result::Result<(), FileError> {

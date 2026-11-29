@@ -2875,6 +2875,19 @@ impl Host {
     }
 
     #[cfg(windows)]
+    pub(crate) fn export_portable_paragraph_style_roots(
+        &self, version: DocumentVersion, roots: &[u8], path: &std::path::Path,
+    ) -> Result<(), FileError> {
+        self.publish_portable_json(version, path, |document| {
+            let bytes = document.export_portable_paragraph_style_roots(roots)
+                .map_err(|error| FileError::Document(crate::adapters::edit_error(error)))?;
+            crate::workspaces::read_portable_paragraph_styles(&bytes)
+                .map_err(|_| FileError::Document(DocumentError::EngineFailure))?;
+            Ok(bytes)
+        })
+    }
+
+    #[cfg(windows)]
     pub(crate) fn export_portable_styles(
         &self, version: DocumentVersion, style: u8, path: &std::path::Path,
     ) -> Result<(), FileError> {

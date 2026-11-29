@@ -737,6 +737,15 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn export_portable_paragraph_style_roots(
+        &self, version: DocumentVersion, roots: &[u8], path: &std::path::Path,
+    ) -> Result<(), jueony_editor_native::FileError> {
+        if self.version != version {
+            return Err(jueony_editor_native::FileError::Document(DocumentError::StaleVersion));
+        }
+        self.editor.export_portable_paragraph_style_roots(version, roots, path)
+    }
+
     pub(crate) fn export_portable_styles(
         &self, version: DocumentVersion, style: u8, path: &std::path::Path,
     ) -> Result<(), jueony_editor_native::FileError> {

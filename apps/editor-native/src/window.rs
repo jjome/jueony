@@ -1521,6 +1521,7 @@ impl WindowState {
             MenuCommand::ParagraphStyleImport => self.import_body_style(hwnd),
             MenuCommand::ExportParagraphStyle => self.export_body_style(hwnd),
             MenuCommand::ExportPortableParagraphStyles => self.export_portable_styles(hwnd),
+            MenuCommand::ExportPortableParagraphStyleBundle => self.export_portable_style_bundle(hwnd),
             MenuCommand::ImportPortableParagraphStyles => self.import_portable_styles(hwnd),
             MenuCommand::ExportParagraphOutlineBinding => self.exchange_paragraph_outline_binding(hwnd, true),
             MenuCommand::ImportParagraphOutlineBinding => self.exchange_paragraph_outline_binding(hwnd, false),

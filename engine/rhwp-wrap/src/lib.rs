@@ -2028,7 +2028,7 @@ impl Document {
 
     /// Serializes a mutually linked pair of supported plain paragraph styles as portable v1 JSON.
     pub fn export_portable_paragraph_pair(&self, id: u8) -> Result<Vec<u8>, EditDocumentError> {
-        self.inner.export_portable_paragraph_styles(id, true)
+        self.inner.export_portable_paragraph_styles(&[id], true)
     }
 
     /// Appends two mutually linked styles in one edit using existing exact resource bindings.
@@ -2041,7 +2041,11 @@ impl Document {
 
     /// Serializes the selected style and every paragraph style reachable through its next link.
     pub fn export_portable_paragraph_styles(&self, id: u8) -> Result<Vec<u8>, EditDocumentError> {
-        self.inner.export_portable_paragraph_styles(id, false)
+        self.inner.export_portable_paragraph_styles(&[id], false)
+    }
+
+    pub fn export_portable_paragraph_style_roots(&self, roots: &[u8]) -> Result<Vec<u8>, EditDocumentError> {
+        self.inner.export_portable_paragraph_styles(roots, false)
     }
 
     /// Appends all styles and their package-local links in one verified edit.

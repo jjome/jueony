@@ -1269,7 +1269,7 @@ impl EngineDocument {
         self.add_style_definition(&name, 0, para_shape_id, char_shape_id, None, None)
     }
 
-    pub(crate) fn export_portable_paragraph_styles(&self, id: u8, pair_only: bool) -> Result<Vec<u8>, EditDocumentError> {
+    pub(crate) fn export_portable_paragraph_styles(&self, roots: &[u8], pair_only: bool) -> Result<Vec<u8>, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
         let format = self.opened_format.ok_or(unsupported)?;
         if self.core.document().layout_profile().hwp3_native_layout() {
@@ -1282,33 +1282,38 @@ impl EngineDocument {
         let mut local_names = std::collections::HashSet::new();
         let mut english_names = std::collections::HashSet::new();
         let mut styles = Vec::new();
-        let mut current = id;
         let limit = if pair_only { 2 } else { 64 };
-        while !indices.contains_key(&current) {
-            if styles.len() == limit {
-                return Err(unsupported);
-            }
-            let (para, chars) = style_shapes(info, current)?;
-            let style = &info.styles[usize::from(current)];
-            if style.lang_id != 1042 || !portable_style_label(&style.local_name, false)
-                || !portable_style_label(&style.english_name, true)
-                || !local_names.insert(normalized_style_name(&style.local_name)?)
-                || !style.english_name.is_empty() && !english_names.insert(normalized_style_name(&style.english_name)?)
-            {
-                return Err(unsupported);
-            }
-            let (para, chars) = portable_paragraph_shapes(&self.core, format, &outline, para, chars)?;
-            let index = styles.len();
-            indices.insert(current, index);
-            current = style.next_style_id;
-            let next = indices.get(&current).copied().unwrap_or(index + 1);
-            styles.push(serde_json::json!({
-                "name": style.local_name, "englishName": style.english_name, "type": 0,
-                "next": next, "char": chars, "para": para,
-            }));
+        if roots.is_empty() || roots.len() > limit || pair_only && roots.len() != 1 {
+            return Err(EditDocumentError::InvalidRange);
         }
-        if pair_only && (styles.len() != 2 || current != id) {
-            return Err(unsupported);
+        for &root in roots {
+            let mut current = root;
+            while !indices.contains_key(&current) {
+                if styles.len() == limit {
+                    return Err(unsupported);
+                }
+                let (para, chars) = style_shapes(info, current)?;
+                let style = &info.styles[usize::from(current)];
+                if style.lang_id != 1042 || !portable_style_label(&style.local_name, false)
+                    || !portable_style_label(&style.english_name, true)
+                    || !local_names.insert(normalized_style_name(&style.local_name)?)
+                    || !style.english_name.is_empty() && !english_names.insert(normalized_style_name(&style.english_name)?)
+                {
+                    return Err(unsupported);
+                }
+                let (para, chars) = portable_paragraph_shapes(&self.core, format, &outline, para, chars)?;
+                let index = styles.len();
+                indices.insert(current, index);
+                current = style.next_style_id;
+                let next = indices.get(&current).copied().unwrap_or(index + 1);
+                styles.push(serde_json::json!({
+                    "name": style.local_name, "englishName": style.english_name, "type": 0,
+                    "next": next, "char": chars, "para": para,
+                }));
+            }
+            if pair_only && (styles.len() != 2 || current != root) {
+                return Err(unsupported);
+            }
         }
         serde_json::to_vec_pretty(&serde_json::json!({
             "format": "jueony-styles", "version": 1, "styles": styles,
@@ -1320,7 +1325,7 @@ impl EngineDocument {
         let info = &document.doc_info;
         let style = info.styles.get(usize::from(id)).ok_or(EditDocumentError::InvalidRange)?;
         if style.style_type == 0 {
-            return self.export_portable_paragraph_styles(id, false);
+            return self.export_portable_paragraph_styles(&[id], false);
         }
         let unsupported = EditDocumentError::UnsupportedContent;
         if self.opened_format.is_none() || document.layout_profile().hwp3_native_layout()

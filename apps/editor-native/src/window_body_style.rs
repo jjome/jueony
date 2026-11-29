@@ -897,6 +897,55 @@ impl WindowState {
         self.set_notice(hwnd, message);
     }
 
+    pub(super) fn export_portable_style_bundle(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) { return; }
+        let Some(scope) = self.capture_formatting_target(hwnd) else { return };
+        let Ok((version, declarations)) = self.preview.borrow().stored_body_styles() else {
+            return self.set_notice(hwnd, "문단 스타일 목록을 열 수 없습니다.");
+        };
+        self.file_prompt.set(true);
+        let selected = (|| {
+            const FINISH: u16 = 256;
+            let mut roots = Vec::new();
+            loop {
+                if self.tsf_is_composing() || !self.formatting_target_matches(&self.preview.borrow(), &scope) {
+                    return Err("선택 중 문서 또는 활성 업무가 변경되었습니다.");
+                }
+                let mut options: Vec<_> = if roots.len() < 64 {
+                    declarations.iter().filter(|(id, _)| !roots.contains(id))
+                        .map(|(id, name)| (u16::from(*id), format!("묶음에 추가: {name}"))).collect()
+                } else { Vec::new() };
+                if !roots.is_empty() {
+                    options.push((FINISH, format!("선택 {}개와 연결된 다음 스타일 저장…", roots.len())));
+                }
+                let point = style_menu_position()?;
+                let Some(choice) = crate::preview::body_font_menu::choose_declaration(
+                    hwnd, point.x, point.y, &options, None,
+                ).map_err(|_| "문단 스타일 목록을 열 수 없습니다.")? else { return Ok(None) };
+                if choice == FINISH { break; }
+                roots.push(u8::try_from(choice).map_err(|_| "문단 스타일을 확인할 수 없습니다.")?);
+            }
+            crate::file_dialog::save_portable_styles(hwnd).map(|path| path.map(|path| (path, roots)))
+                .map_err(|_| "스타일 묶음을 저장할 새 JSON 파일을 선택하세요.")
+        })();
+        self.file_prompt.set(false);
+        let (path, roots) = match selected {
+            Ok(Some(selected)) => selected,
+            Ok(None) => return,
+            Err(message) => return self.set_notice(hwnd, message),
+        };
+        if self.tsf_is_composing() || !self.formatting_target_matches(&self.preview.borrow(), &scope) {
+            return self.set_notice(hwnd, "선택 중 문서 또는 활성 업무가 변경되었습니다.");
+        }
+        let notice = match self.document_file_session().publish_portable_paragraph_style_roots(&path, version, &roots) {
+            Ok(()) => "선택한 문단 스타일과 연결된 다음 스타일을 한 파일에 저장했습니다.",
+            Err(jueony_editor_native::FileError::Document(jueony_editor_native::DocumentError::Unsupported)) =>
+                "서식을 그대로 내보낼 수 있는 문단 스타일을 선택하세요. 연결된 스타일은 총 64개까지 지원합니다.",
+            Err(error) => super::file_error_message(error),
+        };
+        self.set_notice(hwnd, notice);
+    }
+
     pub(super) fn export_portable_styles(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;

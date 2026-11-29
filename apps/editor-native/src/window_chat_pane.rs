@@ -300,8 +300,7 @@ impl WindowState {
         let width = layout.left.len() as i32;
         let mut tree_end = height;
         if let Some(pane) = self.chat_pane.reference_pane.borrow().as_ref() {
-            let available = (height - top).max(0);
-            let reference_height = if available >= scale(180, dpi) { available / 3 } else { 0 };
+            let reference_height = workspace_layout::reference_pane_height(height - top, dpi);
             tree_end -= reference_height;
             pane.layout(width, tree_end, reference_height, scale(20, dpi));
         }

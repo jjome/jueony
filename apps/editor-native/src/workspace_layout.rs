@@ -49,6 +49,15 @@ pub(super) fn workspace_layout(
     }
 }
 
+/// Divide the space below the left-pane buttons without clipping either list.
+pub(super) fn reference_pane_height(available: i32, dpi: u32) -> i32 {
+    let minimum = scale(60, dpi);
+    if available < minimum * 2 {
+        return 0;
+    }
+    (available / 3).max(minimum)
+}
+
 pub(super) fn scale(dip: i32, dpi: u32) -> i32 {
     ((i64::from(dip) * i64::from(dpi.max(1)) + 48) / 96) as i32
 }
@@ -104,6 +113,17 @@ mod tests {
         assert!(workspace_layout(400, 96, true, right, false).left.is_empty());
         assert_eq!(workspace_layout(1100, 96, true, right, true).document, 0..1100);
         assert_eq!(workspace_layout(1100, 96, true, right, false).document, wide.document);
+    }
+
+    #[test]
+    fn compact_workspace_keeps_both_lists_visible_when_they_fit() {
+        for dpi in [96, 125, 144, 192] {
+            let minimum = scale(60, dpi);
+            assert_eq!(reference_pane_height(minimum * 2 - 1, dpi), 0);
+            assert_eq!(reference_pane_height(minimum * 2, dpi), minimum);
+            assert!(minimum > scale(20, dpi));
+            assert_eq!(reference_pane_height(minimum * 4, dpi), minimum * 4 / 3);
+        }
     }
 
     #[test]

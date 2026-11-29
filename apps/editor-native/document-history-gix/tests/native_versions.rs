@@ -405,6 +405,13 @@ fn labels_do_not_follow_a_replaced_event_or_alias_an_identical_legacy_blob() {
     history.label_version("doc", Format::Hwp, &versions[0].id, "제출본").unwrap();
     assert!(matches!(history.label_version("doc", Format::Hwp, &versions[1].id, "제출본"), Err(Error::LabelExists)));
     let new_blob = raw.write_blob(b"new revision").unwrap().detach();
+    assert!(matches!(history.remove_label("doc", Format::Hwp, &versions[1].id, "제출본"), Err(Error::InvalidVersion)));
+    history.label_version("doc", Format::Hwp, &versions[0].id, "다른 이름").unwrap();
+    history.remove_label("doc", Format::Hwp, &versions[0].id, "제출본").unwrap();
+    assert!(history.version_by_label("doc", Format::Hwp, "제출본").unwrap().is_none());
+    assert_eq!(history.version_by_label("doc", Format::Hwp, "다른 이름").unwrap().unwrap().id, versions[0].id);
+    assert_eq!(history.versions("doc", Format::Hwp).unwrap(), versions);
+    history.label_version("doc", Format::Hwp, &versions[0].id, "제출본").unwrap();
     raw.reference(first_ref, new_blob, PreviousValue::Any, "").unwrap();
 
     let reopened = History::open(&repository).unwrap();

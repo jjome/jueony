@@ -97,6 +97,12 @@ impl WorkspaceHistory {
         self.0.label_version(document, history_format(format), id, label).map_err(HistoryError::Backend)
     }
 
+    pub fn remove_label(
+        &self, document: &str, format: DocumentFormat, id: &VersionId, label: &str,
+    ) -> Result<(), HistoryError> {
+        self.0.remove_label(document, history_format(format), id, label).map_err(HistoryError::Backend)
+    }
+
     pub fn version_by_label(&self, document: &str, format: DocumentFormat, label: &str) -> Result<Option<Version>, HistoryError> {
         self.0.version_by_label(document, history_format(format), label).map_err(HistoryError::Backend)
     }

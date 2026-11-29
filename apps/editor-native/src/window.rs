@@ -1426,7 +1426,8 @@ impl WindowState {
             MenuCommand::InsertTrailingRepeatedTitleRow => self.run_local_reviewed_row_insert(
                 hwnd, crate::agent_review::agent_simple_row::RowInsertion::AfterLastRepeatedTitleRow),
             MenuCommand::DeleteTableColumn => self.run_delete_table_strip(hwnd, false),
-            MenuCommand::EditMergedPrimaryParagraph => self.run_merged_primary_paragraph(hwnd),
+            MenuCommand::EditMergedPrimaryParagraph => self.run_merged_primary_paragraph(hwnd, false),
+            MenuCommand::EditMergedPrimaryFieldText => self.run_merged_primary_paragraph(hwnd, true),
             MenuCommand::SubdivideBodyCell => self.run_body_cell_subdivision(hwnd),
             MenuCommand::ConvertTabularText => self.run_table_span_command(hwnd, |preview| preview.convert_tabular_text(jueony_editor_native::TableDelimiter::Tab)),
             MenuCommand::ConvertCommaTextToTable => self.run_table_span_command(hwnd, |preview| preview.convert_tabular_text(jueony_editor_native::TableDelimiter::Comma)),

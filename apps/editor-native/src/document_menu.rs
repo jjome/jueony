@@ -360,6 +360,7 @@ pub(crate) enum MenuCommand {
     ModelClearLocalSummary = 1905,
     ResumeReferenceSearch = 1917,
     EditStoredTableFormula = 1918,
+    EditMergedPrimaryFieldText = 1919,
     ModelUndoReadRangeEdit = 1906,
     ModelLocalCombinedLayoutAudit = 1897,
     SelectAllBody = 1898,
@@ -563,6 +564,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::DeleteTrailingEmptyRepeatedTitleRow, w!("마지막 빈 반복 제목 행 삭제…")),
         (MenuCommand::DeleteTableColumn, w!("선택한 열 삭제")),
         (MenuCommand::EditMergedPrimaryParagraph, w!("병합 셀 문단 교체…")),
+        (MenuCommand::EditMergedPrimaryFieldText, w!("병합 셀의 누름틀 밖 문구 교체…")),
         (MenuCommand::AddFootnote, w!("새 각주 삽입\tCtrl+N,N")),
         (MenuCommand::EditFootnote, w!("캐럿 위치의 각주 편집")),
         (MenuCommand::EditEndnote, w!("캐럿 위치의 미주 편집")),
@@ -828,6 +830,7 @@ pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_
     MenuCommand::DeleteTableRow.set_available(menu, preview.is_some_and(|preview| preview.can_delete_table_strip(true)));
     MenuCommand::DeleteTableColumn.set_available(menu, preview.is_some_and(|preview| preview.can_delete_table_strip(false)));
     MenuCommand::EditMergedPrimaryParagraph.set_available(menu, preview.is_some_and(|preview| preview.merged_paragraph_target().is_some()));
+    MenuCommand::EditMergedPrimaryFieldText.set_available(menu, preview.is_some_and(|preview| preview.merged_paragraph_target().is_some()));
     let padding_available = preview.is_some_and(|preview| preview.table_cell_padding_target().is_some());
     MenuCommand::TableCellPadding.set_available(menu, padding_available);
     MenuCommand::TableOuterMargin.set_available(menu, preview.is_some_and(|preview| preview.table_outer_margin_target().is_some()));
@@ -1143,6 +1146,7 @@ mod tests {
             (1913, MenuCommand::DeleteTrailingEmptyRepeatedTitleRow),
             (1752, MenuCommand::DeleteTableColumn),
             (1753, MenuCommand::EditMergedPrimaryParagraph),
+            (1919, MenuCommand::EditMergedPrimaryFieldText),
             (1754, MenuCommand::ConvertTabularText),
             (1755, MenuCommand::ConvertTableToText),
             (1756, MenuCommand::ConvertCommaTextToTable),

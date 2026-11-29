@@ -176,7 +176,7 @@ impl WindowState {
         });
     }
 
-    pub(super) fn run_merged_primary_paragraph(&self, hwnd: HWND) {
+    pub(super) fn run_merged_primary_paragraph(&self, hwnd: HWND, field_text: bool) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
             return;
         }
@@ -221,6 +221,56 @@ impl WindowState {
         let Some(paragraph) = paragraph else {
             return self.set_notice(hwnd, "문단 번호 하나를 양의 정수로 입력하세요.");
         };
+        if field_text {
+            let old = match ask("누름틀 밖 원문", "문단에서 한 번만 나오는 누름틀 밖 문구를 입력하세요.", "") {
+                Ok(Some(old)) => old,
+                Ok(None) => return,
+                Err(error) => return self.set_notice(hwnd, error.to_string()),
+            };
+            if !source_is_current() || self.tsf_is_composing() {
+                return self.set_notice(hwnd, MERGED_STALE);
+            }
+            let captured = self.preview.borrow().capture_agent_field_tail(&target, paragraph, &old);
+            let Ok(captured) = captured else {
+                return self.set_notice(hwnd, "지정한 문단에서 보호된 누름틀과 겹치지 않는 문구 하나를 확인할 수 없습니다.");
+            };
+            let replacement = match ask("누름틀 밖 교체 문구", "원문과 같은 길이의 교체 문구를 입력하세요.", &old) {
+                Ok(Some(text)) => text,
+                Ok(None) => return,
+                Err(error) => return self.set_notice(hwnd, error.to_string()),
+            };
+            if !source_is_current() || self.tsf_is_composing() {
+                return self.set_notice(hwnd, MERGED_STALE);
+            }
+            let review = self.preview.borrow().review_local_merged_field_text(&target, captured, replacement);
+            let Ok((review, comparison)) = review else {
+                return self.set_notice(hwnd, "같은 길이의 문구와 현재 병합 셀을 확인하세요.");
+            };
+            self.file_prompt.set(true);
+            let answer = crate::model_dialog::confirm_local_merged_field_text(hwnd, &comparison.before, &comparison.after);
+            self.file_prompt.set(false);
+            match answer {
+                Ok(true) => {}
+                Ok(false) => return,
+                Err(error) => return self.set_notice(hwnd, error.to_string()),
+            }
+            if !source_is_current() || self.tsf_is_composing() {
+                return self.set_notice(hwnd, MERGED_STALE);
+            }
+            self.run_edit_key(hwnd, |preview| {
+                if writable_source(preview).as_ref() != Ok(&source)
+                    || super::window_tabs::document_protection(&self.tab_protection_store(), preview.file_path())
+                        != super::document_tab_session::TabProtection::Unprotected
+                {
+                    return preview.show_notice(SOURCE_PROTECTED);
+                }
+                match preview.apply_local_merged_field_text(&target, review) {
+                    Ok(()) => preview.show_notice("누름틀 밖 문구를 교체했습니다."),
+                    Err(_) => preview.show_notice("누름틀과 문서 배치의 보존을 확인할 수 없어 변경하지 않았습니다."),
+                }
+            });
+            return;
+        }
         let original = self.preview.borrow().merged_paragraph_original(&target, paragraph).map(str::to_owned);
         let original = match original {
             Ok(original) => original,

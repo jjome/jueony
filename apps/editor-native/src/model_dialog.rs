@@ -975,6 +975,10 @@ pub(crate) fn confirm_synthetic_connection(owner: HWND) -> Result<bool, ModelDia
         "Allow one browser stub invocation?", &AGENT_EDIT_CONTROLS)
 }
 
+pub(crate) fn confirm_local_merged_field_text(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
+    confirm_text_change(owner, "병합 셀의 누름틀 밖 문구 교체 확인", before, after, &AGENT_EDIT_CONTROLS)
+}
+
 fn confirm_text_change(
     owner: HWND, title: &str, before: &str, after: &str, controls: &[Control],
 ) -> Result<bool, ModelDialogError> {

@@ -684,6 +684,28 @@ impl Preview {
         Ok(true)
     }
 
+    pub(crate) fn review_local_merged_field_text(
+        &self, target: &MergedParagraphTarget, captured: crate::agent_review::ReplacePrimaryTarget, replacement: String,
+    ) -> Result<(crate::agent_review::ReplacePrimaryReview, crate::agent_review::AgentReviewText), crate::agent_review::AgentEditError> {
+        use crate::agent_review::{AgentEditError, ReplacePrimaryCall};
+        self.verify_merged_paragraph_target(target).map_err(|_| AgentEditError::ChangedContext)?;
+        captured.propose(&self.editor, target.version, target.page, Some(target.selection), self.preferred_format(),
+            &[ReplacePrimaryCall { slot: 0, replacement }])
+    }
+
+    pub(crate) fn apply_local_merged_field_text(
+        &mut self, target: &MergedParagraphTarget, reviewed: crate::agent_review::ReplacePrimaryReview,
+    ) -> Result<(), crate::agent_review::AgentEditError> {
+        use crate::agent_review::AgentEditError;
+        self.verify_merged_paragraph_target(target).map_err(|_| AgentEditError::ChangedContext)?;
+        let format = self.preferred_format();
+        let version = reviewed.approve().apply(&mut self.editor, target.version, target.page, target.selection, format)?;
+        let caret = TextPosition { paragraph: target.selection.table.anchor, byte: 0 };
+        self.apply_edit(Ok(EditReceipt { version, caret }));
+        self.merged_cell = Some((version, target.selection));
+        Ok(())
+    }
+
     fn deletable_table_cell(&self, by_row: bool) -> Option<CellParagraph> {
         let cell = self.single_table_cell_target()?.cell;
         self.editor.can_delete_table_strip(self.version, cell, by_row).then_some(cell)

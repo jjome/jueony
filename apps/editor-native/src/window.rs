@@ -4095,7 +4095,10 @@ impl WindowState {
         };
         if answer != IDYES { return self.set_notice(hwnd, "선택 문구 요약 표시를 취소했습니다."); }
         if !self.local_selection_summary_is_current(&scope) { return self.set_notice(hwnd, stale); }
-        self.present_model_response(hwnd, &result.selection, &result.text, None);
+        if let Err(error) = show_model_response(hwnd, &result.selection, &result.text) {
+            return self.set_notice(hwnd, error.to_string());
+        }
+        self.set_notice(hwnd, format!("{} 응답을 확인했습니다.", provider_label(result.selection.provider())));
         if self.local_selection_summary_is_current(&scope) {
             self.approved_local_summary.replace(Some((scope, result)));
         }

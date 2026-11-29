@@ -2187,6 +2187,21 @@ impl DocumentEngine for RhwpWrap {
         ).map_err(edit_error)
     }
 
+    fn inspect_nested_bottom_caption_creation(
+        &self, document: &Document, page: u32, address: &crate::NestedCellAddress,
+    ) -> Result<(), DocumentError> {
+        document.prepare_nested_bottom_caption_creation(page, &engine_nested_cell(address))
+            .map(|_| ()).map_err(edit_error)
+    }
+
+    fn create_nested_bottom_caption(
+        &self, document: &mut Document, page: u32, address: &crate::NestedCellAddress, text: &str,
+    ) -> Result<(), DocumentError> {
+        let address = engine_nested_cell(address);
+        let approval = document.prepare_nested_bottom_caption_creation(page, &address).map_err(edit_error)?;
+        document.create_nested_bottom_caption(page, &address, approval, text).map_err(edit_error)
+    }
+
     fn inspect_nested_top_caption_removal(
         &self, document: &Document, page: u32, address: &crate::NestedCellAddress,
     ) -> Result<String, DocumentError> {

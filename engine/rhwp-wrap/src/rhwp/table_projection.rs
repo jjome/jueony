@@ -3,6 +3,14 @@ use crate::{BodyParagraph, PageRange};
 use std::ops::Range;
 use std::sync::Arc;
 
+/// Binds creation to the inspected document and selected nested table.
+pub struct NestedBottomCaptionCreation {
+    identity: Arc<()>,
+    address: crate::NestedCellAddress,
+    format: crate::DocumentFormat,
+    token: String,
+}
+
 /// Approval for deleting one existing top caption from the inspected document.
 pub struct NestedTopCaptionRemoval {
     identity: Arc<()>,
@@ -274,6 +282,113 @@ fn check_caption_clearance(
 }
 
 impl EngineDocument {
+    pub(crate) fn prepare_nested_bottom_caption_creation(
+        &self, page: u32, address: &crate::NestedCellAddress,
+    ) -> Result<NestedBottomCaptionCreation, crate::EditDocumentError> {
+        use crate::EditDocumentError::UnsupportedContent;
+        let format = self.opened_format.ok_or(UnsupportedContent)?;
+        if page != 0 || self.core.page_count() != 1 || address.path.len() != 2 {
+            return Err(UnsupportedContent);
+        }
+        let (_, path) = super::nested_cell::resolve_leaf_model(&self.core, address)?;
+        let anchor = address.anchor;
+        let evidence = self.core.inspect_nested_bottom_caption_creation_native(anchor.section, anchor.paragraph, &path)
+            .map_err(|_| UnsupportedContent)?;
+        let token = evidence["token"].as_str().ok_or(UnsupportedContent)?.to_owned();
+        Ok(NestedBottomCaptionCreation {
+            identity: Arc::clone(&self.page_hide_identity), address: address.clone(), format, token,
+        })
+    }
+
+    pub(crate) fn create_nested_bottom_caption(
+        &mut self, page: u32, address: &crate::NestedCellAddress, approval: NestedBottomCaptionCreation, text: &str,
+    ) -> Result<(), crate::EditDocumentError> {
+        use crate::EditDocumentError::{EditFailed, InvalidRange, RecoveryFailed, UnsupportedContent};
+        use super::preservation::{copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild};
+        use ::rhwp::model::raw_provenance::{record_digest, section_model_digest};
+        const FLAG: u32 = 1 << 29;
+
+        if !Arc::ptr_eq(&self.page_hide_identity, &approval.identity) || address != &approval.address
+            || text.is_empty() || text.trim() != text || text.chars().count() > 160
+            || text.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}' | '\u{fffc}'))
+        {
+            return Err(InvalidRange);
+        }
+        let current = self.prepare_nested_bottom_caption_creation(page, address)?;
+        if current.token != approval.token || current.format != approval.format { return Err(InvalidRange); }
+        let (_, path) = super::nested_cell::resolve_leaf_model(&self.core, address)?;
+        let [outer, inner] = path.as_slice() else { return Err(InvalidRange); };
+        let anchor = address.anchor;
+        let document = self.core.document();
+        let section = &document.sections[anchor.section];
+        let mut expected = copy_section_model(section);
+        if !raw_section_can_rebuild(section, &expected) { return Err(UnsupportedContent); }
+        let neighbors = other_section_state(document, anchor.section);
+        let resources = document_resource_state(document);
+        let Control::Table(parent) = &mut expected.paragraphs[anchor.paragraph].controls[outer.0]
+            else { return Err(UnsupportedContent); };
+        let Control::Table(target) = &mut parent.cells[outer.1].paragraphs[outer.2].controls[inner.0]
+            else { return Err(UnsupportedContent); };
+        let hwp = approval.format == crate::DocumentFormat::Hwp;
+        let flags = target.common.attr;
+        if target.caption.is_some() || flags & FLAG != 0 || (hwp && (target.attr != flags
+            || target.raw_ctrl_data.get(..4) != Some(flags.to_le_bytes().as_slice())
+            || target.raw_ctrl_seal != Some(record_digest(&target.common))))
+        {
+            return Err(UnsupportedContent);
+        }
+        let request = serde_json::json!({"token": approval.token, "text": text}).to_string();
+        let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
+        let result = (|| {
+            self.core.create_nested_bottom_caption_native(anchor.section, anchor.paragraph, &path, &request)
+                .map_err(|_| EditFailed)?;
+            let live = self.core.document();
+            let live_section = &live.sections[anchor.section];
+            let Control::Table(parent) = &live_section.paragraphs[anchor.paragraph].controls[outer.0]
+                else { return Err(EditFailed); };
+            let Control::Table(table) = &parent.cells[outer.1].paragraphs[outer.2].controls[inner.0]
+                else { return Err(EditFailed); };
+            let caption = table.caption.as_ref().ok_or(EditFailed)?;
+            let [paragraph] = caption.paragraphs.as_slice() else { return Err(EditFailed); };
+            if caption.direction != ::rhwp::model::shape::CaptionDirection::Bottom || caption.spacing != 283
+                || caption.width != target.common.width || caption.max_width != target.common.width
+                || caption.include_margin || paragraph.text != text || !paragraph.controls.is_empty()
+            {
+                return Err(EditFailed);
+            }
+            target.caption = Some(caption.clone());
+            target.common.attr |= FLAG;
+            if hwp {
+                target.attr = target.common.attr;
+                target.raw_ctrl_data[..4].copy_from_slice(&target.common.attr.to_le_bytes());
+                target.raw_ctrl_seal = Some(record_digest(&target.common));
+            }
+            let digest = section_model_digest(&expected);
+            let verify = |doc: &Self| {
+                let model = doc.core.document();
+                if doc.core.page_count() != 1 || model.sections.get(anchor.section).map(section_model_digest) != Some(digest)
+                    || other_section_state(model, anchor.section) != neighbors || document_resource_state(model) != resources
+                {
+                    return Err(EditFailed);
+                }
+                Ok(())
+            };
+            verify(self)?;
+            let reopened = Self::open(&self.encode(approval.format).map_err(|_| EditFailed)?).map_err(|_| EditFailed)?;
+            verify(&reopened)?;
+            if self.layout(PageRange(0..1)).map_err(|_| EditFailed)? != reopened.layout(PageRange(0..1)).map_err(|_| EditFailed)?
+                || self.project_table_cells(PageRange(0..1)).map_err(|_| EditFailed)?
+                    != reopened.project_table_cells(PageRange(0..1)).map_err(|_| EditFailed)?
+            {
+                return Err(EditFailed);
+            }
+            Ok(())
+        })();
+        let restored = result.is_ok() || self.restore_checkpoint(&checkpoint).is_ok();
+        self.discard_checkpoint(&checkpoint).map_err(|_| RecoveryFailed)?;
+        if !restored { return Err(RecoveryFailed); }
+        result
+    }
     pub(crate) fn prepare_nested_top_caption_removal(
         &self, page: u32, address: &crate::NestedCellAddress,
     ) -> Result<NestedTopCaptionRemoval, crate::EditDocumentError> {

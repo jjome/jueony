@@ -365,6 +365,23 @@ impl Preview {
         })
     }
 
+    pub(crate) fn inspect_nested_bottom_caption_creation(
+        &self, target: &NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId,
+    ) -> Result<(), DocumentError> {
+        self.read_nested_table_target(target, workspace, thread)?;
+        self.editor.inspect_nested_bottom_caption_creation(target.version, target.page, &target.address)
+    }
+
+    pub(crate) fn apply_nested_bottom_caption_creation(
+        &mut self, target: NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId, text: &str,
+    ) -> Result<(), DocumentError> {
+        self.read_nested_table_target(&target, workspace, thread)?;
+        let version = self.editor.create_nested_bottom_caption(target.version, target.page, &target.address, text)?;
+        let caret = TextPosition { paragraph: target.address.anchor, byte: 0 };
+        self.apply_edit(Ok(EditReceipt { version, caret }));
+        Ok(())
+    }
+
     pub(crate) fn inspect_nested_top_caption_removal(
         &self, target: &NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId,
     ) -> Result<String, DocumentError> {

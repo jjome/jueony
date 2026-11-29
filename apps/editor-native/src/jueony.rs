@@ -2451,6 +2451,18 @@ impl Jueony {
         self.read_positioned_nested_caption(version, page, address, crate::NestedCaptionDirection::Vertical(direction))
     }
 
+    pub fn inspect_nested_bottom_caption_creation(
+        &self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress,
+    ) -> Result<(), DocumentError> {
+        self.host.inspect_nested_bottom_caption_creation(version, page, address)
+    }
+
+    pub fn create_nested_bottom_caption(
+        &mut self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress, text: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.create_nested_bottom_caption(version, page, address, text)
+    }
+
     pub fn inspect_nested_top_caption_removal(
         &self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress,
     ) -> Result<String, DocumentError> {

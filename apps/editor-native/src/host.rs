@@ -2252,6 +2252,25 @@ impl Host {
         self.editing.replace_positioned_nested_caption(doc, page, address, source, replacement, direction)
     }
 
+    pub(crate) fn inspect_nested_bottom_caption_creation(
+        &self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress,
+    ) -> Result<(), DocumentError> {
+        self.editing.inspect_nested_bottom_caption_creation(self.current_document(version)?, page, address)
+    }
+
+    pub(crate) fn create_nested_bottom_caption(
+        &mut self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress, text: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.current_document(version)?;
+        let file = self.files.get(&version.document).ok_or(DocumentError::StaleVersion)?;
+        let source_guard = file.hold_verified_source().map_err(|_| DocumentError::StaleVersion)?;
+        if source_guard.metadata().map_err(|_| DocumentError::StaleVersion)?.permissions().readonly() {
+            return Err(DocumentError::ProtectedDocument);
+        }
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.create_nested_bottom_caption(doc, page, address, text)
+    }
+
     pub(crate) fn inspect_nested_top_caption_removal(
         &self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress,
     ) -> Result<String, DocumentError> {

@@ -23,11 +23,17 @@ pub(super) fn save_copy(source: &[u8], pages: &[u32], mode: NUpMode, stock: Outp
     {
         return Err(TARGET_EXISTS.to_owned());
     }
-    let bytes = impose(source, pages, mode, stock, margin)?;
-    write_new_pdf(path, &bytes).map_err(|error| match error {
+    let imposed;
+    let bytes = if mode == NUpMode::One {
+        source
+    } else {
+        imposed = impose(source, pages, mode, stock, margin)?;
+        &imposed
+    };
+    write_new_pdf(path, bytes).map_err(|error| match error {
         FileError::TargetExists => TARGET_EXISTS,
         FileError::InvalidTarget => "확장자가 .pdf인 새 파일 이름을 선택하세요.",
-        _ => "모아찍기 PDF 사본을 저장하지 못했습니다.",
+        _ => "PDF 사본을 저장하지 못했습니다.",
     }.to_owned())?;
     Ok(())
 }

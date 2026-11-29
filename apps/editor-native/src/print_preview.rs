@@ -262,9 +262,9 @@ impl PreviewState {
         if self.export.borrow().as_ref().is_some_and(JoinHandle::is_finished) {
             let export = self.export.borrow_mut().take().ok_or(PrintPreviewError::WorkerFailed)?;
             let notice = match export.join() {
-                Ok(Ok(())) => "모아찍기 PDF 사본을 저장했습니다.".to_owned(),
+                Ok(Ok(())) => "PDF 사본을 저장했습니다.".to_owned(),
                 Ok(Err(error)) => error,
-                Err(_) => "모아찍기 PDF 사본을 저장하지 못했습니다.".to_owned(),
+                Err(_) => "PDF 사본을 저장하지 못했습니다.".to_owned(),
             };
             self.export_notice.replace(Some(notice));
             self.refresh(window)?;
@@ -294,7 +294,7 @@ impl PreviewState {
 
     fn save_pdf_copy(&self, window: HWND) -> Result<(), PrintPreviewError> {
         let mode = self.mode.get();
-        if mode == NUpMode::One || self.job.borrow().is_some() || self.export.borrow().is_some() {
+        if self.job.borrow().is_some() || self.export.borrow().is_some() {
             return Ok(());
         }
         let stock = self.stock.get();
@@ -309,7 +309,7 @@ impl PreviewState {
         };
         let source = self.pdf.clone();
         let count = self.count();
-        let worker = thread::Builder::new().name("n-up-pdf".into())
+        let worker = thread::Builder::new().name("preview-pdf-copy".into())
             .spawn(move || pdf_copy::save_copy(&source, &(0..count).collect::<Vec<_>>(), mode, stock, margin, path))
             .map_err(PrintPreviewError::Worker)?;
         self.export.replace(Some(worker));
@@ -371,7 +371,7 @@ impl PreviewState {
             }
         };
         if loading { caption.push_str(" · 그리는 중"); }
-        if exporting { caption = "모아찍기 PDF 사본을 저장하는 중입니다.".to_owned(); }
+        if exporting { caption = "PDF 사본을 저장하는 중입니다.".to_owned(); }
         else if let Some(notice) = self.export_notice.borrow().as_ref() {
             caption.clone_from(notice);
         }
@@ -391,7 +391,7 @@ impl PreviewState {
                 let selectable = !loading && !exporting && self.mode.get() != NUpMode::One && self.margin.get() != margin;
                 let _ = EnableWindow(control(window, id)?, selectable);
             }
-            let _ = EnableWindow(control(window, SAVE_COPY)?, !loading && !exporting && self.mode.get() != NUpMode::One);
+            let _ = EnableWindow(control(window, SAVE_COPY)?, !loading && !exporting);
             let _ = EnableWindow(control(window, CLOSE)?, !exporting);
             let _ = InvalidateRect(Some(control(window, VIEWPORT)?), None, false);
         }

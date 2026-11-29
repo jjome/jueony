@@ -4,8 +4,25 @@ use jueony_editor_native::view_preferences::{
     representative_fonts::RepresentativeFontSnapshot,
 };
 
+use windows::Win32::{
+    Foundation::RECT,
+    Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST},
+};
+
 use crate::preview::body_font_menu::{BodyFontChoice, choose_declaration};
 use super::{HWND, MenuCommand, POINT, WindowState};
+
+fn visible_font_popup_point(body: RECT, work_area: RECT, caret: Option<POINT>) -> Option<POINT> {
+    let left = body.left.max(work_area.left);
+    let top = body.top.max(work_area.top);
+    let right = body.right.min(work_area.right);
+    let bottom = body.bottom.min(work_area.bottom);
+    if left >= right || top >= bottom {
+        return None;
+    }
+    caret.filter(|point| (left..right).contains(&point.x) && (top..bottom).contains(&point.y))
+        .or_else(|| Some(POINT { x: left.midpoint(right - 1), y: top.midpoint(bottom - 1) }))
+}
 
 impl WindowState {
     pub(super) fn body_font_popup_anchor(&self, hwnd: HWND) -> Option<POINT> {
@@ -13,10 +30,12 @@ impl WindowState {
 
         let size = self.document_client_size(hwnd)?;
         let dpi = super::dpi(hwnd);
-        let viewport = super::viewport_in_screen(hwnd, size, dpi, self.document_client_left(hwnd))?;
+        let mut viewport = super::viewport_in_screen(hwnd, size, dpi, self.document_client_left(hwnd))?;
         let tabs = self.tab_height.get();
-        let top = viewport.top.checked_add(i32::try_from(tabs).ok()?)?;
-        if top >= viewport.bottom {
+        viewport.top = viewport.top.checked_add(i32::try_from(tabs).ok()?)?;
+        let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
             return None;
         }
         let preview = self.preview.borrow();
@@ -27,11 +46,11 @@ impl WindowState {
             (size.width, size.height.checked_sub(tabs)?), dpi, self.view.get(),
             preview.sheet(), (caret.x, caret.y),
         ));
-        Some(match point {
-            Some(point) => POINT { x: viewport.left + point.x, y: top + point.y },
-            None => POINT { x: viewport.left + (viewport.right - viewport.left) / 2,
-                y: top + (viewport.bottom - top) / 2 },
-        })
+        let caret = point.and_then(|point| Some(POINT {
+            x: viewport.left.checked_add(point.x)?,
+            y: viewport.top.checked_add(point.y)?,
+        }));
+        visible_font_popup_point(viewport, info.rcWork, caret)
     }
 
     pub(super) fn body_font_context_allows_edit(&self) -> bool {
@@ -375,6 +394,15 @@ pub(super) mod tests {
 
     #[test]
     fn n023_narrow_font_options_and_declarations_accept_keyboard_input_in_both_formats() {
+        let body = RECT { left: -120, top: 90, right: 200, bottom: 380 };
+        let area = RECT { left: 0, top: 0, right: 240, bottom: 200 };
+        let hidden = POINT { x: -20, y: 240 };
+        let visible = POINT { x: 23, y: 120 };
+        let fallback = visible_font_popup_point(body, area, Some(hidden)).unwrap();
+        assert!((0..200).contains(&fallback.x) && (90..200).contains(&fallback.y));
+        let retained = visible_font_popup_point(body, area, Some(visible)).unwrap();
+        assert_eq!((retained.x, retained.y), (visible.x, visible.y));
+        assert!(visible_font_popup_point(RECT { top: 200, ..body }, area, None).is_none());
         use crate::preview::body_font_menu::DECLARATION_POPUP_ANCHOR;
         use crate::profile_directory::{ProfileArea, ProfileDirectory};
         use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};

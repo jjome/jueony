@@ -1,7 +1,10 @@
 use std::{collections::BTreeMap, fmt, ops::Range, sync::Arc};
 
 use super::{BusinessFormTemplate, FormReview};
-use crate::{DocumentFormat, DocumentVersion, Jueony, Paragraph, ReplaceText, TextRange};
+use crate::{
+    CellTextRange, DocumentFormat, DocumentSourceLocation, DocumentVersion, Jueony, Paragraph, ReplaceCellText,
+    ReplaceText, TextRange, adapters::app_source_location,
+};
 use crate::file_storage::FileBinding;
 
 const MAX_FIELDS: usize = 30;
@@ -15,7 +18,7 @@ pub struct BodyFormError(String);
 impl BodyFormError {
     fn new(message: impl Into<String>) -> Self { Self(message.into()) }
 
-    fn document() -> Self { Self::new("일반 본문 양식과 사본의 문단을 확인하세요.") }
+    fn document() -> Self { Self::new("일반 본문과 병합·보호가 없는 한 쪽의 직접 표 한 개로 된 양식을 확인하세요.") }
 }
 
 impl fmt::Display for BodyFormError {
@@ -28,7 +31,8 @@ pub struct BodyFormFields {
     source: Arc<FileBinding>,
     editor: Jueony,
     version: DocumentVersion,
-    rows: Vec<String>,
+    rows: Vec<FormParagraph>,
+    table: Option<rhwp_wrap::FlatTableForm>,
     fields: BTreeMap<String, bool>,
     markers: Vec<Marker>,
 }
@@ -37,6 +41,13 @@ struct Marker {
     field: String,
     row: usize,
     bytes: Range<usize>,
+}
+
+#[derive(PartialEq, Eq)]
+struct FormParagraph {
+    location: DocumentSourceLocation,
+    text: String,
+    character_shapes: Option<Vec<u32>>,
 }
 
 pub struct BodyFormFieldReview {
@@ -56,15 +67,25 @@ impl BusinessFormTemplate {
         self.source.validate_format(&self.bytes).map_err(|_| BodyFormError::document())?;
         let mut editor = crate::open();
         let version = editor.open_document(&self.bytes).map_err(|_| BodyFormError::document())?;
-        let rows = plain_rows(&editor, version)?;
+        let (rows, table) = match plain_rows(&editor, version) {
+            Ok(rows) => (rows.into_iter().enumerate().map(|(index, text)| FormParagraph {
+                location: DocumentSourceLocation::Body(Paragraph { section: 0, index }),
+                text, character_shapes: None,
+            }).collect(), None),
+            Err(_) => {
+                let table = editor.flat_table_form(version).map_err(|_| BodyFormError::document())?;
+                (table_rows(&table), Some(table))
+            }
+        };
+        check_row_sizes(rows.iter().map(|row| row.text.as_str()))?;
         let mut fields = BTreeMap::new();
         let mut markers = Vec::new();
-        for (row, text) in rows.iter().enumerate() {
+        for (row, paragraph) in rows.iter().enumerate() {
+            let text = &paragraph.text;
             for (field, narrative, bytes) in discover_markers(text)? {
                 if fields.insert(field.to_owned(), narrative).is_some_and(|prior| prior != narrative) {
                     return Err(BodyFormError::new(format!("같은 항목 ‘{field}’에는 같은 표기법을 쓰세요.")));
                 }
-                let paragraph = Paragraph { section: 0, index: row };
                 // Native replacements inherit the preceding run, or the first surviving
                 // run at paragraph start. Check that run along with the exact marker.
                 let start = text[..bytes.start].char_indices().next_back().map_or(bytes.start, |(start, _)| start);
@@ -73,17 +94,15 @@ impl BusinessFormTemplate {
                 } else {
                     bytes.end
                 };
-                if !editor.body_range_has_single_character_shape(version, TextRange { paragraph, bytes: start..end })
-                    .map_err(|_| BodyFormError::document())?
-                {
+                if !single_character_shape(&editor, version, paragraph, start..end)? {
                     return Err(BodyFormError::new(format!("항목 ‘{field}’과 입력 위치의 글자 모양을 일치시키세요.")));
                 }
                 markers.push(Marker { field: field.into(), row, bytes });
             }
         }
-        if fields.is_empty() { return Err(BodyFormError::new("일반 본문에서 {{항목}} 또는 {{본문:항목}}을 찾지 못했습니다.")); }
+        if fields.is_empty() { return Err(BodyFormError::new("양식에서 {{항목}} 또는 {{본문:항목}}을 찾지 못했습니다.")); }
         if fields.len() > MAX_FIELDS { return Err(BodyFormError::new("양식에 서로 다른 입력 항목을 30개까지 사용할 수 있습니다.")); }
-        Ok(BodyFormFields { source: self.source, editor, version, rows, fields, markers })
+        Ok(BodyFormFields { source: self.source, editor, version, rows, table, fields, markers })
     }
 }
 
@@ -113,26 +132,55 @@ impl BodyFormFields {
     pub fn preview(mut self, values: &BTreeMap<String, String>) -> Result<BodyFormFieldReview, BodyFormError> {
         self.verify_source()?;
         self.validate_values(values)?;
-        let before = self.rows.join("\r\n");
+        let before = review_text(&self.rows);
         let mut expected = self.rows;
-        let mut edits = Vec::with_capacity(self.markers.len());
+        let mut body_edits = Vec::new();
+        let mut cell_edits = Vec::new();
         for marker in self.markers.iter().rev() {
             let replacement = values[&marker.field].as_str();
-            expected[marker.row].replace_range(marker.bytes.clone(), replacement);
-            edits.push(ReplaceText { version: self.version,
-                range: TextRange { paragraph: Paragraph { section: 0, index: marker.row }, bytes: marker.bytes.clone() },
-                replacement,
-            });
+            let row = &mut expected[marker.row];
+            if let Some(shapes) = &mut row.character_shapes {
+                let first = row.text[..marker.bytes.start].chars().count();
+                let last = first + row.text[marker.bytes.clone()].chars().count();
+                let shape = shapes[first];
+                shapes.splice(first..last, std::iter::repeat_n(shape, replacement.chars().count()));
+            }
+            row.text.replace_range(marker.bytes.clone(), replacement);
+            match row.location {
+                DocumentSourceLocation::Body(paragraph) => body_edits.push(ReplaceText { version: self.version,
+                    range: TextRange { paragraph, bytes: marker.bytes.clone() }, replacement,
+                }),
+                DocumentSourceLocation::Cell(paragraph) => {
+                    cell_edits.push((CellTextRange { paragraph, bytes: marker.bytes.clone() }, replacement));
+                }
+            }
         }
-        check_row_sizes(&expected)?;
-        let version = self.editor.replace_text_batch(self.version, edits).map_err(|_| BodyFormError::document())?;
+        check_row_sizes(expected.iter().map(|row| row.text.as_str()))?;
+        let mut version = self.editor.replace_text_batch(self.version, body_edits).map_err(|_| BodyFormError::document())?;
+        for (range, replacement) in cell_edits {
+            version = self.editor.replace_cell_text(ReplaceCellText { version, range, replacement })
+                .map_err(|_| BodyFormError::document())?.version;
+        }
         let encoded = self.editor.encode_document(version, self.source.format()).map_err(|_| BodyFormError::document())?;
         let mut reopened = crate::open();
         let saved = reopened.open_document(&encoded).map_err(|_| BodyFormError::document())?;
-        if plain_rows(&self.editor, version)? != expected || plain_rows(&reopened, saved)? != expected {
-            return Err(BodyFormError::document());
+        if let Some(original) = self.table {
+            let staged = self.editor.flat_table_form(version).map_err(|_| BodyFormError::document())?;
+            let persisted = reopened.flat_table_form(saved).map_err(|_| BodyFormError::document())?;
+            if !original.preserves_structure(&staged) || !staged.same_grid(&persisted)
+                || table_rows(&staged) != expected || table_rows(&persisted) != expected
+            {
+                return Err(BodyFormError::document());
+            }
+        } else {
+            let expected_text = || expected.iter().map(|row| row.text.as_str());
+            if plain_rows(&self.editor, version)?.iter().map(String::as_str).ne(expected_text())
+                || plain_rows(&reopened, saved)?.iter().map(String::as_str).ne(expected_text())
+            {
+                return Err(BodyFormError::document());
+            }
         }
-        let after = expected.join("\r\n");
+        let after = review_text(&expected);
         Ok(BodyFormFieldReview { review: FormReview { editor: self.editor, version, source: Some(self.source) }, before, after })
     }
 
@@ -171,17 +219,46 @@ fn plain_rows(editor: &Jueony, version: DocumentVersion) -> Result<Vec<String>, 
     {
         return Err(BodyFormError::document());
     }
-    check_row_sizes(&rows)?;
     Ok(rows)
 }
 
-fn check_row_sizes(rows: &[String]) -> Result<(), BodyFormError> {
-    if rows.iter().any(|row| row.encode_utf16().count() > MAX_PARAGRAPH_UNITS)
-        || rows.iter().map(|row| row.encode_utf16().count()).sum::<usize>() + 2 * rows.len().saturating_sub(1) > MAX_TEXT_UNITS
-    {
-        return Err(BodyFormError::new("본문은 문단마다 4,000자, 양식 전체는 16,000자까지 처리할 수 있습니다."));
+fn check_row_sizes<'a>(rows: impl Iterator<Item = &'a str>) -> Result<(), BodyFormError> {
+    let mut total = 0;
+    for (index, row) in rows.enumerate() {
+        let units = row.encode_utf16().count();
+        total += units + usize::from(index != 0) * 2;
+        if units > MAX_PARAGRAPH_UNITS || total > MAX_TEXT_UNITS {
+            return Err(BodyFormError::new("문단마다 4,000자, 양식 전체는 16,000자까지 처리할 수 있습니다."));
+        }
     }
     Ok(())
+}
+
+fn table_rows(table: &rhwp_wrap::FlatTableForm) -> Vec<FormParagraph> {
+    table.paragraphs.iter().map(|paragraph| FormParagraph {
+        location: app_source_location(paragraph.location), text: paragraph.text.clone(),
+        character_shapes: Some(paragraph.character_shapes.clone()),
+    }).collect()
+}
+
+fn single_character_shape(
+    editor: &Jueony, version: DocumentVersion, row: &FormParagraph, bytes: Range<usize>,
+) -> Result<bool, BodyFormError> {
+    if let Some(shapes) = &row.character_shapes {
+        let first = row.text[..bytes.start].chars().count();
+        let last = first + row.text[bytes].chars().count();
+        let range = shapes.get(first..last).ok_or_else(BodyFormError::document)?;
+        return Ok(range.first().is_some_and(|shape| range.iter().all(|candidate| candidate == shape)));
+    }
+    let DocumentSourceLocation::Body(paragraph) = row.location else { return Err(BodyFormError::document()); };
+    editor.body_range_has_single_character_shape(version, TextRange { paragraph, bytes }).map_err(|_| BodyFormError::document())
+}
+
+fn review_text(rows: &[FormParagraph]) -> String {
+    rows.iter().map(|row| match row.location {
+        DocumentSourceLocation::Body(_) => row.text.clone(),
+        DocumentSourceLocation::Cell(cell) => format!("표 {}행 {}열 · {}", cell.row + 1, cell.column + 1, row.text),
+    }).collect::<Vec<_>>().join("\r\n")
 }
 
 fn discover_markers(text: &str) -> Result<Vec<(&str, bool, Range<usize>)>, BodyFormError> {

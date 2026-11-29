@@ -277,6 +277,16 @@ impl ModelSession {
         slot.take().map(|pending| pending.review)
     }
 
+    pub(crate) fn take_confirmed_hwp_sum_copy(&self, id: usize) -> Option<crate::preview::table_calculation::StoredSumReview> {
+        let mut slot = self.review.borrow_mut();
+        let pending = slot.as_ref().filter(|pending| pending.id == id && pending.confirmed)?;
+        if !matches!(&pending.review, PendingDocumentEdit::StoredSum(review) if review.saves_hwp_copy()) {
+            return None;
+        }
+        let PendingDocumentEdit::StoredSum(review) = slot.take()?.review else { return None };
+        Some(review)
+    }
+
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     pub(crate) fn test_worker(&self) -> Option<TestWorker> {
         self.request.borrow().as_ref().map(|pending| TestWorker {

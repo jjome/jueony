@@ -2,6 +2,12 @@ use super::Preview;
 use jueony_editor_native::FileError;
 
 impl Preview {
+    pub(crate) fn common_snippet_selection(&self) -> Option<&str> {
+        if !self.can_paste_choice() { return None; }
+        let range = self.selected_bytes().ok()??;
+        self.text_snapshot().ok()?.text.get(range)
+    }
+
     pub(crate) fn can_paste_choice(&self) -> bool {
         !self.cell_has_focus() && !self.cell_view_active() && !self.has_body_span()
             && !self.block_selection_active() && !self.has_picture_focus()

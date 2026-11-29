@@ -103,6 +103,8 @@ mod window_table_cell_padding;
 mod window_body_style;
 #[path = "window_paste_choice.rs"]
 mod window_paste_choice;
+#[path = "window_common_snippets.rs"]
+mod window_common_snippets;
 #[path = "window_special_input.rs"]
 mod window_special_input;
 #[path = "window_body_size.rs"]
@@ -1271,6 +1273,8 @@ impl WindowState {
             MenuCommand::CaptureBodyFormat => self.capture_body_format(hwnd),
             MenuCommand::ApplyBodyFormat => self.confirm_body_format(hwnd),
             MenuCommand::Copy => self.run_clipboard(hwnd, ClipboardCommand::Copy),
+            MenuCommand::RegisterCommonSnippet => self.register_common_snippet(hwnd),
+            MenuCommand::InsertCommonSnippet => self.insert_common_snippet(hwnd),
             MenuCommand::ReplaceNestedWord => self.confirm_local_nested_word(hwnd),
             MenuCommand::ReplaceNestedTopCaption => self.confirm_local_nested_caption(hwnd, Some(jueony_editor_native::NestedVerticalCaption::Top)),
             MenuCommand::ReplaceNestedBottomCaption => self.confirm_local_nested_caption(hwnd, Some(jueony_editor_native::NestedVerticalCaption::Bottom)),
@@ -2717,7 +2721,7 @@ impl WindowState {
                 let captured = self.preview.borrow().capture_agent_stored_sum(self.active_document_tab().map(|tab| tab.get()), workspace);
                 match captured {
                     Ok(target) => Ok(OpenAiEditRequest::StoredSum(target)),
-                    Err(_) => return self.set_notice(hwnd, "HWPX 단순 표에서 갱신할 저장 합계의 바로 오른쪽 셀을 선택하세요."),
+                    Err(_) => return self.set_notice(hwnd, "지원되는 HWP·HWPX 표에서 갱신할 저장 합계의 바로 오른쪽 셀을 선택하세요."),
                 }
             } else if formula_fill {
                 match self.capture_agent_formula_fill_request(hwnd) {

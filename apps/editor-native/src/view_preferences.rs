@@ -1799,6 +1799,9 @@ mod tests;
 #[path = "view_preferences_recovery.rs"]
 mod recovery;
 pub use recovery::AutoRecoverySetting;
+#[path = "view_preferences_snippets.rs"]
+mod snippets;
+pub use snippets::{CommonSnippet, CommonSnippetSetting};
 
 #[path = "view_preferences_calendar.rs"]
 mod calendar;

@@ -610,6 +610,10 @@ impl Host {
         Ok(self.editing.comparison_source_table(self.current_document(version)?, max_cells))
     }
 
+    pub(crate) fn flat_table_form(&self, version: DocumentVersion) -> Result<rhwp_wrap::FlatTableForm, DocumentError> {
+        RhwpWrap::flat_table_form(self.current_document(version)?.document())
+    }
+
     pub(crate) fn source_locations(
         &self,
         version: DocumentVersion,

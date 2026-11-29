@@ -8,7 +8,7 @@ use crate::preview::body_font_menu::{BodyFontChoice, choose_declaration};
 use super::{HWND, MenuCommand, POINT, WindowState};
 
 impl WindowState {
-    fn body_font_popup_anchor(&self, hwnd: HWND) -> Option<POINT> {
+    pub(super) fn body_font_popup_anchor(&self, hwnd: HWND) -> Option<POINT> {
         use crate::pointer::ClientPoint;
 
         let size = self.document_client_size(hwnd)?;

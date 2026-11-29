@@ -38,6 +38,8 @@ pub(super) mod rectangle_fragment;
 mod preservation;
 mod sources;
 mod body_format_copy;
+mod body_form_table;
+pub use body_form_table::{FlatTableForm, FormSourceParagraph};
 mod table_calculation;
 mod table_dates;
 mod table_fill;

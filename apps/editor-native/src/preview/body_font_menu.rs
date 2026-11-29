@@ -6,7 +6,7 @@ use windows::{
         Foundation::HWND,
         UI::WindowsAndMessaging::{
             AppendMenuW, CreatePopupMenu, DestroyMenu, HMENU, MF_CHECKED, MF_SEPARATOR, MF_STRING,
-            TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenu,
+            TPM_NONOTIFY, TPM_RETURNCMD, TPM_WORKAREA, TrackPopupMenu,
         },
     },
     core::{PCWSTR, Result as WinResult},
@@ -247,6 +247,19 @@ pub(crate) fn choose_declaration<Id: Copy + Into<u16>>(
         let command: u16 = (*id).into();
         (i32::from(command) + 1 == choice).then_some(*id)
     }))
+}
+
+pub(crate) fn choose_named_item(window: HWND, screen_x: i32, screen_y: i32, labels: &[&str]) -> WinResult<Option<usize>> {
+    let popup = Popup(unsafe { CreatePopupMenu()? });
+    for (index, label) in labels.iter().enumerate() {
+        let label = label.replace('&', "&&");
+        let units: Vec<_> = label.encode_utf16().chain([0]).collect();
+        unsafe { AppendMenuW(popup.0, MF_STRING, index + 1, PCWSTR(units.as_ptr()))? };
+    }
+    let command = unsafe {
+        TrackPopupMenu(popup.0, TPM_RETURNCMD | TPM_NONOTIFY | TPM_WORKAREA, screen_x, screen_y, None, window, None)
+    }.0;
+    Ok(usize::try_from(command).ok().and_then(|id| id.checked_sub(1)).filter(|index| *index < labels.len()))
 }
 
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]

@@ -1477,6 +1477,30 @@ impl WindowState {
         self.model_session.cancel_review();
     }
 
+    fn publish_agent_hwp_sum_copy(&self, hwnd: HWND, target: crate::preview::table_calculation::StoredSumReview) {
+        const STALE: &str = "검토하던 업무, 표 선택 또는 HWP 원본이 바뀌었습니다.";
+        if self.file_prompt.get() || !self.stored_sum_target_is_current(&target) {
+            return self.set_notice(hwnd, STALE);
+        }
+        self.file_prompt.set(true);
+        let destination = crate::file_dialog::save_hwp_sum_copy(hwnd, "검증된 HWP 갱신 사본 저장");
+        self.file_prompt.set(false);
+        if !unsafe { IsWindow(Some(hwnd)) }.as_bool() { return; }
+        let path = match destination {
+            Ok(Some(path)) => path,
+            Ok(None) => return self.set_notice(hwnd, "HWP 갱신 사본 저장을 취소했습니다."),
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        if !self.stored_sum_target_is_current(&target) {
+            return self.set_notice(hwnd, STALE);
+        }
+        let saved = self.preview.borrow().save_agent_hwp_sum_copy(target, path);
+        match saved {
+            Ok(()) => self.set_notice(hwnd, "검증된 HWP 갱신 사본을 저장했습니다."),
+            Err(error) => self.set_notice(hwnd, super::file_error_message(error)),
+        }
+    }
+
     pub(super) fn apply_queued_agent_review(&self, hwnd: HWND, id: usize) {
         if self.model_session.confirmed_subdivision_scope(id)
             .is_some_and(|scope| self.subdivision_thirds_scope().as_ref() != Some(&scope))
@@ -1489,6 +1513,9 @@ impl WindowState {
         {
             self.model_session.discard_document_review(id);
             return self.set_notice(hwnd, "검토하던 업무나 표 편집 상태가 바뀌었습니다.");
+        }
+        if let Some(target) = self.model_session.take_confirmed_hwp_sum_copy(id) {
+            return self.publish_agent_hwp_sum_copy(hwnd, target);
         }
         let application = self.model_session.apply_document_review(id, &self.preview, self.active_document_tab().map(|tab| tab.get()), || {
             // OnEndComposition can queue a text commit before the document reflects it.

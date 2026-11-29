@@ -580,6 +580,10 @@ impl Jueony {
         self.host.comparison_source_table(version, max_cells)
     }
 
+    pub(crate) fn flat_table_form(&self, version: DocumentVersion) -> Result<rhwp_wrap::FlatTableForm, DocumentError> {
+        self.host.flat_table_form(version)
+    }
+
     /// Lists readable body and direct table-cell locations at this document revision.
     pub fn source_locations(
         &self,

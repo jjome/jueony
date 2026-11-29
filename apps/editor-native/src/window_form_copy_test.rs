@@ -1044,9 +1044,81 @@ fn native_institution_body_form_fields_fill_saved_copy_without_editing_active_ta
             assert_eq!(std::fs::read(source).unwrap(), bytes);
             window.state.close_active_tab(window.hwnd);
             assert_active();
+            exercise_table_body_form(&window, scratch.path(), format, extension);
+            assert_active();
         }
         MACRO_TEST_PROFILE.set(None);
     });
+}
+
+fn exercise_table_body_form(window: &Window, directory: &Path, format: DocumentFormat, extension: &str) {
+    use rhwp_wrap::{
+        BodyParagraph, CellParagraph as WrapperCell, CellTextRange as WrapperRange, DocumentEdit, NewDocument,
+        TextPosition as WrapperPosition, TextRange as WrapperTextRange,
+    };
+    use jueony_editor_native::{CellParagraph, business_form::BusinessFormTemplate};
+
+    let body = BodyParagraph { section: 0, paragraph: 0 };
+    let header = "수신 {{부서}}";
+    let mut fixture = rhwp_wrap::new_document(NewDocument::default()).unwrap();
+    fixture.apply(DocumentEdit::ReplaceText { range: WrapperTextRange { paragraph: body, bytes: 0..0 }, replacement: header }).unwrap();
+    fixture.apply(DocumentEdit::InsertTable {
+        at: WrapperPosition { paragraph: body, byte: header.len() }, rows: 2, columns: 2,
+    }).unwrap();
+    let anchor = BodyParagraph { section: 0, paragraph: 1 };
+    let table = fixture.tables_in_paragraph(anchor).unwrap()[0];
+    for (row, column, value) in [
+        (0, 0, "담당 {{부서}}"), (0, 1, "검토 {{본문:안내}}"),
+        (1, 0, "회신 {{부서}}"), (1, 1, "확인란 보존"),
+    ] {
+        let paragraph = WrapperCell { table, row, column, paragraph: 0 };
+        fixture.replace_cell_text(WrapperRange { paragraph, bytes: 0..0 }, value).unwrap();
+    }
+    let wrapper_format = if format == DocumentFormat::Hwp { rhwp_wrap::DocumentFormat::Hwp } else { rhwp_wrap::DocumentFormat::Hwpx };
+    let bytes = fixture.encode(wrapper_format).unwrap();
+    let source = directory.join(format!("institution-table.{extension}"));
+    let rejected = directory.join(format!("institution-unsupported-table.{extension}"));
+    let target = directory.join(format!("institution-table-copy.{extension}"));
+    std::fs::write(&source, &bytes).unwrap();
+    fixture.set_table_page_break(table, rhwp_wrap::TablePageBreak::Row).unwrap();
+    let unsupported_bytes = fixture.encode(wrapper_format).unwrap();
+    std::fs::write(&rejected, &unsupported_bytes).unwrap();
+    let discovered = BusinessFormTemplate::open(source.clone()).unwrap().discover_body_fields().unwrap();
+    assert_eq!(discovered.value_lines(), "부서=\r\n안내=");
+    let current = window.state.active_document_tab();
+    let invoke = || unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::FillBodyFormFields as usize)), None) };
+
+    DOCUMENT_OPEN_REQUEST.set(Some(rejected.clone()));
+    drive_macro_steps(window, VecDeque::new(), Some((target.clone(), false)), false, invoke);
+    assert!(DOCUMENT_OPEN_REQUEST.take().is_none());
+    assert_eq!(window.state.active_document_tab(), current);
+    assert!(!target.exists());
+    assert_eq!(std::fs::read(rejected).unwrap(), unsupported_bytes);
+
+    DOCUMENT_OPEN_REQUEST.set(Some(source.clone()));
+    set_macro_test_input(Some("부서=업무팀\r\n안내=다음 회의"));
+    drive_macro_steps(window, VecDeque::from([
+        ("기관 양식 항목 입력", IDOK.0 as usize), ("기관 양식 항목 확인", IDOK.0 as usize),
+    ]), Some((target.clone(), false)), true, invoke);
+    set_macro_test_input(None);
+    assert!(DOCUMENT_OPEN_REQUEST.take().is_none());
+    let (_, after) = MASTER_REVIEW.take().unwrap();
+    assert!(after.contains("수신 업무팀") && after.contains("표 2행 1열 · 회신 업무팀"));
+    assert_eq!(window.state.preview.borrow().file_path(), Some(target.as_path()));
+
+    let mut editor = jueony_editor_native::open();
+    let saved = editor.open_file(target).unwrap();
+    assert_eq!(editor.paragraph(saved, Paragraph { section: 0, index: 0 }), Ok("수신 업무팀"));
+    let table = editor.tables(saved, Paragraph { section: anchor.section, index: anchor.paragraph }).unwrap()[0];
+    for (row, column, expected) in [
+        (0, 0, "담당 업무팀"), (0, 1, "검토 다음 회의"),
+        (1, 0, "회신 업무팀"), (1, 1, "확인란 보존"),
+    ] {
+        assert_eq!(editor.cell_paragraph(saved, CellParagraph { table, row, column, paragraph: 0 }), Ok(expected));
+    }
+    assert_eq!(std::fs::read(source).unwrap(), bytes);
+    window.state.close_active_tab(window.hwnd);
+    assert_eq!(window.state.active_document_tab(), current);
 }
 
 #[test]

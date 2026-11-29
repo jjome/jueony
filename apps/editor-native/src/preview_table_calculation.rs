@@ -3,7 +3,8 @@ use super::*;
 use crate::agent_review::{AgentReviewText, document_error, preflight_document, verify_copy};
 use crate::window::window_agent_review::RepeatedRowWorkspace;
 use super::month_fill_agent::source;
-use jueony_editor_native::{StoredSumApproval, view_preferences::DocumentContentFingerprint};
+use jueony_editor_native::{HwpSumCopyApproval, StoredSumApproval,
+    view_preferences::{DocumentContentFingerprint, VerifiedViewSource}};
 use jueony_editor_native::TablePrecision;
 use std::sync::Arc;
 
@@ -26,28 +27,44 @@ pub(crate) struct CalculationTarget {
     focus: CellFocus,
 }
 
+impl CalculationTarget {
+    fn left_cell(&self) -> Option<CellParagraph> {
+        let cell = self.focus.caret.paragraph;
+        Some(CellParagraph { column: cell.column.checked_sub(1)?, ..cell })
+    }
+}
+
+enum StoredSumPlan {
+    UpdateHwpx(StoredSumApproval),
+    SaveHwpCopy { binding: VerifiedViewSource, approval: HwpSumCopyApproval },
+}
+
 pub(crate) struct StoredSumReview {
     tab: Option<u64>,
     pub(crate) workspace: RepeatedRowWorkspace,
     target: CalculationTarget,
     binding: (PathBuf, DocumentContentFingerprint),
     cell: CellParagraph,
-    approval: StoredSumApproval,
+    plan: StoredSumPlan,
 }
 
 impl StoredSumReview {
     pub(crate) fn comparison(&self) -> AgentReviewText {
-        let describe = |value| format!("{}행 {}열 · {}\n{}",
-            u32::from(self.cell.row) + 1, u32::from(self.cell.column) + 1,
-            self.approval.expression(), value);
-        AgentReviewText { before: describe(self.approval.stored()), after: describe(self.approval.calculated()), changed: 1 }
+        let (formula, stored, calculated) = match &self.plan {
+            StoredSumPlan::UpdateHwpx(approval) => (approval.expression(), approval.stored(), approval.calculated()),
+            StoredSumPlan::SaveHwpCopy { approval, .. } => ("=SUM(A1:A2)", approval.stored(), approval.calculated()),
+        };
+        let describe = |value| format!("{}행 {}열 · {formula}\n{value}",
+            u32::from(self.cell.row) + 1, u32::from(self.cell.column) + 1);
+        let mut after = describe(calculated);
+        if self.saves_hwp_copy() {
+            after.push_str("\n새 HWP 갱신 사본으로 저장합니다.");
+        }
+        AgentReviewText { before: describe(stored), after, changed: 1 }
     }
 
-    fn plan_matches(&self, plan: &StoredSumApproval) -> bool {
-        self.approval.field_id() == plan.field_id()
-            && self.approval.expression() == plan.expression()
-            && self.approval.stored() == plan.stored()
-            && self.approval.calculated() == plan.calculated()
+    pub(crate) fn saves_hwp_copy(&self) -> bool {
+        matches!(self.plan, StoredSumPlan::SaveHwpCopy { .. })
     }
 }
 
@@ -55,24 +72,45 @@ impl Preview {
     pub(crate) fn capture_agent_stored_sum(
         &self, tab: Option<u64>, workspace: RepeatedRowWorkspace,
     ) -> Result<StoredSumReview, AgentEditError> {
-        if self.preferred_format() != DocumentFormat::Hwpx { return Err(AgentEditError::ProtectedRange); }
         let target = self.calculation_target().ok_or(AgentEditError::InvalidRange)?;
+        let cell = target.left_cell().ok_or(AgentEditError::ProtectedRange)?;
         let binding = source(&self.editor, target.version)?;
-        let (cell, approval) = self.adjacent_sum_refresh(&target).ok_or(AgentEditError::ProtectedRange)?;
-        if approval.calculated() == approval.stored() { return Err(AgentEditError::InvalidRange); }
-        Ok(StoredSumReview { tab, workspace, target, binding, cell, approval })
+        let plan = match self.preferred_format() {
+            DocumentFormat::Hwpx => {
+                let (_, approval) = self.adjacent_sum_refresh(&target).ok_or(AgentEditError::ProtectedRange)?;
+                if approval.calculated() == approval.stored() { return Err(AgentEditError::InvalidRange); }
+                StoredSumPlan::UpdateHwpx(approval)
+            }
+            DocumentFormat::Hwp => {
+                let binding = self.editor.verified_streaming_view_source(target.version).map_err(|_| AgentEditError::SourceChanged)?;
+                let approval = self.preview_hwp_sum_copy(&target).map_err(|_| AgentEditError::ProtectedRange)?;
+                StoredSumPlan::SaveHwpCopy { binding, approval }
+            }
+        };
+        Ok(StoredSumReview { tab, workspace, target, binding, cell, plan })
     }
 
     pub(crate) fn check_agent_stored_sum(
         &self, tab: Option<u64>, review: &StoredSumReview,
     ) -> Result<(), AgentEditError> {
-        if tab != review.tab || !self.calculation_target_is_current(&review.target)
-            || self.preferred_format() != DocumentFormat::Hwpx
-        {
+        let format = if review.saves_hwp_copy() { DocumentFormat::Hwp } else { DocumentFormat::Hwpx };
+        if tab != review.tab || !self.calculation_target_is_current(&review.target) || self.preferred_format() != format {
             return Err(AgentEditError::ChangedContext);
         }
         if source(&self.editor, self.version)? != review.binding { return Err(AgentEditError::SourceChanged); }
+        if let StoredSumPlan::SaveHwpCopy { binding, .. } = &review.plan
+            && (self.has_unsaved_changes() || self.editor.verified_streaming_view_source(self.version).as_ref().ok() != Some(binding))
+        {
+            return Err(AgentEditError::SourceChanged);
+        }
         Ok(())
+    }
+
+    pub(crate) fn save_agent_hwp_sum_copy(&self, review: StoredSumReview, path: PathBuf) -> Result<(), FileError> {
+        let StoredSumPlan::SaveHwpCopy { approval, .. } = review.plan else {
+            return Err(FileError::FormatMismatch);
+        };
+        self.save_hwp_sum_copy(&review.target, approval, path)
     }
 
     pub(crate) fn apply_agent_stored_sum(
@@ -80,14 +118,19 @@ impl Preview {
     ) -> Result<bool, AgentEditError> {
         self.check_agent_stored_sum(tab, &review)?;
         let version = review.target.version;
+        let StoredSumPlan::UpdateHwpx(approval) = &review.plan else { return Err(AgentEditError::ProtectedRange) };
         preflight_document(
             &self.editor, version, DocumentFormat::Hwpx,
             |copy, version| {
                 let plan = copy.preview_stored_sum_refresh(version, review.cell).map_err(document_error)?;
-                if !review.plan_matches(&plan) { return Err(AgentEditError::PreflightReadback); }
+                if (plan.field_id(), plan.expression(), plan.stored(), plan.calculated())
+                    != (approval.field_id(), approval.expression(), approval.stored(), approval.calculated())
+                {
+                    return Err(AgentEditError::PreflightReadback);
+                }
                 let updated = copy.apply_stored_sum_refresh(version, plan).map_err(document_error)?;
                 if updated == version || !copy.stored_formula_parts(updated, review.cell)
-                    .is_some_and(|(formula, _, value)| formula == review.approval.expression() && value == review.approval.calculated())
+                    .is_some_and(|(formula, _, value)| formula == approval.expression() && value == approval.calculated())
                 {
                     return Err(AgentEditError::PreflightReadback);
                 }
@@ -110,7 +153,8 @@ impl Preview {
             },
         )?;
         self.check_agent_stored_sum(tab, &review)?;
-        self.apply_adjacent_sum_refresh(&review.target, review.approval).map_err(document_error)
+        let StoredSumPlan::UpdateHwpx(approval) = review.plan else { return Err(AgentEditError::ProtectedRange) };
+        self.apply_adjacent_sum_refresh(&review.target, approval).map_err(document_error)
     }
 }
 
@@ -121,9 +165,8 @@ impl Preview {
         if !self.calculation_target_is_current(target) || self.has_unsaved_changes() {
             return Err(FileError::Document(DocumentError::StaleVersion));
         }
-        let cell = target.focus.caret.paragraph;
-        let column = cell.column.checked_sub(1).ok_or(FileError::Document(DocumentError::InvalidRange))?;
-        self.editor.preview_bound_hwp_sum_copy(target.version, CellParagraph { column, ..cell })
+        let cell = target.left_cell().ok_or(FileError::Document(DocumentError::InvalidRange))?;
+        self.editor.preview_bound_hwp_sum_copy(target.version, cell)
     }
 
     pub(crate) fn save_hwp_sum_copy(
@@ -139,8 +182,7 @@ impl Preview {
         &self, target: &CalculationTarget,
     ) -> Option<(CellParagraph, jueony_editor_native::StoredSumApproval)> {
         if !self.calculation_target_is_current(target) { return None; }
-        let selection = target.focus.caret.paragraph;
-        let source = CellParagraph { column: selection.column.checked_sub(1)?, ..selection };
+        let source = target.left_cell()?;
         let approval = self.editor.preview_stored_sum_refresh(target.version, source).ok()?;
         Some((source, approval))
     }

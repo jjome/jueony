@@ -54,6 +54,8 @@ fn native_openai_n009_stored_sum_refresh_uses_a_local_plan() {
         }]}).to_string()).unwrap();
         set_institutional_policy_fixture(Some(policy.into_os_string()));
         let invoke = || menu(owner, MenuCommand::ModelStoredSum);
+        switch(original_workspace);
+        exercise_verified_hwp_copy(&window, &root);
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             for scenario in ["apply", "apply-single-cell", "dependent", "invalid", "readonly", "deny-send", "decline", "forged", "duplicate",
                 "late-selection", "late-tab", "late-source", "send-workspace", "result-workspace",
@@ -246,4 +248,102 @@ fn native_openai_n009_stored_sum_refresh_uses_a_local_plan() {
         set_institutional_policy_fixture(None);
         FIXTURE.take();
     });
+}
+
+fn exercise_verified_hwp_copy(window: &Window, directory: &std::path::Path) {
+    use crate::file_dialog::modal_test::FORM_SAVE_REQUEST;
+    use crate::window::window_tabs_test::click_table_cell;
+    use jueony_editor_native::{CellParagraph, Paragraph};
+    use sha2::{Digest, Sha256};
+
+    let state = &window.state;
+    let hwnd = window.hwnd;
+    let bytes = include_bytes!("../tests/fixtures/n009-verified-sum-copy.hwp");
+    assert_eq!(format!("{:x}", Sha256::digest(bytes)), "6edce8c3ee2498f02a934d41cd474dc39aace1baeb21d9a0e236da7d270c31a6");
+    let source = directory.join("agent-sum-source.hwp");
+    std::fs::write(&source, bytes).unwrap();
+    let mut editor = jueony_editor_native::open();
+    let original = editor.open_file(source.clone()).unwrap();
+    let source_evidence = editor.verified_streaming_view_source(original).unwrap();
+    assert!(state.create_document_tab(hwnd, Some(source.clone())));
+    window.draw_initial_frame().unwrap();
+    click_table_cell(window, 0, 2, false);
+    let version = state.preview.borrow().document_version();
+    let tab = state.active_document_tab();
+    let invoke = || menu(hwnd, MenuCommand::ModelStoredSum);
+
+    let no_send = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    no_send.set_nonblocking(true).unwrap();
+    OPENAI_WIRE.set(Some(no_send.local_addr().unwrap().port()));
+    decline_network_review(hwnd, ProviderId::OpenAiResponses, MODEL, invoke);
+    assert!(OPENAI_WIRE.take().is_some());
+    assert_eq!(no_send.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+
+    for scenario in ["decline-review", "cancel-destination", "save", "stale-source"] {
+        let result = directory.join(format!("agent-sum-{scenario}.hwp"));
+        let reply = json!({"status":"completed","output":[{
+            "type":"function_call","status":"completed","call_id":"sum_copy",
+            "name":"refresh_stored_sum","arguments":"{\"slot\":0}"
+        }]}).to_string();
+        let (port, wire, server) = openai_server(reply.into_bytes(), false);
+        OPENAI_WIRE.set(Some(port));
+        with_review_driver(hwnd, ProviderId::OpenAiResponses, Some(MODEL), None, None, invoke);
+        let payload: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
+        server.join().unwrap();
+        assert_eq!(payload["input"], jueony_editor_native::model_runtime::OpenAiResponses::STORED_SUM_PROMPT);
+        assert_eq!(payload["tools"][0]["name"], "refresh_stored_sum");
+        assert_eq!(payload["tools"][0]["parameters"]["properties"], json!({"slot":{"type":"integer","enum":[0]}}));
+        assert_eq!(payload["tools"][0]["parameters"]["additionalProperties"], false);
+        assert!(!payload.to_string().contains("=SUM(A1:A2)") && !payload.to_string().contains("agent-sum-source.hwp"));
+        wait_for_worker(state);
+        let worker = state.model_session.test_worker().unwrap().id;
+        let approved = scenario != "decline-review";
+        REVIEW_ACTION.set(Some((approved, Instant::now() + Duration::from_secs(5))));
+        let timer = unsafe { SetTimer(Some(hwnd), 127, 25, Some(drive_bookmark_dialog)) };
+        assert_ne!(timer, 0);
+        unsafe { SendMessageW(hwnd, WM_TIMER, Some(WPARAM(worker)), None); let _ = KillTimer(Some(hwnd), timer); }
+        assert!(REVIEW_ACTION.take().is_none() && !state.file_prompt.get(), "{scenario}");
+        let [_, old, new] = OBSERVED.take().unwrap();
+        assert!(old.contains("=SUM(A1:A2)") && old.lines().any(|line| line == "3"));
+        assert!(new.contains("=SUM(A1:A2)") && new.lines().any(|line| line == "9") && new.contains("새 HWP"));
+        let mut message = MSG::default();
+        let queued = unsafe { PeekMessageW(&mut message, Some(hwnd), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
+        assert_eq!(queued, approved);
+        if scenario == "stale-source" {
+            let displaced = directory.join("agent-sum-source-displaced.hwp");
+            std::fs::rename(&source, &displaced).unwrap();
+            std::fs::copy(&displaced, &source).unwrap();
+            let replacement = editor.open_file(source.clone()).unwrap();
+            let evidence = editor.verified_streaming_view_source(replacement).unwrap();
+            assert_eq!(evidence.content, source_evidence.content);
+            assert_ne!(evidence.generation, source_evidence.generation);
+        }
+        if queued {
+            FORM_SAVE_REQUEST.set(Some((result.clone(), scenario != "save")));
+            unsafe { DispatchMessageW(&message) };
+            assert_eq!(FORM_SAVE_REQUEST.take().is_some(), scenario == "stale-source", "{scenario}: {:?}", state.preview.borrow().notice());
+            FORM_SAVE_REQUEST.set(Some((result.clone(), true)));
+            unsafe { DispatchMessageW(&message) };
+            assert!(FORM_SAVE_REQUEST.take().is_some(), "{scenario}: duplicate delivery prompted for another file");
+        }
+        assert_eq!(result.exists(), scenario == "save", "{scenario}: {:?}", state.preview.borrow().notice());
+        assert_eq!(state.preview.borrow().document_version(), version);
+        assert_eq!(state.active_document_tab(), tab);
+        assert!(!state.model_session.has_review() && !state.file_prompt.get());
+        assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(jueony_editor_native::DocumentError::HistoryUnavailable));
+        assert_eq!(std::fs::read(&source).unwrap(), bytes);
+        if scenario != "stale-source" {
+            assert_eq!(editor.verified_streaming_view_source(original).unwrap(), source_evidence);
+        }
+        if scenario == "save" {
+            let output = std::fs::read(&result).unwrap();
+            assert_eq!(format!("{:x}", Sha256::digest(output)), "9cfc59ded8611f26434a63cbd130ae6f35fafedd0bbbd96648534ddc8463851b");
+            let reopened = editor.open_file(result).unwrap();
+            let anchor = Paragraph { section: 0, index: 0 };
+            let table = editor.tables(reopened, anchor).unwrap()[0];
+            let cell = CellParagraph { table, row: 0, column: 1, paragraph: 0 };
+            assert_eq!(editor.stored_formula_parts(reopened, cell), Some(("=SUM(A1:A2)", "%.0f", "9")));
+        }
+    }
+    state.close_active_tab(hwnd);
 }

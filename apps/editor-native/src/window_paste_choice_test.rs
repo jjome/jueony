@@ -1,6 +1,8 @@
 use super::*;
-use super::super::{MenuCommand, Window, on_test_desktop, window_body_font::tests::send_command};
+use super::super::{MenuCommand, Window, on_test_desktop, window_body_font::tests::{drive_single_item_popup, send_command}};
 use jueony_editor_native::{DocumentFormat, Paragraph, TextPosition, open};
+use jueony_editor_native::view_preferences::{CommonSnippet, ViewPreferencesStore};
+use crate::profile_directory::{ProfileArea, ProfileDirectory};
 use windows::Win32::UI::{
     Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState},
     WindowsAndMessaging::{GetDlgItemTextW, GetLastActivePopup, IDCANCEL, IDOK, KillTimer, MSG, SW_SHOWNOACTIVATE,
@@ -13,10 +15,17 @@ const TEXT: &str = "앞한🙂끝";
 const PASTE: &str = "새📝";
 const MULTILINE: &str = "새📝\r\n줄";
 
+struct Registration {
+    name: &'static str,
+    cancel: bool,
+    peer: Option<std::path::PathBuf>,
+}
+
 thread_local! {
     static RESPONSE: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
     static SOURCE: std::cell::RefCell<Option<std::path::PathBuf>> = const { std::cell::RefCell::new(None) };
     static ACTIVE: std::cell::Cell<Option<*const WindowState>> = const { std::cell::Cell::new(None) };
+    static REGISTRATION: std::cell::RefCell<Option<Registration>> = const { std::cell::RefCell::new(None) };
 }
 
 unsafe extern "system" fn choose(owner: HWND, _: u32, timer: usize, _: u32) {
@@ -40,6 +49,98 @@ unsafe extern "system" fn choose(owner: HWND, _: u32, timer: usize, _: u32) {
     }
     let button = if response == "cancel" { IDCANCEL } else { IDOK };
     unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button.0 as usize)), None); }
+}
+
+unsafe extern "system" fn answer_registration(owner: HWND, _: u32, timer: usize, _: u32) {
+    use windows::Win32::UI::WindowsAndMessaging::{GW_OWNER, GetDlgItem, GetWindow, SetDlgItemTextW};
+    let dialog = unsafe { GetLastActivePopup(owner) };
+    if dialog == owner || unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(owner)
+        || unsafe { GetDlgItem(Some(dialog), 610) }.is_err()
+    { return; }
+    let Some(registration) = REGISTRATION.take() else { return };
+    let _ = unsafe { KillTimer(Some(owner), timer) };
+    let name: Vec<_> = registration.name.encode_utf16().chain([0]).collect();
+    unsafe { SetDlgItemTextW(dialog, 610, windows::core::PCWSTR(name.as_ptr())) }.unwrap();
+    if let Some(peer) = registration.peer {
+        let store = ViewPreferencesStore::open(&peer).unwrap();
+        store.register_common_snippet(&store.load_common_snippets().unwrap(), CommonSnippet::new("동시 항목", "별도 문구").unwrap()).unwrap();
+    }
+    let button = if registration.cancel { IDCANCEL } else { IDOK };
+    unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button.0 as usize)), None); }
+}
+
+fn exercise_common_snippets(window: &Window, scratch: &std::path::Path, format: DocumentFormat, ext: &str, bytes: &[u8]) {
+    let (state, hwnd) = (&window.state, window.hwnd);
+    let profile_root = scratch.join(format!("snippets-{ext}"));
+    std::fs::create_dir(&profile_root).unwrap();
+    let profile = ProfileDirectory::from_local_app_data(&profile_root, ProfileArea::ViewPreferences).unwrap();
+    let directory = profile.ensure().unwrap();
+    let store = ViewPreferencesStore::open(&directory).unwrap();
+    state.load_view_profile(profile);
+    let input = scratch.join(format!("snippet-source.{ext}"));
+    std::fs::write(&input, bytes).unwrap();
+    assert!(state.create_document_tab(hwnd, Some(input.clone())));
+    let select = |text| {
+        let mut preview = state.preview.borrow_mut();
+        preview.find_body(text, crate::find_dialog::FindDirection::Backward).unwrap();
+        state.sync_active_tsf(&mut preview);
+    };
+    select("한🙂");
+    let before = state.preview.borrow().document_version();
+    let register = |name, cancel, peer| {
+        REGISTRATION.set(Some(Registration { name, cancel, peer }));
+        assert_ne!(unsafe { SetTimer(Some(hwnd), 0x625, 25, Some(answer_registration)) }, 0);
+        send_command(hwnd, MenuCommand::RegisterCommonSnippet);
+        let _ = unsafe { KillTimer(Some(hwnd), 0x625) };
+        assert!(REGISTRATION.take().is_none(), "{ext}: the owned registration dialog did not open");
+        assert_eq!(state.preview.borrow().document_version(), before);
+    };
+    register("문구e\u{301}", true, None);
+    let path = directory.join("common-snippets.json");
+    assert!(!path.exists());
+    register("문구e\u{301}", false, None);
+    let saved = std::fs::read(&path).unwrap();
+    let stored = ViewPreferencesStore::open(&directory).unwrap().load_common_snippets().unwrap();
+    let [first] = stored.snippets() else { panic!("{ext}: exactly one saved snippet") };
+    assert_eq!((first.name(), first.text()), ("문구é", "한🙂"));
+    register("문구é", false, None);
+    assert_eq!(state.preview.borrow().notice(), Some("같은 이름의 상용구가 있습니다."));
+    assert_eq!(std::fs::read(&path).unwrap(), saved);
+
+    select("끝");
+    unsafe {
+        let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetActiveWindow(hwnd);
+        let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(hwnd));
+    }
+    drive_single_item_popup(hwnd, false, None, || send_command(hwnd, MenuCommand::InsertCommonSnippet));
+    assert_eq!(state.preview.borrow().document_version(), before);
+    drive_single_item_popup(hwnd, true, None, || send_command(hwnd, MenuCommand::InsertCommonSnippet));
+    assert_eq!(state.preview.borrow().document_version().revision, before.revision + 1);
+    assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "앞한🙂한🙂");
+    let output = scratch.join(format!("snippet-inserted.{ext}"));
+    state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+    let mut reopened = open();
+    let result = reopened.open_file(output).unwrap();
+    assert_eq!(reopened.paragraph(result, BODY), Ok("앞한🙂한🙂"));
+    assert_eq!(reopened.paragraph(result, NEXT), Ok("이웃"));
+    assert_eq!(state.preview.borrow().preferred_format(), format);
+    send_command(hwnd, MenuCommand::Undo);
+    assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, TEXT);
+    assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(jueony_editor_native::DocumentError::HistoryUnavailable));
+    assert_eq!(std::fs::read(input).unwrap(), bytes);
+    assert_eq!(std::fs::read(&path).unwrap(), saved);
+
+    select("한🙂");
+    let version = state.preview.borrow().document_version();
+    REGISTRATION.set(Some(Registration { name: "변경 중 등록", cancel: false, peer: Some(directory) }));
+    assert_ne!(unsafe { SetTimer(Some(hwnd), 0x625, 25, Some(answer_registration)) }, 0);
+    send_command(hwnd, MenuCommand::RegisterCommonSnippet);
+    let _ = unsafe { KillTimer(Some(hwnd), 0x625) };
+    assert!(REGISTRATION.take().is_none());
+    assert_eq!(state.preview.borrow().document_version(), version);
+    assert!(state.preview.borrow().notice().unwrap_or_default().contains("다시 확인"));
+    let current = store.load_common_snippets().unwrap();
+    assert_eq!(current.snippets().iter().map(CommonSnippet::name).collect::<Vec<_>>(), ["문구é", "동시 항목"]);
 }
 
 fn chord(window: &Window, alt: bool, altgr: bool, repeat: bool) {
@@ -169,6 +270,7 @@ fn g110_paste_choice_uses_only_synthetic_unicode_and_revalidates_target() {
                 }
                 println!("{ext} {case}: verified");
             }
+            exercise_common_snippets(&window, scratch.path(), format, ext, &bytes);
         }
     });
 }

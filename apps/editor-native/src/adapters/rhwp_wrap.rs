@@ -55,6 +55,10 @@ impl StoredSumPlan {
 }
 
 impl RhwpWrap {
+    pub(crate) fn flat_table_form(document: &Document) -> Result<rhwp_wrap::FlatTableForm, DocumentError> {
+        document.flat_table_form().map_err(edit_error)
+    }
+
     #[cfg(windows)]
     pub(crate) const HWPX_RECTANGLE_ZIP_LIMIT: u64 = hwpx_rectangle_package::ZIP_LIMIT;
 
@@ -578,6 +582,13 @@ fn app_cell_region(cell: rhwp_wrap::TableCellRegion) -> TableCellRegion {
 
 pub(crate) fn app_cell(cell: rhwp_wrap::CellParagraph) -> CellParagraph {
     CellParagraph { table: app_table(cell.table), row: cell.row, column: cell.column, paragraph: cell.paragraph }
+}
+
+pub(crate) fn app_source_location(location: rhwp_wrap::DocumentSourceLocation) -> DocumentSourceLocation {
+    match location {
+        rhwp_wrap::DocumentSourceLocation::Body(paragraph) => DocumentSourceLocation::Body(app_paragraph(paragraph)),
+        rhwp_wrap::DocumentSourceLocation::Cell(cell) => DocumentSourceLocation::Cell(app_cell(cell)),
+    }
 }
 
 pub(crate) fn read_direct_cell_endnote(
@@ -1145,10 +1156,7 @@ impl DocumentEngine for RhwpWrap {
     }
 
     fn source_locations<'a>(&self, document: &'a Document) -> impl Iterator<Item = DocumentSourceLocation> + 'a {
-        document.source_locations().map(|location| match location {
-            rhwp_wrap::DocumentSourceLocation::Body(paragraph) => DocumentSourceLocation::Body(app_paragraph(paragraph)),
-            rhwp_wrap::DocumentSourceLocation::Cell(cell) => DocumentSourceLocation::Cell(app_cell(cell)),
-        })
+        document.source_locations().map(app_source_location)
     }
 
     fn source_text<'a>(&self, document: &'a Document, location: DocumentSourceLocation) -> Result<&'a str, DocumentError> {

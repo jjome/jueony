@@ -19,6 +19,7 @@ pub use rhwp::page_border_policy::{PageBorderInclusion, PageBorderPages, Section
 
 mod rhwp;
 pub use rhwp::ReadBodySectionSpan;
+pub use rhwp::{FlatTableForm, FormSourceParagraph};
 pub use rhwp::header_footer_view::TwoParagraphHeaderFooter;
 
 pub use rhwp::page_paper_paste::BodyPagePaperPaste;
@@ -1614,6 +1615,11 @@ impl Document {
     /// rows, columns and paragraphs within each supported cell.
     pub fn source_locations(&self) -> impl Iterator<Item = DocumentSourceLocation> + '_ {
         self.inner.source_locations()
+    }
+
+    /// Inventory a complete plain section with one uniquely rendered flat table.
+    pub fn flat_table_form(&self) -> Result<FlatTableForm, EditDocumentError> {
+        self.inner.flat_table_form()
     }
 
     /// Borrow text only for the explicitly selected location. The same source

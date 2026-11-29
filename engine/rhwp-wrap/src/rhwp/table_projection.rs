@@ -1,6 +1,22 @@
 use super::{Control, EngineDocument, LayoutDocumentError, Paragraph, RenderNode, RenderNodeType, Table, page_rect};
 use crate::{BodyParagraph, PageRange};
 use std::ops::Range;
+use std::sync::Arc;
+
+/// Approval for deleting one existing top caption from the inspected document.
+pub struct NestedTopCaptionRemoval {
+    identity: Arc<()>,
+    address: crate::NestedCellAddress,
+    format: crate::DocumentFormat,
+    text: String,
+    token: String,
+}
+
+impl NestedTopCaptionRemoval {
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct TableOwnerStep {
@@ -190,6 +206,93 @@ fn check_caption_clearance(
 }
 
 impl EngineDocument {
+    pub(crate) fn prepare_nested_top_caption_removal(
+        &self, page: u32, address: &crate::NestedCellAddress,
+    ) -> Result<NestedTopCaptionRemoval, crate::EditDocumentError> {
+        use crate::EditDocumentError::UnsupportedContent;
+        let format = self.opened_format.ok_or(UnsupportedContent)?;
+        if page != 0 || self.core.page_count() != 1 || address.path.len() != 2 {
+            return Err(UnsupportedContent);
+        }
+        let (_, path) = super::nested_cell::resolve_leaf_model(&self.core, address)?;
+        let anchor = address.anchor;
+        let evidence = self.core.inspect_nested_table_top_caption_removal(anchor.section, anchor.paragraph, &path)
+            .map_err(|_| UnsupportedContent)?;
+        let (Some(text), Some(token)) = (evidence["text"].as_str(), evidence["token"].as_str())
+            else { return Err(UnsupportedContent); };
+        Ok(NestedTopCaptionRemoval {
+            identity: Arc::clone(&self.page_hide_identity), address: address.clone(), format,
+            text: text.to_owned(), token: token.to_owned(),
+        })
+    }
+
+    pub(crate) fn remove_nested_top_caption(
+        &mut self, page: u32, address: &crate::NestedCellAddress, approval: NestedTopCaptionRemoval,
+    ) -> Result<(), crate::EditDocumentError> {
+        use crate::EditDocumentError::{EditFailed, InvalidRange, RecoveryFailed, UnsupportedContent};
+        use super::preservation::{copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild};
+        use ::rhwp::model::raw_provenance::section_model_digest;
+
+        if !Arc::ptr_eq(&self.page_hide_identity, &approval.identity) || address != &approval.address {
+            return Err(InvalidRange);
+        }
+        let current = self.prepare_nested_top_caption_removal(page, address)?;
+        if current.token != approval.token || current.text != approval.text || current.format != approval.format {
+            return Err(InvalidRange);
+        }
+        let (_, path) = super::nested_cell::resolve_leaf_model(&self.core, address)?;
+        let [outer, inner] = path.as_slice() else { return Err(InvalidRange); };
+        let anchor = address.anchor;
+        let document = self.core.document();
+        let section = &document.sections[anchor.section];
+        let mut expected = copy_section_model(section);
+        if !raw_section_can_rebuild(section, &expected) {
+            return Err(UnsupportedContent);
+        }
+        let Control::Table(parent) = &mut expected.paragraphs[anchor.paragraph].controls[outer.0]
+            else { return Err(UnsupportedContent); };
+        let Control::Table(table) = &mut parent.cells[outer.1].paragraphs[outer.2].controls[inner.0]
+            else { return Err(UnsupportedContent); };
+        table.caption = None;
+        table.common.attr &= !(1u32 << 29);
+        let expected = section_model_digest(&expected);
+        let neighbors = other_section_state(document, anchor.section);
+        let resources = document_resource_state(document);
+        let request = serde_json::json!({"token": approval.token}).to_string();
+        let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
+        let result = (|| {
+            self.core.remove_plain_nested_table_top_caption(anchor.section, anchor.paragraph, &path, &request)
+                .map_err(|_| EditFailed)?;
+            let verify = |doc: &Self| {
+                let model = doc.core.document();
+                if doc.core.page_count() != 1
+                    || section_model_digest(&model.sections[anchor.section]) != expected
+                    || other_section_state(model, anchor.section) != neighbors
+                    || document_resource_state(model) != resources
+                {
+                    return Err(EditFailed);
+                }
+                Ok(())
+            };
+            verify(self)?;
+            let reopened = Self::open(&self.encode(approval.format).map_err(|_| EditFailed)?)
+                .map_err(|_| EditFailed)?;
+            verify(&reopened)?;
+            if self.layout(PageRange(0..1)).map_err(|_| EditFailed)?
+                != reopened.layout(PageRange(0..1)).map_err(|_| EditFailed)?
+                || self.project_table_cells(PageRange(0..1)).map_err(|_| EditFailed)?
+                    != reopened.project_table_cells(PageRange(0..1)).map_err(|_| EditFailed)?
+            {
+                return Err(EditFailed);
+            }
+            Ok(())
+        })();
+        let restored = result.is_ok() || self.restore_checkpoint(&checkpoint).is_ok();
+        self.discard_checkpoint(&checkpoint).map_err(|_| RecoveryFailed)?;
+        if !restored { return Err(RecoveryFailed); }
+        result
+    }
+
     pub(crate) fn replace_positioned_nested_caption(
         &mut self, page: u32, address: &crate::NestedCellAddress, source: &str, replacement: &str,
         direction: crate::NestedCaptionDirection,

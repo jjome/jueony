@@ -166,7 +166,7 @@ new file mode 100644
 +        Ok(RemovalPlan { layout, caption, text: text.clone(), token })
 +    }
 +
-+    pub(crate) fn inspect_nested_table_top_caption_removal(
++    pub fn inspect_nested_table_top_caption_removal(
 +        &self, section: usize, parent: usize, path: &Path,
 +    ) -> Result<Value, HwpError> {
 +        let plan = self.plan_nested_top_caption_removal(section, parent, path)?;
@@ -175,7 +175,7 @@ new file mode 100644
 +            "page":0,"direction":"Top","text":plan.text,"token":plan.token}))
 +    }
 +
-+    pub(crate) fn remove_plain_nested_table_top_caption(
++    pub fn remove_plain_nested_table_top_caption(
 +        &mut self, section: usize, parent: usize, path: &Path, request: &str,
 +    ) -> Result<Value, HwpError> {
 +        #[derive(serde::Deserialize)]

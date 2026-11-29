@@ -26,6 +26,7 @@ pub use rhwp::page_paper_paste::BodyPagePaperPaste;
 
 pub use rhwp::table_projection::{
     BottomCaptionCellGeometry, CaptionRunGeometry, NestedBottomCaptionEvidence, NestedTopCaptionEvidence,
+    NestedTopCaptionRemoval,
     ProjectedCellText, ProjectedRightCaption, ProjectedRightTextBox, ProjectedTableCell, ProjectedTableOwner, TableCellPage, TableOwnerStep,
 };
 
@@ -3122,6 +3123,18 @@ impl Document {
         &self, page: u32, address: &NestedCellAddress, direction: NestedCaptionDirection,
     ) -> Result<&str, EditDocumentError> {
         self.inner.read_positioned_nested_caption(page, address, direction)
+    }
+
+    pub fn prepare_nested_top_caption_removal(
+        &self, page: u32, address: &NestedCellAddress,
+    ) -> Result<NestedTopCaptionRemoval, EditDocumentError> {
+        self.inner.prepare_nested_top_caption_removal(page, address)
+    }
+
+    pub fn remove_nested_top_caption(
+        &mut self, page: u32, address: &NestedCellAddress, approval: NestedTopCaptionRemoval,
+    ) -> Result<(), EditDocumentError> {
+        self.inner.remove_nested_top_caption(page, address, approval)
     }
 
     pub fn read_nested_top_caption_for_end_edit(&self, page: u32, address: &NestedCellAddress) -> Result<&str, EditDocumentError> {

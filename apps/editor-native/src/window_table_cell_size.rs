@@ -181,7 +181,22 @@ impl WindowState {
             return;
         }
         self.cancel_text_drag(hwnd);
+        const SOURCE_PROTECTED: &str = "병합 셀을 편집할 원본을 확인할 수 없거나 수정이 금지되어 있습니다.";
+        if !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, SOURCE_PROTECTED);
+        }
         let tab = self.active_document_tab();
+        let writable_source = |preview: &Preview| match preview.view_source() {
+            Ok(source) if std::fs::metadata(&source.0).is_ok_and(|metadata| !metadata.permissions().readonly()) => Ok(Some(source)),
+            Err(FileError::NoFileBinding) => Ok(None),
+            _ => Err(()),
+        };
+        let Ok(source) = writable_source(&self.preview.borrow()) else {
+            return self.set_notice(hwnd, SOURCE_PROTECTED);
+        };
+        let source_is_current = || self.active_document_tab() == tab
+            && self.active_document_allows_cell_edit()
+            && writable_source(&self.preview.borrow()).as_ref() == Ok(&source);
         let target = self.preview.borrow().merged_paragraph_target();
         let Some(target) = target else {
             return self.set_notice(hwnd, "교체할 문단이 있는 병합 셀을 선택하세요.");
@@ -197,7 +212,7 @@ impl WindowState {
             Ok(None) => return,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
-        if tab != self.active_document_tab() {
+        if !source_is_current() {
             return self.set_notice(hwnd, MERGED_STALE);
         }
         let number = number.trim();
@@ -217,14 +232,23 @@ impl WindowState {
             Ok(None) => return,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
-        if tab != self.active_document_tab() {
+        if !source_is_current() || self.tsf_is_composing() {
             return self.set_notice(hwnd, MERGED_STALE);
         }
-        self.run_edit_key(hwnd, |preview| match preview.apply_merged_paragraph(&target, paragraph, &original, &replacement) {
-            Ok(true) => preview.show_notice("선택한 병합 셀의 문단을 교체했습니다."),
-            Ok(false) => {}
-            Err(DocumentError::StaleVersion) => preview.show_notice(MERGED_STALE),
-            Err(_) => preview.show_notice("이 문단에 교체 내용을 적용할 수 없습니다."),
+        self.run_edit_key(hwnd, |preview| {
+            if writable_source(preview).as_ref() != Ok(&source)
+                || super::window_tabs::document_protection(&self.tab_protection_store(), preview.file_path())
+                    != super::document_tab_session::TabProtection::Unprotected
+            {
+                return preview.show_notice(SOURCE_PROTECTED);
+            }
+            match preview.apply_merged_paragraph(&target, paragraph, &original, &replacement) {
+                Ok(true) => preview.show_notice("선택한 병합 셀의 문단을 교체했습니다."),
+                Ok(false) => {}
+                Err(DocumentError::StaleVersion) => preview.show_notice(MERGED_STALE),
+                Err(DocumentError::ProtectedDocument) => preview.show_notice(SOURCE_PROTECTED),
+                Err(_) => preview.show_notice("이 문단에 교체 내용을 적용할 수 없습니다."),
+            }
         });
     }
 

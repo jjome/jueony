@@ -650,6 +650,15 @@ impl Preview {
         if original == replacement {
             return Ok(false);
         }
+        // Hold the verified binding through the in-memory edit so a late
+        // replacement or write lock cannot invalidate the reviewed source.
+        let _source = if self.file_path().is_some() {
+            let source = self.editor.hold_verified_source(self.version).map_err(|_| DocumentError::StaleVersion)?;
+            if source.metadata().map_err(|_| DocumentError::StaleVersion)?.permissions().readonly() {
+                return Err(DocumentError::ProtectedDocument);
+            }
+            Some(source)
+        } else { None };
         let cell = CellParagraph { paragraph, ..target.selection };
         let version = self.editor.replace_merged_primary_paragraph(self.version, cell, original, replacement)?;
         let caret = TextPosition { paragraph: cell.table.anchor, byte: 0 };

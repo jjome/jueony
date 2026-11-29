@@ -652,21 +652,26 @@ impl EngineDocument {
         }
         let coordinates: Vec<_> = (0..rows).flat_map(|row| (0..columns).map(move |column| (row, column))).collect();
         let mut styles = Vec::with_capacity(coordinates.len());
+        let mut cell_paragraph_counts = Vec::with_capacity(coordinates.len());
         for (expected_index, &(row, column)) in coordinates.iter().enumerate() {
             let target = crate::CellParagraph { table, row, column, paragraph: 0 };
             let resolved = super::resolve_cell_paragraph(&self.core, target).map_err(|_| unsupported)?;
-            let paragraph = resolved.paragraph;
-            if resolved.index != expected_index || resolved.cell.paragraphs.len() != 1
-                || !super::sources::supports_cell_source(resolved.cell)
-                || !super::sources::supports_cell_paragraph_source(paragraph)
-                || super::has_unmapped_annotations(paragraph)
-                || paragraph.ctrl_data_records.iter().any(Option::is_some)
-                || usize::from(paragraph.style_id) >= count
-            {
+            let cell = resolved.cell;
+            if resolved.index != expected_index || !super::sources::supports_cell_source(cell) {
                 return Err(unsupported);
             }
-            // An empty cell still has a stored paragraph style reference.
-            styles.push(paragraph.style_id);
+            cell_paragraph_counts.push(cell.paragraphs.len());
+            for paragraph in &cell.paragraphs {
+                if !super::sources::supports_cell_paragraph_source(paragraph)
+                    || super::has_unmapped_annotations(paragraph)
+                    || paragraph.ctrl_data_records.iter().any(Option::is_some)
+                    || usize::from(paragraph.style_id) >= count
+                {
+                    return Err(unsupported);
+                }
+                // Empty paragraphs also retain a stored style reference.
+                styles.push(paragraph.style_id);
+            }
         }
         let caption = if let Some(caption) = &model.caption {
             use ::rhwp::model::shape::CaptionDirection;
@@ -695,7 +700,7 @@ impl EngineDocument {
             }
             None
         };
-        Ok(FlatTableStyleOrder { table, cells: styles, caption })
+        Ok(FlatTableStyleOrder { table, cells: styles, cell_paragraph_counts, caption })
     }
 
     pub(crate) fn move_paragraph_style(&mut self, from: u8, to: u8) -> Result<bool, EditDocumentError> {
@@ -803,6 +808,7 @@ impl EngineDocument {
         let flat_readback = flat_table.as_ref().map(|flat| FlatTableStyleOrder {
             table: flat.table,
             cells: flat.cells.iter().map(|id| new_ids[usize::from(*id)]).collect(),
+            cell_paragraph_counts: flat.cell_paragraph_counts.clone(),
             caption: flat.caption.map(|caption| FlatTableCaptionStyle {
                 style: new_ids[usize::from(caption.style)], ..caption
             }),
@@ -858,8 +864,9 @@ impl EngineDocument {
                     let address = flat.table;
                     let Control::Table(table) = &mut section.paragraphs[address.anchor.paragraph].controls[address.control]
                     else { return Err(unsupported); };
-                    for (cell, &id) in table.cells.iter_mut().zip(&flat.cells) {
-                        cell.paragraphs[0].style_id = id;
+                    let paragraphs = table.cells.iter_mut().flat_map(|cell| &mut cell.paragraphs);
+                    for (paragraph, &id) in paragraphs.zip(&flat.cells) {
+                        paragraph.style_id = id;
                     }
                     if let Some(caption) = flat.caption {
                         let source = table.caption.as_mut().ok_or(unsupported)?;
@@ -2498,7 +2505,9 @@ fn style_shapes(resources: &DocInfo, id: u8) -> Result<(u16, u16), EditDocumentE
 #[derive(PartialEq)]
 struct FlatTableStyleOrder {
     table: crate::TableAddress,
+    // Row-major cell order, with every paragraph in source order.
     cells: Vec<u8>,
+    cell_paragraph_counts: Vec<usize>,
     caption: Option<FlatTableCaptionStyle>,
 }
 

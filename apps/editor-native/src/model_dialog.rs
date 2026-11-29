@@ -288,6 +288,12 @@ pub(crate) fn confirm_agent_edit(
     run_dialog(owner, &state, "AI 본문 변경 확인", 272, &DOCUMENT_CHANGE_CONTROLS)
 }
 
+pub(crate) fn confirm_next_style(
+    owner: HWND, before: &str, after: &str,
+) -> Result<bool, ModelDialogError> {
+    confirm_text_change(owner, "다음 문단 스타일 변경 확인", before, after, &AGENT_EDIT_CONTROLS)
+}
+
 pub(crate) fn confirm_style_alignment(
     owner: HWND, before: &str, after: &str,
 ) -> Result<bool, ModelDialogError> {

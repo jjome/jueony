@@ -1157,7 +1157,7 @@ impl WindowState {
         self.confirm_staged_agent_review(hwnd, staged);
     }
 
-    pub(super) fn capture_agent_next_style(
+    pub(super) fn choose_next_style_review(
         &self, hwnd: HWND,
     ) -> Result<Option<crate::agent_review::next_paragraph_style::NextStyleReview>, String> {
         let scope = self.capture_formatting_target(hwnd).ok_or("현재 서식 대상을 확인할 수 없습니다.")?;

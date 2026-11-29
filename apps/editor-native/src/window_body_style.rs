@@ -440,6 +440,39 @@ impl WindowState {
         Ok(Some(keys))
     }
 
+    pub(super) fn change_next_paragraph_style(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let Some(target) = self.capture_formatting_target(hwnd) else { return };
+        self.file_prompt.set(true);
+        let chosen = (|| -> Result<_, String> {
+            let scope = self.next_style_scope()?;
+            let Some(review) = self.choose_next_style_review(hwnd)? else { return Ok(None) };
+            let comparison = self.preview.borrow().check_next_style_review(&review, scope)
+                .map_err(|error| error.to_string())?;
+            if !crate::model_dialog::confirm_next_style(hwnd, &comparison.before, &comparison.after)
+                .map_err(|_| "다음 문단 스타일 확인 창을 열 수 없습니다.")? {
+                return Ok(None);
+            }
+            if self.tsf_is_composing() || self.next_style_scope()? != scope {
+                return Err("확인 중 문서 또는 활성 업무가 변경되었습니다.".into());
+            }
+            Ok(Some((review, scope)))
+        })();
+        self.file_prompt.set(false);
+        match chosen {
+            Ok(Some((review, scope))) => self.run_formatting_edit(hwnd, target, |preview| {
+                match preview.apply_next_style_review(review, scope) {
+                    Ok(()) => preview.show_notice("다음 문단 스타일을 변경했습니다."),
+                    Err(error) => preview.show_notice(&error.to_string()),
+                }
+            }),
+            Ok(None) => {}
+            Err(message) => self.set_notice(hwnd, &message),
+        }
+    }
+
     pub(super) fn change_style_definition_alignment(&self, hwnd: HWND) {
         use jueony_editor_native::{DocumentError, ParagraphAlignment::{Center, Left, Right}};
         enum Owner {

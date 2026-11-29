@@ -1415,6 +1415,7 @@ impl WindowState {
             MenuCommand::ParagraphStyle => self.choose_body_style(hwnd),
             MenuCommand::ParagraphStyleRename => self.rename_body_style(hwnd),
             MenuCommand::ParagraphStyleAlignment => self.change_style_definition_alignment(hwnd),
+            MenuCommand::ParagraphStyleNext => self.change_next_paragraph_style(hwnd),
             MenuCommand::UserStyleShortcuts => self.configure_user_style_shortcut(hwnd),
             MenuCommand::PreviewStyleGallery => self.preview_style_gallery(hwnd),
             MenuCommand::ImportStyleGallery => self.import_gallery_paragraph(hwnd),
@@ -2914,7 +2915,7 @@ impl WindowState {
                     Err(error) => return self.set_notice(hwnd, error),
                 }
             } else if next_style {
-                match self.capture_agent_next_style(hwnd) {
+                match self.choose_next_style_review(hwnd) {
                     Ok(Some(target)) => Ok(OpenAiEditRequest::NextStyle(target)),
                     Ok(None) => return,
                     Err(error) => return self.set_notice(hwnd, error),

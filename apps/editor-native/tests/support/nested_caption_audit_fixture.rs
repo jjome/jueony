@@ -16,6 +16,10 @@ pub fn nested_removable_top_caption() -> Vec<u8> {
     nested_caption("TOP", 283, false, true, false, "Nested proof")
 }
 
+pub fn isolated_removable_top_caption() -> Vec<u8> {
+    nested_caption_fixture("TOP", 283, false, true, false, "Nested proof", true)
+}
+
 pub fn nested_centered_vertical_caption(side: &str) -> Vec<u8> {
     nested_caption(side, 0, false, true, false, "Nested proof")
 }
@@ -41,6 +45,10 @@ pub fn nested_top_plain_hangul_caption() -> Vec<u8> {
 }
 
 fn nested_caption(side: &str, gap: u32, split: bool, centered: bool, twins: bool, text: &str) -> Vec<u8> {
+    nested_caption_fixture(side, gap, split, centered, twins, text, false)
+}
+
+fn nested_caption_fixture(side: &str, gap: u32, split: bool, centered: bool, twins: bool, text: &str, isolated: bool) -> Vec<u8> {
     let mut input = zip::ZipArchive::new(Cursor::new(include_bytes!("../fixtures/g132-nested-span.hwpx"))).unwrap();
     let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for index in 0..input.len() {
@@ -79,6 +87,14 @@ fn nested_caption(side: &str, gap: u32, split: bool, centered: bool, twins: bool
         };
         let caption = format!(r#"<hp:caption side="{side}" fullSz="0" width="{width}" gap="{gap}" lastWidth="{last_width}"><hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0"><hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>{text}</hp:t></hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="{width}" flags="393216"/></hp:linesegarray></hp:p></hp:subList></hp:caption>"#);
         let mut edits = Vec::new();
+        if isolated {
+            let host = outer.ancestors().find(|node| node.tag_name().name() == "p").unwrap();
+            let following = host.next_siblings().skip(1).filter(|node| node.is_element()).collect::<Vec<_>>();
+            let [body, other_table] = following.as_slice() else { panic!("expected two following body paragraphs") };
+            assert!(body.descendants().any(|node| node.text() == Some("다음본문")));
+            assert!(other_table.descendants().any(|node| node.text() == Some("별도이웃표")));
+            edits.extend([(body.range(), String::new()), (other_table.range(), String::new())]);
+        }
         if twins {
             let row = outer.children().find(|node| node.tag_name().name() == "tr").unwrap();
             let mut cells = row.children().filter(|node| node.tag_name().name() == "tc");

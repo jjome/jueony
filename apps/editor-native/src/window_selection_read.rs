@@ -861,6 +861,7 @@ mod tests {
                 ("PLAIN-HANGUL-APPEND", MenuCommand::ReplaceNestedTopCaption, 100, DocumentFormat::Hwpx, "hwpx"),
                 ("REMOVE-TOP", MenuCommand::DeleteNestedTopCaption, 110, DocumentFormat::Hwp, "hwp"),
                 ("REMOVE-TOP", MenuCommand::DeleteNestedTopCaption, 110, DocumentFormat::Hwpx, "hwpx"),
+                ("REMOVE-TOP-NEIGHBOR", MenuCommand::DeleteNestedTopCaption, 120, DocumentFormat::Hwp, "hwp"),
             ] {
                 if (offset == 100) != plain_only {
                     continue;
@@ -870,7 +871,9 @@ mod tests {
                 let hangul = (60..80).contains(&offset) || plain_hangul;
                 let bottom_end = (80..100).contains(&offset);
                 let removing = command == MenuCommand::DeleteNestedTopCaption;
-                let fixture = if removing { fixture::nested_removable_top_caption() }
+                let moving_neighbor = offset == 120;
+                let fixture = if moving_neighbor { fixture::nested_removable_top_caption() }
+                    else if removing { fixture::isolated_removable_top_caption() }
                     else if plain_hangul { fixture::nested_top_plain_hangul_caption() }
                     else if bottom_end { fixture::nested_spaced_bottom_caption() }
                     else if hangul { fixture::nested_top_hangul_caption() }
@@ -881,7 +884,8 @@ mod tests {
                 let bytes = reader.encode_document(seed, format).unwrap();
                 let file = sources.join(format!("caption-{side}.{ext}"));
                 std::fs::write(&file, &bytes).unwrap();
-                let scenarios: &[usize] = if removing { &[6021, 6022] }
+                let scenarios: &[usize] = if moving_neighbor { &[6022] }
+                    else if removing { &[6021, 6022] }
                     else if end_edit || bottom_end || plain_hangul { &[6021, 6023, 6024, 6025, 6026, 6022] }
                     else if offset < 20 { &[6021, 6023, 6024, 6025, 6022] }
                     else { &[6021, 6022, 6023] };
@@ -930,6 +934,15 @@ mod tests {
                     assert_eq!(CHANGED.get(), matches!(timer, 6023 | 6025 | 6026));
                     assert_eq!(std::fs::read(&file).unwrap(), bytes);
                     if removing {
+                        if moving_neighbor {
+                            assert_eq!(window.state.preview.borrow().notice(),
+                                Some("선택이 바뀌었거나 삭제 후 문서 보존을 확인할 수 없습니다."));
+                            assert_eq!(stamp(), before);
+                            unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None); }
+                            assert_eq!(stamp(), before);
+                            assert_eq!(std::fs::read(&file).unwrap(), bytes);
+                            continue;
+                        }
                         if timer == 6021 {
                             assert_eq!(stamp(), before);
                             unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None); }
@@ -1012,7 +1025,7 @@ mod tests {
                 }
                 exercised += 1;
             }
-            assert_eq!(exercised, if plain_only { 2 } else { 22 });
+            assert_eq!(exercised, if plain_only { 2 } else { 23 });
             if plain_only {
                 println!("N006: plain Hangul top caption, HWP/HWPX source preservation and edit/undo/redo");
             } else {

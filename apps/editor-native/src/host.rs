@@ -2148,6 +2148,14 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         selected_column: u16,
         side: TableColumnSide,
     ) -> Result<TableColumnReceipt, DocumentError> {
+        self.current_document(version)?;
+        let source = self.files.get(&version.document).map(FileBinding::hold_verified_source)
+            .transpose().map_err(|_| DocumentError::StaleVersion)?;
+        if let Some(source) = &source {
+            if source.metadata().map_err(|_| DocumentError::StaleVersion)?.permissions().readonly() {
+                return Err(DocumentError::ProtectedDocument);
+            }
+        }
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.insert_table_column(doc, version, table, selected_column, side)
     }

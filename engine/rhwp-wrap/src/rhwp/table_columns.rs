@@ -1,4 +1,6 @@
+use std::collections::HashSet;
 use std::ops::Range;
+use std::sync::Arc;
 
 use ::rhwp::DocumentCore;
 use ::rhwp::model::control::Control;
@@ -20,6 +22,44 @@ use crate::{
 
 // The pinned CommonObjAttr header stores width as a little-endian DWORD.
 const RAW_WIDTH: Range<usize> = 12..16;
+
+pub(super) struct HwpxColumnIds {
+    body: Vec<u32>,
+    cells: Vec<(u16, u16, u32)>,
+}
+
+impl HwpxColumnIds {
+    pub(super) fn encode(&self, core: &DocumentCore) -> Result<Vec<u8>, EditDocumentError> {
+        if !supports_bound_hwpx_aux(core) { return Err(EditDocumentError::UnsupportedContent); }
+        let output = ::rhwp::serializer::hwpx::serialize_hwpx_with_bound_inserted_column_ids(
+            core.document(), &self.body, &self.cells,
+        ).map_err(|_| EditDocumentError::EditFailed)?;
+        if !output.content_loss().is_empty() { return Err(EditDocumentError::EditFailed); }
+        Ok(output.into_bytes())
+    }
+}
+
+fn supports_bound_hwpx_aux(core: &DocumentCore) -> bool {
+    core.document().hwpx_aux_entries.iter().all(|(path, bytes)| match path.as_str() {
+        "version.xml" | "Preview/PrvText.txt" | "Preview/PrvImage.png" => true,
+        "settings.xml" => std::str::from_utf8(bytes).ok().is_some_and(|xml| {
+            let Some((_, tail)) = xml.split_once("<ha:CaretPosition listIDRef=\"0\" paraIDRef=\"0\" pos=\"") else { return false; };
+            let Some(position) = tail.strip_suffix("\"/></ha:HWPApplicationSetting>") else { return false; };
+            !position.is_empty() && position.bytes().all(|byte| byte.is_ascii_digit())
+                && xml.matches('<').count() == 4
+        }),
+        "Contents/content.hpf" => std::str::from_utf8(bytes).ok().is_some_and(|xml| {
+            let lower = xml.to_ascii_lowercase();
+            !lower.contains("paraid") && !lower.contains("paragraphid") && !lower.contains("javascript")
+        }),
+        _ => false,
+    })
+}
+
+fn hwpx_paragraph_id(p: &::rhwp::model::paragraph::Paragraph) -> Option<u32> {
+    let [0, 0, 0, 0, 0, 0, a, b, c, d] = p.raw_header_extra.as_slice() else { return None; };
+    Some(u32::from_le_bytes([*a, *b, *c, *d]))
+}
 
 impl EngineDocument {
     pub(crate) fn hwp_disjoint_column_empty_tail(&self, address: TableAddress, columns: u16) -> bool {
@@ -46,6 +86,17 @@ impl EngineDocument {
         let table = body_table(&self.core, address).ok_or(TableNotFound)?;
         if selected >= table.col_count {
             return Err(InvalidColumnIndex);
+        }
+        if self.opened_format == Some(DocumentFormat::Hwpx)
+            && has_disjoint_column_grid(table, 2)
+            && matches!((selected, side), (1, TableColumnSide::Left) | (0, TableColumnSide::Right))
+        {
+            self.insert_disjoint_hwpx_column(address).map_err(|error| match error {
+                EditDocumentError::UnsupportedContent => UnsupportedContent,
+                EditDocumentError::RecoveryFailed => RecoveryFailed,
+                _ => UpdateFailed,
+            })?;
+            return Ok(AppliedTableColumnInsertion { table: address, inserted_column: 1, rows: 2, columns: 3 });
         }
         if self.opened_format == Some(DocumentFormat::Hwp)
             && has_disjoint_column_grid(table, 2)
@@ -117,6 +168,79 @@ impl EngineDocument {
             _ => UpdateFailed,
         })?;
         Ok(AppliedTableColumnInsertion { table: address, inserted_column: index, rows, columns })
+    }
+
+    fn insert_disjoint_hwpx_column(&mut self, address: TableAddress) -> Result<(), EditDocumentError> {
+        use EditDocumentError::{EditFailed, UnsupportedContent};
+        let model = self.core.document();
+        let [section] = model.sections.as_slice() else { return Err(UnsupportedContent); };
+        if self.bound_hwpx_column_ids.is_some() || self.bound_hwpx_body_ids.is_some()
+            || address.anchor.section != 0 || !simple_table_anchor(&self.core, address)
+            || !raw_section_can_rebuild(section, &copy_section_model(section))
+            || !supports_bound_hwpx_aux(&self.core)
+        {
+            return Err(UnsupportedContent);
+        }
+        let anchor = address.anchor;
+        let before = body_table(&self.core, address).ok_or(UnsupportedContent)?.clone();
+        let body = section.paragraphs.iter().map(hwpx_paragraph_id).collect::<Option<Vec<_>>>()
+            .ok_or(UnsupportedContent)?;
+        let mut used = HashSet::new();
+        if !body.iter().all(|id| used.insert(*id)) { return Err(UnsupportedContent); }
+        let mut cells = Vec::with_capacity(5);
+        for cell in &before.cells {
+            let [paragraph] = cell.paragraphs.as_slice() else { return Err(UnsupportedContent); };
+            let id = hwpx_paragraph_id(paragraph).filter(|id| used.insert(*id)).ok_or(UnsupportedContent)?;
+            cells.push((cell.row, if cell.col == 0 { 0 } else { 2 }, id));
+        }
+        let max_id = used.into_iter().max().ok_or(UnsupportedContent)?;
+        let first = max_id.checked_add(1).ok_or(UnsupportedContent)?;
+        let second = first.checked_add(1).ok_or(UnsupportedContent)?;
+        cells.extend([(0, 1, first), (1, 1, second)]);
+        let ids = Arc::new(HwpxColumnIds { body, cells });
+        let width = before.get_column_widths()[1];
+        before.common.width.checked_add(width).filter(|width| *width <= i32::MAX as u32)
+            .ok_or(UnsupportedContent)?;
+        let old_layout = disjoint_column_layout(&self.core, address, 2, None)?;
+        let mut expected = copy_section_model(section);
+        let Control::Table(table) = &mut expected.paragraphs[anchor.paragraph].controls[address.control]
+            else { return Err(UnsupportedContent); };
+        table.insert_column(1, false).map_err(|_| UnsupportedContent)?;
+        let stamp_new_ids = |table: &mut Table| {
+            if !has_disjoint_column_grid(table, 3) { return Err(EditFailed); }
+            for (row, id) in [(0, first), (1, second)] {
+                let index = table.cell_index_at(row, 1).ok_or(EditFailed)?;
+                let [paragraph] = table.cells[index].paragraphs.as_mut_slice() else { return Err(EditFailed); };
+                paragraph.raw_header_extra = [0; 6].into_iter().chain(id.to_le_bytes()).collect();
+            }
+            Ok(())
+        };
+        stamp_new_ids(table)?;
+        let expected_digest = section_model_digest(&expected);
+        let resources = document_resource_state(model);
+        self.atomic_edit(|core| {
+            core.insert_table_column_native(anchor.section, anchor.paragraph, address.control, 1, false)
+                .map_err(|_| EditFailed)?;
+            let section = &mut core.document_mut().sections[anchor.section];
+            let Control::Table(table) = &mut section.paragraphs[anchor.paragraph].controls[address.control]
+                else { return Err(EditFailed); };
+            stamp_new_ids(table)?;
+            let verify = |core: &DocumentCore| {
+                if section_model_digest(&core.document().sections[anchor.section]) != expected_digest
+                    || document_resource_state(core.document()) != resources
+                {
+                    return Err(EditFailed);
+                }
+                let layout = disjoint_column_layout(core, address, 3, Some(old_layout.table.bounds))?;
+                if !matches_disjoint_column_layout(&old_layout, &layout, width, true) { return Err(EditFailed); }
+                Ok(())
+            };
+            verify(core)?;
+            let reopened = EngineDocument::open(&ids.encode(core)?).map_err(|_| EditFailed)?;
+            verify(&reopened.core)
+        })?;
+        self.bound_hwpx_column_ids = Some(ids);
+        Ok(())
     }
 
     pub(super) fn can_reverse_disjoint_hwp_column(&self, address: TableAddress, column: u16) -> bool {

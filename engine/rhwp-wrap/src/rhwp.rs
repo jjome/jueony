@@ -97,6 +97,7 @@ pub(super) struct EngineDocument {
     opened_format: Option<DocumentFormat>,
     page_hide_identity: Arc<()>,
     bound_hwpx_body_ids: Option<Vec<u32>>,
+    bound_hwpx_column_ids: Option<Arc<table_columns::HwpxColumnIds>>,
 }
 
 pub(super) struct EngineCheckpoint(Arc<()>);
@@ -104,6 +105,7 @@ pub(super) struct EngineCheckpoint(Arc<()>);
 struct CheckpointEntry {
     snapshot: u32,
     token: Weak<()>,
+    bound_hwpx_column_ids: Option<Arc<table_columns::HwpxColumnIds>>,
 }
 
 impl EngineDocument {
@@ -114,7 +116,7 @@ impl EngineDocument {
                 .create_blank_document_native()
                 .map_err(|_| CreateDocumentError)?,
         };
-        Ok(Self { core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: None, bound_hwpx_body_ids: None })
+        Ok(Self { core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: None, bound_hwpx_body_ids: None, bound_hwpx_column_ids: None })
     }
 
     pub(super) fn open(bytes: &[u8]) -> Result<Self, OpenDocumentError> {
@@ -130,7 +132,7 @@ impl EngineDocument {
         if header.distribution || header.encrypted {
             return Err(OpenDocumentError::ProtectedDocument);
         }
-        Ok(Self { core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: Some(format), bound_hwpx_body_ids: None })
+        Ok(Self { core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: Some(format), bound_hwpx_body_ids: None, bound_hwpx_column_ids: None })
     }
 
     pub(super) fn paragraph_text(&self, paragraph: BodyParagraph) -> Result<&str, ReadDocumentError> {
@@ -841,6 +843,7 @@ impl EngineDocument {
         self.checkpoints.push(CheckpointEntry {
             snapshot: self.core.save_snapshot_native(),
             token: Arc::downgrade(&token),
+            bound_hwpx_column_ids: self.bound_hwpx_column_ids.clone(),
         });
         Ok(EngineCheckpoint(token))
     }
@@ -849,6 +852,7 @@ impl EngineDocument {
         let index = self.checkpoint_index(checkpoint)?;
         self.core.restore_snapshot_native(self.checkpoints[index].snapshot)
             .map_err(|_| CheckpointError::RestoreFailed)?;
+        self.bound_hwpx_column_ids = self.checkpoints[index].bound_hwpx_column_ids.clone();
         Ok(())
     }
 
@@ -1076,6 +1080,11 @@ impl EngineDocument {
 
     pub(super) fn encode(&self, format: DocumentFormat) -> Result<Vec<u8>, EncodeDocumentError> {
         self.check_encode_format(format)?;
+        if format == DocumentFormat::Hwpx {
+            if let Some(ids) = &self.bound_hwpx_column_ids {
+                return ids.encode(&self.core).map_err(|_| EncodeDocumentError::SerializationFailed);
+            }
+        }
         let document = match format {
             DocumentFormat::Hwp => self.core.export_hwp_with_adapter_snapshot_with_report(),
             DocumentFormat::Hwpx => match self.bound_hwpx_table_cut_ids_for_export() {
@@ -1094,7 +1103,7 @@ impl EngineDocument {
         &self, format: DocumentFormat, password: &[u8],
     ) -> Result<Vec<u8>, EncodeDocumentError> {
         self.check_encode_format(format)?;
-        if password.is_empty() {
+        if password.is_empty() || (format == DocumentFormat::Hwpx && self.bound_hwpx_column_ids.is_some()) {
             return Err(EncodeDocumentError::SerializationFailed);
         }
         let document = match format {
@@ -1164,7 +1173,7 @@ pub(super) fn authenticated_document(
     let core = reopen_password_protected_copy(bytes, format, password)?;
     Ok(EngineDocument {
         core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: Some(format),
-        bound_hwpx_body_ids: None,
+        bound_hwpx_body_ids: None, bound_hwpx_column_ids: None,
     })
 }
 
@@ -1442,7 +1451,7 @@ fn authenticated_body_edit_reencodes_same_format_with_password() {
             checkpoints: Vec::new(),
             page_hide_identity: Arc::new(()),
             opened_format: Some(format),
-            bound_hwpx_body_ids: None,
+            bound_hwpx_body_ids: None, bound_hwpx_column_ids: None,
         };
         authenticated.apply(crate::DocumentEdit::ReplaceText {
             range: crate::TextRange { paragraph, bytes: 0..0 },

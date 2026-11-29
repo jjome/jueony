@@ -5,7 +5,7 @@ use crate::bookmark_editing::{BodyBookmark, BodyBookmarkAddress, BodyBookmarkRec
 use crate::model::{ParagraphTabs};
 use crate::adapters::{RhwpWrap, StoredSumPlan};
 #[cfg(windows)]
-use crate::adapters::BoundHwpxRectangleCut;
+use crate::adapters::{BoundHwpxRectangleCut, BoundHwpxTableCut};
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::editing::{Editing, OpenDocument};
 use crate::factory;
@@ -954,6 +954,13 @@ impl Host {
     {
         let document = self.current_document(version)?;
         let _policy = document.hold_edit_policy()?;
+        let (source, bytes) = self.bound_hwpx_cut_source(version)?;
+        let cut = RhwpWrap::prepare_bound_hwpx_rectangle_cut(document.document(), &bytes, owner)?;
+        Ok((source, cut))
+    }
+
+    #[cfg(windows)]
+    fn bound_hwpx_cut_source(&self, version: DocumentVersion) -> Result<(std::fs::File, Vec<u8>), DocumentError> {
         let file = self.files.get(&version.document).filter(|file| file.format() == DocumentFormat::Hwpx)
             .ok_or(DocumentError::Unsupported)?;
         let source = file.hold_verified_source().map_err(|_| DocumentError::StaleVersion)?;
@@ -962,8 +969,7 @@ impl Host {
         if metadata.len() > RhwpWrap::HWPX_RECTANGLE_ZIP_LIMIT { return Err(DocumentError::Unsupported); }
         let (_, bytes) = file.verified_history_source(version).map_err(|_| DocumentError::StaleVersion)?;
         file.validate_format(&bytes).map_err(|_| DocumentError::Unsupported)?;
-        let cut = RhwpWrap::prepare_bound_hwpx_rectangle_cut(document.document(), &bytes, owner)?;
-        Ok((source, cut))
+        Ok((source, bytes))
     }
 
     #[cfg(windows)]
@@ -973,7 +979,7 @@ impl Host {
         if self.files.get(&version.document).is_some_and(|file| file.format() == DocumentFormat::Hwpx) {
             let (_source, cut) = self.stage_bound_hwpx_rectangle_cut(version, owner)?;
             let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
-            return self.editing.commit_rectangle_cut(doc, version, |_, document| {
+            return self.editing.commit_object_cut(doc, version, |_, document| {
                 RhwpWrap::commit_bound_hwpx_rectangle_cut(document, cut, fragment)
             });
         }
@@ -1008,13 +1014,35 @@ impl Host {
         -> Result<crate::PlainTableFragment, DocumentError>
     {
         self.check_document_edit_policy(version)?;
+        if self.files.get(&version.document).is_some_and(|file| file.format() == DocumentFormat::Hwpx) {
+            let (_source, cut) = self.stage_bound_hwpx_table_cut(version, table)?;
+            return Ok(cut.fragment());
+        }
         self.editing.prepare_plain_table_cut(self.current_document(version)?, table)
+    }
+
+    #[cfg(windows)]
+    fn stage_bound_hwpx_table_cut(&self, version: DocumentVersion, table: TableAddress)
+        -> Result<(std::fs::File, BoundHwpxTableCut), DocumentError>
+    {
+        let document = self.current_document(version)?;
+        let _policy = document.hold_edit_policy()?;
+        let (source, bytes) = self.bound_hwpx_cut_source(version)?;
+        let cut = RhwpWrap::prepare_bound_hwpx_table_cut(document.document(), &bytes, table)?;
+        Ok((source, cut))
     }
 
     #[cfg(windows)]
     pub(crate) fn remove_plain_table_for_cut(&mut self, version: DocumentVersion, table: TableAddress,
         fragment: &crate::PlainTableFragment,
     ) -> Result<EditReceipt, DocumentError> {
+        if self.files.get(&version.document).is_some_and(|file| file.format() == DocumentFormat::Hwpx) {
+            let (_source, cut) = self.stage_bound_hwpx_table_cut(version, table)?;
+            let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+            return self.editing.commit_object_cut(doc, version, |_, document| {
+                RhwpWrap::commit_bound_hwpx_table_cut(document, cut, fragment)
+            });
+        }
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.remove_plain_table_for_cut(doc, version, table, fragment)
     }

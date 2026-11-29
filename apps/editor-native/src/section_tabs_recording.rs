@@ -20,6 +20,7 @@ pub struct SectionTabsProposal {
     owner: Arc<()>,
     version: DocumentVersion,
     change: SectionTabsChange,
+    remapped_from: Option<usize>,
 }
 
 impl SectionTabsProposal {
@@ -30,11 +31,15 @@ impl SectionTabsProposal {
         if !change.valid() {
             return Err(ReplayError::ChangedSectionTabs);
         }
-        Ok(Self { owner: editor.host_identity(), version, change })
+        Ok(Self { owner: editor.host_identity(), version, change, remapped_from: None })
     }
 
     pub fn review(&self) -> (PageLength, PageLength) {
         (self.change.before, self.change.after)
+    }
+
+    pub fn remapped_from(&self) -> Option<usize> {
+        self.remapped_from
     }
 
     pub fn approve(self) -> ApprovedSectionTabs {
@@ -71,6 +76,9 @@ impl ApprovedSectionTabs {
     pub fn record<P>(
         self, editor: &mut Jueony, version: DocumentVersion, publish: impl FnOnce(&DocumentMacro) -> Result<(), P>,
     ) -> Result<Result<DocumentVersion, P>, ReplayError> {
+        if self.0.remapped_from.is_some() {
+            return Err(ReplayError::ChangedSectionTabs);
+        }
         self.check(editor, version)?;
         let change = self.0.change;
         let recipe = DocumentMacro { variables: BTreeMap::new(), commands: vec![Command::SetSectionTabs(change)] };
@@ -83,13 +91,32 @@ impl DocumentMacro {
     pub fn preview_recorded_section_tabs(
         &self, editor: &Jueony, version: DocumentVersion, section: usize,
     ) -> Result<SectionTabsProposal, ReplayError> {
+        self.preview_section_tabs_replay(editor, version, section, false)
+    }
+
+    /// The caller shows both sections for confirmation before applying a remapped proposal.
+    pub fn preview_section_tabs_at_selected_section(
+        &self, editor: &Jueony, version: DocumentVersion, section: usize,
+    ) -> Result<SectionTabsProposal, ReplayError> {
+        self.preview_section_tabs_replay(editor, version, section, true)
+    }
+
+    fn preview_section_tabs_replay(
+        &self, editor: &Jueony, version: DocumentVersion, section: usize, allow_remap: bool,
+    ) -> Result<SectionTabsProposal, ReplayError> {
         let [Command::SetSectionTabs(change)] = self.commands.as_slice() else {
             return Err(ReplayError::ChangedSectionTabs);
         };
-        let proposal = SectionTabsProposal::preview(editor, version, section, change.after)?;
-        if !self.variables.is_empty() || proposal.change != *change {
+        if !self.variables.is_empty() || change.section.checked_add(1).is_none()
+            || (!allow_remap && section != change.section)
+        {
             return Err(ReplayError::ChangedSectionTabs);
         }
+        let mut proposal = SectionTabsProposal::preview(editor, version, section, change.after)?;
+        if proposal.change.before != change.before {
+            return Err(ReplayError::ChangedSectionTabs);
+        }
+        proposal.remapped_from = (section != change.section).then_some(change.section);
         Ok(proposal)
     }
 }

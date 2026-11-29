@@ -860,13 +860,12 @@ impl<E: DocumentEngine> Editing<E> {
     pub(crate) fn remove_plain_rectangle_for_cut(&self, document: &mut EngineDocument<E>,
         version: DocumentVersion, owner: BodyObjectAddress, fragment: &crate::PlainRectangleFragment,
     ) -> Result<EditReceipt, DocumentError> {
-        self.commit_rectangle_cut(document, version, |engine, document| {
+        self.commit_object_cut(document, version, |engine, document| {
             engine.remove_plain_rectangle_for_cut(document, owner, fragment)
         })
     }
 
-    #[cfg(windows)]
-    pub(crate) fn commit_rectangle_cut(
+    pub(crate) fn commit_object_cut(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion,
         apply: impl FnOnce(&E, &mut E::Document) -> Result<TextPosition, DocumentError>,
     ) -> Result<EditReceipt, DocumentError> {
@@ -906,11 +905,9 @@ impl<E: DocumentEngine> Editing<E> {
     pub(crate) fn remove_plain_table_for_cut(&self, document: &mut EngineDocument<E>,
         version: DocumentVersion, table: TableAddress, fragment: &crate::PlainTableFragment,
     ) -> Result<EditReceipt, DocumentError> {
-        if version != document.version() { return Err(DocumentError::StaleVersion); }
-        let (version, caret) = self.record_change(document, |engine, document| {
+        self.commit_object_cut(document, version, |engine, document| {
             engine.remove_plain_table_for_cut(document, table, fragment)
-        })?;
-        Ok(EditReceipt { version, caret })
+        })
     }
 
     pub(crate) fn insert_plain_table_fragment(&self, document: &mut EngineDocument<E>,

@@ -957,7 +957,7 @@ impl Preview {
         }
         match request {
             Ok(spacing) => jueony_editor_native::macro_replay::SectionTabsProposal::preview(&self.editor, captured.0, captured.1, spacing),
-            Err(recipe) => recipe.preview_recorded_section_tabs(&self.editor, captured.0, captured.1),
+            Err(recipe) => recipe.preview_section_tabs_at_selected_section(&self.editor, captured.0, captured.1),
         }
     }
 
@@ -5418,6 +5418,9 @@ impl Preview {
     fn cut_whole_table(&mut self, clipboard: &mut impl TextClipboard, table: TableAddress, tab_unchanged: &impl Fn() -> bool)
         -> Result<(), ClipboardError>
     {
+        if self.preferred_format() == DocumentFormat::Hwpx && self.has_unsaved_changes() {
+            return Err(ClipboardError::UnsupportedTarget);
+        }
         let version = self.version;
         let selection = self.cell_view_location();
         let source = self.editor.view_source(version).map_err(|_| ClipboardError::UnsupportedTarget)?;

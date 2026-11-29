@@ -4,7 +4,8 @@ use crate::model_job::{provider_label, select_model};
 use jueony_editor_native::model_runtime::{ApiKey, ModelSelection, NetworkConsent, ProviderId};
 use windows::{
     Win32::{
-        Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM},
+        Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM},
+        Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Controls::{EM_EMPTYUNDOBUFFER, EM_SETLIMITTEXT},
@@ -16,6 +17,7 @@ use windows::{
                 DialogBoxIndirectParamW, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_PASSWORD,
                 ES_READONLY, ES_WANTRETURN, EndDialog, GetDlgItem, GetWindowLongPtrW,
                 GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IDCANCEL, IDOK,
+                GW_OWNER, GetClientRect, GetWindow, GetWindowRect, MapDialogRect, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
                 GetParent, PostMessageW, SendMessageW, SetDlgItemTextW, SetWindowLongPtrW, WINDOW_LONG_PTR_INDEX,
                 WM_CHAR, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_PAINT, WM_IME_ENDCOMPOSITION,
                 WM_IME_STARTCOMPOSITION, WM_INITDIALOG, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_NCDESTROY, WM_SETFOCUS,
@@ -56,12 +58,15 @@ pub(crate) const PROTECTED_EDIT_REPLACEMENT: u16 = 120;
 pub(crate) const PROTECTED_SAVE_ORIGINAL: u16 = 121;
 pub(crate) const PROTECTED_CHANGE_PASSWORD: u16 = 122;
 pub(crate) const PROTECTED_UNPROTECTED_COPY: u16 = 123;
+pub(crate) const DOCUMENT_CHANGE_BEFORE_LABEL: u16 = 124;
+pub(crate) const DOCUMENT_CHANGE_AFTER_LABEL: u16 = 125;
 
 #[cfg(test)]
 thread_local! {
     pub(crate) static PROTECTED_PAGE_PAINTED: Cell<usize> = const { Cell::new(0) };
     #[cfg(feature = "native-isolated-desktop-tests")]
     pub(crate) static PROTECTED_PAGE_FONTS: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
+    pub(crate) static TEST_DOCUMENT_CHANGE_WORK_AREA: Cell<Option<RECT>> = const { Cell::new(None) };
 }
 const MAX_COPY_PASSWORD_UNITS: usize = 256;
 const MAX_PROTECTED_EDIT_UNITS: usize = 1024;
@@ -279,7 +284,8 @@ pub(crate) fn confirm_scoped_model_request(
 pub(crate) fn confirm_agent_edit(
     owner: HWND, before: &str, after: &str,
 ) -> Result<bool, ModelDialogError> {
-    confirm_text_change(owner, "AI 본문 변경 확인", before, after, &AGENT_EDIT_CONTROLS)
+    let state = text_change_review(before, after, true)?;
+    run_dialog(owner, &state, "AI 본문 변경 확인", 272, &DOCUMENT_CHANGE_CONTROLS)
 }
 
 pub(crate) fn confirm_style_alignment(
@@ -389,6 +395,17 @@ pub(crate) fn confirm_section_tabs_macro(
 ) -> Result<bool, ModelDialogError> {
     let describe = |spacing: jueony_editor_native::PageLength| format!("구역 {} · 기본 탭 간격 {} HWPUNIT", section + 1, spacing.0);
     confirm_text_change(owner, "구역 기본 탭 기록 확인", &describe(before), &describe(after), &POSITION_AND_ROW_BREAK_CONTROLS)
+}
+
+pub(crate) fn confirm_section_tabs_remap(
+    owner: HWND, recorded: usize, selected: usize,
+    before: jueony_editor_native::PageLength, after: jueony_editor_native::PageLength,
+) -> Result<bool, ModelDialogError> {
+    let describe = |spacing: jueony_editor_native::PageLength| {
+        format!("현재 선택한 구역 {} · 기본 탭 간격 {} HWPUNIT", selected + 1, spacing.0)
+    };
+    let before = format!("기록된 구역 {}\n{}", recorded + 1, describe(before));
+    confirm_text_change(owner, "다른 구역에 기본 탭 기록 적용 확인", &before, &describe(after), &POSITION_AND_ROW_BREAK_CONTROLS)
 }
 
 pub(crate) fn confirm_section_macro_edit(
@@ -722,13 +739,19 @@ pub(crate) fn confirm_synthetic_connection(owner: HWND) -> Result<bool, ModelDia
 fn confirm_text_change(
     owner: HWND, title: &str, before: &str, after: &str, controls: &[Control],
 ) -> Result<bool, ModelDialogError> {
+    let state = text_change_review(before, after, false)?;
+    run_dialog(owner, &state, title, 272, controls)
+}
+
+fn text_change_review<'a>(
+    before: &'a str, after: &'a str, fit_work_area: bool,
+) -> Result<DialogState<'a>, ModelDialogError> {
     if [before, after].into_iter().any(|text| {
         text.len() > MAX_RESPONSE_BYTES || text.as_bytes().contains(&0)
     }) {
         return Err(ModelDialogError::TextUnavailable);
     }
-    let state = DialogState::new(Stage::AgentEdit { before, after });
-    run_dialog(owner, &state, title, 272, controls)
+    Ok(DialogState::new(Stage::AgentEdit { before, after, fit_work_area }))
 }
 
 pub(crate) fn show_document_comparison(
@@ -830,7 +853,7 @@ enum Stage<'a> {
         initial_prompt: Option<&'a str>,
     },
     Review { draft: &'a Draft, local_scope: Option<&'a str> },
-    AgentEdit { before: &'a str, after: &'a str },
+    AgentEdit { before: &'a str, after: &'a str, fit_work_area: bool },
     Comparison { before: &'a str, after: &'a str, targets: &'a [&'a str] },
     Response { model: &'a str, text: &'a str },
     CopyPassword,
@@ -898,6 +921,94 @@ fn run_dialog(
     }
 }
 
+fn document_change_work_area(window: HWND) -> Result<RECT, ModelDialogError> {
+    #[cfg(test)]
+    if let Some(area) = TEST_DOCUMENT_CHANGE_WORK_AREA.get() {
+        return Ok(area);
+    }
+    let owner = unsafe { GetWindow(window, GW_OWNER) }.map_err(native_error)?;
+    let monitor = unsafe { MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST) };
+    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    if !unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
+        return Err(ModelDialogError::TextUnavailable);
+    }
+    Ok(info.rcWork)
+}
+
+fn fit_document_change_dialog(window: HWND) -> Result<(), ModelDialogError> {
+    let area = document_change_work_area(window)?;
+    let mut frame = RECT::default();
+    unsafe { GetWindowRect(window, &mut frame) }.map_err(native_error)?;
+    let natural_width = frame.right - frame.left;
+    let natural_height = frame.bottom - frame.top;
+    let width = natural_width.min(area.right - area.left);
+    let height = natural_height.min(area.bottom - area.top);
+    if width <= 0 || height <= 0 {
+        return Err(ModelDialogError::TextUnavailable);
+    }
+    let left = frame.left.clamp(area.left, area.right - width);
+    let top = frame.top.clamp(area.top, area.bottom - height);
+    if (left, top, width, height) == (frame.left, frame.top, natural_width, natural_height) {
+        return Ok(());
+    }
+    unsafe { SetWindowPos(window, None, left, top, width, height, SWP_NOACTIVATE | SWP_NOZORDER) }
+        .map_err(native_error)?;
+    if (width, height) != (natural_width, natural_height) {
+        reflow_document_change_controls(window)?;
+    }
+    Ok(())
+}
+
+fn reflow_document_change_controls(window: HWND) -> Result<(), ModelDialogError> {
+    let mut client = RECT::default();
+    unsafe { GetClientRect(window, &mut client) }.map_err(native_error)?;
+    let pixels = |x, y| {
+        let mut rect = RECT { right: x, bottom: y, ..Default::default() };
+        unsafe { MapDialogRect(window, &mut rect) }.map_err(native_error)?;
+        Ok::<_, ModelDialogError>((rect.right, rect.bottom))
+    };
+    let (margin_x, margin_y) = pixels(12, 10)?;
+    let (button_gap, label_height) = pixels(4, 11)?;
+    let (button_width, button_height) = pixels(70, 16)?;
+    let (min_width, min_pane_height) = pixels(100, 26)?;
+    let (_, label_gap) = pixels(0, 2)?;
+    let (_, row_gap) = pixels(0, 7)?;
+    let (_, footer_gap) = pixels(0, 9)?;
+    let (_, stack_gap) = pixels(0, 4)?;
+
+    let content_width = client.right - 2 * margin_x;
+    let stacked = content_width < 2 * button_width + button_gap;
+    let footer_height = if stacked { 2 * button_height + stack_gap } else { button_height };
+    let pane_space = client.bottom - 2 * margin_y - 2 * (label_height + label_gap) - row_gap - footer_gap - footer_height;
+    if content_width < min_width || pane_space < 2 * min_pane_height {
+        return Err(ModelDialogError::TextUnavailable);
+    }
+    let place = |id: u16, x, y, width, height| {
+        let control = unsafe { GetDlgItem(Some(window), i32::from(id)) }.map_err(native_error)?;
+        unsafe { SetWindowPos(control, None, x, y, width, height, SWP_NOACTIVATE | SWP_NOZORDER) }
+            .map_err(native_error)
+    };
+    let mut y = margin_y;
+    for (label, field, pane_height) in [
+        (DOCUMENT_CHANGE_BEFORE_LABEL, EDIT_BEFORE, pane_space / 2),
+        (DOCUMENT_CHANGE_AFTER_LABEL, EDIT_AFTER, pane_space - pane_space / 2),
+    ] {
+        place(label, margin_x, y, content_width, label_height)?;
+        y += label_height + label_gap;
+        place(field, margin_x, y, content_width, pane_height)?;
+        y += pane_height + row_gap;
+    }
+    let cancel_left = client.right - margin_x - button_width;
+    let cancel_top = client.bottom - margin_y - button_height;
+    let (apply_left, apply_top) = if stacked {
+        (cancel_left, cancel_top - button_height - stack_gap)
+    } else {
+        (cancel_left - button_width - button_gap, cancel_top)
+    };
+    place(CANCEL, cancel_left, cancel_top, button_width, button_height)?;
+    place(ACTION, apply_left, apply_top, button_width, button_height)
+}
+
 unsafe extern "system" fn dialog_proc(
     window: HWND, message: u32, word: WPARAM, parameter: LPARAM,
 ) -> isize {
@@ -906,6 +1017,12 @@ unsafe extern "system" fn dialog_proc(
         let state = unsafe { &*(parameter.0 as *const DialogState<'_>) };
         unsafe { SetWindowLongPtrW(window, DIALOG_STATE, parameter.0) };
         match initialize(window, state.stage)
+            .and_then(|()| {
+                if matches!(state.stage, Stage::AgentEdit { fit_work_area: true, .. }) {
+                    fit_document_change_dialog(window)?;
+                }
+                Ok(())
+            })
             .and_then(|()| install_prompt_keys(window, state))
             .and_then(|()| install_protected_page_paint(window, state)) {
             Ok(()) => return 1, // Windows focuses the first tab stop, Cancel or Close.
@@ -969,7 +1086,7 @@ unsafe extern "system" fn dialog_proc(
                 return 1;
             }
         }
-        Stage::AgentEdit { before, after } => {
+        Stage::AgentEdit { before, after, .. } => {
             if let Err(error) = verify_agent_edit(window, before, after) {
                 fail_dialog(window, state, error);
                 return 1;
@@ -1199,7 +1316,7 @@ fn initialize(window: HWND, stage: Stage<'_>) -> Result<(), ModelDialogError> {
             display_text(window, draft.selection.name(), &draft.prompt, MAX_PROMPT_UNITS)?;
             verify_review(window, draft)?;
         }
-        Stage::AgentEdit { before, after } | Stage::Comparison { before, after, .. } => {
+        Stage::AgentEdit { before, after, .. } | Stage::Comparison { before, after, .. } => {
             limit(window, EDIT_BEFORE, MAX_RESPONSE_UNITS);
             limit(window, EDIT_AFTER, MAX_RESPONSE_UNITS);
             set_text(window, EDIT_BEFORE, before)?;
@@ -1636,6 +1753,13 @@ const AGENT_EDIT_CONTROLS: [Control; 6] = [
     control(EDIT_AFTER, EDIT, [12, 139, 354, 95], MULTILINE | ES_READONLY as u32, ""),
     control(ACTION, BUTTON, [222, 248, 70, 15], WS_TABSTOP.0, "변경 적용"),
 ];
+
+const DOCUMENT_CHANGE_CONTROLS: [Control; 6] = {
+    let mut controls = AGENT_EDIT_CONTROLS;
+    controls[1].id = DOCUMENT_CHANGE_BEFORE_LABEL;
+    controls[3].id = DOCUMENT_CHANGE_AFTER_LABEL;
+    controls
+};
 
 const MACRO_EDIT_CONTROLS: [Control; 6] = [
     control(CANCEL, BUTTON, [296, 248, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),

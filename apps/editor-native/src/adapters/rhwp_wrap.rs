@@ -32,6 +32,14 @@ pub(crate) struct RhwpWrap;
 pub(crate) struct BoundHwpxRectangleCut(rhwp_wrap::PreparedHwpxRectangleCut);
 
 #[cfg(windows)]
+pub(crate) struct BoundHwpxTableCut(rhwp_wrap::PreparedHwpxTableCut);
+
+#[cfg(windows)]
+impl BoundHwpxTableCut {
+    pub(crate) fn fragment(&self) -> PlainTableFragment { PlainTableFragment(self.0.fragment().clone()) }
+}
+
+#[cfg(windows)]
 impl BoundHwpxRectangleCut {
     pub(crate) fn fragment(&self) -> PlainRectangleFragment {
         PlainRectangleFragment(self.0.fragment().clone())
@@ -55,6 +63,33 @@ impl StoredSumPlan {
 }
 
 impl RhwpWrap {
+    #[cfg(windows)]
+    pub(crate) fn prepare_bound_hwpx_table_cut(document: &Document, original_zip: &[u8], table: TableAddress)
+        -> Result<BoundHwpxTableCut, DocumentError>
+    {
+        let rejected = |stage: &str| {
+            #[cfg(feature = "native-isolated-desktop-tests")]
+            eprintln!("G114 HWPX table cut rejected at {stage}");
+            let _ = stage;
+            DocumentError::Unsupported
+        };
+        let original = hwpx_rectangle_package::RectanglePackage::read(original_zip).map_err(|_| rejected("original ZIP"))?;
+        let ids = original.table_cut_ids().map_err(|_| rejected("raw table owner and IDs"))?;
+        let cut = document.prepare_bound_hwpx_table_cut(original_zip, engine_table(table), &ids)
+            .map_err(|error| rejected(&format!("staged model ({error:?})")))?;
+        let saved = cut.encode().map_err(|_| rejected("staged encode"))?;
+        let saved = hwpx_rectangle_package::RectanglePackage::read(&saved).map_err(|_| rejected("saved ZIP"))?;
+        original.verify_table_removal(&saved).map_err(|_| rejected("non-target ZIP or surviving paragraph IDs"))?;
+        Ok(BoundHwpxTableCut(cut))
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn commit_bound_hwpx_table_cut(document: &mut Document, cut: BoundHwpxTableCut, published: &PlainTableFragment)
+        -> Result<TextPosition, DocumentError>
+    {
+        document.commit_bound_hwpx_table_cut(cut.0, &published.0).map(app_position).map_err(edit_error)
+    }
+
     pub(crate) fn flat_table_form(document: &Document) -> Result<rhwp_wrap::FlatTableForm, DocumentError> {
         document.flat_table_form().map_err(edit_error)
     }

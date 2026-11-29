@@ -95,6 +95,7 @@ pub(super) struct EngineDocument {
     checkpoints: Vec<CheckpointEntry>,
     opened_format: Option<DocumentFormat>,
     page_hide_identity: Arc<()>,
+    bound_hwpx_body_ids: Option<Vec<u32>>,
 }
 
 pub(super) struct EngineCheckpoint(Arc<()>);
@@ -112,7 +113,7 @@ impl EngineDocument {
                 .create_blank_document_native()
                 .map_err(|_| CreateDocumentError)?,
         };
-        Ok(Self { core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: None })
+        Ok(Self { core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: None, bound_hwpx_body_ids: None })
     }
 
     pub(super) fn open(bytes: &[u8]) -> Result<Self, OpenDocumentError> {
@@ -128,7 +129,7 @@ impl EngineDocument {
         if header.distribution || header.encrypted {
             return Err(OpenDocumentError::ProtectedDocument);
         }
-        Ok(Self { core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: Some(format) })
+        Ok(Self { core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: Some(format), bound_hwpx_body_ids: None })
     }
 
     pub(super) fn paragraph_text(&self, paragraph: BodyParagraph) -> Result<&str, ReadDocumentError> {
@@ -1076,7 +1077,10 @@ impl EngineDocument {
         self.check_encode_format(format)?;
         let document = match format {
             DocumentFormat::Hwp => self.core.export_hwp_with_adapter_snapshot_with_report(),
-            DocumentFormat::Hwpx => self.core.export_hwpx_native_with_report(),
+            DocumentFormat::Hwpx => match self.bound_hwpx_table_cut_ids_for_export() {
+                Some(ids) => self.core.export_hwpx_native_with_bound_plain_body_ids(ids),
+                None => self.core.export_hwpx_native_with_report(),
+            },
         }
         .map_err(|_| EncodeDocumentError::SerializationFailed)?;
         if !document.content_loss().is_empty() {
@@ -1159,6 +1163,7 @@ pub(super) fn authenticated_document(
     let core = reopen_password_protected_copy(bytes, format, password)?;
     Ok(EngineDocument {
         core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: Some(format),
+        bound_hwpx_body_ids: None,
     })
 }
 
@@ -1436,6 +1441,7 @@ fn authenticated_body_edit_reencodes_same_format_with_password() {
             checkpoints: Vec::new(),
             page_hide_identity: Arc::new(()),
             opened_format: Some(format),
+            bound_hwpx_body_ids: None,
         };
         authenticated.apply(crate::DocumentEdit::ReplaceText {
             range: crate::TextRange { paragraph, bytes: 0..0 },

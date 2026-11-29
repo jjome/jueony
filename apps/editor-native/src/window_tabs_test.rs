@@ -6880,6 +6880,19 @@ fn g114_whole_table_clipboard_roundtrip_with_one_undo() {
             let target = scratch.path().join(format!("target.{extension}"));
             std::fs::write(&source, &source_bytes).unwrap();
             std::fs::write(&target, &target_bytes).unwrap();
+            if format == DocumentFormat::Hwpx {
+                use std::io::{Cursor, Write};
+                let mut package = zip::ZipWriter::new_append(Cursor::new(source_bytes.clone())).unwrap();
+                package.start_file("Scripts/table-paragraph-reference.xml", zip::write::SimpleFileOptions::default()).unwrap();
+                package.write_all(br#"<external paragraphId="1"/>"#).unwrap();
+                let referenced = package.finish().unwrap().into_inner();
+                let path = scratch.path().join("opaque-reference.hwpx");
+                std::fs::write(&path, &referenced).unwrap();
+                let opened = author.open_file(path.clone()).unwrap();
+                assert!(author.extract_plain_table_fragment(opened, created.table).is_ok());
+                assert!(author.prepare_plain_table_cut(opened, created.table).is_err());
+                assert_eq!(std::fs::read(path).unwrap(), referenced);
+            }
             if format == DocumentFormat::Hwp {
                 let bound = author.open_file(source.clone()).unwrap();
                 let fragment = author.prepare_plain_table_cut(bound, created.table).unwrap();
@@ -6941,11 +6954,11 @@ fn g114_whole_table_clipboard_roundtrip_with_one_undo() {
             for error in [ClipboardError::Busy, ClipboardError::TransferFailed] {
                 SYNTHETIC_TABLE_WRITE.set(Some(Err(error)));
                 cut();
-                assert_eq!(SYNTHETIC_TABLE_WRITE.take(), (format == DocumentFormat::Hwpx).then_some(Err(error)));
+                assert!(SYNTHETIC_TABLE_WRITE.take().is_none(), "{extension}: the whole supported table did not reach publication");
                 assert_eq!(version(), source_version);
                 assert!(SYNTHETIC_TABLE_PASTE.take().is_none());
             }
-            if format == DocumentFormat::Hwp {
+            {
                 let published = Cell::new(false);
                 let checked = Cell::new(false);
                 state.preview.borrow_mut().clipboard_with_tab_guard(
@@ -6960,7 +6973,7 @@ fn g114_whole_table_clipboard_roundtrip_with_one_undo() {
                 assert_eq!(state.preview.borrow().selected_whole_table_for_copy(), Some(created.table));
                 assert_eq!(std::fs::read(&source).unwrap(), source_bytes);
 
-                let backup = scratch.path().join("external-replacement-original.hwp");
+                let backup = scratch.path().join(format!("external-replacement-original.{extension}"));
                 std::fs::rename(&source, &backup).unwrap();
                 std::fs::write(&source, &target_bytes).unwrap();
                 SYNTHETIC_TABLE_WRITE.set(Some(Ok(())));
@@ -6971,7 +6984,7 @@ fn g114_whole_table_clipboard_roundtrip_with_one_undo() {
                 std::fs::rename(&backup, &source).unwrap();
 
                 let mut late = ReplaceSourceAfterPublication {
-                    path: &source, backup: &backup, replacement: &target_bytes, published: false,
+                    path: &source, backup: &backup, replacement: &source_bytes, published: false,
                 };
                 state.preview.borrow_mut().clipboard(ClipboardCommand::Cut, &mut late);
                 assert!(late.published);
@@ -7002,6 +7015,10 @@ fn g114_whole_table_clipboard_roundtrip_with_one_undo() {
                     let reopened = author.open_file(saved).unwrap();
                     assert_eq!(author.paragraph(reopened, first), Ok("앞 문단🙂"));
                     assert_eq!(author.tables(reopened, created.table.anchor).unwrap().len(), usize::from(expected));
+                    if format == DocumentFormat::Hwpx && !expected {
+                        let saved_bytes = std::fs::read(scratch.path().join(format!("{label}.{extension}"))).unwrap();
+                        assert_hwpx_cut_survivor_ids(&source_bytes, &saved_bytes);
+                    }
                 }
                 assert_eq!(std::fs::read(&source).unwrap(), source_bytes);
             }
@@ -7057,4 +7074,28 @@ fn g114_whole_table_clipboard_roundtrip_with_one_undo() {
             println!("{extension} menu={via_menu}: clipboard roundtrip and 3×3 partial selection protection");
         }
     });
+}
+
+fn assert_hwpx_cut_survivor_ids(before: &[u8], after: &[u8]) {
+    use std::{collections::BTreeMap, io::{Cursor, Read}};
+    let parts = |bytes: &[u8]| -> BTreeMap<String, Vec<u8>> {
+        let mut package = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        (0..package.len()).map(|index| {
+            let mut entry = package.by_index(index).unwrap();
+            let mut bytes = Vec::new();
+            entry.read_to_end(&mut bytes).unwrap();
+            (entry.name().to_owned(), bytes)
+        }).collect()
+    };
+    let mut original = parts(before);
+    let mut saved = parts(after);
+    const SECTION: &str = "Contents/section0.xml";
+    let ids = |part: Vec<u8>| {
+        let raw = std::str::from_utf8(&part).unwrap();
+        let section = roxmltree::Document::parse(raw).unwrap();
+        section.root_element().children().filter(|child| child.is_element())
+            .map(|child| child.attribute("id").unwrap().parse::<u32>().unwrap()).collect::<Vec<_>>()
+    };
+    assert_eq!(ids(original.remove(SECTION).unwrap()), ids(saved.remove(SECTION).unwrap()), "HWPX surviving body IDs");
+    assert_eq!(original, saved, "HWPX non-section entries changed");
 }

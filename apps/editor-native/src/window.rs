@@ -8080,7 +8080,11 @@ impl WindowState {
                     let proposal = self.preview.borrow().preview_section_tabs_macro(captured, request)
                         .map_err(|_| "현재 구역 및 기존 기본 탭 간격을 확인하세요.")?;
                     let (before, after) = proposal.review();
-                    if !crate::model_dialog::confirm_section_tabs_macro(hwnd, captured.1, before, after)? {
+                    let confirmed = match proposal.remapped_from() {
+                        Some(recorded) => crate::model_dialog::confirm_section_tabs_remap(hwnd, recorded, captured.1, before, after)?,
+                        None => crate::model_dialog::confirm_section_tabs_macro(hwnd, captured.1, before, after)?,
+                    };
+                    if !confirmed {
                         return Ok(None);
                     }
                     current_macro_workspace(&mut workspaces, workspace, revision)?;

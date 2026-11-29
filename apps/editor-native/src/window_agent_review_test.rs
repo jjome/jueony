@@ -1,5 +1,7 @@
 use super::*;
+use crate::model_dialog::{DOCUMENT_CHANGE_AFTER_LABEL, DOCUMENT_CHANGE_BEFORE_LABEL, TEST_DOCUMENT_CHANGE_WORK_AREA};
 use jueony_editor_native::{DocumentFormat, Paragraph, ReplaceText, TextRange};
+use windows::Win32::Foundation::RECT;
 use windows::Win32::UI::Input::KeyboardAndMouse::{IsWindowEnabled, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::{
     GW_ENABLEDPOPUP, GW_OWNER, GetDlgItem, GetWindow, GetWindowTextLengthW, GetWindowTextW,
@@ -13,6 +15,7 @@ thread_local! {
     static DRIVER: Cell<Option<(Scenario, u16)>> = const { Cell::new(None) };
     static SENT: Cell<bool> = const { Cell::new(false) };
     static COMPARED: Cell<bool> = const { Cell::new(false) };
+    static FITTED: Cell<bool> = const { Cell::new(false) };
 }
 
 #[test]
@@ -291,6 +294,10 @@ fn exercise(scenario: Scenario, format: DocumentFormat, extension: &str) {
     DRIVER.set(Some((scenario, 0)));
     SENT.set(false);
     COMPARED.set(false);
+    FITTED.set(false);
+    let work_area = matches!(scenario, Scenario::Escape | Scenario::Long | Scenario::Apply)
+        .then(|| constrained_change_review_area(owner, matches!(scenario, Scenario::Long)));
+    let previous_area = TEST_DOCUMENT_CHANGE_WORK_AREA.replace(work_area);
     assert_ne!(unsafe { SetTimer(Some(owner), 127, 25, Some(drive)) }, 0);
     // This is the same response entry point used by the Rewrite menu after the model job finishes.
     let first = if matches!(scenario, Scenario::Long) { "가".repeat(10_000) + "끝" } else { "한글".into() };
@@ -298,9 +305,11 @@ fn exercise(scenario: Scenario, format: DocumentFormat, extension: &str) {
     state.review_agent_tools(owner, review, [first, second.into()].into_iter().enumerate().map(|(slot, replacement)| AgentToolCall {
         id: format!("synthetic_{slot}"), name: REPLACE_BODY_TOOL.into(), slot, replacement,
     }).collect());
+    TEST_DOCUMENT_CHANGE_WORK_AREA.set(previous_area);
     let _ = unsafe { KillTimer(Some(owner), 127) };
     assert!(SENT.get(), "{scenario:?}: no modal action was delivered");
     assert!(COMPARED.get(), "{scenario:?}: modal clipped or displayed incorrect comparison details");
+    assert!(work_area.is_none() || FITTED.get(), "{scenario:?}: change approval controls did not fit {work_area:?}");
     assert!(unsafe { IsWindowEnabled(owner) }.as_bool());
     assert_eq!(unsafe { GetFocus() }, field, "{scenario:?}: previous focus was not restored");
     assert!(state.preview.borrow().is_current_version(version));
@@ -382,6 +391,73 @@ fn exercise(scenario: Scenario, format: DocumentFormat, extension: &str) {
     }
 }
 
+fn constrained_change_review_area(owner: HWND, narrow: bool) -> RECT {
+    use windows::Win32::{
+        Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
+        UI::HiDpi::GetDpiForWindow,
+    };
+    let monitor = unsafe { MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST) };
+    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    assert!(unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool());
+    let scale = |value| value * unsafe { GetDpiForWindow(owner) }.max(96) as i32 / 96;
+    let mut area = info.rcWork;
+    area.left += scale(24);
+    area.top += scale(24);
+    area.right = area.right.min(area.left + scale(if narrow { 270 } else { 330 }));
+    area.bottom = area.bottom.min(area.top + scale(350));
+    area
+}
+
+fn change_review_fits(dialog: HWND, area: RECT, scenario: Scenario) -> Option<()> {
+    use windows::Win32::UI::{
+        Controls::EM_GETFIRSTVISIBLELINE,
+        WindowsAndMessaging::{ES_READONLY, GWL_STYLE, GetWindowRect, IDCANCEL, IsWindowVisible, SB_BOTTOM, SB_TOP, WM_VSCROLL, WS_VSCROLL},
+    };
+    let contains = |outer: RECT, inner: RECT| {
+        inner.left < inner.right && inner.top < inner.bottom && outer.left <= inner.left
+            && inner.right <= outer.right && outer.top <= inner.top && inner.bottom <= outer.bottom
+    };
+    let bounds = |window| {
+        let mut rect = RECT::default();
+        unsafe { GetWindowRect(window, &mut rect) }.ok().map(|()| rect)
+    };
+    let frame = bounds(dialog)?;
+    let control = |id| unsafe { GetDlgItem(Some(dialog), id) }.ok();
+    let cancel = control(IDCANCEL.0)?;
+    let after = control(109)?;
+    if !contains(area, frame) || (matches!(scenario, Scenario::Escape) && unsafe { GetFocus() } != cancel) {
+        return None;
+    }
+    let mut rectangles = Vec::new();
+    for id in [i32::from(DOCUMENT_CHANGE_BEFORE_LABEL), 108, i32::from(DOCUMENT_CHANGE_AFTER_LABEL), 109, IDOK.0, IDCANCEL.0] {
+        let child = control(id)?;
+        let bounds = bounds(child)?;
+        if !unsafe { IsWindowVisible(child) }.as_bool() || !contains(frame, bounds) {
+            eprintln!("Change approval child {id} at {bounds:?} is outside frame {frame:?}");
+            return None;
+        }
+        if matches!(id, 108 | 109) {
+            let style = unsafe { GetWindowLongPtrW(child, GWL_STYLE) } as u32;
+            let required = ES_READONLY as u32 | WS_VSCROLL.0;
+            if style & required != required { return None; }
+        }
+        rectangles.push(bounds);
+    }
+    if !rectangles[..5].windows(2).all(|pair| pair[0].bottom <= pair[1].top)
+        || (rectangles[4].bottom > rectangles[5].top && rectangles[4].right > rectangles[5].left)
+    {
+        return None;
+    }
+    if matches!(scenario, Scenario::Long) {
+        unsafe { SendMessageW(after, WM_VSCROLL, Some(WPARAM(SB_BOTTOM.0 as usize)), None) };
+        let line = unsafe { SendMessageW(after, EM_GETFIRSTVISIBLELINE, None, None) }.0;
+        unsafe { SendMessageW(after, WM_VSCROLL, Some(WPARAM(SB_TOP.0 as usize)), None) };
+        if line <= 0 { return None; }
+    }
+    eprintln!("Change approval fits {frame:?} inside work area {area:?}");
+    Some(())
+}
+
 unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
     let Some((scenario, ticks)) = DRIVER.get() else { return };
     let dialog = unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }.ok().filter(|&popup| {
@@ -404,6 +480,9 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
     DRIVER.set(None);
     unsafe {
         let _ = KillTimer(Some(owner), timer);
+        if let Some(area) = TEST_DOCUMENT_CHANGE_WORK_AREA.get() {
+            FITTED.set(change_review_fits(dialog, area, scenario).is_some());
+        }
         let mixed = matches!(scenario, Scenario::Escape);
         let first = if matches!(scenario, Scenario::Long) { "가".repeat(10_000) + "끝" } else { "한글".into() };
         let second = if mixed { "CD" } else { "변경" };
@@ -427,6 +506,14 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
             }
             Scenario::Close | Scenario::Long => {
                 SendMessageW(dialog, WM_CLOSE, None, None);
+                SENT.set(true);
+            }
+            Scenario::Apply => {
+                let Ok(button) = GetDlgItem(Some(dialog), IDOK.0) else {
+                    SendMessageW(dialog, WM_CLOSE, None, None);
+                    return;
+                };
+                SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), Some(LPARAM(button.0 as isize)));
                 SENT.set(true);
             }
             _ => {

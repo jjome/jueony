@@ -4292,6 +4292,56 @@ fn section_default_tabs_macro_records_replays_and_rolls_back() {
             assert_eq!(current().2, goal);
             assert_eq!(std::fs::read(&records).unwrap(), published);
             assert_eq!(std::fs::read(&source).unwrap(), bytes);
+
+            let run_remap = |approval: Option<bool>| {
+                let mut steps = VecDeque::from([("저장된 반복 치환", 669)]);
+                if let Some(allowed) = approval {
+                    steps.push_back(("다른 구역에 기본 탭 기록 적용 확인", if allowed { IDOK.0 } else { IDCANCEL.0 } as usize));
+                }
+                run_macro_steps(&window, steps, None, true);
+            };
+            window.state.open_document_path(window.hwnd, source.clone());
+            window.state.preview.borrow_mut().return_from_story(second);
+            let remap_before = current();
+            assert_eq!((remap_before.1, remap_before.2), (1, before.2));
+            run_remap(Some(false));
+            let (left, right) = MASTER_REVIEW.take().unwrap();
+            assert!(left.contains("기록된 구역 1") && left.contains("현재 선택한 구역 2"));
+            assert!(right.contains("현재 선택한 구역 2"));
+            assert_eq!(current(), remap_before);
+
+            run_remap(Some(true));
+            assert_eq!(current().0.revision, remap_before.0.revision + 1);
+            assert_eq!((current().1, current().2), (1, goal));
+            let remap_output = scratch.path().join(format!("tabs-remapped.{ext}"));
+            window.state.preview.borrow_mut().save_new_file(remap_output.clone()).unwrap();
+            let mut verifier = jueony_editor_native::open();
+            let saved = verifier.open_file(remap_output).unwrap();
+            assert_eq!(verifier.section_default_tab_spacing(saved, 0), Ok(before.2));
+            assert_eq!(verifier.section_default_tab_spacing(saved, 1), Ok(goal));
+            assert_eq!(verifier.page_layout(saved, 0..2).unwrap().pages[0], original_layout.pages[0]);
+            assert_eq!(verifier.paragraph_tabs(saved, first), editor.paragraph_tabs(original, first));
+            for paragraph in [first, other] {
+                assert_eq!(verifier.paragraph(saved, paragraph), editor.paragraph(original, paragraph));
+            }
+            undo();
+            assert_eq!((current().1, current().2), (1, before.2));
+            let undone = current();
+            undo();
+            assert_eq!(current(), undone);
+
+            let mismatch = verifier.set_section_default_tab_spacing(saved, 1, PageLength(before.2.0 + 10)).unwrap();
+            let mismatch_path = scratch.path().join(format!("tabs-remap-mismatch.{ext}"));
+            verifier.save_new_file(mismatch, mismatch_path.clone()).unwrap();
+            window.state.open_document_path(window.hwnd, mismatch_path);
+            window.state.preview.borrow_mut().return_from_story(second);
+            let mismatch_before = current();
+            assert_ne!(mismatch_before.2, before.2);
+            run_remap(None);
+            assert_eq!(current(), mismatch_before);
+            assert!(window.state.preview.borrow().notice().unwrap().contains("탭 간격"));
+            assert_eq!(std::fs::read(&records).unwrap(), published);
+            assert_eq!(std::fs::read(&source).unwrap(), bytes);
         }
         set_macro_test_input(None);
     });

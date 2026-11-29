@@ -1,7 +1,7 @@
-use super::preservation::{copy_section_model, document_resource_state, raw_section_can_rebuild};
+use super::preservation::{copy_section_model, document_resource_state, raw_section_can_rebuild, resource_state};
 use super::table_rows::complete_grid_on_one_page;
 use ::rhwp::model::raw_provenance::section_model_digest;
-use super::{body_table, table_rows::{simple_table_anchor, supports_simple_table}};
+use super::{EngineDocument, body_table, supports_plain_body_edit, table_rows::{simple_table_anchor, supports_simple_table}};
 use crate::{
     BodyParagraph, CellParagraph, CellTextRange, CellVerticalAlignment, Document, EditDocumentError,
     DocumentFormat, NewDocument, PageLength, PageRange, ParagraphAlignment, TableAddress,
@@ -21,6 +21,22 @@ pub struct PlainTableFragment {
     format: DocumentFormat,
     seal: [u8; 32],
     grid: Grid,
+}
+
+/// A verified same-format replacement for one bound, saved HWPX table cut.
+pub struct PreparedHwpxTableCut {
+    address: TableAddress,
+    fragment: PlainTableFragment,
+    source_section: [u8; 32],
+    staged: Document,
+}
+
+impl PreparedHwpxTableCut {
+    pub fn fragment(&self) -> &PlainTableFragment { &self.fragment }
+
+    pub fn encode(&self) -> Result<Vec<u8>, crate::EncodeDocumentError> {
+        self.staged.encode(DocumentFormat::Hwpx)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -303,6 +319,21 @@ fn stage_hwp_table_removal(source: &Document, address: TableAddress) -> Result<D
     Ok(staged)
 }
 
+fn body_ids_match(section: &::rhwp::model::document::Section, ids: &[u32]) -> bool {
+    (2..=3).contains(&ids.len()) && section.paragraphs.len() == ids.len()
+        && section.paragraphs.iter().zip(ids).all(|(paragraph, id)| {
+            paragraph.raw_header_extra.get(6..10) == Some(id.to_le_bytes().as_slice())
+        })
+}
+
+impl EngineDocument {
+    pub(super) fn bound_hwpx_table_cut_ids_for_export(&self) -> Option<&[u32]> {
+        let ids = self.bound_hwpx_body_ids.as_deref()?;
+        let [section] = self.core.document().sections.as_slice() else { return None };
+        (body_ids_match(section, ids) && section.paragraphs.iter().all(supports_plain_body_edit)).then_some(ids)
+    }
+}
+
 impl Document {
     /// Extracts a simple 2×2 body table after proving that its modeled contents
     /// and resources round-trip through the canonical same-format template.
@@ -324,6 +355,96 @@ impl Document {
         let fragment = self.extract_plain_table_fragment(address)?;
         stage_hwp_table_removal(self, address)?;
         Ok(fragment)
+    }
+
+    /// Stages a single clean, bound HWPX table, preserving all surviving paragraph IDs.
+    pub fn prepare_bound_hwpx_table_cut(&self, original: &[u8], address: TableAddress, ids: &[u32])
+        -> Result<PreparedHwpxTableCut, EditDocumentError>
+    {
+        let unsupported = EditDocumentError::UnsupportedContent;
+        if self.inner.opened_format != Some(DocumentFormat::Hwpx)
+            || address.anchor != (BodyParagraph { section: 0, paragraph: 1 }) || address.control != 0
+        {
+            return Err(unsupported);
+        }
+        let live = self.inner.core.document();
+        let [live_section] = live.sections.as_slice() else { return Err(unsupported) };
+        let source_section = section_model_digest(live_section);
+        let source_resources = document_resource_state(live);
+        let mut staged = open_document(original).map_err(|_| unsupported)?;
+        let opened = staged.inner.core.document();
+        let [source] = opened.sections.as_slice() else { return Err(unsupported) };
+        let mut expected = copy_section_model(source);
+        // The original table prevents caret restoration. The plain result must
+        // read the same saved caret after the two eight-unit structural slots.
+        let mut expected_properties = opened.doc_properties.clone();
+        expected_properties.caret_list_id = 0;
+        expected_properties.caret_para_id = 0;
+        expected_properties.caret_char_pos = 16;
+        let saved_resources = resource_state(opened, &opened.doc_info, &expected_properties);
+        if staged.inner.opened_format != Some(DocumentFormat::Hwpx) || self.inner.core.page_count() != 1
+            || !body_ids_match(source, ids) || section_model_digest(source) != source_section
+            || source_resources != document_resource_state(opened) || !raw_section_can_rebuild(source, &expected)
+            || !complete_grid_on_one_page(&staged.inner.core, address, 2, 2, &SLOTS)?
+            || source.paragraphs.iter().enumerate().any(|(index, paragraph)| {
+                index != address.anchor.paragraph && !supports_plain_body_edit(paragraph)
+            })
+        {
+            return Err(unsupported);
+        }
+        let fragment = staged.extract_plain_table_fragment(address)?;
+        let host = &mut expected.paragraphs[1];
+        if host.controls.len() != 1 || host.char_count != 9 || !host.text.is_empty() || !host.char_offsets.is_empty() {
+            return Err(unsupported);
+        }
+        host.controls.clear();
+        host.ctrl_data_records.clear();
+        host.char_count -= 8;
+        host.control_mask &= !0x800;
+        host.has_para_text = false;
+
+        staged.inner.core.delete_table_control_native(0, 1, 0).map_err(|_| unsupported)?;
+        let host = &mut staged.inner.core.document_mut().sections[0].paragraphs[1];
+        host.control_mask &= !0x800;
+        host.has_para_text = false;
+        staged.inner.bound_hwpx_body_ids = Some(ids.to_vec());
+        let bytes = staged.encode(DocumentFormat::Hwpx).map_err(|_| unsupported)?;
+        let reopened = open_document(&bytes).map_err(|_| unsupported)?;
+        let actual = reopened.inner.core.document();
+        let [saved] = actual.sections.as_slice() else { return Err(unsupported) };
+        for (expected, saved) in expected.paragraphs.iter_mut().zip(&saved.paragraphs) {
+            expected.line_segs.clone_from(&saved.line_segs);
+            expected.layout_only_fill_lines = saved.layout_only_fill_lines;
+            expected.hwpx_axis_shift = saved.hwpx_axis_shift;
+        }
+        if !body_ids_match(saved, ids) || section_model_digest(&expected) != section_model_digest(saved)
+            || saved_resources != document_resource_state(actual) || reopened.inner.core.page_count() != 1
+            || staged.layout(PageRange(0..1)).map_err(|_| unsupported)? != reopened.layout(PageRange(0..1)).map_err(|_| unsupported)?
+        {
+            return Err(EditDocumentError::EditFailed);
+        }
+        Ok(PreparedHwpxTableCut { address, fragment, source_section, staged })
+    }
+
+    /// Commits only the same HWPX fragment that was published and reverified.
+    pub fn commit_bound_hwpx_table_cut(&mut self, cut: PreparedHwpxTableCut, published: &PlainTableFragment)
+        -> Result<TextPosition, EditDocumentError>
+    {
+        let unsupported = EditDocumentError::UnsupportedContent;
+        let [section] = self.inner.core.document().sections.as_slice() else { return Err(unsupported) };
+        if self.inner.opened_format != Some(DocumentFormat::Hwpx) || published != &cut.fragment
+            || section_model_digest(section) != cut.source_section
+            || extract(self, cut.address)? != published.grid || seal(self, cut.address)? != published.seal
+        {
+            return Err(unsupported);
+        }
+        let ids = cut.staged.inner.bound_hwpx_body_ids.as_ref().ok_or(unsupported)?.clone();
+        self.inner.atomic_edit(|core| {
+            core.set_document(cut.staged.inner.core.document().clone());
+            Ok(())
+        })?;
+        self.inner.bound_hwpx_body_ids = Some(ids);
+        Ok(TextPosition { paragraph: cut.address.anchor, byte: 0 })
     }
 
     /// Removes only the table matching the fragment that was published.

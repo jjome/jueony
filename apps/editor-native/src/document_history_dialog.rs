@@ -30,19 +30,21 @@ const FAILED: isize = 3;
 const PAIR: u16 = 102;
 const LABEL_VERSION: u16 = 103;
 pub(crate) const RESTORE_VERSION: u16 = 104;
+pub(crate) const OPEN_VERSION_COPY: u16 = 105;
 const CONTROLS: [ControlSpec; 4] = [
     (ROWS, LIST, [12, 12, 368, 113], LIST_STYLE, ""),
     (STATUS, STATIC, [12, 130, 368, 16], 0, ""),
     (CHOOSE, BUTTON, [230, 151, 72, 16], BUTTON_STYLE | BS_DEFPUSHBUTTON as u32, "버전 선택"),
     (CANCEL, BUTTON, [308, 151, 72, 16], BUTTON_STYLE, "취소"),
 ];
-const COMPARE_CONTROLS: [ControlSpec; 7] = [
+const COMPARE_CONTROLS: [ControlSpec; 8] = [
     CONTROLS[0],
     CONTROLS[1],
     (LABEL_VERSION, BUTTON, [12, 151, 64, 16], BUTTON_STYLE, "이름 붙이기"),
     (CHOOSE, BUTTON, [81, 151, 83, 16], BUTTON_STYLE | BS_DEFPUSHBUTTON as u32, "현재본과 비교"),
     (PAIR, BUTTON, [169, 151, 83, 16], BUTTON_STYLE, "두 저장본 비교"),
     (RESTORE_VERSION, BUTTON, [257, 151, 57, 16], BUTTON_STYLE, "복원"),
+    (OPEN_VERSION_COPY, BUTTON, [12, 173, 100, 16], BUTTON_STYLE, "새 탭에서 열기"),
     (CANCEL, BUTTON, [319, 151, 61, 16], BUTTON_STYLE, "취소"),
 ];
 
@@ -122,6 +124,7 @@ pub(crate) enum HistoryComparison {
     Current { name: String, bytes: Vec<u8> },
     Saved { before: String, after: String, comparison: Box<HistoryVersionComparison> },
     Restore { name: String, id: VersionId },
+    OpenCopy { bytes: Vec<u8> },
 }
 
 pub(crate) fn choose_workspace_comparison(
@@ -185,6 +188,23 @@ pub(crate) fn choose_workspace_comparison(
         }
         return Ok(Some(HistoryComparison::Restore { name: before.name, id: before.id }));
     }
+    if choice.command == OPEN_VERSION_COPY {
+        let activation = store.guard_workspace_activation(workspace.get(), generation).map_err(|error| {
+            if matches!(error, jueony_editor_native::workspaces::WorkspaceStoreError::StaleState) {
+                ChooseError::Stale
+            } else {
+                history_error(HistoryError::Workspace(error))
+            }
+        })?;
+        if !document_is_current() || !binding_is_current(store) {
+            return Err(ChooseError::Stale);
+        }
+        let bytes = WorkspaceHistory::open_existing(store, workspace).map_err(history_error)?
+            .ok_or(ChooseError::Stale)?.read_version(document, format, &before.id)
+            .map_err(history_error)?.ok_or(ChooseError::Stale)?;
+        drop(activation);
+        return Ok(Some(HistoryComparison::OpenCopy { bytes }));
+    }
     if choice.command != PAIR {
         let history = WorkspaceHistory::open_existing(store, workspace).map_err(history_error)?
             .ok_or(ChooseError::Stale)?;
@@ -231,12 +251,12 @@ fn choose_rows<Id, E>(
     let labels: Vec<_> = rows.iter().map(|row| row_label(&row.name, row.saved_at_ms)).collect();
     let state = Dialog { labels: &labels, selected: Cell::new(None), comparison, notice };
     let controls: &[ControlSpec] = if comparison { &COMPARE_CONTROLS } else { &CONTROLS };
-    let template = native_template(title, 179, controls);
+    let template = native_template(title, if comparison { 201 } else { 179 }, controls);
     let result = unsafe { run_native_dialog(owner, &template, Some(dialog_proc), &state) }
         .map_err(ChooseError::Windows)?;
     match result {
         result if result == CANCEL as isize => Ok(None),
-        result if matches!(result as u16, CHOOSE | PAIR | LABEL_VERSION | RESTORE_VERSION) => state.selected.get().map(Some).ok_or(ChooseError::Stale),
+        result if matches!(result as u16, CHOOSE | PAIR | LABEL_VERSION | RESTORE_VERSION | OPEN_VERSION_COPY) => state.selected.get().map(Some).ok_or(ChooseError::Stale),
         -1 => Err(ChooseError::Windows(Error::from_thread())),
         _ => Err(ChooseError::Windows(Error::new(E_FAIL, "이력 행을 표시하지 못했습니다."))),
     }
@@ -270,7 +290,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         let _ = unsafe { EndDialog(window, CANCEL as isize) };
         return 1;
     }
-    if message != WM_COMMAND || !matches!(word.0 as u16, CHOOSE | PAIR | LABEL_VERSION | RESTORE_VERSION) || word.0 >> 16 != 0 {
+    if message != WM_COMMAND || !matches!(word.0 as u16, CHOOSE | PAIR | LABEL_VERSION | RESTORE_VERSION | OPEN_VERSION_COPY) || word.0 >> 16 != 0 {
         return 0;
     }
     let state = unsafe { GetWindowLongPtrW(window, DIALOG_STATE) };
@@ -314,6 +334,7 @@ fn populate(window: HWND, state: &Dialog<'_>) -> windows::core::Result<()> {
         if state.labels.is_empty() {
             let _ = unsafe { EnableWindow(control(window, LABEL_VERSION)?, false) };
             let _ = unsafe { EnableWindow(control(window, RESTORE_VERSION)?, false) };
+            let _ = unsafe { EnableWindow(control(window, OPEN_VERSION_COPY)?, false) };
         }
     }
     Ok(())

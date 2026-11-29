@@ -77,7 +77,9 @@ impl WindowState {
         workspace: WorkspaceId, document: &str, format: DocumentFormat,
     ) {
         let current = self.preview.borrow().document_version();
+        let tab_epoch = self.manual_model_tab_epoch.get();
         let same_document = || self.active_document_tab() == Some(tab)
+            && self.manual_model_tab_epoch.get() == tab_epoch
             && self.preview.borrow().is_current_version(current);
         if !same_document() {
             return;
@@ -95,6 +97,12 @@ impl WindowState {
         let Some(scope) = SummaryScope::capture(tab, current, store) else { return };
         let (name, bytes) = match selection {
             HistoryComparison::Current { name, bytes } => (name, bytes),
+            HistoryComparison::OpenCopy { bytes } => {
+                if self.open_reviewed_document_copy(hwnd, &bytes, format) {
+                    self.set_notice(hwnd, "선택한 저장본을 제목 없는 새 탭에 열었습니다.");
+                }
+                return;
+            }
             HistoryComparison::Restore { name, id } => {
                 self.restore_workspace_history(hwnd, store, tab, workspace, current, &name, &id);
                 return;

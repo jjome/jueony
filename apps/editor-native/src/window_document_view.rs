@@ -588,14 +588,41 @@ impl WindowState {
     fn view_group_text_box(&self, hwnd: HWND) {
         let nested = self.selected_nested_group_text_box_view(hwnd, &self.preview.borrow());
         if let Some(text) = nested {
+            use jueony_editor_native::view_preferences::text_box_view::NestedGroupTextBoxView;
+            let Some(selected) = self.current_group_text_box_highlight(hwnd, &self.preview.borrow()) else { return };
+            let GroupTextHit::Nested(hit) = &selected.hit else { return };
+            let scope = self.verified_story_view_source();
+            let opened = scope.as_ref().and_then(|(_, source, fingerprint)| {
+                let binding = self.document_view.borrow();
+                let snapshot = binding.as_ref()?.store.load_nested_group_text_box_view().ok()?;
+                let range = snapshot.value().and_then(|saved|
+                    saved.restore(*fingerprint, source.generation, selected.frame.page, hit, &text));
+                Some((snapshot, range))
+            });
             self.clear_group_text_highlight();
             invalidate(hwnd);
             self.file_prompt.set(true);
-            let result = crate::story_dialog::inspect_nested_group_text_box(hwnd, &text);
+            let result = crate::story_dialog::inspect_nested_group_text_box(hwnd, &text,
+                opened.as_ref().and_then(|(_, range)| *range));
             self.file_prompt.set(false);
             restore_story_owner_focus(hwnd);
-            if let Err(error) = result {
-                self.set_notice(hwnd, error.to_string());
+            let range = match result {
+                Ok(Some(range)) => range,
+                Ok(None) => return,
+                Err(error) => return self.set_notice(hwnd, error.to_string()),
+            };
+            let (Some((_, source, fingerprint)), Some((snapshot, _))) = (&scope, opened) else { return };
+            let preview = self.preview.borrow();
+            let same_frame = self.current_group_frame(hwnd, &preview) == Some(selected.frame)
+                && preview.nested_group_text_view(selected.point.0, selected.point.1)
+                    .is_some_and(|(current, displayed)| &current == hit && displayed == text);
+            drop(preview);
+            if same_frame && self.verified_story_view_source() == scope
+                && let Some(selection) = NestedGroupTextBoxView::capture(
+                    *fingerprint, source.generation, selected.frame.page, hit, &text, range)
+                && let Some(binding) = self.document_view.borrow().as_ref()
+            {
+                let _ = binding.store.save_nested_group_text_box_view(&snapshot, selection);
             }
             return;
         }

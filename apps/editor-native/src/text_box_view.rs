@@ -3,6 +3,29 @@ use crate::BodyObjectAddress;
 
 const MAX_BYTES: u64 = 2048;
 const GROUP_TEXT_BOX_SELECTION: &str = "group-text-box.json";
+const NESTED_GROUP_TEXT_BOX_SELECTION: &str = "nested-group-text-box.json";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NestedGroupTextBoxView {
+    leaf: GroupTextBoxView,
+    parent: usize,
+}
+
+impl NestedGroupTextBoxView {
+    pub fn capture(fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration, page: u32,
+        hit: &crate::NestedGroupTextHit, text: &str, range: (usize, usize)) -> Option<Self> {
+        let [parent, child] = hit.children;
+        let direct = crate::DirectGroupTextHit { group: hit.group, child, utf16: hit.utf16.clone(), bounds: hit.bounds };
+        Some(Self { leaf: GroupTextBoxView::capture(fingerprint, generation, page, &direct, text, range)?, parent })
+    }
+
+    pub fn restore(self, fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration, page: u32,
+        hit: &crate::NestedGroupTextHit, text: &str) -> Option<(usize, usize)> {
+        let range = (self.leaf.view.anchor, self.leaf.view.focus);
+        (Self::capture(fingerprint, generation, page, hit, text, range)? == self).then_some(range)
+    }
+}
 const DIRECT_GROUP_FOCUS: &str = "direct-group-focus.json";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -99,6 +122,20 @@ impl GroupTextBoxView {
 }
 
 impl ViewPreferencesStore {
+    pub fn load_nested_group_text_box_view(&self) -> Result<footnote_view::ScopedSelectionSnapshot<NestedGroupTextBoxView>, ViewPreferencesError> {
+        self.load_scoped_selection(NESTED_GROUP_TEXT_BOX_SELECTION, |selection: &NestedGroupTextBoxView| {
+            selection.leaf.view.fingerprint.scope == self.cell_scope()
+        })
+    }
+
+    pub fn save_nested_group_text_box_view(
+        &self, expected: &footnote_view::ScopedSelectionSnapshot<NestedGroupTextBoxView>, selection: NestedGroupTextBoxView,
+    ) -> Result<(), ViewPreferencesError> {
+        if selection.leaf.view.fingerprint.scope != self.cell_scope() {
+            return Err(ViewPreferencesError::Conflict);
+        }
+        self.save_scoped_selection(NESTED_GROUP_TEXT_BOX_SELECTION, expected, selection)
+    }
     pub fn load_direct_group_focus(&self) -> Result<footnote_view::ScopedSelectionSnapshot<DirectGroupFocus>, ViewPreferencesError> {
         self.load_scoped_selection(DIRECT_GROUP_FOCUS, |selection: &DirectGroupFocus| {
             selection.fingerprint.scope == self.cell_scope()

@@ -115,9 +115,10 @@ pub(crate) fn inspect_group_text_box(
     confirm_read_only_selection(owner, "그룹 글상자 문단 보기", text, selection)
 }
 
-pub(crate) fn inspect_nested_group_text_box(owner: HWND, text: &str) -> Result<(), StoryDialogError> {
-    show_native_text(owner, "중첩 그룹 글상자 문단 보기", "읽기 전용", text,
-        true, Some((0, 0)), SelectionCapture::ConfirmReadOnly, None, false).map(|_| ())
+pub(crate) fn inspect_nested_group_text_box(
+    owner: HWND, text: &str, selection: Option<(usize, usize)>,
+) -> Result<Option<(usize, usize)>, StoryDialogError> {
+    confirm_read_only_selection(owner, "중첩 그룹 글상자 문단 보기", text, selection)
 }
 
 fn utf16_selection(original: &str, units: Option<(usize, usize)>) -> Option<(usize, usize)> {

@@ -24,6 +24,16 @@
 | N021 표시 없는 빈 HWPX 첫 쪽 번호 | `n021_native_blank_hwpx_page_number_roundtrip`과 `n021_page_number_prefix_creates_first_number_in_blank_native_hwpx` |
 | N015 네 개체 모두의 클릭 순서 보존 | `n015_four_direct_owners_survive_cold_restart_in_both_formats`와 기존 v14 대조 |
 | N009 같은 자릿수의 두 자리 HWP 합계 갱신 사본 | `n009_bound_hwp_sum_copy_verifies_two_digit_results`와 기존 수식 채우기 Windows 표적 |
+| N016 본문 누름틀을 재열 때 물리 파일 세대 확인 | `native_input_field_selection_survives_restart_in_both_formats` |
+| N012 글자 스타일 적용 동안 대상 파일 유지 | `n012_reopened_character_style_menu_uses_repointed_shape_in_both_formats` |
+| N007 처음에 삽입한 빈 반복 제목행 역삭제 | `n007_two_page_leading_title_insert_hwp`·`_hwpx`와 기존 양형식 승인 메뉴 |
+| N019 편집 메뉴의 실행 취소·다시 실행 활성 상태 | 실행 이력의 방향, 읽기 전용 보기와 보호 탭 대조 |
+| N038 셀 좌·가운데·우 정렬의 JSON 교환 | `n038_cell_center_recording_replays_only_the_reviewed_cell_in_both_formats` |
+| N015 v16 순서 선택 기록의 구형 호환 | v11–v15 읽기와 네 개체 순서의 재시작 |
+| N045 휴대 패키지 설치 전 읽기 전용 확인 | 패키지 지문·동일 버전 충돌과 `-CheckOnly` 폴더 무생성 |
+| N017 자동 복구 설정의 기본값 복원 | `n017_native_recovery_setting_keeps_pending_and_parked_drafts` |
+| N029 문단 자동 탭 확인의 변경 항목 표시 | 기존 양형식 A030 자동 탭·사용자 탭 대조 |
+| N013 기관 스타일마당의 문단 스타일 한 건 가져오기 | 양형식 승인·취소·원본 변경·저장/재열기·Undo와 기존 읽기 전용 미리보기 |
 
 실제 공급자 연결(N024–N028)에서 필요한 계정·권한·기관망과 독립 한글 비교는 합성 결과로 완료 처리하지 않는다. 개발 가능한 연결 경로는 해당 환경 검증 전에 구현한다.
 

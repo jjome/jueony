@@ -1417,7 +1417,7 @@ impl Preview {
         if matching.next().is_some() || !match capture.paragraph {
             1 => item.restorable_second_paragraph,
             2 => item.restorable_middle_paragraph,
-            3 => item.restorable_four_paragraphs,
+            3..=7 => item.restorable_plain_paragraph_count == capture.paragraph.checked_add(1),
             _ => false,
         } {
             return None;

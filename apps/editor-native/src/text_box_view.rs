@@ -141,7 +141,7 @@ pub struct TextBoxView {
 }
 
 impl TextBoxView {
-    /// Validates a directed selection in the read-only two- to four-paragraph projection.
+    /// Validates a directed selection in the read-only two- to eight-paragraph projection.
     pub fn paragraph_range_is_valid(text: &str, range: (usize, usize)) -> bool {
         let (anchor, focus) = range;
         if !text.is_char_boundary(anchor) || !text.is_char_boundary(focus) {
@@ -154,7 +154,7 @@ impl TextBoxView {
         let mut end = first.len();
         for paragraph in paragraphs {
             // The byte between CR and LF does not belong to either paragraph.
-            if count == 4 || anchor == end + 1 || focus == end + 1 {
+            if count == 8 || anchor == end + 1 || focus == end + 1 {
                 return false;
             }
             count += 1;

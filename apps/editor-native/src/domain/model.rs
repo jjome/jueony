@@ -802,7 +802,7 @@ pub struct PageTextBox {
     pub restorable_selection: bool,
     pub restorable_second_paragraph: bool,
     pub restorable_middle_paragraph: bool,
-    pub restorable_four_paragraphs: bool,
+    pub restorable_plain_paragraph_count: Option<usize>,
     pub story_runs: Option<TextBoxStoryRuns>,
 }
 

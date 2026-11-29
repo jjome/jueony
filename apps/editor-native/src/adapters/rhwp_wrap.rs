@@ -3095,7 +3095,7 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
                 restorable_selection: item.restorable_selection,
                 restorable_second_paragraph: item.restorable_second_paragraph,
                 restorable_middle_paragraph: item.restorable_middle_paragraph,
-                restorable_four_paragraphs: item.restorable_four_paragraphs,
+                restorable_plain_paragraph_count: item.restorable_plain_paragraph_count,
                 story_runs: item.story_runs.map(|runs| crate::TextBoxStoryRuns {
                     first: runs.first,
                     count: runs.count,

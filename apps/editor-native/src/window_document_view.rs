@@ -557,7 +557,7 @@ impl WindowState {
             return self.view_group_text_box(hwnd);
         }
         let Some((capture, text)) = self.preview.borrow().selected_text_box_paragraphs() else {
-            return self.set_notice(hwnd, "평문 두 문단에서 네 문단까지 있는 본문 글상자를 선택하세요.");
+            return self.set_notice(hwnd, "평문 두 문단에서 여덟 문단까지 있는 본문 글상자를 선택하세요.");
         };
         let tab = self.active_document_tab();
         let owner = self.preview.borrow().story_view_owner();

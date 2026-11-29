@@ -846,7 +846,7 @@ fn independent_section_selection_menu(command: MenuCommand) -> bool {
         | ExportPdf | ExportReviewBundle | OpenReviewBundle | OpenReviewBundleAttachment | ArchiveReviewBundle
         | FillBodyFormFields | Print | PrintFit | PrintOrdered | PrintTwoUp | PrintFourUp | PrintPreview
         | Find | PreviousPage | NextPage | FitPage | FitWidth | ActualSize | SetZoomPercent
-        | SaveStartupView | ExportStartupView | ImportStartupView | DocumentFocusView | AutoRecoverySettings | NewDocumentPaperDefaults
+        | SaveStartupView | ResetStartupView | ExportStartupView | ImportStartupView | DocumentFocusView | AutoRecoverySettings | NewDocumentPaperDefaults
         | NewDocumentFontDefaults | ExportNewDocumentDefaults | ImportNewDocumentDefaults
         | ManageCommonSnippets | ExportCommonSnippets | ImportCommonSnippets
         | Workspaces | WorkspaceChat | WorkspaceNavigationPane | WorkspaceChatPane
@@ -1559,7 +1559,10 @@ impl WindowState {
             MenuCommand::FitWidth => self.change_view(hwnd, |view, _, _, _| *view = View::from_preference(ViewPreferences::FitWidth)),
             MenuCommand::ActualSize => self.change_view(hwnd, |view, _, _, _| view.actual_size()),
             MenuCommand::SetZoomPercent => self.prompt_zoom_percent(hwnd),
-            MenuCommand::SaveStartupView => self.save_startup_view(hwnd),
+            MenuCommand::SaveStartupView => self.save_startup_view(hwnd, self.view.get().preference(),
+                "현재 배율을 시작 보기로 저장했습니다."),
+            MenuCommand::ResetStartupView => self.save_startup_view(hwnd, ViewPreferences::FitPage,
+                "다음 문서부터 시작 보기를 쪽 맞춤으로 사용합니다."),
             MenuCommand::ExportStartupView => self.transfer_startup_view(hwnd, true),
             MenuCommand::ImportStartupView => self.transfer_startup_view(hwnd, false),
             MenuCommand::Workspaces => self.open_workspaces(hwnd),
@@ -9967,8 +9970,7 @@ impl WindowState {
         self.view.set(view);
     }
 
-    fn save_startup_view(&self, hwnd: HWND) {
-        let preference = self.view.get().preference();
+    fn save_startup_view(&self, hwnd: HWND, preference: ViewPreferences, notice: &str) {
         let save = || -> std::result::Result<(), Box<dyn std::error::Error>> {
             let profile = self.view_profile.borrow();
             let profile = profile.as_ref().ok_or(crate::profile_directory::ProfileError::InvalidDirectory)?;
@@ -9979,7 +9981,7 @@ impl WindowState {
         match save() {
             Ok(()) => {
                 self.startup_view.set(View::from_preference(preference));
-                self.set_notice(hwnd, "현재 배율을 시작 보기로 저장했습니다.");
+                self.set_notice(hwnd, notice);
             }
             Err(error) => self.set_notice(hwnd, error.to_string()),
         }

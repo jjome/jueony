@@ -9,7 +9,7 @@ use crate::history::{Direction, History};
 use crate::model::{
     BodyObjectAddress, BodyObjectStory, ReplaceBodyObjectText,
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline, CellEditReceipt,
-    CellParagraph, CellTextPosition, DocumentId, DocumentSourceLocation, DocumentVersion,
+    CellParagraph, CellTextPosition, CellTextRange, DocumentId, DocumentSourceLocation, DocumentVersion,
     EditReceipt, FormatBodyText, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterReceipt,
     PageCaretRect, PageLayout, PageLength, Paragraph, ParagraphAlignment, ParagraphGeometry, ParagraphNumbering, ReplaceCellText,
     ReplaceHeaderFooterText, ReplaceText, SectionPageSetup,
@@ -858,6 +858,62 @@ impl<E: DocumentEngine> Editing<E> {
         self.record_change(document, |engine, document| {
             engine.insert_table(document, at, rows, columns)
         }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn insert_legacy_table_after(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition,
+        values: &[Vec<String>], width: crate::PageLength,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let columns = values.first().map(Vec::len).ok_or(DocumentError::InvalidRange)?;
+        if !(1..=4).contains(&values.len()) || !(1..=4).contains(&columns)
+            || values.iter().any(|row| row.len() != columns || row.iter().any(|text| {
+                text.chars().count() > 120 || text.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}' | '\u{fffc}'))
+            }))
+        {
+            return Err(DocumentError::InvalidRange);
+        }
+        let anchor = self.paragraph(document, at.paragraph)?.to_owned();
+        if anchor.is_empty() || at.byte != anchor.len() {
+            return Err(DocumentError::InvalidRange);
+        }
+        let next = at.paragraph.index.checked_add(1).ok_or(DocumentError::InvalidRange)?;
+        let host = Paragraph { index: next, ..at.paragraph };
+        let rows = values.len() as u16;
+        let columns = columns as u16;
+        let edit = self.publish_recorded_edit(document, version, |engine, document| {
+            let empty = engine.split_paragraph(document, at)?;
+            if empty.paragraph != host || empty.byte != 0 || !engine.paragraph(document, host)?.is_empty()
+                || engine.paragraph(document, at.paragraph)? != anchor.as_str()
+            {
+                return Err(DocumentError::EngineFailure);
+            }
+            let (table, dimensions, actual_width) = engine.insert_table_with_width(document, empty, rows, columns, width)?;
+            if table.anchor != host || (dimensions.rows, dimensions.columns) != (rows, columns) || actual_width != width {
+                return Err(DocumentError::EngineFailure);
+            }
+            for (row, cells) in values.iter().enumerate() {
+                for (column, text) in cells.iter().enumerate() {
+                    let cell = CellParagraph { table, row: row as u16, column: column as u16, paragraph: 0 };
+                    if !engine.cell_paragraph(document, cell)?.is_empty() {
+                        return Err(DocumentError::EngineFailure);
+                    }
+                    if !text.is_empty() {
+                        engine.replace_cell_text(document, CellTextRange { paragraph: cell, bytes: 0..0 }, text)?;
+                        if engine.cell_paragraph(document, cell)? != text.as_str() {
+                            return Err(DocumentError::EngineFailure);
+                        }
+                    }
+                }
+            }
+            Ok(true)
+        }, || Ok::<(), std::convert::Infallible>(()))?;
+        match edit {
+            Ok(version) => Ok(version),
+            Err(never) => match never {},
+        }
     }
 
     #[cfg(windows)]

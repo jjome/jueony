@@ -3935,6 +3935,79 @@ fn native_manual_json_exchange_replays_in_both_formats() {
             assert_eq!(fs::read(&source).unwrap(), source_bytes);
             assert_eq!(fs::read(&record_path).unwrap(), geometry);
 
+            window.state.open_document_path(window.hwnd, source.clone());
+            window.state.preview.borrow_mut().return_from_story(TextPosition { paragraph, byte: 0 });
+            let before = window.state.preview.borrow().document_version();
+            if format == DocumentFormat::Hwp {
+                let ragged = serde_json::to_vec(&legacy_record(serde_json::json!({
+                    "kind": "create_table", "after": "s0p0", "resultId": "grid_1", "rows": [["하나","둘"],["셋"]],
+                }))).unwrap();
+                fs::write(&record_path, ragged).unwrap();
+                drive_legacy(None);
+                assert_eq!(window.state.preview.borrow().document_version(), before);
+                assert!(window.state.preview.borrow().notice().unwrap().contains("v1"));
+            }
+            let cell_values = [["한글 🙂", ""], ["값,2", "끝"]];
+            let table_record = serde_json::to_vec(&legacy_record(serde_json::json!({
+                "kind": "create_table", "after": "s0p0", "resultId": "grid_1", "rows": cell_values,
+            }))).unwrap();
+            fs::write(&record_path, &table_record).unwrap();
+            let output = scratch.path().join(format!("legacy-inserted-table.{ext}"));
+            let undo_output = scratch.path().join(format!("legacy-table-undo.{ext}"));
+            if format == DocumentFormat::Hwp {
+                drive_legacy(None);
+                let mut preview = window.state.preview.borrow_mut();
+                assert!(preview.notice().unwrap().contains("임시 사본"));
+                assert_eq!(preview.document_version(), before);
+                assert_eq!(preview.file_path(), Some(source.as_path()));
+                assert!(!preview.has_unsaved_changes());
+                assert!(preview.page().unwrap().table_cells.is_empty());
+                assert_eq!(preview.paragraph_snapshot().unwrap().text, unrelated);
+                preview.restore_history(false);
+                assert_eq!(preview.document_version(), before);
+                assert!(!output.exists() && !undo_output.exists());
+            } else {
+                drive_legacy(Some(false));
+                assert_eq!(window.state.preview.borrow().document_version(), before);
+                drive_legacy(Some(true));
+                {
+                    let mut preview = window.state.preview.borrow_mut();
+                    assert_eq!(preview.document_version().revision, before.revision + 1);
+                    assert_eq!(preview.paragraph_snapshot().unwrap().text, anchor);
+                    preview.save_new_file(output.clone()).unwrap();
+                    preview.restore_history(false);
+                    let undone = preview.document_version();
+                    preview.restore_history(false);
+                    assert_eq!(preview.document_version(), undone);
+                    preview.save_new_file(undo_output.clone()).unwrap();
+                }
+                let saved = verifier.open_file(output).unwrap();
+                let undone = verifier.open_file(undo_output).unwrap();
+                let tables = verifier.tables(saved, following).unwrap();
+                let [table] = tables.as_slice() else { panic!("one table in the inserted paragraph") };
+                let layout = verifier.page_layout(saved, 0..1).unwrap();
+                assert_eq!(layout.total_pages, 1);
+                assert_eq!(layout.pages[0].table_cells.iter().filter(|cell| cell.table == *table).count(), 4);
+                for (row, values) in cell_values.iter().enumerate() {
+                    for (column, value) in values.iter().enumerate() {
+                        let cell = jueony_editor_native::CellParagraph { table: *table, row: row as u16, column: column as u16, paragraph: 0 };
+                        assert_eq!(verifier.cell_paragraph(saved, cell), Ok(*value));
+                    }
+                }
+                let spacer = Paragraph { index: following.index + 1, ..following };
+                let next = Paragraph { index: following.index + 2, ..following };
+                assert_eq!(verifier.paragraph(saved, spacer), Ok(""));
+                assert_eq!(verifier.paragraph(saved, next), Ok(following_text));
+                assert_eq!(verifier.paragraph_geometry(saved, next), Ok(following_geometry));
+                assert_eq!(verifier.paragraph_alignment(saved, next), Ok(ParagraphAlignment::Right));
+                assert_eq!(verifier.paragraph_geometry(saved, target), Ok(anchor_geometry));
+                assert_eq!(verifier.body_character_format_at(saved, TextPosition { paragraph: target, byte: 0 }).unwrap().weight, FontWeight::Bold);
+                assert_eq!(verifier.paragraph(undone, following), Ok(following_text));
+                assert!(verifier.tables(undone, following).unwrap().is_empty());
+            }
+            assert_eq!(fs::read(&source).unwrap(), source_bytes);
+            assert_eq!(fs::read(&record_path).unwrap(), table_record);
+
             let doubled = editor.replace_text(ReplaceText {
                 version, range: TextRange { paragraph, bytes: 0..unrelated.len() }, replacement: anchor,
             }).unwrap();
@@ -3948,6 +4021,120 @@ fn native_manual_json_exchange_replays_in_both_formats() {
             assert_eq!(preview.document_version(), before);
             assert!(preview.notice().unwrap().contains("여러 개"));
         }
+
+        window.state.enable_document_tabs(window.hwnd).unwrap();
+        let original_path = scratch.path().join("legacy-source.hwpx");
+        assert!(window.state.create_document_tab(window.hwnd, Some(original_path.clone())));
+        let original_bytes = fs::read(&original_path).unwrap();
+        let (original_version, original_text) = {
+            let mut preview = window.state.preview.borrow_mut();
+            preview.return_from_story(TextPosition { paragraph, byte: 0 });
+            assert!(preview.insert_character('임'));
+            assert!(preview.has_unsaved_changes());
+            window.state.sync_active_tsf(&mut preview);
+            let snapshot = preview.paragraph_snapshot().unwrap();
+            (snapshot.version, snapshot.text.to_owned())
+        };
+        let original_tab = window.state.active_document_tab().unwrap();
+        let tab_count = || window.state.tabs.borrow().as_ref().unwrap().session.entries().len();
+        let count = tab_count();
+        let draft_path = scratch.path().join("legacy-new-document.json");
+        let paragraphs = ["  새 문서 🙂  ", "", "끝 한글"];
+        let operation = serde_json::json!({"kind":"create_document","paragraphs":paragraphs});
+        let record = serde_json::json!({
+            "id":"legacy-new-document-001", "workspaceId":"legacy-office-001", "name":"레거시 새 초안",
+            "createdAt":42, "template":{"version":1,"operations":[operation],"anchors":{}},
+        });
+        let drive_draft = |approval: Option<bool>| {
+            VIEW_BACKUP_REQUEST.set(Some((draft_path.clone(), false)));
+            let mut steps = VecDeque::from([("저장된 반복 치환", 684)]);
+            if let Some(accept) = approval {
+                steps.push_back(("레거시 새 문서 재생 확인", if accept { IDOK.0 } else { IDCANCEL.0 } as usize));
+            }
+            run_macro_steps(&window, steps, None, true);
+            assert!(VIEW_BACKUP_REQUEST.take().is_none());
+        };
+        let still_original = || {
+            assert_eq!(tab_count(), count);
+            assert_eq!(window.state.active_document_tab(), Some(original_tab));
+            let preview = window.state.preview.borrow();
+            assert_eq!(preview.document_version(), original_version);
+            assert_eq!(preview.paragraph_snapshot().unwrap().text, original_text);
+        };
+        let mut extra_anchor = record.clone();
+        extra_anchor["template"]["anchors"] = serde_json::json!({"s0p0": "기준"});
+        fs::write(&draft_path, serde_json::to_vec(&extra_anchor).unwrap()).unwrap();
+        drive_draft(None);
+        still_original();
+        let mut mixed = record.clone();
+        mixed["template"]["operations"].as_array_mut().unwrap().push(serde_json::json!({
+            "kind":"replace_body_text","target":"s0p0","start":0,"count":1,"text":"다",
+        }));
+        fs::write(&draft_path, serde_json::to_vec(&mixed).unwrap()).unwrap();
+        drive_draft(None);
+        still_original();
+
+        let approved_bytes = serde_json::to_vec(&record).unwrap();
+        fs::write(&draft_path, &approved_bytes).unwrap();
+        drive_draft(Some(false));
+        still_original();
+        let (before, after) = MASTER_REVIEW.take().unwrap();
+        assert!(before.contains("legacy-office-001"));
+        assert!(after.contains("제목 없는 새 탭") && after.contains(paragraphs[0]) && after.contains(paragraphs[2]));
+        let mut changed = approved_bytes.clone();
+        changed.push(b' ');
+        REPLACE_EXCHANGE.set(Some((draft_path.clone(), changed.clone())));
+        drive_draft(Some(true));
+        still_original();
+        assert_eq!(fs::read(&draft_path).unwrap(), changed);
+        fs::write(&draft_path, &approved_bytes).unwrap();
+
+        let mut peer = WorkspaceStore::open(&profile).unwrap();
+        let WorkspaceChange::WorkspaceCreated(other) = peer.apply(WorkspaceCommand::CreateWorkspace { name: "다른 초안 업무" }).unwrap()
+            else { panic!("second workspace") };
+        peer.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+        let profile_for_switch = profile.clone();
+        BEFORE_SECTION_RECORD_APPROVAL.set(Some(Box::new(move || {
+            WorkspaceStore::open(&profile_for_switch).unwrap().apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+        })));
+        drive_draft(Some(true));
+        still_original();
+        WorkspaceStore::open(&profile).unwrap().apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+
+        drive_draft(Some(true));
+        let new_tab = window.state.active_document_tab().unwrap();
+        assert_ne!(new_tab, original_tab);
+        assert_eq!(tab_count(), count + 1);
+        {
+            let tabs = window.state.tabs.borrow();
+            let old = tabs.as_ref().unwrap().session.parked_preview(original_tab).unwrap();
+            assert_eq!(old.document_version(), original_version);
+            assert_eq!(old.paragraph_snapshot().unwrap().text, original_text);
+            assert!(old.has_unsaved_changes());
+        }
+        let mut preview = window.state.preview.borrow_mut();
+        assert!(preview.file_path().is_none());
+        assert!(preview.has_unsaved_changes());
+        preview.restore_history(false);
+        assert_eq!(preview.paragraph_snapshot().unwrap().text, "");
+        assert!(preview.file_path().is_none());
+        assert_eq!(window.state.active_document_tab(), Some(new_tab));
+        let undone = preview.document_version();
+        preview.restore_history(false);
+        assert_eq!(preview.document_version(), undone);
+        preview.restore_history(true);
+        for ext in ["hwp", "hwpx"] {
+            let output = scratch.path().join(format!("legacy-draft.{ext}"));
+            preview.save_new_file(output.clone()).unwrap();
+            let mut reopened = jueony_editor_native::open();
+            let saved = reopened.open_file(output).unwrap();
+            for (index, expected) in paragraphs.into_iter().enumerate() {
+                assert_eq!(reopened.paragraph(saved, Paragraph { index, ..paragraph }), Ok(expected));
+            }
+        }
+        assert_eq!(fs::read(&original_path).unwrap(), original_bytes);
+        assert_eq!(fs::read(&draft_path).unwrap(), approved_bytes);
+        assert!(local.load_recording(workspace, "레거시 새 초안").unwrap().is_none());
     });
 }
 

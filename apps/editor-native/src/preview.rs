@@ -4940,6 +4940,13 @@ impl Preview {
                 let new = format!("{before}\r\n\r\n{}", comparison.after);
                 (LegacyBodyApproval::ParagraphFormat(review), old, new)
             }
+            LegacyBodyPlan::Table(rows) => {
+                let review = crate::agent_review::blank_table::LegacyFilledTableReview::prepare(
+                    &self.editor, self.version, paragraph, self.preferred_format(), rows,
+                )?;
+                let after = review.after_text();
+                (LegacyBodyApproval::Table(review), before.into(), after)
+            }
         };
         Ok((approval, paragraph, before, after))
     }
@@ -4967,6 +4974,12 @@ impl Preview {
             }
             LegacyBodyApproval::ParagraphFormat(review) => {
                 let receipt = review.apply_legacy(&mut self.editor, self.version)?;
+                self.cancel_pending_input();
+                self.apply_edit(Ok(receipt));
+            }
+            LegacyBodyApproval::Table(review) => {
+                let format = self.preferred_format();
+                let receipt = review.apply(&mut self.editor, self.version, format)?;
                 self.cancel_pending_input();
                 self.apply_edit(Ok(receipt));
             }
@@ -6773,6 +6786,7 @@ pub(crate) enum LegacyBodyApproval {
     Append(crate::agent_review::body_paragraph_insert::LegacyBodyAppendReview),
     Format(crate::agent_review::body_weight::BodyWeightReview),
     ParagraphFormat(crate::agent_review::body_paragraph_format::BodyParagraphFormatReview),
+    Table(crate::agent_review::blank_table::LegacyFilledTableReview),
 }
 
 fn body_insert_target(at: TextPosition) -> crate::agent_review::body_paragraph_insert::BodyInsertTarget {

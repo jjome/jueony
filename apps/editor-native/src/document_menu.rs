@@ -335,6 +335,7 @@ pub(crate) enum MenuCommand {
     RegisterCommonSnippet = 1883,
     InsertCommonSnippet = 1884,
     ManageCommonSnippets = 1885,
+    CheckLocalModelConnection = 1888,
     CaptureBodyFormat = 1741,
     ApplyBodyFormat = 1742,
 }
@@ -577,6 +578,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ModelGemini, w!("Gemini 요청")),
         (MenuCommand::ModelHyperClova, w!("HyperCLOVA X 요청")),
         (MenuCommand::ModelOpenAiCompatible, w!("OpenAI 호환 로컬 요청…")),
+        (MenuCommand::CheckLocalModelConnection, w!("로컬 모델 연결 확인…")),
         (MenuCommand::ModelReadSeed, w!("본문 문단 주소 로컬 요청…")),
         (MenuCommand::ModelReadParagraph, w!("승인 목록의 본문 한 문단 읽기…")),
         (MenuCommand::ModelReviewReadParagraph, w!("읽은 본문에서 선택 범위 검토…")),
@@ -932,6 +934,7 @@ mod tests {
             (1530, MenuCommand::ExportParagraphStyle),
             (1886, MenuCommand::ExportPortableParagraphPair),
             (1887, MenuCommand::ImportPortableParagraphPair),
+            (1888, MenuCommand::CheckLocalModelConnection),
             (1548, MenuCommand::TablePagination),
             (1549, MenuCommand::AllSectionsPageSetup),
             (1558, MenuCommand::EditBodyMemo),

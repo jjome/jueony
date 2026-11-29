@@ -503,6 +503,17 @@ pub(crate) fn confirm_legacy_body_replay(
     confirm_text_change(owner, "레거시 본문 재생 확인", &before, &after, &MACRO_EDIT_CONTROLS)
 }
 
+pub(crate) fn confirm_legacy_new_document(
+    owner: HWND, origin: (&str, &str, &str), workspace: &str, paragraphs: &[String],
+) -> Result<bool, ModelDialogError> {
+    let (legacy_workspace, record, id) = origin;
+    let before = format!("원래 업무 ID: {}\r\n기록: {} ({})\r\n\r\n새 문서의 빈 본문",
+        display_single_line(legacy_workspace), display_single_line(record), display_single_line(id));
+    let after = format!("현재 업무: {}\r\n제목 없는 새 탭 · 문단 {}개\r\n\r\n{}",
+        display_single_line(workspace), paragraphs.len(), paragraphs.join("\r\n"));
+    confirm_text_change(owner, "레거시 새 문서 재생 확인", &before, &after, &MACRO_EDIT_CONTROLS)
+}
+
 pub(crate) fn confirm_background_macro(
     owner: HWND, review: jueony_editor_native::macro_replay::SectionBackgroundChange,
 ) -> Result<bool, ModelDialogError> {
@@ -709,6 +720,27 @@ pub(crate) fn confirm_read_seed_destination(
     controls[6].text = "전송할 주소와 읽기 한도";
     controls[8].text = "전송 승인";
     run_dialog(owner, &state, "본문 주소 로컬 전송 확인", 246, &controls)
+}
+
+pub(crate) fn confirm_local_connection_check(
+    owner: HWND, selection: &ModelSelection,
+) -> Result<Option<NetworkConsent>, ModelDialogError> {
+    if !matches!(selection.provider(), ProviderId::OpenAiCompatibleLoopback(_)) {
+        return Err(ModelDialogError::TextUnavailable);
+    }
+    let draft = Draft {
+        selection: selection.clone(),
+        prompt: crate::model_job::LOCAL_CONNECTION_CHECK_PROMPT.to_owned(),
+        replacement_key: None,
+    };
+    let state = DialogState::new(Stage::Review { draft: &draft,
+        local_scope: Some("연결 확인용 문장만 전송합니다. 문서와 채팅 기록은 보내지 않습니다.") });
+    let mut controls = REVIEW_CONTROLS;
+    controls[2].text = "로컬 전송 주소";
+    controls[6].text = "전송할 확인 문장";
+    controls[8].text = "연결 확인";
+    let approved = run_dialog(owner, &state, "로컬 모델 연결 전송 확인", 246, &controls)?;
+    Ok(approved.then(|| NetworkConsent::from_user_approval(selection)))
 }
 
 pub(crate) fn confirm_seed_paragraph_destination(

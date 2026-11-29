@@ -24,18 +24,20 @@ struct LegacyMacro {
 struct LegacyTemplate {
     version: u32,
     operations: [LegacyOperation; 1],
-    #[serde(deserialize_with = "only_anchor")]
-    anchors: (String, String),
+    #[serde(deserialize_with = "at_most_one_anchor")]
+    anchors: Option<(String, String)>,
 }
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum LegacyOperation {
+    CreateDocument { paragraphs: Vec<String> },
     ReplaceBodyText { target: String, start: usize, count: usize, text: String },
     DeleteBodyText { target: String, start: usize, count: usize },
     InsertBodyParagraphs { after: String, paragraphs: Vec<String> },
     FormatCharacters { target: String, properties: LegacyCharacterProperties },
     FormatParagraph { target: String, properties: LegacyParagraphGeometry },
+    CreateTable { after: String, #[serde(rename = "resultId")] result_id: String, rows: Vec<Vec<String>> },
 }
 
 #[derive(Deserialize)]
@@ -83,11 +85,12 @@ fn legacy_geometry_value<'de, D: Deserializer<'de>>(deserializer: D, minimum: f6
 }
 
 impl LegacyOperation {
-    fn anchor_key(&self) -> &str {
+    fn anchor_key(&self) -> Option<&str> {
         match self {
             Self::ReplaceBodyText { target, .. } | Self::DeleteBodyText { target, .. }
-            | Self::FormatCharacters { target, .. } | Self::FormatParagraph { target, .. } => target,
-            Self::InsertBodyParagraphs { after, .. } => after,
+            | Self::FormatCharacters { target, .. } | Self::FormatParagraph { target, .. } => Some(target),
+            Self::InsertBodyParagraphs { after, .. } | Self::CreateTable { after, .. } => Some(after),
+            Self::CreateDocument { .. } => None,
         }
     }
 
@@ -95,6 +98,14 @@ impl LegacyOperation {
         use LegacyBodyReplayError::InvalidRecord;
         let is_replace = matches!(&self, Self::ReplaceBodyText { .. });
         let (start, count, replacement) = match self {
+            Self::CreateDocument { paragraphs } => {
+                if !(1..=8).contains(&paragraphs.len()) || !paragraphs.iter().any(|text| !text.trim().is_empty())
+                    || paragraphs.iter().any(|text| text.chars().count() > 120 || !plain_literal(text))
+                {
+                    return Err(InvalidRecord);
+                }
+                return Ok(LegacyBodyChange::NewDocument(paragraphs));
+            }
             Self::ReplaceBodyText { start, count, text, .. } => (start, count, text),
             Self::DeleteBodyText { start, count, .. } => (start, count, String::new()),
             Self::InsertBodyParagraphs { paragraphs, .. } => {
@@ -119,6 +130,16 @@ impl LegacyOperation {
                 }
                 return Ok(LegacyBodyChange::ParagraphGeometry(properties));
             }
+            Self::CreateTable { result_id, rows, .. } => {
+                let mut id = result_id.bytes();
+                if result_id.len() > 40 || !id.next().is_some_and(|byte| byte.is_ascii_alphabetic())
+                    || !id.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+                    || !valid_legacy_table_rows(&rows)
+                {
+                    return Err(InvalidRecord);
+                }
+                return Ok(LegacyBodyChange::Table(rows));
+            }
         };
         if replacement.encode_utf16().count() > 16_000 || !plain_literal(&replacement) {
             return Err(InvalidRecord);
@@ -138,10 +159,12 @@ impl LegacyOperation {
 }
 
 enum LegacyBodyChange {
+    NewDocument(Vec<String>),
     Replace { bytes: Range<usize>, replacement: String },
     Append(Vec<String>),
     Format(CharacterFormat),
     ParagraphGeometry(LegacyParagraphGeometry),
+    Table(Vec<Vec<String>>),
 }
 
 pub enum LegacyBodyPlan<'a> {
@@ -149,6 +172,7 @@ pub enum LegacyBodyPlan<'a> {
     Append(&'a [String]),
     Format(CharacterFormat),
     ParagraphGeometry(LegacyParagraphGeometry),
+    Table(&'a [Vec<String>]),
 }
 
 #[derive(Debug)]
@@ -164,7 +188,7 @@ impl fmt::Display for LegacyBodyReplayError {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
         output.write_str(match self {
             Self::ReadSource => "레거시 기록 JSON 파일을 읽을 수 없습니다.",
-            Self::InvalidRecord => "변수 없는 레거시 v1 본문 치환·삭제·문단 삽입·굵기·기울임·여백·들여쓰기 기록 한 건을 선택하세요.",
+            Self::InvalidRecord => "지원하는 레거시 v1 새 문서·본문 편집·서식·표 기록 한 건을 선택하세요.",
             Self::ChangedSource => "검토한 레거시 기록 파일이 변경되었습니다. 파일을 다시 선택하세요.",
             Self::MissingParagraph => "기록의 기준과 일치하는 편집 가능한 본문 문단을 찾을 수 없습니다.",
             Self::AmbiguousParagraph => "기록의 기준과 일치하는 본문 문단이 여러 개입니다.",
@@ -180,7 +204,7 @@ pub struct LegacyBodyReplay {
     workspace_id: String,
     name: String,
     id: String,
-    anchor: String,
+    anchor: Option<String>,
     change: LegacyBodyChange,
 }
 
@@ -191,15 +215,20 @@ impl LegacyBodyReplay {
         let (identity, bytes) = source_snapshot(&file).ok_or(LegacyBodyReplayError::ReadSource)?;
         use LegacyBodyReplayError::InvalidRecord;
         let LegacyMacro { workspace_id, name, id, created_at, template } = serde_json::from_slice(&bytes).map_err(|_| InvalidRecord)?;
-        let LegacyTemplate { version, operations: [operation], anchors: (key, anchor) } = template;
+        let LegacyTemplate { version, operations: [operation], anchors } = template;
         if version != 1 || created_at > 8_640_000_000_000_000
             || !valid_name(&id) || !valid_name(&workspace_id) || !valid_name(&name)
-            || operation.anchor_key() != key.as_str() || !valid_anchor_key(&key) || anchor.is_empty()
-            || anchor.encode_utf16().count() > 16_000 || anchor.chars().any(char::is_control)
         {
             return Err(InvalidRecord);
         }
-        let change = operation.into_change(&anchor)?;
+        let anchor = match (operation.anchor_key(), anchors) {
+            (Some(expected), Some((key, text))) if expected == key.as_str() && valid_anchor_key(&key)
+                && !text.is_empty() && text.encode_utf16().count() <= 16_000
+                && !text.chars().any(char::is_control) => Some(text),
+            (None, None) => None,
+            _ => return Err(InvalidRecord),
+        };
+        let change = operation.into_change(anchor.as_deref().unwrap_or_default())?;
         Ok(Self { identity, digest: Sha256::digest(bytes).into(), workspace_id, name, id, anchor, change })
     }
 
@@ -207,10 +236,18 @@ impl LegacyBodyReplay {
         (&self.workspace_id, &self.name, &self.id)
     }
 
+    pub fn new_document_paragraphs(&self) -> Option<&[String]> {
+        match &self.change {
+            LegacyBodyChange::NewDocument(paragraphs) => Some(paragraphs),
+            _ => None,
+        }
+    }
+
     pub fn review(&self, editor: &Jueony, version: DocumentVersion) -> Result<(Paragraph, &str, LegacyBodyPlan<'_>), LegacyBodyReplayError> {
+        let anchor = self.anchor.as_deref().ok_or(LegacyBodyReplayError::InvalidRecord)?;
         let mut matches = editor.source_locations(version).map_err(|_| LegacyBodyReplayError::MissingParagraph)?
             .filter_map(|location| match location {
-                DocumentSourceLocation::Body(paragraph) if editor.source_text(version, location) == Ok(self.anchor.as_str()) => Some(paragraph),
+                DocumentSourceLocation::Body(paragraph) if editor.source_text(version, location) == Ok(anchor) => Some(paragraph),
                 _ => None,
             });
         let paragraph = matches.next().ok_or(LegacyBodyReplayError::MissingParagraph)?;
@@ -220,17 +257,19 @@ impl LegacyBodyReplay {
         let plan = match &self.change {
             LegacyBodyChange::Replace { bytes, replacement } => {
                 let range = TextRange { paragraph, bytes: bytes.clone() };
-                let proposal = BodySelectionProposal::preview(editor, version, range, &self.anchor[bytes.clone()], replacement)
+                let proposal = BodySelectionProposal::preview(editor, version, range, &anchor[bytes.clone()], replacement)
                     .map_err(|_| LegacyBodyReplayError::MissingParagraph)?;
-                let mut after = self.anchor.clone();
+                let mut after = anchor.to_owned();
                 after.replace_range(bytes.clone(), replacement);
                 LegacyBodyPlan::Replace { proposal, after }
             }
             LegacyBodyChange::Append(paragraphs) => LegacyBodyPlan::Append(paragraphs),
             LegacyBodyChange::Format(format) => LegacyBodyPlan::Format(*format),
             LegacyBodyChange::ParagraphGeometry(geometry) => LegacyBodyPlan::ParagraphGeometry(*geometry),
+            LegacyBodyChange::Table(rows) => LegacyBodyPlan::Table(rows),
+            LegacyBodyChange::NewDocument(_) => return Err(LegacyBodyReplayError::InvalidRecord),
         };
-        Ok((paragraph, &self.anchor, plan))
+        Ok((paragraph, anchor, plan))
     }
 
     /// Keep the verified record immutable through the document edit.
@@ -269,22 +308,29 @@ fn plain_literal(text: &str) -> bool {
     !text.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}')) && !has_legacy_variable(text)
 }
 
-fn only_anchor<'de, D: Deserializer<'de>>(deserializer: D) -> Result<(String, String), D::Error> {
-    struct SingleAnchor;
-    impl<'de> Visitor<'de> for SingleAnchor {
-        type Value = (String, String);
+fn valid_legacy_table_rows(rows: &[Vec<String>]) -> bool {
+    (1..=4).contains(&rows.len()) && rows.first().is_some_and(|row| (1..=4).contains(&row.len())
+        && rows.iter().all(|cells| cells.len() == row.len() && cells.iter().all(|text| {
+            text.chars().count() <= 120 && !text.contains('\u{fffc}') && plain_literal(text)
+        })))
+}
+
+fn at_most_one_anchor<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<(String, String)>, D::Error> {
+    struct AnchorMap;
+    impl<'de> Visitor<'de> for AnchorMap {
+        type Value = Option<(String, String)>;
 
         fn expecting(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-            output.write_str("exactly one legacy paragraph anchor")
+            output.write_str("at most one legacy paragraph anchor")
         }
 
         fn visit_map<A: MapAccess<'de>>(self, mut anchors: A) -> Result<Self::Value, A::Error> {
-            let anchor = anchors.next_entry()?.ok_or_else(|| de::Error::custom("missing anchor"))?;
+            let anchor = anchors.next_entry()?;
             if anchors.next_key::<de::IgnoredAny>()?.is_some() {
                 return Err(de::Error::custom("extra anchor"));
             }
             Ok(anchor)
         }
     }
-    deserializer.deserialize_map(SingleAnchor)
+    deserializer.deserialize_map(AnchorMap)
 }

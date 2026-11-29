@@ -1153,6 +1153,13 @@ impl Jueony {
         self.host.extract_plain_table_fragment(version, table)
     }
 
+    #[doc(hidden)]
+    pub fn insert_legacy_table_after(
+        &mut self, version: DocumentVersion, at: TextPosition, values: &[Vec<String>], width: PageLength,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.insert_legacy_table_after(version, at, values, width)
+    }
+
     #[cfg(windows)]
     pub fn prepare_plain_table_cut(&self, version: DocumentVersion, table: TableAddress)
         -> Result<crate::PlainTableFragment, DocumentError>

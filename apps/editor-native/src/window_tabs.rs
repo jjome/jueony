@@ -209,6 +209,18 @@ impl WindowState {
         self.publish_document_tab(hwnd, preview)
     }
 
+    pub(super) fn publish_legacy_body_draft(
+        &self, hwnd: HWND, paragraphs: &[String],
+    ) -> Result<bool, Box<dyn std::error::Error>> {
+        if !self.body_draft_input_ready() {
+            return Err("현재 입력을 마친 뒤 레거시 새 문서를 여세요.".into());
+        }
+        let defaults = self.new_document_defaults()?;
+        let preview = Preview::new_body_draft(defaults, &paragraphs.join("\n"))
+            .map_err(|_| "레거시 새 문서의 본문을 준비할 수 없습니다.")?;
+        Ok(self.publish_document_tab(hwnd, preview))
+    }
+
     fn publish_document_tab(&self, hwnd: HWND, mut preview: Preview) -> bool {
         let (document_view, view) = self.open_document_view(hwnd, &mut preview, true, None)
             .map_or((None, self.startup_view.get()), |(binding, view)| (Some(binding), view));

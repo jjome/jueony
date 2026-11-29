@@ -1026,6 +1026,13 @@ impl Host {
         self.editing.extract_plain_table_fragment(self.current_document(version)?, table)
     }
 
+    pub(crate) fn insert_legacy_table_after(
+        &mut self, version: DocumentVersion, at: TextPosition, values: &[Vec<String>], width: crate::PageLength,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_legacy_table_after(document, version, at, values, width)
+    }
+
     #[cfg(windows)]
     pub(crate) fn prepare_plain_table_cut(&self, version: DocumentVersion, table: TableAddress)
         -> Result<crate::PlainTableFragment, DocumentError>

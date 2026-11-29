@@ -375,6 +375,7 @@ fn find_shortcut(key: u16, control: bool, shift: bool) -> Option<FindDialogMode>
 enum ModelCommand {
     Prompt,
     LocalPrompt,
+    LocalConnectionCheck,
     ReadSeed,
     ReadSeedParagraph,
     ReviewReadParagraph,
@@ -1385,6 +1386,7 @@ impl WindowState {
             MenuCommand::ModelGemini => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::GeminiGenerateContent)),
             MenuCommand::ModelHyperClova => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::HyperClovaChatCompletions)),
             MenuCommand::ModelOpenAiCompatible => self.run_model_command(hwnd, ModelCommand::LocalPrompt, None),
+            MenuCommand::CheckLocalModelConnection => self.run_model_command(hwnd, ModelCommand::LocalConnectionCheck, None),
             MenuCommand::ModelReadSeed => self.run_model_command(hwnd, ModelCommand::ReadSeed, None),
             MenuCommand::ModelReadParagraph => self.run_model_command(hwnd, ModelCommand::ReadSeedParagraph, None),
             MenuCommand::ModelReviewReadParagraph => self.run_model_command(hwnd, ModelCommand::ReviewReadParagraph, None),
@@ -1616,6 +1618,7 @@ impl WindowState {
             } else {
                 match command {
                     ModelCommand::LocalPrompt => self.start_local_model_request(hwnd),
+                    ModelCommand::LocalConnectionCheck => self.start_local_connection_check(hwnd),
                     ModelCommand::ReadSeed => self.start_read_seed_request(hwnd),
                     ModelCommand::ReadSeedParagraph => self.start_seed_paragraph_request(hwnd),
                     ModelCommand::ReviewReadParagraph => self.review_read_paragraph_selection(hwnd),
@@ -2236,6 +2239,52 @@ impl WindowState {
         Ok(Some(ModelReferenceData::from_approved(data)))
     }
 
+    fn start_local_connection_check(&self, hwnd: HWND) {
+        let scope = || {
+            let owner = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *const Self;
+            if !std::ptr::eq(self, owner) { return None; }
+            self.formatting_workspace().ok().map(|workspace| {
+                (self.active_document_tab(), self.manual_model_tab_epoch.get(), workspace)
+            })
+        };
+        let Some(initial) = scope() else {
+            return self.set_notice(hwnd, "연결을 확인할 창과 업무 상태를 확인할 수 없습니다.");
+        };
+        let selection = match crate::model_dialog::choose_local_model(hwnd, None) {
+            Ok(Some(selection)) => selection,
+            Ok(None) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        let unchanged = || !self.tsf_is_composing() && scope().as_ref() == Some(&initial);
+        let stale = "연결을 확인하던 창이나 업무가 바뀌어 전송하지 않았습니다.";
+        if !unchanged() {
+            return self.set_notice(hwnd, stale);
+        }
+        let consent = match crate::model_dialog::confirm_local_connection_check(hwnd, &selection) {
+            Ok(Some(consent)) => consent,
+            Ok(None) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        if !unchanged() {
+            return self.set_notice(hwnd, stale);
+        }
+        let mut failure = None;
+        let started = self.model_session.start(None, None, |id| {
+            if unsafe { SetTimer(Some(hwnd), id, 125, None) } == 0 {
+                return Err("로컬 모델 연결 상태 확인을 시작할 수 없습니다.");
+            }
+            ModelJob::spawn_local_connection_check(selection, consent).map_err(|error| {
+                let _ = unsafe { KillTimer(Some(hwnd), id) };
+                failure = Some(error.to_string());
+                "로컬 모델 연결 확인을 시작할 수 없습니다."
+            })
+        });
+        match started {
+            Ok(()) => self.set_notice(hwnd, "로컬 모델 연결을 확인하는 중입니다. Ctrl+Shift+M으로 취소할 수 있습니다."),
+            Err(message) => self.set_notice(hwnd, failure.unwrap_or_else(|| message.to_owned())),
+        }
+    }
+
     fn start_local_model_request(&self, hwnd: HWND) {
         use jueony_editor_native::model_runtime::ChatModelApproval;
 
@@ -2385,7 +2434,7 @@ impl WindowState {
         let citation_rewrite = command == ModelCommand::CitationRewrite;
         let citation_tab = self.active_document_tab();
         let mut edit = match command {
-            ModelCommand::Prompt | ModelCommand::LocalPrompt | ModelCommand::ReadSeed | ModelCommand::ReadSeedParagraph | ModelCommand::ReviewReadParagraph | ModelCommand::EditReadParagraph | ModelCommand::BodyDraft | ModelCommand::WithReference | ModelCommand::Bookmark | ModelCommand::LayoutAudit | ModelCommand::CombinedLayoutAudit
+            ModelCommand::Prompt | ModelCommand::LocalPrompt | ModelCommand::LocalConnectionCheck | ModelCommand::ReadSeed | ModelCommand::ReadSeedParagraph | ModelCommand::ReviewReadParagraph | ModelCommand::EditReadParagraph | ModelCommand::BodyDraft | ModelCommand::WithReference | ModelCommand::Bookmark | ModelCommand::LayoutAudit | ModelCommand::CombinedLayoutAudit
                 | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete | ModelCommand::SimpleCellTextWithExcel
                 | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::FormulaFill | ModelCommand::StoredSum | ModelCommand::MonthFill | ModelCommand::DateIntervalFill | ModelCommand::SectionTabs | ModelCommand::SectionPaper | ModelCommand::SectionMerge | ModelCommand::RemoveEmptySection | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::SectionColumns | ModelCommand::PositionedNestedCaption(_) | ModelCommand::TableRowSplit | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BodyWeight | ModelCommand::BodyParagraphFormat | ModelCommand::BasicListCreate { .. } | ModelCommand::ChangeStoredList | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterCreation(_) | ModelCommand::HeaderFooterDeletion(_) | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::AssignTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::RowHeight | ModelCommand::CellPadding | ModelCommand::CellBold | ModelCommand::CellAlignment | ModelCommand::InsertSimpleRow | ModelCommand::InsertRepeatedBodyRow | ModelCommand::InsertVerticalMergeRow | ModelCommand::InsertFirstRepeatedTitleRow | ModelCommand::InsertLastRepeatedTitleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteRepeatedBodyRow | ModelCommand::DeleteVerticalMergeRow | ModelCommand::DeleteEmptyFirstTitleRow | ModelCommand::DeleteEmptyLastTitleRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } | ModelCommand::BoundedSubdivision => None,
             ModelCommand::Rewrite | ModelCommand::CitationRewrite | ModelCommand::BodyCandidates | ModelCommand::ReadSuggestion { .. } => {
@@ -6907,12 +6956,28 @@ impl WindowState {
                     use jueony_editor_native::macro_store::legacy_body_exchange::LegacyBodyReplay;
                     let Some(source) = file_dialog::legacy_body_exchange_path(hwnd).map_err(|error| error.to_string())?
                         else { return Ok(None) };
-                    let can_replay = || self.active_document_allows_cell_edit() && !self.tsf_is_composing()
+                    let same_document = || !self.tsf_is_composing()
                         && library_document == (self.active_document_tab(), self.preview.borrow().document_version());
+                    let replay = LegacyBodyReplay::read(&source)?;
+                    if let Some(paragraphs) = replay.new_document_paragraphs() {
+                        if !same_document() || library_document.0.is_none() {
+                            return Err("검토할 현재 문서 탭을 다시 선택하세요.".into());
+                        }
+                        if !crate::model_dialog::confirm_legacy_new_document(hwnd, replay.origin(), &workspace_name, paragraphs)? {
+                            return Ok(None);
+                        }
+                        current_macro_workspace(&mut workspaces, workspace, revision)?;
+                        if !same_document() {
+                            return Err("검토하는 동안 현재 탭이 변경되었습니다. 다시 실행하세요.".into());
+                        }
+                        let _source = replay.hold_source(&source)?;
+                        let published = self.publish_legacy_body_draft(hwnd, paragraphs)?;
+                        return Ok(published.then_some("레거시 기록으로 제목 없는 새 문서를 열었습니다."));
+                    }
+                    let can_replay = || same_document() && self.active_document_allows_cell_edit();
                     if !can_replay() {
                         return Err("편집 가능한 대상 문서를 다시 선택하세요.".into());
                     }
-                    let replay = LegacyBodyReplay::read(&source)?;
                     let (proposal, paragraph, before, after, document) = {
                         let preview = self.preview.borrow();
                         let (proposal, paragraph, before, after) = preview.review_legacy_body_replay(&replay)?;

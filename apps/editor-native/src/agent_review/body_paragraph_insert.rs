@@ -153,7 +153,7 @@ impl ApprovedBodyParagraphInsert {
 }
 
 #[derive(PartialEq, Eq)]
-struct LegacyPlainParagraph {
+pub(crate) struct LegacyPlainParagraph {
     text: String,
     style: LegacyParagraphStyle,
 }
@@ -173,7 +173,9 @@ struct LegacyParagraphStyle {
 }
 
 impl LegacyPlainParagraph {
-    fn read(editor: &Jueony, version: DocumentVersion, paragraph: Paragraph) -> Result<Option<Self>, AgentEditError> {
+    pub(crate) fn text(&self) -> &str { &self.text }
+
+    pub(crate) fn read(editor: &Jueony, version: DocumentVersion, paragraph: Paragraph) -> Result<Option<Self>, AgentEditError> {
         let text = match editor.paragraph(version, paragraph) {
             Ok(text) => text,
             Err(DocumentError::InvalidRange) => return Ok(None),

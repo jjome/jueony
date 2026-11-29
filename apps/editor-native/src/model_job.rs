@@ -13,6 +13,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+pub(crate) const LOCAL_CONNECTION_CHECK_PROMPT: &str = "Jueony 로컬 모델 연결 확인입니다. 확인이라고만 답하세요.";
 
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 type LocalOfflineReply = Box<dyn FnOnce(Vec<u8>) -> Vec<u8> + Send>;
@@ -831,6 +832,15 @@ impl ModelJob {
         Self::spawn_local_read_only(current, approval, payload, None, true)
     }
 
+    pub(crate) fn spawn_local_connection_check(
+        selection: ModelSelection, consent: NetworkConsent,
+    ) -> io::Result<Self> {
+        if !matches!(selection.provider(), ProviderId::OpenAiCompatibleLoopback(_)) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, ModelFailure::InvalidModel));
+        }
+        Self::spawn_approved_local_text(selection, consent, LOCAL_CONNECTION_CHECK_PROMPT.to_owned(), None, false)
+    }
+
     fn spawn_local_read_only(
         current: &ChatModelSettings, approval: ChatModelApproval, prompt: String,
         references: Option<ModelReferenceData>, includes_selected_body: bool,
@@ -841,12 +851,18 @@ impl ModelJob {
         }
         let consent = approval.into_network_consent(current)
             .map_err(|error| io::Error::new(io::ErrorKind::PermissionDenied, error))?;
-        let request = GenerationRequest { selection, prompt: &prompt, consent: Some(&consent) };
+        Self::spawn_approved_local_text(selection.clone(), consent, prompt, references, includes_selected_body)
+    }
+
+    fn spawn_approved_local_text(
+        selection: ModelSelection, consent: NetworkConsent, prompt: String,
+        references: Option<ModelReferenceData>, includes_selected_body: bool,
+    ) -> io::Result<Self> {
+        let request = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
         let policy_path = std::env::var_os(POLICY_PATH_VARIABLE);
         check_configured_request(
             policy_path.as_deref().map(std::path::Path::new), &request, includes_selected_body, references.is_some(),
         ).map_err(|error| io::Error::new(io::ErrorKind::PermissionDenied, error.to_string()))?;
-        let selection = selection.clone();
         #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
         let offline_reply = LOCAL_OFFLINE_REPLY.take();
         #[cfg(all(test, feature = "native-isolated-desktop-tests"))]

@@ -3,6 +3,7 @@ use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextW, SetDlgItemTextW};
 
 thread_local! {
     static DRIVER: Cell<Option<(u16, u8, bool, bool, Instant)>> = const { Cell::new(None) };
+    static BEFORE_CONNECTION_APPROVAL: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     static SAVE: Cell<Option<(&'static str, bool, Instant)>> = const { Cell::new(None) };
     static SEED_DIALOG: Cell<Option<(u16, u8, u8, Instant)>> = const { Cell::new(None) };
     static BEFORE_SEED_SEND: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
@@ -1224,6 +1225,21 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
             IDOK
         }
         (1, "로컬 AI 참고 자료") => if reference { IDYES } else { IDNO },
+        (1, "로컬 모델 연결 전송 확인") => {
+            let read = |id| {
+                let mut buffer = [0u16; 192];
+                let len = unsafe { GetDlgItemTextW(popup, id, &mut buffer) } as usize;
+                String::from_utf16_lossy(&buffer[..len])
+            };
+            if read(107) != format!("http://127.0.0.1:{port}/v1/chat/completions")
+                || read(105) != "synthetic-local"
+                || read(106) != crate::model_job::LOCAL_CONNECTION_CHECK_PROMPT
+            {
+                return;
+            }
+            if let Some(change) = BEFORE_CONNECTION_APPROVAL.take() { change(); }
+            if approve { IDOK } else { IDCANCEL }
+        }
         (2, "OpenAI 호환 (로컬) 요청") => {
             unsafe { let _ = SetDlgItemTextW(popup, 102, w!("합성 질문")); }
             IDOK
@@ -1244,6 +1260,15 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
 
 fn invoke(owner: HWND, port: u16, approve: bool) {
     invoke_with_reference(owner, port, approve, false);
+}
+
+fn invoke_connection_check(owner: HWND, port: u16, approve: bool) {
+    DRIVER.set(Some((port, 0, approve, false, Instant::now() + Duration::from_secs(20))));
+    let timer = unsafe { SetTimer(Some(owner), 137, 20, Some(drive)) };
+    assert_ne!(timer, 0);
+    menu(owner, MenuCommand::CheckLocalModelConnection);
+    unsafe { let _ = KillTimer(Some(owner), timer); }
+    assert_eq!(DRIVER.take().unwrap().1, 2, "only model selection and fixed-sample approval are shown");
 }
 
 fn invoke_with_reference(owner: HWND, port: u16, approve: bool, reference: bool) {
@@ -1302,6 +1327,56 @@ fn native_local_model_menu_sends_only_after_review_and_leaves_document_intact() 
         store.refresh().unwrap();
         let settings = store.state().thread(workspace, thread).unwrap().model_settings().unwrap();
         assert_eq!(settings.selection(), &selection);
+
+        const PORT: u16 = 3210;
+        const REPLY: &str = "연결 확인 합성 응답";
+        let (sent, probe) = mpsc::channel();
+        crate::model_job::LOCAL_OFFLINE_ONLY.set(true);
+        crate::model_job::LOCAL_OFFLINE_REPLY.set(Some(Box::new(move |body| {
+            sent.send(body).unwrap();
+            serde_json::json!({"choices": [{"finish_reason": "stop",
+                "message": {"role": "assistant", "content": REPLY}}]}).to_string().into_bytes()
+        })));
+        invoke_connection_check(owner, PORT, false);
+        assert!(!state.model_session.has_request());
+        assert!(matches!(probe.try_recv(), Err(mpsc::TryRecvError::Empty)));
+
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let directory = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+        let mut probe_store = WorkspaceStore::open(&directory).unwrap();
+        probe_store.apply(WorkspaceCommand::CreateWorkspace { name: "연결 상태 검사" }).unwrap();
+        let probe_workspace = probe_store.state().active_workspace().unwrap();
+        state.load_view_profile(profile);
+        BEFORE_CONNECTION_APPROVAL.set(Some(Box::new(move || {
+            WorkspaceStore::open(&directory).unwrap().apply(WorkspaceCommand::RenameWorkspace {
+                workspace: probe_workspace, name: "확인 중 바뀐 업무".into(),
+            }).unwrap();
+        })));
+        invoke_connection_check(owner, PORT, true);
+        assert!(!state.model_session.has_request());
+        assert!(matches!(probe.try_recv(), Err(mpsc::TryRecvError::Empty)));
+        assert_eq!(state.preview.borrow().notice(), Some("연결을 확인하던 창이나 업무가 바뀌어 전송하지 않았습니다."));
+
+        state.view_profile.take();
+        assert!(state.preview.borrow_mut().insert_character('한'));
+        state.sync_active_tsf(&mut state.preview.borrow_mut());
+        let untouched = state.preview.borrow().document_version();
+        invoke_connection_check(owner, PORT, true);
+        complete_seed_text_response(state, owner, REPLY);
+        let request: serde_json::Value = serde_json::from_slice(&probe.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
+        assert_eq!(request, serde_json::json!({
+            "model": "synthetic-local", "stream": false, "max_tokens": 2048,
+            "messages": [{"role": "user", "content": crate::model_job::LOCAL_CONNECTION_CHECK_PROMPT}],
+        }));
+        assert!(crate::model_job::LOCAL_OFFLINE_REPLY.take().is_none());
+        crate::model_job::LOCAL_OFFLINE_ONLY.set(false);
+        assert!(state.preview.borrow().is_current_version(untouched));
+        assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "한");
+        assert!(!state.model_session.has_request());
+        store.refresh().unwrap();
+        let thread = store.state().thread(workspace, thread).unwrap();
+        assert!(thread.messages().is_empty());
+        assert_eq!(thread.model_settings().unwrap().selection(), &selection);
         FIXTURE.take();
     });
 }

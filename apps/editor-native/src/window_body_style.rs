@@ -236,6 +236,65 @@ impl WindowState {
         if let Err(message) = result { self.set_notice(hwnd, message); }
     }
 
+    pub(super) fn import_gallery_paragraph(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) { return; }
+        let eligible = {
+            let preview = self.preview.borrow();
+            preview.file_path().is_some() && !preview.has_unsaved_changes() && preview.gallery_paragraph_style().is_ok()
+        };
+        if !eligible {
+            return self.set_notice(hwnd, "파일을 저장한 뒤 일반 본문 문단에서 기관 스타일을 가져오세요.");
+        }
+        let Some(mut store) = self.user_style_workspace() else {
+            return self.set_notice(hwnd, "기관 스타일을 가져올 활성 업무를 확인하세요.");
+        };
+        let Some(workspace) = store.state().active_workspace() else {
+            return self.set_notice(hwnd, "기관 스타일을 가져올 활성 업무를 확인하세요.");
+        };
+        let Some(target) = self.capture_formatting_target(hwnd) else { return };
+        self.file_prompt.set(true);
+        let approval = (|| {
+            let Some(path) = crate::file_dialog::open_style_gallery(hwnd)
+                .map_err(|_| "기관 스타일 JSON 선택 창을 열 수 없습니다.")? else { return Ok(None) };
+            let current = || !self.tsf_is_composing() && self.formatting_target_matches(&self.preview.borrow(), &target);
+            if !current() { return Err("파일 선택 중 문서 또는 활성 업무가 변경되었습니다."); }
+            let review = store.preview_style_gallery(workspace.get(), &path)
+                .map_err(|_| "기관 스타일 JSON 또는 업무 범위를 확인할 수 없습니다.")?;
+            let [entry] = review.entries.as_slice() else { return Err("문단 스타일이 하나인 기관 프로필을 선택하세요.") };
+            let [style] = entry.styles.as_slice() else { return Err("문단 스타일이 하나인 기관 프로필을 선택하세요.") };
+            if style.style_type != 0 || style.next_package_index != 0 {
+                return Err("다음 스타일이 자신인 문단 스타일만 가져올 수 있습니다.");
+            }
+            let comparison = format!(
+                "기관: {} · 프로필: {} · 항목: {}
+새 문단 스타일: {}
+정의 SHA-256: {}",
+                review.organization, review.profile_name, entry.label, style.name, style.definition_sha256,
+            );
+            if !current() { return Err("파일 선택 중 문서 또는 활성 업무가 변경되었습니다."); }
+            if !crate::model_dialog::confirm_gallery_paragraph_import(
+                hwnd, "본문과 저장된 스타일·번호 지정은 유지합니다.", &comparison,
+            ).map_err(|_| "기관 문단 스타일 확인 창을 열 수 없습니다.")? {
+                return Ok(None);
+            }
+            Ok(Some((path, review)))
+        })();
+        self.file_prompt.set(false);
+        match approval {
+            Ok(Some((path, review))) => self.run_formatting_edit(hwnd, target, |preview| {
+                let notice = match preview.import_gallery_paragraph(&mut store, &review, &path) {
+                    Ok(()) => "검토한 기관 문단 스타일을 추가했습니다.",
+                    Err(jueony_editor_native::DocumentError::StaleVersion) =>
+                        "기관 프로필 또는 활성 업무가 변경되었습니다. 다시 선택하세요.",
+                    Err(error) => style_import_error_notice(error),
+                };
+                preview.show_notice(notice);
+            }),
+            Ok(None) => {}
+            Err(message) => self.set_notice(hwnd, message),
+        }
+    }
+
     pub(super) fn configure_user_style_shortcut(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;

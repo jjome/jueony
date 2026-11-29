@@ -310,9 +310,10 @@ fn unique_shape<'de, D: serde::Deserializer<'de>>(value: D) -> std::result::Resu
 
 impl WorkspaceStore {
     /// Publishes the reviewed v1 bytes while the source and workspace are pinned.
-    pub fn export_reviewed_style_gallery(
-        &mut self, review: &StyleGalleryPreview, source: &Path, destination: &Path,
-    ) -> Result<()> {
+    fn with_reviewed_gallery_source<R>(
+        &mut self, review: &StyleGalleryPreview, source: &Path,
+        use_source: impl FnOnce(&Self, &[u8], StyleGalleryPreview) -> Result<R>,
+    ) -> Result<R> {
         let workspace_directory = CheckedDirectory::open_local_for_preview(self.directory())
             .map_err(|_| Source(WorkspaceStoreError::InvalidDirectory))?;
         let workspace_identity = workspace_directory.identity()
@@ -334,34 +335,63 @@ impl WorkspaceStore {
             return Err(SourceChanged);
         }
         let parsed = parse(&bytes, review.workspace_id, review.workspace_revision, workspace_identity, source_identity)?;
-        for shortcut in &parsed.declared_shortcuts {
-            let mut styles = parsed.entries.iter().flat_map(|entry| &entry.styles)
-                .filter(|style| shortcut.matches_name(&style.name));
-            if !styles.next().is_some_and(|style| style.style_type == 0) || styles.next().is_some() {
-                return Err(InvalidExportKeymap);
+        use_source(self, &bytes, parsed)
+    }
+
+    pub(crate) fn with_reviewed_gallery_paragraph<R>(
+        &mut self, review: &StyleGalleryPreview, source: &Path,
+        import: impl FnOnce(&rhwp_wrap::PortableStylePackage) -> R,
+    ) -> Result<R> {
+        self.with_reviewed_gallery_source(review, source, |_, bytes, _| {
+            let profile: Profile = serde_json::from_slice(bytes).map_err(|_| InvalidDefinition)?;
+            let [entry] = profile.gallery.as_slice() else { return Err(UnsupportedDefinition) };
+            if !matches!(entry.package.styles.as_slice(), [style] if style.style_type == 0 && style.next == 0) {
+                return Err(UnsupportedDefinition);
             }
-        }
-        if !destination.is_absolute()
-            || !destination.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
-        {
-            return Err(Source(WorkspaceStoreError::InvalidEntry));
-        }
-        let filename = destination.file_name().filter(|name| !name.as_encoded_bytes().contains(&b':'))
-            .ok_or(Source(WorkspaceStoreError::InvalidEntry))?;
-        let parent = destination.parent().ok_or(Source(WorkspaceStoreError::InvalidEntry))?;
-        let destination_directory = CheckedDirectory::open_local_for_preview(parent)
-            .map_err(|_| Source(WorkspaceStoreError::InvalidEntry))?;
-        let target = destination_directory.canonical_path()
-            .map_err(|_| Source(WorkspaceStoreError::InvalidEntry))?.join(filename);
-        let roots = self.state().workspaces().iter()
-            .filter_map(|workspace| Some((workspace.id(), workspace.work_root()?)));
-        if let Some((owner, root, relative)) = save_owner(&target, roots).map_err(Export)? {
-            let policy = WorkspaceMutations::for_workspace(root, self.directory(), owner).map_err(Export)?;
-            let prepared = policy.prepare_copy(relative).map_err(Export)?;
-            policy.publish_copy(prepared, &bytes).map_err(Export)
-        } else {
-            crate::native_storage::write_new_output(&target, &bytes).map_err(Export)
-        }
+            styles(&entry.package, true)?;
+            let style = profile.gallery.into_iter().next().and_then(|entry| entry.package.styles.into_iter().next())
+                .ok_or(InvalidDefinition)?;
+            let package = rhwp_wrap::PortableStylePackage::Paragraphs(vec![rhwp_wrap::PortableParagraphStyleEntry {
+                next_package_index: 0,
+                definition: portable_paragraph_definition(style),
+            }]);
+            Ok(import(&package))
+        })
+    }
+
+    pub fn export_reviewed_style_gallery(
+        &mut self, review: &StyleGalleryPreview, source: &Path, destination: &Path,
+    ) -> Result<()> {
+        self.with_reviewed_gallery_source(review, source, |store, bytes, parsed| {
+            for shortcut in &parsed.declared_shortcuts {
+                let mut styles = parsed.entries.iter().flat_map(|entry| &entry.styles)
+                    .filter(|style| shortcut.matches_name(&style.name));
+                if !styles.next().is_some_and(|style| style.style_type == 0) || styles.next().is_some() {
+                    return Err(InvalidExportKeymap);
+                }
+            }
+            if !destination.is_absolute()
+                || !destination.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+            {
+                return Err(Source(WorkspaceStoreError::InvalidEntry));
+            }
+            let filename = destination.file_name().filter(|name| !name.as_encoded_bytes().contains(&b':'))
+                .ok_or(Source(WorkspaceStoreError::InvalidEntry))?;
+            let parent = destination.parent().ok_or(Source(WorkspaceStoreError::InvalidEntry))?;
+            let destination_directory = CheckedDirectory::open_local_for_preview(parent)
+                .map_err(|_| Source(WorkspaceStoreError::InvalidEntry))?;
+            let target = destination_directory.canonical_path()
+                .map_err(|_| Source(WorkspaceStoreError::InvalidEntry))?.join(filename);
+            let roots = store.state().workspaces().iter()
+                .filter_map(|workspace| Some((workspace.id(), workspace.work_root()?)));
+            if let Some((owner, root, relative)) = save_owner(&target, roots).map_err(Export)? {
+                let policy = WorkspaceMutations::for_workspace(root, store.directory(), owner).map_err(Export)?;
+                let prepared = policy.prepare_copy(relative).map_err(Export)?;
+                policy.publish_copy(prepared, bytes).map_err(Export)
+            } else {
+                crate::native_storage::write_new_output(&target, bytes).map_err(Export)
+            }
+        })
     }
 
     pub fn preview_style_gallery_in(directory: &Path, expected_workspace: u64, source: &Path) -> Result<StyleGalleryPreview> {

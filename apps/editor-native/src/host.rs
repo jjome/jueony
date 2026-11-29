@@ -284,6 +284,27 @@ impl Host {
         self.current_document(version)?;
         let (_source_hold, styles) = crate::workspaces::hold_portable_styles(source, scope)
             .map_err(|_| DocumentError::Unsupported)?;
+        self.import_resolved_portable_styles(version, &styles)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn import_reviewed_gallery_paragraph(
+        &mut self, version: DocumentVersion, store: &mut crate::workspaces::WorkspaceStore,
+        review: &crate::workspaces::StyleGalleryPreview, source: &std::path::Path,
+    ) -> Result<(DocumentVersion, Vec<u8>), DocumentError> {
+        use crate::workspaces::StyleGalleryPreviewError;
+        self.current_document(version)?;
+        store.with_reviewed_gallery_paragraph(review, source, |styles| self.import_resolved_portable_styles(version, styles))
+            .map_err(|error| match error {
+                StyleGalleryPreviewError::WorkspaceChanged | StyleGalleryPreviewError::SourceChanged => DocumentError::StaleVersion,
+                _ => DocumentError::Unsupported,
+            })?
+    }
+
+    #[cfg(windows)]
+    fn import_resolved_portable_styles(
+        &mut self, version: DocumentVersion, styles: &rhwp_wrap::PortableStylePackage,
+    ) -> Result<(DocumentVersion, Vec<u8>), DocumentError> {
         let _target_hold = self.files.get(&version.document)
             .map(FileBinding::hold_verified_source).transpose().map_err(|error| match error {
                 FileError::ExternalChange | FileError::NotFound => DocumentError::StaleVersion,
@@ -291,7 +312,7 @@ impl Host {
                 _ => DocumentError::EngineFailure,
             })?;
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
-        self.editing.import_portable_styles(doc, version, &styles)
+        self.editing.import_portable_styles(doc, version, styles)
     }
 
     pub(crate) fn import_paragraph_style(

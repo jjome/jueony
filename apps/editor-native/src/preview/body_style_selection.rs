@@ -117,6 +117,19 @@ impl Preview {
         self.editor.stored_paragraph_style_basics(self.version, self.caret.paragraph)
     }
 
+    pub(crate) fn import_gallery_paragraph(
+        &mut self, store: &mut WorkspaceStore, review: &jueony_editor_native::workspaces::StyleGalleryPreview,
+        source: &std::path::Path,
+    ) -> Result<(), DocumentError> {
+        self.gallery_paragraph_style()?;
+        if self.file_path().is_none() || self.has_unsaved_changes() {
+            return Err(DocumentError::Unsupported);
+        }
+        let (version, _) = self.editor.import_reviewed_gallery_paragraph(self.version, store, review, source)?;
+        self.refresh_formatted_body(version);
+        Ok(())
+    }
+
     pub(crate) fn gallery_next_is_self(&self, style: &jueony_editor_native::ParagraphStyleBasics) -> Option<bool> {
         self.editor.next_paragraph_style(self.version, style.id).ok()?.map(|id| id == style.id)
     }

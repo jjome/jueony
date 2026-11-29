@@ -1370,6 +1370,7 @@ impl WindowState {
             MenuCommand::ParagraphStyleAlignment => self.change_style_definition_alignment(hwnd),
             MenuCommand::UserStyleShortcuts => self.configure_user_style_shortcut(hwnd),
             MenuCommand::PreviewStyleGallery => self.preview_style_gallery(hwnd),
+            MenuCommand::ImportStyleGallery => self.import_gallery_paragraph(hwnd),
             MenuCommand::CharacterStyle => self.choose_character_style(hwnd),
             MenuCommand::ParagraphStyleCreate => self.create_body_style(hwnd),
             MenuCommand::ParagraphStyleImport => self.import_body_style(hwnd),

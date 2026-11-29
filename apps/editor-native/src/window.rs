@@ -2288,7 +2288,25 @@ impl WindowState {
         let verify_disk = |store: &mut WorkspaceStore, disk: &crate::reference_approval::OpenPairDisk| {
             self.verify_open_pair_disk(store, disk)
         };
+        let open_original = |snapshot| {
+            if tab.is_none() || self.active_document_tab() != tab || !self.preview.borrow().is_current_version(version) {
+                return Err("참고 자료 선택 중 탭 또는 문서가 바뀌었습니다.".to_owned());
+            }
+            let (preview, point) = Preview::new_linked_body_original(snapshot)
+                .map_err(|_| "원본 문서의 선택 위치를 확인할 수 없습니다.".to_owned())?;
+            if !self.publish_document_tab(hwnd, preview) {
+                return Err("원본 문서의 읽기 전용 탭을 열 수 없습니다.".to_owned());
+            }
+            if let Some((width, height)) = self.document_viewport(hwnd) {
+                let mut view = self.view.get();
+                view.reveal_page_point(point.0, point.1, width, height, self.preview.borrow().sheet());
+                self.view.set(view);
+                self.refresh_file_view(hwnd);
+            }
+            Ok(())
+        };
         let access = crate::reference_selection_dialog::OpenTabAccess {
+            open_original: &open_original,
             capture: &capture,
             verify_set: dirty.then_some(&verify),
             capture_pair: &capture_pair,

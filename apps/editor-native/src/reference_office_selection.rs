@@ -364,7 +364,7 @@ pub(super) fn select_registered_excel(
         OriginalBinding::Excel(binding) => binding.open(&mut store.borrow_mut()).map(str::to_owned),
         _ => Err(WrongFormat.to_string()),
     };
-    let original = OriginalActions { bind: &bind, open: &reopen };
+    let original = OriginalActions { bind: &bind, open: &reopen, pending_tab: None };
     match search_citation(owner, 1, false, false, Some(&find), &preview, Some(original), None)? {
         Some(SearchCitation::Office(OfficeHit { source: 0, hit: Hit::Excel(citation) })) =>
             Ok(Some(SelectedReference::Excel { reference, citation })),
@@ -398,7 +398,7 @@ pub(super) fn select(
         _ => Err(WrongFormat.to_string()),
     };
     let original = sources.borrow().documents.iter().any(|(_, doc)| matches!(doc, Document::Excel(_)))
-        .then_some(OriginalActions { bind: &bind, open: &open });
+        .then_some(OriginalActions { bind: &bind, open: &open, pending_tab: None });
     match search_citation(owner, count, false, false, Some(&find), &preview, original, None)? {
         Some(SearchCitation::Office(hit)) => sources.into_inner().selected(hit).map(Some).map_err(Temporary),
         Some(_) => Err(WrongFormat),

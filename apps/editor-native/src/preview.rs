@@ -513,6 +513,26 @@ impl Preview {
         self.editor.document_content_read_only(self.version).unwrap_or(true)
     }
 
+    pub(crate) fn new_linked_body_original(
+        snapshot: jueony_editor_native::workspaces::OpenedLinkedOriginal,
+    ) -> Result<(Self, (f32, f32)), DocumentError> {
+        let jueony_editor_native::DocumentSourceLocation::Body(paragraph) = snapshot.location else {
+            return Err(DocumentError::Unsupported);
+        };
+        let mut preview = Self::new_with_defaults(Default::default())?;
+        let version = preview.editor.open_read_only_document(&snapshot.bytes)?;
+        preview.editor.source_text(version, snapshot.location)?;
+        let position = TextPosition { paragraph, byte: 0 };
+        let caret = preview.editor.caret_rect(version, position)?;
+        preview.activate_document(version)?;
+        preview.set_body_selection(position, position, true).ok_or(DocumentError::InvalidPageRange)?;
+        if preview.page().map(|page| page.index) != Some(caret.page_index) {
+            return Err(DocumentError::InvalidPageRange);
+        }
+        preview.saved_version = Some(version);
+        Ok((preview, (caret.x as f32, caret.y as f32)))
+    }
+
     pub(crate) fn new_reviewed_document_copy(bytes: &[u8], format: DocumentFormat) -> Result<Self, DocumentError> {
         let mut preview = Self::new_with_defaults(Default::default())?;
         let version = preview.editor.open_document(bytes)?;

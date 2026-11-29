@@ -243,13 +243,14 @@ impl WindowState {
         Ok(self.publish_document_tab(hwnd, preview))
     }
 
-    fn publish_document_tab(&self, hwnd: HWND, mut preview: Preview) -> bool {
+    pub(super) fn publish_document_tab(&self, hwnd: HWND, mut preview: Preview) -> bool {
         let (document_view, view) = self.open_document_view(hwnd, &mut preview, true, None)
             .map_or((None, self.startup_view.get()), |(binding, view)| (Some(binding), view));
         let result = (|| {
             let mut session = self.tabs.borrow_mut();
             let WindowTabs { strip, session } = session.as_mut().ok_or(DocumentTabsError::Unavailable)?;
-            let recovery = self.recovery.borrow().as_ref().map(AutoRecovery::for_another_document);
+            let recovery = if preview.content_read_only() { None }
+                else { self.recovery.borrow().as_ref().map(AutoRecovery::for_another_document) };
             session.open(
                 TabDocument { preview, view, recovery, document_view },
                 |entries, id| strip.replace(entries, Some(id)),

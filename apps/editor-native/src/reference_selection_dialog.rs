@@ -63,6 +63,7 @@ const SEARCH: u16 = 108;
 const SEARCH_QUESTION: u16 = 115;
 const REFRESH: u16 = 116;
 const OPEN_ORIGINAL: u16 = 117;
+const OPEN_ORIGINAL_TAB: u16 = 120;
 const EXCERPT_LABEL: u16 = 118;
 const MATCHES: u16 = 109;
 const EXCERPT: u16 = 110;
@@ -136,6 +137,7 @@ type OpenSetVerify<'a> = dyn Fn(
 ) -> std::io::Result<()> + 'a;
 
 pub(crate) struct OpenTabAccess<'a> {
+    pub(crate) open_original: &'a dyn Fn(jueony_editor_native::workspaces::OpenedLinkedOriginal) -> Result<(), String>,
     pub(crate) capture: &'a OpenTabCapture<'a>,
     pub(crate) verify_set: Option<&'a OpenSetVerify<'a>>,
     pub(crate) capture_pair: &'a OpenPairCapture<'a>,
@@ -359,7 +361,11 @@ pub(crate) fn select_workspace_citation_with_open_tab(
         OriginalBinding::Excel(binding) => binding.open(&mut store.borrow_mut()).map(str::to_owned),
         OriginalBinding::LinkedFile(_) => Err(WrongFormat.to_string()),
     };
-    let original = OriginalActions { bind: &bind_original, open: &open_original };
+    let pending_tab = RefCell::new(None);
+    let original = OriginalActions {
+        bind: &bind_original, open: &open_original,
+        pending_tab: access.map(|_| &pending_tab),
+    };
     let mut background = BackgroundSearch::new(&start, &finish);
     if excel.len() <= 1 && count <= MAX_AUTO_SOURCES {
         let mut auto = AutoRefresh::new(&probe, &verify_scope);
@@ -371,7 +377,14 @@ pub(crate) fn select_workspace_citation_with_open_tab(
         Some(SearchCitation::Native(citation)) => citation,
         Some(SearchCitation::Office(hit)) => return office.into_inner().ok_or(WrongFormat)?.selected(hit)
             .map(Some).map_err(ReferenceSelectionDialogError::Temporary),
-        None => return Ok(None),
+        None => {
+            if let (Some(access), Some(binding)) = (access, pending_tab.into_inner()) {
+                let fail = |message: String| Windows(Error::new(E_FAIL, message));
+                let snapshot = binding.open(&mut store.borrow_mut()).map_err(|error| fail(error.to_string()))?;
+                (access.open_original)(snapshot).map_err(fail)?;
+            }
+            return Ok(None);
+        }
     };
     let selected = sources.into_inner().ok_or_else(|| Windows(display_error()))?.into_selection(citation)
         .map_err(|error| Windows(Error::new(E_FAIL, error)))?;
@@ -638,14 +651,17 @@ fn search_citation(
     original: Option<OriginalActions<'_>>, background: Option<BackgroundSearch<'_>>,
 ) -> Result<Option<SearchCitation>, ReferenceSelectionDialogError> {
     let can_open_original = original.is_some();
+    let can_open_tab = original.as_ref().is_some_and(|actions| actions.pending_tab.is_some());
     let search = DialogState::new(Stage::Search(Search {
         count, questions, refresh, last_mode: Cell::new(None), find, preview, results: RefCell::new(None), selected: RefCell::new(None),
         insufficient: Cell::new(false), original, background, bound_original: RefCell::new(None),
     }));
     let controls: Vec<_> = SEARCH_CONTROLS.into_iter()
         .filter(|control| (questions || control.0 != SEARCH_QUESTION) && (refresh || control.0 != REFRESH)
-            && (can_open_original || control.0 != OPEN_ORIGINAL)).collect();
-    if !run_dialog(owner, &search, "참고 자료 인용문 선택", 296, &controls)? {
+            && (can_open_original || control.0 != OPEN_ORIGINAL)
+            && (can_open_tab || control.0 != OPEN_ORIGINAL_TAB)).collect();
+    let height = if can_open_tab { 316 } else { 296 };
+    if !run_dialog(owner, &search, "참고 자료 인용문 선택", height, &controls)? {
         return Ok(None);
     }
     let Stage::Search(search) = search.stage else { unreachable!() };
@@ -1049,6 +1065,7 @@ impl SearchCitation {
 }
 
 struct OriginalActions<'a> {
+    pending_tab: Option<&'a RefCell<Option<LinkedOriginal>>>,
     bind: &'a dyn Fn(&SearchCitation) -> Result<OriginalBinding, String>,
     open: &'a dyn Fn(&OriginalBinding) -> Result<String, String>,
 }
@@ -1086,6 +1103,9 @@ impl Search<'_> {
         self.bound_original.replace(None);
         set_text(window, EXCERPT_LABEL, "선택한 인용문 원문")?;
         if self.original.is_some() { set_buttons(window, [(OPEN_ORIGINAL, false)])?; }
+        if self.original.as_ref().is_some_and(|actions| actions.pending_tab.is_some()) {
+            set_buttons(window, [(OPEN_ORIGINAL_TAB, false)])?;
+        }
         Ok(())
     }
 
@@ -1327,7 +1347,7 @@ impl Search<'_> {
         } else if notification == 0 && (id == SEARCH || (self.questions && id == SEARCH_QUESTION)) {
             self.find(window, id == SEARCH_QUESTION)?;
         } else if (id == MATCHES && matches!(notification, LBN_SELCHANGE | LBN_DBLCLK))
-            || ((id == CHOOSE || id == OPEN_ORIGINAL) && notification == 0)
+            || (matches!(id, CHOOSE | OPEN_ORIGINAL | OPEN_ORIGINAL_TAB) && notification == 0)
         {
             let query = read_query(window)?;
             let row = selected_row(window, MATCHES)?;
@@ -1340,6 +1360,19 @@ impl Search<'_> {
                 set_text(window, EXCERPT, "")?;
                 return Ok(false);
             };
+            if id == OPEN_ORIGINAL_TAB {
+                let pending = self.original.as_ref().and_then(|actions| actions.pending_tab);
+                if let Some(pending) = pending
+                    && matches!(citation, SearchCitation::Native(hit) if matches!(hit.location(), DocumentSourceLocation::Body(_)))
+                    && self.bound_original.borrow().as_ref().is_some_and(|(bound, token)|
+                        bound == citation && matches!(token, OriginalBinding::Native(_)))
+                    && let Some((_, OriginalBinding::Native(binding))) = self.bound_original.take()
+                {
+                    pending.replace(Some(binding));
+                    unsafe { EndDialog(window, CANCEL as isize)?; }
+                }
+                return Ok(false);
+            }
             if id == OPEN_ORIGINAL || (id == MATCHES && notification == LBN_DBLCLK) {
                 let opened = {
                     let bound = self.bound_original.borrow();
@@ -1390,6 +1423,11 @@ impl Search<'_> {
                             Ok(token) => {
                                 self.bound_original.replace(Some((citation.clone(), token)));
                                 set_buttons(window, [(OPEN_ORIGINAL, true)])?;
+                                if actions.pending_tab.is_some() {
+                                    let body = matches!(citation, SearchCitation::Native(hit)
+                                        if matches!(hit.location(), DocumentSourceLocation::Body(_)));
+                                    set_buttons(window, [(OPEN_ORIGINAL_TAB, body)])?;
+                                }
                             }
                             Err(error) => set_text(window, STATUS, &error)?,
                         }
@@ -1703,11 +1741,12 @@ const BROWSER_CONTROLS: [Control; 15] = [
     (CHOOSE, BUTTON, [220, 248, 86, 16], TABS, "선택 파일 검색"),
 ];
 
-const SEARCH_CONTROLS: [Control; 16] = [
+const SEARCH_CONTROLS: [Control; 17] = [
     (CANCEL, BUTTON, [312, 269, 74, 16], TABS | BS_DEFPUSHBUTTON as u32, "취소"),
     (LABEL, STATIC, [12, 10, 372, 10], 0, "선택한 참고 문서"),
     (SOURCE, EDIT, [12, 23, 282, 14], FIELD | ES_READONLY as u32, ""),
     (OPEN_ORIGINAL, BUTTON, [302, 22, 84, 16], TABS, "원본 확인"),
+    (OPEN_ORIGINAL_TAB, BUTTON, [12, 290, 138, 16], TABS, "원본 문서에서 열기"),
     (LABEL, STATIC, [12, 45, 298, 10], 0, "검색 입력"),
     (QUERY, EDIT, [12, 58, 212, 15], FIELD, ""),
     (SEARCH, BUTTON, [230, 58, 74, 15], TABS, "문자열 찾기"),
@@ -2183,7 +2222,7 @@ mod original_preview_tests {
             };
             let state = DialogState::new(Stage::Search(Search {
                 background: None,
-                original: Some(OriginalActions { bind: &bind, open: &reopen }),
+                original: Some(OriginalActions { bind: &bind, open: &reopen, pending_tab: None }),
                 bound_original: RefCell::new(None), count: 1, questions: true, refresh: true,
                 last_mode: Cell::new(None), find: Some(&find), preview: &preview, results: RefCell::new(None),
                 selected: RefCell::new(None), insufficient: Cell::new(false),

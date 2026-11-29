@@ -963,6 +963,10 @@ impl DocumentEngine for RhwpWrap {
         Ok(document.paragraph_style_declarations())
     }
 
+    fn delete_unused_character_style(&self, doc: &mut Document, id: u8) -> Result<(), DocumentError> {
+        doc.delete_unused_character_style(id).map_err(edit_error)
+    }
+
     fn delete_unused_paragraph_style(&self, doc: &mut Document, id: u8) -> Result<(), DocumentError> {
         doc.delete_unused_paragraph_style(id).map_err(edit_error)
     }

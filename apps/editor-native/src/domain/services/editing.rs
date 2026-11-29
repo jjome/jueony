@@ -133,6 +133,16 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.paragraph_style_declarations(&document.document)
     }
 
+    pub(crate) fn delete_unused_character_style(
+        &self, doc: &mut EngineDocument<E>, version: DocumentVersion, id: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if doc.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(doc, |engine, doc| engine.delete_unused_character_style(doc, id))
+            .map(|(version, ())| version)
+    }
+
     pub(crate) fn delete_unused_paragraph_style(
         &self, doc: &mut EngineDocument<E>, version: DocumentVersion, id: u8,
     ) -> Result<DocumentVersion, DocumentError> {

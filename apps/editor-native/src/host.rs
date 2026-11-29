@@ -211,6 +211,20 @@ impl Host {
         self.editing.paragraph_style_declarations(self.current_document(version)?)
     }
 
+    pub(crate) fn delete_unused_character_style(
+        &mut self, version: DocumentVersion, id: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        #[cfg(windows)]
+        let _target_hold = self.files.get(&version.document)
+            .map(FileBinding::hold_verified_source).transpose().map_err(|error| match error {
+                FileError::ExternalChange | FileError::NotFound => DocumentError::StaleVersion,
+                FileError::PermissionDenied => DocumentError::ProtectedDocument,
+                _ => DocumentError::EngineFailure,
+            })?;
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.delete_unused_character_style(doc, version, id)
+    }
+
     pub(crate) fn delete_unused_paragraph_style(
         &mut self, version: DocumentVersion, id: u8,
     ) -> Result<DocumentVersion, DocumentError> {

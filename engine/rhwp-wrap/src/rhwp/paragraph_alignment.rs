@@ -969,6 +969,14 @@ impl EngineDocument {
     }
 
     pub(crate) fn delete_unused_paragraph_style(&mut self, id: u8) -> Result<(), EditDocumentError> {
+        self.delete_unused_style(id, 0)
+    }
+
+    pub(crate) fn delete_unused_character_style(&mut self, id: u8) -> Result<(), EditDocumentError> {
+        self.delete_unused_style(id, 1)
+    }
+
+    fn delete_unused_style(&mut self, id: u8, style_type: u8) -> Result<(), EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
         let format = self.opened_format.ok_or(unsupported)?;
         let document = self.core.document();
@@ -977,11 +985,19 @@ impl EngineDocument {
         {
             return Err(unsupported);
         }
-        let owners = self.paragraph_style_owners(id)?;
-        if !owners.body.is_empty() || owners.next_style_sources.iter().any(|&source| source != id) {
+        self.check_plain_style_references()?;
+        let source = document.doc_info.styles.get(usize::from(id))
+            .filter(|style| style.style_type == style_type).ok_or(unsupported)?;
+        let shape = u32::from(source.char_shape_id);
+        if document.doc_info.styles.iter().enumerate().any(|(index, style)| {
+            index != usize::from(id) && style.next_style_id == id
+        }) || document.sections.iter().flat_map(|section| &section.paragraphs).any(|paragraph| {
+            paragraph.style_id == id || style_type == 1
+                && (paragraph.char_shapes.iter().any(|run| run.char_shape_id == shape)
+                    || paragraph.char_shapes.is_empty() && shape == 0)
+        }) {
             return Err(unsupported);
         }
-        let source = &document.doc_info.styles[usize::from(id)];
         let defaults = crate::new_document(crate::NewDocument::default()).map_err(|_| unsupported)?;
         let reserved = &defaults.inner.core.document().doc_info.styles;
         for name in [&source.local_name, &source.english_name].into_iter().filter(|name| !name.is_empty()) {

@@ -248,6 +248,12 @@ impl Preview {
         Ok((self.version, self.editor.paragraph_style_declarations(self.version)?))
     }
 
+    pub(crate) fn delete_unused_character_style(&mut self, id: u8) -> Result<(), DocumentError> {
+        let version = self.editor.delete_unused_character_style(self.version, id)?;
+        self.refresh_formatted_body(version);
+        Ok(())
+    }
+
     pub(crate) fn delete_unused_paragraph_style(&mut self, id: u8) -> Result<(), DocumentError> {
         let version = self.editor.delete_unused_paragraph_style(self.version, id)?;
         self.refresh_formatted_body(version);

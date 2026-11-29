@@ -665,7 +665,7 @@ impl WindowState {
         });
     }
 
-    pub(super) fn delete_unused_paragraph_style(&self, hwnd: HWND) {
+    pub(super) fn delete_unused_style(&self, hwnd: HWND, character: bool) {
         use windows::Win32::UI::WindowsAndMessaging::{IDYES, MB_DEFBUTTON2, MB_YESNO, MessageBoxW};
         use windows::core::{PCWSTR, w};
 
@@ -673,28 +673,35 @@ impl WindowState {
             return;
         }
         let Some(target) = self.capture_formatting_target(hwnd) else { return };
-        let Ok((_, mut styles)) = self.preview.borrow().stored_body_styles() else {
-            return self.set_notice(hwnd, "문단 스타일 목록을 열 수 없습니다.");
+        let styles = {
+            let preview = self.preview.borrow();
+            if character { preview.stored_character_styles() }
+            else { preview.stored_body_styles().map(|(_, styles)| styles) }
         };
+        let Ok(mut styles) = styles else { return self.set_notice(hwnd, "스타일 목록을 열 수 없습니다."); };
+        let kind = if character { "글자" } else { "문단" };
+        let title = if character { w!("미사용 글자 스타일 삭제") } else { w!("미사용 문단 스타일 삭제") };
         styles.retain(|(id, _)| *id != 0);
         let Ok(point) = style_menu_position() else { return };
         self.file_prompt.set(true);
         let selected = (|| {
             let id = crate::preview::body_font_menu::choose_declaration(hwnd, point.x, point.y, &styles, None).ok()??;
             let (_, name) = styles.iter().find(|(candidate, _)| *candidate == id)?;
-            let question: Vec<_> = format!("문단 스타일 [{id}] {name}을 삭제할까요?\r\n기본 제공 스타일과 참조 중인 스타일은 삭제할 수 없습니다.")
+            let question: Vec<_> = format!("{kind} 스타일 [{id}] {name}을 삭제할까요?\r\n기본 제공 스타일과 참조 중인 스타일은 삭제할 수 없습니다.")
                 .encode_utf16().chain([0]).collect();
-            (unsafe { MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), w!("미사용 문단 스타일 삭제"), MB_YESNO | MB_DEFBUTTON2) } == IDYES)
+            (unsafe { MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), title, MB_YESNO | MB_DEFBUTTON2) } == IDYES)
                 .then_some(id)
         })();
         self.file_prompt.set(false);
         let Some(id) = selected else { return };
         if self.tsf_is_composing() { return; }
         self.run_formatting_edit(hwnd, target, |preview| {
-            match preview.delete_unused_paragraph_style(id) {
-                Ok(()) => preview.show_notice("미사용 문단 스타일을 삭제했습니다."),
+            let deleted = if character { preview.delete_unused_character_style(id) }
+                else { preview.delete_unused_paragraph_style(id) };
+            match deleted {
+                Ok(()) => preview.show_notice(&format!("미사용 {kind} 스타일을 삭제했습니다.")),
                 Err(jueony_editor_native::DocumentError::StaleVersion) => preview.show_notice("대상 문서가 변경되었습니다."),
-                Err(_) => preview.show_notice("이 문서에서 삭제할 수 있는 미사용 사용자 문단 스타일을 선택하세요."),
+                Err(_) => preview.show_notice(&format!("삭제할 수 있는 미사용 사용자 {kind} 스타일을 선택하세요.")),
             }
         });
     }

@@ -354,6 +354,12 @@ impl Jueony {
     }
 
     /// Changes the local name of an existing paragraph style while keeping its declaration ID.
+    pub fn delete_unused_character_style(
+        &mut self, version: DocumentVersion, id: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.delete_unused_character_style(version, id)
+    }
+
     pub fn delete_unused_paragraph_style(
         &mut self, version: DocumentVersion, id: u8,
     ) -> Result<DocumentVersion, DocumentError> {

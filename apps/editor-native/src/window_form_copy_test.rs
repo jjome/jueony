@@ -4007,7 +4007,29 @@ fn exercise_simple_column_macro(left: bool) {
             std::fs::rename(source.with_extension("original"), &source).unwrap();
             run(true, true);
             assert_eq!(version().revision, before.revision + 1);
-            assert!(macros.load_recording(workspace, ext).unwrap().is_some());
+            let recorded = macros.load_recording(workspace, ext).unwrap().unwrap();
+            if !left {
+                let exchange = scratch.path().join(format!("recorded-{ext}.json"));
+                MACRO_INDEX.set(usize::from(ext == "hwpx"));
+                VIEW_BACKUP_REQUEST.set(Some((exchange.clone(), false)));
+                run_macro_steps(&window, VecDeque::from([("저장된 반복 치환", 656)]), None, true);
+                assert!(VIEW_BACKUP_REQUEST.take().is_none());
+                let reviewed = MacroStore::preview_manual_import(&exchange, workspace).unwrap();
+                assert_eq!(reviewed.label(), "표 오른쪽에 빈 열 삽입");
+
+                let definition = macros.list(workspace).unwrap().into_iter()
+                    .find(|definition| definition.name() == ext).unwrap();
+                let removal = macros.review_recording_removal(&definition).unwrap().unwrap();
+                macros.remove_reviewed_recording(removal).unwrap();
+                assert!(macros.load_recording(workspace, ext).unwrap().is_none());
+                VIEW_BACKUP_REQUEST.set(Some((exchange, false)));
+                run_macro_steps(&window, VecDeque::from([
+                    ("저장된 반복 치환", 657),
+                    ("반복 작업 기록 가져오기 확인", IDOK.0 as usize),
+                ]), None, true);
+                assert!(VIEW_BACKUP_REQUEST.take().is_none());
+                assert_eq!(macros.load_recording(workspace, ext).unwrap().as_ref(), Some(&recorded));
+            }
             window.state.preview.borrow_mut().restore_history(false);
             choose();
             if left {

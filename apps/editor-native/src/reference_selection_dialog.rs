@@ -173,6 +173,7 @@ pub(crate) fn select_workspace_citation_with_open_tab(
     let browser = DialogState::new(Stage::Browse(Browser {
         store,
         workspace,
+        native_only: false,
         pdf: pdf.is_some(),
         roots: snapshot.workspace(workspace).ok_or(NoWorkspace)?.linked_folders().iter().map(|root| root.id()).collect(),
         files: snapshot.workspace(workspace).ok_or(NoWorkspace)?.linked_reference_files().iter()
@@ -732,6 +733,34 @@ fn single_drop_file(drop: HDROP) -> Option<PathBuf> {
     Some(PathBuf::from(std::ffi::OsString::from_wide(&units[..length])))
 }
 
+pub(crate) fn pick_workspace_reference_document(
+    owner: HWND, store: &WorkspaceStore, workspace: WorkspaceId, folder: FolderId,
+) -> Result<Option<FolderRelativePath>, ReferenceSelectionDialogError> {
+    let browser = DialogState::new(Stage::Browse(Browser {
+        store, workspace, roots: vec![folder], files: Vec::new(), pdf: false, native_only: true,
+        selected_file: Cell::new(None), registered_rows: RefCell::new(Vec::new()),
+        selected_registered: RefCell::new(Vec::new()), cursor: RefCell::new(None),
+        selected: RefCell::new(None), attach: Cell::new(false), supplied_file: RefCell::new(None),
+    }));
+    let controls: Vec<_> = BROWSER_CONTROLS.into_iter().filter_map(|mut control| {
+        if matches!(control.0, ATTACH | PASTE_FILE) || control.0 == LABEL && control.2[1] == 270 {
+            return None;
+        }
+        if control.0 == CHOOSE { control.4 = "읽기 전용으로 열기"; }
+        if control.0 == LABEL && control.2[0] == 164 { control.4 = "연결 HWP·HWPX 파일 한 개"; }
+        Some(control)
+    }).collect();
+    if !run_dialog(owner, &browser, "업무 참고 폴더에서 원본 열기", 275, &controls)? {
+        return Ok(None);
+    }
+    let Stage::Browse(browser) = browser.stage else { unreachable!() };
+    let Some((selected_folder, mut paths)) = browser.selected.into_inner() else { return Ok(None) };
+    if selected_folder != folder || paths.len() != 1 {
+        return Err(ReferenceSelectionDialogError::WrongFormat);
+    }
+    Ok(paths.pop())
+}
+
 struct Browser<'a> {
     store: &'a WorkspaceStore,
     workspace: WorkspaceId,
@@ -741,6 +770,7 @@ struct Browser<'a> {
     registered_rows: RefCell<Vec<LinkedFileId>>,
     selected_registered: RefCell<Vec<LinkedFileId>>,
     pdf: bool,
+    native_only: bool,
     cursor: RefCell<Option<FolderCursor>>,
     selected: RefCell<Option<(FolderId, Vec<FolderRelativePath>)>>,
     attach: Cell<bool>,
@@ -755,6 +785,7 @@ struct FolderCursor {
 
 impl Browser<'_> {
     fn supply_file(&self, window: HWND, path: Option<PathBuf>) -> windows::core::Result<bool> {
+        if self.native_only { return Ok(false); }
         if let Some(path) = path.filter(|path| path.is_absolute() && is_temporary_file(path)) {
             self.supplied_file.replace(Some(path));
             return Ok(true);
@@ -788,8 +819,8 @@ impl Browser<'_> {
             Ok(listing) => {
                 let entries: Vec<_> = listing.entries.into_iter().filter(|entry| {
                     entry.kind == FolderEntryKind::Directory || path_format(entry.path.as_path()).is_some()
-                        || is_excel(entry.path.as_path()) || is_word(entry.path.as_path())
-                        || (self.pdf && is_pdf(entry.path.as_path()))
+                        || (!self.native_only && (is_excel(entry.path.as_path()) || is_word(entry.path.as_path())
+                            || (self.pdf && is_pdf(entry.path.as_path()))))
                 }).collect();
                 let notice = if entries.is_empty() {
                     "이 폴더에 검색할 수 있는 파일이나 하위 폴더가 없습니다.".to_owned()
@@ -842,11 +873,11 @@ impl Browser<'_> {
     }
 
     fn handle(&self, window: HWND, id: u16, notification: u32) -> windows::core::Result<bool> {
-        if id == PASTE_FILE && notification == 0 {
+        if !self.native_only && id == PASTE_FILE && notification == 0 {
             let path = crate::clipboard::with_file_drop(window, single_drop_file).ok().flatten();
             return self.supply_file(window, path);
         }
-        if id == ATTACH && notification == 0 {
+        if !self.native_only && id == ATTACH && notification == 0 {
             self.attach.set(true);
             return Ok(true);
         }
@@ -910,7 +941,8 @@ impl Browser<'_> {
         let directory = entries.first().filter(|entry| {
             entries.len() == 1 && entry.kind == FolderEntryKind::Directory
         });
-        let files_only = !entries.is_empty() && entries.iter().all(|entry| entry.kind == FolderEntryKind::File);
+        let files_only = !entries.is_empty() && (!self.native_only || entries.len() == 1)
+            && entries.iter().all(|entry| entry.kind == FolderEntryKind::File);
         if id == FILES {
             if notification == LBN_SELCHANGE {
                 set_buttons(window, [(OPEN_FOLDER, directory.is_some()), (CHOOSE, files_only)])?;
@@ -1579,7 +1611,7 @@ unsafe extern "system" fn dialog_proc(
         unsafe { SetWindowLongPtrW(window, DIALOG_STATE, parameter.0) };
         let result = match &state.stage {
             Stage::Browse(browser) => {
-                unsafe { DragAcceptFiles(window, true) };
+                if !browser.native_only { unsafe { DragAcceptFiles(window, true) }; }
                 browser.initialize(window)
             }
             Stage::Search(search) => search.initialize(window),
@@ -1866,7 +1898,7 @@ mod original_preview_tests {
         let state = DialogState::new(Stage::Browse(Browser {
             store: &store, workspace, roots: vec![folder], files: Vec::new(),
             selected_file: Cell::new(None), registered_rows: RefCell::new(Vec::new()),
-            selected_registered: RefCell::new(Vec::new()), pdf: false,
+            selected_registered: RefCell::new(Vec::new()), pdf: false, native_only: false,
             cursor: RefCell::new(None), selected: RefCell::new(None), attach: Cell::new(false),
             supplied_file: RefCell::new(None),
         }));

@@ -232,8 +232,8 @@ impl WindowState {
     pub(super) fn open_selected_workspace_reference(&self, owner: HWND) {
         let target = self.chat_pane.reference_pane.borrow().as_ref()
             .filter(|pane| pane.is_visible()).and_then(ReferencePane::selected_target);
-        let Some((workspace, revision, ReferenceId::File(id))) = target else {
-            return self.set_notice(owner, "업무 패널에서 연결 HWP·HWPX 파일을 선택하세요.");
+        let Some((workspace, revision, target)) = target else {
+            return self.set_notice(owner, "업무 패널에서 참고 폴더 또는 연결 HWP·HWPX 파일을 선택하세요.");
         };
         let request_tab = self.active_document_tab();
         if request_tab.is_none() || !self.begin_file_prompt(owner) {
@@ -244,13 +244,31 @@ impl WindowState {
                 .filter(|session| session.active_workspace_id() == Some(workspace)
                     && session.store().state().revision() == revision)
                 .ok_or("참고 자료 연결이나 현재 업무가 변경됐습니다. 목록에서 다시 선택하세요.")?;
-            let file = session.store().state().workspace(workspace)
-                .and_then(|scope| scope.linked_reference_files().iter().find(|file| file.id() == id))
-                .ok_or("현재 업무에서 선택한 참고 파일을 찾을 수 없습니다.")?;
-            let name = file.path().file_name().and_then(|name| name.to_str())
+            let (path, bytes, _hold) = match target {
+                ReferenceId::File(id) => {
+                    let path = session.store().state().workspace(workspace)
+                        .and_then(|scope| scope.linked_reference_files().iter().find(|file| file.id() == id))
+                        .ok_or("현재 업무에서 선택한 참고 파일을 찾을 수 없습니다.")?.path().to_owned();
+                    let (bytes, _, hold) = session.store_mut().read_reference_file_held(workspace, id)?;
+                    (path, bytes, hold)
+                }
+                ReferenceId::Folder(folder) => {
+                    let Some(path) = crate::reference_selection_dialog::pick_workspace_reference_document(
+                        owner, session.store(), workspace, folder,
+                    )? else { return Ok(()) };
+                    session.store_mut().refresh()?;
+                    if session.active_workspace_id() != Some(workspace) || session.store().state().revision() != revision
+                        || self.active_document_tab() != request_tab
+                    {
+                        return Err("원본을 고르는 동안 업무 또는 탭이 바뀌었습니다.".into());
+                    }
+                    let (bytes, _, hold) = session.store().read_linked_original_held(workspace, folder, &path)?;
+                    (path.as_path().to_owned(), bytes, hold)
+                }
+            };
+            let name = path.file_name().and_then(|name| name.to_str())
                 .ok_or("참고 원본 파일명을 확인할 수 없습니다.")?.to_owned();
-            let extension = file.path().extension().and_then(|ext| ext.to_str()).map(str::to_ascii_lowercase);
-            let (bytes, _, _hold) = session.store_mut().read_reference_file_held(workspace, id)?;
+            let extension = path.extension().and_then(|ext| ext.to_str()).map(str::to_ascii_lowercase);
             let valid_format = match extension.as_deref() {
                 Some("hwp") => bytes.starts_with(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"),
                 Some("hwpx") => bytes.starts_with(b"PK\x03\x04"),

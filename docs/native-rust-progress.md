@@ -1,6 +1,6 @@
 ﻿# Jueony 네이티브 체크리스트
 
-[설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
+[설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [사용자 동작별 완료 기록](149-native-rust-work-plan.md#사용자-동작별-완료-기록) · [기존 편집기 현황](jueony-progress.md)
 
 **전체 구현 완료율 83.3%** · 기능별 실행 작업 완료 205/246
 

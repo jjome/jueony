@@ -140,7 +140,7 @@ def render():
 
     lines = [
         "# Jueony 네이티브 체크리스트", "",
-        "[설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)", "",
+        "[설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [사용자 동작별 완료 기록](149-native-rust-work-plan.md#사용자-동작별-완료-기록) · [기존 편집기 현황](jueony-progress.md)", "",
         f"**전체 구현 완료율 {implementation_rate}** · 기능별 실행 작업 완료 {implementation_done}/{task_count}", "",
         f"**남은 구현 {task_count - implementation_done}개** · 부분 구현 {implementation_counts['PARTIAL']} · 착수 전 {implementation_counts['PLANNED']}", "",
         f"검증 {task_totals[1]} · Agent {task_totals[2]}", "",

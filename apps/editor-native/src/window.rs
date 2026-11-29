@@ -637,6 +637,7 @@ struct WindowState {
     tsf_restore_on_focus: Cell<bool>,
     view: Cell<View>,
     startup_view: Cell<View>,
+    cell_block_enter_held: Cell<bool>,
     tabs: RefCell<Option<WindowTabs>>,
     tab_height: Cell<u32>,
     chat_pane: window_chat_pane::ChatPane,
@@ -803,6 +804,7 @@ impl Window {
             return;
         }
         if self.state.route_text_box_enter(self.hwnd, message)
+            || self.state.route_cell_block_edit_key(self.hwnd, message)
             || self.state.route_table_equal_size_shortcut(self.hwnd, message)
             || self.state.route_clipboard_alias_shortcut(self.hwnd, message)
             || self.state.route_tsf_key(message) || self.state.route_object_properties_key(self.hwnd, message)
@@ -947,6 +949,7 @@ impl Window {
             tsf_restore_on_focus: Cell::new(false),
             view: Cell::new(View::fit()),
             startup_view: Cell::new(View::fit()),
+            cell_block_enter_held: Cell::new(false),
             tabs: RefCell::new(None),
             tab_height: Cell::new(0),
             chat_pane: window_chat_pane::ChatPane::default(),
@@ -1398,6 +1401,13 @@ impl WindowState {
             MenuCommand::SaveHwpSumCopy => self.run_hwp_sum_copy(hwnd),
             MenuCommand::TablePagination => self.run_table_pagination(hwnd),
             MenuCommand::TableCellSize => self.run_table_cell_size(hwnd),
+            MenuCommand::EditCellBlockFocus => {
+                if self.active_document_allows_cell_edit() && self.canvas_context_ready(hwnd)
+                    && self.document_read_input_ready()
+                {
+                    self.run_edit_key(hwnd, |preview| { preview.edit_direct_cell_block_focus(); });
+                }
+            }
             MenuCommand::EqualTableColumns => self.run_equal_table_sizes(hwnd, false),
             MenuCommand::EqualTableRows => self.run_equal_table_sizes(hwnd, true),
             MenuCommand::TableCellPadding => self.run_table_padding(hwnd, false),
@@ -4971,6 +4981,35 @@ impl WindowState {
         let Some(command) = command else { return false };
         if message.lParam.0 & PREVIOUS_KEY_STATE == 0 {
             self.run_file_command(hwnd, command);
+        }
+        true
+    }
+
+    fn route_cell_block_edit_key(&self, hwnd: HWND, message: &MSG) -> bool {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{VK_MENU, VK_RETURN};
+
+        if message.hwnd != hwnd || message.wParam.0 != usize::from(VK_RETURN.0) {
+            return false;
+        }
+        if message.message == windows::Win32::UI::WindowsAndMessaging::WM_KEYUP {
+            return self.cell_block_enter_held.replace(false);
+        }
+        if message.message != WM_KEYDOWN {
+            return false;
+        }
+        if message.lParam.0 & PREVIOUS_KEY_STATE != 0 {
+            return self.cell_block_enter_held.get() && unsafe { GetFocus() } == hwnd;
+        }
+        self.cell_block_enter_held.set(false);
+        if unsafe { GetFocus() } != hwnd || pressed(VK_CONTROL.0) || pressed(VK_SHIFT.0) || pressed(VK_MENU.0)
+            || message.lParam.0 & (1 << 29) != 0
+            || !self.preview.try_borrow().is_ok_and(|preview| preview.direct_cell_block_for_size_shortcut())
+        {
+            return false;
+        }
+        self.cell_block_enter_held.set(true);
+        if self.paint_error.get().is_none() {
+            self.menu_command(hwnd, WPARAM(MenuCommand::EditCellBlockFocus as usize), LPARAM(0));
         }
         true
     }

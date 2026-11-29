@@ -4036,6 +4036,30 @@ impl Preview {
         self.set_cell_view(path, location).is_some()
     }
 
+    pub(crate) fn can_edit_direct_cell_block_focus(&self) -> bool {
+        self.direct_cell_block_edit_location().is_some()
+    }
+
+    pub(crate) fn edit_direct_cell_block_focus(&mut self) {
+        if let Some((path, caret)) = self.direct_cell_block_edit_location() {
+            self.set_cell_view(path, caret);
+        }
+    }
+
+    fn direct_cell_block_edit_location(&self) -> Option<(CellTablePath, CellViewLocation)> {
+        let (path, location) = self.cell_view_location()?;
+        let CellViewLocation::Block { focus, .. } = location else { return None; };
+        if !path.owners().is_empty() { return None; }
+        let cell = CellParagraph {
+            table: path.root(), row: focus.row, column: focus.column, paragraph: 0,
+        };
+        self.editor.cell_paragraph(self.version, cell).ok()?;
+        let rect = self.editor.cell_caret_rect(self.version, CellTextPosition { paragraph: cell, byte: 0 }).ok()?;
+        (self.page()?.index == rect.page_index).then_some((path, CellViewLocation::Caret {
+            cell: focus, paragraph: 0, byte: 0,
+        }))
+    }
+
     pub(crate) fn move_cell_view(&mut self, dx: i32, dy: i32) {
         self.move_cell_view_with_selection(dx, dy, false);
     }

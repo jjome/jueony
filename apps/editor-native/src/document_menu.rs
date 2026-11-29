@@ -140,6 +140,7 @@ pub(crate) enum MenuCommand {
     EditTextBox = 1522,
     ViewTextBoxParagraphs = 1838,
     AuditCells = 1523,
+    EditCellBlockFocus = 1931,
     ResetStartupView = 1929,
     ExportStartupView = 1527,
     ImportStartupView = 1528,
@@ -542,6 +543,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::MergeTableCells, w!("셀 병합")),
         (MenuCommand::TablePagination, w!("표 제목행 및 쪽 나눔...")),
         (MenuCommand::TableCellSize, w!("표·셀 크기 (열 너비·행 높이)…")),
+        (MenuCommand::EditCellBlockFocus, w!("셀 블록의 현재 셀 편집	Enter")),
         (MenuCommand::EqualTableColumns, w!("선택한 열 너비 같게")),
         (MenuCommand::EqualTableRows, w!("선택한 행 높이 같게")),
         (MenuCommand::TableCellPadding, w!("셀 안 여백…")),
@@ -812,6 +814,8 @@ pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_
     MenuCommand::ViewTextBoxParagraphs.set_available(menu, preview.is_some_and(|preview| {
         preview.selected_text_box_paragraphs().is_some()
     }));
+    MenuCommand::EditCellBlockFocus.set_available(menu,
+        allows_edit && preview.is_some_and(Preview::can_edit_direct_cell_block_focus));
     MenuCommand::MarkMergeStart.set_available(menu, preview.is_some_and(Preview::cell_has_focus));
     MenuCommand::MergeTableCells.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(false)));
     let formula_fill_available = preview.is_some_and(|preview| preview.formula_fill_target().is_some());

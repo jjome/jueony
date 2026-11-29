@@ -50,6 +50,14 @@ fn cell_address(path: &CellTablePath, cell: CellCoordinate, paragraph: usize) ->
 
 impl Preview {
     pub(crate) fn move_body_word(&mut self, forward: bool) -> Option<BodyCaretRect> {
+        self.change_body_word_selection(forward, false)
+    }
+
+    pub(crate) fn extend_body_word(&mut self, forward: bool) -> Option<BodyCaretRect> {
+        self.change_body_word_selection(forward, true)
+    }
+
+    fn change_body_word_selection(&mut self, forward: bool, extend: bool) -> Option<BodyCaretRect> {
         if !self.allows_body_line_caret_move() || self.has_ordered_object_selection()
             || self.displayed_caret_at(self.caret.byte, true).ok()?.page_index != self.page()?.index
         {
@@ -66,13 +74,15 @@ impl Preview {
                 ..self.caret
             },
             None => {
+                if extend { return None; }
                 let paragraph = self.adjacent_editable_body_paragraph(forward)?;
                 let byte = if forward { 0 } else { self.editor.paragraph(self.version, paragraph).ok()?.len() };
                 TextPosition { paragraph, byte }
             }
         };
         let destination = self.editor.caret_rect(self.version, target).ok()?;
-        self.set_body_selection(target, target, true)?;
+        let anchor = if extend { self.selection.anchor().unwrap_or(self.caret) } else { target };
+        self.set_body_selection(target, anchor, true)?;
         self.clear_wrapped_line_end();
         Some(destination)
     }

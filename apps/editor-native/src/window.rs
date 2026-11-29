@@ -6022,20 +6022,22 @@ impl WindowState {
             WindowsAndMessaging::WM_SYSKEYDOWN,
         };
 
-        if message.hwnd != hwnd || unsafe { GetFocus() } != hwnd || pressed(VK_SHIFT.0) {
+        if message.hwnd != hwnd || unsafe { GetFocus() } != hwnd {
             return false;
         }
         let alt = pressed(VK_MENU.0) || message.lParam.0 & (1 << 29) != 0;
         let control = pressed(VK_CONTROL.0);
         let key = message.wParam.0 as u16;
         type Move = fn(&mut Preview, bool) -> Option<BodyCaretRect>;
-        let (move_caret, forward): (Move, bool) = match (message.message, alt, control, key) {
-            (WM_SYSKEYDOWN, true, false, key) if key == VK_HOME.0 => (Preview::move_body_paragraph_edge, false),
-            (WM_SYSKEYDOWN, true, false, key) if key == VK_END.0 => (Preview::move_body_paragraph_edge, true),
-            (WM_KEYDOWN, false, true, key) if key == VK_UP.0 => (Preview::move_body_adjacent_paragraph, false),
-            (WM_KEYDOWN, false, true, key) if key == VK_DOWN.0 => (Preview::move_body_adjacent_paragraph, true),
-            (WM_KEYDOWN, false, true, key) if key == VK_LEFT.0 => (Preview::move_body_word, false),
-            (WM_KEYDOWN, false, true, key) if key == VK_RIGHT.0 => (Preview::move_body_word, true),
+        let (move_caret, forward): (Move, bool) = match (message.message, alt, control, pressed(VK_SHIFT.0), key) {
+            (WM_SYSKEYDOWN, true, false, false, key) if key == VK_HOME.0 => (Preview::move_body_paragraph_edge, false),
+            (WM_SYSKEYDOWN, true, false, false, key) if key == VK_END.0 => (Preview::move_body_paragraph_edge, true),
+            (WM_KEYDOWN, false, true, false, key) if key == VK_UP.0 => (Preview::move_body_adjacent_paragraph, false),
+            (WM_KEYDOWN, false, true, false, key) if key == VK_DOWN.0 => (Preview::move_body_adjacent_paragraph, true),
+            (WM_KEYDOWN, false, true, false, key) if key == VK_LEFT.0 => (Preview::move_body_word, false),
+            (WM_KEYDOWN, false, true, false, key) if key == VK_RIGHT.0 => (Preview::move_body_word, true),
+            (WM_KEYDOWN, false, true, true, key) if key == VK_LEFT.0 => (Preview::extend_body_word, false),
+            (WM_KEYDOWN, false, true, true, key) if key == VK_RIGHT.0 => (Preview::extend_body_word, true),
             _ => return false,
         };
         if self.rectangle_caret.get().is_some()

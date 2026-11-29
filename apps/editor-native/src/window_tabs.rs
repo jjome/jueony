@@ -387,7 +387,7 @@ impl WindowState {
     pub(super) fn poll_background_tabs(&self, now: Instant) {
         let Ok(mut session) = self.tabs.try_borrow_mut() else { return };
         let Some(tabs) = session.as_mut() else { return };
-        tabs.session.poll_parked_recovery(now, self.auto_recovery_enabled.get());
+        tabs.session.poll_parked_recovery(now, self.auto_recovery_schedule.get());
     }
 
     fn tab_change_blocked(&self, hwnd: HWND) -> bool {

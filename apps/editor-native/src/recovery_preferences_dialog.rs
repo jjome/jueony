@@ -1,24 +1,31 @@
+use jueony_editor_native::view_preferences::AutoRecoverySchedule;
 use windows::Win32::Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::EM_SETLIMITTEXT;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{Error, Result};
+use windows::core::{Error, PCWSTR, Result, w};
 
 pub(super) const TITLE: &str = "자동 복구 저장 설정";
 pub(super) const ENABLED: i32 = 610;
 pub(super) const ENABLED_LABEL: &str = "자동 복구본 저장 사용";
+pub(super) const PERIODIC: i32 = 611;
+pub(super) const MINUTES: i32 = 612;
+pub(super) const IDLE: i32 = 613;
+pub(super) const SECONDS: i32 = 614;
+const STATUS: i32 = 615;
 const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
 const FAILED: isize = 3;
 
-pub(super) fn choose(owner: HWND, current: bool) -> Result<Option<bool>> {
-    let mut enabled = current;
+pub(super) fn choose(owner: HWND, current: AutoRecoverySchedule) -> Result<Option<AutoRecoverySchedule>> {
+    let mut schedule = current;
     let template = template();
     let module = unsafe { GetModuleHandleW(None)? };
     let result = unsafe {
         DialogBoxIndirectParamW(Some(HINSTANCE(module.0)), template.as_ptr().cast(), Some(owner),
-            Some(dialog_proc), LPARAM((&mut enabled as *mut bool) as isize))
+            Some(dialog_proc), LPARAM((&mut schedule as *mut AutoRecoverySchedule) as isize))
     };
     match result {
-        response if response == IDOK.0 as isize => Ok(Some(enabled)),
+        response if response == IDOK.0 as isize => Ok(Some(schedule)),
         response if response == IDCANCEL.0 as isize => Ok(None),
         FAILED => Err(Error::from_hresult(E_FAIL)),
         _ => Err(Error::from_thread()),
@@ -27,14 +34,10 @@ pub(super) fn choose(owner: HWND, current: bool) -> Result<Option<bool>> {
 
 unsafe extern "system" fn dialog_proc(hwnd: HWND, message: u32, word: WPARAM, data: LPARAM) -> isize {
     if message == WM_INITDIALOG {
-        let initial = unsafe { (data.0 as *const bool).as_ref() };
-        let button = unsafe { GetDlgItem(Some(hwnd), ENABLED) };
-        if let (Some(enabled), Ok(button)) = (initial, button) {
-            unsafe {
-                SetWindowLongPtrW(hwnd, STATE, data.0);
-                SendMessageW(button, BM_SETCHECK, Some(WPARAM(usize::from(*enabled))), None);
-            }
-        } else {
+        unsafe { SetWindowLongPtrW(hwnd, STATE, data.0) };
+        if !unsafe { (data.0 as *const AutoRecoverySchedule).as_ref() }
+            .is_some_and(|schedule| initialize(hwnd, *schedule).is_ok())
+        {
             let _ = unsafe { EndDialog(hwnd, FAILED) };
         }
         return 1;
@@ -46,36 +49,75 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, message: u32, word: WPARAM, da
     if message != WM_COMMAND || word.0 != IDOK.0 as usize {
         return 0;
     }
-    let pointer = unsafe { GetWindowLongPtrW(hwnd, STATE) } as *mut bool;
-    let enabled = unsafe { pointer.as_mut() };
-    let checked = unsafe { GetDlgItem(Some(hwnd), ENABLED) }.ok()
-        .and_then(|button| match unsafe { SendMessageW(button, BM_GETCHECK, None, None) }.0 {
-            0 => Some(false),
-            1 => Some(true),
-            _ => None,
-        });
-    let response = match (enabled, checked) {
-        (Some(enabled), Some(checked)) => {
-            *enabled = checked;
-            IDOK.0 as isize
-        }
-        _ => FAILED,
+    let pointer = unsafe { GetWindowLongPtrW(hwnd, STATE) } as *mut AutoRecoverySchedule;
+    let Some(schedule) = (unsafe { pointer.as_mut() }) else {
+        let _ = unsafe { EndDialog(hwnd, FAILED) };
+        return 1;
     };
-    let _ = unsafe { EndDialog(hwnd, response) };
+    if let Some(selected) = read_schedule(hwnd) {
+        *schedule = selected;
+        let _ = unsafe { EndDialog(hwnd, IDOK.0 as isize) };
+    } else {
+        let _ = unsafe { SetDlgItemTextW(hwnd, STATUS, w!("저장 방식 하나 이상을 선택하세요. 주기는 1~120분, 유휴 시간은 3초 또는 5~600초입니다.")) };
+    }
     1
+}
+
+fn initialize(window: HWND, schedule: AutoRecoverySchedule) -> Result<()> {
+    for (id, checked) in [(ENABLED, schedule.enabled()), (PERIODIC, schedule.periodic_minutes().is_some()),
+        (IDLE, schedule.idle_seconds().is_some())]
+    {
+        let button = unsafe { GetDlgItem(Some(window), id)? };
+        unsafe { SendMessageW(button, BM_SETCHECK, Some(WPARAM(usize::from(checked))), None) };
+    }
+    for (id, value) in [(MINUTES, schedule.periodic_minutes().unwrap_or(10)), (SECONDS, schedule.idle_seconds().unwrap_or(10))] {
+        let edit = unsafe { GetDlgItem(Some(window), id)? };
+        let units: Vec<_> = value.to_string().encode_utf16().chain([0]).collect();
+        unsafe {
+            SendMessageW(edit, EM_SETLIMITTEXT, Some(WPARAM(3)), None);
+            SetDlgItemTextW(window, id, PCWSTR(units.as_ptr()))?;
+        }
+    }
+    Ok(())
+}
+
+fn read_schedule(window: HWND) -> Option<AutoRecoverySchedule> {
+    let checked = |id| match unsafe { SendMessageW(GetDlgItem(Some(window), id).ok()?, BM_GETCHECK, None, None) }.0 {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    };
+    let number = |checking, field| {
+        if !checked(checking)? { return Some(None); }
+        let edit = unsafe { GetDlgItem(Some(window), field) }.ok()?;
+        let mut units = [0u16; 4];
+        let length = usize::try_from(unsafe { GetWindowTextW(edit, &mut units) }).ok()?;
+        let value = String::from_utf16(units.get(..length)?).ok()?.parse().ok()?;
+        Some(Some(value))
+    };
+    AutoRecoverySchedule::new(checked(ENABLED)?, number(PERIODIC, MINUTES)?, number(IDLE, SECONDS)?)
 }
 
 fn template() -> Vec<u32> {
     const BUTTON: u16 = 0x80;
+    const EDIT: u16 = 0x81;
     const STATIC: u16 = 0x82;
+    const CHECK: u32 = WS_TABSTOP.0 | BS_AUTOCHECKBOX as u32;
+    const NUMBER: u32 = WS_TABSTOP.0 | WS_BORDER.0 | (ES_NUMBER | ES_AUTOHSCROLL) as u32;
     let fields = [
-        (ENABLED as u16, BUTTON, [10, 10, 210, 15], WS_TABSTOP.0 | BS_AUTOCHECKBOX as u32, ENABLED_LABEL),
-        (u16::MAX, STATIC, [10, 29, 210, 12], 0, "이 창과 이후 실행에 적용됩니다."),
-        (IDOK.0 as u16, BUTTON, [106, 52, 53, 16], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "확인"),
-        (IDCANCEL.0 as u16, BUTTON, [167, 52, 53, 16], WS_TABSTOP.0, "취소"),
+        (ENABLED as u16, BUTTON, [10, 10, 220, 15], CHECK, ENABLED_LABEL),
+        (PERIODIC as u16, BUTTON, [10, 35, 151, 15], CHECK, "일정 간격으로 초안 저장"),
+        (MINUTES as u16, EDIT, [169, 35, 49, 15], NUMBER, ""),
+        (u16::MAX, STATIC, [225, 37, 20, 12], 0, "분"),
+        (IDLE as u16, BUTTON, [10, 55, 151, 15], CHECK, "입력이 없을 때 초안 저장"),
+        (SECONDS as u16, EDIT, [169, 55, 49, 15], NUMBER, ""),
+        (u16::MAX, STATIC, [225, 57, 20, 12], 0, "초"),
+        (STATUS as u16, STATIC, [10, 79, 235, 26], 0, "이 창과 이후 실행에 적용됩니다."),
+        (IDOK.0 as u16, BUTTON, [127, 110, 53, 16], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "확인"),
+        (IDCANCEL.0 as u16, BUTTON, [188, 110, 53, 16], WS_TABSTOP.0, "취소"),
     ];
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
-    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, fields.len() as u16, 0, 0, 230, 78, 0, 0];
+    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, fields.len() as u16, 0, 0, 255, 136, 0, 0];
     units.extend(TITLE.encode_utf16().chain([0, 9]));
     units.extend("Segoe UI".encode_utf16().chain([0]));
     for (id, class, bounds, style, text) in fields {

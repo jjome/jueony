@@ -610,6 +610,10 @@ impl Host {
         Ok(self.editing.comparison_source_table(self.current_document(version)?, max_cells))
     }
 
+    pub(crate) fn comparison_source_sum_table(&self, version: DocumentVersion, max_cells: usize) -> Option<rhwp_wrap::ComparisonSourceTable<'_>> {
+        self.current_document(version).ok()?.engine_document().comparison_source_sum_table(max_cells)
+    }
+
     pub(crate) fn flat_table_form(&self, version: DocumentVersion) -> Result<rhwp_wrap::FlatTableForm, DocumentError> {
         RhwpWrap::flat_table_form(self.current_document(version)?.document())
     }
@@ -1359,6 +1363,10 @@ impl Host {
         &self, version: DocumentVersion, page: u32, address: HeaderFooterAddress,
     ) -> Option<(String, Vec<[u8; 32]>)> {
         RhwpWrap::header_footer_form(self.current_document(version).ok()?.document(), page, address)
+    }
+
+    pub(crate) fn direct_story_form(&self, version: DocumentVersion) -> Result<rhwp_wrap::DirectStoryForm, DocumentError> {
+        RhwpWrap::direct_story_form(self.current_document(version)?.document())
     }
 
     pub(crate) fn direct_page_header_footer(

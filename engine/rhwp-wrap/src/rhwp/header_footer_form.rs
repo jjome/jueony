@@ -12,8 +12,12 @@ use crate::rhwp::header_footer_view::plain_style;
 use crate::rhwp::paragraph_alignment::raw_shape_can_rebuild;
 use crate::HeaderFooterForm;
 
+#[path = "header_footer_form_inventory.rs"]
+mod inventory;
+pub use inventory::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget};
+
 const UNSUPPORTED: HeaderFooterError = HeaderFooterError::UnsupportedContent;
-const FORM_PARAGRAPH_COUNT: std::ops::RangeInclusive<usize> = 2..=4;
+const FORM_PARAGRAPH_COUNT: std::ops::RangeInclusive<usize> = 1..=4;
 
 impl EngineDocument {
     pub(crate) fn header_footer_form(&self, page: u32, address: HeaderFooterAddress) -> Option<HeaderFooterForm> {
@@ -24,6 +28,7 @@ impl EngineDocument {
         let section = document.sections.get(address.anchor.section)?;
         if !supports_form_section(document, section) { return None; }
         let paragraphs = story_paragraphs(section, address)?;
+        if paragraphs.len() < 2 { return None; }
         let rows: Vec<_> = paragraphs.iter().map(|paragraph| paragraph.text.as_str()).collect();
         let style_fingerprints = paragraphs.iter().map(|paragraph| form_style(paragraph, &document.doc_info))
             .collect::<Option<Vec<_>>>()?;

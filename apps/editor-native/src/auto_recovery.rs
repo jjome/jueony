@@ -1,5 +1,6 @@
 use crate::profile_directory::{ProfileArea, ProfileDirectory, ProfileError};
 use jueony_editor_native::{DocumentError, DocumentVersion, DraftId, DraftRecovery, DraftSnapshot};
+use jueony_editor_native::view_preferences::AutoRecoverySchedule;
 use jueony_editor_native::workspaces::WorkspaceStore;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -8,12 +9,13 @@ fn log_recovery_error(error: jueony_editor_native::DraftRecoveryError) {
     eprintln!("jueony-auto-recovery {}", error.diagnostic());
 }
 
-const QUIET_PERIOD: Duration = Duration::from_secs(3);
+#[cfg(test)]
+const QUIET_PERIOD: Duration = Duration::from_secs(AutoRecoverySchedule::NATIVE_IDLE_SECONDS as u64);
 const RETRY_PERIOD: Duration = Duration::from_secs(15);
 
 pub(crate) struct AutoRecovery {
     location: ProfileDirectory,
-    observed: Option<(DocumentVersion, Instant)>,
+    observed: Option<ObservedDraft>,
     published: Option<(DocumentVersion, DraftId)>,
     sent: Option<PublishJob>,
     retry_after: Option<Instant>,
@@ -22,8 +24,16 @@ pub(crate) struct AutoRecovery {
     pub(crate) after_v3: Option<Box<dyn FnOnce() + Send>>,
 }
 
+#[derive(Clone, Copy)]
+struct ObservedDraft {
+    version: DocumentVersion,
+    first_pending: Instant,
+    last_edit: Instant,
+}
+
 struct PublishJob {
     version: DocumentVersion,
+    captured_at: Instant,
     worker: JoinHandle<Option<DraftId>>,
 }
 
@@ -64,19 +74,43 @@ impl AutoRecovery {
         self.published.as_ref().is_some_and(|(saved, _)| *saved == version)
     }
 
+    #[cfg(test)]
     pub(crate) fn poll(
         &mut self,
         now: Instant,
         dirty: Option<DocumentVersion>,
         capture: impl FnOnce(DocumentVersion) -> Result<DraftSnapshot, DocumentError>,
     ) -> RecoveryUpdate {
+        self.poll_with_schedule(now, dirty, AutoRecoverySchedule::DEFAULT, capture)
+    }
+
+    pub(crate) fn poll_with_schedule(
+        &mut self,
+        now: Instant,
+        dirty: Option<DocumentVersion>,
+        schedule: AutoRecoverySchedule,
+        capture: impl FnOnce(DocumentVersion) -> Result<DraftSnapshot, DocumentError>,
+    ) -> RecoveryUpdate {
         let update = self.finish(now);
-        if self.observed.map(|(version, _)| version) != dirty {
-            self.observed = dirty.map(|version| (version, now));
+        let dirty = dirty.filter(|_| schedule.enabled());
+        if self.observed.map(|observed| observed.version) != dirty {
+            self.observed = dirty.map(|version| {
+                let first_pending = self.observed.filter(|observed| {
+                    observed.version.document == version.document
+                        && self.published.as_ref().is_none_or(|(saved, _)| *saved != observed.version)
+                }).map_or(now, |observed| observed.first_pending);
+                ObservedDraft { version, first_pending, last_edit: now }
+            });
             self.retry_after = None;
         }
-        let Some((version, observed_at)) = self.observed else { return update };
-        if now.saturating_duration_since(observed_at) < QUIET_PERIOD
+        let Some(ObservedDraft { version, first_pending, last_edit }) = self.observed else { return update };
+        let periodic_due = schedule.periodic_minutes().is_some_and(|minutes| {
+            now.saturating_duration_since(first_pending) >= Duration::from_secs(u64::from(minutes) * 60)
+        });
+        let idle_due = schedule.idle_seconds().is_some_and(|seconds| {
+            now.saturating_duration_since(last_edit) >= Duration::from_secs(u64::from(seconds))
+        });
+        if !(periodic_due || idle_due)
             || self.sent.is_some()
             || self.retry_after.is_some_and(|retry| now < retry)
             || self.published.as_ref().is_some_and(|(saved, _)| *saved == version)
@@ -127,7 +161,7 @@ impl AutoRecovery {
         });
         match worker {
             Ok(worker) => {
-                self.sent = Some(PublishJob { version, worker });
+                self.sent = Some(PublishJob { version, captured_at: now, worker });
                 update
             }
             Err(_) => {
@@ -145,6 +179,11 @@ impl AutoRecovery {
         match job.worker.join() {
             Ok(Some(id)) => {
                 self.published = Some((job.version, id));
+                if let Some(observed) = self.observed.as_mut()
+                    && observed.version.document == job.version.document && observed.version != job.version
+                {
+                    observed.first_pending = observed.first_pending.max(job.captured_at);
+                }
                 self.retry_after = None;
                 RecoveryUpdate::Published
             }

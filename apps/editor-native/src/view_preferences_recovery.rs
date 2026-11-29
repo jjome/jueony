@@ -6,9 +6,46 @@ const MAX_SETTING_BYTES: u64 = 256;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Record {
+struct LegacyRecord {
     schema: u32,
     enabled: bool,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AutoRecoverySchedule {
+    enabled: bool,
+    #[serde(deserialize_with = "Option::deserialize")]
+    periodic_minutes: Option<u16>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    idle_seconds: Option<u16>,
+}
+
+impl AutoRecoverySchedule {
+    pub const NATIVE_IDLE_SECONDS: u16 = 3;
+    pub const DEFAULT: Self = Self { enabled: true, periodic_minutes: None, idle_seconds: Some(Self::NATIVE_IDLE_SECONDS) };
+
+    pub fn new(enabled: bool, periodic_minutes: Option<u16>, idle_seconds: Option<u16>) -> Option<Self> {
+        if periodic_minutes.is_some_and(|minutes| !(1..=120).contains(&minutes))
+            || idle_seconds.is_some_and(|seconds| seconds != Self::NATIVE_IDLE_SECONDS && !(5..=600).contains(&seconds))
+            || (enabled && periodic_minutes.is_none() && idle_seconds.is_none())
+        {
+            return None;
+        }
+        Some(Self { enabled, periodic_minutes, idle_seconds })
+    }
+
+    pub const fn enabled(self) -> bool { self.enabled }
+    pub const fn periodic_minutes(self) -> Option<u16> { self.periodic_minutes }
+    pub const fn idle_seconds(self) -> Option<u16> { self.idle_seconds }
+    pub const fn paused(self) -> Self { Self { enabled: false, ..self } }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ScheduleRecord {
+    schema: u32,
+    schedule: AutoRecoverySchedule,
 }
 
 /// The checked profile and exact bytes displayed by the recovery settings dialog.
@@ -17,23 +54,31 @@ pub struct AutoRecoverySetting {
     // Hold the checked directory while the displayed option is awaiting approval.
     _profile_hold: CheckedDirectory,
     bytes: Option<Vec<u8>>,
-    enabled: bool,
+    schedule: AutoRecoverySchedule,
 }
 
 impl AutoRecoverySetting {
-    pub fn enabled(&self) -> bool {
-        self.enabled
-    }
+    pub fn enabled(&self) -> bool { self.schedule.enabled() }
+    pub fn schedule(&self) -> AutoRecoverySchedule { self.schedule }
 }
 
-fn decode(bytes: Option<&[u8]>) -> Result<bool, ViewPreferencesError> {
-    let Some(bytes) = bytes else { return Ok(true); };
-    let header: SnapshotHeader = serde_json::from_slice(bytes).map_err(|_| ViewPreferencesError::CorruptSnapshot)?;
-    if header.schema != 1 {
-        return Err(ViewPreferencesError::UnsupportedSchema(header.schema));
+fn decode(bytes: Option<&[u8]>) -> Result<AutoRecoverySchedule, ViewPreferencesError> {
+    let Some(bytes) = bytes else { return Ok(AutoRecoverySchedule::DEFAULT); };
+    let invalid = |_| ViewPreferencesError::CorruptSnapshot;
+    let header: SnapshotHeader = serde_json::from_slice(bytes).map_err(invalid)?;
+    match header.schema {
+        1 => {
+            let record: LegacyRecord = serde_json::from_slice(bytes).map_err(invalid)?;
+            Ok(AutoRecoverySchedule { enabled: record.enabled, ..AutoRecoverySchedule::DEFAULT })
+        }
+        2 => {
+            let record: ScheduleRecord = serde_json::from_slice(bytes).map_err(invalid)?;
+            let schedule = record.schedule;
+            AutoRecoverySchedule::new(schedule.enabled, schedule.periodic_minutes, schedule.idle_seconds)
+                .ok_or(ViewPreferencesError::CorruptSnapshot)
+        }
+        schema => Err(ViewPreferencesError::UnsupportedSchema(schema)),
     }
-    let record: Record = serde_json::from_slice(bytes).map_err(|_| ViewPreferencesError::CorruptSnapshot)?;
-    Ok(record.enabled)
 }
 
 impl ViewPreferencesStore {
@@ -43,15 +88,27 @@ impl ViewPreferencesStore {
         }
         let directory = checked_directory(&self.directory)?;
         let bytes = snapshot_bytes(&self.directory.join(FILE), MAX_SETTING_BYTES)?;
-        let enabled = decode(bytes.as_deref())?;
-        Ok(AutoRecoverySetting { profile: self.directory.clone(), _profile_hold: directory, bytes, enabled })
+        let schedule = decode(bytes.as_deref())?;
+        Ok(AutoRecoverySetting { profile: self.directory.clone(), _profile_hold: directory, bytes, schedule })
     }
 
     pub fn save_auto_recovery_setting(
         &self, expected: &AutoRecoverySetting, enabled: bool,
     ) -> Result<(), ViewPreferencesError> {
+        let current = expected.schedule();
+        let schedule = AutoRecoverySchedule::new(enabled, current.periodic_minutes(), current.idle_seconds())
+            .unwrap_or(AutoRecoverySchedule::DEFAULT);
+        self.save_auto_recovery_schedule(expected, schedule)
+    }
+
+    pub fn save_auto_recovery_schedule(
+        &self, expected: &AutoRecoverySetting, schedule: AutoRecoverySchedule,
+    ) -> Result<(), ViewPreferencesError> {
         if self.document || expected.profile != self.directory {
             return Err(ViewPreferencesError::Conflict);
+        }
+        if AutoRecoverySchedule::new(schedule.enabled, schedule.periodic_minutes, schedule.idle_seconds).is_none() {
+            return Err(ViewPreferencesError::InvalidEntry);
         }
         let _directory = checked_directory(&self.directory)?;
         let target = self.directory.join(FILE);
@@ -60,10 +117,10 @@ impl ViewPreferencesStore {
         if before != expected.bytes {
             return Err(ViewPreferencesError::Conflict);
         }
-        if expected.enabled == enabled {
+        if expected.schedule == schedule {
             return Ok(());
         }
-        let bytes = serde_json::to_vec(&Record { schema: 1, enabled })
+        let bytes = serde_json::to_vec(&ScheduleRecord { schema: 2, schedule })
             .map_err(|_| ViewPreferencesError::CorruptSnapshot)?;
         let mut stage = NamedTempFile::new_in(&self.directory)?;
         stage.write_all(&bytes)?;
@@ -101,14 +158,22 @@ mod tests {
         let saved = std::fs::read(&target).unwrap();
         assert!(matches!(store.save_auto_recovery_setting(&absent, true), Err(ViewPreferencesError::Conflict)));
         assert_eq!(std::fs::read(&target).unwrap(), saved);
+        let custom = AutoRecoverySchedule::new(true, Some(15), Some(20)).unwrap();
+        store.save_auto_recovery_schedule(&disabled, custom).unwrap();
+        assert_eq!(store.load_auto_recovery_setting().unwrap().schedule(), custom);
+        let legacy = br#"{"schema":1,"enabled":false}"#;
+        std::fs::write(&target, legacy).unwrap();
+        assert_eq!(store.load_auto_recovery_setting().unwrap().schedule(), AutoRecoverySchedule::DEFAULT.paused());
+        assert_eq!(std::fs::read(&target).unwrap(), legacy);
         for (bytes, expected) in [
-            (br#"{"schema":2,"enabled":false}"#.as_slice(), "future"),
+            (br#"{"schema":3,"enabled":false}"#.as_slice(), "future"),
             (br#"{"schema":1,"enabled":1}"#.as_slice(), "invalid"),
+            (br#"{"schema":2,"schedule":{"enabled":true,"periodic_minutes":0,"idle_seconds":20}}"#.as_slice(), "invalid"),
         ] {
             std::fs::write(&target, bytes).unwrap();
             let result = store.load_auto_recovery_setting();
             match expected {
-                "future" => assert!(matches!(result, Err(ViewPreferencesError::UnsupportedSchema(2)))),
+                "future" => assert!(matches!(result, Err(ViewPreferencesError::UnsupportedSchema(3)))),
                 _ => assert!(matches!(result, Err(ViewPreferencesError::CorruptSnapshot))),
             }
             assert!(matches!(store.save_auto_recovery_setting(&disabled, true), Err(ViewPreferencesError::Conflict)));

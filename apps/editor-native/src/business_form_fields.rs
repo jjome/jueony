@@ -2,8 +2,9 @@ use std::{collections::BTreeMap, fmt, ops::Range, sync::Arc};
 
 use super::{BusinessFormTemplate, FormReview};
 use crate::{
-    CellTextRange, DocumentFormat, DocumentSourceLocation, DocumentVersion, Jueony, Paragraph, ReplaceCellText,
-    ReplaceText, TextRange, adapters::app_source_location,
+    CellTextRange, DocumentFormat, DocumentSourceLocation, DocumentVersion, HeaderFooterAddress, HeaderFooterKind,
+    HeaderFooterPages, Jueony, Paragraph, ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, TextRange,
+    adapters::{app_source_location, footer_address},
 };
 use crate::file_storage::FileBinding;
 
@@ -18,7 +19,7 @@ pub struct BodyFormError(String);
 impl BodyFormError {
     fn new(message: impl Into<String>) -> Self { Self(message.into()) }
 
-    fn document() -> Self { Self::new("일반 본문과 병합·보호가 없는 한 쪽의 직접 표 한 개로 된 양식을 확인하세요.") }
+    fn document() -> Self { Self::new("한 구역의 일반 본문, 직접 평면 표 또는 직접 머리말·꼬리말 양식을 확인하세요.") }
 }
 
 impl fmt::Display for BodyFormError {
@@ -32,9 +33,15 @@ pub struct BodyFormFields {
     editor: Jueony,
     version: DocumentVersion,
     rows: Vec<FormParagraph>,
-    table: Option<rhwp_wrap::FlatTableForm>,
+    scope: FormScope,
     fields: BTreeMap<String, bool>,
     markers: Vec<Marker>,
+}
+
+enum FormScope {
+    Plain,
+    Table(rhwp_wrap::FlatTableForm),
+    Stories(rhwp_wrap::DirectStoryForm),
 }
 
 struct Marker {
@@ -45,9 +52,16 @@ struct Marker {
 
 #[derive(PartialEq, Eq)]
 struct FormParagraph {
-    location: DocumentSourceLocation,
+    location: FormLocation,
     text: String,
     character_shapes: Option<Vec<u32>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FormLocation {
+    Document(DocumentSourceLocation),
+    StoryAnchor(Paragraph),
+    Story { address: HeaderFooterAddress, paragraph: usize, page: Option<u32> },
 }
 
 pub struct BodyFormFieldReview {
@@ -67,14 +81,17 @@ impl BusinessFormTemplate {
         self.source.validate_format(&self.bytes).map_err(|_| BodyFormError::document())?;
         let mut editor = crate::open();
         let version = editor.open_document(&self.bytes).map_err(|_| BodyFormError::document())?;
-        let (rows, table) = match plain_rows(&editor, version) {
+        let (rows, scope) = match plain_rows(&editor, version) {
             Ok(rows) => (rows.into_iter().enumerate().map(|(index, text)| FormParagraph {
-                location: DocumentSourceLocation::Body(Paragraph { section: 0, index }),
+                location: FormLocation::Document(DocumentSourceLocation::Body(Paragraph { section: 0, index })),
                 text, character_shapes: None,
-            }).collect(), None),
-            Err(_) => {
-                let table = editor.flat_table_form(version).map_err(|_| BodyFormError::document())?;
-                (table_rows(&table), Some(table))
+            }).collect(), FormScope::Plain),
+            Err(_) => match editor.flat_table_form(version) {
+                Ok(table) => (table_rows(&table), FormScope::Table(table)),
+                Err(_) => {
+                    let stories = editor.direct_story_form(version).map_err(|_| BodyFormError::document())?;
+                    (story_rows(&stories), FormScope::Stories(stories))
+                }
             }
         };
         check_row_sizes(rows.iter().map(|row| row.text.as_str()))?;
@@ -83,18 +100,26 @@ impl BusinessFormTemplate {
         for (row, paragraph) in rows.iter().enumerate() {
             let text = &paragraph.text;
             for (field, narrative, bytes) in discover_markers(text)? {
+                if matches!(paragraph.location, FormLocation::StoryAnchor(_) | FormLocation::Story { page: None, .. }) {
+                    return Err(BodyFormError::new(format!("항목 ‘{field}’에 화면에 표시되는 편집 대상을 지정하세요.")));
+                }
                 if fields.insert(field.to_owned(), narrative).is_some_and(|prior| prior != narrative) {
                     return Err(BodyFormError::new(format!("같은 항목 ‘{field}’에는 같은 표기법을 쓰세요.")));
                 }
                 // Native replacements inherit the preceding run, or the first surviving
                 // run at paragraph start. Check that run along with the exact marker.
-                let start = text[..bytes.start].char_indices().next_back().map_or(bytes.start, |(start, _)| start);
-                let end = if bytes.start == 0 {
-                    text[bytes.end..].chars().next().map_or(bytes.end, |next| bytes.end + next.len_utf8())
+                let shape_range = if matches!(paragraph.location, FormLocation::Story { .. }) {
+                    bytes.clone()
                 } else {
-                    bytes.end
+                    let start = text[..bytes.start].char_indices().next_back().map_or(bytes.start, |(start, _)| start);
+                    let end = if bytes.start == 0 {
+                        text[bytes.end..].chars().next().map_or(bytes.end, |next| bytes.end + next.len_utf8())
+                    } else {
+                        bytes.end
+                    };
+                    start..end
                 };
-                if !single_character_shape(&editor, version, paragraph, start..end)? {
+                if !single_character_shape(&editor, version, paragraph, shape_range)? {
                     return Err(BodyFormError::new(format!("항목 ‘{field}’과 입력 위치의 글자 모양을 일치시키세요.")));
                 }
                 markers.push(Marker { field: field.into(), row, bytes });
@@ -102,7 +127,7 @@ impl BusinessFormTemplate {
         }
         if fields.is_empty() { return Err(BodyFormError::new("양식에서 {{항목}} 또는 {{본문:항목}}을 찾지 못했습니다.")); }
         if fields.len() > MAX_FIELDS { return Err(BodyFormError::new("양식에 서로 다른 입력 항목을 30개까지 사용할 수 있습니다.")); }
-        Ok(BodyFormFields { source: self.source, editor, version, rows, table, fields, markers })
+        Ok(BodyFormFields { source: self.source, editor, version, rows, scope, fields, markers })
     }
 }
 
@@ -136,6 +161,7 @@ impl BodyFormFields {
         let mut expected = self.rows;
         let mut body_edits = Vec::new();
         let mut cell_edits = Vec::new();
+        let mut story_edits = Vec::new();
         for marker in self.markers.iter().rev() {
             let replacement = values[&marker.field].as_str();
             let row = &mut expected[marker.row];
@@ -147,12 +173,16 @@ impl BodyFormFields {
             }
             row.text.replace_range(marker.bytes.clone(), replacement);
             match row.location {
-                DocumentSourceLocation::Body(paragraph) => body_edits.push(ReplaceText { version: self.version,
+                FormLocation::Document(DocumentSourceLocation::Body(paragraph)) => body_edits.push(ReplaceText { version: self.version,
                     range: TextRange { paragraph, bytes: marker.bytes.clone() }, replacement,
                 }),
-                DocumentSourceLocation::Cell(paragraph) => {
+                FormLocation::Document(DocumentSourceLocation::Cell(paragraph)) => {
                     cell_edits.push((CellTextRange { paragraph, bytes: marker.bytes.clone() }, replacement));
                 }
+                FormLocation::Story { address, paragraph, page: Some(page) } => {
+                    story_edits.push((page, address, paragraph, marker.bytes.clone(), replacement));
+                }
+                _ => return Err(BodyFormError::document()),
             }
         }
         check_row_sizes(expected.iter().map(|row| row.text.as_str()))?;
@@ -161,23 +191,40 @@ impl BodyFormFields {
             version = self.editor.replace_cell_text(ReplaceCellText { version, range, replacement })
                 .map_err(|_| BodyFormError::document())?.version;
         }
+        for (page, address, paragraph, bytes, replacement) in story_edits {
+            version = self.editor.replace_header_footer_form_text(page, paragraph, ReplaceHeaderFooterText {
+                version, address, bytes, replacement,
+            }).map_err(|_| BodyFormError::document())?;
+        }
         let encoded = self.editor.encode_document(version, self.source.format()).map_err(|_| BodyFormError::document())?;
         let mut reopened = crate::open();
         let saved = reopened.open_document(&encoded).map_err(|_| BodyFormError::document())?;
-        if let Some(original) = self.table {
-            let staged = self.editor.flat_table_form(version).map_err(|_| BodyFormError::document())?;
-            let persisted = reopened.flat_table_form(saved).map_err(|_| BodyFormError::document())?;
-            if !original.preserves_structure(&staged) || !staged.same_grid(&persisted)
-                || table_rows(&staged) != expected || table_rows(&persisted) != expected
-            {
-                return Err(BodyFormError::document());
+        match self.scope {
+            FormScope::Table(original) => {
+                let staged = self.editor.flat_table_form(version).map_err(|_| BodyFormError::document())?;
+                let persisted = reopened.flat_table_form(saved).map_err(|_| BodyFormError::document())?;
+                if !original.preserves_structure(&staged) || !staged.same_grid(&persisted)
+                    || table_rows(&staged) != expected || table_rows(&persisted) != expected
+                {
+                    return Err(BodyFormError::document());
+                }
             }
-        } else {
-            let expected_text = || expected.iter().map(|row| row.text.as_str());
-            if plain_rows(&self.editor, version)?.iter().map(String::as_str).ne(expected_text())
-                || plain_rows(&reopened, saved)?.iter().map(String::as_str).ne(expected_text())
-            {
-                return Err(BodyFormError::document());
+            FormScope::Stories(original) => {
+                let staged = self.editor.direct_story_form(version).map_err(|_| BodyFormError::document())?;
+                let persisted = reopened.direct_story_form(saved).map_err(|_| BodyFormError::document())?;
+                if !original.preserves_structure(&staged) || !staged.same_story_owners(&persisted)
+                    || story_rows(&staged) != expected || story_rows(&persisted) != expected
+                {
+                    return Err(BodyFormError::document());
+                }
+            }
+            FormScope::Plain => {
+                let expected_text = || expected.iter().map(|row| row.text.as_str());
+                if plain_rows(&self.editor, version)?.iter().map(String::as_str).ne(expected_text())
+                    || plain_rows(&reopened, saved)?.iter().map(String::as_str).ne(expected_text())
+                {
+                    return Err(BodyFormError::document());
+                }
             }
         }
         let after = review_text(&expected);
@@ -236,8 +283,23 @@ fn check_row_sizes<'a>(rows: impl Iterator<Item = &'a str>) -> Result<(), BodyFo
 
 fn table_rows(table: &rhwp_wrap::FlatTableForm) -> Vec<FormParagraph> {
     table.paragraphs.iter().map(|paragraph| FormParagraph {
-        location: app_source_location(paragraph.location), text: paragraph.text.clone(),
+        location: FormLocation::Document(app_source_location(paragraph.location)), text: paragraph.text.clone(),
         character_shapes: Some(paragraph.character_shapes.clone()),
+    }).collect()
+}
+
+fn story_rows(form: &rhwp_wrap::DirectStoryForm) -> Vec<FormParagraph> {
+    use rhwp_wrap::DirectStoryFormTarget;
+    form.paragraphs.iter().map(|row| {
+        let location = match row.target {
+            DirectStoryFormTarget::Body { address, editable } => {
+                let body = Paragraph { section: address.section, index: address.paragraph };
+                if editable { FormLocation::Document(DocumentSourceLocation::Body(body)) } else { FormLocation::StoryAnchor(body) }
+            }
+            DirectStoryFormTarget::Story { address, paragraph, page } =>
+                FormLocation::Story { address: footer_address(address), paragraph, page },
+        };
+        FormParagraph { location, text: row.text.clone(), character_shapes: Some(row.character_shapes.clone()) }
     }).collect()
 }
 
@@ -250,14 +312,21 @@ fn single_character_shape(
         let range = shapes.get(first..last).ok_or_else(BodyFormError::document)?;
         return Ok(range.first().is_some_and(|shape| range.iter().all(|candidate| candidate == shape)));
     }
-    let DocumentSourceLocation::Body(paragraph) = row.location else { return Err(BodyFormError::document()); };
+    let FormLocation::Document(DocumentSourceLocation::Body(paragraph)) = row.location else { return Err(BodyFormError::document()); };
     editor.body_range_has_single_character_shape(version, TextRange { paragraph, bytes }).map_err(|_| BodyFormError::document())
 }
 
 fn review_text(rows: &[FormParagraph]) -> String {
     rows.iter().map(|row| match row.location {
-        DocumentSourceLocation::Body(_) => row.text.clone(),
-        DocumentSourceLocation::Cell(cell) => format!("표 {}행 {}열 · {}", cell.row + 1, cell.column + 1, row.text),
+        FormLocation::Document(DocumentSourceLocation::Cell(cell)) =>
+            format!("표 {}행 {}열 · {}", cell.row + 1, cell.column + 1, row.text),
+        FormLocation::Story { address, paragraph, .. } => {
+            let kind = match address.kind { HeaderFooterKind::Header => "머리말", HeaderFooterKind::Footer => "꼬리말" };
+            let pages = match address.pages { HeaderFooterPages::All => "모든 쪽",
+                HeaderFooterPages::Odd => "홀수 쪽", HeaderFooterPages::Even => "짝수 쪽" };
+            format!("{pages} {kind} {}문단 · {}", paragraph + 1, row.text)
+        }
+        _ => row.text.clone(),
     }).collect::<Vec<_>>().join("\r\n")
 }
 

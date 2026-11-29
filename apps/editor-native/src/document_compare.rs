@@ -116,6 +116,7 @@ pub struct DocumentComparison {
     section_border_policy_changes: Vec<SectionBorderPolicyChange>,
     direct_story_text_changes: Vec<DirectStoryTextChange>,
     inline_png_size_change: Option<InlinePngSizeChange>,
+    stored_sum_changes: Vec<StoredSumChange>,
     table: Option<FlatTableComparison>,
 }
 
@@ -158,6 +159,13 @@ pub struct InlinePngSizeChange {
     /// Stored width and height in HWPUNIT.
     pub before: (PageLength, PageLength),
     pub after: (PageLength, PageLength),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StoredSumChange {
+    pub address: CellParagraph,
+    pub expression: Option<(String, String)>,
+    pub cached_value: Option<(String, String)>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -428,6 +436,10 @@ impl DocumentComparison {
         self.inline_png_size_change
     }
 
+    pub fn stored_sum_changes(&self) -> &[StoredSumChange] {
+        &self.stored_sum_changes
+    }
+
     pub fn flat_table(&self) -> Option<&FlatTableComparison> {
         self.table.as_ref()
     }
@@ -562,11 +574,61 @@ fn compare_with_text_budget(
     } else {
         None
     };
+    let stored_sum_changes = if matches!(&table, Some(FlatTableComparison::Unavailable)) {
+        compare_stored_sums(before_editor, &before, after_editor, &after).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     Ok(DocumentComparison {
         before, after, hunks, paragraph_alignment_changes, paragraph_weight_changes, paragraph_background_changes,
         paragraph_border_changes, paragraph_tab_changes, paragraph_spacing_after_changes, paragraph_margin_changes, first_page_setup_change,
-        section_column_changes, section_border_policy_changes, direct_story_text_changes, inline_png_size_change, table,
+        section_column_changes, section_border_policy_changes, direct_story_text_changes, inline_png_size_change, stored_sum_changes, table,
     })
+}
+
+fn compare_stored_sums(
+    before_editor: &Jueony, before: &Snapshot, after_editor: &Jueony, after: &Snapshot,
+) -> Option<Vec<StoredSumChange>> {
+    if before.paragraphs != after.paragraphs {
+        return None;
+    }
+    let left = before_editor.comparison_source_sum_table(before.version, 200)?;
+    let right = after_editor.comparison_source_sum_table(after.version, 200)?;
+    if left.address != right.address || left.dimensions != right.dimensions || left.cells.len() != right.cells.len() {
+        return None;
+    }
+    let anchor = Paragraph { section: left.address.anchor.section, index: left.address.anchor.paragraph };
+    let table = TableAddress { anchor, control: left.address.control };
+    let old_anchor = before_editor.paragraph(before.version, anchor).ok()?;
+    if old_anchor != after_editor.paragraph(after.version, anchor).ok()? {
+        return None;
+    }
+    let mut old_budget = before.remaining_text_bytes.checked_sub(old_anchor.len())?;
+    let mut new_budget = after.remaining_text_bytes.checked_sub(old_anchor.len())?;
+    let mut changes = Vec::new();
+    for (old, new) in left.cells.into_iter().zip(right.cells) {
+        if old.start != new.start { return None; }
+        old_budget = remaining_cell_text_budget(&old.paragraphs, old_budget)?;
+        new_budget = remaining_cell_text_budget(&new.paragraphs, new_budget)?;
+        match (old.stored_sum, new.stored_sum) {
+            (None, None) if old.paragraphs == new.paragraphs => {}
+            (Some(before), Some(after)) if before.field_id == after.field_id && before.precision == after.precision => {
+                old_budget = old_budget.checked_sub(before.expression.len())?;
+                new_budget = new_budget.checked_sub(after.expression.len())?;
+                if before.expression != after.expression || before.value != after.value {
+                    let (row, column) = old.start;
+                    let changed = |left: &str, right: &str| (left != right).then(|| (left.to_owned(), right.to_owned()));
+                    changes.push(StoredSumChange {
+                        address: CellParagraph { table, row, column, paragraph: 0 },
+                        expression: changed(before.expression, after.expression),
+                        cached_value: changed(before.value, after.value),
+                    });
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some(changes)
 }
 
 fn compare_inline_png_size(

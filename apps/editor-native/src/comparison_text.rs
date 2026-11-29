@@ -2,7 +2,7 @@ use std::fmt::Write;
 
 use jueony_editor_native::{FontWeight, HeaderFooterKind, ParagraphAlignment, document_compare::{
     ComparedParagraph, ComparedTableSpan, ComparisonSelection, ComparisonSide, DocumentComparison, FlatTableComparison,
-    InlinePngSizeChange, ParagraphAlignmentChange, ParagraphChangeKind, ParagraphMarginChange, SectionBorderPolicyChange,
+    InlinePngSizeChange, ParagraphAlignmentChange, ParagraphChangeKind, ParagraphMarginChange, SectionBorderPolicyChange, StoredSumChange,
 }};
 
 const MAX_DISPLAY_BYTES: usize = 120 * 1024;
@@ -75,6 +75,7 @@ pub(crate) fn comparison_text(comparison: &DocumentComparison) -> (String, Strin
             && comparison.section_border_policy_changes().is_empty()
             && comparison.direct_story_text_changes().is_empty()
             && comparison.inline_png_size_change().is_none()
+            && comparison.stored_sum_changes().is_empty()
         {
             "비교한 일반 본문에 변경이 없습니다."
         } else {
@@ -83,9 +84,16 @@ pub(crate) fn comparison_text(comparison: &DocumentComparison) -> (String, Strin
         before.push_str(equal);
         after.push_str(equal);
     }
-    if let Some(table) = comparison.flat_table() {
+    if let Some(table) = comparison.flat_table().filter(|_| comparison.stored_sum_changes().is_empty()) {
         append_flat_table(&mut before, &mut after, table);
     }
+    append_format_rows(&mut before, &mut after, "\n\n표 저장 합계 변경\n", "\n이후 저장 합계 변경은 표시 한도를 넘었습니다.",
+        comparison.stored_sum_changes().iter().flat_map(|change| {
+            let location = stored_sum_location(change);
+            stored_sum_rows(change).map(move |(field, old, new)| {
+                (format!("{location} · {field} · {old}\n"), format!("{location} · {field} · {new}\n"))
+            })
+        }));
     append_format_rows(&mut before, &mut after, "\n\n1구역 1쪽 · 쪽 여백 변경\n",
         "\n쪽 여백 변경은 표시 한도를 넘었습니다.", comparison.first_page_margin_changes().iter().map(|change| {
             let side = page_margin_side_label(change.side);
@@ -376,6 +384,18 @@ pub(crate) fn inline_png_size_rows(
 ) -> impl Iterator<Item = (&'static str, jueony_editor_native::PageLength, jueony_editor_native::PageLength)> {
     [("너비", change.before.0, change.after.0), ("높이", change.before.1, change.after.1)].into_iter()
         .filter(|(_, old, new)| old != new)
+}
+
+pub(crate) fn stored_sum_location(change: &StoredSumChange) -> String {
+    let address = change.address;
+    let table = address.table;
+    format!("{}구역 {}문단 개체 슬롯 {} · {}행 {}열", table.anchor.section + 1, table.anchor.index + 1,
+        table.control + 1, address.row + 1, address.column + 1)
+}
+
+pub(crate) fn stored_sum_rows(change: &StoredSumChange) -> impl Iterator<Item = (&'static str, &str, &str)> {
+    [("저장 수식", &change.expression), ("저장 계산값", &change.cached_value)].into_iter()
+        .filter_map(|(label, values)| values.as_ref().map(|(old, new)| (label, old.as_str(), new.as_str())))
 }
 
 fn append_flat_table(before: &mut String, after: &mut String, comparison: &FlatTableComparison) {

@@ -624,10 +624,23 @@ impl EngineDocument {
     }
 
     pub(crate) fn stored_formula_parts(&self, source: CellParagraph) -> Option<(&str, &str, &str)> {
+        self.stored_formula_parts_with_id(source).map(|(_, expression, format, stored)| (expression, format, stored))
+    }
+
+    fn stored_formula_parts_with_id(&self, source: CellParagraph) -> Option<(u32, &str, &str, &str)> {
         let (_, field, text) = self.stored_formula_field(source)?;
         let (expression, tail) = field.command.rsplit_once("??")?;
         let (format, stored) = tail.split_once(";;")?;
-        (stored == text && expression.starts_with('=')).then_some((expression, format, stored))
+        (stored == text && expression.starts_with('=')).then_some((field.field_id, expression, format, stored))
+    }
+
+    pub(super) fn comparison_stored_sum(&self, source: CellParagraph) -> Option<crate::ComparisonStoredSum<'_>> {
+        let (field_id, expression, precision, value) = self.stored_formula_parts_with_id(source)?;
+        let supported_precision = matches!(precision, "%.0f" | "%.1f" | "%.2f" | "%.0f," | "%.1f," | "%.2f,");
+        let numeric_value = !value.is_empty() && value.len() <= 64 && value.bytes().any(|byte| byte.is_ascii_digit())
+            && value.bytes().all(|byte| byte.is_ascii_digit() || matches!(byte, b'+' | b'-' | b'.' | b','));
+        (supported_precision && numeric_value && expression.len() <= 64 && direct_sum_reference(expression))
+            .then_some(crate::ComparisonStoredSum { field_id, expression, precision, value })
     }
 
     pub(crate) fn prepare_bound_hwp_sum_copy(&self, original: &[u8], target: CellParagraph) -> Option<crate::VerifiedHwpSumCopy> {

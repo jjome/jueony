@@ -19,7 +19,7 @@ pub use rhwp::page_border_policy::{PageBorderInclusion, PageBorderPages, Section
 
 mod rhwp;
 pub use rhwp::ReadBodySectionSpan;
-pub use rhwp::{FlatTableForm, FormSourceParagraph};
+pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, FormSourceParagraph};
 pub use rhwp::header_footer_view::TwoParagraphHeaderFooter;
 
 pub use rhwp::page_paper_paste::BodyPagePaperPaste;
@@ -512,6 +512,14 @@ pub struct ComparisonSourceCell<'a> {
     pub start: (u16, u16),
     pub span: (u16, u16),
     pub paragraphs: Vec<&'a str>,
+    pub stored_sum: Option<ComparisonStoredSum<'a>>,
+}
+
+pub struct ComparisonStoredSum<'a> {
+    pub field_id: u32,
+    pub expression: &'a str,
+    pub precision: &'a str,
+    pub value: &'a str,
 }
 
 /// One step from a table through a cell paragraph to a nested table control.
@@ -1611,6 +1619,11 @@ impl Document {
         self.inner.comparison_source_table(max_cells)
     }
 
+    /// Read one complete flat body table containing a supported stored SUM.
+    pub fn comparison_source_sum_table(&self, max_cells: usize) -> Option<ComparisonSourceTable<'_>> {
+        self.inner.comparison_source_sum_table(max_cells)
+    }
+
     /// Present direct tables at their host paragraph in control order, then
     /// rows, columns and paragraphs within each supported cell.
     pub fn source_locations(&self) -> impl Iterator<Item = DocumentSourceLocation> + '_ {
@@ -1663,6 +1676,11 @@ impl Document {
     /// Read two to four fully rendered paragraphs of a direct form story.
     pub fn header_footer_form(&self, page: u32, address: HeaderFooterAddress) -> Option<HeaderFooterForm> {
         self.inner.header_footer_form(page, address)
+    }
+
+    /// Inventory plain body paragraphs and all direct story declarations in a single section.
+    pub fn direct_story_form(&self) -> Result<DirectStoryForm, EditDocumentError> {
+        self.inner.direct_story_form()
     }
 
     pub fn body_notes(&self, anchor: BodyParagraph) -> Result<Vec<BodyNoteAddress>, BodyNoteError> {
@@ -1873,7 +1891,7 @@ impl Document {
         self.replace_header_footer_form_text(page, address, paragraph, bytes, replacement)
     }
 
-    /// Replaces a range in one of two to four fully rendered direct story paragraphs.
+    /// Replaces a range in one of one to four fully rendered direct story paragraphs.
     pub fn replace_header_footer_form_text(
         &mut self, page: u32, address: HeaderFooterAddress, paragraph: usize, bytes: Range<usize>, replacement: &str,
     ) -> Result<AppliedHeaderFooterEdit, HeaderFooterError> {

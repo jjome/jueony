@@ -12,6 +12,7 @@ mod body_fonts;
 mod character_style;
 mod columns;
 mod header_footer;
+pub use header_footer::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget};
 pub(crate) mod header_footer_view;
 mod master_page;
 mod page_background;

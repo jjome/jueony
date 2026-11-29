@@ -1798,7 +1798,7 @@ mod tests;
 
 #[path = "view_preferences_recovery.rs"]
 mod recovery;
-pub use recovery::AutoRecoverySetting;
+pub use recovery::{AutoRecoverySchedule, AutoRecoverySetting};
 #[path = "view_preferences_snippets.rs"]
 mod snippets;
 pub use snippets::{CommonSnippet, CommonSnippetSetting};

@@ -77,6 +77,26 @@ pub(super) fn document_resource_state(document: &EngineModel) -> ResourceState {
     document_resource_state_with_doc_info(document, &document.doc_info)
 }
 
+pub(super) fn form_resource_state(document: &EngineModel) -> ResourceState {
+    let mut properties = document.doc_properties.clone();
+    // A detached edit may move the saved caret without changing the form.
+    properties.caret_list_id = 0;
+    properties.caret_para_id = 0;
+    properties.caret_char_pos = 0;
+    resource_state(document, &document.doc_info, &properties)
+}
+
+pub(super) fn erase_text_for_structure_check(paragraph: &mut Paragraph) {
+    paragraph.text.clear();
+    paragraph.char_count = 0;
+    paragraph.has_para_text = false;
+    paragraph.char_offsets.clear();
+    paragraph.char_shapes.clear();
+    paragraph.line_segs.clear();
+    paragraph.hwpx_axis_shift = 0;
+    paragraph.layout_only_fill_lines = 0;
+}
+
 pub(super) fn document_resource_state_with_doc_info(document: &EngineModel, doc_info: &DocInfo) -> ResourceState {
     resource_state(document, doc_info, &document.doc_properties)
 }

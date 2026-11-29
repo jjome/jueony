@@ -1046,6 +1046,8 @@ fn native_institution_body_form_fields_fill_saved_copy_without_editing_active_ta
             assert_active();
             exercise_table_body_form(&window, scratch.path(), format, extension);
             assert_active();
+            exercise_story_body_form(&window, scratch.path(), format, extension);
+            assert_active();
         }
         MACRO_TEST_PROFILE.set(None);
     });
@@ -1116,6 +1118,86 @@ fn exercise_table_body_form(window: &Window, directory: &Path, format: DocumentF
     ] {
         assert_eq!(editor.cell_paragraph(saved, CellParagraph { table, row, column, paragraph: 0 }), Ok(expected));
     }
+    assert_eq!(std::fs::read(source).unwrap(), bytes);
+    window.state.close_active_tab(window.hwnd);
+    assert_eq!(window.state.active_document_tab(), current);
+}
+
+fn exercise_story_body_form(window: &Window, directory: &Path, format: DocumentFormat, extension: &str) {
+    use jueony_editor_native::{
+        HeaderFooterKind::{Footer, Header}, HeaderFooterPages, ReplaceHeaderFooterText, TextPosition,
+        business_form::BusinessFormTemplate,
+    };
+
+    let mut editor = jueony_editor_native::open();
+    let blank = editor.create_document().unwrap();
+    let first = Paragraph { section: 0, index: 0 };
+    let body = editor.split_paragraph(blank, TextPosition { paragraph: first, byte: 0 }).unwrap();
+    let paragraph = body.caret.paragraph;
+    let version = editor.replace_text(ReplaceText {
+        version: body.version, range: TextRange { paragraph, bytes: 0..0 }, replacement: "본문 {{부서}}",
+    }).unwrap();
+    let header = editor.create_header_footer(version, 0, Header, HeaderFooterPages::All).unwrap();
+    let version = editor.replace_header_footer_text(ReplaceHeaderFooterText {
+        version: header.version, address: header.address, bytes: 0..0,
+        replacement: "수신 {{부서}} · 안내 {{본문:안내}}",
+    }).unwrap();
+    let odd = editor.create_header_footer(version, 0, Footer, HeaderFooterPages::Odd).unwrap();
+    let version = editor.replace_header_footer_text(ReplaceHeaderFooterText {
+        version: odd.version, address: odd.address, bytes: 0..0, replacement: "발신 {{부서}}",
+    }).unwrap();
+    let even = editor.create_header_footer(version, 0, Footer, HeaderFooterPages::Even).unwrap();
+    let even_text = "짝수 쪽 원문";
+    let version = editor.replace_header_footer_text(ReplaceHeaderFooterText {
+        version: even.version, address: even.address, bytes: 0..0, replacement: even_text,
+    }).unwrap();
+    let source = directory.join(format!("institution-stories.{extension}"));
+    let hidden = directory.join(format!("institution-hidden-story.{extension}"));
+    let target = directory.join(format!("institution-stories-copy.{extension}"));
+    let bytes = editor.encode_document(version, format).unwrap();
+    std::fs::write(&source, &bytes).unwrap();
+    let version = editor.replace_header_footer_text(ReplaceHeaderFooterText {
+        version, address: even.address, bytes: 0..even_text.len(), replacement: "짝수 {{부서}}",
+    }).unwrap();
+    let hidden_bytes = editor.encode_document(version, format).unwrap();
+    std::fs::write(&hidden, &hidden_bytes).unwrap();
+    let discovered = BusinessFormTemplate::open(source.clone()).unwrap().discover_body_fields().unwrap();
+    assert_eq!(discovered.value_lines(), "부서=\r\n안내=");
+    let current = window.state.active_document_tab();
+    let invoke = || unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::FillBodyFormFields as usize)), None) };
+
+    DOCUMENT_OPEN_REQUEST.set(Some(hidden.clone()));
+    drive_macro_steps(window, VecDeque::new(), Some((target.clone(), false)), false, invoke);
+    assert!(DOCUMENT_OPEN_REQUEST.take().is_none());
+    assert_eq!(window.state.active_document_tab(), current);
+    assert_eq!(window.state.preview.borrow().notice(), Some("항목 ‘부서’에 화면에 표시되는 편집 대상을 지정하세요."));
+    assert!(!target.exists());
+    assert_eq!(std::fs::read(hidden).unwrap(), hidden_bytes);
+
+    let run = |answer, save_expected| {
+        DOCUMENT_OPEN_REQUEST.set(Some(source.clone()));
+        set_macro_test_input(Some("부서=업무팀\r\n안내=다음 회의"));
+        drive_macro_steps(window, VecDeque::from([
+            ("기관 양식 항목 입력", IDOK.0 as usize), ("기관 양식 항목 확인", answer),
+        ]), Some((target.clone(), false)), save_expected, invoke);
+        set_macro_test_input(None);
+        assert!(DOCUMENT_OPEN_REQUEST.take().is_none());
+    };
+    run(IDCANCEL.0 as usize, false);
+    let (_, after) = MASTER_REVIEW.take().unwrap();
+    assert!(after.contains("본문 업무팀") && after.contains("모든 쪽 머리말 1문단 · 수신 업무팀 · 안내 다음 회의"));
+    assert!(after.contains("홀수 쪽 꼬리말 1문단 · 발신 업무팀") && after.contains(even_text));
+    assert!(!target.exists());
+    assert_eq!(window.state.active_document_tab(), current);
+    run(IDOK.0 as usize, true);
+    assert_eq!(window.state.preview.borrow().file_path(), Some(target.as_path()));
+    let saved = editor.open_file(target).unwrap();
+    assert_eq!(editor.paragraph(saved, paragraph), Ok("본문 업무팀"));
+    assert_eq!(editor.direct_page_header_footer(saved, 0, Header), Ok(Some(header.address)));
+    assert_eq!(editor.direct_page_header_footer(saved, 0, Footer), Ok(Some(odd.address)));
+    assert_eq!(editor.header_footer_text(saved, header.address), Ok("수신 업무팀 · 안내 다음 회의"));
+    assert_eq!(editor.header_footer_text(saved, odd.address), Ok("발신 업무팀"));
+    assert_eq!(editor.header_footer_text(saved, even.address), Ok(even_text));
     assert_eq!(std::fs::read(source).unwrap(), bytes);
     window.state.close_active_tab(window.hwnd);
     assert_eq!(window.state.active_document_tab(), current);

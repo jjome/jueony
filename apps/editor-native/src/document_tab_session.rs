@@ -1,4 +1,5 @@
 use std::time::Instant;
+use jueony_editor_native::view_preferences::AutoRecoverySchedule;
 
 use crate::auto_recovery::{AutoRecovery, RecoveryUpdate};
 use crate::document_tabs::{DocumentTab, DocumentTabId, DocumentTabsError, MAX_LABEL_UNITS};
@@ -151,12 +152,11 @@ impl DocumentTabSession {
         dirty
     }
 
-    pub(super) fn poll_parked_recovery(&mut self, now: Instant, enabled: bool) {
+    pub(super) fn poll_parked_recovery(&mut self, now: Instant, schedule: AutoRecoverySchedule) {
         for (_, tab) in &mut self.parked {
             if let Some(recovery) = tab.recovery.as_mut() {
                 let preview = &mut tab.preview;
-                let dirty = enabled.then(|| preview.dirty_version()).flatten();
-                let state = recovery.poll(now, dirty, |version| preview.recovery_snapshot(version));
+                let state = recovery.poll_with_schedule(now, preview.dirty_version(), schedule, |version| preview.recovery_snapshot(version));
                 if state == RecoveryUpdate::Failed {
                     preview.show_notice(RECOVERY_FAILED);
                 }

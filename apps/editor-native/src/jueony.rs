@@ -580,6 +580,10 @@ impl Jueony {
         self.host.comparison_source_table(version, max_cells)
     }
 
+    pub(crate) fn comparison_source_sum_table(&self, version: DocumentVersion, max_cells: usize) -> Option<rhwp_wrap::ComparisonSourceTable<'_>> {
+        self.host.comparison_source_sum_table(version, max_cells)
+    }
+
     pub(crate) fn flat_table_form(&self, version: DocumentVersion) -> Result<rhwp_wrap::FlatTableForm, DocumentError> {
         self.host.flat_table_form(version)
     }
@@ -1552,6 +1556,10 @@ impl Jueony {
         &self, version: DocumentVersion, page: u32, address: HeaderFooterAddress,
     ) -> Option<(String, Vec<[u8; 32]>)> {
         self.host.header_footer_form(version, page, address)
+    }
+
+    pub(crate) fn direct_story_form(&self, version: DocumentVersion) -> Result<rhwp_wrap::DirectStoryForm, DocumentError> {
+        self.host.direct_story_form(version)
     }
 
     pub fn delete_header_footer(

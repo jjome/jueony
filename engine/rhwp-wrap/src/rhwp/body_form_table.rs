@@ -3,7 +3,8 @@ use ::rhwp::renderer::render_tree::{FieldMarkerType, RenderNode, RenderNodeType}
 
 use super::{
     body_table, page_rect, resolve_cell_paragraph, supports_plain_body_edit, EngineDocument,
-    preservation::{character_shapes, copy_section_model, raw_section_can_rebuild, resource_state, ResourceState},
+    preservation::{character_shapes, copy_section_model, erase_text_for_structure_check, form_resource_state,
+        raw_section_can_rebuild, ResourceState},
     table_rows::complete_table_fragment,
 };
 use crate::{BodyParagraph, CellParagraph, DocumentSourceLocation, EditDocumentError, Rect, TableAddress};
@@ -96,14 +97,9 @@ impl EngineDocument {
         }
         if rendered_cells.next().is_some() || geometry.len() != table.cells.len() { return Err(UNSUPPORTED); }
 
-        let mut properties = document.doc_properties.clone();
-        // A detached edit may move the saved caret without changing the form.
-        properties.caret_list_id = 0;
-        properties.caret_para_id = 0;
-        properties.caret_char_pos = 0;
         Ok(FlatTableForm {
             paragraphs, table: address, page, page_count: self.core.page_count(), cell_geometry: geometry,
-            structure: section_model_digest(&model), resources: resource_state(document, &document.doc_info, &properties),
+            structure: section_model_digest(&model), resources: form_resource_state(document),
         })
     }
 }
@@ -116,17 +112,6 @@ fn read_paragraph(
     }
     let character_shapes = character_shapes(paragraph).ok_or(UNSUPPORTED)?;
     Ok(FormSourceParagraph { location, text: paragraph.text.clone(), character_shapes })
-}
-
-fn erase_text_for_structure_check(paragraph: &mut Paragraph) {
-    paragraph.text.clear();
-    paragraph.char_count = 0;
-    paragraph.has_para_text = false;
-    paragraph.char_offsets.clear();
-    paragraph.char_shapes.clear();
-    paragraph.line_segs.clear();
-    paragraph.hwpx_axis_shift = 0;
-    paragraph.layout_only_fill_lines = 0;
 }
 
 fn cell_text_is_fully_rendered(node: &RenderNode, target: CellParagraph, cell_index: usize, source: &str) -> bool {

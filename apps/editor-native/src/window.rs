@@ -15,7 +15,7 @@ use jueony_editor_native::{BodyCaretRect, DocumentError, DocumentPage, DocumentV
 use jueony_editor_native::model_runtime::{ApiKey, ModelReferenceData, ModelSelection, ProviderId};
 use jueony_editor_native::note_editing::BodyNoteKind;
 use jueony_editor_native::macro_store::MacroStore;
-use jueony_editor_native::view_preferences::{ViewPreferences, ViewPreferencesStore};
+use jueony_editor_native::view_preferences::{AutoRecoverySchedule, ViewPreferences, ViewPreferencesStore};
 use jueony_editor_native::workspaces::{WorkspaceId, WorkspaceStore};
 use windows::Win32::Foundation::{
     E_FAIL, ERROR_ACCESS_DENIED, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
@@ -601,7 +601,7 @@ struct WindowState {
     recent_paths: RefCell<Vec<PathBuf>>,
     print_job: RefCell<Option<JoinHandle<std::result::Result<QueuedPrintJob, PrintWorkflowError>>>>,
     recovery: RefCell<Option<AutoRecovery>>,
-    auto_recovery_enabled: Cell<bool>,
+    auto_recovery_schedule: Cell<AutoRecoverySchedule>,
     model_preferences: RefCell<Vec<ModelPreferences>>,
     last_provider: Cell<ProviderId>,
     model_session: ModelSession,
@@ -830,7 +830,7 @@ impl Window {
             recent_paths: RefCell::new(Vec::new()),
             print_job: RefCell::new(None),
             recovery: RefCell::new(None),
-            auto_recovery_enabled: Cell::new(true),
+            auto_recovery_schedule: Cell::new(AutoRecoverySchedule::DEFAULT),
             model_preferences: RefCell::new(Vec::new()),
             last_provider: Cell::new(ProviderId::OpenAiResponses),
             model_session: ModelSession::default(),
@@ -4081,12 +4081,11 @@ impl WindowState {
             return;
         }
         self.poll_background_tabs(now);
-        let enabled = self.auto_recovery_enabled.get();
+        let schedule = self.auto_recovery_schedule.get();
         let Ok(mut recovery) = self.recovery.try_borrow_mut() else { return };
         let Some(recovery) = recovery.as_mut() else { return };
         let Ok(mut preview) = self.preview.try_borrow_mut() else { return };
-        let dirty = enabled.then(|| preview.dirty_version()).flatten();
-        let state = recovery.poll(now, dirty, |version| {
+        let state = recovery.poll_with_schedule(now, preview.dirty_version(), schedule, |version| {
             preview.recovery_snapshot(version)
         });
         match state {

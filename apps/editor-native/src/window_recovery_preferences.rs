@@ -1,53 +1,63 @@
 use super::{HWND, ProfileArea, ProfileDirectory, ViewPreferencesStore, WindowState};
+use jueony_editor_native::view_preferences::AutoRecoverySchedule;
 
 #[path = "recovery_preferences_dialog.rs"]
 mod dialog;
 
-fn load(profile: &ProfileDirectory) -> Result<bool, Box<dyn std::error::Error>> {
-    let Some(directory) = profile.existing()? else { return Ok(true); };
+fn load(profile: &ProfileDirectory) -> Result<AutoRecoverySchedule, Box<dyn std::error::Error>> {
+    let Some(directory) = profile.existing()? else { return Ok(AutoRecoverySchedule::DEFAULT); };
     let store = ViewPreferencesStore::open(&directory)?;
-    Ok(store.load_auto_recovery_setting()?.enabled())
+    Ok(store.load_auto_recovery_setting()?.schedule())
 }
 
 impl WindowState {
     pub(super) fn load_auto_recovery_settings(&self, hwnd: HWND, recovery: &ProfileDirectory) {
         let profile = recovery.with_area(ProfileArea::ViewPreferences);
         match load(&profile) {
-            Ok(enabled) => self.auto_recovery_enabled.set(enabled),
+            Ok(schedule) => self.auto_recovery_schedule.set(schedule),
             Err(_) => {
-                self.auto_recovery_enabled.set(false);
+                self.auto_recovery_schedule.set(AutoRecoverySchedule::DEFAULT.paused());
                 self.set_notice(hwnd, "자동 복구 설정을 읽을 수 없어 새 자동 저장을 중지했습니다.");
             }
         }
     }
 
-    pub(super) fn change_auto_recovery_settings(&self, hwnd: HWND) {
-        let profile = self.recovery.borrow().as_ref()
+    fn auto_recovery_profile(&self) -> Option<ProfileDirectory> {
+        self.recovery.borrow().as_ref()
             .map(|recovery| recovery.location().with_area(ProfileArea::ViewPreferences))
-            .or_else(|| self.view_profile.borrow().clone());
+            .or_else(|| self.view_profile.borrow().clone())
+    }
+
+    pub(super) fn change_auto_recovery_settings(&self, hwnd: HWND) {
+        // run_file_command holds the file prompt through this dialog and suspends recovery polling.
+        let profile = self.auto_recovery_profile();
         let opened = || -> Result<_, Box<dyn std::error::Error>> {
             let directory = profile.as_ref().ok_or(crate::profile_directory::ProfileError::InvalidDirectory)?.ensure()?;
             let store = ViewPreferencesStore::open(&directory)?;
             let expected = store.load_auto_recovery_setting()?;
-            Ok((store, expected))
+            Ok((directory, store, expected))
         };
-        let Ok((store, expected)) = opened() else {
-            self.auto_recovery_enabled.set(false);
+        let Ok((directory, store, expected)) = opened() else {
+            self.auto_recovery_schedule.set(AutoRecoverySchedule::DEFAULT.paused());
             return self.set_notice(hwnd, "자동 복구 설정을 읽을 수 없어 새 자동 저장을 중지했습니다.");
         };
 
-        let enabled = match dialog::choose(hwnd, expected.enabled()) {
-            Ok(Some(enabled)) => enabled,
+        let schedule = match dialog::choose(hwnd, expected.schedule()) {
+            Ok(Some(schedule)) => schedule,
             Ok(None) => return,
             Err(_) => return self.set_notice(hwnd, "자동 복구 설정 창을 열 수 없습니다."),
         };
-        if store.save_auto_recovery_setting(&expected, enabled).is_err() {
-            let current = store.load_auto_recovery_setting().is_ok_and(|setting| setting.enabled());
-            self.auto_recovery_enabled.set(current);
+        let current_profile = self.auto_recovery_profile().and_then(|profile| profile.existing().ok().flatten());
+        if current_profile.as_ref() != Some(&directory) {
+            return self.set_notice(hwnd, "자동 복구 설정을 연 뒤 프로필이 바뀌었습니다.");
+        }
+        if store.save_auto_recovery_schedule(&expected, schedule).is_err() {
+            let current = store.load_auto_recovery_setting().map_or(AutoRecoverySchedule::DEFAULT.paused(), |setting| setting.schedule());
+            self.auto_recovery_schedule.set(current);
             return self.set_notice(hwnd, "자동 복구 설정을 저장하지 못했습니다. 설정을 다시 확인하세요.");
         }
-        self.auto_recovery_enabled.set(enabled);
-        self.set_notice(hwnd, if enabled { "자동 복구 저장을 사용합니다." } else { "새 자동 복구 저장을 중지했습니다." });
+        self.auto_recovery_schedule.set(schedule);
+        self.set_notice(hwnd, if schedule.enabled() { "자동 복구 저장 설정을 적용했습니다." } else { "새 자동 복구 저장을 중지했습니다." });
     }
 }
 
@@ -57,15 +67,15 @@ mod tests {
     use crate::profile_directory::MACRO_TEST_PROFILE;
     use crate::window::{MenuCommand, Window, window_tabs_test::on_worker_desktop};
     use jueony_editor_native::{DraftRecovery, Paragraph};
-    use std::{cell::Cell, sync::mpsc, time::{Duration, Instant}};
+    use std::{cell::{Cell, RefCell}, sync::mpsc, time::{Duration, Instant}};
     use windows::Win32::{
         Foundation::{LPARAM, WPARAM},
         UI::{
             Input::KeyboardAndMouse::{GetFocus, IsWindowEnabled, SetActiveWindow, SetFocus, VK_ESCAPE, VK_RETURN, VK_SPACE, VK_TAB},
             WindowsAndMessaging::{
-                BM_GETCHECK, GW_ENABLEDPOPUP, GW_OWNER, GetDlgItem, GetNextDlgTabItem, GetWindow, GetWindowTextW,
+                BM_GETCHECK, BM_SETCHECK, GW_ENABLEDPOPUP, GW_OWNER, GetDlgCtrlID, GetDlgItem, GetNextDlgTabItem, GetWindow, GetWindowTextW,
                 IDCANCEL, IDOK, IsDialogMessageW, KillTimer, MSG, SW_SHOWNOACTIVATE, SendMessageW, SetTimer,
-                ShowWindow, WM_CLOSE, WM_COMMAND, WM_KEYDOWN, WM_KEYUP,
+                SetDlgItemTextW, ShowWindow, WM_CLOSE, WM_COMMAND, WM_KEYDOWN, WM_KEYUP,
             },
         },
     };
@@ -74,15 +84,20 @@ mod tests {
     struct Toggle {
         checked: bool,
         accept: bool,
+        schedule: Option<AutoRecoverySchedule>,
         deadline: Instant,
     }
 
     thread_local! {
         static TOGGLE: Cell<Option<Toggle>> = const { Cell::new(None) };
-        static KEYBOARD_OK: Cell<bool> = const { Cell::new(false) };
+        static KEYBOARD_RESULT: RefCell<Option<Result<(), String>>> = const { RefCell::new(None) };
     }
 
     fn toggle_dialog(window: &Window, checked: bool, accept: bool) {
+        drive_settings(window, checked, accept, None);
+    }
+
+    fn drive_settings(window: &Window, checked: bool, accept: bool, schedule: Option<AutoRecoverySchedule>) {
         let (hwnd, state) = (window.hwnd, &window.state);
         let tab = state.active_document_tab();
         let version = state.preview.borrow().document_version();
@@ -90,13 +105,17 @@ mod tests {
             let _ = SetActiveWindow(hwnd);
             let _ = SetFocus(Some(hwnd));
         }
-        TOGGLE.set(Some(Toggle { checked, accept, deadline: Instant::now() + Duration::from_secs(6) }));
-        KEYBOARD_OK.set(false);
+        TOGGLE.set(Some(Toggle { checked, accept, schedule, deadline: Instant::now() + Duration::from_secs(6) }));
+        KEYBOARD_RESULT.set(None);
         let timer = unsafe { SetTimer(Some(hwnd), 0x62c, 25, Some(drive_toggle)) };
         assert_ne!(timer, 0);
         unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::AutoRecoverySettings as usize)), None); }
         let _ = unsafe { KillTimer(Some(hwnd), timer) };
-        assert!(TOGGLE.take().is_none() && KEYBOARD_OK.replace(false), "owned checkbox and keyboard navigation");
+        assert!(TOGGLE.take().is_none(), "recovery settings modal did not open on its owner: notice={:?}",
+            state.preview.borrow().notice());
+        KEYBOARD_RESULT.take().expect("recovery settings keyboard result").unwrap_or_else(|stage| {
+            panic!("recovery settings keyboard failed (initial enabled={checked}, accept={accept}, schedule={schedule:?}): {stage}")
+        });
         assert!(unsafe { IsWindowEnabled(hwnd) }.as_bool());
         assert_eq!(state.active_document_tab(), tab);
         assert_eq!(state.preview.borrow().document_version(), version);
@@ -110,45 +129,78 @@ mod tests {
         if !ours && Instant::now() < toggle.deadline { return; }
         TOGGLE.take();
         let _ = unsafe { KillTimer(Some(owner), timer) };
-        let verified = ours && exercise_keyboard(owner, popup, toggle);
-        KEYBOARD_OK.set(verified);
-        if !verified {
+        let outcome = if ours { exercise_keyboard(owner, popup, toggle) }
+            else { Err(format!("unexpected owned popup {:?}", window_text(popup))) };
+        let failed = outcome.is_err();
+        KEYBOARD_RESULT.set(Some(outcome));
+        if failed {
             unsafe { SendMessageW(popup, WM_CLOSE, None, None); }
         }
     }
 
-    fn exercise_keyboard(owner: HWND, popup: HWND, toggle: Toggle) -> bool {
-        let (Ok(check), Ok(ok), Ok(cancel)) = (unsafe {
-            (GetDlgItem(Some(popup), dialog::ENABLED), GetDlgItem(Some(popup), IDOK.0), GetDlgItem(Some(popup), IDCANCEL.0))
-        }) else { return false };
+    fn exercise_keyboard(owner: HWND, popup: HWND, toggle: Toggle) -> Result<(), String> {
+        let control = |id| unsafe { GetDlgItem(Some(popup), id) }.map_err(|error| format!("missing control {id}: {error}"));
+        let control_id = |window| unsafe { GetDlgCtrlID(window) };
+        let check = control(dialog::ENABLED)?;
+        let ok = control(IDOK.0)?;
+        let cancel = control(IDCANCEL.0)?;
         let checked = || unsafe { SendMessageW(check, BM_GETCHECK, None, None) }.0;
-        if unsafe { IsWindowEnabled(owner) }.as_bool() || unsafe { GetFocus() } != check
-            || window_text(check) != "자동 복구본 저장 사용"
-            || window_text(ok) != "확인" || window_text(cancel) != "취소"
-            || checked() != isize::from(u8::from(toggle.checked))
-        {
-            return false;
+        if unsafe { IsWindowEnabled(owner) }.as_bool() { return Err("modal owner is still enabled".into()); }
+        let focus = unsafe { GetFocus() };
+        if focus != check { return Err(format!("initial focus is control {} instead of {}", control_id(focus), dialog::ENABLED)); }
+        if window_text(check) != dialog::ENABLED_LABEL || window_text(ok) != "확인" || window_text(cancel) != "취소" {
+            return Err("checkbox or action label differs".into());
         }
-        for message in [WM_KEYDOWN, WM_KEYUP] {
-            if !dialog_key(popup, check, message, VK_SPACE.0) {
-                let flags = key_flags(message);
-                unsafe { SendMessageW(check, message, Some(WPARAM(usize::from(VK_SPACE.0))), Some(flags)); }
+        if checked() != isize::from(u8::from(toggle.checked)) {
+            return Err(format!("initial checkbox value is {}", checked()));
+        }
+        let wanted = toggle.schedule.map_or(!toggle.checked, AutoRecoverySchedule::enabled);
+        if wanted != toggle.checked {
+            for message in [WM_KEYDOWN, WM_KEYUP] {
+                if !dialog_key(popup, check, message, VK_SPACE.0) {
+                    let flags = key_flags(message);
+                    unsafe { SendMessageW(check, message, Some(WPARAM(usize::from(VK_SPACE.0))), Some(flags)); }
+                }
             }
         }
-        if checked() != isize::from(u8::from(!toggle.checked))
-            || unsafe { GetNextDlgTabItem(popup, Some(check), false) }.ok() != Some(ok)
-            || !dialog_key(popup, check, WM_KEYDOWN, VK_TAB.0)
-            || unsafe { GetFocus() } != ok
-        {
-            return false;
+        if checked() != isize::from(u8::from(wanted)) {
+            return Err(format!("Space left the checkbox at {}", checked()));
         }
-        if toggle.accept {
-            return dialog_key(popup, ok, WM_KEYDOWN, VK_RETURN.0);
+        if let Some(schedule) = toggle.schedule {
+            for (check_id, field_id, value) in [(dialog::PERIODIC, dialog::MINUTES, schedule.periodic_minutes()),
+                (dialog::IDLE, dialog::SECONDS, schedule.idle_seconds())]
+            {
+                let button = control(check_id)?;
+                unsafe { SendMessageW(button, BM_SETCHECK, Some(WPARAM(usize::from(value.is_some()))), None) };
+                if let Some(value) = value {
+                    let label: Vec<_> = value.to_string().encode_utf16().chain([0]).collect();
+                    if unsafe { SetDlgItemTextW(popup, field_id, windows::core::PCWSTR(label.as_ptr())) }.is_err() {
+                        return Err(format!("could not enter a value in control {field_id}"));
+                    }
+                }
+            }
         }
-        unsafe { GetNextDlgTabItem(popup, Some(ok), false) }.ok() == Some(cancel)
-            && dialog_key(popup, ok, WM_KEYDOWN, VK_TAB.0)
-            && unsafe { GetFocus() } == cancel
-            && dialog_key(popup, cancel, WM_KEYDOWN, VK_ESCAPE.0)
+        let mut focused = check;
+        let through = [dialog::PERIODIC, dialog::MINUTES, dialog::IDLE, dialog::SECONDS, IDOK.0];
+        for id in through.into_iter().chain((!toggle.accept).then_some(IDCANCEL.0)) {
+            let next = control(id)?;
+            let predicted = unsafe { GetNextDlgTabItem(popup, Some(focused), false) }
+                .map_err(|error| format!("Tab order after {}: {error}", control_id(focused)))?;
+            if predicted != next {
+                return Err(format!("Tab order after {} is {} instead of {id}", control_id(focused), control_id(predicted)));
+            }
+            let consumed = dialog_key(popup, focused, WM_KEYDOWN, VK_TAB.0);
+            let actual = unsafe { GetFocus() };
+            if !consumed || actual != next {
+                return Err(format!("Tab from {} to {id} was consumed={consumed}, focus={}", control_id(focused), control_id(actual)));
+            }
+            focused = next;
+        }
+        let key = if toggle.accept { VK_RETURN } else { VK_ESCAPE };
+        if !dialog_key(popup, focused, WM_KEYDOWN, key.0) {
+            return Err(format!("action key {} was ignored at {}", key.0, control_id(focused)));
+        }
+        Ok(())
     }
 
     fn key_flags(message: u32) -> LPARAM {
@@ -188,7 +240,7 @@ mod tests {
             let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
             window.draw_initial_frame().unwrap();
             state.start_recovery_timer(hwnd, location.clone());
-            assert!(state.auto_recovery_enabled.get());
+            assert_eq!(state.auto_recovery_schedule.get(), AutoRecoverySchedule::DEFAULT);
             let store = ViewPreferencesStore::open(&profile.ensure().unwrap()).unwrap();
 
             assert!(state.preview.borrow_mut().insert_character('가'));
@@ -207,10 +259,10 @@ mod tests {
             reached_rx.recv_timeout(Duration::from_secs(6)).unwrap();
 
             toggle_dialog(&window, true, false);
-            assert!(state.auto_recovery_enabled.get());
+            assert!(state.auto_recovery_schedule.get().enabled());
             assert!(!profile.ensure().unwrap().join("auto-recovery.json").exists());
             toggle_dialog(&window, true, true);
-            assert!(!state.auto_recovery_enabled.get());
+            assert!(!state.auto_recovery_schedule.get().enabled());
             assert!(!store.load_auto_recovery_setting().unwrap().enabled());
             assert_eq!(state.preview.borrow().dirty_version(), Some(version));
             release_tx.send(()).unwrap();
@@ -241,7 +293,7 @@ mod tests {
             assert_eq!(read(&existing), "가");
 
             toggle_dialog(&window, false, true);
-            assert!(state.auto_recovery_enabled.get());
+            assert!(state.auto_recovery_schedule.get().enabled());
             assert!(store.load_auto_recovery_setting().unwrap().enabled());
             let resumed = disabled_at + Duration::from_secs(4);
             state.poll_auto_recovery_at(hwnd, resumed);
@@ -255,7 +307,51 @@ mod tests {
             assert_eq!(ids.len(), 2);
             let new = ids.iter().find(|id| **id != existing).unwrap();
             assert_eq!(read(new), "다");
+
+            let schedule = AutoRecoverySchedule::new(true, Some(1), Some(10)).unwrap();
+            drive_settings(&window, true, true, Some(schedule));
+            assert_eq!(state.auto_recovery_schedule.get(), schedule);
+            assert_eq!(store.load_auto_recovery_setting().unwrap().schedule(), schedule);
+            let pending = publication + Duration::from_secs(10);
+            assert!(state.preview.borrow_mut().insert_character('라'));
+            state.poll_auto_recovery_at(hwnd, pending);
+            assert!(state.create_document_tab(hwnd, None));
+            state.poll_auto_recovery_at(hwnd, pending);
+            assert!(state.preview.borrow().dirty_version().is_none());
+            assert_eq!(drafts.drafts().unwrap().len(), 2);
+            assert!(state.preview.borrow_mut().insert_character('마'));
+            state.poll_auto_recovery_at(hwnd, pending);
+            assert!(state.preview.borrow_mut().insert_character('바'));
+            state.poll_auto_recovery_at(hwnd, pending + Duration::from_secs(8));
+            state.poll_auto_recovery_at(hwnd, pending + Duration::from_millis(9_999));
+            assert_eq!(read(new), "다");
+            await_recovery(|| {
+                state.poll_auto_recovery_at(hwnd, pending + Duration::from_secs(10));
+                read(new) == "다라"
+            });
+            assert_eq!(drafts.drafts().unwrap().len(), 2, "idle save applies to the parked draft");
+            for seconds in [16, 24, 32, 40, 48, 56] {
+                assert!(state.preview.borrow_mut().insert_character('사'));
+                state.poll_auto_recovery_at(hwnd, pending + Duration::from_secs(seconds));
+            }
+            assert!(state.preview.borrow_mut().insert_character('끝'));
+            state.poll_auto_recovery_at(hwnd, pending + Duration::from_millis(59_999));
+            assert_eq!(drafts.drafts().unwrap().len(), 2, "the active tab is still within its periodic interval");
+            let latest = state.preview.borrow().dirty_version().unwrap();
+            await_recovery(|| {
+                state.poll_auto_recovery_at(hwnd, pending + Duration::from_secs(60));
+                state.recovery.borrow().as_ref().unwrap().has_published(latest)
+            });
+            let updated = drafts.drafts().unwrap();
+            assert_eq!(updated.len(), 3);
+            let periodic = updated.iter().find(|id| !ids.contains(id)).unwrap();
+            assert_eq!(read(periodic), "마바사사사사사사끝");
             drop(window);
+            let restarted = Window::create().unwrap();
+            restarted.state.load_view_profile(profile.clone());
+            restarted.state.start_recovery_timer(restarted.hwnd, location);
+            assert_eq!(restarted.state.auto_recovery_schedule.get(), schedule);
+            drop(restarted);
             MACRO_TEST_PROFILE.set(None);
         });
     }
@@ -273,13 +369,13 @@ mod tests {
             let draft = jueony_editor_native::DraftSnapshot::capture(&author, version, jueony_editor_native::DocumentFormat::Hwpx).unwrap();
             let id = previous.publish(None, &draft).unwrap();
             let setting_path = profile.ensure().unwrap().join("auto-recovery.json");
-            let unknown = br#"{"schema":2,"enabled":true}"#;
+            let unknown = br#"{"schema":3,"enabled":true}"#;
             std::fs::write(&setting_path, unknown).unwrap();
             let window = Window::create().unwrap();
             let (state, hwnd) = (&window.state, window.hwnd);
             state.load_view_profile(profile);
             state.start_recovery_timer(hwnd, location.clone());
-            assert!(!state.auto_recovery_enabled.get());
+            assert!(!state.auto_recovery_schedule.get().enabled());
             assert!(state.preview.borrow_mut().insert_character('한'));
             let now = Instant::now();
             state.poll_auto_recovery_at(hwnd, now);

@@ -395,7 +395,7 @@ fn engine_paragraph_alignment(alignment: ParagraphAlignment) -> rhwp_wrap::Parag
     }
 }
 
-fn footer_address(address: rhwp_wrap::HeaderFooterAddress) -> HeaderFooterAddress {
+pub(crate) fn footer_address(address: rhwp_wrap::HeaderFooterAddress) -> HeaderFooterAddress {
     HeaderFooterAddress {
         anchor: app_paragraph(address.anchor), control: address.control,
         kind: match address.kind {
@@ -3063,6 +3063,10 @@ impl RhwpWrap {
     ) -> Option<(String, Vec<[u8; 32]>)> {
         let form = document.header_footer_form(page, engine_footer(address))?;
         Some((form.text, form.style_fingerprints))
+    }
+
+    pub(crate) fn direct_story_form(document: &Document) -> Result<rhwp_wrap::DirectStoryForm, DocumentError> {
+        document.direct_story_form().map_err(edit_error)
     }
 
     pub(crate) fn page_after_caret(

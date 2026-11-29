@@ -427,15 +427,26 @@ fn representative(
             let _ = writeln!(text, "{axis} · 기준 {} HWPUNIT · 비교 {} HWPUNIT", old.0, new.0);
         }
     }
+    let stored_sums = report.stored_sum_changes();
+    for change in stored_sums {
+        use crate::comparison_text::{stored_sum_location, stored_sum_rows};
+        let _ = writeln!(text, "\n표 저장 합계 변경 · {}", stored_sum_location(change));
+        for (field, old, new) in stored_sum_rows(change) {
+            let _ = writeln!(text, "{field} · 기준 {old} · 비교 {new}");
+        }
+    }
     if !has_table_format_change && margins.is_empty() && orientation.is_none() && paper_size.is_none()
         && columns.is_none() && borders.is_empty() && stories.is_empty() && inline_png.is_none()
+        && stored_sums.is_empty()
         && spacing_after.is_none() && paragraph_margins.is_none() && tabs.is_none()
         && decorations.iter().all(|(_, change)| change.is_none()) && targets == [None; 2]
         && report.hunks().iter().all(|hunk| hunk.kind == ParagraphChangeKind::Equal)
     {
         let _ = writeln!(text, "\n표시할 변경이 없습니다.");
     }
-    if matches!(report.flat_table(), Some(FlatTableComparison::Unavailable | FlatTableComparison::TextBudgetExceeded(_))) {
+    if stored_sums.is_empty()
+        && matches!(report.flat_table(), Some(FlatTableComparison::Unavailable | FlatTableComparison::TextBudgetExceeded(_)))
+    {
         let _ = writeln!(text, "평면 표 비교 범위 밖의 셀은 요약에서 생략됩니다.");
     }
     (text.replace('\n', "\r\n"), targets)
@@ -1228,6 +1239,106 @@ mod tests {
             assert!(repeat_file.undo(repeat_saved).is_err());
             assert_saved_table_span_comparison(scratch.path(), &original, table, format, ext);
         }
+        assert_saved_sum_comparison(scratch.path());
+    }
+
+    fn assert_saved_sum_comparison(directory: &std::path::Path) {
+        use jueony_editor_native::{TableFormulaFill, TablePrecision, document_compare::StoredSumChange};
+
+        let mut editor = open();
+        let anchor = Paragraph { section: 0, index: 0 };
+        let source = directory.join("sum-source.hwp");
+        let target = directory.join("sum-refreshed.hwp");
+        let original_hwp = include_bytes!("../tests/fixtures/n009-verified-sum-copy.hwp");
+        std::fs::write(&source, original_hwp).unwrap();
+        let hwp = editor.open_file(source.clone()).unwrap();
+        let table = editor.tables(hwp, anchor).unwrap()[0];
+        let field = CellParagraph { table, row: 0, column: 1, paragraph: 0 };
+        let approved = editor.preview_bound_hwp_sum_copy(hwp, field).unwrap();
+        editor.save_bound_hwp_sum_copy(hwp, approved, target.clone()).unwrap();
+        let hwp_updated = editor.open_file(target.clone()).unwrap();
+        let cache_change = |field| StoredSumChange { address: field, expression: None, cached_value: Some(("3".into(), "9".into())) };
+        assert_saved_sum_delta(&editor, hwp, hwp_updated, cache_change(field));
+        assert_saved_sum_delta(&editor, hwp_updated, hwp, StoredSumChange {
+            cached_value: Some(("9".into(), "3".into())), ..cache_change(field)
+        });
+        assert_eq!(std::fs::read(source).unwrap(), original_hwp);
+        assert!(editor.undo(hwp).is_err() && editor.undo(hwp_updated).is_err());
+
+        let blank = editor.create_document().unwrap();
+        let inserted = editor.insert_table_with_width(blank, TextPosition { paragraph: anchor, byte: 0 }, 2, 3, PageLength(24000)).unwrap();
+        let field = CellParagraph { table: inserted.table, ..field };
+        let input = CellParagraph { column: 0, ..field };
+        let neighbor = CellParagraph { row: 1, column: 2, ..field };
+        let replace = |editor: &mut Jueony, version, paragraph, bytes, replacement| {
+            editor.replace_cell_text(ReplaceCellText { version, range: CellTextRange { paragraph, bytes }, replacement }).unwrap().version
+        };
+        let fill = |editor: &mut Jueony, version, template| {
+            editor.fill_table_formulas(version, TableFormulaFill {
+                first: field, through: (field.row, field.column), template, precision: TablePrecision::Integer, group_thousands: false,
+            }).unwrap()
+        };
+        let first_input = replace(&mut editor, inserted.version, input, 0..0, "3");
+        let inputs = replace(&mut editor, first_input, CellParagraph { row: 1, ..input }, 0..0, "0");
+        let base = replace(&mut editor, inputs, neighbor, 0..0, "유지 셀");
+        let base = editor.encode_document(base, DocumentFormat::Hwpx).unwrap();
+        let read_saved = |editor: &mut Jueony, version, label| {
+            let bytes = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
+            let path = directory.join(format!("sum-{label}.hwpx"));
+            std::fs::write(&path, &bytes).unwrap();
+            editor.open_file(path).unwrap()
+        };
+        let first = editor.open_document(&base).unwrap();
+        let range = fill(&mut editor, first, "=SUM(A1:A2)");
+        let second = editor.open_document(&base).unwrap();
+        let one = fill(&mut editor, second, "=SUM(A1)");
+        let range_saved = read_saved(&mut editor, range, "range");
+        let one_saved = read_saved(&mut editor, one, "one");
+        assert_eq!(editor.stored_formula_parts(range_saved, field), Some(("=SUM(A1:A2)", "%.0f", "3")));
+        assert_eq!(editor.stored_formula_parts(one_saved, field), Some(("=SUM(A1)", "%.0f", "3")));
+        assert_saved_sum_delta(&editor, range_saved, one_saved, StoredSumChange {
+            address: field, expression: Some(("=SUM(A1:A2)".into(), "=SUM(A1)".into())), cached_value: None,
+        });
+        let stale = replace(&mut editor, range, input, 0..1, "9");
+        let stale = read_saved(&mut editor, stale, "stale");
+        let stale_copy = editor.encode_document(stale, DocumentFormat::Hwpx).unwrap();
+        let draft_path = directory.join("sum-refresh-draft.hwpx");
+        std::fs::write(&draft_path, &stale_copy).unwrap();
+        let draft = editor.open_file(draft_path).unwrap();
+        let approval = editor.preview_stored_sum_refresh(draft, field).unwrap();
+        let refreshed = editor.apply_stored_sum_refresh(draft, approval).unwrap();
+        let refreshed_saved = read_saved(&mut editor, refreshed, "refreshed");
+        assert_saved_sum_delta(&editor, stale, refreshed_saved, cache_change(field));
+        let diff = replace(&mut editor, refreshed, neighbor, 0..0, "다른 ");
+        let different = read_saved(&mut editor, diff, "unrelated");
+        let report = compare_documents_with_flat_table(&editor, stale, &editor, different).unwrap();
+        assert!(report.stored_sum_changes().is_empty(), "a different neighboring cell cannot identify the same stored sum");
+    }
+
+    fn assert_saved_sum_delta(
+        editor: &Jueony, before: DocumentVersion, after: DocumentVersion, expected: jueony_editor_native::document_compare::StoredSumChange,
+    ) {
+        let report = compare_documents_with_flat_table(editor, before, editor, after).unwrap();
+        assert_eq!(report.stored_sum_changes(), std::slice::from_ref(&expected), "same-address saved SUM");
+        assert!(crate::comparison_text::comparison_targets(&report).is_empty());
+        let (left, right) = crate::comparison_text::comparison_text(&report);
+        let (summary, targets) = representative(&report, ["기준본", "대조본"], false);
+        let address = expected.address;
+        let table = address.table;
+        let location = format!("{}구역 {}문단 개체 슬롯 {} · {}행 {}열", table.anchor.section + 1, table.anchor.index + 1,
+            table.control + 1, address.row + 1, address.column + 1);
+        assert!(summary.contains(&format!("표 저장 합계 변경 · {location}")), "{summary}");
+        assert_eq!(targets, [None; 2]);
+        for (label, values) in [("저장 수식", &expected.expression), ("저장 계산값", &expected.cached_value)] {
+            if let Some((old, new)) = values {
+                assert!(left.contains(&format!("{location} · {label} · {old}")), "{left}");
+                assert!(right.contains(&format!("{location} · {label} · {new}")), "{right}");
+                assert!(summary.contains(&format!("{label} · 기준 {old} · 비교 {new}")), "{summary}");
+            } else {
+                assert!(!left.contains(label) && !right.contains(label) && !summary.contains(label));
+            }
+        }
+        assert!([left, right, summary].iter().all(|text| !text.contains("??") && !text.contains("표시할 변경이 없습니다")));
     }
 
     fn assert_saved_table_span_comparison(

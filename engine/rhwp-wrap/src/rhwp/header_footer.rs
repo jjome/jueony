@@ -22,6 +22,7 @@ use crate::{AppliedHeaderFooterEdit, BodyParagraph, EditDocumentError, HeaderFoo
 
 #[path = "header_footer_form.rs"]
 mod form;
+pub use form::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget};
 
 impl EngineDocument {
     pub(crate) fn page_header_footer(

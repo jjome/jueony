@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory)][ValidatePattern('\A[0-9a-fA-F]{64}\z')][string]$ExpectedManifestSha256,
     [Parameter(Mandatory)][string]$InstallRoot,
     [switch]$CheckOnly,
+    [switch]$LaunchEditor,
     [switch]$ReuseVerifiedInstall,
     [string]$InstitutionPolicyPath,
     [ValidatePattern('\A[0-9a-fA-F]{64}\z')][string]$ExpectedInstitutionPolicySha256
@@ -13,6 +14,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if (!$IsWindows) { throw 'Native portable installation requires Windows and PowerShell 7.' }
+if ($CheckOnly -and $LaunchEditor) { throw '-CheckOnly cannot launch the editor.' }
 
 function Get-LocalDirectory([string]$Path) {
     $location = Get-Location
@@ -97,12 +99,17 @@ function New-InstallResult($Verified, [bool]$Reused) {
         $env:JUEONY_INSTITUTION_POLICY_SHA256 = $institutionPolicy.Sha256
         $env:JUEONY_INSTITUTION_POLICY = $institutionPolicy.Path
     }
+    $editor = Join-Path $destination 'jueony-editor-native.exe'
+    $process = if ($LaunchEditor) {
+        Start-Process -FilePath $editor -WorkingDirectory $destination -PassThru
+    }
     [pscustomobject]@{
         Directory = $destination
         Version = $Verified.Version
         Target = $Verified.Target
         ManifestSha256 = $Verified.ManifestSha256
-        EditorExecutable = Join-Path $destination 'jueony-editor-native.exe'
+        EditorExecutable = $editor
+        EditorProcessId = if ($process) { $process.Id } else { $null }
         CommandLineExecutable = if ($names -ccontains 'jueony-doc.exe') { Join-Path $destination 'jueony-doc.exe' } else { $null }
         WorkspaceCommandLineExecutable = if ($names -ccontains 'jueony-workspace.exe') { Join-Path $destination 'jueony-workspace.exe' } else { $null }
         Reused = $Reused

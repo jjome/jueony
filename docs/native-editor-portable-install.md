@@ -68,6 +68,10 @@ $plan.PlannedDirectory
 
 `PreflightPassed`는 검사 시점의 패키지와 경로가 조건을 충족했다는 뜻이다. 설치 폴더를 만들지 않으므로 대상의 실제 쓰기 권한이나 남은 공간, 편집기 실행 가능 여부는 확인하지 않는다. 설치할 때는 같은 인수에서 `-CheckOnly`를 빼면 검사를 다시 수행한 뒤 설치한다.
 
+## 설치 직후 편집기 열기
+
+실제 설치 명령에 `-LaunchEditor`를 추가하면 검증된 버전 폴더에서 편집기를 바로 시작하고 `EditorProcessId`를 반환한다. 같은 PowerShell에서 검증해 설정한 Poppler와 설치 명령에 전달한 기관 정책 경로·지문은 편집기 프로세스에 상속된다. 기존 설치를 다시 검증해 열려면 `-ReuseVerifiedInstall -LaunchEditor`를 함께 지정한다. `-CheckOnly`와는 함께 쓸 수 없다. 프로세스 시작이 실패해도 검증을 마치고 게시한 설치는 유지된다.
+
 ## 이미 설치된 동일 패키지 사용
 
 자동화에서 설치 명령을 다시 실행할 때 `-ReuseVerifiedInstall`을 지정하면 동일한 버전 경로의 설치를 재사용할 수 있다.

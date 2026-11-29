@@ -2271,12 +2271,16 @@ impl WindowState {
             let Ok(Some(chat)) = WorkspaceSession::model_context(workspace_session_fixture()) else {
                 return preview.show_notice(stale);
             };
-            if chat.activation_scope() != receipt.origin.workspace
-                || self.verified_read_range_text(receipt, preview).is_none()
-            {
+            if chat.activation_scope() != receipt.origin.workspace {
                 return preview.show_notice(stale);
             }
             let Ok(_workspace) = chat.hold_current() else { return preview.show_notice(stale); };
+            let Ok(_source) = preview.reference_editor().hold_verified_source(receipt.applied) else {
+                return preview.show_notice(stale);
+            };
+            if self.verified_read_range_text(receipt, preview).is_none() {
+                return preview.show_notice(stale);
+            }
             let applied = receipt.applied;
             preview.restore_history(false);
             if !preview.is_current_version(applied) { slot.take(); }

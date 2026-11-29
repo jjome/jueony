@@ -6067,6 +6067,27 @@ impl Preview {
         }
     }
 
+    pub(crate) fn equation_menu_insertion(&self) -> Result<(DocumentVersion, TextPosition), ClipboardError> {
+        if !self.has_paste_target() || self.has_rectangle_focus() || self.block_selection_active()
+            || self.editor.check_document_edit_policy(self.version).is_err()
+        {
+            return Err(ClipboardError::UnsupportedTarget);
+        }
+        self.equation_paste_insertion()
+    }
+
+    pub(crate) fn apply_equation_insertion(
+        &mut self, version: DocumentVersion, at: TextPosition, format: DocumentFormat, script: &str,
+    ) -> Result<(), ClipboardError> {
+        let _source = self.file.as_ref().map(|_| self.editor.hold_verified_source(version))
+            .transpose().map_err(|_| ClipboardError::UnsupportedTarget)?;
+        let version = self.editor.insert_clipboard_equation(version, at, format, script)
+            .map_err(|_| ClipboardError::UnsupportedTarget)?;
+        self.cancel_pending_input();
+        self.apply_edit(Ok(EditReceipt { version, caret: at }));
+        Ok(())
+    }
+
     fn paste(&mut self, clipboard: &mut impl TextClipboard, tab_unchanged: &impl Fn() -> bool) -> Result<(), ClipboardError> {
         if !self.has_paste_target() {
             return Err(ClipboardError::UnsupportedTarget);
@@ -6074,15 +6095,8 @@ impl Preview {
         let input = match clipboard.read_paste()? {
             PasteInput::Equation(script) => {
                 let (version, at) = self.equation_paste_insertion()?;
-                let _source = self.file.as_ref().map(|_| self.editor.hold_verified_source(version))
-                    .transpose().map_err(|_| ClipboardError::UnsupportedTarget)?;
                 if !tab_unchanged() { return Err(ClipboardError::UnsupportedTarget); }
-                let format = self.preferred_format();
-                let version = self.editor.insert_clipboard_equation(version, at, format, &script)
-                    .map_err(|_| ClipboardError::UnsupportedTarget)?;
-                self.cancel_pending_input();
-                self.apply_edit(Ok(EditReceipt { version, caret: at }));
-                return Ok(());
+                return self.apply_equation_insertion(version, at, self.preferred_format(), &script);
             }
             PasteInput::Png(png) => {
                 let (version, at, setup) = self.picture_insertion().map_err(|_| ClipboardError::UnsupportedTarget)?;

@@ -128,6 +128,56 @@ impl WindowState {
         Some((page.index, equation))
     }
 
+    pub(super) fn insert_equation(&self, hwnd: HWND) {
+        if !self.active_document_allows_cell_edit() || self.tsf_is_composing()
+            || self.rectangle_caret.get().is_some() || self.group_text_highlight.borrow().is_some()
+        {
+            return self.set_notice(hwnd, "현재 편집 상태에서는 수식을 넣을 수 없습니다.");
+        }
+        let capture = |preview: &Preview| {
+            let target = preview.equation_menu_insertion().ok()?;
+            let source = match preview.file_path() {
+                Some(path) if !std::fs::metadata(path).ok()?.permissions().readonly() => {
+                    Some(preview.view_source().ok()?)
+                }
+                Some(_) => return None,
+                None => None,
+            };
+            Some((target, preview.preferred_format(), source))
+        };
+        let Some(target) = capture(&self.preview.borrow()) else {
+            return self.set_notice(hwnd, "편집할 수 있는 본문 문단 끝에 캐럿을 놓으세요.");
+        };
+        let Some(workspace) = self.model_workspace_environment() else {
+            return self.set_notice(hwnd, "현재 업무를 확인할 수 없습니다.");
+        };
+        let tab = self.active_document_tab();
+        let epoch = self.manual_model_tab_epoch.get();
+        let script = match crate::story_dialog::edit_single_line(
+            hwnd, "수식 넣기", "수식 스크립트를 한 줄로 입력하세요. 예: {a} over {b}", "",
+        ) {
+            Ok(Some(script)) => script,
+            Ok(None) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        if self.active_document_tab() != tab || self.manual_model_tab_epoch.get() != epoch
+            || self.model_workspace_environment().as_ref() != Some(&workspace)
+            || self.tsf_is_composing() || !self.active_document_allows_cell_edit()
+            || capture(&self.preview.borrow()).as_ref() != Some(&target)
+        {
+            return self.set_notice(hwnd, "수식을 넣을 문서나 위치가 바뀌었습니다.");
+        }
+        let ((version, at), format, _) = target;
+        let result = self.preview.borrow_mut().apply_equation_insertion(version, at, format, &script);
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "현재 본문 위치에 이 수식을 넣을 수 없습니다."),
+        }
+    }
+
     pub(super) fn inspect_equation(&self, hwnd: HWND, equation: &PageEquation) {
         let bounds = equation.bounds;
         let label = format!("조판 경계 (DIP)  X {:.2}  Y {:.2}\r\n너비 {:.2}  높이 {:.2}",

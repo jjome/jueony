@@ -53,9 +53,10 @@ pub(crate) fn start_print_with_options(
     name: String,
     mode: NUpMode,
     order: PageOrder,
+    scale: PrintScale,
 ) -> io::Result<JoinHandle<Result<QueuedPrintJob, PrintWorkflowError>>> {
     thread::Builder::new().name("jueony-print".into())
-        .spawn(move || submit_pdf(&pdf, settings, &name, mode, order))
+        .spawn(move || submit_pdf(&pdf, settings, &name, mode, order, scale))
 }
 
 fn submit_pdf(
@@ -64,6 +65,7 @@ fn submit_pdf(
     name: &str,
     mode: NUpMode,
     order: PageOrder,
+    scale: PrintScale,
 ) -> Result<QueuedPrintJob, PrintWorkflowError> {
     let pages = subset_pages(settings.pages(), order)?;
     // The settings cross the boundary as owned values. Only this worker opens and uses the HDC.
@@ -78,7 +80,7 @@ fn submit_pdf(
             // `device` outlives the job and is used exclusively on this worker thread.
             let started = unsafe {
                 GdiPrintJob::begin_sequence(
-                    device.handle(), name, PrintScale::ActualSize, pages.clone(), mode,
+                    device.handle(), name, scale, pages.clone(), mode,
                 )
             };
             match started {

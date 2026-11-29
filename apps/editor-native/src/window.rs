@@ -213,7 +213,7 @@ use crate::{
     preview::{TextDrag, CharacterCommand, Preview},
     print_dialog::{select_printer, select_printer_with_order},
     print_preview::show_print_preview,
-    print_sink::QueuedPrintJob,
+    print_sink::{PrintScale, QueuedPrintJob},
     print_workflow::{PageOrder, PrintWorkflowError, start_print_with_options},
     profile_directory::{ProfileArea, ProfileDirectory, ProfileError},
     recent_documents::RecentDocuments,
@@ -307,6 +307,7 @@ enum FileCommand {
     InsertTable,
     ExportPdf,
     Print(NUpMode),
+    PrintFit,
     PrintOrdered(NUpMode),
     PrintPreview,
     Recover,
@@ -731,7 +732,7 @@ fn independent_section_selection_menu(command: MenuCommand) -> bool {
     matches!(command,
         New | Open | NewTab | OpenInNewTab | CloseTab | Close | Save | SaveAs | SavePasswordCopy
         | ExportPdf | ExportReviewBundle | OpenReviewBundle | OpenReviewBundleAttachment | ArchiveReviewBundle
-        | FillBodyFormFields | Print | PrintOrdered | PrintTwoUp | PrintFourUp | PrintPreview
+        | FillBodyFormFields | Print | PrintFit | PrintOrdered | PrintTwoUp | PrintFourUp | PrintPreview
         | Find | PreviousPage | NextPage | FitPage | FitWidth | ActualSize | SetZoomPercent
         | SaveStartupView | ExportStartupView | ImportStartupView | DocumentFocusView | AutoRecoverySettings | NewDocumentPaperDefaults
         | NewDocumentFontDefaults | ExportNewDocumentDefaults | ImportNewDocumentDefaults
@@ -1341,6 +1342,7 @@ impl WindowState {
             MenuCommand::BoldFooter => self.run_file_command(hwnd, FileCommand::FormatStory(HeaderFooterKind::Footer, StoryFormat::Bold)),
             MenuCommand::ExportPdf => self.run_file_command(hwnd, FileCommand::ExportPdf),
             MenuCommand::Print => self.run_file_command(hwnd, FileCommand::Print(NUpMode::One)),
+            MenuCommand::PrintFit => self.run_file_command(hwnd, FileCommand::PrintFit),
             MenuCommand::PrintOrdered => self.run_file_command(hwnd, FileCommand::PrintOrdered(NUpMode::One)),
             MenuCommand::PrintTwoUp => self.run_file_command(hwnd, FileCommand::PrintOrdered(NUpMode::Two)),
             MenuCommand::PrintFourUp => self.run_file_command(hwnd, FileCommand::PrintOrdered(NUpMode::Four)),
@@ -6331,8 +6333,9 @@ impl WindowState {
             FileCommand::InsertCalendarStamp => self.insert_calendar_stamp(hwnd),
             FileCommand::InsertTable => self.insert_table(hwnd),
             FileCommand::ExportPdf => self.export_pdf(hwnd),
-            FileCommand::Print(mode) => self.print_document(hwnd, mode, false),
-            FileCommand::PrintOrdered(mode) => self.print_document(hwnd, mode, true),
+            FileCommand::Print(mode) => self.print_document(hwnd, mode, false, PrintScale::ActualSize),
+            FileCommand::PrintFit => self.print_document(hwnd, NUpMode::One, false, PrintScale::Fit),
+            FileCommand::PrintOrdered(mode) => self.print_document(hwnd, mode, true, PrintScale::ActualSize),
             FileCommand::PrintPreview => self.preview_print(hwnd),
             FileCommand::Recover => self.manage_recovery(hwnd),
             FileCommand::AutoRecoverySettings => self.change_auto_recovery_settings(hwnd),
@@ -9789,7 +9792,7 @@ impl WindowState {
         }
     }
 
-    fn print_document(&self, hwnd: HWND, mode: NUpMode, choose_order: bool) {
+    fn print_document(&self, hwnd: HWND, mode: NUpMode, choose_order: bool, scale: PrintScale) {
         if self.print_job.borrow().is_some() {
             return;
         }
@@ -9820,7 +9823,7 @@ impl WindowState {
             NUpMode::One => "Jueony 문서".into(),
             NUpMode::Two | NUpMode::Four => format!("Jueony 문서 ({}쪽씩)", mode.pages_per_sheet()),
         };
-        let job = start_print_with_options(pdf, settings, title, mode, order);
+        let job = start_print_with_options(pdf, settings, title, mode, order, scale);
         match job {
             Ok(job) => {
                 self.print_job.replace(Some(job));

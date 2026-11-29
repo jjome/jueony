@@ -4,7 +4,7 @@
 
 ## 자기 계약과 사용 계약
 
-`start_print`는 선택한 원래 쪽에 해당하는 부분 PDF와 소유 설정을 받는다. `start_print_with_layout`은 한 면당 1쪽, 2쪽, 4쪽을 받는다. 1쪽은 원래 문서 치수대로 배치하고, 2쪽과 4쪽은 선택한 드라이버의 인쇄 가능 영역에 맞춘다. 후자는 전송 작업 전용 드라이버 설정으로 운영체제의 중복 모아찍기를 끈다. 작업 스레드는 300 DPI에서 한 쪽의 메모리 래스터를 만들어 바로 GDI에 넘긴다. 완료 결과는 큐 접수이며 원문 쪽 수와 배치한 면 수를 포함한다. [페이지 변환](print_raster.md) · [GDI 인쇄](print_sink.md) · [Windows 드라이버 설정](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-devmodew)
+`start_print_with_options`는 승인한 부분 PDF, 프린터 설정, 쪽 순서와 면당 쪽 수 및 배율을 받는다. **파일 → 인쇄 가능 영역에 맞춰 인쇄**는 한 면에 한 쪽을 비율을 유지해 중앙에 배치한다. `Ctrl+P`는 원래 문서 치수를 사용한다. 2쪽과 4쪽 모아찍기는 선택한 드라이버의 인쇄 가능 영역에 배치한다. 후자는 전송 작업 전용 드라이버 설정으로 운영체제의 중복 모아찍기를 끈다. 작업 스레드는 300 DPI에서 한 쪽의 메모리 래스터를 만들어 바로 GDI에 넘긴다. 완료 결과는 큐 접수이며 원문 쪽 수와 배치한 면 수를 포함한다. [페이지 변환](print_raster.md) · [GDI 인쇄](print_sink.md) · [Windows 드라이버 설정](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-devmodew)
 
 ## 로컬 IPR
 

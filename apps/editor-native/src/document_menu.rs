@@ -347,6 +347,7 @@ pub(crate) enum MenuCommand {
     ModelLocalCellRead = 1892,
     ModelLocalCombinedLayoutAudit = 1897,
     SelectAllBody = 1898,
+    PrintFit = 1950,
     CaptureBodyFormat = 1741,
     ApplyBodyFormat = 1742,
 }
@@ -419,6 +420,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ArchiveReviewBundle, w!("문서 검토 묶음 보관...")),
         (MenuCommand::PrintPreview, w!("인쇄 미리보기")),
         (MenuCommand::Print, w!("인쇄\tCtrl+P")),
+        (MenuCommand::PrintFit, w!("인쇄 가능 영역에 맞춰 인쇄…")),
         (MenuCommand::PrintOrdered, w!("쪽 순서 지정 인쇄")),
         (MenuCommand::PrintTwoUp, w!("2쪽씩 모아 인쇄")),
         (MenuCommand::PrintFourUp, w!("4쪽씩 모아 인쇄")),

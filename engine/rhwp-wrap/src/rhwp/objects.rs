@@ -1,5 +1,5 @@
 use ::rhwp::model::{
-    control::Control, paragraph::Paragraph, raw_provenance::{record_digest, section_model_digest},
+    control::Control, document::Section, paragraph::Paragraph, raw_provenance::{record_digest, section_model_digest},
     shape::{HorzAlign, RectangleControlKind, ShapeObject, TextWrap, VertAlign}, style::FillType,
 };
 use ::rhwp::renderer::render_tree::{ControlCode, EquationNode, RectangleNode, RenderNode, RenderNodeType};
@@ -20,6 +20,90 @@ thread_local! {
 }
 
 impl EngineDocument {
+    pub(crate) fn replace_direct_group_text_line(
+        &mut self, format: crate::DocumentFormat, point: (f64, f64), hit: &crate::DirectGroupTextHit,
+        original: &str, replacement: &str,
+    ) -> Result<bool, EditDocumentError> {
+        use ::rhwp::document_core::{FillTemplateRequest, ParagraphBlockPathStep as Step, TemplateBinding, TemplateFillTarget, TemplateScope};
+        let unsupported = EditDocumentError::UnsupportedContent;
+        let failed = EditDocumentError::EditFailed;
+        if self.core.page_count() != 1 || self.core.document().sections.len() != 1
+            || hit.group.anchor.section != 0 || hit.root_bounds.is_none()
+            || replacement.is_empty() || replacement.len() > 256
+            || replacement.chars().any(char::is_control)
+            || !original.chars().map(char::len_utf16).eq(replacement.chars().map(char::len_utf16))
+            || self.direct_group_text_view(0, point.0, point.1).as_ref()
+                .is_none_or(|(current, text)| current != hit || text != original)
+        {
+            return Err(unsupported);
+        }
+        if original == replacement { return Ok(false); }
+        let host = hit.group.anchor.paragraph;
+        let control = hit.group.control;
+        let child = hit.child;
+        let expected_layout = |document: &Self| {
+            let mut layout = document.layout(crate::PageRange(0..1)).map_err(|_| failed)?;
+            let [page] = layout.pages.as_mut_slice() else { return Err(failed); };
+            let mut runs = page.text.iter_mut().filter(|run| run.bounds == hit.bounds && run.text == original);
+            let run = runs.next().ok_or(failed)?;
+            if runs.next().is_some() { return Err(failed); }
+            run.text = replacement.to_owned();
+            Ok(layout)
+        };
+        let before = crate::open_document(&self.encode(format).map_err(|_| failed)?).map_err(|_| failed)?;
+        let live_layout = expected_layout(self)?;
+        let saved_layout = expected_layout(&before.inner)?;
+        if live_layout != saved_layout || before.inner.core.document().sections.len() != 1 {
+            return Err(unsupported);
+        }
+        let request = FillTemplateRequest {
+            scope: TemplateScope { section_index: 0, start: host, end: host.checked_add(1).ok_or(unsupported)?,
+                limits: Default::default() },
+            bindings: vec![TemplateBinding {
+                key: "text".into(),
+                target: TemplateFillTarget::TextRange {
+                    path: vec![Step::Paragraph(0), Step::Control(control), Step::Shape, Step::GroupChild(child),
+                        Step::TextBox, Step::Paragraph(0)],
+                    start: 0, end: original.chars().count(),
+                },
+            }],
+            record: [("text".into(), replacement.to_owned())].into(),
+        };
+        self.core.preview_fill_template_native(&request).map_err(|_| unsupported)?;
+        let checkpoint = self.checkpoint().map_err(|_| failed)?;
+        let result = (|| {
+            let baseline = self.core.document();
+            let expected = copy_section_model(&baseline.sections[0]);
+            if !raw_section_can_rebuild(&baseline.sections[0], &expected) { return Err(unsupported); }
+            let resources = document_resource_state(baseline);
+            let result = self.core.fill_template_native(&request).map_err(|_| failed)?;
+            if result.section_index != 0 || result.paragraphs.as_slice() != [host] || result.target_count != 1
+                || self.core.document().sections.len() != 1
+                || !group_line_edit_preserves_model(&expected, &self.core.document().sections[0], hit, replacement)
+                || document_resource_state(self.core.document()) != resources
+                || self.layout(crate::PageRange(0..1)).map_err(|_| failed)? != live_layout
+                || self.direct_group_text_view(0, point.0, point.1).as_ref()
+                    .is_none_or(|(current, text)| current != hit || text != replacement)
+            {
+                return Err(failed);
+            }
+            let reopened = crate::open_document(&self.encode(format).map_err(|_| failed)?).map_err(|_| failed)?;
+            if reopened.inner.core.document().sections.len() != 1 || !group_line_edit_preserves_model(
+                &before.inner.core.document().sections[0], &reopened.inner.core.document().sections[0], hit, replacement,
+            ) || document_resource_state(before.inner.core.document()) != document_resource_state(reopened.inner.core.document())
+                || reopened.inner.layout(crate::PageRange(0..1)).map_err(|_| failed)? != saved_layout
+                || reopened.direct_group_text_view(0, point.0, point.1).as_ref()
+                    .is_none_or(|(current, text)| current != hit || text != replacement)
+            {
+                return Err(failed);
+            }
+            Ok(true)
+        })();
+        let restored = result.is_ok() || self.restore_checkpoint(&checkpoint).is_ok();
+        let _ = self.discard_checkpoint(&checkpoint);
+        if restored { result } else { Err(EditDocumentError::RecoveryFailed) }
+    }
+
     pub(crate) fn insert_clipboard_equation(
         &mut self, at: crate::TextPosition, format: crate::DocumentFormat, script: &str,
     ) -> Result<(), EditDocumentError> {
@@ -282,6 +366,30 @@ impl EngineDocument {
         }
         Some((crate::NestedGroupTextHit { group: owner, children: marker.children, utf16, bounds }, &paragraph.text))
     }
+}
+
+fn group_line_edit_preserves_model(
+    before: &Section, after: &Section,
+    hit: &crate::DirectGroupTextHit, replacement: &str,
+) -> bool {
+    fn line<'a>(section: &'a mut Section, hit: &crate::DirectGroupTextHit) -> Option<&'a mut Paragraph> {
+        let Control::Shape(shape) = section.paragraphs.get_mut(hit.group.anchor.paragraph)?.controls.get_mut(hit.group.control)?
+            else { return None; };
+        let ShapeObject::Group(group) = shape.as_mut() else { return None; };
+        let ShapeObject::Rectangle(leaf) = group.children.get_mut(hit.child)? else { return None; };
+        let [line] = leaf.drawing.text_box.as_mut()?.paragraphs.as_mut_slice() else { return None; };
+        Some(line)
+    }
+    let mut baseline = copy_section_model(before);
+    let mut actual = copy_section_model(after);
+    let (Some(original), Some(edited)) = (line(&mut baseline, hit), line(&mut actual, hit)) else { return false; };
+    if edited.text != replacement || !plain_text_box_paragraph(edited) || original.para_shape_id != edited.para_shape_id
+        || original.style_id != edited.style_id || character_shapes(original) != character_shapes(edited)
+    {
+        return false;
+    }
+    *edited = original.clone();
+    section_model_digest(&baseline) == section_model_digest(&actual)
 }
 
 fn verified_group_run(

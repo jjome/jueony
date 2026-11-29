@@ -164,3 +164,51 @@ fn n021_native_blank_hwpx_page_number_roundtrip() {
     assert_eq!(wrong_caret.check_first_hwpx_page_number(first), Err(UNSUPPORTED));
     assert_eq!(wrong_caret.set_page_number_placement(first, None, PageNumberLocation::TopCenter), Err(UNSUPPORTED));
 }
+
+
+#[test]
+fn n021_plain_two_page_hwp_page_number_roundtrip() {
+    let format = DocumentFormat::Hwp;
+    let first = BodyParagraph { section: 0, paragraph: 0 };
+    let second = BodyParagraph { section: 0, paragraph: 1 };
+    let first_text = "첫째 쪽";
+    let second_text = "둘째 쪽";
+    let mut seed = new_document(NewDocument::default()).unwrap();
+    seed.inner.core.insert_text_native(0, 0, 0, &format!("{first_text}{second_text}")).unwrap();
+    seed.inner.core.insert_page_break_native(0, 0, first_text.chars().count()).unwrap();
+    let source_bytes = seed.encode(format).unwrap();
+    let mut document = open_document(&source_bytes).unwrap();
+    let before_layout = body_pages(&document, None).unwrap();
+    assert_eq!(before_layout.len(), 2);
+    assert_eq!(document.page_number_placement(), Ok(None));
+    let before_bytes = document.encode(format).unwrap();
+    let checkpoint = document.checkpoint().unwrap();
+
+    let top = PageNumberLocation::TopCenter;
+    let bottom = PageNumberLocation::BottomCenter;
+    assert_eq!(document.set_page_number_placement(second, None, top), Ok(true));
+    let top_placement = Some(PageNumberPlacement { owner: second, location: top });
+    let after_insert = open_document(&document.encode(format).unwrap()).unwrap();
+    assert_eq!(after_insert.page_number_placement(), Ok(top_placement));
+    assert_eq!(body_pages(&after_insert, top_placement), Ok(before_layout.clone()));
+
+    assert_eq!(document.set_page_number_placement(first, top_placement, bottom), Ok(true));
+    let bottom_placement = Some(PageNumberPlacement { owner: second, location: bottom });
+    let saved_bytes = document.encode(format).unwrap();
+    let after_move = open_document(&saved_bytes).unwrap();
+    assert_eq!(after_move.page_number_placement(), Ok(bottom_placement));
+    assert_eq!(body_pages(&after_move, bottom_placement), Ok(before_layout));
+    assert_eq!(after_move.paragraph_text(first), Ok(first_text));
+    assert_eq!(after_move.paragraph_text(second), Ok(second_text));
+    document.restore_checkpoint(&checkpoint).unwrap();
+    assert_eq!(document.encode(format).unwrap(), before_bytes);
+
+    seed.inner.core.insert_page_break_native(0, 1, 2).unwrap();
+    let unsupported_bytes = seed.encode(format).unwrap();
+    let mut unsupported = open_document(&unsupported_bytes).unwrap();
+    assert_eq!(unsupported.layout(PageRange(0..3)).unwrap().total_pages, 3);
+    let unchanged = unsupported.encode(format).unwrap();
+    assert_eq!(unsupported.page_number_placement(), Err(UNSUPPORTED));
+    assert_eq!(unsupported.set_page_number_placement(first, None, top), Err(UNSUPPORTED));
+    assert_eq!(unsupported.encode(format).unwrap(), unchanged);
+}

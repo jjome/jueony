@@ -34,7 +34,12 @@ impl PageNumberLocation {
 fn section(document: &Document) -> Result<&Section, EditDocumentError> {
     let core = &document.inner.core;
     let [section] = core.document().sections.as_slice() else { return Err(UNSUPPORTED) };
-    if document.inner.opened_format.is_none() || core.page_count() != 1
+    let supported_page_count = match document.inner.opened_format {
+        Some(DocumentFormat::Hwp) => matches!(core.page_count(), 1 | 2),
+        Some(DocumentFormat::Hwpx) => core.page_count() == 1,
+        None => false,
+    };
+    if !supported_page_count
         || core.document().doc_properties.page_start_num != 1 || section.section_def.page_num > 1
         || section.section_def.text_direction != 0 || !section.section_def.master_pages.is_empty()
         || !section.section_def.extra_child_records.is_empty()
@@ -74,25 +79,39 @@ fn blank_native_hwpx_root(document: &EngineDocument, source: &Section, numbered:
         && document.hwpx_aux_entry(HWP5_ORIGIN_HWPX_MARKER_PATH).is_none()
 }
 
-fn body_page(document: &Document, current: Option<PageNumberPlacement>) -> Result<Page, EditDocumentError> {
-    let layout = document.layout(PageRange(0..1)).map_err(|_| UNSUPPORTED)?;
-    let [mut page] = layout.pages.try_into().map_err(|_| UNSUPPORTED)?;
-    if let Some(placement) = current {
-        let matches = |run: &crate::PageTextRun| {
-            let halfway = page.size.x + page.size.width / 2.0;
-            let centered = (run.bounds.x + run.bounds.width / 2.0 - halfway).abs() < 1.0;
-            let y = run.bounds.y - page.size.y;
-            let in_band = match placement.location {
-                PageNumberLocation::TopCenter => y >= 0.0 && y < page.size.height / 4.0,
-                PageNumberLocation::BottomCenter => y > page.size.height * 0.75 && y < page.size.height,
-            };
-            run.text == "- 1 -" && centered && in_band
-        };
-        let mut runs = page.text.iter().enumerate().filter(|(_, run)| matches(run));
-        let (index, _) = runs.next().ok_or(UNSUPPORTED)?;
-        if runs.next().is_some() { return Err(UNSUPPORTED); }
-        page.text.remove(index);
+fn body_pages(document: &Document, current: Option<PageNumberPlacement>) -> Result<Vec<Page>, EditDocumentError> {
+    let page_count = u32::try_from(document.inner.core.page_count()).map_err(|_| UNSUPPORTED)?;
+    let layout = document.layout(PageRange(0..page_count)).map_err(|_| UNSUPPORTED)?;
+    if layout.total_pages != page_count || layout.pages.len() != page_count as usize {
+        return Err(UNSUPPORTED);
     }
+    let mut pages = layout.pages;
+    for (index, page) in pages.iter_mut().enumerate() {
+        if page.index as usize != index { return Err(UNSUPPORTED); }
+        if let Some(placement) = current {
+            let expected_number = format!("- {} -", index + 1);
+            let matches = |run: &crate::PageTextRun| {
+                let halfway = page.size.x + page.size.width / 2.0;
+                let centered = (run.bounds.x + run.bounds.width / 2.0 - halfway).abs() < 1.0;
+                let y = run.bounds.y - page.size.y;
+                let in_band = match placement.location {
+                    PageNumberLocation::TopCenter => y >= 0.0 && y < page.size.height / 4.0,
+                    PageNumberLocation::BottomCenter => y > page.size.height * 0.75 && y < page.size.height,
+                };
+                run.text == expected_number && centered && in_band
+            };
+            let mut runs = page.text.iter().enumerate().filter(|(_, run)| matches(run));
+            let (index, _) = runs.next().ok_or(UNSUPPORTED)?;
+            if runs.next().is_some() { return Err(UNSUPPORTED); }
+            page.text.remove(index);
+        }
+    }
+    Ok(pages)
+}
+
+#[cfg(test)]
+fn body_page(document: &Document, current: Option<PageNumberPlacement>) -> Result<Page, EditDocumentError> {
+    let [page] = body_pages(document, current)?.try_into().map_err(|_| UNSUPPORTED)?;
     Ok(page)
 }
 
@@ -193,7 +212,7 @@ impl Document {
         };
         let mut predicted = copy_section_model(source);
         if !raw_section_can_rebuild(source, &predicted) { return Err(report_failure("source rebuild check", UNSUPPORTED)); }
-        let before_layout = body_page(self, current).map_err(|error| report_failure("source layout", error))?;
+        let before_layout = body_pages(self, current).map_err(|error| report_failure("source layout", error))?;
         let mut staged = if native_blank {
             // Reopen a detached native HWPX; an empty HWP-origin core would
             // manufacture a lineage marker when exporting this model.
@@ -205,7 +224,7 @@ impl Document {
                 || section_model_digest(source) != section_model_digest(staged_section)
                 || document_resource_state(original) != document_resource_state(staged_model)
                 || saved_body_caret(staged_model) != saved_caret
-                || body_page(&staged, current)? != before_layout
+                || body_pages(&staged, current)? != before_layout
             {
                 return Err(report_failure("staged source equivalence", UNSUPPORTED));
             }
@@ -265,7 +284,7 @@ impl Document {
             Some("document resources")
         } else if saved_caret.is_some_and(|caret| saved_body_caret(after) != Some(caret)) {
             Some("persisted caret")
-        } else if body_page(&reopened, requested).ok().as_ref() != Some(&before_layout) {
+        } else if body_pages(&reopened, requested).ok().as_ref() != Some(&before_layout) {
             Some("body layout")
         } else {
             None
@@ -287,7 +306,7 @@ impl Document {
 #[cfg(debug_assertions)]
 fn trace_reopened_first_number(
     original: &::rhwp::model::document::Document, predicted: &Section, actual: &Section,
-    reopened: &Document, requested: Option<PageNumberPlacement>, caret: (usize, u32), before: &Page,
+    reopened: &Document, requested: Option<PageNumberPlacement>, caret: (usize, u32), before: &[Page],
 ) {
     let changed_fields = |expected: serde_json::Value, actual: serde_json::Value| {
         expected.as_object().into_iter().flat_map(|fields| fields.iter())
@@ -305,12 +324,12 @@ fn trace_reopened_first_number(
         let fields = changed_fields(old, new);
         if !fields.is_empty() { eprintln!("Reopened document properties differ in fields {fields:?}."); }
     }
-    let rendered = body_page(reopened, requested);
+    let rendered = body_pages(reopened, requested);
     eprintln!("First HWPX page number reopened guards: section={}, resources={}, settings={}, saved caret={}, rendered number={}, body layout={}.",
         section_model_digest(predicted) == section_model_digest(actual),
         document_resource_state(original) == document_resource_state(after),
         original.hwpx_aux_entry("settings.xml") == after.hwpx_aux_entry("settings.xml"),
-        saved_body_caret(after) == Some(caret), rendered.is_ok(), rendered.as_ref().is_ok_and(|page| page == before));
+        saved_body_caret(after) == Some(caret), rendered.is_ok(), rendered.as_ref().is_ok_and(|pages| pages.as_slice() == before));
 }
 
 #[cfg(test)]

@@ -212,7 +212,7 @@ impl WindowState {
         }
         let captured = self.preview.borrow().current_page_number_placement();
         let Ok(captured) = captured else {
-            return self.set_notice(hwnd, "편집 가능한 한 쪽 일반 본문에서 쪽 번호 위치를 설정하세요. 첫 번호는 지원되는 빈 HWPX 또는 HWP에서 변환한 HWPX의 저장된 커서가 있는 뒤쪽 문단에 넣을 수 있습니다.");
+            return self.set_notice(hwnd, "편집 가능한 단일 구역의 일반 본문에서 쪽 번호 위치를 설정하세요. HWP는 두 쪽, HWPX는 한 쪽까지 지원합니다. 첫 번호는 지원되는 빈 HWPX 또는 HWP에서 변환한 HWPX의 저장된 커서가 있는 뒤쪽 문단에 넣을 수 있습니다.");
         };
         let Some(scope) = self.capture_formatting_target(hwnd) else { return };
         let (current, initial) = match captured.2.map(|placement| placement.location) {

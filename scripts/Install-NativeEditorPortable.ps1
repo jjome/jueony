@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)][string]$PackageDirectory,
     [Parameter(Mandatory)][ValidatePattern('\A[0-9a-fA-F]{64}\z')][string]$ExpectedManifestSha256,
     [Parameter(Mandatory)][string]$InstallRoot,
-    [switch]$CheckOnly
+    [switch]$CheckOnly,
+    [switch]$ReuseVerifiedInstall
 )
 
 $ErrorActionPreference = 'Stop'
@@ -54,12 +55,31 @@ if ($root.FullName.Equals($package.Directory, [StringComparison]::OrdinalIgnoreC
     throw 'Choose an installation root outside the input package.'
 }
 $destination = Join-Path $root.FullName ('Jueony-{0}-win-x64' -f $package.Version)
-if (Test-Path -LiteralPath $destination) { throw "Installation destination already exists: $destination" }
+$destinationExists = Test-Path -LiteralPath $destination
+if ($destinationExists -and !$ReuseVerifiedInstall) { throw "Installation destination already exists: $destination" }
 $null = Get-LocalDirectory $package.Directory
 $names = @(Get-VerifiedPayload $package.Directory $package.ManifestSha256)
+$existingInstall = if ($destinationExists) {
+    $null = Get-LocalDirectory $destination
+    & $verify -VerifyDirectory $destination -ExpectedManifestSha256 $package.ManifestSha256
+}
+
+function New-InstallResult($Verified, [bool]$Reused) {
+    [pscustomobject]@{
+        Directory = $destination
+        Version = $Verified.Version
+        Target = $Verified.Target
+        ManifestSha256 = $Verified.ManifestSha256
+        EditorExecutable = Join-Path $destination 'jueony-editor-native.exe'
+        CommandLineExecutable = if ($names -ccontains 'jueony-doc.exe') { Join-Path $destination 'jueony-doc.exe' } else { $null }
+        WorkspaceCommandLineExecutable = if ($names -ccontains 'jueony-workspace.exe') { Join-Path $destination 'jueony-workspace.exe' } else { $null }
+        Reused = $Reused
+    }
+}
+
 if ($CheckOnly) {
     [pscustomobject]@{
-        Status = 'PreflightPassed'
+        Status = if ($existingInstall) { 'ExistingInstallVerified' } else { 'PreflightPassed' }
         PackageDirectory = $package.Directory
         InstallRoot = $root.FullName
         PlannedDirectory = $destination
@@ -67,6 +87,11 @@ if ($CheckOnly) {
         Target = $package.Target
         ManifestSha256 = $package.ManifestSha256
     }
+    return
+}
+
+if ($existingInstall) {
+    New-InstallResult $existingInstall $true
     return
 }
 
@@ -103,12 +128,4 @@ try {
     }
 }
 
-[pscustomobject]@{
-    Directory = $destination
-    Version = $installed.Version
-    Target = $installed.Target
-    ManifestSha256 = $installed.ManifestSha256
-    EditorExecutable = Join-Path $destination 'jueony-editor-native.exe'
-    CommandLineExecutable = if ($names -ccontains 'jueony-doc.exe') { Join-Path $destination 'jueony-doc.exe' } else { $null }
-    WorkspaceCommandLineExecutable = if ($names -ccontains 'jueony-workspace.exe') { Join-Path $destination 'jueony-workspace.exe' } else { $null }
-}
+New-InstallResult $installed $false

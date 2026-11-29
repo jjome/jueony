@@ -51,6 +51,21 @@ $plan.PlannedDirectory
 
 `PreflightPassed`는 검사 시점의 패키지와 경로가 조건을 충족했다는 뜻이다. 설치 폴더를 만들지 않으므로 대상의 실제 쓰기 권한이나 남은 공간, 편집기 실행 가능 여부는 확인하지 않는다. 설치할 때는 같은 인수에서 `-CheckOnly`를 빼면 검사를 다시 수행한 뒤 설치한다.
 
+## 이미 설치된 동일 패키지 사용
+
+자동화에서 설치 명령을 다시 실행할 때 `-ReuseVerifiedInstall`을 지정하면 동일한 버전 경로의 설치를 재사용할 수 있다.
+
+```powershell
+$installed = & ./Install-NativeEditorPortable.ps1 `
+  -PackageDirectory ./package `
+  -ExpectedManifestSha256 $trustedManifestSha256 `
+  -InstallRoot $installRoot `
+  -ReuseVerifiedInstall
+$installed.Reused
+```
+
+기존 폴더는 동일한 신뢰 매니페스트 지문, 파일 목록, 각 파일의 SHA-256을 다시 확인한 뒤 반환한다. 지문이 다르거나 파일이 변경됐으면 실패한다. 재사용 시에는 파일을 복사하거나 기존 설정을 변경하지 않는다. 새 버전 경로가 없으면 정상 설치를 수행한다. `-CheckOnly`와 함께 사용하면 기존 설치가 확인됐을 때 `ExistingInstallVerified`를 반환한다. 이 옵션을 생략하면 동일 버전 경로는 기존대로 충돌로 처리한다.
+
 ## 사용 계약과 로컬 IPR
 
 1. 기존 패키지 검증기로 입력 매니페스트의 신뢰 지문, 파일 목록, 각 파일의 바이트와 GUI 실행 파일을 검증한다.

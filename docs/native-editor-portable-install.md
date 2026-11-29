@@ -115,14 +115,15 @@ $installed.InstitutionPolicy
 
 기본 휴대 키트에서 PDF 참고자료를 쓰려면 신뢰할 수 있는 로컬 `pdftotext.exe`와 실행에 필요한 DLL을 준비한다. 키트 생성 시 `-PopplerDirectory`와 별도로 확보한 `-ExpectedPopplerManifestSha256`을 함께 지정하면 준비 파일이 선택 의존성으로 복사된다. 입력은 하위 폴더가 없는 디렉터리다. `pdftotext.exe`, 필요한 DLL, `THIRD_PARTY_NOTICES.txt`, `poppler.json`을 준비한다. 매니페스트는 `{"schema":1,"files":[{"name":"pdftotext.exe","sha256":"…"}]}` 형식으로, 자신을 제외한 전체 파일의 SHA-256을 나열한다. 키트 생성기가 읽는 입력은 로컬 파일이며 도구를 다운로드하지 않는다.
 
-아래 진단은 해시를 대조한 다음 현재 Windows에서 합성 PDF의 첫 페이지를 추출한다. 편집기를 시작하는 PowerShell 세션의 `JUEONY_PDFTOTEXT`에 진단이 반환한 절대 경로를 지정한다. PATH에서 EXE를 찾을 수 있어도 명시 설정 전에는 PDF 참고자료를 표시하지 않는다.
+아래 진단은 해시를 대조한 다음 현재 Windows에서 합성 PDF의 첫 페이지를 추출한다. 편집기를 시작할 PowerShell 세션에서 `-ConfigureSession`을 지정하면 검증된 절대 경로가 `JUEONY_PDFTOTEXT`에 설정된다. PATH에서 EXE를 찾을 수 있어도 명시 설정 전에는 PDF 참고자료를 표시하지 않는다.
 
 ```powershell
 $pdf = & ./Test-NativeEditorPoppler.ps1 -Directory ./poppler `
-  -ExpectedManifestSha256 $trustedPopplerManifestSha256 -PdfFixture $syntheticPdf
-$env:JUEONY_PDFTOTEXT = $pdf.PdfTextTool
+  -ExpectedManifestSha256 $trustedPopplerManifestSha256 -PdfFixture $syntheticPdf -ConfigureSession
 & $installed.EditorExecutable
 ```
+
+키트 생성 결과의 `PopplerDirectory`와 `PopplerVerifier`는 키트에 실제 포함된 자산과 검증기 위치를 반환한다. `-ConfigureSession`은 지문 확인과 요청한 합성 PDF 진단이 모두 성공한 뒤 현재 PowerShell 세션에만 절대 경로를 설정한다. `-PdfFixture`를 생략하면 실행 없이 지문을 확인하고 경로를 연결한다. 연결 후에 자산을 교체했다면 다시 검증한다.
 
 PDF 검색에는 활성 업무·채팅과 합성 또는 승인된 자료가 있는 연결 폴더가 필요하다. PDF 검색·발췌는 로컬에서 수행된다. AI 외부 전송은 별도의 승인 경로를 거친다.
 

@@ -86,4 +86,6 @@ try {
     Installer = Join-Path $output 'Install-NativeEditorPortable.ps1'
     ManifestSha256 = $package.ManifestSha256
     PopplerManifestSha256 = if ($poppler) { $poppler.ManifestSha256 } else { $null }
+    PopplerDirectory = if ($poppler) { Join-Path $output 'poppler' } else { $null }
+    PopplerVerifier = if ($poppler) { Join-Path $output 'Test-NativeEditorPoppler.ps1' } else { $null }
 }

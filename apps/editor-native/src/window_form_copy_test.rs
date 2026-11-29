@@ -1016,6 +1016,13 @@ fn native_institution_body_form_fields_fill_saved_copy_without_editing_active_ta
     on_test_desktop("InstitutionBodyFields", |_| {
         let scratch = tempfile::tempdir().unwrap();
         MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let workspace_directory = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&workspace_directory).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "합성 양식 검토 A" }).unwrap();
+        let workspace = workspaces.state().active_workspace().unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "합성 양식 검토 B" }).unwrap();
+        let other_workspace = workspaces.state().active_workspace().unwrap();
+        workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
         let window = Window::create().unwrap();
         window.state.enable_document_tabs(window.hwnd).unwrap();
         assert!(window.state.preview.borrow_mut().insert_character('별'));
@@ -1076,6 +1083,34 @@ fn native_institution_body_form_fields_fill_saved_copy_without_editing_active_ta
             assert_eq!(after, "수신 업무팀 · 안내 격리 검토 완료\r\n확인 업무팀");
             assert_active();
             assert!(!target.exists());
+
+            let directory = workspace_directory.clone();
+            before_macro_review_response(move || {
+                WorkspaceStore::open(&directory).unwrap()
+                    .apply(WorkspaceCommand::SwitchWorkspace { workspace: other_workspace }).unwrap();
+            });
+            run(ok, false);
+            assert_eq!(window.state.preview.borrow().notice(), Some("검토 중 업무가 바뀌었습니다. 양식을 다시 선택하세요."));
+            assert_active();
+            assert!(!target.exists());
+            workspaces = WorkspaceStore::open(&workspace_directory).unwrap();
+            workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+
+            let revision = workspaces.state().revision();
+            let directory = workspace_directory.clone();
+            let held = std::rc::Rc::new(RefCell::new(None));
+            let during_publish = held.clone();
+            before_macro_review_response(move || {
+                let guard = WorkspaceStore::open(&directory).unwrap()
+                    .guard_workspace_activation(workspace.get(), revision).unwrap();
+                during_publish.replace(Some(guard));
+            });
+            run(ok, true);
+            assert_eq!(window.state.preview.borrow().notice(), Some("업무 상태를 고정할 수 없어 양식 사본을 저장하지 않았습니다."));
+            assert_active();
+            assert!(!target.exists());
+            assert_eq!(std::fs::read(&source).unwrap(), bytes);
+            drop(held.borrow_mut().take().expect("peer lock was held during publication"));
 
             let retired = source.with_extension("retired");
             let old = retired.clone();

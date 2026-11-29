@@ -1,10 +1,11 @@
 use super::*;
-use crate::agent_review::{AgentReviewText, document_error, next_paragraph_style::NextStyleScope, verify_bound_source};
+use crate::agent_review::{AgentReviewText, document_error, next_paragraph_style::NextStyleScope, verify_bound_source, verify_copy};
 
 pub(crate) struct TableRowSplitReview {
     scope: NextStyleScope,
     format: DocumentFormat,
     target: TableCellTarget,
+    upper_span: Option<jueony_editor_native::TableCellRegion>,
 }
 
 impl TableRowSplitReview {
@@ -14,7 +15,8 @@ impl TableRowSplitReview {
             target.cell.table.anchor.section + 1, target.cell.table.anchor.index + 1);
         AgentReviewText {
             before: format!("{place}\n2행 × 2열 표 1개"),
-            after: format!("{place}\n선택한 {}행 위에서 나누어 1행 × 2열 표 2개", target.cell.row + 1),
+            after: format!("{place}\n선택한 {}행 위에서 나누어 1행 × 2열 표 2개{}", target.cell.row + 1,
+                if self.upper_span.is_some() { " · 앞 표의 가로 병합 유지" } else { "" }),
             changed: 1,
         }
     }
@@ -32,6 +34,7 @@ impl Preview {
             scope,
             format,
             target: self.table_row_split_target().ok_or(AgentEditError::ProtectedRange)?,
+            upper_span: self.page().and_then(|page| page.merged_cells.first()).copied(),
         };
         self.check_agent_table_row_split(scope, &review)?;
         let target = &review.target;
@@ -41,11 +44,25 @@ impl Preview {
         let front = target.cell.table;
         let (version, rear) = copy.split_table_at_row(version, front, target.cell.row).map_err(document_error)?;
         let bytes = copy.encode_document(version, format).map_err(|_| AgentEditError::PreflightSave)?;
-        let reopened = copy.open_document(&bytes).map_err(|_| AgentEditError::PreflightReadback)?;
-        if copy.tables(reopened, front.anchor).as_deref() != Ok(&[front])
-            || copy.tables(reopened, rear.anchor).as_deref() != Ok(&[rear])
+        let mut saved = jueony_editor_native::open();
+        let reopened = saved.open_document(&bytes).map_err(|_| AgentEditError::PreflightReadback)?;
+        if saved.tables(reopened, front.anchor).as_deref() != Ok(&[front])
+            || saved.tables(reopened, rear.anchor).as_deref() != Ok(&[rear])
         {
             return Err(AgentEditError::PreflightReadback);
+        }
+        if let Some(span) = review.upper_span {
+            verify_copy(&copy, version, &saved, reopened)?;
+            let layout = saved.page_layout(reopened, target.page..target.page + 1).map_err(document_error)?;
+            let [page] = layout.pages.as_slice() else { return Err(AgentEditError::PreflightReadback); };
+            let [reopened_span] = page.merged_cells.as_slice() else { return Err(AgentEditError::PreflightReadback); };
+            if layout.total_pages != 1
+                || (reopened_span.table, reopened_span.row, reopened_span.column) != (front, 0, 0)
+                || (reopened_span.bounds.width - span.bounds.width).abs() >= 0.02
+                || (reopened_span.bounds.height - span.bounds.height).abs() >= 0.02
+            {
+                return Err(AgentEditError::PreflightReadback);
+            }
         }
         Ok(review)
     }
@@ -58,7 +75,9 @@ impl Preview {
         }
         self.verify_table_cell_target(&review.target).map_err(document_error)?;
         let current = self.table_row_split_target().ok_or(AgentEditError::ChangedContext)?;
-        if current.cell != review.target.cell {
+        if current.cell != review.target.cell
+            || self.page().and_then(|page| page.merged_cells.first()).copied() != review.upper_span
+        {
             return Err(AgentEditError::ChangedContext);
         }
         verify_bound_source(&self.editor, review.target.version)

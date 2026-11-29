@@ -5958,6 +5958,14 @@ impl WindowState {
             self.active_document_allows_cell_edit()
                 && WindowsClipboard::paste_format().is_some_and(|format| preview.can_paste_format(format))
         }));
+        let (last_caption, first_caption) = preview.as_deref().map_or((false, false), |preview| {
+            if !self.active_document_allows_cell_edit() {
+                return (false, false);
+            }
+            (preview.selected_caption_for_edit().is_ok(), preview.first_table_caption_for_edit().is_ok())
+        });
+        MenuCommand::EditObjectCaption.set_available(menu, last_caption);
+        MenuCommand::EditFirstTableCaption.set_available(menu, first_caption);
         MenuCommand::EditEndnote.set_available(menu, preview.as_deref().is_some_and(|preview| {
             matches!(preview.body_note_for_edit(BodyNoteKind::Endnote), Ok(Some(_)))
                 && self.active_document_allows_cell_edit()
@@ -6809,6 +6817,9 @@ impl WindowState {
     }
 
     fn edit_selected_object_caption(&self, hwnd: HWND, first: bool) {
+        if !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "보호된 문서의 캡션은 편집할 수 없습니다.");
+        }
         let tab = self.active_document_tab();
         let capture = if first { self.preview.borrow().first_table_caption_for_edit() }
             else { self.preview.borrow().selected_caption_for_edit() };
@@ -6827,6 +6838,9 @@ impl WindowState {
         };
         if tab != self.active_document_tab() {
             return self.set_notice(hwnd, "선택한 문서 탭이 바뀌어 캡션 편집을 적용하지 않았습니다.");
+        }
+        if !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "문서 보호가 바뀌어 캡션 편집을 적용하지 않았습니다.");
         }
         let result = if first { self.preview.borrow_mut().apply_first_table_caption_character(capture, &edited) }
             else { self.preview.borrow_mut().apply_selected_caption_text(capture, &edited) };

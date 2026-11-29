@@ -519,6 +519,14 @@ impl WindowState {
         }
     }
 
+    fn save_observed_chat_width(&self, owner: HWND, snapshot: Option<&ChatPaneWidthSnapshot>) {
+        if let Some(snapshot) = snapshot {
+            self.save_chat_width(owner, Some(snapshot));
+        } else {
+            self.set_notice(owner, "채팅 영역 너비는 현재 창에만 적용했습니다. 저장된 너비를 확인할 수 없습니다.");
+        }
+    }
+
     pub(super) fn observe_chat_pane_view(&self, profile: &ProfileDirectory) {
         let snapshot = (|| -> std::result::Result<_, Box<dyn std::error::Error>> {
             let Some(directory) = profile.existing()? else { return Ok(ChatPaneViewSnapshot::default()) };
@@ -552,11 +560,7 @@ impl WindowState {
         let Some(drag) = self.chat_pane.drag.take() else { return };
         let snapshot = self.chat_pane.drag_width_snapshot.take();
         if commit {
-            if let Some(snapshot) = snapshot {
-                self.save_chat_width(owner, Some(&snapshot));
-            } else {
-                self.set_notice(owner, "채팅 영역 너비는 현재 창에만 적용했습니다. 저장된 너비를 확인할 수 없습니다.");
-            }
+            self.save_observed_chat_width(owner, snapshot.as_ref());
         } else {
             self.change_chat_width(owner, drag.saved);
         }
@@ -741,8 +745,14 @@ fn splitter_message(
                 key if key == VK_RETURN.0 => DEFAULT_WIDTH,
                 _ => return false,
             };
+            let reset = key == VK_RETURN.0;
+            let expected = if reset { None } else { state.chat_width_snapshot() };
             state.change_chat_width(owner, width);
-            state.save_chat_width(owner, None);
+            if reset {
+                state.save_chat_width(owner, None);
+            } else {
+                state.save_observed_chat_width(owner, expected.as_ref());
+            }
             true
         }
         WM_CHAR => true,
@@ -1032,6 +1042,13 @@ mod tests {
             std::fs::write(&path, b"damaged\xff").unwrap();
             send(WM_LBUTTONDOWN, 12);
             send(WM_LBUTTONUP, 12);
+            assert_eq!(std::fs::read(&path).unwrap(), b"damaged\xff");
+            key(splitter, VK_HOME.0);
+            assert_eq!(state.chat_pane.width.get(), MIN_WIDTH);
+            assert_eq!(std::fs::read(&path).unwrap(), b"damaged\xff");
+            assert!(state.preview.borrow().notice().unwrap_or_default().contains("현재 창에만"));
+            key(splitter, VK_LEFT.0);
+            assert!(state.chat_pane.width.get() > MIN_WIDTH);
             assert_eq!(std::fs::read(&path).unwrap(), b"damaged\xff");
             key(splitter, VK_RETURN.0);
             assert_eq!(std::fs::read(&path).unwrap(), b"360\n");

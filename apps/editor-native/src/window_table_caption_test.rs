@@ -57,6 +57,10 @@ fn b079_first_table_caption_menu_appends_one_verified_digit() {
 }
 
 fn exercise_b079_first_table_caption<const APPENDS: bool>(test_name: &'static str) {
+    use crate::profile_directory::{MACRO_TEST_PROFILE, ProfileArea, ProfileDirectory};
+    use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
+    use windows::Win32::UI::WindowsAndMessaging::{GetMenu, GetMenuState, GetSubMenu, MF_BYCOMMAND, MF_GRAYED};
+
     on_caption_desktop(test_name, || {
         let (initial, edited_text) = if APPENDS { ("A1", "A12") } else { ("표 1", "표 2") };
         let fixture = rewrite_object_stories_section(|mut xml| {
@@ -76,7 +80,10 @@ fn exercise_b079_first_table_caption<const APPENDS: bool>(test_name: &'static st
             let baseline = editor.open_document(&original).unwrap();
             let canonical = editor.encode_document(baseline, format).unwrap();
             let scratch = tempfile::tempdir().unwrap();
-            let input = scratch.path().join(format!("first-caption.{ext}"));
+            let work_root = scratch.path().join("work");
+            std::fs::create_dir(&work_root).unwrap();
+            let name = format!("first-caption.{ext}");
+            let input = work_root.join(&name);
             std::fs::write(&input, &original).unwrap();
             let appends = edited_text.len() > initial.len();
             if appends {
@@ -93,19 +100,56 @@ fn exercise_b079_first_table_caption<const APPENDS: bool>(test_name: &'static st
             let window = Window::create().unwrap();
             let hwnd = window.hwnd;
             let state = &window.state;
-            if appends {
+            let policy_context = if appends {
                 state.enable_document_tabs(hwnd).unwrap();
-            }
+                let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+                let directory = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+                let mut store = WorkspaceStore::open(&directory).unwrap();
+                store.apply(WorkspaceCommand::CreateWorkspace { name: "N019 synthetic caption" }).unwrap();
+                let workspace = store.state().active_workspace().unwrap();
+                store.set_work_root(workspace, Some(&work_root)).unwrap();
+                let workspace_root = store.state().workspace(workspace).unwrap().work_root().unwrap().clone();
+                MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+                state.load_view_profile(profile);
+                Some((workspace_root, directory, workspace))
+            } else {
+                None
+            };
+            let policy = policy_context.as_ref().map(|(root, directory, workspace)| {
+                WorkspaceMutations::for_workspace(root, directory, *workspace).unwrap()
+            });
             let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
             state.open_document_path(hwnd, input.clone());
             window.draw_initial_frame().unwrap();
             let (point, _, _) = point_for(&window, table);
             let send = || command(hwnd, MenuCommand::EditFirstTableCaption);
+            let assert_caption_menu = |available| {
+                let menu = unsafe { GetSubMenu(GetMenu(hwnd), 1) };
+                assert!(!menu.0.is_null());
+                unsafe { SendMessageW(hwnd, WM_INITMENUPOPUP, Some(WPARAM(menu.0 as usize)), None); }
+                for command in [MenuCommand::EditObjectCaption, MenuCommand::EditFirstTableCaption] {
+                    let flags = unsafe { GetMenuState(menu, command as u32, MF_BYCOMMAND) };
+                    assert_ne!(flags, u32::MAX);
+                    assert_eq!(flags & MF_GRAYED.0 == 0, available, "{format:?} {command:?}");
+                }
+            };
             let version = state.preview.borrow().document_version();
+            assert_caption_menu(false);
             send();
             assert!(state.preview.borrow().is_current_version(version));
             click(hwnd, point);
             assert_eq!(state.preview.borrow().first_table_caption_for_edit().unwrap().original, initial);
+            assert_caption_menu(true);
+            if let Some(policy) = &policy {
+                let relative = FolderRelativePath::parse(std::path::Path::new(&name)).unwrap();
+                policy.protect_file(&relative, true).unwrap();
+                assert_caption_menu(false);
+                send();
+                assert!(state.preview.borrow().is_current_version(version));
+                assert_eq!(std::fs::read(&input).unwrap(), original);
+                policy.protect_file(&relative, false).unwrap();
+                assert_caption_menu(true);
+            }
             drive_object_modal(&window, Action::InspectEditableText { initial }, None, send);
             if appends {
                 let own_tab = state.active_document_tab();
@@ -114,6 +158,7 @@ fn exercise_b079_first_table_caption<const APPENDS: bool>(test_name: &'static st
                 drive_object_modal(&window, Action::SwitchTab(other.clone()), Some(edited_text), send);
                 assert_ne!(state.active_document_tab(), own_tab);
                 assert!(!state.preview.borrow().has_unsaved_changes());
+                assert_caption_menu(false);
                 state.cycle_document_tab(hwnd, false);
                 assert_eq!(state.active_document_tab(), own_tab);
                 assert!(state.preview.borrow().is_current_version(version));
@@ -141,6 +186,7 @@ fn exercise_b079_first_table_caption<const APPENDS: bool>(test_name: &'static st
             assert_eq!(std::fs::read(undone).unwrap(), canonical);
             assert_eq!(std::fs::read(input).unwrap(), original);
             drop(window);
+            if appends { MACRO_TEST_PROFILE.set(None); }
             clear_quit();
         }
     });

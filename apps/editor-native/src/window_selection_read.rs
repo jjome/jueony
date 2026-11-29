@@ -116,10 +116,18 @@ impl WindowState {
         let Some((workspace, thread, name)) = live_scope() else {
             return self.set_notice(hwnd, "중첩 셀을 바꾸려면 먼저 업무와 대화를 선택하세요.");
         };
+        if !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "수정 금지 상태이거나 보호 정책을 확인할 수 없습니다.");
+        }
+        let writable_source = |preview: &crate::preview::Preview| {
+            preview.view_source().ok().filter(|(path, _)| {
+                std::fs::metadata(path).is_ok_and(|metadata| !metadata.permissions().readonly())
+            })
+        };
         let tab = self.active_document_tab();
         let prepared = {
             let preview = self.preview.borrow();
-            preview.view_source().ok().zip(preview.capture_nested_table_read(workspace, thread).ok())
+            writable_source(&preview).zip(preview.capture_nested_table_read(workspace, thread).ok())
                 .map(|(file, target)| (file, target, preview.preferred_format()))
         };
         let Some((file, target, format)) = prepared else {
@@ -143,14 +151,19 @@ impl WindowState {
         let current = live_scope().is_some_and(|(current_workspace, current_thread, _)| {
             (current_workspace, current_thread) == (workspace, thread)
         }) && self.active_document_tab() == tab && !self.tsf_is_composing()
-            && self.preview.borrow().view_source().ok().as_ref() == Some(&file)
+            && self.active_document_allows_cell_edit()
             && self.preview.borrow().preferred_format() == format;
         if !current {
             return self.set_notice(hwnd, "업무·파일·문서가 바뀌어 바꾸지 않았습니다.");
         }
-        self.run_edit_key(hwnd, |preview| match preview.apply_nested_word(approved, workspace, thread) {
-            Ok(()) => preview.show_notice("중첩 셀 단어를 바꿨습니다."),
-            Err(_) => preview.show_notice("문서나 선택이 바뀌었거나 바꾸기를 지원하지 않습니다."),
+        self.run_edit_key(hwnd, |preview| {
+            if writable_source(preview).as_ref() != Some(&file) {
+                return preview.show_notice("원본이 바뀌었거나 읽기 전용이라 바꾸지 않았습니다.");
+            }
+            match preview.apply_nested_word(approved, workspace, thread) {
+                Ok(()) => preview.show_notice("중첩 셀 단어를 바꿨습니다."),
+                Err(_) => preview.show_notice("문서나 선택이 바뀌었거나 바꾸기를 지원하지 않습니다."),
+            }
         });
     }
 
@@ -465,6 +478,14 @@ mod tests {
                     let state = unsafe { (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState).as_ref() };
                     CHANGED.set(state.and_then(|state| state.preview.borrow().file_path().map(PathBuf::from))
                         .is_some_and(|path| replace_bound_source_with_copy(&path).is_ok()));
+                }
+                if timer == 6015 {
+                    let state = unsafe { (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState).as_ref() };
+                    let path = state.unwrap().preview.borrow().file_path().map(PathBuf::from).unwrap();
+                    let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+                    permissions.set_readonly(true);
+                    std::fs::set_permissions(path, permissions).unwrap();
+                    CHANGED.set(true);
                 }
                 if timer == 6011 { IDCANCEL } else { IDOK }
             }
@@ -989,8 +1010,7 @@ mod tests {
             let seed = reader.open_document(fixture).unwrap();
             let hwp = reader.encode_document(seed, jueony_editor_native::DocumentFormat::Hwp).unwrap();
             WORKSPACE.set(Some(work));
-            // Destroying an app window posts WM_QUIT. Keep one HWND for the two
-            // inputs so a previous iteration cannot terminate a modal loop.
+            // Reuse one HWND for both input formats.
             let window = Window::create().unwrap();
             unsafe { let _ = ShowWindow(window.hwnd, SW_SHOWNOACTIVATE); }
             window.draw_initial_frame().unwrap();
@@ -1032,7 +1052,7 @@ mod tests {
                 } else {
                     assert_eq!(Some(address), hwpx_address.as_ref());
                 }
-                for timer in [6011, 6013, 6012] {
+                for timer in [6011, 6013, 6015, 6012] {
                     LOCATION.set(false);
                     CHANGED.set(false);
                     let before = stamp();
@@ -1042,7 +1062,18 @@ mod tests {
                         let _ = KillTimer(Some(window.hwnd), timer);
                     }
                     assert!(LOCATION.get(), "write {ext} timer {timer}");
-                    assert_eq!(CHANGED.get(), timer == 6013);
+                    assert_eq!(CHANGED.get(), matches!(timer, 6013 | 6015));
+                    if timer == 6015 {
+                        let mut permissions = std::fs::metadata(&file).unwrap().permissions();
+                        assert!(permissions.readonly());
+                        permissions.set_readonly(false);
+                        std::fs::set_permissions(&file, permissions).unwrap();
+                        assert_eq!(window.state.preview.borrow().notice(),
+                            Some("원본이 바뀌었거나 읽기 전용이라 바꾸지 않았습니다."));
+                        unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(crate::window::MenuCommand::Undo as usize)), None); }
+                        assert_eq!(stamp(), before);
+                        assert_eq!(std::fs::read(&file).unwrap(), bytes);
+                    }
                     if timer == 6012 {
                         assert_eq!(stamp().revision, before.revision + 1);
                         let saved = temp.path().join(format!("changed.{ext}"));
@@ -1101,10 +1132,12 @@ mod tests {
                 assert_eq!(reader.nested_cell_text(version, address), Ok("왼쪽"));
                 assert_eq!(std::fs::read(file).unwrap(), bytes);
             }
+            use windows::Win32::UI::WindowsAndMessaging::{IsWindow, PM_NOREMOVE};
+            let hwnd = window.hwnd;
             drop(window);
+            assert!(!unsafe { IsWindow(Some(hwnd)) }.as_bool());
             let mut quit = MSG::default();
-            assert!(unsafe { PeekMessageW(&mut quit, None, WM_QUIT, WM_QUIT, PM_REMOVE) }.as_bool());
-            assert_eq!(quit.message, WM_QUIT);
+            assert!(!unsafe { PeekMessageW(&mut quit, None, WM_QUIT, WM_QUIT, PM_NOREMOVE) }.as_bool());
             WORKSPACE.take();
         });
     }

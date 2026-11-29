@@ -726,11 +726,11 @@ impl Preview {
     }
 
     pub(crate) fn table_row_split_target(&self) -> Option<TableCellTarget> {
-        self.row_split_target(false)
+        self.row_split_target()
     }
 
     pub(crate) fn manual_table_row_split_target(&self) -> Option<ManualRowSplitTarget> {
-        if let Some(target) = self.row_split_target(true) {
+        if let Some(target) = self.row_split_target() {
             return Some(ManualRowSplitTarget::Ordinary(target));
         }
         let cell = self.selected_merged_cell()?;
@@ -751,7 +751,7 @@ impl Preview {
         })
     }
 
-    fn row_split_target(&self, allow_merged_first_row: bool) -> Option<TableCellTarget> {
+    fn row_split_target(&self) -> Option<TableCellTarget> {
         let target = self.single_table_cell_target()?;
         let page = self.page()?;
         if !matches!(self.preferred_format(), DocumentFormat::Hwp | DocumentFormat::Hwpx) || target.cell.row != 1
@@ -766,7 +766,7 @@ impl Preview {
         };
         match page.merged_cells.as_slice() {
             [] if has_cells(&[(0, 0), (0, 1), (1, 0), (1, 1)]) => Some(target),
-            [merged] if allow_merged_first_row && merged.table == target.cell.table
+            [merged] if merged.table == target.cell.table
                 && (merged.row, merged.column) == (0, 0) && has_cells(&[(1, 0), (1, 1)]) =>
                 Some(target),
             _ => None,

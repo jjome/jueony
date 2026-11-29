@@ -9,11 +9,19 @@ use std::collections::BTreeMap;
 
 type CopyResult = std::result::Result<Option<PathBuf>, Box<dyn std::error::Error>>;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct FormContext {
     tab_epoch: u64,
     tab: Option<crate::document_tabs::DocumentTabId>,
     document: DocumentVersion,
+    workspace: Option<FormWorkspace>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct FormWorkspace {
+    directory: PathBuf,
+    active: Option<u64>,
+    revision: u64,
 }
 
 struct FormSuggestionScope {
@@ -33,7 +41,7 @@ pub(super) struct PendingFormSuggestions {
 impl WindowState {
     pub(super) fn fill_body_form_fields(&self, hwnd: HWND) {
         let result = (|| -> CopyResult {
-            let context = self.form_context();
+            let context = self.form_context()?;
             let Some(source) = file_dialog::open_document(hwnd).map_err(|error| error.to_string())? else { return Ok(None) };
             self.check_form_context(&context)?;
             let form = BusinessFormTemplate::open(source.clone()).map_err(file_error_message)?.discover_body_fields()?;
@@ -42,8 +50,8 @@ impl WindowState {
                 let Some(action) = read_body_form_values(hwnd, &form, previous.as_deref())? else { return Ok(None) };
                 self.check_form_context(&context)?;
                 match action {
-                    BodyFormInput::Review(values) => return self.review_and_save_form(hwnd, &source, form, &values,
-                        || self.check_form_context(&context).map_err(Into::into)),
+                    BodyFormInput::Review(values) => return self.review_and_save_form(hwnd, &source, form, &values, &context,
+                        || self.check_form_context(&context)),
                     BodyFormInput::Suggest(input) => {
                         let Some((id, scope)) = self.request_form_suggestions(hwnd, &context, &form, &input)? else {
                             previous = Some(form.suggestion_value_lines(&input));
@@ -66,7 +74,7 @@ impl WindowState {
             return Err("이미 진행 중인 AI 요청이 있습니다.".into());
         }
         let scope = FormSuggestionScope {
-            document: *context,
+            document: context.clone(),
             workspace: self.model_workspace_environment().ok_or("업무 상태를 확인할 수 없습니다.")?,
             policy: read_range_policy_snapshot().ok_or("기관 전송 정책을 확인할 수 없습니다.")?,
         };
@@ -109,18 +117,33 @@ impl WindowState {
             let PendingFormSuggestions { scope, source, form, input, .. } = pending;
             self.check_form_suggestion_scope(&scope)?;
             let values = input.merge(suggestions)?;
-            self.review_and_save_form(hwnd, &source, form, &values, || self.check_form_suggestion_scope(&scope))
+            self.review_and_save_form(hwnd, &source, form, &values, &scope.document,
+                || self.check_form_suggestion_scope(&scope))
         })();
         self.show_form_copy_result(hwnd, result);
     }
 
-    fn form_context(&self) -> FormContext {
-        FormContext { tab_epoch: self.manual_model_tab_epoch.get(), tab: self.active_document_tab(),
-            document: self.preview.borrow().document_version() }
+    fn form_context(&self) -> std::result::Result<FormContext, Box<dyn std::error::Error>> {
+        let workspace = WorkspaceSession::existing(workspace_session_fixture())?.map(|session| {
+            let store = session.store();
+            FormWorkspace {
+                directory: store.directory().to_owned(),
+                active: store.state().active_workspace().map(|id| id.get()),
+                revision: store.state().revision(),
+            }
+        });
+        Ok(FormContext { tab_epoch: self.manual_model_tab_epoch.get(), tab: self.active_document_tab(),
+            document: self.preview.borrow().document_version(), workspace })
     }
 
-    fn check_form_context(&self, context: &FormContext) -> std::result::Result<(), &'static str> {
-        if &self.form_context() != context { return Err("검토 중 문서 탭이 바뀌었습니다. 양식을 다시 선택하세요."); }
+    fn check_form_context(&self, context: &FormContext) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let current = self.form_context()?;
+        if current.workspace != context.workspace {
+            return Err("검토 중 업무가 바뀌었습니다. 양식을 다시 선택하세요.".into());
+        }
+        if &current != context {
+            return Err("검토 중 문서 탭이 바뀌었습니다. 양식을 다시 선택하세요.".into());
+        }
         Ok(())
     }
 
@@ -136,7 +159,7 @@ impl WindowState {
 
     fn review_and_save_form(
         &self, hwnd: HWND, source: &Path, form: BodyFormFields, values: &BTreeMap<String, String>,
-        check_context: impl Fn() -> std::result::Result<(), Box<dyn std::error::Error>>,
+        context: &FormContext, check_context: impl Fn() -> std::result::Result<(), Box<dyn std::error::Error>>,
     ) -> CopyResult {
         let format = form.format();
         let review = form.preview(values)?;
@@ -146,6 +169,11 @@ impl WindowState {
         let Some(target) = file_dialog::save_new_document(hwnd, format).map_err(|error| error.to_string())?
             else { return Ok(None) };
         check_context()?;
+        let _workspace_guard = context.workspace.as_ref().map(|workspace| {
+            WorkspaceStore::open(&workspace.directory).and_then(|mut store| {
+                store.guard_workspace_activation_snapshot(workspace.active, workspace.revision)
+            })
+        }).transpose().map_err(|_| "업무 상태를 고정할 수 없어 양식 사본을 저장하지 않았습니다.")?;
         let saved = review.approve().save_new_file(target).map_err(file_error_message)?;
         Ok(Some(saved.path))
     }

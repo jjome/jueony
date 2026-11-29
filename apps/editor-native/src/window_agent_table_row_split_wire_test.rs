@@ -19,9 +19,18 @@ unsafe extern "system" fn confirm_boundary(owner: HWND, _: u32, timer: usize, _:
 
 #[test]
 fn native_openai_a048_table_row_split() {
+    window_tabs_test::on_worker_desktop("native_openai_a048_table_row_split", || run_table_row_split(false));
+}
+
+#[test]
+fn native_openai_a048_upper_span_split() {
+    window_tabs_test::on_worker_desktop("native_openai_a048_upper_span_split", || run_table_row_split(true));
+}
+
+fn run_table_row_split(upper_span: bool) {
     use super::super::super::window_institution_policy_test::set_institutional_policy_fixture;
     use window_tabs_test::click_table_cell;
-    window_tabs_test::on_worker_desktop("native_openai_a048_table_row_split", || {
+    {
         let scratch = tempfile::tempdir().unwrap();
         crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
         let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
@@ -51,7 +60,14 @@ fn native_openai_a048_table_row_split() {
         let table_count = || state.preview.borrow().page().unwrap().tables.len();
         let fixture = include_bytes!("../tests/fixtures/a048-exact-split.hwpx");
         let mut reader = jueony_editor_native::open();
-        let seed = reader.open_document(fixture).unwrap();
+        let mut seed = reader.open_document(fixture).unwrap();
+        if upper_span {
+            let table = reader.tables(seed, Paragraph { section: 0, index: 0 }).unwrap()[0];
+            seed = reader.edit_table_span(seed, table, jueony_editor_native::TableSpanEdit::Merge {
+                start: (0, 0), end: (0, 1),
+            }).unwrap();
+        }
+        let seed_hwpx = reader.encode_document(seed, DocumentFormat::Hwpx).unwrap();
         let anchor = |index| Paragraph { section: 0, index };
         let position = |table, row, column| CellParagraph { table, row, column, paragraph: 0 };
 
@@ -59,6 +75,7 @@ fn native_openai_a048_table_row_split() {
             (DocumentFormat::Hwp, "hwp", include_bytes!("../tests/fixtures/g098-vertical-row.hwp").as_slice()),
             (DocumentFormat::Hwpx, "hwpx", include_bytes!("../tests/fixtures/g098-vertical-row.hwpx").as_slice()),
         ] {
+            let seed = reader.open_document(&seed_hwpx).unwrap();
             let input = reader.encode_document(seed, format).unwrap();
             let baseline = reader.open_document(&input).unwrap();
             let front = reader.tables(baseline, anchor(0)).unwrap()[0];
@@ -77,7 +94,12 @@ fn native_openai_a048_table_row_split() {
                 let path = scratch.path().join(format!("{case}.{extension}"));
                 std::fs::write(&path, bytes).unwrap();
                 assert!(state.create_document_tab(owner, Some(path.clone())));
-                click_table_cell(&window, if case == "first-row" { 0 } else { 1 }, 1, false);
+                println!("{extension}/{case}: selecting source boundary");
+                if case == "first-row" {
+                    click_table_cell(&window, 0, u16::from(!upper_span), upper_span);
+                } else {
+                    click_table_cell(&window, 1, 1, false);
+                }
                 let before = stamp();
                 if matches!(case, "merged" | "page-boundary" | "first-row" | "cancel") {
                     if case == "cancel" {
@@ -134,6 +156,7 @@ fn native_openai_a048_table_row_split() {
                     let [_, old, new] = OBSERVED.take().unwrap();
                     assert!(old.contains("1쪽 · 1구역 · 본문 1문단의 표"));
                     assert!(new.contains("2행 위에서 나누어 1행 × 2열 표 2개"));
+                    assert_eq!(new.contains("앞 표의 가로 병합 유지"), upper_span);
                 } else {
                     assert_eq!(state.preview.borrow().notice(), Some(ModelFailure::InvalidResponse.to_string().as_str()));
                 }
@@ -142,7 +165,7 @@ fn native_openai_a048_table_row_split() {
                 let queued = unsafe { PeekMessageW(&mut message, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
                 assert_eq!(queued, !matches!(case, "decline" | "injected"));
                 match case {
-                    "boundary-changed" => click_table_cell(&window, 0, 1, false),
+                    "boundary-changed" => click_table_cell(&window, 0, u16::from(!upper_span), upper_span),
                     "tab-changed" => state.change_tab_during_test_prompt(owner),
                     "source-changed" => std::fs::write(&path, b"external synthetic replacement").unwrap(),
                     "locked" => state.file_prompt.set(true),
@@ -173,12 +196,43 @@ fn native_openai_a048_table_row_split() {
                     assert!(reader.tables(saved, anchor(1)).unwrap().is_empty());
                     let [rear] = reader.tables(saved, anchor(2)).unwrap().try_into().unwrap();
                     assert_ne!(front, rear);
+                    let before_layout = reader.page_layout(baseline, 0..1).unwrap();
+                    let saved_layout = reader.page_layout(saved, 0..1).unwrap();
+                    let bounds = |page: &jueony_editor_native::DocumentPage, cell: CellParagraph| {
+                        let mut matches = page.table_cells.iter().filter(|region| {
+                            (region.table, region.row, region.column) == (cell.table, cell.row, cell.column)
+                        });
+                        let rect = matches.next().expect("direct flat cell owner").bounds;
+                        assert!(matches.next().is_none());
+                        rect
+                    };
+                    if upper_span {
+                        let [before_span] = before_layout.pages[0].merged_cells.as_slice() else { panic!("source span"); };
+                        let [saved_span] = saved_layout.pages[0].merged_cells.as_slice() else { panic!("saved span"); };
+                        assert_eq!((saved_span.table, saved_span.row, saved_span.column), (front, 0, 0));
+                        assert!((saved_span.bounds.width - before_span.bounds.width).abs() < 0.02);
+                        assert!((saved_span.bounds.height - before_span.bounds.height).abs() < 0.02);
+                        let span_text = |page: &jueony_editor_native::DocumentPage, bounds: jueony_editor_native::PageRect| {
+                            page.text.iter().filter(|run| run.baseline_y >= bounds.y
+                                && run.baseline_y < bounds.y + bounds.height
+                                && run.bounds.x >= bounds.x - 0.02
+                                && run.bounds.x + run.bounds.width <= bounds.x + bounds.width + 0.02)
+                                .map(|run| run.text.as_str()).collect::<String>()
+                        };
+                        let original = span_text(&before_layout.pages[0], before_span.bounds);
+                        assert!(!original.is_empty());
+                        assert_eq!(span_text(&saved_layout.pages[0], saved_span.bounds), original);
+                    }
                     for (row, table) in [(0, front), (1, rear)] {
+                        if upper_span && row == 0 { continue; }
                         for column in 0..2 {
                             let source = position(front, row, column);
                             let result = position(table, 0, column);
                             assert_eq!(reader.cell_paragraph(saved, result), reader.cell_paragraph(baseline, source));
-                            assert_eq!(reader.table_cell_size(saved, result), reader.table_cell_size(baseline, source));
+                            let old = bounds(&before_layout.pages[0], source);
+                            let new = bounds(&saved_layout.pages[0], result);
+                            assert!((old.width - new.width).abs() < 0.02 && (old.height - new.height).abs() < 0.02,
+                                "{extension}: {source:?} -> {result:?}: {old:?} -> {new:?}");
                         }
                         assert!(reader.cell_paragraph(saved, position(table, 1, 0)).is_err());
                         assert!(reader.cell_paragraph(saved, position(table, 0, 2)).is_err());
@@ -187,6 +241,12 @@ fn native_openai_a048_table_row_split() {
                     menu(owner, MenuCommand::Undo);
                     assert_eq!(table_count(), 1);
                     assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(jueony_editor_native::DocumentError::HistoryUnavailable));
+                    if upper_span {
+                        menu(owner, MenuCommand::Redo);
+                        assert_eq!(table_count(), 2);
+                        assert_eq!(state.preview.borrow().page().unwrap(),
+                            &reader.page_layout(saved, 0..1).unwrap().pages[0]);
+                    }
                 } else {
                     assert_eq!(stamp(), dispatch_from);
                 }
@@ -196,5 +256,5 @@ fn native_openai_a048_table_row_split() {
             }
         }
         FIXTURE.take();
-    });
+    }
 }

@@ -869,7 +869,7 @@ pub(super) mod tests {
                 }
                 let select = || click_table_cell(&window, 1, u16::from(name != "lower"), name == "lower");
                 select();
-                assert_eq!(state.preview.borrow().table_row_split_target().is_some(), name == "plain");
+                assert_eq!(state.preview.borrow().table_row_split_target().is_some(), name != "lower");
                 let moved = state.preview.borrow().manual_table_row_split_target().unwrap();
                 click_table_cell(&window, if name == "lower" { 0 } else { 1 }, 0, false);
                 assert_eq!(state.preview.borrow_mut().split_manually_selected_table_at_row(moved), Err(DocumentError::StaleVersion));

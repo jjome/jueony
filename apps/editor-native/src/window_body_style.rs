@@ -312,7 +312,7 @@ impl WindowState {
                     preview.show_notice(notice);
                 });
                 if let Some(ids) = imported {
-                    self.offer_imported_gallery_paragraph(hwnd, &ids);
+                    self.offer_imported_gallery_style(hwnd, &ids);
                 }
             },
             Ok(None) => {}
@@ -320,13 +320,34 @@ impl WindowState {
         }
     }
 
-    fn offer_imported_gallery_paragraph(&self, hwnd: HWND, ids: &[u8]) {
-        let Ok(selection) = self.preview.borrow().capture_body_style_application() else { return };
-        let mut rows: Vec<_> = ids.iter().filter_map(|id| {
-            selection.declarations.iter().find(|(candidate, _)| candidate == id)
-                .map(|(id, name)| (u16::from(*id), format!("선택 문단에 적용: {name}")))
-        }).collect();
-        if rows.is_empty() { return; }
+    fn offer_imported_gallery_style(&self, hwnd: HWND, ids: &[u8]) {
+        use crate::preview::body_style_selection::BodyStyleSelection;
+        use jueony_editor_native::CharacterStyleSelection;
+
+        enum Target {
+            Paragraph(BodyStyleSelection),
+            Character(CharacterStyleSelection),
+        }
+        let rows_for = |catalog: &[(u8, String)], action| -> Vec<_> {
+            ids.iter().filter_map(|id| {
+                catalog.iter().find(|(candidate, _)| candidate == id)
+                    .map(|(id, name)| (u16::from(*id), format!("{action}: {name}")))
+            }).collect()
+        };
+        let (selection, mut rows) = {
+            let preview = self.preview.borrow();
+            let Ok(paragraph) = preview.capture_body_style_application() else { return };
+            let rows = rows_for(&paragraph.declarations, "선택 문단에 적용");
+            if rows.is_empty() {
+                let Ok((selection @ CharacterStyleSelection::Body { .. }, declarations)) =
+                    preview.capture_character_style_selection() else { return };
+                let rows = rows_for(&declarations, "선택 글자에 적용");
+                if rows.is_empty() { return; }
+                (Target::Character(selection), rows)
+            } else {
+                (Target::Paragraph(paragraph), rows)
+            }
+        };
         const KEEP: u16 = 256;
         rows.push((KEEP, "가져오기만 완료".into()));
         let Some(target) = self.capture_formatting_target(hwnd) else { return };
@@ -338,9 +359,13 @@ impl WindowState {
         let Ok(id) = u8::try_from(id) else { return };
         if self.tsf_is_composing() { return; }
         self.run_formatting_edit(hwnd, target, |preview| {
-            match preview.apply_body_style_selection(selection, id) {
-                Ok(()) => preview.show_notice("가져온 기관 스타일을 선택 문단에 적용했습니다."),
-                Err(_) => preview.show_notice("선택 문단에 기관 스타일을 적용할 수 없습니다."),
+            let applied = match selection {
+                Target::Paragraph(selection) => preview.apply_body_style_selection(selection, id),
+                Target::Character(selection) => preview.apply_character_style_selection(selection, id),
+            };
+            match applied {
+                Ok(()) => preview.show_notice("가져온 기관 스타일을 적용했습니다."),
+                Err(_) => preview.show_notice("현재 선택에 기관 스타일을 적용할 수 없습니다."),
             }
         });
     }

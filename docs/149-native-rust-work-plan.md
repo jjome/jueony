@@ -39,6 +39,15 @@
 | N009 두 자리에서 한 자리로 줄어드는 HWP 합계 갱신 | `n009_bound_hwp_sum_copy_verifies_two_digit_results`의 12→9와 기존 자릿수 대조 |
 | G099 한 쪽의 직속 각주 5–8문단 열람·선택 복원 | `g099_extended_root_footnote_in_both_formats`로 `JUEONY_G099_EXTENDED_FOOTNOTE_FIXTURES` 시료 생성 후 `g099_extended_footnote_selection_restarts_in_both_formats` |
 | N020 지연된 문서 내용 선택 복원에서 현재 창 포커스 보호 | `n020_story_restore_leaves_an_independent_window_active`와 각주 선택 복원 대조 |
+| N011 휴대 문단 스타일의 독립 글자 모양 연결 | `native_style_export_save_dialog_and_import_roundtrip`과 단일 문단 글자 크기 대조 |
+| N038 셀 위·가운데·아래 정렬의 JSON 교환 | `native_cell_vertical_alignment_recording_menu_round_trip` |
+| N042 인쇄 가능 영역에 원래 비율로 맞춰 인쇄 | 메뉴 배선, 비대칭 DPI와 물리 여백, 선택 범위 및 실제 인쇄 큐 |
+| N007 기존 반복 제목 두 행 뒤에 빈 제목행 삽입 | `n007_two_page_boundary_insert_hwp_reopens_and_restores`와 `n007_two_page_boundary_insert_hwpx_reopens_and_restores` |
+| PNG 크기 변경 중 원본 파일 교체 거절 | `native_selected_png_resize_modal_recovers_both_formats` |
+| 보호 문서에서도 본문 미주의 첫 문단 열람 | `n019_endnote_edit_menu_follows_visible_owner_tab_and_protection`와 기존 미주 편집 대조 |
+| R12 모델 응답을 닫을 때 채팅 저장 대상 재확인 | 응답창 동안 업무 변경 후 저장 확인 생략과 정상 승인 대조 |
+| N021 일반 두 쪽 HWP의 쪽 번호 만들기 및 이동 | `n021_plain_two_page_hwp_page_number_roundtrip`과 빈 HWPX·한 쪽 대조 |
+| N040 기본 공문 초안에 붙임 제목 두 개 입력 | `native_basic_drafts_review_save_and_reopen_hwpx`와 `official_letter_enclosure_is_optional_and_saved_as_reviewed_text` |
 
 실제 공급자 연결(N024–N028)에서 필요한 계정·권한·기관망과 독립 한글 비교는 합성 결과로 완료 처리하지 않는다. 개발 가능한 연결 경로는 해당 환경 검증 전에 구현한다.
 

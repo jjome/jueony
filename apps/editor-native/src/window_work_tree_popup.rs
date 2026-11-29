@@ -37,9 +37,9 @@ fn build(directly_locked: bool, ancestor: Option<&Path>, document: bool, show_pr
         if !directly_locked && ancestor.is_none() {
             unsafe {
                 AppendMenuW(popup.0, MF_STRING, 7, w!("저장본 사본 만들기…"))?;
-                AppendMenuW(popup.0, MF_STRING, 8, w!("새 탭에서 열기"))?;
             }
         }
+        unsafe { AppendMenuW(popup.0, MF_STRING, 8, w!("새 탭에서 열기"))? };
     } else {
         unsafe { AppendMenuW(popup.0, flags, 5, w!("문서 사본 반입…"))? };
     }
@@ -74,7 +74,9 @@ mod tests {
         assert_ne!(unsafe { GetMenuState(locked.0, 2, MF_BYPOSITION) } & MF_GRAYED.0, 0);
         assert_ne!(unsafe { GetMenuState(locked.0, 1, MF_BYPOSITION) } & MF_GRAYED.0, 0);
         let inherited = build(true, Some(Path::new(r"C:\합성 & 보호")), true, true).unwrap();
-        assert_eq!(unsafe { GetMenuItemCount(Some(inherited.0)) }, 4);
+        assert_eq!(unsafe { GetMenuItemCount(Some(inherited.0)) }, 5);
+        assert_eq!(unsafe { GetMenuItemID(inherited.0, 4) }, 8);
+        assert_eq!(unsafe { GetMenuState(inherited.0, 4, MF_BYPOSITION) } & MF_GRAYED.0, 0);
         assert_eq!(unsafe { GetMenuItemID(inherited.0, 1) }, 2);
         assert_eq!(unsafe { GetMenuItemID(inherited.0, 2) }, 3);
         assert_ne!(unsafe { GetMenuState(inherited.0, 2, MF_BYPOSITION) } & MF_GRAYED.0, 0);

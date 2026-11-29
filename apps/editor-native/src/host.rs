@@ -441,6 +441,25 @@ impl Host {
         self.editing.set_paragraph_outline(document, version, paragraph, level)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn import_paragraph_outline_binding(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, source: &std::path::Path,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.current_document(version)?;
+        let (_source_hold, bytes) = crate::workspaces::read_legacy_source(source)
+            .map_err(|_| DocumentError::Unsupported)?;
+        let _target_hold = self.files.get(&version.document)
+            .map(FileBinding::hold_verified_source).transpose().map_err(|error| match error {
+                FileError::ExternalChange | FileError::NotFound => DocumentError::StaleVersion,
+                FileError::PermissionDenied => DocumentError::ProtectedDocument,
+                _ => DocumentError::EngineFailure,
+            })?;
+        let level = document.engine_document().checked_body_outline_binding_level(
+            rhwp_wrap::BodyParagraph { section: paragraph.section, paragraph: paragraph.index }, &bytes,
+        ).map_err(crate::adapters::edit_error)?;
+        self.set_paragraph_outline(version, paragraph, Some(level))
+    }
+
     pub(crate) fn set_paragraph_numbering(
         &mut self, version: DocumentVersion, paragraph: Paragraph, numbering: Option<ParagraphNumbering>,
     ) -> Result<DocumentVersion, DocumentError> {
@@ -2645,16 +2664,38 @@ impl Host {
     pub(crate) fn export_portable_paragraph_pair(
         &self, version: DocumentVersion, style: u8, path: &std::path::Path,
     ) -> Result<(), FileError> {
+        self.publish_portable_json(version, path, |document| {
+            let bytes = document.export_portable_paragraph_pair(style)
+                .map_err(|error| FileError::Document(crate::adapters::edit_error(error)))?;
+            crate::workspaces::read_portable_paragraph_pair(&bytes)
+                .map_err(|_| FileError::Document(DocumentError::EngineFailure))?;
+            Ok(bytes)
+        })
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn export_paragraph_outline_binding(
+        &self, version: DocumentVersion, paragraph: Paragraph, path: &std::path::Path,
+    ) -> Result<(), FileError> {
+        self.publish_portable_json(version, path, |document| {
+            document.export_body_outline_binding(rhwp_wrap::BodyParagraph {
+                section: paragraph.section, paragraph: paragraph.index,
+            }).map_err(|error| FileError::Document(crate::adapters::edit_error(error)))
+        })
+    }
+
+    #[cfg(windows)]
+    fn publish_portable_json(
+        &self, version: DocumentVersion, path: &std::path::Path,
+        prepare: impl FnOnce(&<RhwpWrap as DocumentEngine>::Document) -> Result<Vec<u8>, FileError>,
+    ) -> Result<(), FileError> {
         if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
             || !path.file_name().is_some_and(|name| !name.as_encoded_bytes().contains(&b':'))
         {
             return Err(FileError::InvalidTarget);
         }
         let document = self.current_document(version).map_err(FileError::Document)?;
-        let bytes = document.engine_document().export_portable_paragraph_pair(style)
-            .map_err(|error| FileError::Document(crate::adapters::edit_error(error)))?;
-        crate::workspaces::read_portable_paragraph_pair(&bytes)
-            .map_err(|_| FileError::Document(DocumentError::EngineFailure))?;
+        let bytes = prepare(document.engine_document())?;
         let _verified_source = self.files.get(&version.document)
             .map(FileBinding::hold_verified_source).transpose()?;
         crate::native_storage::write_new_output(path, &bytes).map_err(|error| match error.kind() {

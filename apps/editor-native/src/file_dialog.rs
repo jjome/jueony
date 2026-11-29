@@ -310,6 +310,15 @@ pub(crate) fn save_portable_paragraph_pair(owner: HWND) -> Result<Option<PathBuf
         .map(new_destination).transpose()
 }
 
+pub(crate) fn open_paragraph_outline_binding(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    macro_exchange_path(owner, false, w!("문단 개요 연결 (*.json)"), w!(""), "문단 개요 연결 가져오기")
+}
+
+pub(crate) fn save_paragraph_outline_binding(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    macro_exchange_path(owner, true, w!("문단 개요 연결 (*.json)"), w!("문단 개요 연결 내보내기"), "")?
+        .map(new_destination).transpose()
+}
+
 pub(crate) fn save_paragraph_style_copy(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
     let _apartment = DialogApartment::enter()?;
     let filters = [COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwpx)"), pszSpec: w!("*.hwpx") }];

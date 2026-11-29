@@ -2118,6 +2118,16 @@ impl Document {
         self.inner.body_paragraph_outline(paragraph)
     }
 
+    pub fn export_body_outline_binding(&self, paragraph: BodyParagraph) -> Result<Vec<u8>, EditDocumentError> {
+        self.inner.export_body_outline_binding(paragraph)
+    }
+
+    pub fn checked_body_outline_binding_level(
+        &self, paragraph: BodyParagraph, bytes: &[u8],
+    ) -> Result<u8, EditDocumentError> {
+        self.inner.checked_body_outline_binding_level(paragraph, bytes)
+    }
+
     pub fn set_body_paragraph_outline(
         &mut self, paragraph: BodyParagraph, level: Option<u8>,
     ) -> Result<AppliedEdit, EditDocumentError> {

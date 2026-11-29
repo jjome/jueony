@@ -4,7 +4,7 @@ use jueony_editor_native::{user_style_shortcuts::{AssignmentChange, ShortcutErro
 
 use jueony_editor_native::{
     CellPathStep, CellSearchLocation, CharacterStyleSelection, DocumentError, DocumentSourceLocation,
-    DocumentVersion, NestedCellAddress, TextRange,
+    DocumentVersion, NestedCellAddress, Paragraph, TextRange,
 };
 use jueony_editor_native::view_preferences::{CellTablePath, CellViewLocation};
 use windows::{Win32::Foundation::HWND, core::Result as WinResult};
@@ -675,6 +675,28 @@ impl Preview {
             return Err(jueony_editor_native::FileError::Document(DocumentError::StaleVersion));
         }
         self.editor.export_portable_paragraph_pair(version, style, path)
+    }
+
+    pub(crate) fn export_paragraph_outline_binding(
+        &self, version: DocumentVersion, paragraph: Paragraph, path: &std::path::Path,
+    ) -> Result<(), jueony_editor_native::FileError> {
+        if self.version != version {
+            return Err(jueony_editor_native::FileError::Document(DocumentError::StaleVersion));
+        }
+        self.editor.export_paragraph_outline_binding(version, paragraph, path)
+    }
+
+    pub(crate) fn import_paragraph_outline_binding(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, path: &std::path::Path,
+    ) -> Result<(), DocumentError> {
+        if self.version != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.import_paragraph_outline_binding(version, paragraph, path)?;
+        if updated != version {
+            self.refresh_formatted_body(updated);
+        }
+        Ok(())
     }
 
     pub(crate) fn export_body_style(

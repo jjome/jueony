@@ -62,6 +62,7 @@ struct FormParagraph {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FormLocation {
     Document(DocumentSourceLocation),
+    TwoParagraphCell(CellParagraph),
     MergedCell(CellParagraph),
     StoryAnchor(Paragraph),
     Story { address: HeaderFooterAddress, paragraph: usize, page: Option<u32> },
@@ -161,7 +162,18 @@ impl BusinessFormTemplate {
         let mut markers = Vec::new();
         for (row, paragraph) in rows.iter().enumerate() {
             let text = &paragraph.text;
-            for (field, narrative, bytes) in discover_markers(text)? {
+            let discovered = discover_markers(text)?;
+            if let FormLocation::TwoParagraphCell(cell) = paragraph.location {
+                let supported = match cell.paragraph {
+                    0 => discovered.is_empty(),
+                    1 => matches!(discovered.as_slice(), [(_, true, _)]),
+                    _ => false,
+                };
+                if !supported {
+                    return Err(BodyFormError::new("두 문단인 일반 셀의 둘째 문단에만 서술형 자리표식 하나를 넣으세요."));
+                }
+            }
+            for (field, narrative, bytes) in discovered {
                 if matches!(paragraph.location, FormLocation::StoryAnchor(_) | FormLocation::Story { page: None, .. }) {
                     return Err(BodyFormError::new(format!("항목 ‘{field}’에 화면에 표시되는 편집 대상을 지정하세요.")));
                 }
@@ -273,7 +285,7 @@ impl BodyFormFields {
                 FormLocation::Document(DocumentSourceLocation::Body(paragraph)) => body_edits.push(ReplaceText { version: self.version,
                     range: TextRange { paragraph, bytes: marker.bytes.clone() }, replacement,
                 }),
-                FormLocation::Document(DocumentSourceLocation::Cell(paragraph)) => {
+                FormLocation::Document(DocumentSourceLocation::Cell(paragraph)) | FormLocation::TwoParagraphCell(paragraph) => {
                     cell_edits.push((CellTextRange { paragraph, bytes: marker.bytes.clone() }, replacement));
                 }
                 FormLocation::MergedCell(_) => {}
@@ -393,6 +405,7 @@ fn check_row_sizes<'a>(rows: impl Iterator<Item = &'a str>) -> Result<(), BodyFo
 fn table_rows(table: &rhwp_wrap::FlatTableForm) -> Vec<FormParagraph> {
     table.paragraphs.iter().map(|paragraph| FormParagraph {
         location: match app_source_location(paragraph.location) {
+            DocumentSourceLocation::Cell(cell) if paragraph.two_paragraph_cell => FormLocation::TwoParagraphCell(cell),
             DocumentSourceLocation::Cell(cell) if paragraph.column_span == 2 => FormLocation::MergedCell(cell),
             origin => FormLocation::Document(origin),
         },
@@ -433,6 +446,8 @@ fn review_text(rows: &[FormParagraph]) -> String {
     rows.iter().map(|row| match row.location {
         FormLocation::Document(DocumentSourceLocation::Cell(cell)) =>
             format!("표 {}행 {}열 · {}", cell.row + 1, cell.column + 1, row.text),
+        FormLocation::TwoParagraphCell(cell) =>
+            format!("표 {}행 {}열 {}문단 · {}", cell.row + 1, cell.column + 1, cell.paragraph + 1, row.text),
         FormLocation::MergedCell(cell) =>
             format!("표 {}행 {}–{}열 병합 셀 · {}", cell.row + 1, cell.column + 1, cell.column + 2, row.text),
         FormLocation::Story { address, paragraph, .. } => {

@@ -20,6 +20,7 @@ pub struct FormSourceParagraph {
     pub text: String,
     pub character_shapes: Vec<u32>,
     pub column_span: u16,
+    pub two_paragraph_cell: bool,
 }
 
 pub struct FlatTableForm {
@@ -65,7 +66,7 @@ impl EngineDocument {
         {
             return Err(UNSUPPORTED);
         }
-        let table = self.comparison_source_table(MAX_CELLS).ok_or(UNSUPPORTED)?;
+        let table = self.body_form_source_table(MAX_CELLS).ok_or(UNSUPPORTED)?;
         let address = table.address;
         let table_model = body_table(&self.core, address).ok_or(UNSUPPORTED)?;
         let mut spans = table.cells.iter().filter(|cell| cell.span != (1, 1));
@@ -106,7 +107,7 @@ impl EngineDocument {
             let body = BodyParagraph { section: 0, paragraph: index };
             if body != address.anchor {
                 if supports_plain_body_edit(original) {
-                    paragraphs.push(read_paragraph(DocumentSourceLocation::Body(body), original, 1)?);
+                    paragraphs.push(read_paragraph(DocumentSourceLocation::Body(body), original, 1, false)?);
                     erase_text_for_structure_check(&mut model.paragraphs[index]);
                 } else {
                     story_paragraphs.push(DirectStoryFormParagraph::body(body, original)?);
@@ -117,9 +118,10 @@ impl EngineDocument {
                 return Err(UNSUPPORTED);
             };
             for cell in &table.cells {
-                if cell.paragraphs.len() != 1 { return Err(UNSUPPORTED); }
+                let two_paragraph_cell = cell.paragraphs.len() == 2;
+                if two_paragraph_cell && cell.paragraphs.iter().any(|text| text.trim().is_empty()) { return Err(UNSUPPORTED); }
                 let target = CellParagraph { table: address, row: cell.start.0, column: cell.start.1, paragraph: 0 };
-                let (cell_index, paragraph) = if let Some((primary, index, paragraph, _)) = merged.filter(|_| cell.span == (1, 2)) {
+                let (cell_index, primary_paragraph) = if let Some((primary, index, paragraph, _)) = merged.filter(|_| cell.span == (1, 2)) {
                     if target != primary { return Err(UNSUPPORTED); }
                     (index, paragraph)
                 } else {
@@ -128,9 +130,9 @@ impl EngineDocument {
                 };
                 let (rendered, rendered_cell) = rendered_cells.next().ok_or(UNSUPPORTED)?;
                 if (rendered_cell.row_span, rendered_cell.col_span) != cell.span
-                    || (merged.is_some() && rendered_cell.model_cell_index != u32::try_from(cell_index).ok())
+                    || ((merged.is_some() || two_paragraph_cell) && rendered_cell.model_cell_index != u32::try_from(cell_index).ok())
                     || table_model.cell_index_at(target.row, target.column) != Some(cell_index)
-                    || !cell_text_is_fully_rendered(rendered, target, cell_index, cell.paragraphs[0])
+                    || !cell_text_is_fully_rendered(rendered, target, cell_index, &cell.paragraphs)
                 {
                     return Err(UNSUPPORTED);
                 }
@@ -138,8 +140,12 @@ impl EngineDocument {
                 rect.x -= origin.x;
                 rect.y -= origin.y;
                 geometry.push(FormCellGeometry { start: cell.start, span: cell.span, bounds: rect });
-                paragraphs.push(read_paragraph(DocumentSourceLocation::Cell(target), paragraph, cell.span.1)?);
-                erase_text_for_structure_check(&mut table_copy.cells[cell_index].paragraphs[0]);
+                for paragraph in 0..cell.paragraphs.len() {
+                    let target = CellParagraph { paragraph, ..target };
+                    let source = if paragraph == 0 { primary_paragraph } else { resolve_cell_paragraph(&self.core, target)?.paragraph };
+                    paragraphs.push(read_paragraph(DocumentSourceLocation::Cell(target), source, cell.span.1, two_paragraph_cell)?);
+                    erase_text_for_structure_check(&mut table_copy.cells[cell_index].paragraphs[paragraph]);
+                }
             }
         }
         if rendered_cells.next().is_some() || geometry.len() != table.cells.len() { return Err(UNSUPPORTED); }
@@ -154,40 +160,45 @@ impl EngineDocument {
 }
 
 fn read_paragraph(
-    location: DocumentSourceLocation, paragraph: &Paragraph, column_span: u16,
+    location: DocumentSourceLocation, paragraph: &Paragraph, column_span: u16, two_paragraph_cell: bool,
 ) -> Result<FormSourceParagraph, EditDocumentError> {
     if paragraph.text.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}' | '\u{fffc}')) {
         return Err(UNSUPPORTED);
     }
     let character_shapes = character_shapes(paragraph).ok_or(UNSUPPORTED)?;
-    Ok(FormSourceParagraph { location, text: paragraph.text.clone(), character_shapes, column_span })
+    Ok(FormSourceParagraph { location, text: paragraph.text.clone(), character_shapes, column_span, two_paragraph_cell })
 }
 
-fn cell_text_is_fully_rendered(node: &RenderNode, target: CellParagraph, cell_index: usize, source: &str) -> bool {
-    let mut text = String::new();
-    collect_cell_text(node, node, target, cell_index, &mut text) && text == source
+fn cell_text_is_fully_rendered(node: &RenderNode, target: CellParagraph, cell_index: usize, source: &[&str]) -> bool {
+    let mut text = vec![String::new(); source.len()];
+    let mut last_paragraph = 0;
+    collect_cell_text(node, node, target, cell_index, &mut text, &mut last_paragraph)
+        && text.iter().map(String::as_str).eq(source.iter().copied())
 }
 
 fn collect_cell_text(
-    root: &RenderNode, node: &RenderNode, target: CellParagraph, cell_index: usize, text: &mut String,
+    root: &RenderNode, node: &RenderNode, target: CellParagraph, cell_index: usize,
+    paragraphs: &mut [String], last_paragraph: &mut usize,
 ) -> bool {
     if !node.visible || node.editor_only { return true; }
     if let RenderNodeType::TextRun(run) = &node.node_type {
         if !run.text.is_empty() {
             let Some(context) = run.cell_context.as_ref() else { return false };
             let [path] = context.path.as_slice() else { return false };
+            let Some(text) = paragraphs.get_mut(path.cell_para_index) else { return false };
             if run.section_index != Some(target.table.anchor.section)
                 || context.parent_para_index != target.table.anchor.paragraph || context.in_textbox
                 || path.control_index != target.table.control || path.cell_index != cell_index
-                || path.cell_para_index != target.paragraph || run.char_start != Some(text.chars().count())
+                || path.cell_para_index < *last_paragraph || run.char_start != Some(text.chars().count())
                 || run.display_or_text() != run.text || run.is_vertical || run.rotation != 0.0
                 || run.char_overlap.is_some() || run.field_marker != FieldMarkerType::None
                 || node.bbox.width <= 0.0 || node.bbox.height <= 0.0 || !root.bbox.contains(&node.bbox)
             {
                 return false;
             }
+            *last_paragraph = path.cell_para_index;
             text.push_str(&run.text);
         }
     }
-    node.children.iter().all(|child| collect_cell_text(root, child, target, cell_index, text))
+    node.children.iter().all(|child| collect_cell_text(root, child, target, cell_index, paragraphs, last_paragraph))
 }

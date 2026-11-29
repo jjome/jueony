@@ -31,6 +31,7 @@ pub(super) mod page_hide;
 pub(super) mod page_remove;
 pub(super) mod page_paper_paste;
 mod paragraph_alignment;
+mod outline_binding;
 mod pictures;
 mod section_break;
 mod objects;

@@ -5,6 +5,13 @@ use super::{body_paragraph, body_table, has_unmapped_annotations, resolve_cell_p
 use crate::{BodyParagraph, CellParagraph, ComparisonSourceCell, ComparisonSourceTable,
     DocumentSourceLocation, EditDocumentError, SourceReadError, TableAddress};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TableSourceScope {
+    Comparison,
+    StoredSum,
+    Form,
+}
+
 impl EngineDocument {
     pub(crate) fn source_locations(&self) -> impl Iterator<Item = DocumentSourceLocation> + '_ {
         self.core.document().sections.iter().enumerate().flat_map(|(section, source)| {
@@ -20,12 +27,16 @@ impl EngineDocument {
     }
 
     pub(crate) fn flat_source_table_size(&self, address: TableAddress, max_cells: usize) -> Option<(u16, u16)> {
-        let table = self.comparison_table_at(address, max_cells, false)?;
+        let table = self.comparison_table_at(address, max_cells, TableSourceScope::Comparison)?;
         table.cells.iter().all(|cell| cell.span == (1, 1)).then_some(table.dimensions)
     }
 
     pub(crate) fn comparison_source_table(&self, max_cells: usize) -> Option<ComparisonSourceTable<'_>> {
-        self.comparison_table_at(self.sole_comparison_table()?, max_cells, false)
+        self.comparison_table_at(self.sole_comparison_table()?, max_cells, TableSourceScope::Comparison)
+    }
+
+    pub(super) fn body_form_source_table(&self, max_cells: usize) -> Option<ComparisonSourceTable<'_>> {
+        self.comparison_table_at(self.sole_comparison_table()?, max_cells, TableSourceScope::Form)
     }
 
     pub(crate) fn comparison_source_sum_table(&self, max_cells: usize) -> Option<ComparisonSourceTable<'_>> {
@@ -36,7 +47,7 @@ impl EngineDocument {
         }) {
             return None;
         }
-        let table = self.comparison_table_at(address, max_cells, true)?;
+        let table = self.comparison_table_at(address, max_cells, TableSourceScope::StoredSum)?;
         table.cells.iter().any(|cell| cell.stored_sum.is_some()).then_some(table)
     }
 
@@ -57,7 +68,7 @@ impl EngineDocument {
         Some(address)
     }
 
-    fn comparison_table_at(&self, address: TableAddress, max_cells: usize, allow_stored_sums: bool) -> Option<ComparisonSourceTable<'_>> {
+    fn comparison_table_at(&self, address: TableAddress, max_cells: usize, scope: TableSourceScope) -> Option<ComparisonSourceTable<'_>> {
         let host = body_paragraph(&self.core, address.anchor)?;
         let table = body_table(&self.core, address)?;
         let (rows, columns) = (table.row_count, table.col_count);
@@ -70,20 +81,27 @@ impl EngineDocument {
         let mut covered = vec![false; cells];
         let mut logical = Vec::with_capacity(table.cells.len());
         let mut remaining_paragraphs = max_cells;
+        let mut has_two_paragraph_form_cell = false;
         for (cell_index, cell) in table.cells.iter().enumerate() {
             let row_end = cell.row.checked_add(cell.row_span)?;
             let column_end = cell.col.checked_add(cell.col_span)?;
             let flat = (cell.row_span, cell.col_span) == (1, 1);
             if row_end > rows || column_end > columns || cell.row_span == 0 || cell.col_span == 0
                 || !supports_cell_source(cell) || cell.paragraphs.is_empty()
-                || (flat && cell.paragraphs.len() != 1) || (allow_stored_sums && !flat)
+                || (scope == TableSourceScope::StoredSum && !flat)
             {
                 return None;
+            }
+            if flat && cell.paragraphs.len() != 1 {
+                if scope != TableSourceScope::Form || cell.paragraphs.len() != 2 || has_two_paragraph_form_cell {
+                    return None;
+                }
+                has_two_paragraph_form_cell = true;
             }
             remaining_paragraphs = remaining_paragraphs.checked_sub(cell.paragraphs.len())?;
             let stored_sum = if cell.paragraphs.iter().all(supports_cell_paragraph_source) {
                 None
-            } else if allow_stored_sums {
+            } else if scope == TableSourceScope::StoredSum {
                 Some(self.comparison_stored_sum(CellParagraph {
                     table: address, row: cell.row, column: cell.col, paragraph: 0,
                 })?)

@@ -2324,9 +2324,9 @@ fn certify_section_outline(core: &DocumentCore, id: u16) -> Result<(), EditDocum
     Ok(())
 }
 
-fn portable_section_outline(
+pub(super) fn certified_portable_section_outline(
     core: &DocumentCore, format: crate::DocumentFormat,
-) -> Result<serde_json::Value, EditDocumentError> {
+) -> Result<(u16, &Numbering, usize), EditDocumentError> {
     let unsupported = EditDocumentError::UnsupportedContent;
     let (id, definition) = section_outline_definition(core)?;
     let mut owners = core.document().sections[0].paragraphs.iter().enumerate().flat_map(|(index, paragraph)| {
@@ -2358,6 +2358,13 @@ fn portable_section_outline(
     {
         return Err(unsupported);
     }
+    Ok((id, definition, count))
+}
+
+fn portable_section_outline(
+    core: &DocumentCore, format: crate::DocumentFormat,
+) -> Result<serde_json::Value, EditDocumentError> {
+    let (_, definition, count) = certified_portable_section_outline(core, format)?;
     // Canonical stored HWPX heads 8–10 have passed the byte-exact check
     // against the writer's same repeated seventh-head representation above.
     let levels: Vec<_> = (0..count).map(|level| {

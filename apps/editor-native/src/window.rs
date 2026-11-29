@@ -1344,6 +1344,8 @@ impl WindowState {
             MenuCommand::ExportParagraphStyle => self.export_body_style(hwnd),
             MenuCommand::ExportPortableParagraphPair => self.export_portable_paragraph_pair(hwnd),
             MenuCommand::ImportPortableParagraphPair => self.import_portable_paragraph_pair(hwnd),
+            MenuCommand::ExportParagraphOutlineBinding => self.exchange_paragraph_outline_binding(hwnd, true),
+            MenuCommand::ImportParagraphOutlineBinding => self.exchange_paragraph_outline_binding(hwnd, false),
             MenuCommand::ParagraphNumbering => self.change_paragraph_numbering(hwnd),
             MenuCommand::CreateBasicNumbering => self.create_basic_numbering(hwnd),
             MenuCommand::CloneBasicNumbering => self.clone_basic_numbering(hwnd),

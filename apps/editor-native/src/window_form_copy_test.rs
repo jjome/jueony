@@ -1085,6 +1085,7 @@ fn exercise_table_body_form(window: &Window, directory: &Path, format: DocumentF
     }
     let wrapper_format = if format == DocumentFormat::Hwp { rhwp_wrap::DocumentFormat::Hwp } else { rhwp_wrap::DocumentFormat::Hwpx };
     let bytes = fixture.encode(wrapper_format).unwrap();
+    let two_paragraph_seed = fixture.encode(rhwp_wrap::DocumentFormat::Hwpx).unwrap();
     let source = directory.join(format!("institution-table.{extension}"));
     let rejected = directory.join(format!("institution-unsupported-table.{extension}"));
     let target = directory.join(format!("institution-table-copy.{extension}"));
@@ -1128,6 +1129,96 @@ fn exercise_table_body_form(window: &Window, directory: &Path, format: DocumentF
     assert_eq!(std::fs::read(source).unwrap(), bytes);
     window.state.close_active_tab(window.hwnd);
     assert_eq!(window.state.active_document_tab(), current);
+    exercise_two_paragraph_table_form(window, directory, wrapper_format, extension, &two_paragraph_seed);
+}
+
+fn exercise_two_paragraph_table_form(
+    window: &Window, directory: &Path, format: rhwp_wrap::DocumentFormat, extension: &str, seed: &[u8],
+) {
+    use jueony_editor_native::business_form::BusinessFormTemplate;
+    use rhwp_wrap::{BodyParagraph, CellParagraph};
+    use std::io::{Cursor, Read, Write};
+    use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+
+    let source_bytes = |first: &str, three: bool| {
+        let mut archive = ZipArchive::new(Cursor::new(seed)).unwrap();
+        let mut output = ZipWriter::new(Cursor::new(Vec::new()));
+        let mut updated = false;
+        for index in 0..archive.len() {
+            let mut entry = archive.by_index(index).unwrap();
+            output.start_file(entry.name(), SimpleFileOptions::default().compression_method(entry.compression())).unwrap();
+            if entry.name() != "Contents/section0.xml" {
+                std::io::copy(&mut entry, &mut output).unwrap();
+                continue;
+            }
+            let mut xml = String::new();
+            entry.read_to_string(&mut xml).unwrap();
+            let marker = "검토 {{본문:안내}}";
+            assert_eq!(xml.matches(marker).count(), 1);
+            let start = xml.find(marker).unwrap();
+            xml.replace_range(start..start + marker.len(), first);
+            let paragraph_end = start + xml[start..].find("</hp:p>").unwrap() + "</hp:p>".len();
+            assert!(xml[paragraph_end..].starts_with("</hp:subList>"));
+            let next = |id, text| format!(r#"<hp:p id="{id}" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>{text}</hp:t></hp:run></hp:p>"#);
+            let mut paragraphs = next(949, marker);
+            if three { paragraphs.push_str(&next(950, "셋째 문단")); }
+            xml.insert_str(paragraph_end, &paragraphs);
+            output.write_all(xml.as_bytes()).unwrap();
+            updated = true;
+        }
+        assert!(updated);
+        let bytes = output.finish().unwrap().into_inner();
+        rhwp_wrap::open_document(&bytes).unwrap().encode(format).unwrap()
+    };
+    let first = "앞🙂 문단 보존";
+    let bytes = source_bytes(first, false);
+    let source = directory.join(format!("institution-cell-two-paragraphs.{extension}"));
+    let output = directory.join(format!("institution-cell-two-copy.{extension}"));
+    std::fs::write(&source, &bytes).unwrap();
+    for (bad_first, three, name) in [("{{본문:금지}}", false, "wrong-paragraph"), (first, true, "three-paragraphs")] {
+        let rejected = directory.join(format!("institution-cell-{name}.{extension}"));
+        let wrong_bytes = source_bytes(bad_first, three);
+        std::fs::write(&rejected, &wrong_bytes).unwrap();
+        assert!(BusinessFormTemplate::open(rejected.clone()).unwrap().discover_body_fields().is_err());
+        assert_eq!(std::fs::read(rejected).unwrap(), wrong_bytes);
+    }
+    let discovered = BusinessFormTemplate::open(source.clone()).unwrap().discover_body_fields().unwrap();
+    assert_eq!(discovered.value_lines(), "부서=\r\n안내=");
+    let active = window.state.active_document_tab();
+    let version = window.state.preview.borrow().document_version();
+    DOCUMENT_OPEN_REQUEST.set(Some(source.clone()));
+    set_macro_test_input(Some("부서=업무팀\r\n안내=다음 회의"));
+    drive_macro_steps(window, VecDeque::from([
+        ("기관 양식 항목 입력", IDOK.0 as usize), ("기관 양식 항목 확인", IDOK.0 as usize),
+    ]), Some((output.clone(), false)), true, || unsafe {
+        SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::FillBodyFormFields as usize)), None)
+    });
+    set_macro_test_input(None);
+    assert!(DOCUMENT_OPEN_REQUEST.take().is_none());
+    let (before, after) = MASTER_REVIEW.take().unwrap();
+    let label = format!("표 1행 2열 1문단 · {first}");
+    assert!(before.contains(&label) && after.contains(&label));
+    assert!(before.contains("표 1행 2열 2문단 · 검토 {{본문:안내}}"));
+    assert!(after.contains("표 1행 2열 2문단 · 검토 다음 회의"));
+
+    let original = rhwp_wrap::open_document(&bytes).unwrap();
+    let reopened = rhwp_wrap::open_document(&std::fs::read(&output).unwrap()).unwrap();
+    let anchor = BodyParagraph { section: 0, paragraph: 1 };
+    let table = reopened.tables_in_paragraph(anchor).unwrap()[0];
+    let cell = CellParagraph { table, row: 0, column: 1, paragraph: 0 };
+    let before_grid = original.flat_table_form().unwrap();
+    let after_grid = reopened.flat_table_form().unwrap();
+    assert!(before_grid.same_grid(&after_grid));
+    assert_eq!(reopened.cell_paragraph_text(cell), Ok(first));
+    assert_eq!(reopened.cell_paragraph_text(CellParagraph { paragraph: 1, ..cell }), Ok("검토 다음 회의"));
+    assert_eq!(reopened.cell_paragraph_text(CellParagraph { row: 1, ..cell }), Ok("확인란 보존"));
+    assert_eq!(reopened.cell_paragraph_text(CellParagraph { row: 1, column: 0, ..cell }), Ok("회신 업무팀"));
+    assert_eq!(std::fs::read(source).unwrap(), bytes);
+    assert_eq!(window.state.preview.borrow().file_path(), Some(output.as_path()));
+    window.state.close_active_tab(window.hwnd);
+    assert_eq!(window.state.active_document_tab(), active);
+    assert_eq!(window.state.preview.borrow().document_version(), version);
+    println!("{extension}: narrative marker in second paragraph, exact frame and ordinary siblings preserved");
 }
 
 fn exercise_merged_table_form(window: &Window, directory: &Path, format: DocumentFormat, extension: &str) {

@@ -229,6 +229,59 @@ impl WindowState {
         });
     }
 
+    pub(super) fn exchange_paragraph_outline_binding(&self, hwnd: HWND, export: bool) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let (version, paragraph, outline) = {
+            let preview = self.preview.borrow();
+            let Some((version, _)) = preview.page_with_version() else { return };
+            let Ok((paragraph, outline)) = preview.current_paragraph_outline() else {
+                drop(preview);
+                return self.set_notice(hwnd, "유효한 구역 개요 정의를 가진 일반 본문 문단을 확인하세요.");
+            };
+            (version, paragraph, outline)
+        };
+        if export && outline.level.is_none() {
+            return self.set_notice(hwnd, "내보낼 문단의 개요 수준을 먼저 지정하세요.");
+        }
+        let Some(scope) = self.capture_formatting_target(hwnd) else { return };
+        self.file_prompt.set(true);
+        let selected = if export {
+            crate::file_dialog::save_paragraph_outline_binding(hwnd)
+        } else {
+            crate::file_dialog::open_paragraph_outline_binding(hwnd)
+        };
+        self.file_prompt.set(false);
+        let path = match selected {
+            Ok(Some(path)) => path,
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, "문단 개요 연결 JSON 파일을 확인하세요."),
+        };
+        if !export {
+            self.run_formatting_edit(hwnd, scope, |preview| {
+                let notice = match preview.import_paragraph_outline_binding(version, paragraph, &path) {
+                    Ok(()) => "현재 문단에 개요 연결을 적용했습니다.",
+                    Err(jueony_editor_native::DocumentError::StaleVersion) => "개요 연결을 열었을 때의 대상이 변경되었습니다.",
+                    Err(_) => "JSON에 기록된 개요 정의와 현재 구역 개요 정의가 정확히 일치하는지 확인하세요.",
+                };
+                preview.show_notice(notice);
+            });
+            return;
+        }
+        if self.tsf_is_composing() || !self.formatting_target_matches(&self.preview.borrow(), &scope) {
+            return self.set_notice(hwnd, "개요 연결을 열었을 때의 대상이 변경되었습니다.");
+        }
+        let result = self.document_file_session().publish_paragraph_outline_binding(&path, version, paragraph);
+        let notice = match result {
+            Ok(()) => "현재 문단의 개요 연결을 JSON 파일로 저장했습니다.",
+            Err(jueony_editor_native::FileError::Document(jueony_editor_native::DocumentError::Unsupported)) =>
+                "현재 문단과 구역에 저장된 개요 연결을 확인하세요.",
+            Err(error) => super::file_error_message(error),
+        };
+        self.set_notice(hwnd, notice);
+    }
+
     pub(super) fn formatting_workspace(&self) -> Result<Option<(Option<WorkspaceId>, u64)>, Box<dyn std::error::Error>> {
         let profile = self.view_profile.borrow();
         let Some(profile) = profile.as_ref() else { return Ok(None) };

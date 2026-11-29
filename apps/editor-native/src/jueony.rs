@@ -575,6 +575,20 @@ impl Jueony {
         self.host.set_paragraph_outline(version, paragraph, level)
     }
 
+    #[cfg(windows)]
+    pub fn import_paragraph_outline_binding(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, source: &std::path::Path,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.import_paragraph_outline_binding(version, paragraph, source)
+    }
+
+    #[cfg(windows)]
+    pub fn export_paragraph_outline_binding(
+        &self, version: DocumentVersion, paragraph: Paragraph, path: &std::path::Path,
+    ) -> Result<(), FileError> {
+        self.host.export_paragraph_outline_binding(version, paragraph, path)
+    }
+
     /// Applies an existing numbering definition to one body paragraph.
     /// Reapplying its current numbering leaves the version unchanged.
     pub fn set_paragraph_numbering(

@@ -1087,6 +1087,14 @@ impl DocumentFileSession<'_> {
         })
     }
 
+    pub(super) fn publish_paragraph_outline_binding(
+        &self, path: &Path, version: jueony_editor_native::DocumentVersion, paragraph: jueony_editor_native::Paragraph,
+    ) -> std::result::Result<(), FileError> {
+        self.publish_new_copy(path, |target| {
+            self.preview.borrow().export_paragraph_outline_binding(version, paragraph, target)
+        })
+    }
+
     fn publish_new_copy(
         &self, path: &Path, publish: impl Fn(&Path) -> std::result::Result<(), FileError>,
     ) -> std::result::Result<(), FileError> {

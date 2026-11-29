@@ -3983,11 +3983,112 @@ mod tests {
             assert_eq!(std::fs::read(input_target).unwrap(), target_bytes);
             assert_custom_hwpx_paragraph_style_copy(&window, scratch.path());
             assert_portable_paragraph_pair_export(&window, scratch.path());
+            assert_paragraph_outline_binding_exchange(&window, scratch.path());
         });
     }
 
     const PORTABLE_PAIR_BORDER: [u8; 3] = [22, 85, 132];
     const PORTABLE_PAIR_BACKGROUND: [u8; 3] = [232, 241, 250];
+
+    fn assert_paragraph_outline_binding_exchange(window: &Window, scratch: &Path) {
+        use crate::file_dialog::modal_test::{FORM_SAVE_REQUEST, VIEW_BACKUP_REQUEST};
+
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let version = || state.preview.borrow().page_with_version().unwrap().0;
+        let choose = |command, path: &Path, cancel| {
+            VIEW_BACKUP_REQUEST.set(Some((path.to_owned(), cancel)));
+            send_command(hwnd, command);
+            assert!(VIEW_BACKUP_REQUEST.take().is_none());
+        };
+        let binding_path = |ext| scratch.join(format!("paragraph-outline-binding-{ext}.json"));
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let mut editor = jueony_editor_native::open();
+        let mut source_ids = Vec::new();
+        for ext in ["hwp", "hwpx"] {
+            let source = scratch.join(format!("portable-pair-source.{ext}"));
+            let bytes = std::fs::read(&source).unwrap();
+            let reference = editor.open_document(&bytes).unwrap();
+            let source_id = editor.paragraph_outline(reference, paragraph).unwrap().definition_id;
+            source_ids.push(source_id);
+            state.open_document_path(hwnd, source.clone());
+            let before = version();
+            let binding = binding_path(ext);
+            choose(MenuCommand::ExportParagraphOutlineBinding, &binding, true);
+            assert!(!binding.exists());
+            choose(MenuCommand::ExportParagraphOutlineBinding, &binding, false);
+            let exported = std::fs::read(&binding).unwrap_or_else(|error| {
+                panic!("{ext}: {error}, {:?}", state.preview.borrow().notice())
+            });
+            let packet: serde_json::Value = serde_json::from_slice(&exported).unwrap();
+            assert_eq!(packet["format"], "jueony-outline-binding");
+            assert_eq!(packet["version"], 1);
+            assert_eq!(packet["sourceDefinitionId"], source_id);
+            assert_eq!(packet["level"], 6);
+            assert_eq!(packet["definition"]["heads"].as_array().unwrap().len(), 7);
+            assert_eq!(packet["definition"]["level_start_numbers"], serde_json::json!([1, 1, 1, 1, 1, 1, 23]));
+            // Independently computed with the archived JS field order and JSON.stringify.
+            assert_eq!(packet["definitionSha256"], "d7ece72f3c2eeda8ba75b0a25da3cfb48128b33749ceb0aa29eb57c92b326659");
+            assert_eq!(editor.export_paragraph_outline_binding(reference, paragraph, &binding),
+                Err(jueony_editor_native::FileError::TargetExists));
+            assert_eq!(std::fs::read(&binding).unwrap(), exported);
+            assert_eq!(std::fs::read(source).unwrap(), bytes);
+            assert_eq!(version(), before);
+        }
+
+        for (source_slot, source_ext, format, ext) in [
+            (1, "hwpx", DocumentFormat::Hwp, "hwp"),
+            (0, "hwp", DocumentFormat::Hwpx, "hwpx"),
+        ] {
+            let target = scratch.join(format!("portable-pair-target.{ext}"));
+            let target_bytes = std::fs::read(&target).unwrap();
+            let reference = editor.open_document(&target_bytes).unwrap();
+            let original = editor.paragraph_outline(reference, paragraph).unwrap();
+            assert_ne!(source_ids[source_slot], original.definition_id);
+            state.open_document_path(hwnd, target.clone());
+            state.preview.borrow_mut().apply_paragraph_outline(paragraph, Some(1)).unwrap();
+            let before = version();
+            let encode = || state.preview.borrow().serialize_for_page_approval_test(format);
+            let unchanged = encode();
+            let input = binding_path(source_ext);
+            let input_bytes = std::fs::read(&input).unwrap();
+            let mut mismatch: serde_json::Value = serde_json::from_slice(&input_bytes).unwrap();
+            mismatch["definition"]["level_start_numbers"][6] = serde_json::json!(24);
+            let invalid = scratch.join(format!("paragraph-outline-tampered-{ext}.json"));
+            std::fs::write(&invalid, serde_json::to_vec(&mismatch).unwrap()).unwrap();
+            let command = MenuCommand::ImportParagraphOutlineBinding;
+            choose(command, &invalid, false);
+            assert_eq!(version(), before);
+            assert_eq!(encode(), unchanged);
+            mismatch["definitionSha256"] = serde_json::json!("3687ee22e23d7d400ccee61a0158d1d97f9216427cc80b5577abd09dafbe7323");
+            let mismatched = scratch.join(format!("paragraph-outline-different-{ext}.json"));
+            std::fs::write(&mismatched, serde_json::to_vec(&mismatch).unwrap()).unwrap();
+            choose(command, &mismatched, false);
+            choose(command, &input, true);
+            assert_eq!(version(), before);
+            assert_eq!(encode(), unchanged);
+
+            choose(command, &input, false);
+            let applied = version();
+            assert_eq!(applied.revision, before.revision + 1, "{ext}: {:?}", state.preview.borrow().notice());
+            choose(command, &input, false);
+            assert_eq!(version(), applied);
+            send_command(hwnd, MenuCommand::Undo);
+            assert_eq!(encode(), unchanged);
+            send_command(hwnd, MenuCommand::Redo);
+            let output = scratch.join(format!("paragraph-outline-restored.{ext}"));
+            FORM_SAVE_REQUEST.set(Some((output.clone(), false)));
+            send_command(hwnd, MenuCommand::SaveAs);
+            assert!(FORM_SAVE_REQUEST.take().is_none());
+            let reopened = editor.open_file(output).unwrap();
+            assert_eq!(editor.paragraph_outline(reopened, paragraph), Ok(original));
+            assert_eq!(editor.paragraph(reopened, paragraph), editor.paragraph(reference, paragraph));
+            assert_eq!(editor.paragraph_style(reopened, paragraph), editor.paragraph_style(reference, paragraph));
+            assert_eq!(editor.paragraph_numbering_definition_count(reopened), editor.paragraph_numbering_definition_count(reference));
+            assert_eq!(std::fs::read(target).unwrap(), target_bytes);
+            assert_eq!(std::fs::read(input).unwrap(), input_bytes);
+        }
+    }
 
     fn assert_portable_paragraph_pair_export(window: &Window, scratch: &Path) {
         use crate::file_dialog::modal_test::VIEW_BACKUP_REQUEST;

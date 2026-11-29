@@ -5364,6 +5364,13 @@ fn draft_text_box_crash_writer() {
         };
         let stored = store.read(&id).unwrap().unwrap();
         assert_eq!(stored.text_box_selection(), snapshot.text_box_selection());
+        let origin = stored.source_origin().expect("the published draft has a verified bound source");
+        let initial_origin = snapshot.source_origin().expect("the original bound source was verified");
+        if changes_workspace {
+            assert_ne!(origin, initial_origin, "a different source entry cannot inherit the earlier draft origin");
+        } else {
+            assert_eq!(origin, initial_origin);
+        }
         let metadata = stored.metadata().unwrap();
         assert_eq!(metadata.workspace_id, Some(workspaces.state().active_workspace().unwrap().get()));
         assert_eq!(metadata.display_name, format!("source.{ext}"));
@@ -5374,7 +5381,7 @@ fn draft_text_box_crash_writer() {
         }
         let entry = std::fs::read_dir(location_path).unwrap().map(|entry| entry.unwrap().path())
             .find(|path| path.extension().is_some_and(|extension| extension == "snapshot")).unwrap();
-        assert_eq!(&std::fs::read(entry).unwrap()[8..10], &3_u16.to_le_bytes());
+        assert_eq!(&std::fs::read(entry).unwrap()[8..10], &5_u16.to_le_bytes());
         std::fs::write(profile_root.join("ready"), std::process::id().to_le_bytes()).unwrap();
         loop { std::thread::park(); }
     });
@@ -5681,7 +5688,7 @@ fn assert_recovery_rejects_swapped_owner(
     let entry = std::fs::read_dir(directory).unwrap().map(|entry| entry.unwrap().path())
         .find(|path| path.extension().is_some_and(|extension| extension == "snapshot")).unwrap();
     let original = std::fs::read(&entry).unwrap();
-    assert_eq!(&original[8..10], &3_u16.to_le_bytes());
+    assert_eq!(&original[8..10], &5_u16.to_le_bytes());
     let payload_length = u64::from_le_bytes(original[52..60].try_into().unwrap()) as usize;
     let selection_offset = 60 + 32 + payload_length;
     let mut swapped = original.clone();

@@ -700,7 +700,7 @@ fn independent_section_selection_menu(command: MenuCommand) -> bool {
         | FillBodyFormFields | Print | PrintOrdered | PrintTwoUp | PrintFourUp | PrintPreview
         | Find | PreviousPage | NextPage | FitPage | FitWidth | ActualSize | SetZoomPercent
         | SaveStartupView | ExportStartupView | ImportStartupView | DocumentFocusView | AutoRecoverySettings | NewDocumentPaperDefaults
-        | NewDocumentFontDefaults | ExportNewDocumentDefaults | ImportNewDocumentDefaults
+        | NewDocumentFontDefaults | ExportNewDocumentDefaults | ImportNewDocumentDefaults | ManageCommonSnippets
         | Workspaces | WorkspaceChat | WorkspaceNavigationPane | WorkspaceChatPane
         | FindBodyBookmark | PreviousBodyBookmark | NextBodyBookmark | BackBodyBookmark | ForwardBodyBookmark
         | FindBodyMemo | PreviousBodyMemo | NextBodyMemo | PreviousFootnote | NextFootnote
@@ -1117,7 +1117,7 @@ impl WindowState {
         if object_view && !independent_section_selection_menu(command) {
             return true;
         }
-        if section_view && command != MenuCommand::Copy {
+        if section_view && !matches!(command, MenuCommand::Copy | MenuCommand::ManageCommonSnippets) {
             if !independent_section_selection_menu(command) {
                 return true;
             }
@@ -1275,6 +1275,7 @@ impl WindowState {
             MenuCommand::Copy => self.run_clipboard(hwnd, ClipboardCommand::Copy),
             MenuCommand::RegisterCommonSnippet => self.register_common_snippet(hwnd),
             MenuCommand::InsertCommonSnippet => self.insert_common_snippet(hwnd),
+            MenuCommand::ManageCommonSnippets => self.manage_common_snippets(hwnd),
             MenuCommand::ReplaceNestedWord => self.confirm_local_nested_word(hwnd),
             MenuCommand::ReplaceNestedTopCaption => self.confirm_local_nested_caption(hwnd, Some(jueony_editor_native::NestedVerticalCaption::Top)),
             MenuCommand::ReplaceNestedBottomCaption => self.confirm_local_nested_caption(hwnd, Some(jueony_editor_native::NestedVerticalCaption::Bottom)),
@@ -6858,6 +6859,39 @@ impl WindowState {
                     current_macro_workspace(&mut workspaces, workspace, revision)?;
                     MacroStore::open(&location.ensure()?)?.import_manual_recording(&source, workspace, &approved)?;
                     Ok(Some("이 업무에 본문·정렬 기록을 가져왔습니다."))
+                }
+                MacroLibraryAction::ReplayLegacyBody => {
+                    use jueony_editor_native::macro_store::legacy_body_exchange::LegacyBodyReplay;
+                    let Some(source) = file_dialog::legacy_body_exchange_path(hwnd).map_err(|error| error.to_string())?
+                        else { return Ok(None) };
+                    let can_replay = || self.active_document_allows_cell_edit() && !self.tsf_is_composing()
+                        && library_document == (self.active_document_tab(), self.preview.borrow().document_version());
+                    if !can_replay() {
+                        return Err("편집 가능한 대상 문서를 다시 선택하세요.".into());
+                    }
+                    let replay = LegacyBodyReplay::read(&source)?;
+                    let (proposal, paragraph, before, after, document) = {
+                        let preview = self.preview.borrow();
+                        let (proposal, paragraph, before, after) = preview.review_legacy_body_replay(&replay)?;
+                        let document = preview.file_path().map(|path| path.display().to_string())
+                            .unwrap_or_else(|| "저장하지 않은 문서".into());
+                        (proposal, paragraph, before, after, document)
+                    };
+                    if !crate::model_dialog::confirm_legacy_body_replay(
+                        hwnd, replay.origin(), (&workspace_name, &document), paragraph, before, &after,
+                    )? {
+                        return Ok(None);
+                    }
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    if !can_replay() {
+                        return Err("검토한 대상 문서가 변경되었습니다. 다시 실행하세요.".into());
+                    }
+                    let _source = replay.hold_source(&source)?;
+                    self.preview.borrow_mut().apply_legacy_body_replay(proposal.approve())
+                        .map_err(|_| "검토한 문단이 변경되었거나 편집할 수 없습니다.")?;
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                    Ok(Some("현재 문서에서 레거시 본문 기록을 재생했습니다."))
                 }
                 MacroLibraryAction::ExportFinalTwoLine(index) => {
                     let (name, recipe) = recordings.get(index).ok_or("내보낼 두 줄 기록을 다시 선택하세요.")?;

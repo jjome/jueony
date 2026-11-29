@@ -242,6 +242,10 @@ pub(crate) fn manual_macro_exchange_path(owner: HWND, exporting: bool) -> Result
     macro_exchange_path(owner, exporting, w!("본문·정렬 기록 (*.json)"), w!("본문·정렬 기록 내보내기"), "본문·정렬 기록 가져오기")
 }
 
+pub(crate) fn legacy_body_exchange_path(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    macro_exchange_path(owner, false, w!("레거시 v1 본문 기록 (*.json)"), w!(""), "레거시 본문 기록 열기")
+}
+
 fn macro_exchange_path(owner: HWND, exporting: bool, filter: PCWSTR, save_title: PCWSTR, open_title: &str) -> Result<Option<PathBuf>, FileDialogError> {
     let _apartment = DialogApartment::enter()?;
     let filters = [COMDLG_FILTERSPEC { pszName: filter, pszSpec: w!("*.json") }];

@@ -473,6 +473,19 @@ pub(crate) fn confirm_body_selection_macro(
     confirm_text_change(owner, "본문 선택 치환 확인", before, after, &MACRO_EDIT_CONTROLS)
 }
 
+pub(crate) fn confirm_legacy_body_replay(
+    owner: HWND, origin: (&str, &str, &str), destination: (&str, &str),
+    paragraph: jueony_editor_native::Paragraph, before: &str, after: &str,
+) -> Result<bool, ModelDialogError> {
+    let (legacy_workspace, record, id) = origin;
+    let (workspace, document) = destination;
+    let before = format!("원래 업무 ID: {}\r\n기록: {} ({})\r\n\r\n{before}",
+        display_single_line(legacy_workspace), display_single_line(record), display_single_line(id));
+    let after = format!("현재 업무: {}\r\n대상 문서: {}\r\n구역 {} · 문단 {}\r\n\r\n{after}",
+        display_single_line(workspace), display_single_line(document), paragraph.section + 1, paragraph.index + 1);
+    confirm_text_change(owner, "레거시 본문 재생 확인", &before, &after, &MACRO_EDIT_CONTROLS)
+}
+
 pub(crate) fn confirm_background_macro(
     owner: HWND, review: jueony_editor_native::macro_replay::SectionBackgroundChange,
 ) -> Result<bool, ModelDialogError> {

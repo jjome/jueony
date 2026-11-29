@@ -109,12 +109,31 @@ impl ViewPreferencesStore {
     pub fn register_common_snippet(
         &self, expected: &CommonSnippetSetting, snippet: CommonSnippet,
     ) -> Result<(), ViewPreferencesError> {
+        let mut snippets = expected.snippets.clone();
+        snippets.push(snippet);
+        self.publish_common_snippets(expected, snippets)
+    }
+
+    pub fn revise_common_snippet(
+        &self, expected: &CommonSnippetSetting, original_name: &str, replacement: Option<CommonSnippet>,
+    ) -> Result<(), ViewPreferencesError> {
+        let mut snippets = expected.snippets.clone();
+        let index = snippets.iter().position(|item| item.name() == original_name).ok_or(ViewPreferencesError::Conflict)?;
+        match replacement {
+            Some(snippet) => snippets[index] = snippet,
+            None => { snippets.remove(index); }
+        }
+        self.publish_common_snippets(expected, snippets)
+    }
+
+    fn publish_common_snippets(
+        &self, expected: &CommonSnippetSetting, snippets: Vec<CommonSnippet>,
+    ) -> Result<(), ViewPreferencesError> {
         if self.document || expected.profile != self.directory { return Err(ViewPreferencesError::Conflict); }
         let _directory = checked_directory(&self.directory)?;
         let _writer = lock_writers(&self.directory.join(LOCK))?;
         if !self.common_snippets_are_current(expected)? { return Err(ViewPreferencesError::Conflict); }
-        let mut snippets = expected.snippets.clone();
-        snippets.push(snippet);
+        if snippets == expected.snippets { return Ok(()); }
         validate_collection(&snippets)?;
         let bytes = serde_json::to_vec(&Record { schema: 1, snippets }).map_err(|_| ViewPreferencesError::CorruptSnapshot)?;
         if bytes.len() as u64 > MAX_BYTES { return Err(ViewPreferencesError::TooLarge); }

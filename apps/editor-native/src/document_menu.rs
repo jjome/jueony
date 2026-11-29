@@ -332,6 +332,7 @@ pub(crate) enum MenuCommand {
     NewDocumentFontDefaults = 1881,
     RegisterCommonSnippet = 1883,
     InsertCommonSnippet = 1884,
+    ManageCommonSnippets = 1885,
     CaptureBodyFormat = 1741,
     ApplyBodyFormat = 1742,
 }
@@ -427,6 +428,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::Paste, w!("붙여넣기\tCtrl+V")),
         (MenuCommand::RegisterCommonSnippet, w!("선택 본문을 상용구로 등록…")),
         (MenuCommand::InsertCommonSnippet, w!("상용구 넣기…")),
+        (MenuCommand::ManageCommonSnippets, w!("상용구 편집·삭제…")),
         (MenuCommand::Bold, w!("굵게\tCtrl+B")),
         (MenuCommand::Italic, w!("기울임\tCtrl+I")),
         (MenuCommand::Underline, w!("밑줄\tCtrl+U")),

@@ -49,6 +49,7 @@ const RUN_CENTER: u16 = 636;
 const ALIGNMENT_TARGET: u16 = 655;
 const EXPORT_MANUAL: u16 = 656;
 const IMPORT_MANUAL: u16 = 657;
+const REPLAY_LEGACY_BODY: u16 = 684;
 const REQUEST_MANUAL_MODEL: u16 = 658;
 const REQUEST_MANUAL_MODEL_COLUMNS_REMAP: u16 = crate::document_menu::MenuCommand::ModelSectionColumns as u16;
 const RECORD_BODY_LINE: u16 = 659;
@@ -119,6 +120,7 @@ pub(crate) enum MacroLibraryAction {
     ImportFinalTwoLine,
     ExportManual(usize),
     ImportManual,
+    ReplayLegacyBody,
     RequestManualModel(usize),
     RequestManualModelColumnsRemap(usize),
     RequestManualModelSave(usize),
@@ -303,6 +305,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         (RECORD_FINAL_TWO_LINE, 0) => close_with(window, state, MacroLibraryAction::RecordFinalTwoLine),
         (NEW, 0) => close_with(window, state, MacroLibraryAction::NewDefinition),
         (IMPORT_MANUAL, 0) => close_with(window, state, MacroLibraryAction::ImportManual),
+        (REPLAY_LEGACY_BODY, 0) => close_with(window, state, MacroLibraryAction::ReplayLegacyBody),
         (IMPORT_FINAL_TWO_LINE, 0) => close_with(window, state, MacroLibraryAction::ImportFinalTwoLine),
         (IMPORT_DEFINITION, 0) => close_with(window, state, MacroLibraryAction::ImportDefinition),
         (RECORD_TABLE_CELL_BREAK | RECORD_TABLE_NO_BREAK | COPY_FORM_FROM_FILE | COPY_FORM_STORY | REGISTERED_FORM | CELL_VERTICAL_ALIGNMENT_RECORDING, 0) =>
@@ -622,6 +625,7 @@ fn native_template() -> Vec<u32> {
         (RUN_SIMPLE_ROW, BUTTON, [278, 509, 92, 18], TAB, "빈 행 기록 실행"),
         (EXPORT_MANUAL, BUTTON, [12, 532, 124, 18], TAB, "본문·정렬 기록 내보내기"),
         (IMPORT_MANUAL, BUTTON, [145, 532, 124, 18], TAB, "본문·정렬 기록 가져오기"),
+        (REPLAY_LEGACY_BODY, BUTTON, [278, 532, 92, 18], TAB, "레거시 본문 재생"),
         (REQUEST_MANUAL_MODEL_SAVE, BUTTON, [278, 555, 92, 18], TAB, "AI 재생과 기록 저장"),
         (REQUEST_MANUAL_MODEL, BUTTON, [12, 555, 124, 18], TAB, "업무 기록 AI 요청"),
         (RECORD_BODY_LINE, BUTTON, [145, 555, 124, 18], TAB, "본문 한 줄 입력 기록"),

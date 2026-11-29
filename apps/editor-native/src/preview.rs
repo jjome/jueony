@@ -4888,9 +4888,30 @@ impl Preview {
         {
             return Err(ReplayError::ChangedText);
         }
+        self.commit_body_recording(approved, None)
+    }
+
+    pub(crate) fn review_legacy_body_replay<'a>(
+        &self, replay: &'a jueony_editor_native::macro_store::legacy_body_exchange::LegacyBodyReplay,
+    ) -> Result<(jueony_editor_native::macro_replay::BodySelectionProposal, Paragraph, &'a str, String),
+        jueony_editor_native::macro_store::legacy_body_exchange::LegacyBodyReplayError> {
+        replay.review(&self.editor, self.version)
+    }
+
+    pub(crate) fn apply_legacy_body_replay(
+        &mut self, approved: jueony_editor_native::macro_replay::ApprovedBodySelection,
+    ) -> Result<(), ReplayError> {
+        let range = approved.range();
+        let caret = TextPosition { paragraph: range.paragraph, byte: range.bytes.start };
+        self.commit_body_recording(approved, Some(caret)).map(|_| ())
+    }
+
+    fn commit_body_recording(
+        &mut self, approved: jueony_editor_native::macro_replay::ApprovedBodySelection, caret: Option<TextPosition>,
+    ) -> Result<DocumentMacro, ReplayError> {
         let mut recording = DocumentMacro::default();
         let version = recording.record_approved_body(&mut self.editor, self.version, approved)?;
-        let caret = self.adjusted_caret(version);
+        let caret = caret.unwrap_or_else(|| self.adjusted_caret(version));
         self.cancel_pending_input();
         self.apply_edit(Ok(EditReceipt { version, caret }));
         Ok(recording)

@@ -69,6 +69,11 @@ impl std::error::Error for DraftRecoveryError {}
 
 pub struct DraftSnapshot(RecoverySnapshot, RecoveryReadEvidence, Option<(u32, DraftTextBoxSelection)>);
 
+/// Opaque file identity and content generation verified against the saved source at capture.
+/// It records evidence for this draft and does not authorize a write to the source.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DraftSourceOrigin(pub(crate) [u8; 32]);
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DraftRecoveryMetadata {
     pub workspace_id: Option<u64>,
@@ -182,7 +187,7 @@ impl DraftRecovery {
         self.store.discard_approved(approval.0).map_err(DraftRecoveryError)
     }
 
-    /// Publishes only optional selection evidence. The exact v3 head must already exist.
+    /// Publishes only optional selection evidence. The exact primary draft must already exist.
     pub fn publish_prepared_selection<G>(
         &self, id: &DraftId, snapshot: &DraftSnapshot, activation: impl FnOnce() -> Option<G>,
     ) -> bool {
@@ -222,8 +227,16 @@ impl DraftSnapshot {
         format: DocumentFormat,
     ) -> Result<Self, DocumentError> {
         let bytes = editor.encode_document(version, format)?;
-        Ok(Self(RecoverySnapshot { version, format, bytes, text_box: None, metadata: None }, RecoveryReadEvidence::default(), None))
+        // Keep the draft publishable even if its saved source cannot be verified.
+        #[cfg(windows)]
+        let origin = editor.verified_streaming_view_source(version).ok().map(|source| DraftSourceOrigin(source.generation.0));
+        #[cfg(not(windows))]
+        let origin = None;
+        Ok(Self(RecoverySnapshot { version, format, bytes, text_box: None, metadata: None, origin }, RecoveryReadEvidence::default(), None))
     }
+
+    /// Legacy, unbound and unverifiable captures can still be restored without this evidence.
+    pub fn source_origin(&self) -> Option<DraftSourceOrigin> { self.0.origin }
 
     pub fn with_text_box_selection(mut self, selection: Option<DraftTextBoxSelection>) -> Self {
         self.0.text_box = selection;

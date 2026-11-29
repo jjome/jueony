@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use jueony_editor_native::{DocumentFormat, DraftId, DraftRecovery, FileError, Paragraph, ReplaceText, TextRange, open};
+use jueony_editor_native::{DocumentFormat, DraftId, DraftRecovery, DraftSnapshot, FileError, Paragraph, ReplaceText, TextRange, open};
 use windows::{
     Win32::UI::WindowsAndMessaging::{
         EnumThreadWindows, GW_OWNER, GetClassNameW, GetDlgItem, GetWindow, GetWindowTextW,
@@ -790,6 +790,10 @@ fn n018_forced_exit_replaced_source_starts_with_fresh_history_in_both_formats() 
             }).expect("writer did not publish its crash checkpoint");
             let store = DraftRecovery::open(&location.existing().unwrap().unwrap()).unwrap();
             let draft = verify_published_snapshot(&store, format);
+            let mut previously_bound = open();
+            let version = previously_bound.open_file(source.clone()).unwrap();
+            let original_origin = DraftSnapshot::capture(&previously_bound, version, format).unwrap().source_origin().unwrap();
+            assert_eq!(store.read(&draft).unwrap().unwrap().source_origin(), Some(original_origin));
 
             writer.0.kill().unwrap();
             assert!(!writer.wait_for_exit(Duration::from_secs(5)).unwrap().success());
@@ -799,6 +803,12 @@ fn n018_forced_exit_replaced_source_starts_with_fresh_history_in_both_formats() 
             let parked = root.join("old-source");
             fs::rename(&source, &parked).unwrap();
             fs::copy(&parked, &source).unwrap();
+            let stale = DraftSnapshot::capture(&previously_bound, version, format).unwrap();
+            assert!(stale.source_origin().is_none());
+            let mut replacement = open();
+            let replacement_version = replacement.open_file(source.clone()).unwrap();
+            let replacement_origin = DraftSnapshot::capture(&replacement, replacement_version, format).unwrap().source_origin().unwrap();
+            assert_ne!(replacement_origin, original_origin, "identical bytes at a new file ID must have a different origin");
 
             let mut reader = TestChild::start(&root, format, "reopen-replacement", desktop);
             let result = reader.wait_for_exit(WAIT_LIMIT).expect("replacement reopen blocked");
@@ -806,6 +816,7 @@ fn n018_forced_exit_replaced_source_starts_with_fresh_history_in_both_formats() 
             assert_eq!(fs::read(&source).unwrap(), original);
             assert_eq!(fs::read(&parked).unwrap(), original);
             assert_eq!(verify_published_snapshot(&store, format), draft);
+            assert_eq!(store.read(&draft).unwrap().unwrap().source_origin(), Some(original_origin));
         }
     });
 }
@@ -908,6 +919,7 @@ fn run_cases(desktop: &str, formats: &[DocumentFormat], unverified: bool) {
         }).expect("editor did not publish the draft using the real Windows timer");
         let store = DraftRecovery::open(&location.existing().unwrap().unwrap()).unwrap();
         let draft = verify_published_snapshot(&store, format);
+        let recorded_origin = store.read(&draft).unwrap().unwrap().source_origin().unwrap();
         let recovery_dir = location.existing().unwrap().unwrap();
         let checkpoint_files = || {
             let mut files: Vec<_> = fs::read_dir(&recovery_dir).unwrap().map(|entry| entry.unwrap().path())
@@ -999,6 +1011,7 @@ fn run_cases(desktop: &str, formats: &[DocumentFormat], unverified: bool) {
         workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: owner_workspace }).unwrap();
 
         assert_eq!(verify_published_snapshot(&store, format), draft);
+        assert_eq!(store.read(&draft).unwrap().unwrap().source_origin(), Some(recorded_origin));
         assert_eq!(fs::read(&source).unwrap(), external_bytes, "the interrupted editor changed its source");
 
         let saved_copy = restored_path(&root, format);
@@ -1400,10 +1413,11 @@ fn run_writer(root: &Path, format: DocumentFormat) {
             if let Some(directory) = location.existing().unwrap() {
                 let store = DraftRecovery::open(&directory).unwrap();
                 if !store.drafts().unwrap().is_empty() {
-                    verify_published_snapshot(&store, format);
+                    let draft = verify_published_snapshot(&store, format);
+                    assert!(store.read(&draft).unwrap().unwrap().source_origin().is_some());
                     let entry = fs::read_dir(&directory).unwrap().map(|entry| entry.unwrap().path())
                         .find(|path| path.extension().is_some_and(|extension| extension == "snapshot")).unwrap();
-                    assert_eq!(&fs::read(entry).unwrap()[8..10], &3_u16.to_le_bytes());
+                    assert_eq!(&fs::read(entry).unwrap()[8..10], &5_u16.to_le_bytes());
                     assert!(recovery_ticks >= 4, "recovery did not wait through the quiet period");
                     let source = source_path(root, format);
                     // Allow reads and writes while denying replacement of the bound file.

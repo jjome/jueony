@@ -17,6 +17,8 @@ use crate::workspaces::{CheckedDirectory, LinkedFileIdentity, LinkedFolderError,
 pub mod final_two_line;
 #[path = "manual_macro_exchange.rs"]
 pub mod manual_exchange;
+#[path = "legacy_body_exchange.rs"]
+pub mod legacy_body_exchange;
 #[path = "macro_store_diagnostic.rs"]
 mod diagnostic;
 

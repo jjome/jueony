@@ -3688,6 +3688,90 @@ fn native_manual_json_exchange_replays_in_both_formats() {
                 }
                 assert_eq!(fs::read(&doc).unwrap(), original);
             }
+
+            let anchor = "가🧩나";
+            let unrelated = "다른 문단";
+            let mut editor = jueony_editor_native::open();
+            let blank = editor.create_document().unwrap();
+            let first = editor.replace_text(ReplaceText {
+                version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: unrelated,
+            }).unwrap();
+            let split = editor.split_paragraph(first, TextPosition { paragraph, byte: unrelated.len() }).unwrap();
+            let target = split.caret.paragraph;
+            let version = editor.replace_text(ReplaceText {
+                version: split.version, range: TextRange { paragraph: target, bytes: 0..0 }, replacement: anchor,
+            }).unwrap();
+            let source = scratch.path().join(format!("legacy-source.{ext}"));
+            editor.save_new_file(version, source.clone()).unwrap();
+            let source_bytes = fs::read(&source).unwrap();
+            window.state.open_document_path(window.hwnd, source.clone());
+            window.state.preview.borrow_mut().return_from_story(TextPosition { paragraph, byte: 0 });
+            let initial = window.state.preview.borrow().document_version();
+            let record_path = scratch.path().join(format!("legacy-{ext}.json"));
+            let legacy_record = |operation| serde_json::json!({
+                "id": "legacy-record-001", "workspaceId": "legacy-office-001", "name": "레거시 합성",
+                "createdAt": 42, "template": { "version": 1, "operations": [operation], "anchors": {"s0p0": anchor} },
+            });
+            let drive_legacy = |approval| {
+                VIEW_BACKUP_REQUEST.set(Some((record_path.clone(), false)));
+                let mut steps = VecDeque::from([("저장된 반복 치환", 684)]);
+                if let Some(approve) = approval {
+                    steps.push_back(("레거시 본문 재생 확인", if approve { IDOK.0 } else { IDCANCEL.0 } as usize));
+                }
+                run_macro_steps(&window, steps, None, true);
+                assert!(VIEW_BACKUP_REQUEST.take().is_none());
+            };
+            let replace = serde_json::to_vec(&legacy_record(serde_json::json!({
+                "kind": "replace_body_text", "target": "s0p0", "start": 1, "count": 1, "text": "🚀",
+            }))).unwrap();
+            if format == DocumentFormat::Hwp {
+                let mut duplicate_anchor = String::from_utf8(replace.clone()).unwrap();
+                duplicate_anchor = duplicate_anchor.replace("\"s0p0\":", &format!("\"s0p0\":\"{anchor}\",\"s0p0\":"));
+                fs::write(&record_path, duplicate_anchor).unwrap();
+                drive_legacy(None);
+                assert_eq!(window.state.preview.borrow().document_version(), initial);
+                assert!(window.state.preview.borrow().notice().unwrap().contains("v1"));
+            }
+            fs::write(&record_path, &replace).unwrap();
+            drive_legacy(Some(false));
+            assert_eq!(window.state.preview.borrow().document_version(), initial);
+            let mut stale = replace.clone();
+            stale.push(b' ');
+            REPLACE_EXCHANGE.set(Some((record_path.clone(), stale.clone())));
+            drive_legacy(Some(true));
+            assert_eq!(window.state.preview.borrow().document_version(), initial);
+            assert_eq!(fs::read(&record_path).unwrap(), stale);
+
+            let delete = serde_json::to_vec(&legacy_record(serde_json::json!({
+                "kind": "delete_body_text", "target": "s0p0", "start": 1, "count": 1,
+            }))).unwrap();
+            for (json, expected) in [(&replace, "가🚀나"), (&delete, "가나")] {
+                fs::write(&record_path, json).unwrap();
+                let before = window.state.preview.borrow().document_version();
+                drive_legacy(Some(true));
+                let mut preview = window.state.preview.borrow_mut();
+                assert_eq!(preview.document_version().revision, before.revision + 1);
+                assert_eq!(preview.paragraph_snapshot().unwrap().text, expected);
+                preview.restore_history(false);
+                assert_eq!(preview.paragraph_snapshot().unwrap().text, anchor);
+                preview.return_from_story(TextPosition { paragraph, byte: 0 });
+                assert_eq!(preview.paragraph_snapshot().unwrap().text, unrelated);
+                assert_eq!(fs::read(&record_path).unwrap(), json.as_slice());
+            }
+            assert_eq!(fs::read(&source).unwrap(), source_bytes);
+            assert!(local.load_recording(workspace, "레거시 합성").unwrap().is_none());
+
+            let doubled = editor.replace_text(ReplaceText {
+                version, range: TextRange { paragraph, bytes: 0..unrelated.len() }, replacement: anchor,
+            }).unwrap();
+            let duplicate = scratch.path().join(format!("legacy-duplicate.{ext}"));
+            editor.save_new_file(doubled, duplicate.clone()).unwrap();
+            window.state.open_document_path(window.hwnd, duplicate);
+            let before = window.state.preview.borrow().document_version();
+            drive_legacy(None);
+            let preview = window.state.preview.borrow();
+            assert_eq!(preview.document_version(), before);
+            assert!(preview.notice().unwrap().contains("여러 개"));
         }
     });
 }

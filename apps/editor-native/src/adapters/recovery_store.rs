@@ -10,7 +10,7 @@ use tempfile::{Builder, NamedTempFile};
 
 use crate::contracts::DocumentFormat;
 use crate::model::{DocumentId, DocumentVersion};
-use crate::recovery::{DraftRecoveryMetadata, DraftTextBoxSelection};
+use crate::recovery::{DraftRecoveryMetadata, DraftSourceOrigin, DraftTextBoxSelection};
 
 const ENTRY_PREFIX: &str = "draft-";
 const ENTRY_SUFFIX: &str = ".snapshot";
@@ -22,6 +22,8 @@ const LEGACY_SCHEMA: u16 = 1;
 const TEXT_BOX_SCHEMA: u16 = 2;
 const INTEGRITY_SCHEMA: u16 = 3;
 const CAPTURED_PAGE_SCHEMA: u16 = 4;
+const ORIGIN_SCHEMA: u16 = 5;
+const ORIGIN_LENGTH: usize = 32;
 const CAPTURED_PAGE_LENGTH: usize = 4;
 const HAS_TEXT_BOX: u8 = 1;
 const HAS_METADATA: u8 = 2;
@@ -65,6 +67,7 @@ pub(crate) struct RecoverySnapshot {
     pub(crate) bytes: Vec<u8>,
     pub(crate) text_box: Option<DraftTextBoxSelection>,
     pub(crate) metadata: Option<DraftRecoveryMetadata>,
+    pub(crate) origin: Option<DraftSourceOrigin>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -308,18 +311,18 @@ impl RecoveryStore {
         let Some(mut file) = open_entry(&path)? else { return Ok(None) };
         let mut bytes = Vec::new();
         let record = read_verified(&mut file, &path, id, &mut bytes)?;
-        let captured_text_box = if record.schema == INTEGRITY_SCHEMA && record.text_box.is_none() {
+        let captured_text_box = if matches!(record.schema, INTEGRITY_SCHEMA | ORIGIN_SCHEMA) && record.text_box.is_none() {
             self.read_companion(id, &record, &bytes)
         } else {
             record.captured_page.zip(record.text_box)
         };
         let evidence = RecoveryReadEvidence {
-            integrity_envelope: matches!(record.schema, INTEGRITY_SCHEMA | CAPTURED_PAGE_SCHEMA),
+            integrity_envelope: matches!(record.schema, INTEGRITY_SCHEMA | CAPTURED_PAGE_SCHEMA | ORIGIN_SCHEMA),
             captured_text_box,
         };
         let text_box = record.text_box.filter(|_| record.captured_page.is_none());
         Ok(Some((RecoverySnapshot { version: record.version, format: record.format,
-            bytes, text_box, metadata: record.metadata }, evidence)))
+            bytes, text_box, metadata: record.metadata, origin: record.origin }, evidence)))
     }
 
     fn read_companion(
@@ -358,8 +361,9 @@ impl RecoveryStore {
         }
         let metadata_bytes = encode_metadata(metadata).ok_or_else(invalid)?;
         let mut expected = Sha256::new();
-        expected.update(record_header(id, candidate, INTEGRITY_SCHEMA, HAS_METADATA));
+        expected.update(record_header(id, candidate, primary_schema(candidate), HAS_METADATA));
         expected.update(&candidate.bytes);
+        expected.update(origin_bytes(candidate));
         expected.update(metadata_bytes);
         let expected = expected.finalize();
 
@@ -521,6 +525,15 @@ struct VerifiedRecord {
     text_box: Option<DraftTextBoxSelection>,
     captured_page: Option<u32>,
     metadata: Option<DraftRecoveryMetadata>,
+    origin: Option<DraftSourceOrigin>,
+}
+
+fn primary_schema(snapshot: &RecoverySnapshot) -> u16 {
+    if snapshot.origin.is_some() { ORIGIN_SCHEMA } else { INTEGRITY_SCHEMA }
+}
+
+fn origin_bytes(snapshot: &RecoverySnapshot) -> &[u8] {
+    snapshot.origin.as_ref().map_or(&[][..], |origin| origin.0.as_slice())
 }
 
 fn record_header(id: &RecoveryId, snapshot: &RecoverySnapshot, schema: u16, flags: u8) -> [u8; HEADER_LENGTH] {
@@ -573,7 +586,7 @@ pub(crate) fn encode_captured_page_candidate(
 
 fn matches_legacy_record(id: &RecoveryId, snapshot: &RecoverySnapshot, previous: &VerifiedRecord) -> bool {
     if !matches!(previous.schema, LEGACY_SCHEMA | TEXT_BOX_SCHEMA)
-        || snapshot.metadata.is_some() || snapshot.text_box != previous.text_box
+        || snapshot.metadata.is_some() || snapshot.origin.is_some() || snapshot.text_box != previous.text_box
     {
         return false;
     }
@@ -639,19 +652,22 @@ fn verify_stage(
     let metadata = snapshot.metadata.as_ref().map(|value| encode_metadata(value)
         .ok_or_else(|| failure(RecoveryErrorKind::InvalidSnapshot, &path))).transpose()?;
     let flags = u8::from(text_box.is_some()) * HAS_TEXT_BOX | u8::from(metadata.is_some()) * HAS_METADATA;
-    let header = record_header(id, snapshot, INTEGRITY_SCHEMA, flags);
+    let header = record_header(id, snapshot, primary_schema(snapshot), flags);
     let text_box = text_box.as_ref().map_or(&[][..], |bytes| bytes.as_slice());
     let metadata = metadata.as_deref().unwrap_or_default();
     let mut hash = Sha256::new();
     hash.update(header);
     hash.update(&snapshot.bytes);
     hash.update(text_box);
+    let origin = origin_bytes(snapshot);
+    hash.update(origin);
     hash.update(metadata);
     let digest: [u8; DIGEST_LENGTH] = hash.finalize().into();
 
     let file = stage.as_file_mut();
     file.write_all(&header).and_then(|()| file.write_all(&digest))
         .and_then(|()| file.write_all(&snapshot.bytes)).and_then(|()| file.write_all(text_box))
+        .and_then(|()| file.write_all(origin))
         .and_then(|()| file.write_all(metadata))
         .and_then(|()| file.sync_all())
         .and_then(|()| file.rewind()).map_err(|error| file_failure(&path, error))?;
@@ -677,7 +693,7 @@ fn read_verified(
         return Err(corrupt());
     }
     let schema = u16::from_le_bytes([header[8], header[9]]);
-    if !matches!(schema, LEGACY_SCHEMA | TEXT_BOX_SCHEMA | INTEGRITY_SCHEMA | CAPTURED_PAGE_SCHEMA) {
+    if !matches!(schema, LEGACY_SCHEMA | TEXT_BOX_SCHEMA | INTEGRITY_SCHEMA | CAPTURED_PAGE_SCHEMA | ORIGIN_SCHEMA) {
         return Err(failure(RecoveryErrorKind::UnsupportedSchema, path));
     }
     let flags = header[11];
@@ -706,7 +722,8 @@ fn read_verified(
         return Err(corrupt());
     }
     let page_length = if has_captured_page { CAPTURED_PAGE_LENGTH } else { 0 };
-    let metadata_length = file_size.checked_sub((HEADER_LENGTH + DIGEST_LENGTH + page_length) as u64 + length + text_box_length)
+    let origin_length = if schema == ORIGIN_SCHEMA { ORIGIN_LENGTH } else { 0 };
+    let metadata_length = file_size.checked_sub((HEADER_LENGTH + DIGEST_LENGTH + page_length + origin_length) as u64 + length + text_box_length)
         .ok_or_else(corrupt)?;
     if (has_metadata && !(METADATA_HEADER_LENGTH as u64 + 1..=(METADATA_HEADER_LENGTH + MAX_DISPLAY_NAME) as u64).contains(&metadata_length))
         || (!has_metadata && metadata_length != 0)
@@ -749,12 +766,20 @@ fn read_verified(
     } else {
         None
     };
+    let origin = if schema == ORIGIN_SCHEMA {
+        let mut bytes = [0; ORIGIN_LENGTH];
+        file.read_exact(&mut bytes).map_err(|error| read_failure(path, error))?;
+        hash.update(bytes);
+        Some(DraftSourceOrigin(bytes))
+    } else {
+        None
+    };
     let metadata = has_metadata.then(|| read_metadata(file, path, metadata_length, &mut hash)).transpose()?;
     let digest: [u8; DIGEST_LENGTH] = hash.finalize().into();
     if stored_digest != digest || file.read(&mut buffer[..1]).map_err(|error| file_failure(path, error))? != 0 {
         return Err(corrupt());
     }
-    Ok(VerifiedRecord { schema, version, format, digest, text_box, captured_page, metadata })
+    Ok(VerifiedRecord { schema, version, format, digest, text_box, captured_page, metadata, origin })
 }
 
 fn has_signature(format: DocumentFormat, bytes: &[u8]) -> bool {
@@ -801,7 +826,7 @@ mod tests {
         };
         bytes.extend_from_slice(value.as_bytes());
         RecoverySnapshot { version: DocumentVersion { document: DocumentId(document), revision }, format,
-            bytes, text_box: None, metadata: None }
+            bytes, text_box: None, metadata: None, origin: None }
     }
 
     #[test]
@@ -841,6 +866,11 @@ mod tests {
             assert_eq!(source.version, DocumentVersion { document: DocumentId(17), revision: 3 });
             assert_eq!(source.format, format);
             assert!(source.text_box.is_none());
+            assert!(source.origin.is_none());
+            let origin = DraftSourceOrigin([tag; ORIGIN_LENGTH]);
+            let proposed = RecoverySnapshot { origin: Some(origin), ..source.clone() };
+            assert_eq!(store.publish(&legacy_id, &proposed).unwrap_err().kind(), RecoveryErrorKind::VersionConflict);
+            assert_eq!(store.read(&legacy_id).unwrap(), Some(source.clone()));
             let newer = RecoverySnapshot {
                 version: DocumentVersion { document: DocumentId(17), revision: 4 },
                 format, bytes: payload,
@@ -848,6 +878,7 @@ mod tests {
                     crate::BodyObjectAddress { anchor: at.paragraph, control: 0 }, "별도 선택", (0, 3),
                 ).unwrap()),
                 metadata: None,
+                origin: None,
             };
             store.publish(&legacy_id, &source).unwrap();
             let schema_two_id = RecoveryId::parse("LegacyDraftA000000000002").unwrap();
@@ -867,7 +898,23 @@ mod tests {
             advanced.version.revision += 1;
             store.publish(&schema_two_id, &advanced).unwrap();
             assert_eq!(&fs::read(&schema_two_path).unwrap()[8..10], &3_u16.to_le_bytes());
-            assert_eq!(store.read(&schema_two_id).unwrap(), Some(advanced));
+            assert_eq!(store.read(&schema_two_id).unwrap(), Some(advanced.clone()));
+            let known = RecoverySnapshot { origin: Some(origin), ..advanced };
+            let known_id = store.create(&known).unwrap();
+            let cold_store = RecoveryStore::open(&directory).unwrap();
+            let (decoded, evidence) = cold_store.read_with_integrity(&known_id).unwrap().unwrap();
+            assert_eq!(decoded, known);
+            assert!(evidence.integrity_envelope);
+            let known_path = store.entry_path(&known_id);
+            let original = fs::read(&known_path).unwrap();
+            assert_eq!(&original[8..10], &ORIGIN_SCHEMA.to_le_bytes());
+            let mut tampered = original.clone();
+            let origin_offset = tampered.len() - ORIGIN_LENGTH;
+            tampered[origin_offset] ^= 1;
+            fs::write(&known_path, tampered).unwrap();
+            assert_eq!(cold_store.read(&known_id).unwrap_err().kind(), RecoveryErrorKind::Corrupt);
+            fs::write(&known_path, original).unwrap();
+            assert_eq!(cold_store.read(&known_id).unwrap().unwrap().origin, Some(origin));
             assert!(store.discard(&schema_two_id).unwrap());
             let newer_id = store.create(&newer).unwrap();
             assert_ne!(newer_id, legacy_id);

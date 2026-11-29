@@ -315,8 +315,9 @@ fn g099_extended_root_footnote_in_both_formats() {
             let before = document.encode(format).unwrap();
             let notes = document.body_notes(BODY).unwrap();
             let expected = [NOTE_FIRST, SECOND].into_iter().chain(additional).collect::<Vec<_>>().join("\r\n");
-            assert_eq!(document.extended_root_footnote_view(0, notes[0]), Ok(expected));
-            if notes.len() == 5 {
+            let actual = document.extended_root_footnote_view(0, notes[0]).unwrap();
+            assert_eq!(actual, expected);
+            if actual.split("\r\n").count() == 5 {
                 if let Some(directory) = std::env::var_os("JUEONY_G099_EXTENDED_FOOTNOTE_FIXTURES") {
                     use std::io::Write;
                     let directory = std::path::PathBuf::from(directory);

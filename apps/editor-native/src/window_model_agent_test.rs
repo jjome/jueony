@@ -934,6 +934,7 @@ fn native_response_history_requires_separate_save_confirmation() {
         thread_local! {
             static SAVE: Cell<Option<(bool, Instant)>> = const { Cell::new(None) };
             static RESPONSE_SEEN: Cell<bool> = const { Cell::new(false) };
+            static BEFORE_RESPONSE_CLOSE: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
         }
         unsafe extern "system" fn drive_response(owner: HWND, _: u32, timer: usize, _: u32) {
             let Some((save, deadline)) = SAVE.get() else { return };
@@ -947,6 +948,7 @@ fn native_response_history_requires_separate_save_confirmation() {
                             let len = unsafe { GetWindowTextW(field, &mut content) }.max(0) as usize;
                             RESPONSE_SEEN.set(String::from_utf16_lossy(&content[..len]) == "합성 변경");
                         }
+                        if let Some(change) = BEFORE_RESPONSE_CLOSE.take() { change(); }
                         unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDCANCEL.0 as usize)), None); }
                         return;
                     }
@@ -983,19 +985,30 @@ fn native_response_history_requires_separate_save_confirmation() {
             provider: model.provider(), model: model.name().into(), key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
         });
         let version = state.preview.borrow().text_snapshot().unwrap().version;
-        for save in [false, true] {
+        for (save, stale) in [(false, false), (true, true), (true, false)] {
             with_review_driver(owner, model.provider(), Some(model.name()), None, None, || menu(owner, MenuCommand::ModelGemini));
             assert_eq!(observed.recv_timeout(Duration::from_secs(2)).unwrap(), (model.clone(), "합성 질문".into()));
             wait_for_worker(state);
             history.refresh().unwrap();
             assert!(history.state().thread(workspace, thread).unwrap().messages().is_empty());
             RESPONSE_SEEN.set(false);
+            if stale {
+                let directory = scratch.path().to_owned();
+                BEFORE_RESPONSE_CLOSE.set(Some(Box::new(move || {
+                    WorkspaceStore::open(&directory).unwrap().apply(WorkspaceCommand::RenameWorkspace {
+                        workspace, name: "응답 확인 중 바뀐 업무".into(),
+                    }).unwrap();
+                })));
+            }
             SAVE.set(Some((save, Instant::now() + Duration::from_secs(5))));
             let timer = unsafe { SetTimer(Some(owner), 133, 25, Some(drive_response)) };
             assert_ne!(timer, 0);
             unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(state.model_session.test_worker().unwrap().id)), None); let _ = KillTimer(Some(owner), timer); }
-            assert!(SAVE.take().is_none() && RESPONSE_SEEN.get());
-            assert_eq!(state.preview.borrow().notice(), Some(if save {
+            assert_eq!(SAVE.take().is_some(), stale);
+            assert!(RESPONSE_SEEN.get());
+            assert_eq!(state.preview.borrow().notice(), Some(if stale {
+                "업무 채팅 상태가 바뀌어 저장 확인을 열지 않았습니다."
+            } else if save {
                 "질문과 응답을 해당 업무 채팅에 저장했습니다."
             } else {
                 "Gemini 응답을 확인했습니다."
@@ -1004,7 +1017,7 @@ fn native_response_history_requires_separate_save_confirmation() {
             history.refresh().unwrap();
             let messages = history.state().thread(workspace, thread).unwrap().messages();
             let texts: Vec<_> = messages.iter().map(|message| message.text()).collect();
-            assert_eq!(texts, if save { vec!["합성 질문", "합성 변경"] } else { vec![] });
+            assert_eq!(texts, if save && !stale { vec!["합성 질문", "합성 변경"] } else { vec![] });
         }
         let WorkspaceChange::ThreadCreated(second) =
             history.apply(WorkspaceCommand::CreateThread { workspace, title: "다른 채팅" }).unwrap()

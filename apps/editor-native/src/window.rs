@@ -4395,6 +4395,11 @@ impl WindowState {
             return self.set_notice(hwnd, error.to_string());
         }
         if let Some(recording) = recording {
+            match recording.save_destination_is_current() {
+                Ok(true) => {}
+                Ok(false) => return self.set_notice(hwnd, "업무 채팅 상태가 바뀌어 저장 확인을 열지 않았습니다."),
+                Err(error) => return self.set_notice(hwnd, error.to_string()),
+            }
             let prompt: Vec<_> = format!("이 질문과 응답을 다음 업무 채팅에 저장할까요?\n\n{}", recording.destination())
                 .encode_utf16().chain([0]).collect();
             let save = unsafe {

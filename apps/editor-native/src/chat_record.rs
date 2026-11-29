@@ -131,6 +131,13 @@ impl ChatRecording {
         &self.destination
     }
 
+    pub(crate) fn save_destination_is_current(&self) -> Result<bool, WorkspaceStoreError> {
+        let store = WorkspaceStore::open(&self.directory)?;
+        let state = store.state();
+        Ok(state.revision() == self.revision && state.active_workspace() == Some(self.workspace)
+            && state.workspace(self.workspace).is_some_and(|workspace| workspace.active_thread() == self.thread))
+    }
+
     pub(crate) fn destination_rejection(&self, distinguish_closed: bool) -> Result<Option<&'static str>, WorkspaceStoreError> {
         let store = WorkspaceStore::open(&self.directory)?;
         let state = store.state();

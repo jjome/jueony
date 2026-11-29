@@ -7321,6 +7321,36 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         }
     }
 
+    pub(crate) fn undo_text_box_edit_at_caret(
+        &mut self, applied: DocumentVersion, owner: BodyObjectAddress, acp: u32,
+    ) -> Result<Option<DocumentVersion>, DocumentError> {
+        if self.version != applied || self.visible_selected_text_box() != Some(owner) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let index = self.page().ok_or(DocumentError::Unsupported)?.index;
+        let _source = self.hold_text_box_edit_source(applied)?;
+        let version = self.editor.undo(applied)?;
+        self.cancel_pending_input();
+        let restored = document_page(&self.editor, version, index).ok().filter(|page| {
+            let [text_box] = page.text_boxes.as_slice() else { return false; };
+            text_box.owner == owner && text_box.restorable_selection
+                && text_box.story_runs.and_then(|runs| crate::render::rectangle_story_caret_run(page, runs, acp)).is_some()
+                && self.editor.body_object_text(version, owner, BodyObjectStory::TextBox, 0)
+                    .is_ok_and(|text| text_box_caret_byte(text, acp).is_some())
+        });
+        if let Some(page) = restored {
+            self.version = version;
+            self.text_box_focus = Some((version, index, owner));
+            self.page = Some(page);
+            self.notice = None;
+            Ok(Some(version))
+        } else {
+            let caret = self.adjusted_caret(version);
+            self.apply_edit(Ok(EditReceipt { version, caret }));
+            Ok(None)
+        }
+    }
+
     fn restore_cell_focus(&mut self, version: DocumentVersion) -> Option<()> {
         let mut caret = self.cell_focus?.caret;
         let previous = self.page.as_ref()?;

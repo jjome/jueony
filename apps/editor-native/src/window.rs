@@ -661,6 +661,7 @@ struct WindowState {
     group_text_highlight: RefCell<Option<GroupTextHighlight>>,
     rectangle_caret: Cell<Option<crate::render::SelectedTextBoxFrame>>,
     rectangle_caret_acp: Cell<u32>,
+    rectangle_caret_undo: Cell<Option<(crate::render::SelectedTextBoxFrame, DocumentVersion, u32)>>,
     story_writes_suspended: Rc<Cell<bool>>,
     rectangle_caret_painted: Cell<bool>,
     cell_endnote_read: RefCell<Option<window_document_view::CellEndnoteReadRequest>>,
@@ -974,6 +975,7 @@ impl Window {
             group_text_highlight: RefCell::new(None),
             rectangle_caret: Cell::new(None),
             rectangle_caret_acp: Cell::new(0),
+            rectangle_caret_undo: Cell::new(None),
             story_writes_suspended: Rc::new(Cell::new(false)),
             rectangle_caret_painted: Cell::new(false),
             cell_endnote_read: RefCell::new(None),
@@ -1509,7 +1511,11 @@ impl WindowState {
             MenuCommand::AuditCells => self.show_cell_audit(hwnd),
             MenuCommand::CompareBody => self.run_file_command(hwnd, FileCommand::CompareBody),
             MenuCommand::Close => self.run_file_command(hwnd, FileCommand::Close),
-            MenuCommand::Undo => self.run_edit_key(hwnd, |preview| preview.restore_history(false)),
+            MenuCommand::Undo => {
+                if !self.undo_rectangle_caret_edit(hwnd) {
+                    self.run_edit_key(hwnd, |preview| preview.restore_history(false));
+                }
+            }
             MenuCommand::Redo => self.run_edit_key(hwnd, |preview| preview.restore_history(true)),
             MenuCommand::Cut => self.run_clipboard(hwnd, ClipboardCommand::Cut),
             MenuCommand::CaptureBodyFormat => self.capture_body_format(hwnd),
@@ -6061,6 +6067,14 @@ impl WindowState {
         use windows::Win32::UI::Input::KeyboardAndMouse::VK_F2;
         let key = input.0 as u16;
         if let Some(scope) = self.rectangle_caret.get() {
+            if key == VK_Z.0 && pressed(VK_CONTROL.0) && !pressed(VK_SHIFT.0)
+                && !pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0)
+            {
+                if flags.0 & PREVIOUS_KEY_STATE == 0 {
+                    self.undo_rectangle_caret_edit(hwnd);
+                }
+                return true;
+            }
             if pressed(VK_CONTROL.0)
                 && !pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0)
                 && let Some(command @ (FileCommand::Save | FileCommand::SaveNew)) =
@@ -6109,10 +6123,36 @@ impl WindowState {
     }
 
     fn clear_rectangle_caret(&self) -> bool {
+        self.rectangle_caret_undo.set(None);
         self.rectangle_caret_acp.set(0);
         self.rectangle_caret_painted.set(false);
         self.story_writes_suspended.set(self.group_text_highlight.borrow().is_some());
         self.rectangle_caret.take().is_some()
+    }
+
+    fn undo_rectangle_caret_edit(&self, hwnd: HWND) -> bool {
+        let Some((scope, applied, acp)) = self.rectangle_caret_undo.get() else { return false; };
+        if self.rectangle_caret.get() != Some(scope)
+            || self.rectangle_caret_target(hwnd) != Some(crate::render::SelectedTextBoxFrame { version: applied, ..scope })
+        {
+            self.rectangle_caret_undo.set(None);
+            return false;
+        }
+        let result = self.preview.borrow_mut().undo_text_box_edit_at_caret(applied, scope.owner, acp);
+        match result {
+            Ok(restored) => {
+                self.clear_rectangle_caret();
+                if let Some(version) = restored {
+                    self.rectangle_caret.set(Some(crate::render::SelectedTextBoxFrame { version, ..scope }));
+                    self.rectangle_caret_acp.set(acp);
+                    self.story_writes_suspended.set(true);
+                }
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "글상자 편집을 되돌릴 수 없습니다."),
+        }
+        true
     }
 
     fn rectangle_caret_character(&self, hwnd: HWND, input: WPARAM, flags: LPARAM) {
@@ -6149,6 +6189,8 @@ impl WindowState {
         let result = edit(&mut self.preview.borrow_mut(), scope.owner, acp);
         match result {
             Ok(true) => {
+                let applied = self.preview.borrow().document_version();
+                self.rectangle_caret_undo.set(Some((scope, applied, acp)));
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
             }

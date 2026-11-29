@@ -12,6 +12,10 @@ use master_line_recording::{MasterLineChange, MasterLineSource};
 mod nested_caption_recording;
 pub use nested_caption_recording::{ApprovedNestedCaption, NestedCaptionProposal};
 use nested_caption_recording::NestedCaptionChange;
+#[path = "png_placement_recording.rs"]
+mod png_placement_recording;
+pub use png_placement_recording::{ApprovedPngPlacement, PngPlacementProposal};
+use png_placement_recording::PngPlacementChange;
 #[path = "section_line_numbers_recording.rs"]
 mod section_line_numbers_recording;
 pub use section_line_numbers_recording::{ApprovedSectionLineNumbers, SectionLineNumbersProposal};
@@ -137,6 +141,7 @@ enum Command {
     EnableTableHeadingRepeat(TableRowBreakChange),
     DisableTableHeadingRepeat(TableRowBreakChange),
     ResizeInlinePng(InlinePngResize),
+    MakePngInline(PngPlacementChange),
     ResizeRectangleAxis(RectangleResize),
     ResizeRectangleSize(RectangleSize),
     InsertSimpleTableRow(SimpleTableRowRecipe),
@@ -1406,6 +1411,7 @@ impl DocumentMacro {
             Command::EnableTableHeadingRepeat(_) => 12,
             Command::DisableTableHeadingRepeat(_) => 33,
             Command::ResizeInlinePng(_) => 10,
+            Command::MakePngInline(_) => 37,
             Command::ResizeRectangleAxis(_) => 13,
             Command::ResizeRectangleSize(_) => 29,
             Command::InsertSimpleTableRow(_) => 14,
@@ -1526,6 +1532,7 @@ impl DocumentMacro {
                 Command::EnableTableHeadingRepeat(change) => self.variables.is_empty() && change.valid_heading_repeat(true),
                 Command::DisableTableHeadingRepeat(change) => self.variables.is_empty() && change.valid_heading_repeat(false),
                 Command::ResizeInlinePng(change) => self.variables.is_empty() && change.valid(),
+                Command::MakePngInline(_) => self.commands.len() == 1 && self.variables.is_empty(),
                 Command::ResizeRectangleAxis(change) => self.commands.len() == 1 && self.variables.is_empty() && change.valid(),
                 Command::ResizeRectangleSize(change) => self.commands.len() == 1 && self.variables.is_empty() && change.valid(),
                 Command::InsertSimpleTableRow(_) | Command::InsertSimpleTableColumn(_) | Command::InsertLeftTableColumn(_) | Command::DeleteEmptyTableColumn(_) | Command::DeleteEmptyTableRow(_) => self.commands.len() == 1 && self.variables.is_empty(),
@@ -1617,6 +1624,7 @@ impl DocumentMacro {
                 Command::EnableTableHeadingRepeat(change) => change.apply_heading_repeat(&mut editor, version, true)?,
                 Command::DisableTableHeadingRepeat(change) => change.apply_heading_repeat(&mut editor, version, false)?,
                 Command::ResizeInlinePng(change) => change.apply(&mut editor, version)?,
+                Command::MakePngInline(_) => return Err(ReplayError::ChangedInlinePng),
                 Command::ResizeRectangleAxis(_) | Command::ResizeRectangleSize(_) => return Err(ReplayError::ChangedRectangle),
                 Command::InsertSimpleTableRow(_) | Command::InsertSimpleTableColumn(_) | Command::InsertLeftTableColumn(_) | Command::DeleteEmptyTableColumn(_) | Command::DeleteEmptyTableRow(_) => return Err(ReplayError::ChangedTableTarget),
                 Command::SetParagraphStyle(change) => change.apply(&mut editor, version)?,

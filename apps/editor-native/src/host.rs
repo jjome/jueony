@@ -1114,6 +1114,13 @@ impl Host {
         self.editing.make_body_png_inline(document, version, owner)
     }
 
+    pub(crate) fn record_body_png_inline<P>(
+        &mut self, version: DocumentVersion, owner: BodyObjectAddress, publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.record_body_png_inline(document, version, owner, publish)
+    }
+
     pub(crate) fn inline_png_size(
         &self, version: DocumentVersion, owner: BodyObjectAddress,
     ) -> Result<(PageLength, PageLength), DocumentError> {

@@ -654,6 +654,10 @@ pub(crate) fn confirm_png_resize_macro(
     confirm_text_change(owner, "PNG 크기 기록 확인", before, after, &POSITION_AND_ROW_BREAK_CONTROLS)
 }
 
+pub(crate) fn confirm_png_placement_macro(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
+    confirm_text_change(owner, "PNG 배치 기록 확인", before, after, &MACRO_EDIT_CONTROLS)
+}
+
 pub(crate) fn confirm_paragraph_style_macro(
     owner: HWND, before: &str, after: &str,
 ) -> Result<bool, ModelDialogError> {
@@ -790,6 +794,13 @@ pub(crate) fn confirm_local_cell_read(
 ) -> Result<Option<NetworkConsent>, ModelDialogError> {
     confirm_local_observation(owner, selection, prompt, "선택 셀 문구 로컬 전송 확인", "전송할 선택 셀 문구",
         "일반 셀의 승인한 선택 문구만 보냅니다. 요약은 문서를 바꾸지 않습니다.")
+}
+
+pub(crate) fn confirm_local_form_suggestions(
+    owner: HWND, selection: &ModelSelection, prompt: &str,
+) -> Result<Option<NetworkConsent>, ModelDialogError> {
+    confirm_local_observation(owner, selection, prompt, "빈 서술형 문구 로컬 전송 확인", "전송할 항목 이름과 작성 메모",
+        "선택한 빈 서술형 항목 이름과 작성 메모만 보냅니다. 양식 원문과 수동 입력값은 전송하지 않습니다.")
 }
 
 fn confirm_local_observation(

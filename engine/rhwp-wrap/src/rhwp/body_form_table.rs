@@ -5,7 +5,7 @@ use super::{
     body_table, page_rect, resolve_cell_paragraph, supports_plain_body_edit, EngineDocument,
     preservation::{character_shapes, copy_section_model, erase_text_for_structure_check, form_resource_state,
         raw_section_can_rebuild, ResourceState},
-    table_rows::complete_table_fragment,
+    table_rows::inspect_table_layout,
 };
 use crate::{BodyParagraph, CellParagraph, DirectStoryFormParagraph, DocumentSourceLocation, EditDocumentError,
     HeaderFooterAddress, Rect, TableAddress};
@@ -19,6 +19,7 @@ pub struct FormSourceParagraph {
     pub location: DocumentSourceLocation,
     pub text: String,
     pub character_shapes: Vec<u32>,
+    pub column_span: u16,
 }
 
 pub struct FlatTableForm {
@@ -26,18 +27,26 @@ pub struct FlatTableForm {
     /// Stored direct story paragraphs and their read-only body hosts.
     pub story_paragraphs: Vec<DirectStoryFormParagraph>,
     table: TableAddress,
+    dimensions: (u16, u16),
     page: u32,
     page_count: u32,
-    cell_geometry: Vec<Rect>,
+    cell_geometry: Vec<FormCellGeometry>,
     story_bands: Vec<(HeaderFooterAddress, Vec<u32>)>,
     structure: [u8; 32],
     resources: ResourceState,
 }
 
+#[derive(PartialEq)]
+struct FormCellGeometry {
+    start: (u16, u16),
+    span: (u16, u16),
+    bounds: Rect,
+}
+
 impl FlatTableForm {
     /// Check the same table, physical page, cell rectangles and story owners after editing.
     pub fn same_grid(&self, other: &Self) -> bool {
-        self.table == other.table && self.page == other.page && self.page_count == other.page_count
+        self.table == other.table && self.dimensions == other.dimensions && self.page == other.page && self.page_count == other.page_count
             && self.cell_geometry == other.cell_geometry && self.story_bands == other.story_bands
     }
 
@@ -58,12 +67,34 @@ impl EngineDocument {
         }
         let table = self.comparison_source_table(MAX_CELLS).ok_or(UNSUPPORTED)?;
         let address = table.address;
-        let page = self.flat_fill_grid_page(address)?;
         let table_model = body_table(&self.core, address).ok_or(UNSUPPORTED)?;
+        let mut spans = table.cells.iter().filter(|cell| cell.span != (1, 1));
+        let merged = if let Some(cell) = spans.next() {
+            if table.dimensions != (2, 2) || cell.span != (1, 2) || spans.next().is_some()
+                || table.cells.iter().any(|cell| cell.paragraphs.len() != 1)
+            {
+                return Err(UNSUPPORTED);
+            }
+            let target = CellParagraph { table: address, row: cell.start.0, column: cell.start.1, paragraph: 0 };
+            let (_, index, paragraph, page) = self.merged_primary_source(target)?;
+            Some((target, index, paragraph, page))
+        } else {
+            None
+        };
+        let page = match merged {
+            Some((_, _, _, page)) => page,
+            None => self.flat_fill_grid_page(address)?,
+        };
+        let coordinates: Vec<_> = table.cells.iter().map(|cell| cell.start).collect();
         let tree = self.core.build_page_render_tree(page).map_err(|_| EditDocumentError::EditFailed)?;
-        let fragment = complete_table_fragment(&tree.root, address, table.dimensions.0, table.dimensions.1)
-            .map_err(|_| UNSUPPORTED)?.ok_or(UNSUPPORTED)?;
-        let mut rendered_cells = fragment.children.iter().filter(|node| matches!(node.node_type, RenderNodeType::TableCell(_)));
+        let mut fragment = None;
+        inspect_table_layout(&tree.root, address, page_rect(tree.root.bbox), table.dimensions.0, table.dimensions.1,
+            &coordinates, &mut fragment).map_err(|_| UNSUPPORTED)?;
+        let fragment = fragment.ok_or(UNSUPPORTED)?;
+        let mut rendered_cells = fragment.children.iter().filter_map(|node| match &node.node_type {
+            RenderNodeType::TableCell(cell) => Some((node, cell)),
+            _ => None,
+        });
         let origin = page_rect(fragment.bbox);
         let mut geometry = Vec::with_capacity(table.cells.len());
         let mut paragraphs = Vec::new();
@@ -75,7 +106,7 @@ impl EngineDocument {
             let body = BodyParagraph { section: 0, paragraph: index };
             if body != address.anchor {
                 if supports_plain_body_edit(original) {
-                    paragraphs.push(read_paragraph(DocumentSourceLocation::Body(body), original)?);
+                    paragraphs.push(read_paragraph(DocumentSourceLocation::Body(body), original, 1)?);
                     erase_text_for_structure_check(&mut model.paragraphs[index]);
                 } else {
                     story_paragraphs.push(DirectStoryFormParagraph::body(body, original)?);
@@ -86,41 +117,50 @@ impl EngineDocument {
                 return Err(UNSUPPORTED);
             };
             for cell in &table.cells {
-                if cell.span != (1, 1) || cell.paragraphs.len() != 1 { return Err(UNSUPPORTED); }
+                if cell.paragraphs.len() != 1 { return Err(UNSUPPORTED); }
                 let target = CellParagraph { table: address, row: cell.start.0, column: cell.start.1, paragraph: 0 };
-                let resolved = resolve_cell_paragraph(&self.core, target)?;
-                let rendered = rendered_cells.next().ok_or(UNSUPPORTED)?;
-                if !cell_text_is_fully_rendered(rendered, target, resolved.index, cell.paragraphs[0])
-                    || table_model.cell_index_at(target.row, target.column) != Some(resolved.index)
+                let (cell_index, paragraph) = if let Some((primary, index, paragraph, _)) = merged.filter(|_| cell.span == (1, 2)) {
+                    if target != primary { return Err(UNSUPPORTED); }
+                    (index, paragraph)
+                } else {
+                    let resolved = resolve_cell_paragraph(&self.core, target)?;
+                    (resolved.index, resolved.paragraph)
+                };
+                let (rendered, rendered_cell) = rendered_cells.next().ok_or(UNSUPPORTED)?;
+                if (rendered_cell.row_span, rendered_cell.col_span) != cell.span
+                    || (merged.is_some() && rendered_cell.model_cell_index != u32::try_from(cell_index).ok())
+                    || table_model.cell_index_at(target.row, target.column) != Some(cell_index)
+                    || !cell_text_is_fully_rendered(rendered, target, cell_index, cell.paragraphs[0])
                 {
                     return Err(UNSUPPORTED);
                 }
                 let mut rect = page_rect(rendered.bbox);
                 rect.x -= origin.x;
                 rect.y -= origin.y;
-                geometry.push(rect);
-                paragraphs.push(read_paragraph(DocumentSourceLocation::Cell(target), resolved.paragraph)?);
-                erase_text_for_structure_check(&mut table_copy.cells[resolved.index].paragraphs[0]);
+                geometry.push(FormCellGeometry { start: cell.start, span: cell.span, bounds: rect });
+                paragraphs.push(read_paragraph(DocumentSourceLocation::Cell(target), paragraph, cell.span.1)?);
+                erase_text_for_structure_check(&mut table_copy.cells[cell_index].paragraphs[0]);
             }
         }
         if rendered_cells.next().is_some() || geometry.len() != table.cells.len() { return Err(UNSUPPORTED); }
         let story_bands = self.append_direct_form_stories(section, &mut model, &mut story_paragraphs)?;
 
         Ok(FlatTableForm {
-            paragraphs, story_paragraphs, table: address, page, page_count: self.core.page_count(), cell_geometry: geometry, story_bands,
+            paragraphs, story_paragraphs, table: address, dimensions: table.dimensions, page, page_count: self.core.page_count(),
+            cell_geometry: geometry, story_bands,
             structure: section_model_digest(&model), resources: form_resource_state(document),
         })
     }
 }
 
 fn read_paragraph(
-    location: DocumentSourceLocation, paragraph: &Paragraph,
+    location: DocumentSourceLocation, paragraph: &Paragraph, column_span: u16,
 ) -> Result<FormSourceParagraph, EditDocumentError> {
     if paragraph.text.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}' | '\u{fffc}')) {
         return Err(UNSUPPORTED);
     }
     let character_shapes = character_shapes(paragraph).ok_or(UNSUPPORTED)?;
-    Ok(FormSourceParagraph { location, text: paragraph.text.clone(), character_shapes })
+    Ok(FormSourceParagraph { location, text: paragraph.text.clone(), character_shapes, column_span })
 }
 
 fn cell_text_is_fully_rendered(node: &RenderNode, target: CellParagraph, cell_index: usize, source: &str) -> bool {

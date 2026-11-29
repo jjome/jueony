@@ -87,6 +87,7 @@ pub(crate) enum ModelOutput {
     ReadSuggestion { retry: bool, result: Result<GenerationOutcome, ModelFailure> },
     LayoutAudit(crate::preview::agent_layout_audit::LayoutAuditTarget, GenerationOutcome),
     LocalCellRead(crate::window::LocalCellReadScope, GenerationOutcome),
+    LocalFormSuggestions(jueony_editor_native::business_form::BodyFormSuggestions),
     ConvergedBodyCandidate(String),
     StaleBodyCandidates,
     BodyCandidatePolicyBlocked(PolicyError),
@@ -868,6 +869,18 @@ impl ModelJob {
         selection: ModelSelection, prompt: String, consent: NetworkConsent,
     ) -> io::Result<Self> {
         Self::spawn_local_observation(selection, prompt, consent, true, move |result| ModelOutput::LocalCellRead(target, result))
+    }
+
+    pub(crate) fn spawn_local_form_suggestions(
+        names: Vec<String>, selection: ModelSelection, prompt: String, consent: NetworkConsent,
+    ) -> io::Result<Self> {
+        if !matches!(selection.provider(), ProviderId::OpenAiCompatibleLoopback(_)) || !consent.permits(&selection) {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, ModelFailure::ConsentRequired));
+        }
+        Self::spawn_approved_local_text(selection, consent, prompt, None, false, move |outcome| {
+            jueony_editor_native::business_form::BodyFormSuggestions::parse(&names, &outcome.text)
+                .map(ModelOutput::LocalFormSuggestions).map_err(|_| ModelFailure::InvalidResponse)
+        })
     }
 
     fn spawn_local_observation(

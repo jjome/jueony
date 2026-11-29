@@ -1821,11 +1821,40 @@ impl Preview {
         if version == capture.version {
             return Ok(false);
         }
+        self.refresh_inline_placement(version, capture.owner);
+        Ok(true)
+    }
+
+    pub(crate) fn preview_png_placement_macro(
+        &self, capture: PicturePlacement, saved: Option<&DocumentMacro>,
+    ) -> Result<jueony_editor_native::macro_replay::PngPlacementProposal, ReplayError> {
+        if self.picture_placement_for_edit() != Some(capture) { return Err(ReplayError::ChangedInlinePng); }
+        let format = self.preferred_format();
+        if let Some(saved) = saved {
+            return saved.preview_recorded_png_placement(&self.editor, capture.version, capture.owner, format);
+        }
+        jueony_editor_native::macro_replay::PngPlacementProposal::preview(&self.editor, capture.version, capture.owner, format)
+    }
+
+    pub(crate) fn apply_png_placement_macro(
+        &mut self, capture: PicturePlacement, approved: jueony_editor_native::macro_replay::ApprovedPngPlacement,
+        publish: Option<impl FnOnce(&DocumentMacro) -> Result<(), jueony_editor_native::macro_store::MacroStoreError>>,
+    ) -> Result<Result<(), jueony_editor_native::macro_store::MacroStoreError>, ReplayError> {
+        if self.picture_placement_for_edit() != Some(capture) { return Err(ReplayError::ChangedInlinePng); }
+        let format = self.preferred_format();
+        let version = match approved.apply(&mut self.editor, capture.version, capture.owner, format, publish)? {
+            Ok(version) => version,
+            Err(error) => return Ok(Err(error)),
+        };
+        self.refresh_inline_placement(version, capture.owner);
+        Ok(Ok(()))
+    }
+
+    fn refresh_inline_placement(&mut self, version: DocumentVersion, owner: BodyObjectAddress) {
         self.refresh_story_page(version);
         self.picture_focus = self.page().filter(|page| page.pictures.iter().any(|picture| {
-            picture.owner == Some(capture.owner) && picture.inline
-        })).map(|page| (version, page.index, capture.owner));
-        Ok(true)
+            picture.owner == Some(owner) && picture.inline
+        })).map(|page| (version, page.index, owner));
     }
 
     pub(crate) fn apply_picture_resize(

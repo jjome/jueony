@@ -1203,6 +1203,12 @@ impl Jueony {
         self.host.make_body_png_inline(version, owner)
     }
 
+    pub(crate) fn record_body_png_inline<P>(
+        &mut self, version: DocumentVersion, owner: BodyObjectAddress, publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.host.record_body_png_inline(version, owner, publish)
+    }
+
     /// Read the stored physical size of an inline PNG at the given revision.
     pub fn inline_png_size(&self, version: DocumentVersion, owner: BodyObjectAddress)
         -> Result<(PageLength, PageLength), DocumentError>

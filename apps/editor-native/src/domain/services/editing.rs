@@ -1046,6 +1046,13 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn record_body_png_inline<P>(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, owner: BodyObjectAddress,
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.publish_recorded_edit(document, version, |engine, document| engine.make_body_png_inline(document, owner), publish)
+    }
+
     pub(crate) fn inline_png_size(
         &self, document: &EngineDocument<E>, owner: BodyObjectAddress,
     ) -> Result<(PageLength, PageLength), DocumentError> {

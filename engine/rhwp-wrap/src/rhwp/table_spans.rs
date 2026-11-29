@@ -15,7 +15,7 @@ use super::{body_table, EngineDocument};
 use crate::{CaretRect, CellParagraph, DocumentFormat, EditDocumentError, TableAddress, TableStructureError};
 
 impl EngineDocument {
-    fn merged_primary_source(&self, target: CellParagraph) -> Result<(&Table, usize, &Paragraph, u32), EditDocumentError> {
+    pub(super) fn merged_primary_source(&self, target: CellParagraph) -> Result<(&Table, usize, &Paragraph, u32), EditDocumentError> {
         self.merged_primary_source_for(target, false)
     }
 

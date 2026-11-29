@@ -625,6 +625,7 @@ struct WindowState {
     pending_read_paragraph: RefCell<Option<(usize, ReadParagraphScope)>>,
     read_paragraph_proof: RefCell<Option<ReadParagraphProof>>,
     manual_model: RefCell<Option<window_manual_macro_model::PendingManualModel>>,
+    pending_form_suggestions: RefCell<Option<window_body_form_fields::PendingFormSuggestions>>,
     manual_model_tab_epoch: Cell<u64>,
 }
 
@@ -857,6 +858,7 @@ impl Window {
             pending_read_paragraph: RefCell::new(None),
             read_paragraph_proof: RefCell::new(None),
             manual_model: RefCell::new(None),
+            pending_form_suggestions: RefCell::new(None),
             manual_model_tab_epoch: Cell::new(0),
         });
         unsafe {
@@ -3976,6 +3978,7 @@ impl WindowState {
         self.file_prompt.set(true);
         self.cancel_text_drag(hwnd);
         let manual = self.manual_model.borrow_mut().take();
+        let form_suggestions = self.pending_form_suggestions.borrow_mut().take();
         match result {
             _ if candidate_invalidated => self.set_notice(hwnd, "검토 대상 문서 또는 선택 범위가 바뀌었습니다."),
             _ if cancellation.is_cancelled() => self.set_notice(hwnd, "AI 요청을 취소했습니다."),
@@ -3989,6 +3992,11 @@ impl WindowState {
             }
             Ok(Ok(ModelOutput::LayoutAudit(target, result))) => self.review_model_layout_audit(hwnd, &target, &result),
             Ok(Ok(ModelOutput::LocalCellRead(scope, result))) => self.review_model_cell_read(hwnd, &scope, &result),
+            Ok(Ok(ModelOutput::LocalFormSuggestions(suggestions))) => {
+                if let Some(pending) = form_suggestions {
+                    self.finish_body_form_suggestions(hwnd, id, pending, suggestions);
+                }
+            }
             Ok(Ok(ModelOutput::ReadSuggestion { retry, result })) => {
                 if let Some((scope, edit)) = read_scope.as_ref().zip(edit.as_ref())
                     .filter(|(scope, edit)| self.read_suggestion_is_current(scope, edit))
@@ -7690,6 +7698,43 @@ impl WindowState {
                     self.sync_active_tsf(&mut self.preview.borrow_mut());
                     self.refresh_file_view(hwnd);
                     Ok(Some(if record { "PNG 크기를 바꾸고 업무에 기록했습니다." } else { "PNG 크기 기록을 실행했습니다." }))
+                }
+                MacroLibraryAction::PngPlacementRecording(index) => {
+                    let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
+                    let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
+                    let saved = store.load_recording(workspace, definition.name())?;
+                    if !self.active_document_allows_cell_edit() {
+                        return Ok(Some("현재 문서의 편집 잠금을 확인하세요."));
+                    }
+                    let epoch = self.manual_model_tab_epoch.get();
+                    let (capture, format, proposal) = {
+                        let preview = self.preview.borrow();
+                        let capture = preview.picture_placement_for_edit().ok_or("글자처럼 배치할 본문의 떠 있는 PNG를 선택하세요.")?;
+                        let proposal = preview.preview_png_placement_macro(capture, saved.as_ref())
+                            .map_err(|_| "기록과 같은 위치의 한 쪽 PNG와 변경 후 배치를 확인하세요.")?;
+                        (capture, preview.preferred_format(), proposal)
+                    };
+                    let (before, mut after) = proposal.review();
+                    if saved.is_none() { after.push_str(&format!("\r\n\r\n업무 기록 저장 이름: {}", definition.name())); }
+                    if !crate::model_dialog::confirm_png_placement_macro(hwnd, &before, &after)? { return Ok(None); }
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    if self.manual_model_tab_epoch.get() != epoch || !self.active_document_allows_cell_edit()
+                        || self.preview.borrow().preferred_format() != format
+                        || !store.list(workspace)?.contains(definition) || store.load_recording(workspace, definition.name())? != saved
+                        || !self.tsf.try_borrow().is_ok_and(|slot| slot.as_ref().is_none_or(|session|
+                            !session.lock_is_active() && session.document_change_ready()))
+                    {
+                        return Ok(Some("문서 탭, 형식 또는 업무 기록이 바뀌었거나 입력 반영이 끝나지 않았습니다."));
+                    }
+                    let publish = saved.is_none().then_some(|recipe: &jueony_editor_native::macro_replay::DocumentMacro| {
+                        store.insert_recording_for_reviewed_definition(definition, recipe)
+                    });
+                    let result = self.preview.borrow_mut().apply_png_placement_macro(capture, proposal.approve(), publish)
+                        .map_err(|_| "선택한 PNG나 원본이 바뀌었거나 배치를 적용할 수 없습니다.")?;
+                    if result.is_err() { return Ok(Some("업무 기록을 저장하지 못해 PNG 배치 변경을 취소했습니다.")); }
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                    Ok(Some(if saved.is_none() { "PNG를 글자처럼 배치하고 업무에 기록했습니다." } else { "PNG 배치 기록을 실행했습니다." }))
                 }
                 MacroLibraryAction::RecordSimpleRow(index) | MacroLibraryAction::RunSimpleRow(index) => {
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;

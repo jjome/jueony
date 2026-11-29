@@ -9,7 +9,7 @@ use crate::{
 
 #[path = "business_form_fields.rs"]
 mod fields;
-pub use fields::{BodyFormError, BodyFormFieldReview, BodyFormFields};
+pub use fields::{BodyFormError, BodyFormFieldReview, BodyFormFields, BodyFormSuggestionInput, BodyFormSuggestions};
 
 #[cfg(windows)]
 #[path = "business_form_template_binding.rs"]

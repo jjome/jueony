@@ -62,7 +62,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
             }
         }
         unsafe {
-            if matches!(command, 617 | 619 | 620 | 621 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649 | 651 | 652 | 653 | 654 | 656 | 658 | 659 | 660 | 661 | 662 | 663 | 664 | 665 | 666 | 667 | 668 | 669 | 670 | 671 | 672 | 673 | 674..=683 | 1511 | 1514 | 1518 | 1574 | 1643 | 1690 | 1826 | 1834) {
+            if matches!(command, 617 | 619 | 620 | 621 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 648 | 649 | 651 | 652 | 653 | 654 | 656 | 658 | 659 | 660 | 661 | 662 | 663 | 664 | 665 | 666 | 667 | 668 | 669 | 670 | 671 | 672 | 673 | 674..=683 | 685 | 1511 | 1514 | 1518 | 1574 | 1643 | 1690 | 1826 | 1834) {
                 let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(MACRO_INDEX.get()), LPARAM(0));
                 if let Some(target) = MACRO_ALIGNMENT_TARGET.get() {
                     let selected = SendDlgItemMessageW(popup, 655, 0x014e, WPARAM(target), LPARAM(0));
@@ -1041,14 +1041,19 @@ fn native_institution_body_form_fields_fill_saved_copy_without_editing_active_ta
             assert_eq!(editor.paragraph(reopened, other), Ok("확인 업무팀"));
             let at = TextPosition { paragraph, byte: "수신 ".len() };
             assert_eq!(editor.body_character_format_at(reopened, at).unwrap().weight, FontWeight::Bold);
-            assert_eq!(std::fs::read(source).unwrap(), bytes);
+            assert_eq!(std::fs::read(&source).unwrap(), bytes);
             window.state.close_active_tab(window.hwnd);
+            assert_active();
+            #[cfg(feature = "model-loopback-tests")]
+            exercise_local_form_suggestions(&window, &source, &bytes, extension);
             assert_active();
             exercise_table_body_form(&window, scratch.path(), format, extension);
             assert_active();
             exercise_story_body_form(&window, scratch.path(), format, extension, false);
             assert_active();
             exercise_story_body_form(&window, scratch.path(), format, extension, true);
+            assert_active();
+            exercise_merged_table_form(&window, scratch.path(), format, extension);
             assert_active();
         }
         MACRO_TEST_PROFILE.set(None);
@@ -1123,6 +1128,92 @@ fn exercise_table_body_form(window: &Window, directory: &Path, format: DocumentF
     assert_eq!(std::fs::read(source).unwrap(), bytes);
     window.state.close_active_tab(window.hwnd);
     assert_eq!(window.state.active_document_tab(), current);
+}
+
+fn exercise_merged_table_form(window: &Window, directory: &Path, format: DocumentFormat, extension: &str) {
+    use jueony_editor_native::{CellParagraph, business_form::BusinessFormTemplate};
+    use rhwp_wrap::{BodyParagraph, CellParagraph as WrapCell, CellTextRange as WrapCellRange, DocumentEdit,
+        NewDocument, TextPosition as WrapPosition, TextRange as WrapRange};
+
+    let body = BodyParagraph { section: 0, paragraph: 0 };
+    let anchor = Paragraph { section: 0, index: 1 };
+    let body_text = "본문 {{부서}}";
+    let wrapper_format = match format {
+        DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
+        DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
+    };
+    let make_fixture = |covered_text: &str| {
+        let mut document = rhwp_wrap::new_document(NewDocument::default()).unwrap();
+        document.apply(DocumentEdit::ReplaceText {
+            range: WrapRange { paragraph: body, bytes: 0..0 }, replacement: body_text,
+        }).unwrap();
+        document.apply(DocumentEdit::InsertTable {
+            at: WrapPosition { paragraph: body, byte: body_text.len() }, rows: 2, columns: 2,
+        }).unwrap();
+        let table = document.tables_in_paragraph(BodyParagraph { section: anchor.section, paragraph: anchor.index }).unwrap()[0];
+        for (row, column, value) in [(0, 0, "담당 {{부서}} · {{본문:안내}}"), (0, 1, covered_text),
+            (1, 0, "회신 {{부서}}"), (1, 1, "표 원문 보존")]
+        {
+            if value.is_empty() { continue; }
+            let paragraph = WrapCell { table, row, column, paragraph: 0 };
+            document.replace_cell_text(WrapCellRange { paragraph, bytes: 0..0 }, value).unwrap();
+        }
+        document.merge_table_cells(table, (0, 0), (0, 1)).unwrap();
+        document.encode(wrapper_format).unwrap()
+    };
+
+    let source = directory.join(format!("institution-merged.{extension}"));
+    let unsupported = directory.join(format!("institution-merged-multiparagraph.{extension}"));
+    let target = directory.join(format!("institution-merged-copy.{extension}"));
+    let source_bytes = make_fixture("");
+    let unsupported_bytes = make_fixture("둘째 {{부서}}");
+    std::fs::write(&source, &source_bytes).unwrap();
+    std::fs::write(&unsupported, &unsupported_bytes).unwrap();
+    let discovered = BusinessFormTemplate::open(source.clone()).unwrap().discover_body_fields().unwrap();
+    assert_eq!(discovered.value_lines(), "부서=\r\n안내=");
+    let tab = window.state.active_document_tab();
+    let version = window.state.preview.borrow().document_version();
+    let invoke = || unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::FillBodyFormFields as usize)), None) };
+
+    DOCUMENT_OPEN_REQUEST.set(Some(unsupported.clone()));
+    drive_macro_steps(window, VecDeque::new(), Some((target.clone(), false)), false, invoke);
+    assert!(DOCUMENT_OPEN_REQUEST.take().is_none());
+    assert!(!target.exists());
+    assert_eq!(window.state.active_document_tab(), tab);
+    assert_eq!(window.state.preview.borrow().document_version(), version);
+    assert_eq!(std::fs::read(unsupported).unwrap(), unsupported_bytes);
+
+    DOCUMENT_OPEN_REQUEST.set(Some(source.clone()));
+    set_macro_test_input(Some("부서=업무팀\r\n안내=다음 회의"));
+    drive_macro_steps(window, VecDeque::from([
+        ("기관 양식 항목 입력", IDOK.0 as usize), ("기관 양식 항목 확인", IDOK.0 as usize),
+    ]), Some((target.clone(), false)), true, invoke);
+    set_macro_test_input(None);
+    assert!(DOCUMENT_OPEN_REQUEST.take().is_none());
+    let (before, after) = MASTER_REVIEW.take().unwrap();
+    assert!(before.contains("표 1행 1–2열 병합 셀 · 담당 {{부서}} · {{본문:안내}}"));
+    assert!(after.contains("본문 업무팀") && after.contains("표 1행 1–2열 병합 셀 · 담당 업무팀 · 다음 회의"));
+    assert!(after.contains("표 2행 1열 · 회신 업무팀"));
+
+    let mut editor = jueony_editor_native::open();
+    let original = editor.open_document(&source_bytes).unwrap();
+    let saved = editor.open_file(target).unwrap();
+    let table = editor.tables(saved, anchor).unwrap()[0];
+    let primary = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+    assert_eq!(editor.merged_primary_paragraph(saved, primary), Ok("담당 업무팀 · 다음 회의"));
+    assert!(editor.merged_primary_paragraph(saved, CellParagraph { column: 1, ..primary }).is_err());
+    assert_eq!(editor.merged_primary_paragraph_shape_ids(saved, primary), editor.merged_primary_paragraph_shape_ids(original, primary));
+    assert_eq!(editor.paragraph(saved, Paragraph { section: 0, index: 0 }), Ok("본문 업무팀"));
+    for (column, expected) in [(0, "회신 업무팀"), (1, "표 원문 보존")] {
+        assert_eq!(editor.cell_paragraph(saved, CellParagraph { table, row: 1, column, paragraph: 0 }), Ok(expected));
+    }
+    let original_layout = editor.page_layout(original, 0..1).unwrap();
+    let saved_layout = editor.page_layout(saved, 0..1).unwrap();
+    assert_eq!(saved_layout.pages[0].merged_cells, original_layout.pages[0].merged_cells);
+    assert_eq!(saved_layout.pages[0].table_cells, original_layout.pages[0].table_cells);
+    assert_eq!(std::fs::read(source).unwrap(), source_bytes);
+    window.state.close_active_tab(window.hwnd);
+    assert_eq!(window.state.active_document_tab(), tab);
 }
 
 fn exercise_story_body_form(window: &Window, directory: &Path, format: DocumentFormat, extension: &str, with_table: bool) {
@@ -1231,6 +1322,159 @@ fn exercise_story_body_form(window: &Window, directory: &Path, format: DocumentF
     assert_eq!(std::fs::read(source).unwrap(), bytes);
     window.state.close_active_tab(window.hwnd);
     assert_eq!(window.state.active_document_tab(), current);
+}
+
+#[cfg(feature = "model-loopback-tests")]
+fn exercise_local_form_suggestions(window: &Window, source: &Path, original: &[u8], extension: &str) {
+    use crate::model_job::{LOCAL_OFFLINE_ONLY, LOCAL_OFFLINE_REPLY};
+    use serde_json::{Value, json};
+    use std::sync::mpsc;
+    use windows::Win32::UI::WindowsAndMessaging::{GW_ENABLEDPOPUP, GetWindowTextW};
+
+    const MEMO: &str = "합성 메모: 자료 정리 완료";
+    const MANUAL: &str = "수동 접수팀";
+    const SUGGESTION: &str = "정리한 자료를 안내합니다.";
+    struct Driver {
+        case: &'static str,
+        entered: bool,
+        prompt: Option<String>,
+        prefilled: Option<String>,
+        comparison: Option<String>,
+    }
+    thread_local! { static FORM_AI: RefCell<Option<Driver>> = const { RefCell::new(None) }; }
+    unsafe extern "system" fn answer(owner: HWND, _: u32, _: usize, _: u32) {
+        let Some(popup) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }).ok().filter(|popup| {
+            *popup != owner && unsafe { GetWindow(*popup, GW_OWNER) }.ok() == Some(owner)
+        }) else { return };
+        let mut title = [0; 80];
+        let len = unsafe { GetWindowTextW(popup, &mut title) }.max(0) as usize;
+        let title = String::from_utf16_lossy(&title[..len]);
+        let read = |id| {
+            let mut text = [0; 2_048];
+            let len = unsafe { GetDlgItemTextW(popup, id, &mut text) } as usize;
+            String::from_utf16_lossy(&text[..len])
+        };
+        let command = FORM_AI.with_borrow_mut(|driver| {
+            let driver = driver.as_mut()?;
+            let command = match title.as_str() {
+                "기관 양식 항목 입력" if !driver.entered => {
+                    driver.entered = true;
+                    let _ = unsafe { SetDlgItemTextW(popup, 592, w!("안내=\r\n부서=수동 접수팀")) };
+                    usize::from(crate::macro_dialog::SUGGEST_FORM)
+                }
+                "기관 양식 항목 입력" => {
+                    driver.prefilled = Some(read(592));
+                    IDCANCEL.0 as usize
+                }
+                "서술형 작성 메모" => {
+                    let memo: Vec<_> = MEMO.encode_utf16().chain([0]).collect();
+                    let _ = unsafe { SetDlgItemTextW(popup, 610, PCWSTR(memo.as_ptr())) };
+                    IDOK.0 as usize
+                }
+                "OpenAI 호환 로컬 모델" => {
+                    unsafe {
+                        let _ = SetDlgItemTextW(popup, 111, w!("3210"));
+                        let _ = SetDlgItemTextW(popup, 100, w!("synthetic-form-suggestion"));
+                    }
+                    IDOK.0 as usize
+                }
+                "빈 서술형 문구 로컬 전송 확인" => {
+                    let exact = read(105) == "synthetic-form-suggestion"
+                        && read(107) == "http://127.0.0.1:3210/v1/chat/completions";
+                    driver.prompt = exact.then(|| read(106).replace("\r\n", "\n"));
+                    if exact && driver.case != "decline" { IDOK.0 as usize } else { IDCANCEL.0 as usize }
+                }
+                "기관 양식 항목 확인" => {
+                    driver.comparison = Some(read(109));
+                    if driver.case == "approved" { IDOK.0 as usize } else { IDCANCEL.0 as usize }
+                }
+                _ => IDCANCEL.0 as usize,
+            };
+            Some(command)
+        });
+        if let Some(command) = command {
+            unsafe { let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(command)), None); }
+        }
+    }
+
+    let owner = window.hwnd;
+    let state = &window.state;
+    let tab = state.active_document_tab();
+    let active = state.preview.borrow().document_version();
+    LOCAL_OFFLINE_ONLY.set(true);
+    for case in ["decline", "manual-key", "duplicate-name", "source-replaced", "review-cancel", "approved"] {
+        let output = source.with_extension(format!("{case}.{extension}"));
+        FORM_SAVE_REQUEST.set(Some((output.clone(), false)));
+        DOCUMENT_OPEN_REQUEST.set(Some(source.to_owned()));
+        FORM_AI.set(Some(Driver { case, entered: false, prompt: None, prefilled: None, comparison: None }));
+        let (sent, observed) = mpsc::channel();
+        LOCAL_OFFLINE_REPLY.set(Some(Box::new(move |payload| {
+            sent.send(payload).unwrap();
+            let fields = match case {
+                "manual-key" => json!([{ "name":"부서", "value":"덮어쓰기" }]),
+                "duplicate-name" => json!([{ "name":"안내", "value":"중복" }, { "name":"안내", "value":SUGGESTION }]),
+                _ => json!([{ "name":"안내", "value":SUGGESTION }]),
+            };
+            json!({"choices":[{"message":{"role":"assistant","content":json!({"fields":fields}).to_string()},
+                "finish_reason":"stop"}]}).to_string().into_bytes()
+        })));
+        let timer = unsafe { SetTimer(Some(owner), 786, 20, Some(answer)) };
+        assert_ne!(timer, 0);
+        unsafe { let _ = SendMessageW(owner, WM_COMMAND, Some(WPARAM(MenuCommand::FillBodyFormFields as usize)), None); }
+        assert!(DOCUMENT_OPEN_REQUEST.take().is_none());
+        let prompt = FORM_AI.with_borrow(|driver| driver.as_ref().unwrap().prompt.clone()).expect("reviewed model, endpoint and prompt");
+        let reviewed: Value = serde_json::from_str(prompt.split_once("\n\n").unwrap().1).unwrap();
+        assert_eq!(reviewed, json!({"names":["안내"], "memo":MEMO}));
+        for outside in [MANUAL, "수신", "{{본문:안내}}", "기관 양식"] { assert!(!prompt.contains(outside)); }
+
+        if case == "decline" {
+            assert!(matches!(observed.try_recv(), Err(mpsc::TryRecvError::Empty)));
+            assert!(LOCAL_OFFLINE_REPLY.take().is_some());
+        } else {
+            let wire: Value = serde_json::from_slice(&observed.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
+            assert_eq!(wire, json!({"model":"synthetic-form-suggestion","stream":false,"max_tokens":2048,
+                "messages":[{"role":"user","content":prompt}]}));
+            assert!(LOCAL_OFFLINE_REPLY.take().is_none());
+            let retired = source.with_extension(format!("{extension}.form-original"));
+            if case == "source-replaced" {
+                std::fs::rename(source, &retired).unwrap();
+                std::fs::write(source, original).unwrap();
+            }
+            let deadline = Instant::now() + Duration::from_secs(2);
+            let worker = loop {
+                let worker = state.model_session.test_worker().unwrap();
+                if worker.finished { break worker.id; }
+                assert!(Instant::now() < deadline);
+                std::thread::yield_now();
+            };
+            unsafe { let _ = SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
+            if case == "source-replaced" {
+                std::fs::rename(source, source.with_extension(format!("{extension}.form-copy"))).unwrap();
+                std::fs::rename(retired, source).unwrap();
+            }
+        }
+        unsafe { let _ = KillTimer(Some(owner), timer); }
+        let evidence = FORM_AI.take().unwrap();
+        if case == "decline" { assert_eq!(evidence.prefilled.as_deref(), Some("부서=수동 접수팀\r\n안내=")); }
+        let expected = format!("수신 {MANUAL} · 안내 {SUGGESTION}\r\n확인 {MANUAL}");
+        assert_eq!(evidence.comparison.as_deref(), matches!(case, "review-cancel" | "approved").then_some(expected.as_str()));
+        assert!(!state.model_session.has_request());
+        assert!(state.pending_form_suggestions.borrow().is_none());
+        assert_eq!(FORM_SAVE_REQUEST.take().is_none(), case == "approved");
+        assert_eq!(output.exists(), case == "approved");
+        if case == "approved" {
+            let mut reopened = jueony_editor_native::open();
+            let saved = reopened.open_file(output).unwrap();
+            assert_eq!(reopened.paragraph(saved, Paragraph { section: 0, index: 0 }).unwrap(), format!("수신 {MANUAL} · 안내 {SUGGESTION}"));
+            assert_eq!(reopened.paragraph(saved, Paragraph { section: 0, index: 1 }).unwrap(), format!("확인 {MANUAL}"));
+            state.close_active_tab(owner);
+        }
+        assert_eq!(state.active_document_tab(), tab);
+        assert_eq!(state.preview.borrow().document_version(), active);
+        assert_eq!(std::fs::read(source).unwrap(), original);
+        println!("{extension}/{case}: only requested blank narrative and memo in approved payload; original and active document intact");
+    }
+    LOCAL_OFFLINE_ONLY.set(false);
 }
 
 #[test]
@@ -2451,6 +2695,7 @@ fn native_png_resize_macro_menu_preserves_picture_and_history() {
                 WorkspaceCommand::CreateWorkspace { name: ext },
             ).unwrap() else { panic!("workspace creation") };
             macros.save(workspace, "PNG", "old", "new").unwrap();
+            MACRO_INDEX.set(macros.list(workspace).unwrap().iter().position(|entry| entry.name() == "PNG").unwrap());
             let mut legacy = DocumentMacro::default();
             legacy.add_replacement("old", "new").unwrap();
             macros.save_recording(workspace, "legacy", &legacy).unwrap();
@@ -2498,9 +2743,121 @@ fn native_png_resize_macro_menu_preserves_picture_and_history() {
             select();
             assert_eq!(current().1, before);
             assert_eq!(std::fs::read(source).unwrap(), source_bytes);
-            assert_eq!(std::fs::read(recording).unwrap(), saved);
+            assert_eq!(std::fs::read(&recording).unwrap(), saved);
+            exercise_png_placement_recording(&window, &macros, workspace, format, ext, scratch.path(), &recording);
         }
     });
+}
+
+fn exercise_png_placement_recording(
+    window: &Window, macros: &MacroStore, workspace: WorkspaceId, format: DocumentFormat,
+    extension: &str, directory: &Path, recording: &Path,
+) {
+    use std::{fs, os::windows::fs::OpenOptionsExt};
+
+    let name = "떠 있는 PNG";
+    macros.save(workspace, name, "old", "new").unwrap();
+    let selection = macros.list(workspace).unwrap().iter().position(|entry| entry.name() == name).unwrap();
+    let source = directory.join(format!("placement-source.{extension}"));
+    let second = directory.join(format!("placement-replay.{extension}"));
+    let mut editor = jueony_editor_native::open();
+    let fixture = editor.open_document(include_bytes!("../tests/fixtures/floating-behind-text-png.hwpx")).unwrap();
+    let original = editor.encode_document(fixture, format).unwrap();
+    fs::write(&source, &original).unwrap();
+    fs::write(&second, &original).unwrap();
+    window.state.open_document_path(window.hwnd, source.clone());
+    let picture = || window.state.preview.borrow().page().unwrap().pictures[0].clone();
+    let select = || {
+        let bounds = picture().bounds;
+        assert!(window.state.preview.borrow_mut().begin_text_drag(
+            bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0,
+        ).is_some());
+        assert!(window.state.preview.borrow().picture_placement_for_edit().is_some());
+    };
+    let current = || window.state.preview.borrow().document_version();
+    let run = |answer: Option<bool>| {
+        MACRO_INDEX.set(selection);
+        MASTER_REVIEW.set(None);
+        let mut steps = VecDeque::from([("저장된 반복 치환", 685)]);
+        if let Some(approved) = answer {
+            steps.push_back(("PNG 배치 기록 확인", if approved { IDOK.0 } else { IDCANCEL.0 } as usize));
+        }
+        run_macro_steps(window, steps, None, true);
+    };
+    let original_picture = picture();
+    assert!(!original_picture.inline);
+    let initial = current();
+    run(None);
+    assert_eq!(current(), initial);
+    select();
+    run(Some(false));
+    assert_eq!(current(), initial);
+    let (before, after) = MASTER_REVIEW.take().unwrap();
+    assert!(before.contains("떠 있는 PNG") && after.contains("기존 본문 위치에서 글자처럼 배치"));
+    assert!(after.contains("업무 기록 저장 이름"));
+
+    let saved_before = fs::read(recording).unwrap();
+    let blocked = fs::OpenOptions::new().read(true).share_mode(1).open(recording).unwrap();
+    run(Some(true));
+    assert_eq!(current(), initial);
+    assert_eq!(picture(), original_picture);
+    assert_eq!(fs::read(recording).unwrap(), saved_before);
+    assert_eq!(window.state.preview.borrow().notice(), Some("업무 기록을 저장하지 못해 PNG 배치 변경을 취소했습니다."));
+    drop(blocked);
+
+    let retired = source.with_extension("placement-previous");
+    let (stale, previous) = (source.clone(), retired.clone());
+    before_macro_review_response(move || {
+        fs::rename(&stale, &previous).unwrap();
+        fs::copy(&previous, &stale).unwrap();
+    });
+    run(Some(true));
+    assert_eq!(current(), initial);
+    assert_eq!(fs::read(recording).unwrap(), saved_before);
+    fs::remove_file(&source).unwrap();
+    fs::rename(retired, &source).unwrap();
+
+    run(Some(true));
+    assert_eq!(current().revision, initial.revision + 1);
+    let placed = picture();
+    assert!(placed.inline);
+    assert_eq!(placed.owner, original_picture.owner);
+    assert_eq!(placed.png, original_picture.png);
+    assert_eq!((placed.bounds.width, placed.bounds.height), (original_picture.bounds.width, original_picture.bounds.height));
+    let persisted = fs::read(recording).unwrap();
+    let snapshot: serde_json::Value = serde_json::from_slice(&persisted).unwrap();
+    assert_eq!(snapshot["schema"], serde_json::json!(37));
+    window.state.preview.borrow_mut().restore_history(false);
+    assert_eq!(picture(), original_picture);
+    let undone = current();
+    window.state.preview.borrow_mut().restore_history(false);
+    assert_eq!(current(), undone);
+
+    window.state.open_document_path(window.hwnd, second.clone());
+    select();
+    let fresh = current();
+    run(Some(false));
+    assert_eq!(current(), fresh);
+    run(Some(true));
+    assert_eq!(current().revision, fresh.revision + 1);
+    assert_eq!(picture(), placed);
+    let output = directory.join(format!("placement-result.{extension}"));
+    window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+    let output = fs::read(output).unwrap();
+    let reopened = editor.open_document(&output).unwrap();
+    assert_eq!(editor.page_layout(reopened, 0..1).unwrap().pages[0].pictures, [placed]);
+    let owner = original_picture.owner.unwrap();
+    let address = rhwp_wrap::PictureAddress { anchor: rhwp_wrap::BodyParagraph {
+        section: owner.anchor.section, paragraph: owner.anchor.index,
+    }, control: owner.control };
+    let saved_engine = rhwp_wrap::open_document(&output).unwrap();
+    assert_eq!(saved_engine.body_picture_anchor(address).unwrap().byte, "앞🙂".len());
+    assert_eq!(editor.paragraph(reopened, owner.anchor), Ok("앞🙂뒤"));
+    window.state.preview.borrow_mut().restore_history(false);
+    assert_eq!(picture(), original_picture);
+    assert_eq!(fs::read(source).unwrap(), original);
+    assert_eq!(fs::read(second).unwrap(), original);
+    assert_eq!(fs::read(recording).unwrap(), persisted);
 }
 
 #[test]

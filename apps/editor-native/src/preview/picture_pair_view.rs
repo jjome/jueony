@@ -53,9 +53,11 @@ fn mixed_object_bounds(page: &DocumentPage, owner: MixedObjectOwner) -> Option<P
             if let [picture] = page.pictures.as_slice() {
                 return (picture.inline && picture.owner == Some(owner)).then_some(picture.bounds);
             }
-            direct_object_frame(page)?.into_iter().find(|(candidate, _)| {
+            direct_object_frame(page).and_then(|frame| frame.into_iter().find(|(candidate, _)| {
                 *candidate == MixedObjectOwner::InlinePicture(owner)
-            }).map(|(_, bounds)| bounds)
+            })).or_else(|| four_object_frame(page)?.0.into_iter().find(|(candidate, _)| {
+                *candidate == MixedObjectOwner::InlinePicture(owner)
+            })).map(|(_, bounds)| bounds)
         }
     }
 }
@@ -178,7 +180,7 @@ impl Preview {
         if self.has_unsaved_changes() { return None; }
         let page = self.page()?;
         let index = page.index;
-        if (self.picture_pair_owners().is_some() || self.direct_object_triple_active())
+        if (self.picture_pair_owners().is_some() || self.mixed_object_owners().is_some() || self.direct_object_triple_active())
             && let Some((objects, paint)) = four_object_frame(page)
         {
             let hit = objects.into_iter().find(|(_, r)| {
@@ -197,7 +199,7 @@ impl Preview {
                 if selected.order.contains(&hit) || selected.fourth == Some(hit) {
                     return Some(drag);
                 }
-                if selected.fourth.is_some() || !matches!(hit, MixedObjectOwner::Equation(_)) {
+                if selected.fourth.is_some() {
                     return None;
                 }
                 let caret = TextPosition { paragraph: hit.address().anchor, byte: 0 };
@@ -207,18 +209,27 @@ impl Preview {
                 self.show_notice("그림 두 개와 수식 두 개를 선택했습니다.");
                 return Some(drag);
             }
-            let [first, second] = self.picture_pair_owners()?;
-            if !matches!(hit, MixedObjectOwner::Equation(_)) {
+            let pair = if let Some(pair) = self.mixed_object_owners() {
+                if pair.contains(&hit) {
+                    return verify_scope(self).map(|_| drag);
+                }
+                pair
+            } else {
+                if !matches!(hit, MixedObjectOwner::Equation(_)) { return None; }
+                self.picture_pair_owners()?.map(MixedObjectOwner::InlinePicture)
+            };
+            if !pair.iter().all(|owner| objects.iter().any(|(candidate, _)| owner == candidate)) {
                 return None;
             }
             let scope = verify_scope(self)?;
             let caret = TextPosition { paragraph: hit.address().anchor, byte: 0 };
             self.set_pointer_selection(caret, caret)?;
-            let order = [MixedObjectOwner::InlinePicture(first), MixedObjectOwner::InlinePicture(second), hit];
+            let [first, second] = pair;
+            let order = [first, second, hit];
             self.direct_object_triple.set(Some(DirectObjectTriple {
                 version: self.version, page: index, scope, paint, order, fourth: None,
             }));
-            self.show_notice("그림 두 개와 수식을 선택했습니다.");
+            self.show_notice("개체 세 개를 선택했습니다.");
             return Some(drag);
         }
         let objects = direct_object_frame(page)?;
@@ -328,10 +339,20 @@ impl Preview {
                     .map(StoredDirectObjectView::TwoEquations)
             }
             DirectObjectPaint::Four { .. } => {
-                let [InlinePicture(first), InlinePicture(second), Equation(third)] = selection.order else { return None };
-                let Equation(fourth) = selection.fourth? else { return None };
+                let [first, second, third] = selection.order;
+                let order = [first, second, third, selection.fourth?];
+                let mut pictures = order.into_iter().filter_map(|owner| match owner {
+                    InlinePicture(address) => saved_address(address),
+                    _ => None,
+                });
+                let mut equations = order.into_iter().enumerate().filter_map(|(index, owner)| match owner {
+                    Equation(address) => Some((index as u8, address)),
+                    _ => None,
+                });
+                let (a, first_equation) = equations.next()?;
+                let (b, second_equation) = equations.next()?;
                 StoredFourDirectObjects::capture(fingerprint, &self.editor, self.version, page,
-                    [saved_address(first)?, saved_address(second)?], [third, fourth], scope.2)
+                    [pictures.next()?, pictures.next()?], [first_equation, second_equation], [a, b], scope.2)
                     .map(StoredDirectObjectView::Four)
             }
         }
@@ -356,9 +377,12 @@ impl Preview {
                 Some((insert_click(equations.map(Equation), picture_owner(picture), picture_at)?, None))
             }
             StoredDirectObjectView::Four(saved) => {
-                let ([first, second], [third, fourth]) =
+                let (pictures, equations, positions) =
                     saved.restore(fingerprint, &self.editor, self.version, &page, source.generation)?;
-                Some(([picture_owner(first), picture_owner(second), Equation(third)], Some(Equation(fourth))))
+                let mut pictures = pictures.map(picture_owner).into_iter();
+                let mut equations = equations.map(Equation).into_iter();
+                let mut owner = |index| if positions.contains(&index) { equations.next() } else { pictures.next() };
+                Some(([owner(0)?, owner(1)?, owner(2)?], Some(owner(3)?)))
             }
         };
         let Some((order, fourth)) = restore_order() else { return; };
@@ -469,7 +493,7 @@ impl Preview {
             | (MixedObjectOwner::InlinePicture(picture), MixedObjectOwner::Equation(equation))
                 if equation != picture && self.mixed_owners_were_painted(order) => "수식과 그림을 선택했습니다.",
             (MixedObjectOwner::Equation(first), MixedObjectOwner::Equation(second))
-                if self.has_painted_equation_pair([first, second]) => "수식 두 개를 선택했습니다.",
+                if first != second && self.mixed_owners_were_painted(order) => "수식 두 개를 선택했습니다.",
             _ => return None,
         };
         if rectangles_overlap(mixed_object_bounds(page, a)?, mixed_object_bounds(page, b)?) {
@@ -543,6 +567,11 @@ impl Preview {
     }
 
     fn mixed_owners_were_painted(&self, owners: [MixedObjectOwner; 2]) -> bool {
+        if let Some((objects, paint)) = self.page().and_then(four_object_frame) {
+            return owners[0] != owners[1]
+                && owners.iter().all(|owner| objects.iter().any(|(candidate, _)| owner == candidate))
+                && self.direct_object_frame_was_painted(paint);
+        }
         if let [MixedObjectOwner::Equation(first), MixedObjectOwner::Equation(second)] = owners {
             return self.has_painted_equation_pair([first, second]);
         }

@@ -415,21 +415,29 @@ impl StoredEquationPictureTriple {
     }
 }
 
-/// Two PNGs followed by two equations, each pair in click order.
+/// Two PNGs and two equations, with each pair in click order and explicit equation positions.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct StoredFourDirectObjects {
     ordered_pictures: [StoredPictureSelection; 2],
     ordered_equations: [StoredEquationSelection; 2],
     picture_bounds: [[u64; 4]; 2],
+    #[serde(default = "png_first_equation_positions", skip_serializing_if = "is_png_first_equation_positions")]
+    equation_positions: [u8; 2],
     generation: ViewSourceGeneration,
+}
+
+fn png_first_equation_positions() -> [u8; 2] { [2, 3] }
+
+fn is_png_first_equation_positions(positions: &[u8; 2]) -> bool {
+    *positions == png_first_equation_positions()
 }
 
 impl StoredFourDirectObjects {
     pub fn capture(
         fingerprint: CellDocumentFingerprint, editor: &crate::Jueony, version: crate::DocumentVersion,
         page: &crate::DocumentPage, pictures: [BodyPictureAddress; 2],
-        equations: [crate::BodyObjectAddress; 2], generation: ViewSourceGeneration,
+        equations: [crate::BodyObjectAddress; 2], equation_positions: [u8; 2], generation: ViewSourceGeneration,
     ) -> Option<Self> {
         if page.pictures.len() != 2 || page.equations.len() != 2 { return None; }
         let capture_picture = |owner: BodyPictureAddress| {
@@ -453,6 +461,7 @@ impl StoredFourDirectObjects {
                 StoredEquationSelection::capture(fingerprint, page, equations[1])?,
             ],
             picture_bounds: [first_bounds, second_bounds],
+            equation_positions,
             generation,
         };
         saved.is_valid().then_some(saved)
@@ -463,19 +472,21 @@ impl StoredFourDirectObjects {
     pub fn restore(
         self, fingerprint: CellDocumentFingerprint, editor: &crate::Jueony, version: crate::DocumentVersion,
         page: &crate::DocumentPage, generation: ViewSourceGeneration,
-    ) -> Option<([BodyPictureAddress; 2], [crate::BodyObjectAddress; 2])> {
+    ) -> Option<([BodyPictureAddress; 2], [crate::BodyObjectAddress; 2], [u8; 2])> {
         if generation != self.generation || !self.is_valid() { return None; }
         let [first, second] = self.ordered_equations;
         let equations = [first.restore(fingerprint, page)?, second.restore(fingerprint, page)?];
         let pictures = self.ordered_pictures.map(|item| item.owner);
-        (Self::capture(fingerprint, editor, version, page, pictures, equations, generation)? == self)
-            .then_some((pictures, equations))
+        (Self::capture(fingerprint, editor, version, page, pictures, equations, self.equation_positions, generation)? == self)
+            .then_some((pictures, equations, self.equation_positions))
     }
 
     fn is_valid(self) -> bool {
         let [a, b] = self.ordered_equations;
         let [c, d] = self.ordered_pictures;
+        let [first, second] = self.equation_positions;
         if !(StoredEquationPair { order: [a, b], generation: self.generation }).is_valid()
+            || first >= second || second >= 4
             || c.fingerprint != a.fingerprint || d.fingerprint != a.fingerprint || c.asset == d.asset
         {
             return false;

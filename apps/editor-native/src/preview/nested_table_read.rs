@@ -71,8 +71,12 @@ impl PositionedNestedCaptionReview {
         let owner = format!("{}쪽 · 구역 {} · 본문 문단 {} · 부모 셀 {}행 {}열 · 중첩 셀 {}행 {}열 · {side} 캡션",
             target.page + 1, target.address.anchor.section + 1, target.address.anchor.index + 1,
             u32::from(parent.row) + 1, u32::from(parent.column) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1);
-        AgentReviewText { before: format!("{owner}\n{}", target.source),
-            after: format!("{owner}\n{}", self.replacement), changed: 1 }
+        let describe = |text: &str| {
+            let lines = text.split('\n').count();
+            let characters = text.chars().filter(|&ch| ch != '\n' && ch != '\r').count();
+            format!("{owner}\n캡션 문구: {lines}줄 · {characters}자\n{text}")
+        };
+        AgentReviewText { before: describe(&target.source), after: describe(&self.replacement), changed: 1 }
     }
 
     fn apply_to(&self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, DocumentError> {

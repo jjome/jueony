@@ -384,6 +384,12 @@ pub(crate) fn confirm_section_line_numbers_macro(
     confirm_section_line_numbers_target(owner, section, section, before, after)
 }
 
+pub(crate) fn confirm_manual_section_line_numbers(
+    owner: HWND, before: &str, after: &str,
+) -> Result<bool, ModelDialogError> {
+    confirm_text_change(owner, "본문 줄 번호 변경 확인", before, after, &POSITION_AND_ROW_BREAK_CONTROLS)
+}
+
 pub(crate) fn confirm_section_line_numbers_target(
     owner: HWND, recorded: usize, section: usize, before: jueony_editor_native::SectionLineNumbers,
     after: jueony_editor_native::SectionLineNumbers,

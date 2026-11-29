@@ -48,6 +48,7 @@
 | R12 모델 응답을 닫을 때 채팅 저장 대상 재확인 | 응답창 동안 업무 변경 후 저장 확인 생략과 정상 승인 대조 |
 | N021 일반 두 쪽 HWP의 쪽 번호 만들기 및 이동 | `n021_plain_two_page_hwp_page_number_roundtrip`과 빈 HWPX·한 쪽 대조 |
 | N040 기본 공문 초안에 붙임 제목 두 개 입력 | `native_basic_drafts_review_save_and_reopen_hwpx`와 `official_letter_enclosure_is_optional_and_saved_as_reviewed_text` |
+| N022 편집 가능한 일반 표 단일 셀의 첫 줄 들여쓰기 단축키 | `n022_margin_chords_preserve_table_cell_and_body`에서 HWP·HWPX 재열기와 선택·Undo·Redo, 보호·F5 대조 |
 
 실제 공급자 연결(N024–N028)에서 필요한 계정·권한·기관망과 독립 한글 비교는 합성 결과로 완료 처리하지 않는다. 개발 가능한 연결 경로는 해당 환경 검증 전에 구현한다.
 

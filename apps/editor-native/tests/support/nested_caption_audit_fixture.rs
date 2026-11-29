@@ -88,6 +88,17 @@ fn nested_caption_fixture(side: &str, gap: u32, split: bool, centered: bool, twi
         let caption = format!(r#"<hp:caption side="{side}" fullSz="0" width="{width}" gap="{gap}" lastWidth="{last_width}"><hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0"><hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>{text}</hp:t></hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="{width}" flags="393216"/></hp:linesegarray></hp:p></hp:subList></hp:caption>"#);
         let mut edits = Vec::new();
         if isolated {
+            // Keep the parent row's declared height above both content extents.
+            // Top alignment prevents any remaining slack from moving the nested table.
+            let outer_size = outer.children().find(|node| node.tag_name().name() == "sz").unwrap();
+            edits.push((outer_size.attribute_node("height").unwrap().range_value(), "8000".into()));
+            let row = outer.children().find(|node| node.tag_name().name() == "tr").unwrap();
+            for cell in row.children().filter(|node| node.tag_name().name() == "tc") {
+                let cell_size = cell.children().find(|node| node.tag_name().name() == "cellSz").unwrap();
+                let content = cell.children().find(|node| node.tag_name().name() == "subList").unwrap();
+                edits.push((cell_size.attribute_node("height").unwrap().range_value(), "8000".into()));
+                edits.push((content.attribute_node("vertAlign").unwrap().range_value(), "TOP".into()));
+            }
             let host = outer.ancestors().find(|node| node.tag_name().name() == "p").unwrap();
             let following = host.next_siblings().skip(1).filter(|node| node.is_element()).collect::<Vec<_>>();
             let [body, other_table] = following.as_slice() else { panic!("expected two following body paragraphs") };

@@ -1,10 +1,16 @@
 param([string]$OldKit,[string]$NewKit,[string]$FixtureDirectory,[string]$Output,[switch]$PreflightOnly,
     [switch]$PortableE2b459cd,[switch]$FingerprintsOnly,
     [ValidateSet('e2b459cd','a43c59f9')][string]$PortableNewProduct='e2b459cd',
+    [ValidatePattern('^[0-9a-fA-F]{40}$')][string]$NewKitCommit,
+    [ValidatePattern('^[0-9a-fA-F]{64}$')][string]$NewKitManifestSha256,
     [ValidateSet('hwp','hwpx')][string]$PairFormat,[ValidateRange(0,999)][int]$PairIndex,
     [ValidateSet('old','new')][string]$FirstProduct)
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path "$PSScriptRoot/../../..").Path
+if (($NewKitCommit -or $NewKitManifestSha256) -and
+    (!$NewKitCommit -or !$NewKitManifestSha256 -or !$PortableE2b459cd -or $PSBoundParameters.ContainsKey('PortableNewProduct'))) {
+    throw 'A sealed candidate requires -PortableE2b459cd, -NewKitCommit and -NewKitManifestSha256 without -PortableNewProduct.'
+}
 $kits = @(
     @{ id='5583959d'; path=$OldKit; gui='8A431355E073372B0667F3FA60D358D5C332CCCC45D6FD9114EB928A0B46A858'; manifest='38B082A8753A0631BB33B67429F8D095FD6DF46078E65E5AC7163CCFD3838EA2' },
     @{ id='1838b81b'; path=$NewKit; gui='FEA2B585BE1ED66C77C8B7AC6984CCB08861A6EF749479E1E72A98DAC8E68680'; manifest='DF138F33E19F255C1506088695E27F2FFF2653A5309CB02E2841419A7B949260' }
@@ -20,15 +26,33 @@ if ($PortableE2b459cd) {
         $kits[1] = @{ id='a43c59f9'; path=$NewKit; gui='FBDD2541C54AA3006E298B6C2CB8865072C7DB3DEB117B3DEEC1822373959A01'; manifest='01FF774064CB4F7BC2D4E8B232C5D2AC7DDDA08CEE5B71FF03A98C0F0E0B710D' }
     }
 }
+
+if ($NewKitCommit) {
+    $verified = & "$repo/scripts/Package-NativeEditor.ps1" -VerifyDirectory (Join-Path $NewKit 'package') `
+        -ExpectedManifestSha256 $NewKitManifestSha256
+    $candidate = $verified.Directory
+    $package = Get-Content -LiteralPath (Join-Path $candidate 'package.json') -Raw | ConvertFrom-Json
+    $build = Get-Content -LiteralPath (Join-Path $candidate 'native-build.json') -Raw | ConvertFrom-Json
+    $commit = $NewKitCommit.ToLowerInvariant()
+    if ($build.sourceCommit -cne $commit -or $commit.StartsWith($kits[0].id, [StringComparison]::Ordinal)) {
+        throw 'Candidate build receipt does not establish the supplied distinct commit.'
+    }
+    $gui = $package.files | Where-Object path -CEQ 'jueony-editor-native.exe'
+    $kits[1] = @{
+        id=$commit; path=$NewKit; gui=$gui.sha256.ToUpperInvariant()
+        manifest=$verified.ManifestSha256.ToUpperInvariant(); engine=$package.engine.sourceManifestSha256.ToUpperInvariant()
+    }
+}
 $hashes = [ordered]@{
     hwp='B1456EA500E6BFBA439F826D952986F7A3359028161B1405FA674F217F960A7A'
     hwpx='8789FC18599CE4C5C12CB51F0A98FDF506E51CAAB51DC7318F29C2F9DAF021CF'
 }
 foreach ($kit in $kits) {
+    if (!$kit.engine) { $kit.engine = $engineHash }
     $kit.exe = (Resolve-Path "$($kit.path)/package/jueony-editor-native.exe").Path
     if ((Get-FileHash $kit.exe).Hash -cne $kit.gui -or
         (Get-FileHash "$($kit.path)/package/package.json").Hash -cne $kit.manifest -or
-        (Get-FileHash "$($kit.path)/package/engine-source.json").Hash -cne $engineHash) {
+        (Get-FileHash "$($kit.path)/package/engine-source.json").Hash -cne $kit.engine) {
         throw "Kit fingerprint mismatch: $($kit.id)"
     }
 }
@@ -38,7 +62,7 @@ foreach ($format in $hashes.Keys) {
     if ((Get-FileHash $sources[$format]).Hash -cne $hashes[$format]) { throw "Fixture fingerprint mismatch: $format" }
 }
 if ($FingerprintsOnly) {
-    [pscustomobject]@{ kits=@($kits.id); engineSha256=$engineHash; fixtureSha256=$hashes } |
+    [pscustomobject]@{ kits=@($kits.id); engineSha256=$engineHash; candidateEngineSha256=$kits[1].engine; fixtureSha256=$hashes } |
         ConvertTo-Json -Compress
     return
 }
@@ -73,7 +97,7 @@ public static class Nr09Host {
     }
 }
 '@
-function Get-Builders { @(Get-Process cargo,rustc,clang,ld.lld -ErrorAction SilentlyContinue).Count }
+function Get-Builders { @(Get-Process cargo,rustc,clang,ld.lld,lld,link -ErrorAction SilentlyContinue).Count }
 function Get-Load {
     $before = [Nr09Host]::Cpu()
     $buildersBefore = Get-Builders

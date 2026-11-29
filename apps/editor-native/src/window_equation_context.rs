@@ -38,6 +38,7 @@ impl WindowState {
         let actions = [
             (MenuCommand::InspectEquation, w!("선택 수식 정보")),
             (MenuCommand::EditEquation, w!("선택 수식 편집…")),
+            (MenuCommand::DeleteEquation, w!("선택 수식 삭제…")),
         ];
         let actions = if editable && self.active_document_allows_cell_edit() {
             &actions[..]
@@ -48,21 +49,21 @@ impl WindowState {
         self.file_prompt.set(true);
         match choose_canvas_context_command(hwnd, screen, actions) {
             Ok(Some(command)) => {
-                let edit = command == MenuCommand::EditEquation;
-                let current = (!edit || self.drain_tsf(hwnd, false))
+                let changes_equation = matches!(command, MenuCommand::EditEquation | MenuCommand::DeleteEquation);
+                let current = (!changes_equation || self.drain_tsf(hwnd, false))
                     && self.canvas_context_ready(hwnd) && self.active_document_tab() == tab
                     && self.manual_model_tab_epoch.get() == tab_epoch
-                    && (!edit || self.active_document_allows_cell_edit())
+                    && (!changes_equation || self.active_document_allows_cell_edit())
                     && self.preview.try_borrow().is_ok_and(|preview| {
                         preview.matches_body_formatting_target(&selection)
                             && self.visible_context_equation(hwnd, screen, &preview) == Some((page, &equation))
-                            && (!edit || (!preview.has_ordered_object_selection()
+                            && (!changes_equation || (!preview.has_ordered_object_selection()
                                 && preview.selected_equation() == Some(&equation)))
                     });
                 if !current {
                     self.set_notice(hwnd, "메뉴를 연 뒤 수식이나 문서 위치가 바뀌었습니다.");
-                } else if edit {
-                    self.change_selected_equation(hwnd, false);
+                } else if changes_equation {
+                    self.change_selected_equation(hwnd, command == MenuCommand::DeleteEquation);
                 } else {
                     self.inspect_equation(hwnd, &equation);
                 }

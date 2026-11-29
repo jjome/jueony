@@ -38,7 +38,7 @@ use windows::{
                 DialogBoxIndirectParamW, EN_CHANGE, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE,
                 ES_READONLY, ES_WANTRETURN, EndDialog, GetDlgItem, GetWindowLongPtrW,
                 GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IDCANCEL, IDOK,
-                LBN_SELCHANGE, LBS_EXTENDEDSEL, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LB_ADDSTRING, LB_GETCURSEL, LB_GETSEL,
+                LBN_DBLCLK, LBN_SELCHANGE, LBS_EXTENDEDSEL, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LB_ADDSTRING, LB_GETCURSEL, LB_GETSEL,
                 LB_RESETCONTENT, LB_SETCURSEL, LB_SETSEL, SendMessageW, SetDlgItemTextW, SetTimer, KillTimer, SetWindowLongPtrW,
                 WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND, WM_DROPFILES, WM_INITDIALOG, WM_TIMER, WS_BORDER,
                 WS_CAPTION, WS_CHILD, WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
@@ -1326,7 +1326,7 @@ impl Search<'_> {
             }
         } else if notification == 0 && (id == SEARCH || (self.questions && id == SEARCH_QUESTION)) {
             self.find(window, id == SEARCH_QUESTION)?;
-        } else if (id == MATCHES && notification == LBN_SELCHANGE)
+        } else if (id == MATCHES && matches!(notification, LBN_SELCHANGE | LBN_DBLCLK))
             || ((id == CHOOSE || id == OPEN_ORIGINAL) && notification == 0)
         {
             let query = read_query(window)?;
@@ -1340,7 +1340,7 @@ impl Search<'_> {
                 set_text(window, EXCERPT, "")?;
                 return Ok(false);
             };
-            if id == OPEN_ORIGINAL {
+            if id == OPEN_ORIGINAL || (id == MATCHES && notification == LBN_DBLCLK) {
                 let opened = {
                     let bound = self.bound_original.borrow();
                     match (&self.original, citation.original_location(), bound.as_ref()) {
@@ -2208,7 +2208,8 @@ mod original_preview_tests {
                 std::fs::rename(before_selection, &path).unwrap();
                 search.handle(window, MATCHES, LBN_SELCHANGE)?;
                 assert!(unsafe { IsWindowEnabled(control(window, OPEN_ORIGINAL)?) }.as_bool());
-                search.handle(window, OPEN_ORIGINAL, 0)?;
+                assert!(!search.handle(window, MATCHES, LBN_DBLCLK)?);
+                assert!(search.selected.borrow().is_none());
                 let text = |id| -> windows::core::Result<String> {
                     let item = control(window, id)?;
                     let mut buffer = [0; 256];

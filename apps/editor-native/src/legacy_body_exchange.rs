@@ -23,9 +23,9 @@ struct LegacyMacro {
 #[serde(deny_unknown_fields)]
 struct LegacyTemplate {
     version: u32,
-    operations: [LegacyOperation; 1],
-    #[serde(deserialize_with = "at_most_one_anchor")]
-    anchors: Option<(String, String)>,
+    operations: Vec<LegacyOperation>,
+    #[serde(deserialize_with = "bounded_anchors")]
+    anchors: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -147,13 +147,51 @@ impl LegacyOperation {
         {
             return Err(InvalidRecord);
         }
-        Ok(LegacyBodyChange::Replace { bytes: from..to, replacement })
+        Ok(LegacyBodyChange::Replace(LegacyTextChange { bytes: from..to, replacement }))
     }
+}
+
+struct LegacyTextChange {
+    bytes: Range<usize>,
+    replacement: String,
+}
+
+struct LegacyAnchoredEdit {
+    anchor: String,
+    change: LegacyTextChange,
+}
+
+impl LegacyAnchoredEdit {
+    fn read(operation: LegacyOperation, anchors: &mut BTreeMap<String, String>) -> Result<Self, LegacyBodyReplayError> {
+        use LegacyBodyReplayError::InvalidRecord;
+        if !matches!(&operation, LegacyOperation::ReplaceBodyText { .. } | LegacyOperation::DeleteBodyText { .. }) {
+            return Err(InvalidRecord);
+        }
+        let anchor = take_anchor(anchors, operation.anchor_key().ok_or(InvalidRecord)?)?;
+        let LegacyBodyChange::Replace(change) = operation.into_change(&anchor)? else { return Err(InvalidRecord) };
+        if !plain_text(&anchor) || change.bytes == (0..anchor.len()) {
+            return Err(InvalidRecord);
+        }
+        Ok(Self { anchor, change })
+    }
+
+    fn bind(&self, editor: &Jueony, version: DocumentVersion) -> Result<LegacyBodyPairEdit<'_>, LegacyBodyReplayError> {
+        let paragraph = bind_unique_paragraph(editor, version, &self.anchor)?;
+        let range = TextRange { paragraph, bytes: self.change.bytes.clone() };
+        Ok(LegacyBodyPairEdit { range, before: &self.anchor, replacement: &self.change.replacement })
+    }
+}
+
+pub struct LegacyBodyPairEdit<'a> {
+    pub range: TextRange,
+    pub before: &'a str,
+    pub replacement: &'a str,
 }
 
 enum LegacyBodyChange {
     NewDocument(LegacyDocumentDraft),
-    Replace { bytes: Range<usize>, replacement: String },
+    Replace(LegacyTextChange),
+    Pair([LegacyAnchoredEdit; 2]),
     Append(Vec<String>),
     Format(CharacterFormat),
     ParagraphGeometry(LegacyParagraphGeometry),
@@ -244,6 +282,7 @@ pub enum LegacyBodyReplayError {
     ChangedSource,
     MissingParagraph,
     AmbiguousParagraph,
+    AliasedParagraph,
     InvalidVariables,
     DraftTooLong,
 }
@@ -256,6 +295,7 @@ impl fmt::Display for LegacyBodyReplayError {
             Self::ChangedSource => "검토한 레거시 기록 파일이 변경되었습니다. 파일을 다시 선택하세요.",
             Self::MissingParagraph => "기록의 기준과 일치하는 편집 가능한 본문 문단을 찾을 수 없습니다.",
             Self::AmbiguousParagraph => "기록의 기준과 일치하는 본문 문단이 여러 개입니다.",
+            Self::AliasedParagraph => "서로 다른 기록 대상이 같은 본문 문단을 가리킵니다.",
             Self::InvalidVariables => "기록된 변수마다 한 줄에 이름=값을 한 번씩 입력하세요.",
             Self::DraftTooLong => "변수 적용 뒤에는 각 문단이 120자 이내이고 문서에 본문이 있어야 합니다.",
         })
@@ -281,20 +321,29 @@ impl LegacyBodyReplay {
         let (identity, bytes) = source_snapshot(&file).ok_or(LegacyBodyReplayError::ReadSource)?;
         use LegacyBodyReplayError::InvalidRecord;
         let LegacyMacro { workspace_id, name, id, created_at, template } = serde_json::from_slice(&bytes).map_err(|_| InvalidRecord)?;
-        let LegacyTemplate { version, operations: [operation], anchors } = template;
+        let LegacyTemplate { version, operations, mut anchors } = template;
         if version != 1 || created_at > 8_640_000_000_000_000
             || !valid_name(&id) || !valid_name(&workspace_id) || !valid_name(&name)
         {
             return Err(InvalidRecord);
         }
-        let anchor = match (operation.anchor_key(), anchors) {
-            (Some(expected), Some((key, text))) if expected == key.as_str() && valid_anchor_key(&key)
-                && !text.is_empty() && text.encode_utf16().count() <= 16_000
-                && !text.chars().any(char::is_control) => Some(text),
-            (None, None) => None,
+        let (anchor, change) = match operations.len() {
+            1 => {
+                let [operation]: [LegacyOperation; 1] = operations.try_into().map_err(|_| InvalidRecord)?;
+                let anchor = operation.anchor_key().map(|key| take_anchor(&mut anchors, key)).transpose()?;
+                let change = operation.into_change(anchor.as_deref().unwrap_or_default())?;
+                (anchor, change)
+            }
+            2 => {
+                let [first, second]: [LegacyOperation; 2] = operations.try_into().map_err(|_| InvalidRecord)?;
+                let pair = [LegacyAnchoredEdit::read(first, &mut anchors)?, LegacyAnchoredEdit::read(second, &mut anchors)?];
+                (None, LegacyBodyChange::Pair(pair))
+            }
             _ => return Err(InvalidRecord),
         };
-        let change = operation.into_change(anchor.as_deref().unwrap_or_default())?;
+        if !anchors.is_empty() {
+            return Err(InvalidRecord);
+        }
         Ok(Self { identity, digest: Sha256::digest(bytes).into(), workspace_id, name, id, anchor, change })
     }
 
@@ -309,19 +358,21 @@ impl LegacyBodyReplay {
         }
     }
 
+    pub fn review_pair(&self, editor: &Jueony, version: DocumentVersion) -> Result<Option<[LegacyBodyPairEdit<'_>; 2]>, LegacyBodyReplayError> {
+        let LegacyBodyChange::Pair([first, second]) = &self.change else { return Ok(None) };
+        let first = first.bind(editor, version)?;
+        let second = second.bind(editor, version)?;
+        if first.range.paragraph == second.range.paragraph {
+            return Err(LegacyBodyReplayError::AliasedParagraph);
+        }
+        Ok(Some([first, second]))
+    }
+
     pub fn review(&self, editor: &Jueony, version: DocumentVersion) -> Result<(Paragraph, &str, LegacyBodyPlan<'_>), LegacyBodyReplayError> {
         let anchor = self.anchor.as_deref().ok_or(LegacyBodyReplayError::InvalidRecord)?;
-        let mut matches = editor.source_locations(version).map_err(|_| LegacyBodyReplayError::MissingParagraph)?
-            .filter_map(|location| match location {
-                DocumentSourceLocation::Body(paragraph) if editor.source_text(version, location) == Ok(anchor) => Some(paragraph),
-                _ => None,
-            });
-        let paragraph = matches.next().ok_or(LegacyBodyReplayError::MissingParagraph)?;
-        if matches.next().is_some() {
-            return Err(LegacyBodyReplayError::AmbiguousParagraph);
-        }
+        let paragraph = bind_unique_paragraph(editor, version, anchor)?;
         let plan = match &self.change {
-            LegacyBodyChange::Replace { bytes, replacement } => {
+            LegacyBodyChange::Replace(LegacyTextChange { bytes, replacement }) => {
                 let range = TextRange { paragraph, bytes: bytes.clone() };
                 let proposal = BodySelectionProposal::preview(editor, version, range, &anchor[bytes.clone()], replacement)
                     .map_err(|_| LegacyBodyReplayError::MissingParagraph)?;
@@ -333,7 +384,7 @@ impl LegacyBodyReplay {
             LegacyBodyChange::Format(format) => LegacyBodyPlan::Format(*format),
             LegacyBodyChange::ParagraphGeometry(geometry) => LegacyBodyPlan::ParagraphGeometry(*geometry),
             LegacyBodyChange::Table(rows) => LegacyBodyPlan::Table(rows),
-            LegacyBodyChange::NewDocument(_) => return Err(LegacyBodyReplayError::InvalidRecord),
+            LegacyBodyChange::NewDocument(_) | LegacyBodyChange::Pair(_) => return Err(LegacyBodyReplayError::InvalidRecord),
         };
         Ok((paragraph, anchor, plan))
     }
@@ -358,6 +409,25 @@ fn valid_anchor_key(key: &str) -> bool {
     key.strip_prefix('s').and_then(|key| key.split_once('p')).is_some_and(|(section, paragraph)| {
         [section, paragraph].into_iter().all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
     })
+}
+
+fn take_anchor(anchors: &mut BTreeMap<String, String>, key: &str) -> Result<String, LegacyBodyReplayError> {
+    anchors.remove(key).filter(|text| valid_anchor_key(key) && !text.is_empty()
+        && text.encode_utf16().count() <= 16_000 && !text.chars().any(char::is_control))
+        .ok_or(LegacyBodyReplayError::InvalidRecord)
+}
+
+fn bind_unique_paragraph(editor: &Jueony, version: DocumentVersion, anchor: &str) -> Result<Paragraph, LegacyBodyReplayError> {
+    let mut matches = editor.source_locations(version).map_err(|_| LegacyBodyReplayError::MissingParagraph)?
+        .filter_map(|location| match location {
+            DocumentSourceLocation::Body(paragraph) if editor.source_text(version, location) == Ok(anchor) => Some(paragraph),
+            _ => None,
+        });
+    let paragraph = matches.next().ok_or(LegacyBodyReplayError::MissingParagraph)?;
+    if matches.next().is_some() {
+        return Err(LegacyBodyReplayError::AmbiguousParagraph);
+    }
+    Ok(paragraph)
 }
 
 fn legacy_variables(text: &str) -> impl Iterator<Item = (Range<usize>, &str)> {
@@ -393,21 +463,23 @@ fn valid_legacy_table_rows(rows: &[Vec<String>]) -> bool {
         })))
 }
 
-fn at_most_one_anchor<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<(String, String)>, D::Error> {
+fn bounded_anchors<'de, D: Deserializer<'de>>(deserializer: D) -> Result<BTreeMap<String, String>, D::Error> {
     struct AnchorMap;
     impl<'de> Visitor<'de> for AnchorMap {
-        type Value = Option<(String, String)>;
+        type Value = BTreeMap<String, String>;
 
         fn expecting(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-            output.write_str("at most one legacy paragraph anchor")
+            output.write_str("at most two distinct legacy paragraph anchors")
         }
 
         fn visit_map<A: MapAccess<'de>>(self, mut anchors: A) -> Result<Self::Value, A::Error> {
-            let anchor = anchors.next_entry()?;
-            if anchors.next_key::<de::IgnoredAny>()?.is_some() {
-                return Err(de::Error::custom("extra anchor"));
+            let mut found = BTreeMap::new();
+            while let Some((key, text)) = anchors.next_entry()? {
+                if found.len() == 2 || found.insert(key, text).is_some() {
+                    return Err(de::Error::custom("extra or duplicate anchor"));
+                }
             }
-            Ok(anchor)
+            Ok(found)
         }
     }
     deserializer.deserialize_map(AnchorMap)

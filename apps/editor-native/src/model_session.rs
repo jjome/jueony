@@ -18,9 +18,11 @@ pub(crate) struct ModelSession {
     pub(super) read_range_receipt: RefCell<Option<ReadRangeReceipt>>,
 }
 
-/// The last committed 1836 edit in this window. Cancellation only revokes pending reviews.
+/// The last verified read-range edit in this window. Cancellation only revokes pending reviews.
 pub(crate) struct ReadRangeReceipt {
     pub(crate) review_id: usize,
+    pub(crate) tab: u64,
+    pub(crate) origin: crate::agent_review::ReadRangeEditOrigin,
     pub(crate) original: jueony_editor_native::DocumentVersion,
     pub(crate) applied: jueony_editor_native::DocumentVersion,
     pub(crate) range: jueony_editor_native::TextRange,

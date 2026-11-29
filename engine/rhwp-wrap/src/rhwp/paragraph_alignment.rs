@@ -1202,7 +1202,7 @@ impl EngineDocument {
 
     pub(crate) fn export_portable_paragraph_pair(&self, id: u8) -> Result<Vec<u8>, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
-        if self.opened_format.is_none() {
+        if self.opened_format.is_none() || self.core.document().layout_profile().hwp3_native_layout() {
             return Err(unsupported);
         }
         self.check_style_reference_resources()?;
@@ -1249,6 +1249,9 @@ impl EngineDocument {
         let format = self.opened_format.ok_or(unsupported)?;
         self.check_style_reference_resources()?;
         let document = self.core.document();
+        if document.layout_profile().hwp3_native_layout() {
+            return Err(unsupported);
+        }
         let info = &document.doc_info;
         let first = u8::try_from(info.styles.len()).map_err(|_| unsupported)?;
         let second = first.checked_add(1).ok_or(unsupported)?;
@@ -2076,6 +2079,18 @@ fn portable_empty_border(info: &DocInfo, id: u16) -> bool {
     })
 }
 
+fn portable_horizontal_geometry(units: i32) -> Option<serde_json::Value> {
+    // Legacy v1 stores one decimal CSS pixel and imports at 150 native units per pixel.
+    if !(-150_000..=150_000).contains(&units) || units % 15 != 0 {
+        return None;
+    }
+    Some(if units % 150 == 0 {
+        serde_json::json!(units / 150)
+    } else {
+        serde_json::json!(f64::from(units) / 150.0)
+    })
+}
+
 fn portable_plain_shapes(
     info: &DocInfo, para: u16, chars: u16,
 ) -> Result<(serde_json::Value, serde_json::Value), EditDocumentError> {
@@ -2084,8 +2099,9 @@ fn portable_plain_shapes(
     let para = &info.para_shapes[usize::from(para)];
     let chars = &info.char_shapes[usize::from(chars)];
     let tab = info.tab_defs.get(usize::from(para.tab_def_id)).ok_or(unsupported)?;
-    // The first v1 writer supports ordinary percent spacing and zero dimensional
-    // offsets. The legacy editor's portable schema stores offsets in CSS units.
+    let margin_left = portable_horizontal_geometry(para.margin_left).ok_or(unsupported)?;
+    let margin_right = portable_horizontal_geometry(para.margin_right).ok_or(unsupported)?;
+    let indent = portable_horizontal_geometry(para.indent).ok_or(unsupported)?;
     const PARA_BITS: u32 = 0x1ff | (0x7f << 16);
     if !raw_shape_can_rebuild(para) || para.attr1 & !PARA_BITS != 0
         || para.attr2 & !0x30 != 0 || para.hwpx_text_direction.is_some()
@@ -2094,7 +2110,7 @@ fn portable_plain_shapes(
         || para.attr3 & !3 != 0 || !(0..=1000).contains(&para.line_spacing)
         || para.line_spacing_v2 != 0 && para.line_spacing_v2 != para.line_spacing as u32
         || para.attr1 & (1 << 8) == 0
-        || [para.margin_left, para.margin_right, para.indent, para.spacing_before, para.spacing_after] != [0; 5]
+        || para.spacing_before != 0 || para.spacing_after != 0
         || para.border_spacing != [0; 4] || !portable_empty_border(info, para.border_fill_id)
         || tab.attr & !3 != 0 || tab.tabs.len() > 32
         || tab.tabs.iter().any(|stop| !(1..=283465).contains(&stop.position) || stop.tab_type > 3 || stop.fill_type > 3)
@@ -2142,7 +2158,8 @@ fn portable_plain_shapes(
     let flag = |word: u32, bit: u32| word & (1 << bit) != 0;
     let mut paragraph = serde_json::json!({
         "alignment": alignment, "lineSpacingType": "Percent", "lineSpacing": para.line_spacing,
-        "marginLeft": 0, "marginRight": 0, "indent": 0, "spacingBefore": 0, "spacingAfter": 0,
+        "marginLeft": margin_left, "marginRight": margin_right, "indent": indent,
+        "spacingBefore": 0, "spacingAfter": 0,
         "widowOrphan": flag(para.attr1, 16), "keepWithNext": flag(para.attr1, 17),
         "keepLines": flag(para.attr1, 18), "pageBreakBefore": flag(para.attr1, 19),
         "verticalAlign": (para.attr1 >> 20) & 3, "fontLineHeight": flag(para.attr1, 22), "singleLine": false,

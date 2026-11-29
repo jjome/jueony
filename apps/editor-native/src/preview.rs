@@ -4911,8 +4911,30 @@ impl Preview {
 
     pub(crate) fn review_legacy_body_replay(
         &self, replay: &jueony_editor_native::macro_store::legacy_body_exchange::LegacyBodyReplay,
-    ) -> Result<(LegacyBodyApproval, Paragraph, String, String), Box<dyn std::error::Error>> {
+    ) -> Result<(LegacyBodyApproval, Option<Paragraph>, String, String), Box<dyn std::error::Error>> {
+        use crate::agent_review::{AgentReplaceRequest, AgentToolScope, document_error};
         use jueony_editor_native::macro_store::legacy_body_exchange::LegacyBodyPlan;
+        if let Some(pair) = replay.review_pair(&self.editor, self.version)? {
+            let mut before = Vec::with_capacity(pair.len());
+            let mut after = Vec::with_capacity(pair.len());
+            let mut requests = Vec::with_capacity(pair.len());
+            for (slot, edit) in pair.iter().enumerate() {
+                let paragraph = edit.range.paragraph;
+                let whole = TextRange { paragraph, bytes: 0..edit.before.len() };
+                if !self.editor.body_range_has_single_character_shape(self.version, whole).map_err(document_error)? {
+                    return Err(AgentEditError::ProtectedRange.into());
+                }
+                let label = format!("구역 {} · 문단 {}", paragraph.section + 1, paragraph.index + 1);
+                let mut result = edit.before.to_owned();
+                result.replace_range(edit.range.bytes.clone(), edit.replacement);
+                before.push(format!("{label}\r\n{}", edit.before));
+                after.push(format!("{label}\r\n{result}"));
+                requests.push(AgentReplaceRequest { slot, replacement: edit.replacement.into() });
+            }
+            let ranges = pair.map(|edit| edit.range);
+            let review = AgentToolScope::capture(&self.editor, self.version, &ranges)?.propose(requests)?;
+            return Ok((LegacyBodyApproval::Pair { ranges, review }, None, before.join("\r\n\r\n"), after.join("\r\n\r\n")));
+        }
         let (paragraph, before, plan) = replay.review(&self.editor, self.version)?;
         let (approval, before, after) = match plan {
             LegacyBodyPlan::Replace { proposal, after } => (LegacyBodyApproval::Replace(proposal), before.into(), after),
@@ -4948,7 +4970,7 @@ impl Preview {
                 (LegacyBodyApproval::Table(review), before.into(), after)
             }
         };
-        Ok((approval, paragraph, before, after))
+        Ok((approval, Some(paragraph), before, after))
     }
 
     pub(crate) fn apply_legacy_body_replay(
@@ -4961,6 +4983,13 @@ impl Preview {
                 let caret = TextPosition { paragraph: range.paragraph, byte: range.bytes.start };
                 self.commit_body_recording(approved, Some(caret))
                     .map_err(|_| "검토한 문단이 변경되었거나 편집할 수 없습니다.")?;
+            }
+            LegacyBodyApproval::Pair { ranges, review } => {
+                let format = self.preferred_format();
+                let version = review.approve().apply_legacy_text_batch(&mut self.editor, self.version, &ranges, format)?;
+                let caret = TextPosition { paragraph: ranges[0].paragraph, byte: ranges[0].bytes.start };
+                self.cancel_pending_input();
+                self.apply_edit(Ok(EditReceipt { version, caret }));
             }
             LegacyBodyApproval::Append(review) => {
                 let receipt = review.apply(&mut self.editor, self.version)?;
@@ -6783,6 +6812,7 @@ impl Preview {
 
 pub(crate) enum LegacyBodyApproval {
     Replace(jueony_editor_native::macro_replay::BodySelectionProposal),
+    Pair { ranges: [TextRange; 2], review: crate::agent_review::AgentToolReview },
     Append(crate::agent_review::body_paragraph_insert::LegacyBodyAppendReview),
     Format(crate::agent_review::body_weight::BodyWeightReview),
     ParagraphFormat(crate::agent_review::body_paragraph_format::BodyParagraphFormatReview),

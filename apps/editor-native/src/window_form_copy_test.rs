@@ -4008,6 +4008,69 @@ fn native_manual_json_exchange_replays_in_both_formats() {
             assert_eq!(fs::read(&source).unwrap(), source_bytes);
             assert_eq!(fs::read(&record_path).unwrap(), table_record);
 
+            let mut paired = legacy_record(serde_json::json!({}));
+            paired["template"]["operations"] = serde_json::json!([
+                {"kind":"delete_body_text", "target":"s7p2", "start":0, "count":1},
+                {"kind":"replace_body_text", "target":"s8p6", "start":1, "count":1, "text":"🚀"},
+            ]);
+            paired["template"]["anchors"] = serde_json::json!({"s7p2":following_text, "s8p6":anchor});
+            let paired_bytes = serde_json::to_vec(&paired).unwrap();
+            let before = window.state.preview.borrow().document_version();
+            let mut aliased = paired;
+            aliased["template"]["anchors"]["s7p2"] = serde_json::json!(anchor);
+            fs::write(&record_path, serde_json::to_vec(&aliased).unwrap()).unwrap();
+            drive_legacy(None);
+            assert_eq!(window.state.preview.borrow().document_version(), before);
+            assert!(window.state.preview.borrow().notice().unwrap().contains("같은 본문 문단"));
+
+            fs::write(&record_path, &paired_bytes).unwrap();
+            drive_legacy(Some(false));
+            assert_eq!(window.state.preview.borrow().document_version(), before);
+            let (old_review, new_review) = MASTER_REVIEW.take().unwrap();
+            assert!(old_review.contains("legacy-office-001"));
+            assert!(old_review.contains("구역 1 · 문단 3") && old_review.contains(following_text));
+            assert!(old_review.contains("구역 1 · 문단 2") && old_review.contains(anchor));
+            let changed_following = "대로 남을 문단";
+            let changed_target = "가🚀나";
+            assert!(new_review.contains(changed_following) && new_review.contains(changed_target));
+            let mut stale_pair = paired_bytes.clone();
+            stale_pair.push(b' ');
+            REPLACE_EXCHANGE.set(Some((record_path.clone(), stale_pair.clone())));
+            drive_legacy(Some(true));
+            assert_eq!(window.state.preview.borrow().document_version(), before);
+            assert_eq!(fs::read(&record_path).unwrap(), stale_pair);
+
+            fs::write(&record_path, &paired_bytes).unwrap();
+            drive_legacy(Some(true));
+            let pair_output = scratch.path().join(format!("legacy-paired.{ext}"));
+            {
+                let mut preview = window.state.preview.borrow_mut();
+                assert_eq!(preview.document_version().revision, before.revision + 1);
+                preview.save_new_file(pair_output.clone()).unwrap();
+                preview.restore_history(false);
+                for (paragraph, expected) in [(target, anchor), (following, following_text), (paragraph, unrelated)] {
+                    preview.return_from_story(TextPosition { paragraph, byte: 0 });
+                    assert_eq!(preview.paragraph_snapshot().unwrap().text, expected);
+                }
+                let undone = preview.document_version();
+                preview.restore_history(false);
+                assert_eq!(preview.document_version(), undone);
+            }
+            let pair_saved = verifier.open_file(pair_output).unwrap();
+            assert_eq!(verifier.paragraph(pair_saved, paragraph), Ok(unrelated));
+            assert_eq!(verifier.paragraph(pair_saved, target), Ok(changed_target));
+            assert_eq!(verifier.paragraph(pair_saved, following), Ok(changed_following));
+            assert_eq!(verifier.paragraph_geometry(pair_saved, target), Ok(anchor_geometry));
+            assert_eq!(verifier.paragraph_geometry(pair_saved, following), Ok(following_geometry));
+            assert_eq!(verifier.paragraph_alignment(pair_saved, following), Ok(ParagraphAlignment::Right));
+            for (byte, _) in changed_target.char_indices() {
+                let at = TextPosition { paragraph: target, byte };
+                assert_eq!(verifier.body_character_format_at(pair_saved, at).unwrap().weight, FontWeight::Bold);
+            }
+            assert_eq!(fs::read(&source).unwrap(), source_bytes);
+            assert_eq!(fs::read(&record_path).unwrap(), paired_bytes);
+            assert!(local.load_recording(workspace, "레거시 합성").unwrap().is_none());
+
             let doubled = editor.replace_text(ReplaceText {
                 version, range: TextRange { paragraph, bytes: 0..unrelated.len() }, replacement: anchor,
             }).unwrap();
@@ -4015,6 +4078,10 @@ fn native_manual_json_exchange_replays_in_both_formats() {
             editor.save_new_file(doubled, duplicate.clone()).unwrap();
             window.state.open_document_path(window.hwnd, duplicate);
             let before = window.state.preview.borrow().document_version();
+            fs::write(&record_path, &paired_bytes).unwrap();
+            drive_legacy(None);
+            assert_eq!(window.state.preview.borrow().document_version(), before);
+            assert!(window.state.preview.borrow().notice().unwrap().contains("여러 개"));
             fs::write(&record_path, &delete).unwrap();
             drive_legacy(None);
             let preview = window.state.preview.borrow();

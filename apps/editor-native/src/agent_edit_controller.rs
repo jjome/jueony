@@ -706,11 +706,11 @@ impl ModelSession {
                 if review.rewrite_scope().is_some() && next_style_scope().ok() != review.rewrite_scope() {
                     Err("확인한 업무나 문서 탭이 바뀌었습니다.".into())
                 } else {
-                    let approved = review.confirmed_read_range_edit().map(|edit| {
-                        (edit.range.clone(), ReadRangeStamp::from_text(edit.before), ReadRangeStamp::from_text(edit.after))
+                    let approved = review.confirmed_read_range_edit().zip(tab).map(|((edit, origin), tab)| {
+                        (tab, origin.clone(), edit.range.clone(), ReadRangeStamp::from_text(edit.before), ReadRangeStamp::from_text(edit.after))
                     });
                     preview.apply_agent_tool_review(review).map_err(|error| error.to_string()).map(|changed| {
-                        if let Some((range, before_stamp, replacement)) = approved.filter(|_| changed) {
+                        if let Some((tab, origin, range, before_stamp, replacement)) = approved.filter(|_| changed) {
                             let applied = preview.document_version();
                             let actual = preview.applied_read_range_text(&range, replacement.bytes);
                             #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
@@ -724,7 +724,7 @@ impl ModelSession {
                                 .map(ReadRangeStamp::from_text).filter(|actual| *actual == replacement)
                             {
                                 self.read_range_receipt.replace(Some(ReadRangeReceipt {
-                                    review_id: id, original: before, applied, range,
+                                    review_id: id, tab, origin, original: before, applied, range,
                                     before: before_stamp, after: applied_stamp,
                                 }));
                             } else {

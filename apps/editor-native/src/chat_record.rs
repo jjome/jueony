@@ -11,6 +11,14 @@ pub(crate) struct ChatModelContext {
     destination: String,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct ChatActivationScope {
+    directory: PathBuf,
+    workspace: WorkspaceId,
+    thread: ThreadId,
+    revision: u64,
+}
+
 impl ChatModelContext {
     #[cfg(test)]
     pub(crate) fn open(directory: &std::path::Path) -> Result<Option<Self>, WorkspaceStoreError> {
@@ -45,6 +53,12 @@ impl ChatModelContext {
 
     pub(crate) fn revision(&self) -> u64 {
         self.store.state().revision()
+    }
+
+    pub(crate) fn activation_scope(&self) -> ChatActivationScope {
+        ChatActivationScope {
+            directory: self.directory.clone(), workspace: self.workspace, thread: self.thread, revision: self.revision(),
+        }
     }
 
     pub(crate) fn hold_current(&self) -> Result<std::fs::File, WorkspaceStoreError> {

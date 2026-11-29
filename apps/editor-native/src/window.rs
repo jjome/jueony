@@ -1393,6 +1393,7 @@ impl WindowState {
             MenuCommand::ModelReviewReadParagraph => self.run_model_command(hwnd, ModelCommand::ReviewReadParagraph, None),
             MenuCommand::ModelEditReadParagraph => self.run_model_command(hwnd, ModelCommand::EditReadParagraph, None),
             MenuCommand::ModelEditLocalReadParagraph => self.run_model_command(hwnd, ModelCommand::EditLocalReadParagraph, None),
+            MenuCommand::ModelShowReadRangeResult => self.show_verified_read_range_result(hwnd),
             MenuCommand::ModelRewrite => self.run_model_command(hwnd, ModelCommand::Rewrite, None),
             MenuCommand::ModelBookmark => self.run_model_command(hwnd, ModelCommand::Bookmark, None),
             MenuCommand::ModelBookmarkRename => self.run_model_command(hwnd, ModelCommand::BookmarkRename, None),
@@ -1986,7 +1987,7 @@ impl WindowState {
         }
         edit.bind_rewrite_scope(rewrite_scope);
         edit.bind_read_range_guard(
-            proof.source,
+            crate::agent_review::ReadRangeEditOrigin { source: proof.source, workspace: chat.activation_scope() },
             move || chat.hold_current().ok(),
             move || read_range_policy_snapshot().as_ref() == Some(&policy),
         );
@@ -2008,6 +2009,40 @@ impl WindowState {
             Ok(()) => self.set_notice(hwnd, "읽은 구간의 교체 제안을 기다립니다."),
             Err(message) => self.set_notice(hwnd, message),
         }
+    }
+
+    fn show_verified_read_range_result(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() { return; }
+
+        let open_result = || {
+            let receipt = self.model_session.read_range_receipt.try_borrow().ok()?;
+            let receipt = receipt.as_ref()?;
+            if self.active_document_tab().map(|tab| tab.get()) != Some(receipt.tab) { return None; }
+            let chat = WorkspaceSession::model_context(workspace_session_fixture()).ok().flatten()?;
+            if chat.activation_scope() != receipt.origin.workspace { return None; }
+            let preview = self.preview.try_borrow().ok()?;
+            if !preview.is_current_version(receipt.applied)
+                || preview.view_source().ok().as_ref() != Some(&receipt.origin.source)
+            {
+                return None;
+            }
+            let text = preview.applied_read_range_text(&receipt.range, receipt.after.bytes)?;
+            if crate::model_session::ReadRangeStamp::from_text(text) != receipt.after { return None; }
+            let end = receipt.range.bytes.start.checked_add(receipt.after.bytes)?;
+            let label = format!("구역 {} · 문단 {} · UTF-8 {}..{}\r\n문자 {} → {} · 바이트 {} → {}",
+                receipt.range.paragraph.section + 1, receipt.range.paragraph.index + 1,
+                receipt.range.bytes.start, end, receipt.before.characters, receipt.after.characters,
+                receipt.before.bytes, receipt.after.bytes);
+            Some((label, text.to_owned()))
+        };
+        let Some((label, text)) = open_result() else {
+            return self.set_notice(hwnd, "현재 문서에서 확인할 수 있는 최근 승인 편집 결과가 없습니다.");
+        };
+
+        self.file_prompt.set(true);
+        let displayed = crate::story_dialog::inspect_text(hwnd, "최근 승인 편집 결과", &label, &text);
+        self.end_file_prompt(hwnd);
+        if let Err(error) = displayed { self.set_notice(hwnd, error.to_string()); }
     }
 
     fn reference_tab_is_owned(

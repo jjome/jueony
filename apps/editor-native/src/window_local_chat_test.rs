@@ -9,6 +9,7 @@ thread_local! {
     static BEFORE_SEED_SEND: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     static FOLLOWUP: RefCell<Option<FollowupDriver>> = const { RefCell::new(None) };
     static READ_RANGE_REVIEW: Cell<Option<(bool, bool)>> = const { Cell::new(None) };
+    static READ_RANGE_RESULT_VIEW: Cell<Option<bool>> = const { Cell::new(None) };
     static N031_TRACE: RefCell<Option<(u8, Vec<String>, bool)>> = const { RefCell::new(None) };
 }
 
@@ -475,6 +476,7 @@ fn check_read_range_edit<const SUITE: u8>() {
                         assert_eq!(snapshot(), reopened);
                         assert!(WorkspaceStore::open(&directory).unwrap().state() == &workspace_before);
                         assert_eq!(Sha256::digest(fs::read(&path).unwrap()), original_sha);
+                        assert_eq!(view_read_range_result(owner), None, "reopening the same file must not recover an old receipt");
 
                         menu(owner, MenuCommand::Find);
                         let find = state.find_dialog.borrow().as_ref().unwrap().window().unwrap();
@@ -518,10 +520,12 @@ fn check_read_range_edit<const SUITE: u8>() {
                             let _ = DispatchMessageW(&message);
                         }
                         assert_eq!(snapshot(), current);
+                        assert_eq!(view_read_range_result(owner), None, "another open tab must not expose the receipt");
                         state.close_active_tab(owner);
                         assert_eq!(state.active_document_tab(), original_tab);
                         assert_eq!(state.preview.borrow().document_version(), applied);
                         assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, AFTER);
+                        assert_eq!(view_read_range_result(owner), Some(true), "the original unchanged tab keeps its verified result");
                     }
                     if case == "unverified" {
                         assert_eq!(UNREADABLE_APPLIED_RANGE_REVIEW.replace(None), None);
@@ -539,6 +543,7 @@ fn check_read_range_edit<const SUITE: u8>() {
                         assert_unverified();
                         unsafe { let _ = DispatchMessageW(&message); }
                         assert_unverified();
+                        assert_eq!(view_read_range_result(owner), None, "an unverified application has no result to display");
                     }
                     if matches!(case, "stop-before" | "stop-after") {
                         if case == "stop-after" {
@@ -587,6 +592,31 @@ fn check_read_range_edit<const SUITE: u8>() {
                     assert!(state.preview.borrow().notice().is_some_and(|notice| {
                         notice.starts_with("AI 제안 적용 완료") && notice.contains("UTF-8 3..7")
                     }));
+                    let input = || {
+                        let preview = state.preview.borrow();
+                        let snapshot = preview.text_snapshot().unwrap();
+                        (snapshot.version, snapshot.paragraph, snapshot.caret, snapshot.anchor)
+                    };
+                    let applied = input();
+                    assert_eq!(view_read_range_result(owner), Some(true), "show only the verified applied range in a read-only popup");
+                    assert_eq!(input(), applied);
+                    if case == "local-success" {
+                        let original = directory.join(format!("receipt-original.{extension}"));
+                        let replaced = directory.join(format!("receipt-replaced.{extension}"));
+                        fs::rename(&path, &original).unwrap();
+                        fs::write(&path, &bytes).unwrap();
+                        let replacement_result = view_read_range_result(owner);
+                        fs::rename(&path, &replaced).unwrap();
+                        fs::rename(original, &path).unwrap();
+                        assert_eq!(replacement_result, None, "an identical-byte replacement has a different source identity");
+                        store.refresh().unwrap();
+                        store.apply(WorkspaceCommand::SwitchWorkspace { workspace: other_workspace }).unwrap();
+                        assert_eq!(view_read_range_result(owner), None, "another workspace cannot display the receipt");
+                        store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+                        assert_eq!(view_read_range_result(owner), None, "an old workspace activation has expired");
+                        assert_eq!(input(), applied);
+                        assert_eq!(fs::read(&path).unwrap(), bytes);
+                    }
                     let copy = directory.join(format!("verified-{case}.{extension}"));
                     state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
                     let mut reopened = jueony_editor_native::open();
@@ -600,6 +630,9 @@ fn check_read_range_edit<const SUITE: u8>() {
                     assert_eq!(text(), AFTER);
                     menu(owner, MenuCommand::Undo);
                     assert_eq!(text(), BEFORE);
+                    if case == "verified-switch" {
+                        assert_eq!(view_read_range_result(owner), None, "a new document revision expires the displayed result");
+                    }
                 } else if case == "verified-reopen" {
                     assert_eq!(text(), BEFORE);
                 } else {
@@ -623,6 +656,39 @@ fn check_read_range_edit<const SUITE: u8>() {
         }
         FIXTURE.take();
     });
+}
+
+fn view_read_range_result(owner: HWND) -> Option<bool> {
+    use windows::Win32::UI::WindowsAndMessaging::{ES_READONLY, FindWindowExW, GWL_STYLE, GetDlgItem, GetWindowLongPtrW};
+
+    unsafe extern "system" fn answer(owner: HWND, _: u32, timer: usize, _: u32) {
+        let Some(dialog) = owned_popup(owner) else { return };
+        let mut buffer = [0; 128];
+        let len = unsafe { GetWindowTextW(dialog, &mut buffer) }.max(0) as usize;
+        let titled = String::from_utf16_lossy(&buffer[..len]) == "최근 승인 편집 결과";
+        let len = unsafe { GetDlgItemTextW(dialog, 610, &mut buffer) } as usize;
+        let applied = String::from_utf16_lossy(&buffer[..len]) == "🧪";
+        let readonly = unsafe { GetDlgItem(Some(dialog), 610) }.is_ok_and(|edit| {
+            (unsafe { GetWindowLongPtrW(edit, GWL_STYLE) } as u32) & ES_READONLY as u32 != 0
+        });
+        let located = unsafe { FindWindowExW(Some(dialog), None, w!("Static"), PCWSTR::null()) }.is_ok_and(|label| {
+            let len = unsafe { GetWindowTextW(label, &mut buffer) }.max(0) as usize;
+            let label = String::from_utf16_lossy(&buffer[..len]);
+            label.contains("구역 2 · 문단 1 · UTF-8 3..7") && label.contains("문자 1 → 1 · 바이트 4 → 4")
+        });
+        READ_RANGE_RESULT_VIEW.set(Some(titled && applied && readonly && located));
+        unsafe {
+            let _ = KillTimer(Some(owner), timer);
+            let _ = SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDCANCEL.0 as usize)), None);
+        }
+    }
+
+    READ_RANGE_RESULT_VIEW.set(None);
+    let timer = unsafe { SetTimer(Some(owner), 197, 20, Some(answer)) };
+    assert_ne!(timer, 0);
+    menu(owner, MenuCommand::ModelShowReadRangeResult);
+    unsafe { let _ = KillTimer(Some(owner), timer); }
+    READ_RANGE_RESULT_VIEW.take()
 }
 
 fn invoke_read_range_review(owner: HWND, confirm: bool) -> bool {

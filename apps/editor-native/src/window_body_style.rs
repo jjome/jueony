@@ -4005,13 +4005,24 @@ mod tests {
         let command = MenuCommand::ExportPortableParagraphPair;
 
         let canonical = editor.encode_document(cycle, DocumentFormat::Hwpx).unwrap();
+        let geometry = jueony_editor_native::ParagraphGeometry {
+            margin_left: 4320, margin_right: 2400, indent: -750, spacing_before: 0, spacing_after: 0,
+        };
         let (authored_source, source_tab) = author_portable_pair_with_tabs(
-            &mut editor, &canonical, paragraph, [first, second], false,
+            &mut editor, &canonical, [first, second], geometry, false,
         );
         let (authored_target, target_tab) = author_portable_pair_with_tabs(
-            &mut editor, &canonical, paragraph, [first, second], true,
+            &mut editor, &canonical, [first, second], geometry, true,
         );
         assert_ne!(source_tab, target_tab);
+        let (unrepresentable, _) = author_portable_pair_with_tabs(
+            &mut editor, &canonical, [first, second],
+            jueony_editor_native::ParagraphGeometry { margin_left: 4321, ..geometry }, false,
+        );
+        let rejected_geometry = scratch.join("portable-geometry-rejected.json");
+        assert_eq!(editor.export_portable_paragraph_pair(unrepresentable, second, &rejected_geometry),
+            Err(jueony_editor_native::FileError::Document(jueony_editor_native::DocumentError::Unsupported)));
+        assert!(!rejected_geometry.exists());
         for (format, ext) in [(DocumentFormat::Hwpx, "hwpx"), (DocumentFormat::Hwp, "hwp")] {
             let bytes = editor.encode_document(authored_source, format).unwrap();
             let source = scratch.join(format!("portable-pair-source.{ext}"));
@@ -4055,6 +4066,9 @@ mod tests {
                 assert_eq!(item["type"], 0);
                 assert_eq!(item["char"]["fontFamilies"].as_array().unwrap().len(), 7);
                 assert_eq!(item["para"]["lineSpacingType"], "Percent");
+                assert_eq!(item["para"]["marginLeft"], serde_json::json!(28.8));
+                assert_eq!(item["para"]["marginRight"], 16);
+                assert_eq!(item["para"]["indent"], -5);
                 assert_eq!(item["para"]["tabs"], serde_json::json!({
                     "autoLeft": true, "autoRight": false,
                     "stops": [
@@ -4082,7 +4096,7 @@ mod tests {
             let target = scratch.join(format!("portable-pair-target.{ext}"));
             std::fs::write(&target, editor.encode_document(authored_target, format).unwrap()).unwrap();
             state.open_document_path(hwnd, target.clone());
-            assert_portable_paragraph_pair_import(window, scratch, format, ext, &target, &output, target_tab);
+            assert_portable_paragraph_pair_import(window, scratch, format, ext, &target, &output, target_tab, geometry);
         }
 
         let (paragraph_shape, _) = editor.paragraph_style_shape_ids(cycle, second).unwrap();
@@ -4124,11 +4138,13 @@ mod tests {
 
 
     fn author_portable_pair_with_tabs(
-        editor: &mut jueony_editor_native::Jueony, canonical: &[u8], paragraph: Paragraph,
-        styles: [u8; 2], shifted: bool,
+        editor: &mut jueony_editor_native::Jueony, canonical: &[u8], styles: [u8; 2],
+        geometry: jueony_editor_native::ParagraphGeometry, shifted: bool,
     ) -> (jueony_editor_native::DocumentVersion, u16) {
         use jueony_editor_native::{ParagraphTabStop, ParagraphTabs};
+        use std::io::Read;
 
+        let paragraph = Paragraph { section: 0, index: 0 };
         let mut version = editor.open_document(canonical).unwrap();
         if shifted {
             version = editor.set_paragraph_tabs(version, paragraph, ParagraphTabs {
@@ -4144,21 +4160,20 @@ mod tests {
             ],
         };
         version = editor.set_paragraph_tabs(version, paragraph, tabs.clone()).unwrap();
+        version = editor.set_paragraph_geometry(version, paragraph, geometry).unwrap();
         assert_eq!(editor.paragraph_tabs(version, paragraph), Ok(tabs));
+        assert_eq!(editor.paragraph_geometry(version, paragraph), Ok(geometry));
         let shaped = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
+        let para_id = {
+            let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&shaped)).unwrap();
+            let mut section = String::new();
+            zip.by_name("Contents/section0.xml").unwrap().read_to_string(&mut section).unwrap();
+            let xml = roxmltree::Document::parse(&section).unwrap();
+            xml.root_element().children().find(|node| node.has_tag_name("p"))
+                .unwrap().attribute("paraPrIDRef").unwrap().to_owned()
+        };
         let shaped = rewrite_style_header(&shaped, |mut header| {
             let xml = roxmltree::Document::parse(&header).unwrap();
-            let tab = xml.descendants().filter(|node| {
-                node.has_tag_name("tabPr") && node.attribute("autoTabLeft") == Some("1")
-                    && node.descendants().any(|stop| stop.has_tag_name("tabItem")
-                        && stop.attribute("pos") == Some("3600") && stop.attribute("type") == Some("RIGHT"))
-            }).last().expect("canonical two-stop TabDef");
-            let tab_id = tab.attribute("id").unwrap();
-            let mut shapes = xml.descendants().filter(|node| {
-                node.has_tag_name("paraPr") && node.attribute("tabPrIDRef") == Some(tab_id)
-            });
-            let para_id = shapes.next().unwrap().attribute("id").unwrap().to_owned();
-            assert!(shapes.next().is_none());
             let mut edits: Vec<_> = styles.iter().map(|id| {
                 let id = id.to_string();
                 xml.descendants().find(|node| node.has_tag_name("style") && node.attribute("id") == Some(id.as_str()))
@@ -4171,6 +4186,7 @@ mod tests {
             header
         });
         let document = editor.open_document(&shaped).unwrap();
+        assert_eq!(editor.paragraph_geometry(document, paragraph), Ok(geometry));
         let shape = editor.paragraph_style_shape_ids(document, styles[1]).unwrap().0;
         let tab = portable_pair_saved_tab_reference(&shaped, styles[1]);
         assert_eq!(shape, tab.0);
@@ -4197,7 +4213,7 @@ mod tests {
 
     fn assert_portable_paragraph_pair_import(
         window: &Window, scratch: &Path, format: DocumentFormat, ext: &str,
-        original: &Path, package: &Path, tab: u16,
+        original: &Path, package: &Path, tab: u16, geometry: jueony_editor_native::ParagraphGeometry,
     ) {
         use crate::file_dialog::modal_test::{FORM_SAVE_REQUEST, VIEW_BACKUP_REQUEST};
 
@@ -4211,6 +4227,7 @@ mod tests {
         let paragraph = Paragraph { section: 0, index: 0 };
         let body = reference.paragraph(source, paragraph).unwrap();
         let owner = reference.paragraph_style(source, paragraph).unwrap();
+        assert_eq!(reference.paragraph_geometry(source, paragraph), Ok(geometry));
         let layout = reference.page_layout(source, 0..1).unwrap();
         let originals = reference.paragraph_style_declarations(source).unwrap();
         let number = originals.len() + reference.character_style_declarations(source).unwrap().len();
@@ -4237,6 +4254,7 @@ mod tests {
             }
             assert_eq!(editor.paragraph(saved, paragraph), Ok(body));
             assert_eq!(editor.paragraph_style(saved, paragraph), Ok(owner));
+            assert_eq!(editor.paragraph_geometry(saved, paragraph), Ok(geometry));
             assert_eq!(editor.page_layout(saved, 0..1).unwrap(), layout);
         };
         let revision = || state.preview.borrow().page_with_version().unwrap().0;

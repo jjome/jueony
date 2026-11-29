@@ -421,6 +421,22 @@ impl AgentToolReview {
 pub(crate) struct ApprovedAgentTools(AgentToolReview);
 
 impl ApprovedAgentTools {
+    pub(crate) fn apply_legacy_text_batch(
+        self, editor: &mut Jueony, version: DocumentVersion, ranges: &[TextRange], format: DocumentFormat,
+    ) -> Result<DocumentVersion, AgentEditError> {
+        let _source = match editor.hold_verified_source(version) {
+            Ok(file) => Some(file),
+            Err(FileError::NoFileBinding) => None,
+            Err(FileError::ExternalChange | FileError::NotFound) => return Err(AgentEditError::SourceChanged),
+            Err(_) => return Err(AgentEditError::SourceUnavailable),
+        };
+        self.apply_checked_with(editor, version, ranges, |editor, current, requests| {
+            preflight_copy(editor, current, requests, format, |copy, edited, path| {
+                copy.save_new_file(edited, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave)
+            })
+        }, Jueony::replace_text_batch)
+    }
+
     #[cfg(test)]
     pub(crate) fn apply(
         self, editor: &mut Jueony, current: DocumentVersion, current_scope: &[TextRange],
@@ -640,9 +656,15 @@ impl fmt::Display for AgentToolPortError {
 }
 
 struct ReadRangeEditGuard {
-    source: (PathBuf, jueony_editor_native::view_preferences::DocumentContentFingerprint),
+    origin: ReadRangeEditOrigin,
     hold_workspace: Box<dyn Fn() -> Option<std::fs::File>>,
     policy_is_current: Box<dyn Fn() -> bool>,
+}
+
+#[derive(Clone)]
+pub(crate) struct ReadRangeEditOrigin {
+    pub(crate) source: (PathBuf, jueony_editor_native::view_preferences::DocumentContentFingerprint),
+    pub(crate) workspace: crate::chat_record::ChatActivationScope,
 }
 
 pub(crate) struct WindowAgentReview {
@@ -693,12 +715,12 @@ impl WindowAgentReview {
     }
 
     pub(crate) fn bind_read_range_guard(
-        &mut self, source: (PathBuf, jueony_editor_native::view_preferences::DocumentContentFingerprint),
+        &mut self, origin: ReadRangeEditOrigin,
         hold_workspace: impl Fn() -> Option<std::fs::File> + 'static,
         policy_is_current: impl Fn() -> bool + 'static,
     ) {
         self.read_range_guard = Some(ReadRangeEditGuard {
-            source, hold_workspace: Box::new(hold_workspace), policy_is_current: Box::new(policy_is_current),
+            origin, hold_workspace: Box::new(hold_workspace), policy_is_current: Box::new(policy_is_current),
         });
     }
 
@@ -711,7 +733,7 @@ impl WindowAgentReview {
 
     pub(crate) fn check_read_range_source(&self, editor: &Jueony, version: DocumentVersion) -> Result<(), AgentEditError> {
         if self.read_range_guard.as_ref().is_some_and(|guard| {
-            editor.view_source(version).ok().as_ref() != Some(&guard.source)
+            editor.view_source(version).ok().as_ref() != Some(&guard.origin.source)
         }) {
             return Err(AgentEditError::SourceChanged);
         }
@@ -837,12 +859,12 @@ impl WindowAgentReview {
         self.port.confirm(&self.round)
     }
 
-    pub(crate) fn confirmed_read_range_edit(&self) -> Option<AgentEditPreview<'_>> {
-        self.read_range_guard.as_ref()?;
+    pub(crate) fn confirmed_read_range_edit(&self) -> Option<(AgentEditPreview<'_>, &ReadRangeEditOrigin)> {
+        let guard = self.read_range_guard.as_ref()?;
         let ToolRoundState::Confirmed(approval) = self.port.state(&self.round).ok()? else { return None; };
         let mut edits = approval.0.previews();
         if edits.len() != 1 { return None; }
-        edits.next()
+        Some((edits.next()?, &guard.origin))
     }
 
     pub(crate) fn cancel(&mut self) {

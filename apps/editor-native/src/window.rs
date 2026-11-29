@@ -10933,7 +10933,7 @@ impl WindowState {
             return self.set_notice(hwnd, "인쇄 미리보기를 위한 문서 쪽을 만들 수 없습니다.");
         };
         match show_print_preview(hwnd, pdf, pages) {
-            Ok(Some((pdf, settings))) => {
+            Ok(Some((pdf, settings, layout))) => {
                 if self.pdf_output_scope() != scope || self.print_job.borrow().is_some() {
                     return self.set_notice(hwnd, "인쇄 미리보기 중 문서 또는 인쇄 작업이 바뀌었습니다.");
                 }
@@ -10941,7 +10941,7 @@ impl WindowState {
                     Ok(source) => source,
                     Err(error) => return show_file_error(hwnd, file_error_message(error)),
                 };
-                self.queue_print(hwnd, || start_print_preview(pdf, settings, "Jueony 인쇄 미리보기".into()));
+                self.queue_print(hwnd, || start_print_preview(pdf, settings, layout, "Jueony 인쇄 미리보기".into()));
                 drop(source);
             }
             Ok(None) => {}

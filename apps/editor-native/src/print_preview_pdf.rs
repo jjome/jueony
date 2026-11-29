@@ -37,7 +37,7 @@ pub(super) fn save_copy(source: &[u8], pages: &[u32], mode: NUpMode, stock: Outp
     }.to_owned())
 }
 
-fn impose(source: &[u8], pages: &[u32], mode: NUpMode, stock: OutputSheet, margin: OutputMargin) -> Result<Vec<u8>, String> {
+pub(super) fn impose(source: &[u8], pages: &[u32], mode: NUpMode, stock: OutputSheet, margin: OutputMargin) -> Result<Vec<u8>, String> {
     let invalid = || "모아찍기 PDF의 쪽을 배치할 수 없습니다.".to_owned();
     let per_sheet = mode.pages_per_sheet();
     if pages.is_empty() || pages.len() > crate::print_dialog::MAX_PREVIEW_PAGES || mode == NUpMode::One {

@@ -281,6 +281,13 @@ impl PrinterCaps {
     }
 }
 
+pub(crate) fn matches_preview_stock(dc: HDC, (width, height): (f32, f32)) -> Result<bool, PrintSinkError> {
+    let caps = PrinterCaps::inspect(dc)?;
+    let dips = |pixels, dpi| f64::from(pixels) * DIPS_PER_INCH / f64::from(dpi);
+    Ok((dips(caps.paper_width, caps.dpi_x) - f64::from(width)).abs() <= 1.0
+        && (dips(caps.paper_height, caps.dpi_y) - f64::from(height)).abs() <= 1.0)
+}
+
 fn valid_axis(paper: i32, offset: i32, printable: i32) -> bool {
     paper > 0 && offset >= 0 && printable > 0
         && offset.checked_add(printable).is_some_and(|end| end <= paper)

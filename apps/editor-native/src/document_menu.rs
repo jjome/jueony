@@ -441,7 +441,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
     (w!("편집(&E)"), &[
         (MenuCommand::Undo, w!("실행 취소\tCtrl+Z")),
         (MenuCommand::Redo, w!("다시 실행\tCtrl+Y")),
-        (MenuCommand::Cut, w!("잘라내기\tCtrl+X")),
+        (MenuCommand::Cut, w!("잘라내기\tCtrl+X / Shift+Delete")),
         (MenuCommand::CaptureBodyFormat, w!("본문 모양 복사")),
         (MenuCommand::ApplyBodyFormat, w!("복사한 본문 모양 적용...")),
         (MenuCommand::Copy, w!("복사\tCtrl+C")),

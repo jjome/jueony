@@ -689,8 +689,11 @@ impl Preview {
     ) -> Result<(crate::agent_review::ReplacePrimaryReview, crate::agent_review::AgentReviewText), crate::agent_review::AgentEditError> {
         use crate::agent_review::{AgentEditError, ReplacePrimaryCall};
         self.verify_merged_paragraph_target(target).map_err(|_| AgentEditError::ChangedContext)?;
-        captured.propose(&self.editor, target.version, target.page, Some(target.selection), self.preferred_format(),
-            &[ReplacePrimaryCall { slot: 0, replacement }])
+        let format = self.preferred_format();
+        let (review, comparison) = captured.propose(&self.editor, target.version, target.page, Some(target.selection), format,
+            &[ReplacePrimaryCall { slot: 0, replacement }])?;
+        review.preflight(&self.editor, target.version, target.page, target.selection, format)?;
+        Ok((review, comparison))
     }
 
     pub(crate) fn apply_local_merged_field_text(

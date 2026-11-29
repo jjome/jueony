@@ -383,34 +383,33 @@ fn comparison_fragment(text: &str) -> String {
 
 impl ReplacePrimaryReview {
     pub(crate) fn approve(self) -> ApprovedReplacePrimaryReview { ApprovedReplacePrimaryReview(self) }
-}
 
-impl ApprovedReplacePrimaryReview {
-    pub(crate) fn apply(
-        self, editor: &mut Jueony, version: DocumentVersion, page: u32, cell: CellParagraph, format: DocumentFormat,
-    ) -> Result<DocumentVersion, AgentEditError> {
-        self.apply_with_save(editor, version, page, cell, format, |copy, edited, path| {
+    pub(crate) fn preflight(
+        &self, editor: &Jueony, version: DocumentVersion, page: u32, cell: CellParagraph, format: DocumentFormat,
+    ) -> Result<(), AgentEditError> {
+        self.preflight_with_save(editor, version, page, cell, format, |copy, edited, path| {
             copy.save_new_file(edited, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave)
         })
     }
 
-    fn apply_with_save(
-        self, editor: &mut Jueony, version: DocumentVersion, page: u32, cell: CellParagraph, format: DocumentFormat,
+    fn edit_document(&self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, AgentEditError> {
+        let Self(target, updated) = self;
+        if target.field_tail {
+            return editor.replace_merged_primary_field_tail(version, jueony_editor_native::CellTextRange {
+                paragraph: target.paragraph, bytes: target.range.clone(),
+            }, &target.original, updated).map_err(document_error);
+        }
+        editor.replace_merged_primary_paragraph(version, target.paragraph, &target.original, updated).map_err(document_error)
+    }
+
+    fn preflight_with_save(
+        &self, editor: &Jueony, version: DocumentVersion, page: u32, cell: CellParagraph, format: DocumentFormat,
         save: impl FnOnce(&mut Jueony, DocumentVersion, PathBuf) -> Result<(), AgentEditError>,
-    ) -> Result<DocumentVersion, AgentEditError> {
-        let Self(ReplacePrimaryReview(target, updated)) = self;
+    ) -> Result<(), AgentEditError> {
+        let Self(target, updated) = self;
         target.context.verify(editor, version, page, Some(cell), format)?;
         target.context.verify_writable_source()?;
-        let edit = |copy: &mut Jueony, version| {
-            if target.field_tail {
-                return copy.replace_merged_primary_field_tail(version, jueony_editor_native::CellTextRange {
-                    paragraph: target.paragraph, bytes: target.range.clone(),
-                }, &target.original, &updated).map_err(document_error);
-            }
-            copy.replace_merged_primary_paragraph(version, target.paragraph, &target.original, &updated)
-                .map_err(document_error)
-        };
-        preflight_document(editor, version, format, edit, save, |copy, edited, reopened, saved| {
+        preflight_document(editor, version, format, |copy, version| self.edit_document(copy, version), save, |copy, edited, reopened, saved| {
             verify_copy(copy, edited, reopened, saved)?;
             if target.field_tail {
                 return Ok(());
@@ -431,10 +430,28 @@ impl ApprovedReplacePrimaryReview {
                 }
             }
             Ok(())
-        })?;
+        })
+    }
+}
+
+impl ApprovedReplacePrimaryReview {
+    pub(crate) fn apply(
+        self, editor: &mut Jueony, version: DocumentVersion, page: u32, cell: CellParagraph, format: DocumentFormat,
+    ) -> Result<DocumentVersion, AgentEditError> {
+        self.apply_with_save(editor, version, page, cell, format, |copy, edited, path| {
+            copy.save_new_file(edited, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave)
+        })
+    }
+
+    fn apply_with_save(
+        self, editor: &mut Jueony, version: DocumentVersion, page: u32, cell: CellParagraph, format: DocumentFormat,
+        save: impl FnOnce(&mut Jueony, DocumentVersion, PathBuf) -> Result<(), AgentEditError>,
+    ) -> Result<DocumentVersion, AgentEditError> {
+        let Self(review) = self;
+        review.preflight_with_save(editor, version, page, cell, format, save)?;
         // Keep the verified source open through the live edit. Its attributes
         // can still change, so check them after the copy preflight.
-        let _source = if target.context.source.is_some() {
+        let _source = if review.0.context.source.is_some() {
             let source = editor.hold_verified_source(version).map_err(|error| match error {
                 FileError::ExternalChange | FileError::NotFound => AgentEditError::SourceChanged,
                 _ => AgentEditError::SourceUnavailable,
@@ -447,7 +464,7 @@ impl ApprovedReplacePrimaryReview {
         } else {
             None
         };
-        edit(editor, version)
+        review.edit_document(editor, version)
     }
 }
 

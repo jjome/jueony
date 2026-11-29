@@ -243,8 +243,11 @@ impl WindowState {
                 return self.set_notice(hwnd, MERGED_STALE);
             }
             let review = self.preview.borrow().review_local_merged_field_text(&target, captured, replacement);
-            let Ok((review, comparison)) = review else {
-                return self.set_notice(hwnd, "같은 길이의 문구와 현재 병합 셀을 확인하세요.");
+            let (review, comparison) = match review {
+                Ok(review) => review,
+                Err(crate::agent_review::AgentEditError::InvalidReplacement) =>
+                    return self.set_notice(hwnd, "원문과 같은 길이의 교체 문구를 입력하세요."),
+                Err(_) => return self.set_notice(hwnd, "사본에서 누름틀과 문서 배치의 보존을 확인할 수 없습니다."),
             };
             self.file_prompt.set(true);
             let answer = crate::model_dialog::confirm_local_merged_field_text(hwnd, &comparison.before, &comparison.after);

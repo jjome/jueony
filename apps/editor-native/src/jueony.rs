@@ -697,6 +697,13 @@ impl Jueony {
         self.host.replace_batch_for_preview(version, requests, caret, displayed, validate)
     }
 
+    /// Report whether the current document offers Undo and Redo, in that order.
+    #[cfg(windows)]
+    #[doc(hidden)]
+    pub fn history_availability(&self, version: DocumentVersion) -> (bool, bool) {
+        self.host.history_availability(version)
+    }
+
     pub fn undo(&mut self, version: DocumentVersion) -> Result<DocumentVersion, DocumentError> {
         self.host.restore(version, Direction::Undo)
     }

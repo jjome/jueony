@@ -603,6 +603,15 @@ impl Host {
         self.current_document(version)?.hold_edit_policy().map(drop)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn history_availability(&self, version: DocumentVersion) -> (bool, bool) {
+        let Ok(document) = self.current_document(version) else { return (false, false) };
+        if document.edit_policy.as_ref().is_some_and(|(profile, _)| profile.is_none()) {
+            return (false, false);
+        }
+        document.history_availability()
+    }
+
     pub(crate) fn paragraph(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<&str, DocumentError> {
         let doc = self.current_document(version)?;
         self.editing.paragraph(doc, paragraph)

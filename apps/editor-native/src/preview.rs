@@ -6952,6 +6952,13 @@ impl Preview {
         self.notice = self.page.is_none().then(|| "쪽 표시를 갱신하지 못했습니다.".to_owned());
     }
 
+    pub(crate) fn history_menu_availability(&self) -> (bool, bool) {
+        if self.has_read_only_body_span() || self.has_read_only_direct_objects() {
+            return (false, false);
+        }
+        self.editor.history_availability(self.version)
+    }
+
     pub fn restore_history(&mut self, redo: bool) {
         self.cancel_pending_input();
         let result = if redo { self.editor.redo(self.version) } else { self.editor.undo(self.version) };

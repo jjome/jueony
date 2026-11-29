@@ -741,7 +741,13 @@ pub(crate) fn refresh_font_submenu(menu: HMENU, available: [bool; 7]) {
     }
 }
 
-pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_calculation: impl FnOnce() -> bool) {
+pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_active_edit: impl FnOnce() -> bool) {
+    let (undo, redo) = preview.map_or((false, false), Preview::history_menu_availability);
+    let has_calculation_target = preview.is_some_and(|preview| preview.calculation_target().is_some());
+    let allows_edit = (undo || redo || has_calculation_target) && allows_active_edit();
+    MenuCommand::Undo.set_available(menu, undo && allows_edit);
+    MenuCommand::Redo.set_available(menu, redo && allows_edit);
+
     MenuCommand::Cut.set_available(menu, preview.is_none_or(Preview::can_cut_selected_body_span));
     MenuCommand::SelectAllBody.set_available(menu, preview.is_some_and(Preview::can_select_all_body));
     MenuCommand::InsertPageBreak.set_available(menu, preview.is_some_and(Preview::can_insert_page_break));
@@ -757,7 +763,7 @@ pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_
     let formula_fill_available = preview.is_some_and(|preview| preview.formula_fill_target().is_some());
     MenuCommand::FillTableFormulas.set_available(menu, formula_fill_available);
     MenuCommand::FillTableFormulaValues.set_available(menu, formula_fill_available);
-    let calculation_available = preview.is_some_and(|preview| preview.calculation_target().is_some()) && allows_calculation();
+    let calculation_available = has_calculation_target && allows_edit;
     MenuCommand::CalculateTableCell.set_available(menu, calculation_available);
     MenuCommand::SaveHwpSumCopy.set_available(menu, calculation_available && preview.is_some_and(|preview| {
         preview.preferred_format() == jueony_editor_native::DocumentFormat::Hwp

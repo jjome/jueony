@@ -47,6 +47,17 @@ impl<D, C> OpenDocument<D, C> {
         crate::workspaces::hold_document_edit(profile, path).map_err(|_| DocumentError::ProtectedDocument)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn history_availability(&self) -> (bool, bool) {
+        if self.version.next().is_none() {
+            return (false, false);
+        }
+        (
+            self.history.target(Direction::Undo).is_some(),
+            self.history.target(Direction::Redo).is_some(),
+        )
+    }
+
     pub(crate) fn document(&self) -> &D { &self.document }
 
     pub(crate) fn version(&self) -> DocumentVersion {

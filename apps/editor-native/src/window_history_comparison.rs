@@ -100,8 +100,9 @@ impl WindowState {
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
         let Some(scope) = SummaryScope::capture(tab, current, store) else { return };
-        let (name, bytes) = match selection {
-            HistoryComparison::Current { name, bytes } => (name, bytes),
+        let generation = store.state().revision();
+        let (name, bytes, id) = match selection {
+            HistoryComparison::Current { name, bytes, id } => (name, bytes, id),
             HistoryComparison::OpenCopy { bytes } => {
                 if self.open_reviewed_document_copy(hwnd, &bytes, format) {
                     self.set_notice(hwnd, "선택한 저장본을 제목 없는 새 탭에 열었습니다.");
@@ -113,7 +114,6 @@ impl WindowState {
                 return;
             }
             HistoryComparison::Saved { mut before, mut after, mut comparison } => {
-                let generation = store.state().revision();
                 loop {
                     let (left, right) = comparison_text(comparison.report());
                     let action = match show_saved_document_comparison(hwnd, &before, &after, &left, &right) {
@@ -150,9 +150,19 @@ impl WindowState {
             Ok(version) => version,
             Err(_) => return self.set_notice(hwnd, "이력 문서를 열 수 없습니다."),
         };
-        let report = self.show_open_document_comparison(hwnd, Some(tab), &other, version, Some(&name), || {
+        let restore_requested = std::cell::Cell::new(false);
+        let report = self.show_open_document_comparison(hwnd, Some(tab), &other, version, Some(&name), Some(&restore_requested), || {
             same_document() && store.refresh().is_ok() && store.state().active_workspace() == Some(workspace)
         });
+        if restore_requested.get() {
+            if !same_document() || !binding_is_current(store) || store.refresh().is_err()
+                || store.state().active_workspace() != Some(workspace) || store.state().revision() != generation
+            {
+                return self.set_notice(hwnd, "문서 또는 업무가 변경됐습니다. 이력을 다시 열어 주세요.");
+            }
+            self.restore_workspace_history(hwnd, store, tab, workspace, current, &name, &id);
+            return;
+        }
         if let Some(report) = report {
             let name_current = self.preview.borrow().file_path().and_then(std::path::Path::file_name)
                 .map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| "제목 없음".into());

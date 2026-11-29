@@ -7071,13 +7071,14 @@ impl WindowState {
             Ok(version) => version,
             Err(error) => return self.set_notice(hwnd, file_error_message(error)),
         };
-        let _ = self.show_open_document_comparison(hwnd, tab, &other, version, None, || true);
+        let _ = self.show_open_document_comparison(hwnd, tab, &other, version, None, None, || true);
     }
 
     fn show_open_document_comparison(
         &self, hwnd: HWND, tab: Option<crate::document_tabs::DocumentTabId>,
         other: &jueony_editor_native::Jueony, version: jueony_editor_native::DocumentVersion,
         other_name: Option<&str>,
+        restore_requested: Option<&Cell<bool>>,
         scope_is_current: impl FnOnce() -> bool,
     ) -> Option<jueony_editor_native::document_compare::DocumentComparison> {
         let compared = self.preview.borrow().compare_body(other, version);
@@ -7098,9 +7099,15 @@ impl WindowState {
         let mut visible = visible.into_iter();
         targets.retain(|_| visible.next() == Some(true));
         let labels: Vec<_> = targets.iter().map(|(_, label)| label.as_str()).collect();
-        let index = match show_document_comparison(hwnd, &before, &after, &labels) {
-            Ok(Some(index)) => index,
-            Ok(None) => return scope_is_current().then_some(compared),
+        let index = match show_document_comparison(hwnd, &before, &after, &labels, restore_requested.is_some()) {
+            Ok((_, crate::model_dialog::SavedComparisonAction::RestoreCompared)) => {
+                if let Some(requested) = restore_requested {
+                    requested.set(true);
+                }
+                return None;
+            }
+            Ok((Some(index), _)) => index,
+            Ok((None, _)) => return scope_is_current().then_some(compared),
             Err(error) => { self.set_notice(hwnd, error.to_string()); return None; }
         };
         if self.active_document_tab() != tab || self.tsf_is_composing() || !self.drain_tsf(hwnd, false)

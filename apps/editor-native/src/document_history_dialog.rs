@@ -135,7 +135,7 @@ pub(crate) fn choose_version<Id, T, E>(
 }
 
 pub(crate) enum HistoryComparison {
-    Current { name: String, bytes: Vec<u8> },
+    Current { name: String, bytes: Vec<u8>, id: VersionId },
     Saved { before: String, after: String, comparison: Box<HistoryVersionComparison> },
     Restore { name: String, id: VersionId },
     OpenCopy { bytes: Vec<u8> },
@@ -268,7 +268,7 @@ pub(crate) fn choose_workspace_comparison(
         }
         let bytes = history.read_version(document, format, &before.id)
             .map_err(history_error)?.ok_or(ChooseError::Stale)?;
-        return Ok(Some(HistoryComparison::Current { name: before.name, bytes }));
+        return Ok(Some(HistoryComparison::Current { name: before.name, bytes, id: before.id }));
     }
     let Some(choice) = choose_rows(owner, &rows, "비교 저장본 선택", Picker::Version, false, false, None)? else { return Ok(None) };
     if !current(store) {

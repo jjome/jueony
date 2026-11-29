@@ -19,7 +19,9 @@ impl WindowState {
         &self, hwnd: HWND, store: &mut WorkspaceStore, tab: DocumentTabId,
         workspace: WorkspaceId, version: DocumentVersion, name: &str, id: &VersionId,
     ) {
-        let is_current = || self.active_document_tab() == Some(tab) && self.preview.borrow().is_current_version(version);
+        let epoch = self.manual_model_tab_epoch.get();
+        let is_current = || self.active_document_tab() == Some(tab) && self.manual_model_tab_epoch.get() == epoch
+            && self.preview.borrow().is_current_version(version);
         if !is_current() {
             self.set_notice(hwnd, "문서가 변경됐습니다. 이력을 다시 열어 주세요.");
             return;
@@ -32,9 +34,12 @@ impl WindowState {
             Ok(review) => review,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
-        let name: String = name.chars().map(|ch| if ch.is_control() { '�' } else { ch }).collect();
+        let name = crate::model_dialog::display_single_line(name);
+        let destination = self.preview.borrow().file_path().and_then(std::path::Path::file_name)
+            .map(|file| crate::model_dialog::display_single_line(&file.to_string_lossy()))
+            .unwrap_or_else(|| "현재 파일".into());
         let unsaved = if dirty { "현재 문서의 미저장 변경은 사라집니다." } else { "현재 문서에 미저장 변경이 없습니다." };
-        let text: Vec<u16> = format!("‘{name}’ 저장본으로 현재 파일을 교체합니다.\r\n{unsaved}\r\n\r\n복원하시겠습니까?")
+        let text: Vec<u16> = format!("저장본 ‘{name}’으로 현재 파일 ‘{destination}’을 교체합니다.\r\n{unsaved}\r\n\r\n복원하시겠습니까?")
             .encode_utf16().chain([0]).collect();
         let accepted = unsafe { MessageBoxW(Some(hwnd), PCWSTR(text.as_ptr()), w!("저장본 복원"), MB_OKCANCEL | MB_DEFBUTTON2 | MB_ICONWARNING) } == IDOK;
         let Some(approval) = review.respond(accepted) else { return };

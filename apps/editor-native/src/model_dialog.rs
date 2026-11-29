@@ -750,7 +750,7 @@ pub(crate) fn choose_review_bundle_attachment(
     let body = review_bundle_filename(bundle.document_name());
     let labels: Vec<_> = attachments.iter().map(|(_, name)| review_bundle_filename(name)).collect();
     let targets: Vec<_> = labels.iter().map(String::as_str).collect();
-    let state = DialogState::new(Stage::Comparison { before: &body, after: bundle.memo(), targets: &targets, saved: false });
+    let state = DialogState::new(Stage::Comparison { before: &body, after: bundle.memo(), targets: &targets, saved: false, restorable: false });
     if !run_dialog(owner, &state, "검토 묶음 붙임 선택", 222, &REVIEW_BUNDLE_ATTACHMENT_CONTROLS)? {
         return Ok(None);
     }
@@ -994,9 +994,9 @@ fn text_change_review<'a>(
 }
 
 pub(crate) fn show_document_comparison(
-    owner: HWND, before: &str, after: &str, targets: &[&str],
-) -> Result<Option<usize>, ModelDialogError> {
-    show_comparison(owner, before, after, targets, false).map(|(selection, _)| selection)
+    owner: HWND, before: &str, after: &str, targets: &[&str], restorable: bool,
+) -> Result<(Option<usize>, SavedComparisonAction), ModelDialogError> {
+    show_comparison(owner, before, after, targets, false, restorable)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1005,7 +1005,7 @@ pub(crate) enum SavedComparisonAction { Close, Swap, RestoreCompared }
 pub(crate) fn show_saved_document_comparison(
     owner: HWND, before_name: &str, after_name: &str, before: &str, after: &str,
 ) -> Result<SavedComparisonAction, ModelDialogError> {
-    show_comparison(owner, &comparison_heading(before_name, before), &comparison_heading(after_name, after), &[], true)
+    show_comparison(owner, &comparison_heading(before_name, before), &comparison_heading(after_name, after), &[], true, true)
         .map(|(_, action)| action)
 }
 
@@ -1025,12 +1025,12 @@ pub(crate) fn display_single_line(text: &str) -> String {
 }
 
 fn show_comparison(
-    owner: HWND, before: &str, after: &str, targets: &[&str], saved: bool,
+    owner: HWND, before: &str, after: &str, targets: &[&str], saved: bool, restorable: bool,
 ) -> Result<(Option<usize>, SavedComparisonAction), ModelDialogError> {
     if [before, after].into_iter().any(|text| text.len() > MAX_RESPONSE_BYTES || text.as_bytes().contains(&0)) {
         return Err(ModelDialogError::TextUnavailable);
     }
-    let state = DialogState::new(Stage::Comparison { before, after, targets, saved });
+    let state = DialogState::new(Stage::Comparison { before, after, targets, saved, restorable });
     let mut controls = COMPARISON_CONTROLS.to_vec();
     let title = if saved {
         controls[1].id = 111;
@@ -1038,7 +1038,6 @@ fn show_comparison(
         controls[3].id = 112;
         controls[3].text = "비교 저장본 · 이 저장본의 위치";
         controls.push(control(ACTION, BUTTON, [187, 248, 105, 15], WS_TABSTOP.0, "기준·비교 바꾸기"));
-        controls.push(control(RESTORE_COMPARED_VERSION, BUTTON, [67, 248, 114, 15], WS_TABSTOP.0, "비교 저장본 복원…"));
         "두 저장본 비교"
     } else {
         "문서 본문·일반 표 비교"
@@ -1046,6 +1045,10 @@ fn show_comparison(
     if !targets.is_empty() {
         controls[0].geometry[1] = 330;
         controls.extend(COMPARISON_TARGET_CONTROLS);
+    }
+    if restorable {
+        let y = if targets.is_empty() { 248 } else { 330 };
+        controls.push(control(RESTORE_COMPARED_VERSION, BUTTON, [67, y, 114, 15], WS_TABSTOP.0, "비교 저장본 복원…"));
     }
     let accepted = run_dialog(owner, &state, title, if targets.is_empty() { 272 } else { 354 }, &controls)?;
     let action = if state.restore_compared.get() {
@@ -1106,7 +1109,7 @@ enum Stage<'a> {
     },
     Review { draft: &'a Draft, local_scope: Option<&'a str> },
     AgentEdit { before: &'a str, after: &'a str, fit_work_area: bool },
-    Comparison { before: &'a str, after: &'a str, targets: &'a [&'a str], saved: bool },
+    Comparison { before: &'a str, after: &'a str, targets: &'a [&'a str], saved: bool, restorable: bool },
     Response { model: &'a str, text: &'a str },
     CopyPassword,
     OpenPassword,
@@ -1301,7 +1304,7 @@ unsafe extern "system" fn dialog_proc(
     let pointer = unsafe { GetWindowLongPtrW(window, DIALOG_STATE) } as *const DialogState<'_>;
     let Some(state) = (unsafe { pointer.as_ref() }) else { return 0 };
     if word.0 as u16 == RESTORE_COMPARED_VERSION {
-        if !matches!(state.stage, Stage::Comparison { saved: true, .. }) {
+        if !matches!(state.stage, Stage::Comparison { restorable: true, .. }) {
             return 0;
         }
         state.restore_compared.set(true);

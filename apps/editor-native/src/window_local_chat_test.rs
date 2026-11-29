@@ -4,6 +4,7 @@ use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextW, SetDlgItemTextW};
 thread_local! {
     static DRIVER: Cell<Option<(u16, u8, bool, bool, Instant)>> = const { Cell::new(None) };
     static BEFORE_CONNECTION_APPROVAL: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    static BEFORE_LOCAL_SEND_APPROVAL: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     static SAVE: Cell<Option<(&'static str, bool, Instant)>> = const { Cell::new(None) };
     static SEED_DIALOG: Cell<Option<(u16, u8, u8, Instant)>> = const { Cell::new(None) };
     static BEFORE_SEED_SEND: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
@@ -1406,6 +1407,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
             if String::from_utf16_lossy(&destination[..size]) != format!("http://127.0.0.1:{port}/v1/chat/completions") {
                 return;
             }
+            if let Some(change) = BEFORE_LOCAL_SEND_APPROVAL.take() { change(); }
             if approve { IDOK } else { IDCANCEL }
         }
         _ => return,
@@ -1615,6 +1617,30 @@ fn native_local_reference_wire_rejects_stale_sources_and_keeps_roles_separate() 
             });
             assert_eq!(visited, 3);
         };
+
+        let blocked = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        blocked.set_nonblocking(true).unwrap();
+        let tab = state.active_document_tab();
+        let version = state.preview.borrow().document_version();
+        BEFORE_LOCAL_SEND_APPROVAL.set(Some(Box::new(move || {
+            let state = unsafe { (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState).as_ref() }.unwrap();
+            state.change_tab_during_test_prompt(owner);
+            state.change_tab_during_test_prompt(owner);
+        })));
+        let excerpt_shown = std::rc::Rc::new(Cell::new(false));
+        let observed_excerpt = std::rc::Rc::clone(&excerpt_shown);
+        pdf_driver::with_background_search(|| {
+            pdf_driver::drive_reference(owner, scenario(samples[0].0, HWP), move || {
+                observed_excerpt.set(true);
+                false
+            }, || invoke_with_reference(owner, blocked.local_addr().unwrap().port(), true, true))
+        });
+        assert!(BEFORE_LOCAL_SEND_APPROVAL.take().is_none());
+        assert!(!excerpt_shown.get());
+        assert_eq!(state.active_document_tab(), tab);
+        assert!(state.preview.borrow().is_current_version(version));
+        assert!(!state.model_session.has_request());
+        assert!(matches!(blocked.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
 
         for case in ["cancel", "tab", "tab-return", "workspace", "replacement"] {
             let no_request = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();

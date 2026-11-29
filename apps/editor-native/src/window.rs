@@ -2429,6 +2429,8 @@ impl WindowState {
         let tab = self.active_document_tab();
         let tab_epoch = self.manual_model_tab_epoch.get();
         let version = self.preview.borrow().document_version();
+        let tab_is_current = || self.active_document_tab() == tab && self.manual_model_tab_epoch.get() == tab_epoch
+            && self.preview.borrow().is_current_version(version);
         let selection = match crate::model_dialog::choose_local_model(hwnd, None) {
             Ok(Some(selection)) => selection,
             Ok(None) => return,
@@ -2459,6 +2461,12 @@ impl WindowState {
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
         let references = if let Some((mut store, source)) = source {
+            if !tab_is_current() {
+                return self.set_notice(hwnd, "확인한 탭 또는 문서가 바뀌어 참고 자료 검토를 열지 않았습니다.");
+            }
+            if let Err(error) = chat.confirm_local_settings(selection.clone()) {
+                return self.set_notice(hwnd, error.to_string());
+            }
             match self.approve_reference_request(hwnd, &mut store, &source, &selection) {
                 Ok(Some(data)) => Some(data),
                 Ok(None) => return self.set_notice(hwnd, "참고 자료 전송을 취소했습니다."),
@@ -2467,9 +2475,7 @@ impl WindowState {
         } else {
             None
         };
-        if self.active_document_tab() != tab || self.manual_model_tab_epoch.get() != tab_epoch
-            || !self.preview.borrow().is_current_version(version)
-        {
+        if !tab_is_current() {
             return self.set_notice(hwnd, "확인한 탭 또는 문서가 바뀌어 전송하지 않았습니다.");
         }
         let settings = match chat.confirm_local_settings(selection) {

@@ -323,6 +323,24 @@ impl WorkspaceStore {
         })
     }
 
+    pub fn has_workspace_snapshot(&self) -> bool {
+        self.snapshot_bytes.is_some()
+    }
+
+    /// Adds reviewed legacy workspaces under new IDs, retaining the current active workspace.
+    pub fn add_previewed_legacy_workspaces(&mut self, source: &Path, sha256: &str) -> Result<bool, WorkspaceStoreError> {
+        let (_source, bytes) = read_legacy_source(source)?;
+        if sha256 != legacy_digest(&bytes) {
+            return Err(WorkspaceStoreError::LegacySourceChanged);
+        }
+        self.update(|next| {
+            let initial_count = next.workspaces().len();
+            super::legacy_import::append(&bytes, next)?;
+            let added = next.workspaces().len() != initial_count;
+            Ok((added, added))
+        })
+    }
+
     /// Validates an export and summarizes its supported fields without opening a destination.
     pub fn preview_legacy_profile(source: &Path) -> Result<LegacyProfilePreview, WorkspaceStoreError> {
         let (_source, bytes) = read_legacy_source(source)?;

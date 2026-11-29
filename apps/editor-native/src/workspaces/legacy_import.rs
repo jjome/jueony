@@ -50,6 +50,12 @@ struct LegacyMessage {
 }
 
 pub(super) fn convert(bytes: &[u8]) -> Result<WorkspaceState, WorkspaceStoreError> {
+    let mut next = WorkspaceState::default();
+    append(bytes, &mut next)?;
+    Ok(next)
+}
+
+pub(super) fn append(bytes: &[u8], next: &mut WorkspaceState) -> Result<(), WorkspaceStoreError> {
     use WorkspaceStoreError::{InvalidLegacyProfile, UnsupportedLegacyExportVersion, UnsupportedLegacyVersion};
 
     {
@@ -86,7 +92,7 @@ pub(super) fn convert(bytes: &[u8]) -> Result<WorkspaceState, WorkspaceStoreErro
         chats_by_workspace.entry(chat.workspace_id.as_str()).or_default().push(chat);
     }
 
-    let mut next = WorkspaceState::default();
+    let current_workspace = next.active_workspace();
     let mut workspaces = HashMap::new();
     for workspace in &source.workspaces {
         if workspace.id.trim().is_empty() || workspace.name.trim().is_empty() || workspaces.contains_key(workspace.id.as_str()) {
@@ -135,10 +141,11 @@ pub(super) fn convert(bytes: &[u8]) -> Result<WorkspaceState, WorkspaceStoreErro
     match source.active_workspace_id.as_deref() {
         Some(active) => {
             let workspace = *workspaces.get(active).ok_or(InvalidLegacyProfile)?;
-            next.apply(WorkspaceCommand::SwitchWorkspace { workspace }).map_err(WorkspaceStoreError::Command)?;
+            next.apply(WorkspaceCommand::SwitchWorkspace { workspace: current_workspace.unwrap_or(workspace) })
+                .map_err(WorkspaceStoreError::Command)?;
         }
         None if workspaces.is_empty() => {},
         None => return Err(InvalidLegacyProfile),
     }
-    Ok(next)
+    Ok(())
 }

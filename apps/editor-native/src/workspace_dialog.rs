@@ -823,6 +823,7 @@ fn review_workspace_import(
     use WorkspaceDialogError::{Storage, Windows};
 
     let preview = WorkspaceStore::preview_legacy_profile(source).map_err(Storage)?;
+    let add_copies = store.has_workspace_snapshot();
     let chats: usize = preview.workspaces.iter().map(|workspace| workspace.chats).sum();
     let messages: usize = preview.workspaces.iter().map(|workspace| workspace.messages).sum();
     let mut body = format!("업무 {}개 · 채팅 {chats}개 · 메시지 {messages}개\n", preview.workspaces.len());
@@ -833,7 +834,11 @@ fn review_workspace_import(
     if preview.workspaces.len() > 6 {
         body.push_str(&format!("\n외 {}개 업무", preview.workspaces.len() - 6));
     }
-    body.push_str("\n\n기존 업무 저장 파일이 없는 프로필에 가져옵니다.");
+    body.push_str(if add_copies {
+        "\n\n위 목록을 별도 업무와 채팅으로 추가합니다. 현재 업무와 채팅의 선택을 유지합니다."
+    } else {
+        "\n\n이 프로필에 이전 업무를 가져옵니다."
+    });
     let body: Vec<_> = body.encode_utf16().chain([0]).collect();
     let result = unsafe {
         MessageBoxW(Some(owner), PCWSTR(body.as_ptr()), w!("이전 업무 가져오기 미리 보기"),
@@ -845,8 +850,12 @@ fn review_workspace_import(
     if result != IDOK {
         return Ok(false);
     }
-    store.import_previewed_legacy_profile(source, &preview.sha256).map_err(Storage)?;
-    Ok(true)
+    if add_copies {
+        store.add_previewed_legacy_workspaces(source, &preview.sha256).map_err(Storage)
+    } else {
+        store.import_previewed_legacy_profile(source, &preview.sha256).map_err(Storage)?;
+        Ok(true)
+    }
 }
 
 const LABEL: u16 = u16::MAX;
@@ -1105,14 +1114,32 @@ mod tests {
         assert!(!run(&mut store, IDCANCEL.0 as usize).unwrap());
         assert!(!target.exists());
         assert!(run(&mut store, IDOK.0 as usize).unwrap());
+        let active = store.state().active_workspace().unwrap();
+        let active_thread = store.state().workspace(active).unwrap().active_thread();
+        let mut peer = WorkspaceStore::open(scratch.path()).unwrap();
+        peer.apply(WorkspaceCommand::CreateWorkspace { name: "다른 창에서 추가" }).unwrap();
+        peer.apply(WorkspaceCommand::SwitchWorkspace { workspace: active }).unwrap();
         let bytes = std::fs::read(&target).unwrap();
         assert!(matches!(run(&mut store, IDOK.0 as usize),
-            Err(WorkspaceDialogError::Storage(WorkspaceStoreError::ImportDestinationExists))));
+            Err(WorkspaceDialogError::Storage(WorkspaceStoreError::StaleState))));
         assert_eq!(std::fs::read(&target).unwrap(), bytes);
+        assert!(!run(&mut peer, IDCANCEL.0 as usize).unwrap());
+        assert_eq!(std::fs::read(&target).unwrap(), bytes);
+        assert!(run(&mut peer, IDOK.0 as usize).unwrap());
         assert_eq!(std::fs::read(&source).unwrap(), data.as_bytes());
         let reopened = WorkspaceStore::open(scratch.path()).unwrap();
-        let [a, b] = reopened.state().workspaces() else { panic!("expected two workspaces") };
+        let [a, b, added_by_peer, copy_a, copy_b] = reopened.state().workspaces() else {
+            panic!("expected three existing and two imported workspaces");
+        };
+        assert_eq!(reopened.state().active_workspace(), Some(active));
+        assert_eq!((a.id(), a.active_thread()), (active, active_thread));
+        assert_eq!(added_by_peer.name(), "다른 창에서 추가");
+        assert_eq!(copy_a.name(), a.name());
+        assert_eq!(copy_b.name(), b.name());
+        assert_ne!(copy_a.id(), a.id());
+        assert_ne!(copy_a.active_thread(), active_thread);
         assert!(reopened.state().thread(a.id(), b.active_thread()).is_none());
+        assert!(reopened.state().thread(a.id(), copy_a.active_thread()).is_none());
         assert!(WorkspaceStore::open(other.path()).unwrap().state().workspaces().is_empty());
         unsafe { DestroyWindow(owner).unwrap() };
     }

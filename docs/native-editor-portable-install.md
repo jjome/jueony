@@ -51,6 +51,8 @@ $kit = & ./scripts/New-NativeEditorOfflineKit.ps1 `
 
 생성기는 복사된 앱 패키지, 동봉한 Poppler, 설치 스크립트와 선언의 자산 목록을 스테이징에서 검사한다. 불일치하면 최종 키트 폴더를 게시하지 않는다. 성공 시 `InstitutionDeclarationSha256`을 반환한다. 선언은 배포 관리자가 별도로 승인하고 전달하는 파일로 유지한다. Poppler를 동봉할 때는 기존 두 Poppler 인수도 지정한다.
 
+기관 배포용 정책을 동봉하려면 키트 생성에 `-InstitutionPolicyPath $absolutePolicyPath`도 지정한다. 승인된 선언의 자산 목록에 `institution/policy.json`과 정책의 SHA-256을 넣고, `runtimePaths.institutionPolicy`에 같은 상대 경로를 지정한다. 생성기는 정책을 스테이징에 복사한 뒤 선언의 지문과 승인 목적지를 확인한다. 성공 결과의 `InstitutionPolicyPath`는 동봉된 경로를 반환한다. 이 단계에서는 정책을 앱이나 사용자 세션에 적용하지 않는다.
+
 ## 설치 전 읽기 전용 점검
 
 기관망으로 키트를 옮긴 뒤 설치하지 않고 로컬 패키지의 지문과 설치 예정 위치를 확인하려면 `-CheckOnly`를 지정한다. 실제 설치와 같은 패키지 검증, 로컬 경로 검사, 같은 버전 폴더의 충돌 검사를 수행한다.

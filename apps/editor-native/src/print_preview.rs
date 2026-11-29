@@ -753,6 +753,16 @@ mod tests {
     #[test]
     #[ignore = "requires an interactive Windows desktop"]
     fn owned_preview_navigates_a_real_two_page_pdf() {
+        run_preview_child(UI_TEST, false);
+    }
+
+    #[test]
+    #[ignore = "requires Windows Microsoft Print to PDF; no spool submission"]
+    fn one_up_preview_native_print_dialog_returns_approval_without_spooling() {
+        run_preview_child("print_preview::tests::one_up_preview_native_print_dialog_returns_approval_without_spooling", true);
+    }
+
+    fn run_preview_child(test: &str, native_print: bool) {
         if env::var_os(CHILD).is_some() {
             use std::ffi::c_void;
             use windows::Win32::Foundation::HANDLE;
@@ -765,7 +775,9 @@ mod tests {
             assert!(!desktop.is_invalid());
             assert!(unsafe { SetThreadDesktop(desktop) }.as_bool());
             // Keep the handle until child exit, when WinRT can no longer hold desktop references.
-            if env::var_os("JUEONY_G127_PREVIEW_DIR").is_some() {
+            if native_print {
+                exercise_native_print_dialog();
+            } else if env::var_os("JUEONY_G127_PREVIEW_DIR").is_some() {
                 let root = std::path::PathBuf::from(env::var_os("JUEONY_G127_PREVIEW_DIR").unwrap());
                 for stock in ["a4-portrait", "a4-landscape", "letter-portrait", "letter-landscape"] {
                     for format in ["hwp", "hwpx"] {
@@ -783,7 +795,7 @@ mod tests {
             return;
         }
         let mut child = TestChild(Command::new(env::current_exe().unwrap())
-            .args(["--exact", UI_TEST, "--ignored", "--nocapture"])
+            .args(["--exact", test, "--ignored", "--nocapture"])
             .env(CHILD, "1").spawn().unwrap());
         let deadline = Instant::now() + Duration::from_secs(50);
         loop {
@@ -793,6 +805,102 @@ mod tests {
             }
             assert!(Instant::now() < deadline, "the print preview child timed out");
             thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+    struct NativePrintDriver {
+        start: Instant,
+        preview: Cell<Option<HWND>>,
+        phase: Cell<u8>,
+    }
+
+    fn exercise_native_print_dialog() {
+        let owner = Owner(unsafe {
+            CreateWindowExW(WINDOW_EX_STYLE::default(), w!("STATIC"), w!("Native print approval test"),
+                WS_OVERLAPPEDWINDOW, 0, 0, 160, 100, None, None, None, None)
+        }.unwrap());
+        let driver = NativePrintDriver { start: Instant::now(), preview: Cell::new(None), phase: Cell::new(0) };
+        unsafe {
+            SetWindowLongPtrW(owner.0, GWLP_USERDATA, (&raw const driver) as isize);
+            assert_ne!(SetTimer(Some(owner.0), DRIVER_TIMER, 25, Some(drive_native_print)), 0);
+        }
+        let pdf = synthetic_pdf();
+        let result = show_print_preview(owner.0, pdf.clone(), vec![4, 2]);
+        unsafe {
+            let _ = KillTimer(Some(owner.0), DRIVER_TIMER);
+            SetWindowLongPtrW(owner.0, GWLP_USERDATA, 0);
+        }
+        assert_eq!(driver.phase.get(), 5, "native print dialog did not finish");
+        let (approved_pdf, settings) = result.unwrap().expect("native Print action returned no approval");
+        assert_eq!(settings.device_name_for_test(), "Microsoft Print to PDF");
+        assert_eq!(settings.pages(), 0..2);
+        assert_eq!(approved_pdf.as_slice(), pdf.as_slice());
+        assert!(unsafe { IsWindowEnabled(owner.0) }.as_bool());
+        println!("approved virtual device and unchanged PDF: offsets [0, 1], document pages [5, 3]; stopped before any print worker");
+    }
+
+    unsafe extern "system" fn drive_native_print(owner: HWND, _: u32, timer: usize, _: u32) {
+        use windows::Win32::UI::WindowsAndMessaging::{BM_CLICK, IDCANCEL, IDOK, PostMessageW};
+        let pointer = unsafe { GetWindowLongPtrW(owner, GWLP_USERDATA) } as *const NativePrintDriver;
+        let Some(driver) = (unsafe { pointer.as_ref() }) else { return; };
+        let popup = |parent| unsafe { GetWindow(parent, GW_ENABLEDPOPUP) }.ok()
+            .filter(|&window| window != parent && unsafe { GetWindow(window, GW_OWNER) }.ok() == Some(parent));
+        let click = |button| unsafe { PostMessageW(Some(button), BM_CLICK, WPARAM(0), LPARAM(0)) }.is_ok();
+        let preview = driver.preview.get().or_else(|| {
+            let window = popup(owner).filter(|&window| control(window, PRINT_PREVIEW).is_ok())?;
+            driver.preview.set(Some(window));
+            Some(window)
+        });
+        if driver.start.elapsed() >= Duration::from_secs(20) {
+            let _ = unsafe { KillTimer(Some(owner), timer) };
+            if let Some(preview) = preview {
+                if let Some(native) = popup(preview) {
+                    let _ = unsafe { PostMessageW(Some(native), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+                }
+                let _ = unsafe { PostMessageW(Some(preview), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+            } else {
+                unsafe { PostQuitMessage(1) };
+            }
+            return;
+        }
+        let Some(preview) = preview else { return; };
+        let phase = driver.phase.get();
+        if matches!(phase, 1 | 4) {
+            let Some(native) = popup(preview) else { return; };
+            if unsafe { IsWindowEnabled(preview) }.as_bool()
+                || unsafe { GetDlgItem(Some(native), IDCANCEL.0) }.is_err()
+                || unsafe { GetDlgItem(Some(native), IDOK.0) }.is_err()
+            {
+                return;
+            }
+            let id = if phase == 1 { IDCANCEL } else { IDOK };
+            if unsafe { GetDlgItem(Some(native), id.0) }.is_ok_and(click) {
+                driver.phase.set(phase + 1);
+                println!("clicked native PrintDlgExW {}", if phase == 1 { "Cancel" } else { "Print" });
+            }
+            return;
+        }
+        if phase == 5 || !unsafe { IsWindowEnabled(preview) }.as_bool() { return; }
+        let pointer = (unsafe { GetWindowLongPtrW(preview, STATE) }) as *const PreviewState;
+        let Some(state) = (unsafe { pointer.as_ref() }) else { return; };
+        if phase == 2 {
+            if state.approved_print.borrow().is_some() {
+                send_command(preview, CLOSE);
+            } else if control(preview, NEXT).is_ok_and(click) {
+                driver.phase.set(3);
+            }
+            return;
+        }
+        let (offset, expected) = if phase == 0 { (0, "문서 5쪽 (1/2)") } else { (1, "문서 3쪽 (2/2)") };
+        if state.painted.get() != Some(offset) { return; }
+        let mut label = [0; 64];
+        let len = unsafe { GetDlgItemTextW(preview, i32::from(PAGE_LABEL), &mut label) } as usize;
+        if label.get(..len).is_some_and(|actual| actual.iter().copied().eq(expected.encode_utf16()))
+            && control(preview, PRINT_PREVIEW).is_ok_and(|button| {
+                unsafe { IsWindowEnabled(button) }.as_bool() && click(button)
+            })
+        {
+            driver.phase.set(phase + 1);
         }
     }
 

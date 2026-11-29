@@ -49,6 +49,8 @@
 | N021 일반 두 쪽 HWP의 쪽 번호 만들기 및 이동 | `n021_plain_two_page_hwp_page_number_roundtrip`과 빈 HWPX·한 쪽 대조 |
 | N040 기본 공문 초안에 붙임 제목 두 개 입력 | `native_basic_drafts_review_save_and_reopen_hwpx`와 `official_letter_enclosure_is_optional_and_saved_as_reviewed_text` |
 | N022 편집 가능한 일반 표 단일 셀의 첫 줄 들여쓰기 단축키 | `n022_margin_chords_preserve_table_cell_and_body`에서 HWP·HWPX 재열기와 선택·Undo·Redo, 보호·F5 대조 |
+| N045 동일한 파일과 지문으로 검증한 기존 포터블 설치 재사용 | 기존 설치 검증기의 동일 패키지·다른 지문·파일 변경 대조 |
+| R10 참조 전송 승인 시 다른 탭 왕복 감지 | `native_local_reference_wire_rejects_stale_sources_and_keeps_roles_separate` |
 
 실제 공급자 연결(N024–N028)에서 필요한 계정·권한·기관망과 독립 한글 비교는 합성 결과로 완료 처리하지 않는다. 개발 가능한 연결 경로는 해당 환경 검증 전에 구현한다.
 

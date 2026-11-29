@@ -659,12 +659,13 @@ impl EngineDocument {
             if resolved.index != expected_index || resolved.cell.paragraphs.len() != 1
                 || !super::sources::supports_cell_source(resolved.cell)
                 || !super::sources::supports_cell_paragraph_source(paragraph)
-                || super::has_unmapped_annotations(paragraph) || paragraph.text.is_empty()
+                || super::has_unmapped_annotations(paragraph)
                 || paragraph.ctrl_data_records.iter().any(Option::is_some)
                 || usize::from(paragraph.style_id) >= count
             {
                 return Err(unsupported);
             }
+            // An empty cell still has a stored paragraph style reference.
             styles.push(paragraph.style_id);
         }
         let caption = if let Some(caption) = &model.caption {

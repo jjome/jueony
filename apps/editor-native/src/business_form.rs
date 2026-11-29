@@ -257,6 +257,18 @@ impl FormReview {
 pub struct ApprovedForm(FormReview);
 
 impl ApprovedForm {
+    /// Prepare a separate, unbound editing copy from a verified file template.
+    pub fn verified_copy_bytes(&self) -> Result<(Vec<u8>, DocumentFormat), FileError> {
+        let source = self.0.source.as_ref().ok_or(FileError::NoFileBinding)?;
+        #[cfg(windows)]
+        let _source_guard = source.hold_verified_source()?;
+        let format = source.format();
+        let bytes = self.0.document_bytes(format).map_err(FileError::Document)?;
+        #[cfg(not(windows))]
+        source.verify_source()?;
+        Ok((bytes, format))
+    }
+
     /// Publish the reviewed document to a new destination using exclusive file creation.
     pub fn save_new_file(&mut self, path: PathBuf) -> Result<SaveReceipt, FileError> {
         let Some(source) = &self.0.source else {
@@ -367,6 +379,14 @@ mod tests {
             assert_eq!(std::fs::read(&source).unwrap(), original);
 
             let mut approved = form.preview(&values).unwrap().approve();
+            let (copy_bytes, copy_format) = approved.verified_copy_bytes().unwrap();
+            assert_eq!(copy_format, format);
+            let copy = editor.open_document(&copy_bytes).unwrap();
+            assert_eq!(editor.paragraph(copy, paragraph).unwrap(), "부서: 기록팀");
+            assert!(matches!(editor.save_document(copy), Err(FileError::NoFileBinding)));
+            assert!(!output.exists());
+            assert_eq!(std::fs::read(&source).unwrap(), original);
+
             let wrong_format = dir.path().join(format!("output.{other_ext}"));
             assert_eq!(approved.save_new_file(wrong_format.clone()), Err(FileError::FormatMismatch));
             assert!(!wrong_format.exists());
@@ -381,6 +401,7 @@ mod tests {
             let mut stale = form.preview(&values).unwrap().approve();
             let failed = dir.path().join(format!("failed.{ext}"));
             std::fs::write(&source, b"external change").unwrap();
+            assert_eq!(stale.verified_copy_bytes(), Err(FileError::ExternalChange));
             assert_eq!(stale.save_new_file(failed.clone()), Err(FileError::ExternalChange));
             assert_eq!(std::fs::read(&source).unwrap(), b"external change");
             assert!(!failed.exists());

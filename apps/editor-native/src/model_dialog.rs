@@ -460,10 +460,13 @@ pub(crate) fn confirm_common_snippet_import(owner: HWND, before: &str, after: &s
 }
 
 pub(crate) fn confirm_template_copy(
-    owner: HWND, definition: &str, source: &std::path::Path, before: &str, after: &str,
+    owner: HWND, definition: &str, source: &std::path::Path, before: &str, after: &str, open_tab: bool,
 ) -> Result<bool, ModelDialogError> {
     let mut controls = MACRO_EDIT_CONTROLS;
     controls[1].text = "업무 정의, 원본 파일 및 찾을 문구";
+    if open_tab {
+        controls[5].text = "새 탭에서 열기";
+    }
     let before = template_copy_heading(definition, &source.to_string_lossy(), before);
     confirm_text_change(owner, "업무 양식 사본 확인", &before, after, &controls)
 }

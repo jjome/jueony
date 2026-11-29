@@ -8902,11 +8902,13 @@ impl WindowState {
                         Ok(())
                     };
                     check_context(&mut workspaces)?;
+                    let form_tab_epoch = self.manual_model_tab_epoch.get();
+                    let mut open_tab = false;
                     if registered {
                         let current = definition.local_template();
                         let operation = if current.is_some() {
                             let Some(operation) = crate::story_dialog::edit_single_line(
-                                hwnd, "등록 양식 관리", "사본, 변경, 해제 중 하나", "사본",
+                                hwnd, "등록 양식 관리", "사본, 새 탭, 변경, 해제 중 하나", "사본",
                             )? else { return Ok(None) };
                             operation
                         } else {
@@ -8936,7 +8938,8 @@ impl WindowState {
                                 return Ok(Some("업무 정의의 양식 연결을 해제했습니다."));
                             }
                             "사본" => {}
-                            _ => return Ok(Some("사본, 변경, 해제 중 하나를 입력하세요.")),
+                            "새 탭" => open_tab = true,
+                            _ => return Ok(Some("사본, 새 탭, 변경, 해제 중 하나를 입력하세요.")),
                         }
                     }
                     let (source_path, active_source, template) = if registered {
@@ -9005,7 +9008,7 @@ impl WindowState {
                         let location = format!("{}쪽 · {}구역 · {pages} {kind}", u64::from(page) + 1, address.anchor.section + 1);
                         let (before, after) = review.text();
                         if !crate::model_dialog::confirm_template_copy(
-                            hwnd, definition.name(), &source_path, &format!("{location}\n{before}"), &format!("{location}\n{after}"),
+                            hwnd, definition.name(), &source_path, &format!("{location}\n{before}"), &format!("{location}\n{after}"), false,
                         )? { return Ok(None); }
                         check_active_source(&mut workspaces)?;
                         review.approve()
@@ -9028,13 +9031,32 @@ impl WindowState {
                             jueony_editor_native::macro_replay::ReplayError::MissingMatch => "원본에 찾을 문구가 없습니다.",
                             _ => "양식 변수와 원본 내용을 확인하세요.",
                         })?;
-                        if !crate::model_dialog::confirm_template_copy(hwnd, definition.name(), &source_path, &needle, &replacement)? {
+                        if !crate::model_dialog::confirm_template_copy(hwnd, definition.name(), &source_path, &needle, &replacement, open_tab)? {
                             return Ok(None);
                         }
                         check_active_source(&mut workspaces)?;
                         check_file_source()?;
                         review.approve()
                     };
+                    if open_tab {
+                        if !self.drain_tsf(hwnd, true) {
+                            return Ok(None);
+                        }
+                        if self.manual_model_tab_epoch.get() != form_tab_epoch
+                            || (self.active_document_tab(), self.preview.borrow().document_version()) != library_document
+                        {
+                            return Err("양식 검토 중 탭 또는 문서가 바뀌었습니다. 다시 선택하세요.".into());
+                        }
+                        check_active_source(&mut workspaces)?;
+                        let (bytes, format) = {
+                            let _workspace = workspaces.guard_workspace_activation(workspace.get(), revision)?;
+                            approved.verified_copy_bytes().map_err(file_error_message)?
+                        };
+                        if !self.open_reviewed_document_copy(hwnd, &bytes, format) {
+                            return Ok(None);
+                        }
+                        return Ok(Some("검토한 업무 양식을 제목 없는 새 탭에 열었습니다."));
+                    }
                     let Some(output) = file_dialog::save_new_document(hwnd, format)
                         .map_err(|error| error.to_string())? else { return Ok(None) };
                     check_active_source(&mut workspaces)?;

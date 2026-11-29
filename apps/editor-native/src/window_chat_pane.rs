@@ -229,6 +229,55 @@ impl WindowState {
             && self.chat_pane.reference_pane.borrow().as_ref().is_some_and(ReferencePane::is_visible)
     }
 
+    pub(super) fn open_selected_workspace_reference(&self, owner: HWND) {
+        let target = self.chat_pane.reference_pane.borrow().as_ref()
+            .filter(|pane| pane.is_visible()).and_then(ReferencePane::selected_target);
+        let Some((workspace, revision, ReferenceId::File(id))) = target else {
+            return self.set_notice(owner, "업무 패널에서 연결 HWP·HWPX 파일을 선택하세요.");
+        };
+        let request_tab = self.active_document_tab();
+        if request_tab.is_none() || !self.begin_file_prompt(owner) {
+            return;
+        }
+        let result = (|| -> std::result::Result<(), Box<dyn std::error::Error>> {
+            let mut session = WorkspaceSession::existing(workspace_session_fixture())?
+                .filter(|session| session.active_workspace_id() == Some(workspace)
+                    && session.store().state().revision() == revision)
+                .ok_or("참고 자료 연결이나 현재 업무가 변경됐습니다. 목록에서 다시 선택하세요.")?;
+            let file = session.store().state().workspace(workspace)
+                .and_then(|scope| scope.linked_reference_files().iter().find(|file| file.id() == id))
+                .ok_or("현재 업무에서 선택한 참고 파일을 찾을 수 없습니다.")?;
+            let name = file.path().file_name().and_then(|name| name.to_str())
+                .ok_or("참고 원본 파일명을 확인할 수 없습니다.")?.to_owned();
+            let extension = file.path().extension().and_then(|ext| ext.to_str()).map(str::to_ascii_lowercase);
+            let (bytes, _, _hold) = session.store_mut().read_reference_file_held(workspace, id)?;
+            let valid_format = match extension.as_deref() {
+                Some("hwp") => bytes.starts_with(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"),
+                Some("hwpx") => bytes.starts_with(b"PK\x03\x04"),
+                _ => false,
+            };
+            if !valid_format {
+                return Err("지원되는 연결 HWP·HWPX 원본이 아닙니다.".into());
+            }
+            let preview = Preview::new_read_only_reference(&bytes, name)
+                .map_err(|_| "참고 원본을 읽기 전용으로 열 수 없습니다.")?;
+            session.store_mut().refresh()?;
+            if self.active_document_tab() != request_tab || session.active_workspace_id() != Some(workspace)
+                || session.store().state().revision() != revision
+            {
+                return Err("원본을 여는 동안 업무 또는 탭이 바뀌었습니다.".into());
+            }
+            if !self.publish_document_tab(owner, preview) {
+                return Err("참고 원본 탭을 열 수 없습니다.".into());
+            }
+            Ok(())
+        })();
+        self.end_file_prompt(owner);
+        if let Err(error) = result {
+            self.set_notice(owner, error.to_string());
+        }
+    }
+
     fn manage_selected_reference(&self, owner: HWND) {
         let target = self.chat_pane.reference_pane.borrow().as_ref().and_then(ReferencePane::selected_target);
         let Some((workspace, revision, id)) = target else { return };

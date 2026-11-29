@@ -519,14 +519,21 @@ impl Preview {
         self.linked_original_name.as_deref()
     }
 
+    pub(crate) fn new_read_only_reference(bytes: &[u8], name: String) -> Result<Self, DocumentError> {
+        let mut preview = Self::new_with_defaults(Default::default())?;
+        let version = preview.editor.open_read_only_document(bytes)?;
+        preview.activate_document(version)?;
+        preview.saved_version = Some(version);
+        preview.linked_original_name = Some(name);
+        Ok(preview)
+    }
+
     pub(crate) fn new_linked_original(
         snapshot: jueony_editor_native::workspaces::OpenedLinkedOriginal,
     ) -> Result<(Self, (f32, f32)), DocumentError> {
-
-        let mut preview = Self::new_with_defaults(Default::default())?;
-        let version = preview.editor.open_read_only_document(&snapshot.bytes)?;
+        let mut preview = Self::new_read_only_reference(&snapshot.bytes, snapshot.file_name)?;
+        let version = preview.document_version();
         preview.editor.source_text(version, snapshot.location)?;
-        preview.activate_document(version)?;
         let caret = match snapshot.location {
             DocumentSourceLocation::Body(paragraph) => {
                 let position = TextPosition { paragraph, byte: 0 };
@@ -540,8 +547,6 @@ impl Preview {
         if preview.page().map(|page| page.index) != Some(caret.page_index) {
             return Err(DocumentError::InvalidPageRange);
         }
-        preview.saved_version = Some(version);
-        preview.linked_original_name = Some(snapshot.file_name);
         Ok((preview, (caret.x as f32, caret.y as f32)))
     }
 

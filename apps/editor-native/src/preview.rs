@@ -1887,6 +1887,9 @@ impl Preview {
         if self.picture_placement_for_owner(capture.owner) != Some(capture) {
             return Err(DocumentError::StaleVersion);
         }
+        // The confirmation dialog can outlive the file bound to this preview.
+        let _source = self.file.as_ref().map(|_| self.editor.hold_verified_source(capture.version))
+            .transpose().map_err(|_| DocumentError::StaleVersion)?;
         let version = self.editor.make_body_png_inline(capture.version, capture.owner)?;
         if version == capture.version {
             return Ok(false);

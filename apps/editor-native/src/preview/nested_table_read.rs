@@ -361,6 +361,23 @@ impl Preview {
         })
     }
 
+    pub(crate) fn inspect_nested_top_caption_removal(
+        &self, target: &NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId,
+    ) -> Result<String, DocumentError> {
+        self.read_nested_table_target(target, workspace, thread)?;
+        self.editor.inspect_nested_top_caption_removal(target.version, target.page, &target.address)
+    }
+
+    pub(crate) fn apply_nested_top_caption_removal(
+        &mut self, target: NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId, source: &str,
+    ) -> Result<(), DocumentError> {
+        self.read_nested_table_target(&target, workspace, thread)?;
+        let version = self.editor.remove_nested_top_caption(target.version, target.page, &target.address, source)?;
+        let caret = TextPosition { paragraph: target.address.anchor, byte: 0 };
+        self.apply_edit(Ok(EditReceipt { version, caret }));
+        Ok(())
+    }
+
     pub(crate) fn apply_positioned_nested_caption(
         &mut self, target: NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId,
         source: &str, replacement: &str, direction: jueony_editor_native::NestedCaptionDirection,

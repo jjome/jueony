@@ -2163,6 +2163,23 @@ impl DocumentEngine for RhwpWrap {
         ).map_err(edit_error)
     }
 
+    fn inspect_nested_top_caption_removal(
+        &self, document: &Document, page: u32, address: &crate::NestedCellAddress,
+    ) -> Result<String, DocumentError> {
+        document.prepare_nested_top_caption_removal(page, &engine_nested_cell(address))
+            .map(|target| target.text().to_owned()).map_err(edit_error)
+    }
+
+    fn remove_nested_top_caption(
+        &self, document: &mut Document, page: u32, address: &crate::NestedCellAddress,
+        source: &str,
+    ) -> Result<(), DocumentError> {
+        let address = engine_nested_cell(address);
+        let target = document.prepare_nested_top_caption_removal(page, &address).map_err(edit_error)?;
+        if target.text() != source { return Err(DocumentError::StaleVersion); }
+        document.remove_nested_top_caption(page, &address, target).map_err(edit_error)
+    }
+
     fn delete_cell_word(
         &self, document: &mut Document, address: &crate::NestedCellAddress,
         bytes: Option<Range<usize>>, join_next: bool,

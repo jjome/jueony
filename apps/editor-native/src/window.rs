@@ -1410,6 +1410,7 @@ impl WindowState {
             MenuCommand::ManageCommonSnippets => self.manage_common_snippets(hwnd),
             MenuCommand::ReplaceNestedWord => self.confirm_local_nested_word(hwnd),
             MenuCommand::ReplaceNestedTopCaption => self.confirm_local_nested_caption(hwnd, Some(jueony_editor_native::NestedVerticalCaption::Top)),
+            MenuCommand::DeleteNestedTopCaption => self.confirm_nested_top_caption_removal(hwnd),
             MenuCommand::ReplaceNestedBottomCaption => self.confirm_local_nested_caption(hwnd, Some(jueony_editor_native::NestedVerticalCaption::Bottom)),
             MenuCommand::ReplaceNestedSideCaption => self.confirm_local_nested_caption(hwnd, None),
             MenuCommand::ReadSelection => self.confirm_local_selection_read(hwnd),

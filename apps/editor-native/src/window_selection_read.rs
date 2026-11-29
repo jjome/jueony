@@ -298,6 +298,63 @@ impl WindowState {
         });
     }
 
+    pub(super) fn confirm_nested_top_caption_removal(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
+            return;
+        }
+        let directory = nested_workspace_directory();
+        let live_scope = || {
+            let session = WorkspaceSession::existing(directory.clone()).ok()??;
+            session.active_generation()
+        };
+        let Some(stamp @ (workspace, thread, _)) = live_scope() else {
+            return self.set_notice(hwnd, "먼저 업무와 대화를 선택하세요.");
+        };
+        if !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "업무 또는 문서의 수정 권한을 확인할 수 없습니다.");
+        }
+        let tab = self.active_document_tab();
+        let writable_source = |preview: &crate::preview::Preview| {
+            preview.view_source().ok().filter(|(path, _)| {
+                std::fs::metadata(path).is_ok_and(|metadata| !metadata.permissions().readonly())
+            })
+        };
+        let prepared = (|| {
+            let preview = self.preview.borrow();
+            let file = writable_source(&preview)?;
+            let target = preview.capture_nested_table_read(workspace, thread).ok()?;
+            let source = preview.inspect_nested_top_caption_removal(&target, workspace, thread).ok()?;
+            Some((file, target, source))
+        })();
+        let Some((file, target, source)) = prepared else {
+            return self.set_notice(hwnd, "저장된 문서에서 삭제할 수 있는 위쪽 캡션이 있는 중첩 표의 셀을 선택하세요.");
+        };
+        let summary = format!("{}\n{}\n\n삭제할 위쪽 캡션: {source}\n\n표는 유지합니다.",
+            file.0.display(), target.description());
+        self.file_prompt.set(true);
+        let approved = show(hwnd, w!("중첩 표 위쪽 캡션 삭제 확인"), &summary);
+        self.file_prompt.set(false);
+        if !approved { return; }
+
+        let same_scope = || live_scope() == Some(stamp)
+            && self.active_document_tab() == tab;
+        if !same_scope() || self.tsf_is_composing() || !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "업무·탭 또는 문서 권한이 바뀌어 삭제하지 않았습니다.");
+        }
+        self.run_edit_key(hwnd, |preview| {
+            if !same_scope() || writable_source(preview).as_ref() != Some(&file)
+                || super::window_tabs::document_protection(&self.tab_protection_store(), preview.file_path())
+                    != super::document_tab_session::TabProtection::Unprotected
+            {
+                return preview.show_notice("업무·탭·원본 또는 문서 권한이 바뀌어 삭제하지 않았습니다.");
+            }
+            match preview.apply_nested_top_caption_removal(target, workspace, thread, &source) {
+                Ok(()) => preview.show_notice("중첩 표 위쪽 캡션을 삭제했습니다."),
+                Err(_) => preview.show_notice("선택이 바뀌었거나 삭제 후 문서 보존을 확인할 수 없습니다."),
+            }
+        });
+    }
+
     fn confirm_local_nested_read(&self, hwnd: HWND, directory: Option<PathBuf>) {
         let live_scope = || {
             let session = WorkspaceSession::existing(directory.clone()).ok()??;

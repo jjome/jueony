@@ -123,6 +123,22 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(version)
     }
 
+    pub(crate) fn inspect_nested_top_caption_removal(
+        &self, doc: &EngineDocument<E>, page: u32, address: &NestedCellAddress,
+    ) -> Result<String, DocumentError> {
+        self.engine.inspect_nested_top_caption_removal(&doc.document, page, address)
+    }
+
+    pub(crate) fn remove_nested_top_caption(
+        &self, doc: &mut EngineDocument<E>, page: u32, address: &NestedCellAddress, source: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let (version, ()) = self.record_optional_change(doc, |engine, doc| {
+            engine.remove_nested_top_caption(doc, page, address, source)?;
+            Ok(((), true))
+        })?;
+        Ok(version)
+    }
+
     pub(crate) fn find_nested_cell_text(
         &self, doc: &EngineDocument<E>, needle: &str,
     ) -> Result<NestedCellTextMatches, DocumentError> {

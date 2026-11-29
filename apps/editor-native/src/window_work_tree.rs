@@ -286,7 +286,7 @@ impl WindowState {
         Ok(())
     }
 
-    pub(super) fn refresh_work_tree_from_menu(&self, owner: HWND) {
+    pub(in crate::window) fn refresh_work_tree_from_menu(&self, owner: HWND) {
         if !self.begin_file_prompt(owner) { return; }
         let result = (|| -> std::result::Result<(), Box<dyn std::error::Error>> {
             let tree = self.chat_pane.work_tree.borrow();

@@ -31,6 +31,7 @@ mod selection_read;
 pub(crate) use selection_read::LocalCellReadTarget;
 
 use std::ops::Range;
+use jueony_editor_native::PageRect;
 
 #[path = "preview_word_delete.rs"]
 mod word_delete;

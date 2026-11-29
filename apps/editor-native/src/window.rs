@@ -5171,7 +5171,7 @@ impl WindowState {
                     let _ = SetActiveWindow(window);
                 }
                 if GetActiveWindow() == window && !IsChild(window, GetFocus()).as_bool()
-                    && let Ok(field) = GetDlgItem(Some(window), i32::from(edt1))
+                    && let Ok(field) = GetDlgItem(Some(window), edt1 as i32)
                     && IsWindowEnabled(field).as_bool()
                 {
                     let _ = SetFocus(Some(field));

@@ -366,14 +366,14 @@ impl Preview {
     }
 
     pub(crate) fn inspect_nested_vertical_caption_creation(
-        &self, target: &NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId, direction: crate::NestedVerticalCaption,
+        &self, target: &NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId, direction: NestedVerticalCaption,
     ) -> Result<(), DocumentError> {
         self.read_nested_table_target(target, workspace, thread)?;
         self.editor.inspect_nested_vertical_caption_creation(target.version, target.page, &target.address, direction)
     }
 
     pub(crate) fn apply_nested_vertical_caption_creation(
-        &mut self, target: NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId, direction: crate::NestedVerticalCaption, text: &str,
+        &mut self, target: NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId, direction: NestedVerticalCaption, text: &str,
     ) -> Result<(), DocumentError> {
         self.read_nested_table_target(&target, workspace, thread)?;
         let version = self.editor.create_nested_vertical_caption(target.version, target.page, &target.address, direction, text)?;
@@ -383,14 +383,14 @@ impl Preview {
     }
 
     pub(crate) fn inspect_nested_vertical_caption_removal(
-        &self, target: &NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId, direction: crate::NestedVerticalCaption,
+        &self, target: &NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId, direction: NestedVerticalCaption,
     ) -> Result<String, DocumentError> {
         self.read_nested_table_target(target, workspace, thread)?;
         self.editor.inspect_nested_vertical_caption_removal(target.version, target.page, &target.address, direction)
     }
 
     pub(crate) fn apply_nested_vertical_caption_removal(
-        &mut self, target: NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId, direction: crate::NestedVerticalCaption, source: &str,
+        &mut self, target: NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId, direction: NestedVerticalCaption, source: &str,
     ) -> Result<(), DocumentError> {
         self.read_nested_table_target(&target, workspace, thread)?;
         let version = self.editor.remove_nested_vertical_caption(target.version, target.page, &target.address, direction, source)?;

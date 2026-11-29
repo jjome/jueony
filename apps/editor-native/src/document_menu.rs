@@ -281,7 +281,7 @@ pub(crate) enum MenuCommand {
     ReplaceNestedWord = 1797,
     ReplaceNestedTopCaption = 1826,
     DeleteNestedTopCaption = 1843,
-    CreateNestedBottomCaption = 1920,
+    CreateNestedBottomCaption = 1937,
     InsertEquation = 1921,
     CreateNestedTopCaption = 1932,
     DeleteNestedBottomCaption = 1933,

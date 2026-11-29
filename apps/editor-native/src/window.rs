@@ -4738,6 +4738,18 @@ impl WindowState {
     }
 
     fn present_model_response(&self, hwnd: HWND, model: &ModelSelection, text: &str, recording: Option<ChatRecording>) {
+        if recording.is_some() && matches!(model.provider(), ProviderId::OpenAiCompatibleLoopback(_)) {
+            // Completion has already removed the worker, but the response and
+            // save dialogs still pump messages for this same approval.
+            if self.file_prompt.replace(true) { return; }
+            self.review_model_response(hwnd, model, text, recording);
+            self.end_file_prompt(hwnd);
+        } else {
+            self.review_model_response(hwnd, model, text, recording);
+        }
+    }
+
+    fn review_model_response(&self, hwnd: HWND, model: &ModelSelection, text: &str, recording: Option<ChatRecording>) {
         if let Some(destination) = &recording {
             let hosted = matches!(model.provider(), ProviderId::AnthropicMessages | ProviderId::GeminiGenerateContent);
             match destination.destination_rejection(hosted) {

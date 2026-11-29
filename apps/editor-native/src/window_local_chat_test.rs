@@ -1368,10 +1368,13 @@ unsafe extern "system" fn drive_local_response(owner: HWND, _: u32, timer: usize
                 return;
             }
             "업무 채팅에 저장" => {
-                if seen { SAVE.set(None); }
+                let state = unsafe { (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState).as_ref() };
+                let guarded = state.is_some_and(|state| state.file_prompt.get());
+                let approve = seen && guarded;
+                if approve { SAVE.set(None); }
                 unsafe {
                     let _ = KillTimer(Some(owner), timer);
-                    let _ = SendMessageW(dialog, WM_COMMAND, Some(WPARAM(if seen { IDYES.0 } else { IDNO.0 } as usize)), None);
+                    let _ = SendMessageW(dialog, WM_COMMAND, Some(WPARAM(if approve { IDYES.0 } else { IDNO.0 } as usize)), None);
                 }
                 return;
             }
@@ -1785,6 +1788,7 @@ fn native_local_reference_wire_rejects_stale_sources_and_keeps_roles_separate() 
                     let _ = KillTimer(Some(owner), timer);
                 }
                 assert!(SAVE.take().is_none());
+                assert!(!state.file_prompt.get());
             } else {
                 let (id, worker) = state.model_session.take_test_worker().unwrap();
                 unsafe { let _ = KillTimer(Some(owner), id); }

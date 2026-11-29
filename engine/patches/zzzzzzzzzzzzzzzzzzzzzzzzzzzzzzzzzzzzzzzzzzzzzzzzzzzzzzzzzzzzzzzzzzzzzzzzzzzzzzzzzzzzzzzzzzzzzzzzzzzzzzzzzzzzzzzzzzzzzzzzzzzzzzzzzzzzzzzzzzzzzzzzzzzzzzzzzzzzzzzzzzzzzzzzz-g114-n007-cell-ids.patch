@@ -64,7 +64,7 @@ diff --git a/src/serializer/hwpx/mod.rs b/src/serializer/hwpx/mod.rs
  }
  
  pub(crate) fn serialize_hwpx_with_bound_plain_body_ids(
-@@ -116,11 +116,74 @@ pub(crate) fn serialize_hwpx_with_bound_plain_body_ids(
+@@ -116,11 +116,73 @@ pub(crate) fn serialize_hwpx_with_bound_plain_body_ids(
      } else {
          RowProjection::Legacy(legacy)
      };
@@ -125,7 +125,6 @@ diff --git a/src/serializer/hwpx/mod.rs b/src/serializer/hwpx/mod.rs
 +            .collect::<Vec<_>>()[..] else { return Err(unsupported()); };
 +        if (cell.row_span, cell.col_span) != (row_span, 1) || !paragraph.controls.is_empty()
 +            || read_id(paragraph) != Some(*id) || !used.insert(*id)
-+            || (table.col_count == 3 && col == 1 && !paragraph.text.is_empty())
 +        {
 +            return Err(unsupported());
 +        }
@@ -140,7 +139,7 @@ diff --git a/src/serializer/hwpx/mod.rs b/src/serializer/hwpx/mod.rs
  ) -> Result<SerializedDocument, SerializeError> {
      use static_assets::*;
      // Malformed native preview bytes have an opaque HWP owner, not XML text.
-@@ -134,6 +197,7 @@ fn serialize_hwpx_with_checked_body_ids(
+@@ -134,6 +196,7 @@ fn serialize_hwpx_with_checked_body_ids(
      // 1-pass: ID 풀 구성
      let mut ctx = SerializeContext::collect_from_document(doc);
      ctx.checked_body_para_ids = body_ids.map(<[u32]>::to_vec);
@@ -148,7 +147,7 @@ diff --git a/src/serializer/hwpx/mod.rs b/src/serializer/hwpx/mod.rs
      ctx.current_standard_rows=match projection{
          RowProjection::A021(row) => {
              if !ctx.preserve_native_source_synthetic_rows || !ctx.line_segs_on_paragraph_axis {
-@@ -389,6 +453,9 @@ fn serialize_hwpx_with_checked_body_ids(
+@@ -389,6 +452,9 @@ fn serialize_hwpx_with_checked_body_ids(
          z.write_deflated(crate::model::document::HWP3_ORIGIN_HWPX_MARKER_PATH, marker)?;
      }
  

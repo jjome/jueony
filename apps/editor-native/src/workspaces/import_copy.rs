@@ -4,6 +4,43 @@ use super::{FolderId, FolderRelativePath, LinkedFileIdentity, LinkedFolder, Work
 use crate::file_storage::{bytes_format, path_format};
 
 impl WorkspaceStore {
+    /// Copy the selected saved file to a new sibling in the same work folder.
+    pub fn duplicate_work_document(
+        &mut self, workspace: WorkspaceId, revision: u64, source: &FolderRelativePath,
+        held: &super::OpenedWorkspaceFile, new_name: &str,
+    ) -> io::Result<FolderRelativePath> {
+        use std::io::Read;
+        let invalid = || Error::new(ErrorKind::InvalidInput, "같은 확장자의 새 문서 이름을 입력하세요.");
+        let leaf = FolderRelativePath::parse(Path::new(new_name.trim())).map_err(Error::other)?;
+        if leaf.as_path().components().count() != 1 || path_format(leaf.as_path()) != path_format(source.as_path()) {
+            return Err(invalid());
+        }
+        let format = path_format(source.as_path()).ok_or_else(invalid)?;
+        let parent = source.as_path().parent().ok_or_else(invalid)?;
+        let target = FolderRelativePath::parse(&parent.join(leaf.as_path())).map_err(Error::other)?;
+        let _workspace = self.guard_workspace_activation(workspace.get(), revision).map_err(Error::other)?;
+        let root = self.state().workspace(workspace).and_then(|entry| entry.work_root())
+            .ok_or_else(|| Error::other("업무 작업 폴더를 찾을 수 없습니다."))?;
+        let parent = FolderRelativePath::parse(parent).map_err(Error::other)?;
+        let directory = self.resolve_work_root_directory(workspace, &parent).map_err(Error::other)?;
+        let source_name = source.as_path().file_name().ok_or_else(invalid)?;
+        if directory.path().join(source_name) != held.path() {
+            return Err(Error::other("선택한 작업 문서가 바뀌었습니다."));
+        }
+        let mut bytes = Vec::new();
+        let maximum = 64 * 1024 * 1024;
+        held.file().take(maximum + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > maximum || bytes_format(&bytes) != Some(format)
+            || crate::open().open_document(&bytes).is_err()
+        {
+            return Err(Error::new(ErrorKind::InvalidData, "저장된 HWP·HWPX 원본을 확인할 수 없습니다."));
+        }
+        let mutations = WorkspaceMutations::for_workspace(root, self.directory(), workspace)?;
+        let pending = mutations.prepare_copy(target.clone())?;
+        mutations.publish_copy(pending, &bytes)?;
+        Ok(target)
+    }
+
     /// Publish a byte-for-byte copy of an explicitly chosen local HWP/HWPX document.
     pub fn import_work_document_copy(
         &mut self, workspace: WorkspaceId, revision: u64, parent: &FolderRelativePath,

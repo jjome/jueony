@@ -70,6 +70,10 @@ impl WindowState {
                 let identity = identity.ok_or("이름을 바꿀 작업 문서를 선택하세요.")?;
                 return self.rename_work_tree_document(owner, token, workspace.id(), store.state().revision(), path, identity);
             }
+            protection_popup::Action::Duplicate => {
+                let identity = identity.ok_or("사본을 만들 작업 문서를 선택하세요.")?;
+                return self.duplicate_work_tree_document(owner, token, workspace.id(), store.state().revision(), path, identity);
+            }
             protection_popup::Action::Move => {
                 let identity = identity.ok_or("이동할 작업 문서를 선택하세요.")?;
                 return self.move_work_tree_document(owner, token, workspace.id(), store.state().revision(), path, identity);
@@ -176,6 +180,27 @@ impl WindowState {
         let held = file.ok_or("선택한 작업 문서가 바뀌었습니다.")?;
         if held.identity()? != identity { return Err("선택한 작업 문서가 바뀌었습니다.".into()) }
         Ok(held)
+    }
+
+    fn duplicate_work_tree_document(
+        &self, owner: HWND, token: isize, workspace: WorkspaceId, revision: u64,
+        path: FolderRelativePath, identity: LinkedFileIdentity,
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let name = path.as_path().file_name().and_then(|name| name.to_str()).ok_or("문서 이름을 읽을 수 없습니다.")?;
+        let Some(new_name) = crate::story_dialog::edit_single_line(
+            owner, "작업 문서 저장본 사본 만들기", "같은 폴더에 만들 사본 이름 (확장자 포함)", name,
+        )? else { return Ok(()) };
+        if !unsafe { IsWindow(Some(owner)).as_bool() } { return Ok(()); }
+        let mut fresh = WorkspaceSession::existing(workspace_session_fixture())?.ok_or("업무가 바뀌었습니다.")?;
+        let store = fresh.store_mut();
+        let held = self.selected_work_document(store, token, &path, identity)?;
+        let target = store.duplicate_work_document(workspace, revision, &path, &held, &new_name)?;
+        drop(held);
+        let selected = self.chat_pane.work_tree.borrow().as_ref()
+            .is_some_and(|tree| tree.reload_select_file(store, &target).is_ok());
+        self.set_notice(owner, if selected { "저장본 사본을 만들었습니다." }
+            else { "저장본 사본을 만들었습니다. 작업 목록을 새로 고치세요." });
+        Ok(())
     }
 
     fn rename_work_tree_document(

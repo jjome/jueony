@@ -18,7 +18,7 @@ impl Drop for Popup {
     }
 }
 
-pub(super) enum Action { Protect(bool), Rename, CreateFolder, ImportCopy, Move }
+pub(super) enum Action { Protect(bool), Rename, CreateFolder, ImportCopy, Move, Duplicate }
 
 fn build(directly_locked: bool, ancestor: Option<&Path>, document: bool, show_protection: bool) -> windows::core::Result<Popup> {
     let popup = Popup(unsafe { CreatePopupMenu()? });
@@ -34,6 +34,9 @@ fn build(directly_locked: bool, ancestor: Option<&Path>, document: bool, show_pr
     unsafe { AppendMenuW(popup.0, flags, id, label)? };
     if document {
         unsafe { AppendMenuW(popup.0, flags, 6, w!("폴더로 이동…"))? };
+        if !directly_locked && ancestor.is_none() {
+            unsafe { AppendMenuW(popup.0, MF_STRING, 7, w!("저장본 사본 만들기…"))? };
+        }
     } else {
         unsafe { AppendMenuW(popup.0, flags, 5, w!("문서 사본 반입…"))? };
     }
@@ -47,7 +50,7 @@ pub(super) fn show(
     let result = unsafe {
         TrackPopupMenu(popup.0, TPM_RETURNCMD | TPM_NONOTIFY | TPM_WORKAREA, point.x, point.y, None, owner, None)
     };
-    Ok(match result.0 { 1 => Some(Action::Protect(true)), 2 => Some(Action::Protect(false)), 3 => Some(Action::Rename), 4 => Some(Action::CreateFolder), 5 => Some(Action::ImportCopy), 6 => Some(Action::Move), _ => None })
+    Ok(match result.0 { 1 => Some(Action::Protect(true)), 2 => Some(Action::Protect(false)), 3 => Some(Action::Rename), 4 => Some(Action::CreateFolder), 5 => Some(Action::ImportCopy), 6 => Some(Action::Move), 7 => Some(Action::Duplicate), _ => None })
 }
 
 #[cfg(test)]

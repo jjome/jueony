@@ -6878,7 +6878,7 @@ impl WindowState {
                         (proposal, paragraph, before, after, document)
                     };
                     if !crate::model_dialog::confirm_legacy_body_replay(
-                        hwnd, replay.origin(), (&workspace_name, &document), paragraph, before, &after,
+                        hwnd, replay.origin(), (&workspace_name, &document), paragraph, &before, &after,
                     )? {
                         return Ok(None);
                     }

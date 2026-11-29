@@ -1,7 +1,7 @@
 use super::{next_paragraph_style::NextStyleScope, *};
-use jueony_editor_native::{BodyCharacterFormat, BodyUnderline, CharacterFormat, FontSlant, FontWeight, FormatBodyText};
+use jueony_editor_native::{BodyCharacterFormat, BodyUnderline, CharacterFormat, EditReceipt, FontSlant, FontWeight, FormatBodyText, Paragraph};
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct BodyWeightContext {
     pub(crate) version: DocumentVersion,
     pub(crate) caret: TextPosition,
@@ -23,6 +23,7 @@ impl BodyWeightContext {
 pub(crate) enum BodyFormatChoice {
     Weight(FontWeight),
     Slant(FontSlant),
+    WeightAndSlant(FontWeight, FontSlant),
     Underline(bool),
     Size(i32),
     Strike(bool),
@@ -58,6 +59,7 @@ impl BodyFormatChoice {
         match self {
             Self::Weight(weight) => state.format.weight = weight,
             Self::Slant(slant) => state.format.slant = slant,
+            Self::WeightAndSlant(weight, slant) => state.format = BodyCharacterFormat { weight, slant },
             Self::Underline(enabled) => state.underline = if enabled { BodyUnderline::Single } else { BodyUnderline::Off },
             Self::Size(size) => state.size = size,
             Self::Strike(enabled) => state.strike = Some(enabled),
@@ -77,6 +79,9 @@ impl BodyFormatChoice {
                 FontSlant::Italic => "기울임".into(),
                 FontSlant::Upright => "일반 기울기".into(),
             },
+            Self::WeightAndSlant(weight, slant) => format!("{}, {}",
+                Self::Weight(weight).label(editor, version, state)?,
+                Self::Slant(slant).label(editor, version, state)?),
             Self::Underline(_) => match state.underline {
                 BodyUnderline::Off => "밑줄 없음".into(),
                 BodyUnderline::Single => "단일 밑줄".into(),
@@ -116,7 +121,39 @@ pub(crate) struct BodyWeightReview {
 
 impl BodyWeightReview {
     pub(crate) fn prepare(editor: &Jueony, context: BodyWeightContext, choice: BodyFormatChoice) -> Result<Self, AgentEditError> {
-        if context.scope.0.is_none() || context.caret == context.anchor || context.caret.paragraph != context.anchor.paragraph {
+        if context.scope.0.is_none() {
+            return Err(AgentEditError::OutsideScope);
+        }
+        Self::prepare_range(editor, context, choice)
+    }
+
+    pub(crate) fn prepare_legacy(
+        editor: &Jueony, version: DocumentVersion, paragraph: Paragraph, format: DocumentFormat, properties: CharacterFormat,
+    ) -> Result<Self, AgentEditError> {
+        let choice = match (properties.weight, properties.slant) {
+            (Some(weight), Some(slant)) => BodyFormatChoice::WeightAndSlant(weight, slant),
+            (Some(weight), None) => BodyFormatChoice::Weight(weight),
+            (None, Some(slant)) => BodyFormatChoice::Slant(slant),
+            (None, None) => return Err(AgentEditError::OutsideScope),
+        };
+        let len = editor.paragraph(version, paragraph).map_err(document_error)?.len();
+        let anchor = TextPosition { paragraph, byte: 0 };
+        let caret = TextPosition { paragraph, byte: len };
+        Self::prepare_range(editor, BodyWeightContext { version, caret, anchor, scope: (None, None), format }, choice)
+    }
+
+    pub(crate) fn legacy_labels(&self) -> (&str, &str) {
+        (&self.before_label, &self.after_label)
+    }
+
+    pub(crate) fn apply_legacy(self, editor: &mut Jueony, version: DocumentVersion) -> Result<EditReceipt, AgentEditError> {
+        let context = BodyWeightContext { version, ..self.context };
+        let caret = context.anchor;
+        self.apply(editor, context).map(|version| EditReceipt { version, caret })
+    }
+
+    fn prepare_range(editor: &Jueony, context: BodyWeightContext, choice: BodyFormatChoice) -> Result<Self, AgentEditError> {
+        if context.caret == context.anchor || context.caret.paragraph != context.anchor.paragraph {
             return Err(AgentEditError::OutsideScope);
         }
         let range = context.range();
@@ -197,6 +234,7 @@ impl BodyWeightReview {
             let format = match self.choice {
                 BodyFormatChoice::Weight(weight) => CharacterFormat { weight: Some(weight), slant: None },
                 BodyFormatChoice::Slant(slant) => CharacterFormat { weight: None, slant: Some(slant) },
+                BodyFormatChoice::WeightAndSlant(weight, slant) => CharacterFormat { weight: Some(weight), slant: Some(slant) },
                 BodyFormatChoice::Underline(enabled) => {
                     return copy.set_body_underline(version, range.clone(), enabled).map_err(document_error);
                 }

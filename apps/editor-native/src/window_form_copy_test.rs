@@ -3586,7 +3586,7 @@ fn native_empty_row_delete_macro_records_replays_and_undoes() {
 fn native_manual_json_exchange_replays_in_both_formats() {
     use crate::file_dialog::VIEW_BACKUP_REQUEST;
     use crate::selection::Direction;
-    use jueony_editor_native::{CharacterFormat, FontWeight, FormatBodyText, ParagraphAlignment, TextPosition,
+    use jueony_editor_native::{CharacterFormat, FontSlant, FontWeight, FormatBodyText, ParagraphAlignment, TextPosition,
         macro_replay::{BodySelectionProposal, DocumentMacro}};
     use std::fs;
 
@@ -3818,6 +3818,69 @@ fn native_manual_json_exchange_replays_in_both_formats() {
             assert_eq!(fs::read(&source).unwrap(), source_bytes);
             assert_eq!(fs::read(&record_path).unwrap(), append);
             assert!(local.load_recording(workspace, "레거시 합성").unwrap().is_none());
+
+            window.state.open_document_path(window.hwnd, source.clone());
+            window.state.preview.borrow_mut().return_from_story(TextPosition { paragraph, byte: 0 });
+            let before = window.state.preview.borrow().document_version();
+            if format == DocumentFormat::Hwp {
+                for properties in [serde_json::json!({"bold":true,"fontSizePt":20}), serde_json::json!({"bold":null,"italic":true})] {
+                    let invalid = serde_json::to_vec(&legacy_record(serde_json::json!({
+                        "kind": "format_characters", "target": "s0p0", "properties": properties,
+                    }))).unwrap();
+                    fs::write(&record_path, invalid).unwrap();
+                    drive_legacy(None);
+                    assert_eq!(window.state.preview.borrow().document_version(), before);
+                }
+            }
+            let character = serde_json::to_vec(&legacy_record(serde_json::json!({
+                "kind": "format_characters", "target": "s0p0", "properties": {"bold": false, "italic": true},
+            }))).unwrap();
+            fs::write(&record_path, &character).unwrap();
+            drive_legacy(Some(false));
+            assert_eq!(window.state.preview.borrow().document_version(), before);
+            drive_legacy(Some(true));
+            let output = scratch.path().join(format!("legacy-character-format.{ext}"));
+            let undo_output = scratch.path().join(format!("legacy-character-undo.{ext}"));
+            {
+                let mut preview = window.state.preview.borrow_mut();
+                assert_eq!(preview.document_version().revision, before.revision + 1);
+                assert_eq!(preview.paragraph_snapshot().unwrap().text, anchor);
+                preview.save_new_file(output.clone()).unwrap();
+                preview.restore_history(false);
+                let undone = preview.document_version();
+                preview.restore_history(false);
+                assert_eq!(preview.document_version(), undone);
+                preview.save_new_file(undo_output.clone()).unwrap();
+            }
+            let saved = verifier.open_file(output).unwrap();
+            let undone = verifier.open_file(undo_output).unwrap();
+            assert_eq!(verifier.paragraph(saved, target), Ok(anchor));
+            assert_eq!(verifier.paragraph(saved, following), Ok(following_text));
+            assert_eq!(verifier.paragraph_geometry(saved, target), Ok(anchor_geometry));
+            assert_eq!(verifier.paragraph_geometry(saved, following), Ok(following_geometry));
+            for (byte, _) in anchor.char_indices() {
+                let at = TextPosition { paragraph: target, byte };
+                let applied = verifier.body_character_format_at(saved, at).unwrap();
+                let undone = verifier.body_character_format_at(undone, at).unwrap();
+                assert_eq!((applied.weight, applied.slant), (FontWeight::Regular, FontSlant::Italic));
+                assert_eq!((undone.weight, undone.slant), (FontWeight::Bold, FontSlant::Upright));
+            }
+            assert_eq!(fs::read(&source).unwrap(), source_bytes);
+            assert_eq!(fs::read(&record_path).unwrap(), character);
+
+            let mut mixed_editor = jueony_editor_native::open();
+            let mixed_base = mixed_editor.open_document(&source_bytes).unwrap();
+            let mixed = mixed_editor.set_body_character_format(FormatBodyText {
+                version: mixed_base, range: TextRange { paragraph: target, bytes: 0.."가".len() },
+                format: CharacterFormat { weight: Some(FontWeight::Regular), slant: None },
+            }).unwrap();
+            let mixed_path = scratch.path().join(format!("legacy-mixed.{ext}"));
+            mixed_editor.save_new_file(mixed, mixed_path.clone()).unwrap();
+            window.state.open_document_path(window.hwnd, mixed_path);
+            let before = window.state.preview.borrow().document_version();
+            drive_legacy(None);
+            assert_eq!(window.state.preview.borrow().document_version(), before);
+            assert!(window.state.preview.borrow().notice().is_some());
 
             let doubled = editor.replace_text(ReplaceText {
                 version, range: TextRange { paragraph, bytes: 0..unrelated.len() }, replacement: anchor,

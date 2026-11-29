@@ -4891,18 +4891,27 @@ impl Preview {
         self.commit_body_recording(approved, None)
     }
 
-    pub(crate) fn review_legacy_body_replay<'a>(
-        &self, replay: &'a jueony_editor_native::macro_store::legacy_body_exchange::LegacyBodyReplay,
-    ) -> Result<(LegacyBodyApproval, Paragraph, &'a str, String), Box<dyn std::error::Error>> {
+    pub(crate) fn review_legacy_body_replay(
+        &self, replay: &jueony_editor_native::macro_store::legacy_body_exchange::LegacyBodyReplay,
+    ) -> Result<(LegacyBodyApproval, Paragraph, String, String), Box<dyn std::error::Error>> {
         use jueony_editor_native::macro_store::legacy_body_exchange::LegacyBodyPlan;
         let (paragraph, before, plan) = replay.review(&self.editor, self.version)?;
-        let (approval, after) = match plan {
-            LegacyBodyPlan::Replace { proposal, after } => (LegacyBodyApproval::Replace(proposal), after),
+        let (approval, before, after) = match plan {
+            LegacyBodyPlan::Replace { proposal, after } => (LegacyBodyApproval::Replace(proposal), before.into(), after),
             LegacyBodyPlan::Append(paragraphs) => {
                 let review = crate::agent_review::body_paragraph_insert::LegacyBodyAppendReview::prepare(
                     &self.editor, self.version, paragraph, paragraphs, self.preferred_format(),
                 )?;
-                (LegacyBodyApproval::Append(review), format!("{before}\r\n{}", paragraphs.join("\r\n")))
+                (LegacyBodyApproval::Append(review), before.into(), format!("{before}\r\n{}", paragraphs.join("\r\n")))
+            }
+            LegacyBodyPlan::Format(properties) => {
+                let review = crate::agent_review::body_weight::BodyWeightReview::prepare_legacy(
+                    &self.editor, self.version, paragraph, self.preferred_format(), properties,
+                )?;
+                let (old_style, new_style) = review.legacy_labels();
+                let old = format!("{before}\r\n\r\n{old_style}");
+                let new = format!("{before}\r\n\r\n{new_style}");
+                (LegacyBodyApproval::Format(review), old, new)
             }
         };
         Ok((approval, paragraph, before, after))
@@ -4921,6 +4930,11 @@ impl Preview {
             }
             LegacyBodyApproval::Append(review) => {
                 let receipt = review.apply(&mut self.editor, self.version)?;
+                self.cancel_pending_input();
+                self.apply_edit(Ok(receipt));
+            }
+            LegacyBodyApproval::Format(review) => {
+                let receipt = review.apply_legacy(&mut self.editor, self.version)?;
                 self.cancel_pending_input();
                 self.apply_edit(Ok(receipt));
             }

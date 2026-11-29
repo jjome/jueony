@@ -1869,13 +1869,17 @@ mod tests {
     }
 
     fn rewrite_style_header(bytes: &[u8], rewrite: impl Fn(String) -> String) -> Vec<u8> {
+        rewrite_style_xml(bytes, "Contents/header.xml", rewrite)
+    }
+
+    fn rewrite_style_xml(bytes: &[u8], entry_name: &str, rewrite: impl Fn(String) -> String) -> Vec<u8> {
         use std::io::{Cursor, Read, Write};
         use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
         let mut input = ZipArchive::new(Cursor::new(bytes)).unwrap();
         let mut output = ZipWriter::new(Cursor::new(Vec::new()));
         for index in 0..input.len() {
             let mut entry = input.by_index(index).unwrap();
-            if entry.name() != "Contents/header.xml" {
+            if entry.name() != entry_name {
                 output.raw_copy_file(entry).unwrap();
                 continue;
             }
@@ -2892,15 +2896,15 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires generated G038 fixtures and a separate isolated Win32 process"]
+    #[ignore = "requires a separate isolated Win32 process"]
     fn g038_native_direct_header_style_order_hwp() {
-        on_test_desktop("G038HeaderOrderHwp", |desktop| exercise_g038_story_order(desktop, "hwp", DocumentFormat::Hwp, G038Story::Header));
+        on_test_desktop("G038HeaderOrderHwp", |desktop| exercise_g038_story_order(desktop, "hwp", DocumentFormat::Hwp, G038Story::HeaderFooterPair));
     }
 
     #[test]
-    #[ignore = "requires generated G038 fixtures and a separate isolated Win32 process"]
+    #[ignore = "requires a separate isolated Win32 process"]
     fn g038_native_direct_header_style_order_hwpx() {
-        on_test_desktop("G038HeaderOrderHwpx", |desktop| exercise_g038_story_order(desktop, "hwpx", DocumentFormat::Hwpx, G038Story::Header));
+        on_test_desktop("G038HeaderOrderHwpx", |desktop| exercise_g038_story_order(desktop, "hwpx", DocumentFormat::Hwpx, G038Story::HeaderFooterPair));
     }
 
     #[test]
@@ -3052,7 +3056,95 @@ mod tests {
     }
 
     #[derive(Clone, Copy)]
-    enum G038Story { Header, Footer, Footnote, Endnote, FlatCell, FlatGrid, NestedLeaf, NestedPair, SharedNested, MixedCells, Rectangle }
+    enum G038Story { HeaderFooterPair, Footer, Footnote, Endnote, FlatCell, FlatGrid, NestedLeaf, NestedPair, SharedNested, MixedCells, Rectangle }
+
+    fn g038_story_paragraph<'a, 'input>(
+        xml: &'a roxmltree::Document<'input>, tag: &str,
+    ) -> roxmltree::Node<'a, 'input> {
+        let mut stories = xml.descendants().filter(|node| node.has_tag_name(tag));
+        let story = stories.next().expect("direct header or footer");
+        assert!(stories.next().is_none());
+        let list = story.children().find(|node| node.has_tag_name("subList")).unwrap();
+        let mut paragraphs = list.children().filter(|node| node.has_tag_name("p"));
+        let paragraph = paragraphs.next().expect("one story paragraph");
+        assert!(paragraphs.next().is_none());
+        paragraph
+    }
+
+    fn g038_paired_story_fixture(format: DocumentFormat, footer_is_odd: bool) -> Vec<u8> {
+        use rhwp_wrap::{HeaderFooterKind, HeaderFooterPages};
+
+        let mut editor = jueony_editor_native::open();
+        let first = Paragraph { section: 0, index: 0 };
+        let second = Paragraph { index: 1, ..first };
+        let start = TextPosition { paragraph: first, byte: 0 };
+        let blank = editor.create_document().unwrap();
+        let (version, header_style) = editor.create_paragraph_style(blank, 0, "G039 직속 홀수").unwrap();
+        let (version, body_style) = editor.create_paragraph_style(version, header_style, "G038 본문 이웃").unwrap();
+        let version = editor.set_next_paragraph_style(version, header_style, body_style).unwrap();
+        let version = editor.set_next_paragraph_style(version, body_style, header_style).unwrap();
+        let version = editor.paste_body(version, start, start, "본문\n독립 본문").unwrap().version;
+        let version = editor.set_paragraph_style(version, first, body_style).unwrap();
+        let version = editor.set_paragraph_style(version, second, body_style).unwrap();
+        let hwpx = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
+
+        let mut stories = rhwp_wrap::open_document(&hwpx).unwrap();
+        for (kind, text) in [
+            (HeaderFooterKind::Header, "합성 머리말"),
+            (HeaderFooterKind::Footer, "합성 꼬리말"),
+        ] {
+            let address = stories.create_header_footer(0, kind, HeaderFooterPages::Odd).unwrap();
+            stories.replace_header_footer_text(address, 0..0, text).unwrap();
+            stories.bold_header_footer(address).unwrap();
+        }
+        let hwpx = stories.encode(rhwp_wrap::DocumentFormat::Hwpx).unwrap();
+        let canonical = rewrite_style_xml(&hwpx, "Contents/section0.xml", |mut section| {
+            let xml = roxmltree::Document::parse(&section).unwrap();
+            let mut edits = Vec::new();
+            for (tag, style) in [("header", header_style), ("footer", body_style)] {
+                let paragraph = g038_story_paragraph(&xml, tag);
+                edits.push((paragraph.attribute_node("styleIDRef").unwrap().range_value(), style.to_string()));
+                if tag == "footer" && !footer_is_odd {
+                    let story = paragraph.parent().unwrap().parent().unwrap();
+                    let parity = story.attribute_node("applyPageType").unwrap().range_value();
+                    assert_eq!(&section[parity.clone()], "ODD");
+                    edits.push((parity, "EVEN".to_owned()));
+                }
+                // The plain synthetic stories need one persisted line in both serializers.
+                let lines = paragraph.children().find(|node| node.has_tag_name("linesegarray"))
+                    .map(|node| node.range()).unwrap_or_else(|| {
+                        let before_close = paragraph.range().end - "</hp:p>".len();
+                        assert!(section[before_close..paragraph.range().end].eq("</hp:p>"));
+                        before_close..before_close
+                    });
+                edits.push((lines, concat!(
+                    r#"<hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000" "#,
+                    r#"textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="42520" "#,
+                    r#"flags="393216"/></hp:linesegarray>"#,
+                ).to_owned()));
+            }
+            edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
+            for (range, replacement) in edits {
+                section.replace_range(range, &replacement);
+            }
+            section
+        });
+        let fixture = editor.open_document(&canonical).unwrap();
+        editor.encode_document(fixture, format).unwrap()
+    }
+
+    fn g038_paired_story_references(bytes: &[u8]) -> [u8; 2] {
+        use std::io::Read;
+        let document = rhwp_wrap::open_document(bytes).unwrap();
+        let inspection = document.encode(rhwp_wrap::DocumentFormat::Hwpx).unwrap();
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(inspection)).unwrap();
+        let mut section = String::new();
+        zip.by_name("Contents/section0.xml").unwrap().read_to_string(&mut section).unwrap();
+        let xml = roxmltree::Document::parse(&section).unwrap();
+        ["header", "footer"].map(|tag| {
+            g038_story_paragraph(&xml, tag).attribute("styleIDRef").unwrap().parse().unwrap()
+        })
+    }
 
     fn g038_grid_cell_references(bytes: &[u8], nested: bool, direct_sibling_style: Option<u8>) -> Vec<(u16, u16, u8)> {
         use std::io::Read;
@@ -3118,6 +3210,7 @@ mod tests {
         let nested_pair = matches!(story, G038Story::NestedPair) || mixed_cells || shared_nested;
         let nested_leaf = matches!(story, G038Story::NestedLeaf) || nested_pair;
         let rectangle = matches!(story, G038Story::Rectangle);
+        let paired_stories = matches!(story, G038Story::HeaderFooterPair);
         let fixture_env = match story {
             G038Story::FlatGrid => "JUEONY_G038_GRID_FIXTURES",
             G038Story::NestedLeaf => "JUEONY_G038_NESTED_FIXTURES",
@@ -3127,11 +3220,10 @@ mod tests {
             G038Story::Rectangle => "JUEONY_G038_RECTANGLE_FIXTURES",
             _ => "JUEONY_G038_SYNTHETIC_FIXTURES",
         };
-        let dir = PathBuf::from(std::env::var_os(fixture_env).unwrap());
         let (fixture, story_name, body_name, host_text, kind, story_text) = match story {
             G038Story::Footnote => ("footnote-order", "G039 직속 각주", "G039 인접 스타일", "앞😀본문", None, ""),
             G038Story::Endnote => ("endnote-order", "G038 직속 미주", "G039 인접 스타일", "앞😀본문", None, "합성 미주"),
-            G038Story::Header => ("header-order", "G039 직속 홀수", "G038 본문 이웃", "본문", Some(HeaderFooterKind::Header), "합성 머리말"),
+            G038Story::HeaderFooterPair => ("header-footer-order", "G039 직속 홀수", "G038 본문 이웃", "본문", Some(HeaderFooterKind::Header), "합성 머리말"),
             G038Story::Footer => ("footer-order", "G038 직속 꼬리말", "G038 본문 이웃", "본문", Some(HeaderFooterKind::Footer), "합성 꼬리말"),
             G038Story::FlatCell => ("flat-cell-order", "G038 셀 스타일", "G038 첫 스타일", "", None, "셀🙂직접 서식"),
             G038Story::FlatGrid => ("flat-grid-order", "G038 셀 스타일", "G038 첫 스타일", "", None, "셀🙂직접 서식"),
@@ -3142,8 +3234,13 @@ mod tests {
             G038Story::Rectangle => ("rectangle-order", "G038 글상자", "G038 본문", "앞🙂", None, "상자🙂"),
         };
         let body_text = if nested_leaf { "다음본문" } else if rectangle { "이웃 본문" } else { "독립 본문" };
-        let source = dir.join(format!("{fixture}.{ext}"));
-        let bytes = std::fs::read(&source).unwrap();
+        let source = (!paired_stories).then(|| {
+            PathBuf::from(std::env::var_os(fixture_env).unwrap()).join(format!("{fixture}.{ext}"))
+        });
+        let bytes = match &source {
+            Some(source) => std::fs::read(source).unwrap(),
+            None => g038_paired_story_fixture(format, true),
+        };
         let scratch = tempfile::tempdir().unwrap();
         MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
         super::STYLE_TEST_ANCHOR.set(Some(super::POINT { x: 64, y: 64 }));
@@ -3162,6 +3259,12 @@ mod tests {
         let visible: Vec<_> = definitions.iter().filter(|(id, _)| *id != 0).collect();
         let rows = |id| u8::try_from(visible.len() - visible.iter().position(|(value, _)| *value == id).unwrap()).unwrap();
         let header = kind.map(|kind| reader.direct_page_header_footer(original, 0, kind).unwrap().unwrap());
+        let paired_footer = paired_stories.then(|| {
+            assert_eq!(g038_paired_story_references(&bytes), [story_style, body_style]);
+            let address = reader.direct_page_header_footer(original, 0, HeaderFooterKind::Footer).unwrap().unwrap();
+            assert_eq!(reader.header_footer_text(original, address), Ok("합성 꼬리말"));
+            (address, reader.header_footer_alignment(original, address).unwrap())
+        });
         let before_footnote = matches!(story, G038Story::Footnote)
             .then(|| reader.page_direct_footnote_style_alignment(original, 0, story_style).unwrap());
         let host = Paragraph { section: 0, index: 0 };
@@ -3273,13 +3376,16 @@ mod tests {
             }
             if let Some(header) = header {
                 assert_eq!(editor.direct_page_header_footer(saved, 0, header.kind), Ok(Some(header)));
-                if matches!(story, G038Story::Header) {
-                    let (_, value) = editor.direct_odd_header_style_alignment(saved, header, head).unwrap();
-                    assert_eq!(Some(value), before_alignment);
-                }
                 assert_eq!(editor.header_footer_alignment(saved, header), Ok(before_alignment.unwrap()));
                 assert_eq!(editor.header_footer_text(saved, header), Ok(story_text));
                 assert_eq!(editor.header_footer_bold(saved, header), Ok(true));
+            }
+            if let Some((footer, alignment)) = paired_footer {
+                assert_eq!(editor.direct_page_header_footer(saved, 0, HeaderFooterKind::Footer), Ok(Some(footer)));
+                assert_eq!(editor.header_footer_alignment(saved, footer), Ok(alignment));
+                assert_eq!(editor.header_footer_text(saved, footer), Ok("합성 꼬리말"));
+                assert_eq!(editor.header_footer_bold(saved, footer), Ok(true));
+                assert_eq!(g038_paired_story_references(bytes), [head, adjacent]);
             }
             if let Some(mut expected) = before_footnote {
                 expected.style = head;
@@ -3305,7 +3411,7 @@ mod tests {
         };
         let check = |moved| verify(&state.preview.borrow().serialize_for_page_approval_test(format), moved);
         if matches!(story, G038Story::FlatCell | G038Story::FlatGrid) || nested_leaf || rectangle {
-            let protected_source = dir.join(format!("{fixture}-protected.{ext}"));
+            let protected_source = source.as_ref().unwrap().with_file_name(format!("{fixture}-protected.{ext}"));
             let protected = std::fs::read(&protected_source).unwrap();
             let input = scratch.path().join(format!("protected.{ext}"));
             std::fs::write(&input, &protected).unwrap();
@@ -3320,6 +3426,21 @@ mod tests {
             assert_eq!(state.preview.borrow().serialize_for_page_approval_test(format), unchanged);
             assert_eq!(std::fs::read(input).unwrap(), protected);
             assert_eq!(std::fs::read(protected_source).unwrap(), protected);
+        }
+        if paired_stories {
+            let protected = g038_paired_story_fixture(format, false);
+            let input = scratch.path().join(format!("even-footer.{ext}"));
+            std::fs::write(&input, &protected).unwrap();
+            state.open_document_path(hwnd, input.clone());
+            let before = version();
+            let unchanged = state.preview.borrow().serialize_for_page_approval_test(format);
+            choose(Some(STYLE_DOWN), story_style);
+            assert!(STYLE_ORDER_REJECTED.take());
+            assert_eq!(version(), before);
+            send_command(hwnd, MenuCommand::Undo);
+            assert_eq!(version(), before);
+            assert_eq!(state.preview.borrow().serialize_for_page_approval_test(format), unchanged);
+            assert_eq!(std::fs::read(input).unwrap(), protected);
         }
         for (direction, button, id) in [("up", STYLE_UP, body_style), ("down", STYLE_DOWN, story_style)] {
             let input = scratch.path().join(format!("input-{direction}.{ext}"));
@@ -3348,7 +3469,9 @@ mod tests {
             verify(&std::fs::read(copy).unwrap(), true);
             assert_eq!(std::fs::read(input).unwrap(), bytes);
         }
-        assert_eq!(std::fs::read(source).unwrap(), bytes);
+        if let Some(source) = source {
+            assert_eq!(std::fs::read(source).unwrap(), bytes);
+        }
     }
 
     #[test]

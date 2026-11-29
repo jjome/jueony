@@ -269,7 +269,9 @@ impl EngineDocument {
         Ok(true)
     }
 
-    pub(crate) fn checked_style_order_header_footer(&self) -> Result<(HeaderFooterAddress, u8), EditDocumentError> {
+    pub(crate) fn checked_style_order_header_footers(
+        &self,
+    ) -> Result<Vec<(HeaderFooterAddress, u8)>, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
         self.check_style_reference_resources()?;
         let document = self.core.document();
@@ -279,8 +281,7 @@ impl EngineDocument {
                 && definition.extra_child_records.is_empty()
                 && definition.raw_ctrl_extra.iter().all(|&byte| byte == 0)
         };
-        if self.opened_format.is_none() || self.core.page_count() != 1
-            || document.header.encrypted || document.header.distribution
+        if self.core.page_count() != 1 || document.header.encrypted || document.header.distribution
             || document.doc_properties.page_start_num != 1 || section.section_def.page_num > 1
             || !ordinary(&section.section_def)
             || section.paragraphs.iter().any(|paragraph| {
@@ -299,23 +300,29 @@ impl EngineDocument {
             return Err(unsupported);
         }
         let addresses = self.section_header_footers(0).map_err(|_| unsupported)?;
-        let [address] = addresses.as_slice() else { return Err(unsupported); };
-        if address.pages != HeaderFooterPages::Odd
-            || self.page_header_footer(0, address.kind, true).map_err(|_| unsupported)? != Some(*address)
-            || !story_renders_in_one_line(&self.core, *address)
-        {
+        if addresses.is_empty() {
             return Err(unsupported);
         }
-        let paragraph = plain_paragraph(&self.core, *address).map_err(|_| unsupported)?;
-        let declaration = document.doc_info.styles.get(usize::from(paragraph.style_id)).ok_or(unsupported)?;
-        if declaration.style_type != 0 || paragraph.line_segs.len() != 1
-            || paragraph.line_segs[0].line_height <= 0
-            || paragraph.ctrl_data_records.iter().any(Option::is_some)
-            || super::has_unmapped_paragraph_metadata(paragraph)
-        {
-            return Err(unsupported);
-        }
-        Ok((*address, paragraph.style_id))
+        addresses.into_iter().map(|address| {
+            // The section's declarations reject duplicate kind/parity pairs.
+            // Requiring odd parity admits at most one header and one footer.
+            if address.pages != HeaderFooterPages::Odd
+                || self.page_header_footer(0, address.kind, true).map_err(|_| unsupported)? != Some(address)
+                || !story_renders_in_one_line(&self.core, address)
+            {
+                return Err(unsupported);
+            }
+            let paragraph = plain_paragraph(&self.core, address).map_err(|_| unsupported)?;
+            let declaration = document.doc_info.styles.get(usize::from(paragraph.style_id)).ok_or(unsupported)?;
+            if declaration.style_type != 0 || paragraph.line_segs.len() != 1
+                || paragraph.line_segs[0].line_height <= 0
+                || paragraph.ctrl_data_records.iter().any(Option::is_some)
+                || super::has_unmapped_paragraph_metadata(paragraph)
+            {
+                return Err(unsupported);
+            }
+            Ok((address, paragraph.style_id))
+        }).collect()
     }
 
     pub(crate) fn direct_odd_header_style_alignment(

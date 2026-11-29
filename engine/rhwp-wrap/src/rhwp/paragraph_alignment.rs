@@ -692,17 +692,20 @@ impl EngineDocument {
 
         #[derive(Clone, Copy)]
         enum Story {
-            HeaderFooter(crate::HeaderFooterAddress),
             Footnote(crate::BodyNoteAddress, crate::TextPosition),
             Endnote(crate::BodyNoteAddress, crate::TextPosition, u32, u64),
             Rectangle(crate::BodyObjectAddress),
         }
+        let mut header_footers = None;
         let mut flat_table = None;
         let mut nested_leaves = None;
         let story = match self.check_plain_style_references() {
             Ok(()) => None,
-            Err(EditDocumentError::UnsupportedContent) => match self.checked_style_order_header_footer() {
-                Ok((address, id)) => Some((Story::HeaderFooter(address), id)),
+            Err(EditDocumentError::UnsupportedContent) => match self.checked_style_order_header_footers() {
+                Ok(owners) => {
+                    header_footers = Some(owners);
+                    None
+                }
                 Err(EditDocumentError::UnsupportedContent) => {
                     match self.checked_style_order_footnote() {
                         Ok((address, marker, id)) => Some((Story::Footnote(address, marker), id)),
@@ -760,7 +763,8 @@ impl EngineDocument {
             let new_next = new_ids[usize::from(style.next_style_id)];
             if style.next_style_id != new_next {
                 style.next_style_id = new_next;
-                style.raw_data = if (story.is_some() || flat_table.is_some() || nested_leaves.is_some())
+                style.raw_data = if (story.is_some() || header_footers.is_some()
+                    || flat_table.is_some() || nested_leaves.is_some())
                     && self.opened_format == Some(crate::DocumentFormat::Hwp) {
                     Some(serialize_style(style))
                 } else {
@@ -770,6 +774,9 @@ impl EngineDocument {
         }
         planned.doc_info.raw_stream_dirty = true;
 
+        let header_footer_readback = header_footers.as_ref().map(|owners| {
+            owners.iter().map(|&(address, id)| (address, new_ids[usize::from(id)])).collect::<Vec<_>>()
+        });
         let flat_readback = flat_table.as_ref().map(|(address, styles)| {
             (*address, styles.iter().map(|id| new_ids[usize::from(*id)]).collect::<Vec<_>>())
         });
@@ -780,7 +787,8 @@ impl EngineDocument {
         });
         for section in &mut planned.sections {
             let story_changes = story.is_some_and(|(_, id)| id != new_ids[usize::from(id)]);
-            if story_changes || flat_table != flat_readback || nested_leaves != nested_readback
+            if story_changes || header_footers != header_footer_readback
+                || flat_table != flat_readback || nested_leaves != nested_readback
                 || section.paragraphs.iter().any(|para| para.style_id != new_ids[usize::from(para.style_id)])
             {
                 let model = copy_section_model(section);
@@ -790,15 +798,21 @@ impl EngineDocument {
                 for paragraph in &mut section.paragraphs {
                     paragraph.style_id = new_ids[usize::from(paragraph.style_id)];
                 }
-                if let Some((owner, id)) = story {
-                    let target = match owner {
-                        Story::HeaderFooter(address) => match (
+                if let Some(owners) = &header_footer_readback {
+                    for &(address, id) in owners {
+                        let paragraphs = match (
                             &mut section.paragraphs[address.anchor.paragraph].controls[address.control], address.kind,
                         ) {
-                            (Control::Header(header), crate::HeaderFooterKind::Header) => &mut header.paragraphs[0],
-                            (Control::Footer(footer), crate::HeaderFooterKind::Footer) => &mut footer.paragraphs[0],
+                            (Control::Header(header), crate::HeaderFooterKind::Header) => &mut header.paragraphs,
+                            (Control::Footer(footer), crate::HeaderFooterKind::Footer) => &mut footer.paragraphs,
                             _ => return Err(unsupported),
-                        },
+                        };
+                        let [target] = paragraphs.as_mut_slice() else { return Err(unsupported); };
+                        target.style_id = id;
+                    }
+                }
+                if let Some((owner, id)) = story {
+                    let target = match owner {
                         Story::Footnote(address, _) => match &mut section.paragraphs[address.anchor.paragraph].controls[address.control] {
                             Control::Footnote(note) => &mut note.paragraphs[0],
                             _ => return Err(unsupported),
@@ -833,7 +847,7 @@ impl EngineDocument {
 
         let expected_resources = document_resource_state(&planned);
         let expected_sections = other_section_state(&planned, usize::MAX);
-        if story.is_some() || flat_readback.is_some() || nested_readback.is_some() {
+        if story.is_some() || header_footer_readback.is_some() || flat_readback.is_some() || nested_readback.is_some() {
             let failed = EditDocumentError::EditFailed;
             let format = self.opened_format.ok_or(unsupported)?;
             let pages = 0..self.core.page_count();
@@ -874,12 +888,12 @@ impl EngineDocument {
                         return Err(failed);
                     }
                 }
-                match story {
-                    Some((Story::HeaderFooter(address), _)) => {
-                        if candidate.page_header_footer(0, address.kind, true).map_err(|_| failed)? != Some(address) {
-                            return Err(failed);
-                        }
+                if let Some(expected) = &header_footer_readback {
+                    if &candidate.checked_style_order_header_footers().map_err(|_| failed)? != expected {
+                        return Err(failed);
                     }
+                }
+                match story {
                     Some((Story::Footnote(address, marker), id)) => {
                         if candidate.style_order_footnote_owner().map_err(|_| failed)?
                             != (address, marker, new_ids[usize::from(id)])

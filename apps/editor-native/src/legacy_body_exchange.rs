@@ -3,7 +3,7 @@ use std::{fmt, fs::File, ops::Range, path::Path};
 use serde::{Deserialize, Deserializer, de::{self, MapAccess, Visitor}};
 use sha2::{Digest, Sha256};
 
-use crate::{DocumentSourceLocation, DocumentVersion, Jueony, Paragraph, TextRange};
+use crate::{CharacterFormat, DocumentSourceLocation, DocumentVersion, FontSlant, FontWeight, Jueony, Paragraph, TextRange};
 use crate::macro_replay::BodySelectionProposal;
 use crate::workspaces::LinkedFileIdentity;
 
@@ -34,12 +34,27 @@ enum LegacyOperation {
     ReplaceBodyText { target: String, start: usize, count: usize, text: String },
     DeleteBodyText { target: String, start: usize, count: usize },
     InsertBodyParagraphs { after: String, paragraphs: Vec<String> },
+    FormatCharacters { target: String, properties: LegacyCharacterProperties },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyCharacterProperties {
+    #[serde(default, deserialize_with = "present_bool")]
+    bold: Option<bool>,
+    #[serde(default, deserialize_with = "present_bool")]
+    italic: Option<bool>,
+}
+
+fn present_bool<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<bool>, D::Error> {
+    bool::deserialize(deserializer).map(Some)
 }
 
 impl LegacyOperation {
     fn anchor_key(&self) -> &str {
         match self {
-            Self::ReplaceBodyText { target, .. } | Self::DeleteBodyText { target, .. } => target,
+            Self::ReplaceBodyText { target, .. } | Self::DeleteBodyText { target, .. }
+            | Self::FormatCharacters { target, .. } => target,
             Self::InsertBodyParagraphs { after, .. } => after,
         }
     }
@@ -57,6 +72,14 @@ impl LegacyOperation {
                     return Err(InvalidRecord);
                 }
                 return Ok(LegacyBodyChange::Append(paragraphs));
+            }
+            Self::FormatCharacters { properties, .. } => {
+                let weight = properties.bold.map(|bold| if bold { FontWeight::Bold } else { FontWeight::Regular });
+                let slant = properties.italic.map(|italic| if italic { FontSlant::Italic } else { FontSlant::Upright });
+                if weight.is_none() && slant.is_none() {
+                    return Err(InvalidRecord);
+                }
+                return Ok(LegacyBodyChange::Format(CharacterFormat { weight, slant }));
             }
         };
         if replacement.encode_utf16().count() > 16_000 || !plain_literal(&replacement) {
@@ -79,11 +102,13 @@ impl LegacyOperation {
 enum LegacyBodyChange {
     Replace { bytes: Range<usize>, replacement: String },
     Append(Vec<String>),
+    Format(CharacterFormat),
 }
 
 pub enum LegacyBodyPlan<'a> {
     Replace { proposal: BodySelectionProposal, after: String },
     Append(&'a [String]),
+    Format(CharacterFormat),
 }
 
 #[derive(Debug)]
@@ -99,7 +124,7 @@ impl fmt::Display for LegacyBodyReplayError {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
         output.write_str(match self {
             Self::ReadSource => "레거시 기록 JSON 파일을 읽을 수 없습니다.",
-            Self::InvalidRecord => "변수 없는 레거시 v1 본문 치환·삭제·문단 삽입 기록 한 건을 선택하세요.",
+            Self::InvalidRecord => "변수 없는 레거시 v1 본문 치환·삭제·문단 삽입·굵기·기울임 기록 한 건을 선택하세요.",
             Self::ChangedSource => "검토한 레거시 기록 파일이 변경되었습니다. 파일을 다시 선택하세요.",
             Self::MissingParagraph => "기록의 기준과 일치하는 편집 가능한 본문 문단을 찾을 수 없습니다.",
             Self::AmbiguousParagraph => "기록의 기준과 일치하는 본문 문단이 여러 개입니다.",
@@ -162,6 +187,7 @@ impl LegacyBodyReplay {
                 LegacyBodyPlan::Replace { proposal, after }
             }
             LegacyBodyChange::Append(paragraphs) => LegacyBodyPlan::Append(paragraphs),
+            LegacyBodyChange::Format(format) => LegacyBodyPlan::Format(*format),
         };
         Ok((paragraph, &self.anchor, plan))
     }

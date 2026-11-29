@@ -145,8 +145,12 @@ impl BodyParagraphFormatReview {
             ParagraphFormatChoice::SpaceBefore(_) => format!("문단 앞 간격 {}pt", f64::from(geometry.spacing_before) / 200.0),
             ParagraphFormatChoice::SpaceAfter(_) => format!("문단 뒤 간격 {}pt", f64::from(geometry.spacing_after) / 200.0),
             ParagraphFormatChoice::Indent(_) => format!("첫 줄 위치 {}pt", f64::from(geometry.indent) / 200.0),
-            ParagraphFormatChoice::Margins { .. } => format!("왼쪽 {}pt / 오른쪽 {}pt",
-                f64::from(geometry.margin_left) / 200.0, f64::from(geometry.margin_right) / 200.0),
+            ParagraphFormatChoice::Margins { .. } => [
+                ("왼쪽", geometry.margin_left, self.before.geometry.margin_left != self.after.geometry.margin_left),
+                ("오른쪽", geometry.margin_right, self.before.geometry.margin_right != self.after.geometry.margin_right),
+            ].into_iter().filter(|(_, _, changed)| *changed)
+                .map(|(label, value, _)| format!("{label} {}pt", f64::from(value) / 200.0))
+                .collect::<Vec<_>>().join(" / "),
             ParagraphFormatChoice::LineSpacing(_) => format!("줄 간격 {}%", line_spacing.expect("reviewed line spacing")),
             ParagraphFormatChoice::LegacyGeometry(_) => format!("왼쪽 {}pt / 오른쪽 {}pt / 첫 줄 {}pt",
                 f64::from(geometry.margin_left) / 200.0, f64::from(geometry.margin_right) / 200.0,

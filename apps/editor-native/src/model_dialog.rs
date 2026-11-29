@@ -741,7 +741,7 @@ pub(crate) fn confirm_read_seed_destination(
 
 pub(crate) fn confirm_local_connection_check(
     owner: HWND, selection: &ModelSelection,
-) -> Result<Option<NetworkConsent>, ModelDialogError> {
+) -> Result<Option<ApprovedModelRequest>, ModelDialogError> {
     if !matches!(selection.provider(), ProviderId::OpenAiCompatibleLoopback(_)) {
         return Err(ModelDialogError::TextUnavailable);
     }
@@ -757,7 +757,12 @@ pub(crate) fn confirm_local_connection_check(
     controls[6].text = "전송할 확인 문장";
     controls[8].text = "연결 확인";
     let approved = run_dialog(owner, &state, "로컬 모델 연결 전송 확인", 246, &controls)?;
-    Ok(approved.then(|| NetworkConsent::from_user_approval(selection)))
+    Ok(approved.then(|| ApprovedModelRequest {
+        consent: NetworkConsent::from_user_approval(&draft.selection),
+        selection: draft.selection,
+        prompt: draft.prompt,
+        replacement_key: draft.replacement_key,
+    }))
 }
 
 pub(crate) fn confirm_seed_paragraph_destination(

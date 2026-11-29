@@ -3128,6 +3128,7 @@ fn native_heading_repeat_macro_menu_preserves_table_and_history() {
         let mut workspaces = WorkspaceStore::open(&profile).unwrap();
         let macros = MacroStore::open(&directory).unwrap();
         let window = Window::create().unwrap();
+        window.state.enable_document_tabs(window.hwnd).unwrap();
         unsafe { let _ = ShowWindow(window.hwnd, SW_SHOWNOACTIVATE); }
         let paragraph = Paragraph { section: 0, index: 0 };
         let open = |path: &Path| window.state.open_document_path(window.hwnd, path.to_owned());
@@ -3185,6 +3186,36 @@ fn native_heading_repeat_macro_menu_preserves_table_and_history() {
             assert_eq!(std::fs::read(&records).unwrap(), previous);
             assert_eq!(window.state.preview.borrow().notice(), Some("업무 기록을 저장하지 못해 제목 행 반복 변경을 취소했습니다."));
             drop(blocker);
+
+            let source_tab = window.state.active_document_tab();
+            let twin = scratch.path().join(format!("twin.{ext}"));
+            std::fs::write(&twin, &original).unwrap();
+            assert!(window.state.create_document_tab(window.hwnd, Some(twin.clone())));
+            let twin_tab = window.state.active_document_tab();
+            assert_ne!(source_tab, twin_tab);
+            window.state.change_tab_during_test_prompt(window.hwnd);
+            assert_eq!(window.state.active_document_tab(), source_tab);
+            select(0);
+            let target = window.state.preview.borrow().current_table_row_break_macro().unwrap();
+            assert_eq!(target.0, initial);
+            let owner = window.hwnd;
+            BEFORE_SECTION_RECORD_APPROVAL.set(Some(Box::new(move || {
+                let state = unsafe { &*(GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState) };
+                state.change_tab_during_test_prompt(owner);
+                assert_eq!(state.active_document_tab(), twin_tab);
+                state.change_tab_during_test_prompt(owner);
+                assert_eq!(state.active_document_tab(), source_tab);
+                assert_eq!(state.preview.borrow().current_table_row_break_macro().unwrap(), target);
+            })));
+            run(645, Some(true));
+            assert_eq!(version(), initial, "approval after a tab round trip must be rejected");
+            assert_eq!(std::fs::read(&records).unwrap(), previous);
+            assert_eq!(std::fs::read(&twin).unwrap(), original);
+            window.state.change_tab_during_test_prompt(window.hwnd);
+            window.state.close_active_tab(window.hwnd);
+            assert_eq!(window.state.active_document_tab(), source_tab);
+            select(0);
+
             run(645, Some(true));
             assert_eq!(version().revision, initial.revision + 1);
             let saved = std::fs::read(&records).unwrap();

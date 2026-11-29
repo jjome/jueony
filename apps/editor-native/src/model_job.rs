@@ -849,12 +849,15 @@ impl ModelJob {
     }
 
     pub(crate) fn spawn_local_connection_check(
-        selection: ModelSelection, consent: NetworkConsent,
+        selection: ModelSelection, prompt: String, consent: NetworkConsent,
     ) -> io::Result<Self> {
         if !matches!(selection.provider(), ProviderId::OpenAiCompatibleLoopback(_)) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, ModelFailure::InvalidModel));
         }
-        Self::spawn_approved_local_text(selection, consent, LOCAL_CONNECTION_CHECK_PROMPT.to_owned(), None, false,
+        if prompt != LOCAL_CONNECTION_CHECK_PROMPT {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, ModelFailure::InvalidPrompt));
+        }
+        Self::spawn_approved_local_text(selection, consent, prompt, None, false,
             |result| Ok(ModelOutput::Text(result)))
     }
 

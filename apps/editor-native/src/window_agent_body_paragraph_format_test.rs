@@ -172,8 +172,20 @@ fn exercise_paragraph_format(desktop: usize, includes: fn(&str) -> bool) {
         });
         println!("A016/A017 plain fixtures encoded as HWP and HWPX");
 
+        let home_tab = state.active_document_tab().expect("initial tab");
+        let close_scenario_tabs = || {
+            // Each case opens one fixture, plus at most one stale-target tab.
+            for _ in 0..2 {
+                let current = state.active_document_tab().expect("active scenario tab");
+                if current == home_tab { break; }
+                assert!(!state.preview.borrow().has_unsaved_changes(), "scenario left a dirty tab");
+                state.close_active_tab(owner);
+                assert_ne!(state.active_document_tab(), Some(current), "scenario tab did not close");
+            }
+            assert_eq!(state.active_document_tab(), Some(home_tab));
+        };
         for (index, ext) in ["hwp", "hwpx"].into_iter().enumerate() {
-            for scenario in ["deny-send", "input-cancel", "selection", "decline", "stale-tab", "stale-selection", "stale-source", "forged", "center", "left", "right", "spacing", "space-before", "space-after", "indent", "hanging", "margins", "complex-columns", "invalid-margin", "invalid-negative", "invalid-limit", "invalid-indent", "invalid-extra", "stale-workspace", "lock", "line-min", "line-max", "line-lock", "line-composition", "invalid-line-low", "invalid-line-high", "line-multiple",
+            for scenario in ["deny-send", "input-cancel", "selection", "decline", "stale-tab", "stale-selection", "stale-source", "forged", "center", "left", "right", "spacing", "space-before", "space-after", "indent", "hanging", "margins", "left-margin-only", "complex-columns", "invalid-margin", "invalid-negative", "invalid-limit", "invalid-indent", "invalid-extra", "stale-workspace", "lock", "line-min", "line-max", "line-lock", "line-composition", "invalid-line-low", "invalid-line-high", "line-multiple",
                 "background", "background-decline", "background-deny-send", "background-stale-tab", "background-stale-selection", "background-stale-source",
                 "background-forged-target", "background-forged-color", "background-wrong-slot", "background-invalid-color",
                 "tabs", "tabs-fractional", "tabs-deny-send", "tabs-decline", "tabs-stale-tab", "tabs-stale-selection", "tabs-stale-source",
@@ -189,6 +201,7 @@ fn exercise_paragraph_format(desktop: usize, includes: fn(&str) -> bool) {
                 if !includes(scenario) || (mixed_hwp_tabs && ext != "hwp") {
                     continue;
                 }
+                close_scenario_tabs();
                 let background = scenario.starts_with("background");
                 let border = scenario.starts_with("border");
                 let tabs = scenario.starts_with("tabs");
@@ -243,6 +256,7 @@ fn exercise_paragraph_format(desktop: usize, includes: fn(&str) -> bool) {
                         "indent" => Some("7 10"),
                         "hanging" => Some("7 -3"),
                         "margins" | "complex-columns" => Some("8 12 6"),
+                        "left-margin-only" => Some("8 12 0"),
                         "invalid-margin" => Some("8 12 1000"),
                         "invalid-negative" => Some("6 -1"),
                         "invalid-limit" => Some("5 1000"),
@@ -368,7 +382,7 @@ fn exercise_paragraph_format(desktop: usize, includes: fn(&str) -> bool) {
                 let source_changed = matches!(scenario, "stale-source" | "background-stale-source" | "tabs-stale-source" | "tabs-auto-stale-source");
                 if source_changed { std::fs::write(&path, b"external change").unwrap(); }
                 let rejected = source_changed || matches!(scenario, "stale-selection" | "forged" | "background-stale-selection" | "background-forged-target" | "background-forged-color" | "background-wrong-slot" | "tabs-stale-selection" | "tabs-forged-position" | "tabs-forged-id" | "tabs-auto-forged" | "border-stale-selection" | "border-forged-target" | "border-forged-width");
-                let approved = mixed_hwp_tabs || tabs_apply || single_case || matches!(scenario, "center" | "left" | "right" | "spacing" | "space-before" | "space-after" | "indent" | "hanging" | "margins" | "stale-tab" | "stale-workspace" | "lock" | "background" | "background-stale-tab" | "tabs-stale-tab" | "border");
+                let approved = mixed_hwp_tabs || tabs_apply || single_case || matches!(scenario, "center" | "left" | "right" | "spacing" | "space-before" | "space-after" | "indent" | "hanging" | "margins" | "left-margin-only" | "stale-tab" | "stale-workspace" | "lock" | "background" | "background-stale-tab" | "tabs-stale-tab" | "border");
                 REVIEW_ACTION.set(Some((approved, Instant::now() + Duration::from_secs(5))));
                 let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
                 assert_ne!(timer, 0);
@@ -382,6 +396,10 @@ fn exercise_paragraph_format(desktop: usize, includes: fn(&str) -> bool) {
                         assert!(new.contains("자동 왼쪽 1 · 자동 오른쪽 0"));
                         assert!(new.contains("6000 HWPUNIT · 정렬 0 · 채움 0"));
                     }
+                    if scenario == "left-margin-only" {
+                        assert_eq!(initial_geometry.margin_right, 0);
+                        assert!(!old.contains("오른쪽") && !new.contains("오른쪽"));
+                    }
                     assert!(new.ends_with(match scenario {
                         "left" => "왼쪽",
                         "right" => "오른쪽",
@@ -391,6 +409,7 @@ fn exercise_paragraph_format(desktop: usize, includes: fn(&str) -> bool) {
                         "indent" => "첫 줄 위치 10pt",
                         "hanging" => "첫 줄 위치 -3pt",
                         "margins" => "왼쪽 12pt / 오른쪽 6pt",
+                        "left-margin-only" => "왼쪽 12pt",
                         "line-min" => "줄 간격 100%",
                         "line-max" | "line-lock" | "line-composition" => "줄 간격 300%",
                         _ if background => "문단 배경 #123456",
@@ -504,9 +523,9 @@ fn exercise_paragraph_format(desktop: usize, includes: fn(&str) -> bool) {
                             (true, "space-after") => geometry.spacing_after = 1800,
                             (true, "indent") => geometry.indent = 2000,
                             (true, "hanging") => geometry.indent = -600,
-                            (true, "margins") => {
+                            (true, "margins" | "left-margin-only") => {
                                 geometry.margin_left = 2400;
-                                geometry.margin_right = 1200;
+                                if scenario == "margins" { geometry.margin_right = 1200; }
                                 let mut baseline = jueony_editor_native::open();
                                 let original = baseline.open_document(bytes).unwrap();
                                 let (old, new) = (baseline.caret_rect(original, at(0)).unwrap(), opened.caret_rect(saved, at(0)).unwrap());
@@ -572,6 +591,7 @@ fn exercise_paragraph_format(desktop: usize, includes: fn(&str) -> bool) {
                 println!("{ext} {scenario}: verified");
             }
         }
+        close_scenario_tabs();
         set_institutional_policy_fixture(None);
         FIXTURE.take();
     }

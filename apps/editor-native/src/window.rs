@@ -2370,8 +2370,8 @@ impl WindowState {
         if !unchanged() {
             return self.set_notice(hwnd, stale);
         }
-        let consent = match crate::model_dialog::confirm_local_connection_check(hwnd, &selection) {
-            Ok(Some(consent)) => consent,
+        let ApprovedModelRequest { selection, prompt, consent, .. } = match crate::model_dialog::confirm_local_connection_check(hwnd, &selection) {
+            Ok(Some(approved)) => approved,
             Ok(None) => return,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
@@ -2383,7 +2383,7 @@ impl WindowState {
             if unsafe { SetTimer(Some(hwnd), id, 125, None) } == 0 {
                 return Err("로컬 모델 연결 상태 확인을 시작할 수 없습니다.");
             }
-            ModelJob::spawn_local_connection_check(selection, consent).map_err(|error| {
+            ModelJob::spawn_local_connection_check(selection, prompt, consent).map_err(|error| {
                 let _ = unsafe { KillTimer(Some(hwnd), id) };
                 failure = Some(error.to_string());
                 "로컬 모델 연결 확인을 시작할 수 없습니다."
@@ -8251,6 +8251,7 @@ impl WindowState {
                         return Ok(Some("이 정의에 저장된 제목 행 반복 기록이 없습니다."));
                     }
                     let tab = self.active_document_tab();
+                    let epoch = self.manual_model_tab_epoch.get();
                     let format = self.preview.borrow().preferred_format();
                     let proposal = self.preview.borrow().preview_heading_repeat_macro(version, cell, saved.as_ref())
                         .map_err(|_| "기록과 일치하는 셀과 변경 전 제목 행 설정을 확인하세요.")?;
@@ -8266,7 +8267,8 @@ impl WindowState {
                         return Ok(None);
                     }
                     current_macro_workspace(&mut workspaces, workspace, revision)?;
-                    if tab != self.active_document_tab() || format != self.preview.borrow().preferred_format()
+                    if tab != self.active_document_tab() || epoch != self.manual_model_tab_epoch.get()
+                        || format != self.preview.borrow().preferred_format()
                         || !store.list(workspace)?.contains(definition) || store.load_recording(workspace, definition.name())? != saved
                     {
                         return Ok(Some("선택한 업무 정의나 기록이 변경되었습니다. 목록을 다시 여세요."));

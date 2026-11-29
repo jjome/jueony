@@ -2,6 +2,7 @@ use super::*;
 use jueony_editor_native::{view_preferences::text_box_view::GroupTextBoxView, workspaces::WorkspaceCommand};
 
 const ROOT: &str = "JUEONY_N014_GROUP_TEXT_BOX_RESTART_ROOT";
+const REPLACED: &str = "JUEONY_N014_GROUP_TEXT_BOX_REPLACED";
 const PREFIX: &str = "n014-group-text-box-";
 const TEST: &str = "window::window_tabs_test::group_text_box_view_test::n014_group_child_range_and_caret_restore_after_cold_restart_in_both_formats";
 const TEXT: &str = "그룹🙂 표시";
@@ -14,7 +15,7 @@ fn n014_group_child_range_and_caret_restore_after_cold_restart_in_both_formats()
             let root = PathBuf::from(root).canonicalize().unwrap();
             assert_eq!(root.parent(), Some(std::env::temp_dir().canonicalize().unwrap().as_path()));
             assert!(root.file_name().unwrap().to_string_lossy().starts_with(PREFIX));
-            exercise_group_text_box_view(&root, true);
+            exercise_group_text_box_view(&root, true, std::env::var_os(REPLACED).is_some());
             return;
         }
         let fixtures = PathBuf::from(std::env::var_os("JUEONY_N014_FIXTURE_DIR").unwrap());
@@ -30,12 +31,26 @@ fn n014_group_child_range_and_caret_restore_after_cold_restart_in_both_formats()
                 originals.push((fixture, copy, bytes));
             }
         }
-        exercise_group_text_box_view(scratch.path(), false);
+        exercise_group_text_box_view(scratch.path(), false, false);
         let child = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", TEST, "--ignored", "--test-threads=1", "--nocapture"])
-            .env(ROOT, scratch.path()).output().unwrap();
+            .env(ROOT, scratch.path()).env_remove(REPLACED).output().unwrap();
         let stdout = String::from_utf8_lossy(&child.stdout);
         assert!(child.status.success() && stdout.contains("1 passed"), "{stdout} {}", String::from_utf8_lossy(&child.stderr));
+        print!("{stdout}");
+        for (_, copy, bytes) in &originals {
+            let displaced = copy.with_extension(format!("{}.original", copy.extension().unwrap().to_str().unwrap()));
+            std::fs::rename(copy, &displaced).unwrap();
+            std::fs::write(copy, bytes).unwrap();
+            assert_eq!(std::fs::read(displaced).unwrap(), *bytes);
+        }
+        let replacement = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", TEST, "--ignored", "--test-threads=1", "--nocapture"])
+            .env(ROOT, scratch.path()).env(REPLACED, "1").output().unwrap();
+        let stdout = String::from_utf8_lossy(&replacement.stdout);
+        assert!(replacement.status.success() && stdout.contains("1 passed")
+            && stdout.matches("same-byte replacement refused").count() == 4,
+            "{stdout} {}", String::from_utf8_lossy(&replacement.stderr));
         print!("{stdout}");
         for (fixture, copy, bytes) in originals {
             assert_eq!(std::fs::read(fixture).unwrap(), bytes);
@@ -44,7 +59,7 @@ fn n014_group_child_range_and_caret_restore_after_cold_restart_in_both_formats()
     });
 }
 
-fn exercise_group_text_box_view(root: &std::path::Path, restarted: bool) {
+fn exercise_group_text_box_view(root: &std::path::Path, restarted: bool, replaced: bool) {
     use crate::window::window_footnote_test::exercise_story_modal_selection;
 
     crate::profile_directory::MACRO_TEST_PROFILE.set(Some(root.to_owned()));
@@ -123,7 +138,12 @@ fn exercise_group_text_box_view(root: &std::path::Path, restarted: bool) {
                 assert_eq!(read(Some(range), true), range);
             }
             let saved = store.load_group_text_box_view().unwrap().value().expect("checked group selection");
-            assert_eq!(saved.restore(fingerprint, source.generation, 0, &hit, TEXT), Some(utf8));
+            let expected = (!replaced).then_some(utf8);
+            assert_eq!(saved.restore(fingerprint, source.generation, 0, &hit, TEXT), expected);
+            if replaced {
+                assert_eq!(GroupTextBoxView::capture(fingerprint, source.generation, 0, &hit, TEXT, utf8)
+                    .unwrap().restore(fingerprint, source.generation, 0, &hit, TEXT), Some(utf8));
+            }
             assert!(GroupTextBoxView::capture(fingerprint, source.generation, 0, &hit, TEXT, (7, 0)).is_none());
             assert_eq!(saved.restore(fingerprint, source.generation, 0, &jueony_editor_native::DirectGroupTextHit {
                 child: 1 - child, ..hit.clone()
@@ -132,14 +152,16 @@ fn exercise_group_text_box_view(root: &std::path::Path, restarted: bool) {
             moved.bounds.x += 1.0;
             assert_eq!(saved.restore(fingerprint, source.generation, 0, &moved, TEXT), None);
             assert_eq!(saved.restore(fingerprint, source.generation, 1, &hit, TEXT), None);
-            assert_eq!(read(None, false), range);
+            assert_eq!(read(None, false), if replaced { (0, 0) } else { range });
+            assert_eq!(store.load_group_text_box_view().unwrap().value(), Some(saved));
             let mut preview = state.preview.borrow_mut();
             assert_eq!((preview.document_version(), preview.page().unwrap().clone(), preview.body_insertion().ok()), baseline);
             assert!(!preview.has_unsaved_changes());
             assert_eq!(preview.test_read_loop_undo(), Err(DocumentError::HistoryUnavailable));
             drop(preview);
             assert_eq!(std::fs::read(path).unwrap(), bytes);
-            println!("{ext} child {child}: {} {range:?}", if restarted { "restored" } else { "saved" });
+            let result = if replaced { "same-byte replacement refused" } else if restarted { "restored" } else { "saved" };
+            println!("{ext} child {child}: {result} {range:?}");
         }
     }
     unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }

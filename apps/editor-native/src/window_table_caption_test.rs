@@ -2944,6 +2944,66 @@ fn native_g114_plain_rectangle_cut_checks_publication_and_reopens() {
 }
 
 #[test]
+fn native_g114_dirty_hwpx_rectangle_cut_preserves_resize_history() {
+    use crate::clipboard::{SYNTHETIC_RECTANGLE_PASTE, SYNTHETIC_RECTANGLE_WRITE};
+    use jueony_editor_native::RectangleAxis;
+
+    on_test_desktop("G114DirtyHwpxRectangle", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        let source = scratch.path().join("source.hwpx");
+        let bytes = include_bytes!("../tests/fixtures/g114-plain-rectangle-cut.hwpx");
+        std::fs::write(&source, bytes).unwrap();
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+        state.open_document_path(hwnd, source.clone());
+        window.draw_initial_frame().unwrap();
+        let rectangle = || state.preview.borrow().page().unwrap().basic_rectangle.unwrap();
+        let version = || state.preview.borrow().page_with_version().unwrap().0;
+        let original = rectangle();
+        let initial = version();
+        click(hwnd, point_for_bounds(&window, original.bounds).0);
+        {
+            let mut preview = state.preview.borrow_mut();
+            let target = preview.rectangle_selection(original).unwrap();
+            assert!(preview.resize_rectangle_axis(target, RectangleAxis::Width, PageLength(10_000)).unwrap());
+        }
+        window.draw_initial_frame().unwrap();
+        let resized = rectangle();
+        let dirty_version = version();
+        assert_ne!(resized.bounds, original.bounds);
+        assert_ne!(dirty_version, initial);
+        assert!(state.preview.borrow().has_unsaved_changes());
+        click(hwnd, point_for_bounds(&window, resized.bounds).0);
+        assert_eq!(state.preview.borrow().selected_rectangle().unwrap().0, resized);
+
+        for menu in [false, true] {
+            SYNTHETIC_RECTANGLE_WRITE.set(Some(Ok(())));
+            if menu { command(hwnd, MenuCommand::Cut); }
+            else { shortcut(state, hwnd, VK_X.0, true, false); }
+            assert_eq!(SYNTHETIC_RECTANGLE_WRITE.take(), Some(Ok(())), "dirty HWPX reached clipboard publication");
+            assert!(SYNTHETIC_RECTANGLE_PASTE.take().is_none());
+            assert_eq!(version(), dirty_version);
+            assert_eq!(rectangle(), resized);
+            assert!(state.preview.borrow().has_unsaved_changes());
+        }
+        command(hwnd, MenuCommand::Undo);
+        assert_eq!(rectangle(), original);
+        command(hwnd, MenuCommand::Redo);
+        assert_eq!(rectangle(), resized);
+
+        let copy = scratch.path().join("resized.hwpx");
+        state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
+        let mut editor = jueony_editor_native::open();
+        let opened = editor.open_file(copy).unwrap();
+        assert_eq!(editor.page_layout(opened, 0..1).unwrap().pages[0].basic_rectangle, Some(resized));
+        assert_eq!(editor.paragraph(opened, Paragraph { section: 0, index: 2 }), Ok("원본 뒤"));
+        assert_eq!(std::fs::read(source).unwrap(), bytes.as_slice());
+    });
+}
+
+#[test]
 fn native_g114_plain_rectangle_copies_and_pastes_only_into_hwp() {
     use crate::clipboard::{ClipboardError, SYNTHETIC_RECTANGLE_PASTE, SYNTHETIC_RECTANGLE_WRITE};
     use jueony_editor_native::{DocumentError, PageRect, RectangleAxis, ReplaceText, TextPosition, TextRange};

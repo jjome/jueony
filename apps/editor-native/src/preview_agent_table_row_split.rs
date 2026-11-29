@@ -5,6 +5,7 @@ pub(crate) struct TableRowSplitReview {
     scope: NextStyleScope,
     format: DocumentFormat,
     target: TableCellTarget,
+    rear_anchor: jueony_editor_native::Paragraph,
     upper_span: Option<jueony_editor_native::TableCellRegion>,
 }
 
@@ -15,7 +16,8 @@ impl TableRowSplitReview {
             target.cell.table.anchor.section + 1, target.cell.table.anchor.index + 1);
         AgentReviewText {
             before: format!("{place}\n2행 × 2열 표 1개"),
-            after: format!("{place}\n선택한 {}행 위에서 나누어 1행 × 2열 표 2개{}", target.cell.row + 1,
+            after: format!("{place}\n원래 {}행을 본문 {}문단의 뒤 표 1행으로 옮김\n선택한 {}행 위에서 나누어 1행 × 2열 표 2개{}",
+                target.cell.row + 1, self.rear_anchor.index + 1, target.cell.row + 1,
                 if self.upper_span.is_some() { " · 앞 표의 가로 병합 유지" } else { "" }),
             changed: 1,
         }
@@ -30,10 +32,17 @@ impl Preview {
         if !matches!(format, DocumentFormat::Hwp | DocumentFormat::Hwpx) {
             return Err(AgentEditError::ProtectedRange);
         }
+        let target = self.table_row_split_target().ok_or(AgentEditError::ProtectedRange)?;
+        let anchor = target.cell.table.anchor;
+        let rear_anchor = jueony_editor_native::Paragraph {
+            index: anchor.index.checked_add(2).ok_or(AgentEditError::OutsideScope)?,
+            ..anchor
+        };
         let review = TableRowSplitReview {
             scope,
             format,
-            target: self.table_row_split_target().ok_or(AgentEditError::ProtectedRange)?,
+            target,
+            rear_anchor,
             upper_span: self.page().and_then(|page| page.merged_cells.first()).copied(),
         };
         self.check_agent_table_row_split(scope, &review)?;
@@ -46,7 +55,7 @@ impl Preview {
         let bytes = copy.encode_document(version, format).map_err(|_| AgentEditError::PreflightSave)?;
         let mut saved = jueony_editor_native::open();
         let reopened = saved.open_document(&bytes).map_err(|_| AgentEditError::PreflightReadback)?;
-        if saved.tables(reopened, front.anchor).as_deref() != Ok(&[front])
+        if rear.anchor != review.rear_anchor || saved.tables(reopened, front.anchor).as_deref() != Ok(&[front])
             || saved.tables(reopened, rear.anchor).as_deref() != Ok(&[rear])
         {
             return Err(AgentEditError::PreflightReadback);

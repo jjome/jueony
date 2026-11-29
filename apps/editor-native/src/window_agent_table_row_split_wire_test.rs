@@ -156,6 +156,7 @@ fn run_table_row_split(upper_span: bool) {
                     let [_, old, new] = OBSERVED.take().unwrap();
                     assert!(old.contains("1쪽 · 1구역 · 본문 1문단의 표"));
                     assert!(new.contains("2행 위에서 나누어 1행 × 2열 표 2개"));
+                    assert!(new.contains("원래 2행을 본문 3문단의 뒤 표 1행으로 옮김"));
                     assert_eq!(new.contains("앞 표의 가로 병합 유지"), upper_span);
                 } else {
                     assert_eq!(state.preview.borrow().notice(), Some(ModelFailure::InvalidResponse.to_string().as_str()));

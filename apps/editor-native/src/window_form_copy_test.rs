@@ -23,7 +23,6 @@ thread_local! {
     static MACRO_ALIGNMENT_TARGET: Cell<Option<usize>> = const { Cell::new(None) };
     static DRAFT_VALUES: RefCell<Option<Vec<u16>>> = const { RefCell::new(None) };
     static FORM_STORY_KIND: Cell<Option<&'static str>> = const { Cell::new(None) };
-    static REGISTERED_FORM_OPERATION: Cell<Option<&'static str>> = const { Cell::new(None) };
     pub(super) static REVIEW_ATTACHMENT_CHOICE: Cell<Option<usize>> = const { Cell::new(None) };
     static REPLACE_EXCHANGE: RefCell<Option<(PathBuf, Vec<u8>)>> = const { RefCell::new(None) };
     static CHANGE_TWO_LINE_RECORD: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
@@ -87,9 +86,9 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                 if command == IDYES.0 as usize && let Some(inject) = BEFORE_RECORDING_DELETE.take() { inject(); }
             } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 610).is_ok()
                 && { let mut title = [0u16; 64]; let len = windows::Win32::UI::WindowsAndMessaging::GetWindowTextW(popup, &mut title).max(0) as usize;
-                    matches!(String::from_utf16_lossy(&title[..len]).as_str(), "본문 한 줄 입력 기록" | "검토 묶음 메모" | "셀 세로 정렬 선택" | "양식 머리말·꼬리말 선택" | "등록 양식 관리") }
+                    matches!(String::from_utf16_lossy(&title[..len]).as_str(), "본문 한 줄 입력 기록" | "검토 묶음 메모" | "셀 세로 정렬 선택" | "양식 머리말·꼬리말 선택") }
             {
-                if let Some(kind) = FORM_STORY_KIND.take().or_else(|| REGISTERED_FORM_OPERATION.take()) {
+                if let Some(kind) = FORM_STORY_KIND.take() {
                     let value: Vec<_> = kind.encode_utf16().chain([0]).collect();
                     SetDlgItemTextW(popup, 610, PCWSTR(value.as_ptr())).unwrap();
                 } else {
@@ -1687,6 +1686,7 @@ fn exercise_local_form_suggestions(window: &Window, source: &Path, original: &[u
 #[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
 fn native_registered_business_form_reopens_and_rejects_changed_source() {
+    use crate::model_dialog::RegisteredFormAction;
     use jueony_editor_native::macro_store::MacroStoreError;
 
     on_test_desktop("RegisteredBusinessForm", |_| {
@@ -1721,14 +1721,12 @@ fn native_registered_business_form_reopens_and_rejects_changed_source() {
             std::fs::write(&source, &source_bytes).unwrap();
             std::fs::write(&new_source, &source_bytes).unwrap();
             let unchanged_snapshot = std::fs::read(&snapshot).unwrap();
-            let run_manage = |operation, picked: Option<&Path>, answer: Option<usize>| {
-                REGISTERED_FORM_OPERATION.set(operation);
+            let run_manage = |operation: Option<RegisteredFormAction>, picked: Option<&Path>, answer: Option<usize>| {
                 DOCUMENT_OPEN_REQUEST.set(picked.map(Path::to_owned));
                 let mut steps = VecDeque::from([("저장된 반복 치환", 683)]);
-                if operation.is_some() { steps.push_back(("등록 양식 관리", approve)); }
+                if let Some(operation) = operation { steps.push_back(("등록 양식 관리", operation as usize)); }
                 if let Some(answer) = answer { steps.push_back(("등록 양식 연결 확인", answer)); }
                 run_macro_steps(&window, steps, Some((unexpected.clone(), false)), false);
-                assert!(REGISTERED_FORM_OPERATION.take().is_none());
                 assert!(DOCUMENT_OPEN_REQUEST.take().is_none());
             };
 
@@ -1745,12 +1743,10 @@ fn native_registered_business_form_reopens_and_rejects_changed_source() {
             assert_eq!(selected.name(), "이름 변경한 업무");
             assert_eq!(selected.local_template().unwrap().path(), source.canonicalize().unwrap());
 
-            REGISTERED_FORM_OPERATION.set(Some("사본"));
             run_macro_steps(&window, VecDeque::from([
-                ("저장된 반복 치환", 683), ("등록 양식 관리", approve),
+                ("저장된 반복 치환", 683), ("등록 양식 관리", RegisteredFormAction::SaveCopy as usize),
                 ("본문 반복 치환", approve), ("업무 양식 사본 확인", approve),
             ]), Some((target.clone(), false)), true);
-            assert!(REGISTERED_FORM_OPERATION.take().is_none());
             assert!(DOCUMENT_OPEN_REQUEST.take().is_none());
             assert_eq!(window.state.preview.borrow().file_path(), Some(target.as_path()));
             let (before, after) = MASTER_REVIEW.take().unwrap();
@@ -1764,15 +1760,15 @@ fn native_registered_business_form_reopens_and_rejects_changed_source() {
             let old_source = source.with_extension("original");
             std::fs::rename(&source, &old_source).unwrap();
             std::fs::copy(&old_source, &source).unwrap();
-            run_manage(Some("사본"), None, None);
+            run_manage(Some(RegisteredFormAction::SaveCopy), None, None);
             assert_eq!(window.state.preview.borrow().notice(),
                 Some("등록한 양식 파일이 변경되었습니다. 등록 양식에서 다시 연결하세요."));
             assert_eq!(definition().local_template(), selected.local_template());
             assert!(!unexpected.exists());
 
-            run_manage(Some("변경"), Some(&new_source), Some(approve));
+            run_manage(Some(RegisteredFormAction::Relink), Some(&new_source), Some(approve));
             assert_eq!(definition().local_template().unwrap().path(), new_source.canonicalize().unwrap());
-            run_manage(Some("해제"), None, Some(approve));
+            run_manage(Some(RegisteredFormAction::Detach), None, Some(approve));
             assert!(definition().local_template().is_none());
             assert!(MacroStore::preview_definition_export(&snapshot, workspace).is_ok());
             for path in [&source, &old_source, &new_source] {

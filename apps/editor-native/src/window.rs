@@ -9324,16 +9324,16 @@ impl WindowState {
                     let mut open_tab = false;
                     if registered {
                         let current = definition.local_template();
+                        use crate::model_dialog::RegisteredFormAction;
                         let operation = if current.is_some() {
-                            let Some(operation) = crate::story_dialog::edit_single_line(
-                                hwnd, "등록 양식 관리", "사본, 새 탭, 변경, 해제 중 하나", "사본",
-                            )? else { return Ok(None) };
+                            let Some(operation) = crate::model_dialog::choose_registered_form_action(hwnd)?
+                                else { return Ok(None) };
                             operation
                         } else {
-                            String::from("변경")
+                            RegisteredFormAction::Relink
                         };
-                        match operation.trim() {
-                            "변경" => {
+                        match operation {
+                            RegisteredFormAction::Relink => {
                                 let Some(path) = file_dialog::open_document(hwnd).map_err(|error| error.to_string())?
                                     else { return Ok(None) };
                                 let form = BusinessFormTemplate::open(path).map_err(file_error_message)?;
@@ -9346,7 +9346,7 @@ impl WindowState {
                                 store.set_local_template(workspace, definition, Some((&form, &binding)))?;
                                 return Ok(Some("업무 정의에 양식을 연결했습니다."));
                             }
-                            "해제" => {
+                            RegisteredFormAction::Detach => {
                                 if !crate::model_dialog::confirm_local_template_binding(
                                     hwnd, definition.name(), current.map(|value| value.path()), None,
                                 )? { return Ok(None); }
@@ -9355,9 +9355,8 @@ impl WindowState {
                                 store.set_local_template(workspace, definition, None)?;
                                 return Ok(Some("업무 정의의 양식 연결을 해제했습니다."));
                             }
-                            "사본" => {}
-                            "새 탭" => open_tab = true,
-                            _ => return Ok(Some("사본, 새 탭, 변경, 해제 중 하나를 입력하세요.")),
+                            RegisteredFormAction::SaveCopy => {}
+                            RegisteredFormAction::OpenTab => open_tab = true,
                         }
                     }
                     let (source_path, active_source, template) = if registered {

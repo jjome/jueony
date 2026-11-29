@@ -480,6 +480,59 @@ pub(crate) fn confirm_form_copy(owner: HWND, before: &str, after: &str) -> Resul
     confirm_text_change(owner, "업무 양식 사본 확인", before, after, &MACRO_EDIT_CONTROLS)
 }
 
+#[derive(Clone, Copy)]
+#[repr(u16)]
+pub(crate) enum RegisteredFormAction {
+    SaveCopy = 1601,
+    OpenTab = 1602,
+    Relink = 1603,
+    Detach = 1604,
+}
+
+pub(crate) fn choose_registered_form_action(owner: HWND) -> Result<Option<RegisteredFormAction>, ModelDialogError> {
+    use RegisteredFormAction::*;
+    let controls = [
+        control(CANCEL, BUTTON, [286, 49, 80, 17], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
+        control(SaveCopy as u16, BUTTON, [12, 19, 80, 17], WS_TABSTOP.0, "사본 저장"),
+        control(OpenTab as u16, BUTTON, [98, 19, 86, 17], WS_TABSTOP.0, "새 탭에서 열기"),
+        control(Relink as u16, BUTTON, [190, 19, 86, 17], WS_TABSTOP.0, "양식 변경"),
+        control(Detach as u16, BUTTON, [282, 19, 84, 17], WS_TABSTOP.0, "연결 해제"),
+    ];
+    let template = native_template("등록 양식 관리", 76, &controls);
+    let instance = unsafe { GetModuleHandleW(None) }.map_err(native_error)?;
+    let result = unsafe { DialogBoxIndirectParamW(
+        Some(HINSTANCE(instance.0)), template.as_ptr().cast::<DLGTEMPLATE>(), Some(owner),
+        Some(registered_form_action_proc), LPARAM(0),
+    ) };
+    match result {
+        -1 => Err(native_error(Error::from_thread())),
+        id if id == CANCEL as isize => Ok(None),
+        id if id == SaveCopy as isize => Ok(Some(SaveCopy)),
+        id if id == OpenTab as isize => Ok(Some(OpenTab)),
+        id if id == Relink as isize => Ok(Some(Relink)),
+        id if id == Detach as isize => Ok(Some(Detach)),
+        _ => Err(ModelDialogError::TextUnavailable),
+    }
+}
+
+unsafe extern "system" fn registered_form_action_proc(window: HWND, message: u32, word: WPARAM, _: LPARAM) -> isize {
+    if message == WM_INITDIALOG {
+        return 1;
+    }
+    if message == WM_CLOSE {
+        finish_dialog(window, CANCEL as isize);
+        return 1;
+    }
+    let id = word.0 as u16;
+    if message == WM_COMMAND && word.0 >> 16 == 0
+        && (id == CANCEL || (RegisteredFormAction::SaveCopy as u16..=RegisteredFormAction::Detach as u16).contains(&id))
+    {
+        finish_dialog(window, id as isize);
+        return 1;
+    }
+    0
+}
+
 pub(crate) fn confirm_local_template_binding(
     owner: HWND, definition: &str, before: Option<&std::path::Path>, after: Option<&std::path::Path>,
 ) -> Result<bool, ModelDialogError> {

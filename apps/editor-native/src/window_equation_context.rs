@@ -26,28 +26,48 @@ impl WindowState {
             (point, None)
         };
         let tab = self.active_document_tab();
+        let tab_epoch = self.manual_model_tab_epoch.get();
         let capture = self.preview.try_borrow().ok().and_then(|preview| {
             let (page, equation) = self.visible_context_equation(hwnd, screen, &preview)?;
             if keyboard_owner.is_some_and(|owner| owner != equation.owner) { return None; }
-            Some((page, equation.clone(), preview.body_formatting_target()))
+            let editable = page == 0 && !preview.has_ordered_object_selection()
+                && preview.selected_equation() == Some(equation);
+            Some((page, equation.clone(), preview.body_formatting_target(), editable))
         });
-        let Some((page, equation, selection)) = capture else { return false };
+        let Some((page, equation, selection, editable)) = capture else { return false };
+        let actions = [
+            (MenuCommand::InspectEquation, w!("선택 수식 정보")),
+            (MenuCommand::EditEquation, w!("선택 수식 편집…")),
+        ];
+        let actions = if editable && self.active_document_allows_cell_edit() {
+            &actions[..]
+        } else {
+            &actions[..1]
+        };
 
         self.file_prompt.set(true);
-        match choose_canvas_context_action(hwnd, screen, MenuCommand::InspectEquation, w!("선택 수식 정보")) {
-            Ok(true) => {
-                let current = self.canvas_context_ready(hwnd) && self.active_document_tab() == tab
+        match choose_canvas_context_command(hwnd, screen, actions) {
+            Ok(Some(command)) => {
+                let edit = command == MenuCommand::EditEquation;
+                let current = (!edit || self.drain_tsf(hwnd, false))
+                    && self.canvas_context_ready(hwnd) && self.active_document_tab() == tab
+                    && self.manual_model_tab_epoch.get() == tab_epoch
+                    && (!edit || self.active_document_allows_cell_edit())
                     && self.preview.try_borrow().is_ok_and(|preview| {
                         preview.matches_body_formatting_target(&selection)
                             && self.visible_context_equation(hwnd, screen, &preview) == Some((page, &equation))
+                            && (!edit || (!preview.has_ordered_object_selection()
+                                && preview.selected_equation() == Some(&equation)))
                     });
-                if current {
-                    self.inspect_equation(hwnd, &equation);
-                } else {
+                if !current {
                     self.set_notice(hwnd, "메뉴를 연 뒤 수식이나 문서 위치가 바뀌었습니다.");
+                } else if edit {
+                    self.change_selected_equation(hwnd, false);
+                } else {
+                    self.inspect_equation(hwnd, &equation);
                 }
             }
-            Ok(false) => {}
+            Ok(None) => {}
             Err(_) => self.set_notice(hwnd, "수식 문맥 메뉴를 열 수 없습니다."),
         }
         self.end_file_prompt(hwnd);
@@ -272,12 +292,20 @@ impl WindowState {
 }
 
 pub(super) fn choose_canvas_context_action(owner: HWND, point: POINT, command: MenuCommand, label: PCWSTR) -> Result<bool> {
+    choose_canvas_context_command(owner, point, &[(command, label)])
+        .map(|selected| selected == Some(command))
+}
+
+fn choose_canvas_context_command(
+    owner: HWND, point: POINT, actions: &[(MenuCommand, PCWSTR)],
+) -> Result<Option<MenuCommand>> {
     let popup = CanvasPopup(unsafe { CreatePopupMenu()? });
-    let command = command as usize;
-    unsafe { AppendMenuW(popup.0, MF_STRING, command, label)? };
+    for &(command, label) in actions {
+        unsafe { AppendMenuW(popup.0, MF_STRING, command as usize, label)? };
+    }
     let selected = unsafe {
         TrackPopupMenu(popup.0, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | TPM_WORKAREA,
             point.x, point.y, None, owner, None)
     };
-    Ok(selected.0 as usize == command)
+    Ok(actions.iter().find_map(|&(command, _)| (selected.0 as usize == command as usize).then_some(command)))
 }

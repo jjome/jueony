@@ -1305,6 +1305,7 @@ impl WindowState {
             MenuCommand::AddFootnote => self.run_file_command(hwnd, FileCommand::AddFootnote),
             MenuCommand::EditFootnote => self.run_file_command(hwnd, FileCommand::EditBodyNote(BodyNoteKind::Footnote)),
             MenuCommand::EditEndnote => self.run_file_command(hwnd, FileCommand::EditBodyNote(BodyNoteKind::Endnote)),
+            MenuCommand::ViewBodyEndnote => self.view_body_endnote(hwnd),
             MenuCommand::ViewDirectCellEndnote => self.arm_cell_endnote_read(hwnd),
             MenuCommand::PreviousEndnote => self.run_file_command(hwnd, FileCommand::MoveBodyNote { kind: BodyNoteKind::Endnote, forward: false }),
             MenuCommand::NextEndnote => self.run_file_command(hwnd, FileCommand::MoveBodyNote { kind: BodyNoteKind::Endnote, forward: true }),
@@ -5981,10 +5982,12 @@ impl WindowState {
         });
         MenuCommand::EditObjectCaption.set_available(menu, last_caption);
         MenuCommand::EditFirstTableCaption.set_available(menu, first_caption);
-        MenuCommand::EditEndnote.set_available(menu, preview.as_deref().is_some_and(|preview| {
+        let visible_endnote = preview.as_deref().is_some_and(|preview| {
             matches!(preview.body_note_for_edit(BodyNoteKind::Endnote), Ok(Some(_)))
-                && self.active_document_allows_cell_edit()
-        }));
+        });
+        MenuCommand::ViewBodyEndnote.set_available(menu, visible_endnote);
+        MenuCommand::EditEndnote.set_available(menu,
+            visible_endnote && self.active_document_allows_cell_edit());
         MenuCommand::EditFootnote.set_available(menu, preview.as_deref().is_some_and(|preview| {
             let kind = BodyNoteKind::Footnote;
             let Ok(Some((version, address, _))) = preview.body_note_for_edit(kind) else { return false };
@@ -6941,6 +6944,22 @@ impl WindowState {
                 self.set_notice(hwnd, format!("{boundary} {name}입니다."));
             }
             Err(_) => self.set_notice(hwnd, format!("본문 {name} 표시 위치에 캐럿을 놓고 이동하세요.")),
+        }
+    }
+
+    fn view_body_endnote(&self, hwnd: HWND) {
+        let captured = self.preview.borrow().body_note_for_edit(BodyNoteKind::Endnote);
+        let text = match captured {
+            Ok(Some((_, _, text))) => text,
+            Ok(None) => return self.set_notice(hwnd, "볼 본문 미주 표시 위치에 캐럿을 놓으세요."),
+            Err(_) => return self.set_notice(hwnd, "현재 위치의 미주를 하나로 확인할 수 없습니다."),
+        };
+        let result = crate::story_dialog::inspect_text(
+            hwnd, "본문 미주 첫 문단 보기", "캐럿 위치의 본문 미주", &text,
+        );
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        if result.is_err() {
+            self.set_notice(hwnd, "본문 미주 보기 창을 열 수 없습니다.");
         }
     }
 

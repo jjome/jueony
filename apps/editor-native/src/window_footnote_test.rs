@@ -273,6 +273,7 @@ fn n019_endnote_edit_menu_follows_visible_owner_tab_and_protection() {
             window.draw_initial_frame().unwrap();
             state.open_document_path(hwnd, path.clone());
             let enabled = || edit_menu_enabled(hwnd, MenuCommand::EditEndnote);
+            let view_enabled = || edit_menu_enabled(hwnd, MenuCommand::ViewBodyEndnote);
             let mut reader = jueony_editor_native::open();
             let source = reader.open_document(bytes).unwrap();
             let owner = reader.body_notes(source, Paragraph { section: 0, index: 0 }).unwrap()
@@ -281,20 +282,24 @@ fn n019_endnote_edit_menu_follows_visible_owner_tab_and_protection() {
             state.preview.borrow_mut().return_from_story(marker);
             let version = state.preview.borrow().text_snapshot().unwrap().version;
             assert!(enabled(), "{ext}: visible editable owner");
+            assert!(view_enabled(), "{ext}: visible readable owner");
             assert!(state.preview.borrow_mut().browse_page(PageDirection::Next).unwrap());
             assert!(!enabled(), "{ext}: hidden marker");
+            assert!(!view_enabled(), "{ext}: hidden marker");
             state.preview.borrow_mut().return_from_story(marker);
             assert!(enabled());
 
             let note_tab = state.active_document_tab().unwrap();
             assert!(state.create_document_tab(hwnd, None));
             assert!(!enabled(), "{ext}: unrelated blank tab");
+            assert!(!view_enabled(), "{ext}: unrelated blank tab");
             state.cycle_document_tab(hwnd, true);
             assert_eq!(state.active_document_tab(), Some(note_tab));
             assert!(enabled());
 
             policy.protect_directory(&FolderRelativePath::root(), true).unwrap();
             assert!(!enabled(), "{ext}: protected owner");
+            assert!(view_enabled(), "{ext}: protected owner remains readable");
             unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::EditEndnote as usize)), None); }
             assert!(state.preview.borrow().notice().unwrap().contains("보호된 문서"));
             assert!(state.preview.borrow().is_current_version(version));

@@ -18,6 +18,74 @@ impl NestedTopCaptionRemoval {
     }
 }
 
+fn canonical_hwpx_caption_removal_ids(
+    document: &::rhwp::model::document::Document,
+    section: &mut ::rhwp::model::document::Section,
+    path: &[(usize, usize, usize)],
+    anchor: BodyParagraph,
+) -> bool {
+    fn header_matches(paragraph: &Paragraph, id: u32) -> bool {
+        let header = paragraph.raw_header_extra.as_slice();
+        header.len() == 10 && header[..6] == [0; 6] && header[6..] == id.to_le_bytes()
+    }
+
+    fn shift(paragraph: &mut Paragraph, id: u32) -> bool {
+        if !header_matches(paragraph, id) { return false; }
+        paragraph.raw_header_extra[6..10].copy_from_slice(&(id - 1).to_le_bytes());
+        true
+    }
+
+    use ::rhwp::model::document::{HWP3_ORIGIN_HWPX_MARKER_PATH, HWP5_ORIGIN_HWPX_MARKER_PATH};
+    // Package extensions can contain references to these IDs. Keep them outside
+    // this proof. The standard settings caret addresses the body list by ordinal.
+    if document.sections.len() != 1 || anchor != (BodyParagraph { section: 0, paragraph: 0 })
+        || !section.section_def.master_pages.is_empty()
+        || document.hwpx_aux_entries.iter().any(|(path, bytes)| match path.as_str() {
+            "version.xml" | "Preview/PrvText.txt" | "Preview/PrvImage.png"
+            | HWP3_ORIGIN_HWPX_MARKER_PATH | HWP5_ORIGIN_HWPX_MARKER_PATH => false,
+            "settings.xml" => !std::str::from_utf8(bytes).ok().is_some_and(|xml| {
+                let Some((_, tail)) = xml.split_once("<ha:CaretPosition listIDRef=\"0\" paraIDRef=\"0\" pos=\"") else { return false; };
+                let Some(position) = tail.strip_suffix("\"/></ha:HWPApplicationSetting>") else { return false; };
+                !position.is_empty() && position.bytes().all(|byte| byte.is_ascii_digit())
+                    && xml.matches('<').count() == 4
+            }),
+            "Contents/content.hpf" => !std::str::from_utf8(bytes).ok().is_some_and(|xml| {
+                let lower = xml.to_ascii_lowercase();
+                !lower.contains("paraid") && !lower.contains("paragraphid") && !lower.contains("javascript")
+            }),
+            _ => true,
+        })
+    {
+        return false;
+    }
+    let [(2, 0, 1), (0, 0, 0)] = path else { return false; };
+    let [body] = section.paragraphs.as_mut_slice() else { return false; };
+    let [Control::SectionDef(section_def), Control::ColumnDef(_), Control::Table(outer)] =
+        body.controls.as_mut_slice() else { return false; };
+    if !section_def.master_pages.is_empty() || outer.caption.is_some() || (outer.row_count, outer.col_count) != (1, 2) {
+        return false;
+    }
+    let [owner, sibling] = outer.cells.as_mut_slice() else { return false; };
+    if (owner.row, owner.col, sibling.row, sibling.col) != (0, 0, 0, 1) { return false; }
+    let [lead, host] = owner.paragraphs.as_mut_slice() else { return false; };
+    let [sibling] = sibling.paragraphs.as_mut_slice() else { return false; };
+    if !lead.controls.is_empty() || !sibling.controls.is_empty() || !header_matches(lead, 0) { return false; }
+    let [Control::Table(target)] = host.controls.as_mut_slice() else { return false; };
+    if (target.row_count, target.col_count, target.cells.len()) != (2, 2, 4) || target.caption.is_some() {
+        return false;
+    }
+    // Each containing paragraph gets its ID after serializing its child table.
+    for (index, cell) in target.cells.iter_mut().enumerate() {
+        let [paragraph] = cell.paragraphs.as_mut_slice() else { return false; };
+        if (usize::from(cell.row), usize::from(cell.col)) != (index / 2, index % 2)
+            || !paragraph.controls.is_empty() || !shift(paragraph, index as u32 + 2)
+        {
+            return false;
+        }
+    }
+    shift(host, 6) && shift(sibling, 7) && shift(body, 8)
+}
+
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct TableOwnerStep {
     pub control: usize,
@@ -262,6 +330,11 @@ impl EngineDocument {
         {
             return Err(UnsupportedContent);
         }
+        let canonical_hwpx_caption = !hwp && table.caption.as_ref().is_some_and(|caption| {
+            matches!(caption.paragraphs.as_slice(), [paragraph]
+                if paragraph.controls.is_empty()
+                    && paragraph.raw_header_extra.as_slice() == [0, 0, 0, 0, 0, 0, 1, 0, 0, 0])
+        });
         table.caption = None;
         table.common.attr &= !CAPTION_FLAG;
         if hwp {
@@ -270,7 +343,14 @@ impl EngineDocument {
             table.raw_ctrl_data[..4].copy_from_slice(&table.common.attr.to_le_bytes());
             table.raw_ctrl_seal = Some(record_digest(&table.common));
         }
-        let expected = section_model_digest(&expected);
+        let live_digest = section_model_digest(&expected);
+        let reopened_digest = if canonical_hwpx_caption
+            && canonical_hwpx_caption_removal_ids(document, &mut expected, &path, anchor)
+        {
+            section_model_digest(&expected)
+        } else {
+            live_digest
+        };
         let neighbors = other_section_state(document, anchor.section);
         let resources = document_resource_state(document);
         let request = serde_json::json!({"token": approval.token}).to_string();
@@ -278,10 +358,10 @@ impl EngineDocument {
         let result = (|| {
             self.core.remove_plain_nested_table_top_caption(anchor.section, anchor.paragraph, &path, &request)
                 .map_err(|_| EditFailed)?;
-            let verify = |doc: &Self| {
+            let verify = |doc: &Self, digest| {
                 let model = doc.core.document();
                 if doc.core.page_count() != 1
-                    || section_model_digest(&model.sections[anchor.section]) != expected
+                    || model.sections.get(anchor.section).map(section_model_digest) != Some(digest)
                     || other_section_state(model, anchor.section) != neighbors
                     || document_resource_state(model) != resources
                 {
@@ -289,10 +369,10 @@ impl EngineDocument {
                 }
                 Ok(())
             };
-            verify(self)?;
+            verify(self, live_digest)?;
             let reopened = Self::open(&self.encode(approval.format).map_err(|_| EditFailed)?)
                 .map_err(|_| EditFailed)?;
-            verify(&reopened)?;
+            verify(&reopened, reopened_digest)?;
             if self.layout(PageRange(0..1)).map_err(|_| EditFailed)?
                 != reopened.layout(PageRange(0..1)).map_err(|_| EditFailed)?
                 || self.project_table_cells(PageRange(0..1)).map_err(|_| EditFailed)?

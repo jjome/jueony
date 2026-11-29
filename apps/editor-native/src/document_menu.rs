@@ -368,6 +368,7 @@ pub(crate) enum MenuCommand {
     ModelLocalCombinedLayoutAudit = 1897,
     SelectAllBody = 1898,
     PrintFit = 1950,
+    CurrentDocumentHistory = 1920,
     CaptureBodyFormat = 1741,
     ApplyBodyFormat = 1742,
 }
@@ -403,6 +404,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::OpenInNewTab, w!("새 탭에서 열기")),
         (MenuCommand::Save, w!("저장\tCtrl+S")),
         (MenuCommand::SaveAs, w!("새 이름으로 저장\tCtrl+Shift+S")),
+        (MenuCommand::CurrentDocumentHistory, w!("현재 문서의 버전 이력…")),
         (MenuCommand::SavePasswordCopy, w!("암호 사본 저장…")),
         (MenuCommand::ImportDocxCopy, w!("Word 문서를 HWPX 텍스트 사본으로 가져오기…")),
         (MenuCommand::ImportPdfCopy, w!("PDF를 HWPX 텍스트 사본으로 가져오기…")),

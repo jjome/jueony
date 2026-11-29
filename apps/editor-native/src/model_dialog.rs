@@ -319,7 +319,7 @@ pub(crate) fn confirm_style_rename(
 }
 
 pub(crate) fn confirm_agent_simple_row(owner: HWND, before: &str, after: &str, local: bool) -> Result<bool, ModelDialogError> {
-    let title = if local { "세로 병합 표 빈 행 추가 확인" } else { "AI 빈 행 추가 확인" };
+    let title = if local { "표에 빈 행 추가 확인" } else { "AI 빈 행 추가 확인" };
     confirm_text_change(owner, title, before, after, &AGENT_EDIT_CONTROLS)
 }
 

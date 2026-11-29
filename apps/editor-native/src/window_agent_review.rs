@@ -346,7 +346,9 @@ impl WindowState {
         self.confirm_simple_row(hwnd, prepared, false);
     }
 
-    pub(super) fn run_local_vertical_merge_row_insert(&self, hwnd: HWND) {
+    pub(super) fn run_local_reviewed_row_insert(
+        &self, hwnd: HWND, insertion: crate::agent_review::agent_simple_row::RowInsertion,
+    ) {
         use crate::agent_review::agent_simple_row::RowInsertion;
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) { return; }
         self.cancel_text_drag(hwnd);
@@ -356,12 +358,14 @@ impl WindowState {
         let Some((tab, workspace)) = self.active_document_tab().zip(self.repeated_row_workspace().ok()) else {
             return self.set_notice(hwnd, "업무와 문서 탭을 확인하세요.");
         };
-        let prepared = self.preview.borrow().prepare_agent_simple_row(Some(tab), RowInsertion::InsideVerticalMerge);
+        let prepared = self.preview.borrow().prepare_agent_simple_row(Some(tab), insertion);
         match prepared {
             Ok(mut prepared) => {
                 prepared.repeated_workspace = Some(workspace);
                 self.confirm_simple_row(hwnd, prepared, true);
             }
+            Err(_) if insertion == RowInsertion::AfterLastRepeatedTitleRow =>
+                self.set_notice(hwnd, "반복 제목 뒤에 빈 제목 행을 추가할 수 있는 첫 본문 셀을 선택하세요."),
             Err(_) => self.set_notice(hwnd, "행을 추가할 수 있는 세로 병합 경계의 오른쪽 셀을 선택하세요."),
         }
     }

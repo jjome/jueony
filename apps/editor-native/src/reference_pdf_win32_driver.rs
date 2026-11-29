@@ -44,6 +44,10 @@ pub struct Scenario {
     pub excluded: &'static [&'static str],
 }
 
+thread_local! {
+    pub(super) static OPEN_NATIVE_ORIGINAL: Cell<bool> = const { Cell::new(false) };
+}
+
 pub fn drive_reference<T>(
     owner: HWND, scenario: Scenario, decide: impl FnMut() -> bool + 'static, invoke: impl FnOnce() -> T,
 ) -> (T, u8) {
@@ -354,7 +358,11 @@ fn exercise(dialog: HWND, search_already_started: bool) -> bool {
             return false;
         }
         PASSED.set(PASSED.get() + 1);
-        command(dialog, if DRIVE.with_borrow_mut(|driver| (driver.as_mut().unwrap().1)()) { IDOK.0 } else { IDCANCEL.0 }, 0);
+        if OPEN_NATIVE_ORIGINAL.replace(false) {
+            command(dialog, 120, 0);
+        } else {
+            command(dialog, if DRIVE.with_borrow_mut(|driver| (driver.as_mut().unwrap().1)()) { IDOK.0 } else { IDCANCEL.0 }, 0);
+        }
         return true;
     } else {
         return false;

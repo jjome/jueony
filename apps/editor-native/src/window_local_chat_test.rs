@@ -1725,7 +1725,41 @@ fn native_local_reference_wire_rejects_stale_sources_and_keeps_roles_separate() 
         let response = json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":ANSWER}}]});
         for (label, excerpt, _) in &samples {
             let (port, observed, server) = synthetic_model_server(vec![("200 OK", response.to_string().into_bytes())], false, None, true);
-            invoke_reference(port, scenario(label, excerpt), Box::new(|| true));
+            if *excerpt == HWP {
+                let request_tab = state.active_document_tab();
+                pdf_driver::OPEN_NATIVE_ORIGINAL.set(true);
+                let (_, visited) = pdf_driver::with_background_search(|| {
+                    pdf_driver::drive_reference(owner, scenario(label, excerpt), || panic!("citation approved before return"), || {
+                        DRIVER.set(Some((port, 0, true, true, Instant::now() + Duration::from_secs(20))));
+                        let timer = unsafe { SetTimer(Some(owner), 137, 20, Some(drive)) };
+                        assert_ne!(timer, 0);
+                        menu(owner, MenuCommand::ModelOpenAiCompatible);
+                        unsafe { let _ = KillTimer(Some(owner), timer); }
+                        assert_eq!(DRIVER.take().unwrap().1, 2);
+                    })
+                });
+                assert_eq!(visited, 2);
+                assert_ne!(state.active_document_tab(), request_tab);
+                assert!(state.preview.borrow().content_read_only());
+                assert!(state.reference_search_return.borrow().is_some());
+                assert!(!state.model_session.has_request());
+                let (_, visited) = pdf_driver::with_background_search(|| {
+                    pdf_driver::drive_reference(owner, scenario(label, excerpt), || true, || {
+                        DRIVER.set(Some((port, 0, true, true, Instant::now() + Duration::from_secs(20))));
+                        let timer = unsafe { SetTimer(Some(owner), 137, 20, Some(drive)) };
+                        assert_ne!(timer, 0);
+                        menu(owner, MenuCommand::ResumeReferenceSearch);
+                        unsafe { let _ = KillTimer(Some(owner), timer); }
+                        assert_eq!(DRIVER.take().unwrap().1, 4);
+                    })
+                });
+                assert_eq!(visited, 3);
+                assert_eq!(state.active_document_tab(), request_tab);
+                assert!(state.preview.borrow().is_current_version(version));
+                assert!(state.reference_search_return.borrow().is_none());
+            } else {
+                invoke_reference(port, scenario(label, excerpt), Box::new(|| true));
+            }
             let request: Value = serde_json::from_slice(&observed.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
             let reference = request["messages"][0]["content"][1]["text"].as_str().unwrap();
             assert_eq!(request, json!({"model":"synthetic-local","stream":false, "max_tokens":2048,"messages":[{"role":"user","content":[

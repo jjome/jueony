@@ -545,10 +545,15 @@ pub(super) fn preview_text_box(
             if !first.text.is_empty() && !last.text.is_empty()
                 && plain_text_box_paragraph(first) && plain_text_box_paragraph(last)
                 && text_box_paragraph_has_plain_content(middle) && character_shapes(middle).is_some());
+    let restorable_four_paragraphs = plain_rectangle
+        && matches!(text_box.paragraphs.as_slice(), [first, second, third, last]
+            if !first.text.is_empty() && !last.text.is_empty()
+                && [first, second, third, last].into_iter().all(plain_text_box_paragraph));
     let bounds = intersect_rects(page_rect(node.bbox), clip)?;
     Some(PageTextBox {
         owner: BodyObjectAddress { anchor, control }, bounds,
-        restorable_selection, restorable_second_paragraph, restorable_middle_paragraph, story_runs: None,
+        restorable_selection, restorable_second_paragraph, restorable_middle_paragraph,
+        restorable_four_paragraphs, story_runs: None,
     })
 }
 

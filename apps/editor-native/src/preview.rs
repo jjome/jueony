@@ -1417,6 +1417,7 @@ impl Preview {
         if matching.next().is_some() || !match capture.paragraph {
             1 => item.restorable_second_paragraph,
             2 => item.restorable_middle_paragraph,
+            3 => item.restorable_four_paragraphs,
             _ => false,
         } {
             return None;

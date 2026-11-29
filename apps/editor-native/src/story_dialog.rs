@@ -189,7 +189,7 @@ pub(crate) fn view_text_box_paragraph_selection(
     if !TextBoxView::paragraph_range_is_valid(text, (0, 0)) {
         return Err(StoryDialogError::InvalidText);
     }
-    let lines = if text.splitn(3, "\r\n").count() == 3 { 3 } else { 2 };
+    let lines = text.split("\r\n").count() as u8;
     let valid = |range| TextBoxView::paragraph_range_is_valid(text, range);
     let (confirmed, units) = show_native_text(
         owner, "글상자 문단 보기", "읽기 전용 · 확인하면 선택 위치를 기억합니다.",

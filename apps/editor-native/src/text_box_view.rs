@@ -71,23 +71,27 @@ pub struct TextBoxView {
 }
 
 impl TextBoxView {
-    /// Validates a directed selection in the read-only two- or three-paragraph projection.
+    /// Validates a directed selection in the read-only two- to four-paragraph projection.
     pub fn paragraph_range_is_valid(text: &str, range: (usize, usize)) -> bool {
         let (anchor, focus) = range;
         if !text.is_char_boundary(anchor) || !text.is_char_boundary(focus) {
             return false;
         }
-        let Some((first, tail)) = text.split_once("\r\n") else { return false };
-        let first_break = first.len() + 1;
-        if anchor == first_break || focus == first_break {
-            return false;
+        let mut paragraphs = text.split("\r\n");
+        let Some(first) = paragraphs.next() else { return false };
+        let mut last = first;
+        let mut count = 1;
+        let mut end = first.len();
+        for paragraph in paragraphs {
+            // The byte between CR and LF does not belong to either paragraph.
+            if count == 4 || anchor == end + 1 || focus == end + 1 {
+                return false;
+            }
+            count += 1;
+            end += 2 + paragraph.len();
+            last = paragraph;
         }
-        let Some((second, third)) = tail.split_once("\r\n") else {
-            return true;
-        };
-        let second_break = first.len() + 2 + second.len() + 1;
-        !first.is_empty() && !third.is_empty() && !third.contains("\r\n")
-            && anchor != second_break && focus != second_break
+        count == 2 || (count >= 3 && !first.is_empty() && !last.is_empty())
     }
     pub fn capture(
         fingerprint: CellDocumentFingerprint, owner: BodyObjectAddress, text: &str, range: (usize, usize),

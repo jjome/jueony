@@ -81,6 +81,9 @@
 | N021 활성 편집기 F7로 용지 설정 열기 | 일반 F7과 Ctrl+F7 기존 문단 여백·반복 키 대조 |
 | N045 설치 시 전달한 기관 정책을 실행 시 동일 SHA-256으로 확인 | 기존 설치·정책 표적에서 정상 상속·동일 경로 교체·파일 부재·잘못된 지문 |
 | 업무 이력에서 이름 붙인 저장본만 보기 | `history_pane_compares_two_saved_versions_in_both_formats`와 빈 목록 복귀·저장본 확인 |
+| N006 선택한 중첩 셀의 승인된 평문 한 줄 교체 | `native_n006_nested_cell_read_displays_only_after_confirmation`에서 HWP·HWPX 선택·재열기·Undo·원본 대조 |
+| N021 Alt+Page Up/Down으로 이전·다음 쪽 보기 | 일반 본문과 표에서 쪽 이동, 다른 조합과 기존 Ctrl+Page 키 |
+| N011 JSON 스타일 가져오기 전에 스타일과 다음 스타일 검토 | `native_style_export_save_dialog_and_import_roundtrip`의 묶음·연쇄·글자 스타일과 승인 취소 |
 
 실제 공급자 연결(N024–N028)에서 필요한 계정·권한·기관망과 독립 한글 비교는 합성 결과로 완료 처리하지 않는다. 개발 가능한 연결 경로는 해당 환경 검증 전에 구현한다.
 

@@ -2018,7 +2018,7 @@ impl Document {
     pub fn import_portable_paragraph_pair(
         &mut self, styles: &[PortableParagraphStyleDefinition; 2],
     ) -> Result<[u8; 2], EditDocumentError> {
-        self.inner.import_portable_paragraph_styles(&[(&styles[0], 1), (&styles[1], 0)])?
+        self.inner.import_portable_paragraph_styles(&[(&styles[0], 1), (&styles[1], 0)], None)?
             .try_into().map_err(|_| EditDocumentError::EditFailed)
     }
 
@@ -2035,7 +2035,7 @@ impl Document {
             return Err(EditDocumentError::UnsupportedContent);
         }
         let entries: Vec<_> = styles.iter().map(|entry| (&entry.definition, entry.next_package_index)).collect();
-        self.inner.import_portable_paragraph_styles(&entries)
+        self.inner.import_portable_paragraph_styles(&entries, None)
     }
 
     pub fn export_portable_styles(&self, id: u8) -> Result<Vec<u8>, EditDocumentError> {
@@ -2043,9 +2043,23 @@ impl Document {
     }
 
     pub fn import_portable_styles(&mut self, package: &PortableStylePackage) -> Result<Vec<u8>, EditDocumentError> {
+        self.import_portable_styles_with_validation_format(package, None)
+    }
+
+    /// Uses the saved file's format for preflight when the live document was created in memory.
+    pub fn import_portable_styles_with_validation_format(
+        &mut self, package: &PortableStylePackage, saved_format: Option<DocumentFormat>,
+    ) -> Result<Vec<u8>, EditDocumentError> {
         match package {
-            PortableStylePackage::Paragraphs(styles) => self.import_portable_paragraph_styles(styles),
-            PortableStylePackage::Character(style) => self.inner.import_portable_character_style(style).map(|id| vec![id]),
+            PortableStylePackage::Paragraphs(styles) => {
+                if !(1..=64).contains(&styles.len()) {
+                    return Err(EditDocumentError::UnsupportedContent);
+                }
+                let entries: Vec<_> = styles.iter().map(|entry| (&entry.definition, entry.next_package_index)).collect();
+                self.inner.import_portable_paragraph_styles(&entries, saved_format)
+            }
+            PortableStylePackage::Character(style) =>
+                self.inner.import_portable_character_style(style, saved_format).map(|id| vec![id]),
         }
     }
 

@@ -340,7 +340,8 @@ impl Host {
                 _ => DocumentError::EngineFailure,
             })?;
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
-        self.editing.import_portable_styles(doc, version, styles)
+        let saved_format = self.files.get(&version.document).map(FileBinding::format);
+        self.editing.import_portable_styles(doc, version, styles, saved_format)
     }
 
     pub(crate) fn import_paragraph_style(

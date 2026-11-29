@@ -338,7 +338,7 @@ pub(crate) trait DocumentEngine {
     }
 
     fn import_portable_styles(
-        &self, _: &mut Self::Document, _: &rhwp_wrap::PortableStylePackage,
+        &self, _: &mut Self::Document, _: &rhwp_wrap::PortableStylePackage, _: Option<DocumentFormat>,
     ) -> Result<Vec<u8>, DocumentError> {
         Err(DocumentError::Unsupported)
     }

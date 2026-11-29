@@ -1291,12 +1291,13 @@ impl EngineDocument {
 
     pub(crate) fn import_portable_paragraph_styles(
         &mut self, styles: &[(&crate::PortableParagraphStyleDefinition, usize)],
+        saved_format: Option<crate::DocumentFormat>,
     ) -> Result<Vec<u8>, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
         if !(1..=64).contains(&styles.len()) || styles.iter().any(|(_, next)| *next >= styles.len()) {
             return Err(unsupported);
         }
-        let format = self.opened_format.ok_or(unsupported)?;
+        let format = self.opened_format.or(saved_format).ok_or(unsupported)?;
         self.check_style_reference_resources()?;
         let document = self.core.document();
         if document.layout_profile().hwp3_native_layout() {
@@ -1373,9 +1374,10 @@ impl EngineDocument {
 
     pub(crate) fn import_portable_character_style(
         &mut self, requested: &crate::PortableParagraphStyleDefinition,
+        saved_format: Option<crate::DocumentFormat>,
     ) -> Result<u8, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
-        let format = self.opened_format.ok_or(unsupported)?;
+        let format = self.opened_format.or(saved_format).ok_or(unsupported)?;
         self.check_style_reference_resources()?;
         let document = self.core.document();
         let info = &document.doc_info;

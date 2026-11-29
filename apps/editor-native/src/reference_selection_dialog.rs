@@ -57,6 +57,7 @@ const FILES: u16 = 103;
 const FOLDER_PATH: u16 = 104;
 const PARENT: u16 = 105;
 const OPEN_FOLDER: u16 = 106;
+const REFRESH_FOLDER: u16 = 119;
 const QUERY: u16 = 107;
 const SEARCH: u16 = 108;
 const SEARCH_QUESTION: u16 = 115;
@@ -756,7 +757,7 @@ impl Browser<'_> {
             send(window, ROOTS, LB_SETCURSEL, Some(WPARAM(0)), None)?;
             self.show_file(window, id)
         } else {
-            set_buttons(window, [(PARENT, false), (OPEN_FOLDER, false), (CHOOSE, false)])?;
+            set_buttons(window, [(PARENT, false), (OPEN_FOLDER, false), (REFRESH_FOLDER, false), (CHOOSE, false)])?;
             set_text(window, STATUS, "현재 업무에 검색할 연결 자료가 없습니다.")
         }
     }
@@ -791,7 +792,7 @@ impl Browser<'_> {
         }))?;
         let has_parent = !relative.as_path().as_os_str().is_empty();
         self.cursor.replace(Some(FolderCursor { root, relative, entries }));
-        set_buttons(window, [(PARENT, has_parent), (OPEN_FOLDER, false), (CHOOSE, false)])?;
+        set_buttons(window, [(PARENT, has_parent), (OPEN_FOLDER, false), (REFRESH_FOLDER, true), (CHOOSE, false)])?;
         set_text(window, STATUS, &notice)
     }
 
@@ -801,7 +802,7 @@ impl Browser<'_> {
         self.cursor.replace(None);
         self.selected_file.set(Some(id));
         set_text(window, FOLDER_PATH, &display_path(file.path()))?;
-        set_buttons(window, [(PARENT, false), (OPEN_FOLDER, false), (CHOOSE, true)])?;
+        set_buttons(window, [(PARENT, false), (OPEN_FOLDER, false), (REFRESH_FOLDER, false), (CHOOSE, true)])?;
         let mut rows = self.registered_rows.borrow_mut();
         rows.clear();
         if is_excel(file.path()) {
@@ -857,6 +858,18 @@ impl Browser<'_> {
             if enabled && id == CHOOSE {
                 self.selected_registered.replace(selected);
                 return Ok(true);
+            }
+            return Ok(false);
+        }
+        if id == REFRESH_FOLDER && notification == 0 {
+            let folder = self.cursor.borrow().as_ref().map(|cursor| (cursor.root, cursor.relative.clone()));
+            if let Some((root, relative)) = folder {
+                let profile = self.store.directory();
+                let mut current = WorkspaceStore::open(profile)
+                    .map_err(|error| Error::new(E_FAIL, error.to_string()))?;
+                native::check_scope(profile, self.workspace, self.store.state().revision(), &mut current)
+                    .map_err(|message| Error::new(E_FAIL, message))?;
+                self.list(window, root, relative)?;
             }
             return Ok(false);
         }
@@ -1676,6 +1689,7 @@ const BROWSER_CONTROLS: [Control; 14] = [
     (FOLDER_PATH, EDIT, [12, 191, 374, 14], FIELD | ES_READONLY as u32, ""),
     (PARENT, BUTTON, [12, 214, 76, 15], TABS, "상위 폴더"),
     (OPEN_FOLDER, BUTTON, [94, 214, 76, 15], TABS, "폴더 열기"),
+    (REFRESH_FOLDER, BUTTON, [176, 214, 76, 15], TABS, "목록 새로 고침"),
     (STATUS, STATIC, [12, 235, 372, 12], 0, ""),
     (ATTACH, BUTTON, [12, 248, 106, 16], TABS, "임시 참고 파일 선택"),
     (PASTE_FILE, BUTTON, [124, 248, 90, 16], TABS, "파일 붙여넣기"),
@@ -1803,6 +1817,15 @@ mod original_preview_tests {
                 Some(dialog_proc), LPARAM((&state as *const DialogState<'_>) as isize))
         }.unwrap();
         let result = (|| -> windows::core::Result<()> {
+            send(window, FILES, LB_SETSEL, Some(WPARAM(1)), Some(LPARAM(-1)))?;
+            let added = "새 근거.hwp";
+            std::fs::write(linked.join(added), &bytes[0]).unwrap();
+            assert!(!browser.handle(window, REFRESH_FOLDER, 0)?);
+            assert_eq!(send(window, FILES, LB_GETSEL, Some(WPARAM(0)), None)?, 0);
+            assert!(browser.cursor.borrow().as_ref().unwrap().entries.iter()
+                .any(|entry| entry.path.as_path() == Path::new(added)));
+            std::fs::remove_file(linked.join(added)).unwrap();
+            assert!(!browser.handle(window, REFRESH_FOLDER, 0)?);
             let entries = browser.cursor.borrow();
             let entries = &entries.as_ref().unwrap().entries;
             assert_eq!(entries.len(), names.len());

@@ -731,7 +731,9 @@ impl Window {
             unsafe { DispatchMessageW(message) };
             return;
         }
-        if self.state.route_tsf_key(message) || self.state.route_object_properties_key(self.hwnd, message) {
+        if self.state.route_insert_clipboard_shortcut(self.hwnd, message)
+            || self.state.route_tsf_key(message) || self.state.route_object_properties_key(self.hwnd, message)
+        {
             return;
         }
         unsafe {
@@ -4716,6 +4718,30 @@ impl WindowState {
         let Some(command) = command else { return false };
         if message.lParam.0 & PREVIOUS_KEY_STATE == 0 {
             self.run_file_command(hwnd, command);
+        }
+        true
+    }
+
+    fn route_insert_clipboard_shortcut(&self, hwnd: HWND, message: &MSG) -> bool {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{VK_INSERT, VK_MENU};
+
+        if message.message != WM_KEYDOWN || message.wParam.0 as u16 != VK_INSERT.0
+            || message.hwnd != hwnd || unsafe { GetFocus() } != hwnd || pressed(VK_MENU.0)
+            || message.lParam.0 & (1 << 29) != 0
+        {
+            return false;
+        }
+        let command = match (pressed(VK_CONTROL.0), pressed(VK_SHIFT.0)) {
+            (true, false) => ClipboardCommand::Copy,
+            (false, true) => ClipboardCommand::Paste,
+            _ => return false,
+        };
+        if message.lParam.0 & PREVIOUS_KEY_STATE == 0 && !self.tsf_is_composing()
+            && self.document_read_input_ready() && self.rectangle_caret.get().is_none()
+            && self.paint_error.get().is_none() && !self.file_prompt.get()
+        {
+            let menu = if command == ClipboardCommand::Copy { MenuCommand::Copy } else { MenuCommand::Paste };
+            self.menu_command(hwnd, WPARAM(menu as usize), LPARAM(0));
         }
         true
     }

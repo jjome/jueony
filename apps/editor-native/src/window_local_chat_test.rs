@@ -1523,6 +1523,27 @@ fn native_local_model_menu_sends_only_after_review_and_leaves_document_intact() 
             "messages": [{"role": "user", "content": crate::model_job::LOCAL_CONNECTION_CHECK_PROMPT}],
         }));
         assert!(crate::model_job::LOCAL_OFFLINE_REPLY.take().is_none());
+        crate::model_job::LOCAL_OFFLINE_REPLY.set(Some(Box::new(|_| {
+            serde_json::json!({"choices": [{"finish_reason": "stop",
+                "message": {"role": "assistant", "content": REPLY}}]}).to_string().into_bytes()
+        })));
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let directory = profile.with_area(ProfileArea::Workspaces).existing().unwrap().unwrap();
+        state.load_view_profile(profile);
+        invoke_connection_check(owner, PORT, true);
+        wait_for_worker(state);
+        WorkspaceStore::open(&directory).unwrap().apply(WorkspaceCommand::RenameWorkspace {
+            workspace: probe_workspace, name: "응답 뒤 바뀐 업무".into(),
+        }).unwrap();
+        SAVE.set(Some((REPLY, false, Instant::now() + Duration::from_secs(5))));
+        let timer = unsafe { SetTimer(Some(owner), 133, 25, Some(drive_local_response)) };
+        assert_ne!(timer, 0);
+        unsafe {
+            let _ = SendMessageW(owner, WM_TIMER, Some(WPARAM(state.model_session.test_worker().unwrap().id)), None);
+            let _ = KillTimer(Some(owner), timer);
+        }
+        assert!(SAVE.take().is_some_and(|(_, shown, _)| !shown));
+        assert_eq!(state.preview.borrow().notice(), Some("연결을 확인하던 창이나 업무가 바뀌어 응답을 표시하지 않았습니다."));
         crate::model_job::LOCAL_OFFLINE_ONLY.set(false);
         assert!(state.preview.borrow().is_current_version(untouched));
         assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "한");

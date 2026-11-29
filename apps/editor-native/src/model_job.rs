@@ -42,6 +42,7 @@ pub(crate) type BodyDraftGeneration = (jueony_editor_native::workspaces::Workspa
 pub(crate) type BodyDraftContext = (BodyDraftGeneration, Option<crate::document_tabs::DocumentTabId>, jueony_editor_native::DocumentVersion);
 
 pub(crate) enum ModelOutput {
+    LocalConnectionCheck(crate::window::LocalConnectionScope, GenerationOutcome),
     OpenAiBookmark(crate::agent_review::BookmarkTarget, String),
     OpenAiBookmarkRename(crate::agent_review::RenameBookmarkTarget, String),
     OpenAiBookmarkDelete(crate::agent_review::DeleteBookmarkTarget),
@@ -849,7 +850,7 @@ impl ModelJob {
     }
 
     pub(crate) fn spawn_local_connection_check(
-        selection: ModelSelection, prompt: String, consent: NetworkConsent,
+        scope: crate::window::LocalConnectionScope, selection: ModelSelection, prompt: String, consent: NetworkConsent,
     ) -> io::Result<Self> {
         if !matches!(selection.provider(), ProviderId::OpenAiCompatibleLoopback(_)) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, ModelFailure::InvalidModel));
@@ -858,7 +859,7 @@ impl ModelJob {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, ModelFailure::InvalidPrompt));
         }
         Self::spawn_approved_local_text(selection, consent, prompt, None, false,
-            |result| Ok(ModelOutput::Text(result)))
+            move |result| Ok(ModelOutput::LocalConnectionCheck(scope, result)))
     }
 
     pub(crate) fn spawn_local_read_range_proposal(

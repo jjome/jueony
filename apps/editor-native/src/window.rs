@@ -551,6 +551,10 @@ pub(crate) struct LocalCellReadScope {
     policy: crate::preview::agent_layout_audit::LayoutAuditPolicy,
 }
 
+pub(crate) type LocalConnectionScope = (
+    Option<crate::document_tabs::DocumentTabId>, u64, Option<(Option<WorkspaceId>, u64)>,
+);
+
 #[derive(Clone, Copy, PartialEq)]
 struct GroupPaintFrame {
     tab: crate::document_tabs::DocumentTabId,
@@ -2350,15 +2354,16 @@ impl WindowState {
         Ok(Some(ModelReferenceData::from_approved(data)))
     }
 
+    fn local_connection_scope(&self, hwnd: HWND) -> Option<LocalConnectionScope> {
+        let owner = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *const Self;
+        if !std::ptr::eq(self, owner) { return None; }
+        self.formatting_workspace().ok().map(|workspace| {
+            (self.active_document_tab(), self.manual_model_tab_epoch.get(), workspace)
+        })
+    }
+
     fn start_local_connection_check(&self, hwnd: HWND) {
-        let scope = || {
-            let owner = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *const Self;
-            if !std::ptr::eq(self, owner) { return None; }
-            self.formatting_workspace().ok().map(|workspace| {
-                (self.active_document_tab(), self.manual_model_tab_epoch.get(), workspace)
-            })
-        };
-        let Some(initial) = scope() else {
+        let Some(initial) = self.local_connection_scope(hwnd) else {
             return self.set_notice(hwnd, "연결을 확인할 창과 업무 상태를 확인할 수 없습니다.");
         };
         let selection = match crate::model_dialog::choose_local_model(hwnd, None) {
@@ -2366,7 +2371,7 @@ impl WindowState {
             Ok(None) => return,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
-        let unchanged = || !self.tsf_is_composing() && scope().as_ref() == Some(&initial);
+        let unchanged = || !self.tsf_is_composing() && self.local_connection_scope(hwnd).as_ref() == Some(&initial);
         let stale = "연결을 확인하던 창이나 업무가 바뀌어 전송하지 않았습니다.";
         if !unchanged() {
             return self.set_notice(hwnd, stale);
@@ -2384,7 +2389,7 @@ impl WindowState {
             if unsafe { SetTimer(Some(hwnd), id, 125, None) } == 0 {
                 return Err("로컬 모델 연결 상태 확인을 시작할 수 없습니다.");
             }
-            ModelJob::spawn_local_connection_check(selection, prompt, consent).map_err(|error| {
+            ModelJob::spawn_local_connection_check(initial, selection, prompt, consent).map_err(|error| {
                 let _ = unsafe { KillTimer(Some(hwnd), id) };
                 failure = Some(error.to_string());
                 "로컬 모델 연결 확인을 시작할 수 없습니다."
@@ -4053,6 +4058,13 @@ impl WindowState {
             }
             Ok(Ok(ModelOutput::LayoutAudit(target, result))) => self.review_model_layout_audit(hwnd, &target, &result),
             Ok(Ok(ModelOutput::LocalCellRead(scope, result))) => self.review_model_cell_read(hwnd, &scope, &result),
+            Ok(Ok(ModelOutput::LocalConnectionCheck(scope, result))) => {
+                if self.local_connection_scope(hwnd) == Some(scope) {
+                    self.present_model_response(hwnd, &result.selection, &result.text, None);
+                } else {
+                    self.set_notice(hwnd, "연결을 확인하던 창이나 업무가 바뀌어 응답을 표시하지 않았습니다.");
+                }
+            }
             Ok(Ok(ModelOutput::LocalFormSuggestions(suggestions))) => {
                 if let Some(pending) = form_suggestions {
                     self.finish_body_form_suggestions(hwnd, id, pending, suggestions);

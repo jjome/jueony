@@ -493,6 +493,19 @@ impl WindowState {
     }
 
     fn view_group_text_box(&self, hwnd: HWND) {
+        let nested = self.selected_nested_group_text_box_view(hwnd, &self.preview.borrow());
+        if let Some(text) = nested {
+            self.clear_group_text_highlight();
+            invalidate(hwnd);
+            self.file_prompt.set(true);
+            let result = crate::story_dialog::inspect_nested_group_text_box(hwnd, &text);
+            self.file_prompt.set(false);
+            let _ = unsafe { SetFocus(Some(hwnd)) };
+            if let Err(error) = result {
+                self.set_notice(hwnd, error.to_string());
+            }
+            return;
+        }
         let Some((selected, hit, text)) = self.selected_group_text_box_view(hwnd, &self.preview.borrow()) else {
             return self.set_notice(hwnd, "한 줄의 평문이 보이는 그룹 글상자를 선택하세요.");
         };

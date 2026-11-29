@@ -39,13 +39,26 @@ impl EngineDocument {
     }
 
     pub(crate) fn nested_group_text_hit(&self, page: u32, x: f64, y: f64) -> Option<crate::NestedGroupTextHit> {
-        self.with_group_run(page, x, y, |node, clip, path| self.nested_group_run(node, clip, path))
+        self.with_group_run(page, x, y, |node, clip, path| {
+            self.nested_group_run(node, clip, path, false).map(|(hit, _)| hit)
+        })
+    }
+
+    pub(crate) fn nested_group_text_view(&self, page: u32, x: f64, y: f64)
+        -> Option<(crate::NestedGroupTextHit, String)> {
+        let model = self.core.document();
+        if model.header.encrypted || model.header.distribution || model.provenance.hwp3_lineage {
+            return None;
+        }
+        self.with_group_run(page, x, y, |node, clip, path| {
+            self.nested_group_run(node, clip, path, true).map(|(hit, text)| (hit, text.to_owned()))
+        })
     }
 
     pub(crate) fn group_text_hit(&self, page: u32, x: f64, y: f64) -> Option<crate::GroupTextHit> {
         self.with_group_run(page, x, y, |node, clip, path| {
             self.direct_group_run(node, clip, path, false).map(|(hit, _)| crate::GroupTextHit::Direct(hit))
-                .or_else(|| self.nested_group_run(node, clip, path).map(crate::GroupTextHit::Nested))
+                .or_else(|| self.nested_group_run(node, clip, path, false).map(|(hit, _)| crate::GroupTextHit::Nested(hit)))
         })
     }
 
@@ -106,8 +119,8 @@ impl EngineDocument {
     }
 
     fn nested_group_run(
-        &self, node: &RenderNode, clip: Rect, path: &[&RenderNode],
-    ) -> Option<crate::NestedGroupTextHit> {
+        &self, node: &RenderNode, clip: Rect, path: &[&RenderNode], whole_story: bool,
+    ) -> Option<(crate::NestedGroupTextHit, &str)> {
         let [root, tail @ ..] = path else { return None; };
         if !matches!(&root.node_type, RenderNodeType::Page(_)) {
             return None;
@@ -156,7 +169,19 @@ impl EngineDocument {
         let [ShapeObject::Rectangle(leaf)] = inner.children.as_slice() else { return None; };
         let [paragraph] = leaf.drawing.text_box.as_ref()?.paragraphs.as_slice() else { return None; };
         let (utf16, bounds) = verified_group_run(paragraph, node, clip, rectangle, owner)?;
-        Some(crate::NestedGroupTextHit { group: owner, children: marker.children, utf16, bounds })
+        if whole_story {
+            let complete = paragraph.text.encode_utf16().take(4097).count();
+            if utf16 != (0..complete) || complete > 4096 || !plain_text_box_paragraph(paragraph)
+                || outer.common.locked || inner.common.locked || leaf.common.locked
+                || outer.caption.is_some() || inner.caption.is_some() || leaf.drawing.caption.is_some()
+                || [&outer.shape_attr, &inner.shape_attr, &leaf.drawing.shape_attr].iter().any(|shape| {
+                    shape.rotation_angle != 0 || shape.horz_flip || shape.vert_flip
+                })
+            {
+                return None;
+            }
+        }
+        Some((crate::NestedGroupTextHit { group: owner, children: marker.children, utf16, bounds }, &paragraph.text))
     }
 }
 
@@ -1981,6 +2006,10 @@ mod tests {
             }
             assert!(document.direct_group_text_hit(0, x, y).is_none());
             let selected = document.nested_group_text_hit(0, x, y);
+            let view = document.nested_group_text_view(0, x, y);
+            assert_eq!(view, selected.clone().map(|hit| (hit, TEXT.to_owned())));
+            assert!(document.direct_group_text_view(0, x, y).is_none());
+            assert!(document.nested_group_text_view(u32::MAX, x, y).is_none());
             let render_count = GROUP_SCREEN_RENDER_COUNT.get();
             assert_eq!(document.group_text_hit(0, x, y), selected.clone().map(crate::GroupTextHit::Nested));
             assert_eq!(GROUP_SCREEN_RENDER_COUNT.get(), render_count + 1, "nested or overlapping hit");
@@ -2171,6 +2200,7 @@ mod tests {
                 assert_eq!(page_rect(node.bbox), ink);
                 let hit = document.direct_group_text_hit(0, x, y).expect("public read-only group hit");
                 assert!(document.nested_group_text_hit(0, x, y).is_none());
+                assert!(document.nested_group_text_view(0, x, y).is_none());
                 let render_count = GROUP_SCREEN_RENDER_COUNT.get();
                 assert_eq!(document.group_text_hit(0, x, y), Some(crate::GroupTextHit::Direct(hit.clone())));
                 assert_eq!(GROUP_SCREEN_RENDER_COUNT.get(), render_count + 1, "direct hit");

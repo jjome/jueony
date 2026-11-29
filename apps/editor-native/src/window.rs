@@ -4946,9 +4946,7 @@ impl WindowState {
         preview.group_file_is_current().then_some(GroupTextHighlight { frame, point: (x, y), hit })
     }
 
-    fn selected_group_text_box_view(
-        &self, hwnd: HWND, preview: &Preview,
-    ) -> Option<(GroupTextHighlight, jueony_editor_native::DirectGroupTextHit, String)> {
+    fn current_group_text_box_highlight(&self, hwnd: HWND, preview: &Preview) -> Option<GroupTextHighlight> {
         let selected = self.group_text_highlight.borrow().clone()?;
         if self.current_group_frame(hwnd, preview) != Some(selected.frame)
             || self.group_paint_frame.get() != Some(selected.frame)
@@ -4956,6 +4954,20 @@ impl WindowState {
         {
             return None;
         }
+        Some(selected)
+    }
+
+    fn selected_nested_group_text_box_view(&self, hwnd: HWND, preview: &Preview) -> Option<String> {
+        let selected = self.current_group_text_box_highlight(hwnd, preview)?;
+        let GroupTextHit::Nested(expected) = &selected.hit else { return None; };
+        let (hit, text) = preview.nested_group_text_view(selected.point.0, selected.point.1)?;
+        (hit == *expected && preview.group_file_is_current()).then_some(text)
+    }
+
+    fn selected_group_text_box_view(
+        &self, hwnd: HWND, preview: &Preview,
+    ) -> Option<(GroupTextHighlight, jueony_editor_native::DirectGroupTextHit, String)> {
+        let selected = self.current_group_text_box_highlight(hwnd, preview)?;
         let GroupTextHit::Direct(expected) = &selected.hit else { return None; };
         let (hit, text) = preview.direct_group_text_view(selected.point.0, selected.point.1)?;
         (hit == *expected && preview.group_file_is_current()).then_some((selected, hit, text))
@@ -5936,6 +5948,7 @@ impl WindowState {
         if self.group_text_highlight.borrow().is_some() {
             MenuCommand::ViewTextBoxParagraphs.set_available(menu, preview.as_deref().is_some_and(|preview| {
                 self.selected_group_text_box_view(hwnd, preview).is_some()
+                    || self.selected_nested_group_text_box_view(hwnd, preview).is_some()
             }));
         }
         let fonts = preview.as_deref().map_or([false; 7], Preview::body_font_menu_availability);

@@ -2346,6 +2346,13 @@ impl Host {
     }
 
     #[cfg(windows)]
+    pub(crate) fn nested_group_text_view(
+        &self, version: DocumentVersion, page: u32, x: f64, y: f64,
+    ) -> Option<(crate::NestedGroupTextHit, String)> {
+        RhwpWrap::nested_group_text_view(self.current_document(version).ok()?.document(), page, x, y)
+    }
+
+    #[cfg(windows)]
     pub(crate) fn direct_group_text_view(
         &self, version: DocumentVersion, page: u32, x: f64, y: f64,
     ) -> Option<(crate::DirectGroupTextHit, String)> {

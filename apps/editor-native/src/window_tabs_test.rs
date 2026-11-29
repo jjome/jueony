@@ -6183,6 +6183,26 @@ fn n014_nested_group_click_highlights_only_verified_path_in_both_formats() {
                     assert!(focus.visible_selected_text_box().is_none());
                     assert!(focus.selected_text_box_for_edit().is_err());
                     drop(focus);
+                    assert_eq!(state.selected_nested_group_text_box_view(hwnd, &state.preview.borrow()).as_deref(),
+                        Some("그룹🙂 표시"));
+                    assert!(state.selected_group_text_box_view(hwnd, &state.preview.borrow()).is_none());
+                    assert!(edit_menu_enabled(hwnd, MenuCommand::ViewTextBoxParagraphs));
+                    let observed = crate::window::window_footnote_test::exercise_story_modal_selection(
+                        &window, MenuCommand::ViewTextBoxParagraphs, Some((4, 1)), true,
+                    );
+                    assert_eq!(observed, (4, 1));
+                    assert!(state.group_text_highlight.borrow().is_none());
+                    assert!(!state.story_writes_suspended.get());
+                    window.draw_initial_frame().unwrap();
+                    picture_boundary_click(&window, ink, false);
+                    let _ = unsafe { UpdateWindow(hwnd) };
+                    assert!(state.group_text_highlight.borrow().is_some());
+                    assert_eq!(crate::window::window_footnote_test::exercise_story_modal_selection(
+                        &window, MenuCommand::ViewTextBoxParagraphs, None, false,
+                    ), (0, 0));
+                    window.draw_initial_frame().unwrap();
+                    picture_boundary_click(&window, ink, false);
+                    assert!(state.group_text_highlight.borrow().is_some());
                     let original = state.preview.borrow().verified_view_source().unwrap();
                     let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
                     let saves = N014_UNCHANGED_SAVE_COUNT.get();

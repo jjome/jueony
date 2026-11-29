@@ -256,6 +256,16 @@ impl RhwpWrap {
         document.direct_group_text_view(page, x, y).map(|(hit, text)| (Self::app_direct_group_text_hit(hit), text))
     }
 
+    pub(crate) fn nested_group_text_view(
+        document: &Document, page: u32, x: f64, y: f64,
+    ) -> Option<(crate::NestedGroupTextHit, String)> {
+        let (hit, text) = document.nested_group_text_view(page, x, y)?;
+        Some((crate::NestedGroupTextHit {
+            group: crate::BodyObjectAddress { anchor: app_paragraph(hit.group.anchor), control: hit.group.control },
+            children: hit.children, utf16: hit.utf16, bounds: page_rect(hit.bounds),
+        }, text))
+    }
+
     fn app_direct_group_text_hit(hit: rhwp_wrap::DirectGroupTextHit) -> crate::DirectGroupTextHit {
         crate::DirectGroupTextHit {
             group: crate::BodyObjectAddress { anchor: app_paragraph(hit.group.anchor), control: hit.group.control },

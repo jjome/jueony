@@ -2845,7 +2845,7 @@ mod tests {
             let (mut seed, cell_style, body_style) = g038_flat_cell_fixture(columns);
             let input = seed.encode(format).unwrap();
             let mut reopened = crate::open_document(&input).unwrap();
-            let (address, _) = reopened.inner.style_order_flat_table().unwrap();
+            let address = reopened.inner.style_order_flat_table().unwrap().table;
             let body = BodyParagraph { paragraph: 1, ..BODY };
             assert_eq!(reopened.paragraph_text(body), Ok("독립 본문"));
             assert_eq!(reopened.body_paragraph_style(body), Ok(body_style));
@@ -2920,7 +2920,7 @@ mod tests {
         let body = BodyParagraph { paragraph: 1, ..BODY };
         assert_eq!(doc.paragraph_text(body), Ok("독립 본문"));
         assert_eq!(doc.body_paragraph_style(body), Ok(body_style));
-        let (table, styles) = doc.inner.style_order_flat_table().unwrap();
+        let FlatTableStyleOrder { table, cells: styles, .. } = doc.inner.style_order_flat_table().unwrap();
         let target = crate::CellParagraph { table, row: 0, column: columns - 1, paragraph: 0 };
         assert_eq!(styles, if columns == 1 { vec![cell_style] } else { vec![body_style, cell_style] });
         let initial = super::super::resolve_cell_paragraph(&doc.inner.core, target).unwrap();
@@ -2933,7 +2933,7 @@ mod tests {
         let redo = doc.checkpoint().unwrap();
         let reopened = open_document(&after).unwrap();
         let moved = if columns == 1 { vec![body_style] } else { vec![cell_style, body_style] };
-        assert_eq!(reopened.inner.style_order_flat_table(), Ok((table, moved)));
+        assert_eq!(reopened.inner.style_order_flat_table().map(|order| (order.table, order.cells)), Ok((table, moved)));
         let cell = super::super::resolve_cell_paragraph(&reopened.inner.core, target).unwrap();
         assert_eq!(cell.paragraph.text, "셀🙂직접 서식");
         assert_eq!(cell.paragraph.char_shapes[0].char_shape_id, direct);
@@ -2951,7 +2951,7 @@ mod tests {
         doc.restore_checkpoint(&redo).unwrap();
         assert_eq!(doc.encode(format).unwrap(), after);
         assert_eq!(doc.move_paragraph_style(body_style, cell_style), Ok(true));
-        assert_eq!(doc.inner.style_order_flat_table(), Ok((table, styles)));
+        assert_eq!(doc.inner.style_order_flat_table().map(|order| (order.table, order.cells)), Ok((table, styles)));
 
         let section = &mut doc.inner.core.document_mut().sections[0];
         let Control::Table(table) = &mut section.paragraphs[target.table.anchor.paragraph]

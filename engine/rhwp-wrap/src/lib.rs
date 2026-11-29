@@ -180,6 +180,11 @@ impl Document {
     }
 
     /// Resolves a verified two-level group hit in this document's current Screen render.
+    /// Reads one fully visible plain paragraph from the verified nested child.
+    pub fn nested_group_text_view(&self, page: u32, x: f64, y: f64) -> Option<(NestedGroupTextHit, String)> {
+        self.inner.nested_group_text_view(page, x, y)
+    }
+
     pub fn nested_group_text_hit(&self, page: u32, x: f64, y: f64) -> Option<NestedGroupTextHit> {
         self.inner.nested_group_text_hit(page, x, y)
     }

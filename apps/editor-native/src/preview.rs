@@ -472,6 +472,17 @@ impl Preview {
         self.editor.verified_streaming_view_source(self.version).is_ok()
     }
 
+    pub(crate) fn nested_group_text_view(&self, x: f64, y: f64) -> Option<(jueony_editor_native::NestedGroupTextHit, String)> {
+        let page = self.page()?;
+        if page.text_boxes.iter().any(|item| {
+            let b = item.bounds;
+            x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height
+        }) {
+            return None;
+        }
+        self.editor.nested_group_text_view(self.version, page.index, x, y)
+    }
+
     pub(crate) fn direct_group_text_view(&self, x: f64, y: f64) -> Option<(jueony_editor_native::DirectGroupTextHit, String)> {
         let page = self.page()?;
         if page.text_boxes.iter().any(|item| {

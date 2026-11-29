@@ -88,9 +88,9 @@ pub struct StyleBasics {
 }
 
 impl GalleryEntryPreview {
-    pub(crate) fn supports_paragraph_import(&self) -> bool {
+    pub(crate) fn supports_style_import(&self) -> bool {
         match self.styles.as_slice() {
-            [style] => style.style_type == 0 && style.next_package_index == 0,
+            [style] => style.style_type <= 1 && style.next_package_index == 0,
             [first, second] => first.style_type == 0 && second.style_type == 0
                 && first.next_package_index == 1 && second.next_package_index == 0,
             _ => false,
@@ -349,25 +349,19 @@ impl WorkspaceStore {
         use_source(self, &bytes, parsed)
     }
 
-    pub(crate) fn with_reviewed_gallery_paragraph<R>(
+    pub(crate) fn with_reviewed_gallery_styles<R>(
         &mut self, review: &StyleGalleryPreview, source: &Path,
         import: impl FnOnce(&rhwp_wrap::PortableStylePackage) -> R,
     ) -> Result<R> {
         self.with_reviewed_gallery_source(review, source, |_, bytes, parsed| {
             let [entry] = parsed.entries.as_slice() else { return Err(UnsupportedDefinition) };
-            if !entry.supports_paragraph_import() {
+            if !entry.supports_style_import() {
                 return Err(UnsupportedDefinition);
             }
             let profile: Profile = serde_json::from_slice(bytes).map_err(|_| InvalidDefinition)?;
             let entry = profile.gallery.into_iter().next().ok_or(InvalidDefinition)?;
             styles(&entry.package, true)?;
-            let package = rhwp_wrap::PortableStylePackage::Paragraphs(
-                entry.package.styles.into_iter().map(|style| rhwp_wrap::PortableParagraphStyleEntry {
-                    next_package_index: style.next,
-                    definition: portable_paragraph_definition(style),
-                }).collect(),
-            );
-            Ok(import(&package))
+            Ok(import(&portable_package(entry.package)?))
         })
     }
 
@@ -516,15 +510,28 @@ pub(crate) fn hold_portable_styles(
     let (hold, bytes) = read_legacy_source(source).map_err(Source)?;
     let package = parse_portable_styles(&bytes, scope)?;
     styles(&package, true)?;
+    Ok((hold, portable_package(package)?))
+}
+
+fn portable_package(package: Package) -> Result<rhwp_wrap::PortableStylePackage> {
     if matches!(package.styles.as_slice(), [style] if style.style_type == 1) {
+        if !portable_character_entry(&package.styles) {
+            return Err(UnsupportedDefinition);
+        }
         let style = package.styles.into_iter().next().ok_or(InvalidDefinition)?;
-        return Ok((hold, rhwp_wrap::PortableStylePackage::Character(portable_paragraph_definition(style))));
+        return Ok(rhwp_wrap::PortableStylePackage::Character(portable_paragraph_definition(style)));
     }
-    let entries = package.styles.into_iter().map(|style| rhwp_wrap::PortableParagraphStyleEntry {
-        next_package_index: style.next,
-        definition: portable_paragraph_definition(style),
-    }).collect();
-    Ok((hold, rhwp_wrap::PortableStylePackage::Paragraphs(entries)))
+    Ok(rhwp_wrap::PortableStylePackage::Paragraphs(
+        package.styles.into_iter().map(|style| rhwp_wrap::PortableParagraphStyleEntry {
+            next_package_index: style.next,
+            definition: portable_paragraph_definition(style),
+        }).collect(),
+    ))
+}
+
+fn portable_character_entry(styles: &[Style]) -> bool {
+    matches!(styles, [style] if style.style_type == 1 && style.next == 0
+        && !["tabs", "decoration", "outline"].iter().any(|key| style.para.contains_key(*key)))
 }
 
 fn portable_paragraph_definition(mut style: Style) -> rhwp_wrap::PortableParagraphStyleDefinition {
@@ -569,9 +576,7 @@ fn parse_portable_styles(bytes: &[u8], scope: PortableStyleScope) -> Result<Pack
     let package: Package = serde_json::from_slice(bytes).map_err(|error| {
         if error.is_syntax() || error.is_eof() { CorruptJson } else { InvalidDefinition }
     })?;
-    if scope == PortableStyleScope::AllSupported && matches!(package.styles.as_slice(), [style]
-        if style.style_type == 1 && style.next == 0 && !["tabs", "decoration", "outline"].iter().any(|key| style.para.contains_key(*key)))
-    {
+    if scope == PortableStyleScope::AllSupported && portable_character_entry(&package.styles) {
         return Ok(package);
     }
     if package.styles.iter().any(|style| style.style_type != 0) {

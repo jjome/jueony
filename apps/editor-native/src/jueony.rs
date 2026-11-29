@@ -449,7 +449,18 @@ impl Jueony {
         &mut self, version: DocumentVersion, store: &mut crate::workspaces::WorkspaceStore,
         review: &crate::workspaces::StyleGalleryPreview, source: &std::path::Path,
     ) -> Result<(DocumentVersion, Vec<u8>), DocumentError> {
-        self.host.import_reviewed_gallery_paragraph(version, store, review, source)
+        if review.entries.iter().flat_map(|entry| &entry.styles).any(|style| style.style_type != 0) {
+            return Err(DocumentError::Unsupported);
+        }
+        self.import_reviewed_gallery_styles(version, store, review, source)
+    }
+
+    #[cfg(windows)]
+    pub fn import_reviewed_gallery_styles(
+        &mut self, version: DocumentVersion, store: &mut crate::workspaces::WorkspaceStore,
+        review: &crate::workspaces::StyleGalleryPreview, source: &std::path::Path,
+    ) -> Result<(DocumentVersion, Vec<u8>), DocumentError> {
+        self.host.import_reviewed_gallery_styles(version, store, review, source)
     }
 
     pub fn import_paragraph_style(

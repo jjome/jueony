@@ -651,7 +651,7 @@ impl Window {
         if self.state.route_find_dialog(message) {
             return;
         }
-        if self.state.route_canvas_save_as(self.hwnd, message) {
+        if self.state.route_canvas_save_shortcut(self.hwnd, message) {
             return;
         }
         if message.hwnd == self.hwnd
@@ -1104,13 +1104,18 @@ unsafe extern "system" fn window_proc(
 }
 
 impl WindowState {
-    fn route_canvas_save_as(&self, hwnd: HWND, message: &MSG) -> bool {
+    fn route_canvas_save_shortcut(&self, hwnd: HWND, message: &MSG) -> bool {
         use windows::Win32::UI::{
             Input::KeyboardAndMouse::VK_MENU,
             WindowsAndMessaging::WM_SYSKEYDOWN,
         };
+        let command = match message.wParam.0 as u16 {
+            key if key == VK_S.0 => FileCommand::Save,
+            key if key == VK_V.0 => FileCommand::SaveNew,
+            _ => return false,
+        };
         if message.hwnd != hwnd || message.message != WM_SYSKEYDOWN
-            || message.wParam.0 as u16 != VK_V.0 || unsafe { GetFocus() } != hwnd
+            || unsafe { GetFocus() } != hwnd
             || !(pressed(VK_MENU.0) || message.lParam.0 & (1 << 29) != 0)
             || pressed(VK_CONTROL.0) || pressed(VK_SHIFT.0)
         {
@@ -1118,12 +1123,12 @@ impl WindowState {
         }
         if message.lParam.0 & PREVIOUS_KEY_STATE != 0 || self.file_prompt.get() || self.tsf_is_composing()
             || self.rectangle_caret.get().is_some() || self.paint_error.get().is_some()
-            || !self.preview.try_borrow().is_ok_and(|preview| preview.has_save_as_canvas_focus())
+            || !self.preview.try_borrow().is_ok_and(|preview| preview.has_save_canvas_focus())
             || !self.active_document_allows_cell_edit()
         {
             return true;
         }
-        self.run_file_command(hwnd, FileCommand::SaveNew);
+        self.run_file_command(hwnd, command);
         true
     }
 

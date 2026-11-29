@@ -232,9 +232,9 @@ fn save_as_rebinds_output_and_recovery_format_in_all_native_combinations() {
 #[cfg(feature = "native-isolated-desktop-tests")]
 fn exercise_output_format_binding(source_format: DocumentFormat, target_format: DocumentFormat) {
     use crate::file_dialog::modal_test::{AFTER_DOCUMENT_SAVE_SELECTION, DOCUMENT_SAVE_FORMAT_REQUEST, FORM_SAVE_REQUEST};
-    use jueony_editor_native::TextPosition;
+    use jueony_editor_native::{CellParagraph, TextPosition};
     use windows::Win32::UI::{
-        Input::KeyboardAndMouse::{GetFocus, SetActiveWindow, SetFocus, VK_V},
+        Input::KeyboardAndMouse::{GetFocus, SetActiveWindow, SetFocus, VK_S, VK_V},
         WindowsAndMessaging::{CreateWindowExW, DestroyWindow, GWLP_USERDATA, GetWindowLongPtrW, WINDOW_EX_STYLE, WM_SYSKEYDOWN, WS_CHILD, WS_VISIBLE},
     };
     use windows::core::w;
@@ -254,13 +254,14 @@ fn exercise_output_format_binding(source_format: DocumentFormat, target_format: 
         let _ = SetFocus(Some(hwnd));
         assert_eq!(GetFocus(), hwnd);
     };
-    let alt_save_as = |recipient, repeat| {
+    let alt_key = |recipient, key: u16, repeat| {
         window.dispatch_message(&MSG {
-            hwnd: recipient, message: WM_SYSKEYDOWN, wParam: WPARAM(VK_V.0.into()),
+            hwnd: recipient, message: WM_SYSKEYDOWN, wParam: WPARAM(usize::from(key)),
             lParam: LPARAM(1 | (1 << 29) | if repeat { super::PREVIOUS_KEY_STATE } else { 0 }),
             ..MSG::default()
         });
     };
+    let alt_save_as = |recipient, repeat| alt_key(recipient, VK_V.0, repeat);
     focus_canvas();
 
     let title = || {
@@ -315,16 +316,20 @@ fn exercise_output_format_binding(source_format: DocumentFormat, target_format: 
         unsafe { let _ = SetFocus(Some(field)); }
         assert_eq!(unsafe { GetFocus() }, field);
         alt_save_as(field, false);
+        alt_key(field, VK_S.0, false);
         assert_eq!(unsafe { GetFocus() }, field);
         assert!(save_picker_pending(), "a focused child must keep its own key");
+        assert_eq!(fs::read(&source).unwrap(), original);
         unsafe { DestroyWindow(field).unwrap(); }
         focus_canvas();
         #[cfg(feature = "model-loopback-tests")]
         {
             assert!(state.tsf.borrow().as_ref().unwrap().set_test_composition(true));
             alt_save_as(hwnd, false);
+            alt_key(hwnd, VK_S.0, false);
             assert!(state.tsf_is_composing());
             assert!(save_picker_pending(), "an active composition must not open Save As");
+            assert_eq!(fs::read(&source).unwrap(), original, "Alt+S must preserve an active composition and its source");
             let _ = state.tsf.borrow().as_ref().unwrap().set_test_composition(false);
             assert!(!state.tsf_is_composing(), "the synthetic composition must end before retrying Alt+V");
         }
@@ -363,18 +368,28 @@ fn exercise_output_format_binding(source_format: DocumentFormat, target_format: 
     assert_ne!(first_edit.1, second_edit.1);
     let draft = state.preview.borrow().recovery_snapshot(second_edit.0).unwrap();
     assert_eq!(draft.format(), target_format);
-    assert!(state.save_file(hwnd, false));
+    focus_canvas();
+    let unexpected = scratch.path().join(format!("불필요한 저장 창.{}", extension(target_format)));
+    FORM_SAVE_REQUEST.set(Some((unexpected.clone(), true)));
+    alt_key(hwnd, VK_S.0, true);
+    bound(&target, target_format, true);
+    assert_eq!(read(&target, target_format), first_edit.1, "an Alt+S repeat must not write");
+    alt_key(hwnd, VK_S.0, false);
+    assert!(FORM_SAVE_REQUEST.take().is_some(), "a bound Alt+S must not ask for another path");
+    assert!(!unexpected.exists());
     bound(&target, target_format, false);
     assert_eq!(read(&target, target_format), second_edit.1);
     assert_eq!(fs::read(&source).unwrap(), original);
 
     state.preview.borrow_mut().restore_untitled(&draft).unwrap();
+    state.sync_active_tsf(&mut state.preview.borrow_mut());
     state.refresh_file_view(hwnd);
     assert_eq!(title(), "Jueony");
     assert!(state.preview.borrow().file_path().is_none());
     assert_eq!(state.preview.borrow().preferred_format(), target_format);
+    focus_canvas();
     choose(target_format, &recovered, false);
-    assert!(state.save_file(hwnd, false));
+    alt_key(hwnd, VK_S.0, false);
     bound(&recovered, target_format, false);
     assert_eq!(read(&recovered, target_format), second_edit.1);
     assert_eq!(read(&target, target_format), second_edit.1);
@@ -396,8 +411,20 @@ fn exercise_output_format_binding(source_format: DocumentFormat, target_format: 
         choose(source_format, &table_copy, false);
         alt_save_as(hwnd, false);
         bound(&table_copy, target_format, false);
-        let reopened = editor.open_file(table_copy).unwrap();
-        assert_eq!(editor.tables(reopened, BODY).unwrap().len(), 1);
+        let reopened = editor.open_file(table_copy.clone()).unwrap();
+        let tables = editor.tables(reopened, BODY).unwrap();
+        assert_eq!(tables.len(), 1);
+        let table = tables[0];
+        focus_canvas();
+        window.draw_initial_frame().unwrap();
+        super::window_tabs_test::click_table_cell(&window, 0, 0, false);
+        assert!(state.preview.borrow().cell_has_focus());
+        enter('셀');
+        bound(&table_copy, target_format, true);
+        alt_key(hwnd, VK_S.0, false);
+        bound(&table_copy, target_format, false);
+        let saved = editor.open_file(table_copy).unwrap();
+        assert_eq!(editor.cell_paragraph(saved, CellParagraph { table, row: 0, column: 0, paragraph: 0 }), Ok("셀"));
         assert_eq!(fs::read(&table_path).unwrap(), table_bytes);
 
         if source_format == DocumentFormat::Hwp {
@@ -416,7 +443,7 @@ fn exercise_output_format_binding(source_format: DocumentFormat, target_format: 
             assert_eq!(fs::read(&source).unwrap(), original);
         }
     }
-    eprintln!("{source_format:?} -> {target_format:?}: Alt+V cancel, held repeat, file dialog, resave and recovered output passed");
+    eprintln!("{source_format:?} -> {target_format:?}: Alt+V cancel and format choice, held repeats and Alt+S bound/first save passed");
 }
 
 #[test]

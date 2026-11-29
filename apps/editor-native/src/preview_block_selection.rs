@@ -187,7 +187,7 @@ impl Preview {
             && self.selection.anchor().is_none_or(|anchor| anchor.paragraph == self.caret.paragraph)
     }
 
-    pub(crate) fn has_save_as_canvas_focus(&self) -> bool {
+    pub(crate) fn has_save_canvas_focus(&self) -> bool {
         (self.body_edge_has_focus() || self.cell_focus.is_some()) && self.text_snapshot().is_ok()
     }
 

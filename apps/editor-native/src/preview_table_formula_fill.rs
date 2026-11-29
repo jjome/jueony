@@ -48,10 +48,16 @@ impl Preview {
     pub(crate) fn apply_formula_fill(
         &mut self, target: FormulaFillTarget, template: &str, approved: &str,
     ) -> Result<(), DocumentError> {
+        self.apply_formatted_formula_fill(target, template, CalculationFormat::default(), approved)
+    }
+
+    pub(crate) fn apply_formatted_formula_fill(
+        &mut self, target: FormulaFillTarget, template: &str, format: CalculationFormat, approved: &str,
+    ) -> Result<(), DocumentError> {
         if self.preview_formula_fill(target, template)? != approved {
             return Err(DocumentError::StaleVersion);
         }
-        let version = self.editor.fill_table_formulas(target.0.version, target.request(template))?;
+        let version = self.editor.fill_table_formulas(target.0.version, target.formatted_request(template, format))?;
         let caret = TextPosition { paragraph: target.0.first.table.anchor, byte: 0 };
         self.apply_edit(Ok(EditReceipt { version, caret }));
         Ok(())

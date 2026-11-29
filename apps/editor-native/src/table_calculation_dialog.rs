@@ -63,7 +63,7 @@ pub(super) fn approve_formula_fill(
         FormulaFillOutput::PlainValue => ("계산값 채우기", "적용할 계산값"),
     };
     approve_formula(owner, title, "첫 셀의 수식 입력   예: =A1+$A$1", result_label,
-        output == FormulaFillOutput::PlainValue, evaluate, None, None, None)
+        true, evaluate, None, None, None)
 }
 
 fn approve_formula(

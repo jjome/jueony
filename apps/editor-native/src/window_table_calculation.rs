@@ -105,7 +105,8 @@ impl WindowState {
                 return preview.show_notice(CALCULATION_STALE);
             }
             let result = match output {
-                FormulaFillOutput::StoredFormula => preview.apply_formula_fill(target, &approval.formula, &approval.value)
+                FormulaFillOutput::StoredFormula => preview.apply_formatted_formula_fill(
+                    target, &approval.formula, approval.format, &approval.value)
                     .map(|()| "수식 채우기를 적용했습니다."),
                 FormulaFillOutput::PlainValue => {
                     let Some(values) = approved_values.as_deref() else { return preview.show_notice(CALCULATION_STALE); };

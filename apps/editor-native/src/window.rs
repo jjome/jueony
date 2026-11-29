@@ -1406,7 +1406,7 @@ impl WindowState {
             MenuCommand::FillTableIntegers => self.run_table_fill(hwnd, TableFillKind::Integers),
             MenuCommand::FillTableDatesDaily => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Days(1))),
             MenuCommand::FillTableDatesWeekly => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Days(7))),
-            MenuCommand::FillTableDatesDayInterval => self.run_table_fill_with_day_interval(hwnd, None),
+            MenuCommand::FillTableDatesDayInterval => self.run_table_fill_with_interval(hwnd, None),
             MenuCommand::FillTableDatesMonthly => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Months(1))),
             MenuCommand::FillTableDatesYearly => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Years(1))),
             MenuCommand::SplitTableCell => self.run_table_span_command(hwnd, |preview| preview.edit_table_span(true)),
@@ -6580,15 +6580,15 @@ impl WindowState {
     }
 
     fn run_table_fill(&self, hwnd: HWND, kind: TableFillKind) {
-        self.run_table_fill_with_day_interval(hwnd, Some(kind));
+        self.run_table_fill_with_interval(hwnd, Some(kind));
     }
 
-    fn run_table_fill_with_day_interval(&self, hwnd: HWND, fixed_kind: Option<TableFillKind>) {
+    fn run_table_fill_with_interval(&self, hwnd: HWND, fixed_kind: Option<TableFillKind>) {
         let date_kind = TableFillKind::Dates(TableDateStep::Days(1));
         let kind = fixed_kind.unwrap_or(date_kind);
         let (title, selection_help) = match kind {
             TableFillKind::Integers => (w!("정수 채우기"), "정수 두 개로 시작하는 셀 범위를 선택하세요. 직사각형에서는 각 행의 왼쪽 두 셀을 사용합니다."),
-            TableFillKind::Dates(_) => (w!("날짜 채우기"), "날짜 형식은 YYYY-MM-DD, YYYY.MM.DD, YYYY년 MM월 DD일 또는 2024년 02월 29일 (목)입니다. 2×2 범위에서는 왼쪽 두 셀의 날짜로 각 행의 오른쪽을 채웁니다."),
+            TableFillKind::Dates(_) => (w!("날짜 채우기"), "행·열은 선택을 시작한 셀에서, 직사각형은 각 행의 왼쪽 셀에서 날짜를 읽습니다. 날짜 형식은 YYYY-MM-DD, YYYY.MM.DD, YYYY년 MM월 DD일 또는 2024년 02월 29일 (목)입니다."),
         };
         if self.tsf_is_composing() || self.file_prompt.get() {
             return self.set_notice(hwnd, "현재 셀 채우기를 실행할 수 없습니다.");
@@ -6620,16 +6620,24 @@ impl WindowState {
             };
             self.file_prompt.set(true);
             let input = crate::story_dialog::edit_single_line(
-                hwnd, "날짜 채우기 일 간격", "일 간격을 정수로 입력하세요. 예: 14 또는 -14", "1",
+                hwnd, "날짜 채우기 간격", "0이 아닌 정수와 단위를 입력하세요. 예: 14일, -2개월, 3년. 숫자만 입력하면 일 단위입니다.", "1일",
             );
             self.file_prompt.set(false);
             let text = match input {
                 Ok(Some(text)) => text,
                 Ok(None) => return self.set_notice(hwnd, "셀 채우기를 취소했습니다."),
-                Err(_) => return self.set_notice(hwnd, "일 간격 입력 창을 열 수 없습니다."),
+                Err(_) => return self.set_notice(hwnd, "날짜 간격 입력 창을 열 수 없습니다."),
             };
-            let Some(days) = text.trim().parse::<i32>().ok().filter(|days| *days != 0) else {
-                return self.set_notice(hwnd, "일 간격은 0이 아닌 정수여야 합니다.");
+            let text = text.trim();
+            let (number, unit): (&str, fn(i32) -> TableDateStep) = if let Some(number) = text.strip_suffix("개월") {
+                (number, TableDateStep::Months)
+            } else if let Some(number) = text.strip_suffix('년') {
+                (number, TableDateStep::Years)
+            } else {
+                (text.strip_suffix('일').unwrap_or(text), TableDateStep::Days)
+            };
+            let Some(amount) = number.trim().parse::<i32>().ok().filter(|amount| *amount != 0) else {
+                return self.set_notice(hwnd, "0이 아닌 정수와 일·개월·년 중 하나를 입력하세요.");
             };
             if self.tsf_is_composing() || self.active_document_tab() != tab
                 || !self.active_document_allows_cell_edit()
@@ -6640,7 +6648,7 @@ impl WindowState {
             {
                 return self.set_notice(hwnd, "현재 표나 원본 보호 상태가 바뀌었습니다.");
             }
-            TableFillKind::Dates(TableDateStep::Days(days))
+            TableFillKind::Dates(unit(amount))
         };
         let proposal = self.preview.borrow().preview_manual_table_fill(kind);
         let proposal = match proposal {
@@ -6650,7 +6658,13 @@ impl WindowState {
         let count = proposal.values.len();
         let sample = proposal.values.iter().take(8).map(String::as_str).collect::<Vec<_>>().join(", ");
         let suffix = if count > 8 { ", …" } else { "" };
-        let question: Vec<_> = format!("대상 {count}개 셀을 다음 값으로 채울까요?\n\n{sample}{suffix}")
+        let interval = match kind {
+            TableFillKind::Dates(TableDateStep::Days(amount)) => format!("간격 {amount}일 · "),
+            TableFillKind::Dates(TableDateStep::Months(amount)) => format!("간격 {amount}개월 · "),
+            TableFillKind::Dates(TableDateStep::Years(amount)) => format!("간격 {amount}년 · "),
+            TableFillKind::Integers => String::new(),
+        };
+        let question: Vec<_> = format!("{interval}대상 {count}개 셀을 다음 값으로 채울까요?\n\n{sample}{suffix}")
             .encode_utf16().chain([0]).collect();
         let answer = unsafe {
             MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), title,

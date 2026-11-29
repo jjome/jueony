@@ -59,7 +59,8 @@ impl Snapshot {
         };
         let rows = workspace.linked_folders().iter().map(|folder| ReferenceRow {
             id: ReferenceId::Folder(folder.id()), path: folder.directory().into(),
-            name: folder.directory().file_name().map(|name| name.to_string_lossy().into_owned()),
+            name: folder.display_name().map(str::to_owned)
+                .or_else(|| folder.directory().file_name().map(|name| name.to_string_lossy().into_owned())),
         }).chain(workspace.linked_reference_files().iter().map(|file| ReferenceRow {
             id: ReferenceId::File(file.id()), path: file.path().into(), name: Some(file.display_name().into()),
         })).collect();

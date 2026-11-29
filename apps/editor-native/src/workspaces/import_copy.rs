@@ -14,7 +14,7 @@ impl WorkspaceStore {
         let source_parent = source.parent().ok_or_else(invalid)?;
         let name = source.file_name().ok_or_else(invalid)?;
         let leaf = FolderRelativePath::parse(Path::new(name)).map_err(Error::other)?;
-        let source_folder = LinkedFolder { id: FolderId(0), directory: source_parent.to_owned() };
+        let source_folder = LinkedFolder { id: FolderId(0), directory: source_parent.to_owned(), display_name: None };
         let (bytes, _, _source_hold) = source_folder.read_document_held(&leaf, true).map_err(Error::other)?;
         if bytes_format(&bytes) != Some(format) || crate::open().open_document(&bytes).is_err() {
             return Err(invalid());

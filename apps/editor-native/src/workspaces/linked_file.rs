@@ -50,7 +50,7 @@ impl LinkedReferenceFile {
 }
 
 fn root(directory: PathBuf) -> LinkedFolder {
-    LinkedFolder { id: FolderId(0), directory }
+    LinkedFolder { id: FolderId(0), directory, display_name: None }
 }
 
 fn read(path: &Path) -> Result<(Vec<u8>, LinkedFileIdentity, LinkedDocumentHold), LinkedFolderError> {

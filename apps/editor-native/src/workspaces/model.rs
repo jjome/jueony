@@ -347,7 +347,7 @@ impl WorkspaceState {
             return Err(WorkspaceError::LimitReached);
         }
         let id = FolderId(self.reserve_ids(1)?);
-        self.workspace_mut(workspace)?.linked_folders.push(LinkedFolder { id, directory });
+        self.workspace_mut(workspace)?.linked_folders.push(LinkedFolder { id, directory, display_name: None });
         Ok(id)
     }
 
@@ -366,6 +366,19 @@ impl WorkspaceState {
         let root = roots.iter_mut().find(|root| root.id() == folder).ok_or(WorkspaceError::FolderNotInWorkspace)?;
         root.directory = directory;
         Ok(())
+    }
+
+    pub(super) fn rename_folder_display(
+        &mut self, workspace: WorkspaceId, id: FolderId, name: &str,
+    ) -> Result<bool, WorkspaceError> {
+        if self.active_workspace != Some(workspace) { return Err(WorkspaceError::InactiveReferenceWorkspace); }
+        let name = name.trim();
+        let name = if name.is_empty() { None } else { Some(checked_name(name)?.to_owned()) };
+        let root = self.workspace_mut(workspace)?.linked_folders.iter_mut()
+            .find(|root| root.id() == id).ok_or(WorkspaceError::FolderNotInWorkspace)?;
+        if root.display_name == name { return Ok(false); }
+        root.display_name = name;
+        Ok(true)
     }
 
     pub(super) fn attach_reference_file(
@@ -496,6 +509,7 @@ impl WorkspaceState {
                         .filter_map(Workspace::work_root).all(|other| !root.overlaps(other)))
                 && workspace.linked_folders.len() <= MAX_FOLDERS_PER_WORKSPACE
                 && workspace.linked_folders.iter().all(|folder| {
+                    if folder.display_name().is_some_and(|name| checked_name(name).is_err()) { return false; }
                     add_id(folder.id().0) && folder.is_valid() && paths.insert(folder.directory())
                 })
                 && workspace.linked_reference_files.len() <= MAX_LINKED_FILES

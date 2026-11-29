@@ -33,6 +33,8 @@ pub struct FolderId(pub(super) u64);
 pub struct LinkedFolder {
     pub(super) id: FolderId,
     pub(super) directory: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) display_name: Option<String>,
 }
 
 #[repr(C)]
@@ -63,6 +65,8 @@ impl LinkedFolder {
     pub fn id(&self) -> FolderId {
         self.id
     }
+
+    pub fn display_name(&self) -> Option<&str> { self.display_name.as_deref() }
 
     pub fn directory(&self) -> &Path {
         &self.directory

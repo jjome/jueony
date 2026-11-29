@@ -510,6 +510,7 @@ const FOLDER_STATUS: u16 = 323;
 const ATTACH_ROOT: u16 = 324;
 const DETACH_ROOT: u16 = 325;
 const RELINK_ROOT: u16 = 359;
+const RENAME_FOLDER_DISPLAY: u16 = 361;
 const OPEN_CHILD: u16 = 326;
 const PARENT_FOLDER: u16 = 327;
 const ROOT_FOLDER: u16 = 328;
@@ -617,7 +618,7 @@ unsafe extern "system" fn folder_proc(window: HWND, message: u32, word: WPARAM, 
     let notification = ((word.0 >> 16) & 0xffff) as u32;
     let root_selected = id == ROOTS && notification == LBN_SELCHANGE;
     let button = notification == 0
-        && matches!(id, ATTACH_ROOT | DETACH_ROOT | RELINK_ROOT | OPEN_CHILD | PARENT_FOLDER | ROOT_FOLDER | REFRESH_FOLDER);
+        && matches!(id, ATTACH_ROOT | DETACH_ROOT | RELINK_ROOT | RENAME_FOLDER_DISPLAY | OPEN_CHILD | PARENT_FOLDER | ROOT_FOLDER | REFRESH_FOLDER);
     if !root_selected && !button {
         return 0;
     }
@@ -642,12 +643,36 @@ fn run_folder_command(window: HWND, state: &FolderBrowser<'_>, command: u16) -> 
         ATTACH_ROOT => attach_root(window, state),
         DETACH_ROOT => detach_root(window, state),
         RELINK_ROOT => relink_root(window, state),
+        RENAME_FOLDER_DISPLAY => rename_folder_display(window, state),
         ROOTS => {
             let row = selected_row(window, ROOTS)?;
             let root = row.and_then(|index| state.roots.borrow().get(index).copied());
             show_folder(window, state, root, FolderRelativePath::root(), "")
         }
         _ => browse_folder(window, state, command),
+    }
+}
+
+fn rename_folder_display(window: HWND, state: &FolderBrowser<'_>) -> windows::core::Result<()> {
+    let Some(root) = selected_row(window, ROOTS)?.and_then(|row| state.roots.borrow().get(row).copied())
+        else { return Ok(()) };
+    let (revision, name) = {
+        let store = state.store.borrow();
+        let Some(folder) = store.state().linked_folder(state.workspace, root) else { return Ok(()) };
+        (store.state().revision(), folder.display_name().unwrap_or("").to_owned())
+    };
+    let name = match crate::story_dialog::edit_single_line(
+        window, "참고 폴더 표시 이름 변경", "업무 목록 표시 이름 (비우면 원래 경로 표시)", &name,
+    ) {
+        Ok(Some(name)) => name,
+        Ok(None) => return Ok(()),
+        Err(error) => return set_text(window, FOLDER_STATUS, &error.to_string()),
+    };
+    let updated = state.store.borrow_mut().rename_folder_display(state.workspace, revision, root, &name);
+    match updated {
+        Ok(true) => refresh_roots(window, state, Some(root), "표시 이름을 변경했습니다."),
+        Ok(false) => Ok(()),
+        Err(error) => set_text(window, FOLDER_STATUS, &error.to_string()),
     }
 }
 
@@ -720,7 +745,11 @@ fn refresh_roots(
 ) -> windows::core::Result<()> {
     let store = state.store.borrow();
     let roots: Vec<_> = store.state().workspace(state.workspace).into_iter()
-        .flat_map(|workspace| workspace.linked_folders()).map(|folder| (folder.id(), display_path(folder.directory())))
+        .flat_map(|workspace| workspace.linked_folders()).map(|folder| {
+            let path = display_path(folder.directory());
+            let label = folder.display_name().map_or_else(|| path.clone(), |name| format!("{name} · {path}"));
+            (folder.id(), label)
+        })
         .collect();
     drop(store);
     let selected = preferred.filter(|id| roots.iter().any(|(folder, _)| folder == id))
@@ -788,6 +817,7 @@ fn show_folder(
     for (id, enabled) in [
         (DETACH_ROOT, root.is_some()),
         (RELINK_ROOT, root.is_some()),
+        (RENAME_FOLDER_DISPLAY, root.is_some()),
         (OPEN_CHILD, entries.iter().any(|entry| entry.kind == FolderEntryKind::Directory)),
         (PARENT_FOLDER, root.is_some() && !at_root),
         (ROOT_FOLDER, root.is_some() && !at_root),
@@ -897,7 +927,7 @@ const CONTROLS: [ControlSpec; 25] = [
     (CLOSE, BUTTON, [336, 282, 44, 16], BUTTON_STYLE | BS_DEFPUSHBUTTON as u32, "닫기"),
 ];
 
-const FOLDER_CONTROLS: [ControlSpec; 13] = [
+const FOLDER_CONTROLS: [ControlSpec; 14] = [
     (LABEL, STATIC, [12, 14, 178, 11], 0, "업무에 연결한 폴더"),
     (ROOTS, LIST, [12, 28, 178, 128], LIST_STYLE | LBS_NOTIFY as u32, ""),
     (CURRENT_PATH, STATIC, [202, 14, 178, 11], 0, ""),
@@ -910,6 +940,7 @@ const FOLDER_CONTROLS: [ControlSpec; 13] = [
     (FOLDER_STATUS, STATIC, [12, 182, 368, 24], 0, ""),
     (REFRESH_FOLDER, BUTTON, [12, 211, 85, 16], BUTTON_STYLE, "목록 새로 고침"),
     (RELINK_ROOT, BUTTON, [105, 211, 85, 16], BUTTON_STYLE, "다시 연결…"),
+    (RENAME_FOLDER_DISPLAY, BUTTON, [196, 211, 104, 16], BUTTON_STYLE, "표시 이름 변경…"),
     (CLOSE, BUTTON, [306, 211, 74, 16], BUTTON_STYLE | BS_DEFPUSHBUTTON as u32, "닫기"),
 ];
 

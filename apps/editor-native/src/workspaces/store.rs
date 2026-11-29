@@ -545,6 +545,18 @@ impl WorkspaceStore {
         Ok((bytes, identity, hold))
     }
 
+    pub fn rename_folder_display(
+        &mut self, workspace: WorkspaceId, revision: u64, folder: FolderId, name: &str,
+    ) -> Result<bool, WorkspaceStoreError> {
+        self.update(|next| {
+            if next.revision() != revision || next.active_workspace() != Some(workspace) {
+                return Err(WorkspaceStoreError::StaleState);
+            }
+            let changed = next.rename_folder_display(workspace, folder, name).map_err(WorkspaceStoreError::Command)?;
+            Ok((changed, changed))
+        })
+    }
+
     pub fn detach_folder(&mut self, workspace: WorkspaceId, folder: FolderId) -> Result<(), WorkspaceStoreError> {
         self.update(|next| {
             next.detach_folder(workspace, folder).map_err(WorkspaceStoreError::Command)?;

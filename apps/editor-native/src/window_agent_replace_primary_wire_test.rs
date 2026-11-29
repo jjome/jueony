@@ -574,7 +574,8 @@ fn assert_local_cell_summary(
     let policy = directory.join("local-cell-policy.json");
     std::fs::write(&policy, br#"{"version":1,"rules":[]}"#).unwrap();
     LOCAL_OFFLINE_ONLY.set(true);
-    for case in ["decline", "policy", "cancel-after-reply", "reverse-after-send", "external-identical-source", "approved"] {
+    for case in ["decline", "policy", "cancel-after-reply", "reverse-after-send", "external-identical-source", "approved", "clear-approved"] {
+        let approved = matches!(case, "approved" | "clear-approved");
         let path = directory.join(format!("local-cell-{case}.{ext}"));
         std::fs::write(&path, original).unwrap();
         assert!(state.create_document_tab(owner, Some(path.clone())));
@@ -639,14 +640,20 @@ fn assert_local_cell_summary(
                 std::fs::rename(moved, &path).unwrap();
             }
         }
-        assert_eq!(RESULT_DIALOGS.get(), if case == "approved" { (1, 1) } else { (0, 0) }, "{ext}/{case}");
-        assert_eq!(RESPONSE.take().as_deref(), (case == "approved").then_some(RESULT));
-        if case == "approved" {
+        assert_eq!(RESULT_DIALOGS.get(), if approved { (1, 1) } else { (0, 0) }, "{ext}/{case}");
+        assert_eq!(RESPONSE.take().as_deref(), approved.then_some(RESULT));
+        if approved {
             menu(owner, MenuCommand::ModelReopenLocalSummary);
             assert_eq!(RESULT_DIALOGS.get(), (1, 2));
             assert_eq!(RESPONSE.take().as_deref(), Some(RESULT));
             assert!(matches!(observed.try_recv(), Err(mpsc::TryRecvError::Disconnected)));
-            select(false);
+            if case == "clear-approved" {
+                menu(owner, MenuCommand::ModelClearLocalSummary);
+                assert_eq!(state.preview.borrow().notice(), Some("최근 승인한 로컬 요약을 지웠습니다."));
+                assert!(state.approved_local_summary.borrow().is_none());
+            } else {
+                select(false);
+            }
             menu(owner, MenuCommand::ModelReopenLocalSummary);
             assert_eq!(RESULT_DIALOGS.get(), (1, 2));
             assert!(state.approved_local_summary.borrow().is_none());

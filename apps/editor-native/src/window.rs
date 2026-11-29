@@ -1501,6 +1501,16 @@ impl WindowState {
             MenuCommand::ModelEditLocalReadParagraph => self.run_model_command(hwnd, ModelCommand::EditLocalReadParagraph, None),
             MenuCommand::ModelShowReadRangeResult => self.show_verified_read_range_result(hwnd),
             MenuCommand::ModelReopenLocalSummary => self.reopen_approved_local_summary(hwnd),
+            MenuCommand::ModelClearLocalSummary => {
+                if !self.file_prompt.get() && !self.model_session.has_request() && !self.model_session.has_review() {
+                    let notice = if self.approved_local_summary.take().is_some() {
+                        "최근 승인한 로컬 요약을 지웠습니다."
+                    } else {
+                        "지울 로컬 요약이 없습니다."
+                    };
+                    self.set_notice(hwnd, notice);
+                }
+            }
             MenuCommand::ModelRewrite => self.run_model_command(hwnd, ModelCommand::Rewrite, None),
             MenuCommand::ModelBookmark => self.run_model_command(hwnd, ModelCommand::Bookmark, None),
             MenuCommand::ModelBookmarkRename => self.run_model_command(hwnd, ModelCommand::BookmarkRename, None),

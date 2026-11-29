@@ -32,9 +32,6 @@ impl EngineDocument {
                 Vec::new(), &range.bytes,
             ),
             CharacterStyleRange::NestedCell(range) => {
-                if range.address.path.len() < 2 {
-                    return Err(EditDocumentError::InvalidRange);
-                }
                 let (paragraph, path) = resolve_leaf_model(&self.core, &range.address)?;
                 (range.address.anchor, paragraph, path, &range.bytes)
             }

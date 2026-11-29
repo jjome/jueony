@@ -73,6 +73,18 @@ impl Preview {
                 return Err(DocumentError::InvalidRange);
             }
             CharacterStyleSelection::NestedCell { address, anchor, caret }
+        } else if let Some(focus) = self.cell_focus {
+            let (_, range) = self.simple_cell_text_selection().map_err(|_| DocumentError::InvalidRange)?;
+            let cell = range.paragraph;
+            let address = NestedCellAddress {
+                anchor: cell.table.anchor,
+                path: vec![CellPathStep {
+                    control: cell.table.control, row: cell.row, column: cell.column, paragraph: cell.paragraph,
+                }],
+            };
+            CharacterStyleSelection::NestedCell {
+                address, anchor: focus.anchor.ok_or(DocumentError::InvalidRange)?, caret: focus.caret.byte,
+            }
         } else {
             let anchor = self.selection.anchor().ok_or(DocumentError::InvalidRange)?;
             let bytes = self.selected_bytes()?.ok_or(DocumentError::InvalidRange)?;
@@ -94,6 +106,14 @@ impl Preview {
         let version = self.editor.apply_character_style(self.version, selection, style)?;
         if version != self.version {
             let nested = self.formatting_cell_view();
+            if self.cell_focus.is_some() {
+                let focus = self.cell_focus;
+                if self.restore_cell_focus(version).is_some() {
+                    self.cell_focus = focus;
+                    return Ok(());
+                }
+                self.cell_focus = None;
+            }
             self.refresh_formatted_body(version);
             if let Some((path, location, Some(anchor))) = nested {
                 self.set_nested_text_selection(path.clone(), location, anchor)

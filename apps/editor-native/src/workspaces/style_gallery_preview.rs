@@ -49,6 +49,8 @@ pub struct StyleGalleryPreview {
     workspace_directory: LinkedFileIdentity,
     #[serde(skip)]
     source_identity: LinkedFileIdentity,
+    #[serde(skip)]
+    import_entry_id: Option<String>,
     pub workspace_id: u64,
     pub workspace_revision: u64,
     pub source_sha256: String,
@@ -120,6 +122,16 @@ pub struct StyleBasics {
     pub bold: bool,
     pub italic: bool,
     pub alignment: String,
+}
+
+impl StyleGalleryPreview {
+    pub fn select_import_entry(mut self, id: &str) -> Result<Self> {
+        if !self.entries.iter().any(|entry| entry.id == id && entry.supports_style_import()) {
+            return Err(UnsupportedDefinition);
+        }
+        self.import_entry_id = Some(id.into());
+        Ok(self)
+    }
 }
 
 impl GalleryEntryPreview {
@@ -390,12 +402,19 @@ impl WorkspaceStore {
         import: impl FnOnce(&rhwp_wrap::PortableStylePackage) -> R,
     ) -> Result<R> {
         self.with_reviewed_gallery_source(review, source, |_, bytes, parsed| {
-            let [entry] = parsed.entries.as_slice() else { return Err(UnsupportedDefinition) };
+            let entry = match review.import_entry_id.as_deref() {
+                Some(id) => parsed.entries.iter().find(|entry| entry.id == id).ok_or(SourceChanged)?,
+                None => {
+                    let [entry] = parsed.entries.as_slice() else { return Err(UnsupportedDefinition) };
+                    entry
+                }
+            };
             if !entry.supports_style_import() {
                 return Err(UnsupportedDefinition);
             }
             let profile: Profile = serde_json::from_slice(bytes).map_err(|_| InvalidDefinition)?;
-            let entry = profile.gallery.into_iter().next().ok_or(InvalidDefinition)?;
+            let entry = profile.gallery.into_iter().find(|candidate| candidate.id == entry.id)
+                .ok_or(InvalidDefinition)?;
             styles(&entry.package, true)?;
             Ok(import(&portable_package(entry.package)?))
         })
@@ -513,6 +532,7 @@ fn parse(
     profile.shortcuts.sort_by_key(|value| value.slot);
     Ok(StyleGalleryPreview {
         workspace_directory, source_identity,
+        import_entry_id: None,
         workspace_id, workspace_revision, source_sha256: digest(bytes), profile_id: profile.id,
         profile_name: nfc(&profile.name)?, organization: nfc(&profile.organization)?, entries,
         declared_shortcuts: profile.shortcuts,

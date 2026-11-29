@@ -260,10 +260,22 @@ impl WindowState {
             if !current() { return Err("파일 선택 중 문서 또는 활성 업무가 변경되었습니다."); }
             let review = store.preview_style_gallery(workspace.get(), &path)
                 .map_err(|_| "기관 스타일 JSON 또는 업무 범위를 확인할 수 없습니다.")?;
-            let [entry] = review.entries.as_slice() else { return Err("가져올 항목이 하나인 기관 프로필을 선택하세요.") };
-            if !entry.supports_style_import() {
-                return Err("기관 프로필은 글자 스타일 하나, 다음 스타일이 자신인 문단 스타일 하나 또는 서로 연결된 문단 스타일 두 개를 지원합니다.");
-            }
+            let choices: Vec<_> = review.entries.iter().enumerate()
+                .filter(|(_, entry)| entry.supports_style_import())
+                .map(|(index, entry)| (index as u16, entry.label.clone())).collect();
+            let index = match choices.as_slice() {
+                [] => return Err("가져올 수 있는 스타일 항목이 기관 프로필에 없습니다."),
+                [(index, _)] => *index,
+                _ => {
+                    let point = style_menu_position()?;
+                    let Some(index) = crate::preview::body_font_menu::choose_declaration(
+                        hwnd, point.x, point.y, &choices, None,
+                    ).map_err(|_| "기관 스타일 항목 목록을 열 수 없습니다.")? else { return Ok(None) };
+                    index
+                }
+            };
+            let entry = review.entries.get(usize::from(index)).ok_or("선택한 기관 스타일 항목을 찾을 수 없습니다.")?;
+            let entry_id = entry.id.clone();
             let mut comparison = format!("기관: {} · 프로필: {} · 항목: {}", review.organization, review.profile_name, entry.label);
             for style in &entry.styles {
                 let title = if style.style_type == 1 {
@@ -280,6 +292,7 @@ impl WindowState {
             ).map_err(|_| "기관 스타일 확인 창을 열 수 없습니다.")? {
                 return Ok(None);
             }
+            let review = review.select_import_entry(&entry_id).map_err(|_| "선택한 기관 스타일 항목이 변경되었습니다.")?;
             Ok(Some((path, review)))
         })();
         self.file_prompt.set(false);

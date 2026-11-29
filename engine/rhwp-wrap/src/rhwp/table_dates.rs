@@ -88,6 +88,10 @@ impl EngineDocument {
         if increment == 0 {
             return Err(InvalidRange);
         }
+        let table = body_table(&self.core, seed.table).ok_or(InvalidRange)?;
+        if table.common.locked || table.common.size_protect {
+            return Err(Edit(crate::EditDocumentError::UnsupportedContent));
+        }
         let first = resolve_cell_paragraph(&self.core, seed).map_err(Edit)?;
         if first.cell.cell_protect() {
             return Err(Edit(crate::EditDocumentError::UnsupportedContent));

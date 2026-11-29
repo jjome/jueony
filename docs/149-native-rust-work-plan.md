@@ -30,6 +30,25 @@
 | HWPX에 저장된 표 수식과 표시 형식 변경 | 구현 반영 · 검증 대기 | 기존 수식 불러오기 → SUM/AVERAGE 변경 → 값 미리보기·승인 → 저장 및 재열기 |
 | 자동 복구본을 새 탭에 열고 저장 | 구현 반영 · 검증 대기 | 원래 탭의 미저장 편집 확인 → 복구본 첫 저장 → 독립 재열기 |
 
+#### 자정 이후 합본 실행 순서
+
+2026-11-30 00:00 KST 이후 제품 커밋을 동결한다. 준비 엔진 입력이 동일하면 기존 정규 엔진과 공유 Cargo 캐시를 사용한다. 격리 앱은 `--bin jueony-editor-native --features native-isolated-desktop-tests,model-loopback-tests`로 한 번 빌드한다. 빌드 결과의 목록에서 전체 테스트 경로와 ignored 여부를 확인하고 다음 기존 표적만 우선 실행한다.
+
+| 사용자 동작 | 기존 표적 이름 |
+| --- | --- |
+| 반복 제목 추가·편집·삭제 | `native_openai_n007_append_title_binary`, `native_openai_n007_append_title_xml` |
+| 그림·수식 복사·붙여넣기·저장 | `native_equation_inspector_picks_visible_body_bounds_and_preserves_both_formats` |
+| 참고 원본 탐색 후 요청에 복귀해 인용 | `native_local_reference_wire_rejects_stale_sources_and_keeps_roles_separate` |
+| 저장본 비교에서 복원 | `history_picker_restores_both_formats_and_rechecks_late_protection` |
+| 글자 스타일 가져오기·적용·이름 변경·저장 | `n012_imported_character_style_ordinary_save_preserves_definition_and_range` |
+| 승인된 로컬 교체와 전용 실행 취소 | `n030_read_range_edit_requires_separate_transmission_and_application` |
+| HWPX 수식 편집·미리보기·저장 | `native_table_overflow_keeps_calculation_and_formula_dialogs_open` |
+| 새 탭 복구와 첫 저장 | `modal_restores_exact_verified_format_and_keeps_unrelated_drafts` |
+| 승인한 업무 양식의 사본 저장 | `native_registered_business_form_reopens_and_rejects_changed_source` |
+| 반복 작업의 기록·JSON 교환·재생 | `native_simple_column_macro_records_replays_and_undoes` |
+
+기존 경로 대조를 통과해도 새 메뉴나 마지막 저장 단계에 도달하지 않으면 그 사용자 동작은 부분 검증으로 표시한다. 앱에서만 확인할 수 없는 저장 모델 차이가 발생하면 해당 래퍼 표적만 재현한다. 독립 한글, 물리 출력, 실계정 검증 결과는 별도로 기록한다.
+
 #### 구현 검수 목록
 
 | 반영한 구현 | 합본 검증 대기 |

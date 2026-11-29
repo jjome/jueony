@@ -202,7 +202,7 @@ fn check_read_range_edit<const SUITE: u8>() {
             VERIFIED_REOPEN => &["verified-reopen"],
             READ_EDIT_APPROVALS => &["send-cancel", "policy", "workspace", "slot", "overlong", "apply-cancel",
                 "late-chat", "late-tab", "late-policy", "late-source", "stop-before", "stop-after", "success",
-                "local-send-cancel", "local-stale-source", "local-slot", "local-apply-cancel", "local-success"],
+                "local-send-cancel", "local-stale-source", "local-slot", "local-apply-cancel", "local-success", "local-undo"],
             _ => unreachable!(),
         };
         use jueony_editor_native::{
@@ -286,7 +286,8 @@ fn check_read_range_edit<const SUITE: u8>() {
                 server.join().unwrap();
                 select("가".len(), "가🧩".len());
 
-                if case == "local-success" {
+                let local_apply = matches!(case, "local-success" | "local-undo");
+                if local_apply {
                     assert!(invoke_read_range_review(owner, true));
                     select(0, "가".len());
                     menu(owner, MenuCommand::ModelEditLocalReadParagraph);
@@ -330,7 +331,7 @@ fn check_read_range_edit<const SUITE: u8>() {
                         }));
                         assert!(crate::model_job::LOCAL_OFFLINE_REPLY.take().is_none());
                         let timer = if case == "local-slot" { None } else {
-                            REVIEW_ACTION.set(Some((case == "local-success", Instant::now() + Duration::from_secs(5))));
+                            REVIEW_ACTION.set(Some((local_apply, Instant::now() + Duration::from_secs(5))));
                             Some(unsafe { SetTimer(Some(owner), 127, 25, Some(drive_tool_review)) })
                         };
                         let id = state.model_session.test_worker().unwrap().id;
@@ -344,7 +345,7 @@ fn check_read_range_edit<const SUITE: u8>() {
                         let queued = unsafe {
                             PeekMessageW(&mut message, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE)
                         }.as_bool();
-                        assert_eq!(queued, case == "local-success");
+                        assert_eq!(queued, local_apply);
                         if queued {
                             unsafe { let _ = DispatchMessageW(&message); }
                             assert!(state.model_session.read_range_receipt.borrow().as_ref().is_some_and(|receipt| {
@@ -599,7 +600,7 @@ fn check_read_range_edit<const SUITE: u8>() {
                     if case == "late-source" { fs::write(&path, &bytes).unwrap(); }
                 }
                 let text = || state.preview.borrow().text_snapshot().unwrap().text.to_owned();
-                if matches!(case, "success" | "local-success") {
+                if case == "success" || local_apply {
                     assert_eq!(text(), AFTER);
                     assert!(state.preview.borrow().notice().is_some_and(|notice| {
                         notice.starts_with("AI 제안 적용 완료") && notice.contains("UTF-8 3..7")
@@ -631,7 +632,7 @@ fn check_read_range_edit<const SUITE: u8>() {
                         assert_eq!(fs::read(&path).unwrap(), bytes);
                     }
                     let copy = directory.join(format!("verified-{case}.{extension}"));
-                      if case == "success" {
+                      if matches!(case, "success" | "local-undo") {
                           let preview = state.preview.borrow();
                           let encoded = preview.reference_editor().encode_document(applied.0, format).unwrap();
                           fs::write(&copy, encoded).unwrap();
@@ -642,12 +643,14 @@ fn check_read_range_edit<const SUITE: u8>() {
                     let saved = reopened.open_file(copy).unwrap();
                     assert_eq!(reopened.paragraph(saved, paragraph).unwrap(), AFTER);
                     assert_eq!(reopened.body_character_format_at(saved, chosen).unwrap(), expected_format);
-                      if case == "success" {
+                      if matches!(case, "success" | "local-undo") {
                           menu(owner, MenuCommand::ModelUndoReadRangeEdit);
+                          assert_eq!(text(), BEFORE);
+                          assert!(state.model_session.read_range_receipt.borrow().is_none());
                           let undone = input();
                           menu(owner, MenuCommand::ModelUndoReadRangeEdit);
                           assert_eq!(input(), undone);
-                          let restored = directory.join(format!("verified-undone.{extension}"));
+                          let restored = directory.join(format!("verified-{case}-undone.{extension}"));
                           state.preview.borrow_mut().save_new_file(restored).unwrap();
                       } else {
                           menu(owner, MenuCommand::Undo);

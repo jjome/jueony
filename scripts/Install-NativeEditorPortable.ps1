@@ -3,7 +3,8 @@
 param(
     [Parameter(Mandatory)][string]$PackageDirectory,
     [Parameter(Mandatory)][ValidatePattern('\A[0-9a-fA-F]{64}\z')][string]$ExpectedManifestSha256,
-    [Parameter(Mandatory)][string]$InstallRoot
+    [Parameter(Mandatory)][string]$InstallRoot,
+    [switch]$CheckOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -56,6 +57,18 @@ $destination = Join-Path $root.FullName ('Jueony-{0}-win-x64' -f $package.Versio
 if (Test-Path -LiteralPath $destination) { throw "Installation destination already exists: $destination" }
 $null = Get-LocalDirectory $package.Directory
 $names = @(Get-VerifiedPayload $package.Directory $package.ManifestSha256)
+if ($CheckOnly) {
+    [pscustomobject]@{
+        Status = 'PreflightPassed'
+        PackageDirectory = $package.Directory
+        InstallRoot = $root.FullName
+        PlannedDirectory = $destination
+        Version = $package.Version
+        Target = $package.Target
+        ManifestSha256 = $package.ManifestSha256
+    }
+    return
+}
 
 $stage = Join-Path $root.FullName ('.jueony-install-' + [guid]::NewGuid().ToString('N'))
 $stageEntry = New-Item -Path $stage -ItemType Directory

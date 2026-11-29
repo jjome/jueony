@@ -36,6 +36,21 @@ $installed = & ./scripts/Install-NativeEditorPortable.ps1 `
 
 성공하면 설치 폴더, 버전, 확인 지문 및 편집기 경로를 반환한다. 패키지에 CLI가 있으면 그 경로도 반환한다. 설치 스크립트의 쓰기 범위는 지정한 설치 폴더의 새 버전과 해당 설치의 스테이징 폴더다. 실제 편집기 실행은 기존 Windows 사용자 프로필 규칙을 따른다. [프로필 위치](../apps/editor-native/.dosa/profile_directory.md)
 
+## 설치 전 읽기 전용 점검
+
+기관망으로 키트를 옮긴 뒤 설치하지 않고 로컬 패키지의 지문과 설치 예정 위치를 확인하려면 `-CheckOnly`를 지정한다. 실제 설치와 같은 패키지 검증, 로컬 경로 검사, 같은 버전 폴더의 충돌 검사를 수행한다.
+
+```powershell
+$plan = & ./Install-NativeEditorPortable.ps1 `
+  -PackageDirectory ./package `
+  -ExpectedManifestSha256 $trustedManifestSha256 `
+  -InstallRoot $installRoot `
+  -CheckOnly
+$plan.PlannedDirectory
+```
+
+`PreflightPassed`는 검사 시점의 패키지와 경로가 조건을 충족했다는 뜻이다. 설치 폴더를 만들지 않으므로 대상의 실제 쓰기 권한이나 남은 공간, 편집기 실행 가능 여부는 확인하지 않는다. 설치할 때는 같은 인수에서 `-CheckOnly`를 빼면 검사를 다시 수행한 뒤 설치한다.
+
 ## 사용 계약과 로컬 IPR
 
 1. 기존 패키지 검증기로 입력 매니페스트의 신뢰 지문, 파일 목록, 각 파일의 바이트와 GUI 실행 파일을 검증한다.

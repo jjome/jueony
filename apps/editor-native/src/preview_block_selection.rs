@@ -202,6 +202,19 @@ impl Preview {
         }
     }
 
+    pub(crate) fn move_body_viewport_edge(&mut self, viewport: [f64; 4], end: bool) -> Option<()> {
+        if !self.allows_body_line_caret_move() || self.has_ordered_object_selection() {
+            return None;
+        }
+        let page = self.page()?.index;
+        let (target, start_byte, affinity) = self.editor.viewport_body_line(self.version, page, viewport, end)?;
+        self.set_body_selection(target, target, false)?;
+        self.wrapped_line_end = affinity.map(|rect| WrappedLineEnd {
+            version: self.version, caret: target, anchor: None, start_byte, rect,
+        });
+        Some(())
+    }
+
     pub(crate) fn move_body_paragraph_edge(&mut self, end: bool) -> Option<BodyCaretRect> {
         if !self.allows_body_line_caret_move() || self.has_ordered_object_selection() {
             return None;

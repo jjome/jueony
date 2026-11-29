@@ -764,6 +764,14 @@ impl Jueony {
         self.host.visible_body_line_end(version, page, at)
     }
 
+    #[cfg(windows)]
+    #[doc(hidden)]
+    pub fn viewport_body_line(
+        &self, version: DocumentVersion, page: u32, viewport: [f64; 4], end: bool,
+    ) -> Option<(TextPosition, usize, Option<crate::BodyCaretRect>)> {
+        self.host.viewport_body_line(version, page, viewport, end)
+    }
+
     /// Return the projected text-run intervals for a same-section body selection.
     pub fn body_span_fragments(
         &self, version: DocumentVersion, page: u32, start: TextPosition, end: TextPosition,

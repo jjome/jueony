@@ -713,6 +713,7 @@ impl Window {
         }
         if self.state.route_canvas_file_shortcut(self.hwnd, message)
             || self.state.route_canvas_page_shortcut(self.hwnd, message)
+            || self.state.route_body_viewport_shortcut(self.hwnd, message)
             || self.state.route_body_navigation_shortcut(self.hwnd, message)
         {
             return;
@@ -5796,6 +5797,39 @@ impl WindowState {
         };
         if self.paint_error.get().is_none() && self.rectangle_caret.get().is_none() {
             self.navigate_document_page(hwnd, direction);
+        }
+        true
+    }
+
+    fn route_body_viewport_shortcut(&self, hwnd: HWND, message: &MSG) -> bool {
+        use windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU;
+
+        if message.message != WM_KEYDOWN || message.hwnd != hwnd || unsafe { GetFocus() } != hwnd
+            || !pressed(VK_CONTROL.0) || pressed(VK_SHIFT.0) || pressed(VK_MENU.0)
+            || message.lParam.0 & (1 << 29) != 0
+        {
+            return false;
+        }
+        let end = match message.wParam.0 as u16 {
+            key if key == VK_HOME.0 => false,
+            key if key == VK_END.0 => true,
+            _ => return false,
+        };
+        if self.file_prompt.get() || self.tsf_is_composing() || self.rectangle_caret.get().is_some()
+            || self.paint_error.get().is_some() || !self.document_read_input_ready()
+        {
+            return true;
+        }
+        let Some((width, height)) = self.document_viewport(hwnd) else { return true; };
+        let Ok(mut preview) = self.preview.try_borrow_mut() else { return true; };
+        let page = self.view.get().page(width, height, preview.sheet());
+        let scale = f64::from(page.zoom);
+        if scale > 0.0 && preview.move_body_viewport_edge([
+            -f64::from(page.left) / scale, -f64::from(page.top) / scale,
+            f64::from(width) / scale, f64::from(height - STATUS_HEIGHT) / scale,
+        ], end).is_some() {
+            self.sync_active_tsf(&mut preview);
+            invalidate(hwnd);
         }
         true
     }

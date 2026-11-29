@@ -3019,6 +3019,13 @@ impl Document {
         self.inner.body_line_range(page, at)
     }
 
+    /// Resolve the first or last complete ordinary body line in a page-local viewport.
+    pub fn viewport_body_line(
+        &self, page: u32, viewport: Rect, end: bool,
+    ) -> Option<(TextPosition, usize, Option<CaretRect>)> {
+        self.inner.viewport_body_line(page, viewport, end)
+    }
+
     /// Return the visible source line and its wrapped trailing caret, when verified.
     pub fn visible_body_line_end(
         &self, page: u32, at: TextPosition,

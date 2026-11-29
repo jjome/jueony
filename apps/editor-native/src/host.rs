@@ -819,6 +819,22 @@ impl Host {
         })))
     }
 
+    #[cfg(windows)]
+    pub(crate) fn viewport_body_line(
+        &self, version: DocumentVersion, page: u32, viewport: [f64; 4], end: bool,
+    ) -> Option<(TextPosition, usize, Option<crate::BodyCaretRect>)> {
+        let [x, y, width, height] = viewport;
+        let (target, start, affinity) = self.current_document(version).ok()?.engine_document()
+            .viewport_body_line(page, rhwp_wrap::Rect { x, y, width, height }, end)?;
+        let at = TextPosition {
+            paragraph: Paragraph { section: target.paragraph.section, index: target.paragraph.paragraph },
+            byte: target.byte,
+        };
+        Some((at, start, affinity.map(|caret| crate::BodyCaretRect {
+            page_index: caret.page_index, x: caret.x, y: caret.y, height: caret.height,
+        })))
+    }
+
     pub(crate) fn body_span_fragments(
         &self, version: DocumentVersion, page: u32, start: TextPosition, end: TextPosition,
     ) -> Result<Vec<crate::CellSearchFragment>, DocumentError> {

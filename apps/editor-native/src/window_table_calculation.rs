@@ -134,21 +134,22 @@ impl WindowState {
         let prepared = {
             let preview = self.preview.borrow();
             preview.calculation_target().and_then(|target| {
-                let (_, current) = preview.adjacent_sum_refresh(&target)?;
-                Some((target, current.expression().to_owned()))
+                let (source, current) = preview.stored_formula_edit_source(&target)?;
+                Some((target, source, current.expression().to_owned()))
             })
         };
-        let Some((target, initial)) = prepared else {
-            return self.set_notice(hwnd, "지원되는 HWPX 저장 수식 바로 오른쪽의 일반 셀을 선택하세요.");
+        let Some((target, source, initial)) = prepared else {
+            return self.set_notice(hwnd, "지원되는 HWPX 저장 수식 셀이나 그 바로 오른쪽 셀을 선택하세요.");
         };
         let reviewed = RefCell::new(None);
         self.file_prompt.set(true);
         let answer = dialog::approve_stored_formula_edit(hwnd, &initial, &|formula, format| {
             reviewed.replace(None);
             let preview = self.preview.try_borrow().map_err(|_| "현재 표를 읽을 수 없습니다.")?;
-            let approval = preview.preview_adjacent_formula_edit(&target, formula, format)
+            let approval = preview.preview_selected_formula_edit(&target, source, formula, format)
                 .map_err(|_| "직접 참조 수식과 표시 형식, 원본 및 선택을 확인하세요.")?;
-            let result = format!("{} → {}", approval.stored(), approval.calculated());
+            let result = format!("{}행 {}열 · {} → {}", u32::from(source.row) + 1,
+                u32::from(source.column) + 1, approval.stored(), approval.calculated());
             reviewed.replace(Some(approval));
             Ok(result)
         });

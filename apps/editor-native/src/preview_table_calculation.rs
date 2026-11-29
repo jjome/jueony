@@ -198,11 +198,26 @@ impl Preview {
         Ok(true)
     }
 
-    pub(crate) fn preview_adjacent_formula_edit(
-        &self, target: &CalculationTarget, expression: &str, format: CalculationFormat,
+    pub(crate) fn stored_formula_edit_source(
+        &self, target: &CalculationTarget,
+    ) -> Option<(CellParagraph, StoredSumApproval)> {
+        if !self.calculation_target_is_current(target) { return None; }
+        let selected = target.focus.caret.paragraph;
+        if self.editor.stored_formula_parts(target.version, selected).is_some() {
+            let approval = self.editor.preview_stored_direct_formula_refresh(target.version, selected).ok()?;
+            Some((selected, approval))
+        } else {
+            self.adjacent_sum_refresh(target)
+        }
+    }
+
+    pub(crate) fn preview_selected_formula_edit(
+        &self, target: &CalculationTarget, source: CellParagraph, expression: &str, format: CalculationFormat,
     ) -> Result<StoredSumApproval, DocumentError> {
         self.verify_calculation_write(target)?;
-        let source = target.left_cell().ok_or(DocumentError::InvalidRange)?;
+        if self.stored_formula_edit_source(target).map(|(cell, _)| cell) != Some(source) {
+            return Err(DocumentError::StaleVersion);
+        }
         self.editor.preview_stored_direct_formula_edit(
             target.version, source, expression, format.precision, format.group_thousands,
         )

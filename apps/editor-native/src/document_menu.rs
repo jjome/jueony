@@ -567,7 +567,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::TableOuterMargin, w!("표 바깥 여백…")),
         (MenuCommand::TableDefaultPadding, w!("표 기본 안 여백…")),
         (MenuCommand::CalculateTableCell, w!("표 계산...")),
-        (MenuCommand::EditStoredTableFormula, w!("왼쪽 저장 수식과 표시 형식 편집…")),
+        (MenuCommand::EditStoredTableFormula, w!("저장 수식과 표시 형식 편집…")),
         (MenuCommand::SaveHwpSumCopy, w!("HWP 수식 갱신 사본 저장...")),
         (MenuCommand::FillTableFormulas, w!("수식 채우기...")),
         (MenuCommand::FillTableFormulaValues, w!("계산값 채우기...")),

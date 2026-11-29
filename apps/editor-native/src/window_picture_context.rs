@@ -16,6 +16,50 @@ enum PictureContextAction {
 }
 
 impl WindowState {
+    pub(super) fn delete_selected_picture(&self, hwnd: HWND) {
+        if !self.active_document_allows_cell_edit() || self.tsf_is_composing() {
+            return self.set_notice(hwnd, "현재 문서의 그림을 삭제할 수 없습니다.");
+        }
+        let capture = |preview: &Preview| {
+            let target = preview.inline_png_deletion_target()?;
+            let source = preview.file_path().map(|_| preview.view_source()).transpose().ok()?;
+            Some((target, source))
+        };
+        let Some(captured) = capture(&self.preview.borrow()) else {
+            return self.set_notice(hwnd, "삭제할 본문 그림 하나를 선택하세요.");
+        };
+        let Ok(png) = self.preview.borrow().selected_inline_png_bytes(captured.0) else {
+            return self.set_notice(hwnd, "현재 선택한 그림은 삭제할 수 없습니다.");
+        };
+        let Some(workspace) = self.model_workspace_environment() else {
+            return self.set_notice(hwnd, "현재 업무를 확인할 수 없습니다.");
+        };
+        let tab = self.active_document_tab();
+        let epoch = self.manual_model_tab_epoch.get();
+        let answer = unsafe {
+            MessageBoxW(Some(hwnd), w!("선택한 본문 그림을 삭제할까요?"), w!("그림 삭제 확인"),
+                MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION)
+        };
+        if answer != IDYES {
+            return;
+        }
+        if self.active_document_tab() != tab || self.manual_model_tab_epoch.get() != epoch
+            || self.model_workspace_environment().as_ref() != Some(&workspace)
+            || self.tsf_is_composing() || !self.active_document_allows_cell_edit()
+            || capture(&self.preview.borrow()).as_ref() != Some(&captured)
+        {
+            return self.set_notice(hwnd, "선택한 그림이나 원본이 바뀌어 삭제하지 않았습니다.");
+        }
+        let result = self.preview.borrow_mut().delete_selected_inline_png(captured.0, &png);
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "현재 선택한 그림은 삭제할 수 없습니다."),
+        }
+    }
+
     pub(super) fn picture_context_menu(&self, hwnd: HWND, input: WPARAM, position: LPARAM) -> bool {
         let (point, keyboard_target) = if position.0 == -1 {
             let Some((point, resize)) = self.picture_keyboard_context_point(hwnd, input) else { return false };

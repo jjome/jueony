@@ -5866,6 +5866,46 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         clipboard.write_equation(&equation.script)
     }
 
+    pub(crate) fn inline_png_deletion_target(&self) -> Option<(DocumentVersion, BodyObjectAddress, PageRect)> {
+        if self.content_read_only() || self.has_ordered_object_selection()
+            || self.editor.check_document_edit_policy(self.version).is_err()
+        {
+            return None;
+        }
+        Some((self.version, self.selected_caption_owner()?, self.picture_selection_bounds()?))
+    }
+
+    pub(crate) fn selected_inline_png_bytes(
+        &self, target: (DocumentVersion, BodyObjectAddress, PageRect),
+    ) -> Result<Vec<u8>, DocumentError> {
+        if self.inline_png_deletion_target() != Some(target) {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.editor.inline_png_for_cut(target.0, target.1)
+    }
+
+    pub(crate) fn delete_selected_inline_png(
+        &mut self, target: (DocumentVersion, BodyObjectAddress, PageRect), png: &[u8],
+    ) -> Result<(), DocumentError> {
+        if self.inline_png_deletion_target() != Some(target) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, owner, _) = target;
+        let source = self.file.as_ref().map(|_| self.editor.hold_verified_source(version))
+            .transpose().map_err(|_| DocumentError::StaleVersion)?;
+        if let Some(file) = &source
+            && file.metadata().map_err(|_| DocumentError::StaleVersion)?.permissions().readonly()
+        {
+            return Err(DocumentError::Unsupported);
+        }
+        let receipt = self.editor.remove_cut_inline_png(version, owner, png)?;
+        self.cancel_pending_input();
+        self.picture_focus = None;
+        self.clear_picture_pair_focus();
+        self.apply_edit(Ok(receipt));
+        Ok(())
+    }
+
     fn cut_inline_png(&mut self, clipboard: &mut impl TextClipboard, tab_unchanged: &impl Fn() -> bool)
         -> Result<(), ClipboardError>
     {

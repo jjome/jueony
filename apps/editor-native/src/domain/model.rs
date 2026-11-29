@@ -591,6 +591,7 @@ pub struct SectionPageSetup {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct DirectGroupTextHit {
+    pub root_bounds: Option<PageRect>,
     pub group: BodyObjectAddress,
     pub child: usize,
     pub utf16: std::ops::Range<usize>,

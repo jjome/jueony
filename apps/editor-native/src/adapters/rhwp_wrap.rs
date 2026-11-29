@@ -248,6 +248,7 @@ impl RhwpWrap {
         Some(match document.group_text_hit(page, x, y)? {
             rhwp_wrap::GroupTextHit::Direct(hit) => crate::GroupTextHit::Direct(crate::DirectGroupTextHit {
                 group: owner(hit.group), child: hit.child, utf16: hit.utf16, bounds: page_rect(hit.bounds),
+                root_bounds: hit.root_bounds.map(page_rect),
             }),
             rhwp_wrap::GroupTextHit::Nested(hit) => crate::GroupTextHit::Nested(crate::NestedGroupTextHit {
                 group: owner(hit.group), children: hit.children, utf16: hit.utf16, bounds: page_rect(hit.bounds),
@@ -289,6 +290,7 @@ impl RhwpWrap {
 
     fn app_direct_group_text_hit(hit: rhwp_wrap::DirectGroupTextHit) -> crate::DirectGroupTextHit {
         crate::DirectGroupTextHit {
+            root_bounds: hit.root_bounds.map(page_rect),
             group: crate::BodyObjectAddress { anchor: app_paragraph(hit.group.anchor), control: hit.group.control },
             child: hit.child,
             utf16: hit.utf16,

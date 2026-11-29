@@ -81,12 +81,12 @@ impl EngineDocument {
     fn direct_group_run(
         &self, node: &RenderNode, clip: Rect, path: &[&RenderNode], whole_story: bool,
     ) -> Option<(crate::DirectGroupTextHit, &str)> {
-        let (group, rectangle, root_float) = direct_group_hit_ancestors(path)?;
-        let RenderNodeType::Group(rendered_group) = &group.node_type else { return None; };
+        let (group_node, rectangle, root_float) = direct_group_hit_ancestors(path)?;
+        let RenderNodeType::Group(rendered_group) = &group_node.node_type else { return None; };
         let marker = rectangle.direct_group_rectangle_source()?;
         if (rendered_group.section_index, rendered_group.para_index, rendered_group.control_index)
             != (Some(marker.section), Some(marker.paragraph), Some(marker.control))
-            || group.children.iter().filter(|child|
+            || group_node.children.iter().filter(|child|
                 child.direct_group_rectangle_source() == Some(marker)).count() != 1
         {
             return None;
@@ -115,7 +115,16 @@ impl EngineDocument {
                 return None;
             }
         }
-        Some((crate::DirectGroupTextHit { group: owner, child: marker.child, utf16, bounds }, &paragraph.text))
+        let root_bounds = Some(page_rect(group_node.bbox))
+            .filter(|root| !group.common.locked && group.caption.is_none()
+                && group.shape_attr.rotation_angle == 0 && !group.shape_attr.horz_flip && !group.shape_attr.vert_flip
+                && [root.x, root.y, root.width, root.height].into_iter().all(f64::is_finite)
+                && root.width > 0.0 && root.height > 0.0
+                && root.x <= bounds.x && root.y <= bounds.y
+                && bounds.x + bounds.width <= root.x + root.width && bounds.y + bounds.height <= root.y + root.height
+                && root.x >= clip.x && root.y >= clip.y
+                && root.x + root.width <= clip.x + clip.width && root.y + root.height <= clip.y + clip.height);
+        Some((crate::DirectGroupTextHit { group: owner, child: marker.child, utf16, bounds, root_bounds }, &paragraph.text))
     }
 
     fn nested_group_run(

@@ -142,7 +142,7 @@ impl WindowState {
     pub(super) fn remember_direct_group_focus(&self, selection: Option<&GroupTextHighlight>) {
         let preview = self.preview.borrow();
         let selection = selection.filter(|selected| {
-            selected.frame.page == 0 && matches!(&selected.hit, GroupTextHit::Direct(_))
+            selected.frame.page == 0 && !selected.root_selected && matches!(&selected.hit, GroupTextHit::Direct(_))
         });
         let binding = self.document_view.borrow();
         let Some(current) = binding.as_ref() else { return };
@@ -204,7 +204,7 @@ impl WindowState {
         {
             return None;
         }
-        Some(GroupTextHighlight { frame, point, hit: GroupTextHit::Direct(hit) })
+        Some(GroupTextHighlight { frame, point, hit: GroupTextHit::Direct(hit), root_selected: false })
     }
 
     pub(super) fn document_file_session(&self) -> DocumentFileSession<'_> {

@@ -16,7 +16,7 @@ impl NestedGroupTextBoxView {
     pub fn capture(fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration, page: u32,
         hit: &crate::NestedGroupTextHit, text: &str, range: (usize, usize)) -> Option<Self> {
         let [parent, child] = hit.children;
-        let direct = crate::DirectGroupTextHit { group: hit.group, child, utf16: hit.utf16.clone(), bounds: hit.bounds };
+        let direct = crate::DirectGroupTextHit { group: hit.group, child, utf16: hit.utf16.clone(), bounds: hit.bounds, root_bounds: None };
         Some(Self { leaf: GroupTextBoxView::capture(fingerprint, generation, page, &direct, text, range)?, parent })
     }
 

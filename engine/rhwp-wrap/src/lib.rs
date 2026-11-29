@@ -149,6 +149,7 @@ pub struct NestedGroupTextHit {
 /// A read-only hit on a rendered run of a direct child of a root body group.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DirectGroupTextHit {
+    pub root_bounds: Option<Rect>,
     pub group: BodyObjectAddress,
     /// Zero-based index in the saved group's children.
     pub child: usize,

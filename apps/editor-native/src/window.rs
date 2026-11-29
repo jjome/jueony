@@ -606,8 +606,18 @@ struct GroupTextHighlight {
     frame: GroupPaintFrame,
     point: (f64, f64),
     hit: GroupTextHit,
+    root_selected: bool,
 }
 
+impl GroupTextHighlight {
+    fn bounds(&self) -> Option<jueony_editor_native::PageRect> {
+        match &self.hit {
+            GroupTextHit::Direct(hit) if self.root_selected => hit.root_bounds,
+            GroupTextHit::Direct(hit) => Some(hit.bounds),
+            GroupTextHit::Nested(hit) => Some(hit.bounds),
+        }
+    }
+}
 struct WindowState {
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     synthetic_connection: RefCell<Option<window_n024_connection_test::PendingConnection>>,
@@ -5163,7 +5173,7 @@ impl WindowState {
             return None;
         }
         let hit = preview.group_text_hit(x, y)?;
-        preview.group_file_is_current().then_some(GroupTextHighlight { frame, point: (x, y), hit })
+        preview.group_file_is_current().then_some(GroupTextHighlight { frame, point: (x, y), hit, root_selected: false })
     }
 
     fn current_group_text_box_highlight(&self, hwnd: HWND, preview: &Preview) -> Option<GroupTextHighlight> {
@@ -5188,6 +5198,7 @@ impl WindowState {
         &self, hwnd: HWND, preview: &Preview,
     ) -> Option<(GroupTextHighlight, jueony_editor_native::DirectGroupTextHit, String)> {
         let selected = self.current_group_text_box_highlight(hwnd, preview)?;
+        if selected.root_selected { return None; }
         let GroupTextHit::Direct(expected) = &selected.hit else { return None; };
         let (hit, text) = preview.direct_group_text_view(selected.point.0, selected.point.1)?;
         (hit == *expected && preview.group_file_is_current()).then_some((selected, hit, text))
@@ -5273,10 +5284,10 @@ impl WindowState {
                 let group_frame = self.current_group_frame(hwnd, &preview);
                 let mut group = self.group_text_highlight.borrow_mut();
                 let reprojected = group.as_ref().and_then(|selection| {
-                    let GroupTextHit::Direct(hit) = &selection.hit else { return None };
+                    let GroupTextHit::Direct(_) = &selection.hit else { return None };
                     let frame = group_frame.filter(|frame| *frame != selection.frame)?;
                     if self.model_session.has_request() || self.model_session.has_review() { return None; }
-                    frame.keeps_direct_group_visible(selection.frame, &preview, hit.bounds)
+                    frame.keeps_direct_group_visible(selection.frame, &preview, selection.bounds()?)
                         .then_some((frame, selection.clone()))
                 });
                 if group.as_ref().is_some_and(|selection| {
@@ -5287,10 +5298,7 @@ impl WindowState {
                     *group = None;
                     self.story_writes_suspended.set(self.rectangle_caret.get().is_some());
                 }
-                let group_bounds = group.as_ref().map(|selection| match &selection.hit {
-                    GroupTextHit::Direct(hit) => hit.bounds,
-                    GroupTextHit::Nested(hit) => hit.bounds,
-                });
+                let group_bounds = group.as_ref().and_then(GroupTextHighlight::bounds);
                 drop(group);
                 let frame = Frame {
                     view: self.view.get(),
@@ -5332,6 +5340,7 @@ impl WindowState {
                             let mut group = self.group_text_highlight.borrow_mut();
                             if let Some(selected) = group.as_mut().filter(|selected| {
                                 selected.frame == old.frame && selected.point == old.point && selected.hit == old.hit
+                                    && selected.root_selected == old.root_selected
                             }) {
                                 if current {
                                     selected.frame = frame;
@@ -5456,8 +5465,15 @@ impl WindowState {
         }
         let Some(selection) = self.with_pointer(hwnd, lparam, |preview, x, y| {
             if input.0 & (MK_CONTROL | MK_SHIFT) == 0
-                && let Some(hit) = self.group_hit_in_painted_frame(hwnd, preview, x, y)
+                && let Some(mut hit) = self.group_hit_in_painted_frame(hwnd, preview, x, y)
             {
+                if pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0)
+                    && let GroupTextHit::Direct(direct) = &hit.hit
+                    && direct.root_bounds.is_some_and(|bounds| hit.frame.keeps_direct_group_visible(hit.frame, preview, bounds))
+                {
+                    hit.root_selected = true;
+                    preview.show_notice("그룹 전체를 선택했습니다. Esc로 선택을 해제할 수 있습니다.");
+                }
                 preview.clear_pointer_object_focus();
                 *self.group_text_highlight.borrow_mut() = Some(hit);
                 self.story_writes_suspended.set(true);

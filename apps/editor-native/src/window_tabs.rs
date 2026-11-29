@@ -262,8 +262,12 @@ impl WindowState {
         let result = (|| {
             let mut session = self.tabs.borrow_mut();
             let WindowTabs { strip, session } = session.as_mut().ok_or(DocumentTabsError::Unavailable)?;
-            let recovery = if preview.content_read_only() { None }
-                else { self.recovery.borrow().as_ref().map(AutoRecovery::for_another_document) };
+            let recovery = if preview.content_read_only() {
+                None
+            } else {
+                self.recovery.borrow().as_ref().map(AutoRecovery::for_another_document)
+                    .or_else(|| self.recovery_catalog.borrow().clone().map(AutoRecovery::new))
+            };
             session.open(
                 TabDocument { preview, view, recovery, document_view },
                 |entries, id| strip.replace(entries, Some(id)),

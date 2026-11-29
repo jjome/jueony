@@ -675,6 +675,7 @@ struct WindowState {
     recent_paths: RefCell<Vec<PathBuf>>,
     print_job: RefCell<Option<JoinHandle<std::result::Result<QueuedPrintJob, PrintWorkflowError>>>>,
     recovery: RefCell<Option<AutoRecovery>>,
+    recovery_catalog: RefCell<Option<ProfileDirectory>>,
     auto_recovery_schedule: Cell<AutoRecoverySchedule>,
     model_preferences: RefCell<Vec<ModelPreferences>>,
     last_provider: Cell<ProviderId>,
@@ -987,6 +988,7 @@ impl Window {
             recent_paths: RefCell::new(Vec::new()),
             print_job: RefCell::new(None),
             recovery: RefCell::new(None),
+            recovery_catalog: RefCell::new(None),
             auto_recovery_schedule: Cell::new(AutoRecoverySchedule::DEFAULT),
             model_preferences: RefCell::new(Vec::new()),
             last_provider: Cell::new(ProviderId::OpenAiResponses),
@@ -4849,6 +4851,7 @@ impl WindowState {
     fn start_recovery_timer(&self, hwnd: HWND, profile: ProfileDirectory) {
         if unsafe { SetTimer(Some(hwnd), RECOVERY_TIMER, 1000, None) } != 0 {
             self.load_auto_recovery_settings(hwnd, &profile);
+            self.recovery_catalog.replace(Some(profile.clone()));
             self.recovery.replace(Some(AutoRecovery::new(profile)));
         }
     }
@@ -10507,7 +10510,8 @@ impl WindowState {
     }
 
     fn manage_recovery(&self, hwnd: HWND) {
-        let location = self.recovery.borrow().as_ref().map(|recovery| recovery.location().clone());
+        let location = self.recovery.borrow().as_ref().map(|recovery| recovery.location().clone())
+            .or_else(|| self.recovery_catalog.borrow().clone());
         let Some(location) = location else { return self.set_notice(hwnd, "자동 복구 폴더를 사용할 수 없습니다.") };
         let result = location.existing();
         let directory = match result {
@@ -10550,6 +10554,9 @@ impl WindowState {
         let result = self.preview.borrow_mut().restore_claimed_untitled(snapshot);
         match result {
             Ok(()) => {
+                if self.recovery.borrow().is_none() {
+                    self.recovery.replace(Some(AutoRecovery::new(location)));
+                }
                 self.document_view.take();
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.view.set(self.startup_view.get());

@@ -377,6 +377,13 @@ pub(crate) fn confirm_cell_macro_edit(
 pub(crate) fn confirm_section_line_numbers_macro(
     owner: HWND, section: usize, before: jueony_editor_native::SectionLineNumbers, after: jueony_editor_native::SectionLineNumbers,
 ) -> Result<bool, ModelDialogError> {
+    confirm_section_line_numbers_target(owner, section, section, before, after)
+}
+
+pub(crate) fn confirm_section_line_numbers_target(
+    owner: HWND, recorded: usize, section: usize, before: jueony_editor_native::SectionLineNumbers,
+    after: jueony_editor_native::SectionLineNumbers,
+) -> Result<bool, ModelDialogError> {
     let describe = |settings: jueony_editor_native::SectionLineNumbers| {
         let visible = if settings.enabled { "표시" } else { "숨김" };
         let restart = match settings.restart {
@@ -386,7 +393,13 @@ pub(crate) fn confirm_section_line_numbers_macro(
         format!("구역 {} · 줄 번호 {visible}\n{restart}마다 다시 시작 · 시작 {} · 주기 {} · 거리 {} HWPUNIT",
             section + 1, settings.start, settings.interval, settings.distance)
     };
-    confirm_text_change(owner, "구역 줄 번호 기록 확인", &describe(before), &describe(after), &POSITION_AND_ROW_BREAK_CONTROLS)
+    let before = describe(before);
+    let after = describe(after);
+    if recorded == section {
+        return confirm_text_change(owner, "구역 줄 번호 기록 확인", &before, &after, &POSITION_AND_ROW_BREAK_CONTROLS);
+    }
+    let before = format!("기록된 구역 {}\r\n선택한 {before}", recorded.saturating_add(1));
+    confirm_text_change(owner, "다른 구역에 줄 번호 기록 적용 확인", &before, &after, &POSITION_AND_ROW_BREAK_CONTROLS)
 }
 
 pub(crate) fn confirm_fixed_columns_macro(

@@ -836,13 +836,13 @@ impl Preview {
 
     pub(crate) fn preview_section_line_numbers_macro(
         &self, captured: (DocumentVersion, usize, jueony_editor_native::SectionLineNumbers), request: Result<jueony_editor_native::SectionLineNumbers, &DocumentMacro>,
-    ) -> Result<jueony_editor_native::macro_replay::SectionLineNumbersProposal, ReplayError> {
+    ) -> Result<(usize, jueony_editor_native::macro_replay::SectionLineNumbersProposal), ReplayError> {
         if self.current_section_line_numbers().ok() != Some(captured) {
             return Err(ReplayError::ChangedSectionLineNumbers);
         }
         match request {
-            Ok(settings) => jueony_editor_native::macro_replay::SectionLineNumbersProposal::preview(&self.editor, captured.0, captured.1, settings),
-            Err(recipe) => recipe.preview_recorded_section_line_numbers(&self.editor, captured.0, captured.1),
+            Ok(settings) => jueony_editor_native::macro_replay::SectionLineNumbersProposal::preview(&self.editor, captured.0, captured.1, settings).map(|proposal| (captured.1, proposal)),
+            Err(recipe) => recipe.preview_section_line_numbers_at_selected_section(&self.editor, captured.0, captured.1),
         }
     }
 

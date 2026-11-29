@@ -115,14 +115,24 @@ impl DocumentMacro {
     pub fn preview_recorded_section_line_numbers(
         &self, editor: &Jueony, version: DocumentVersion, section: usize,
     ) -> Result<SectionLineNumbersProposal, ReplayError> {
+        let (recorded, proposal) = self.preview_section_line_numbers_at_selected_section(editor, version, section)?;
+        if recorded != section {
+            return Err(ReplayError::ChangedSectionLineNumbers);
+        }
+        Ok(proposal)
+    }
+
+    pub fn preview_section_line_numbers_at_selected_section(
+        &self, editor: &Jueony, version: DocumentVersion, section: usize,
+    ) -> Result<(usize, SectionLineNumbersProposal), ReplayError> {
         let [Command::SetSectionLineNumbers(change)] = self.commands.as_slice() else {
             return Err(ReplayError::ChangedSectionLineNumbers);
         };
         let settings = change.after.decode().ok_or(ReplayError::ChangedSectionLineNumbers)?;
         let proposal = SectionLineNumbersProposal::preview(editor, version, section, settings)?;
-        if !self.variables.is_empty() || proposal.change != *change {
+        if !self.variables.is_empty() || proposal.change.before != change.before {
             return Err(ReplayError::ChangedSectionLineNumbers);
         }
-        Ok(proposal)
+        Ok((change.section, proposal))
     }
 }

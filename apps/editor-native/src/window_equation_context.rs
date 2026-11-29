@@ -1,5 +1,5 @@
 use super::*;
-use jueony_editor_native::{PageEquation, PageRect};
+use jueony_editor_native::{BodyObjectAddress, PageEquation, PageRect};
 use windows::Win32::{
     Graphics::Gdi::ScreenToClient,
     UI::WindowsAndMessaging::{
@@ -18,10 +18,17 @@ impl Drop for CanvasPopup {
 
 impl WindowState {
     pub(super) fn equation_context_menu(&self, hwnd: HWND, input: WPARAM, position: LPARAM) -> bool {
-        let Some(screen) = self.canvas_context_anchor(hwnd, input, position) else { return false };
+        let (screen, keyboard_owner) = if position.0 == -1 {
+            let Some((point, owner)) = self.equation_keyboard_context_point(hwnd, input) else { return false };
+            (point, Some(owner))
+        } else {
+            let Some(point) = self.canvas_context_anchor(hwnd, input, position) else { return false };
+            (point, None)
+        };
         let tab = self.active_document_tab();
         let capture = self.preview.try_borrow().ok().and_then(|preview| {
             let (page, equation) = self.visible_context_equation(hwnd, screen, &preview)?;
+            if keyboard_owner.is_some_and(|owner| owner != equation.owner) { return None; }
             Some((page, equation.clone(), preview.body_formatting_target()))
         });
         let Some((page, equation, selection)) = capture else { return false };
@@ -45,6 +52,28 @@ impl WindowState {
         }
         self.end_file_prompt(hwnd);
         true
+    }
+
+    fn equation_keyboard_context_point(&self, hwnd: HWND, input: WPARAM) -> Option<(POINT, BodyObjectAddress)> {
+        if input.0 != hwnd.0 as usize || self.file_prompt.get() || !self.canvas_context_ready(hwnd) {
+            return None;
+        }
+        let preview = self.preview.try_borrow().ok()?;
+        let equation = preview.selected_equation()?;
+        let bounds = equation.bounds;
+        let center = (bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0);
+        let size = self.document_client_size(hwnd)?;
+        let scale = dpi(hwnd);
+        let viewport = viewport_in_screen(hwnd, size, scale, self.document_client_left(hwnd))?;
+        let tabs = self.tab_height.get();
+        let point = ClientPoint::visible_page_point(
+            (size.width, size.height.checked_sub(tabs)?), scale, self.view.get(), preview.sheet(), center,
+        )?;
+        let screen = POINT {
+            x: viewport.left.checked_add(point.x)?,
+            y: viewport.top.checked_add(i32::try_from(tabs).ok()?)?.checked_add(point.y)?,
+        };
+        Some((screen, equation.owner))
     }
 
     pub(super) fn canvas_context_ready(&self, hwnd: HWND) -> bool {

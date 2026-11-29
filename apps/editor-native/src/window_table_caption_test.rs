@@ -2625,6 +2625,20 @@ fn exercise_equation_inspector(format: DocumentFormat, ext: &str) {
     };
     let sender = WPARAM(hwnd.0 as usize);
     let show_context = || unsafe { SendMessageW(hwnd, WM_CONTEXTMENU, Some(sender), Some(context_position(other))) };
+    let keyboard_context = || unsafe { SendMessageW(hwnd, WM_CONTEXTMENU, Some(sender), Some(LPARAM(-1))) };
+    assert!(!state.equation_context_menu(hwnd, WPARAM(0), LPARAM(-1)));
+    drive_single_item_popup(hwnd, false, None, || { keyboard_context(); });
+    assert_eq!(state.preview.borrow().selected_equation(), Some(&primary));
+    drive_object_modal(&window, Action::Inspect {
+        script: primary.script.clone(),
+        bounds: format!("너비 {:.2}  높이 {:.2}", primary.bounds.width, primary.bounds.height),
+    }, None, || {
+        drive_single_item_popup(hwnd, true, None, || { keyboard_context(); });
+    });
+    assert_eq!(unsafe { GetFocus() }, hwnd);
+    assert_eq!(caret(), before);
+    assert_eq!(state.preview.borrow().selected_equation(), Some(&primary));
+    window.draw_initial_frame().unwrap();
     drive_single_item_popup(hwnd, false, None, || { show_context(); });
     assert_eq!(caret(), before);
     assert_eq!(state.preview.borrow().selected_equation(), Some(&primary));
@@ -2639,7 +2653,7 @@ fn exercise_equation_inspector(format: DocumentFormat, ext: &str) {
     assert!(state.preview.borrow().is_current_version(version));
     assert_eq!(state.preview.borrow().selected_equation(), Some(&primary));
     window.draw_initial_frame().unwrap();
-    drive_single_item_popup(hwnd, true, Some(change_equation_selection), || { show_context(); });
+    drive_single_item_popup(hwnd, true, Some(change_equation_selection), || { keyboard_context(); });
     assert_eq!(state.preview.borrow().notice(), Some("메뉴를 연 뒤 수식이나 문서 위치가 바뀌었습니다."));
     assert!(state.preview.borrow().selected_equation().is_none());
     assert_eq!(caret(), before);
@@ -2650,6 +2664,7 @@ fn exercise_equation_inspector(format: DocumentFormat, ext: &str) {
     assert_eq!(state.preview.borrow().selected_equation(), Some(&neighbor));
     click(hwnd, point_for(&window, table).0);
     assert!(state.preview.borrow().selected_equation().is_none());
+    assert!(!state.equation_context_menu(hwnd, sender, LPARAM(-1)));
     assert!(!state.route_object_properties_key(hwnd, &properties_key(hwnd, 1)));
     command(hwnd, MenuCommand::InspectEquation);
     assert_eq!(state.preview.borrow().notice(), Some("본문 직속 수식을 선택하세요."));

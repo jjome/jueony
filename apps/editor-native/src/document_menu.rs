@@ -740,6 +740,7 @@ pub(crate) fn refresh_font_submenu(menu: HMENU, available: [bool; 7]) {
 }
 
 pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_calculation: impl FnOnce() -> bool) {
+    MenuCommand::Cut.set_available(menu, preview.is_none_or(Preview::can_cut_selected_body_span));
     MenuCommand::InsertPageBreak.set_available(menu, preview.is_some_and(Preview::can_insert_page_break));
     MenuCommand::InsertCalendarStamp.set_available(menu, preview.is_some_and(|preview| preview.calendar_stamp_target().is_ok()));
     MenuCommand::CharacterStyle.set_available(menu, preview.is_some_and(|preview| {

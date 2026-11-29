@@ -236,9 +236,120 @@ fn native_cut_requires_both_formats_in_body_and_same_cell() {
             let selected = preview.text_snapshot().unwrap();
             assert_eq!((selected.version, selected.text, selected.caret, selected.anchor), (before, "한🙂글", 3, Some(7)));
             assert_eq!(std::fs::read(path).unwrap(), source);
-            println!("{ext}: confirmed body/cell cut, intact original after failure, unsupported style rejected before publication");
+            drop(preview);
+            exercise_plain_body_span_cut(&window, scratch.path(), format, ext);
+            println!("{ext}: confirmed body/cell and plain body-span cut, original preserved after failure and unsupported style");
         }
     });
+}
+
+fn exercise_plain_body_span_cut(window: &Window, directory: &std::path::Path, format: DocumentFormat, extension: &str) {
+    use crate::clipboard::SYNTHETIC_TEXT_CUT;
+    use jueony_editor_native::{CharacterFormat, FontWeight, FormatBodyText, TextRange};
+
+    let hwnd = window.hwnd;
+    let state = &window.state;
+    let mut editor = open();
+    let blank = editor.create_document().unwrap();
+    let original = editor.paste_body(blank, at(0, 0), at(0, 0), "앞🙂\n\n끝뒤").unwrap().version;
+    let start = at(0, "앞".len());
+    let end = at(2, "끝".len());
+    let source = editor.encode_document(original, format).unwrap();
+    let path = directory.join(format!("plain-span.{extension}"));
+    std::fs::write(&path, &source).unwrap();
+    let select = |editor: &Jueony, version| {
+        let (left, right) = (editor.caret_rect(version, start).unwrap(), editor.caret_rect(version, end).unwrap());
+        let mut preview = state.preview.borrow_mut();
+        let drag = preview.begin_text_drag(right.x, right.y + right.height / 2.0).unwrap();
+        assert!(preview.extend_text_drag(drag, left.x, left.y + left.height / 2.0));
+        assert!(preview.has_body_span());
+        state.sync_active_tsf(&mut preview);
+    };
+    let opened = editor.open_document(&source).unwrap();
+    state.open_document_path(hwnd, path.clone());
+    focus(hwnd);
+    select(&editor, opened);
+    let snapshot = || {
+        let preview = state.preview.borrow();
+        let current = preview.paragraph_snapshot().unwrap();
+        (current.version, current.paragraph, current.caret, preview.body_span_fragments().to_vec())
+    };
+    let baseline = snapshot();
+    assert_eq!((baseline.1, baseline.2), (start.paragraph, start.byte));
+    let exact = state.preview.borrow().reference_editor().body_span_cut_text(baseline.0, start, end).unwrap();
+    assert_eq!(exact, "🙂\r\n\r\n끝");
+    assert!(state.preview.borrow().can_cut_selected_body_span());
+
+    let key = |vk| window_tabs_test::shortcut(state, hwnd, vk, true, false);
+    for failure in [ClipboardError::Busy, ClipboardError::TransferFailed] {
+        SYNTHETIC_TEXT_CUT.set(Some(Err(failure)));
+        key(VK_X.0);
+        assert!(SYNTHETIC_TEXT_CUT.take().is_none());
+        assert_eq!(snapshot(), baseline);
+    }
+    let checks = std::cell::Cell::new(0);
+    SYNTHETIC_TEXT_CUT.set(Some(Ok(())));
+    state.preview.borrow_mut().clipboard_with_tab_guard(ClipboardCommand::Cut,
+        &mut WindowsClipboard(hwnd), || {
+            let previous = checks.replace(checks.get() + 1);
+            previous == 0
+        });
+    assert_eq!(checks.get(), 2);
+    assert!(SYNTHETIC_TEXT_CUT.take().is_none());
+    assert_eq!(snapshot(), baseline);
+
+    let moved = directory.join(format!("plain-span-old.{extension}"));
+    std::fs::rename(&path, &moved).unwrap();
+    std::fs::copy(&moved, &path).unwrap();
+    SYNTHETIC_TEXT_CUT.set(Some(Ok(())));
+    key(VK_X.0);
+    assert_eq!(SYNTHETIC_TEXT_CUT.take(), Some(Ok(())));
+    assert_eq!(snapshot(), baseline);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::rename(moved, &path).unwrap();
+    key(VK_Z.0);
+    assert_eq!(snapshot(), baseline);
+
+    SYNTHETIC_TEXT_CUT.set(Some(Ok(())));
+    key(VK_X.0);
+    assert!(SYNTHETIC_TEXT_CUT.take().is_none());
+    let cut = snapshot();
+    assert_eq!(cut.0.revision, baseline.0.revision + 1);
+    assert_eq!((cut.1, cut.2), (start.paragraph, start.byte));
+    assert!(cut.3.is_empty());
+    let cut_path = directory.join(format!("plain-span-cut.{extension}"));
+    state.preview.borrow_mut().save_new_file(cut_path.clone()).unwrap();
+    let cut_copy = editor.open_file(cut_path).unwrap();
+    assert_eq!(editor.paragraph(cut_copy, start.paragraph), Ok("앞뒤"));
+    assert!(editor.paragraph(cut_copy, at(1, 0).paragraph).is_err());
+    key(VK_Z.0);
+    let undone = snapshot();
+    let serialized = state.preview.borrow().reference_editor().encode_document(undone.0, format).unwrap();
+    assert_eq!(serialized, editor.encode_document(opened, format).unwrap());
+    key(VK_Z.0);
+    assert_eq!(snapshot(), undone);
+    key(VK_Y.0);
+    assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, "앞뒤");
+    assert_eq!(std::fs::read(&path).unwrap(), source);
+
+    let rich = editor.set_body_character_format(FormatBodyText {
+        version: original, range: TextRange { paragraph: start.paragraph, bytes: start.byte.."앞🙂".len() },
+        format: CharacterFormat { weight: Some(FontWeight::Bold), slant: None },
+    }).unwrap();
+    let rich = editor.encode_document(rich, format).unwrap();
+    let rich_path = directory.join(format!("rich-span.{extension}"));
+    std::fs::write(&rich_path, &rich).unwrap();
+    let reopened = editor.open_document(&rich).unwrap();
+    state.open_document_path(hwnd, rich_path.clone());
+    focus(hwnd);
+    select(&editor, reopened);
+    assert!(!state.preview.borrow().can_cut_selected_body_span());
+    let before = snapshot();
+    SYNTHETIC_TEXT_CUT.set(Some(Ok(())));
+    key(VK_X.0);
+    assert_eq!(SYNTHETIC_TEXT_CUT.take(), Some(Ok(())));
+    assert_eq!(snapshot(), before);
+    assert_eq!(std::fs::read(rich_path).unwrap(), rich);
 }
 
 #[test]

@@ -5480,7 +5480,7 @@ impl Preview {
         }
         if self.has_body_span() {
             if cut {
-                return Err(ClipboardError::InvalidText);
+                return self.cut_body_span(clipboard, tab_unchanged);
             }
             if self.has_read_only_body_span() {
                 let span = self.current_read_only_body_span().ok_or(ClipboardError::InvalidText)?;
@@ -5593,6 +5593,48 @@ impl Preview {
             .map_err(|_| ClipboardError::UnsupportedTarget)?;
         self.cancel_pending_input();
         self.cell_view = None;
+        self.apply_edit(Ok(receipt));
+        Ok(())
+    }
+
+    pub(crate) fn can_cut_selected_body_span(&self) -> bool {
+        !self.has_body_span() || self.selected_body_span_cut_text().is_ok()
+    }
+
+    fn selected_body_span_cut_text(&self) -> Result<String, ClipboardError> {
+        if self.has_read_only_body_span()
+            || !self.body_span_overlay.as_ref().is_some_and(|(version, _, _)| *version == self.version)
+        {
+            return Err(ClipboardError::UnsupportedTarget);
+        }
+        let span = self.selection.span(self.caret).map_err(|_| ClipboardError::InvalidText)?
+            .ok_or(ClipboardError::InvalidText)?;
+        self.editor.body_span_cut_text(self.version, span.start, span.end)
+            .map_err(|_| ClipboardError::UnsupportedTarget)
+    }
+
+    fn cut_body_span(
+        &mut self, clipboard: &mut impl TextClipboard, tab_unchanged: &impl Fn() -> bool,
+    ) -> Result<(), ClipboardError> {
+        if !tab_unchanged() || self.editor.check_document_edit_policy(self.version).is_err() {
+            return Err(ClipboardError::UnsupportedTarget);
+        }
+        let (version, anchor, caret) = (self.version, self.selection.anchor(), self.caret);
+        let anchor = anchor.ok_or(ClipboardError::InvalidText)?;
+        let text = self.selected_body_span_cut_text()?;
+        // Prevent replacement of a bound source during publication and the one edit.
+        let _source = self.file.as_ref().map(|_| self.editor.hold_verified_source(version))
+            .transpose().map_err(|_| ClipboardError::UnsupportedTarget)?;
+        clipboard.write_confirmed_plain_cut(&text)?;
+
+        if !tab_unchanged() || self.version != version || self.selection.anchor() != Some(anchor) || self.caret != caret
+            || self.selected_body_span_cut_text().as_deref() != Ok(text.as_str())
+        {
+            return Err(ClipboardError::InvalidText);
+        }
+        let receipt = self.editor.paste_body(version, anchor, caret, "")
+            .map_err(|_| ClipboardError::UnsupportedTarget)?;
+        self.cancel_pending_input();
         self.apply_edit(Ok(receipt));
         Ok(())
     }

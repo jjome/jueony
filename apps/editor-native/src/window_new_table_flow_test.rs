@@ -12,12 +12,12 @@ use windows::{
             SetTimer, ShowWindow, WM_CHAR, WM_CLOSE, WM_COMMAND,
         },
     }},
-    core::w,
+    core::PCWSTR,
 };
 
 #[derive(Clone, Copy)]
 enum TableDecision {
-    Accept,
+    Accept { rows: &'static str, columns: &'static str, width: &'static str },
     Cancel,
     Close,
 }
@@ -50,11 +50,10 @@ unsafe extern "system" fn choose_table(owner: HWND, _: u32, _: usize, _: u32) {
         let _ = unsafe { SendMessageW(dialog, WM_CLOSE, None, None) };
         return;
     }
-    let action = if matches!(decision, TableDecision::Accept) {
-        unsafe {
-            SetDlgItemTextW(dialog, 580, w!("2")).unwrap();
-            SetDlgItemTextW(dialog, 581, w!("3")).unwrap();
-            SetDlgItemTextW(dialog, 583, w!("80")).unwrap();
+    let action = if let TableDecision::Accept { rows, columns, width } = decision {
+        for (control, text) in [(580, rows), (581, columns), (583, width)] {
+            let wide = text.encode_utf16().chain([0]).collect::<Vec<_>>();
+            unsafe { SetDlgItemTextW(dialog, control, PCWSTR(wide.as_ptr())) }.unwrap();
         }
         IDOK
     } else {
@@ -66,8 +65,24 @@ unsafe extern "system" fn choose_table(owner: HWND, _: u32, _: usize, _: u32) {
 pub(in crate::window) fn drive_table_dialog(
     window: &Window, accepted: bool, before_decision: Option<fn(HWND)>, trigger: impl FnOnce(),
 ) -> bool {
+    let decision = if accepted {
+        TableDecision::Accept { rows: "2", columns: "3", width: "80" }
+    } else {
+        TableDecision::Cancel
+    };
+    drive_table_dialog_choice(window, decision, before_decision, trigger)
+}
+
+pub(in crate::window) fn drive_default_width_table_dialog(
+    window: &Window, rows: &'static str, columns: &'static str, trigger: impl FnOnce(),
+) -> bool {
+    drive_table_dialog_choice(window, TableDecision::Accept { rows, columns, width: "" }, None, trigger)
+}
+
+fn drive_table_dialog_choice(
+    window: &Window, decision: TableDecision, before_decision: Option<fn(HWND)>, trigger: impl FnOnce(),
+) -> bool {
     let hwnd = window.hwnd;
-    let decision = if accepted { TableDecision::Accept } else { TableDecision::Cancel };
     TABLE_DIALOG_OWNERSHIP.set(None);
     TABLE_DIALOG_BEFORE_DECISION.set(before_decision);
     TABLE_DIALOG.set(Some((decision, Instant::now() + Duration::from_secs(12))));

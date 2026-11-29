@@ -61,6 +61,10 @@ pub trait TextClipboard {
         Err(ClipboardError::UnsupportedFormat)
     }
 
+    fn write_confirmed_plain_cut(&mut self, _text: &str) -> Result<(), ClipboardError> {
+        Err(ClipboardError::UnsupportedFormat)
+    }
+
     fn write_png(&mut self, _png: &[u8]) -> Result<(), ClipboardError> {
         Err(ClipboardError::UnsupportedFormat)
     }
@@ -80,33 +84,47 @@ pub trait TextClipboard {
 
 pub struct WindowsClipboard(pub HWND);
 
-impl TextClipboard for WindowsClipboard {
-    fn write_confirmed_text_cut(
-        &mut self, text: &str, bold: &[std::ops::Range<usize>],
-    ) -> Result<(), ClipboardError> {
-        let markup = html::encode_cut(text, bold)?;
+impl WindowsClipboard {
+    fn publish_confirmed_cut(&self, text: &str, markup: Option<&[u8]>) -> Result<(), ClipboardError> {
         let unicode: Vec<_> = encode(text)?.into_iter().flat_map(u16::to_le_bytes).collect();
         #[cfg(test)]
         if let Some(result) = SYNTHETIC_TEXT_CUT.take() {
             return result;
         }
-        let html_format = unsafe { RegisterClipboardFormatW(w!("HTML Format")) };
-        if html_format == 0 || unicode.len() > MAX_TEXT_BYTES {
+        if unicode.len() > MAX_TEXT_BYTES {
             return Err(ClipboardError::TransferFailed);
         }
         let unicode_memory = OwnedMemory::from_bytes(&unicode)?;
-        let html_memory = OwnedMemory::from_bytes(&markup)?;
+        let html = markup.map(|bytes| {
+            let format = unsafe { RegisterClipboardFormatW(w!("HTML Format")) };
+            if format == 0 {
+                return Err(ClipboardError::TransferFailed);
+            }
+            Ok((format, OwnedMemory::from_bytes(bytes)?, bytes))
+        }).transpose()?;
         let _access = ClipboardAccess::open(self.0)?;
         unsafe { EmptyClipboard() }.map_err(|_| ClipboardError::TransferFailed)?;
         let unicode_handle = publish_open(UNICODE_TEXT, unicode_memory)?;
-        let html_handle = publish_open(html_format, html_memory)?;
-        for (format, handle, bytes) in [
-            (UNICODE_TEXT, unicode_handle, unicode.as_slice()), (html_format, html_handle, markup.as_slice()),
-        ] {
+        let html = html.map(|(format, memory, bytes)| {
+            Ok::<_, ClipboardError>((format, publish_open(format, memory)?, bytes))
+        }).transpose()?;
+        for (format, handle, bytes) in std::iter::once((UNICODE_TEXT, unicode_handle, unicode.as_slice())).chain(html) {
             let published = unsafe { GetClipboardData(format) }.map_err(|_| ClipboardError::TransferFailed)?;
             confirm_publication(handle, HGLOBAL(published.0), bytes)?;
         }
         Ok(())
+    }
+}
+
+impl TextClipboard for WindowsClipboard {
+    fn write_confirmed_text_cut(
+        &mut self, text: &str, bold: &[std::ops::Range<usize>],
+    ) -> Result<(), ClipboardError> {
+        self.publish_confirmed_cut(text, Some(&html::encode_cut(text, bold)?))
+    }
+
+    fn write_confirmed_plain_cut(&mut self, text: &str) -> Result<(), ClipboardError> {
+        self.publish_confirmed_cut(text, None)
     }
 
     fn write_png(&mut self, png: &[u8]) -> Result<(), ClipboardError> {

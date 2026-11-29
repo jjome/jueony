@@ -277,6 +277,13 @@ impl Jueony {
         self.host.body_span_plain_text(version, start, end)
     }
 
+    /// Exact Unicode text for an editable ordinary body paragraph span.
+    pub fn body_span_cut_text(
+        &self, version: DocumentVersion, start: TextPosition, end: TextPosition,
+    ) -> Result<String, DocumentError> {
+        self.host.body_span_clipboard_text(version, start, end, true)
+    }
+
     pub fn single_section_body_edge(&self, version: DocumentVersion, end: bool) -> Option<TextPosition> {
         self.host.single_section_body_edge(version, end)
     }

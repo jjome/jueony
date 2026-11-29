@@ -3019,6 +3019,11 @@ impl Document {
         self.inner.body_span_plain_text(start, end)
     }
 
+    /// Copies the selected text only if Unicode can represent it and one body edit can join the range.
+    pub fn body_span_cut_text(&self, start: TextPosition, end: TextPosition) -> Result<String, EditDocumentError> {
+        self.inner.body_span_cut_text(start, end)
+    }
+
     /// Validates ordered endpoints in different sections for read-only body text and highlighting.
     pub fn read_body_section_span(
         &self, start: TextPosition, end: TextPosition,

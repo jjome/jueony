@@ -290,25 +290,142 @@ fn nested_horizontal_span_menus_round_trip_both_formats() {
 #[ignore = "requires permission to create an inactive Win32 desktop"]
 fn split_table_repeated_headings_are_read_only_on_the_continuation_page() {
     on_test_desktop("SplitTableCellOwner", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
         let window = Window::create().unwrap();
         let hwnd = window.hwnd;
         let state = &window.state;
         state.enable_document_tabs(hwnd).unwrap();
         let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
         window.draw_initial_frame().unwrap();
-        let scratch = tempfile::tempdir().unwrap();
+        let command = |menu: MenuCommand| {
+            unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(menu as usize)), None) };
+        };
+        let input = |text: &str| {
+            for unit in text.encode_utf16() {
+                unsafe { SendMessageW(hwnd, WM_CHAR, Some(WPARAM(usize::from(unit))), Some(LPARAM(1))) };
+            }
+        };
+        let click_cell = |table, row| super::window_tabs_test::click_owned_table_cell(&window, table, row, 0);
+        let verify_zoom = |index| {
+            use jueony_editor_native::view_preferences::ViewPreferences;
+            let (version, baseline) = {
+                let preview = state.preview.borrow();
+                let (version, page) = preview.page_with_version().unwrap();
+                assert_eq!(page.index, index);
+                assert_eq!(preview.page_count().unwrap(), 2);
+                (version, page.clone())
+            };
+            let a4 = crate::page::Sheet::A4;
+            assert!((baseline.size.width - f64::from(a4.width)).abs() < 0.1);
+            assert!((baseline.size.height - f64::from(a4.height)).abs() < 0.1);
+            assert_eq!(baseline.tables.len(), 1, "page {} has a single table fragment", index + 1);
+            assert!(!baseline.text.is_empty(), "page {} has rendered lines", index + 1);
+            let (width, height) = state.document_viewport(hwnd).unwrap();
+            let mut first_zoom = 0.0;
+            for (menu, preference) in [
+                (MenuCommand::ActualSize, ViewPreferences::ActualSize),
+                (MenuCommand::FitPage, ViewPreferences::FitPage),
+                (MenuCommand::ActualSize, ViewPreferences::ActualSize),
+            ] {
+                command(menu);
+                window.draw_initial_frame().unwrap();
+                assert!(state.paint_error.get().is_none());
+                let view = state.view.get();
+                assert_eq!(view.preference(), preference);
+                let preview = state.preview.borrow();
+                let placement = view.page(width, height, preview.sheet());
+                if preference == ViewPreferences::FitPage {
+                    assert!(placement.fit && placement.zoom < first_zoom);
+                } else {
+                    assert!(!placement.fit);
+                    assert_eq!(placement.zoom, 1.0);
+                    first_zoom = placement.zoom;
+                }
+                assert_eq!(preview.page_count().unwrap(), 2);
+                assert_eq!(preview.page_with_version(), Some((version, &baseline)),
+                    "zoom must preserve every document-space line and cell on page {}", index + 1);
+            }
+            baseline
+        };
 
         for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             let path = scratch.path().join(format!("split.{extension}"));
-            let original = split_fixture(format);
-            std::fs::write(&path, &original).unwrap();
-            state.open_document_path(hwnd, path.clone());
+            command(MenuCommand::New);
+            command(MenuCommand::FitPage);
+            let start = Paragraph { section: 0, index: 0 };
+            assert_eq!(state.preview.borrow().page_count().unwrap(), 1);
+            input("본문");
+            let (_, insertion) = state.preview.borrow().body_insertion().unwrap();
+            assert_eq!((insertion.paragraph, insertion.byte), (start, "본문".len()));
+            assert!(super::window_tabs_test::new_table_flow::drive_default_width_table_dialog(
+                &window, "12", "2", || command(MenuCommand::InsertTable)));
+            let created = {
+                let preview = state.preview.borrow();
+                let page = preview.page().unwrap();
+                assert_eq!((page.index, page.tables.len(), page.table_cells.len()), (0, 1, 24),
+                    "{extension}: create a single complete table before adding more body lines");
+                page.table_cells[0].table
+            };
+            assert_eq!(created.anchor, Paragraph { section: 0, index: 1 });
+            for (row, marker) in [(0, "첫제목"), (1, "둘째제목"), (11, "마지막자료")] {
+                click_cell(created, row);
+                let snapshot = {
+                    let preview = state.preview.borrow();
+                    preview.text_snapshot().unwrap().paragraph
+                };
+                assert_eq!(snapshot, jueony_editor_native::DocumentSourceLocation::Cell(
+                    CellParagraph { table: created, row, column: 0, paragraph: 0 }));
+                input(marker);
+            }
+            {
+                use jueony_editor_native::{TablePageBreak, TablePagination};
+                let mut preview = state.preview.borrow_mut();
+                let (target, current) = preview.table_pagination_target().unwrap();
+                assert_eq!(current, TablePagination {
+                    page_break: TablePageBreak::None, header_rows: 0, repeat_header: false,
+                });
+                assert!(preview.apply_table_pagination(target, TablePagination {
+                    page_break: TablePageBreak::Row, header_rows: 2, repeat_header: true,
+                }).unwrap());
+                assert!(click_run(&mut preview, "본문"));
+                assert!(preview.move_body_paragraph_edge(false).is_some());
+                let (_, caret) = preview.body_insertion().unwrap();
+                assert_eq!((caret.paragraph, caret.byte), (start, 0));
+                state.sync_active_tsf(&mut preview);
+            }
+            for index in 1..=35 {
+                input("본문\r");
+                let (_, caret) = state.preview.borrow().body_insertion().unwrap();
+                assert_eq!((caret.paragraph, caret.byte), (Paragraph { section: 0, index }, 0));
+            }
             {
                 let mut preview = state.preview.borrow_mut();
                 assert_eq!(preview.page_count().unwrap(), 2);
+                preview.save_new_file(path.clone()).unwrap();
+                preview.open_file(path.clone()).unwrap();
+                assert_eq!(preview.preferred_format(), format);
+                state.sync_active_tsf(&mut preview);
+            }
+            let original = std::fs::read(&path).unwrap();
+            let first = verify_zoom(0);
+            let owner = first.table_cells.iter().find(|cell| (cell.row, cell.column) == (0, 0)).unwrap().table;
+            assert_eq!(owner.anchor, Paragraph { section: 0, index: 36 });
+            assert_eq!(owner.control, created.control, "{extension}: body input must preserve the table control slot");
+            {
+                let mut preview = state.preview.borrow_mut();
                 assert!(click_run(&mut preview, "첫제목"));
                 assert_eq!(preview.text_snapshot().unwrap().text, "첫제목");
-                assert!(preview.browse_page(PageDirection::Next).unwrap());
+            }
+            command(MenuCommand::NextPage);
+            let continuation = verify_zoom(1);
+            assert!(continuation.table_cells.iter().any(|cell|
+                cell.table == owner && (cell.row, cell.column) == (11, 0)));
+            assert!(continuation.table_cells.iter().all(|cell| cell.table == owner && cell.row >= 2),
+                "{extension}: next-page cells must retain their exact source table and exclude duplicate heading owners");
+            command(MenuCommand::FitPage);
+            {
+                let mut preview = state.preview.borrow_mut();
                 let before = preview.page_with_version().unwrap().0;
                 assert!(!click_run(&mut preview, "첫제목"), "repeated heading must not own a caret");
                 assert!(!click_run(&mut preview, "둘째제목"), "second repeated heading must not own a caret");
@@ -325,58 +442,67 @@ fn split_table_repeated_headings_are_read_only_on_the_continuation_page() {
                 assert_eq!(preview.text_snapshot().unwrap().text, "마지막자료");
                 state.sync_active_tsf(&mut preview);
             }
+            click_cell(owner, 11);
+            let before = {
+                let preview = state.preview.borrow();
+                let snapshot = preview.text_snapshot().unwrap();
+                assert_eq!(snapshot.paragraph, jueony_editor_native::DocumentSourceLocation::Cell(
+                    CellParagraph { table: owner, row: 11, column: 0, paragraph: 0 }));
+                assert_eq!(snapshot.text, "마지막자료");
+                snapshot.version
+            };
             unsafe { SendMessageW(hwnd, WM_CHAR, Some(WPARAM('Z' as usize)), None) };
-            let output = scratch.path().join(format!("edited.{extension}"));
-            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
-            let mut editor = jueony_editor_native::open();
-            let version = editor.open_document(&std::fs::read(output).unwrap()).unwrap();
-            let table = editor.tables(version, Paragraph { section: 0, index: 36 }).unwrap()[0];
-            let cell = |row| CellParagraph { table, row, column: 0, paragraph: 0 };
-            assert_eq!(editor.cell_paragraph(version, cell(0)).unwrap(), "첫제목");
-            assert_eq!(editor.cell_paragraph(version, cell(1)).unwrap(), "둘째제목");
-            let changed = editor.cell_paragraph(version, cell(11)).unwrap();
+            let edited = state.preview.borrow().document_version();
+            assert_eq!(edited.revision, before.revision + 1, "{extension}: one continuation cell edit");
+            let changed = state.preview.borrow().text_snapshot().unwrap().text.to_owned();
             assert_eq!(changed.replace('Z', ""), "마지막자료");
             assert_eq!(changed.matches('Z').count(), 1);
-            assert_eq!(std::fs::read(path).unwrap(), original);
+
+            let mut editor = jueony_editor_native::open();
+            for (menu, phase, expected) in [
+                (MenuCommand::Undo, "undo", "마지막자료"),
+                (MenuCommand::Redo, "redo", changed.as_str()),
+            ] {
+                let revision = state.preview.borrow().document_version().revision;
+                command(menu);
+                assert_eq!(state.preview.borrow().document_version().revision, revision + 1);
+                let live = verify_zoom(1);
+                assert_eq!(live.tables, continuation.tables);
+                assert_eq!(live.table_cells, continuation.table_cells);
+                assert_eq!(live.text == continuation.text, menu == MenuCommand::Undo,
+                    "{extension}/{phase}: continuation lines restore or replay the edit");
+
+                let output = scratch.path().join(format!("{phase}.{extension}"));
+                state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                let version = editor.open_file(output).unwrap();
+                let table = editor.tables(version, Paragraph { section: 0, index: 36 }).unwrap()[0];
+                assert_eq!(table, owner);
+                let cell = |row| CellParagraph { table, row, column: 0, paragraph: 0 };
+                assert_eq!(editor.cell_paragraph(version, cell(0)).unwrap(), "첫제목");
+                assert_eq!(editor.cell_paragraph(version, cell(1)).unwrap(), "둘째제목");
+                assert_eq!(editor.cell_paragraph(version, cell(11)).unwrap(), expected);
+                let layout = editor.page_layout(version, 0..2).unwrap();
+                assert_eq!(layout.total_pages, 2);
+                let [saved_first, saved_second] = layout.pages.as_slice() else { panic!("both A4 pages"); };
+                for (saved, onscreen) in [(saved_first, &first), (saved_second, &live)] {
+                    assert_eq!(saved.index, onscreen.index);
+                    assert_eq!(saved.size, onscreen.size);
+                    assert_eq!(saved.tables, onscreen.tables);
+                    assert_eq!(saved.table_cells, onscreen.table_cells);
+                }
+                assert_eq!(saved_first.text, first.text, "{extension}/{phase}: first-page lines");
+                assert_eq!(saved_second.text, live.text, "{extension}/{phase}: continuation lines");
+                assert_eq!(std::fs::read(&path).unwrap(), original);
+            }
+            println!("{extension}: native New and Create Table, natural A4 split, two-page zoom, continuation edit plus Undo/Redo and saved geometry");
         }
+        crate::profile_directory::MACRO_TEST_PROFILE.take();
     });
 }
 
 fn click_run(preview: &mut Preview, marker: &str) -> bool {
     let bounds = preview.page().unwrap().text.iter().find(|run| run.text == marker).unwrap().bounds;
     preview.begin_text_drag(bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0).is_some()
-}
-
-fn split_fixture(format: DocumentFormat) -> Vec<u8> {
-    use rhwp_wrap::{BodyParagraph, CellParagraph, CellTextRange, DocumentEdit, NewDocument,
-        TablePageBreak, TablePagination, TextPosition, TextRange, new_document};
-
-    let first = BodyParagraph { section: 0, paragraph: 0 };
-    let mut document = new_document(NewDocument::default()).unwrap();
-    document.apply(DocumentEdit::ReplaceText {
-        range: TextRange { paragraph: first, bytes: 0..0 }, replacement: "본문",
-    }).unwrap();
-    document.apply(DocumentEdit::InsertTable {
-        at: TextPosition { paragraph: first, byte: "본문".len() }, rows: 12, columns: 2,
-    }).unwrap();
-    let table = document.tables_in_paragraph(BodyParagraph { section: 0, paragraph: 1 }).unwrap()[0];
-    for (row, marker) in [(0, "첫제목"), (1, "둘째제목"), (11, "마지막자료")] {
-        let paragraph = CellParagraph { table, row, column: 0, paragraph: 0 };
-        document.replace_cell_text(CellTextRange { paragraph, bytes: 0..0 }, marker).unwrap();
-    }
-    document.set_table_pagination(table, TablePagination {
-        page_break: TablePageBreak::Row, header_rows: 2, repeat_header: true,
-    }).unwrap();
-    for _ in 0..35 {
-        document.apply(DocumentEdit::SplitParagraph { at: TextPosition { paragraph: first, byte: 0 } }).unwrap();
-        document.apply(DocumentEdit::ReplaceText {
-            range: TextRange { paragraph: first, bytes: 0..0 }, replacement: "본문",
-        }).unwrap();
-    }
-    document.encode(match format {
-        DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
-        DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
-    }).unwrap()
 }
 
 #[test]

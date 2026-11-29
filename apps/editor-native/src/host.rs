@@ -613,12 +613,20 @@ impl Host {
     pub(crate) fn body_span_plain_text(
         &self, version: DocumentVersion, start: TextPosition, end: TextPosition,
     ) -> Result<String, DocumentError> {
+        self.body_span_clipboard_text(version, start, end, false)
+    }
+
+    pub(crate) fn body_span_clipboard_text(
+        &self, version: DocumentVersion, start: TextPosition, end: TextPosition, cut: bool,
+    ) -> Result<String, DocumentError> {
         let position = |at: TextPosition| rhwp_wrap::TextPosition {
             paragraph: rhwp_wrap::BodyParagraph { section: at.paragraph.section, paragraph: at.paragraph.index },
             byte: at.byte,
         };
-        self.current_document(version)?.document().body_span_plain_text(position(start), position(end))
-            .map_err(crate::adapters::edit_error)
+        let document = self.current_document(version)?.document();
+        let result = if cut { document.body_span_cut_text(position(start), position(end)) }
+            else { document.body_span_plain_text(position(start), position(end)) };
+        result.map_err(crate::adapters::edit_error)
     }
 
     pub(crate) fn single_section_body_edge(&self, version: DocumentVersion, end: bool) -> Option<TextPosition> {

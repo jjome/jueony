@@ -63,16 +63,6 @@ impl StoredSumPlan {
 }
 
 impl RhwpWrap {
-    pub(crate) fn nested_bottom_caption_attachment_evidence(
-        document: &Document, page: u32, address: &crate::NestedCellAddress,
-    ) -> Result<(DocumentFormat, [u8; 32]), DocumentError> {
-        let (format, token) = document.nested_bottom_caption_attachment_evidence(page, &engine_nested_cell(address)).map_err(edit_error)?;
-        let format = match format {
-            rhwp_wrap::DocumentFormat::Hwp => DocumentFormat::Hwp,
-            rhwp_wrap::DocumentFormat::Hwpx => DocumentFormat::Hwpx,
-        };
-        Ok((format, token))
-    }
     #[cfg(windows)]
     pub(crate) fn prepare_bound_hwpx_table_cut(document: &Document, original_zip: &[u8], table: TableAddress)
         -> Result<BoundHwpxTableCut, DocumentError>

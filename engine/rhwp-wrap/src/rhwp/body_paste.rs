@@ -372,6 +372,71 @@ impl EngineDocument {
         Ok(((style.local_name.clone(), style.english_name.clone()), direction, shapes))
     }
 
+    pub(crate) fn body_span_cut_text(&self, start: TextPosition, end: TextPosition) -> Result<String, EditDocumentError> {
+        use ::rhwp::model::style::HeadType;
+
+        let unsupported = EditDocumentError::UnsupportedContent;
+        let selected = self.body_span_plain_text(start, end)?;
+        if selected.len() > 256 * 1024 {
+            return Err(unsupported);
+        }
+        let first = start.paragraph;
+        let last = end.paragraph;
+        let original = structurally_editable_paragraph(&self.core, first)?;
+        self.checked_body_join_scalars(first, last, original)?;
+        // Unicode transfers paragraph breaks but cannot carry named paragraph
+        // styles or direct paragraph formatting lost by joining the range.
+        let info = &self.core.document().doc_info;
+        let default = info.styles.first().ok_or(unsupported)?;
+        let regular = character_shape(&self.core, 0).ok_or(unsupported)?;
+        if original.style_id != 0 || original.para_shape_id != default.para_shape_id || default.char_shape_id != 0
+            || info.para_shapes.get(usize::from(default.para_shape_id)).is_none_or(|shape| shape.head_type != HeadType::None)
+            || regular.bold || regular.italic || shape_underline(regular) != BodyUnderline::Off
+        {
+            return Err(unsupported);
+        }
+        for index in first.paragraph..=last.paragraph {
+            let address = BodyParagraph { paragraph: index, ..first };
+            let paragraph = structurally_editable_paragraph(&self.core, address)?;
+            let begin = if address == first { start.byte } else { 0 };
+            let finish = if address == last { end.byte } else { paragraph.text.len() };
+            if paragraph.text.is_empty() && paragraph.char_shapes.iter().any(|shape| shape.char_shape_id != 0) {
+                return Err(unsupported);
+            }
+            if begin < finish && !self.text_cut_bold_runs(crate::ClipboardTextRange::Body(TextRange {
+                paragraph: address, bytes: begin..finish,
+            }))?.is_empty() {
+                return Err(unsupported);
+            }
+        }
+        Ok(selected)
+    }
+
+    fn checked_body_join_scalars(
+        &self, first: BodyParagraph, last: BodyParagraph, original: &Paragraph,
+    ) -> Result<usize, EditDocumentError> {
+        if first == last {
+            return Ok(0);
+        }
+        let mut scalars = original.text.chars().count();
+        for index in first.paragraph + 1..=last.paragraph {
+            let paragraph = structurally_editable_paragraph(&self.core, BodyParagraph { paragraph: index, ..first })?;
+            if !paragraph.controls.is_empty()
+                || paragraph.column_type != ColumnBreakType::None
+                || paragraph.raw_break_type != 0
+                || paragraph.numbering_restart.is_some()
+                || paragraph.style_id != original.style_id
+                || paragraph.para_shape_id != original.para_shape_id
+            {
+                return Err(EditDocumentError::UnsupportedContent);
+            }
+            if index < last.paragraph {
+                scalars += paragraph.text.chars().count();
+            }
+        }
+        Ok(scalars)
+    }
+
     pub(crate) fn paste_body(
         &mut self, start: TextPosition, end: TextPosition, inserted: &[&str],
     ) -> Result<AppliedEdit, EditDocumentError> {
@@ -394,25 +459,8 @@ impl EngineDocument {
         let final_paragraph = structurally_editable_paragraph(&self.core, last)?;
         let suffix = final_paragraph.text.get(end.byte..).ok_or(EditDocumentError::InvalidRange)?;
         let joins = last.paragraph - first.paragraph;
-        let mut selection_end = final_paragraph.text[..end.byte].chars().count();
-        if joins > 0 {
-            for index in first.paragraph..last.paragraph {
-                let paragraph = structurally_editable_paragraph(&self.core, BodyParagraph { paragraph: index, ..first })?;
-                selection_end += paragraph.text.chars().count();
-            }
-            for index in first.paragraph + 1..=last.paragraph {
-                let paragraph = structurally_editable_paragraph(&self.core, BodyParagraph { paragraph: index, ..first })?;
-                if !paragraph.controls.is_empty()
-                    || paragraph.column_type != ColumnBreakType::None
-                    || paragraph.raw_break_type != 0
-                    || paragraph.numbering_restart.is_some()
-                    || paragraph.style_id != original.style_id
-                    || paragraph.para_shape_id != original.para_shape_id
-                {
-                    return Err(EditDocumentError::UnsupportedContent);
-                }
-            }
-        }
+        let selection_end = self.checked_body_join_scalars(first, last, original)?
+            + final_paragraph.text[..end.byte].chars().count();
         let selection_start = prefix.chars().count();
         let splits = inserted.len() - 1;
         let caret = TextPosition {

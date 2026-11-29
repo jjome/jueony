@@ -75,9 +75,13 @@ impl BodyParagraphInsertReview {
         let heading = format!("구역 {} · 문단 {} · 글자 뒤 {} · 리비전 {}",
             self.at.paragraph.section + 1, self.at.paragraph.index + 1,
             self.capture.selected_text()[..self.at.byte].chars().count(), self.version.revision);
+        let paragraphs = self.expected.iter().enumerate().map(|(offset, text)| {
+            format!("문단 {}: {text}", self.paragraph_at(offset).index + 1)
+        }).collect::<Vec<_>>().join("\n");
         AgentReviewText {
-            before: format!("{heading}\n{}", self.capture.selected_text()),
-            after: format!("{heading}\n{}", self.expected.join("\n")),
+            before: format!("{heading}\n대상 문단 수: 1\n문단 {}: {}",
+                self.at.paragraph.index + 1, self.capture.selected_text()),
+            after: format!("{heading}\n대상 문단 수: {}\n{paragraphs}", self.expected.len()),
             changed: 1,
         }
     }

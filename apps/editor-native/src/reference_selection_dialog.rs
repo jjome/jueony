@@ -1408,6 +1408,8 @@ impl Search<'_> {
                             set_text(window, EXCERPT, "")?;
                             set_text(window, STATUS, &error)?;
                             set_buttons(window, [(CHOOSE, false), (OPEN_ORIGINAL, false)])?;
+                            let query = control(window, QUERY)?;
+                            unsafe { let _ = SetFocus(Some(query)); }
                         }
                     }
                 }

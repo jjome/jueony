@@ -17,6 +17,7 @@ struct ModalSteps {
 }
 
 thread_local! {
+    static FORM_REPLACEMENT_OVERRIDE: Cell<Option<&'static str>> = const { Cell::new(None) };
     static TWO_LINE_INPUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static TABLE_ROWS: std::cell::Cell<u16> = const { std::cell::Cell::new(2) };
     static MACRO_INDEX: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -141,6 +142,10 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                 SetDlgItemTextW(popup, 591, w!("둘째")).unwrap();
                 SetDlgItemTextW(popup, 592, w!("두 줄 합성 기록")).unwrap();
             } else if GetDlgItem(Some(popup), 592).is_ok() {
+                if let Some(replacement) = FORM_REPLACEMENT_OVERRIDE.take() {
+                    let value: Vec<_> = replacement.encode_utf16().chain([0]).collect();
+                    SetDlgItemTextW(popup, 591, PCWSTR(value.as_ptr())).unwrap();
+                }
                 DRAFT_VALUES.with_borrow(|value| {
                     let value = value.as_ref().map_or(w!("term=검토 완료"), |text| PCWSTR(text.as_ptr()));
                     SetDlgItemTextW(popup, 592, value).unwrap();
@@ -1743,6 +1748,7 @@ fn native_registered_business_form_reopens_and_rejects_changed_source() {
             assert_eq!(selected.name(), "이름 변경한 업무");
             assert_eq!(selected.local_template().unwrap().path(), source.canonicalize().unwrap());
 
+            FORM_REPLACEMENT_OVERRIDE.set(Some("확정: ${term}"));
             run_macro_steps(&window, VecDeque::from([
                 ("저장된 반복 치환", 683), ("등록 양식 관리", RegisteredFormAction::SaveCopy as usize),
                 ("본문 반복 치환", approve), ("업무 양식 사본 확인", approve),
@@ -1751,9 +1757,9 @@ fn native_registered_business_form_reopens_and_rejects_changed_source() {
             assert_eq!(window.state.preview.borrow().file_path(), Some(target.as_path()));
             let (before, after) = MASTER_REVIEW.take().unwrap();
             assert!(before.contains("이름 변경한 업무") && before.contains(source.file_name().unwrap().to_str().unwrap()));
-            assert_eq!(after, "검토 완료");
+            assert_eq!(after, "확정: 검토 완료");
             let saved = editor.open_file(target).unwrap();
-            assert_eq!(editor.paragraph(saved, paragraph), Ok("업무 본문 검토 완료"));
+            assert_eq!(editor.paragraph(saved, paragraph), Ok("업무 본문 확정: 검토 완료"));
             assert_eq!(std::fs::read(&source).unwrap(), source_bytes);
             window.state.close_active_tab(window.hwnd);
 

@@ -9628,7 +9628,7 @@ impl WindowState {
                         for name in input.variables.keys() {
                             recipe.declare_variable(name, VariableType::Text).map_err(|_| "양식 변수 이름을 확인하세요.")?;
                         }
-                        recipe.add_replacement(definition.needle_template(), definition.replacement_template())
+                        recipe.add_replacement(&input.needle_template, &input.replacement_template)
                             .map_err(|_| "양식 치환 정의를 확인하세요.")?;
                         let form = template.with_recipe(recipe);
                         let check_file_source = || -> std::result::Result<(), Box<dyn std::error::Error>> {

@@ -33,6 +33,8 @@ const VARIABLE_UNITS: usize = 64 * 1024;
 
 pub(crate) struct MacroDialogInput {
     pub(crate) recipe: BodyReplacementRecipe,
+    pub(crate) needle_template: String,
+    pub(crate) replacement_template: String,
     pub(crate) variables: BTreeMap<String, String>,
 }
 
@@ -341,7 +343,9 @@ fn build_input(needle: &str, replacement: &str, source: &str) -> Result<MacroDia
         let field = if matches!(error, MacroRecipeError::MissingVariable(_)) { VARIABLES } else { NEEDLE };
         InputError::Field(field, error.to_string())
     })?;
-    Ok(MacroDialogInput { recipe, variables })
+    Ok(MacroDialogInput {
+        recipe, variables, needle_template: needle.to_owned(), replacement_template: replacement.to_owned(),
+    })
 }
 
 fn parse_variables(source: &str) -> Result<BTreeMap<String, String>, InputError> {

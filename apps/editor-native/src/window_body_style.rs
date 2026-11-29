@@ -1216,11 +1216,29 @@ fn choose_style_import(hwnd: HWND) -> Result<Option<StyleImportChoice>, &'static
     let characters = source.character_style_declarations(version).map_err(|_| "원본 글자 스타일을 읽을 수 없습니다.")?;
     let declarations = style_transfer_catalog(declarations, characters);
     if declarations.is_empty() {
-        return Err("원본에 가져올 문단 스타일이 없습니다.");
+        return Err("원본에 가져올 문단 또는 글자 스타일이 없습니다.");
     }
-    let Some(selected) = select_transfer_style(hwnd, &declarations)? else { return Ok(None) };
+    let style_name = |wanted| declarations.iter().find(|(candidate, _)| !candidate.character && candidate.id == wanted)
+        .map(|(_, name)| name.as_str());
+    let point = style_menu_position()?;
+    let options: Vec<_> = declarations.iter().map(|(id, name)| {
+        let label = if id.character {
+            format!("{name} (글자)")
+        } else {
+            let next = source.next_paragraph_style(version, id.id).ok().flatten();
+            match next {
+                Some(next) if next == id.id => format!("{name} · 다음: 자기 자신"),
+                Some(next) => format!("{name} · 다음: {}", style_name(next).unwrap_or("확인 불가")),
+                None => format!("{name} · 다음: 확인 불가"),
+            }
+        };
+        (id.id, label)
+    }).collect();
+    let Some(selected) = crate::preview::body_font_menu::choose_declaration(
+        hwnd, point.x, point.y, &options, None,
+    ).map_err(|_| "원본 스타일 메뉴를 열 수 없습니다.")? else { return Ok(None); };
     let (id, original_name) = declarations.iter().find(|(id, _)| id.id == selected)
-        .ok_or("선택한 원본 문단 스타일을 찾을 수 없습니다.")?;
+        .ok_or("선택한 원본 스타일을 찾을 수 없습니다.")?;
     let name = crate::story_dialog::edit_single_line(
         hwnd, IMPORT_NAME_TITLE, "대상 문서에서 사용할 고유한 이름", original_name,
     ).map_err(|_| "스타일 이름 입력 창을 열 수 없습니다.")?;

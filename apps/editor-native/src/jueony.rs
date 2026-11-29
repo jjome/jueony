@@ -415,6 +415,14 @@ impl Jueony {
         self.host.import_portable_paragraph_pair(version, source)
     }
 
+    /// Appends the portable v1 paragraph styles and their next links in one edit.
+    #[cfg(windows)]
+    pub fn import_portable_paragraph_styles(
+        &mut self, version: DocumentVersion, source: &std::path::Path,
+    ) -> Result<(DocumentVersion, Vec<u8>), DocumentError> {
+        self.host.import_portable_paragraph_styles(version, source, false)
+    }
+
     pub fn import_paragraph_style(
         &mut self, version: DocumentVersion, source_bytes: &[u8], style: u8, name: &str,
     ) -> Result<(DocumentVersion, u8), DocumentError> {
@@ -2601,6 +2609,14 @@ impl Jueony {
         &self, version: DocumentVersion, style: u8, path: &std::path::Path,
     ) -> Result<(), FileError> {
         self.host.export_portable_paragraph_pair(version, style, path)
+    }
+
+    /// Publishes the selected paragraph style and its complete next-style chain.
+    #[cfg(windows)]
+    pub fn export_portable_paragraph_styles(
+        &self, version: DocumentVersion, style: u8, path: &std::path::Path,
+    ) -> Result<(), FileError> {
+        self.host.export_portable_paragraph_styles(version, style, path)
     }
 
     pub fn export_character_style_copy(

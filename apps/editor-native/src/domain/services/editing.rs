@@ -196,14 +196,14 @@ impl<E: DocumentEngine> Editing<E> {
     }
 
     #[cfg(windows)]
-    pub(crate) fn import_portable_paragraph_pair(
+    pub(crate) fn import_portable_paragraph_styles(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion,
-        styles: &[rhwp_wrap::PortableParagraphStyleDefinition; 2],
-    ) -> Result<(DocumentVersion, [u8; 2]), DocumentError> {
+        styles: &[rhwp_wrap::PortableParagraphStyleEntry],
+    ) -> Result<(DocumentVersion, Vec<u8>), DocumentError> {
         if version != document.version() {
             return Err(DocumentError::StaleVersion);
         }
-        self.record_change(document, |engine, doc| engine.import_portable_paragraph_pair(doc, styles))
+        self.record_change(document, |engine, doc| engine.import_portable_paragraph_styles(doc, styles))
     }
 
     pub(crate) fn import_paragraph_style(

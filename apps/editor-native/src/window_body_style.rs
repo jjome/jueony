@@ -590,7 +590,7 @@ impl WindowState {
         self.set_notice(hwnd, message);
     }
 
-    pub(super) fn export_portable_paragraph_pair(&self, hwnd: HWND) {
+    pub(super) fn export_portable_paragraph_styles(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
@@ -613,8 +613,8 @@ impl WindowState {
             }
             drop(preview);
             let style = u8::try_from(id).map_err(|_| "문단 스타일을 다시 선택하세요.")?;
-            let path = crate::file_dialog::save_portable_paragraph_pair(hwnd)
-                .map_err(|_| "문단 스타일 쌍을 저장할 새 JSON 파일을 선택하세요.")?;
+            let path = crate::file_dialog::save_portable_paragraph_styles(hwnd)
+                .map_err(|_| "문단 스타일 묶음을 저장할 새 JSON 파일을 선택하세요.")?;
             Ok(path.map(|path| (path, style)))
         })();
         self.file_prompt.set(false);
@@ -626,17 +626,17 @@ impl WindowState {
         if self.tsf_is_composing() || !self.formatting_target_matches(&self.preview.borrow(), &scope) {
             return self.set_notice(hwnd, "스타일을 선택할 때의 원본 문서가 변경되었습니다.");
         }
-        let result = self.document_file_session().publish_portable_paragraph_pair(&path, version, style);
+        let result = self.document_file_session().publish_portable_paragraph_styles(&path, version, style);
         let message = match result {
-            Ok(()) => "문단 스타일 쌍을 JSON 파일로 저장했습니다.",
+            Ok(()) => "선택한 문단 스타일과 다음 스타일 연결을 JSON 파일로 저장했습니다.",
             Err(jueony_editor_native::FileError::Document(jueony_editor_native::DocumentError::Unsupported)) =>
-                "서로 다음 스타일로 연결된 기본 문단 스타일 두 개를 선택하세요.",
+                "선택한 문단 스타일과 다음 스타일의 서식을 확인하세요.",
             Err(error) => super::file_error_message(error),
         };
         self.set_notice(hwnd, message);
     }
 
-    pub(super) fn import_portable_paragraph_pair(&self, hwnd: HWND) {
+    pub(super) fn import_portable_paragraph_styles(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
@@ -645,20 +645,20 @@ impl WindowState {
         };
         let Some(scope) = self.capture_formatting_target(hwnd) else { return };
         self.file_prompt.set(true);
-        let selected = crate::file_dialog::open_portable_paragraph_pair(hwnd);
+        let selected = crate::file_dialog::open_portable_paragraph_styles(hwnd);
         self.file_prompt.set(false);
         match selected {
             Ok(Some(path)) => self.run_formatting_edit(hwnd, scope, |preview| {
-                let message = match preview.import_portable_paragraph_pair(version, &path) {
-                    Ok(()) => "문단 스타일 두 개와 다음 스타일 연결을 가져왔습니다.",
+                let message = match preview.import_portable_paragraph_styles(version, &path) {
+                    Ok(()) => "문단 스타일과 다음 스타일 연결을 가져왔습니다.",
                     Err(jueony_editor_native::DocumentError::Unsupported) =>
-                        "문단 스타일 쌍의 JSON 형식과 대상 문서의 글꼴·문단 모양을 확인하세요.",
+                        "문단 스타일의 JSON 형식과 대상 문서의 글꼴·문단 모양을 확인하세요.",
                     Err(error) => style_import_error_notice(error),
                 };
                 preview.show_notice(message);
             }),
             Ok(None) => {}
-            Err(_) => self.set_notice(hwnd, "문단 스타일 쌍 파일을 열 수 없습니다."),
+            Err(_) => self.set_notice(hwnd, "문단 스타일 파일을 열 수 없습니다."),
         }
     }
 
@@ -3984,6 +3984,7 @@ mod tests {
             assert_custom_hwpx_paragraph_style_copy(&window, scratch.path());
             assert_portable_paragraph_pair_export(&window, scratch.path());
             assert_paragraph_outline_binding_exchange(&window, scratch.path());
+            assert_portable_paragraph_style_chain(&window, scratch.path());
         });
     }
 
@@ -4106,24 +4107,24 @@ mod tests {
             version: cycle, range: TextRange { paragraph, bytes: 0..0 }, replacement: "패키지에 넣지 않을 본문",
         }).unwrap();
         let version = || state.preview.borrow().page_with_version().unwrap().0;
-        let command = MenuCommand::ExportPortableParagraphPair;
+        let command = MenuCommand::ExportPortableParagraphStyles;
 
         let canonical = editor.encode_document(cycle, DocumentFormat::Hwpx).unwrap();
         let geometry = jueony_editor_native::ParagraphGeometry {
             margin_left: 4320, margin_right: 2400, indent: -750, spacing_before: 0, spacing_after: 0,
         };
         let (authored_source, source_resources) = author_portable_pair_with_tabs(
-            &mut editor, &canonical, [first, second], geometry, false,
+            &mut editor, &canonical, &[first, second], geometry, false,
         );
         let (authored_target, target_resources) = author_portable_pair_with_tabs(
-            &mut editor, &canonical, [first, second], geometry, true,
+            &mut editor, &canonical, &[first, second], geometry, true,
         );
         assert_ne!(source_resources.tab, target_resources.tab);
         assert_ne!(source_resources.paragraph_border, target_resources.paragraph_border);
         assert_ne!(source_resources.character_border, target_resources.character_border);
         assert_ne!(source_resources.character_shape, target_resources.character_shape);
         let (unrepresentable, _) = author_portable_pair_with_tabs(
-            &mut editor, &canonical, [first, second],
+            &mut editor, &canonical, &[first, second],
             jueony_editor_native::ParagraphGeometry { margin_left: 4321, ..geometry }, false,
         );
         let rejected_geometry = scratch.join("portable-geometry-rejected.json");
@@ -4280,15 +4281,125 @@ mod tests {
         assert_eq!(std::fs::read(invalid_source).unwrap(), unsupported_shape);
 
         let broken = editor.set_next_paragraph_style(cycle, first, first).unwrap();
-        let path = scratch.join("portable-single-link.hwpx");
-        std::fs::write(&path, editor.encode_document(broken, DocumentFormat::Hwpx).unwrap()).unwrap();
-        state.open_document_path(hwnd, path);
+        let bytes = editor.encode_document(broken, DocumentFormat::Hwpx).unwrap();
+        let broken = editor.open_document(&bytes).unwrap();
         let rejected = scratch.join("portable-single-link-output.json");
-        VIEW_BACKUP_REQUEST.set(Some((rejected.clone(), false)));
-        choose_last_popup_entry(hwnd, command, None);
-        assert!(VIEW_BACKUP_REQUEST.take().is_none());
+        assert_eq!(editor.export_portable_paragraph_pair(broken, second, &rejected),
+            Err(jueony_editor_native::FileError::Document(jueony_editor_native::DocumentError::Unsupported)));
         assert!(!rejected.exists());
-        assert!(state.preview.borrow().notice().unwrap().contains("기본 문단 스타일 두 개"));
+    }
+
+    fn assert_portable_paragraph_style_chain(window: &Window, scratch: &Path) {
+        use crate::file_dialog::modal_test::{FORM_SAVE_REQUEST, VIEW_BACKUP_REQUEST};
+
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        let revision = || state.preview.borrow().page_with_version().unwrap().0;
+        let mut editor = jueony_editor_native::open();
+        let blank = editor.create_document().unwrap();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let version = editor.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "스타일 밖의 본문",
+        }).unwrap();
+        const NAMES: [&str; 4] = ["합성 독립", "합성 셋째", "합성 둘째", "합성 첫째"];
+        let (version, single) = editor.create_paragraph_style(version, 0, NAMES[0]).unwrap();
+        let (version, third) = editor.create_paragraph_style(version, 0, NAMES[1]).unwrap();
+        let (version, second) = editor.create_paragraph_style(version, 0, NAMES[2]).unwrap();
+        let (version, first) = editor.create_paragraph_style(version, 0, NAMES[3]).unwrap();
+        let version = editor.set_next_paragraph_style(version, single, single).unwrap();
+        let version = editor.set_next_paragraph_style(version, first, second).unwrap();
+        let version = editor.set_next_paragraph_style(version, second, third).unwrap();
+        let version = editor.set_next_paragraph_style(version, third, second).unwrap();
+        let canonical = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
+        let geometry = jueony_editor_native::ParagraphGeometry {
+            margin_left: 4320, margin_right: 2400, indent: -750, spacing_before: 0, spacing_after: 0,
+        };
+        let (authored, _) = author_portable_pair_with_tabs(
+            &mut editor, &canonical, &[single, third, second, first], geometry, false,
+        );
+        let import = |path: &Path| {
+            VIEW_BACKUP_REQUEST.set(Some((path.to_owned(), false)));
+            send_command(hwnd, MenuCommand::ImportPortableParagraphStyles);
+            assert!(VIEW_BACKUP_REQUEST.take().is_none());
+        };
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let bytes = editor.encode_document(authored, format).unwrap();
+            let source = scratch.join(format!("style-chain-source.{ext}"));
+            let target = scratch.join(format!("style-chain-target.{ext}"));
+            std::fs::write(&source, &bytes).unwrap();
+            std::fs::write(&target, &bytes).unwrap();
+            let stored = editor.open_document(&bytes).unwrap();
+            let single_path = scratch.join(format!("style-single-{ext}.json"));
+            editor.export_portable_paragraph_styles(stored, single, &single_path).unwrap();
+            let singleton = std::fs::read(&single_path).unwrap();
+            let entries = jueony_editor_native::workspaces::read_portable_paragraph_styles(&singleton).unwrap();
+            assert_eq!(entries.len(), 1);
+            assert_eq!((entries[0].name.as_str(), entries[0].next_package_index), (NAMES[0], 0));
+            assert!(jueony_editor_native::workspaces::read_portable_paragraph_pair(&singleton).is_err());
+            let independent = editor.open_document(&bytes).unwrap();
+            assert_eq!(editor.import_portable_paragraph_pair(independent, &single_path),
+                Err(jueony_editor_native::DocumentError::Unsupported));
+            let (singleton_imported, ids) = editor.import_portable_paragraph_styles(independent, &single_path).unwrap();
+            assert_eq!(ids.len(), 1);
+            let single_readback = editor.encode_document(singleton_imported, format).unwrap();
+            let single_readback = editor.open_document(&single_readback).unwrap();
+            assert_eq!(editor.next_paragraph_style(single_readback, ids[0]), Ok(Some(ids[0])));
+
+            state.open_document_path(hwnd, source.clone());
+            let package = scratch.join(format!("style-chain-{ext}.json"));
+            VIEW_BACKUP_REQUEST.set(Some((package.clone(), false)));
+            choose_last_popup_entry(hwnd, MenuCommand::ExportPortableParagraphStyles, None);
+            assert!(VIEW_BACKUP_REQUEST.take().is_none());
+            let bytes_json = std::fs::read(&package).unwrap_or_else(|error| {
+                panic!("{ext}: {error}, {:?}", state.preview.borrow().notice())
+            });
+            let entries = jueony_editor_native::workspaces::read_portable_paragraph_styles(&bytes_json).unwrap();
+            let order: Vec<_> = entries.iter().map(|entry| (entry.name.as_str(), entry.next_package_index)).collect();
+            assert_eq!(order, [(NAMES[3], 1), (NAMES[2], 2), (NAMES[1], 1)]);
+            assert!(!String::from_utf8_lossy(&bytes_json).contains("스타일 밖의 본문"));
+
+            state.open_document_path(hwnd, target.clone());
+            let before = revision();
+            let encode = || state.preview.borrow().serialize_for_page_approval_test(format);
+            let original_bytes = encode();
+            let original = editor.paragraph_style_declarations(stored).unwrap();
+            let first_new = original.len() + editor.character_style_declarations(stored).unwrap().len();
+            let new_ids = [first_new, first_new + 1, first_new + 2].map(|id| u8::try_from(id).unwrap());
+            let mut malformed: serde_json::Value = serde_json::from_slice(&bytes_json).unwrap();
+            malformed["styles"][2]["next"] = serde_json::json!(3);
+            assert!(jueony_editor_native::workspaces::read_portable_paragraph_styles(&serde_json::to_vec(&malformed).unwrap()).is_err());
+            malformed["styles"][2]["next"] = serde_json::json!(1);
+            malformed["styles"][2]["char"]["fontFamilies"][0] = serde_json::json!("존재하지 않는 합성 글꼴");
+            let mismatch = scratch.join(format!("style-chain-mismatch-{ext}.json"));
+            std::fs::write(&mismatch, serde_json::to_vec(&malformed).unwrap()).unwrap();
+            import(&mismatch);
+            assert_eq!(revision(), before);
+            assert_eq!(encode(), original_bytes);
+
+            import(&package);
+            assert_eq!(revision().revision, before.revision + 1, "{ext}: {:?}", state.preview.borrow().notice());
+            send_command(hwnd, MenuCommand::Undo);
+            assert_eq!(encode(), original_bytes);
+            send_command(hwnd, MenuCommand::Redo);
+            let output = scratch.join(format!("style-chain-imported.{ext}"));
+            FORM_SAVE_REQUEST.set(Some((output.clone(), false)));
+            send_command(hwnd, MenuCommand::SaveAs);
+            assert!(FORM_SAVE_REQUEST.take().is_none());
+            let reopened = editor.open_file(output).unwrap();
+            let declarations = editor.paragraph_style_declarations(reopened).unwrap();
+            assert_eq!(&declarations[..original.len()], original.as_slice());
+            assert_eq!(declarations.len(), original.len() + 3);
+            for (slot, (old, next)) in [(first, 1), (second, 2), (third, 1)].into_iter().enumerate() {
+                let id = new_ids[slot];
+                assert_eq!(declarations[original.len() + slot], (id, format!("{} (가져옴 1)", NAMES[3 - slot])));
+                assert_eq!(editor.next_paragraph_style(reopened, id), Ok(Some(new_ids[next])));
+                assert_eq!(editor.paragraph_style_shape_ids(reopened, id), editor.paragraph_style_shape_ids(stored, old));
+                assert_eq!(editor.next_paragraph_style(reopened, old), editor.next_paragraph_style(stored, old));
+            }
+            assert_eq!(editor.paragraph(reopened, paragraph), editor.paragraph(stored, paragraph));
+            assert_eq!(editor.paragraph_style(reopened, paragraph), editor.paragraph_style(stored, paragraph));
+            assert_eq!(std::fs::read(target).unwrap(), bytes);
+        }
     }
 
 
@@ -4301,7 +4412,7 @@ mod tests {
     }
 
     fn author_portable_pair_with_tabs(
-        editor: &mut jueony_editor_native::Jueony, canonical: &[u8], styles: [u8; 2],
+        editor: &mut jueony_editor_native::Jueony, canonical: &[u8], styles: &[u8],
         geometry: jueony_editor_native::ParagraphGeometry, shifted: bool,
     ) -> (jueony_editor_native::DocumentVersion, PortablePairResources) {
         use jueony_editor_native::{ParagraphTabStop, ParagraphTabs};
@@ -4327,8 +4438,8 @@ mod tests {
         version = editor.set_paragraph_solid_background(version, paragraph, [248, 230, 208]).unwrap();
         version = editor.set_paragraph_solid_border(version, paragraph, [145, 54, 26]).unwrap();
         let char_fixture = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
-        let char_shape = editor.paragraph_style_shape_ids(version, styles[1]).unwrap().1;
-        assert_eq!(editor.paragraph_style_shape_ids(version, styles[0]).unwrap().1, char_shape);
+        let char_shape = editor.paragraph_style_shape_ids(version, styles[0]).unwrap().1;
+        assert!(styles.iter().all(|&style| editor.paragraph_style_shape_ids(version, style).unwrap().1 == char_shape));
         let char_shape = char_shape.to_string();
         let char_border = {
             let shape = portable_pair_body_shape(&char_fixture);
@@ -4381,7 +4492,7 @@ mod tests {
                 (list.attribute_node("itemCnt").unwrap().range_value(), (next_char + 1).to_string()),
                 (last.range().end..last.range().end, added),
             ];
-            for id in styles {
+            for &id in styles {
                 let id = id.to_string();
                 let style = xml.descendants().find(|node| node.has_tag_name("style") && node.attribute("id") == Some(id.as_str())).unwrap();
                 edits.push((style.attribute_node("paraPrIDRef").unwrap().range_value(), para_id.clone()));
@@ -4395,9 +4506,9 @@ mod tests {
         });
         let document = editor.open_document(&shaped).unwrap();
         assert_eq!(editor.paragraph_geometry(document, paragraph), Ok(geometry));
-        let shape = editor.paragraph_style_shape_ids(document, styles[1]).unwrap().0;
-        let (saved_shape, resources) = portable_pair_saved_resources(&shaped, styles[1]);
-        assert_eq!(editor.paragraph_style_shape_ids(document, styles[1]).unwrap().1, resources.character_shape);
+        let shape = editor.paragraph_style_shape_ids(document, styles[0]).unwrap().0;
+        let (saved_shape, resources) = portable_pair_saved_resources(&shaped, styles[0]);
+        assert_eq!(editor.paragraph_style_shape_ids(document, styles[0]).unwrap().1, resources.character_shape);
         assert_eq!(shape, saved_shape);
         assert_ne!(resources.paragraph_border, resources.character_border);
         (document, resources)
@@ -4533,7 +4644,7 @@ mod tests {
 
         let state = &window.state;
         let hwnd = window.hwnd;
-        let command = MenuCommand::ImportPortableParagraphPair;
+        let command = MenuCommand::ImportPortableParagraphStyles;
         let original_bytes = std::fs::read(original).unwrap();
         let package_bytes = std::fs::read(package).unwrap();
         let mut reference = jueony_editor_native::open();

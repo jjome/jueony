@@ -333,9 +333,9 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
-    fn import_portable_paragraph_pair(
-        &self, _: &mut Self::Document, _: &[rhwp_wrap::PortableParagraphStyleDefinition; 2],
-    ) -> Result<[u8; 2], DocumentError> {
+    fn import_portable_paragraph_styles(
+        &self, _: &mut Self::Document, _: &[rhwp_wrap::PortableParagraphStyleEntry],
+    ) -> Result<Vec<u8>, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

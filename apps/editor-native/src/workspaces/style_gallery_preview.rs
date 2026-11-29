@@ -449,18 +449,27 @@ fn parse(
 
 /// Validates a standalone plain two-style v1 package with a closed mutual next-style link.
 pub fn read_portable_paragraph_pair(bytes: &[u8]) -> Result<Vec<StylePreview>> {
-    let package = parse_portable_paragraph_pair(bytes)?;
+    let package = parse_portable_paragraph_styles(bytes, true)?;
     styles(&package, true)
 }
 
-pub(crate) fn hold_portable_paragraph_pair(
-    source: &Path,
-) -> Result<(std::fs::File, [rhwp_wrap::PortableParagraphStyleDefinition; 2])> {
+/// Validates a standalone v1 package whose next-style links stay inside the package.
+pub fn read_portable_paragraph_styles(bytes: &[u8]) -> Result<Vec<StylePreview>> {
+    let package = parse_portable_paragraph_styles(bytes, false)?;
+    styles(&package, true)
+}
+
+pub(crate) fn hold_portable_paragraph_styles(
+    source: &Path, pair_only: bool,
+) -> Result<(std::fs::File, Vec<rhwp_wrap::PortableParagraphStyleEntry>)> {
     let (hold, bytes) = read_legacy_source(source).map_err(Source)?;
-    let package = parse_portable_paragraph_pair(&bytes)?;
+    let package = parse_portable_paragraph_styles(&bytes, pair_only)?;
     styles(&package, true)?;
-    let [first, second]: [Style; 2] = package.styles.try_into().map_err(|_| InvalidDefinition)?;
-    Ok((hold, [portable_paragraph_definition(first), portable_paragraph_definition(second)]))
+    let entries = package.styles.into_iter().map(|style| rhwp_wrap::PortableParagraphStyleEntry {
+        next_package_index: style.next,
+        definition: portable_paragraph_definition(style),
+    }).collect();
+    Ok((hold, entries))
 }
 
 fn portable_paragraph_definition(mut style: Style) -> rhwp_wrap::PortableParagraphStyleDefinition {
@@ -498,15 +507,17 @@ fn portable_paragraph_definition(mut style: Style) -> rhwp_wrap::PortableParagra
     }
 }
 
-fn parse_portable_paragraph_pair(bytes: &[u8]) -> Result<Package> {
+fn parse_portable_paragraph_styles(bytes: &[u8], pair_only: bool) -> Result<Package> {
     if bytes.len() > 256_000 {
         return Err(Source(WorkspaceStoreError::TooLarge));
     }
     let package: Package = serde_json::from_slice(bytes).map_err(|error| {
         if error.is_syntax() || error.is_eof() { CorruptJson } else { InvalidDefinition }
     })?;
-    let [first, second] = package.styles.as_slice() else { return Err(UnsupportedDefinition); };
-    if first.style_type != 0 || second.style_type != 0 || first.next != 1 || second.next != 0 {
+    if package.styles.iter().any(|style| style.style_type != 0) {
+        return Err(UnsupportedDefinition);
+    }
+    if pair_only && !matches!(package.styles.as_slice(), [first, second] if first.next == 1 && second.next == 0) {
         return Err(UnsupportedDefinition);
     }
     Ok(package)

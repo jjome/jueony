@@ -70,9 +70,16 @@ pub(crate) fn open_document(owner: HWND) -> Result<Option<PathBuf>, FileDialogEr
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     if let Some(path) = modal_test::DOCUMENT_OPEN_REQUEST.take() {
         modal_test::DOCUMENT_OPEN_STAGE.set("shell-showing");
-        let selected = modal_test::drive_form_save(&dialog, owner, &path, false);
-        assert_eq!(modal_test::DOCUMENT_OPEN_STAGE.get(), "shell-accepted");
-        modal_test::DOCUMENT_OPEN_STAGE.set("shell-returned");
+        let cancel = modal_test::DOCUMENT_OPEN_CANCEL.replace(false);
+        let selected = modal_test::drive_form_save(&dialog, owner, &path, cancel);
+        if cancel {
+            assert_eq!(modal_test::DOCUMENT_OPEN_STAGE.get(), "shell-owned");
+            assert!(selected.is_none());
+            modal_test::DOCUMENT_OPEN_STAGE.set("shell-cancelled");
+        } else {
+            assert_eq!(modal_test::DOCUMENT_OPEN_STAGE.get(), "shell-accepted");
+            modal_test::DOCUMENT_OPEN_STAGE.set("shell-returned");
+        }
         return Ok(selected);
     }
     selected_path(&dialog, owner)
@@ -301,12 +308,12 @@ pub(crate) fn save_new_document(
     Ok(selected)
 }
 
-pub(crate) fn open_portable_paragraph_pair(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
-    macro_exchange_path(owner, false, w!("문단 스타일 쌍 (*.json)"), w!(""), "문단 스타일 쌍 가져오기")
+pub(crate) fn open_portable_paragraph_styles(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    macro_exchange_path(owner, false, w!("문단 스타일 묶음 (*.json)"), w!(""), "문단 스타일 묶음 가져오기")
 }
 
-pub(crate) fn save_portable_paragraph_pair(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
-    macro_exchange_path(owner, true, w!("문단 스타일 쌍 (*.json)"), w!("문단 스타일 쌍 내보내기"), "")?
+pub(crate) fn save_portable_paragraph_styles(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    macro_exchange_path(owner, true, w!("문단 스타일 묶음 (*.json)"), w!("문단 스타일 묶음 내보내기"), "")?
         .map(new_destination).transpose()
 }
 

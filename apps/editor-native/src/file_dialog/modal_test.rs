@@ -43,6 +43,7 @@ thread_local! {
     pub(crate) static AFTER_CELL_ENDNOTE_SAVE_SELECTION: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
     pub(crate) static DOCUMENT_OPEN_STAGE: Cell<&'static str> = const { Cell::new("idle") };
     pub(crate) static DOCUMENT_OPEN_REQUEST: Cell<Option<PathBuf>> = const { Cell::new(None) };
+    pub(crate) static DOCUMENT_OPEN_CANCEL: Cell<bool> = const { Cell::new(false) };
     pub(crate) static FORM_SAVE_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
     pub(crate) static REVIEW_ATTACHMENT_REQUEST: Cell<Option<Vec<PathBuf>>> = const { Cell::new(None) };
     pub(crate) static REVIEW_ARCHIVE_REQUEST: Cell<Option<PathBuf>> = const { Cell::new(None) };

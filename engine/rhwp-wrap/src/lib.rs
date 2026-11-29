@@ -328,6 +328,12 @@ pub struct PortableParagraphStyleDefinition {
     pub character: serde_json::Value,
 }
 
+/// A portable paragraph style and the index of its next style in the package.
+pub struct PortableParagraphStyleEntry {
+    pub definition: PortableParagraphStyleDefinition,
+    pub next_package_index: usize,
+}
+
 /// Paragraph distances in the document model's native units (1/14400 inch).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParagraphGeometry {
@@ -1988,14 +1994,31 @@ impl Document {
 
     /// Serializes a mutually linked pair of supported plain paragraph styles as portable v1 JSON.
     pub fn export_portable_paragraph_pair(&self, id: u8) -> Result<Vec<u8>, EditDocumentError> {
-        self.inner.export_portable_paragraph_pair(id)
+        self.inner.export_portable_paragraph_styles(id, true)
     }
 
     /// Appends two mutually linked styles in one edit using existing exact resource bindings.
     pub fn import_portable_paragraph_pair(
         &mut self, styles: &[PortableParagraphStyleDefinition; 2],
     ) -> Result<[u8; 2], EditDocumentError> {
-        self.inner.import_portable_paragraph_pair(styles)
+        self.inner.import_portable_paragraph_styles(&[(&styles[0], 1), (&styles[1], 0)])?
+            .try_into().map_err(|_| EditDocumentError::EditFailed)
+    }
+
+    /// Serializes the selected style and every paragraph style reachable through its next link.
+    pub fn export_portable_paragraph_styles(&self, id: u8) -> Result<Vec<u8>, EditDocumentError> {
+        self.inner.export_portable_paragraph_styles(id, false)
+    }
+
+    /// Appends all styles and their package-local links in one verified edit.
+    pub fn import_portable_paragraph_styles(
+        &mut self, styles: &[PortableParagraphStyleEntry],
+    ) -> Result<Vec<u8>, EditDocumentError> {
+        if !(1..=64).contains(&styles.len()) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let entries: Vec<_> = styles.iter().map(|entry| (&entry.definition, entry.next_package_index)).collect();
+        self.inner.import_portable_paragraph_styles(&entries)
     }
 
     pub fn create_paragraph_style(&mut self, source: u8, name: &str) -> Result<u8, EditDocumentError> {

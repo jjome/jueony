@@ -666,7 +666,7 @@ impl Window {
         if self.state.route_find_dialog(message) {
             return;
         }
-        if self.state.route_canvas_save_shortcut(self.hwnd, message) {
+        if self.state.route_canvas_file_shortcut(self.hwnd, message) {
             return;
         }
         if message.hwnd == self.hwnd
@@ -1121,12 +1121,13 @@ unsafe extern "system" fn window_proc(
 }
 
 impl WindowState {
-    fn route_canvas_save_shortcut(&self, hwnd: HWND, message: &MSG) -> bool {
+    fn route_canvas_file_shortcut(&self, hwnd: HWND, message: &MSG) -> bool {
         use windows::Win32::UI::{
             Input::KeyboardAndMouse::VK_MENU,
             WindowsAndMessaging::WM_SYSKEYDOWN,
         };
         let command = match message.wParam.0 as u16 {
+            key if key == VK_O.0 => FileCommand::Open,
             key if key == VK_S.0 => FileCommand::Save,
             key if key == VK_V.0 => FileCommand::SaveNew,
             _ => return false,
@@ -1140,12 +1141,17 @@ impl WindowState {
         }
         if message.lParam.0 & PREVIOUS_KEY_STATE != 0 || self.file_prompt.get() || self.tsf_is_composing()
             || self.rectangle_caret.get().is_some() || self.paint_error.get().is_some()
-            || !self.preview.try_borrow().is_ok_and(|preview| preview.has_save_canvas_focus())
-            || !self.active_document_allows_cell_edit()
         {
             return true;
         }
-        self.run_file_command(hwnd, command);
+        // Opening uses the same readable document and protected-input path as the menu.
+        if command == FileCommand::Open {
+            self.menu_command(hwnd, WPARAM(MenuCommand::Open as usize), LPARAM(0));
+        } else if self.preview.try_borrow().is_ok_and(|preview| preview.has_save_canvas_focus())
+            && self.active_document_allows_cell_edit()
+        {
+            self.run_file_command(hwnd, command);
+        }
         true
     }
 
@@ -1342,8 +1348,8 @@ impl WindowState {
             MenuCommand::ParagraphStyleCreate => self.create_body_style(hwnd),
             MenuCommand::ParagraphStyleImport => self.import_body_style(hwnd),
             MenuCommand::ExportParagraphStyle => self.export_body_style(hwnd),
-            MenuCommand::ExportPortableParagraphPair => self.export_portable_paragraph_pair(hwnd),
-            MenuCommand::ImportPortableParagraphPair => self.import_portable_paragraph_pair(hwnd),
+            MenuCommand::ExportPortableParagraphStyles => self.export_portable_paragraph_styles(hwnd),
+            MenuCommand::ImportPortableParagraphStyles => self.import_portable_paragraph_styles(hwnd),
             MenuCommand::ExportParagraphOutlineBinding => self.exchange_paragraph_outline_binding(hwnd, true),
             MenuCommand::ImportParagraphOutlineBinding => self.exchange_paragraph_outline_binding(hwnd, false),
             MenuCommand::ParagraphNumbering => self.change_paragraph_numbering(hwnd),

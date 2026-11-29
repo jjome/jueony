@@ -1200,7 +1200,7 @@ impl EngineDocument {
         self.add_style_definition(&name, 0, para_shape_id, char_shape_id, None, None)
     }
 
-    pub(crate) fn export_portable_paragraph_pair(&self, id: u8) -> Result<Vec<u8>, EditDocumentError> {
+    pub(crate) fn export_portable_paragraph_styles(&self, id: u8, pair_only: bool) -> Result<Vec<u8>, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
         let format = self.opened_format.ok_or(unsupported)?;
         if self.core.document().layout_profile().hwp3_native_layout() {
@@ -1208,46 +1208,53 @@ impl EngineDocument {
         }
         self.check_style_reference_resources()?;
         let info = &self.core.document().doc_info;
-        let (first_para, first_char) = style_shapes(info, id)?;
-        let first = &info.styles[usize::from(id)];
-        let second_id = first.next_style_id;
-        let (second_para, second_char) = style_shapes(info, second_id)?;
-        let second = &info.styles[usize::from(second_id)];
-        if id == second_id || second.next_style_id != id
-            || normalized_style_name(&first.local_name)? == normalized_style_name(&second.local_name)?
-            || !first.english_name.is_empty()
-                && normalized_style_name(&first.english_name)? == normalized_style_name(&second.english_name)?
-        {
-            return Err(unsupported);
-        }
         let outline = std::cell::OnceCell::new();
-        let entry = |style: &Style, para, chars, next| {
+        let mut indices = std::collections::HashMap::new();
+        let mut local_names = std::collections::HashSet::new();
+        let mut english_names = std::collections::HashSet::new();
+        let mut styles = Vec::new();
+        let mut current = id;
+        let limit = if pair_only { 2 } else { 64 };
+        while !indices.contains_key(&current) {
+            if styles.len() == limit {
+                return Err(unsupported);
+            }
+            let (para, chars) = style_shapes(info, current)?;
+            let style = &info.styles[usize::from(current)];
             if style.lang_id != 1042 || !portable_style_label(&style.local_name, false)
                 || !portable_style_label(&style.english_name, true)
+                || !local_names.insert(normalized_style_name(&style.local_name)?)
+                || !style.english_name.is_empty() && !english_names.insert(normalized_style_name(&style.english_name)?)
             {
                 return Err(unsupported);
             }
             let (para, chars) = portable_paragraph_shapes(&self.core, format, &outline, para, chars)?;
-            Ok(serde_json::json!({
+            let index = styles.len();
+            indices.insert(current, index);
+            current = style.next_style_id;
+            let next = indices.get(&current).copied().unwrap_or(index + 1);
+            styles.push(serde_json::json!({
                 "name": style.local_name, "englishName": style.english_name, "type": 0,
                 "next": next, "char": chars, "para": para,
-            }))
-        };
-        let styles = [
-            entry(first, first_para, first_char, 1)?,
-            entry(second, second_para, second_char, 0)?,
-        ];
+            }));
+        }
+        if pair_only && (styles.len() != 2 || current != id) {
+            return Err(unsupported);
+        }
         serde_json::to_vec_pretty(&serde_json::json!({
             "format": "jueony-styles", "version": 1, "styles": styles,
         })).map_err(|_| EditDocumentError::EditFailed)
     }
 
 
-    pub(crate) fn import_portable_paragraph_pair(
-        &mut self, styles: &[crate::PortableParagraphStyleDefinition; 2],
-    ) -> Result<[u8; 2], EditDocumentError> {
+    pub(crate) fn import_portable_paragraph_styles(
+        &mut self, styles: &[(&crate::PortableParagraphStyleDefinition, usize)],
+    ) -> Result<Vec<u8>, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
         let failed = EditDocumentError::EditFailed;
+        if !(1..=64).contains(&styles.len()) || styles.iter().any(|(_, next)| *next >= styles.len()) {
+            return Err(unsupported);
+        }
         let format = self.opened_format.ok_or(unsupported)?;
         self.check_style_reference_resources()?;
         let document = self.core.document();
@@ -1255,12 +1262,12 @@ impl EngineDocument {
             return Err(unsupported);
         }
         let info = &document.doc_info;
-        let first = u8::try_from(info.styles.len()).map_err(|_| unsupported)?;
-        let second = first.checked_add(1).ok_or(unsupported)?;
-        let ids = [first, second];
+        let first = info.styles.len();
+        let ids = (first..first + styles.len()).map(u8::try_from)
+            .collect::<Result<Vec<_>, _>>().map_err(|_| unsupported)?;
 
         let mut checked = std::collections::HashSet::new();
-        let mut bindings = [None; 2];
+        let mut bindings = vec![None; styles.len()];
         let outline = std::cell::OnceCell::new();
         for style in &info.styles {
             let ids = (style.para_shape_id, style.char_shape_id);
@@ -1268,7 +1275,7 @@ impl EngineDocument {
                 continue;
             }
             let Ok((para, chars)) = portable_paragraph_shapes(&self.core, format, &outline, ids.0, ids.1) else { continue; };
-            for (slot, requested) in styles.iter().enumerate() {
+            for (slot, (requested, _)) in styles.iter().enumerate() {
                 if requested.paragraph == para && requested.character == chars
                     && bindings[slot].replace(ids).is_some()
                 {
@@ -1278,22 +1285,20 @@ impl EngineDocument {
                 }
             }
         }
-        let [Some(first_binding), Some(second_binding)] = bindings else { return Err(unsupported); };
+        let bindings = bindings.into_iter().collect::<Option<Vec<_>>>().ok_or(unsupported)?;
 
         let mut local_names = info.styles.iter().map(|style| normalized_style_name(&style.local_name))
             .collect::<Result<std::collections::HashSet<_>, _>>()?;
         let mut english_names = info.styles.iter().map(|style| normalized_style_name(&style.english_name))
             .collect::<Result<std::collections::HashSet<_>, _>>()?;
         let mut planned = document.clone();
-        for (slot, (requested, (para_shape_id, char_shape_id))) in
-            styles.iter().zip([first_binding, second_binding]).enumerate()
-        {
+        for ((requested, next), (para_shape_id, char_shape_id)) in styles.iter().zip(bindings) {
             planned.doc_info.styles.push(Style {
                 raw_data: None,
                 local_name: portable_import_name(&requested.name, false, &mut local_names)?,
                 english_name: portable_import_name(&requested.english_name, true, &mut english_names)?,
                 style_type: 0,
-                next_style_id: ids[1 - slot],
+                next_style_id: ids[*next],
                 lang_id: 1042,
                 para_shape_id,
                 char_shape_id,
@@ -1309,7 +1314,7 @@ impl EngineDocument {
         let seal = planned.doc_info.raw_provenance.clone();
         let mut saved_info = planned.doc_info.clone();
         if format == crate::DocumentFormat::Hwp {
-            for entry in &mut saved_info.styles[usize::from(first)..] {
+            for entry in &mut saved_info.styles[first..] {
                 entry.raw_data = Some(serialize_style(entry));
             }
         }

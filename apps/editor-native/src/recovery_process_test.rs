@@ -231,10 +231,13 @@ fn save_as_rebinds_output_and_recovery_format_in_all_native_combinations() {
 
 #[cfg(feature = "native-isolated-desktop-tests")]
 fn exercise_output_format_binding(source_format: DocumentFormat, target_format: DocumentFormat) {
-    use crate::file_dialog::modal_test::{AFTER_DOCUMENT_SAVE_SELECTION, DOCUMENT_SAVE_FORMAT_REQUEST, FORM_SAVE_REQUEST};
+    use crate::file_dialog::modal_test::{
+        AFTER_DOCUMENT_SAVE_SELECTION, DOCUMENT_OPEN_CANCEL, DOCUMENT_OPEN_REQUEST, DOCUMENT_OPEN_STAGE,
+        DOCUMENT_SAVE_FORMAT_REQUEST, FORM_SAVE_REQUEST,
+    };
     use jueony_editor_native::{CellParagraph, TextPosition};
     use windows::Win32::UI::{
-        Input::KeyboardAndMouse::{GetFocus, SetActiveWindow, SetFocus, VK_S, VK_V},
+        Input::KeyboardAndMouse::{GetFocus, SetActiveWindow, SetFocus, VK_O, VK_S, VK_V},
         WindowsAndMessaging::{CreateWindowExW, DestroyWindow, GWLP_USERDATA, GetWindowLongPtrW, WINDOW_EX_STYLE, WM_SYSKEYDOWN, WS_CHILD, WS_VISIBLE},
     };
     use windows::core::w;
@@ -261,6 +264,7 @@ fn exercise_output_format_binding(source_format: DocumentFormat, target_format: 
             ..MSG::default()
         });
     };
+    let alt_open = |recipient, repeat| alt_key(recipient, VK_O.0, repeat);
     let alt_save_as = |recipient, repeat| alt_key(recipient, VK_V.0, repeat);
     focus_canvas();
 
@@ -296,6 +300,24 @@ fn exercise_output_format_binding(source_format: DocumentFormat, target_format: 
         let version = editor.open_document(&bytes).unwrap();
         editor.paragraph(version, BODY).unwrap().to_owned()
     };
+    let open_sample = (source_format == target_format).then(|| {
+        let format = if source_format == DocumentFormat::Hwp { DocumentFormat::Hwpx } else { DocumentFormat::Hwp };
+        let path = scratch.path().join(format!("열기 대상.{}", extension(format)));
+        let bytes = write_fixture(&path, format);
+        let initial_document = state.preview.borrow().document_version().document;
+        DOCUMENT_OPEN_REQUEST.set(Some(path.clone()));
+        alt_open(hwnd, false);
+        assert!(DOCUMENT_OPEN_REQUEST.take().is_none());
+        assert_eq!(DOCUMENT_OPEN_STAGE.replace("idle"), "shell-returned");
+        bound(&path, format, false);
+        assert_ne!(state.preview.borrow().document_version().document, initial_document);
+        assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, ORIGINAL);
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert_eq!(fs::read(&source).unwrap(), original);
+        state.open_document_path(hwnd, source.clone());
+        focus_canvas();
+        path
+    });
     let enter = |ch: char| unsafe {
         SendMessageW(hwnd, WM_CHAR, Some(WPARAM(ch as usize)), Some(LPARAM(1)));
     };
@@ -308,6 +330,19 @@ fn exercise_output_format_binding(source_format: DocumentFormat, target_format: 
     let first_edit = dirty_snapshot();
     assert_ne!(first_edit.1, ORIGINAL);
     bound(&source, source_format, true);
+    if let Some(path) = &open_sample {
+        DOCUMENT_OPEN_CANCEL.set(true);
+        DOCUMENT_OPEN_REQUEST.set(Some(path.clone()));
+        alt_open(hwnd, true);
+        assert_eq!(DOCUMENT_OPEN_STAGE.get(), "idle", "a held Alt+O must not open a picker");
+        alt_open(hwnd, false);
+        assert!(DOCUMENT_OPEN_REQUEST.take().is_none());
+        assert_eq!(DOCUMENT_OPEN_STAGE.replace("idle"), "shell-cancelled");
+        bound(&source, source_format, true);
+        assert_eq!(dirty_snapshot(), first_edit);
+        assert_eq!(fs::read(&source).unwrap(), original);
+        focus_canvas();
+    }
 
     choose(source_format, &target, true);
     if source_format == DocumentFormat::Hwp && target_format == source_format {
@@ -315,6 +350,10 @@ fn exercise_output_format_binding(source_format: DocumentFormat, target_format: 
             WS_CHILD | WS_VISIBLE, 8, 8, 120, 20, Some(hwnd), None, Some(window.instance), None) }.unwrap();
         unsafe { let _ = SetFocus(Some(field)); }
         assert_eq!(unsafe { GetFocus() }, field);
+        DOCUMENT_OPEN_REQUEST.set(open_sample.clone());
+        alt_open(field, false);
+        assert_eq!(DOCUMENT_OPEN_REQUEST.take(), open_sample);
+        assert_eq!(DOCUMENT_OPEN_STAGE.get(), "idle");
         alt_save_as(field, false);
         alt_key(field, VK_S.0, false);
         assert_eq!(unsafe { GetFocus() }, field);
@@ -325,6 +364,10 @@ fn exercise_output_format_binding(source_format: DocumentFormat, target_format: 
         #[cfg(feature = "model-loopback-tests")]
         {
             assert!(state.tsf.borrow().as_ref().unwrap().set_test_composition(true));
+            DOCUMENT_OPEN_REQUEST.set(open_sample.clone());
+            alt_open(hwnd, false);
+            assert_eq!(DOCUMENT_OPEN_REQUEST.take(), open_sample);
+            assert_eq!(DOCUMENT_OPEN_STAGE.get(), "idle");
             alt_save_as(hwnd, false);
             alt_key(hwnd, VK_S.0, false);
             assert!(state.tsf_is_composing());

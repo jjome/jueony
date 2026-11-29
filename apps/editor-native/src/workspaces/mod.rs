@@ -11,8 +11,8 @@ mod legacy_import;
 mod store;
 pub(crate) use store::read_legacy_source;
 mod style_gallery_preview;
-pub(crate) use style_gallery_preview::hold_portable_paragraph_pair;
-pub use style_gallery_preview::{read_portable_paragraph_pair, StyleGalleryPreview, StyleGalleryPreviewError};
+pub(crate) use style_gallery_preview::hold_portable_paragraph_styles;
+pub use style_gallery_preview::{read_portable_paragraph_pair, read_portable_paragraph_styles, StyleGalleryPreview, StyleGalleryPreviewError};
 
 pub use linked_folders::{
     FolderEntry, FolderEntryKind, FolderId, FolderListing, FolderRelativePath, LinkedFolder,

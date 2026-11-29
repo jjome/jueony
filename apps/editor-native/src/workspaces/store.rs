@@ -489,6 +489,19 @@ impl WorkspaceStore {
         })
     }
 
+    /// Rename only the displayed registration at the reviewed workspace revision.
+    pub fn rename_reference_file(
+        &mut self, workspace: WorkspaceId, revision: u64, id: LinkedFileId, name: &str,
+    ) -> Result<bool, WorkspaceStoreError> {
+        self.update(|next| {
+            if next.revision() != revision || next.active_workspace() != Some(workspace) {
+                return Err(WorkspaceStoreError::StaleState);
+            }
+            let changed = next.rename_reference_file(workspace, id, name).map_err(WorkspaceStoreError::Command)?;
+            Ok((changed, changed))
+        })
+    }
+
     /// Rebinds the selected registration to a checked original while retaining its ID and label.
     pub fn relink_reference_file(
         &mut self, workspace: WorkspaceId, revision: u64, id: LinkedFileId, path: &Path,

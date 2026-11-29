@@ -390,6 +390,18 @@ impl WorkspaceState {
         Ok(())
     }
 
+    pub(super) fn rename_reference_file(
+        &mut self, workspace: WorkspaceId, id: LinkedFileId, name: &str,
+    ) -> Result<bool, WorkspaceError> {
+        if self.active_workspace != Some(workspace) { return Err(WorkspaceError::InactiveReferenceWorkspace); }
+        let name = checked_name(name.trim())?;
+        let file = self.workspace_mut(workspace)?.linked_reference_files.iter_mut()
+            .find(|file| file.id() == id).ok_or(WorkspaceError::ReferenceFileNotInWorkspace)?;
+        if file.display_name == name { return Ok(false); }
+        file.display_name = name.to_owned();
+        Ok(true)
+    }
+
     pub(super) fn relink_reference_file(
         &mut self, workspace: WorkspaceId, id: LinkedFileId, path: PathBuf, identity: LinkedFileIdentity,
     ) -> Result<(), WorkspaceError> {

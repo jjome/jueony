@@ -10,6 +10,7 @@ const DETACH: u16 = 355;
 const CHECK: u16 = 356;
 const NOTICE: u16 = 357;
 const RELINK: u16 = 358;
+const RENAME_DISPLAY: u16 = 360;
 
 type PickFile<'a> = dyn Fn(HWND) -> Result<Option<PathBuf>, crate::file_dialog::FileDialogError> + 'a;
 
@@ -62,7 +63,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     }
     let notification = ((word.0 >> 16) & 0xffff) as u32;
     if message != WM_COMMAND || !((id == FILES && notification == LBN_SELCHANGE)
-        || (notification == 0 && matches!(id, ATTACH | DETACH | CHECK | RELINK)))
+        || (notification == 0 && matches!(id, ATTACH | DETACH | CHECK | RELINK | RENAME_DISPLAY)))
         || !control(window, id).is_ok_and(|item| item.0 as isize == param.0)
     {
         return 0;
@@ -85,7 +86,7 @@ fn refresh(window: HWND, state: &State<'_>, notice: &str) -> windows::core::Resu
         state.ids.borrow_mut().clear();
         replace_rows::<LinkedFileId>(window, FILES, &[], None)?;
         set_text(window, ORIGINAL, "")?;
-        for button in [DETACH, CHECK, RELINK] {
+        for button in [DETACH, CHECK, RELINK, RENAME_DISPLAY] {
             let _ = unsafe { EnableWindow(control(window, button)?, false) };
         }
         return set_text(window, NOTICE, &error.to_string());
@@ -111,7 +112,7 @@ fn selected(window: HWND, state: &State<'_>) -> windows::core::Result<Option<Lin
 
 fn show_selected(window: HWND, state: &State<'_>, notice: &str) -> windows::core::Result<()> {
     let id = selected(window, state)?;
-    for button in [DETACH, CHECK, RELINK] {
+    for button in [DETACH, CHECK, RELINK, RENAME_DISPLAY] {
         let _ = unsafe { EnableWindow(control(window, button)?, id.is_some()) };
     }
     let mut store = state.store.borrow_mut();
@@ -163,6 +164,35 @@ fn command(window: HWND, state: &State<'_>, id: u16) -> windows::core::Result<()
                 Err(error) => set_text(window, NOTICE, &error.to_string()),
             }
         }
+        RENAME_DISPLAY => {
+            let Some(id) = selected(window, state)? else { return Ok(()) };
+            let (revision, current) = {
+                let store = state.store.borrow();
+                let Some(file) = store.state().workspace(state.workspace).and_then(|scope|
+                    scope.linked_reference_files().iter().find(|file| file.id() == id))
+                else { return set_text(window, NOTICE, "선택한 참고 파일을 다시 선택하세요.") };
+                (store.state().revision(), file.display_name().to_owned())
+            };
+            let name = match crate::story_dialog::edit_single_line(
+                window, "참고 파일 표시 이름 변경", "업무 목록에 표시할 이름", &current,
+            ) {
+                Ok(Some(name)) => name,
+                Ok(None) => return Ok(()),
+                Err(error) => return set_text(window, NOTICE, &error.to_string()),
+            };
+            let updated = state.store.borrow_mut().rename_reference_file(state.workspace, revision, id, &name);
+            match updated {
+                Ok(true) => {
+                    refresh(window, state, "")?;
+                    set_text(window, NOTICE, "표시 이름을 변경했습니다. 원본 파일은 그대로 있습니다.")
+                }
+                Ok(false) => Ok(()),
+                Err(error) => {
+                    refresh(window, state, "")?;
+                    set_text(window, NOTICE, &error.to_string())
+                }
+            }
+        }
         RELINK => {
             let Some(id) = selected(window, state)? else { return Ok(()) };
             let revision = state.store.borrow().state().revision();
@@ -186,7 +216,7 @@ fn command(window: HWND, state: &State<'_>, id: u16) -> windows::core::Result<()
     }
 }
 
-const CONTROLS: [ControlSpec; 10] = [
+const CONTROLS: [ControlSpec; 11] = [
     (FILES, LIST, [12, 12, 368, 64], LIST_STYLE, ""),
     (NAME_LABEL, STATIC, [12, 84, 60, 12], 0, "표시 이름"),
     (DISPLAY_NAME, EDIT, [76, 81, 304, 16], WS_TABSTOP.0 | WS_BORDER.0 | ES_AUTOHSCROLL as u32, ""),
@@ -197,6 +227,7 @@ const CONTROLS: [ControlSpec; 10] = [
     (DETACH, BUTTON, [163, 158, 62, 16], BUTTON_STYLE, "연결 해제"),
     (CHECK, BUTTON, [231, 158, 82, 16], BUTTON_STYLE, "상태 새로 고침"),
     (CLOSE, BUTTON, [319, 158, 61, 16], BUTTON_STYLE | BS_DEFPUSHBUTTON as u32, "닫기"),
+    (RENAME_DISPLAY, BUTTON, [12, 176, 107, 16], BUTTON_STYLE, "표시 이름 변경…"),
 ];
 
 #[cfg(test)]

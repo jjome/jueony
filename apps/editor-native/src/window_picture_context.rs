@@ -1,10 +1,11 @@
-use super::{window_equation_context::choose_canvas_context_action, *};
+use super::{window_equation_context::choose_canvas_context_command, *};
 use crate::preview::{PicturePlacement, PictureResize};
-use jueony_editor_native::PageRect;
+use jueony_editor_native::{BodyObjectAddress, PageRect};
 
 #[derive(Clone, Copy, PartialEq)]
 struct PictureContextTarget {
     page: u32,
+    owner: BodyObjectAddress,
     bounds: PageRect,
     action: PictureContextAction,
 }
@@ -85,11 +86,34 @@ impl WindowState {
             PictureContextAction::Resize(_) => w!("그림 크기 속성…"),
             PictureContextAction::Place(_) => w!("글자처럼 배치…"),
         };
+        let selected_for_deletion = |preview: &Preview| {
+            matches!(target.action, PictureContextAction::Resize(_))
+                && preview.inline_png_deletion_target().is_some_and(|(_, owner, bounds)| {
+                    owner == target.owner && bounds == target.bounds
+                })
+        };
+        let actions = [
+            (MenuCommand::ResizePicture, label),
+            (MenuCommand::DeletePicture, w!("선택 그림 삭제…")),
+        ];
+        let actions = if self.preview.try_borrow().is_ok_and(|preview| selected_for_deletion(&preview)) {
+            &actions[..]
+        } else {
+            &actions[..1]
+        };
         self.file_prompt.set(true);
-        match choose_canvas_context_action(hwnd, point, MenuCommand::ResizePicture, label) {
-            Ok(true) if self.drain_tsf(hwnd, false)
-                && self.preview.try_borrow().is_ok_and(|preview| current(&preview, true)) =>
+        match choose_canvas_context_command(hwnd, point, actions) {
+            Ok(Some(command)) if self.drain_tsf(hwnd, false)
+                && self.preview.try_borrow().is_ok_and(|preview| {
+                    current(&preview, true)
+                        && (command != MenuCommand::DeletePicture || selected_for_deletion(&preview))
+                }) =>
             {
+                if command == MenuCommand::DeletePicture {
+                    self.delete_selected_picture(hwnd);
+                    self.end_file_prompt(hwnd);
+                    return true;
+                }
                 // The modal can retire the paint receipt when it takes focus.
                 match target.action {
                     PictureContextAction::Resize(resize) => self.run_picture_resize_dialog(hwnd, tab, resize, |preview, size| {
@@ -102,8 +126,8 @@ impl WindowState {
                     }),
                 }
             }
-            Ok(true) => self.set_notice(hwnd, "메뉴를 연 뒤 그림이나 문서 위치가 바뀌었습니다."),
-            Ok(false) => {}
+            Ok(Some(_)) => self.set_notice(hwnd, "메뉴를 연 뒤 그림이나 문서 위치가 바뀌었습니다."),
+            Ok(None) => {}
             Err(_) => self.set_notice(hwnd, "그림 문맥 메뉴를 열 수 없습니다."),
         }
         self.end_file_prompt(hwnd);
@@ -167,6 +191,6 @@ impl WindowState {
             if require_paint && !preview.has_painted_floating_picture(owner) { return None; }
             PictureContextAction::Place(preview.picture_placement_for_owner(owner)?)
         };
-        Some(PictureContextTarget { page: page.index, bounds: picture.bounds, action })
+        Some(PictureContextTarget { page: page.index, owner, bounds: picture.bounds, action })
     }
 }

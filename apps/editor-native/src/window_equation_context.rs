@@ -297,7 +297,7 @@ pub(super) fn choose_canvas_context_action(owner: HWND, point: POINT, command: M
         .map(|selected| selected == Some(command))
 }
 
-fn choose_canvas_context_command(
+pub(super) fn choose_canvas_context_command(
     owner: HWND, point: POINT, actions: &[(MenuCommand, PCWSTR)],
 ) -> Result<Option<MenuCommand>> {
     let popup = CanvasPopup(unsafe { CreatePopupMenu()? });

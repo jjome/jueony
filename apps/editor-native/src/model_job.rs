@@ -86,6 +86,7 @@ pub(crate) enum ModelOutput {
     OpenAiBodyCandidates(Vec<String>),
     ReadSuggestion { retry: bool, result: Result<GenerationOutcome, ModelFailure> },
     LayoutAudit(crate::preview::agent_layout_audit::LayoutAuditTarget, GenerationOutcome),
+    LocalCellRead(crate::window::LocalCellReadScope, GenerationOutcome),
     ConvergedBodyCandidate(String),
     StaleBodyCandidates,
     BodyCandidatePolicyBlocked(PolicyError),
@@ -859,16 +860,30 @@ impl ModelJob {
         target: crate::preview::agent_layout_audit::LayoutAuditTarget,
         selection: ModelSelection, prompt: String, consent: NetworkConsent,
     ) -> io::Result<Self> {
+        Self::spawn_local_observation(selection, prompt, consent, false, move |result| ModelOutput::LayoutAudit(target, result))
+    }
+
+    pub(crate) fn spawn_local_cell_read(
+        target: crate::window::LocalCellReadScope,
+        selection: ModelSelection, prompt: String, consent: NetworkConsent,
+    ) -> io::Result<Self> {
+        Self::spawn_local_observation(selection, prompt, consent, true, move |result| ModelOutput::LocalCellRead(target, result))
+    }
+
+    fn spawn_local_observation(
+        selection: ModelSelection, prompt: String, consent: NetworkConsent, includes_document_text: bool,
+        complete: impl FnOnce(GenerationOutcome) -> ModelOutput + Send + 'static,
+    ) -> io::Result<Self> {
         if !matches!(selection.provider(), ProviderId::OpenAiCompatibleLoopback(_)) || !consent.permits(&selection) {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, ModelFailure::ConsentRequired));
         }
-        Self::spawn_approved_local_text(selection, consent, prompt, None, false, |result| {
+        Self::spawn_approved_local_text(selection, consent, prompt, None, includes_document_text, move |result| {
             if !jueony_editor_native::model_runtime::valid_body_draft(&result.text)
                 || result.text.trim_start().starts_with(['{', '[', '`'])
             {
                 return Err(ModelFailure::InvalidResponse);
             }
-            Ok(ModelOutput::LayoutAudit(target, result))
+            Ok(complete(result))
         })
     }
 

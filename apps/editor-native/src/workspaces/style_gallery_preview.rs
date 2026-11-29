@@ -183,7 +183,7 @@ impl PortableTabs {
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct PortableParagraphDecoration {
+struct PortableDecoration {
     border_left: PortableBorderSide,
     border_right: PortableBorderSide,
     border_top: PortableBorderSide,
@@ -192,7 +192,14 @@ struct PortableParagraphDecoration {
     fill_color: String,
     pattern_color: String,
     pattern_type: i8,
-    border_spacing: [u16; 4],
+    #[serde(default, deserialize_with = "present_border_spacing", skip_serializing_if = "Option::is_none")]
+    border_spacing: Option<[u16; 4]>,
+}
+
+fn present_border_spacing<'de, D: serde::Deserializer<'de>>(
+    value: D,
+) -> std::result::Result<Option<[u16; 4]>, D::Error> {
+    <[u16; 4]>::deserialize(value).map(Some)
 }
 
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
@@ -204,7 +211,7 @@ struct PortableBorderSide {
     color: String,
 }
 
-impl PortableParagraphDecoration {
+impl PortableDecoration {
     fn canonicalize(&mut self) -> bool {
         let valid_rgb = |color: &mut String| {
             color.make_ascii_lowercase();
@@ -216,7 +223,8 @@ impl PortableParagraphDecoration {
             }
         }
         self.border_right == self.border_left && self.border_top == self.border_left && self.border_bottom == self.border_left
-            && self.fill_type == "solid" && self.pattern_type == -1 && self.border_spacing == [0; 4]
+            && self.fill_type == "solid" && self.pattern_type == -1
+            && self.border_spacing.is_none_or(|spacing| spacing == [0; 4])
             && valid_rgb(&mut self.fill_color) && valid_rgb(&mut self.pattern_color)
     }
 }
@@ -237,9 +245,9 @@ fn unique_shape<'de, D: serde::Deserializer<'de>>(value: D) -> std::result::Resu
                     }
                     serde_json::to_value(tabs).map_err(serde::de::Error::custom)?
                 } else if key == "decoration" {
-                    let mut decoration: PortableParagraphDecoration = input.next_value()?;
+                    let mut decoration: PortableDecoration = input.next_value()?;
                     if !decoration.canonicalize() {
-                        return Err(serde::de::Error::custom("invalid portable paragraph decoration"));
+                        return Err(serde::de::Error::custom("invalid portable border or fill"));
                     }
                     serde_json::to_value(decoration).map_err(serde::de::Error::custom)?
                 } else {
@@ -534,6 +542,7 @@ fn validate_shapes(char: &Map<String, Value>, para: &Map<String, Value>, portabl
         ("spacings", -128, 127), ("charOffsets", -128, 127)];
     const OPTIONAL_PARA: &[&str] = &["borderConnect", "borderIgnoreMargin"];
     let char_known = |key: &str| matches!(key, "fontFamilies" | "underlineType")
+        || portable_references && key == "decoration"
         || COLORS.contains(&key) || CHAR_FLAGS.contains(&key)
         || CHAR_NUMBERS.iter().any(|item| item.0 == key) || LANGUAGE_VALUES.iter().any(|item| item.0 == key);
     let para_known = |key: &str| matches!(key, "alignment" | "lineSpacingType")
@@ -541,6 +550,11 @@ fn validate_shapes(char: &Map<String, Value>, para: &Map<String, Value>, portabl
         || PARA_FLAGS.contains(&key) || OPTIONAL_PARA.contains(&key) || PARA_NUMBERS.iter().any(|item| item.0 == key);
     if char.keys().any(|key| !char_known(key)) || para.keys().any(|key| !para_known(key)) {
         return Err(UnsupportedDefinition);
+    }
+    if char.get("decoration").is_some_and(|decoration| decoration.get("borderSpacing").is_some())
+        || para.get("decoration").is_some_and(|decoration| decoration.get("borderSpacing").is_none())
+    {
+        return Err(InvalidDefinition);
     }
     let number = |value: &Value, min: i32, max: i32, integer: bool| value.as_f64().is_some_and(|number|
         (f64::from(min)..=f64::from(max)).contains(&number) && (!integer || number.fract() == 0.0));

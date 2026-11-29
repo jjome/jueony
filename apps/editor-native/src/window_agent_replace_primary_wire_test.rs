@@ -516,6 +516,134 @@ fn native_openai_a050_single_character_menu() {
     });
 }
 
+fn assert_local_cell_summary(
+    state: &WindowState, owner: HWND, directory: &std::path::Path, ext: &str, original: &[u8], cell: CellParagraph,
+) {
+    use super::super::super::super::window_institution_policy_test::set_institutional_policy_fixture;
+    use crate::model_job::{LOCAL_OFFLINE_ONLY, LOCAL_OFFLINE_REPLY};
+    use jueony_editor_native::{CellTextPosition, DocumentError};
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextW, SetDlgItemTextW};
+
+    const MODEL: &str = "synthetic-cell-summary";
+    const RESULT: &str = "선택한 셀 문구의 요약입니다.";
+    thread_local! {
+        static SEND: Cell<bool> = const { Cell::new(false) };
+        static READ_PROMPT: RefCell<Option<String>> = const { RefCell::new(None) };
+        static RESULT_DIALOGS: Cell<(u32, u32)> = const { Cell::new((0, 0)) };
+        static RESPONSE: RefCell<Option<String>> = const { RefCell::new(None) };
+    }
+    unsafe extern "system" fn answer(owner: HWND, _: u32, _: usize, _: u32) {
+        let Some(dialog) = owned_popup(owner) else { return };
+        let mut buffer = [0; 2048];
+        let len = unsafe { GetWindowTextW(dialog, &mut buffer) }.max(0) as usize;
+        let command = match String::from_utf16_lossy(&buffer[..len]).as_str() {
+            "OpenAI 호환 로컬 모델" => {
+                unsafe {
+                    let _ = SetDlgItemTextW(dialog, 111, w!("3210"));
+                    let _ = SetDlgItemTextW(dialog, 100, w!("synthetic-cell-summary"));
+                }
+                IDOK
+            }
+            "선택 셀 문구 로컬 전송 확인" => {
+                let mut read = |id| {
+                    let len = unsafe { GetDlgItemTextW(dialog, id, &mut buffer) } as usize;
+                    String::from_utf16_lossy(&buffer[..len])
+                };
+                let exact = read(105) == MODEL && read(107) == "http://127.0.0.1:3210/v1/chat/completions";
+                if exact { READ_PROMPT.replace(Some(read(106).replace("\r\n", "\n"))); }
+                if exact && SEND.get() { IDOK } else { IDCANCEL }
+            }
+            "선택 셀 요약 표시 확인" => {
+                let (confirmed, shown) = RESULT_DIALOGS.get();
+                RESULT_DIALOGS.set((confirmed + 1, shown));
+                IDYES
+            }
+            "OpenAI 호환 (로컬) 응답" => {
+                let (confirmed, shown) = RESULT_DIALOGS.get();
+                RESULT_DIALOGS.set((confirmed, shown + 1));
+                let length = unsafe { GetDlgItemTextW(dialog, 106, &mut buffer) } as usize;
+                RESPONSE.replace(Some(String::from_utf16_lossy(&buffer[..length])));
+                IDCANCEL
+            }
+            _ => IDCANCEL,
+        };
+        unsafe { let _ = SendMessageW(dialog, WM_COMMAND, Some(WPARAM(command.0 as usize)), None); }
+    }
+
+    let policy = directory.join("local-cell-policy.json");
+    std::fs::write(&policy, br#"{"version":1,"rules":[]}"#).unwrap();
+    LOCAL_OFFLINE_ONLY.set(true);
+    for case in ["decline", "policy", "reverse-after-send", "external-identical-source", "approved"] {
+        let path = directory.join(format!("local-cell-{case}.{ext}"));
+        std::fs::write(&path, original).unwrap();
+        assert!(state.create_document_tab(owner, Some(path.clone())));
+        let tab = state.active_document_tab();
+        let version = state.preview.borrow().document_version();
+        let select = |reverse| {
+            let (at, anchor) = if reverse { ("앞".len(), "앞🙂".len()) } else { ("앞🙂".len(), "앞".len()) };
+            state.preview.borrow_mut().select_simple_cell_text_for_test(CellTextPosition { paragraph: cell, byte: at }, anchor);
+        };
+        select(true);
+        set_institutional_policy_fixture((case == "policy").then(|| policy.clone().into_os_string()));
+        let before_workspace = WorkspaceStore::open(directory).unwrap().state().revision();
+        let (sent, observed) = mpsc::channel();
+        LOCAL_OFFLINE_REPLY.set(Some(Box::new(move |body| {
+            sent.send(body).unwrap();
+            json!({"choices":[{"message":{"role":"assistant","content":RESULT},"finish_reason":"stop"}]}).to_string().into_bytes()
+        })));
+        SEND.set(case != "decline");
+        READ_PROMPT.take();
+        RESULT_DIALOGS.set((0, 0));
+        RESPONSE.take();
+        let timer = unsafe { SetTimer(Some(owner), 772, 20, Some(answer)) };
+        assert_ne!(timer, 0);
+        menu(owner, MenuCommand::ModelLocalCellRead);
+        let prompt = READ_PROMPT.take().expect("owned consent must show the model, endpoint and exact selection");
+        let selected: Value = serde_json::from_str(prompt.split_once("\n\n").unwrap().1).unwrap();
+        assert_eq!(selected, json!({"selected_cell":"🙂"}));
+        for outside in ["앞", "뒤", "별도 이웃", "local-cell-"] { assert!(!prompt.contains(outside)); }
+        if matches!(case, "decline" | "policy") {
+            assert!(matches!(observed.try_recv(), Err(mpsc::TryRecvError::Empty)));
+            assert!(LOCAL_OFFLINE_REPLY.take().is_some());
+        } else {
+            let sent: Value = serde_json::from_slice(&observed.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
+            assert_eq!(sent, json!({"model":MODEL,"stream":false,"max_tokens":2048,
+                "messages":[{"role":"user","content":prompt}]}));
+            assert!(LOCAL_OFFLINE_REPLY.take().is_none());
+            if case == "reverse-after-send" { select(false); }
+            let moved = path.with_extension(format!("{ext}.original"));
+            let substitute = path.with_extension(format!("{ext}.substitute"));
+            if case == "external-identical-source" {
+                std::fs::rename(&path, &moved).unwrap();
+                std::fs::write(&path, original).unwrap();
+            }
+            wait_for_worker(state);
+            let id = state.model_session.test_worker().unwrap().id;
+            unsafe {
+                SendMessageW(owner, WM_TIMER, Some(WPARAM(id)), None);
+                SendMessageW(owner, WM_TIMER, Some(WPARAM(id)), None);
+            }
+            if case == "external-identical-source" {
+                std::fs::rename(&path, substitute).unwrap();
+                std::fs::rename(moved, &path).unwrap();
+            }
+        }
+        unsafe { let _ = KillTimer(Some(owner), timer); }
+        assert_eq!(RESULT_DIALOGS.get(), if case == "approved" { (1, 1) } else { (0, 0) }, "{ext}/{case}");
+        assert_eq!(RESPONSE.take().as_deref(), (case == "approved").then_some(RESULT));
+        assert!(!state.model_session.has_request() && !state.model_session.has_review());
+        assert_eq!(state.active_document_tab(), tab);
+        assert_eq!(state.preview.borrow().document_version(), version);
+        assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(DocumentError::HistoryUnavailable));
+        assert_eq!(WorkspaceStore::open(directory).unwrap().state().revision(), before_workspace);
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        println!("{ext}/local-cell/{case}: exact selection and separate display confirmation, no document changes");
+        state.close_active_tab(owner);
+    }
+    LOCAL_OFFLINE_ONLY.set(false);
+    set_institutional_policy_fixture(None);
+}
+
 #[test]
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
 fn native_openai_replace_primary_loopback() {
@@ -686,7 +814,7 @@ fn native_openai_a032_simple_cell_menu() {
         std::fs::write(&policy, json!({"version":1,"rules":[{
             "provider":"open_ai","model":MODEL,"destination":destination,"uploads":["prompt"],
         }]}).to_string()).unwrap();
-        set_institutional_policy_fixture(Some(policy.into_os_string()));
+        set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
 
         let mut seed = jueony_editor_native::open();
         let blank = seed.create_document().unwrap();
@@ -826,6 +954,8 @@ fn native_openai_a032_simple_cell_menu() {
                 }
                 assert_eq!(std::fs::read(path).unwrap(), original);
             }
+            assert_local_cell_summary(state, owner, scratch.path(), ext, &original, cell);
+            set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
         }
         set_institutional_policy_fixture(None);
         FIXTURE.take();

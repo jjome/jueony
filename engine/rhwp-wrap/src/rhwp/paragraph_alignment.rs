@@ -2079,7 +2079,7 @@ fn portable_empty_border(info: &DocInfo, id: u16) -> bool {
     })
 }
 
-fn portable_paragraph_decoration(info: &DocInfo, id: u16) -> Result<Option<serde_json::Value>, EditDocumentError> {
+fn portable_border_decoration(info: &DocInfo, id: u16) -> Result<Option<serde_json::Value>, EditDocumentError> {
     if portable_empty_border(info, id) {
         return Ok(None);
     }
@@ -2104,7 +2104,6 @@ fn portable_paragraph_decoration(info: &DocInfo, id: u16) -> Result<Option<serde
         "borderLeft": side, "borderRight": side, "borderTop": side, "borderBottom": side,
         "fillType": "solid", "fillColor": portable_rgb(solid.background_color),
         "patternColor": portable_rgb(solid.pattern_color), "patternType": -1,
-        "borderSpacing": [0, 0, 0, 0],
     })))
 }
 
@@ -2133,7 +2132,8 @@ fn portable_plain_shapes(
     let para = &info.para_shapes[usize::from(para)];
     let chars = &info.char_shapes[usize::from(chars)];
     let tab = info.tab_defs.get(usize::from(para.tab_def_id)).ok_or(unsupported)?;
-    let decoration = portable_paragraph_decoration(info, para.border_fill_id)?;
+    let paragraph_decoration = portable_border_decoration(info, para.border_fill_id)?;
+    let character_decoration = portable_border_decoration(info, chars.border_fill_id)?;
     let margin_left = portable_horizontal_geometry(para.margin_left).ok_or(unsupported)?;
     let margin_right = portable_horizontal_geometry(para.margin_right).ok_or(unsupported)?;
     let indent = portable_horizontal_geometry(para.indent).ok_or(unsupported)?;
@@ -2158,8 +2158,7 @@ fn portable_plain_shapes(
     if english > 2 || para.break_latin_word.as_deref().is_some_and(|value| value != "KEEP_WORD" || english != 0) {
         return Err(unsupported);
     }
-    if !portable_empty_border(info, chars.border_fill_id)
-        || chars.raw_data.as_deref().is_some_and(|raw| raw != serialize_char_shape(chars))
+    if chars.raw_data.as_deref().is_some_and(|raw| raw != serialize_char_shape(chars))
         || chars.use_font_space || chars.attr & ((1 << 17) | (1 << 31)) != 0
         || chars.strikethrough && chars.attr & (7 << 18) > (2 << 18)
         || !(100..=20000).contains(&chars.base_size) || chars.ratios.contains(&0) || chars.relative_sizes.contains(&0)
@@ -2209,10 +2208,11 @@ fn portable_plain_shapes(
             "autoLeft": tab.auto_tab_left, "autoRight": tab.auto_tab_right, "stops": stops,
         });
     }
-    if let Some(decoration) = decoration {
+    if let Some(mut decoration) = paragraph_decoration {
+        decoration["borderSpacing"] = serde_json::json!([0, 0, 0, 0]);
         paragraph["decoration"] = decoration;
     }
-    Ok((paragraph, serde_json::json!({
+    let mut character = serde_json::json!({
         "fontFamilies": fonts, "fontSize": chars.base_size,
         "bold": chars.bold, "italic": chars.italic, "underline": underline != "None", "underlineType": underline,
         "underlineColor": portable_rgb(chars.underline_color), "strikethrough": chars.strikethrough,
@@ -2224,7 +2224,11 @@ fn portable_plain_shapes(
         "emboss": chars.emboss, "engrave": chars.engrave, "emphasisDot": chars.emphasis_dot,
         "underlineShape": chars.underline_shape, "strikeShape": chars.strike_shape, "kerning": chars.kerning,
         "ratios": chars.ratios, "spacings": chars.spacings, "relativeSizes": chars.relative_sizes, "charOffsets": chars.char_offsets,
-    })))
+    });
+    if let Some(decoration) = character_decoration {
+        character["decoration"] = decoration;
+    }
+    Ok((paragraph, character))
 }
 
 

@@ -781,17 +781,31 @@ pub(crate) fn confirm_local_read_range_proposal(
 pub(crate) fn confirm_local_layout_audit(
     owner: HWND, selection: &ModelSelection, prompt: &str,
 ) -> Result<Option<NetworkConsent>, ModelDialogError> {
+    confirm_local_observation(owner, selection, prompt, "표 넘침 로컬 전송 확인", "전송할 표 넘침 경고",
+        "현재 쪽에서 확인한 표 경고의 위치와 좌표만 보냅니다. 원문은 전송하지 않습니다.")
+}
+
+pub(crate) fn confirm_local_cell_read(
+    owner: HWND, selection: &ModelSelection, prompt: &str,
+) -> Result<Option<NetworkConsent>, ModelDialogError> {
+    confirm_local_observation(owner, selection, prompt, "선택 셀 문구 로컬 전송 확인", "전송할 선택 셀 문구",
+        "일반 셀의 승인한 선택 문구만 보냅니다. 요약은 문서를 바꾸지 않습니다.")
+}
+
+fn confirm_local_observation(
+    owner: HWND, selection: &ModelSelection, prompt: &str, title: &str,
+    prompt_label: &'static str, scope: &str,
+) -> Result<Option<NetworkConsent>, ModelDialogError> {
     if !matches!(selection.provider(), ProviderId::OpenAiCompatibleLoopback(_)) {
         return Err(ModelDialogError::TextUnavailable);
     }
     let draft = Draft { selection: selection.clone(), prompt: prompt.to_owned(), replacement_key: None };
-    let state = DialogState::new(Stage::Review { draft: &draft,
-        local_scope: Some("현재 쪽에서 확인한 표 경고의 위치와 좌표만 보냅니다. 원문은 전송하지 않습니다.") });
+    let state = DialogState::new(Stage::Review { draft: &draft, local_scope: Some(scope) });
     let mut controls = REVIEW_CONTROLS;
     controls[2].text = "로컬 전송 주소";
-    controls[6].text = "전송할 표 넘침 경고";
+    controls[6].text = prompt_label;
     controls[8].text = "전송 승인";
-    let approved = run_dialog(owner, &state, "표 넘침 로컬 전송 확인", 246, &controls)?;
+    let approved = run_dialog(owner, &state, title, 246, &controls)?;
     Ok(approved.then(|| NetworkConsent::from_user_approval(selection)))
 }
 

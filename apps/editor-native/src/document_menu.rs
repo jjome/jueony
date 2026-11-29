@@ -339,6 +339,7 @@ pub(crate) enum MenuCommand {
     ModelEditLocalReadParagraph = 1889,
     ModelShowReadRangeResult = 1890,
     ModelLocalLayoutAudit = 1891,
+    ModelLocalCellRead = 1892,
     CaptureBodyFormat = 1741,
     ApplyBodyFormat = 1742,
 }
@@ -602,6 +603,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ModelReadSuggestion, w!("OpenAI 선택 본문 읽기 제안…")),
         (MenuCommand::ModelLayoutAudit, w!("OpenAI 현재 쪽 표 넘침 읽기 제안…")),
         (MenuCommand::ModelLocalLayoutAudit, w!("로컬 모델로 현재 쪽 표 넘침 제안…")),
+        (MenuCommand::ModelLocalCellRead, w!("로컬 모델로 선택한 셀 문구 요약…")),
         (MenuCommand::ModelCombinedLayoutAudit, w!("OpenAI 선택 본문과 표 배치 읽기 제안…")),
         (MenuCommand::ModelSubdivideThirds, w!("OpenAI HWP/HWPX 셀 가로 3등분 제안…")),
         (MenuCommand::ModelSubdivideVerticalThirds, w!("OpenAI HWPX 셀 세로 3등분 제안…")),
@@ -944,6 +946,7 @@ mod tests {
             (1889, MenuCommand::ModelEditLocalReadParagraph),
             (1890, MenuCommand::ModelShowReadRangeResult),
             (1891, MenuCommand::ModelLocalLayoutAudit),
+            (1892, MenuCommand::ModelLocalCellRead),
             (1548, MenuCommand::TablePagination),
             (1549, MenuCommand::AllSectionsPageSetup),
             (1558, MenuCommand::EditBodyMemo),

@@ -4017,8 +4017,10 @@ mod tests {
         let (authored_target, target_resources) = author_portable_pair_with_tabs(
             &mut editor, &canonical, [first, second], geometry, true,
         );
-        assert_ne!(source_resources.0, target_resources.0);
-        assert_ne!(source_resources.1, target_resources.1);
+        assert_ne!(source_resources.tab, target_resources.tab);
+        assert_ne!(source_resources.paragraph_border, target_resources.paragraph_border);
+        assert_ne!(source_resources.character_border, target_resources.character_border);
+        assert_ne!(source_resources.character_shape, target_resources.character_shape);
         let (unrepresentable, _) = author_portable_pair_with_tabs(
             &mut editor, &canonical, [first, second],
             jueony_editor_native::ParagraphGeometry { margin_left: 4321, ..geometry }, false,
@@ -4070,6 +4072,13 @@ mod tests {
                 assert_eq!(item["type"], 0);
                 assert_eq!(item["char"]["fontFamilies"].as_array().unwrap().len(), 7);
                 assert_eq!(item["para"]["lineSpacingType"], "Percent");
+                let character_line = serde_json::json!({ "type": 1, "width": 8, "color": "#91361a" });
+                assert_eq!(item["char"]["decoration"], serde_json::json!({
+                    "borderLeft": character_line, "borderRight": character_line,
+                    "borderTop": character_line, "borderBottom": character_line,
+                    "fillType": "solid", "fillColor": "#f8e6d0",
+                    "patternColor": "#000000", "patternType": -1,
+                }));
                 assert_eq!(item["para"]["marginLeft"], serde_json::json!(28.8));
                 assert_eq!(item["para"]["marginRight"], 16);
                 assert_eq!(item["para"]["indent"], -5);
@@ -4088,6 +4097,10 @@ mod tests {
                 }));
                 assert!(item.get("styleId").is_none());
             }
+            let mut malformed = typed;
+            malformed["styles"][0]["char"]["decoration"]["borderSpacing"] = serde_json::json!([0, 0, 0, 0]);
+            let malformed = serde_json::to_vec(&malformed).unwrap();
+            assert!(jueony_editor_native::workspaces::read_portable_paragraph_pair(&malformed).is_err());
             assert!(!String::from_utf8_lossy(&json).contains("패키지에 넣지 않을 본문"));
             assert_eq!(version(), before);
             let no_clobber = scratch.join(format!("portable-pair-existing-{ext}.json"));
@@ -4154,12 +4167,19 @@ mod tests {
     }
 
 
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    struct PortablePairResources {
+        tab: u16,
+        paragraph_border: u16,
+        character_border: u16,
+        character_shape: u16,
+    }
+
     fn author_portable_pair_with_tabs(
         editor: &mut jueony_editor_native::Jueony, canonical: &[u8], styles: [u8; 2],
         geometry: jueony_editor_native::ParagraphGeometry, shifted: bool,
-    ) -> (jueony_editor_native::DocumentVersion, (u16, u16)) {
+    ) -> (jueony_editor_native::DocumentVersion, PortablePairResources) {
         use jueony_editor_native::{ParagraphTabStop, ParagraphTabs};
-        use std::io::Read;
 
         let paragraph = Paragraph { section: 0, index: 0 };
         let mut version = editor.open_document(canonical).unwrap();
@@ -4179,64 +4199,130 @@ mod tests {
         };
         version = editor.set_paragraph_tabs(version, paragraph, tabs.clone()).unwrap();
         version = editor.set_paragraph_geometry(version, paragraph, geometry).unwrap();
+        version = editor.set_paragraph_solid_background(version, paragraph, [248, 230, 208]).unwrap();
+        version = editor.set_paragraph_solid_border(version, paragraph, [145, 54, 26]).unwrap();
+        let char_fixture = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
+        let char_shape = editor.paragraph_style_shape_ids(version, styles[1]).unwrap().1;
+        assert_eq!(editor.paragraph_style_shape_ids(version, styles[0]).unwrap().1, char_shape);
+        let char_shape = char_shape.to_string();
+        let char_border = {
+            let shape = portable_pair_body_shape(&char_fixture);
+            let header_xml = portable_pair_xml(&char_fixture, "Contents/header.xml");
+            let header = roxmltree::Document::parse(&header_xml).unwrap();
+            let para = header.descendants().find(|node| {
+                node.has_tag_name("paraPr") && node.attribute("id") == Some(shape.as_str())
+            }).unwrap();
+            para.children().find(|node| node.has_tag_name("border"))
+                .unwrap().attribute("borderFillIDRef").unwrap().to_owned()
+        };
+
         version = editor.set_paragraph_solid_background(version, paragraph, PORTABLE_PAIR_BACKGROUND).unwrap();
         version = editor.set_paragraph_solid_border(version, paragraph, PORTABLE_PAIR_BORDER).unwrap();
         assert_eq!(editor.paragraph_tabs(version, paragraph), Ok(tabs));
         assert_eq!(editor.paragraph_geometry(version, paragraph), Ok(geometry));
         let shaped = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
-        let para_id = {
-            let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&shaped)).unwrap();
-            let mut section = String::new();
-            zip.by_name("Contents/section0.xml").unwrap().read_to_string(&mut section).unwrap();
-            let xml = roxmltree::Document::parse(&section).unwrap();
-            xml.root_element().children().find(|node| node.has_tag_name("p"))
-                .unwrap().attribute("paraPrIDRef").unwrap().to_owned()
-        };
+        let para_id = portable_pair_body_shape(&shaped);
         let shaped = rewrite_style_header(&shaped, |mut header| {
             let xml = roxmltree::Document::parse(&header).unwrap();
-            let mut edits: Vec<_> = styles.iter().map(|id| {
+            let chars = xml.descendants().find(|node| {
+                node.has_tag_name("charPr") && node.attribute("id") == Some(char_shape.as_str())
+            }).unwrap();
+            let list = chars.parent().unwrap();
+            let count = list.attribute("itemCnt").unwrap().parse::<u16>().unwrap();
+            let last = list.children().filter(|node| node.has_tag_name("charPr")).last().unwrap();
+            assert_eq!(last.attribute("id").unwrap().parse::<u16>().unwrap() + 1, count);
+            let next_char = count + u16::from(shifted);
+            let next_id = next_char.to_string();
+            let clone_char = |id: &str, border: &str| {
+                let range = chars.range();
+                let mut fragment = header[range.clone()].to_owned();
+                let mut changes = [("id", id), ("borderFillIDRef", border)].map(|(name, value)| {
+                    let span = chars.attribute_node(name).unwrap().range_value();
+                    (span.start - range.start..span.end - range.start, value)
+                });
+                changes.sort_unstable_by_key(|(span, _)| std::cmp::Reverse(span.start));
+                for (span, value) in changes {
+                    fragment.replace_range(span, value);
+                }
+                fragment
+            };
+            let mut added = String::new();
+            if shifted {
+                added.push_str(&clone_char(&count.to_string(), chars.attribute("borderFillIDRef").unwrap()));
+            }
+            added.push_str(&clone_char(&next_id, &char_border));
+
+            let mut edits = vec![
+                (list.attribute_node("itemCnt").unwrap().range_value(), (next_char + 1).to_string()),
+                (last.range().end..last.range().end, added),
+            ];
+            for id in styles {
                 let id = id.to_string();
-                xml.descendants().find(|node| node.has_tag_name("style") && node.attribute("id") == Some(id.as_str()))
-                    .unwrap().attribute_node("paraPrIDRef").unwrap().range_value()
-            }).collect();
-            edits.sort_unstable_by_key(|range| std::cmp::Reverse(range.start));
-            for range in edits {
-                header.replace_range(range, &para_id);
+                let style = xml.descendants().find(|node| node.has_tag_name("style") && node.attribute("id") == Some(id.as_str())).unwrap();
+                edits.push((style.attribute_node("paraPrIDRef").unwrap().range_value(), para_id.clone()));
+                edits.push((style.attribute_node("charPrIDRef").unwrap().range_value(), next_id.clone()));
+            }
+            edits.sort_unstable_by_key(|(range, _)| std::cmp::Reverse(range.start));
+            for (range, value) in edits {
+                header.replace_range(range, &value);
             }
             header
         });
         let document = editor.open_document(&shaped).unwrap();
         assert_eq!(editor.paragraph_geometry(document, paragraph), Ok(geometry));
         let shape = editor.paragraph_style_shape_ids(document, styles[1]).unwrap().0;
-        let (saved_shape, tab, border) = portable_pair_saved_resources(&shaped, styles[1]);
+        let (saved_shape, resources) = portable_pair_saved_resources(&shaped, styles[1]);
+        assert_eq!(editor.paragraph_style_shape_ids(document, styles[1]).unwrap().1, resources.character_shape);
         assert_eq!(shape, saved_shape);
-        (document, (tab, border))
+        assert_ne!(resources.paragraph_border, resources.character_border);
+        (document, resources)
     }
 
-    fn portable_pair_saved_resources(hwpx: &[u8], style: u8) -> (u16, u16, u16) {
+    fn portable_pair_xml(hwpx: &[u8], entry: &str) -> String {
         use std::io::Read;
 
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(hwpx)).unwrap();
-        let mut header = String::new();
-        zip.by_name("Contents/header.xml").unwrap().read_to_string(&mut header).unwrap();
+        let mut xml = String::new();
+        zip.by_name(entry).unwrap().read_to_string(&mut xml).unwrap();
+        xml
+    }
+
+    fn portable_pair_body_shape(hwpx: &[u8]) -> String {
+        let section = portable_pair_xml(hwpx, "Contents/section0.xml");
+        let xml = roxmltree::Document::parse(&section).unwrap();
+        xml.root_element().children().find(|node| node.has_tag_name("p"))
+            .unwrap().attribute("paraPrIDRef").unwrap().to_owned()
+    }
+
+    fn portable_pair_saved_resources(hwpx: &[u8], style: u8) -> (u16, PortablePairResources) {
+        let header = portable_pair_xml(hwpx, "Contents/header.xml");
         let xml = roxmltree::Document::parse(&header).unwrap();
-        let style = style.to_string();
-        let shape = xml.descendants().find(|node| {
-            node.has_tag_name("style") && node.attribute("id") == Some(style.as_str())
-        }).unwrap().attribute("paraPrIDRef").unwrap();
+        let style_id = style.to_string();
+        let style = xml.descendants().find(|node| {
+            node.has_tag_name("style") && node.attribute("id") == Some(style_id.as_str())
+        }).unwrap();
+        let shape = style.attribute("paraPrIDRef").unwrap();
+        let char_shape = style.attribute("charPrIDRef").unwrap();
         let para = xml.descendants().find(|node| {
             node.has_tag_name("paraPr") && node.attribute("id") == Some(shape)
+        }).unwrap();
+        let chars = xml.descendants().find(|node| {
+            node.has_tag_name("charPr") && node.attribute("id") == Some(char_shape)
         }).unwrap();
         let tab = para.attribute("tabPrIDRef").unwrap();
         let border = para.children().find(|node| node.has_tag_name("border"))
             .unwrap().attribute("borderFillIDRef").unwrap();
-        (shape.parse().unwrap(), tab.parse().unwrap(), border.parse().unwrap())
+        let char_border = chars.attribute("borderFillIDRef").unwrap();
+        (shape.parse().unwrap(), PortablePairResources {
+            tab: tab.parse().unwrap(), paragraph_border: border.parse().unwrap(),
+            character_border: char_border.parse().unwrap(), character_shape: char_shape.parse().unwrap(),
+        })
     }
 
 
     fn assert_portable_paragraph_pair_import(
         window: &Window, scratch: &Path, format: DocumentFormat, ext: &str,
-        original: &Path, package: &Path, resources: (u16, u16), geometry: jueony_editor_native::ParagraphGeometry,
+        original: &Path, package: &Path, resources: PortablePairResources, geometry: jueony_editor_native::ParagraphGeometry,
     ) {
         use crate::file_dialog::modal_test::{FORM_SAVE_REQUEST, VIEW_BACKUP_REQUEST};
 
@@ -4267,8 +4353,8 @@ mod tests {
             for slot in [0, 1] {
                 let style = expected_ids[slot];
                 assert_eq!(editor.next_paragraph_style(saved, style), Ok(Some(expected_ids[1 - slot])));
-                let (_, tab, border) = portable_pair_saved_resources(&hwpx, style);
-                assert_eq!((tab, border), resources);
+                let (_, saved_resources) = portable_pair_saved_resources(&hwpx, style);
+                assert_eq!(saved_resources, resources);
                 let original_name = expected_names[slot].split(" (").next().unwrap();
                 let original_style = originals.iter().find(|(_, name)| name == original_name).unwrap().0;
                 assert_eq!(editor.paragraph_style_shape_ids(saved, style),

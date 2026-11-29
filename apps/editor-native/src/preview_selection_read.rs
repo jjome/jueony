@@ -1,11 +1,45 @@
 use jueony_editor_native::{
-    DocumentSourceLocation, DocumentVersion, TextPosition, TextRange,
+    CellTextPosition, DocumentSourceLocation, DocumentVersion, TextPosition, TextRange,
     selection_read::{ApprovedSelectionRead, SelectionReadReview},
 };
 
-use crate::preview::Preview;
+use super::{CellFocus, Preview};
+use std::sync::Arc;
+
+pub(crate) struct LocalCellReadTarget {
+    editor: Arc<()>,
+    version: DocumentVersion,
+    page: u32,
+    focus: CellFocus,
+}
 
 impl Preview {
+    pub(crate) fn capture_local_cell_read(&self) -> Option<(LocalCellReadTarget, &str)> {
+        let focus = self.cell_focus?;
+        let (page, range) = self.simple_cell_text_selection().ok()?;
+        let paragraph = range.paragraph;
+        if ![range.bytes.start, range.bytes.end].into_iter().all(|byte| {
+            // The direct-cell geometry rejects controls, protection, merges and foreign owners.
+            self.editor.cell_caret_rect(self.version, CellTextPosition { paragraph, byte })
+                .is_ok_and(|caret| caret.page_index == page)
+        }) {
+            return None;
+        }
+        let text = self.editor.cell_paragraph(self.version, paragraph).ok()?.get(range.bytes)?;
+        if text.chars().count() > jueony_editor_native::document_context::MAX_READ_CHARACTERS
+            || text.chars().any(|ch| ch.is_control() || matches!(ch, '\u{fffc}' | '\u{2028}' | '\u{2029}'))
+        {
+            return None;
+        }
+        Some((LocalCellReadTarget { editor: self.editor.review_identity(), version: self.version, page, focus }, text))
+    }
+
+    pub(crate) fn local_cell_read_is_current(&self, target: &LocalCellReadTarget) -> bool {
+        self.version == target.version && self.cell_focus == Some(target.focus)
+            && self.page().is_some_and(|page| page.index == target.page)
+            && Arc::ptr_eq(&self.editor.review_identity(), &target.editor)
+    }
+
     pub(crate) fn local_read_selection(&self) -> Option<(DocumentVersion, TextRange)> {
         if self.has_body_span() {
             return None;

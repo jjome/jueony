@@ -28,6 +28,7 @@ pub(crate) use agent_solid_background::SolidBackgroundAgentReview;
 
 #[path = "preview_selection_read.rs"]
 mod selection_read;
+pub(crate) use selection_read::LocalCellReadTarget;
 
 use std::ops::Range;
 

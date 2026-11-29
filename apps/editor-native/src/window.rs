@@ -3932,8 +3932,7 @@ impl WindowState {
             }
         }
         let activity_scope = candidate_rounds.and_then(|_| chat.as_ref()?.activity_scope());
-        let require_reference_revision = references.is_some()
-            && matches!(selection.provider(), ProviderId::AnthropicMessages | ProviderId::GeminiGenerateContent);
+        let require_reference_revision = references.is_some();
         let recording = chat.filter(|_| edit.is_none() && openai_edit.is_none() && layout.is_none() && draft.is_none())
             .map(|chat| {
                 let recording = chat.recording(&prompt);

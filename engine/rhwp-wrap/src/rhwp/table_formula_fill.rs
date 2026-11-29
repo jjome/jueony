@@ -654,7 +654,9 @@ impl EngineDocument {
         }
         let (expression, format) = edit.unwrap_or((expression, format));
         if edit.is_some() && (!matches!(format, "%.0f" | "%.1f" | "%.2f" | "%.0f," | "%.1f," | "%.2f,")
-            || !(direct_sum_reference(expression) || direct_aggregate_reference(expression, "=AVERAGE(")))
+            || !(direct_sum_reference(expression) || direct_aggregate_reference(expression, "=AVERAGE("))
+            || field.parameters.is_empty()
+            || field.raw_parameters_xml.as_deref() != Some(field.parameters.render_xml("parameters").as_str()))
         {
             return None;
         }
@@ -756,10 +758,21 @@ impl EngineDocument {
                 if !output.content_loss().is_empty() { return Err(EditFailed); }
                 let saved = Self::open(&output.into_bytes()).map_err(|_| EditFailed)?;
                 let saved_model = saved.core.document();
+                let mut expected_saved = copy_section_model(&core.document().sections[anchor.section]);
+                if edit.is_some() {
+                    // The field edit invalidates its XML cache. The HWPX writer
+                    // emits the typed parameters, which reopening caches again.
+                    let Control::Table(table) = &mut expected_saved.paragraphs[anchor.paragraph].controls[source.table.control]
+                        else { return Err(EditFailed); };
+                    let [Control::Field(field)] = table.cells[index].paragraphs[0].controls.as_mut_slice()
+                        else { return Err(EditFailed); };
+                    if field.raw_parameters_xml.is_some() || field.parameters.is_empty() { return Err(EditFailed); }
+                    field.raw_parameters_xml = Some(field.parameters.render_xml("parameters"));
+                }
                 if saved.stored_formula_parts_with_id(source)
                     != Some((current.field_id, current.expression.as_str(), format, current.calculated.as_str()))
                     || saved_model.sections.get(anchor.section).map(section_model_digest)
-                        != Some(section_model_digest(&core.document().sections[anchor.section]))
+                        != Some(section_model_digest(&expected_saved))
                     || other_section_state(saved_model, anchor.section) != neighbors
                     || document_resource_state(saved_model) != resources || saved.core.page_count() != 1
                     || grid(&saved.core)? != before_grid

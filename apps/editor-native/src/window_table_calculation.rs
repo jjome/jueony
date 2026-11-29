@@ -271,6 +271,7 @@ mod tests {
         CalculationUnchanged,
         RecalculateAdjacentSum,
         StoredRefresh { supported: bool, stale: bool },
+        EditStoredFormula,
         CalculationOverflow,
         FormulaOverflow,
     }
@@ -1110,7 +1111,7 @@ mod tests {
                 assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, before_result);
                 click_table_cell(&window, 1, 0, false);
                 assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "20");
-                assert_eq!(std::fs::read(path).unwrap(), bytes);
+                assert_eq!(std::fs::read(&path).unwrap(), bytes);
                 println!("{extension}: numeric input edit, explicit adjacent SUM recalculation, reopen and Undo");
                 let supported = extension == "hwpx";
                 for (cancel, stale) in [(true, false), (false, true), (false, false)] {
@@ -1146,6 +1147,27 @@ mod tests {
                     assert_eq!((undone.field_id(), undone.stored(), undone.calculated()),
                         (refreshed.field_id(), "3", "21"));
                     assert_eq!(fixture.cell_paragraph(saved, CellParagraph { row: 1, column: 0, ..result }).unwrap(), "20");
+                }
+                if supported {
+                    let working = scratch.path().join("stored-formula-edit.hwpx");
+                    state.preview.borrow_mut().save_new_file(working.clone()).unwrap();
+                    state.open_document_path(owner, working.clone());
+                    click_table_cell(&window, 0, 2, false);
+                    let before = current();
+                    DRIVER.with(|driver| driver.replace(Some(Driver {
+                        preview: &state.preview, mode: Mode::EditStoredFormula,
+                        cancel: false, attempts: 0, observed: false,
+                    })));
+                    assert_ne!(unsafe { SetTimer(Some(owner), 223, 25, Some(drive)) }, 0);
+                    unsafe { SendMessageW(owner, WM_COMMAND, Some(WPARAM(MenuCommand::EditStoredTableFormula as usize)), None) };
+                    let _ = unsafe { KillTimer(Some(owner), 223) };
+                    assert!(DRIVER.with(|driver| driver.borrow_mut().take().is_some_and(|driver| driver.observed)));
+                    assert_eq!(current().revision, before.revision + 1, "{:?}", state.preview.borrow().notice());
+                    unsafe { SendMessageW(owner, WM_COMMAND, Some(WPARAM(MenuCommand::Save as usize)), None) };
+                    let saved = fixture.open_file(working).unwrap();
+                    assert_eq!(fixture.stored_formula_parts(saved, stored), Some(("=AVERAGE(A1:A2)", "%.1f", "10.5")));
+                    assert_eq!(fixture.cell_paragraph(saved, result), Ok("3.0"));
+                    assert_eq!(std::fs::read(&path).unwrap(), bytes);
                 }
             }
         });
@@ -1184,6 +1206,23 @@ mod tests {
         let (mode, cancel) = DRIVER.with(|driver| {
             driver.borrow().as_ref().map_or((None, true), |driver| (Some(driver.mode), driver.cancel))
         });
+        if matches!(mode, Some(Mode::EditStoredFormula)) {
+            let field = unsafe { GetDlgItem(Some(dialog), dialog::FORMULA.into()) }.unwrap();
+            let mut initial = [0_u16; 64];
+            let length = unsafe { GetWindowTextW(field, &mut initial) }.max(0) as usize;
+            let format = unsafe { GetDlgItem(Some(dialog), dialog::ONE_DECIMAL.into()) }.ok();
+            let observed = String::from_utf16_lossy(&initial[..length]) == "=SUM(A1:A2)"
+                && set(w!("=AVERAGE(A1:A2)")) && format.is_some_and(|button| {
+                    unsafe { SendMessageW(button, BM_CLICK, None, None) };
+                    press(dialog::PREVIEW.into());
+                    label().is_some_and(|text| text == "저장값 → 결과  3 → 10.5")
+                });
+            DRIVER.with(|driver| {
+                if let Some(driver) = driver.borrow_mut().as_mut() { driver.observed = observed; }
+            });
+            press(if observed { IDOK.0 } else { IDCANCEL.0 } as usize);
+            return;
+        }
         if let Some(Mode::StoredRefresh { supported, stale }) = mode {
             let button = unsafe { GetDlgItem(Some(dialog), dialog::REFRESH_STORED.into()) }.is_ok();
             let summary = unsafe { GetDlgItem(Some(dialog), dialog::STORED_SUMMARY.into()) }.ok().map(|field| {

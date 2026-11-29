@@ -3187,7 +3187,7 @@ impl WindowState {
                 } else if provider != ProviderId::HyperClovaChatCompletions {
                     "아래 본문을 자연스럽고 정확하게 다듬어 replace_body_text 도구의 슬롯 0에 교체 문단을 제안해 주세요."
                 } else {
-                    "아래 본문을 자연스럽고 정확하게 다듬어 주세요. 설명 없이 바꿀 본문 한 문단만 답해 주세요."
+                    "아래 본문을 자연스럽고 정확하게 다듬어 교체할 한 문단만 제안해 주세요. replace_body_text 도구가 제공되면 슬롯 0에 제안하고, 도구가 없으면 일반 텍스트로 답해 주세요."
                 };
                 let prompt = format!(
                     "{instruction}\n\n{}",

@@ -87,9 +87,13 @@ impl NextStyleReview {
         let next = unique_style_link(&links, self.next)?;
         let previous = source.2.and_then(|id| links.iter().find(|row| row.0 == id));
         let prefix = format!("문단 스타일 {} (#{}) · 이 정의를 쓰는 문단의 다음 Enter", source.1, source.0);
+        let usage = editor.paragraph_style_owners(self.version, self.source).map_or_else(
+            |_| "현재 이 스타일을 사용하는 본문 문단 수를 확인할 수 없습니다.".to_owned(),
+            |owners| format!("현재 이 스타일을 사용하는 본문 문단: {}개", owners.body.len()),
+        );
         Ok(AgentReviewText {
-            before: format!("{prefix}\n다음 스타일: {}", previous.map_or_else(|| "없음".into(), |row| format!("{} (#{})", row.1, row.0))),
-            after: format!("{prefix}\n다음 스타일: {} (#{})", next.1, next.0),
+            before: format!("{prefix}\n{usage}\n다음 스타일: {}", previous.map_or_else(|| "없음".into(), |row| format!("{} (#{})", row.1, row.0))),
+            after: format!("{prefix}\n{usage}\n다음 스타일: {} (#{})", next.1, next.0),
             changed: 1,
         })
     }

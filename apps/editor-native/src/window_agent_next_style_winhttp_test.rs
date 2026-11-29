@@ -379,6 +379,8 @@ fn native_openai_a008_next_style_release_menu() {
                     assert!(new.contains("로컬 다음 스타일"));
                     assert!(new.contains(&format!("로컬 원래 이름 (#{id})")));
                     assert!(new.contains(&format!("다음 스타일: 로컬 다음 스타일 (#{next})")));
+                    let usage = "현재 이 스타일을 사용하는 본문 문단: 1개";
+                    assert!(old.contains(usage) && new.contains(usage));
                 }
                 let mut msg = MSG::default();
                 let queued = unsafe { PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();

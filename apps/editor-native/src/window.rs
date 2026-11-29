@@ -651,6 +651,9 @@ impl Window {
         if self.state.route_find_dialog(message) {
             return;
         }
+        if self.state.route_canvas_save_as(self.hwnd, message) {
+            return;
+        }
         if message.hwnd == self.hwnd
             && ((message.message == WM_KEYDOWN && page_break_shortcut(message.wParam.0 as u16))
                 || window_special_input::special_character(message.message, message.wParam).is_some()
@@ -1101,6 +1104,29 @@ unsafe extern "system" fn window_proc(
 }
 
 impl WindowState {
+    fn route_canvas_save_as(&self, hwnd: HWND, message: &MSG) -> bool {
+        use windows::Win32::UI::{
+            Input::KeyboardAndMouse::VK_MENU,
+            WindowsAndMessaging::WM_SYSKEYDOWN,
+        };
+        if message.hwnd != hwnd || message.message != WM_SYSKEYDOWN
+            || message.wParam.0 as u16 != VK_V.0 || unsafe { GetFocus() } != hwnd
+            || !(pressed(VK_MENU.0) || message.lParam.0 & (1 << 29) != 0)
+            || pressed(VK_CONTROL.0) || pressed(VK_SHIFT.0)
+        {
+            return false;
+        }
+        if message.lParam.0 & PREVIOUS_KEY_STATE != 0 || self.file_prompt.get() || self.tsf_is_composing()
+            || self.rectangle_caret.get().is_some() || self.paint_error.get().is_some()
+            || !self.preview.try_borrow().is_ok_and(|preview| preview.has_save_as_canvas_focus())
+            || !self.active_document_allows_cell_edit()
+        {
+            return true;
+        }
+        self.run_file_command(hwnd, FileCommand::SaveNew);
+        true
+    }
+
     fn menu_command(&self, hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> bool {
         if let Some(index) = recent_menu_index(wparam, lparam) {
             self.release_read_only_section_selection(hwnd);
@@ -8968,11 +8994,18 @@ impl WindowState {
     fn insert_table(&self, hwnd: HWND) {
         let base = self.preview.borrow().body_insertion();
         let Ok(base) = base else { return self.set_notice(hwnd, "본문에 캐럿을 놓고 표를 만드세요.") };
+        let source_tab = self.active_document_tab();
+        let source_tab_epoch = self.manual_model_tab_epoch.get();
         let options = match insert_table_options(hwnd) {
             Ok(Some(options)) => options,
             Ok(None) => return,
             Err(error) => return show_file_error(hwnd, &error.to_string()),
         };
+        if self.active_document_tab() != source_tab || self.manual_model_tab_epoch.get() != source_tab_epoch
+            || self.tsf_is_composing()
+        {
+            return self.set_notice(hwnd, "표 만들기 창을 열었을 때의 편집 대상이 변경되었습니다.");
+        }
         let result = self.preview.borrow_mut().insert_table(base, options.dimensions, options.width);
         match result {
             Ok(()) => {
@@ -9051,6 +9084,8 @@ impl WindowState {
 
     fn save_file(&self, hwnd: HWND, new_path: bool) -> bool {
         let session = self.document_file_session();
+        let source_tab = self.active_document_tab();
+        let source_tab_epoch = self.manual_model_tab_epoch.get();
         let outcome = match session.save_dialog_target(new_path) {
             Some((format, version)) if !new_path => {
                 let profile = || match workspace_session_fixture() {
@@ -9080,8 +9115,14 @@ impl WindowState {
                     }
                 }
             }
-            Some((format, _)) => match file_dialog::save_new_document(hwnd, format) {
-                Ok(Some(path)) => session.save(Some(path)),
+            Some((format, version)) => match file_dialog::save_new_document(hwnd, format) {
+                Ok(Some(path)) if self.active_document_tab() == source_tab
+                    && self.manual_model_tab_epoch.get() == source_tab_epoch
+                    && self.preview.borrow().is_current_version(version) => session.save(Some(path)),
+                Ok(Some(_)) => {
+                    self.set_notice(hwnd, "저장 대화상자를 열었을 때의 문서가 변경되었습니다. 다시 저장하세요.");
+                    return false;
+                }
                 Ok(None) => return false,
                 Err(error) => {
                     show_file_error(hwnd, &error.to_string());

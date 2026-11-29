@@ -2,7 +2,7 @@ use super::{FileCommand, HWND, PREVIOUS_KEY_STATE, WindowState, pressed, window_
 use jueony_editor_native::PageNumberLocation::{BottomCenter, TopCenter};
 use std::time::{Duration, Instant};
 use windows::Win32::UI::{
-    Input::KeyboardAndMouse::{GetFocus, VK_CONTROL, VK_LCONTROL, VK_MENU, VK_N, VK_P, VK_RCONTROL, VK_SHIFT},
+    Input::KeyboardAndMouse::{GetFocus, VK_CONTROL, VK_LCONTROL, VK_MENU, VK_N, VK_P, VK_RCONTROL, VK_SHIFT, VK_T},
     WindowsAndMessaging::{KillTimer, MSG, SetTimer, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN},
 };
 
@@ -13,7 +13,31 @@ pub(super) struct PageNumberPrefix {
     deadline: Instant,
     key_time: u32,
     target: FormattingTarget,
-    page_key_pressed: bool,
+    action: Option<PrefixAction>,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum PrefixAction {
+    PageNumber,
+    InsertTable,
+    IgnoreTable,
+}
+
+impl PrefixAction {
+    fn for_key(key: u16) -> Option<Self> {
+        match key {
+            key if key == VK_P.0 => Some(Self::PageNumber),
+            key if key == VK_T.0 => Some(Self::InsertTable),
+            _ => None,
+        }
+    }
+
+    fn key(self) -> u16 {
+        match self {
+            Self::PageNumber => VK_P.0,
+            Self::InsertTable | Self::IgnoreTable => VK_T.0,
+        }
+    }
 }
 
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -32,8 +56,8 @@ impl WindowState {
                 self.page_number_prefix_key_held.set(false);
                 false
             }
-            WM_KEYUP if key == VK_P.0 => {
-                if self.page_number_prefix.borrow().as_ref().is_none_or(|prefix| !prefix.page_key_pressed) {
+            WM_KEYUP if key == VK_P.0 || key == VK_T.0 => {
+                if self.page_number_prefix.borrow().as_ref().and_then(|prefix| prefix.action.map(PrefixAction::key)) != Some(key) {
                     return false;
                 }
                 if let Some(prefix) = self.page_number_prefix.take() {
@@ -68,8 +92,9 @@ impl WindowState {
         let starts_prefix = key == VK_N.0 && control && !shift && !alt;
 
         if let Some(mut prefix) = pending {
-            if prefix.page_key_pressed {
-                if key == VK_P.0 && repeated && !control && !shift && !alt {
+            let action = PrefixAction::for_key(key);
+            if let Some(chosen) = prefix.action {
+                if key == chosen.key() && repeated && !control && !shift && !alt {
                     self.page_number_prefix.replace(Some(prefix));
                     return true;
                 }
@@ -83,14 +108,23 @@ impl WindowState {
                     self.page_number_prefix.replace(Some(prefix));
                     return starts_prefix;
                 }
-                if key == VK_P.0 && !control && !shift && !alt && !repeated
-                    && self.page_number_prefix_target_is_current(hwnd, &prefix.target)
+                if let Some(action) = action
+                    && !control && !shift && !alt && !repeated
                 {
-                    prefix.page_key_pressed = true;
-                    self.page_number_prefix.replace(Some(prefix));
-                    let _ = unsafe { KillTimer(Some(hwnd), PAGE_NUMBER_PREFIX_TIMER) };
-                    // Consume repeat messages before the dialog gets focus.
-                    return true;
+                    let current = self.page_number_prefix_target_is_current(hwnd, &prefix.target);
+                    let chosen = match action {
+                        PrefixAction::PageNumber if current => Some(PrefixAction::PageNumber),
+                        PrefixAction::InsertTable if current && self.table_prefix_target_ready() => Some(PrefixAction::InsertTable),
+                        PrefixAction::InsertTable => Some(PrefixAction::IgnoreTable),
+                        _ => None,
+                    };
+                    if let Some(chosen) = chosen {
+                        prefix.action = Some(chosen);
+                        self.page_number_prefix.replace(Some(prefix));
+                        let _ = unsafe { KillTimer(Some(hwnd), PAGE_NUMBER_PREFIX_TIMER) };
+                        // Consume repeat messages before the dialog gets focus.
+                        return true;
+                    }
                 }
             }
             let _ = unsafe { KillTimer(Some(hwnd), PAGE_NUMBER_PREFIX_TIMER) };
@@ -107,7 +141,7 @@ impl WindowState {
         if unsafe { SetTimer(Some(hwnd), PAGE_NUMBER_PREFIX_TIMER, PAGE_NUMBER_PREFIX_MS, None) } == 0 {
             return false;
         }
-        self.page_number_prefix.replace(Some(PageNumberPrefix { deadline, key_time, target, page_key_pressed: false }));
+        self.page_number_prefix.replace(Some(PageNumberPrefix { deadline, key_time, target, action: None }));
         self.page_number_prefix_key_held.set(true);
         true
     }
@@ -132,6 +166,11 @@ impl WindowState {
         })
     }
 
+    fn table_prefix_target_ready(&self) -> bool {
+        self.active_document_allows_cell_edit()
+            && self.preview.try_borrow().is_ok_and(|preview| preview.body_insertion().is_ok())
+    }
+
     pub(super) fn cancel_page_number_prefix(&self, hwnd: HWND) {
         if self.page_number_prefix.take().is_some() {
             let _ = unsafe { KillTimer(Some(hwnd), PAGE_NUMBER_PREFIX_TIMER) };
@@ -140,7 +179,7 @@ impl WindowState {
 
     pub(super) fn expire_page_number_prefix(&self, hwnd: HWND) {
         let expired = self.page_number_prefix.borrow().as_ref().is_some_and(|prefix| {
-            !prefix.page_key_pressed && Instant::now() >= prefix.deadline
+            prefix.action.is_none() && Instant::now() >= prefix.deadline
         });
         if expired && let Some(prefix) = self.page_number_prefix.take() {
             self.finish_page_number_prefix(hwnd, prefix);
@@ -149,15 +188,21 @@ impl WindowState {
 
     fn finish_page_number_prefix(&self, hwnd: HWND, prefix: PageNumberPrefix) {
         let _ = unsafe { KillTimer(Some(hwnd), PAGE_NUMBER_PREFIX_TIMER) };
-        if !self.page_number_prefix_ready(hwnd) || !self.drain_tsf(hwnd, false)
+        if prefix.action == Some(PrefixAction::IgnoreTable)
+            || !self.page_number_prefix_ready(hwnd) || !self.drain_tsf(hwnd, false)
             || !self.page_number_prefix_target_is_current(hwnd, &prefix.target)
         {
             return;
         }
-        if prefix.page_key_pressed {
-            self.change_page_number_placement(hwnd);
-        } else {
-            self.run_file_command(hwnd, FileCommand::New);
+        match prefix.action {
+            Some(PrefixAction::PageNumber) => self.change_page_number_placement(hwnd),
+            Some(PrefixAction::InsertTable) => {
+                if self.table_prefix_target_ready() {
+                    self.run_file_command(hwnd, FileCommand::InsertTable);
+                }
+            }
+            None => self.run_file_command(hwnd, FileCommand::New),
+            Some(PrefixAction::IgnoreTable) => (),
         }
     }
 

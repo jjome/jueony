@@ -231,7 +231,13 @@ fn save_as_rebinds_output_and_recovery_format_in_all_native_combinations() {
 
 #[cfg(feature = "native-isolated-desktop-tests")]
 fn exercise_output_format_binding(source_format: DocumentFormat, target_format: DocumentFormat) {
-    use crate::file_dialog::modal_test::{DOCUMENT_SAVE_FORMAT_REQUEST, FORM_SAVE_REQUEST};
+    use crate::file_dialog::modal_test::{AFTER_DOCUMENT_SAVE_SELECTION, DOCUMENT_SAVE_FORMAT_REQUEST, FORM_SAVE_REQUEST};
+    use jueony_editor_native::TextPosition;
+    use windows::Win32::UI::{
+        Input::KeyboardAndMouse::{GetFocus, SetActiveWindow, SetFocus, VK_V},
+        WindowsAndMessaging::{CreateWindowExW, DestroyWindow, GWLP_USERDATA, GetWindowLongPtrW, WINDOW_EX_STYLE, WM_SYSKEYDOWN, WS_CHILD, WS_VISIBLE},
+    };
+    use windows::core::w;
 
     let scratch = tempfile::tempdir().unwrap();
     let source = source_path(scratch.path(), source_format);
@@ -243,6 +249,19 @@ fn exercise_output_format_binding(source_format: DocumentFormat, target_format: 
     let hwnd = window.hwnd;
     let state = &window.state;
     state.open_document_path(hwnd, source.clone());
+    let focus_canvas = || unsafe {
+        let _ = SetActiveWindow(hwnd);
+        let _ = SetFocus(Some(hwnd));
+        assert_eq!(GetFocus(), hwnd);
+    };
+    let alt_save_as = |recipient, repeat| {
+        window.dispatch_message(&MSG {
+            hwnd: recipient, message: WM_SYSKEYDOWN, wParam: WPARAM(VK_V.0.into()),
+            lParam: LPARAM(1 | (1 << 29) | if repeat { super::PREVIOUS_KEY_STATE } else { 0 }),
+            ..MSG::default()
+        });
+    };
+    focus_canvas();
 
     let title = || {
         let mut name = [0_u16; 160];
@@ -259,6 +278,12 @@ fn exercise_output_format_binding(source_format: DocumentFormat, target_format: 
     let choose = |initial, path: &Path, cancel| {
         DOCUMENT_SAVE_FORMAT_REQUEST.set(Some((initial, target_format)));
         FORM_SAVE_REQUEST.set(Some((path.to_path_buf(), cancel)));
+    };
+    let save_picker_pending = || {
+        let request = FORM_SAVE_REQUEST.take();
+        let pending = request.is_some();
+        FORM_SAVE_REQUEST.set(request);
+        pending
     };
     let read = |path: &Path, format: DocumentFormat| {
         let bytes = fs::read(path).unwrap();
@@ -284,7 +309,30 @@ fn exercise_output_format_binding(source_format: DocumentFormat, target_format: 
     bound(&source, source_format, true);
 
     choose(source_format, &target, true);
-    assert!(!state.save_file(hwnd, true));
+    if source_format == DocumentFormat::Hwp && target_format == source_format {
+        let field = unsafe { CreateWindowExW(WINDOW_EX_STYLE::default(), w!("EDIT"), w!(""),
+            WS_CHILD | WS_VISIBLE, 8, 8, 120, 20, Some(hwnd), None, Some(window.instance), None) }.unwrap();
+        unsafe { let _ = SetFocus(Some(field)); }
+        assert_eq!(unsafe { GetFocus() }, field);
+        alt_save_as(field, false);
+        assert_eq!(unsafe { GetFocus() }, field);
+        assert!(save_picker_pending(), "a focused child must keep its own key");
+        unsafe { DestroyWindow(field).unwrap(); }
+        focus_canvas();
+        #[cfg(feature = "model-loopback-tests")]
+        {
+            assert!(state.tsf.borrow().as_ref().unwrap().set_test_composition(true));
+            alt_save_as(hwnd, false);
+            assert!(state.tsf_is_composing());
+            assert!(save_picker_pending(), "an active composition must not open Save As");
+            let _ = state.tsf.borrow().as_ref().unwrap().set_test_composition(false);
+            assert!(!state.tsf_is_composing(), "the synthetic composition must end before retrying Alt+V");
+        }
+    }
+    alt_save_as(hwnd, true);
+    assert!(save_picker_pending(), "a held repeat must not open Save As");
+    alt_save_as(hwnd, false);
+    assert!(!save_picker_pending());
     assert!(!target.exists());
     bound(&source, source_format, true);
     assert_eq!(dirty_snapshot(), first_edit);
@@ -304,8 +352,9 @@ fn exercise_output_format_binding(source_format: DocumentFormat, target_format: 
     assert_eq!(dirty_snapshot().1, first_edit.1);
     bound(&source, source_format, true);
 
+    focus_canvas();
     choose(source_format, &target, false);
-    assert!(state.save_file(hwnd, true));
+    alt_save_as(hwnd, false);
     bound(&target, target_format, false);
     assert_eq!(read(&target, target_format), first_edit.1);
 
@@ -330,7 +379,44 @@ fn exercise_output_format_binding(source_format: DocumentFormat, target_format: 
     assert_eq!(read(&recovered, target_format), second_edit.1);
     assert_eq!(read(&target, target_format), second_edit.1);
     assert_eq!(fs::read(&source).unwrap(), original);
-    eprintln!("{source_format:?} -> {target_format:?}: cancel, occupied path, file dialog, resave and recovered output passed");
+
+    if source_format == target_format {
+        let table_path = scratch.path().join(format!("표.{}", extension(source_format)));
+        let table_copy = scratch.path().join(format!("표 사본.{}", extension(source_format)));
+        let mut editor = open();
+        let blank = editor.create_document().unwrap();
+        let table_version = editor.insert_table(blank, TextPosition { paragraph: BODY, byte: 0 }, 2, 2).unwrap();
+        let table_bytes = editor.encode_document(table_version, source_format).unwrap();
+        fs::write(&table_path, &table_bytes).unwrap();
+        state.open_document_path(hwnd, table_path.clone());
+        focus_canvas();
+        window.draw_initial_frame().unwrap();
+        super::window_tabs_test::click_table_cell(&window, 0, 0, false);
+        assert!(state.preview.borrow().cell_has_focus());
+        choose(source_format, &table_copy, false);
+        alt_save_as(hwnd, false);
+        bound(&table_copy, target_format, false);
+        let reopened = editor.open_file(table_copy).unwrap();
+        assert_eq!(editor.tables(reopened, BODY).unwrap().len(), 1);
+        assert_eq!(fs::read(&table_path).unwrap(), table_bytes);
+
+        if source_format == DocumentFormat::Hwp {
+            let stale_target = scratch.path().join("바뀐 저장 대상.hwp");
+            let replacement = source.clone();
+            choose(source_format, &stale_target, false);
+            AFTER_DOCUMENT_SAVE_SELECTION.set(Some(Box::new(move || {
+                let state = unsafe { &*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const super::WindowState) };
+                state.open_document_path(hwnd, replacement);
+            })));
+            focus_canvas();
+            alt_save_as(hwnd, false);
+            bound(&source, source_format, false);
+            assert!(!stale_target.exists());
+            assert_eq!(state.preview.borrow().notice(), Some("저장 대화상자를 열었을 때의 문서가 변경되었습니다. 다시 저장하세요."));
+            assert_eq!(fs::read(&source).unwrap(), original);
+        }
+    }
+    eprintln!("{source_format:?} -> {target_format:?}: Alt+V cancel, held repeat, file dialog, resave and recovered output passed");
 }
 
 #[test]

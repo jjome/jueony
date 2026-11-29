@@ -293,7 +293,12 @@ pub(crate) fn save_new_document(
     let dialog = configured_save_dialog(format)?;
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     modal_test::select_test_document_format(&dialog, format);
-    show_new_document_dialog(&dialog, owner)
+    let selected = show_new_document_dialog(&dialog, owner)?;
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if selected.is_some() && let Some(after_selection) = modal_test::AFTER_DOCUMENT_SAVE_SELECTION.take() {
+        after_selection();
+    }
+    Ok(selected)
 }
 
 pub(crate) fn save_paragraph_style_copy(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {

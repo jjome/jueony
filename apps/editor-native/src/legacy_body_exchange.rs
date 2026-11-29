@@ -35,6 +35,7 @@ enum LegacyOperation {
     DeleteBodyText { target: String, start: usize, count: usize },
     InsertBodyParagraphs { after: String, paragraphs: Vec<String> },
     FormatCharacters { target: String, properties: LegacyCharacterProperties },
+    FormatParagraph { target: String, properties: LegacyParagraphGeometry },
 }
 
 #[derive(Deserialize)]
@@ -50,11 +51,42 @@ fn present_bool<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<boo
     bool::deserialize(deserializer).map(Some)
 }
 
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LegacyParagraphGeometry {
+    #[serde(rename = "marginLeftMm", default, deserialize_with = "legacy_margin")]
+    pub margin_left: Option<i32>,
+    #[serde(rename = "marginRightMm", default, deserialize_with = "legacy_margin")]
+    pub margin_right: Option<i32>,
+    #[serde(rename = "indentMm", default, deserialize_with = "legacy_indent")]
+    pub indent: Option<i32>,
+}
+
+fn legacy_margin<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<i32>, D::Error> {
+    legacy_geometry_value(deserializer, 0.0)
+}
+
+fn legacy_indent<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<i32>, D::Error> {
+    legacy_geometry_value(deserializer, -100.0)
+}
+
+fn legacy_geometry_value<'de, D: Deserializer<'de>>(deserializer: D, minimum: f64) -> Result<Option<i32>, D::Error> {
+    let mm = f64::deserialize(deserializer)?;
+    if !(minimum..=100.0).contains(&mm) {
+        return Err(de::Error::custom("legacy paragraph distance is out of bounds"));
+    }
+    // The WebView adapter passed Math.round(mm * 7200 / 25.4) directly to the stored paragraph shape.
+    let value = mm * 7200.0 / 25.4;
+    let floor = value.floor();
+    let rounded = if value - floor >= 0.5 { floor + 1.0 } else { floor };
+    Ok(Some(rounded as i32))
+}
+
 impl LegacyOperation {
     fn anchor_key(&self) -> &str {
         match self {
             Self::ReplaceBodyText { target, .. } | Self::DeleteBodyText { target, .. }
-            | Self::FormatCharacters { target, .. } => target,
+            | Self::FormatCharacters { target, .. } | Self::FormatParagraph { target, .. } => target,
             Self::InsertBodyParagraphs { after, .. } => after,
         }
     }
@@ -81,6 +113,12 @@ impl LegacyOperation {
                 }
                 return Ok(LegacyBodyChange::Format(CharacterFormat { weight, slant }));
             }
+            Self::FormatParagraph { properties, .. } => {
+                if properties.margin_left.is_none() && properties.margin_right.is_none() && properties.indent.is_none() {
+                    return Err(InvalidRecord);
+                }
+                return Ok(LegacyBodyChange::ParagraphGeometry(properties));
+            }
         };
         if replacement.encode_utf16().count() > 16_000 || !plain_literal(&replacement) {
             return Err(InvalidRecord);
@@ -103,12 +141,14 @@ enum LegacyBodyChange {
     Replace { bytes: Range<usize>, replacement: String },
     Append(Vec<String>),
     Format(CharacterFormat),
+    ParagraphGeometry(LegacyParagraphGeometry),
 }
 
 pub enum LegacyBodyPlan<'a> {
     Replace { proposal: BodySelectionProposal, after: String },
     Append(&'a [String]),
     Format(CharacterFormat),
+    ParagraphGeometry(LegacyParagraphGeometry),
 }
 
 #[derive(Debug)]
@@ -124,7 +164,7 @@ impl fmt::Display for LegacyBodyReplayError {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
         output.write_str(match self {
             Self::ReadSource => "레거시 기록 JSON 파일을 읽을 수 없습니다.",
-            Self::InvalidRecord => "변수 없는 레거시 v1 본문 치환·삭제·문단 삽입·굵기·기울임 기록 한 건을 선택하세요.",
+            Self::InvalidRecord => "변수 없는 레거시 v1 본문 치환·삭제·문단 삽입·굵기·기울임·여백·들여쓰기 기록 한 건을 선택하세요.",
             Self::ChangedSource => "검토한 레거시 기록 파일이 변경되었습니다. 파일을 다시 선택하세요.",
             Self::MissingParagraph => "기록의 기준과 일치하는 편집 가능한 본문 문단을 찾을 수 없습니다.",
             Self::AmbiguousParagraph => "기록의 기준과 일치하는 본문 문단이 여러 개입니다.",
@@ -188,6 +228,7 @@ impl LegacyBodyReplay {
             }
             LegacyBodyChange::Append(paragraphs) => LegacyBodyPlan::Append(paragraphs),
             LegacyBodyChange::Format(format) => LegacyBodyPlan::Format(*format),
+            LegacyBodyChange::ParagraphGeometry(geometry) => LegacyBodyPlan::ParagraphGeometry(*geometry),
         };
         Ok((paragraph, &self.anchor, plan))
     }

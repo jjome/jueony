@@ -4913,6 +4913,15 @@ impl Preview {
                 let new = format!("{before}\r\n\r\n{new_style}");
                 (LegacyBodyApproval::Format(review), old, new)
             }
+            LegacyBodyPlan::ParagraphGeometry(geometry) => {
+                let review = crate::agent_review::body_paragraph_format::BodyParagraphFormatReview::prepare_legacy(
+                    &self.editor, self.version, paragraph, self.preferred_format(), geometry,
+                )?;
+                let comparison = review.comparison();
+                let old = format!("{before}\r\n\r\n{}", comparison.before);
+                let new = format!("{before}\r\n\r\n{}", comparison.after);
+                (LegacyBodyApproval::ParagraphFormat(review), old, new)
+            }
         };
         Ok((approval, paragraph, before, after))
     }
@@ -4934,6 +4943,11 @@ impl Preview {
                 self.apply_edit(Ok(receipt));
             }
             LegacyBodyApproval::Format(review) => {
+                let receipt = review.apply_legacy(&mut self.editor, self.version)?;
+                self.cancel_pending_input();
+                self.apply_edit(Ok(receipt));
+            }
+            LegacyBodyApproval::ParagraphFormat(review) => {
                 let receipt = review.apply_legacy(&mut self.editor, self.version)?;
                 self.cancel_pending_input();
                 self.apply_edit(Ok(receipt));
@@ -6739,6 +6753,8 @@ impl Preview {
 pub(crate) enum LegacyBodyApproval {
     Replace(jueony_editor_native::macro_replay::BodySelectionProposal),
     Append(crate::agent_review::body_paragraph_insert::LegacyBodyAppendReview),
+    Format(crate::agent_review::body_weight::BodyWeightReview),
+    ParagraphFormat(crate::agent_review::body_paragraph_format::BodyParagraphFormatReview),
 }
 
 fn body_insert_target(at: TextPosition) -> crate::agent_review::body_paragraph_insert::BodyInsertTarget {

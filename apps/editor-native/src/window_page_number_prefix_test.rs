@@ -1,14 +1,15 @@
-use super::{PAGE_NUMBER_PREFIX_TIMER, tests::fixture};
+use super::{PAGE_NUMBER_PREFIX_TIMER, PrefixAction, tests::fixture};
 use crate::profile_directory::{ProfileArea, ProfileDirectory};
 use crate::window::{FileCommand, MenuCommand, NUpMode, Window, WindowState, file_shortcut,
-    window_tabs_test::{drive_single_line_dialog, drive_single_line_dialog_with, on_worker_desktop}};
+    window_tabs_test::{drive_single_line_dialog, drive_single_line_dialog_with, on_worker_desktop,
+        new_table_flow::drive_table_dialog}};
 use jueony_editor_native::{PageNumberLocation, TextPosition};
 use rhwp_wrap::DocumentFormat;
 use std::{cell::Cell, path::Path, time::{Duration, Instant}};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, GetKeyboardState, SetActiveWindow, SetFocus, SetKeyboardState, VK_CONTROL, VK_ESCAPE,
-    VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_MENU, VK_N, VK_P, VK_RCONTROL, VK_RIGHT, VK_RMENU, VK_RSHIFT, VK_SHIFT,
+    VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_MENU, VK_N, VK_P, VK_RCONTROL, VK_RIGHT, VK_RMENU, VK_RSHIFT, VK_SHIFT, VK_T,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, GW_OWNER, GWLP_USERDATA, GetWindow, GetWindowLongPtrW, KillTimer, MSG, PM_REMOVE, PeekMessageW,
@@ -94,7 +95,7 @@ fn press_prefix_n(window: &Window, time: u32) {
     let tab = window.state.active_document_tab();
     dispatch_at(window, WM_KEYDOWN, VK_N.0, CTRL, 0, time);
     assert!(window.state.page_number_prefix_key_held.get());
-    assert!(window.state.page_number_prefix.borrow().as_ref().is_some_and(|p| !p.page_key_pressed));
+    assert!(window.state.page_number_prefix.borrow().as_ref().is_some_and(|p| p.action.is_none()));
     assert_eq!(window.state.active_document_tab(), tab);
     assert_eq!(window.state.preview.borrow().document_version(), before, "arming does not open a document");
     assert_eq!(take_chars(window.hwnd), 0);
@@ -139,6 +140,10 @@ fn expect_no_page_dialog(window: &Window, trigger: impl FnOnce()) {
 
 fn mark_release(owner: HWND) {
     DIALOG_ON_RELEASE.set(Some(RELEASING.get()));
+    move_caret_during_modal(owner);
+}
+
+fn move_caret_during_modal(owner: HWND) {
     if let Some(caret) = MOVE_DURING_MODAL.take() {
         let state = unsafe { &*(GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState) };
         state.preview.borrow_mut().return_from_story(caret);
@@ -167,10 +172,10 @@ fn apply_prefix(window: &Window, hold_past_deadline: bool, queued_times: Option<
         arm_at(window, n_time);
         if queued_times.is_some() { expire(&window.state); }
         dispatch_at(window, WM_KEYDOWN, VK_P.0, 0, 0, p_time);
-        assert!(window.state.page_number_prefix.borrow().as_ref().is_some_and(|p| p.page_key_pressed));
+        assert!(window.state.page_number_prefix.borrow().as_ref().is_some_and(|p| p.action == Some(PrefixAction::PageNumber)));
         if hold_past_deadline { expire(&window.state); }
         for _ in 0..2 { dispatch(window, WM_KEYDOWN, VK_P.0, 0, REPEAT); }
-        assert!(window.state.page_number_prefix.borrow().as_ref().is_some_and(|p| p.page_key_pressed));
+        assert!(window.state.page_number_prefix.borrow().as_ref().is_some_and(|p| p.action == Some(PrefixAction::PageNumber)));
         assert_eq!(take_chars(window.hwnd), 0, "P and its repeats never become WM_CHAR");
         RELEASING.set(true);
         keyup_p(window);
@@ -179,6 +184,17 @@ fn apply_prefix(window: &Window, hold_past_deadline: bool, queued_times: Option<
     assert_eq!(DIALOG_ON_RELEASE.take(), Some(true), "the native modal opens on release");
     assert!(window.state.page_number_prefix.borrow().is_none());
     expect_no_page_dialog(window, || keyup_p(window));
+}
+
+fn press_table_prefix(window: &Window) {
+    arm(window);
+    dispatch(window, WM_KEYDOWN, VK_T.0, 0, 0);
+    assert!(window.state.page_number_prefix.borrow().as_ref().is_some_and(|prefix| {
+        prefix.action == Some(PrefixAction::InsertTable)
+    }));
+    expire(&window.state);
+    dispatch(window, WM_KEYDOWN, VK_T.0, 0, REPEAT);
+    assert_eq!(take_chars(window.hwnd), 0, "T and its repeat must stay in the prefix");
 }
 
 #[test]
@@ -204,8 +220,56 @@ fn n021_page_number_prefix_native_dispatch_applies_once_in_both_formats() {
             assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, original_text);
             unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None); }
             assert_eq!(state.preview.borrow().current_page_number_placement().unwrap().2, before.2);
+
+            let tab = state.active_document_tab();
+            let end = TextPosition { byte: original_text.len(), ..before.1 };
+            state.preview.borrow_mut().return_from_story(end);
+            let table_before = state.preview.borrow().body_insertion().unwrap();
+            let start = TextPosition { byte: 0, ..end };
+            assert!(!drive_table_dialog(&window, false, None, || {
+                press_table_prefix(&window);
+                state.preview.borrow_mut().return_from_story(start);
+                dispatch(&window, WM_KEYUP, VK_T.0, 0, KEY_UP);
+            }), "{ext}: stale caret must block the owned table dialog");
+            assert!(state.page_number_prefix.borrow().is_none());
+            state.preview.borrow_mut().return_from_story(end);
+            assert_eq!(state.preview.borrow().body_insertion().unwrap(), table_before);
+            assert!(drive_table_dialog(&window, false, None, || {
+                press_table_prefix(&window);
+                dispatch(&window, WM_KEYUP, VK_T.0, 0, KEY_UP);
+            }), "{ext}: Ctrl+N,T must open the table dialog");
+            assert_eq!(unsafe { GetFocus() }, window.hwnd);
+            assert_eq!(state.active_document_tab(), tab);
+            assert_eq!(state.preview.borrow().body_insertion().unwrap(), table_before);
+            MOVE_DURING_MODAL.set(Some(start));
+            assert!(drive_table_dialog(&window, true, Some(move_caret_during_modal), || {
+                press_table_prefix(&window);
+                dispatch(&window, WM_KEYUP, VK_T.0, 0, KEY_UP);
+            }));
+            assert!(MOVE_DURING_MODAL.take().is_none());
+            assert_eq!(state.preview.borrow().body_insertion().unwrap(), (table_before.0, start));
+            assert!(state.preview.borrow().page().unwrap().table_cells.is_empty());
+            state.preview.borrow_mut().return_from_story(end);
+            assert!(drive_table_dialog(&window, true, None, || {
+                press_table_prefix(&window);
+                dispatch(&window, WM_KEYUP, VK_T.0, 0, KEY_UP);
+            }), "{ext}: the table dialog must accept the scoped insertion");
+            assert!(state.page_number_prefix.borrow().is_none());
+            assert_eq!(state.active_document_tab(), tab);
+            let inserted = state.preview.borrow().document_version();
+            assert_eq!(inserted.document, table_before.0.document);
+            assert_eq!(inserted.revision, table_before.0.revision + 1);
+            assert_eq!(state.preview.borrow().page().unwrap().table_cells.len(), 6);
+            let copy = scratch.path().join(format!("prefix-table.{ext}"));
+            state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
+            let mut reader = jueony_editor_native::open();
+            let reopened = reader.open_file(copy).unwrap();
+            assert_eq!(reader.paragraph(reopened, end.paragraph), Ok(original_text.as_str()));
+            assert_eq!(reader.page_layout(reopened, 0..1).unwrap().pages[0].table_cells.len(), 6);
+            unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None); }
+            assert!(state.preview.borrow().page().unwrap().table_cells.is_empty());
             assert_eq!(std::fs::read(path).unwrap(), bytes);
-            eprintln!("{ext}: prompt MSG.time accepted after UI delay, P held past deadline, one modal and one undo");
+            eprintln!("{ext}: scoped P and T opened their own modals and applied once; stale T and table cancellation left the original intact");
         }
     });
 }
@@ -331,6 +395,11 @@ fn n021_page_number_prefix_timeout_and_unsupported_hwpx_retain_new_document_shor
         assert!(state.page_number_prefix.borrow().is_none());
         assert_ne!(state.preview.borrow().document_version(), before);
         assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "");
+        assert!(!drive_table_dialog(&window, false, None, || {
+            dispatch(&window, WM_KEYDOWN, VK_T.0, 0, 0);
+            dispatch(&window, WM_KEYUP, VK_T.0, 0, KEY_UP);
+        }), "unsupported HWPX still takes the immediate New path");
+        take_chars(window.hwnd);
         assert_eq!(std::fs::read(path).unwrap(), bytes);
         for (format, ext, numbered) in FORMAT_CASES {
             let (path, bytes) = open_case(&window, scratch.path(), format, ext, numbered, "timeout");

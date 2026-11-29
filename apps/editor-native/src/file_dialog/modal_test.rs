@@ -56,6 +56,7 @@ thread_local! {
     pub(crate) static LINKED_REFERENCE_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
     pub(crate) static REFERENCE_PICKER_OPENED: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
     pub(crate) static DOCUMENT_SAVE_FORMAT_REQUEST: Cell<Option<(DocumentFormat, DocumentFormat)>> = const { Cell::new(None) };
+    pub(crate) static AFTER_DOCUMENT_SAVE_SELECTION: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
     pub(crate) static REENTER_SAVE_COMMAND: Cell<Option<usize>> = const { Cell::new(None) };
 }
 

@@ -25,6 +25,7 @@ enum TableDecision {
 thread_local! {
     static TABLE_DIALOG: Cell<Option<(TableDecision, Instant)>> = const { Cell::new(None) };
     static TABLE_DIALOG_OWNERSHIP: Cell<Option<(bool, bool, bool)>> = const { Cell::new(None) };
+    static TABLE_DIALOG_BEFORE_DECISION: Cell<Option<fn(HWND)>> = const { Cell::new(None) };
 }
 
 unsafe extern "system" fn choose_table(owner: HWND, _: u32, _: usize, _: u32) {
@@ -42,6 +43,9 @@ unsafe extern "system" fn choose_table(owner: HWND, _: u32, _: usize, _: u32) {
     let disabled = !unsafe { IsWindowEnabled(owner) }.as_bool();
     let dialog_focused = unsafe { IsChild(dialog, GetFocus()) }.as_bool();
     TABLE_DIALOG_OWNERSHIP.set(Some((owned, disabled, dialog_focused)));
+    if let Some(before_decision) = TABLE_DIALOG_BEFORE_DECISION.take() {
+        before_decision(owner);
+    }
     if matches!(decision, TableDecision::Close) {
         let _ = unsafe { SendMessageW(dialog, WM_CLOSE, None, None) };
         return;
@@ -57,6 +61,28 @@ unsafe extern "system" fn choose_table(owner: HWND, _: u32, _: usize, _: u32) {
         IDCANCEL
     };
     let _ = unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(action.0 as usize)), None) };
+}
+
+pub(in crate::window) fn drive_table_dialog(
+    window: &Window, accepted: bool, before_decision: Option<fn(HWND)>, trigger: impl FnOnce(),
+) -> bool {
+    let hwnd = window.hwnd;
+    let decision = if accepted { TableDecision::Accept } else { TableDecision::Cancel };
+    TABLE_DIALOG_OWNERSHIP.set(None);
+    TABLE_DIALOG_BEFORE_DECISION.set(before_decision);
+    TABLE_DIALOG.set(Some((decision, Instant::now() + Duration::from_secs(12))));
+    let timer = unsafe { SetTimer(Some(hwnd), 781, 20, Some(choose_table)) };
+    assert_ne!(timer, 0);
+    trigger();
+    unsafe { KillTimer(Some(hwnd), timer) }.unwrap();
+    let received = TABLE_DIALOG.take().is_none();
+    let observer_pending = TABLE_DIALOG_BEFORE_DECISION.take().is_some();
+    if received {
+        assert!(!observer_pending, "the owned table modal did not run its configured observation");
+        assert_eq!(TABLE_DIALOG_OWNERSHIP.take(), Some((true, true, true)),
+            "the table modal must own keyboard focus and disable its editor owner");
+    }
+    received
 }
 
 #[test]
@@ -81,15 +107,8 @@ fn a031_a032_new_table_and_cell_roundtrip_from_the_win32_menu() {
             let blank = fs::read(&seed).unwrap();
             let key = |unit: u16| unsafe { SendMessageW(hwnd, WM_CHAR, Some(WPARAM(usize::from(unit))), Some(LPARAM(1))) };
             let command = |menu: MenuCommand| unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(menu as usize)), None) };
-            let insert = |accepted| {
-                let decision = if accepted { TableDecision::Accept } else { TableDecision::Cancel };
-                TABLE_DIALOG.set(Some((decision, Instant::now() + Duration::from_secs(12))));
-                let timer = unsafe { SetTimer(Some(hwnd), 781, 20, Some(choose_table)) };
-                assert_ne!(timer, 0);
-                command(MenuCommand::InsertTable);
-                unsafe { KillTimer(Some(hwnd), timer) }.unwrap();
-                assert!(TABLE_DIALOG.take().is_none(), "the table dialog did not receive a decision");
-            };
+            let insert = |accepted| assert!(drive_table_dialog(&window, accepted, None, || { command(MenuCommand::InsertTable); }),
+                "the table dialog did not receive a decision");
 
             for unit in "본문 기준".encode_utf16() { key(unit); }
             // Reach the first line after a natural page boundary.

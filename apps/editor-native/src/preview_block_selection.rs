@@ -187,6 +187,10 @@ impl Preview {
             && self.selection.anchor().is_none_or(|anchor| anchor.paragraph == self.caret.paragraph)
     }
 
+    pub(crate) fn has_save_as_canvas_focus(&self) -> bool {
+        (self.body_edge_has_focus() || self.cell_focus.is_some()) && self.text_snapshot().is_ok()
+    }
+
     pub(crate) fn move_body_line_edge(&mut self, end: bool) {
         if !self.allows_body_line_caret_move() {
             return;

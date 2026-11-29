@@ -1,5 +1,6 @@
 use super::{next_paragraph_style::NextStyleScope, *};
-use jueony_editor_native::{BodyCharacterFormat, BodyUnderline, Paragraph, ParagraphAlignment, ParagraphGeometry};
+use jueony_editor_native::{BodyCharacterFormat, BodyUnderline, EditReceipt, Paragraph, ParagraphAlignment, ParagraphGeometry};
+use jueony_editor_native::macro_store::legacy_body_exchange::LegacyParagraphGeometry;
 
 #[derive(Clone, Copy)]
 pub(crate) enum ParagraphFormatChoice {
@@ -9,6 +10,7 @@ pub(crate) enum ParagraphFormatChoice {
     Indent(i32),
     Margins { left: i32, right: i32 },
     LineSpacing(i32),
+    LegacyGeometry(LegacyParagraphGeometry),
 }
 
 impl ParagraphFormatChoice {
@@ -42,7 +44,7 @@ impl ParagraphFormatChoice {
     }
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ParagraphFormatContext {
     pub(crate) version: DocumentVersion,
     pub(crate) caret: TextPosition,
@@ -91,6 +93,21 @@ fn read_text_and_shapes(editor: &Jueony, version: DocumentVersion, paragraph: Pa
 }
 
 impl BodyParagraphFormatReview {
+    pub(crate) fn prepare_legacy(
+        editor: &Jueony, version: DocumentVersion, paragraph: Paragraph, format: DocumentFormat,
+        geometry: LegacyParagraphGeometry,
+    ) -> Result<Self, AgentEditError> {
+        let caret = TextPosition { paragraph, byte: 0 };
+        let context = ParagraphFormatContext { version, caret, scope: (None, None), format };
+        Self::prepare(editor, context, ParagraphFormatChoice::LegacyGeometry(geometry))
+    }
+
+    pub(crate) fn apply_legacy(self, editor: &mut Jueony, version: DocumentVersion) -> Result<EditReceipt, AgentEditError> {
+        let context = ParagraphFormatContext { version, ..self.context };
+        let caret = context.caret;
+        self.apply(editor, context).map(|version| EditReceipt { version, caret })
+    }
+
     pub(crate) fn prepare(editor: &Jueony, context: ParagraphFormatContext, choice: ParagraphFormatChoice)
         -> Result<Self, AgentEditError>
     {
@@ -106,6 +123,11 @@ impl BodyParagraphFormatReview {
                 after.geometry.margin_right = right;
             }
             ParagraphFormatChoice::LineSpacing(percent) => after.line_spacing = Some(percent),
+            ParagraphFormatChoice::LegacyGeometry(geometry) => {
+                after.geometry.margin_left = geometry.margin_left.unwrap_or(before.geometry.margin_left);
+                after.geometry.margin_right = geometry.margin_right.unwrap_or(before.geometry.margin_right);
+                after.geometry.indent = geometry.indent.unwrap_or(before.geometry.indent);
+            }
         }
         if before == after { return Err(AgentEditError::OutsideScope); }
         let review = Self { owner: editor.review_identity(), context, choice, before, after };
@@ -126,6 +148,9 @@ impl BodyParagraphFormatReview {
             ParagraphFormatChoice::Margins { .. } => format!("왼쪽 {}pt / 오른쪽 {}pt",
                 f64::from(geometry.margin_left) / 200.0, f64::from(geometry.margin_right) / 200.0),
             ParagraphFormatChoice::LineSpacing(_) => format!("줄 간격 {}%", line_spacing.expect("reviewed line spacing")),
+            ParagraphFormatChoice::LegacyGeometry(_) => format!("왼쪽 {}pt / 오른쪽 {}pt / 첫 줄 {}pt",
+                f64::from(geometry.margin_left) / 200.0, f64::from(geometry.margin_right) / 200.0,
+                f64::from(geometry.indent) / 200.0),
         };
         let paragraph = self.context.caret.paragraph;
         let target = format!("구역 {} · 문단 {}", paragraph.section + 1, paragraph.index + 1);
@@ -141,10 +166,12 @@ impl BodyParagraphFormatReview {
             return Err(AgentEditError::StaleDocument);
         }
         if self.context.version != context.version { return Err(AgentEditError::StaleRevision); }
-        if self.context != *context || context.scope.0.is_none() { return Err(AgentEditError::ChangedContext); }
+        if self.context != *context || (context.scope.0.is_none() && !matches!(self.choice, ParagraphFormatChoice::LegacyGeometry(_))) {
+            return Err(AgentEditError::ChangedContext);
+        }
         editor.check_document_edit_policy(context.version).map_err(document_error)?;
         editor.check_body_format_source(context.version, context.caret).map_err(document_error)?;
-        if matches!(self.choice, ParagraphFormatChoice::Margins { .. })
+        if matches!(self.choice, ParagraphFormatChoice::Margins { .. } | ParagraphFormatChoice::LegacyGeometry(_))
             && editor.section_columns(context.version, context.caret.paragraph.section).map_err(document_error)?.0 != 1
         {
             return Err(AgentEditError::OutsideScope);

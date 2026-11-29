@@ -3882,6 +3882,59 @@ fn native_manual_json_exchange_replays_in_both_formats() {
             assert_eq!(window.state.preview.borrow().document_version(), before);
             assert!(window.state.preview.borrow().notice().is_some());
 
+            window.state.open_document_path(window.hwnd, source.clone());
+            window.state.preview.borrow_mut().return_from_story(TextPosition { paragraph, byte: 0 });
+            let before = window.state.preview.borrow().document_version();
+            if format == DocumentFormat::Hwp {
+                let unsupported = serde_json::to_vec(&legacy_record(serde_json::json!({
+                    "kind": "format_paragraph", "target": "s0p0",
+                    "properties": {"marginLeftMm": 5.08, "alignment": "center"},
+                }))).unwrap();
+                fs::write(&record_path, unsupported).unwrap();
+                drive_legacy(None);
+                assert_eq!(window.state.preview.borrow().document_version(), before);
+                assert!(window.state.preview.borrow().notice().unwrap().contains("v1"));
+            }
+
+            let geometry = serde_json::to_vec(&legacy_record(serde_json::json!({
+                "kind": "format_paragraph", "target": "s0p0",
+                "properties": {"marginLeftMm": 5.08, "marginRightMm": 10.16, "indentMm": -0.015875},
+            }))).unwrap();
+            fs::write(&record_path, &geometry).unwrap();
+            drive_legacy(Some(false));
+            assert_eq!(window.state.preview.borrow().document_version(), before);
+            drive_legacy(Some(true));
+            let output = scratch.path().join(format!("legacy-paragraph-geometry.{ext}"));
+            let undo_output = scratch.path().join(format!("legacy-paragraph-geometry-undo.{ext}"));
+            {
+                let mut preview = window.state.preview.borrow_mut();
+                assert_eq!(preview.document_version().revision, before.revision + 1);
+                assert_eq!(preview.paragraph_snapshot().unwrap().text, anchor);
+                preview.save_new_file(output.clone()).unwrap();
+                preview.restore_history(false);
+                let undone = preview.document_version();
+                preview.restore_history(false);
+                assert_eq!(preview.document_version(), undone);
+                preview.save_new_file(undo_output.clone()).unwrap();
+            }
+            let saved = verifier.open_file(output).unwrap();
+            let undone = verifier.open_file(undo_output).unwrap();
+            // The historical native record used raw -4 for the JS Math.round(-4.5) tie.
+            let changed = jueony_editor_native::ParagraphGeometry { margin_left: 1440, margin_right: 2880, indent: -4, ..anchor_geometry };
+            assert_eq!(verifier.paragraph_geometry(saved, target), Ok(changed));
+            assert_eq!(verifier.paragraph_geometry(undone, target), Ok(anchor_geometry));
+            assert_eq!(verifier.paragraph(saved, target), Ok(anchor));
+            assert_eq!(verifier.paragraph(saved, following), Ok(following_text));
+            assert_eq!(verifier.paragraph_geometry(saved, following), Ok(following_geometry));
+            assert_eq!(verifier.paragraph_alignment(saved, following), Ok(ParagraphAlignment::Right));
+            for (byte, _) in anchor.char_indices() {
+                let at = TextPosition { paragraph: target, byte };
+                let style = verifier.body_character_format_at(saved, at).unwrap();
+                assert_eq!((style.weight, style.slant), (FontWeight::Bold, FontSlant::Upright));
+            }
+            assert_eq!(fs::read(&source).unwrap(), source_bytes);
+            assert_eq!(fs::read(&record_path).unwrap(), geometry);
+
             let doubled = editor.replace_text(ReplaceText {
                 version, range: TextRange { paragraph, bytes: 0..unrelated.len() }, replacement: anchor,
             }).unwrap();

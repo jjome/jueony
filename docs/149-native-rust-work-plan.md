@@ -78,6 +78,9 @@
 | N031 읽은 문단의 범위 확인 후 동일 범위 교체 제안 | 기존 N030 분리 승인과 읽기·범위 확인, 다른 범위 거절 |
 | N015 크기 변경 뒤 같은 화면에 보이는 직속 그룹 자식 선택 유지 | `n014_group_child_click_highlights_current_frame_in_both_formats`와 새 크기 양성·잘림 대조 |
 | 업무 버전 이력의 선택한 저장본을 별도 탭에서 열기 | `history_picker_restores_both_formats_and_rechecks_late_protection`과 원본·이력·미저장 탭 보존 |
+| N021 활성 편집기 F7로 용지 설정 열기 | 일반 F7과 Ctrl+F7 기존 문단 여백·반복 키 대조 |
+| N045 설치 시 전달한 기관 정책을 실행 시 동일 SHA-256으로 확인 | 기존 설치·정책 표적에서 정상 상속·동일 경로 교체·파일 부재·잘못된 지문 |
+| 업무 이력에서 이름 붙인 저장본만 보기 | `history_pane_compares_two_saved_versions_in_both_formats`와 빈 목록 복귀·저장본 확인 |
 
 실제 공급자 연결(N024–N028)에서 필요한 계정·권한·기관망과 독립 한글 비교는 합성 결과로 완료 처리하지 않는다. 개발 가능한 연결 경로는 해당 환경 검증 전에 구현한다.
 

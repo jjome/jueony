@@ -16,6 +16,8 @@ pub struct BodyNoteView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     kind: Option<SavedNoteKind>,
     fingerprint: CellDocumentFingerprint,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    generation: Option<ViewSourceGeneration>,
     section: usize,
     paragraph: usize,
     control: usize,
@@ -116,6 +118,17 @@ pub type TwoParagraphFootnoteSelection = ParagraphFootnoteSelection<2>;
 pub type TwoParagraphFootnoteSnapshot = ScopedSelectionSnapshot<TwoParagraphFootnoteSelection>;
 
 impl BodyNoteView {
+    pub fn bind_generation(mut self, generation: ViewSourceGeneration) -> Self {
+        self.generation = Some(generation);
+        self
+    }
+
+    pub fn for_generation(mut self, generation: ViewSourceGeneration) -> Option<Self> {
+        if self.generation != Some(generation) { return None; }
+        self.generation = None;
+        Some(self)
+    }
+
     pub fn capture(
         fingerprint: CellDocumentFingerprint,
         editor: &crate::Jueony,
@@ -142,7 +155,7 @@ impl BodyNoteView {
         }
         let marker = editor.body_note_return_position(version, address).ok()?;
         Some(Self {
-            kind: kind_tag(address.kind),
+            kind: kind_tag(address.kind), generation: None,
             fingerprint, section: address.anchor.section, paragraph: address.anchor.index, control: address.control,
             marker_byte: marker.byte, anchor: range.0, focus: range.1,
         })

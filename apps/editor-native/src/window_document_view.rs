@@ -90,14 +90,13 @@ pub(super) enum FileSaveOutcome {
     Written,
 }
 
-pub(super) struct OpenStoryView<T> {
+pub(super) struct OpenBodyNoteView {
     owner: Arc<()>,
     fingerprint: CellDocumentFingerprint,
-    snapshot: T,
+    generation: jueony_editor_native::view_preferences::ViewSourceGeneration,
+    snapshot: BodyNoteViewSnapshot,
     pub(super) range: Option<(usize, usize)>,
 }
-
-type OpenBodyNoteView = OpenStoryView<BodyNoteViewSnapshot>;
 pub(super) struct OpenInputFieldView {
     owner: Arc<()>,
     fingerprint: CellDocumentFingerprint,
@@ -840,11 +839,14 @@ impl WindowState {
         let binding = self.document_view.borrow();
         let binding = binding.as_ref()?;
         let preview = self.preview.borrow();
-        let fingerprint = binding.story_fingerprint(&preview)?;
+        let (fingerprint, generation) = self.cell_input_field_source(binding, &preview)?;
         preview.capture_body_note_view(fingerprint, version, address, (0, 0))?;
         let snapshot = binding.store.load_body_note_view(address.kind).ok()?;
-        let range = snapshot.value().and_then(|stored| preview.restore_body_note_view(stored, fingerprint, version, address));
-        Some(OpenBodyNoteView { owner: preview.story_view_owner(), fingerprint, snapshot, range })
+        let range = snapshot.value().and_then(|stored| {
+            let stored = if address.kind == BodyNoteKind::Endnote { stored.for_generation(generation)? } else { stored };
+            preview.restore_body_note_view(stored, fingerprint, version, address)
+        });
+        Some(OpenBodyNoteView { owner: preview.story_view_owner(), fingerprint, generation, snapshot, range })
     }
 
     pub(super) fn persist_body_note_view(
@@ -854,11 +856,14 @@ impl WindowState {
         let Some(binding) = binding.as_ref() else { return };
         let preview = self.preview.borrow();
         if !Arc::ptr_eq(&opened.owner, &preview.story_view_owner())
-            || binding.story_fingerprint(&preview) != Some(opened.fingerprint)
+            || self.cell_input_field_source(binding, &preview) != Some((opened.fingerprint, opened.generation))
         {
             return;
         }
         let Some(selection) = preview.capture_body_note_view(opened.fingerprint, version, address, range) else { return };
+        let selection = if address.kind == BodyNoteKind::Endnote {
+            selection.bind_generation(opened.generation)
+        } else { selection };
         let _ = binding.store.save_body_note_view(address.kind, &opened.snapshot, selection);
     }
 

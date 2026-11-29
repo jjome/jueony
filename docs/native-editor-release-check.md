@@ -47,6 +47,6 @@ $pdfInfo = (Get-Command pdfinfo.exe -CommandType Application).Source
 
 ## 검증 빌드 캐시
 
-`Verify-NativeReleaseCheckpoint.ps1`은 Windows GNU 릴리스 컴파일 캐시를 `build/cargo-cache/windows-gnu-release-checkpoint`에서 재사용한다. 다른 worktree에서도 같은 도구 체인과 빌드 설정을 쓰면 `-ReleaseCacheDirectory`에 이 경로의 절대 경로를 전달할 수 있다. 각 검증 폴더에는 Cargo 로그, 해당 빌드가 보고한 실행 파일 사본, 지문을 남긴다.
+`Verify-NativeReleaseCheckpoint.ps1`은 연결된 worktree에서 메인 작업 폴더의 `build/cargo-cache/windows-gnu-release-checkpoint`를 공유한다. 릴리스와 키보드 시험의 Cargo 빌드는 실행 파일 복사까지 잠금으로 보호한다. 다른 캐시는 `-ReleaseCacheDirectory`, 기준 커밋과 일치하는 별도 준비 엔진은 `-EngineSourceDirectory`로 지정한다. 검증 폴더에는 Cargo 로그, 배포용 실행 파일, 키보드 시험 로그, 엔진 매니페스트와 재현 지문을 남긴다. `-PrepareOnly`는 후속 재현을 위해 소스를 출력 폴더에 남긴다.
 
-수동 검증 배치에서는 호환되는 `--target-dir` 경로 하나를 정해 재사용한다. Cargo가 보고한 실행 파일은 다음 배치를 시작하기 전에 그 배치의 검증 폴더에 복사한다. 검증 폴더에는 로그·영수증·필수 시료와 소스 기준 커밋 및 패치 지문을 보존한다. Cargo `target` 전체를 다음 배치나 보존 폴더에 복사할 필요는 없다.
+수동 검증 배치도 [공용 실행기](../scripts/Invoke-NativeVerificationBatch.ps1)를 사용한다. `-Commit`에 기준 커밋, `-CacheKey`에 호환되는 도구 체인·타깃·프로필의 이름, `-Inputs`에 패치 지문과 시험 인자를 전달한다. `-Run`은 보존 폴더, 전용 임시 폴더, 공유 Cargo 경로를 차례로 받는다. Cargo에는 세 번째 경로를 `--target-dir`로 전달하고, 로그·필수 시료·배포본은 첫 번째 경로에 저장한다. 임시 소스와 테스트 EXE는 두 번째 경로에 둔다. 검증 실패도 예외로 반환하면 실행기가 실패 영수증을 남기고 자기 임시 폴더를 정리한다. 여러 배치가 동일한 Cargo 출력 이름을 재사용할 때는 빌드와 실행 파일 복사를 함께 잠그거나 Cargo JSON이 보고한 배치별 실행 파일을 사용한다.

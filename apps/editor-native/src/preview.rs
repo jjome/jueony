@@ -6688,6 +6688,10 @@ impl Preview {
         self.editor.bind_workspace_edit_policy(version, profile, path.to_owned());
     }
 
+    pub(crate) fn hold_pdf_output_source(&self) -> Result<Option<std::fs::File>, FileError> {
+        self.file.as_ref().map(|_| self.editor.hold_verified_source(self.version)).transpose()
+    }
+
     pub fn export_pdf(&mut self, path: PathBuf) -> Result<(), FileError> {
         let pages = self.page_count().map_err(FileError::Document)?;
         self.editor.export_new_pdf(self.version, 0..pages, path)?;

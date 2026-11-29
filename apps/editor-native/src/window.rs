@@ -9810,11 +9810,28 @@ impl WindowState {
         }
     }
 
+    fn pdf_output_scope(&self) -> (Option<crate::document_tabs::DocumentTabId>, u64, DocumentVersion) {
+        (
+            self.active_document_tab(),
+            self.manual_model_tab_epoch.get(),
+            self.preview.borrow().document_version(),
+        )
+    }
+
     fn export_pdf(&self, hwnd: HWND) {
+        let scope = self.pdf_output_scope();
         let path = match file_dialog::save_new_pdf(hwnd) {
             Ok(Some(path)) => path,
             Ok(None) => return,
             Err(error) => return show_file_error(hwnd, &error.to_string()),
+        };
+        if self.pdf_output_scope() != scope {
+            return self.set_notice(hwnd, "PDF 저장 중 문서가 바뀌었습니다. 다시 시도하세요.");
+        }
+        let source_result = self.preview.borrow().hold_pdf_output_source();
+        let _source = match source_result {
+            Ok(source) => source,
+            Err(error) => return show_file_error(hwnd, file_error_message(error)),
         };
         let result = self.preview.borrow_mut().export_pdf(path);
         match result {
@@ -9827,6 +9844,7 @@ impl WindowState {
         if self.print_job.borrow().is_some() {
             return;
         }
+        let scope = self.pdf_output_scope();
         let pages = self.preview.borrow().page_count();
         let page_count = match pages {
             Ok(count) => count,
@@ -9842,7 +9860,16 @@ impl WindowState {
             Ok(None) => return,
             Err(error) => return show_file_error(hwnd, &format!("인쇄 설정을 열 수 없습니다. {error:?}")),
         };
+        if self.pdf_output_scope() != scope || self.print_job.borrow().is_some() {
+            return self.set_notice(hwnd, "인쇄 설정 중 문서 또는 인쇄 작업이 바뀌었습니다.");
+        }
+        let source_result = self.preview.borrow().hold_pdf_output_source();
+        let source = match source_result {
+            Ok(source) => source,
+            Err(error) => return show_file_error(hwnd, file_error_message(error)),
+        };
         let pdf = self.preview.borrow().print_pdf(settings.pages());
+        drop(source);
         let pdf = match pdf {
             Ok(bytes) => bytes,
             Err(error) => return show_file_error(hwnd, &format!("인쇄할 쪽을 만들 수 없습니다. {error:?}")),
@@ -9869,6 +9896,7 @@ impl WindowState {
     }
 
     fn preview_print(&self, hwnd: HWND) {
+        let scope = self.pdf_output_scope();
         let Ok(count) = self.preview.borrow().page_count() else {
             return self.set_notice(hwnd, "인쇄 미리보기를 위한 문서 쪽을 읽을 수 없습니다.");
         };
@@ -9894,7 +9922,17 @@ impl WindowState {
             Ok(pages) => pages,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
-        let Ok(pdf) = self.preview.borrow().print_preview_pdf(&pages) else {
+        if self.pdf_output_scope() != scope {
+            return self.set_notice(hwnd, "인쇄 미리보기 설정 중 문서가 바뀌었습니다.");
+        }
+        let source_result = self.preview.borrow().hold_pdf_output_source();
+        let source = match source_result {
+            Ok(source) => source,
+            Err(error) => return show_file_error(hwnd, file_error_message(error)),
+        };
+        let pdf = self.preview.borrow().print_preview_pdf(&pages);
+        drop(source);
+        let Ok(pdf) = pdf else {
             return self.set_notice(hwnd, "인쇄 미리보기를 위한 문서 쪽을 만들 수 없습니다.");
         };
         if let Err(error) = show_print_preview(hwnd, pdf, pages) {

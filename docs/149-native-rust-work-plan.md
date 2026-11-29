@@ -10,6 +10,18 @@
 
 상위 항목 가운데 한컴독스 전송, COM 추가 기능, 한컴 애셋과 오피스 톡은 필요한 동작과 지원되는 연동 범위를 확인한 뒤 작업을 나눈다. 원본 기능 ID와 담당 작업은 표에 보존한다. [출력과 도구 범위](features/15-output-and-tools.md)
 
+### 구현 우선과 합본 검증
+
+남은 제품 구현은 `codex/native-implementation-first`에 모은다. 이 단계에서는 적용·충돌을 확인하고 합본에서 실행할 기존 표적을 기록한다. 새 기능별 Cargo 빌드와 Windows 실행은 구현을 마친 뒤 한 번의 빌드로 묶는다. 래퍼와 앱처럼 서로 다른 바이너리가 필요한 경우에도 같은 기준 커밋과 엔진으로 검증한다. 기능표의 검증 상태는 실제 결과를 받은 뒤 갱신한다.
+
+| 반영한 구현 | 합본 검증 대기 |
+| --- | --- |
+| A005 HWPX 3×3 표의 좌상단 2×2 승인 병합 | `native_openai_a005_partial_hwpx_merge`, 기존 전체 2×2 대조 |
+| G083 HyperCLOVA X 승인 문구와 실제 요청 정합 | `native_hyperclova_rewrite_winhttp_integration` 합성 연결 |
+| N011 HWP·HWPX 스타일 가져오기 중 원본 파일 보호 | `import_body_style_menu_preserves_source_and_target_history` |
+
+실제 공급자 연결(N024–N028)에서 필요한 계정·권한·기관망과 독립 한글 비교는 합성 결과로 완료 처리하지 않는다. 개발 가능한 연결 경로는 해당 환경 검증 전에 구현한다.
+
 ## 업무 공간·문서 편집 통합 계획
 
 2026-11-26 인수인계 문서 `JUEONY_UI_AND_WORKSPACE_HANDOFF_2026-11-26.docx`의 본문과 그림 1을 반영한다. Windows 네이티브 창에서 업무 폴더를 열고 HWP·HWPX를 작성한 뒤, 연결된 자료로 AI 제안을 만들고, ‘결재 제출본’을 다시 찾아 변경된 문단·표 셀로 이동하는 흐름을 먼저 완성한다. 문서 편집과 조판은 기존 `rhwp-wrap` 경계를 사용한다.

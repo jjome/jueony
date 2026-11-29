@@ -547,6 +547,62 @@ impl WindowState {
         let _ = binding.store.save_text_box_selection(two_paragraphs, &opened.snapshot, selection);
     }
 
+    pub(super) fn text_box_read_context_menu(&self, hwnd: HWND, input: WPARAM, position: LPARAM) -> bool {
+        if input.0 != hwnd.0 as usize || self.file_prompt.get() || !self.canvas_context_ready(hwnd) {
+            return false;
+        }
+        let target = || {
+            let preview = self.preview.try_borrow().ok()?;
+            let (capture, _) = preview.selected_text_box_paragraphs()?;
+            let page = preview.page()?;
+            let bounds = page.text_boxes.iter().find(|item| item.owner == capture.owner())?.bounds;
+            Some((page.index, capture, bounds))
+        };
+        let Some((page, capture, bounds)) = target() else { return false; };
+        let point = if position.0 == -1 {
+            let Ok(preview) = self.preview.try_borrow() else { return false; };
+            let Some(size) = self.document_client_size(hwnd) else { return false; };
+            let scale = dpi(hwnd);
+            let tabs = self.tab_height.get();
+            let Some(viewport) = viewport_in_screen(hwnd, size, scale, self.document_client_left(hwnd)) else { return false; };
+            let Some(height) = size.height.checked_sub(tabs) else { return false; };
+            let center = (bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0);
+            let Some(point) = ClientPoint::visible_page_point((size.width, height), scale, self.view.get(), preview.sheet(), center)
+                else { return false; };
+            let Some(x) = viewport.left.checked_add(point.x) else { return false; };
+            let Some(y) = i32::try_from(tabs).ok().and_then(|tabs| viewport.top.checked_add(tabs))
+                .and_then(|top| top.checked_add(point.y)) else { return false; };
+            POINT { x, y }
+        } else {
+            let Some(point) = self.canvas_context_anchor(hwnd, input, position) else { return false; };
+            let Ok(preview) = self.preview.try_borrow() else { return false; };
+            let Some((x, y)) = self.canvas_context_page_point(hwnd, point, &preview) else { return false; };
+            if !(bounds.x..bounds.x + bounds.width).contains(&x) || !(bounds.y..bounds.y + bounds.height).contains(&y) {
+                return false;
+            }
+            point
+        };
+        let tab = self.active_document_tab();
+        let epoch = self.manual_model_tab_epoch.get();
+        self.file_prompt.set(true);
+        let choice = super::window_equation_context::choose_canvas_context_action(
+            hwnd, point, MenuCommand::ViewTextBoxParagraphs, w!("글상자 문단 보기…"),
+        );
+        self.end_file_prompt(hwnd);
+        match choice {
+            Ok(true) if self.canvas_context_ready(hwnd) && self.active_document_tab() == tab
+                && self.manual_model_tab_epoch.get() == epoch
+                && target().is_some_and(|current| current == (page, capture, bounds)) =>
+            {
+                self.view_text_box_paragraphs(hwnd);
+            }
+            Ok(true) => self.set_notice(hwnd, "메뉴를 연 뒤 글상자나 문서 위치가 바뀌었습니다."),
+            Ok(false) => (),
+            Err(_) => self.set_notice(hwnd, "글상자 문맥 메뉴를 열 수 없습니다."),
+        }
+        true
+    }
+
     pub(super) fn view_text_box_paragraphs(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;

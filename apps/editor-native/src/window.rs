@@ -1100,6 +1100,7 @@ unsafe extern "system" fn window_proc(
         WM_MOUSEWHEEL => state.wheel(hwnd, wparam),
         WM_CONTEXTMENU if state.equation_context_menu(hwnd, wparam, lparam)
             || state.picture_context_menu(hwnd, wparam, lparam)
+            || state.text_box_read_context_menu(hwnd, wparam, lparam)
             || state.table_cell_size_context_menu(hwnd, wparam, lparam) => (),
         WM_KEYDOWN if state.rectangle_caret_key(hwnd, wparam, lparam) => (),
         WM_CHAR if state.rectangle_caret.get().is_some() => state.rectangle_caret_character(hwnd, wparam, lparam),

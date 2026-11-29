@@ -5,6 +5,7 @@ use crate::print_sink::{GdiPrintJob, PrintScale, PrintSinkError, QueuedPrintJob}
 use std::fmt;
 use std::io;
 use std::ops::{ControlFlow, Range};
+use std::path::{Path, PathBuf};
 use std::thread::{self, JoinHandle};
 
 const RASTER_DPI: u32 = 300;
@@ -58,16 +59,32 @@ pub(crate) fn start_print_with_options(
     thread::Builder::new().name("jueony-print".into())
         .spawn(move || {
             let pages = subset_pages(settings.pages(), order)?;
-            submit_pdf(&pdf, settings, &name, mode, pages, scale)
+            submit_pdf(&pdf, settings, &name, mode, pages, scale, None)
         })
 }
 
 pub(crate) fn start_print_preview(
     pdf: std::sync::Arc<Vec<u8>>, settings: PrintSettings, name: String,
 ) -> io::Result<JoinHandle<Result<QueuedPrintJob, PrintWorkflowError>>> {
+    start_preview_output(pdf, settings, name, None)
+}
+
+#[cfg(test)]
+pub(crate) fn start_virtual_preview_output_for_test(
+    pdf: std::sync::Arc<Vec<u8>>, settings: PrintSettings, name: String, output: PathBuf,
+) -> io::Result<JoinHandle<Result<QueuedPrintJob, PrintWorkflowError>>> {
+    if settings.device_name_for_test() != "Microsoft Print to PDF" || !output.is_absolute() || output.exists() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "test requires Microsoft Print to PDF and a new absolute output path"));
+    }
+    start_preview_output(pdf, settings, name, Some(output))
+}
+
+fn start_preview_output(
+    pdf: std::sync::Arc<Vec<u8>>, settings: PrintSettings, name: String, output: Option<PathBuf>,
+) -> io::Result<JoinHandle<Result<QueuedPrintJob, PrintWorkflowError>>> {
     thread::Builder::new().name("jueony-print-preview-output".into()).spawn(move || {
         let pages = settings.pages().collect();
-        submit_pdf(&pdf, settings, &name, NUpMode::One, pages, PrintScale::ActualSize)
+        submit_pdf(&pdf, settings, &name, NUpMode::One, pages, PrintScale::ActualSize, output.as_deref())
     })
 }
 
@@ -78,6 +95,7 @@ fn submit_pdf(
     mode: NUpMode,
     pages: Vec<u32>,
     scale: PrintScale,
+    output: Option<&Path>,
 ) -> Result<QueuedPrintJob, PrintWorkflowError> {
     // The settings cross the boundary as owned values. Only this worker opens and uses the HDC.
     let device = match mode {
@@ -91,7 +109,7 @@ fn submit_pdf(
             // `device` outlives the job and is used exclusively on this worker thread.
             let started = unsafe {
                 GdiPrintJob::begin_sequence(
-                    device.handle(), name, scale, pages.clone(), mode,
+                    device.handle(), name, scale, pages.clone(), mode, output,
                 )
             };
             match started {

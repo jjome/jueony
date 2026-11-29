@@ -1,4 +1,4 @@
-use std::{mem::size_of, ops::Range};
+use std::{mem::size_of, ops::Range, os::windows::ffi::OsStrExt, path::Path};
 
 use jueony_editor_native::{PageOrientation, PageRect};
 use windows::{
@@ -90,7 +90,7 @@ impl GdiPrintJob {
         requested: Range<u32>,
         mode: NUpMode,
     ) -> Result<Self, PrintSinkError> {
-        unsafe { Self::begin_sequence(dc, name, scale, requested.collect(), mode) }
+        unsafe { Self::begin_sequence(dc, name, scale, requested.collect(), mode, None) }
     }
 
     /// Uses PDF page indices in output order on an exclusive, live printer DC.
@@ -100,6 +100,7 @@ impl GdiPrintJob {
         scale: PrintScale,
         requested: Vec<u32>,
         mode: NUpMode,
+        output: Option<&Path>,
     ) -> Result<Self, PrintSinkError> {
         if name.trim().is_empty() || name.contains('\0') || requested.is_empty() {
             return Err(PrintSinkError::InvalidRequest);
@@ -108,9 +109,11 @@ impl GdiPrintJob {
         let layout = SheetLayout::new(caps, scale, mode)?;
         let sequence = PageSequence::new(requested, mode);
         let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        let output = output.map(|path| path.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>());
         let info = DOCINFOW {
             cbSize: size_of::<DOCINFOW>() as i32,
             lpszDocName: PCWSTR(name.as_ptr()),
+            lpszOutput: output.as_ref().map_or(PCWSTR::null(), |path| PCWSTR(path.as_ptr())),
             ..Default::default()
         };
         let id = unsafe { StartDocW(dc, &info) };

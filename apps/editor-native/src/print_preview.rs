@@ -753,16 +753,22 @@ mod tests {
     #[test]
     #[ignore = "requires an interactive Windows desktop"]
     fn owned_preview_navigates_a_real_two_page_pdf() {
-        run_preview_child(UI_TEST, false);
+        run_preview_child(UI_TEST, false, false);
     }
 
     #[test]
     #[ignore = "requires Windows Microsoft Print to PDF; no spool submission"]
     fn one_up_preview_native_print_dialog_returns_approval_without_spooling() {
-        run_preview_child("print_preview::tests::one_up_preview_native_print_dialog_returns_approval_without_spooling", true);
+        run_preview_child("print_preview::tests::one_up_preview_native_print_dialog_returns_approval_without_spooling", true, false);
     }
 
-    fn run_preview_child(test: &str, native_print: bool) {
+    #[test]
+    #[ignore = "explicitly submits one synthetic job to Microsoft Print to PDF"]
+    fn one_up_preview_saves_through_microsoft_print_to_pdf() {
+        run_preview_child("print_preview::tests::one_up_preview_saves_through_microsoft_print_to_pdf", true, true);
+    }
+
+    fn run_preview_child(test: &str, native_print: bool, save: bool) {
         if env::var_os(CHILD).is_some() {
             use std::ffi::c_void;
             use windows::Win32::Foundation::HANDLE;
@@ -776,7 +782,7 @@ mod tests {
             assert!(unsafe { SetThreadDesktop(desktop) }.as_bool());
             // Keep the handle until child exit, when WinRT can no longer hold desktop references.
             if native_print {
-                exercise_native_print_dialog();
+                exercise_native_print_dialog(save);
             } else if env::var_os("JUEONY_G127_PREVIEW_DIR").is_some() {
                 let root = std::path::PathBuf::from(env::var_os("JUEONY_G127_PREVIEW_DIR").unwrap());
                 for stock in ["a4-portrait", "a4-landscape", "letter-portrait", "letter-landscape"] {
@@ -814,7 +820,7 @@ mod tests {
         phase: Cell<u8>,
     }
 
-    fn exercise_native_print_dialog() {
+    fn exercise_native_print_dialog(save: bool) {
         let owner = Owner(unsafe {
             CreateWindowExW(WINDOW_EX_STYLE::default(), w!("STATIC"), w!("Native print approval test"),
                 WS_OVERLAPPEDWINDOW, 0, 0, 160, 100, None, None, None, None)
@@ -836,7 +842,36 @@ mod tests {
         assert_eq!(settings.pages(), 0..2);
         assert_eq!(approved_pdf.as_slice(), pdf.as_slice());
         assert!(unsafe { IsWindowEnabled(owner.0) }.as_bool());
-        println!("approved virtual device and unchanged PDF: offsets [0, 1], document pages [5, 3]; stopped before any print worker");
+        println!("approved virtual device and unchanged PDF: offsets [0, 1], document pages [5, 3]");
+        if save {
+            save_virtual_print_output(approved_pdf, settings);
+        }
+    }
+
+    fn save_virtual_print_output(pdf: Arc<Vec<u8>>, settings: crate::print_dialog::PrintSettings) {
+        let directory = std::path::PathBuf::from(env::var_os("JUEONY_NR07_VIRTUAL_PRINT_OUTPUT")
+            .expect("supply a new, empty verification directory"));
+        assert!(directory.is_absolute());
+        assert!(std::fs::read_dir(&directory).unwrap().next().is_none());
+        let output = directory.join("microsoft-print-to-pdf.pdf");
+        let worker = crate::print_workflow::start_virtual_preview_output_for_test(pdf, settings,
+            format!("Jueony NR-07 synthetic {}", std::process::id()), output.clone()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !worker.is_finished() {
+            assert!(Instant::now() < deadline, "virtual printer worker did not finish");
+            thread::sleep(Duration::from_millis(25));
+        }
+        let queued = worker.join().unwrap().unwrap();
+        assert_eq!((queued.pages, queued.sheets, queued.clipped_pages), (2, 2, 0));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if std::fs::read(&output).is_ok_and(|bytes| bytes.starts_with(b"%PDF-") && bytes.trim_ascii_end().ends_with(b"%%EOF")) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "virtual printer did not finish writing its PDF");
+            thread::sleep(Duration::from_millis(25));
+        }
+        println!("saved virtual job {}: {} pages, {} sheets, {} clipped", queued.id, queued.pages, queued.sheets, queued.clipped_pages);
     }
 
     unsafe extern "system" fn drive_native_print(owner: HWND, _: u32, timer: usize, _: u32) {

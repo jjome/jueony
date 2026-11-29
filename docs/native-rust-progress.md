@@ -8,16 +8,16 @@
 
 검증 92/246 · 부분 149 · Agent 72/121 · 부분 18
 
-**다음 착수 가능** [NR-07](native-rust-work/nr-07.md)
+**다음 착수 가능** [NR-10](native-rust-work/nr-10.md) · [NR-11](native-rust-work/nr-11.md) · [NR-12](native-rust-work/nr-12.md) · [NR-13](native-rust-work/nr-13.md) · [NR-14](native-rust-work/nr-14.md) · [NR-15](native-rust-work/nr-15.md) · [NR-16](native-rust-work/nr-16.md) · [NR-17](native-rust-work/nr-17.md)
 
 ## 단계별 요약
 
 | 단계 | 작업 | 구현 | 검증 | Agent |
 | --- | ---: | ---: | ---: | ---: |
-| [1단계 · 새 문서 작성에서 출력까지](#1단계--새-문서-작성에서-출력까지) | 9 | 6/9 · 부분 3 | 6/9 · 부분 3 | — |
+| [1단계 · 새 문서 작성에서 출력까지](#1단계--새-문서-작성에서-출력까지) | 9 | 9/9 | 9/9 | — |
 | [2단계 · 본문·표·문서 수명 확장](#2단계--본문표문서-수명-확장) | 10 | 0/10 · 부분 10 | 0/10 · 부분 10 | — |
 | [3단계 · 업무·AI와 배포](#3단계--업무ai와-배포) | 7 | 0/7 · 부분 7 | 0/7 · 부분 7 | 0/6 · 부분 4 |
-| **전체 작업** | 26 | 6/26 · 부분 20 | 6/26 · 부분 20 | 0/6 · 부분 4 |
+| **전체 작업** | 26 | 9/26 · 부분 17 | 9/26 · 부분 17 | 0/6 · 부분 4 |
 
 ## 기능별 요약
 
@@ -46,17 +46,17 @@
 
 ### 1단계 · 새 문서 작성에서 출력까지
 
-| 작업 | 선행 | 구현 | 검증 | Agent |
-| --- | --- | --- | --- | --- |
-| [NR-01](native-rust-work/nr-01.md) rhwp-wrap과 Windows 빌드 | — | ☑ 완료 | ☑ 완료 | — |
-| [NR-02](native-rust-work/nr-02.md) Win32 창·빈 A4 표시 | — | ☑ 완료 | ☑ 완료 | — |
-| [NR-03](native-rust-work/nr-03.md) 문서 엔진 주입·편집·실행 취소 | [NR-01](native-rust-work/nr-01.md) | ☑ 완료 | ☑ 완료 | — |
-| [NR-04](native-rust-work/nr-04.md) 한글 IME·선택·클립보드 | [NR-02](native-rust-work/nr-02.md) · [NR-03](native-rust-work/nr-03.md) | ☑ 완료 | ☑ 완료 | — |
-| [NR-05](native-rust-work/nr-05.md) 기본 표·셀·쪽 배치 | [NR-02](native-rust-work/nr-02.md) · [NR-03](native-rust-work/nr-03.md) | ☑ 완료 | ☑ 완료 | — |
-| [NR-06](native-rust-work/nr-06.md) HWP·HWPX 저장·재열기 | [NR-03](native-rust-work/nr-03.md) · [NR-05](native-rust-work/nr-05.md) | ☑ 완료 | ☑ 완료 | — |
-| [NR-07](native-rust-work/nr-07.md) PDF·미리보기·인쇄 | [NR-05](native-rust-work/nr-05.md) · [NR-06](native-rust-work/nr-06.md) | ◐ 진행 | ◐ 부분 | — |
-| [NR-08](native-rust-work/nr-08.md) 새 문서 한글 2024 비교 | [NR-04](native-rust-work/nr-04.md) · [NR-06](native-rust-work/nr-06.md) · [NR-07](native-rust-work/nr-07.md) | ◐ 진행 | ◐ 부분 | — |
-| [NR-09](native-rust-work/nr-09.md) 네이티브 성능 실측 | [NR-02](native-rust-work/nr-02.md) · [NR-08](native-rust-work/nr-08.md) | ◐ 진행 | ◐ 부분 | — |
+| 작업 | 선행 | 구현 | 검증 | Agent | 확인 결과 |
+| --- | --- | --- | --- | --- | --- |
+| [NR-01](native-rust-work/nr-01.md) rhwp-wrap과 Windows 빌드 | — | ☑ 완료 | ☑ 완료 | — | — |
+| [NR-02](native-rust-work/nr-02.md) Win32 창·빈 A4 표시 | — | ☑ 완료 | ☑ 완료 | — | — |
+| [NR-03](native-rust-work/nr-03.md) 문서 엔진 주입·편집·실행 취소 | [NR-01](native-rust-work/nr-01.md) | ☑ 완료 | ☑ 완료 | — | — |
+| [NR-04](native-rust-work/nr-04.md) 한글 IME·선택·클립보드 | [NR-02](native-rust-work/nr-02.md) · [NR-03](native-rust-work/nr-03.md) | ☑ 완료 | ☑ 완료 | — | — |
+| [NR-05](native-rust-work/nr-05.md) 기본 표·셀·쪽 배치 | [NR-02](native-rust-work/nr-02.md) · [NR-03](native-rust-work/nr-03.md) | ☑ 완료 | ☑ 완료 | — | — |
+| [NR-06](native-rust-work/nr-06.md) HWP·HWPX 저장·재열기 | [NR-03](native-rust-work/nr-03.md) · [NR-05](native-rust-work/nr-05.md) | ☑ 완료 | ☑ 완료 | — | — |
+| [NR-07](native-rust-work/nr-07.md) PDF·미리보기·인쇄 | [NR-05](native-rust-work/nr-05.md) · [NR-06](native-rust-work/nr-06.md) | ☑ 완료 | ☑ 완료 | — | 2·4쪽 모아찍기 실제 PDF 저장과 용지 불일치 거절 통과 |
+| [NR-08](native-rust-work/nr-08.md) HWP·HWPX 작성·저장·출력 검증 | [NR-04](native-rust-work/nr-04.md) · [NR-06](native-rust-work/nr-06.md) · [NR-07](native-rust-work/nr-07.md) | ☑ 완료 | ☑ 완료 | — | 새 HWP·HWPX 저장·재열기 및 PDF 바이트·텍스트·렌더 일치 |
+| [NR-09](native-rust-work/nr-09.md) 네이티브 성능 실측 | [NR-02](native-rust-work/nr-02.md) · [NR-08](native-rust-work/nr-08.md) | ☑ 완료 | ☑ 완료 | — | 2쪽 회귀 48/48, 73쪽 GUI 회귀 4/4 통과 |
 
 ### 2단계 · 본문·표·문서 수명 확장
 

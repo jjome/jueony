@@ -189,15 +189,22 @@ def render():
         "## 단계별 체크리스트", "",
     ])
     for phase, entries in phases.items():
+        show_results = any(statuses[identifier].get("result_summary") for identifier in entries)
+        headings = ["작업", "선행", "구현", "검증", "Agent"]
+        if show_results:
+            headings.append("확인 결과")
         lines.extend([
             f"### {phase}", "",
-            "| 작업 | 선행 | 구현 | 검증 | Agent |",
-            "| --- | --- | --- | --- | --- |",
+            table_row(*headings),
+            table_row(*(["---"] * len(headings))),
         ])
         for identifier, dependencies in entries.items():
             row = statuses[identifier]
-            lines.append(table_row(f"{work_links([identifier])} {row['title']}",
-                                   work_links(dependencies), *state_labels(row)))
+            cells = [f"{work_links([identifier])} {row['title']}",
+                     work_links(dependencies), *state_labels(row)]
+            if show_results:
+                cells.append(row.get("result_summary") or "—")
+            lines.append(table_row(*cells))
         lines.append("")
     lines.extend([
         "## 기능별 세부 체크리스트", "",

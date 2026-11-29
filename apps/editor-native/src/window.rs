@@ -703,6 +703,7 @@ impl Window {
             return;
         }
         if self.state.route_canvas_file_shortcut(self.hwnd, message)
+            || self.state.route_canvas_page_shortcut(self.hwnd, message)
             || self.state.route_body_paragraph_edge_shortcut(self.hwnd, message)
         {
             return;
@@ -5686,6 +5687,29 @@ impl WindowState {
             return None;
         }
         Some(end)
+    }
+
+    fn route_canvas_page_shortcut(&self, hwnd: HWND, message: &MSG) -> bool {
+        use windows::Win32::UI::{
+            Input::KeyboardAndMouse::VK_MENU,
+            WindowsAndMessaging::WM_SYSKEYDOWN,
+        };
+
+        if message.message != WM_SYSKEYDOWN || message.hwnd != hwnd || unsafe { GetFocus() } != hwnd
+            || !(pressed(VK_MENU.0) || message.lParam.0 & (1 << 29) != 0)
+            || pressed(VK_CONTROL.0) || pressed(VK_SHIFT.0)
+        {
+            return false;
+        }
+        let direction = match message.wParam.0 as u16 {
+            key if key == VK_PRIOR.0 => PageDirection::Previous,
+            key if key == VK_NEXT.0 => PageDirection::Next,
+            _ => return false,
+        };
+        if self.paint_error.get().is_none() && self.rectangle_caret.get().is_none() {
+            self.navigate_document_page(hwnd, direction);
+        }
+        true
     }
 
     fn route_body_paragraph_edge_shortcut(&self, hwnd: HWND, message: &MSG) -> bool {

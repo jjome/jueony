@@ -721,7 +721,8 @@ fn independent_section_selection_menu(command: MenuCommand) -> bool {
         | FillBodyFormFields | Print | PrintOrdered | PrintTwoUp | PrintFourUp | PrintPreview
         | Find | PreviousPage | NextPage | FitPage | FitWidth | ActualSize | SetZoomPercent
         | SaveStartupView | ExportStartupView | ImportStartupView | DocumentFocusView | AutoRecoverySettings | NewDocumentPaperDefaults
-        | NewDocumentFontDefaults | ExportNewDocumentDefaults | ImportNewDocumentDefaults | ManageCommonSnippets
+        | NewDocumentFontDefaults | ExportNewDocumentDefaults | ImportNewDocumentDefaults
+        | ManageCommonSnippets | ExportCommonSnippets | ImportCommonSnippets
         | Workspaces | WorkspaceChat | WorkspaceNavigationPane | WorkspaceChatPane
         | FindBodyBookmark | PreviousBodyBookmark | NextBodyBookmark | BackBodyBookmark | ForwardBodyBookmark
         | FindBodyMemo | PreviousBodyMemo | NextBodyMemo | PreviousFootnote | NextFootnote
@@ -966,8 +967,7 @@ unsafe extern "system" fn window_proc(
         WM_PAINT => state.paint(hwnd),
         WM_SIZE => {
             if let Ok(preview) = state.preview.try_borrow() {
-                preview.record_painted_object_owners(None);
-                preview.clear_mixed_object_focus();
+                preview.stage_mixed_objects_for_resize();
             }
             state.layout_chat_pane(hwnd);
         }
@@ -1174,7 +1174,10 @@ impl WindowState {
         if object_view && !independent_section_selection_menu(command) {
             return true;
         }
-        if section_view && !matches!(command, MenuCommand::Copy | MenuCommand::ManageCommonSnippets) {
+        if section_view && !matches!(command,
+            MenuCommand::Copy | MenuCommand::ManageCommonSnippets
+                | MenuCommand::ExportCommonSnippets | MenuCommand::ImportCommonSnippets)
+        {
             if !independent_section_selection_menu(command) {
                 return true;
             }
@@ -1202,6 +1205,8 @@ impl WindowState {
             MenuCommand::NewDocumentFontDefaults => self.change_new_document_font_defaults(hwnd),
             MenuCommand::ExportNewDocumentDefaults => self.transfer_new_document_defaults(hwnd, true),
             MenuCommand::ImportNewDocumentDefaults => self.transfer_new_document_defaults(hwnd, false),
+            MenuCommand::ExportCommonSnippets => self.transfer_common_snippets(hwnd, true),
+            MenuCommand::ImportCommonSnippets => self.transfer_common_snippets(hwnd, false),
             MenuCommand::SectionPngBackground => self.run_file_command(hwnd, FileCommand::SectionPngBackground),
             MenuCommand::SectionRangePageSetup => self.run_file_command(hwnd, FileCommand::SectionRangePageSetup),
             MenuCommand::AllSectionsPageSetup => self.run_file_command(hwnd, FileCommand::AllSectionsPageSetup),

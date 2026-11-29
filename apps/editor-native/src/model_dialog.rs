@@ -442,6 +442,17 @@ pub(crate) fn confirm_local_template_binding(
     confirm_text_change(owner, "등록 양식 연결 확인", &before, &after, &POSITION_AND_ROW_BREAK_CONTROLS)
 }
 
+pub(crate) const COMMON_SNIPPETS_IMPORT_TITLE: &str = "상용구 가져오기 확인";
+
+pub(crate) fn confirm_common_snippet_import(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
+    let state = text_change_review(before, after, true)?;
+    let mut controls = DOCUMENT_CHANGE_CONTROLS;
+    controls[1].text = "가져오기 요약";
+    controls[3].text = "추가할 이름과 본문";
+    controls[5].text = "상용구 추가";
+    run_dialog(owner, &state, COMMON_SNIPPETS_IMPORT_TITLE, 272, &controls)
+}
+
 pub(crate) fn confirm_template_copy(
     owner: HWND, definition: &str, source: &std::path::Path, before: &str, after: &str,
 ) -> Result<bool, ModelDialogError> {

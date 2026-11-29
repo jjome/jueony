@@ -186,10 +186,7 @@ unsafe extern "system" fn drive_history_comparison(owner: HWND, _: u32, _: usize
 
 #[test]
 fn workspace_history_comparison_jumps_without_editing_or_consuming_undo() {
-    use jueony_editor_native::{
-        workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore},
-        ReplaceText, TextRange,
-    };
+    use jueony_editor_native::workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore};
 
     window_tabs_test::on_worker_desktop("workspace_history_comparison_jumps_without_editing_or_consuming_undo", || {
         let scratch = tempfile::tempdir().unwrap();
@@ -214,10 +211,13 @@ fn workspace_history_comparison_jumps_without_editing_or_consuming_undo() {
             let format = if extension == "hwp" { DocumentFormat::Hwp } else { DocumentFormat::Hwpx };
             let path = root.join("source").with_extension(extension);
             let blank = editor.create_document().unwrap();
-            let original = editor.replace_text(ReplaceText {
-                version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "original",
-            }).unwrap();
+            let first = TextPosition { paragraph, byte: 0 };
+            let original = editor.paste_body(blank, first, first, "original\n서식 대상 문단").unwrap().version;
             let original = editor.insert_table(original, TextPosition { paragraph, byte: 8 }, 2, 2).unwrap();
+            let formatting = editor.source_locations(original).unwrap().find_map(|location| match location {
+                DocumentSourceLocation::Body(at) if editor.paragraph(original, at) == Ok("서식 대상 문단") => Some(at),
+                _ => None,
+            }).expect("separate body location for formatting-only comparison");
             let table = [paragraph, Paragraph { index: 1, ..paragraph }].into_iter()
                 .find_map(|anchor| editor.tables(original, anchor).ok()?.first().copied())
                 .expect("one table after the body text");
@@ -228,6 +228,11 @@ fn workspace_history_comparison_jumps_without_editing_or_consuming_undo() {
             let revised = editor.replace_cell_text(ReplaceCellText {
                 version: original, range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement: "new cell",
             }).unwrap().version;
+            let mut geometry = editor.paragraph_geometry(revised, formatting).unwrap();
+            geometry.spacing_after = 1200;
+            geometry.margin_left = 200;
+            geometry.indent = -100;
+            let revised = editor.set_paragraph_geometry(revised, formatting, geometry).unwrap();
             editor.save_document(revised).unwrap();
             let source = std::fs::read(&path).unwrap();
             assert_ne!(historic, source);
@@ -242,14 +247,19 @@ fn workspace_history_comparison_jumps_without_editing_or_consuming_undo() {
             assert!(state.preview.borrow_mut().committed_unit(u16::from(b'X')));
             let edited = snapshot();
             assert_ne!(edited.0, initial.0);
-            for (index, expected) in [(1, DocumentSourceLocation::Cell(cell)), (0, DocumentSourceLocation::Body(paragraph))] {
+            for (index, expected) in [
+                (2, DocumentSourceLocation::Body(formatting)),
+                (3, DocumentSourceLocation::Body(formatting)),
+                (1, DocumentSourceLocation::Cell(cell)),
+                (0, DocumentSourceLocation::Body(paragraph)),
+            ] {
                 HISTORY_DRIVE.set(Some((false, index, Instant::now() + Duration::from_secs(12))));
                 HISTORY_REVIEW.set(None);
                 let timer = unsafe { SetTimer(Some(hwnd), 0x432, 20, Some(drive_history_comparison)) };
                 assert_ne!(timer, 0);
                 state.compare_workspace_version(hwnd, &mut store, tab, workspace, "test-doc", format);
                 unsafe { KillTimer(Some(hwnd), timer) }.unwrap();
-                assert_eq!(HISTORY_REVIEW.take(), Some(2), "{extension}: {:?}", state.preview.borrow().notice());
+                assert_eq!(HISTORY_REVIEW.take(), Some(4), "{extension}: {:?}", state.preview.borrow().notice());
                 assert_eq!(snapshot().0, edited.0);
                 assert_eq!(snapshot().1, expected);
                 assert_eq!(state.active_document_tab(), Some(tab));

@@ -6,6 +6,8 @@ const LOCK: &str = "common-snippets.lock";
 const MAX_BYTES: u64 = 1_000_000;
 const MAX_ENTRIES: usize = 100;
 const MAX_TOTAL_CHARS: usize = 100_000;
+const BACKUP_FORMAT: &str = "jueony-common-snippets";
+pub const COMMON_SNIPPETS_BACKUP_LIMIT: u64 = MAX_BYTES;
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -41,10 +43,29 @@ impl CommonSnippetSetting {
     pub fn snippets(&self) -> &[CommonSnippet] { &self.snippets }
 }
 
+pub struct CommonSnippetImport {
+    expected: CommonSnippetSetting,
+    additions: Vec<CommonSnippet>,
+    identical: usize,
+}
+
+impl CommonSnippetImport {
+    pub fn additions(&self) -> &[CommonSnippet] { &self.additions }
+    pub fn identical(&self) -> usize { self.identical }
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Record {
     schema: u32,
+    snippets: Vec<CommonSnippet>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct SnippetBackup {
+    format: String,
+    version: u32,
     snippets: Vec<CommonSnippet>,
 }
 
@@ -104,6 +125,52 @@ impl ViewPreferencesStore {
         if self.document || expected.profile != self.directory { return Ok(false); }
         let _directory = checked_directory(&self.directory)?;
         Ok(snapshot_bytes(&self.directory.join(FILE), MAX_BYTES)? == expected.bytes)
+    }
+
+    pub fn export_common_snippets(&self, expected: &CommonSnippetSetting) -> Result<Vec<u8>, ViewPreferencesError> {
+        if !self.common_snippets_are_current(expected)? {
+            return Err(ViewPreferencesError::Conflict);
+        }
+        let bytes = serde_json::to_vec(&SnippetBackup {
+            format: BACKUP_FORMAT.into(), version: 1, snippets: expected.snippets.clone(),
+        }).map_err(|_| ViewPreferencesError::CorruptSnapshot)?;
+        if bytes.len() as u64 > COMMON_SNIPPETS_BACKUP_LIMIT {
+            return Err(ViewPreferencesError::TooLarge);
+        }
+        Ok(bytes)
+    }
+
+    pub fn preview_common_snippet_import(
+        &self, expected: CommonSnippetSetting, bytes: &[u8],
+    ) -> Result<CommonSnippetImport, ViewPreferencesError> {
+        check_settings_backup(bytes, COMMON_SNIPPETS_BACKUP_LIMIT, BACKUP_FORMAT)?;
+        let backup: SnippetBackup = serde_json::from_slice(bytes)
+            .map_err(|_| ViewPreferencesError::CorruptSnapshot)?;
+        validate_collection(&backup.snippets).map_err(|error| match error {
+            ViewPreferencesError::InvalidEntry => ViewPreferencesError::CorruptSnapshot,
+            error => error,
+        })?;
+        if !self.common_snippets_are_current(&expected)? {
+            return Err(ViewPreferencesError::Conflict);
+        }
+        let mut additions = Vec::new();
+        let mut identical = 0;
+        for incoming in backup.snippets {
+            match expected.snippets.iter().find(|existing| existing.name() == incoming.name()) {
+                Some(existing) if *existing == incoming => identical += 1,
+                Some(_) => return Err(ViewPreferencesError::InvalidEntry),
+                None => additions.push(incoming),
+            }
+        }
+        let merged = [expected.snippets.as_slice(), additions.as_slice()].concat();
+        validate_collection(&merged)?;
+        Ok(CommonSnippetImport { expected, additions, identical })
+    }
+
+    pub fn apply_common_snippet_import(&self, review: CommonSnippetImport) -> Result<(), ViewPreferencesError> {
+        let mut snippets = review.expected.snippets.clone();
+        snippets.extend(review.additions);
+        self.publish_common_snippets(&review.expected, snippets)
     }
 
     pub fn register_common_snippet(

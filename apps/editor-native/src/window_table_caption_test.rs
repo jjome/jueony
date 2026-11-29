@@ -1057,6 +1057,9 @@ fn n015_three_direct_owners_have_ordered_hits_with_one_frame_in_both_formats() {
         use crate::preview::MixedObjectOwner::{Equation, InlinePicture};
         use jueony_editor_native::view_preferences::{BodyPictureAddress, ViewPreferencesStore, equation_payload_fingerprint};
         use jueony_editor_native::workspaces::{WorkspaceCommand, WorkspaceStore};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetWindowRect, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOREDRAW, SWP_NOZORDER, SetWindowPos,
+        };
         let scratch = tempfile::tempdir().unwrap();
         crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
         let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
@@ -1080,6 +1083,14 @@ fn n015_three_direct_owners_have_ordered_hits_with_one_frame_in_both_formats() {
             let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
             state.open_document_path(hwnd, path.clone());
             window.draw_initial_frame().unwrap();
+            let mut frame = windows::Win32::Foundation::RECT::default();
+            unsafe { GetWindowRect(hwnd, &mut frame) }.unwrap();
+            let original_size = (frame.right - frame.left, frame.bottom - frame.top);
+            let resized = (original_size.0 + 64, original_size.1 + 40);
+            let resize = |(width, height)| {
+                unsafe { SetWindowPos(hwnd, None, 0, 0, width, height,
+                    SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOZORDER) }.unwrap();
+            };
             let page = state.preview.borrow().page().unwrap().clone();
             let [equation] = page.equations.as_slice() else { panic!("{ext}: one direct equation") };
             let [first, second] = page.pictures.as_slice() else { panic!("{ext}: two direct PNGs") };
@@ -1167,6 +1178,28 @@ fn n015_three_direct_owners_have_ordered_hits_with_one_frame_in_both_formats() {
                     assert!(!preview.direct_object_triple_active());
                     assert!(preview.selected_direct_object_triple().is_none());
                 }
+                if cancel == 0 {
+                    let ordered = [expected[order[0]], expected[order[1]]];
+                    for size in [resized, original_size] {
+                        resize(size);
+                        {
+                            let preview = state.preview.borrow();
+                            assert!(preview.pending_mixed_object_restore(), "{ext}: resize must queue the existing pair");
+                            assert!(preview.has_read_only_direct_objects());
+                            assert!(preview.mixed_object_owners().is_none());
+                            assert!(preview.capture_mixed_object_view(fingerprint).is_none());
+                            assert!(!preview.has_painted_equation(equation.owner));
+                        }
+                        unsafe { SendMessageW(hwnd, WM_CHAR, Some(WPARAM(usize::from(b'X'))), None); }
+                        assert_eq!(state.preview.borrow().document_version(), version);
+                        window.draw_initial_frame().unwrap();
+                        let preview = state.preview.borrow();
+                        assert!(!preview.pending_mixed_object_restore());
+                        assert_eq!(preview.mixed_object_owners(), Some(ordered));
+                        assert_eq!(preview.mixed_object_highlights(), Some([bounds[order[0]], bounds[order[1]]]));
+                        assert_eq!(preview.document_version(), version);
+                    }
+                }
                 extend_click(points[order[1]]);
                 assert!(state.preview.borrow().selected_direct_object_triple().is_none(), "duplicate third click");
                 extend_click(points[order[2]]);
@@ -1186,7 +1219,25 @@ fn n015_three_direct_owners_have_ordered_hits_with_one_frame_in_both_formats() {
                     && saved.equation_pair().is_none() && saved.equation_selection().is_none());
                 match cancel {
                     0 => click(hwnd, points[0]),
-                    1 => unsafe { let _ = SendMessageW(hwnd, windows::Win32::UI::WindowsAndMessaging::WM_SIZE, None, None); },
+                    1 => {
+                        for size in [resized, original_size] {
+                            resize(size);
+                            {
+                                let preview = state.preview.borrow();
+                                assert!(preview.pending_direct_object_triple(), "{ext}: resize must queue the existing triple");
+                                assert!(preview.has_read_only_direct_objects());
+                                assert!(preview.direct_object_highlight(checked_scope).is_none());
+                                assert!(preview.capture_direct_object_view(fingerprint, checked_scope).is_none());
+                            }
+                            window.draw_initial_frame().unwrap();
+                            let preview = state.preview.borrow();
+                            assert!(!preview.pending_direct_object_triple());
+                            assert_eq!(preview.selected_direct_object_triple(), Some(order.map(|index| expected[index])));
+                            assert_eq!(preview.direct_object_highlight(checked_scope).unwrap().bounds, order.map(|index| bounds[index]));
+                            assert_eq!(preview.document_version(), version);
+                        }
+                        shortcut(state, hwnd, VK_ESCAPE.0, false, false);
+                    }
                     2 => { shortcut(state, hwnd, VK_ESCAPE.0, false, false); }
                     _ => {
                         state.renderer.borrow_mut().recreate_sample_target_after_draw();
@@ -1228,12 +1279,15 @@ fn n015_three_direct_owners_have_ordered_hits_with_one_frame_in_both_formats() {
             extend_click(points[1]);
             window.draw_initial_frame().unwrap();
             assert_eq!(state.preview.borrow().mixed_object_owners(), Some([expected[0], expected[1]]));
+            resize(resized);
+            assert!(state.preview.borrow().pending_mixed_object_restore());
             let held = scratch.path().join(format!("held.{ext}"));
             std::fs::rename(&path, &held).unwrap();
             std::fs::write(&path, &bytes).unwrap();
             assert!(state.mixed_restore_frame_scope(&state.preview.borrow()).is_none());
-            extend_click(points[2]);
             window.draw_initial_frame().unwrap();
+            assert!(!state.preview.borrow().has_read_only_direct_objects());
+            extend_click(point_for_bounds(&window, bounds[2]).0);
             assert!(!state.preview.borrow().direct_object_triple_active());
             assert_eq!(state.preview.borrow().document_version(), version);
             assert_eq!(std::fs::read(held).unwrap(), bytes);

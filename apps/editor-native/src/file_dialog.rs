@@ -214,7 +214,7 @@ pub(crate) use startup_view_input::AFTER_VIEW_BACKUP_APPROVAL;
 
 #[path = "file_dialog/startup_view_input.rs"]
 mod startup_view_input;
-pub(crate) use startup_view_input::{new_document_defaults_backup_input, startup_view_backup_input};
+pub(crate) use startup_view_input::{common_snippets_backup_input, new_document_defaults_backup_input, startup_view_backup_input};
 
 pub(crate) fn startup_view_backup_destination(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
     settings_backup_destination(owner, w!("시작 보기 백업 (*.json)"), w!("시작 보기 백업"))
@@ -222,6 +222,10 @@ pub(crate) fn startup_view_backup_destination(owner: HWND) -> Result<Option<Path
 
 pub(crate) fn new_document_defaults_backup_destination(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
     settings_backup_destination(owner, w!("새 문서 기본값 백업 (*.json)"), w!("새 문서 기본값 백업"))
+}
+
+pub(crate) fn common_snippets_backup_destination(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    settings_backup_destination(owner, w!("상용구 백업 (*.json)"), w!("상용구 백업"))
 }
 
 fn settings_backup_destination(

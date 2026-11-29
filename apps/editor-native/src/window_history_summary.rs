@@ -308,6 +308,9 @@ fn representative(
         let _ = writeln!(text, "\n대표 문단 뒤 간격 변경\n기준 {} · {}\n비교 {} · {}",
             paragraph(change.before_address), paragraph_length_label(change.before),
             paragraph(change.after_address), paragraph_length_label(change.after));
+        if targets[0].is_none() {
+            targets[0] = Some(ComparisonSelection::ParagraphSpacingAfter { change: 0 });
+        }
     }
     let paragraph_margins = report.paragraph_margin_changes().first();
     if let Some(change) = paragraph_margins {
@@ -316,6 +319,9 @@ fn representative(
             paragraph(change.before_address), paragraph(change.after_address));
         for (label, old, new) in paragraph_margin_rows(change) {
             let _ = writeln!(text, "{label} · 기준 {} · 비교 {}", paragraph_length_label(old), paragraph_length_label(new));
+        }
+        if targets[0].is_none() {
+            targets[0] = Some(ComparisonSelection::ParagraphMargins { change: 0 });
         }
     }
     let tabs = report.paragraph_tab_changes().first();
@@ -1578,7 +1584,8 @@ mod tests {
             assert!(after.contains("1구역 2문단 · 6pt"));
             assert!(before.contains("1구역 2문단\n왼쪽 여백 · 0pt\n오른쪽 여백 · 0pt\n첫 줄 들여쓰기 · 0pt"));
             assert!(after.contains("1구역 2문단\n왼쪽 여백 · 1pt\n오른쪽 여백 · 2pt\n첫 줄 들여쓰기 · -0.5pt"));
-            let (summary, _) = representative(&report, ["현재 문서", "결재 제출본"], true);
+            let (summary, targets) = representative(&report, ["현재 문서", "결재 제출본"], true);
+            assert_eq!(targets[0], Some(ComparisonSelection::ParagraphSpacingAfter { change: 0 }));
             assert!(summary.contains("대표 문단 뒤 간격 변경\r\n기준 1구역 2문단 · 0pt\r\n비교 1구역 2문단 · 6pt"));
             assert!(summary.contains(concat!(
                 "대표 문단 여백·첫 줄 변경\r\n기준 1구역 2문단\r\n비교 1구역 2문단\r\n",
@@ -1612,7 +1619,9 @@ mod tests {
 
     #[test]
     fn paragraph_spacing_after_skips_ambiguous_text_and_reports_moved_unique_text() {
-        use jueony_editor_native::document_compare::{ParagraphMarginChange, ParagraphMargins, ParagraphSpacingAfterChange};
+        use jueony_editor_native::{DocumentSourceLocation, document_compare::{
+            ComparisonSide, ParagraphMarginChange, ParagraphMargins, ParagraphSpacingAfterChange,
+        }};
 
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
             let fixture = |lines: &[&str], spacing: &[(usize, i32)]| {
@@ -1639,6 +1648,8 @@ mod tests {
                 let report = compare_documents_with_flat_table(left, l, right, r).unwrap();
                 assert!(report.paragraph_spacing_after_changes().is_empty(), "{format:?}");
                 assert!(report.paragraph_margin_changes().is_empty(), "{format:?}");
+                assert!(!crate::comparison_text::comparison_targets(&report).iter().any(|(selection, _)|
+                    matches!(selection, ComparisonSelection::ParagraphSpacingAfter { .. } | ComparisonSelection::ParagraphMargins { .. })));
                 assert_eq!(report.hunks().iter().filter(|hunk| hunk.kind != ParagraphChangeKind::Equal)
                     .map(|hunk| hunk.kind).collect::<Vec<_>>(), [kind]);
                 let (left, right) = crate::comparison_text::comparison_text(&report);
@@ -1667,11 +1678,33 @@ mod tests {
             assert!(right.contains("1구역 4문단 · 6pt"));
             assert!(left.contains("1구역 3문단\n왼쪽 여백 · 0pt"));
             assert!(right.contains("1구역 4문단\n왼쪽 여백 · 6pt"));
+            let targets = [
+                ComparisonSelection::ParagraphSpacingAfter { change: 0 },
+                ComparisonSelection::ParagraphMargins { change: 0 },
+            ];
+            assert_eq!(crate::comparison_text::comparison_targets(&report), vec![
+                (targets[0], "문단 뒤 간격 변경 · 1구역 3문단".to_owned()),
+                (targets[1], "문단 여백·첫 줄 변경 · 1구역 3문단".to_owned()),
+            ]);
+            for selection in targets {
+                for (side, version, expected) in [(ComparisonSide::Before, base, original), (ComparisonSide::After, changed, moved)] {
+                    let destination = report.resolve_destination(&before, &after, side, selection).unwrap().unwrap();
+                    assert_eq!(destination.version, version);
+                    assert_eq!(destination.location, DocumentSourceLocation::Body(expected));
+                }
+            }
             let (summary, _) = representative(&report, ["기준", "비교"], false);
             assert!(summary.contains("대표 문단 뒤 간격 변경\r\n기준 1구역 3문단 · 0pt\r\n비교 1구역 4문단 · 6pt"));
             assert!(summary.contains("대표 문단 여백·첫 줄 변경\r\n기준 1구역 3문단\r\n비교 1구역 4문단\r\n왼쪽 여백 · 기준 0pt · 비교 6pt"));
             for text in [&left, &right, &summary] {
                 assert!(!text.contains("오른쪽 여백") && !text.contains("첫 줄 들여쓰기"));
+            }
+            after.undo(changed).unwrap();
+            for selection in targets {
+                assert_eq!(report.resolve_destination(&before, &after, ComparisonSide::Before, selection),
+                    Err(jueony_editor_native::document_compare::DocumentCompareError::Unreadable {
+                        side: ComparisonSide::After, error: jueony_editor_native::DocumentError::StaleVersion,
+                    }));
             }
         }
     }

@@ -40,6 +40,7 @@ thread_local! {
     static REGISTRATION: std::cell::RefCell<Option<Registration>> = const { std::cell::RefCell::new(None) };
     static REVISION: std::cell::RefCell<Option<Revision>> = const { std::cell::RefCell::new(None) };
     static DELETE_RESPONSE: std::cell::Cell<Option<(HWND, bool)>> = const { std::cell::Cell::new(None) };
+    static BACKUP_REVIEW: std::cell::RefCell<Option<(bool, Option<PathBuf>)>> = const { std::cell::RefCell::new(None) };
 }
 
 unsafe extern "system" fn choose(owner: HWND, _: u32, timer: usize, _: u32) {
@@ -149,6 +150,21 @@ unsafe extern "system" fn answer_snippet_delete(owner: HWND, _: u32, timer: usiz
     unsafe { SendMessageW(confirm, WM_COMMAND, Some(WPARAM(answer.0 as usize)), Some(LPARAM(button.0 as isize))); }
 }
 
+fn drive_snippet_popup(window: &Window, command: MenuCommand, select: bool, stage: &str) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, GetFocus, SetActiveWindow, SetFocus};
+
+    let hwnd = window.hwnd;
+    unsafe {
+        let _ = SetActiveWindow(hwnd);
+        let _ = SetFocus(Some(hwnd));
+    }
+    assert_eq!(unsafe { GetActiveWindow() }, hwnd, "{stage}: snippet popup owner must be active");
+    assert_eq!(unsafe { GetFocus() }, hwnd, "{stage}: focus must return from the preceding modal or menu");
+    assert!(window.state.body_font_popup_anchor(hwnd).is_some(), "{stage}: snippet popup needs a canvas anchor");
+    println!("{stage}: opening snippet popup");
+    drive_single_item_popup(hwnd, select, None, || send_command(hwnd, command));
+}
+
 fn exercise_common_snippets(window: &Window, scratch: &std::path::Path, format: DocumentFormat, ext: &str, bytes: &[u8]) {
     let (state, hwnd) = (&window.state, window.hwnd);
     let profile_root = scratch.join(format!("snippets-{ext}"));
@@ -188,13 +204,9 @@ fn exercise_common_snippets(window: &Window, scratch: &std::path::Path, format: 
     assert_eq!(std::fs::read(&path).unwrap(), saved);
 
     select("끝");
-    unsafe {
-        let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetActiveWindow(hwnd);
-        let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(hwnd));
-    }
-    drive_single_item_popup(hwnd, false, None, || send_command(hwnd, MenuCommand::InsertCommonSnippet));
+    drive_snippet_popup(window, MenuCommand::InsertCommonSnippet, false, &format!("{ext} cancel insertion"));
     assert_eq!(state.preview.borrow().document_version(), before);
-    drive_single_item_popup(hwnd, true, None, || send_command(hwnd, MenuCommand::InsertCommonSnippet));
+    drive_snippet_popup(window, MenuCommand::InsertCommonSnippet, true, &format!("{ext} accept insertion"));
     assert_eq!(state.preview.borrow().document_version().revision, before.revision + 1);
     assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "앞한🙂한🙂");
     let output = scratch.join(format!("snippet-inserted.{ext}"));
@@ -207,7 +219,7 @@ fn exercise_common_snippets(window: &Window, scratch: &std::path::Path, format: 
     send_command(hwnd, MenuCommand::Undo);
     assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, TEXT);
     assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(jueony_editor_native::DocumentError::HistoryUnavailable));
-    assert_eq!(std::fs::read(input).unwrap(), bytes);
+    assert_eq!(std::fs::read(&input).unwrap(), bytes);
     assert_eq!(std::fs::read(&path).unwrap(), saved);
 
     select("한🙂");
@@ -223,29 +235,28 @@ fn exercise_common_snippets(window: &Window, scratch: &std::path::Path, format: 
     assert_eq!(current.snippets().iter().map(CommonSnippet::name).collect::<Vec<_>>(), ["문구é", "동시 항목"]);
     if format == DocumentFormat::Hwp {
         exercise_snippet_management(window, &directory, &path, scratch);
+        exercise_common_snippet_exchange(window, scratch, &store);
+        assert_eq!(std::fs::read(input).unwrap(), bytes);
     }
 }
 
 fn exercise_snippet_management(window: &Window, directory: &std::path::Path, path: &std::path::Path, scratch: &std::path::Path) {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{SetActiveWindow, SetFocus};
-
     let (state, hwnd) = (&window.state, window.hwnd);
     let store = ViewPreferencesStore::open(directory).unwrap();
-    let manage = |original, action| {
+    let manage = |original, action, stage| {
         let before = state.preview.borrow().document_version();
-        unsafe { let _ = SetActiveWindow(hwnd); let _ = SetFocus(Some(hwnd)); }
         REVISION.set(Some(Revision { original, action }));
         assert_ne!(unsafe { SetTimer(Some(hwnd), 0x626, 25, Some(answer_snippet_revision)) }, 0);
-        drive_single_item_popup(hwnd, true, None, || send_command(hwnd, MenuCommand::ManageCommonSnippets));
+        drive_snippet_popup(window, MenuCommand::ManageCommonSnippets, true, stage);
         let _ = unsafe { KillTimer(Some(hwnd), 0x626) };
         assert!(REVISION.take().is_none(), "the picked snippet did not open its own edit dialog");
         assert_eq!(state.preview.borrow().document_version(), before);
     };
     let before = std::fs::read(path).unwrap();
-    manage(("동시 항목", "별도 문구"), RevisionAction::Save { name: "문구e\u{301}", body: "중복", peer: None });
+    manage(("동시 항목", "별도 문구"), RevisionAction::Save { name: "문구e\u{301}", body: "중복", peer: None }, "hwp duplicate name");
     assert_eq!(state.preview.borrow().notice(), Some("같은 이름의 상용구가 있습니다."));
     assert_eq!(std::fs::read(path).unwrap(), before);
-    manage(("동시 항목", "별도 문구"), RevisionAction::Save { name: "수정한 이름", body: "고친🙂\r\n뒷줄", peer: None });
+    manage(("동시 항목", "별도 문구"), RevisionAction::Save { name: "수정한 이름", body: "고친🙂\r\n뒷줄", peer: None }, "hwp rename and edit");
     let edited = ViewPreferencesStore::open(directory).unwrap().load_common_snippets().unwrap();
     let [sibling, updated] = edited.snippets() else { panic!("two exact snippets after editing") };
     assert_eq!((sibling.name(), sibling.text()), ("문구é", "한🙂"));
@@ -257,7 +268,7 @@ fn exercise_snippet_management(window: &Window, directory: &std::path::Path, pat
         state.sync_active_tsf(&mut preview);
     }
     let prior = state.preview.borrow().document_version();
-    drive_single_item_popup(hwnd, true, None, || send_command(hwnd, MenuCommand::InsertCommonSnippet));
+    drive_snippet_popup(window, MenuCommand::InsertCommonSnippet, true, "hwp revised multiline insertion");
     assert_eq!(state.preview.borrow().document_version().revision, prior.revision + 1);
     let path_saved = scratch.join("snippet-multiline.hwp");
     state.preview.borrow_mut().save_new_file(path_saved.clone()).unwrap();
@@ -278,13 +289,127 @@ fn exercise_snippet_management(window: &Window, directory: &std::path::Path, pat
 
     let before_delete = std::fs::read(path).unwrap();
     let target = ("수정한 이름", "고친🙂\n뒷줄");
-    manage(target, RevisionAction::Delete { approve: false });
+    manage(target, RevisionAction::Delete { approve: false }, "hwp cancel deletion");
     assert_eq!(std::fs::read(path).unwrap(), before_delete);
-    manage(target, RevisionAction::Delete { approve: true });
+    manage(target, RevisionAction::Delete { approve: true }, "hwp approve deletion");
     assert_eq!(store.load_common_snippets().unwrap().snippets(), [sibling.clone()]);
-    manage(("문구é", "한🙂"), RevisionAction::Save { name: "낡은 편집", body: "낡은 본문", peer: Some(directory.to_owned()) });
+    manage(("문구é", "한🙂"), RevisionAction::Save { name: "낡은 편집", body: "낡은 본문", peer: Some(directory.to_owned()) }, "hwp concurrent revision");
     assert_eq!(state.preview.borrow().notice(), Some("상용구 목록이 바뀌었습니다. 목록을 다시 확인하세요."));
     assert_eq!(store.load_common_snippets().unwrap().snippets(), [sibling.clone(), CommonSnippet::new("편집 중 추가", "다른 문구").unwrap()]);
+}
+
+unsafe extern "system" fn answer_snippet_backup_review(owner: HWND, _: u32, timer: usize, _: u32) {
+    use windows::Win32::UI::{
+        Input::KeyboardAndMouse::GetFocus,
+        WindowsAndMessaging::{GW_OWNER, GetDlgItem, GetWindow},
+    };
+
+    let review = unsafe { GetLastActivePopup(owner) };
+    if review == owner || unsafe { GetWindow(review, GW_OWNER) }.ok() != Some(owner)
+        || native_text(review) != crate::model_dialog::COMMON_SNIPPETS_IMPORT_TITLE
+    {
+        return;
+    }
+    let Some((approve, peer)) = BACKUP_REVIEW.take() else { return };
+    let _ = unsafe { KillTimer(Some(owner), timer) };
+    let control = |id| unsafe { GetDlgItem(Some(review), id) }.unwrap();
+    assert_eq!(unsafe { GetFocus() }, control(IDCANCEL.0));
+    assert!(native_text(control(108)).contains("동일한 상용구 1개"));
+    assert_eq!(native_text(control(109)), "편집 중 추가\r\n\r\n다른🙂 문구\r\n다음 줄");
+    if let Some(directory) = peer {
+        let store = ViewPreferencesStore::open(&directory).unwrap();
+        let current = store.load_common_snippets().unwrap();
+        store.register_common_snippet(&current, CommonSnippet::new("다른 창", "별도 입력").unwrap()).unwrap();
+    }
+    let button = if approve { IDOK } else { IDCANCEL };
+    unsafe { SendMessageW(review, WM_COMMAND, Some(WPARAM(button.0 as usize)), Some(LPARAM(control(button.0).0 as isize))); }
+}
+
+fn exercise_common_snippet_exchange(window: &Window, scratch: &std::path::Path, source: &ViewPreferencesStore) {
+    use crate::file_dialog::VIEW_BACKUP_REQUEST;
+    use jueony_editor_native::view_preferences::ViewPreferencesError;
+
+    let (state, hwnd) = (&window.state, window.hwnd);
+    let current = || {
+        let preview = state.preview.borrow();
+        let snapshot = preview.text_snapshot().unwrap();
+        (state.active_document_tab(), snapshot.version, snapshot.caret, snapshot.anchor, snapshot.text.to_owned())
+    };
+    let transfer = |command, path: &std::path::Path, cancel| {
+        println!("hwp snippet transfer {} {}, cancel={cancel}", command as u16, path.file_name().unwrap().to_string_lossy());
+        VIEW_BACKUP_REQUEST.set(Some((path.to_owned(), cancel)));
+        send_command(hwnd, command);
+        assert!(VIEW_BACKUP_REQUEST.take().is_none(), "the owned JSON picker did not open");
+    };
+
+    let addition = CommonSnippet::new("편집 중 추가", "다른🙂 문구\n다음 줄").unwrap();
+    source.revise_common_snippet(&source.load_common_snippets().unwrap(), addition.name(), Some(addition.clone())).unwrap();
+    let baseline = source.load_common_snippets().unwrap();
+    let backup = scratch.join("common-snippets.json");
+    let before = current();
+    transfer(MenuCommand::ExportCommonSnippets, &backup, true);
+    assert!(!backup.exists());
+    transfer(MenuCommand::ExportCommonSnippets, &backup, false);
+    let bytes = std::fs::read(&backup).unwrap();
+    assert_eq!(bytes, source.export_common_snippets(&baseline).unwrap());
+    let archive: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(archive["format"], "jueony-common-snippets");
+    assert_eq!(archive["version"], 1);
+
+    let existing = scratch.join("existing-snippet-backup.json");
+    std::fs::write(&existing, b"keep").unwrap();
+    transfer(MenuCommand::ExportCommonSnippets, &existing, false);
+    assert_eq!(std::fs::read(&existing).unwrap(), b"keep");
+
+    let target = scratch.join("snippet-receiving-profile");
+    std::fs::create_dir(&target).unwrap();
+    let profile = ProfileDirectory::from_local_app_data(&target, ProfileArea::ViewPreferences).unwrap();
+    let directory = profile.ensure().unwrap();
+    let target = ViewPreferencesStore::open(&directory).unwrap();
+    state.load_view_profile(profile);
+    let shared = CommonSnippet::new("문구é", "한🙂").unwrap();
+    let unrelated = CommonSnippet::new("내 상용구", "보존").unwrap();
+    for item in [&shared, &unrelated] {
+        target.register_common_snippet(&target.load_common_snippets().unwrap(), item.clone()).unwrap();
+    }
+    let store_path = directory.join("common-snippets.json");
+    let original = std::fs::read(&store_path).unwrap();
+
+    let mut conflict = archive;
+    conflict["snippets"][0]["text"] = serde_json::Value::from("달라진 본문");
+    std::fs::write(&existing, serde_json::to_vec(&conflict).unwrap()).unwrap();
+    transfer(MenuCommand::ImportCommonSnippets, &existing, false);
+    assert_eq!(state.preview.borrow().notice(), Some("이름이 같고 내용이 다른 상용구가 있습니다."));
+    assert_eq!(std::fs::read(&store_path).unwrap(), original);
+    conflict["version"] = serde_json::Value::from(2);
+    assert!(matches!(target.preview_common_snippet_import(target.load_common_snippets().unwrap(),
+        &serde_json::to_vec(&conflict).unwrap()), Err(ViewPreferencesError::UnsupportedSchema(2))));
+    transfer(MenuCommand::ImportCommonSnippets, &backup, true);
+    assert_eq!(std::fs::read(&store_path).unwrap(), original);
+
+    let review = |approve, peer| {
+        BACKUP_REVIEW.set(Some((approve, peer)));
+        assert_ne!(unsafe { SetTimer(Some(hwnd), 0x628, 25, Some(answer_snippet_backup_review)) }, 0);
+        transfer(MenuCommand::ImportCommonSnippets, &backup, false);
+        let _ = unsafe { KillTimer(Some(hwnd), 0x628) };
+        assert!(BACKUP_REVIEW.take().is_none(), "the imported snippets did not open their owned approval");
+    };
+    review(false, None);
+    assert_eq!(std::fs::read(&store_path).unwrap(), original);
+    review(true, Some(directory.clone()));
+    assert_eq!(state.preview.borrow().notice(), Some("상용구 목록이 바뀌었습니다. 목록을 다시 확인하세요."));
+    let sibling = CommonSnippet::new("다른 창", "별도 입력").unwrap();
+    assert_eq!(target.load_common_snippets().unwrap().snippets(), [shared.clone(), unrelated.clone(), sibling.clone()]);
+    review(true, None);
+    assert_eq!(ViewPreferencesStore::open(&directory).unwrap().load_common_snippets().unwrap().snippets(),
+        [shared, unrelated, sibling, addition]);
+    let published = std::fs::read(&store_path).unwrap();
+    transfer(MenuCommand::ImportCommonSnippets, &backup, false);
+    assert_eq!(state.preview.borrow().notice(), Some("추가할 새 상용구가 없습니다."));
+    assert_eq!(std::fs::read(&store_path).unwrap(), published);
+    assert_eq!(std::fs::read(backup).unwrap(), bytes);
+    assert!(source.common_snippets_are_current(&baseline).unwrap());
+    assert_eq!(current(), before);
 }
 
 fn chord(window: &Window, alt: bool, altgr: bool, repeat: bool) {

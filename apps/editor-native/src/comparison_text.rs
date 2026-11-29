@@ -37,7 +37,15 @@ pub(crate) fn comparison_targets(comparison: &DocumentComparison) -> Vec<(Compar
         ComparisonSelection::ParagraphWeight { change },
         format!("본문 굵기 변경 · {}", paragraph_label(row.before_address)),
     ));
-    body.chain(cells).chain(alignment).chain(weight).take(MAX_TARGETS).collect()
+    let spacing_after = comparison.paragraph_spacing_after_changes().iter().enumerate().map(|(change, row)| (
+        ComparisonSelection::ParagraphSpacingAfter { change },
+        format!("문단 뒤 간격 변경 · {}", paragraph_label(row.before_address)),
+    ));
+    let margins = comparison.paragraph_margin_changes().iter().enumerate().map(|(change, row)| (
+        ComparisonSelection::ParagraphMargins { change },
+        format!("문단 여백·첫 줄 변경 · {}", paragraph_label(row.before_address)),
+    ));
+    body.chain(cells).chain(alignment).chain(weight).chain(spacing_after).chain(margins).take(MAX_TARGETS).collect()
 }
 
 /// Builds bounded read-only comparison columns for the same ordered set of changes.

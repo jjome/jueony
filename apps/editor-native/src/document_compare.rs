@@ -247,6 +247,8 @@ pub enum ComparisonSelection {
     Body { hunk: usize, paragraph_offset: usize },
     ParagraphAlignment { change: usize },
     ParagraphWeight { change: usize },
+    ParagraphSpacingAfter { change: usize },
+    ParagraphMargins { change: usize },
     FlatTableCell { change: usize },
 }
 
@@ -487,6 +489,20 @@ impl DocumentComparison {
             }
             ComparisonSelection::ParagraphWeight { change } => {
                 let change = self.paragraph_weight_changes.get(change)?;
+                Some(DocumentSourceLocation::Body(match side {
+                    ComparisonSide::Before => change.before_address,
+                    ComparisonSide::After => change.after_address,
+                }))
+            }
+            ComparisonSelection::ParagraphSpacingAfter { change } => {
+                let change = self.paragraph_spacing_after_changes.get(change)?;
+                Some(DocumentSourceLocation::Body(match side {
+                    ComparisonSide::Before => change.before_address,
+                    ComparisonSide::After => change.after_address,
+                }))
+            }
+            ComparisonSelection::ParagraphMargins { change } => {
+                let change = self.paragraph_margin_changes.get(change)?;
                 Some(DocumentSourceLocation::Body(match side {
                     ComparisonSide::Before => change.before_address,
                     ComparisonSide::After => change.after_address,

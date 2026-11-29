@@ -46,6 +46,11 @@ pub(crate) fn new_document_defaults_backup_input(owner: HWND) -> Result<Option<S
         jueony_editor_native::view_preferences::NEW_DOCUMENT_DEFAULTS_BACKUP_LIMIT)
 }
 
+pub(crate) fn common_snippets_backup_input(owner: HWND) -> Result<Option<SettingsBackupInput>, Box<dyn std::error::Error>> {
+    settings_backup_input(owner, "상용구 가져오기", w!("상용구 백업 (*.json)"), "상용구 백업",
+        jueony_editor_native::view_preferences::COMMON_SNIPPETS_BACKUP_LIMIT)
+}
+
 fn settings_backup_input(
     owner: HWND, title: &str, filter: PCWSTR, name: &str, limit: u64,
 ) -> Result<Option<SettingsBackupInput>, Box<dyn std::error::Error>> {

@@ -1801,7 +1801,7 @@ mod recovery;
 pub use recovery::{AutoRecoverySchedule, AutoRecoverySetting};
 #[path = "view_preferences_snippets.rs"]
 mod snippets;
-pub use snippets::{CommonSnippet, CommonSnippetSetting};
+pub use snippets::{COMMON_SNIPPETS_BACKUP_LIMIT, CommonSnippet, CommonSnippetImport, CommonSnippetSetting};
 
 #[path = "view_preferences_calendar.rs"]
 mod calendar;

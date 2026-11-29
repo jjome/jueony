@@ -193,9 +193,6 @@ fn g021_paragraph_measure_keys_roundtrip_and_preserve_input_target() {
                 state.preview.borrow_mut().move_horizontal(super::super::Direction::Right, true);
             }
             assert!(state.preview.borrow().has_body_span());
-            let spanned = version();
-            assert!(chord(hwnd, VK_F6.0, false, false, false, true));
-            assert_eq!(version(), spanned);
 
             state.open_document_path(hwnd, input.clone());
             for _ in 0..4 {
@@ -334,9 +331,12 @@ fn n022_three_selected_body_paragraph_margins_are_one_edit_per_chord() {
             let boundary = snapshot();
             assert_eq!((boundary.1, boundary.2), (DocumentSourceLocation::Body(LAST), 0));
             assert!(state.preview.borrow().has_body_span());
+            let boundary_fragments = state.preview.borrow().body_span_fragments().into_owned();
             assert!(chord(hwnd, VK_F7.0, false, false, false, true));
+            assert!(chord(hwnd, VK_F6.0, false, false, false, true));
             send_command(hwnd, MenuCommand::Undo);
             assert_eq!(snapshot(), boundary);
+            assert_eq!(state.preview.borrow().body_span_fragments().as_ref(), boundary_fragments.as_slice());
 
             // Turn the real selection around to cover part of the first and last, all of the middle.
             extend(Direction::Right, 1);
@@ -350,14 +350,14 @@ fn n022_three_selected_body_paragraph_margins_are_one_edit_per_chord() {
             assert_eq!(fragments.iter().map(|part| part.utf16.end - part.utf16.start).sum::<u32>(), 6);
 
             state.file_prompt.set(true);
-            let recognized = chord(hwnd, VK_F7.0, false, false, false, true);
+            let margins_recognized = chord(hwnd, VK_F7.0, false, false, false, true);
+            let indent_recognized = chord(hwnd, VK_F6.0, false, false, false, true);
             state.file_prompt.set(false);
-            assert!(recognized);
-            assert!(chord(hwnd, VK_F6.0, false, false, false, true)); // First line is single-paragraph only.
+            assert!(margins_recognized && indent_recognized);
             assert_eq!(snapshot(), before);
-            assert!(state.preview.borrow().has_body_span());
+            assert_eq!(state.preview.borrow().body_span_fragments().as_ref(), fragments.as_slice());
 
-            let assert_saved = |name, left_delta, right_delta| {
+            let assert_saved = |name, left_delta, right_delta, indent_delta| {
                 let path = scratch.path().join(format!("three-selected-{name}.{ext}"));
                 state.preview.borrow_mut().save_new_file(path.clone()).unwrap();
                 let mut readback = open();
@@ -367,6 +367,7 @@ fn n022_three_selected_body_paragraph_margins_are_one_edit_per_chord() {
                     if (FIRST.index..=LAST.index).contains(&index) {
                         expected.margin_left += left_delta;
                         expected.margin_right += right_delta;
+                        expected.indent += indent_delta;
                     }
                     assert_eq!(readback.paragraph_geometry(saved, at), Ok(expected), "{ext} {name} paragraph {index}");
                     assert_eq!(readback.paragraph_style(saved, at), Ok(styles[index]));
@@ -374,12 +375,15 @@ fn n022_three_selected_body_paragraph_margins_are_one_edit_per_chord() {
                 }
             };
 
-            for (step, (name, key, alt, left, right)) in [
-                ("left", VK_F6.0, true, 200, 0),
-                ("both", VK_F7.0, false, 400, 200),
-                ("right", VK_F8.0, true, 400, 0),
+            for (step, (name, key, alt, shift, left, right, indent)) in [
+                ("left", VK_F6.0, true, false, 200, 0, 0),
+                ("both", VK_F7.0, false, false, 400, 200, 0),
+                ("right", VK_F8.0, true, false, 400, 0, 0),
+                ("indent", VK_F6.0, false, false, 400, 0, 200),
+                ("outdent", VK_F5.0, false, false, 400, 0, 0),
+                ("indent-alias", VK_I.0, false, true, 400, 0, 200),
             ].into_iter().enumerate() {
-                assert!(chord(hwnd, key, alt, false, false, true));
+                assert!(chord(hwnd, key, alt, shift, false, true));
                 let after = snapshot();
                 assert_eq!(after.0.revision, before.0.revision + step as u64 + 1);
                 assert_eq!((after.1, after.2), (before.1, before.2));
@@ -393,25 +397,31 @@ fn n022_three_selected_body_paragraph_margins_are_one_edit_per_chord() {
                     assert!(new.bounds.x > old.bounds.x && new.bounds.y.is_finite());
                 }
                 drop(preview);
-                assert_saved(name, left, right);
+                assert_saved(name, left, right, indent);
             }
             collapse_right();
             assert_eq!((snapshot().1, snapshot().2), (DocumentSourceLocation::Body(LAST), "끝".len()));
 
-            for (name, left, right) in [("undo-right", 400, 200), ("undo-both", 200, 0), ("undo-left", 0, 0)] {
+            for (name, left, right, indent) in [
+                ("undo-alias", 400, 0, 0), ("undo-outdent", 400, 0, 200), ("undo-indent", 400, 0, 0),
+                ("undo-right", 400, 200, 0), ("undo-both", 200, 0, 0), ("undo-left", 0, 0, 0),
+            ] {
                 let previous = snapshot().0;
                 send_command(hwnd, MenuCommand::Undo);
                 assert_eq!(snapshot().0.revision, previous.revision + 1);
-                assert_saved(name, left, right);
+                assert_saved(name, left, right, indent);
             }
             let original = snapshot().0;
             send_command(hwnd, MenuCommand::Undo);
             assert_eq!(snapshot().0, original);
-            for (name, left, right) in [("redo-left", 200, 0), ("redo-both", 400, 200), ("redo-right", 400, 0)] {
+            for (name, left, right, indent) in [
+                ("redo-left", 200, 0, 0), ("redo-both", 400, 200, 0), ("redo-right", 400, 0, 0),
+                ("redo-indent", 400, 0, 200), ("redo-outdent", 400, 0, 0), ("redo-alias", 400, 0, 200),
+            ] {
                 let previous = snapshot().0;
                 send_command(hwnd, MenuCommand::Redo);
                 assert_eq!(snapshot().0.revision, previous.revision + 1);
-                assert_saved(name, left, right);
+                assert_saved(name, left, right, indent);
             }
             assert_eq!(std::fs::read(input).unwrap(), bytes);
         }

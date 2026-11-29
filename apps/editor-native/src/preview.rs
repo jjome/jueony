@@ -4424,11 +4424,16 @@ impl Preview {
                 if !(minimum..=LIMIT).contains(value) {
                     return Err(DocumentError::Unsupported);
                 }
-                *value = (*value + delta).clamp(minimum, LIMIT);
+                *value = value.saturating_add(delta).clamp(minimum, LIMIT);
             }
             Ok(())
         };
-        if self.has_body_span() && (left != 0 || right != 0) && indent == 0
+        let adjust_geometry = |geometry: &mut jueony_editor_native::ParagraphGeometry| {
+            adjust(&mut geometry.margin_left, left, 0)?;
+            adjust(&mut geometry.margin_right, right, 0)?;
+            adjust(&mut geometry.indent, indent, -LIMIT)
+        };
+        if self.has_body_span() && (left != 0 || right != 0 || indent != 0)
             && self.cell_focus.is_none() && !self.cell_view_active()
         {
             let anchor = self.selection.anchor().unwrap_or(self.caret);
@@ -4444,8 +4449,7 @@ impl Preview {
                 self.editor.body_span_plain_text(self.version, span.start, span.end)?;
                 let measure = |paragraph| -> Result<_, DocumentError> {
                     let mut geometry = self.editor.paragraph_geometry(self.version, paragraph)?;
-                    adjust(&mut geometry.margin_left, left, 0)?;
-                    adjust(&mut geometry.margin_right, right, 0)?;
+                    adjust_geometry(&mut geometry)?;
                     Ok(geometry)
                 };
                 let geometries = (first.index..=last.index)
@@ -4461,20 +4465,16 @@ impl Preview {
                     {
                         self.selection.clear();
                         self.body_span_overlay = None;
-                        self.show_notice("여백을 바꿨지만 문단 선택 위치를 다시 표시할 수 없습니다.");
+                        self.show_notice("문단 서식을 적용했습니다. 선택 위치를 다시 표시할 수 없습니다.");
                     }
                 }
                 Ok(_) => self.show_notice("현재 문단의 위치가 조절 한계에 있습니다."),
-                Err(_) => self.show_notice("선택한 문단의 여백을 함께 바꿀 수 없습니다."),
+                Err(_) => self.show_notice("선택한 문단의 여백 또는 첫 줄 위치를 함께 바꿀 수 없습니다."),
             }
             return;
         }
         self.apply_body_paragraph_measure(
-            |geometry| {
-                adjust(&mut geometry.margin_left, left, 0)?;
-                adjust(&mut geometry.margin_right, right, 0)?;
-                adjust(&mut geometry.indent, indent, -LIMIT)
-            },
+            adjust_geometry,
             "현재 문단의 위치가 조절 한계에 있습니다.",
             "현재 문단의 여백 또는 첫 줄 위치를 바꿀 수 없습니다.",
         );

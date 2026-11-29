@@ -385,6 +385,32 @@ impl Preview {
         self.pending_direct_object_triple.set(None);
     }
 
+    pub(crate) fn stage_mixed_objects_for_resize(&self) {
+        // Retire the previous drawable selection before publishing the new viewport.
+        // Pending owners remain read-only and are validated by the normal first-paint path.
+        if let Some((version, page, owners)) = self.mixed_object_focus.take()
+            && version == self.version && self.page().is_some_and(|current| current.index == page)
+            && self.mixed_owners_were_painted(owners)
+        {
+            self.pending_mixed_object_restore.set(Some((version, page, owners)));
+        }
+        if let Some(selected) = self.direct_object_triple.get() {
+            if self.direct_object_highlight(selected.scope).is_some()
+                && self.direct_object_frame_was_painted(selected.paint)
+            {
+                self.pending_direct_object_triple.set(Some(PendingDirectObjectTriple {
+                    version: selected.version,
+                    page: selected.page,
+                    scope: selected.scope,
+                    paint: selected.paint,
+                    order: selected.order,
+                }));
+            }
+            self.direct_object_triple.set(None);
+        }
+        self.record_painted_object_owners(None);
+    }
+
     pub(crate) fn pending_mixed_object_restore(&self) -> bool {
         self.pending_mixed_object_restore.get().is_some()
     }

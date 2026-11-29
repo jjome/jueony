@@ -2448,20 +2448,30 @@ impl WindowState {
             }
             let (preview, point) = Preview::new_linked_original(snapshot)
                 .map_err(|_| "원본 문서의 선택 위치를 확인할 수 없습니다.".to_owned())?;
+            let source_version = preview.document_version();
+            self.reference_search_return.take();
             if !self.publish_document_tab(hwnd, preview) {
                 return Err("원본 문서의 읽기 전용 탭을 열 수 없습니다.".to_owned());
             }
+            let source_is_current = || {
+                let preview = self.preview.borrow();
+                preview.is_current_version(source_version) && preview.content_read_only()
+            };
+            let wrong_source = || "참고 원본 탭을 확인할 수 없습니다.".to_owned();
+            let source_tab = self.active_document_tab()
+                .filter(|current| *current != request_tab && source_is_current())
+                .ok_or_else(wrong_source)?;
             if let Some((width, height)) = self.document_viewport(hwnd) {
                 let mut view = self.view.get();
                 view.reveal_page_point(point.0, point.1, width, height, self.preview.borrow().sheet());
                 self.view.set(view);
                 self.refresh_file_view(hwnd);
             }
-            let source_tab = self.active_document_tab()
-                .filter(|current| *current != request_tab)
-                .ok_or_else(|| "참고 원본 탭을 확인할 수 없습니다.".to_owned())?;
+            if self.active_document_tab() != Some(source_tab) || !source_is_current() {
+                return Err(wrong_source());
+            }
             self.reference_search_return.replace(Some(ReferenceSearchReturn {
-                source_tab, source_version: self.preview.borrow().document_version(),
+                source_tab, source_version,
                 request_tab, request_version: version, profile, source, command, provider,
             }));
             self.set_notice(hwnd, "참고 원본 탐색 후 AI 메뉴에서 원래 요청 탭의 참고 검색을 다시 시작할 수 있습니다.");

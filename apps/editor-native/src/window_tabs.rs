@@ -376,6 +376,11 @@ impl WindowState {
         match result {
             Ok(()) => {
                 self.reference_tab_scope.borrow_mut().remove(&target);
+                let mut pending = self.reference_search_return.borrow_mut();
+                if pending.as_ref().is_some_and(|resume| target == resume.source_tab || target == resume.request_tab) {
+                    pending.take();
+                }
+                drop(pending);
                 self.refresh_active_tab(hwnd);
             }
             Err(error) => self.set_notice(hwnd, error.to_string()),

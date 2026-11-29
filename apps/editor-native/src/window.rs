@@ -1155,6 +1155,7 @@ impl WindowState {
             key if key == VK_O.0 => FileCommand::Open,
             key if key == VK_S.0 => FileCommand::Save,
             key if key == VK_V.0 => FileCommand::SaveNew,
+            key if key == VK_P.0 => FileCommand::Print(NUpMode::One),
             _ => return false,
         };
         if message.hwnd != hwnd || message.message != WM_SYSKEYDOWN
@@ -1169,9 +1170,13 @@ impl WindowState {
         {
             return true;
         }
-        // Opening uses the same readable document and protected-input path as the menu.
-        if command == FileCommand::Open {
-            self.menu_command(hwnd, WPARAM(MenuCommand::Open as usize), LPARAM(0));
+        let menu = match command {
+            FileCommand::Open => Some(MenuCommand::Open),
+            FileCommand::Print(NUpMode::One) => Some(MenuCommand::Print),
+            _ => None,
+        };
+        if let Some(menu) = menu {
+            self.menu_command(hwnd, WPARAM(menu as usize), LPARAM(0));
         } else if self.preview.try_borrow().is_ok_and(|preview| preview.has_save_canvas_focus())
             && self.active_document_allows_cell_edit()
         {

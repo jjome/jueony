@@ -50,8 +50,8 @@ impl WindowState {
             ParagraphMeasure::Both(delta) => (delta, delta, 0),
             ParagraphMeasure::FirstLine(delta) => (0, 0, delta),
         };
-        if indent == 0 && (self.cell_has_focus() || self.cell_view_active()) {
-            self.apply_cell_margin_shortcut(hwnd, left, right);
+        if self.cell_has_focus() || self.cell_view_active() {
+            self.apply_cell_measure_shortcut(hwnd, left, right, indent);
             return;
         }
         self.run_body_format_shortcut(hwnd, |preview| {
@@ -59,7 +59,7 @@ impl WindowState {
         });
     }
 
-    fn apply_cell_margin_shortcut(&self, hwnd: HWND, left: i32, right: i32) {
+    fn apply_cell_measure_shortcut(&self, hwnd: HWND, left: i32, right: i32, indent: i32) {
         use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
         if !self.format_shortcut_available() || unsafe { GetFocus() } != hwnd
             || !self.active_document_allows_cell_edit()
@@ -75,9 +75,11 @@ impl WindowState {
             return;
         }
         let Ok(mut preview) = self.preview.try_borrow_mut() else { return };
-        match preview.adjust_cell_paragraph_margins(target, left, right) {
+        match preview.adjust_cell_paragraph_measure(target, left, right, indent) {
             Ok(true) => self.sync_active_tsf(&mut preview),
+            Ok(false) if indent != 0 => preview.show_notice("선택한 셀 문단의 첫 줄 위치가 조절 한계에 있습니다."),
             Ok(false) => preview.show_notice("선택한 셀 문단의 여백이 조절 한계에 있습니다."),
+            Err(_) if indent != 0 => preview.show_notice("선택한 셀 문단의 첫 줄 위치를 바꿀 수 없습니다."),
             Err(_) => preview.show_notice("선택한 셀 문단의 여백을 바꿀 수 없습니다."),
         }
         invalidate(hwnd);

@@ -1561,6 +1561,10 @@ impl DocumentEngine for RhwpWrap {
         document.set_cell_paragraph_margins(engine_cell(cell), left, right).map_err(edit_error)
     }
 
+    fn set_cell_paragraph_indent(&self, document: &mut Document, cell: CellParagraph, indent: i32) -> Result<bool, DocumentError> {
+        document.set_cell_paragraph_indent(engine_cell(cell), indent).map_err(edit_error)
+    }
+
     fn adjust_adjacent_cell_paragraph_margins(
         &self, document: &mut Document, cells: [CellParagraph; 2], left_delta: i32, right_delta: i32,
     ) -> Result<bool, DocumentError> {

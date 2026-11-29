@@ -2137,6 +2137,12 @@ impl Jueony {
     }
 
     /// Applies two margin deltas to an adjacent pair as one undoable edit.
+    pub fn set_cell_paragraph_indent(
+        &mut self, version: DocumentVersion, cell: CellParagraph, indent: i32,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_cell_paragraph_indent(version, cell, indent)
+    }
+
     pub fn adjust_adjacent_cell_paragraph_margins(
         &mut self, version: DocumentVersion, cells: [CellParagraph; 2], left_delta: i32, right_delta: i32,
     ) -> Result<DocumentVersion, DocumentError> {

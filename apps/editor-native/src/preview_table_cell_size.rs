@@ -848,23 +848,28 @@ impl Preview {
         Some(CellMarginTarget { primary, adjacent: Some(peer) })
     }
 
-    pub(crate) fn adjust_cell_paragraph_margins(
-        &mut self, target: CellMarginTarget, left: i32, right: i32,
+    pub(crate) fn adjust_cell_paragraph_measure(
+        &mut self, target: CellMarginTarget, left: i32, right: i32, indent: i32,
     ) -> Result<bool, DocumentError> {
         if let Some(peer) = target.adjacent {
+            if indent != 0 { return Err(DocumentError::Unsupported); }
             return self.apply_to_table_cell(target.primary, |editor, version, cell| {
                 editor.adjust_adjacent_cell_paragraph_margins(version, [cell, peer], left, right)
             });
         }
         const LIMIT: i32 = 999 * 200;
-        let measure = |value: i32, delta| {
-            (0..=LIMIT).contains(&value).then(|| value.saturating_add(delta).clamp(0, LIMIT))
+        let measure = |value: i32, delta, minimum| {
+            (minimum..=LIMIT).contains(&value).then(|| value.saturating_add(delta).clamp(minimum, LIMIT))
                 .ok_or(DocumentError::Unsupported)
         };
         self.apply_to_table_cell(target.primary, |editor, version, cell| {
             let geometry = editor.cell_paragraph_geometry(version, cell)?;
-            let left = measure(geometry.margin_left, left)?;
-            let right = measure(geometry.margin_right, right)?;
+            if indent != 0 {
+                let indent = measure(geometry.indent, indent, -LIMIT)?;
+                return editor.set_cell_paragraph_indent(version, cell, indent);
+            }
+            let left = measure(geometry.margin_left, left, 0)?;
+            let right = measure(geometry.margin_right, right, 0)?;
             editor.set_cell_paragraph_margins(version, cell, left, right)
         })
     }

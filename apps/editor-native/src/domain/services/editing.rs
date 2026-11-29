@@ -1918,6 +1918,17 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn set_cell_paragraph_indent(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, cell: CellParagraph, indent: i32,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.set_cell_paragraph_indent(document, cell, indent).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn adjust_adjacent_cell_paragraph_margins(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion,
         cells: [CellParagraph; 2], left_delta: i32, right_delta: i32,

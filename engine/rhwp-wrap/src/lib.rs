@@ -2823,6 +2823,10 @@ impl Document {
     }
 
     /// Adjusts the existing margins of an adjacent pair in a supported direct table atomically.
+    pub fn set_cell_paragraph_indent(&mut self, target: CellParagraph, indent: i32) -> Result<bool, EditDocumentError> {
+        self.inner.set_cell_paragraph_indent(target, indent)
+    }
+
     pub fn adjust_adjacent_cell_paragraph_margins(
         &mut self, targets: [CellParagraph; 2], left_delta: i32, right_delta: i32,
     ) -> Result<bool, EditDocumentError> {

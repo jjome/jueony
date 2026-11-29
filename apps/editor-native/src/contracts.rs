@@ -1075,6 +1075,10 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn set_cell_paragraph_indent(&self, _: &mut Self::Document, _: CellParagraph, _: i32) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn adjust_adjacent_cell_paragraph_margins(
         &self, _: &mut Self::Document, _: [CellParagraph; 2], _: i32, _: i32,
     ) -> Result<bool, DocumentError> {

@@ -1069,7 +1069,7 @@ fn n015_four_direct_owners_extend_the_png_pair_in_both_formats() {
                 } else {
                     assert!(saved.picture_pair().is_none());
                     assert!(matches!(saved.direct_object_view(),
-                        Some(jueony_editor_native::view_preferences::StoredDirectObjectView::Four(_))));
+                        Some(jueony_editor_native::view_preferences::StoredDirectObjectView::Ordered(_))));
                 }
             }
             shortcut(state, hwnd, VK_ESCAPE.0, false, false);
@@ -1895,7 +1895,7 @@ fn n015_direct_triple_restart_writer() {
             }
             state.persist_document_view();
             let store = ViewPreferencesStore::open_document(&profile.ensure().unwrap(), workspace, &source).unwrap();
-            assert!(matches!(store.load().unwrap().direct_object_view(), Some(StoredDirectObjectView::Four(_))));
+            assert!(matches!(store.load().unwrap().direct_object_view(), Some(StoredDirectObjectView::Ordered(_))));
             assert_eq!(std::fs::read(&source).unwrap(), bytes);
             hold_published_direct_object_view(&folder);
         }

@@ -2,7 +2,7 @@ use super::{Preview, TextDrag, PointerPosition, document_page};
 use crate::render::{DirectObjectHighlight, DirectObjectPaint, PaintedEquation, PaintedPicture};
 use jueony_editor_native::{
     BodyObjectAddress, DocumentPage, DocumentVersion, PageRect, TextPosition,
-    view_preferences::{BodyPictureAddress, CellDocumentFingerprint, DocumentContentFingerprint, StoredDirectObjectTriple, StoredDirectObjectView, StoredEquationPair, StoredEquationPictureTriple, StoredFourDirectObjects, StoredMixedObjectSelection, StoredPicturePair, ViewSourceGeneration},
+    view_preferences::{BodyPictureAddress, CellDocumentFingerprint, DocumentContentFingerprint, OrderedDirectObjectAddress, StoredDirectObjectTriple, StoredDirectObjectView, StoredEquationPair, StoredEquationPictureTriple, StoredMixedObjectSelection, StoredOrderedDirectObjects, StoredPicturePair, ViewSourceGeneration},
     workspaces::WorkspaceId,
 };
 
@@ -340,20 +340,14 @@ impl Preview {
             }
             DirectObjectPaint::Four { .. } => {
                 let [first, second, third] = selection.order;
-                let order = [first, second, third, selection.fourth?];
-                let mut pictures = order.into_iter().filter_map(|owner| match owner {
-                    InlinePicture(address) => saved_address(address),
-                    _ => None,
-                });
-                let mut equations = order.into_iter().enumerate().filter_map(|(index, owner)| match owner {
-                    Equation(address) => Some((index as u8, address)),
-                    _ => None,
-                });
-                let (a, first_equation) = equations.next()?;
-                let (b, second_equation) = equations.next()?;
-                StoredFourDirectObjects::capture(fingerprint, &self.editor, self.version, page,
-                    [pictures.next()?, pictures.next()?], [first_equation, second_equation], [a, b], scope.2)
-                    .map(StoredDirectObjectView::Four)
+                let ordered_address = |owner| match owner {
+                    Equation(address) => Some(OrderedDirectObjectAddress::Equation(address)),
+                    InlinePicture(address) => saved_address(address).map(OrderedDirectObjectAddress::InlinePicture),
+                };
+                let order = [ordered_address(first)?, ordered_address(second)?, ordered_address(third)?,
+                    ordered_address(selection.fourth?)?];
+                StoredOrderedDirectObjects::capture(fingerprint, &self.editor, self.version, page, &order, scope.2)
+                    .map(StoredDirectObjectView::Ordered)
             }
         }
     }
@@ -383,6 +377,16 @@ impl Preview {
                 let mut equations = equations.map(Equation).into_iter();
                 let mut owner = |index| if positions.contains(&index) { equations.next() } else { pictures.next() };
                 Some(([owner(0)?, owner(1)?, owner(2)?], Some(owner(3)?)))
+            }
+            StoredDirectObjectView::Ordered(saved) => {
+                let order: [OrderedDirectObjectAddress; 4] =
+                    saved.restore(fingerprint, &self.editor, self.version, &page, source.generation)?
+                        .try_into().ok()?;
+                let [first, second, third, fourth] = order.map(|owner| match owner {
+                    OrderedDirectObjectAddress::Equation(address) => Equation(address),
+                    OrderedDirectObjectAddress::InlinePicture(address) => picture_owner(address),
+                });
+                Some(([first, second, third], Some(fourth)))
             }
         };
         let Some((order, fourth)) = restore_order() else { return; };

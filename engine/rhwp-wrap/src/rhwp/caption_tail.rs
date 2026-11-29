@@ -181,7 +181,8 @@ pub(in crate::rhwp) fn style_order_caption_line(
     let matches_side = match direction {
         CaptionDirection::Top => bounds.y + bounds.height <= table_bounds.y + 0.02,
         CaptionDirection::Bottom => bounds.y >= table_bounds.y + table_bounds.height - 0.02,
-        _ => false,
+        CaptionDirection::Left => bounds.x + bounds.width <= table_bounds.x + 0.02,
+        CaptionDirection::Right => bounds.x >= table_bounds.x + table_bounds.width - 0.02,
     };
     if !fits_paper(bounds, paper) || !matches_side {
         return None;
@@ -189,7 +190,11 @@ pub(in crate::rhwp) fn style_order_caption_line(
     let mut painted = String::new();
     for node in line_node.children.iter().filter(|node| node.visible && !node.editor_only) {
         let RenderNodeType::TextRun(run) = &node.node_type else { return None; };
-        if !fits_paper(page_rect(node.bbox), paper) {
+        let ink = page_rect(node.bbox);
+        if !fits_paper(ink, paper)
+            || direction == CaptionDirection::Left && ink.x + ink.width > table_bounds.x + 0.02
+            || direction == CaptionDirection::Right && ink.x < table_bounds.x + table_bounds.width - 0.02
+        {
             return None;
         }
         painted.push_str(run.display_or_text());

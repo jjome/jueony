@@ -674,11 +674,8 @@ impl EngineDocument {
             }
         }
         let caption = if let Some(caption) = &model.caption {
-            use ::rhwp::model::shape::CaptionDirection;
-
             let [paragraph] = caption.paragraphs.as_slice() else { return Err(unsupported); };
-            if !matches!(caption.direction, CaptionDirection::Top | CaptionDirection::Bottom)
-                || paragraph.text.trim().is_empty() || paragraph.line_segs.len() != 1
+            if paragraph.text.trim().is_empty() || paragraph.line_segs.len() != 1
                 || paragraph.line_segs[0].line_height <= 0
                 || !super::sources::supports_cell_paragraph_source(paragraph)
                 || paragraph.ctrl_data_records.iter().any(Option::is_some)

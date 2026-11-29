@@ -3242,7 +3242,7 @@ mod tests {
             }).unwrap().version;
         }
         let basic = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
-        let fixture = |side| rewrite_style_xml(&basic, "Contents/section0.xml", |mut xml| {
+        let fixture = |side, multiple: bool| rewrite_style_xml(&basic, "Contents/section0.xml", |mut xml| {
             let parsed = roxmltree::Document::parse(&xml).unwrap();
             let mut tables = parsed.descendants().filter(|node| node.has_tag_name("tbl"));
             let table = tables.next().expect("one direct fixture table");
@@ -3254,21 +3254,29 @@ mod tests {
             let left = left.attribute_node("styleIDRef").unwrap().range_value();
             xml.replace_range(right, &caption_style.to_string());
             xml.replace_range(left, &neighboring_style.to_string());
-            xml.insert_str(before_margin, &format!(concat!(
-                r#"<hp:caption side="{side}" fullSz="0" width="8504" gap="850" lastWidth="42520">"#,
-                r#"<hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP" "#,
-                r#"linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0">"#,
-                r#"<hp:p id="2001" paraPrIDRef="0" styleIDRef="{style}" pageBreak="0" columnBreak="0" merged="0">"#,
+            let line_size = if matches!(side, "LEFT" | "RIGHT") { 7000 } else { 42520 };
+            let caption_paragraph = |id| format!(concat!(
+                r#"<hp:p id="{id}" paraPrIDRef="0" styleIDRef="{style}" pageBreak="0" columnBreak="0" merged="0">"#,
                 r#"<hp:run charPrIDRef="0"><hp:t>Caption1</hp:t></hp:run>"#,
                 r#"<hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="1000" "#,
-                r#"baseline="850" spacing="600" horzpos="0" horzsize="42520" flags="393216"/></hp:linesegarray>"#,
-                r#"</hp:p></hp:subList></hp:caption>"#,
-            ), side = side, style = caption_style));
+                r#"baseline="850" spacing="600" horzpos="0" horzsize="{line_size}" flags="393216"/></hp:linesegarray></hp:p>"#,
+            ), id = id, style = caption_style, line_size = line_size);
+            let first = caption_paragraph(2001);
+            let second = if multiple { caption_paragraph(2002) } else { String::new() };
+            xml.insert_str(before_margin, &format!(concat!(
+                r#"<hp:caption side="{side}" fullSz="0" width="{width}" gap="850" lastWidth="{line_size}">"#,
+                r#"<hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP" "#,
+                r#"linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0">"#,
+                "{first}{second}</hp:subList></hp:caption>",
+            ), side = side, width = if matches!(side, "LEFT" | "RIGHT") { 7000 } else { 8504 },
+                line_size = line_size, first = first, second = second));
             xml
         });
-        let top = editor.open_document(&fixture("TOP")).unwrap();
-        let bottom = editor.open_document(&fixture("BOTTOM")).unwrap();
-        let lateral = editor.open_document(&fixture("LEFT")).unwrap();
+        let top = editor.open_document(&fixture("TOP", false)).unwrap();
+        let bottom = editor.open_document(&fixture("BOTTOM", false)).unwrap();
+        let left = editor.open_document(&fixture("LEFT", false)).unwrap();
+        let right = editor.open_document(&fixture("RIGHT", false)).unwrap();
+        let multiline = editor.open_document(&fixture("LEFT", true)).unwrap();
         let hwnd = window.hwnd;
         let state = &window.state;
         let choose = |button, rows| {
@@ -3280,7 +3288,7 @@ mod tests {
         };
         let current = || state.preview.borrow().page_with_version().unwrap().0;
         for (format, ext) in [(DocumentFormat::Hwpx, "hwpx"), (DocumentFormat::Hwp, "hwp")] {
-            for (direction, caption_document) in [("TOP", top), ("BOTTOM", bottom)] {
+            for (direction, caption_document) in [("TOP", top), ("BOTTOM", bottom), ("LEFT", left), ("RIGHT", right)] {
                 let bytes = editor.encode_document(caption_document, format).unwrap();
                 let before = editor.open_document(&bytes).unwrap();
                 let layout = editor.page_layout(before, 0..1).unwrap();
@@ -3342,9 +3350,9 @@ mod tests {
                 assert_eq!(std::fs::read(input).unwrap(), bytes);
             }
 
-            let unsupported = scratch.join(format!("g038-lateral-caption.{ext}"));
-            let lateral_bytes = editor.encode_document(lateral, format).unwrap();
-            std::fs::write(&unsupported, &lateral_bytes).unwrap();
+            let unsupported = scratch.join(format!("g038-multiple-paragraph-caption.{ext}"));
+            let multiline_bytes = editor.encode_document(multiline, format).unwrap();
+            std::fs::write(&unsupported, &multiline_bytes).unwrap();
             state.open_document_path(hwnd, unsupported.clone());
             let unchanged = current();
             choose(STYLE_DOWN, 2);
@@ -3352,7 +3360,7 @@ mod tests {
             assert_eq!(current(), unchanged);
             send_command(hwnd, MenuCommand::Undo);
             assert_eq!(current(), unchanged);
-            assert_eq!(std::fs::read(unsupported).unwrap(), lateral_bytes);
+            assert_eq!(std::fs::read(unsupported).unwrap(), multiline_bytes);
         }
     }
 

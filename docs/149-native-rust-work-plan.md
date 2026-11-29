@@ -51,6 +51,7 @@
 | N022 편집 가능한 일반 표 단일 셀의 첫 줄 들여쓰기 단축키 | `n022_margin_chords_preserve_table_cell_and_body`에서 HWP·HWPX 재열기와 선택·Undo·Redo, 보호·F5 대조 |
 | N045 동일한 파일과 지문으로 검증한 기존 포터블 설치 재사용 | 기존 설치 검증기의 동일 패키지·다른 지문·파일 변경 대조 |
 | R10 참조 전송 승인 시 다른 탭 왕복 감지 | `native_local_reference_wire_rejects_stale_sources_and_keeps_roles_separate` |
+| N019 선택한 본문 수식의 키보드 문맥 메뉴 | `native_equation_inspector_picks_visible_body_bounds_and_preserves_both_formats` |
 
 실제 공급자 연결(N024–N028)에서 필요한 계정·권한·기관망과 독립 한글 비교는 합성 결과로 완료 처리하지 않는다. 개발 가능한 연결 경로는 해당 환경 검증 전에 구현한다.
 

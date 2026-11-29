@@ -10,6 +10,7 @@ use crate::auto_recovery::AutoRecovery;
 use crate::document_tabs::{DocumentTabId, DocumentTabs, DocumentTabsError};
 use crate::file_dialog;
 use crate::preview::Preview;
+use crate::recovery_prompt::ClaimedRecoveryDraft;
 
 use super::document_tab_session::{DocumentTabSession, TabDocument, TabProtection};
 use super::{WindowState, dpi, file_error_message, show_file_error};
@@ -132,6 +133,22 @@ impl WindowState {
         }
         self.persist_document_view_before_transition(hwnd);
         self.publish_document_tab(hwnd, preview)
+    }
+
+    pub(super) fn restore_recovery_document_tab(&self, hwnd: HWND, draft: ClaimedRecoveryDraft) {
+        let Ok(mut preview) = Preview::new() else {
+            self.set_notice(hwnd, "새 탭의 문서를 준비할 수 없습니다.");
+            return;
+        };
+        if preview.restore_claimed_untitled(draft).is_err() {
+            self.set_notice(hwnd, "선택한 자동 복구 초안을 열 수 없습니다.");
+            return;
+        }
+        if !self.drain_tsf(hwnd, true) {
+            return;
+        }
+        self.persist_document_view_before_transition(hwnd);
+        self.publish_document_tab(hwnd, preview);
     }
 
     pub(super) fn open_reviewed_document_copy(&self, hwnd: HWND, bytes: &[u8], format: jueony_editor_native::DocumentFormat) -> bool {

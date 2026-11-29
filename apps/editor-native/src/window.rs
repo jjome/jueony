@@ -217,7 +217,7 @@ use crate::{
     print_workflow::{PageOrder, PrintWorkflowError, start_print_with_options},
     profile_directory::{ProfileArea, ProfileDirectory, ProfileError},
     recent_documents::RecentDocuments,
-    recovery_manager::show_recovery_manager,
+    recovery_manager::{RecoverySelection, show_recovery_manager},
     recovery_prompt::{RecoveryPromptError, startup_draft},
     reference_review_dialog::{confirm_excel_reference_transfer, confirm_pdf_reference_transfer, confirm_reference_transfer, confirm_word_reference_transfer},
     reference_selection_dialog::SelectedReference,
@@ -9719,7 +9719,11 @@ impl WindowState {
             Err(error) => return show_file_error(hwnd, &error.to_string()),
         };
         let snapshot = match show_recovery_manager(hwnd, &directory) {
-            Ok(Some(snapshot)) => snapshot,
+            Ok(Some(RecoverySelection::Replace(snapshot))) => snapshot,
+            Ok(Some(RecoverySelection::NewTab(snapshot))) => {
+                self.restore_recovery_document_tab(hwnd, snapshot);
+                return;
+            }
             Ok(None) => return,
             Err(error) => return show_file_error(hwnd, &error.to_string()),
         };

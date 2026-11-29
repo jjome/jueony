@@ -214,7 +214,7 @@ pub struct TableCellPage {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CaptionEdit {
-    BottomAsciiEnd,
+    BottomEnd,
     EqualLength,
     AsciiEnd,
     HangulEnd,
@@ -416,7 +416,7 @@ impl EngineDocument {
     ) -> Result<bool, crate::EditDocumentError> {
         self.replace_nested_caption_checked(page, address, source, replacement,
             crate::NestedCaptionDirection::Vertical(crate::NestedVerticalCaption::Bottom),
-            CaptionEdit::BottomAsciiEnd)
+            CaptionEdit::BottomEnd)
     }
 
     fn replace_nested_caption_checked(
@@ -430,13 +430,17 @@ impl EngineDocument {
 
         let format = self.opened_format.ok_or(UnsupportedContent)?;
         let end_edit = edit == CaptionEdit::AsciiEnd;
+        let bottom_hangul = edit == CaptionEdit::BottomEnd
+            && crate::is_manual_nested_hangul_caption_end_change(source, replacement)
+            && !crate::is_nested_hangul_caption_end_change(source, replacement);
         let matches_edit = match edit {
             CaptionEdit::EqualLength => source.chars().map(char::len_utf16).eq(replacement.chars().map(char::len_utf16)),
-            CaptionEdit::AsciiEnd | CaptionEdit::BottomAsciiEnd => crate::is_nested_caption_end_change(source, replacement),
+            CaptionEdit::AsciiEnd => crate::is_nested_caption_end_change(source, replacement),
+            CaptionEdit::BottomEnd => bottom_hangul || crate::is_nested_caption_end_change(source, replacement),
             CaptionEdit::HangulEnd => crate::is_manual_nested_hangul_caption_end_change(source, replacement),
         };
-        let plain_hangul = edit == CaptionEdit::HangulEnd
-            && !crate::is_nested_hangul_caption_end_change(source, replacement);
+        let plain_hangul = bottom_hangul || (edit == CaptionEdit::HangulEnd
+            && !crate::is_nested_hangul_caption_end_change(source, replacement));
         if page != 0 || self.core.page_count() != 1 || source.is_empty()
             || replacement.trim() != replacement || replacement.chars().any(char::is_control)
             || !matches_edit
@@ -449,10 +453,10 @@ impl EngineDocument {
         let ancestor = TableOwnerStep { control: outer.0, cell: outer.1, paragraph: outer.2 };
         let layout = |doc: &Self, text| {
             let mut projected = doc.nested_caption_edit_layout(
-                address.anchor, ancestor, *inner, text, end_edit, edit == CaptionEdit::BottomAsciiEnd || plain_hangul, None,
+                address.anchor, ancestor, *inner, text, end_edit, edit == CaptionEdit::BottomEnd || plain_hangul, None,
             )?;
-            if matches!(edit, CaptionEdit::HangulEnd | CaptionEdit::BottomAsciiEnd) {
-                check_caption_clearance(&projected, ancestor, edit == CaptionEdit::BottomAsciiEnd)?;
+            if matches!(edit, CaptionEdit::HangulEnd | CaptionEdit::BottomEnd) {
+                check_caption_clearance(&projected, ancestor, edit == CaptionEdit::BottomEnd)?;
                 let bounds = projected.2.bounds;
                 let run = projected.0.pages[0].text.iter_mut()
                     .find(|run| run.bounds == bounds && run.text.is_empty()).ok_or(UnsupportedContent)?;

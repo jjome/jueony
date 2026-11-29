@@ -214,8 +214,12 @@ impl WindowState {
         let hangul_end = |replacement: &str| hangul_end_available
             && jueony_editor_native::is_manual_nested_hangul_caption_end_change(&source, replacement);
         let bottom_end_available = direction == NestedCaptionDirection::Vertical(NestedVerticalCaption::Bottom);
+        let bottom_hangul = |replacement: &str| {
+            jueony_editor_native::is_manual_nested_hangul_caption_end_change(&source, replacement)
+                && !jueony_editor_native::is_nested_hangul_caption_end_change(&source, replacement)
+        };
         let bottom_end = |replacement: &str| bottom_end_available
-            && jueony_editor_native::is_nested_caption_end_change(&source, replacement);
+            && (jueony_editor_native::is_nested_caption_end_change(&source, replacement) || bottom_hangul(replacement));
         let needs_stamp = |replacement: &str| end_edit || hangul_end(replacement) || bottom_end(replacement);
         let workspace_stamp = if end_edit {
             let Some(stamp @ (Some(current), _)) = self.formatting_workspace().ok().flatten() else {
@@ -234,6 +238,9 @@ impl WindowState {
         let input = crate::story_dialog::edit_single_line(hwnd, &format!("중첩 표 {label} 캡션 바꾸기"),
             if end_edit { "한 줄의 끝에서 영문자 한 글자를 추가하거나 삭제합니다." }
             else if hangul_end_available { "같은 길이로 바꾸거나 끝 완성형 한글 한 글자만 추가·삭제합니다." }
+            else if bottom_end_available && bottom_hangul(&format!("{source}가")) {
+                "같은 길이로 바꾸거나 끝 완성형 한글·영문 한 글자를 추가·삭제합니다."
+            }
             else if bottom_end_available { "같은 길이로 바꾸거나 끝 영문자 한 글자만 추가·삭제합니다." }
             else if vertical.is_some() { "가운데 정렬된 한 줄의 캡션을 같은 길이의 글자로 바꿉니다." }
             else { "한 줄의 캡션을 같은 길이의 글자로 바꿉니다." }, &source);

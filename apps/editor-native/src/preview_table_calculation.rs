@@ -197,6 +197,16 @@ impl Preview {
         self.apply_edit(Ok(EditReceipt { version, caret }));
         Ok(true)
     }
+
+    pub(crate) fn preview_adjacent_formula_edit(
+        &self, target: &CalculationTarget, expression: &str, format: CalculationFormat,
+    ) -> Result<StoredSumApproval, DocumentError> {
+        self.verify_calculation_write(target)?;
+        let source = target.left_cell().ok_or(DocumentError::InvalidRange)?;
+        self.editor.preview_stored_direct_formula_edit(
+            target.version, source, expression, format.precision, format.group_thousands,
+        )
+    }
     pub(crate) fn adjacent_stored_sum(&self, target: &CalculationTarget) -> Option<String> {
         if !self.calculation_target_is_current(target) { return None; }
         self.editor.adjacent_stored_sum(target.version, target.focus.caret.paragraph)

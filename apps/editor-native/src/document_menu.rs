@@ -359,6 +359,7 @@ pub(crate) enum MenuCommand {
     ModelReopenLocalSummary = 1904,
     ModelClearLocalSummary = 1905,
     ResumeReferenceSearch = 1917,
+    EditStoredTableFormula = 1918,
     ModelUndoReadRangeEdit = 1906,
     ModelLocalCombinedLayoutAudit = 1897,
     SelectAllBody = 1898,
@@ -538,6 +539,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::TableOuterMargin, w!("표 바깥 여백…")),
         (MenuCommand::TableDefaultPadding, w!("표 기본 안 여백…")),
         (MenuCommand::CalculateTableCell, w!("표 계산...")),
+        (MenuCommand::EditStoredTableFormula, w!("왼쪽 저장 수식과 표시 형식 편집…")),
         (MenuCommand::SaveHwpSumCopy, w!("HWP 수식 갱신 사본 저장...")),
         (MenuCommand::FillTableFormulas, w!("수식 채우기...")),
         (MenuCommand::FillTableFormulaValues, w!("계산값 채우기...")),
@@ -805,6 +807,7 @@ pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_
     MenuCommand::FillTableFormulaValues.set_available(menu, formula_fill_available);
     let calculation_available = has_calculation_target && allows_edit;
     MenuCommand::CalculateTableCell.set_available(menu, calculation_available);
+    MenuCommand::EditStoredTableFormula.set_available(menu, calculation_available);
     MenuCommand::SaveHwpSumCopy.set_available(menu, calculation_available && preview.is_some_and(|preview| {
         preview.preferred_format() == jueony_editor_native::DocumentFormat::Hwp
             && !preview.has_unsaved_changes()
@@ -964,6 +967,7 @@ mod tests {
             (1016, MenuCommand::Find),
             (1017, MenuCommand::Replace),
             (1070, MenuCommand::CalculateTableCell),
+            (1918, MenuCommand::EditStoredTableFormula),
             (1500, MenuCommand::InsertSectionBreak),
             (1575, MenuCommand::CharacterStyle),
             (1582, MenuCommand::ParagraphStyleRename),

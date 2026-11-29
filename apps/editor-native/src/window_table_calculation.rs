@@ -124,6 +124,59 @@ impl WindowState {
         });
     }
 
+    pub(super) fn run_stored_table_formula_edit(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) { return; }
+        self.cancel_text_drag(hwnd);
+        if !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "보호된 문서의 저장 수식은 편집할 수 없습니다.");
+        }
+        let tab = self.active_document_tab();
+        let prepared = {
+            let preview = self.preview.borrow();
+            preview.calculation_target().and_then(|target| {
+                let (_, current) = preview.adjacent_sum_refresh(&target)?;
+                Some((target, current.expression().to_owned()))
+            })
+        };
+        let Some((target, initial)) = prepared else {
+            return self.set_notice(hwnd, "지원되는 HWPX 저장 수식 바로 오른쪽의 일반 셀을 선택하세요.");
+        };
+        let reviewed = RefCell::new(None);
+        self.file_prompt.set(true);
+        let answer = dialog::approve_stored_formula_edit(hwnd, &initial, &|formula, format| {
+            reviewed.replace(None);
+            let preview = self.preview.try_borrow().map_err(|_| "현재 표를 읽을 수 없습니다.")?;
+            let approval = preview.preview_adjacent_formula_edit(&target, formula, format)
+                .map_err(|_| "직접 참조 수식과 표시 형식, 원본 및 선택을 확인하세요.")?;
+            let result = format!("{} → {}", approval.stored(), approval.calculated());
+            reviewed.replace(Some(approval));
+            Ok(result)
+        });
+        self.file_prompt.set(false);
+        match answer {
+            Ok(Some(_)) => {}
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, "저장 수식 편집 창을 열 수 없습니다."),
+        }
+        if self.tsf_is_composing() || self.active_document_tab() != tab || !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, CALCULATION_STALE);
+        }
+        let Some(approval) = reviewed.into_inner() else { return self.set_notice(hwnd, CALCULATION_STALE); };
+        self.run_edit_key(hwnd, |preview| {
+            if super::window_tabs::document_protection(&self.tab_protection_store(), preview.file_path())
+                != super::document_tab_session::TabProtection::Unprotected
+            {
+                return preview.show_notice(CALCULATION_STALE);
+            }
+            match preview.apply_adjacent_sum_refresh(&target, approval) {
+                Ok(true) => preview.show_notice("수식과 표시 형식을 문서에 적용했습니다. 저장으로 파일에 반영할 수 있습니다."),
+                Ok(false) => preview.show_notice("기존 수식과 표시 형식이 같습니다."),
+                Err(DocumentError::StaleVersion) => preview.show_notice(CALCULATION_STALE),
+                Err(_) => preview.show_notice("저장 후 문서 보존을 확인할 수 없어 변경하지 않았습니다."),
+            }
+        });
+    }
+
     pub(super) fn run_table_calculation(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() {
             return self.set_notice(hwnd, "현재 표 계산을 실행할 수 없습니다.");

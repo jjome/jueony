@@ -561,6 +561,7 @@ mod stored_sum_probe {
                 let approved = crate::StoredSumRefresh {
                     field_id: before.1, expression: sum.to_owned(), command: before.3.clone(),
                     stored: before.4.clone(), calculated: calculated.into(),
+                    replacement_format: None,
                 };
                 assert_eq!(document.apply_stored_sum_refresh(cell(0, 1), &approved),
                     Err(EditDocumentError::UnsupportedContent));
@@ -639,7 +640,7 @@ mod stored_sum_probe {
 }
 
 impl EngineDocument {
-    fn sum_refresh_plan(&self, source: CellParagraph) -> Option<(usize, crate::StoredSumRefresh)> {
+    fn stored_formula_plan(&self, source: CellParagraph, edit: Option<(&str, &str)>) -> Option<(usize, crate::StoredSumRefresh)> {
         if self.opened_format != Some(crate::DocumentFormat::Hwpx) || self.core.page_count() != 1 {
             return None;
         }
@@ -651,6 +652,12 @@ impl EngineDocument {
         {
             return None;
         }
+        let (expression, format) = edit.unwrap_or((expression, format));
+        if edit.is_some() && (!matches!(format, "%.0f" | "%.1f" | "%.2f" | "%.0f," | "%.1f," | "%.2f,")
+            || !(direct_sum_reference(expression) || direct_aggregate_reference(expression, "=AVERAGE(")))
+        {
+            return None;
+        }
         let anchor = source.table.anchor;
         let response = self.core.preview_table_formula_field(anchor.section, anchor.paragraph, source.table.control,
             index, field.field_id, &field.command, expression, format).ok()?;
@@ -659,6 +666,7 @@ impl EngineDocument {
         Some((index, crate::StoredSumRefresh {
             field_id: field.field_id, expression: expression.to_owned(), command: field.command.clone(),
             stored: stored.to_owned(), calculated: plan["value"].as_str()?.to_owned(),
+            replacement_format: edit.map(|(_, format)| format.to_owned()),
         }))
     }
 
@@ -667,21 +675,36 @@ impl EngineDocument {
     }
 
     pub(crate) fn preview_stored_direct_formula_refresh(&self, source: CellParagraph) -> Option<crate::StoredSumRefresh> {
-        let (_, plan) = self.sum_refresh_plan(source)?;
+        self.preview_stored_formula_plan(source, None)
+    }
+
+    pub(crate) fn preview_stored_direct_formula_edit(
+        &self, source: CellParagraph, expression: &str, format: &str,
+    ) -> Option<crate::StoredSumRefresh> {
+        self.preview_stored_formula_plan(source, Some((expression, format)))
+    }
+
+    fn preview_stored_formula_plan(&self, source: CellParagraph, edit: Option<(&str, &str)>) -> Option<crate::StoredSumRefresh> {
+        let (_, plan) = self.stored_formula_plan(source, edit)?;
         let bytes = self.encode(crate::DocumentFormat::Hwpx).ok()?;
         let reopened = Self::open(&bytes).ok()?;
-        (reopened.sum_refresh_plan(source)?.1 == plan).then_some(plan)
+        (reopened.stored_formula_plan(source, edit)?.1 == plan).then_some(plan)
     }
 
     pub(crate) fn apply_stored_sum_refresh(
         &mut self, source: CellParagraph, approved: &crate::StoredSumRefresh,
     ) -> Result<bool, EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
-        let (index, current) = self.sum_refresh_plan(source).ok_or(UnsupportedContent)?;
-        if &current != approved || self.preview_stored_direct_formula_refresh(source).as_ref() != Some(approved) {
+        let edit = approved.replacement_format.as_deref().map(|format| (approved.expression.as_str(), format));
+        let (index, current) = self.stored_formula_plan(source, edit).ok_or(UnsupportedContent)?;
+        if &current != approved || self.preview_stored_formula_plan(source, edit).as_ref() != Some(approved) {
             return Err(InvalidRange);
         }
-        if current.stored == current.calculated { return Ok(false); }
+        let (_, tail) = current.command.rsplit_once("??").ok_or(EditFailed)?;
+        let (original_format, _) = tail.split_once(";;").ok_or(EditFailed)?;
+        let format = current.replacement_format.as_deref().unwrap_or(original_format);
+        let expected_command = format!("{}??{format};;{}", current.expression, current.calculated);
+        if current.command == expected_command { return Ok(false); }
         let anchor = source.table.anchor;
         let document = self.core.document();
         let section = &document.sections[anchor.section];
@@ -706,7 +729,6 @@ impl EngineDocument {
             Ok(bounds)
         }
         let before_grid = grid(&self.core)?;
-        let (format, _) = current.command.rsplit_once("??").and_then(|(_, tail)| tail.split_once(";;")).ok_or(EditFailed)?;
         self.atomic_edit(|core| {
             core.update_table_formula_field(anchor.section, anchor.paragraph, source.table.control, index,
                 current.field_id, &current.command, &current.expression, format).map_err(|_| EditFailed)?;
@@ -714,7 +736,7 @@ impl EngineDocument {
             let paragraph = table.cells.get(index).and_then(|cell| cell.paragraphs.first()).ok_or(EditFailed)?;
             let [Control::Field(field)] = paragraph.controls.as_slice() else { return Err(EditFailed); };
             if field.field_id != current.field_id || paragraph.text != current.calculated
-                || field.command != format!("{}??{format};;{}", current.expression, current.calculated)
+                || field.command != expected_command
             {
                 return Err(EditFailed);
             }
@@ -729,7 +751,7 @@ impl EngineDocument {
             if grid(core)? != before_grid {
                 return Err(EditFailed);
             }
-            if current.expression.starts_with("=AVERAGE(") {
+            if edit.is_some() || current.expression.starts_with("=AVERAGE(") {
                 let output = core.export_hwpx_native_with_report().map_err(|_| EditFailed)?;
                 if !output.content_loss().is_empty() { return Err(EditFailed); }
                 let saved = Self::open(&output.into_bytes()).map_err(|_| EditFailed)?;

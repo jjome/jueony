@@ -1961,6 +1961,26 @@ impl Jueony {
         &self, version: DocumentVersion, source: CellParagraph, include_average: bool,
     ) -> Result<StoredSumApproval, DocumentError> {
         let plan = self.host.preview_stored_sum_refresh(version, source, include_average)?;
+        self.bind_stored_formula_plan(version, source, plan)
+    }
+
+    pub fn preview_stored_direct_formula_edit(
+        &self, version: DocumentVersion, source: CellParagraph, expression: &str,
+        precision: crate::model::TablePrecision, group_thousands: bool,
+    ) -> Result<StoredSumApproval, DocumentError> {
+        use crate::model::TablePrecision::*;
+        let format = match (precision, group_thousands) {
+            (Integer, false) => "%.0f", (Integer, true) => "%.0f,",
+            (OneDecimal, false) => "%.1f", (OneDecimal, true) => "%.1f,",
+            (TwoDecimals, false) => "%.2f", (TwoDecimals, true) => "%.2f,",
+        };
+        let plan = self.host.preview_stored_formula_edit(version, source, expression, format)?;
+        self.bind_stored_formula_plan(version, source, plan)
+    }
+
+    fn bind_stored_formula_plan(
+        &self, version: DocumentVersion, source: CellParagraph, plan: crate::adapters::StoredSumPlan,
+    ) -> Result<StoredSumApproval, DocumentError> {
         Ok(StoredSumApproval {
             editor: self.review_identity(), version, source,
             plan,

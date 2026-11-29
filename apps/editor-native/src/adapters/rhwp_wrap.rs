@@ -168,6 +168,13 @@ impl RhwpWrap {
                 _ => DocumentError::EngineFailure,
             })
     }
+
+    pub(crate) fn preview_stored_formula_edit(
+        document: &Document, source: CellParagraph, expression: &str, format: &str,
+    ) -> Result<StoredSumPlan, DocumentError> {
+        document.preview_stored_direct_formula_edit(engine_cell(source), expression, format)
+            .map(StoredSumPlan).ok_or(DocumentError::Unsupported)
+    }
 }
 
 /// A bounded, same-format editable table fragment.

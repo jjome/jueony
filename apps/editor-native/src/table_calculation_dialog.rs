@@ -66,6 +66,14 @@ pub(super) fn approve_formula_fill(
         true, evaluate, None, None, None)
 }
 
+pub(super) fn approve_stored_formula_edit(
+    owner: HWND, initial: &str,
+    evaluate: &dyn Fn(&str, CalculationFormat) -> std::result::Result<String, &'static str>,
+) -> Result<Option<CalculationApproval>> {
+    approve_formula(owner, "왼쪽 저장 수식과 표시 형식 편집", "직접 참조 수식   예: =AVERAGE(A1:A2)",
+        "저장값 → 결과", true, evaluate, None, Some(initial), None)
+}
+
 fn approve_formula(
     owner: HWND, title: &str, label: &str, result_label: &'static str,
     format_options: bool,

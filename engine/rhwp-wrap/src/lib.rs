@@ -2299,6 +2299,12 @@ impl Document {
         self.inner.preview_stored_direct_formula_refresh(source)
     }
 
+    pub fn preview_stored_direct_formula_edit(
+        &self, source: CellParagraph, expression: &str, format: &str,
+    ) -> Option<StoredSumRefresh> {
+        self.inner.preview_stored_direct_formula_edit(source, expression, format)
+    }
+
     pub fn apply_stored_sum_refresh(&mut self, source: CellParagraph, approved: &StoredSumRefresh)
         -> Result<bool, EditDocumentError>
     {
@@ -3649,6 +3655,7 @@ pub struct StoredSumRefresh {
     pub stored: String,
     pub calculated: String,
     command: String,
+    replacement_format: Option<String>,
 }
 
 /// Verified same-width calculation result for a new HWP copy.

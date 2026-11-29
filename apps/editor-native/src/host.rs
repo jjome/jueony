@@ -88,6 +88,12 @@ impl Host {
         self.editing.apply_stored_sum_refresh(doc, source, approved)
     }
 
+    pub(crate) fn preview_stored_formula_edit(
+        &self, version: DocumentVersion, source: CellParagraph, expression: &str, format: &str,
+    ) -> Result<StoredSumPlan, DocumentError> {
+        RhwpWrap::preview_stored_formula_edit(self.current_document(version)?.engine_document(), source, expression, format)
+    }
+
     pub(crate) fn stored_formula_parts(&self, version: DocumentVersion, source: CellParagraph) -> Option<(&str, &str, &str)> {
         RhwpWrap::stored_formula_parts(self.current_document(version).ok()?.engine_document(), source)
     }

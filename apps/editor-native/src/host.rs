@@ -2285,14 +2285,14 @@ impl Host {
         self.editing.create_nested_vertical_caption(doc, page, address, direction, text)
     }
 
-    pub(crate) fn inspect_nested_top_caption_removal(
-        &self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress,
+    pub(crate) fn inspect_nested_vertical_caption_removal(
+        &self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress, direction: crate::NestedVerticalCaption,
     ) -> Result<String, DocumentError> {
-        self.editing.inspect_nested_top_caption_removal(self.current_document(version)?, page, address)
+        self.editing.inspect_nested_vertical_caption_removal(self.current_document(version)?, page, address, direction)
     }
 
-    pub(crate) fn remove_nested_top_caption(
-        &mut self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress, source: &str,
+    pub(crate) fn remove_nested_vertical_caption(
+        &mut self, version: DocumentVersion, page: u32, address: &crate::NestedCellAddress, direction: crate::NestedVerticalCaption, source: &str,
     ) -> Result<DocumentVersion, DocumentError> {
         self.current_document(version)?;
         let file = self.files.get(&version.document).ok_or(DocumentError::StaleVersion)?;
@@ -2301,7 +2301,7 @@ impl Host {
             return Err(DocumentError::ProtectedDocument);
         }
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
-        self.editing.remove_nested_top_caption(doc, page, address, source)
+        self.editing.remove_nested_vertical_caption(doc, page, address, direction, source)
     }
 
     pub(crate) fn find_nested_cell_text(

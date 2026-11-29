@@ -586,14 +586,14 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
-    fn inspect_nested_top_caption_removal(
-        &self, _document: &Self::Document, _page: u32, _address: &crate::NestedCellAddress,
+    fn inspect_nested_vertical_caption_removal(
+        &self, _document: &Self::Document, _page: u32, _address: &crate::NestedCellAddress, _direction: crate::NestedVerticalCaption,
     ) -> Result<String, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 
-    fn remove_nested_top_caption(
-        &self, _document: &mut Self::Document, _page: u32, _address: &crate::NestedCellAddress,
+    fn remove_nested_vertical_caption(
+        &self, _document: &mut Self::Document, _page: u32, _address: &crate::NestedCellAddress, _direction: crate::NestedVerticalCaption,
         _source: &str,
     ) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)

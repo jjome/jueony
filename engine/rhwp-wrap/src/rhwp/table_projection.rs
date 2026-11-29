@@ -14,6 +14,7 @@ pub struct NestedVerticalCaptionCreation {
 
 /// Approval for deleting one existing top caption from the inspected document.
 pub struct NestedTopCaptionRemoval {
+    direction: crate::NestedVerticalCaption,
     identity: Arc<()>,
     address: crate::NestedCellAddress,
     format: crate::DocumentFormat,
@@ -22,6 +23,10 @@ pub struct NestedTopCaptionRemoval {
 }
 
 impl NestedTopCaptionRemoval {
+    pub(crate) fn is_top(&self) -> bool {
+        self.direction == crate::NestedVerticalCaption::Top
+    }
+
     pub fn text(&self) -> &str {
         &self.text
     }
@@ -392,8 +397,8 @@ impl EngineDocument {
         if !restored { return Err(RecoveryFailed); }
         result
     }
-    pub(crate) fn prepare_nested_top_caption_removal(
-        &self, page: u32, address: &crate::NestedCellAddress,
+    pub(crate) fn prepare_nested_vertical_caption_removal(
+        &self, page: u32, address: &crate::NestedCellAddress, direction: crate::NestedVerticalCaption,
     ) -> Result<NestedTopCaptionRemoval, crate::EditDocumentError> {
         use crate::EditDocumentError::UnsupportedContent;
         let format = self.opened_format.ok_or(UnsupportedContent)?;
@@ -402,17 +407,17 @@ impl EngineDocument {
         }
         let (_, path) = super::nested_cell::resolve_leaf_model(&self.core, address)?;
         let anchor = address.anchor;
-        let evidence = self.core.inspect_nested_table_top_caption_removal(anchor.section, anchor.paragraph, &path)
+        let evidence = self.core.inspect_nested_vertical_caption_removal_native(anchor.section, anchor.paragraph, &path, direction == crate::NestedVerticalCaption::Top)
             .map_err(|_| UnsupportedContent)?;
         let (Some(text), Some(token)) = (evidence["text"].as_str(), evidence["token"].as_str())
             else { return Err(UnsupportedContent); };
         Ok(NestedTopCaptionRemoval {
             identity: Arc::clone(&self.page_hide_identity), address: address.clone(), format,
-            text: text.to_owned(), token: token.to_owned(),
+            text: text.to_owned(), token: token.to_owned(), direction,
         })
     }
 
-    pub(crate) fn remove_nested_top_caption(
+    pub(crate) fn remove_nested_vertical_caption(
         &mut self, page: u32, address: &crate::NestedCellAddress, approval: NestedTopCaptionRemoval,
     ) -> Result<(), crate::EditDocumentError> {
         use crate::EditDocumentError::{EditFailed, InvalidRange, RecoveryFailed, UnsupportedContent};
@@ -422,7 +427,7 @@ impl EngineDocument {
         if !Arc::ptr_eq(&self.page_hide_identity, &approval.identity) || address != &approval.address {
             return Err(InvalidRange);
         }
-        let current = self.prepare_nested_top_caption_removal(page, address)?;
+        let current = self.prepare_nested_vertical_caption_removal(page, address, approval.direction)?;
         if current.token != approval.token || current.text != approval.text || current.format != approval.format {
             return Err(InvalidRange);
         }
@@ -448,7 +453,7 @@ impl EngineDocument {
         {
             return Err(UnsupportedContent);
         }
-        let canonical_hwpx_caption = !hwp && table.caption.as_ref().is_some_and(|caption| {
+        let canonical_hwpx_caption = !hwp && approval.direction == crate::NestedVerticalCaption::Top && table.caption.as_ref().is_some_and(|caption| {
             matches!(caption.paragraphs.as_slice(), [paragraph]
                 if paragraph.controls.is_empty()
                     && paragraph.raw_header_extra.as_slice() == [0, 0, 0, 0, 0, 0, 1, 0, 0, 0])
@@ -474,7 +479,7 @@ impl EngineDocument {
         let request = serde_json::json!({"token": approval.token}).to_string();
         let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
         let result = (|| {
-            self.core.remove_plain_nested_table_top_caption(anchor.section, anchor.paragraph, &path, &request)
+            self.core.remove_nested_vertical_caption_native(anchor.section, anchor.paragraph, &path, &request, approval.direction == crate::NestedVerticalCaption::Top)
                 .map_err(|_| EditFailed)?;
             let verify = |doc: &Self, digest| {
                 let model = doc.core.document();

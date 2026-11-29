@@ -2209,21 +2209,21 @@ impl DocumentEngine for RhwpWrap {
         document.create_nested_vertical_caption(page, &address, approval, text).map_err(edit_error)
     }
 
-    fn inspect_nested_top_caption_removal(
-        &self, document: &Document, page: u32, address: &crate::NestedCellAddress,
+    fn inspect_nested_vertical_caption_removal(
+        &self, document: &Document, page: u32, address: &crate::NestedCellAddress, direction: crate::NestedVerticalCaption,
     ) -> Result<String, DocumentError> {
-        document.prepare_nested_top_caption_removal(page, &engine_nested_cell(address))
+        document.prepare_nested_vertical_caption_removal(page, &engine_nested_cell(address), engine_vertical_caption(direction))
             .map(|target| target.text().to_owned()).map_err(edit_error)
     }
 
-    fn remove_nested_top_caption(
-        &self, document: &mut Document, page: u32, address: &crate::NestedCellAddress,
+    fn remove_nested_vertical_caption(
+        &self, document: &mut Document, page: u32, address: &crate::NestedCellAddress, direction: crate::NestedVerticalCaption,
         source: &str,
     ) -> Result<(), DocumentError> {
         let address = engine_nested_cell(address);
-        let target = document.prepare_nested_top_caption_removal(page, &address).map_err(edit_error)?;
+        let target = document.prepare_nested_vertical_caption_removal(page, &address, engine_vertical_caption(direction)).map_err(edit_error)?;
         if target.text() != source { return Err(DocumentError::StaleVersion); }
-        document.remove_nested_top_caption(page, &address, target).map_err(edit_error)
+        document.remove_nested_vertical_caption(page, &address, target).map_err(edit_error)
     }
 
     fn delete_cell_word(

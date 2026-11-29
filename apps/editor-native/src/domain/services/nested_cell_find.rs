@@ -139,17 +139,17 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(version)
     }
 
-    pub(crate) fn inspect_nested_top_caption_removal(
-        &self, doc: &EngineDocument<E>, page: u32, address: &NestedCellAddress,
+    pub(crate) fn inspect_nested_vertical_caption_removal(
+        &self, doc: &EngineDocument<E>, page: u32, address: &NestedCellAddress, direction: crate::NestedVerticalCaption,
     ) -> Result<String, DocumentError> {
-        self.engine.inspect_nested_top_caption_removal(&doc.document, page, address)
+        self.engine.inspect_nested_vertical_caption_removal(&doc.document, page, address, direction)
     }
 
-    pub(crate) fn remove_nested_top_caption(
-        &self, doc: &mut EngineDocument<E>, page: u32, address: &NestedCellAddress, source: &str,
+    pub(crate) fn remove_nested_vertical_caption(
+        &self, doc: &mut EngineDocument<E>, page: u32, address: &NestedCellAddress, direction: crate::NestedVerticalCaption, source: &str,
     ) -> Result<DocumentVersion, DocumentError> {
         let (version, ()) = self.record_optional_change(doc, |engine, doc| {
-            engine.remove_nested_top_caption(doc, page, address, source)?;
+            engine.remove_nested_vertical_caption(doc, page, address, direction, source)?;
             Ok(((), true))
         })?;
         Ok(version)

@@ -3183,7 +3183,7 @@ impl Document {
     pub fn prepare_nested_top_caption_removal(
         &self, page: u32, address: &NestedCellAddress,
     ) -> Result<NestedTopCaptionRemoval, EditDocumentError> {
-        self.inner.prepare_nested_top_caption_removal(page, address)
+        self.prepare_nested_vertical_caption_removal(page, address, NestedVerticalCaption::Top)
     }
 
     pub fn prepare_nested_vertical_caption_creation(
@@ -3198,10 +3198,23 @@ impl Document {
         self.inner.create_nested_vertical_caption(page, address, approval, text)
     }
 
+    pub fn prepare_nested_vertical_caption_removal(
+        &self, page: u32, address: &NestedCellAddress, direction: NestedVerticalCaption,
+    ) -> Result<NestedTopCaptionRemoval, EditDocumentError> {
+        self.inner.prepare_nested_vertical_caption_removal(page, address, direction)
+    }
+
+    pub fn remove_nested_vertical_caption(
+        &mut self, page: u32, address: &NestedCellAddress, approval: NestedTopCaptionRemoval,
+    ) -> Result<(), EditDocumentError> {
+        self.inner.remove_nested_vertical_caption(page, address, approval)
+    }
+
     pub fn remove_nested_top_caption(
         &mut self, page: u32, address: &NestedCellAddress, approval: NestedTopCaptionRemoval,
     ) -> Result<(), EditDocumentError> {
-        self.inner.remove_nested_top_caption(page, address, approval)
+        if !approval.is_top() { return Err(EditDocumentError::InvalidRange); }
+        self.remove_nested_vertical_caption(page, address, approval)
     }
 
     pub fn read_nested_top_caption_for_end_edit(&self, page: u32, address: &NestedCellAddress) -> Result<&str, EditDocumentError> {

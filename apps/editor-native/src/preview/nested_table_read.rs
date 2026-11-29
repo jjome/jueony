@@ -382,18 +382,18 @@ impl Preview {
         Ok(())
     }
 
-    pub(crate) fn inspect_nested_top_caption_removal(
-        &self, target: &NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId,
+    pub(crate) fn inspect_nested_vertical_caption_removal(
+        &self, target: &NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId, direction: crate::NestedVerticalCaption,
     ) -> Result<String, DocumentError> {
         self.read_nested_table_target(target, workspace, thread)?;
-        self.editor.inspect_nested_top_caption_removal(target.version, target.page, &target.address)
+        self.editor.inspect_nested_vertical_caption_removal(target.version, target.page, &target.address, direction)
     }
 
-    pub(crate) fn apply_nested_top_caption_removal(
-        &mut self, target: NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId, source: &str,
+    pub(crate) fn apply_nested_vertical_caption_removal(
+        &mut self, target: NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId, direction: crate::NestedVerticalCaption, source: &str,
     ) -> Result<(), DocumentError> {
         self.read_nested_table_target(&target, workspace, thread)?;
-        let version = self.editor.remove_nested_top_caption(target.version, target.page, &target.address, source)?;
+        let version = self.editor.remove_nested_vertical_caption(target.version, target.page, &target.address, direction, source)?;
         let caret = TextPosition { paragraph: target.address.anchor, byte: 0 };
         self.apply_edit(Ok(EditReceipt { version, caret }));
         Ok(())

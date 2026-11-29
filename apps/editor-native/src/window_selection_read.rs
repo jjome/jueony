@@ -305,10 +305,11 @@ impl WindowState {
         });
     }
 
-    pub(super) fn confirm_nested_top_caption_removal(&self, hwnd: HWND) {
+    pub(super) fn confirm_nested_vertical_caption_removal(&self, hwnd: HWND, direction: NestedVerticalCaption) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
             return;
         }
+        let label = nested_caption_label(NestedCaptionDirection::Vertical(direction));
         let directory = nested_workspace_directory();
         let live_scope = || {
             let session = WorkspaceSession::existing(directory.clone()).ok()??;
@@ -330,16 +331,20 @@ impl WindowState {
             let preview = self.preview.borrow();
             let file = writable_source(&preview)?;
             let target = preview.capture_nested_table_read(workspace, thread).ok()?;
-            let source = preview.inspect_nested_top_caption_removal(&target, workspace, thread).ok()?;
+            let source = preview.inspect_nested_vertical_caption_removal(&target, workspace, thread, direction).ok()?;
             Some((file, target, source))
         })();
         let Some((file, target, source)) = prepared else {
-            return self.set_notice(hwnd, "저장된 문서에서 삭제할 수 있는 위쪽 캡션이 있는 중첩 표의 셀을 선택하세요.");
+            return self.set_notice(hwnd, &format!("저장된 문서에서 삭제할 수 있는 {label} 캡션이 있는 중첩 표의 셀을 선택하세요."));
         };
-        let summary = format!("{}\n{}\n\n삭제할 위쪽 캡션: {source}\n\n표는 유지합니다.",
+        let summary = format!("{}\n{}\n\n삭제할 {label} 캡션: {source}\n\n표는 유지합니다.",
             file.0.display(), target.description());
         self.file_prompt.set(true);
-        let approved = show(hwnd, w!("중첩 표 위쪽 캡션 삭제 확인"), &summary);
+        let title = match direction {
+            NestedVerticalCaption::Top => w!("중첩 표 위쪽 캡션 삭제 확인"),
+            NestedVerticalCaption::Bottom => w!("중첩 표 아래쪽 캡션 삭제 확인"),
+        };
+        let approved = show(hwnd, title, &summary);
         self.file_prompt.set(false);
         if !approved { return; }
 
@@ -355,8 +360,8 @@ impl WindowState {
             {
                 return preview.show_notice("업무·탭·원본 또는 문서 권한이 바뀌어 삭제하지 않았습니다.");
             }
-            match preview.apply_nested_top_caption_removal(target, workspace, thread, &source) {
-                Ok(()) => preview.show_notice("중첩 표 위쪽 캡션을 삭제했습니다."),
+            match preview.apply_nested_vertical_caption_removal(target, workspace, thread, direction, &source) {
+                Ok(()) => preview.show_notice(format!("중첩 표 {label} 캡션을 삭제했습니다.")),
                 Err(_) => preview.show_notice("선택이 바뀌었거나 삭제 후 문서 보존을 확인할 수 없습니다."),
             }
         });

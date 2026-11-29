@@ -1299,8 +1299,10 @@ impl EngineDocument {
         let ids = (first..first + styles.len()).map(u8::try_from)
             .collect::<Result<Vec<_>, _>>().map_err(|_| unsupported)?;
 
+        let single = match styles { [(requested, 0)] => Some(*requested), _ => None };
         let mut checked = std::collections::HashSet::new();
         let mut bindings = vec![None; styles.len()];
+        let mut paragraph_resources = std::collections::HashSet::new();
         let outline = std::cell::OnceCell::new();
         for style in &info.styles {
             let ids = (style.para_shape_id, style.char_shape_id);
@@ -1308,6 +1310,9 @@ impl EngineDocument {
                 continue;
             }
             let Ok((para, chars)) = portable_paragraph_shapes(&self.core, format, &outline, ids.0, ids.1) else { continue; };
+            if single.is_some_and(|requested| requested.paragraph == para) {
+                paragraph_resources.insert(ids.0);
+            }
             for (slot, (requested, _)) in styles.iter().enumerate() {
                 if requested.paragraph == para && requested.character == chars
                     && bindings[slot].replace(ids).is_some()
@@ -1318,13 +1323,28 @@ impl EngineDocument {
                 }
             }
         }
-        let bindings = bindings.into_iter().collect::<Option<Vec<_>>>().ok_or(unsupported)?;
+        let (bindings, new_shape) = match bindings.into_iter().collect::<Option<Vec<_>>>() {
+            Some(bindings) => (bindings, None),
+            None => {
+                let requested = single.ok_or(unsupported)?;
+                let mut paragraphs = paragraph_resources.into_iter();
+                let paragraph = paragraphs.next().ok_or(unsupported)?;
+                if paragraphs.next().is_some() {
+                    return Err(unsupported);
+                }
+                let (character, new_shape) = portable_character_binding(info, &requested.character)?;
+                (vec![(paragraph, character)], new_shape)
+            }
+        };
 
         let mut local_names = info.styles.iter().map(|style| normalized_style_name(&style.local_name))
             .collect::<Result<std::collections::HashSet<_>, _>>()?;
         let mut english_names = info.styles.iter().map(|style| normalized_style_name(&style.english_name))
             .collect::<Result<std::collections::HashSet<_>, _>>()?;
         let mut planned = document.clone();
+        if let Some(shape) = new_shape {
+            planned.doc_info.char_shapes.push(shape);
+        }
         for ((requested, next), (para_shape_id, char_shape_id)) in styles.iter().zip(bindings) {
             planned.doc_info.styles.push(Style {
                 raw_data: None,

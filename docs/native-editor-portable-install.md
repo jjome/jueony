@@ -36,6 +36,21 @@ $installed = & ./scripts/Install-NativeEditorPortable.ps1 `
 
 성공하면 설치 폴더, 버전, 확인 지문 및 편집기 경로를 반환한다. 패키지에 CLI가 있으면 그 경로도 반환한다. 설치 스크립트의 쓰기 범위는 지정한 설치 폴더의 새 버전과 해당 설치의 스테이징 폴더다. 실제 편집기 실행은 기존 Windows 사용자 프로필 규칙을 따른다. [프로필 위치](../apps/editor-native/.dosa/profile_directory.md)
 
+## 기관 자산 선언으로 키트 게시 제한
+
+준비 환경에서 기관 배포용 키트를 만들 때 `-InstitutionDeclaration`과 `-ExpectedInstitutionDeclarationSha256`를 함께 지정할 수 있다. [기관 자산 선언 형식](evidence/native-rust/nr-25-n045-institution-kit.md)
+
+```powershell
+$kit = & ./scripts/New-NativeEditorOfflineKit.ps1 `
+  -PackageDirectory $packageDirectory `
+  -ExpectedManifestSha256 $trustedManifestSha256 `
+  -OutputDirectory $kitDirectory `
+  -InstitutionDeclaration $absoluteDeclarationPath `
+  -ExpectedInstitutionDeclarationSha256 $trustedDeclarationSha256
+```
+
+생성기는 복사된 앱 패키지, 동봉한 Poppler, 설치 스크립트와 선언의 자산 목록을 스테이징에서 검사한다. 불일치하면 최종 키트 폴더를 게시하지 않는다. 성공 시 `InstitutionDeclarationSha256`을 반환한다. 선언은 배포 관리자가 별도로 승인하고 전달하는 파일로 유지한다. Poppler를 동봉할 때는 기존 두 Poppler 인수도 지정한다.
+
 ## 설치 전 읽기 전용 점검
 
 기관망으로 키트를 옮긴 뒤 설치하지 않고 로컬 패키지의 지문과 설치 예정 위치를 확인하려면 `-CheckOnly`를 지정한다. 실제 설치와 같은 패키지 검증, 로컬 경로 검사, 같은 버전 폴더의 충돌 검사를 수행한다.

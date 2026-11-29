@@ -5,11 +5,16 @@ param(
     [Parameter(Mandatory)][ValidatePattern('\A[0-9a-fA-F]{64}\z')][string]$ExpectedManifestSha256,
     [Parameter(Mandatory)][string]$OutputDirectory,
     [string]$PopplerDirectory,
-    [ValidatePattern('\A[0-9a-fA-F]{64}\z')][string]$ExpectedPopplerManifestSha256
+    [ValidatePattern('\A[0-9a-fA-F]{64}\z')][string]$ExpectedPopplerManifestSha256,
+    [string]$InstitutionDeclaration,
+    [ValidatePattern('\A[0-9a-fA-F]{64}\z')][string]$ExpectedInstitutionDeclarationSha256
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+if ([bool]$InstitutionDeclaration -ne [bool]$ExpectedInstitutionDeclarationSha256) {
+    throw 'Specify both the institution declaration and its trusted SHA-256.'
+}
 $verifier = Join-Path $PSScriptRoot 'Package-NativeEditor.ps1'
 $package = & $verifier -VerifyDirectory $PackageDirectory -ExpectedManifestSha256 $ExpectedManifestSha256
 if ([bool]$PopplerDirectory -ne [bool]$ExpectedPopplerManifestSha256) {
@@ -36,6 +41,7 @@ if (Test-Path -LiteralPath $output) { throw 'The kit destination already exists.
 
 $stage = Join-Path $parent ('.jueony-kit-' + [Guid]::NewGuid().ToString('N'))
 $stageEntry = New-Item -Path $stage -ItemType Directory
+$institutionAudit = $null
 try {
     $payload = [IO.Directory]::CreateDirectory((Join-Path $stage 'package')).FullName
     foreach ($member in Get-ChildItem -LiteralPath $package.Directory -File -Force) {
@@ -60,6 +66,11 @@ try {
         $null = & (Join-Path $stage $diagnostic) -Directory $dependency -ExpectedManifestSha256 $ExpectedPopplerManifestSha256
     }
     $null = & (Join-Path $stage 'Package-NativeEditor.ps1') -VerifyDirectory $payload -ExpectedManifestSha256 $ExpectedManifestSha256
+    if ($InstitutionDeclaration) {
+        $audit = Join-Path $PSScriptRoot 'Test-NativeEditorInstitutionKit.ps1'
+        $institutionAudit = & $audit -KitDirectory $stage -Declaration $InstitutionDeclaration `
+            -ExpectedDeclarationSha256 $ExpectedInstitutionDeclarationSha256
+    }
     [IO.Directory]::Move($stage, $output)
 } finally {
     $remaining = Get-Item -LiteralPath $stageEntry.FullName -Force -ErrorAction SilentlyContinue
@@ -84,6 +95,7 @@ try {
     Directory = $output
     PackageDirectory = Join-Path $output 'package'
     Installer = Join-Path $output 'Install-NativeEditorPortable.ps1'
+    InstitutionDeclarationSha256 = if ($institutionAudit) { $institutionAudit.DeclarationSha256 } else { $null }
     ManifestSha256 = $package.ManifestSha256
     PopplerManifestSha256 = if ($poppler) { $poppler.ManifestSha256 } else { $null }
     PopplerDirectory = if ($poppler) { Join-Path $output 'poppler' } else { $null }

@@ -6669,6 +6669,19 @@ impl WindowState {
             return self.set_notice(hwnd, "보호된 문서에는 셀 채우기를 적용할 수 없습니다.");
         }
         let tab = self.active_document_tab();
+        let workspace = if matches!(kind, TableFillKind::Dates(_)) {
+            match self.formatting_workspace() {
+                Ok(stamp) => Some(stamp),
+                Err(_) => return self.set_notice(hwnd, "현재 업무 상태를 확인할 수 없습니다."),
+            }
+        } else {
+            None
+        };
+        let review_scope_is_current = || {
+            self.active_document_tab() == tab && workspace.as_ref().is_none_or(|stamp| {
+                self.formatting_workspace().is_ok_and(|current| &current == stamp)
+            })
+        };
         let writable_source = |preview: &Preview| {
             match preview.view_source() {
                 Ok(source) if std::fs::metadata(&source.0).is_ok_and(|metadata| !metadata.permissions().readonly()) => Ok(Some(source)),
@@ -6710,14 +6723,14 @@ impl WindowState {
             let Some(amount) = number.trim().parse::<i32>().ok().filter(|amount| *amount != 0) else {
                 return self.set_notice(hwnd, "0이 아닌 정수와 일·개월·년 중 하나를 입력하세요.");
             };
-            if self.tsf_is_composing() || self.active_document_tab() != tab
+            if self.tsf_is_composing() || !review_scope_is_current()
                 || !self.active_document_allows_cell_edit()
                 || writable_source(&self.preview.borrow()).as_ref() != Ok(&source)
                 || !capture(&self.preview.borrow()).is_some_and(|(current_owner, current_selection)| {
                     std::sync::Arc::ptr_eq(&owner, &current_owner) && current_selection == selection
                 })
             {
-                return self.set_notice(hwnd, "현재 표나 원본 보호 상태가 바뀌었습니다.");
+                return self.set_notice(hwnd, "현재 업무, 표 또는 원본 보호 상태가 바뀌었습니다.");
             }
             TableFillKind::Dates(unit(amount))
         };
@@ -6745,10 +6758,13 @@ impl WindowState {
             return self.set_notice(hwnd, "셀 채우기를 취소했습니다.");
         }
         if answer == IDYES && !self.tsf_is_composing() && !self.file_prompt.get() {
-            if self.active_document_tab() != tab || !self.active_document_allows_cell_edit() {
-                return self.set_notice(hwnd, "현재 표나 원본 보호 상태가 바뀌었습니다.");
+            if !review_scope_is_current() || !self.active_document_allows_cell_edit() {
+                return self.set_notice(hwnd, "현재 업무, 표 또는 원본 보호 상태가 바뀌었습니다.");
             }
             self.run_edit_key(hwnd, |preview| {
+                if !review_scope_is_current() {
+                    return preview.show_notice("현재 업무나 문서 탭이 바뀌었습니다. 다시 미리 보세요.");
+                }
                 if writable_source(preview) != Ok(source) {
                     return preview.show_notice("원본 파일이 바뀌었습니다. 다시 미리 보세요.");
                 }

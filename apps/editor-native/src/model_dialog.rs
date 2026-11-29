@@ -838,6 +838,13 @@ pub(crate) fn confirm_local_form_suggestions(
         "선택한 빈 서술형 항목 이름과 작성 메모만 보냅니다. 양식 원문과 수동 입력값은 전송하지 않습니다.")
 }
 
+pub(crate) fn confirm_local_body_read(
+    owner: HWND, selection: &ModelSelection, prompt: &str,
+) -> Result<Option<NetworkConsent>, ModelDialogError> {
+    confirm_local_observation(owner, selection, prompt, "선택 본문 로컬 전송 확인", "전송할 선택 본문",
+        "승인한 선택 본문만 보냅니다. 요약은 문서를 바꾸지 않습니다.")
+}
+
 fn confirm_local_observation(
     owner: HWND, selection: &ModelSelection, prompt: &str, title: &str,
     prompt_label: &'static str, scope: &str,

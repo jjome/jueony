@@ -50,11 +50,17 @@ impl WindowState {
     pub(super) fn approve_layout_body_read(
         &self, hwnd: HWND,
     ) -> Option<jueony_editor_native::selection_read::ApprovedSelectionRead> {
+        self.approve_local_body_read(hwnd, w!("배치 점검의 선택 본문 읽기 승인"))
+    }
+
+    pub(super) fn approve_local_body_read(
+        &self, hwnd: HWND, title: PCWSTR,
+    ) -> Option<jueony_editor_native::selection_read::ApprovedSelectionRead> {
         let (review, description) = self.preview.borrow().review_local_selection_read()?;
         if description.contains('\0') {
             return None;
         }
-        review.respond(show(hwnd, w!("배치 점검의 선택 본문 읽기 승인"), &description))
+        review.respond(show(hwnd, title, &description))
     }
 
     pub(super) fn confirm_local_selection_read(&self, hwnd: HWND) {

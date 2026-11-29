@@ -393,6 +393,7 @@ enum ModelCommand {
     LocalLayoutAudit,
     LocalCombinedLayoutAudit,
     LocalCellRead,
+    LocalBodyRead,
     CombinedLayoutAudit,
     WithReference,
     CitationRewrite,
@@ -545,12 +546,17 @@ struct ReadSuggestionScope {
     workspace: Option<(PathBuf, Option<crate::model_job::BodyDraftGeneration>)>,
 }
 
-pub(crate) struct LocalCellReadScope {
+pub(crate) struct LocalSelectionSummaryScope {
     tab: crate::document_tabs::DocumentTabId,
     tab_epoch: u64,
-    selection: crate::preview::LocalCellReadTarget,
+    selection: LocalSummarySelection,
     environment: crate::preview::agent_layout_audit::LayoutAuditEnvironment,
     policy: crate::preview::agent_layout_audit::LayoutAuditPolicy,
+}
+
+enum LocalSummarySelection {
+    Cell(crate::preview::LocalCellReadTarget),
+    Body(DocumentVersion, jueony_editor_native::TextRange),
 }
 
 pub(crate) type LocalConnectionScope = (
@@ -1569,6 +1575,7 @@ impl WindowState {
             MenuCommand::ModelLocalLayoutAudit => self.run_model_command(hwnd, ModelCommand::LocalLayoutAudit, None),
             MenuCommand::ModelLocalCombinedLayoutAudit => self.run_model_command(hwnd, ModelCommand::LocalCombinedLayoutAudit, None),
             MenuCommand::ModelLocalCellRead => self.run_model_command(hwnd, ModelCommand::LocalCellRead, None),
+            MenuCommand::ModelLocalBodyRead => self.run_model_command(hwnd, ModelCommand::LocalBodyRead, None),
             MenuCommand::ModelCombinedLayoutAudit => self.run_model_command(hwnd, ModelCommand::CombinedLayoutAudit, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelSubdivideThirds => self.run_model_command(hwnd, ModelCommand::Subdivision { rows: 1, columns: 3 }, None),
             MenuCommand::ModelSubdivideBoundedGrid => self.run_model_command(hwnd, ModelCommand::BoundedSubdivision, None),
@@ -1719,7 +1726,8 @@ impl WindowState {
                     ModelCommand::EditLocalReadParagraph => self.start_read_paragraph_edit(hwnd, true),
                     ModelCommand::LocalLayoutAudit => self.start_local_layout_audit(hwnd, false),
                     ModelCommand::LocalCombinedLayoutAudit => self.start_local_layout_audit(hwnd, true),
-                    ModelCommand::LocalCellRead => self.start_local_cell_read(hwnd),
+                    ModelCommand::LocalCellRead => self.start_local_selection_summary(hwnd, false),
+                    ModelCommand::LocalBodyRead => self.start_local_selection_summary(hwnd, true),
                     _ => self.start_model_request(hwnd, command, provider),
                 }
             }
@@ -2603,7 +2611,7 @@ impl WindowState {
         let citation_tab = self.active_document_tab();
         let mut edit = match command {
             ModelCommand::Prompt | ModelCommand::LocalPrompt | ModelCommand::LocalConnectionCheck | ModelCommand::ReadSeed | ModelCommand::ReadSeedParagraph | ModelCommand::ReviewReadParagraph | ModelCommand::EditReadParagraph | ModelCommand::EditLocalReadParagraph | ModelCommand::BodyDraft | ModelCommand::WithReference | ModelCommand::Bookmark | ModelCommand::LayoutAudit | ModelCommand::CombinedLayoutAudit
-                | ModelCommand::LocalLayoutAudit | ModelCommand::LocalCombinedLayoutAudit | ModelCommand::LocalCellRead | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete | ModelCommand::SimpleCellTextWithExcel
+                | ModelCommand::LocalLayoutAudit | ModelCommand::LocalCombinedLayoutAudit | ModelCommand::LocalCellRead | ModelCommand::LocalBodyRead | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete | ModelCommand::SimpleCellTextWithExcel
                 | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::FormulaFill | ModelCommand::StoredSum | ModelCommand::MonthFill | ModelCommand::DateIntervalFill | ModelCommand::SectionTabs | ModelCommand::SectionPaper | ModelCommand::SectionMerge | ModelCommand::RemoveEmptySection | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::SectionColumns | ModelCommand::PositionedNestedCaption(_) | ModelCommand::TableRowSplit | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BodyWeight | ModelCommand::BodyParagraphFormat | ModelCommand::BasicListCreate { .. } | ModelCommand::ChangeStoredList | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterCreation(_) | ModelCommand::HeaderFooterDeletion(_) | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::AssignTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::RowHeight | ModelCommand::CellPadding | ModelCommand::CellBold | ModelCommand::CellAlignment | ModelCommand::InsertSimpleRow | ModelCommand::InsertRepeatedBodyRow | ModelCommand::InsertVerticalMergeRow | ModelCommand::InsertFirstRepeatedTitleRow | ModelCommand::InsertLastRepeatedTitleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteRepeatedBodyRow | ModelCommand::DeleteVerticalMergeRow | ModelCommand::DeleteEmptyFirstTitleRow | ModelCommand::DeleteEmptyLastTitleRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } | ModelCommand::BoundedSubdivision => None,
             ModelCommand::Rewrite | ModelCommand::CitationRewrite | ModelCommand::BodyCandidates | ModelCommand::ReadSuggestion { .. } => {
                 let captured = self.preview.borrow().capture_agent_tool_review(None);
@@ -3965,42 +3973,57 @@ impl WindowState {
         }
     }
 
-    fn local_cell_read_is_current(&self, scope: &LocalCellReadScope) -> bool {
+    fn local_selection_summary_is_current(&self, scope: &LocalSelectionSummaryScope) -> bool {
         self.active_document_tab() == Some(scope.tab) && self.manual_model_tab_epoch.get() == scope.tab_epoch
             && self.document_read_input_ready()
-            && self.preview.borrow().local_cell_read_is_current(&scope.selection)
+            && match &scope.selection {
+                LocalSummarySelection::Cell(selection) => self.preview.borrow().local_cell_read_is_current(selection),
+                LocalSummarySelection::Body(version, range) => self.preview.borrow().local_read_selection().as_ref()
+                    .is_some_and(|(current_version, current_range)| current_version == version && current_range == range),
+            }
             && self.model_layout_audit_environment().as_ref() == Some(&scope.environment)
             && read_range_policy_snapshot().as_ref() == Some(&scope.policy)
     }
 
-    fn start_local_cell_read(&self, hwnd: HWND) {
+    fn start_local_selection_summary(&self, hwnd: HWND, body: bool) {
         use jueony_editor_native::model_runtime::{GenerationRequest, institutional_policy::check_configured_request};
 
         let Some(tab) = self.active_document_tab() else { return; };
         let Some(policy) = read_range_policy_snapshot() else {
-            return self.set_notice(hwnd, "선택 셀 요약의 기관 전송 정책을 확인할 수 없습니다.");
+            return self.set_notice(hwnd, "선택 문구 요약의 기관 전송 정책을 확인할 수 없습니다.");
         };
         let Some(environment) = self.model_layout_audit_environment().filter(|environment| environment.source.is_some()) else {
-            return self.set_notice(hwnd, "선택 셀을 읽을 저장된 원본 파일을 확인할 수 없습니다.");
+            return self.set_notice(hwnd, "선택 문구를 읽을 저장된 원본 파일을 확인할 수 없습니다.");
         };
-        let prepared = {
+        let tab_epoch = self.manual_model_tab_epoch.get();
+        let prepared = if body {
+            let Some((version, range)) = self.preview.borrow().local_read_selection() else {
+                return self.set_notice(hwnd, "한 본문 문단에서 요약할 문구를 선택하세요.");
+            };
+            let Some(approval) = self.approve_local_body_read(hwnd, w!("요약할 선택 본문 읽기 승인")) else { return; };
+            self.preview.borrow().finish_local_selection_read(approval).map(|text| {
+                (LocalSummarySelection::Body(version, range), crate::model_job::LocalSelectionSummaryPrompt::from_selected_body(&text))
+            })
+        } else {
             let preview = self.preview.borrow();
             preview.capture_local_cell_read().map(|(target, text)| {
-                (target, crate::model_job::LocalCellSummaryPrompt::from_selected_cell(text))
+                (LocalSummarySelection::Cell(target), crate::model_job::LocalSelectionSummaryPrompt::from_selected_cell(text))
             })
         };
         let Some((selection, prompt)) = prepared else {
+            if body { return self.set_notice(hwnd, "승인한 선택 본문을 읽을 수 없습니다."); }
             return self.set_notice(hwnd, "현재 쪽에 표시된 일반 셀 한 문단에서 문구를 선택하세요.");
         };
-        let scope = LocalCellReadScope { tab, tab_epoch: self.manual_model_tab_epoch.get(), selection, environment, policy };
+        let scope = LocalSelectionSummaryScope { tab, tab_epoch, selection, environment, policy };
         let model = match crate::model_dialog::choose_local_model(hwnd, None) {
             Ok(Some(model)) => model,
             Ok(None) => return,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
-        let stale = "확인한 셀 선택, 문서 또는 전송 정책이 바뀌어 전송하지 않았습니다.";
-        if !self.local_cell_read_is_current(&scope) { return self.set_notice(hwnd, stale); }
-        let consent = match crate::model_dialog::confirm_local_cell_read(hwnd, &model, prompt.as_str()) {
+        let stale = "확인한 선택 범위, 문서 또는 전송 정책이 바뀌어 전송하지 않았습니다.";
+        if !self.local_selection_summary_is_current(&scope) { return self.set_notice(hwnd, stale); }
+        let confirm = if body { crate::model_dialog::confirm_local_body_read } else { crate::model_dialog::confirm_local_cell_read };
+        let consent = match confirm(hwnd, &model, prompt.as_str()) {
             Ok(Some(consent)) => consent,
             Ok(None) => return,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
@@ -4009,36 +4032,41 @@ impl WindowState {
         if let Err(error) = check_configured_request(scope.policy.as_ref().map(|(path, _)| path.as_path()), &request, true, false) {
             return self.set_notice(hwnd, error.to_string());
         }
-        if !self.local_cell_read_is_current(&scope) { return self.set_notice(hwnd, stale); }
+        if !self.local_selection_summary_is_current(&scope) { return self.set_notice(hwnd, stale); }
 
         let mut failure = None;
         let started = self.model_session.start(None, None, |id| {
             if unsafe { SetTimer(Some(hwnd), id, 125, None) } == 0 {
-                return Err("선택 셀 요약 상태 확인을 시작할 수 없습니다.");
+                return Err("선택 문구 요약 상태 확인을 시작할 수 없습니다.");
             }
-            ModelJob::spawn_local_cell_read(scope, model, prompt, consent).map_err(|error| {
+            ModelJob::spawn_local_selection_summary(scope, model, prompt, consent).map_err(|error| {
                 let _ = unsafe { KillTimer(Some(hwnd), id) };
                 failure = Some(error.to_string());
-                "로컬 셀 요약을 시작할 수 없습니다."
+                "로컬 요약을 시작할 수 없습니다."
             })
         });
         match started {
-            Ok(()) => self.set_notice(hwnd, "선택 셀 요약을 기다립니다. Ctrl+Shift+M으로 취소할 수 있습니다."),
+            Ok(()) => self.set_notice(hwnd, "선택 문구 요약을 기다립니다. Ctrl+Shift+M으로 취소할 수 있습니다."),
             Err(message) => self.set_notice(hwnd, failure.unwrap_or_else(|| message.to_owned())),
         }
     }
 
-    fn review_model_cell_read(&self, hwnd: HWND, scope: &LocalCellReadScope,
+    fn review_local_selection_summary(&self, hwnd: HWND, scope: &LocalSelectionSummaryScope,
         result: &jueony_editor_native::model_runtime::GenerationOutcome,
     ) {
-        let stale = "셀 선택, 문서 또는 전송 정책이 바뀌어 요약을 표시하지 않았습니다.";
-        if !self.local_cell_read_is_current(scope) { return self.set_notice(hwnd, stale); }
+        let stale = "선택 범위, 문서 또는 전송 정책이 바뀌어 요약을 표시하지 않았습니다.";
+        if !self.local_selection_summary_is_current(scope) { return self.set_notice(hwnd, stale); }
+        let (question, title) = if matches!(&scope.selection, LocalSummarySelection::Body(..)) {
+            (w!("선택 본문의 요약을 표시할까요?"), w!("선택 본문 요약 표시 확인"))
+        } else {
+            (w!("선택 셀 문구의 요약을 표시할까요?"), w!("선택 셀 요약 표시 확인"))
+        };
         let answer = unsafe {
-            MessageBoxW(Some(hwnd), w!("선택 셀 문구의 요약을 표시할까요?"), w!("선택 셀 요약 표시 확인"),
+            MessageBoxW(Some(hwnd), question, title,
                 MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION)
         };
-        if answer != IDYES { return self.set_notice(hwnd, "선택 셀 요약 표시를 취소했습니다."); }
-        if !self.local_cell_read_is_current(scope) { return self.set_notice(hwnd, stale); }
+        if answer != IDYES { return self.set_notice(hwnd, "선택 문구 요약 표시를 취소했습니다."); }
+        if !self.local_selection_summary_is_current(scope) { return self.set_notice(hwnd, stale); }
         self.present_model_response(hwnd, &result.selection, &result.text, None);
     }
 
@@ -4088,7 +4116,7 @@ impl WindowState {
         let reading = read_scope.is_some()
             || pending.as_ref().is_some_and(|(request, _)| *request == id)
             || self.seed_followup.borrow().as_ref().is_some_and(|seed| seed.request == id)
-            || matches!(&result, Ok(Ok(ModelOutput::LayoutAudit(..) | ModelOutput::LocalCellRead(..))));
+            || matches!(&result, Ok(Ok(ModelOutput::LayoutAudit(..) | ModelOutput::LocalSelectionSummary(..))));
         let mut stale_paragraph_reply = false;
         if let Some((request, proof)) = pending {
             if request == id && !candidate_invalidated && !cancellation.is_cancelled()
@@ -4128,7 +4156,7 @@ impl WindowState {
                 self.review_current_body_draft(hwnd, generation, &text);
             }
             Ok(Ok(ModelOutput::LayoutAudit(target, result))) => self.review_model_layout_audit(hwnd, &target, &result),
-            Ok(Ok(ModelOutput::LocalCellRead(scope, result))) => self.review_model_cell_read(hwnd, &scope, &result),
+            Ok(Ok(ModelOutput::LocalSelectionSummary(scope, result))) => self.review_local_selection_summary(hwnd, &scope, &result),
             Ok(Ok(ModelOutput::LocalConnectionCheck(scope, result))) => {
                 if self.local_connection_scope(hwnd) == Some(scope) {
                     self.present_model_response(hwnd, &result.selection, &result.text, None);
@@ -10260,7 +10288,7 @@ impl ModelCommand {
             self,
             Self::ReadSeed | Self::ReadSeedParagraph | Self::ReviewReadParagraph
                 | Self::ReadSuggestion { .. } | Self::LayoutAudit | Self::LocalLayoutAudit | Self::LocalCombinedLayoutAudit
-                | Self::LocalCellRead | Self::CombinedLayoutAudit
+                | Self::LocalCellRead | Self::LocalBodyRead | Self::CombinedLayoutAudit
         )
     }
 }

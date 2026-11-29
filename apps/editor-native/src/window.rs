@@ -5356,10 +5356,11 @@ impl WindowState {
             Input::KeyboardAndMouse::{VK_F10, VK_MENU},
             WindowsAndMessaging::{WM_SYSCHAR, WM_SYSKEYDOWN},
         };
-        if message == WM_COMMAND
-            && MenuCommand::from_window_message(input, parameter) == Some(MenuCommand::ViewTextBoxParagraphs)
-        {
-            // The read-only view consumes the verified highlight itself.
+        if message == WM_COMMAND && matches!(
+            MenuCommand::from_window_message(input, parameter),
+            Some(MenuCommand::ViewTextBoxParagraphs | MenuCommand::EditTextBox),
+        ) {
+            // These commands revalidate the selected group child before using it.
             return None;
         }
         let key = input.0 as u16;

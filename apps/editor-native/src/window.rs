@@ -318,6 +318,7 @@ enum FileCommand {
     CompareBody,
     MacroLibrary,
     AddFootnote,
+    AddEndnote,
     EditBodyNote(BodyNoteKind),
     MoveBodyNote { kind: BodyNoteKind, forward: bool },
     RenameBodyBookmark,
@@ -1448,6 +1449,7 @@ impl WindowState {
             MenuCommand::ConvertTableToCommaText => self.run_table_span_command(hwnd, |preview| preview.convert_table_to_text(jueony_editor_native::TableDelimiter::Comma)),
             MenuCommand::ConvertTableToSemicolonText => self.run_table_span_command(hwnd, |preview| preview.convert_table_to_text(jueony_editor_native::TableDelimiter::Semicolon)),
             MenuCommand::AddFootnote => self.run_file_command(hwnd, FileCommand::AddFootnote),
+            MenuCommand::AddEndnote => self.run_file_command(hwnd, FileCommand::AddEndnote),
             MenuCommand::EditFootnote => self.run_file_command(hwnd, FileCommand::EditBodyNote(BodyNoteKind::Footnote)),
             MenuCommand::EditEndnote => self.run_file_command(hwnd, FileCommand::EditBodyNote(BodyNoteKind::Endnote)),
             MenuCommand::ViewBodyEndnote => self.view_body_endnote(hwnd),
@@ -6629,6 +6631,8 @@ impl WindowState {
             matches!(preview.body_note_for_edit(BodyNoteKind::Endnote), Ok(Some(_)))
         });
         MenuCommand::ViewBodyEndnote.set_available(menu, visible_endnote);
+        MenuCommand::AddEndnote.set_available(menu, self.active_document_allows_cell_edit()
+            && preview.as_deref().is_some_and(|preview| preview.body_insertion().is_ok()));
         MenuCommand::EditEndnote.set_available(menu,
             visible_endnote && self.active_document_allows_cell_edit());
         MenuCommand::EditFootnote.set_available(menu, preview.as_deref().is_some_and(|preview| {
@@ -7044,7 +7048,8 @@ impl WindowState {
             FileCommand::ChatHistory => self.open_chat_history(hwnd),
             FileCommand::MacroReplace => self.run_body_macro(hwnd),
             FileCommand::MacroLibrary => self.open_macro_library(hwnd),
-            FileCommand::AddFootnote => self.add_footnote(hwnd),
+            FileCommand::AddFootnote => self.add_note(hwnd, BodyNoteKind::Footnote),
+            FileCommand::AddEndnote => self.add_note(hwnd, BodyNoteKind::Endnote),
             FileCommand::EditBodyNote(kind) => self.edit_body_note(hwnd, kind),
             FileCommand::MoveBodyNote { kind, forward } => self.move_body_note(hwnd, kind, forward),
             FileCommand::RenameBodyBookmark => self.rename_body_bookmark(hwnd),
@@ -7620,15 +7625,19 @@ impl WindowState {
         }
     }
 
-    fn add_footnote(&self, hwnd: HWND) {
-        let result = self.preview.borrow_mut().add_footnote();
+    fn add_note(&self, hwnd: HWND, kind: BodyNoteKind) {
+        if !self.active_document_allows_cell_edit() {
+            return;
+        }
+        let result = self.preview.borrow_mut().add_note(kind);
+        let name = match kind { BodyNoteKind::Footnote => "각주", BodyNoteKind::Endnote => "미주" };
         match result {
             Ok(()) => {
                 let _ = unsafe { SetFocus(Some(hwnd)) };
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
             }
-            Err(_) => self.set_notice(hwnd, "현재 본문 위치에 각주를 넣을 수 없습니다. 본문 캐럿 위치와 각주 문단 스타일을 확인하세요."),
+            Err(_) => self.set_notice(hwnd, format!("현재 본문 위치에 {name}를 넣을 수 없습니다. 본문 캐럿 위치와 문단 스타일을 확인하세요.")),
         }
     }
 

@@ -2,7 +2,7 @@ use super::{FileCommand, HWND, PREVIOUS_KEY_STATE, WindowState, pressed, window_
 use jueony_editor_native::PageNumberLocation::{BottomCenter, TopCenter};
 use std::time::{Duration, Instant};
 use windows::Win32::UI::{
-    Input::KeyboardAndMouse::{GetFocus, VK_CONTROL, VK_LCONTROL, VK_MENU, VK_N, VK_P, VK_RCONTROL, VK_SHIFT, VK_T},
+    Input::KeyboardAndMouse::{GetFocus, VK_CONTROL, VK_E, VK_LCONTROL, VK_MENU, VK_N, VK_P, VK_RCONTROL, VK_SHIFT, VK_T},
     WindowsAndMessaging::{KillTimer, MSG, SetTimer, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN},
 };
 
@@ -21,12 +21,14 @@ enum PrefixAction {
     PageNumber,
     InsertTable,
     InsertFootnote,
+    InsertEndnote,
     IgnoreTable,
 }
 
 impl PrefixAction {
     fn for_key(key: u16) -> Option<Self> {
         match key {
+            key if key == VK_E.0 => Some(Self::InsertEndnote),
             key if key == VK_N.0 => Some(Self::InsertFootnote),
             key if key == VK_P.0 => Some(Self::PageNumber),
             key if key == VK_T.0 => Some(Self::InsertTable),
@@ -37,6 +39,7 @@ impl PrefixAction {
     fn key(self) -> u16 {
         match self {
             Self::InsertFootnote => VK_N.0,
+            Self::InsertEndnote => VK_E.0,
             Self::PageNumber => VK_P.0,
             Self::InsertTable | Self::IgnoreTable => VK_T.0,
         }
@@ -118,6 +121,7 @@ impl WindowState {
                         PrefixAction::PageNumber if current => Some(PrefixAction::PageNumber),
                         PrefixAction::InsertTable if current && self.body_insert_prefix_target_ready() => Some(PrefixAction::InsertTable),
                         PrefixAction::InsertFootnote if current && self.body_insert_prefix_target_ready() => Some(PrefixAction::InsertFootnote),
+                        PrefixAction::InsertEndnote if current && self.body_insert_prefix_target_ready() => Some(PrefixAction::InsertEndnote),
                         PrefixAction::InsertTable => Some(PrefixAction::IgnoreTable),
                         _ => None,
                     };
@@ -207,6 +211,11 @@ impl WindowState {
             Some(PrefixAction::InsertFootnote) => {
                 if self.body_insert_prefix_target_ready() {
                     self.run_file_command(hwnd, FileCommand::AddFootnote);
+                }
+            }
+            Some(PrefixAction::InsertEndnote) => {
+                if self.body_insert_prefix_target_ready() {
+                    self.run_file_command(hwnd, FileCommand::AddEndnote);
                 }
             }
             None => self.run_file_command(hwnd, FileCommand::New),

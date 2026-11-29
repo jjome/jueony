@@ -1491,6 +1491,7 @@ impl DocumentMacro {
             }
             [Command::CenterTableCell(_)] => Some("표 셀 가운데 정렬"),
             [Command::AlignTableCell(change)] => change.exchange_label(),
+            [Command::SetCellVerticalAlignment(change)] => Some(change.exchange_label()),
             [Command::CenterParagraph(_)] => Some("가운데 정렬"),
             [Command::AlignParagraph { target, .. }] => match target {
                 crate::ParagraphAlignment::Left => Some("왼쪽 정렬"),

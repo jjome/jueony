@@ -313,6 +313,7 @@ pub(super) fn drive_macro_steps<T>(
 #[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
 fn native_cell_vertical_alignment_recording_menu_round_trip() {
+    use crate::file_dialog::VIEW_BACKUP_REQUEST;
     use jueony_editor_native::{CellParagraph, CellTextRange, CellVerticalAlignment, PageLength, ReplaceCellText, TextPosition};
     use std::os::windows::fs::OpenOptionsExt;
     use super::window_tabs_test::click_table_cell;
@@ -398,6 +399,29 @@ fn native_cell_vertical_alignment_recording_menu_round_trip() {
             let recorded = macro_path.join(format!("macro-definitions-{}.recordings.json", workspace.get()));
             let recorded = std::fs::read(recorded).unwrap();
             assert_eq!(serde_json::from_slice::<serde_json::Value>(&recorded).unwrap()["schema"], 36);
+
+            let stored = store.load_recording(workspace, name).unwrap().unwrap();
+            let exchange = scratch.path().join(format!("vertical-{ext}.json"));
+            VIEW_BACKUP_REQUEST.set(Some((exchange.clone(), false)));
+            run_macro_steps(&window, VecDeque::from([("저장된 반복 치환", 656)]), None, true);
+            assert!(VIEW_BACKUP_REQUEST.take().is_none());
+            let transfer = MacroStore::preview_manual_import(&exchange, workspace).unwrap();
+            assert_eq!(transfer.label(), format!("표 셀 세로 정렬 · {label}"));
+            let definition = store.list(workspace).unwrap().pop().unwrap();
+            store.remove_reviewed_recording(store.review_recording_removal(&definition).unwrap().unwrap()).unwrap();
+            assert!(store.load_recording(workspace, name).unwrap().is_none());
+
+            for answer in [IDCANCEL, IDOK] {
+                VIEW_BACKUP_REQUEST.set(Some((exchange.clone(), false)));
+                run_macro_steps(&window, VecDeque::from([
+                    ("저장된 반복 치환", 657),
+                    ("본문·정렬 기록 가져오기 확인", answer.0 as usize),
+                ]), None, true);
+                assert!(VIEW_BACKUP_REQUEST.take().is_none());
+                let imported = store.load_recording(workspace, name).unwrap();
+                assert_eq!(imported.as_ref(), (answer == IDOK).then_some(&stored));
+                assert_eq!(revision().revision, initial.revision + 1);
+            }
             undo();
             let undone = revision();
             undo();

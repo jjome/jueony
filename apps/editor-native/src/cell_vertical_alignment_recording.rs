@@ -20,6 +20,15 @@ impl CellVerticalAlignmentChange {
         self.target.paragraph == 0 && self.before != self.after
     }
 
+    #[cfg(windows)]
+    pub(super) fn exchange_label(&self) -> &'static str {
+        match self.after {
+            CellVerticalAlignment::Top => "표 셀 세로 정렬 · 위",
+            CellVerticalAlignment::Center => "표 셀 세로 정렬 · 가운데",
+            CellVerticalAlignment::Bottom => "표 셀 세로 정렬 · 아래",
+        }
+    }
+
     fn capture(
         editor: &Jueony, version: DocumentVersion, target: CellParagraph,
         format: DocumentFormat, after: CellVerticalAlignment,

@@ -124,7 +124,7 @@ fn direct_object_paint(page: &DocumentPage) -> Option<DirectObjectPaint> {
 
 fn ordered_object_frame(page: &DocumentPage) -> Option<(Vec<(MixedObjectOwner, PageRect)>, DirectObjectPaint)> {
     let count = page.equations.len().checked_add(page.pictures.len())?;
-    if !(2..=32).contains(&count) || page.equations.is_empty() || page.pictures.is_empty() {
+    if !(2..=32).contains(&count) {
         return None;
     }
     let mut objects = Vec::with_capacity(count);
@@ -209,7 +209,8 @@ impl Preview {
                     Some(MixedObjectOwner::InlinePicture(self.picture_focus?.2))
                 })
         }).flatten();
-        if !matches!(roster, (1, 1) | (1, 2) | (2, 1))
+        // Keep the established v9/v12 pair routes for pages containing exactly two objects.
+        if !matches!(roster, (0, 2) | (2, 0) | (1, 1) | (1, 2) | (2, 1))
             && (existing_pair.is_some() || single.is_some() || self.direct_object_triple_active())
             && let Some((objects, paint)) = ordered_object_frame(page)
         {

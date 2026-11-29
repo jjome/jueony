@@ -587,8 +587,6 @@ impl StoredOrderedDirectObjects {
 
     fn is_valid(&self) -> bool {
         (2..=32).contains(&self.ordered_members.len())
-            && self.ordered_members.iter().any(|item| matches!(item, StoredOrderedDirectMember::Equation(_)))
-            && self.ordered_members.iter().any(|item| matches!(item, StoredOrderedDirectMember::InlinePicture { .. }))
             && self.ordered_members.iter().copied().enumerate().all(|(index, item)| {
                 let scope_matches = match item {
                     StoredOrderedDirectMember::Equation(equation) => equation.fingerprint == self.fingerprint && equation.page == self.page,

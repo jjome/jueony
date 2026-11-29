@@ -14,6 +14,14 @@ impl SectionTabsChange {
     pub(super) fn valid(self) -> bool {
         self.before != self.after && (10..=999_900).contains(&self.after.0)
     }
+
+    pub(super) fn apply_to_copy(self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, ReplayError> {
+        let proposal = SectionTabsProposal::preview(editor, version, self.section, self.after)?;
+        if proposal.change != self {
+            return Err(ReplayError::ChangedSectionTabs);
+        }
+        proposal.approve().apply(editor, version)
+    }
 }
 
 pub struct SectionTabsProposal {

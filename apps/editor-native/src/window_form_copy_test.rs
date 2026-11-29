@@ -5379,6 +5379,24 @@ fn section_default_tabs_macro_records_replays_and_rolls_back() {
             let records = records_dir.join(format!("macro-definitions-{}.recordings.json", workspace.get()));
             let published = std::fs::read(&records).unwrap();
             assert_eq!(serde_json::from_slice::<serde_json::Value>(&published).unwrap()["schema"], 21);
+
+            let recording = store.load_recording(workspace, name).unwrap().unwrap();
+            let replayed = recording.replay(&bytes, format, &Default::default()).unwrap();
+            let mut copy = jueony_editor_native::open();
+            let replayed = copy.open_document(&replayed).unwrap();
+            assert_eq!(copy.section_default_tab_spacing(replayed, 0), Ok(goal));
+            assert_eq!(copy.section_default_tab_spacing(replayed, 1), Ok(neighbor));
+            assert_eq!(copy.page_layout(replayed, 0..2).unwrap().pages[1], original_layout.pages[1]);
+            assert_eq!(copy.paragraph_tabs(replayed, other), editor.paragraph_tabs(original, other));
+            for paragraph in [first, other] {
+                assert_eq!(copy.paragraph(replayed, paragraph), editor.paragraph(original, paragraph));
+            }
+            let mismatch_source = copy.open_document(&bytes).unwrap();
+            let mismatch = copy.set_section_default_tab_spacing(mismatch_source, 0, PageLength(before.2.0 + 10)).unwrap();
+            let mismatch = copy.encode_document(mismatch, format).unwrap();
+            assert_eq!(recording.replay(&mismatch, format, &Default::default()),
+                Err(jueony_editor_native::macro_replay::ReplayError::ChangedSectionTabs));
+            assert_eq!(std::fs::read(&source).unwrap(), bytes);
             let output = scratch.path().join(format!("tabs-approved.{ext}"));
             window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
             let reopened = editor.open_file(output).unwrap();

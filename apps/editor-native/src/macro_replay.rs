@@ -1615,6 +1615,8 @@ impl DocumentMacro {
                 Command::SetSectionColumns(_) => return Err(ReplayError::ChangedSectionColumns),
                 Command::ReplaceMasterLine(_) | Command::DeleteMasterLine(_) => return Err(ReplayError::ChangedMasterLine),
                 Command::NestedTopCaptionEnd(_) | Command::NestedTopHangulCaptionEnd(_) | Command::NestedBottomCaptionEnd(_) => return Err(ReplayError::ChangedNestedCaption),
+                Command::SetSectionTabs(change) if self.commands.len() == 1 && self.variables.is_empty() =>
+                    change.apply_to_copy(&mut editor, version)?,
                 Command::SetSectionTabs(_) => return Err(ReplayError::ChangedSectionTabs),
                 Command::SetSectionBackground(change) => change.apply(&mut editor, version)?,
                 Command::SetMasterPosition(change) => change.apply(&mut editor, version)?,

@@ -19,6 +19,11 @@
 | A005 HWPX 3×3 표의 좌상단 2×2 승인 병합 | `native_openai_a005_partial_hwpx_merge`, 기존 전체 2×2 대조 |
 | G083 HyperCLOVA X 승인 문구와 실제 요청 정합 | `native_hyperclova_rewrite_winhttp_integration` 합성 연결 |
 | N011 HWP·HWPX 스타일 가져오기 중 원본 파일 보호 | `import_body_style_menu_preserves_source_and_target_history` |
+| N011 대상에 선언된 글꼴 한 슬롯의 휴대용 스타일 가져오기 | 기존 B224 스타일 파일의 유효한 단일 슬롯 대조, 없는 글꼴과 크기 동시 차이 거절 |
+| G088 검증된 별도 사본에 구역 기본 탭 간격 재생 | `section_default_tabs_macro_records_replays_and_rolls_back` |
+| N021 표시 없는 빈 HWPX 첫 쪽 번호 | `n021_native_blank_hwpx_page_number_roundtrip`과 `n021_page_number_prefix_creates_first_number_in_blank_native_hwpx` |
+| N015 네 개체 모두의 클릭 순서 보존 | `n015_four_direct_owners_survive_cold_restart_in_both_formats`와 기존 v14 대조 |
+| N009 같은 자릿수의 두 자리 HWP 합계 갱신 사본 | `n009_bound_hwp_sum_copy_verifies_two_digit_results`와 기존 수식 채우기 Windows 표적 |
 
 실제 공급자 연결(N024–N028)에서 필요한 계정·권한·기관망과 독립 한글 비교는 합성 결과로 완료 처리하지 않는다. 개발 가능한 연결 경로는 해당 환경 검증 전에 구현한다.
 

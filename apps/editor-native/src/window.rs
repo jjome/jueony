@@ -566,6 +566,31 @@ struct GroupPaintFrame {
     viewport: (u32, u32, u32, u32, i32),
 }
 
+impl GroupPaintFrame {
+    fn keeps_direct_group_visible(
+        self, previous: Self, preview: &Preview, bounds: jueony_editor_native::PageRect,
+    ) -> bool {
+        let (width, height, dpi, tabs, left) = self.viewport;
+        let (_, _, previous_dpi, previous_tabs, previous_left) = previous.viewport;
+        if self.tab != previous.tab || self.version != previous.version || self.page != previous.page
+            || self.view != previous.view || (dpi, tabs, left) != (previous_dpi, previous_tabs, previous_left)
+        {
+            return false;
+        }
+        let Some(height) = height.checked_sub(tabs) else { return false; };
+        let scale = 96.0 / dpi as f32;
+        let (width, height) = (width as f32 * scale, height as f32 * scale);
+        let page = self.view.page(width, height, preview.sheet());
+        let x = page.left + bounds.x as f32 * page.zoom;
+        let y = page.top + bounds.y as f32 * page.zoom;
+        let right = x + bounds.width as f32 * page.zoom;
+        let bottom = y + bounds.height as f32 * page.zoom;
+        x >= page.left.max(0.0) && y >= page.top.max(0.0)
+            && right <= page.right.min(width) && bottom <= page.bottom.min(height - crate::page::STATUS_HEIGHT)
+            && x < right && y < bottom
+    }
+}
+
 use jueony_editor_native::GroupTextHit;
 
 #[derive(Clone)]
@@ -5115,8 +5140,15 @@ impl WindowState {
                 let text_box_caret = self.rectangle_caret.get().filter(|scope| Some(*scope) == selected_text_box);
                 let group_frame = self.current_group_frame(hwnd, &preview);
                 let mut group = self.group_text_highlight.borrow_mut();
+                let reprojected = group.as_ref().and_then(|selection| {
+                    let GroupTextHit::Direct(hit) = &selection.hit else { return None };
+                    let frame = group_frame.filter(|frame| *frame != selection.frame)?;
+                    if self.model_session.has_request() || self.model_session.has_review() { return None; }
+                    frame.keeps_direct_group_visible(selection.frame, &preview, hit.bounds)
+                        .then_some((frame, selection.clone()))
+                });
                 if group.as_ref().is_some_and(|selection| {
-                    group_frame != Some(selection.frame)
+                    (group_frame != Some(selection.frame) && reprojected.is_none())
                         || preview.group_text_hit(selection.point.0, selection.point.1).as_ref() != Some(&selection.hit)
                         || !preview.group_file_is_current()
                 }) {
@@ -5161,6 +5193,23 @@ impl WindowState {
                 match renderer.draw_in_viewport(hwnd, surface, dpi, &frame, self.tab_height.get(), self.document_client_left(hwnd), size.width) {
                     Ok(carets) => {
                         self.group_paint_frame.set(group_frame);
+                        if let Some((frame, old)) = reprojected {
+                            let current = self.current_group_frame(hwnd, &preview) == Some(frame)
+                                && !self.model_session.has_request() && !self.model_session.has_review()
+                                && preview.group_file_is_current();
+                            let mut group = self.group_text_highlight.borrow_mut();
+                            if let Some(selected) = group.as_mut().filter(|selected| {
+                                selected.frame == old.frame && selected.point == old.point && selected.hit == old.hit
+                            }) {
+                                if current {
+                                    selected.frame = frame;
+                                } else {
+                                    *group = None;
+                                    self.story_writes_suspended.set(self.rectangle_caret.get().is_some());
+                                    invalidate(hwnd);
+                                }
+                            }
+                        }
                         preview.record_painted_object_owners(Some(painted_object_owners.into_inner()));
                         let restored_mixed = restore_scope.is_some_and(|before| {
                             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -5193,6 +5242,7 @@ impl WindowState {
                         self.publish_accessible_page(preview.page_with_version());
                     }
                     Err(error) => {
+                        self.clear_group_text_highlight();
                         preview.clear_mixed_object_focus();
                         self.paint_error.set(Some(error.code()));
                         self.clear_tsf_viewport();

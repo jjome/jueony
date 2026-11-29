@@ -710,7 +710,7 @@ impl Window {
         }
         if self.state.route_canvas_file_shortcut(self.hwnd, message)
             || self.state.route_canvas_page_shortcut(self.hwnd, message)
-            || self.state.route_body_paragraph_shortcut(self.hwnd, message)
+            || self.state.route_body_navigation_shortcut(self.hwnd, message)
         {
             return;
         }
@@ -5765,7 +5765,7 @@ impl WindowState {
         true
     }
 
-    fn route_body_paragraph_shortcut(&self, hwnd: HWND, message: &MSG) -> bool {
+    fn route_body_navigation_shortcut(&self, hwnd: HWND, message: &MSG) -> bool {
         use windows::Win32::UI::{
             Input::KeyboardAndMouse::VK_MENU,
             WindowsAndMessaging::WM_SYSKEYDOWN,
@@ -5777,11 +5777,14 @@ impl WindowState {
         let alt = pressed(VK_MENU.0) || message.lParam.0 & (1 << 29) != 0;
         let control = pressed(VK_CONTROL.0);
         let key = message.wParam.0 as u16;
-        let (adjacent, end) = match (message.message, alt, control, key) {
-            (WM_SYSKEYDOWN, true, false, key) if key == VK_HOME.0 => (false, false),
-            (WM_SYSKEYDOWN, true, false, key) if key == VK_END.0 => (false, true),
-            (WM_KEYDOWN, false, true, key) if key == VK_UP.0 => (true, false),
-            (WM_KEYDOWN, false, true, key) if key == VK_DOWN.0 => (true, true),
+        type Move = fn(&mut Preview, bool) -> Option<BodyCaretRect>;
+        let (move_caret, forward): (Move, bool) = match (message.message, alt, control, key) {
+            (WM_SYSKEYDOWN, true, false, key) if key == VK_HOME.0 => (Preview::move_body_paragraph_edge, false),
+            (WM_SYSKEYDOWN, true, false, key) if key == VK_END.0 => (Preview::move_body_paragraph_edge, true),
+            (WM_KEYDOWN, false, true, key) if key == VK_UP.0 => (Preview::move_body_adjacent_paragraph, false),
+            (WM_KEYDOWN, false, true, key) if key == VK_DOWN.0 => (Preview::move_body_adjacent_paragraph, true),
+            (WM_KEYDOWN, false, true, key) if key == VK_LEFT.0 => (Preview::move_body_word, false),
+            (WM_KEYDOWN, false, true, key) if key == VK_RIGHT.0 => (Preview::move_body_word, true),
             _ => return false,
         };
         if self.rectangle_caret.get().is_some()
@@ -5796,12 +5799,7 @@ impl WindowState {
         }
         let destination = {
             let Ok(mut preview) = self.preview.try_borrow_mut() else { return false };
-            let destination = if adjacent {
-                preview.move_body_adjacent_paragraph(end)
-            } else {
-                preview.move_body_paragraph_edge(end)
-            };
-            let Some(destination) = destination else { return adjacent };
+            let Some(destination) = move_caret(&mut preview, forward) else { return control };
             self.sync_active_tsf(&mut preview);
             destination
         };

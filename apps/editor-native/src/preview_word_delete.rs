@@ -49,6 +49,23 @@ fn cell_address(path: &CellTablePath, cell: CellCoordinate, paragraph: usize) ->
 }
 
 impl Preview {
+    pub(crate) fn move_body_word(&mut self, forward: bool) -> Option<BodyCaretRect> {
+        if !self.allows_body_line_caret_move() || self.has_ordered_object_selection()
+            || self.displayed_caret_at(self.caret.byte, true).ok()?.page_index != self.page()?.index
+        {
+            return None;
+        }
+        let direction = if forward { Direction::Right } else { Direction::Left };
+        let text = self.editor.paragraph(self.version, self.caret.paragraph).ok()?;
+        let range = word_range(text, self.caret.byte, direction)?;
+        let byte = if forward { range.end } else { range.start };
+        let target = TextPosition { byte, ..self.caret };
+        let destination = self.editor.caret_rect(self.version, target).ok()?;
+        self.set_body_selection(target, target, true)?;
+        self.clear_wrapped_line_end();
+        Some(destination)
+    }
+
     fn delete_following_body_boundary(&mut self) {
         let Ok((version, at)) = self.body_insertion() else { return };
         let first = at.paragraph;

@@ -5,7 +5,7 @@ use crate::bookmark_editing::{BodyBookmark, BodyBookmarkAddress, BodyBookmarkRec
 use crate::model::{ParagraphTabs};
 use crate::adapters::{RhwpWrap, StoredSumPlan};
 #[cfg(windows)]
-use crate::adapters::{BoundHwpxRectangleCut, BoundHwpxTableCut};
+use crate::adapters::{BoundHwpSumCopy, BoundHwpxRectangleCut, BoundHwpxTableCut};
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::editing::{Editing, OpenDocument};
 use crate::factory;
@@ -546,33 +546,26 @@ impl Host {
     #[cfg(windows)]
     fn stage_bound_hwp_sum_copy(
         &self, version: DocumentVersion, target: CellParagraph,
-    ) -> Result<(std::fs::File, crate::view_preferences::VerifiedViewSource, rhwp_wrap::VerifiedHwpSumCopy), FileError> {
+    ) -> Result<(std::fs::File, crate::view_preferences::VerifiedViewSource, BoundHwpSumCopy), FileError> {
         let document = self.current_document(version).map_err(FileError::Document)?;
         let file = self.files.get(&version.document).ok_or(FileError::NoFileBinding)?;
         if file.format() != DocumentFormat::Hwp { return Err(FileError::FormatMismatch); }
         let _policy = document.hold_edit_policy().map_err(FileError::Document)?;
         let source = file.hold_verified_source()?;
-        if source.metadata().map_err(|_| FileError::ReadFailed)?.len() > rhwp_wrap::VerifiedHwpSumCopy::MAX_SOURCE_BYTES as u64 {
+        if source.metadata().map_err(|_| FileError::ReadFailed)?.len() > BoundHwpSumCopy::MAX_SOURCE_BYTES {
             return Err(FileError::Document(DocumentError::Unsupported));
         }
         let binding = file.verified_streaming_view_source()?;
         let (_, original) = file.verified_history_source(version).map_err(|_| FileError::ExternalChange)?;
-        let target = rhwp_wrap::CellParagraph {
-            table: rhwp_wrap::TableAddress {
-                anchor: rhwp_wrap::BodyParagraph { section: target.table.anchor.section, paragraph: target.table.anchor.index },
-                control: target.table.control,
-            },
-            row: target.row, column: target.column, paragraph: target.paragraph,
-        };
-        let copy = document.engine_document().prepare_bound_hwp_sum_copy(&original, target)
-            .map_err(|_| FileError::Document(DocumentError::Unsupported))?;
+        let copy = RhwpWrap::prepare_bound_hwp_sum_copy(document.engine_document(), &original, target)
+            .map_err(FileError::Document)?;
         Ok((source, binding, copy))
     }
 
     #[cfg(windows)]
     pub(crate) fn preview_bound_hwp_sum_copy(
         &self, version: DocumentVersion, target: CellParagraph,
-    ) -> Result<(crate::view_preferences::VerifiedViewSource, rhwp_wrap::VerifiedHwpSumCopy), FileError> {
+    ) -> Result<(crate::view_preferences::VerifiedViewSource, BoundHwpSumCopy), FileError> {
         let (_source, binding, copy) = self.stage_bound_hwp_sum_copy(version, target)?;
         Ok((binding, copy))
     }
@@ -580,7 +573,7 @@ impl Host {
     #[cfg(windows)]
     pub(crate) fn save_bound_hwp_sum_copy(
         &self, version: DocumentVersion, target: CellParagraph,
-        approved_binding: &crate::view_preferences::VerifiedViewSource, approved: &rhwp_wrap::VerifiedHwpSumCopy,
+        approved_binding: &crate::view_preferences::VerifiedViewSource, approved: &BoundHwpSumCopy,
         path: PathBuf,
     ) -> Result<SaveReceipt, FileError> {
         let (_source, binding, copy) = self.stage_bound_hwp_sum_copy(version, target)?;

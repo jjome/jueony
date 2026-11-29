@@ -3150,7 +3150,7 @@ pub struct HwpSumCopyApproval {
     version: DocumentVersion,
     source: CellParagraph,
     binding: crate::view_preferences::VerifiedViewSource,
-    copy: rhwp_wrap::VerifiedHwpSumCopy,
+    copy: crate::adapters::BoundHwpSumCopy,
 }
 
 #[cfg(windows)]

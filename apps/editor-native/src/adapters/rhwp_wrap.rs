@@ -29,6 +29,19 @@ mod hwpx_rectangle_package;
 pub(crate) struct RhwpWrap;
 
 #[cfg(windows)]
+#[derive(PartialEq)]
+pub(crate) struct BoundHwpSumCopy(rhwp_wrap::VerifiedHwpSumCopy);
+
+#[cfg(windows)]
+impl BoundHwpSumCopy {
+    pub(crate) const MAX_SOURCE_BYTES: u64 = rhwp_wrap::VerifiedHwpSumCopy::MAX_SOURCE_BYTES as u64;
+
+    pub(crate) fn stored(&self) -> &str { self.0.stored() }
+    pub(crate) fn calculated(&self) -> &str { self.0.calculated() }
+    pub(crate) fn bytes(&self) -> &[u8] { self.0.bytes() }
+}
+
+#[cfg(windows)]
 pub(crate) struct BoundHwpxRectangleCut(rhwp_wrap::PreparedHwpxRectangleCut);
 
 #[cfg(windows)]
@@ -220,6 +233,14 @@ impl PageHideTarget {
 
 #[cfg(windows)]
 impl RhwpWrap {
+    pub(crate) fn prepare_bound_hwp_sum_copy(
+        document: &Document, source: &[u8], target: CellParagraph,
+    ) -> Result<BoundHwpSumCopy, DocumentError> {
+        document.prepare_bound_hwp_sum_copy(source, engine_cell(target))
+            .map(BoundHwpSumCopy)
+            .map_err(|_| DocumentError::Unsupported)
+    }
+
     pub(crate) fn group_text_hit(document: &Document, page: u32, x: f64, y: f64) -> Option<crate::GroupTextHit> {
         let owner = |group: rhwp_wrap::BodyObjectAddress| crate::BodyObjectAddress {
             anchor: app_paragraph(group.anchor), control: group.control,

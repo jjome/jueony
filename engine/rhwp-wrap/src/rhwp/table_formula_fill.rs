@@ -41,7 +41,7 @@ fn hwp_sum_field_records(body: &[u8], command: &str, displayed: u8) -> Option<(V
     Some(([&formula[..9], &formula[command_end..]].concat(), [&text[..16], &text[18..]].concat()))
 }
 
-fn verify_hwp_sum_copy(original: &[u8], candidate: &[u8], old: u8, new: u8) -> Option<()> {
+fn verify_hwp_sum_copy(original: &[u8], candidate: &[u8], old: &str, new: &str) -> Option<()> {
     use ::rhwp::parser::cfb_reader::CfbReader;
     const SECTION: &str = "/BodyText/Section0";
     if original.len().max(candidate.len()) > HWP_SUM_COPY_LIMIT { return None; }
@@ -65,8 +65,26 @@ fn verify_hwp_sum_copy(original: &[u8], candidate: &[u8], old: u8, new: u8) -> O
     let after_compressed = flags(&mut after)?;
     let mut expected = before.read_body_text_section_limited(0, before_compressed, HWP_SUM_COPY_LIMIT).ok()?;
     let actual = after.read_body_text_section_limited(0, after_compressed, HWP_SUM_COPY_LIMIT).ok()?;
+    match (old.as_bytes(), new.as_bytes()) {
+        ([old], [new]) if old.is_ascii_digit() && new.is_ascii_digit() => {
+            verify_equal_width_sum_body(&mut expected, &actual, *old, *new)?;
+        }
+        ([old], [tens, ones]) if old.is_ascii_digit() && is_two_digit_sum(new) => {
+            verify_growing_sum_body(&expected, &actual, *old, [*tens, *ones])?;
+        }
+        _ => return None,
+    }
+    for path in streams.iter().filter(|path| path.as_str() != SECTION) {
+        if before.read_stream_raw_limited(path, HWP_SUM_COPY_LIMIT).ok()? != after.read_stream_raw_limited(path, HWP_SUM_COPY_LIMIT).ok()? {
+            return None;
+        }
+    }
+    Some(())
+}
+
+fn verify_equal_width_sum_body(expected: &mut [u8], actual: &[u8], old: u8, new: u8) -> Option<()> {
     let command = |digit| format!("=SUM(A1:A2)??%.0f;;{}", char::from(digit));
-    if hwp_sum_field_records(&expected, &command(old), old)? != hwp_sum_field_records(&actual, &command(new), new)? {
+    if hwp_sum_field_records(expected, &command(old), old)? != hwp_sum_field_records(actual, &command(new), new)? {
         return None;
     }
     let substitute = |body: &mut [u8], needle: &[u8], digit| {
@@ -77,15 +95,69 @@ fn verify_hwp_sum_copy(original: &[u8], candidate: &[u8], old: u8, new: u8) -> O
         Some(())
     };
     let command_bytes: Vec<_> = command(old).encode_utf16().flat_map(u16::to_le_bytes).collect();
-    substitute(&mut expected, &command_bytes, command_bytes.len() - 2)?;
-    substitute(&mut expected, &[old, 0, 4, 0, b'u', b'm', b'f', 8], 0)?;
-    if expected != actual { return None; }
-    for path in streams.iter().filter(|path| path.as_str() != SECTION) {
-        if before.read_stream_raw_limited(path, HWP_SUM_COPY_LIMIT).ok()? != after.read_stream_raw_limited(path, HWP_SUM_COPY_LIMIT).ok()? {
-            return None;
+    substitute(expected, &command_bytes, command_bytes.len() - 2)?;
+    substitute(expected, &[old, 0, 4, 0, b'u', b'm', b'f', 8], 0)?;
+    (&*expected == actual).then_some(())
+}
+
+fn is_two_digit_sum(value: &str) -> bool {
+    matches!(value.as_bytes(), [b'1'..=b'9', ones] if ones.is_ascii_digit())
+}
+
+fn verify_growing_sum_body(original: &[u8], candidate: &[u8], old: u8, new: [u8; 2]) -> Option<()> {
+    use ::rhwp::parser::{record::Record, tags};
+
+    let encode = |records: &[Record]| -> Option<Vec<u8>> {
+        let mut body = Vec::new();
+        for record in records {
+            let size = u32::try_from(record.data.len()).ok()?;
+            let header = u32::from(record.tag_id) | (u32::from(record.level) << 10) | (size.min(0xfff) << 20);
+            body.extend_from_slice(&header.to_le_bytes());
+            if size >= 0xfff { body.extend_from_slice(&size.to_le_bytes()); }
+            body.extend_from_slice(&record.data);
+        }
+        Some(body)
+    };
+    let mut records = Record::read_all(original).ok()?;
+    if encode(&records)? != original { return None; }
+    let utf16 = |value: &str| value.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>();
+    let old_command = utf16(&format!("=SUM(A1:A2)??%.0f;;{}", char::from(old)));
+    let new_command = utf16(&format!("=SUM(A1:A2)??%.0f;;{}{}", char::from(new[0]), char::from(new[1])));
+    let delta = u32::try_from(new_command.len().checked_sub(old_command.len())? / 2).ok()?;
+    let mut command = None;
+    let mut display = None;
+    for (index, record) in records.iter_mut().enumerate() {
+        let data = &mut record.data;
+        if record.tag_id == tags::HWPTAG_CTRL_HEADER && data.starts_with(&tags::FIELD_FORMULA.to_le_bytes()) {
+            let end = 11 + old_command.len();
+            if command.replace(index).is_some()
+                || data.get(9..11)? != (old_command.len() as u16 / 2).to_le_bytes()
+                || data.get(11..end)? != old_command.as_slice()
+            { return None; }
+            data.splice(9..end, (new_command.len() as u16 / 2).to_le_bytes().into_iter().chain(new_command.iter().copied()));
+        } else if record.tag_id == tags::HWPTAG_PARA_TEXT && data.starts_with(&[3, 0, b'u', b'm', b'f', b'%']) {
+            if display.replace(index).is_some() || data.get(16..24)? != [old, 0, 4, 0, b'u', b'm', b'f', 8]
+                || data.get(32..34)? != [4, 0]
+            { return None; }
+            data.splice(16..18, new.into_iter().flat_map(|digit| [digit, 0]));
         }
     }
-    Some(())
+    let owner = |child: usize| {
+        let level = records[child].level;
+        let index = records[..child].iter().rposition(|record| record.level < level)?;
+        let header = &records[index];
+        (header.tag_id == tags::HWPTAG_PARA_HEADER && header.level + 1 == level).then_some(index)
+    };
+    let header = owner(display?)?;
+    if owner(command?)? != header { return None; }
+    let header = &mut records[header];
+    if header.level != 2 || header.data.len() != 24 || header.data.get(..4)? != 0x8000_0012_u32.to_le_bytes() {
+        return None;
+    }
+    let count = u32::from_le_bytes(header.data[..4].try_into().ok()?);
+    let new_count = (count & 0x7fff_ffff).checked_add(delta)?;
+    header.data[..4].copy_from_slice(&((count & 0x8000_0000) | new_count).to_le_bytes());
+    (encode(&records)? == candidate).then_some(())
 }
 
 fn fixed_value_style(paragraph: &Paragraph) -> Option<(u8, u16, u32)> {
@@ -369,6 +441,41 @@ mod stored_sum_probe {
         seed.fill_table_formulas(cell(0, 1), (0, 1), sum,
             TableNumberFormat { precision: TablePrecision::Integer, group_thousands: false }).unwrap();
         (seed, table)
+    }
+
+    #[test]
+    fn n009_bound_hwp_sum_copy_verifies_one_to_two_digit_growth() {
+        let format = DocumentFormat::Hwp;
+        for (seed_operand, operand, stored, expected) in [
+            ("5", "8", "9", Some("12")),
+            ("5", "9", "9", Some("13")),
+            ("4", "8", "8", Some("12")),
+            ("5", "96", "9", None),
+            ("8", "9", "12", None),
+        ] {
+            let (seed, table) = seeded_sum("4", seed_operand);
+            let original = seed.encode(format).unwrap();
+            let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+            let mut scratch = EngineDocument::open(&original).unwrap();
+            scratch.replace_cell_text(CellTextRange { paragraph: cell(1, 0), bytes: 0..1 }, operand).unwrap();
+            let bytes = scratch.encode(format).unwrap();
+            let source = EngineDocument::open(&bytes).unwrap();
+            let target = cell(0, 1);
+            assert_eq!(source.stored_formula_parts(target), Some(("=SUM(A1:A2)", "%.0f", stored)));
+            let candidate = source.prepare_bound_hwp_sum_copy(&bytes, target);
+            assert_eq!(candidate.as_ref().map(|copy| copy.calculated.as_str()), expected);
+            if let Some(copy) = candidate {
+                assert_eq!(copy.stored, stored);
+                let reopened = EngineDocument::open(&copy.bytes).unwrap();
+                assert_eq!(reopened.stored_formula_parts(target), Some(("=SUM(A1:A2)", "%.0f", expected.unwrap())));
+                assert_eq!(reopened.cell_paragraph_text(cell(0, 2)), Ok("이웃🙂"));
+                assert!(source.prepare_bound_hwp_sum_copy(&original, target).is_none());
+                let mut tampered = reopened;
+                tampered.replace_cell_text(CellTextRange { paragraph: cell(1, 0), bytes: 0..1 }, "7").unwrap();
+                assert!(verify_hwp_sum_copy(&bytes, &tampered.encode(format).unwrap(), stored, expected.unwrap()).is_none());
+            }
+            assert_eq!(source.encode(format).unwrap(), bytes);
+        }
     }
 
     #[test]
@@ -665,39 +772,60 @@ impl EngineDocument {
         {
             return None;
         }
-        let digit = |text: &str| match text.as_bytes() { [value] if value.is_ascii_digit() => Some(*value), _ => None };
+        let digit = |text: &str| matches!(text.as_bytes(), [value] if value.is_ascii_digit());
         let (index, field, displayed) = staged.stored_formula_field(target)?;
         let (sum, precision) = ("=SUM(A1:A2)", "%.0f");
-        let old = digit(displayed)?;
+        if !digit(displayed) { return None; }
         let command = format!("{sum}??{precision};;{displayed}");
         if field.command != command || staged.stored_table_formula(target) != Some(sum) { return None; }
         let id = field.field_id;
         let changes = staged.core.preview_table_formula_field(0, 0, target.table.control, index, id, &command, sum, precision).ok()?;
         let changes: serde_json::Value = serde_json::from_str(&changes).ok()?;
         let calculated = changes["value"].as_str()?;
-        let new = digit(calculated)?;
-        if new == old || changes["dependentChanges"] != serde_json::json!([]) { return None; }
+        let grows = is_two_digit_sum(calculated);
+        if (!grows && !digit(calculated)) || calculated == displayed
+            || changes["dependentChanges"] != serde_json::json!([])
+        { return None; }
+        if grows {
+            let paragraph = &table.cells.get(index)?.paragraphs[0];
+            if paragraph.char_count != 18 || !paragraph.char_count_msb { return None; }
+        }
         let mut expected = staged.layout(PageRange(0..1)).ok()?;
         let [page] = expected.pages.as_mut_slice() else { return None; };
         let owner = page.table_cells.iter().find(|cell| (cell.table, cell.row, cell.column) == (target.table, 0, 1))?.bounds;
-        let mut matching = page.text.iter_mut().filter(|run| {
+        let mut matching = page.text.iter_mut().enumerate().filter(|(_, run)| {
             let x = run.bounds.x + run.bounds.width / 2.0;
             let y = run.bounds.y + run.bounds.height / 2.0;
             run.text == displayed && x >= owner.x && x < owner.x + owner.width && y >= owner.y && y < owner.y + owner.height
         });
-        let result = matching.next()?;
+        let (run_index, result) = matching.next()?;
         if matching.next().is_some() { return None; }
+        let old_bounds = result.bounds;
         result.text = calculated.into();
         let stored = displayed.to_owned();
         staged.core.update_table_formula_field(0, 0, target.table.control, index, id, &command, sum, precision).ok()?;
-        if staged.layout(PageRange(0..1)).ok()? != expected { return None; }
+        let live = staged.layout(PageRange(0..1)).ok()?;
+        if grows {
+            let bounds = live.pages.first()?.text.get(run_index)?.bounds;
+            if old_bounds.width <= 0.0 || bounds.width != old_bounds.width * 2.0
+                || bounds.x < owner.x || bounds.x + bounds.width > owner.x + owner.width
+                || bounds.y < owner.y || bounds.y + bounds.height > owner.y + owner.height
+            { return None; }
+            expected.pages[0].text[run_index].bounds.width = bounds.width;
+        }
+        if live != expected { return None; }
         let bytes = staged.encode(DocumentFormat::Hwp).ok()?;
-        verify_hwp_sum_copy(original, &bytes, old, new)?;
+        verify_hwp_sum_copy(original, &bytes, &stored, calculated)?;
         let reopened = Self::open(&bytes).ok()?;
         if reopened.stored_formula_parts(target) != Some((sum, precision, calculated))
             || reopened.layout(PageRange(0..1)).ok()? != expected
         {
             return None;
+        }
+        if grows {
+            let (cell, field, _) = reopened.stored_formula_field(target)?;
+            let paragraph = body_table(&reopened.core, target.table)?.cells.get(cell)?.paragraphs.first()?;
+            if field.field_id != id || paragraph.char_count != 19 || !paragraph.char_count_msb { return None; }
         }
         Some(crate::VerifiedHwpSumCopy { bytes, stored, calculated: calculated.to_owned() })
     }

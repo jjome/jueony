@@ -87,7 +87,13 @@ pub(super) struct OpenStoryView<T> {
 
 type OpenBodyNoteView = OpenStoryView<BodyNoteViewSnapshot>;
 type OpenInputFieldView = OpenStoryView<InputFieldViewSnapshot>;
-type OpenCellInputFieldView = OpenStoryView<CellInputFieldViewSnapshot>;
+pub(super) struct OpenCellInputFieldView {
+    owner: Arc<()>,
+    fingerprint: CellDocumentFingerprint,
+    generation: jueony_editor_native::view_preferences::ViewSourceGeneration,
+    snapshot: CellInputFieldViewSnapshot,
+    pub(super) range: Option<(usize, usize)>,
+}
 
 pub(super) struct OpenTextBoxView {
     fingerprint: CellDocumentFingerprint,
@@ -757,13 +763,13 @@ impl WindowState {
         let binding = self.document_view.borrow();
         let binding = binding.as_ref()?;
         let preview = self.preview.borrow();
-        let fingerprint = self.cell_input_field_fingerprint(binding, &preview)?;
+        let (fingerprint, generation) = self.cell_input_field_source(binding, &preview)?;
         let field = preview.selected_cell_input_field(focus)?;
         let path = preview.cell_input_field_path()?;
         let snapshot = binding.store.load_cell_input_field_view()
             .map_err(|error| report_view_preferences_error("N016 cell input field view", "load", &error)).ok()?;
-        let range = snapshot.value().and_then(|saved| saved.restore_at(fingerprint, &field, path));
-        Some(OpenStoryView { owner: preview.story_view_owner(), fingerprint, snapshot, range })
+        let range = snapshot.value().and_then(|saved| saved.restore_bound(fingerprint, generation, &field, path));
+        Some(OpenCellInputFieldView { owner: preview.story_view_owner(), fingerprint, generation, snapshot, range })
     }
 
     pub(super) fn persist_cell_input_field_view(
@@ -773,25 +779,32 @@ impl WindowState {
         let Some(binding) = binding.as_ref() else { return Ok(()) };
         let preview = self.preview.borrow();
         if !Arc::ptr_eq(&opened.owner, &preview.story_view_owner())
-            || self.cell_input_field_fingerprint(binding, &preview) != Some(opened.fingerprint)
+            || self.cell_input_field_source(binding, &preview) != Some((opened.fingerprint, opened.generation))
         {
             return Ok(());
         }
         let Some(field) = preview.selected_cell_input_field(focus) else { return Ok(()) };
         let Some(path) = preview.cell_input_field_path() else { return Ok(()) };
-        let Some(selection) = CellInputFieldView::capture_at(opened.fingerprint, &field, path, range) else {
+        let Some(selection) = CellInputFieldView::capture_bound(opened.fingerprint, opened.generation, &field, path, range) else {
             return Ok(());
         };
         cell_input_field_publication_result(binding.store.save_cell_input_field_view(&opened.snapshot, selection))
     }
 
-    fn cell_input_field_fingerprint(
+    fn cell_input_field_source(
         &self, binding: &DocumentViewBinding, preview: &Preview,
-    ) -> Option<CellDocumentFingerprint> {
+    ) -> Option<(CellDocumentFingerprint, jueony_editor_native::view_preferences::ViewSourceGeneration)> {
         let profile = self.view_profile.borrow();
         let workspaces = profile.as_ref()?.with_area(ProfileArea::Workspaces);
         let active = WorkspaceStore::open(&workspaces.ensure().ok()?).ok()?.state().active_workspace();
-        (active == Some(binding.workspace)).then(|| binding.story_fingerprint(preview)).flatten()
+        if active != Some(binding.workspace) || preview.has_unsaved_changes()
+            || preview.file_path() != Some(binding.source.as_path())
+        {
+            return None;
+        }
+        let source = preview.verified_view_source().ok()?;
+        if source.path != binding.canonical { return None; }
+        Some((binding.store.cell_fingerprint_for_content(source.content).ok()?, source.generation))
     }
 
     pub(super) fn persist_input_field_view(

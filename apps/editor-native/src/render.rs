@@ -92,6 +92,7 @@ pub(crate) struct PaintedPicture {
 pub(crate) enum DirectObjectPaint {
     TwoPictures { equation: PaintedEquation, pictures: [jueony_editor_native::BodyObjectAddress; 2] },
     TwoEquations { equations: [PaintedEquation; 2], picture: PaintedPicture },
+    Four { equations: [PaintedEquation; 2], pictures: [PaintedPicture; 2] },
 }
 
 impl DirectObjectPaint {
@@ -101,6 +102,10 @@ impl DirectObjectPaint {
                 && pictures.len() == 2 && owners.iter().all(|owner| pictures.iter().any(|entry| entry.owner == *owner)),
             Self::TwoEquations { equations: [first, second], picture } =>
                 (equations == [first, second] || equations == [second, first]) && pictures == [picture],
+            Self::Four { equations: expected_equations, pictures: expected_pictures } =>
+                equations.len() == 2 && pictures.len() == 2
+                    && expected_equations.iter().all(|item| equations.contains(item))
+                    && expected_pictures.iter().all(|item| pictures.contains(item)),
         }
     }
 
@@ -109,7 +114,7 @@ impl DirectObjectPaint {
 
 pub(crate) struct DirectObjectHighlight {
     pub(crate) paint: DirectObjectPaint,
-    pub(crate) bounds: [jueony_editor_native::PageRect; 3],
+    pub(crate) bounds: Vec<jueony_editor_native::PageRect>,
 }
 
 pub struct Frame<'a> {

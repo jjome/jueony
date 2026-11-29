@@ -653,6 +653,36 @@ mod tests {
         assert_eq!(std::fs::read(displaced).unwrap(), bytes);
         assert!(editor.undo(original).is_err());
         println!("HWP stored SUM sealed copy: UI cancel and save, exact candidate bytes, source FileId, occupied target and late source replacement verified");
+
+        use jueony_editor_native::{CellTextRange, ReplaceCellText};
+        let mut staged = reopened;
+        for (row, replacement) in [(0, "4"), (1, "8")] {
+            let paragraph = CellParagraph { row, column: 0, ..field };
+            let previous = editor.cell_paragraph(staged, paragraph).unwrap();
+            if previous != replacement {
+                let range = CellTextRange { paragraph, bytes: 0..previous.len() };
+                staged = editor.replace_cell_text(ReplaceCellText { version: staged, range, replacement }).unwrap().version;
+            }
+        }
+        assert_eq!(editor.stored_formula_parts(staged, field), Some(("=SUM(A1:A2)", "%.0f", "9")));
+        let growth_source = scratch.join("sum-copy-growth-source.hwp");
+        let growth_bytes = editor.encode_document(staged, DocumentFormat::Hwp).unwrap();
+        std::fs::write(&growth_source, &growth_bytes).unwrap();
+        assert!(state.create_document_tab(hwnd, Some(growth_source.clone())));
+        window.draw_initial_frame().unwrap();
+        click_table_cell(window, 0, 2, false);
+        assert!(edit_menu_enabled(hwnd, MenuCommand::SaveHwpSumCopy));
+        let before = state.preview.borrow().document_version();
+        let growth_target = scratch.join("sum-copy-growth-result.hwp");
+        FORM_SAVE_REQUEST.set(Some((growth_target.clone(), false)));
+        command(MenuCommand::SaveHwpSumCopy);
+        assert!(FORM_SAVE_REQUEST.take().is_none(), "{:?}", state.preview.borrow().notice());
+        let saved_growth = editor.open_file(growth_target).unwrap();
+        assert_eq!(editor.stored_formula_parts(saved_growth, field), Some(("=SUM(A1:A2)", "%.0f", "12")));
+        assert_eq!(state.preview.borrow().document_version(), before);
+        command(MenuCommand::Undo);
+        assert_eq!(state.preview.borrow().document_version(), before);
+        assert_eq!(std::fs::read(growth_source).unwrap(), growth_bytes);
     }
 
     fn exercise_formula_grid(window: &Window, scratch: &std::path::Path, extension: &str, output: FormulaFillOutput) {

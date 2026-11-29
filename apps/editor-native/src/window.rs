@@ -8544,6 +8544,11 @@ impl WindowState {
                     if !store.list(workspace)?.contains(definition) || store.load_recording(workspace, definition.name())? != saved {
                         return Ok(Some("선택한 업무 정의나 기록이 변경되었습니다. 목록을 다시 여세요."));
                     }
+                    if !self.tsf.try_borrow().is_ok_and(|slot| slot.as_ref().is_none_or(|session|
+                        !session.lock_is_active() && session.document_change_ready()))
+                    {
+                        return Ok(Some("현재 입력을 마친 뒤 바탕쪽 위치 기록을 다시 실행하세요."));
+                    }
                     let save = record.then_some((&store, definition));
                     let result = self.preview.borrow_mut().apply_master_position_macro(proposal.approve(), save)
                         .map_err(|_| "선택한 구역 또는 문서가 변경됐거나 위치를 적용할 수 없습니다.")?;

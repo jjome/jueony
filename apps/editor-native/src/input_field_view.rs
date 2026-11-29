@@ -63,6 +63,8 @@ pub type InputFieldViewSnapshot = ScopedSelectionSnapshot<InputFieldView>;
 #[serde(deny_unknown_fields)]
 pub struct CellInputFieldView {
     fingerprint: CellDocumentFingerprint,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    generation: Option<ViewSourceGeneration>,
     section: usize,
     body_paragraph: usize,
     table_control: usize,
@@ -95,6 +97,23 @@ impl CellInputFieldView {
         Self::capture_with_owners(fingerprint, field, path.owners(), range)
     }
 
+    pub fn capture_bound(
+        fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration, field: &CellInputField<'_>,
+        path: &CellTablePath, range: (usize, usize),
+    ) -> Option<Self> {
+        let mut selection = Self::capture_at(fingerprint, field, path, range)?;
+        selection.generation = Some(generation);
+        Some(selection)
+    }
+
+    pub fn restore_bound(
+        self, fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration,
+        field: &CellInputField<'_>, path: &CellTablePath,
+    ) -> Option<(usize, usize)> {
+        let range = (self.anchor, self.focus);
+        (Self::capture_bound(fingerprint, generation, field, path, range)? == self).then_some(range)
+    }
+
     fn capture_with_owners(
         fingerprint: CellDocumentFingerprint, field: &CellInputField<'_>,
         owners: &[crate::view_preferences::NestedTableOwner], range: (usize, usize),
@@ -104,7 +123,7 @@ impl CellInputFieldView {
         }
         let owner = field.address.paragraph;
         Some(Self {
-            fingerprint, section: owner.table.anchor.section, body_paragraph: owner.table.anchor.index,
+            fingerprint, generation: None, section: owner.table.anchor.section, body_paragraph: owner.table.anchor.index,
             table_control: owner.table.control, owners: owners.to_vec(), row: owner.row, column: owner.column,
             cell_paragraph: owner.paragraph, field_control: field.address.control, field_id: field.address.field_id,
             start: field.bytes.start, end: field.bytes.end,

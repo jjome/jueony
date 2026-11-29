@@ -1161,6 +1161,21 @@ fn exercise_cell_field_view_restart(root: &std::path::Path, reopened: bool) {
         let owner = click(1);
         assert_eq!(read(None), (3, 0));
 
+        let original = state.preview.borrow().verified_view_source().unwrap();
+        let parked = root.join(format!("original-entry.{ext}"));
+        std::fs::rename(&path, &parked).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        state.open_document_path(hwnd, path.clone());
+        let replacement = state.preview.borrow().verified_view_source().unwrap();
+        assert_eq!(replacement.content, original.content);
+        assert_ne!(replacement.generation, original.generation);
+        let replaced = click(1);
+        assert!(state.open_cell_input_field_view(&owner).is_none());
+        assert_eq!(state.open_cell_input_field_view(&replaced).unwrap().range, None);
+        assert_ne!(read(None), (3, 0));
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert_eq!(std::fs::read(&parked).unwrap(), bytes);
+
         let copy = root.join(format!("copy.{ext}"));
         std::fs::write(&copy, &bytes).unwrap();
         state.open_document_path(hwnd, copy);

@@ -2619,6 +2619,8 @@ fn native_master_position_recording_menu_round_trip() {
         let mut workspaces = WorkspaceStore::open(&profiles).unwrap();
         let macros = MacroStore::open(&macro_path).unwrap();
         let window = Window::create().unwrap();
+        unsafe { let _ = ShowWindow(window.hwnd, windows::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE); }
+        window.draw_initial_frame().unwrap();
         let open = |path: &Path| window.state.open_document_path(window.hwnd, path.to_owned());
         let current = || window.state.preview.borrow().current_master_position().unwrap();
         let run = |index, command, position: Option<&str>, approval| {
@@ -2665,6 +2667,18 @@ fn native_master_position_recording_menu_round_trip() {
             run(0, 637, Some("2600"), Some(false));
             assert_eq!(current(), initial);
             assert!(macros.load_recording(workspace, "a-master").unwrap().is_none());
+
+            let service = std::rc::Rc::new(window.state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap());
+            let during_review = service.clone();
+            BEFORE_SECTION_RECORD_APPROVAL.set(Some(Box::new(move || assert!(during_review.start().unwrap()))));
+            run(0, 637, Some("2600"), Some(true));
+            assert!(window.state.tsf_is_composing());
+            assert_eq!(window.state.preview.borrow().notice(), Some("현재 입력을 마친 뒤 바탕쪽 위치 기록을 다시 실행하세요."));
+            assert_eq!(current(), initial);
+            assert!(macros.load_recording(workspace, "a-master").unwrap().is_none());
+            assert_eq!(std::fs::read(&source).unwrap(), baseline);
+            service.end().unwrap();
+
             let path = macro_path.join(format!("macro-definitions-{}.recordings.json", workspace.get()));
             let mut legacy = jueony_editor_native::macro_replay::DocumentMacro::default();
             legacy.add_replacement("old", "new").unwrap();

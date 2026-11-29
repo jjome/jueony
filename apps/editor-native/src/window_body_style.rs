@@ -672,9 +672,10 @@ impl WindowState {
         self.file_prompt.set(false);
         match result {
             Ok(Some(choice)) => self.run_formatting_edit(hwnd, scope, |preview| {
-                if let Err(message) = choice.check_source() {
-                    return preview.show_notice(message);
-                }
+                let _source = match choice.hold_source() {
+                    Ok(source) => source,
+                    Err(message) => return preview.show_notice(message),
+                };
                 let imported = if choice.id.character {
                     preview.import_character_style(version, &choice.bytes, choice.id.id, &choice.name)
                 } else {
@@ -940,7 +941,6 @@ fn choose_style_export(
 
 struct StyleImportChoice {
     bytes: Vec<u8>,
-    fingerprint: DocumentContentFingerprint,
     id: TransferStyleId,
     name: String,
     source: jueony_editor_native::Jueony,
@@ -960,11 +960,12 @@ fn style_import_error_notice(error: jueony_editor_native::DocumentError) -> &'st
 }
 
 impl StyleImportChoice {
-    fn check_source(&self) -> Result<(), &'static str> {
-        if self.source.view_source(self.version).ok().map(|(_, stamp)| stamp) != Some(self.fingerprint) {
-            return Err("선택한 원본 파일이 변경되었습니다. 스타일을 다시 선택하세요.");
-        }
-        Ok(())
+    fn hold_source(&self) -> Result<File, &'static str> {
+        use jueony_editor_native::FileError;
+        self.source.hold_verified_source(self.version).map_err(|error| match error {
+            FileError::ExternalChange | FileError::NotFound => "선택한 원본 파일이 변경되었습니다. 스타일을 다시 선택하세요.",
+            _ => "선택한 원본 파일을 잠글 수 없습니다. 파일 사용을 마친 뒤 다시 시도하세요.",
+        })
     }
 }
 
@@ -996,7 +997,7 @@ fn choose_style_import(hwnd: HWND) -> Result<Option<StyleImportChoice>, &'static
     let name = crate::story_dialog::edit_single_line(
         hwnd, IMPORT_NAME_TITLE, "대상 문서에서 사용할 고유한 이름", original_name,
     ).map_err(|_| "스타일 이름 입력 창을 열 수 없습니다.")?;
-    Ok(name.map(|name| StyleImportChoice { bytes, fingerprint, id: *id, name, source, version }))
+    Ok(name.map(|name| StyleImportChoice { bytes, id: *id, name, source, version }))
 }
 
 fn read_style_source(path: &Path) -> Result<Vec<u8>, &'static str> {
@@ -2647,6 +2648,8 @@ mod tests {
         static STYLE_DIALOG_CONTEXT: RefCell<String> = const { RefCell::new(String::new()) };
         static STYLE_DIALOG_BEFORE_REPLY: std::cell::Cell<Option<fn(HWND)>> = const { std::cell::Cell::new(None) };
         static IMPORT_SOURCE_CHANGE: RefCell<Option<(PathBuf, Vec<u8>)>> = const { RefCell::new(None) };
+        static IMPORT_WRITABLE_SOURCE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+        static IMPORT_WRITER: RefCell<Option<std::fs::File>> = const { RefCell::new(None) };
         static CHARACTER_FILE_REPLACEMENT: RefCell<Option<(PathBuf, Vec<u8>)>> = const { RefCell::new(None) };
         static RENAME_CONFIRM: std::cell::Cell<Option<(bool, Option<fn(HWND)>)>> = const { std::cell::Cell::new(None) };
     }
@@ -2708,6 +2711,11 @@ mod tests {
         })) {
             if let Some((path, bytes)) = IMPORT_SOURCE_CHANGE.take() {
                 std::fs::write(path, bytes).expect("replace synthetic source during style name confirmation");
+            }
+            if let Some(path) = IMPORT_WRITABLE_SOURCE.take() {
+                let writer = std::fs::OpenOptions::new().write(true).open(path)
+                    .expect("hold a synthetic source open for writing during import");
+                assert!(IMPORT_WRITER.replace(Some(writer)).is_none());
             }
             replace_character_style_file(owner);
         }
@@ -5446,6 +5454,17 @@ mod tests {
                 import_via_menu(hwnd, Some(&absent), Some(NAME), 3);
                 assert_eq!(revision(), before);
                 assert!(state.preview.borrow().notice().unwrap().contains("리소스"));
+                IMPORT_WRITABLE_SOURCE.replace(Some(source.clone()));
+                import_via_menu(hwnd, Some(&source), Some(NAME), 3);
+                assert!(IMPORT_WRITABLE_SOURCE.take().is_none());
+                assert_eq!(revision(), before);
+                assert_eq!(selection(), selected);
+                assert_eq!(state.preview.borrow().notice(),
+                    Some("선택한 원본 파일을 잠글 수 없습니다. 파일 사용을 마친 뒤 다시 시도하세요."));
+                assert_eq!(std::fs::read(&source).unwrap(), bytes);
+                send_command(hwnd, MenuCommand::Undo);
+                assert_eq!(revision(), before, "an open source writer must not add an Undo entry");
+                drop(IMPORT_WRITER.take().expect("source writer must span the import"));
                 import_via_menu(hwnd, Some(&source), Some(NAME), 3);
                 let after = revision();
                 assert_eq!(after.revision, before.revision + 1,

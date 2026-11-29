@@ -318,8 +318,9 @@ pub(crate) fn confirm_style_rename(
     confirm_text_change(owner, "문단 스타일 이름 변경 확인", before, after, &AGENT_EDIT_CONTROLS)
 }
 
-pub(crate) fn confirm_agent_simple_row(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
-    confirm_text_change(owner, "AI 빈 행 추가 확인", before, after, &AGENT_EDIT_CONTROLS)
+pub(crate) fn confirm_agent_simple_row(owner: HWND, before: &str, after: &str, local: bool) -> Result<bool, ModelDialogError> {
+    let title = if local { "세로 병합 표 빈 행 추가 확인" } else { "AI 빈 행 추가 확인" };
+    confirm_text_change(owner, title, before, after, &AGENT_EDIT_CONTROLS)
 }
 
 pub(crate) fn confirm_agent_empty_row_delete(owner: HWND, before: &str, after: &str, kind: crate::agent_review::agent_empty_row_delete::RowDeletion, local: bool) -> Result<bool, ModelDialogError> {

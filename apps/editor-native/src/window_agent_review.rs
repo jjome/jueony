@@ -343,12 +343,36 @@ impl WindowState {
     }
 
     pub(super) fn confirm_prepared_simple_row(&self, hwnd: HWND, prepared: crate::preview::table_cell_size::PreparedSimpleRow) {
+        self.confirm_simple_row(hwnd, prepared, false);
+    }
+
+    pub(super) fn run_local_vertical_merge_row_insert(&self, hwnd: HWND) {
+        use crate::agent_review::agent_simple_row::RowInsertion;
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) { return; }
+        self.cancel_text_drag(hwnd);
+        if !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "보호된 문서에서는 행을 추가할 수 없습니다.");
+        }
+        let Some((tab, workspace)) = self.active_document_tab().zip(self.repeated_row_workspace().ok()) else {
+            return self.set_notice(hwnd, "업무와 문서 탭을 확인하세요.");
+        };
+        let prepared = self.preview.borrow().prepare_agent_simple_row(Some(tab), RowInsertion::InsideVerticalMerge);
+        match prepared {
+            Ok(mut prepared) => {
+                prepared.repeated_workspace = Some(workspace);
+                self.confirm_simple_row(hwnd, prepared, true);
+            }
+            Err(_) => self.set_notice(hwnd, "행을 추가할 수 있는 세로 병합 경계의 오른쪽 셀을 선택하세요."),
+        }
+    }
+
+    fn confirm_simple_row(&self, hwnd: HWND, prepared: crate::preview::table_cell_size::PreparedSimpleRow, local: bool) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.simple_row_target_is_current(&prepared) {
             return self.set_notice(hwnd, "검토하던 셀 또는 문서가 바뀌었습니다.");
         }
         let focus = unsafe { GetFocus() };
         self.file_prompt.set(true);
-        let accepted = crate::model_dialog::confirm_agent_simple_row(hwnd, &prepared.comparison.before, &prepared.comparison.after);
+        let accepted = crate::model_dialog::confirm_agent_simple_row(hwnd, &prepared.comparison.before, &prepared.comparison.after, local);
         self.file_prompt.set(false);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;

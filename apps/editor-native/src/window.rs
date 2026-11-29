@@ -1353,6 +1353,7 @@ impl WindowState {
             MenuCommand::SplitTableAtRow => self.run_split_table_at_row(hwnd),
             MenuCommand::DeleteTableRow => self.run_delete_table_strip(hwnd, true),
             MenuCommand::DeleteVerticalMergeEmptyRow => self.run_local_vertical_merge_row_delete(hwnd),
+            MenuCommand::InsertVerticalMergeEmptyRow => self.run_local_vertical_merge_row_insert(hwnd),
             MenuCommand::DeleteTableColumn => self.run_delete_table_strip(hwnd, false),
             MenuCommand::EditMergedPrimaryParagraph => self.run_merged_primary_paragraph(hwnd),
             MenuCommand::SubdivideBodyCell => self.run_body_cell_subdivision(hwnd),

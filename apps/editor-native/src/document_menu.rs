@@ -575,7 +575,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::FillTableIntegers, w!("정수 채우기...")),
         (MenuCommand::FillTableDatesDaily, w!("날짜 채우기 (하루씩)...")),
         (MenuCommand::FillTableDatesWeekly, w!("날짜 채우기 (한 주씩)...")),
-        (MenuCommand::FillTableDatesDayInterval, w!("날짜 채우기 (일·월·년 간격 지정)…")),
+        (MenuCommand::FillTableDatesDayInterval, w!("날짜 채우기 (일·주·월·년 간격 지정)…")),
         (MenuCommand::FillTableDatesMonthly, w!("날짜 채우기 (한 달씩)...")),
         (MenuCommand::FillTableDatesYearly, w!("날짜 채우기 (한 해씩)...")),
         (MenuCommand::SplitTableCell, w!("셀 나누기")),

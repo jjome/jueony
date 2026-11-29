@@ -6765,7 +6765,7 @@ impl WindowState {
             };
             self.file_prompt.set(true);
             let input = crate::story_dialog::edit_single_line(
-                hwnd, "날짜 채우기 간격", "0이 아닌 정수와 단위를 입력하세요. 예: 14일, -2개월, 3년. 숫자만 입력하면 일 단위입니다.", "1일",
+                hwnd, "날짜 채우기 간격", "0이 아닌 정수와 단위를 입력하세요. 예: 14일, 2주, -2개월, 3년. 숫자만 입력하면 일 단위입니다.", "1일",
             );
             self.file_prompt.set(false);
             let text = match input {
@@ -6774,15 +6774,21 @@ impl WindowState {
                 Err(_) => return self.set_notice(hwnd, "날짜 간격 입력 창을 열 수 없습니다."),
             };
             let text = text.trim();
-            let (number, unit): (&str, fn(i32) -> TableDateStep) = if let Some(number) = text.strip_suffix("개월") {
-                (number, TableDateStep::Months)
-            } else if let Some(number) = text.strip_suffix('년') {
-                (number, TableDateStep::Years)
-            } else {
-                (text.strip_suffix('일').unwrap_or(text), TableDateStep::Days)
-            };
+            let (number, unit, scale): (&str, fn(i32) -> TableDateStep, i32) =
+                if let Some(number) = text.strip_suffix('주') {
+                    (number, TableDateStep::Days, 7)
+                } else if let Some(number) = text.strip_suffix("개월") {
+                    (number, TableDateStep::Months, 1)
+                } else if let Some(number) = text.strip_suffix('년') {
+                    (number, TableDateStep::Years, 1)
+                } else {
+                    (text.strip_suffix('일').unwrap_or(text), TableDateStep::Days, 1)
+                };
             let Some(amount) = number.trim().parse::<i32>().ok().filter(|amount| *amount != 0) else {
-                return self.set_notice(hwnd, "0이 아닌 정수와 일·개월·년 중 하나를 입력하세요.");
+                return self.set_notice(hwnd, "0이 아닌 정수와 일·주·개월·년 중 하나를 입력하세요.");
+            };
+            let Some(amount) = amount.checked_mul(scale) else {
+                return self.set_notice(hwnd, "날짜 간격이 너무 큽니다.");
             };
             if self.tsf_is_composing() || !review_scope_is_current()
                 || !self.active_document_allows_cell_edit()

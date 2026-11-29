@@ -352,13 +352,24 @@ impl WindowState {
             .ok_or(stale)?;
         let workspace = format!("{} (ID {})", workspace.name(), workspace.id().get());
         const CLEAR: u16 = 256;
-        let mut rows: Vec<_> = choices.iter().map(|choice| (u16::from(choice.id), choice.name.clone())).collect();
+        let slots = keys.saved_slots();
+        let other_digit = |style: u8| {
+            (0..10u8).find(|&number| number != digit
+                && slots[usize::from(number)].as_ref().is_some_and(|choice| choice.id == style))
+        };
+        let mut rows: Vec<_> = choices.iter().map(|choice| {
+            let display = other_digit(choice.id).map_or_else(
+                || choice.name.clone(), |from| format!("{} (Ctrl+{from})", choice.name),
+            );
+            (u16::from(choice.id), display)
+        }).collect();
         rows.push((CLEAR, "배정 해제".into()));
         let point = style_menu_position()?;
         let Some(chosen) = crate::preview::body_font_menu::choose_declaration(
             hwnd, point.x, point.y, &rows, old.as_ref().map(|choice| u16::from(choice.id)),
         ).map_err(|_| "스타일 목록을 열 수 없습니다.")? else { return Ok(None) };
         let replacement = choices.into_iter().find(|choice| u16::from(choice.id) == chosen);
+        let move_from = replacement.as_ref().and_then(|choice| other_digit(choice.id).map(|from| (from, choice.id)));
         let label = |choice: Option<&jueony_editor_native::user_style_shortcuts::StyleChoice>| {
             choice.map_or_else(|| "기본 동작".into(), |choice| format!("[{}] {}", choice.id, choice.name))
         };
@@ -366,7 +377,10 @@ impl WindowState {
         let new_name = label(replacement.as_ref());
         let reset = if replaces_scope { "\n이 창의 이전 세션 배정을 비웁니다." } else { "" };
         let lifetime = if saved_scope.is_some() { "이 문서의 현재 저장본에 배정을 저장할까요?" } else { "이번 세션에 적용할까요?" };
-        let question = format!("업무: {workspace}\n문서: {document}\n대상: 현재 문서의 문단 스타일\nCtrl+{digit}: {old_name} → {new_name}{reset}\n{lifetime}");
+        let release = move_from.map_or_else(String::new, |(from, _)| {
+            format!("\nCtrl+{from}: {new_name} → 기본 동작")
+        });
+        let question = format!("업무: {workspace}\n문서: {document}\n대상: 현재 문서의 문단 스타일\nCtrl+{digit}: {old_name} → {new_name}{release}{reset}\n{lifetime}");
         let question: Vec<_> = question.encode_utf16().chain([0]).collect();
         if unsafe { MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), w!("사용자 스타일 번호 확인"), MB_YESNO | MB_DEFBUTTON2) } != IDYES {
             return Ok(None);
@@ -377,6 +391,12 @@ impl WindowState {
         // the window did not change to a different profile during the dialog.
         let active = self.user_style_workspace().ok_or(stale)?;
         if active.directory() != store.directory() { return Err(stale) }
+        // Edit the local copy; the two slots become visible together only after publication.
+        if let Some((from, style)) = move_from {
+            preview.replace_user_style_shortcut(&mut keys, store, AssignmentChange {
+                digit: from, expected: Some(style), replacement: None,
+            }).map_err(user_style_error)?;
+        }
         preview.replace_user_style_shortcut(&mut keys, store, AssignmentChange {
             digit, expected: old.map(|choice| choice.id), replacement,
         }).map_err(user_style_error)?;

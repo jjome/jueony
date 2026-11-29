@@ -3,7 +3,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::{
-    Cancellation, GenerationOutcome, GenerationRequest, ModelFailure, ModelReferenceData,
+    BodyToolArguments, Cancellation, GenerationOutcome, GenerationRequest, ModelFailure, ModelReferenceData,
     ProviderId, RequestBudget, is_blank_model_text, winhttp::post_loopback_json,
 };
 
@@ -13,6 +13,17 @@ const MAX_OUTPUT_TOKENS: u32 = 2048;
 pub struct OpenAiCompatibleLoopback;
 
 impl OpenAiCompatibleLoopback {
+    /// Reads one replacement proposal. It supplies no executable tool calls or outside targets.
+    pub fn parse_selected_range_replacement(text: &str) -> Result<String, ModelFailure> {
+        let BodyToolArguments { slot, replacement } = serde_json::from_str(text).map_err(|_| ModelFailure::InvalidResponse)?;
+        if slot != 0 || replacement.chars().count() > 1024 || is_blank_model_text(&replacement)
+            || replacement.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}' | '\u{fffc}'))
+        {
+            return Err(ModelFailure::InvalidResponse);
+        }
+        Ok(replacement)
+    }
+
     /// Run on a worker. The local adapter accepts no credentials or document tools.
     pub fn generate(
         request: GenerationRequest<'_>,

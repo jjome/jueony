@@ -80,6 +80,7 @@ pub(crate) enum ModelOutput {
     OpenAiSimpleCellText(crate::agent_review::SimpleCellTextTarget, String),
     OpenAiReplacePrimary(crate::agent_review::ReplacePrimaryTarget, String),
     Text(GenerationOutcome),
+    LocalReadRangeProposal(String),
     OpenAiBodyDraft(BodyDraftContext, String),
     OpenAiRewrite(Vec<u8>),
     OpenAiBodyCandidates(Vec<String>),
@@ -838,7 +839,20 @@ impl ModelJob {
         if !matches!(selection.provider(), ProviderId::OpenAiCompatibleLoopback(_)) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, ModelFailure::InvalidModel));
         }
-        Self::spawn_approved_local_text(selection, consent, LOCAL_CONNECTION_CHECK_PROMPT.to_owned(), None, false)
+        Self::spawn_approved_local_text(selection, consent, LOCAL_CONNECTION_CHECK_PROMPT.to_owned(), None, false,
+            |result| Ok(ModelOutput::Text(result)))
+    }
+
+    pub(crate) fn spawn_local_read_range_proposal(
+        current: &ChatModelSettings, consent: NetworkConsent, prompt: String,
+    ) -> io::Result<Self> {
+        let selection = current.selection();
+        if !matches!(selection.provider(), ProviderId::OpenAiCompatibleLoopback(_)) || !consent.permits(selection) {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, ModelFailure::ConsentRequired));
+        }
+        Self::spawn_approved_local_text(selection.clone(), consent, prompt, None, true, |result| {
+            OpenAiCompatibleLoopback::parse_selected_range_replacement(&result.text).map(ModelOutput::LocalReadRangeProposal)
+        })
     }
 
     fn spawn_local_read_only(
@@ -851,12 +865,14 @@ impl ModelJob {
         }
         let consent = approval.into_network_consent(current)
             .map_err(|error| io::Error::new(io::ErrorKind::PermissionDenied, error))?;
-        Self::spawn_approved_local_text(selection.clone(), consent, prompt, references, includes_selected_body)
+        Self::spawn_approved_local_text(selection.clone(), consent, prompt, references, includes_selected_body,
+            |result| Ok(ModelOutput::Text(result)))
     }
 
     fn spawn_approved_local_text(
         selection: ModelSelection, consent: NetworkConsent, prompt: String,
         references: Option<ModelReferenceData>, includes_selected_body: bool,
+        finish: impl FnOnce(GenerationOutcome) -> ModelResult + Send + 'static,
     ) -> io::Result<Self> {
         let request = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
         let policy_path = std::env::var_os(POLICY_PATH_VARIABLE);
@@ -872,12 +888,12 @@ impl ModelJob {
             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
             if let Some(reply) = offline_reply {
                 return OpenAiCompatibleLoopback::generate_offline_fixture(request, references, cancellation,
-                    REQUEST_TIMEOUT, reply).map(ModelOutput::Text);
+                    REQUEST_TIMEOUT, reply).and_then(finish);
             }
             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
             if offline_only { return Err(ModelFailure::InvalidResponse); }
             OpenAiCompatibleLoopback::generate(request, references, cancellation, REQUEST_TIMEOUT)
-                .map(ModelOutput::Text)
+                .and_then(finish)
         })
     }
 

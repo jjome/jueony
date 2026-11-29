@@ -1,4 +1,4 @@
-use std::{fmt, fs::File, ops::Range, path::Path};
+use std::{collections::BTreeMap, fmt, fs::File, ops::Range, path::Path};
 
 use serde::{Deserialize, Deserializer, de::{self, MapAccess, Visitor}};
 use sha2::{Digest, Sha256};
@@ -98,14 +98,7 @@ impl LegacyOperation {
         use LegacyBodyReplayError::InvalidRecord;
         let is_replace = matches!(&self, Self::ReplaceBodyText { .. });
         let (start, count, replacement) = match self {
-            Self::CreateDocument { paragraphs } => {
-                if !(1..=8).contains(&paragraphs.len()) || !paragraphs.iter().any(|text| !text.trim().is_empty())
-                    || paragraphs.iter().any(|text| text.chars().count() > 120 || !plain_literal(text))
-                {
-                    return Err(InvalidRecord);
-                }
-                return Ok(LegacyBodyChange::NewDocument(paragraphs));
-            }
+            Self::CreateDocument { paragraphs } => return Ok(LegacyBodyChange::NewDocument(LegacyDocumentDraft::new(paragraphs)?)),
             Self::ReplaceBodyText { start, count, text, .. } => (start, count, text),
             Self::DeleteBodyText { start, count, .. } => (start, count, String::new()),
             Self::InsertBodyParagraphs { paragraphs, .. } => {
@@ -159,7 +152,7 @@ impl LegacyOperation {
 }
 
 enum LegacyBodyChange {
-    NewDocument(Vec<String>),
+    NewDocument(LegacyDocumentDraft),
     Replace { bytes: Range<usize>, replacement: String },
     Append(Vec<String>),
     Format(CharacterFormat),
@@ -175,6 +168,75 @@ pub enum LegacyBodyPlan<'a> {
     Table(&'a [Vec<String>]),
 }
 
+pub struct LegacyDocumentDraft {
+    paragraphs: Vec<String>,
+    variables: Vec<String>,
+}
+
+impl LegacyDocumentDraft {
+    fn new(paragraphs: Vec<String>) -> Result<Self, LegacyBodyReplayError> {
+        if !valid_draft_paragraphs(&paragraphs) {
+            return Err(LegacyBodyReplayError::InvalidRecord);
+        }
+        let mut variables = Vec::new();
+        for (_, name) in paragraphs.iter().flat_map(|text| legacy_variables(text)) {
+            if !variables.iter().any(|existing: &String| existing.as_str() == name) {
+                variables.push(name.to_owned());
+                if variables.len() > 20 {
+                    return Err(LegacyBodyReplayError::InvalidRecord);
+                }
+            }
+        }
+        Ok(Self { paragraphs, variables })
+    }
+
+    pub fn has_variables(&self) -> bool {
+        !self.variables.is_empty()
+    }
+
+    pub fn variable_lines(&self) -> String {
+        self.variables.iter().map(|name| format!("{name}=")).collect::<Vec<_>>().join("\r\n")
+    }
+
+    pub fn resolve_input(&self, input: &str) -> Result<Vec<String>, LegacyBodyReplayError> {
+        use LegacyBodyReplayError::InvalidVariables;
+        let mut values = BTreeMap::new();
+        for line in input.lines().filter(|line| !line.is_empty()) {
+            let (name, value) = line.split_once('=').ok_or(InvalidVariables)?;
+            if value.is_empty() || value.encode_utf16().count() > 4_000 || !plain_text(value)
+                || !self.variables.iter().any(|expected| expected.as_str() == name)
+                || values.insert(name, value).is_some()
+            {
+                return Err(InvalidVariables);
+            }
+        }
+        if values.len() != self.variables.len() {
+            return Err(InvalidVariables);
+        }
+        let mut resolved = Vec::with_capacity(self.paragraphs.len());
+        for template in &self.paragraphs {
+            let mut paragraph = String::new();
+            let mut previous = 0;
+            for (range, name) in legacy_variables(template) {
+                paragraph.push_str(&template[previous..range.start]);
+                paragraph.push_str(values.get(name).ok_or(InvalidVariables)?);
+                previous = range.end;
+            }
+            paragraph.push_str(&template[previous..]);
+            resolved.push(paragraph);
+        }
+        if !valid_draft_paragraphs(&resolved) {
+            return Err(LegacyBodyReplayError::DraftTooLong);
+        }
+        Ok(resolved)
+    }
+}
+
+fn valid_draft_paragraphs(paragraphs: &[String]) -> bool {
+    (1..=8).contains(&paragraphs.len()) && paragraphs.iter().any(|text| !text.trim().is_empty())
+        && paragraphs.iter().all(|text| text.chars().count() <= 120 && plain_text(text))
+}
+
 #[derive(Debug)]
 pub enum LegacyBodyReplayError {
     ReadSource,
@@ -182,6 +244,8 @@ pub enum LegacyBodyReplayError {
     ChangedSource,
     MissingParagraph,
     AmbiguousParagraph,
+    InvalidVariables,
+    DraftTooLong,
 }
 
 impl fmt::Display for LegacyBodyReplayError {
@@ -192,6 +256,8 @@ impl fmt::Display for LegacyBodyReplayError {
             Self::ChangedSource => "검토한 레거시 기록 파일이 변경되었습니다. 파일을 다시 선택하세요.",
             Self::MissingParagraph => "기록의 기준과 일치하는 편집 가능한 본문 문단을 찾을 수 없습니다.",
             Self::AmbiguousParagraph => "기록의 기준과 일치하는 본문 문단이 여러 개입니다.",
+            Self::InvalidVariables => "기록된 변수마다 한 줄에 이름=값을 한 번씩 입력하세요.",
+            Self::DraftTooLong => "변수 적용 뒤에는 각 문단이 120자 이내이고 문서에 본문이 있어야 합니다.",
         })
     }
 }
@@ -236,9 +302,9 @@ impl LegacyBodyReplay {
         (&self.workspace_id, &self.name, &self.id)
     }
 
-    pub fn new_document_paragraphs(&self) -> Option<&[String]> {
+    pub fn new_document_draft(&self) -> Option<&LegacyDocumentDraft> {
         match &self.change {
-            LegacyBodyChange::NewDocument(paragraphs) => Some(paragraphs),
+            LegacyBodyChange::NewDocument(draft) => Some(draft),
             _ => None,
         }
     }
@@ -294,18 +360,30 @@ fn valid_anchor_key(key: &str) -> bool {
     })
 }
 
-fn has_legacy_variable(text: &str) -> bool {
-    text.match_indices("{{").any(|(index, _)| {
-        text[index + 2..].split_once("}}").is_some_and(|(name, _)| {
-            (1..=40).contains(&name.chars().count()) && name.chars().all(|ch| {
+fn legacy_variables(text: &str) -> impl Iterator<Item = (Range<usize>, &str)> {
+    let mut search = 0;
+    std::iter::from_fn(move || {
+        while let Some(relative) = text[search..].find("{{") {
+            let start = search + relative;
+            search = start + 1;
+            let (name, _) = text[start + 2..].split_once("}}")?;
+            if (1..=40).contains(&name.chars().count()) && name.chars().all(|ch| {
                 ch.is_ascii_alphanumeric() || matches!(ch, '_' | ' ' | '\u{ac00}'..='\u{d7a3}')
-            })
-        })
+            }) {
+                search = start + name.len() + 4;
+                return Some((start..search, name));
+            }
+        }
+        None
     })
 }
 
 fn plain_literal(text: &str) -> bool {
-    !text.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}')) && !has_legacy_variable(text)
+    plain_text(text) && legacy_variables(text).next().is_none()
+}
+
+fn plain_text(text: &str) -> bool {
+    !text.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
 }
 
 fn valid_legacy_table_rows(rows: &[Vec<String>]) -> bool {

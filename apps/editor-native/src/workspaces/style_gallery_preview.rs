@@ -154,6 +154,33 @@ struct Style {
     para: Map<String, Value>,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PortableTabs {
+    auto_left: bool,
+    auto_right: bool,
+    stops: Vec<PortableTabStop>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct PortableTabStop {
+    position: u32,
+    #[serde(rename = "type")]
+    alignment: u8,
+    fill: u8,
+}
+
+impl PortableTabs {
+    fn is_supported(&self) -> bool {
+        self.stops.len() <= 32
+            && self.stops.iter().all(|stop| (1..=283465).contains(&stop.position)
+                && stop.alignment <= 3 && stop.fill <= 3)
+            && self.stops.windows(2).all(|pair| pair[0].position < pair[1].position)
+    }
+}
+
+
 fn unique_shape<'de, D: serde::Deserializer<'de>>(value: D) -> std::result::Result<Map<String, Value>, D::Error> {
     struct ShapeVisitor;
     impl<'de> serde::de::Visitor<'de> for ShapeVisitor {
@@ -161,7 +188,16 @@ fn unique_shape<'de, D: serde::Deserializer<'de>>(value: D) -> std::result::Resu
         fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.write_str("a shape with unique keys") }
         fn visit_map<A: serde::de::MapAccess<'de>>(self, mut input: A) -> std::result::Result<Self::Value, A::Error> {
             let mut shape = Map::new();
-            while let Some((key, value)) = input.next_entry()? {
+            while let Some(key) = input.next_key::<String>()? {
+                let value = if key == "tabs" {
+                    let tabs: PortableTabs = input.next_value()?;
+                    if !tabs.is_supported() {
+                        return Err(serde::de::Error::custom("invalid portable paragraph tabs"));
+                    }
+                    serde_json::to_value(tabs).map_err(serde::de::Error::custom)?
+                } else {
+                    input.next_value()?
+                };
                 if shape.insert(key, value).is_some() {
                     return Err(serde::de::Error::custom("duplicate shape key"));
                 }
@@ -293,7 +329,7 @@ fn parse(
         if !labels.insert(label.to_lowercase()) {
             return Err(InvalidDefinition);
         }
-        entries.push(GalleryEntryPreview { id: entry.id, label, styles: styles(&entry.package)? });
+        entries.push(GalleryEntryPreview { id: entry.id, label, styles: styles(&entry.package, false)? });
     }
     let mut slots = HashSet::new();
     for shortcut in &mut profile.shortcuts {
@@ -314,7 +350,7 @@ fn parse(
 /// Validates a standalone plain two-style v1 package with a closed mutual next-style link.
 pub fn read_portable_paragraph_pair(bytes: &[u8]) -> Result<Vec<StylePreview>> {
     let package = parse_portable_paragraph_pair(bytes)?;
-    styles(&package)
+    styles(&package, true)
 }
 
 pub(crate) fn hold_portable_paragraph_pair(
@@ -322,7 +358,7 @@ pub(crate) fn hold_portable_paragraph_pair(
 ) -> Result<(std::fs::File, [rhwp_wrap::PortableParagraphStyleDefinition; 2])> {
     let (hold, bytes) = read_legacy_source(source).map_err(Source)?;
     let package = parse_portable_paragraph_pair(&bytes)?;
-    styles(&package)?;
+    styles(&package, true)?;
     let [first, second]: [Style; 2] = package.styles.try_into().map_err(|_| InvalidDefinition)?;
     Ok((hold, [portable_paragraph_definition(first), portable_paragraph_definition(second)]))
 }
@@ -348,6 +384,11 @@ fn portable_paragraph_definition(mut style: Style) -> rhwp_wrap::PortableParagra
             _ => {}
         }
     }
+    if style.para.get("tabs").is_some_and(|tabs| tabs["autoLeft"] == false && tabs["autoRight"] == false
+        && tabs["stops"].as_array().is_some_and(Vec::is_empty))
+    {
+        style.para.remove("tabs");
+    }
     let mut paragraph = Value::Object(style.para);
     let mut character = Value::Object(style.char);
     canonicalize_numbers(&mut paragraph);
@@ -371,7 +412,7 @@ fn parse_portable_paragraph_pair(bytes: &[u8]) -> Result<Package> {
     Ok(package)
 }
 
-fn styles(package: &Package) -> Result<Vec<StylePreview>> {
+fn styles(package: &Package, permit_tabs: bool) -> Result<Vec<StylePreview>> {
     if package.format != "jueony-styles" || package.version != 1 {
         return Err(UnsupportedVersion);
     }
@@ -393,7 +434,7 @@ fn styles(package: &Package) -> Result<Vec<StylePreview>> {
         {
             return Err(InvalidDefinition);
         }
-        validate_shapes(&style.char, &style.para)?;
+        validate_shapes(&style.char, &style.para, permit_tabs)?;
         let definition = serde_json::to_vec(style).map_err(|_| InvalidDefinition)?;
         let basics = StyleBasics {
             fonts: serde_json::from_value(style.char["fontFamilies"].clone()).map_err(|_| InvalidDefinition)?,
@@ -426,7 +467,7 @@ fn valid_text(value: &str, limit: usize, empty_allowed: bool) -> bool {
         && !value.bytes().any(|b| b < 32 || b == 127)
 }
 
-fn validate_shapes(char: &Map<String, Value>, para: &Map<String, Value>) -> Result<()> {
+fn validate_shapes(char: &Map<String, Value>, para: &Map<String, Value>, permit_tabs: bool) -> Result<()> {
     const COLORS: &[&str] = &["underlineColor", "strikeColor", "textColor", "shadeColor", "shadowColor"];
     const CHAR_FLAGS: &[&str] = &["bold", "italic", "underline", "strikethrough", "subscript", "superscript", "emboss", "engrave", "kerning"];
     const PARA_FLAGS: &[&str] = &["widowOrphan", "keepWithNext", "keepLines", "pageBreakBefore", "fontLineHeight", "singleLine", "autoSpaceKrEn", "autoSpaceKrNum"];
@@ -449,6 +490,7 @@ fn validate_shapes(char: &Map<String, Value>, para: &Map<String, Value>) -> Resu
         || COLORS.contains(&key) || CHAR_FLAGS.contains(&key)
         || CHAR_NUMBERS.iter().any(|item| item.0 == key) || LANGUAGE_VALUES.iter().any(|item| item.0 == key);
     let para_known = |key: &str| matches!(key, "alignment" | "lineSpacingType")
+        || permit_tabs && key == "tabs"
         || PARA_FLAGS.contains(&key) || OPTIONAL_PARA.contains(&key) || PARA_NUMBERS.iter().any(|item| item.0 == key);
     if char.keys().any(|key| !char_known(key)) || para.keys().any(|key| !para_known(key)) {
         return Err(UnsupportedDefinition);

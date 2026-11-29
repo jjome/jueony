@@ -199,7 +199,8 @@ fn check_read_range_edit<const SUITE: u8>() {
             VERIFIED_TAB_SWITCH => &["verified-switch"],
             VERIFIED_REOPEN => &["verified-reopen"],
             READ_EDIT_APPROVALS => &["send-cancel", "policy", "workspace", "slot", "overlong", "apply-cancel",
-                "late-chat", "late-tab", "late-policy", "late-source", "stop-before", "stop-after", "success"],
+                "late-chat", "late-tab", "late-policy", "late-source", "stop-before", "stop-after", "success",
+                "local-send-cancel", "local-stale-source", "local-slot", "local-apply-cancel", "local-success"],
             _ => unreachable!(),
         };
         use jueony_editor_native::{
@@ -283,7 +284,65 @@ fn check_read_range_edit<const SUITE: u8>() {
                 server.join().unwrap();
                 select("가".len(), "가🧩".len());
 
-                if matches!(case, "send-cancel" | "policy" | "workspace") {
+                if case.starts_with("local-") {
+                    let proposal = json!({"slot": usize::from(case == "local-slot"), "replacement": "🧪"}).to_string();
+                    let (sender, observed) = mpsc::channel();
+                    crate::model_job::LOCAL_OFFLINE_ONLY.set(true);
+                    crate::model_job::LOCAL_OFFLINE_REPLY.set(Some(Box::new(move |request| {
+                        sender.send(request).unwrap();
+                        json!({"choices":[{"finish_reason":"stop","message":{
+                            "role":"assistant","content":proposal,
+                        }}]}).to_string().into_bytes()
+                    })));
+                    let change = (case == "local-stale-source").then(|| {
+                        let path = path.clone();
+                        Box::new(move || fs::write(&path, b"synthetic external change").unwrap()) as Box<dyn FnOnce()>
+                    });
+                    invoke_local_range_proposal(owner, port, case != "local-send-cancel", change);
+                    assert_eq!(state.preview.borrow().document_version(), version);
+                    if matches!(case, "local-send-cancel" | "local-stale-source") {
+                        assert!(!state.model_session.has_request());
+                        assert!(matches!(observed.try_recv(), Err(mpsc::TryRecvError::Empty)));
+                        assert!(crate::model_job::LOCAL_OFFLINE_REPLY.take().is_some());
+                        if case == "local-stale-source" {
+                            fs::write(&path, &bytes).unwrap();
+                        }
+                    } else {
+                        wait_for_worker(state);
+                        let requested: Value = serde_json::from_slice(&observed.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
+                        let message = requested["messages"][0]["content"].as_str().unwrap();
+                        assert_eq!(message.split_once("\r\n\r\n").unwrap().1, "🧩");
+                        assert_eq!(requested, json!({
+                            "model": "synthetic-read-seed", "stream": false, "max_tokens": 2048,
+                            "messages": [{"role":"user", "content":message}],
+                        }));
+                        assert!(crate::model_job::LOCAL_OFFLINE_REPLY.take().is_none());
+                        let timer = if case == "local-slot" { None } else {
+                            REVIEW_ACTION.set(Some((case == "local-success", Instant::now() + Duration::from_secs(5))));
+                            Some(unsafe { SetTimer(Some(owner), 127, 25, Some(drive_tool_review)) })
+                        };
+                        let id = state.model_session.test_worker().unwrap().id;
+                        unsafe { let _ = SendMessageW(owner, WM_TIMER, Some(WPARAM(id)), None); }
+                        if let Some(timer) = timer {
+                            unsafe { let _ = KillTimer(Some(owner), timer); }
+                            assert!(REVIEW_ACTION.take().is_none());
+                        }
+                        assert_eq!(state.preview.borrow().document_version(), version);
+                        let mut message = MSG::default();
+                        let queued = unsafe {
+                            PeekMessageW(&mut message, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE)
+                        }.as_bool();
+                        assert_eq!(queued, case == "local-success");
+                        if queued {
+                            unsafe { let _ = DispatchMessageW(&message); }
+                            assert!(state.model_session.read_range_receipt.borrow().as_ref().is_some_and(|receipt| {
+                                receipt.review_id == message.wParam.0 && receipt.original == version
+                                    && receipt.applied.revision == version.revision + 1
+                            }));
+                        }
+                    }
+                    crate::model_job::LOCAL_OFFLINE_ONLY.set(false);
+                } else if matches!(case, "send-cancel" | "policy" | "workspace") {
                     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
                     listener.set_nonblocking(true).unwrap();
                     OPENAI_WIRE.set(Some(listener.local_addr().unwrap().port()));
@@ -523,12 +582,12 @@ fn check_read_range_edit<const SUITE: u8>() {
                     if case == "late-source" { fs::write(&path, &bytes).unwrap(); }
                 }
                 let text = || state.preview.borrow().text_snapshot().unwrap().text.to_owned();
-                if case == "success" {
+                if matches!(case, "success" | "local-success") {
                     assert_eq!(text(), AFTER);
                     assert!(state.preview.borrow().notice().is_some_and(|notice| {
                         notice.starts_with("AI 제안 적용 완료") && notice.contains("UTF-8 3..7")
                     }));
-                    let copy = directory.join(format!("verified.{extension}"));
+                    let copy = directory.join(format!("verified-{case}.{extension}"));
                     state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
                     let mut reopened = jueony_editor_native::open();
                     let saved = reopened.open_file(copy).unwrap();
@@ -737,6 +796,23 @@ unsafe extern "system" fn drive_seed_followup(owner: HWND, _: u32, timer: usize,
                 driver.stage = 2;
                 Some(if driver.approve { IDOK } else { IDCANCEL })
             }
+            (2, "읽은 선택 구간의 로컬 전송 확인") => {
+                let read = |id| {
+                    let mut buffer = [0u16; 256];
+                    let len = unsafe { GetDlgItemTextW(popup, id, &mut buffer) } as usize;
+                    String::from_utf16_lossy(&buffer[..len])
+                };
+                let prompt = read(106).replace("\r\n", "\n");
+                if prompt.split_once("\n\n").map(|(_, selected)| selected) != driver.expected
+                    || read(105) != "synthetic-read-seed"
+                    || read(107) != format!("http://127.0.0.1:{}/v1/chat/completions", driver.port)
+                {
+                    return None;
+                }
+                if let Some(change) = BEFORE_SEED_SEND.take() { change(); }
+                driver.stage = 3;
+                Some(if driver.approve { IDOK } else { IDCANCEL })
+            }
             _ => None,
         }
     });
@@ -748,6 +824,18 @@ unsafe extern "system" fn drive_seed_followup(owner: HWND, _: u32, timer: usize,
 fn invoke_seed_followup(owner: HWND, port: u16, paragraph: usize, expected: Option<&'static str>, approve: bool) {
     let stage = if expected.is_some() { 2 } else { 1 };
     invoke_seed_followup_and_check_stage(owner, port, paragraph, expected, approve, stage);
+}
+
+fn invoke_local_range_proposal(owner: HWND, port: u16, approve: bool, change: Option<Box<dyn FnOnce()>>) {
+    BEFORE_SEED_SEND.set(change);
+    FOLLOWUP.set(Some(FollowupDriver { paragraph: 0, port, expected: Some("🧩"), approve, stage: 2,
+        deadline: Instant::now() + Duration::from_secs(10) }));
+    let timer = unsafe { SetTimer(Some(owner), 145, 20, Some(drive_seed_followup)) };
+    assert_ne!(timer, 0);
+    menu(owner, MenuCommand::ModelEditLocalReadParagraph);
+    unsafe { let _ = KillTimer(Some(owner), timer); }
+    assert_eq!(FOLLOWUP.take().unwrap().stage, 3, "the same read model and only the selected range must be displayed");
+    assert!(BEFORE_SEED_SEND.take().is_none());
 }
 
 fn invoke_seed_followup_and_check_stage(

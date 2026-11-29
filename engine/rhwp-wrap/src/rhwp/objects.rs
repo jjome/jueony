@@ -334,6 +334,7 @@ mod rectangle_fragment_probe;
 
 #[path = "caption_tail.rs"]
 mod caption_tail;
+pub(super) use caption_tail::style_order_top_caption_line;
 
 pub(super) enum BasicRectangles {
     Single(PageBasicRectangle),

@@ -609,7 +609,7 @@ impl EngineDocument {
         self.replace_paragraph_style_definition(id, updated)
     }
 
-    fn style_order_flat_table(&self) -> Result<(crate::TableAddress, Vec<u8>), EditDocumentError> {
+    fn style_order_flat_table(&self) -> Result<FlatTableStyleOrder, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
         let document = self.core.document();
         let [section] = document.sections.as_slice() else { return Err(unsupported); };
@@ -636,9 +636,7 @@ impl EngineDocument {
                 match node {
                     Control::SectionDef(definition) if plain_section(definition) => {}
                     Control::ColumnDef(columns) if columns.column_count == 1 => {}
-                    Control::Table(table) if address.is_none() && !table.common.locked
-                        && table.caption.is_none() =>
-                    {
+                    Control::Table(table) if address.is_none() && !table.common.locked => {
                         address = Some(crate::TableAddress { anchor: BodyParagraph { section: 0, paragraph }, control });
                     }
                     _ => return Err(unsupported),
@@ -669,10 +667,34 @@ impl EngineDocument {
             }
             styles.push(paragraph.style_id);
         }
-        if super::table_rows::complete_grid_page(&self.core, table, rows, columns, &coordinates)? != Some(0) {
-            return Err(unsupported);
-        }
-        Ok((table, styles))
+        let caption = if let Some(caption) = &model.caption {
+            use ::rhwp::model::shape::CaptionDirection;
+
+            let [paragraph] = caption.paragraphs.as_slice() else { return Err(unsupported); };
+            if caption.direction != CaptionDirection::Top
+                || paragraph.text.trim().is_empty() || paragraph.line_segs.len() != 1
+                || paragraph.line_segs[0].line_height <= 0
+                || !super::sources::supports_cell_paragraph_source(paragraph)
+                || paragraph.ctrl_data_records.iter().any(Option::is_some)
+                || document.doc_info.styles.get(usize::from(paragraph.style_id))
+                    .is_none_or(|style| style.style_type != 0)
+            {
+                return Err(unsupported);
+            }
+            let root = &self.core.build_page_render_tree(0).map_err(|_| unsupported)?.root;
+            let table_node = super::table_rows::complete_table_fragment(root, table, rows, columns)
+                .map_err(|_| unsupported)?.ok_or(unsupported)?;
+            let bounds = super::objects::style_order_top_caption_line(
+                root, table, super::page_rect(table_node.bbox), &paragraph.text,
+            ).ok_or(unsupported)?;
+            Some(FlatTableCaptionStyle { style: paragraph.style_id, bounds })
+        } else {
+            if super::table_rows::complete_grid_page(&self.core, table, rows, columns, &coordinates)? != Some(0) {
+                return Err(unsupported);
+            }
+            None
+        };
+        Ok(FlatTableStyleOrder { table, cells: styles, caption })
     }
 
     pub(crate) fn move_paragraph_style(&mut self, from: u8, to: u8) -> Result<bool, EditDocumentError> {
@@ -777,8 +799,12 @@ impl EngineDocument {
         let header_footer_readback = header_footers.as_ref().map(|owners| {
             owners.iter().map(|&(address, id)| (address, new_ids[usize::from(id)])).collect::<Vec<_>>()
         });
-        let flat_readback = flat_table.as_ref().map(|(address, styles)| {
-            (*address, styles.iter().map(|id| new_ids[usize::from(*id)]).collect::<Vec<_>>())
+        let flat_readback = flat_table.as_ref().map(|flat| FlatTableStyleOrder {
+            table: flat.table,
+            cells: flat.cells.iter().map(|id| new_ids[usize::from(*id)]).collect(),
+            caption: flat.caption.map(|caption| FlatTableCaptionStyle {
+                style: new_ids[usize::from(caption.style)], ..caption
+            }),
         });
         let nested_readback = nested_leaves.as_ref().map(|leaves| {
             leaves.iter().map(|(address, path, id)| {
@@ -827,11 +853,17 @@ impl EngineDocument {
                     };
                     target.style_id = new_ids[usize::from(id)];
                 }
-                if let Some((address, styles)) = &flat_readback {
+                if let Some(flat) = &flat_readback {
+                    let address = flat.table;
                     let Control::Table(table) = &mut section.paragraphs[address.anchor.paragraph].controls[address.control]
                     else { return Err(unsupported); };
-                    for (cell, &id) in table.cells.iter_mut().zip(styles) {
+                    for (cell, &id) in table.cells.iter_mut().zip(&flat.cells) {
                         cell.paragraphs[0].style_id = id;
+                    }
+                    if let Some(caption) = flat.caption {
+                        let source = table.caption.as_mut().ok_or(unsupported)?;
+                        let [paragraph] = source.paragraphs.as_mut_slice() else { return Err(unsupported); };
+                        paragraph.style_id = caption.style;
                     }
                 }
                 if let Some(leaves) = &nested_readback {
@@ -2064,7 +2096,9 @@ fn portable_plain_shapes(
         || para.attr1 & (1 << 8) == 0
         || [para.margin_left, para.margin_right, para.indent, para.spacing_before, para.spacing_after] != [0; 5]
         || para.border_spacing != [0; 4] || !portable_empty_border(info, para.border_fill_id)
-        || tab.auto_tab_left || tab.auto_tab_right || !tab.tabs.is_empty()
+        || tab.attr & !3 != 0 || tab.tabs.len() > 32
+        || tab.tabs.iter().any(|stop| !(1..=283465).contains(&stop.position) || stop.tab_type > 3 || stop.fill_type > 3)
+        || tab.tabs.windows(2).any(|pair| pair[0].position >= pair[1].position)
         || tab.raw_data.as_deref().is_some_and(|raw| raw != serialize_tab_def(tab))
     {
         return Err(unsupported);
@@ -2106,7 +2140,7 @@ fn portable_plain_shapes(
         Alignment::Center => "center", Alignment::Distribute => "distribute", Alignment::Split => "distribute-space",
     };
     let flag = |word: u32, bit: u32| word & (1 << bit) != 0;
-    Ok((serde_json::json!({
+    let mut paragraph = serde_json::json!({
         "alignment": alignment, "lineSpacingType": "Percent", "lineSpacing": para.line_spacing,
         "marginLeft": 0, "marginRight": 0, "indent": 0, "spacingBefore": 0, "spacingAfter": 0,
         "widowOrphan": flag(para.attr1, 16), "keepWithNext": flag(para.attr1, 17),
@@ -2115,7 +2149,16 @@ fn portable_plain_shapes(
         "autoSpaceKrEn": flag(para.attr2, 4), "autoSpaceKrNum": flag(para.attr2, 5),
         "englishBreakUnit": english, "koreanBreakUnit": (para.attr1 >> 7) & 1,
         "borderConnect": false, "borderIgnoreMargin": false,
-    }), serde_json::json!({
+    });
+    if tab.auto_tab_left || tab.auto_tab_right || !tab.tabs.is_empty() {
+        let stops: Vec<_> = tab.tabs.iter().map(|stop| serde_json::json!({
+            "position": stop.position, "type": stop.tab_type, "fill": stop.fill_type,
+        })).collect();
+        paragraph["tabs"] = serde_json::json!({
+            "autoLeft": tab.auto_tab_left, "autoRight": tab.auto_tab_right, "stops": stops,
+        });
+    }
+    Ok((paragraph, serde_json::json!({
         "fontFamilies": fonts, "fontSize": chars.base_size,
         "bold": chars.bold, "italic": chars.italic, "underline": underline != "None", "underlineType": underline,
         "underlineColor": color(chars.underline_color), "strikethrough": chars.strikethrough,
@@ -2138,6 +2181,20 @@ fn style_shapes(resources: &DocInfo, id: u8) -> Result<(u16, u16), EditDocumentE
     }
     Ok((style.para_shape_id, style.char_shape_id))
 }
+
+#[derive(PartialEq)]
+struct FlatTableStyleOrder {
+    table: crate::TableAddress,
+    cells: Vec<u8>,
+    caption: Option<FlatTableCaptionStyle>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct FlatTableCaptionStyle {
+    style: u8,
+    bounds: crate::Rect,
+}
+
 
 enum ImportedParagraphShape {
     Existing(u16),

@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt;
 
+use jueony_editor_native::macro_store::legacy_body_exchange::LegacyDocumentDraft;
 use jueony_editor_native::macro_recipe::{BodyReplacementRecipe, MacroRecipeError, valid_variable_name};
 use windows::Win32::Foundation::{E_UNEXPECTED, HINSTANCE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -103,6 +104,14 @@ pub(crate) fn read_body_form_values(
     }
 }
 
+pub(crate) fn read_legacy_draft_values(owner: HWND, draft: &LegacyDocumentDraft) -> Result<Option<Vec<String>>, MacroDialogError> {
+    match read_dialog(owner, Mode::LegacyDraft(draft))? {
+        Some(Input::LegacyDraft(paragraphs)) => Ok(Some(paragraphs)),
+        None => Ok(None),
+        _ => Err(MacroDialogError::Windows(Error::from_hresult(E_UNEXPECTED))),
+    }
+}
+
 pub(crate) struct FinalTwoLineInput {
     pub name: String,
     pub lines: [String; 2],
@@ -123,6 +132,7 @@ enum Mode<'a> {
     Define,
     FinalTwoLine,
     BodyFormFields(&'a jueony_editor_native::business_form::BodyFormFields),
+    LegacyDraft(&'a LegacyDocumentDraft),
 }
 
 enum Input {
@@ -130,6 +140,7 @@ enum Input {
     Definition(MacroDefinitionInput),
     FinalTwoLine(FinalTwoLineInput),
     BodyFormValues(BTreeMap<String, String>),
+    LegacyDraft(Vec<String>),
 }
 
 fn read_dialog(owner: HWND, mode: Mode<'_>) -> Result<Option<Input>, MacroDialogError> {
@@ -192,10 +203,15 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
 }
 
 fn initialize(window: HWND, mode: Mode<'_>) -> WinResult<()> {
-    if let Mode::BodyFormFields(form) = mode {
+    let parameter_lines = match mode {
+        Mode::BodyFormFields(form) => Some(form.value_lines()),
+        Mode::LegacyDraft(draft) => Some(draft.variable_lines()),
+        _ => None,
+    };
+    if let Some(lines) = parameter_lines {
         let field = unsafe { GetDlgItem(Some(window), VARIABLES.into())? };
         unsafe { SendMessageW(field, EM_SETLIMITTEXT, Some(WPARAM(VARIABLE_UNITS + 1)), None) };
-        let values: Vec<_> = form.value_lines().encode_utf16().chain([0]).collect();
+        let values: Vec<_> = lines.encode_utf16().chain([0]).collect();
         return unsafe { SetDlgItemTextW(window, VARIABLES.into(), PCWSTR(values.as_ptr())) };
     }
     let last_limit = if matches!(mode, Mode::Define | Mode::FinalTwoLine) { 512 } else { VARIABLE_UNITS };
@@ -207,7 +223,7 @@ fn initialize(window: HWND, mode: Mode<'_>) -> WinResult<()> {
     let templates = match mode {
         Mode::BasicDraft(kind) => Some((jueony_editor_native::business_form::BasicDraft::MARKER, kind.template())),
         Mode::Run(templates) => templates,
-        Mode::Define | Mode::FinalTwoLine | Mode::BodyFormFields(_) => None,
+        Mode::Define | Mode::FinalTwoLine | Mode::BodyFormFields(_) | Mode::LegacyDraft(_) => None,
     };
     if let Some((needle, replacement)) = templates {
         for (id, value) in [(NEEDLE, needle), (REPLACEMENT, replacement)] {
@@ -233,6 +249,11 @@ fn read_input(window: HWND, mode: Mode<'_>) -> Result<Input, InputError> {
     if let Mode::BodyFormFields(form) = mode {
         let values = read_text(window, VARIABLES, VARIABLE_UNITS)?;
         return form.parse_values(&values).map(Input::BodyFormValues)
+            .map_err(|error| InputError::Field(VARIABLES, error.to_string()));
+    }
+    if let Mode::LegacyDraft(draft) = mode {
+        let values = read_text(window, VARIABLES, VARIABLE_UNITS)?;
+        return draft.resolve_input(&values).map(Input::LegacyDraft)
             .map_err(|error| InputError::Field(VARIABLES, error.to_string()));
     }
     let needle = read_text(window, NEEDLE, TEMPLATE_UNITS)?;
@@ -274,7 +295,7 @@ fn read_input(window: HWND, mode: Mode<'_>) -> Result<Input, InputError> {
                 .map_err(|error| InputError::Field(NEEDLE, error.to_string()))?;
             Ok(Input::Definition(MacroDefinitionInput { name, needle, replacement }))
         }
-        Mode::BodyFormFields(_) => unreachable!("body form fields use their own controls"),
+        Mode::BodyFormFields(_) | Mode::LegacyDraft(_) => unreachable!("parameter forms use their own controls"),
     }
 }
 
@@ -379,14 +400,19 @@ fn native_template(mode: Mode<'_>) -> Vec<u32> {
             if define && !two_lines { "정의 저장" } else { "미리보기" }),
         (CANCEL, BUTTON, [276, if define { 152 } else { 221 }, 68, 18], TAB, "취소"),
     ];
+    let parameter_hint = if matches!(mode, Mode::LegacyDraft(_)) {
+        "한 줄에 변수 이름=값을 입력하세요. 값의 공백은 그대로 유지됩니다."
+    } else {
+        "발견한 항목마다 한 줄에 항목=값으로 입력하세요."
+    };
     let form = [
-        (LABEL, STATIC, [12, 14, 332, 16], 0, "발견한 항목마다 한 줄에 항목=값으로 입력하세요."),
+        (LABEL, STATIC, [12, 14, 332, 16], 0, parameter_hint),
         (VARIABLES, EDIT, [12, 34, 332, 143], MULTILINE, ""),
         (STATUS, STATIC, [12, 184, 332, 30], 0, ""),
         (ACCEPT, BUTTON, [198, 221, 68, 18], TAB | BS_DEFPUSHBUTTON as u32, "미리보기"),
         (CANCEL, BUTTON, [276, 221, 68, 18], TAB, "취소"),
     ];
-    let controls: &[_] = if matches!(mode, Mode::BodyFormFields(_)) { &form } else { &standard };
+    let controls: &[_] = if matches!(mode, Mode::BodyFormFields(_) | Mode::LegacyDraft(_)) { &form } else { &standard };
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
     let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, controls.len() as u16, 0, 0, 356, if define { 180 } else { 250 }, 0, 0];
     let title = match mode {
@@ -395,6 +421,7 @@ fn native_template(mode: Mode<'_>) -> Vec<u32> {
         Mode::BasicDraft(_) => "기본 초안 변수",
         Mode::Run(_) => "본문 반복 치환",
         Mode::BodyFormFields(_) => "기관 양식 항목 입력",
+        Mode::LegacyDraft(_) => "레거시 새 문서 변수",
     };
     units.extend(title.encode_utf16().chain([0, 9]));
     units.extend("Segoe UI".encode_utf16().chain([0]));

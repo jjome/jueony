@@ -759,6 +759,23 @@ pub(crate) fn confirm_seed_paragraph_destination(
     run_dialog(owner, &state, "본문 한 문단 로컬 전송 확인", 246, &controls)
 }
 
+pub(crate) fn confirm_local_read_range_proposal(
+    owner: HWND, selection: &ModelSelection, prompt: &str,
+) -> Result<Option<NetworkConsent>, ModelDialogError> {
+    if !matches!(selection.provider(), ProviderId::OpenAiCompatibleLoopback(_)) {
+        return Err(ModelDialogError::TextUnavailable);
+    }
+    let draft = Draft { selection: selection.clone(), prompt: prompt.to_owned(), replacement_key: None };
+    let state = DialogState::new(Stage::Review { draft: &draft,
+        local_scope: Some("선택 문구만 로컬 모델에 전송합니다. 편집 적용은 별도로 확인합니다.") });
+    let mut controls = REVIEW_CONTROLS;
+    controls[2].text = "로컬 전송 주소";
+    controls[6].text = "교체 제안 요청과 선택 문구";
+    controls[8].text = "전송 승인";
+    let approved = run_dialog(owner, &state, "읽은 선택 구간의 로컬 전송 확인", 246, &controls)?;
+    Ok(approved.then(|| NetworkConsent::from_user_approval(selection)))
+}
+
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 pub(crate) const SYNTHETIC_CONNECTION_TITLE: &str = "N024 synthetic connection";
 

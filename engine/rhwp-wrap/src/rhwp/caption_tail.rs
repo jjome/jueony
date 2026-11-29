@@ -164,6 +164,35 @@ fn object_intersects(node: &RenderNode, bounds: Rect) -> bool {
         || node.children.iter().any(|child| object_intersects(child, bounds))
 }
 
+pub(in crate::rhwp) fn style_order_top_caption_line(
+    tree: &RenderNode, table: TableAddress, table_bounds: Rect, text: &str,
+) -> Option<Rect> {
+    let owner = BodyObjectAddress { anchor: table.anchor, control: table.control };
+    let mut lines = Vec::new();
+    collect_caption_lines(tree, owner, &mut lines);
+    let [line_node] = lines.as_slice() else { return None; };
+    let RenderNodeType::TextLine(line) = &line_node.node_type else { return None; };
+    if line.caption_owner?.caption_ordinal != 0 {
+        return None;
+    }
+
+    let bounds = page_rect(line_node.bbox);
+    let paper = page_rect(tree.bbox);
+    if !fits_paper(bounds, paper) || bounds.y + bounds.height > table_bounds.y + 0.02 {
+        return None;
+    }
+    let mut painted = String::new();
+    for node in line_node.children.iter().filter(|node| node.visible && !node.editor_only) {
+        let RenderNodeType::TextRun(run) = &node.node_type else { return None; };
+        if !fits_paper(page_rect(node.bbox), paper) {
+            return None;
+        }
+        painted.push_str(run.display_or_text());
+    }
+    (painted == text).then_some(bounds)
+}
+
+
 fn collect_caption_lines<'a>(node: &'a RenderNode, owner: BodyObjectAddress, lines: &mut Vec<&'a RenderNode>) {
     if !node.visible || node.editor_only {
         return;

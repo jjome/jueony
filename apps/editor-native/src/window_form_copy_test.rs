@@ -4135,6 +4135,74 @@ fn native_manual_json_exchange_replays_in_both_formats() {
         assert_eq!(fs::read(&original_path).unwrap(), original_bytes);
         assert_eq!(fs::read(&draft_path).unwrap(), approved_bytes);
         assert!(local.load_recording(workspace, "레거시 새 초안").unwrap().is_none());
+        drop(preview);
+
+        let mut variable_record = record;
+        variable_record["template"]["operations"][0]["paragraphs"] = serde_json::json!([
+            "수신: {{수신 기관}}", "제목: {{{제목}}", "{{수신 기관}}",
+        ]);
+        let variable_record = serde_json::to_vec(&variable_record).unwrap();
+        fs::write(&draft_path, &variable_record).unwrap();
+        let current = window.state.preview.borrow().document_version();
+        let count_with_draft = tab_count();
+        let unchanged = || {
+            assert_eq!(tab_count(), count_with_draft);
+            assert_eq!(window.state.active_document_tab(), Some(new_tab));
+            assert_eq!(window.state.preview.borrow().document_version(), current);
+        };
+        let variables_title = "레거시 새 문서 변수";
+        let review_title = "레거시 새 문서 재생 확인";
+        let run_values = |values: &str, dialogs: &[(&str, usize)]| {
+            set_macro_test_input(Some(values));
+            VIEW_BACKUP_REQUEST.set(Some((draft_path.clone(), false)));
+            let steps = std::iter::once(("저장된 반복 치환", 684)).chain(dialogs.iter().copied()).collect();
+            run_macro_steps(&window, steps, None, true);
+            set_macro_test_input(None);
+            assert!(VIEW_BACKUP_REQUEST.take().is_none());
+        };
+        let accept = IDOK.0 as usize;
+        let cancel = IDCANCEL.0 as usize;
+        let input = "수신 기관=  업무🙂=본부  \r\n제목={{수신 기관}}";
+        for invalid in ["수신 기관=누락", "수신 기관=한 곳\r\n제목=제목\r\n수신 기관=중복", "수신 기관=한 곳\r\n제목=제목\r\n다른 이름=이름"] {
+            run_values(invalid, &[(variables_title, accept), (variables_title, cancel)]);
+            unchanged();
+        }
+        run_values(input, &[(variables_title, accept), (review_title, cancel)]);
+        unchanged();
+
+        let mut altered = variable_record.clone();
+        altered.push(b' ');
+        REPLACE_EXCHANGE.set(Some((draft_path.clone(), altered.clone())));
+        run_values(input, &[(variables_title, accept)]);
+        unchanged();
+        assert_eq!(fs::read(&draft_path).unwrap(), altered);
+        fs::write(&draft_path, &variable_record).unwrap();
+
+        run_values(input, &[(variables_title, accept), (review_title, accept)]);
+        let parameter_tab = window.state.active_document_tab().unwrap();
+        assert_ne!(parameter_tab, new_tab);
+        assert_eq!(tab_count(), count_with_draft + 1);
+        let (_, approved) = MASTER_REVIEW.take().unwrap();
+        assert!(approved.contains("수신:   업무🙂=본부  ") && approved.contains("제목: {{{수신 기관}}"));
+        let output = scratch.path().join("legacy-draft-with-variables.hwpx");
+        {
+            let mut preview = window.state.preview.borrow_mut();
+            assert!(preview.file_path().is_none());
+            preview.save_new_file(output.clone()).unwrap();
+            preview.restore_history(false);
+            assert_eq!(preview.paragraph_snapshot().unwrap().text, "");
+            assert_eq!(window.state.active_document_tab(), Some(parameter_tab));
+            let undone = preview.document_version();
+            preview.restore_history(false);
+            assert_eq!(preview.document_version(), undone);
+        }
+        let mut reopened = jueony_editor_native::open();
+        let saved = reopened.open_file(output).unwrap();
+        for (index, expected) in ["수신:   업무🙂=본부  ", "제목: {{{수신 기관}}", "  업무🙂=본부  "].into_iter().enumerate() {
+            assert_eq!(reopened.paragraph(saved, Paragraph { index, ..paragraph }), Ok(expected));
+        }
+        assert_eq!(fs::read(&draft_path).unwrap(), variable_record);
+        assert_eq!(fs::read(&original_path).unwrap(), original_bytes);
     });
 }
 

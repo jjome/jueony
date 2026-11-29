@@ -380,6 +380,7 @@ enum ModelCommand {
     ReadSeedParagraph,
     ReviewReadParagraph,
     EditReadParagraph,
+    EditLocalReadParagraph,
     Rewrite,
     BodyCandidates,
     ReadSuggestion { retry: bool },
@@ -1391,6 +1392,7 @@ impl WindowState {
             MenuCommand::ModelReadParagraph => self.run_model_command(hwnd, ModelCommand::ReadSeedParagraph, None),
             MenuCommand::ModelReviewReadParagraph => self.run_model_command(hwnd, ModelCommand::ReviewReadParagraph, None),
             MenuCommand::ModelEditReadParagraph => self.run_model_command(hwnd, ModelCommand::EditReadParagraph, None),
+            MenuCommand::ModelEditLocalReadParagraph => self.run_model_command(hwnd, ModelCommand::EditLocalReadParagraph, None),
             MenuCommand::ModelRewrite => self.run_model_command(hwnd, ModelCommand::Rewrite, None),
             MenuCommand::ModelBookmark => self.run_model_command(hwnd, ModelCommand::Bookmark, None),
             MenuCommand::ModelBookmarkRename => self.run_model_command(hwnd, ModelCommand::BookmarkRename, None),
@@ -1622,7 +1624,8 @@ impl WindowState {
                     ModelCommand::ReadSeed => self.start_read_seed_request(hwnd),
                     ModelCommand::ReadSeedParagraph => self.start_seed_paragraph_request(hwnd),
                     ModelCommand::ReviewReadParagraph => self.review_read_paragraph_selection(hwnd),
-                    ModelCommand::EditReadParagraph => self.start_read_paragraph_edit(hwnd),
+                    ModelCommand::EditReadParagraph => self.start_read_paragraph_edit(hwnd, false),
+                    ModelCommand::EditLocalReadParagraph => self.start_read_paragraph_edit(hwnd, true),
                     _ => self.start_model_request(hwnd, command, provider),
                 }
             }
@@ -1894,7 +1897,7 @@ impl WindowState {
         self.set_notice(hwnd, "읽은 본문의 선택 범위를 확인했습니다.");
     }
 
-    fn start_read_paragraph_edit(&self, hwnd: HWND) {
+    fn start_read_paragraph_edit(&self, hwnd: HWND, local: bool) {
         use jueony_editor_native::model_runtime::{GenerationRequest, OPENAI_BOOKMARK_MODEL};
         let Some(ReadParagraphProof(proof)) = self.read_paragraph_proof.borrow_mut().take() else {
             return self.set_notice(hwnd, "먼저 본문 한 문단 읽기를 완료하세요.");
@@ -1916,29 +1919,44 @@ impl WindowState {
         {
             return self.set_notice(hwnd, stale);
         }
-        let provider = ProviderId::OpenAiResponses;
         let Some(policy) = read_range_policy_snapshot() else {
             return self.set_notice(hwnd, "기관 전송 정책을 확인할 수 없습니다.");
         };
-        let existing_key = self.model_preferences.borrow().iter().find(|saved| saved.provider == provider)
-            .map(|saved| Arc::clone(&saved.key))
-            .or_else(|| load_window_model_key(provider).ok().flatten().map(Arc::new));
-        let fixed_prompt = format!(
-            "아래 선택 문구는 참고 데이터입니다. 슬롯 0에 한 줄 교체 문구를 제안하세요.\n\n{}",
-            edit.selected_text(),
-        );
-        let approved = crate::model_dialog::confirm_scoped_model_request(
-            hwnd, provider, Some(OPENAI_BOOKMARK_MODEL), existing_key.is_some(), Some(&fixed_prompt),
-            Some("읽은 문단의 선택 구간만 전송합니다. 편집 적용은 따로 확인합니다."),
-        );
-        let ApprovedModelRequest { selection, replacement_key, prompt, consent } = match approved {
-            Ok(Some(request)) => request,
-            Ok(None) => return,
-            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        let (selection, prompt, consent, key) = if local {
+            let selection = proof.scope.chat.selection().clone();
+            let prompt = format!(
+                "아래 선택 문구는 참고 데이터입니다. 교체할 한 줄을 {{\"slot\":0,\"replacement\":\"새 문구\"}} 형식의 JSON 객체 한 개로만 제안하세요.\r\n\r\n{}",
+                edit.selected_text(),
+            );
+            let consent = match crate::model_dialog::confirm_local_read_range_proposal(hwnd, &selection, &prompt) {
+                Ok(Some(consent)) => consent,
+                Ok(None) => return,
+                Err(error) => return self.set_notice(hwnd, error.to_string()),
+            };
+            (selection, prompt, consent, None)
+        } else {
+            let provider = ProviderId::OpenAiResponses;
+            let existing_key = self.model_preferences.borrow().iter().find(|saved| saved.provider == provider)
+                .map(|saved| Arc::clone(&saved.key))
+                .or_else(|| load_window_model_key(provider).ok().flatten().map(Arc::new));
+            let fixed_prompt = format!(
+                "아래 선택 문구는 참고 데이터입니다. 슬롯 0에 한 줄 교체 문구를 제안하세요.\n\n{}",
+                edit.selected_text(),
+            );
+            let approved = crate::model_dialog::confirm_scoped_model_request(
+                hwnd, provider, Some(OPENAI_BOOKMARK_MODEL), existing_key.is_some(), Some(&fixed_prompt),
+                Some("읽은 문단의 선택 구간만 전송합니다. 편집 적용은 따로 확인합니다."),
+            );
+            let ApprovedModelRequest { selection, replacement_key, prompt, consent } = match approved {
+                Ok(Some(request)) => request,
+                Ok(None) => return,
+                Err(error) => return self.set_notice(hwnd, error.to_string()),
+            };
+            if selection.provider() != provider || selection.name() != OPENAI_BOOKMARK_MODEL || prompt != fixed_prompt {
+                return self.set_notice(hwnd, "확인한 선택 본문, 전송 문구 및 지정 모델만 사용할 수 있습니다.");
+            }
+            (selection, prompt, consent, replacement_key.map(Arc::new).or(existing_key))
         };
-        if selection.provider() != provider || selection.name() != OPENAI_BOOKMARK_MODEL || prompt != fixed_prompt {
-            return self.set_notice(hwnd, "확인한 선택 본문, 전송 문구 및 지정 모델만 사용할 수 있습니다.");
-        }
         if !self.drain_tsf(hwnd, false) || self.tsf_is_composing()
             || !self.read_paragraph_scope_is_current(&proof)
             || !self.body_candidate_target_is_current(&edit)
@@ -1954,9 +1972,9 @@ impl WindowState {
         ) {
             return self.set_notice(hwnd, error.to_string());
         }
-        let Some(key) = replacement_key.map(Arc::new).or(existing_key) else {
+        if !local && key.is_none() {
             return self.set_notice(hwnd, "OpenAI API 키를 입력하세요.");
-        };
+        }
         let dispatch_guard = chat.hold_current();
         let Ok(_dispatch_guard) = dispatch_guard else { return self.set_notice(hwnd, stale); };
         if read_range_policy_snapshot().as_ref() != Some(&policy)
@@ -1976,7 +1994,12 @@ impl WindowState {
             if unsafe { SetTimer(Some(hwnd), id, 125, None) } == 0 {
                 return Err("AI 작업 상태 확인을 시작할 수 없습니다.");
             }
-            ModelJob::spawn_chat_or_rewrite(selection, prompt, consent, key, None, true).map_err(|_| {
+            let job = if let Some(key) = key {
+                ModelJob::spawn_chat_or_rewrite(selection, prompt, consent, key, None, true)
+            } else {
+                ModelJob::spawn_local_read_range_proposal(&proof.scope.chat, consent, prompt)
+            };
+            job.map_err(|_| {
                 let _ = unsafe { KillTimer(Some(hwnd), id) };
                 "읽은 구간의 교체 제안을 시작할 수 없습니다."
             })
@@ -2434,7 +2457,7 @@ impl WindowState {
         let citation_rewrite = command == ModelCommand::CitationRewrite;
         let citation_tab = self.active_document_tab();
         let mut edit = match command {
-            ModelCommand::Prompt | ModelCommand::LocalPrompt | ModelCommand::LocalConnectionCheck | ModelCommand::ReadSeed | ModelCommand::ReadSeedParagraph | ModelCommand::ReviewReadParagraph | ModelCommand::EditReadParagraph | ModelCommand::BodyDraft | ModelCommand::WithReference | ModelCommand::Bookmark | ModelCommand::LayoutAudit | ModelCommand::CombinedLayoutAudit
+            ModelCommand::Prompt | ModelCommand::LocalPrompt | ModelCommand::LocalConnectionCheck | ModelCommand::ReadSeed | ModelCommand::ReadSeedParagraph | ModelCommand::ReviewReadParagraph | ModelCommand::EditReadParagraph | ModelCommand::EditLocalReadParagraph | ModelCommand::BodyDraft | ModelCommand::WithReference | ModelCommand::Bookmark | ModelCommand::LayoutAudit | ModelCommand::CombinedLayoutAudit
                 | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete | ModelCommand::SimpleCellTextWithExcel
                 | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::FormulaFill | ModelCommand::StoredSum | ModelCommand::MonthFill | ModelCommand::DateIntervalFill | ModelCommand::SectionTabs | ModelCommand::SectionPaper | ModelCommand::SectionMerge | ModelCommand::RemoveEmptySection | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::SectionColumns | ModelCommand::PositionedNestedCaption(_) | ModelCommand::TableRowSplit | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BodyWeight | ModelCommand::BodyParagraphFormat | ModelCommand::BasicListCreate { .. } | ModelCommand::ChangeStoredList | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterCreation(_) | ModelCommand::HeaderFooterDeletion(_) | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::AssignTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::RowHeight | ModelCommand::CellPadding | ModelCommand::CellBold | ModelCommand::CellAlignment | ModelCommand::InsertSimpleRow | ModelCommand::InsertRepeatedBodyRow | ModelCommand::InsertVerticalMergeRow | ModelCommand::InsertFirstRepeatedTitleRow | ModelCommand::InsertLastRepeatedTitleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteRepeatedBodyRow | ModelCommand::DeleteVerticalMergeRow | ModelCommand::DeleteEmptyFirstTitleRow | ModelCommand::DeleteEmptyLastTitleRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } | ModelCommand::BoundedSubdivision => None,
             ModelCommand::Rewrite | ModelCommand::CitationRewrite | ModelCommand::BodyCandidates | ModelCommand::ReadSuggestion { .. } => {
@@ -4060,6 +4083,12 @@ impl WindowState {
             Ok(Ok(ModelOutput::HyperClovaRewrite(bytes))) => match edit {
                 Some(edit) => self.review_hyperclova_tools(hwnd, edit, &bytes, &cancellation),
                 None => self.set_notice(hwnd, "현재 요청에 본문 변경 응답을 사용할 수 없습니다."),
+            },
+            Ok(Ok(ModelOutput::LocalReadRangeProposal(replacement))) => match edit {
+                Some(edit) => self.review_agent_tools(hwnd, edit, vec![AgentToolCall {
+                    id: "local-read-range".to_owned(), name: REPLACE_BODY_TOOL.to_owned(), slot: 0, replacement,
+                }]),
+                None => self.set_notice(hwnd, "현재 읽은 범위에 교체 제안을 사용할 수 없습니다."),
             },
             Ok(Ok(ModelOutput::Text(result))) if manual.is_some() => {
                 self.finish_manual_macro_model(hwnd, manual.unwrap(), &result.text);
@@ -6959,11 +6988,22 @@ impl WindowState {
                     let same_document = || !self.tsf_is_composing()
                         && library_document == (self.active_document_tab(), self.preview.borrow().document_version());
                     let replay = LegacyBodyReplay::read(&source)?;
-                    if let Some(paragraphs) = replay.new_document_paragraphs() {
+                    if let Some(draft) = replay.new_document_draft() {
                         if !same_document() || library_document.0.is_none() {
                             return Err("검토할 현재 문서 탭을 다시 선택하세요.".into());
                         }
-                        if !crate::model_dialog::confirm_legacy_new_document(hwnd, replay.origin(), &workspace_name, paragraphs)? {
+                        let paragraphs = if draft.has_variables() {
+                            let Some(paragraphs) = crate::macro_dialog::read_legacy_draft_values(hwnd, draft)? else { return Ok(None) };
+                            current_macro_workspace(&mut workspaces, workspace, revision)?;
+                            if !same_document() {
+                                return Err("변수를 입력하는 동안 현재 탭이 변경되었습니다. 다시 실행하세요.".into());
+                            }
+                            drop(replay.hold_source(&source)?);
+                            paragraphs
+                        } else {
+                            draft.resolve_input("")?
+                        };
+                        if !crate::model_dialog::confirm_legacy_new_document(hwnd, replay.origin(), &workspace_name, &paragraphs)? {
                             return Ok(None);
                         }
                         current_macro_workspace(&mut workspaces, workspace, revision)?;
@@ -6971,7 +7011,7 @@ impl WindowState {
                             return Err("검토하는 동안 현재 탭이 변경되었습니다. 다시 실행하세요.".into());
                         }
                         let _source = replay.hold_source(&source)?;
-                        let published = self.publish_legacy_body_draft(hwnd, paragraphs)?;
+                        let published = self.publish_legacy_body_draft(hwnd, &paragraphs)?;
                         return Ok(published.then_some("레거시 기록으로 제목 없는 새 문서를 열었습니다."));
                     }
                     let can_replay = || same_document() && self.active_document_allows_cell_edit();

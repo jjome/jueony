@@ -336,6 +336,7 @@ pub(crate) enum MenuCommand {
     InsertCommonSnippet = 1884,
     ManageCommonSnippets = 1885,
     CheckLocalModelConnection = 1888,
+    ModelEditLocalReadParagraph = 1889,
     CaptureBodyFormat = 1741,
     ApplyBodyFormat = 1742,
 }
@@ -583,6 +584,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ModelReadParagraph, w!("승인 목록의 본문 한 문단 읽기…")),
         (MenuCommand::ModelReviewReadParagraph, w!("읽은 본문에서 선택 범위 검토…")),
         (MenuCommand::ModelEditReadParagraph, w!("읽은 본문의 선택 구간 교체 제안…")),
+        (MenuCommand::ModelEditLocalReadParagraph, w!("읽은 선택 구간의 로컬 교체 제안…")),
         (MenuCommand::DeleteOpenAiKey, w!("OpenAI 저장 키 삭제…")),
         (MenuCommand::DeleteClaudeKey, w!("Claude 저장 키 삭제…")),
         (MenuCommand::DeleteGeminiKey, w!("Gemini 저장 키 삭제…")),
@@ -935,6 +937,7 @@ mod tests {
             (1886, MenuCommand::ExportPortableParagraphPair),
             (1887, MenuCommand::ImportPortableParagraphPair),
             (1888, MenuCommand::CheckLocalModelConnection),
+            (1889, MenuCommand::ModelEditLocalReadParagraph),
             (1548, MenuCommand::TablePagination),
             (1549, MenuCommand::AllSectionsPageSetup),
             (1558, MenuCommand::EditBodyMemo),

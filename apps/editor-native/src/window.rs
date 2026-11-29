@@ -6132,8 +6132,9 @@ impl WindowState {
 
     fn undo_rectangle_caret_edit(&self, hwnd: HWND) -> bool {
         let Some((scope, applied, acp)) = self.rectangle_caret_undo.get() else { return false; };
-        if self.rectangle_caret.get() != Some(scope)
-            || self.rectangle_caret_target(hwnd) != Some(crate::render::SelectedTextBoxFrame { version: applied, ..scope })
+        let applied_scope = crate::render::SelectedTextBoxFrame { version: applied, ..scope };
+        if self.rectangle_caret.get().is_none_or(|current| current != scope && current != applied_scope)
+            || self.rectangle_caret_target(hwnd) != Some(applied_scope)
         {
             self.rectangle_caret_undo.set(None);
             return false;
@@ -6191,8 +6192,17 @@ impl WindowState {
             Ok(true) => {
                 let applied = self.preview.borrow().document_version();
                 self.rectangle_caret_undo.set(Some((scope, applied, acp)));
+                let updated_scope = crate::render::SelectedTextBoxFrame { version: applied, ..scope };
+                if self.rectangle_caret_target(hwnd) == Some(updated_scope)
+                    && let Some(next) = self.preview.borrow().draft_text_box_caret_acp(scope.owner)
+                {
+                    self.rectangle_caret.set(Some(updated_scope));
+                    self.rectangle_caret_acp.set(next);
+                }
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
+                // Queued input must use the caret receipt from the edited frame.
+                let _ = unsafe { UpdateWindow(hwnd) };
             }
             Ok(false) => self.rectangle_caret_painted.set(true),
             Err(_) => self.set_notice(hwnd, "글상자 문구를 변경할 수 없습니다."),

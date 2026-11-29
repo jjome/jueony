@@ -1642,6 +1642,10 @@ impl Preview {
 
     pub(crate) fn recovered_text_box_caret_acp(&self, owner: BodyObjectAddress) -> Option<u32> {
         self.recovered_format?;
+        self.draft_text_box_caret_acp(owner)
+    }
+
+    pub(crate) fn draft_text_box_caret_acp(&self, owner: BodyObjectAddress) -> Option<u32> {
         let capture = self.selected_text_box_for_edit().ok()?;
         if capture.owner != owner || capture.paragraph != 0 { return None; }
         let (anchor, focus) = self.draft_text_box_range(&capture)?;

@@ -87,6 +87,17 @@ pub struct StyleBasics {
     pub alignment: String,
 }
 
+impl GalleryEntryPreview {
+    pub(crate) fn supports_paragraph_import(&self) -> bool {
+        match self.styles.as_slice() {
+            [style] => style.style_type == 0 && style.next_package_index == 0,
+            [first, second] => first.style_type == 0 && second.style_type == 0
+                && first.next_package_index == 1 && second.next_package_index == 0,
+            _ => false,
+        }
+    }
+}
+
 impl StylePreview {
     pub fn matches_name(&self, name: &str) -> bool {
         matches!((nfc(&self.name), nfc(name)), (Ok(left), Ok(right)) if left == right)
@@ -342,19 +353,20 @@ impl WorkspaceStore {
         &mut self, review: &StyleGalleryPreview, source: &Path,
         import: impl FnOnce(&rhwp_wrap::PortableStylePackage) -> R,
     ) -> Result<R> {
-        self.with_reviewed_gallery_source(review, source, |_, bytes, _| {
-            let profile: Profile = serde_json::from_slice(bytes).map_err(|_| InvalidDefinition)?;
-            let [entry] = profile.gallery.as_slice() else { return Err(UnsupportedDefinition) };
-            if !matches!(entry.package.styles.as_slice(), [style] if style.style_type == 0 && style.next == 0) {
+        self.with_reviewed_gallery_source(review, source, |_, bytes, parsed| {
+            let [entry] = parsed.entries.as_slice() else { return Err(UnsupportedDefinition) };
+            if !entry.supports_paragraph_import() {
                 return Err(UnsupportedDefinition);
             }
+            let profile: Profile = serde_json::from_slice(bytes).map_err(|_| InvalidDefinition)?;
+            let entry = profile.gallery.into_iter().next().ok_or(InvalidDefinition)?;
             styles(&entry.package, true)?;
-            let style = profile.gallery.into_iter().next().and_then(|entry| entry.package.styles.into_iter().next())
-                .ok_or(InvalidDefinition)?;
-            let package = rhwp_wrap::PortableStylePackage::Paragraphs(vec![rhwp_wrap::PortableParagraphStyleEntry {
-                next_package_index: 0,
-                definition: portable_paragraph_definition(style),
-            }]);
+            let package = rhwp_wrap::PortableStylePackage::Paragraphs(
+                entry.package.styles.into_iter().map(|style| rhwp_wrap::PortableParagraphStyleEntry {
+                    next_package_index: style.next,
+                    definition: portable_paragraph_definition(style),
+                }).collect(),
+            );
             Ok(import(&package))
         })
     }

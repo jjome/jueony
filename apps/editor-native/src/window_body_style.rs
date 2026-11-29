@@ -260,17 +260,18 @@ impl WindowState {
             if !current() { return Err("파일 선택 중 문서 또는 활성 업무가 변경되었습니다."); }
             let review = store.preview_style_gallery(workspace.get(), &path)
                 .map_err(|_| "기관 스타일 JSON 또는 업무 범위를 확인할 수 없습니다.")?;
-            let [entry] = review.entries.as_slice() else { return Err("문단 스타일이 하나인 기관 프로필을 선택하세요.") };
-            let [style] = entry.styles.as_slice() else { return Err("문단 스타일이 하나인 기관 프로필을 선택하세요.") };
-            if style.style_type != 0 || style.next_package_index != 0 {
-                return Err("다음 스타일이 자신인 문단 스타일만 가져올 수 있습니다.");
+            let [entry] = review.entries.as_slice() else { return Err("가져올 항목이 하나인 기관 프로필을 선택하세요.") };
+            if !entry.supports_paragraph_import() {
+                return Err("다음 스타일이 자신인 문단 스타일 하나 또는 서로 연결된 문단 스타일 두 개를 가져올 수 있습니다.");
             }
-            let comparison = format!(
-                "기관: {} · 프로필: {} · 항목: {}
-새 문단 스타일: {}
-정의 SHA-256: {}",
-                review.organization, review.profile_name, entry.label, style.name, style.definition_sha256,
-            );
+            let mut comparison = format!("기관: {} · 프로필: {} · 항목: {}", review.organization, review.profile_name, entry.label);
+            for style in &entry.styles {
+                let next = &entry.styles[style.next_package_index];
+                comparison.push_str(&format!(
+                    "\n새 문단 스타일: {} · 다음 스타일: {}\n정의 SHA-256: {}",
+                    style.name, next.name, style.definition_sha256,
+                ));
+            }
             if !current() { return Err("파일 선택 중 문서 또는 활성 업무가 변경되었습니다."); }
             if !crate::model_dialog::confirm_gallery_paragraph_import(
                 hwnd, "본문과 저장된 스타일·번호 지정은 유지합니다.", &comparison,
@@ -283,7 +284,7 @@ impl WindowState {
         match approval {
             Ok(Some((path, review))) => self.run_formatting_edit(hwnd, target, |preview| {
                 let notice = match preview.import_gallery_paragraph(&mut store, &review, &path) {
-                    Ok(()) => "검토한 기관 문단 스타일을 추가했습니다.",
+                    Ok(()) => "검토한 기관 문단 스타일 정의를 추가했습니다.",
                     Err(jueony_editor_native::DocumentError::StaleVersion) =>
                         "기관 프로필 또는 활성 업무가 변경되었습니다. 다시 선택하세요.",
                     Err(error) => style_import_error_notice(error),

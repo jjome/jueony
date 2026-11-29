@@ -3,7 +3,7 @@ use ::rhwp::model::{
     document::{DocInfo, Section},
     paragraph::ColumnBreakType,
     raw_provenance::{bytes_digest, record_digest, section_model_digest},
-    style::{Alignment, BorderFill, BorderLine, BorderLineType, Bullet, Fill, FillType, Font, HeadType, Numbering, NumberingHead, ParaShape, ParaShapeMods, ParagraphTextDirection, SolidFill, Style, TabDef, TabItem},
+    style::{Alignment, BorderFill, BorderLine, BorderLineType, Bullet, CharShape, CharShapeMods, Fill, FillType, Font, HeadType, Numbering, NumberingHead, ParaShape, ParaShapeMods, ParagraphTextDirection, SolidFill, Style, TabDef, TabItem},
 };
 use ::rhwp::serializer::doc_info::{
     serialize_border_fill, serialize_char_shape, serialize_face_name, serialize_para_shape, serialize_style, serialize_tab_def,
@@ -1359,15 +1359,22 @@ impl EngineDocument {
         let mut checked = std::collections::HashSet::new();
         let mut matching = info.styles.iter().map(|style| style.char_shape_id)
             .filter(|char| checked.insert(*char) && portable_character_shape(info, *char).is_ok_and(|shape| shape == requested.character));
-        let char_shape_id = matching.next().ok_or(unsupported)?;
+        let existing = matching.next();
         if matching.next().is_some() {
             return Err(unsupported);
         }
+        let (char_shape_id, new_shape) = match existing {
+            Some(id) => (id, None),
+            None => portable_character_size_binding(info, &requested.character)?,
+        };
         let mut local_names = info.styles.iter().map(|style| normalized_style_name(&style.local_name))
             .collect::<Result<std::collections::HashSet<_>, _>>()?;
         let mut english_names = info.styles.iter().map(|style| normalized_style_name(&style.english_name))
             .collect::<Result<std::collections::HashSet<_>, _>>()?;
         let mut planned = document.clone();
+        if let Some(shape) = new_shape {
+            planned.doc_info.char_shapes.push(shape);
+        }
         planned.doc_info.styles.push(Style {
             raw_data: None,
             local_name: portable_import_name(&requested.name, false, &mut local_names)?,
@@ -1396,6 +1403,10 @@ impl EngineDocument {
         let seal = planned.doc_info.raw_provenance.clone();
         let mut saved_info = planned.doc_info.clone();
         if format == crate::DocumentFormat::Hwp {
+            let original_chars = self.core.document().doc_info.char_shapes.len();
+            for entry in &mut saved_info.char_shapes[original_chars..] {
+                entry.raw_data = Some(serialize_char_shape(entry));
+            }
             for entry in &mut saved_info.styles[first..] {
                 entry.raw_data = Some(serialize_style(entry));
             }
@@ -2343,6 +2354,48 @@ fn portable_character_shape(info: &DocInfo, id: u16) -> Result<serde_json::Value
         character["decoration"] = decoration;
     }
     Ok(character)
+}
+
+fn portable_character_size_binding(
+    info: &DocInfo, requested: &serde_json::Value,
+) -> Result<(u16, Option<CharShape>), EditDocumentError> {
+    let unsupported = EditDocumentError::UnsupportedContent;
+    let size = requested["fontSize"].as_i64().and_then(|size| i32::try_from(size).ok())
+        .filter(|size| (100..=20000).contains(size)).ok_or(unsupported)?;
+    let mods = CharShapeMods { base_size: Some(size), ..CharShapeMods::default() };
+    let mut existing = None;
+    let mut addition: Option<CharShape> = None;
+    let mut ambiguous_addition = false;
+    for (index, source) in info.char_shapes.iter().enumerate() {
+        let id = u16::try_from(index).map_err(|_| unsupported)?;
+        let Ok(mut projection) = portable_character_shape(info, id) else { continue; };
+        if projection == *requested {
+            // An unreferenced exact resource can be reused, but an alias cannot be chosen.
+            if existing.replace(id).is_some() {
+                return Err(unsupported);
+            }
+            continue;
+        }
+        projection["fontSize"] = serde_json::json!(size);
+        if projection != *requested {
+            continue;
+        }
+        // Keep every underlying font and decoration reference from the certified shape.
+        let candidate = mods.apply_to(source);
+        if let Some(current) = &addition {
+            ambiguous_addition |= record_digest(current) != record_digest(&candidate);
+        } else {
+            addition = Some(candidate);
+        }
+    }
+    if let Some(id) = existing {
+        return Ok((id, None));
+    }
+    if ambiguous_addition {
+        return Err(unsupported);
+    }
+    let id = u16::try_from(info.char_shapes.len()).map_err(|_| unsupported)?;
+    Ok((id, Some(addition.ok_or(unsupported)?)))
 }
 
 

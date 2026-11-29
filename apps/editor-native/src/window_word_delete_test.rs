@@ -640,6 +640,7 @@ fn native_ctrl_delete_does_not_inherit_a026_table_merge() {
 fn native_g110_shift_line_edges_preserve_body_selection_and_sources() {
     use crate::profile_directory::{ProfileArea, ProfileDirectory};
     use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
+    use windows::Win32::UI::WindowsAndMessaging::WM_SYSKEYDOWN;
 
     on_test_desktop("ShiftBodyLineEdges", |_| {
         let window = Window::create().unwrap();
@@ -685,6 +686,13 @@ fn native_g110_shift_line_edges_preserve_body_selection_and_sources() {
             window.draw_initial_frame().unwrap();
             let press = |key| window_tabs_test::shortcut(state, hwnd, key, false, true);
             let plain = |key| window_tabs_test::shortcut(state, hwnd, key, false, false);
+            let alt_paragraph_edge = |key: u16, repeat: bool| {
+                window.dispatch_message(&MSG {
+                    hwnd, message: WM_SYSKEYDOWN, wParam: WPARAM(usize::from(key)),
+                    lParam: LPARAM(1 | (1 << 29) | if repeat { PREVIOUS_KEY_STATE } else { 0 }),
+                    ..MSG::default()
+                });
+            };
             let current = || {
                 let preview = state.preview.borrow();
                 let snap = preview.text_snapshot().unwrap();
@@ -707,6 +715,10 @@ fn native_g110_shift_line_edges_preserve_body_selection_and_sources() {
                 assert_eq!(current(), (before.0, 0, None, before.3, page));
                 plain(VK_END.0);
                 assert_eq!(current(), (before.0, text.len(), None, before.3, page));
+                alt_paragraph_edge(VK_HOME.0, false);
+                assert_eq!(current(), (before.0, 0, None, before.3, page));
+                alt_paragraph_edge(VK_END.0, false);
+                assert_eq!(current(), (before.0, text.len(), None, before.3, page));
                 policy.protect_directory(&FolderRelativePath::root(), false).unwrap();
                 click(&window, rect);
                 press(VK_HOME.0);
@@ -719,10 +731,12 @@ fn native_g110_shift_line_edges_preserve_body_selection_and_sources() {
 
                 state.file_prompt.set(true);
                 press(VK_END.0);
+                alt_paragraph_edge(VK_END.0, false);
                 state.file_prompt.set(false);
                 assert_eq!(current(), selected);
                 state.paint_error.set(Some(windows::Win32::Foundation::E_FAIL));
                 press(VK_END.0);
+                alt_paragraph_edge(VK_END.0, false);
                 state.paint_error.set(None);
                 assert_eq!(current(), selected);
 
@@ -730,6 +744,7 @@ fn native_g110_shift_line_edges_preserve_body_selection_and_sources() {
                 assert!(service.start().unwrap());
                 plain(VK_END.0);
                 press(VK_END.0);
+                alt_paragraph_edge(VK_END.0, false);
                 assert_eq!(current(), selected);
                 service.end().unwrap();
                 state.tsf_update(hwnd);
@@ -841,6 +856,33 @@ fn native_g110_shift_line_edges_preserve_body_selection_and_sources() {
             assert!(!state.preview.borrow().test_has_wrapped_line_end());
             key(&window, VK_Z.0, true);
             assert_eq!(current().3, selected.3, "{ext}: selection must not create an undo step");
+            assert_eq!(std::fs::read(&wrapped_path).unwrap(), wrapped_bytes);
+
+            let expected_end = witness.caret_rect(model, at(first, wrapped_text.len())).unwrap();
+            assert!(expected_end.page_index > 0, "the wrapped paragraph must span native pages");
+            let prior_view = state.view.get();
+            state.change_view(hwnd, |view, _, _, _| view.actual_size());
+            let mode = state.view.get().preference();
+            let original = current();
+            alt_paragraph_edge(VK_END.0, true);
+            assert_eq!(current(), original, "a held Alt+End must not move the caret");
+            alt_paragraph_edge(VK_END.0, false);
+            assert_eq!(current(), (DocumentSourceLocation::Body(first), wrapped_text.len(), None, original.3, expected_end.page_index));
+            assert!(!state.preview.borrow().test_has_wrapped_line_end());
+            assert!(state.view.get().preference() == mode);
+            {
+                let (width, height) = state.document_viewport(hwnd).unwrap();
+                let page = state.view.get().page(width, height, state.preview.borrow().sheet());
+                let x = page.left + expected_end.x as f32 * page.zoom;
+                let y = page.top + (expected_end.y + expected_end.height / 2.0) as f32 * page.zoom;
+                assert!((0.0..width).contains(&x) && (0.0..height - STATUS_HEIGHT).contains(&y), "the endpoint must be visible at the current zoom");
+            }
+            alt_paragraph_edge(VK_HOME.0, false);
+            assert_eq!(current(), (DocumentSourceLocation::Body(first), 0, None, original.3, 0));
+            assert!(state.view.get().preference() == mode);
+            state.change_view(hwnd, |view, _, _, _| *view = prior_view);
+            key(&window, VK_Z.0, true);
+            assert_eq!(current().3, original.3);
             assert_eq!(std::fs::read(&wrapped_path).unwrap(), wrapped_bytes);
 
             let arm_end = || {

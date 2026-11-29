@@ -202,6 +202,30 @@ impl Preview {
         }
     }
 
+    pub(crate) fn move_body_paragraph_edge(&mut self, end: bool) -> Option<BodyCaretRect> {
+        if !self.allows_body_line_caret_move() || self.has_ordered_object_selection() {
+            return None;
+        }
+        let paragraph = self.caret.paragraph;
+        let caret = self.displayed_caret_at(self.caret.byte, true).ok()?;
+        if caret.page_index != self.page()?.index
+            || !self.editor.source_locations(self.version).ok()?
+                .any(|source| source == DocumentSourceLocation::Body(paragraph))
+        {
+            return None;
+        }
+        let byte = if end {
+            self.editor.paragraph(self.version, paragraph).ok()?.len()
+        } else {
+            0
+        };
+        let target = TextPosition { paragraph, byte };
+        let destination = self.editor.caret_rect(self.version, target).ok()?;
+        self.set_body_selection(target, target, true)?;
+        self.clear_wrapped_line_end();
+        Some(destination)
+    }
+
     pub(crate) fn extend_body_document_edge(&mut self, end: bool) {
         if self.cell_view.is_some() {
             let Some(focus) = self.active_cell_view() else { return };

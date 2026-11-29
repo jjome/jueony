@@ -666,7 +666,9 @@ impl Window {
         if self.state.route_find_dialog(message) {
             return;
         }
-        if self.state.route_canvas_file_shortcut(self.hwnd, message) {
+        if self.state.route_canvas_file_shortcut(self.hwnd, message)
+            || self.state.route_body_paragraph_edge_shortcut(self.hwnd, message)
+        {
             return;
         }
         if message.hwnd == self.hwnd
@@ -5421,6 +5423,51 @@ impl WindowState {
             return None;
         }
         Some(end)
+    }
+
+    fn route_body_paragraph_edge_shortcut(&self, hwnd: HWND, message: &MSG) -> bool {
+        use windows::Win32::UI::{
+            Input::KeyboardAndMouse::VK_MENU,
+            WindowsAndMessaging::WM_SYSKEYDOWN,
+        };
+
+        if message.message != WM_SYSKEYDOWN || message.hwnd != hwnd {
+            return false;
+        }
+        let end = match message.wParam.0 as u16 {
+            key if key == VK_HOME.0 => false,
+            key if key == VK_END.0 => true,
+            _ => return false,
+        };
+        if unsafe { GetFocus() } != hwnd
+            || !(pressed(VK_MENU.0) || message.lParam.0 & (1 << 29) != 0)
+            || pressed(VK_CONTROL.0) || pressed(VK_SHIFT.0) || self.rectangle_caret.get().is_some()
+            || !self.preview.try_borrow().is_ok_and(|preview| preview.allows_body_line_caret_move())
+        {
+            return false;
+        }
+        if message.lParam.0 & PREVIOUS_KEY_STATE != 0 || self.file_prompt.get() || self.paint_error.get().is_some()
+            || !self.document_read_input_ready()
+        {
+            return true;
+        }
+        let destination = {
+            let Ok(mut preview) = self.preview.try_borrow_mut() else { return false };
+            let Some(destination) = preview.move_body_paragraph_edge(end) else { return false };
+            self.sync_active_tsf(&mut preview);
+            destination
+        };
+        self.change_view(hwnd, |view, width, height, sheet| {
+            let page = view.page(width, height, sheet);
+            let x = destination.x as f32;
+            let y = (destination.y + destination.height / 2.0) as f32;
+            if !(0.0..width).contains(&(page.left + x * page.zoom))
+                || !(0.0..height - STATUS_HEIGHT).contains(&(page.top + y * page.zoom))
+            {
+                view.reveal_page_point(x, y, width, height, sheet);
+            }
+        });
+        true
     }
 
     fn key(&self, hwnd: HWND, input: WPARAM, state: LPARAM) -> bool {

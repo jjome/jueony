@@ -4418,9 +4418,10 @@ mod tests {
         let geometry = jueony_editor_native::ParagraphGeometry {
             margin_left: 4320, margin_right: 2400, indent: -750, spacing_before: 0, spacing_after: 0,
         };
-        let mut author = |shifted| {
+        let mut author = |shifted, size: Option<u16>| {
             let (version, resources) = author_portable_pair_with_tabs(&mut editor, &canonical, &[id], geometry, shifted);
             let native = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
+            let size = size.map(|value| value.to_string());
             let header = rewrite_style_header(&native, |mut header| {
                 let xml = roxmltree::Document::parse(&header).unwrap();
                 let id = id.to_string();
@@ -4430,6 +4431,15 @@ mod tests {
                 let mut edits = [("type", "CHAR"), ("paraPrIDRef", "0"), ("nextStyleIDRef", "0")].map(|(key, value)| {
                     (style.attribute_node(key).unwrap().range_value(), value)
                 }).to_vec();
+                if let Some(height) = &size {
+                    let shape = style.attribute("charPrIDRef").unwrap();
+                    let char = xml.descendants().find(|node| {
+                        node.has_tag_name("charPr") && node.attribute("id") == Some(shape)
+                    }).unwrap();
+                    let height_attribute = char.attribute_node("height").unwrap();
+                    assert_ne!(height_attribute.value(), height.as_str());
+                    edits.push((height_attribute.range_value(), height.as_str()));
+                }
                 if shifted {
                     let border = resources.paragraph_border.to_string();
                     let fill = xml.descendants().find(|node| {
@@ -4447,8 +4457,9 @@ mod tests {
             });
             (editor.open_document(&header).unwrap(), resources.character_shape)
         };
-        let (source_template, source_shape) = author(false);
-        let (target_template, target_shape) = author(true);
+        let (source_template, source_shape) = author(false, None);
+        let (target_template, target_shape) = author(true, None);
+        let (resized_template, _) = author(false, Some(1773));
         assert_ne!(source_shape, target_shape);
         let choose_import = |path: &Path, cancel| {
             VIEW_BACKUP_REQUEST.set(Some((path.to_owned(), cancel)));
@@ -4510,9 +4521,9 @@ mod tests {
             let serialized = editor.encode_document(saved, DocumentFormat::Hwpx).unwrap();
             let header = portable_pair_xml(&serialized, "Contents/header.xml");
             let xml = roxmltree::Document::parse(&header).unwrap();
-            let id = added.0.to_string();
+            let added_id = added.0.to_string();
             let declaration = xml.descendants().find(|node| {
-                node.has_tag_name("style") && node.attribute("id") == Some(id.as_str())
+                node.has_tag_name("style") && node.attribute("id") == Some(added_id.as_str())
             }).unwrap();
             assert_eq!(declaration.attribute("type"), Some("CHAR"));
             assert_eq!(declaration.attribute("paraPrIDRef"), Some("0"));
@@ -4522,6 +4533,62 @@ mod tests {
             assert_eq!(editor.paragraph(saved, paragraph), editor.paragraph(baseline, paragraph));
             assert_eq!(editor.page_layout(saved, 0..1).unwrap(), layout);
             assert_eq!(std::fs::read(source).unwrap(), source_bytes);
+            assert_eq!(std::fs::read(&target).unwrap(), target_bytes);
+
+            let resized_bytes = editor.encode_document(resized_template, format).unwrap();
+            let resized = editor.open_document(&resized_bytes).unwrap();
+            let sized_package = scratch.join(format!("portable-character-size-{ext}.json"));
+            editor.export_portable_styles(resized, id, &sized_package).unwrap();
+            let sized_json = std::fs::read(&sized_package).unwrap();
+            let mut sized: serde_json::Value = serde_json::from_slice(&sized_json).unwrap();
+            let original: serde_json::Value = serde_json::from_slice(&json).unwrap();
+            assert_eq!(sized["styles"][0]["char"]["fontSize"], 1773);
+            sized["styles"][0]["char"]["fontSize"] = original["styles"][0]["char"]["fontSize"].clone();
+            assert_eq!(sized, original);
+
+            let baseline_hwpx = editor.encode_document(baseline, DocumentFormat::Hwpx).unwrap();
+            let baseline_header = portable_pair_xml(&baseline_hwpx, "Contents/header.xml");
+            let baseline_xml = roxmltree::Document::parse(&baseline_header).unwrap();
+            let shapes: Vec<_> = baseline_xml.descendants().filter(|node| node.has_tag_name("charPr")).collect();
+            assert!(shapes.iter().all(|shape| shape.attribute("height") != Some("1773")));
+            let baseline_count = shapes.len();
+            state.open_document_path(hwnd, target.clone());
+            let before = revision();
+            let raw_before = encode();
+            let mut incompatible: serde_json::Value = serde_json::from_slice(&sized_json).unwrap();
+            incompatible["styles"][0]["char"]["fontFamilies"][0] = serde_json::json!("크기와 함께 달라진 글꼴");
+            let incompatible_path = scratch.join(format!("portable-character-size-incompatible-{ext}.json"));
+            std::fs::write(&incompatible_path, serde_json::to_vec(&incompatible).unwrap()).unwrap();
+            choose_import(&incompatible_path, false);
+            assert_eq!(revision(), before);
+            assert_eq!(encode(), raw_before);
+
+            choose_import(&sized_package, false);
+            assert_eq!(revision().revision, before.revision + 1, "{ext}: {:?}", state.preview.borrow().notice());
+            send_command(hwnd, MenuCommand::Undo);
+            assert_eq!(encode(), raw_before);
+            send_command(hwnd, MenuCommand::Redo);
+            let path = scratch.join(format!("portable-character-size-imported.{ext}"));
+            FORM_SAVE_REQUEST.set(Some((path.clone(), false)));
+            send_command(hwnd, MenuCommand::SaveAs);
+            assert!(FORM_SAVE_REQUEST.take().is_none());
+            let reopened = editor.open_file(path).unwrap();
+            let readback = editor.encode_document(reopened, DocumentFormat::Hwpx).unwrap();
+            let readback_header = portable_pair_xml(&readback, "Contents/header.xml");
+            let xml = roxmltree::Document::parse(&readback_header).unwrap();
+            let shapes: Vec<_> = xml.descendants().filter(|node| node.has_tag_name("charPr")).collect();
+            assert_eq!(shapes.len(), baseline_count + 1);
+            let new_id = baseline_count.to_string();
+            assert_eq!(shapes[baseline_count].attribute("id"), Some(new_id.as_str()));
+            assert_eq!(shapes[baseline_count].attribute("height"), Some("1773"));
+            let imported_name = format!("{NAME} (가져옴 1)");
+            let declaration = xml.descendants().find(|node| {
+                node.has_tag_name("style") && node.attribute("name") == Some(imported_name.as_str())
+            }).unwrap();
+            assert_eq!(declaration.attribute("type"), Some("CHAR"));
+            assert_eq!(declaration.attribute("paraPrIDRef"), Some("0"));
+            assert_eq!(declaration.attribute("charPrIDRef"), Some(new_id.as_str()));
+            assert_eq!(editor.page_layout(reopened, 0..1).unwrap(), layout);
             assert_eq!(std::fs::read(target).unwrap(), target_bytes);
         }
     }

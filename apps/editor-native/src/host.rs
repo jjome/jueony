@@ -214,6 +214,13 @@ impl Host {
     pub(crate) fn move_paragraph_style(
         &mut self, version: DocumentVersion, from: u8, to: u8,
     ) -> Result<DocumentVersion, DocumentError> {
+        #[cfg(windows)]
+        let _target_hold = self.files.get(&version.document)
+            .map(FileBinding::hold_verified_source).transpose().map_err(|error| match error {
+                FileError::ExternalChange | FileError::NotFound => DocumentError::StaleVersion,
+                FileError::PermissionDenied => DocumentError::ProtectedDocument,
+                _ => DocumentError::EngineFailure,
+            })?;
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.move_paragraph_style(doc, version, from, to)
     }

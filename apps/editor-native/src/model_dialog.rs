@@ -955,7 +955,7 @@ pub(crate) fn comparison_heading(name: &str, text: &str) -> String {
     format!("{name}\r\n\r\n{text}")
 }
 
-fn display_single_line(text: &str) -> String {
+pub(crate) fn display_single_line(text: &str) -> String {
     text.chars().map(|ch| {
         if ch.is_control() || matches!(ch, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}') {
             '\u{fffd}'

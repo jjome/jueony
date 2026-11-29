@@ -24,6 +24,7 @@ mod label_dialog;
 
 const ROWS: u16 = 100;
 const STATUS: u16 = 101;
+const CURRENT_FILE: u16 = 109;
 const CHOOSE: u16 = IDOK.0 as u16;
 const CANCEL: u16 = IDCANCEL.0 as u16;
 const FAILED: isize = 3;
@@ -46,8 +47,9 @@ const REMOVE_NAME_CONTROLS: [ControlSpec; 4] = [
     (CHOOSE, BUTTON, [230, 151, 72, 16], BUTTON_STYLE, "이름 지우기"),
     (CANCEL, BUTTON, [308, 151, 72, 16], BUTTON_STYLE | BS_DEFPUSHBUTTON as u32, "취소"),
 ];
-const COMPARE_CONTROLS: [ControlSpec; 11] = [
-    CONTROLS[0],
+const COMPARE_CONTROLS: [ControlSpec; 12] = [
+    (CURRENT_FILE, STATIC, [12, 12, 368, 12], 0, ""),
+    (ROWS, LIST, [12, 29, 368, 96], LIST_STYLE, ""),
     CONTROLS[1],
     (LABEL_VERSION, BUTTON, [12, 151, 64, 16], BUTTON_STYLE, "이름 붙이기"),
     (CHOOSE, BUTTON, [81, 151, 83, 16], BUTTON_STYLE | BS_DEFPUSHBUTTON as u32, "현재본과 비교"),
@@ -141,7 +143,7 @@ pub(crate) enum HistoryComparison {
 
 pub(crate) fn choose_workspace_comparison(
     owner: HWND, store: &mut WorkspaceStore, workspace: WorkspaceId, document: &str,
-    format: DocumentFormat, document_is_current: impl Fn() -> bool,
+    format: DocumentFormat, file_name: &str, document_is_current: impl Fn() -> bool,
     binding_is_current: impl Fn(&mut WorkspaceStore) -> bool,
 ) -> Result<Option<HistoryComparison>, ChooseError<HistoryVersionCompareError>> {
     let history_error = |error| ChooseError::Read(HistoryVersionCompareError::History(error));
@@ -164,7 +166,7 @@ pub(crate) fn choose_workspace_comparison(
         if oldest_first {
             rows.sort_by_key(|row| (row.saved_at_ms.is_none(), row.saved_at_ms));
         }
-        let Some(choice) = choose_rows(owner, &rows, "현재 문서의 버전 이력", Picker::Comparison, named_only, oldest_first, notice)? else { return Ok(None) };
+        let Some(choice) = choose_rows(owner, &rows, "현재 문서의 버전 이력", Picker::Comparison(file_name), named_only, oldest_first, notice)? else { return Ok(None) };
         if !current(store) {
             return Err(ChooseError::Stale);
         }
@@ -300,10 +302,10 @@ fn display_rows(
 struct Selection { index: Option<usize>, command: u16 }
 
 #[derive(Clone, Copy)]
-enum Picker { Version, Comparison, RemoveName }
+enum Picker<'a> { Version, Comparison(&'a str), RemoveName }
 
 fn choose_rows<Id, E>(
-    owner: HWND, rows: &[VersionRow<Id>], title: &str, picker: Picker, named_only: bool, oldest_first: bool, notice: Option<&str>,
+    owner: HWND, rows: &[VersionRow<Id>], title: &str, picker: Picker<'_>, named_only: bool, oldest_first: bool, notice: Option<&str>,
 ) -> Result<Option<Selection>, ChooseError<E>> {
     windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
     if unsafe { GetWindowThreadProcessId(owner, None) } != unsafe { GetCurrentThreadId() } {
@@ -313,11 +315,12 @@ fn choose_rows<Id, E>(
         Picker::RemoveName => row.name.encode_utf16().chain([0]).collect(),
         _ => row_label(&row.name, row.saved_at_ms),
     }).collect();
-    let comparison = matches!(picker, Picker::Comparison);
-    let state = Dialog { labels: &labels, selected: Cell::new(None), comparison, named_only, oldest_first, notice };
+    let file_name = match picker { Picker::Comparison(name) => Some(name), _ => None };
+    let comparison = file_name.is_some();
+    let state = Dialog { labels: &labels, selected: Cell::new(None), comparison, file_name, named_only, oldest_first, notice };
     let controls: &[ControlSpec] = match picker {
         Picker::Version => &CONTROLS,
-        Picker::Comparison => &COMPARE_CONTROLS,
+        Picker::Comparison(_) => &COMPARE_CONTROLS,
         Picker::RemoveName => &REMOVE_NAME_CONTROLS,
     };
     let template = native_template(title, if comparison { 223 } else { 179 }, controls);
@@ -343,6 +346,7 @@ struct Dialog<'a> {
     labels: &'a [Vec<u16>],
     selected: Cell<Option<Selection>>,
     comparison: bool,
+    file_name: Option<&'a str>,
     named_only: bool,
     oldest_first: bool,
     notice: Option<&'a str>,
@@ -389,6 +393,10 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
 }
 
 fn populate(window: HWND, state: &Dialog<'_>) -> windows::core::Result<()> {
+    if let Some(name) = state.file_name {
+        let name = crate::model_dialog::display_single_line(name);
+        super::set_text(window, CURRENT_FILE, &format!("현재 파일 · {name}"))?;
+    }
     let list = control(window, ROWS)?;
     for (index, label) in state.labels.iter().enumerate() {
         let row = unsafe { SendMessageW(list, LB_ADDSTRING, None, Some(LPARAM(label.as_ptr() as isize))) };

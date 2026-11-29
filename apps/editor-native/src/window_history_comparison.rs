@@ -92,7 +92,9 @@ impl WindowState {
             preview.preferred_format() == format
                 && preview.workspace_history_document_id(store, workspace).is_ok_and(|id| id.as_deref() == Some(document))
         };
-        let selection = match choose_workspace_comparison(hwnd, store, workspace, document, format, same_document, binding_is_current) {
+        let file_name = self.preview.borrow().file_path().and_then(std::path::Path::file_name)
+            .map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| "제목 없음".into());
+        let selection = match choose_workspace_comparison(hwnd, store, workspace, document, format, &file_name, same_document, binding_is_current) {
             Ok(Some(selection)) => selection,
             Ok(None) => return,
             Err(error) => return self.set_notice(hwnd, error.to_string()),

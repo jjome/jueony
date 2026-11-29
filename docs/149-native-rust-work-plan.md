@@ -84,6 +84,13 @@
 | N006 선택한 중첩 셀의 승인된 평문 한 줄 교체 | `native_n006_nested_cell_read_displays_only_after_confirmation`에서 HWP·HWPX 선택·재열기·Undo·원본 대조 |
 | N021 Alt+Page Up/Down으로 이전·다음 쪽 보기 | 일반 본문과 표에서 쪽 이동, 다른 조합과 기존 Ctrl+Page 키 |
 | N011 JSON 스타일 가져오기 전에 스타일과 다음 스타일 검토 | `native_style_export_save_dialog_and_import_roundtrip`의 묶음·연쇄·글자 스타일과 승인 취소 |
+| N045 검증된 오프라인 키트의 Poppler를 현재 세션에 연결 | 기존 키트 지문·`-ConfigureSession` 정상 및 오류, 실제 격리 PDF 추출 |
+| N031 로컬 모델로 명시 승인한 본문 선택 요약 | 문단 읽기와 셀 요약 기존 표적, 실제 양형식 요약 승인·취소·원본/탭 변경 대조 |
+| NR-22 참고 폴더 선택 창 안에서 파일 목록 새로 고침 | `linked_browser_searches_same_stem_native_and_excel_citations`의 파일 추가·제거와 선택 해제 |
+| N015 저장된 문서에서 지원하는 그룹 자식 선택 재시작 복원 | 두 형식의 별도 프로세스, 첫 페인트·같은 바이트 교체·Esc와 기존 가시 그룹 |
+| 업무의 두 저장본 비교에서 기준과 비교 대상 바꾸기 | `history_pane_compares_two_saved_versions_in_both_formats`에서 역순·되돌리기 |
+| N013 이미 지정한 스타일 번호를 승인 한 번으로 이동 | `n013_native_user_style_digits_require_confirmation_and_preserve_scope`와 기존·새 슬롯 재시작 |
+| N021 Ctrl+↑/↓ 같은 구역의 앞뒤 일반 본문 문단 이동 | 양형식 시작·끝과 쪽 경계, 표·보호·조합 키 대조 |
 
 실제 공급자 연결(N024–N028)에서 필요한 계정·권한·기관망과 독립 한글 비교는 합성 결과로 완료 처리하지 않는다. 개발 가능한 연결 경로는 해당 환경 검증 전에 구현한다.
 

@@ -38,13 +38,18 @@ impl ParagraphTabsReview {
 
     pub(crate) fn comparison(&self) -> AgentReviewText {
         let describe = |tabs: &ParagraphTabs| {
+            let mut summary = format!("구역 {} · 문단 {} · 리비전 {}\n자동 왼쪽 {} · 자동 오른쪽 {}",
+                self.caret.paragraph.section + 1, self.caret.paragraph.index + 1, self.version.revision,
+                u8::from(tabs.auto_left), u8::from(tabs.auto_right));
+            if self.before.stops == self.after.stops {
+                return summary;
+            }
             let stops = tabs.stops.iter()
                 .map(|stop| format!("{} HWPUNIT · 정렬 {} · 채움 {}", stop.position, stop.alignment, stop.leader))
                 .collect::<Vec<_>>().join("\n");
-            format!("구역 {} · 문단 {} · 리비전 {}\n자동 왼쪽 {} · 자동 오른쪽 {}\n{}",
-                self.caret.paragraph.section + 1, self.caret.paragraph.index + 1, self.version.revision,
-                u8::from(tabs.auto_left), u8::from(tabs.auto_right),
-                if stops.is_empty() { "사용자 탭 없음" } else { &stops })
+            summary.push('\n');
+            summary.push_str(if stops.is_empty() { "사용자 탭 없음" } else { &stops });
+            summary
         };
         AgentReviewText { before: describe(&self.before), after: describe(&self.after), changed: 1 }
     }

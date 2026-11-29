@@ -310,6 +310,35 @@ fn verify_two_page_boundary_insert(format: DocumentFormat) {
     assert_eq!(opened.layout(PageRange(0..2)).unwrap(), layout);
     assert_eq!(source.encode(format).unwrap(), original);
 
+    {
+        // Menu 1850 can also append after two existing repeated titles.
+        let (_, _, _, two_title_input, address, heading) = two_page_first_body_insert_seed(format);
+        let mut two_titles = open_document(&two_title_input).unwrap();
+        let before = two_titles.encode(format).unwrap();
+        let undo = two_titles.checkpoint().unwrap();
+        let receipt = two_titles.insert_last_repeated_title_row(address).unwrap();
+        assert_eq!((receipt.table, receipt.inserted_row, receipt.rows, receipt.columns), (address, 2, 12, 2));
+        let output = two_titles.encode(format).unwrap();
+        let layout = two_titles.layout(PageRange(0..2)).unwrap();
+        let reopened = open_document(&output).unwrap();
+        assert_eq!(reopened.layout(PageRange(0..2)).unwrap(), layout);
+        let pages = reopened.project_table_cells(PageRange(0..2)).unwrap();
+        assert_eq!(direct_two_page_owner(&reopened, &pages, TablePagination { header_rows: 3, ..heading }), address);
+        for column in 0..2 {
+            assert_eq!(reopened.cell_paragraph_text(CellParagraph { table: address, row: 2, column, paragraph: 0 }), Ok(""));
+        }
+        assert_eq!(reopened.cell_paragraph_text(CellParagraph { table: address, row: 3, column: 0, paragraph: 0 }), Ok("가🙂"));
+        let (old_outer, mut heights) = table_shape(&two_title_input, address);
+        assert_eq!(old_outer % 11, 0);
+        heights.insert(2, heights[2]);
+        assert_eq!(table_shape(&output, address), (old_outer + old_outer / 11, heights));
+        let redo = two_titles.checkpoint().unwrap();
+        two_titles.restore_checkpoint(&undo).unwrap();
+        assert_eq!(two_titles.encode(format).unwrap(), before);
+        two_titles.restore_checkpoint(&redo).unwrap();
+        assert_eq!(two_titles.encode(format).unwrap(), output);
+    }
+
     for protected in [true, false] {
         let mut model = DocumentCore::from_bytes(&input).unwrap().document().clone();
         let Control::Table(table) = &mut model.sections[address.anchor.section]

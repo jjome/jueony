@@ -807,7 +807,7 @@ impl EngineDocument {
         &mut self, address: TableAddress, index: u16, headings: u16, merged_last: bool,
     ) -> Result<AppliedTableRowInsertion, TableStructureError> {
         let table = body_table(&self.core, address).ok_or(TableStructureError::TableNotFound)?;
-        let two_pages = self.core.page_count() == 2 && matches!((index, headings), (1, 1) | (0 | 1, 2))
+        let two_pages = self.core.page_count() == 2 && matches!((index, headings), (1, 1) | (0..=2, 2))
             && self.is_repeated_first_body_row(address, headings, table)
             && exact_two_page_insert_height(table).is_some();
         if !matches!(self.opened_format, Some(crate::DocumentFormat::Hwp | crate::DocumentFormat::Hwpx))

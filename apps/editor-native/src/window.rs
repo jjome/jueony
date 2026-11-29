@@ -1958,11 +1958,18 @@ impl WindowState {
         self.set_notice(hwnd, "읽은 본문의 선택 범위를 확인했습니다.");
     }
 
+    fn keep_read_proof_after_send_decline(&self, proof: ReadParagraphScope, tab_epoch: u64) {
+        if self.manual_model_tab_epoch.get() == tab_epoch && self.read_paragraph_scope_is_current(&proof) {
+            self.read_paragraph_proof.borrow_mut().get_or_insert(ReadParagraphProof(proof));
+        }
+    }
+
     fn start_read_paragraph_edit(&self, hwnd: HWND, local: bool) {
         use jueony_editor_native::model_runtime::{GenerationRequest, OPENAI_BOOKMARK_MODEL};
         let Some(ReadParagraphProof(proof)) = self.read_paragraph_proof.borrow_mut().take() else {
             return self.set_notice(hwnd, "먼저 본문 한 문단 읽기를 완료하세요.");
         };
+        let tab_epoch = self.manual_model_tab_epoch.get();
         let stale = "읽은 문단, 원본 또는 업무·채팅 범위가 바뀌어 교체 제안을 종료했습니다.";
         if !self.read_paragraph_scope_is_current(&proof) {
             return self.set_notice(hwnd, stale);
@@ -1991,7 +1998,10 @@ impl WindowState {
             );
             let consent = match crate::model_dialog::confirm_local_read_range_proposal(hwnd, &selection, &prompt) {
                 Ok(Some(consent)) => consent,
-                Ok(None) => return,
+                Ok(None) => {
+                    self.keep_read_proof_after_send_decline(proof, tab_epoch);
+                    return;
+                }
                 Err(error) => return self.set_notice(hwnd, error.to_string()),
             };
             (selection, prompt, consent, None)
@@ -2010,7 +2020,10 @@ impl WindowState {
             );
             let ApprovedModelRequest { selection, replacement_key, prompt, consent } = match approved {
                 Ok(Some(request)) => request,
-                Ok(None) => return,
+                Ok(None) => {
+                    self.keep_read_proof_after_send_decline(proof, tab_epoch);
+                    return;
+                }
                 Err(error) => return self.set_notice(hwnd, error.to_string()),
             };
             if selection.provider() != provider || selection.name() != OPENAI_BOOKMARK_MODEL || prompt != fixed_prompt {

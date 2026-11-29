@@ -303,6 +303,7 @@ fn check_read_range_edit<const SUITE: u8>() {
                     assert_eq!(state.preview.borrow().document_version(), version);
                     if matches!(case, "local-send-cancel" | "local-stale-source") {
                         assert!(!state.model_session.has_request());
+                        assert_eq!(state.read_paragraph_proof.borrow().is_some(), case == "local-send-cancel");
                         assert!(matches!(observed.try_recv(), Err(mpsc::TryRecvError::Empty)));
                         assert!(crate::model_job::LOCAL_OFFLINE_REPLY.take().is_some());
                         if case == "local-stale-source" {
@@ -351,6 +352,7 @@ fn check_read_range_edit<const SUITE: u8>() {
                         crate::model_dialog::chat_model_win32_test::decline_network_review(
                             owner, provider, OPENAI_BOOKMARK_MODEL, || menu(owner, MenuCommand::ModelEditReadParagraph),
                         );
+                        assert!(state.read_paragraph_proof.borrow().is_some());
                     } else {
                         let policy = policy.clone();
                         let directory = directory.clone();

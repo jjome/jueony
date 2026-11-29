@@ -15,20 +15,25 @@ pub(crate) struct MonthFillTarget {
     seeds: Vec<(CellParagraph, String)>,
     targets: Vec<(CellParagraph, String)>,
     changed: usize,
+    month_shortcut: bool,
 }
 
 impl MonthFillTarget {
     pub(crate) fn is_month_shortcut(&self) -> bool {
-        matches!(self.proposal.kind, TableFillKind::Dates(TableDateStep::Months(1)))
+        self.month_shortcut
     }
 
     pub(crate) fn comparison(&self) -> AgentReviewText {
         let describe = |values: Vec<&str>| {
             let interval = match self.proposal.kind {
-                TableFillKind::Dates(TableDateStep::Days(1)) => "하루",
-                TableFillKind::Dates(TableDateStep::Days(7)) => "한 주",
-                TableFillKind::Dates(TableDateStep::Years(1)) => "1년",
-                _ => "한 달",
+                TableFillKind::Dates(TableDateStep::Days(1)) => "하루".to_owned(),
+                TableFillKind::Dates(TableDateStep::Days(7)) => "한 주".to_owned(),
+                TableFillKind::Dates(TableDateStep::Years(1)) => "1년".to_owned(),
+                TableFillKind::Dates(TableDateStep::Months(1)) => "한 달".to_owned(),
+                TableFillKind::Dates(TableDateStep::Days(count)) => format!("{count:+}일"),
+                TableFillKind::Dates(TableDateStep::Months(count)) => format!("{count:+}개월"),
+                TableFillKind::Dates(TableDateStep::Years(count)) => format!("{count:+}년"),
+                _ => unreachable!("date review captures a date fill"),
             };
             let mut lines = vec![format!("간격 · {interval}")];
             for (seed, value) in &self.seeds {
@@ -56,9 +61,11 @@ impl Preview {
     }
 
     pub(crate) fn capture_agent_month_fill(
-        &self, tab: Option<u64>, workspace: RepeatedRowWorkspace, step: TableDateStep,
+        &self, tab: Option<u64>, workspace: RepeatedRowWorkspace, step: TableDateStep, month_shortcut: bool,
     ) -> Result<MonthFillTarget, AgentEditError> {
-        if !matches!(step, TableDateStep::Days(1 | 7) | TableDateStep::Months(1) | TableDateStep::Years(1)) {
+        if matches!(step, TableDateStep::Days(0) | TableDateStep::Months(0) | TableDateStep::Years(0))
+            || (month_shortcut && step != TableDateStep::Months(1))
+        {
             return Err(AgentEditError::InvalidRange);
         }
         let kind = TableFillKind::Dates(step);
@@ -102,7 +109,7 @@ impl Preview {
         };
         let changed = targets.iter().zip(&proposal.values).filter(|((_, before), after)| before != *after).count();
         if changed == 0 { return Err(AgentEditError::InvalidRange); }
-        Ok(MonthFillTarget { tab, workspace, source, format, proposal, seeds, targets, changed })
+        Ok(MonthFillTarget { tab, workspace, source, format, proposal, seeds, targets, changed, month_shortcut })
     }
 
     pub(crate) fn check_agent_month_fill(&self, tab: Option<u64>, target: &MonthFillTarget) -> Result<(), AgentEditError> {

@@ -84,7 +84,8 @@ impl WindowState {
             let selection = self.preview.borrow().agent_date_fill_selection()
                 .ok_or("날짜 기준 셀이 있는 행·열이나 직사각형 범위를 선택하세요.")?;
             let Some(input) = crate::story_dialog::edit_single_line(
-                hwnd, "AI 표 날짜 채우기 간격", "1 = 하루, 2 = 1년, 3 = 한 주. 간격과 날짜는 전송되지 않습니다.", "1",
+                hwnd, "AI 표 날짜 채우기 간격",
+                "1 = 하루, 2 = 1년, 3 = 한 주. 직접 입력: 일 -2, 월 2, 년 3. 간격과 날짜는 전송되지 않습니다.", "1",
             ).map_err(|error| error.to_string())? else { return Ok(None); };
             if tab != self.active_document_tab() || self.month_fill_workspace().as_ref() != Some(&workspace)
                 || self.preview.borrow().agent_date_fill_selection() != Some(selection)
@@ -95,10 +96,23 @@ impl WindowState {
                 "1" => TableDateStep::Days(1),
                 "2" => TableDateStep::Years(1),
                 "3" => TableDateStep::Days(7),
-                _ => return Err("하루는 1, 1년은 2, 한 주는 3을 입력하세요.".into()),
+                value => {
+                    let mut parts = value.split_ascii_whitespace();
+                    let (Some(unit), Some(count), None) = (parts.next(), parts.next(), parts.next()) else {
+                        return Err("1, 2, 3 또는 단위와 0이 아닌 정수를 입력하세요. 예: 월 -2".into());
+                    };
+                    let count = count.parse::<i32>().ok().filter(|count| *count != 0)
+                        .ok_or("날짜 간격은 0이 아닌 정수여야 합니다.")?;
+                    match unit {
+                        "일" => TableDateStep::Days(count),
+                        "월" => TableDateStep::Months(count),
+                        "년" => TableDateStep::Years(count),
+                        _ => return Err("날짜 간격 단위로 일, 월, 년 중 하나를 입력하세요.".into()),
+                    }
+                }
             }
         };
-        self.preview.borrow().capture_agent_month_fill(tab.map(|id| id.get()), workspace, step)
+        self.preview.borrow().capture_agent_month_fill(tab.map(|id| id.get()), workspace, step, month_shortcut)
             .map(Some).map_err(|error| error.to_string())
     }
 

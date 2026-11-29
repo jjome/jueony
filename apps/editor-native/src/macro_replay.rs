@@ -1276,17 +1276,27 @@ impl DocumentMacro {
     pub fn preview_recorded_background(
         &self, editor: &Jueony, version: DocumentVersion, section: usize,
     ) -> Result<SectionBackgroundProposal, ReplayError> {
-        let [Command::SetSectionBackground(change)] = self.commands.as_slice() else {
-            return Err(ReplayError::ChangedSectionBackground);
-        };
-        if !self.variables.is_empty() || change.section != section {
-            return Err(ReplayError::ChangedSectionBackground);
-        }
-        let proposal = SectionBackgroundProposal::preview(editor, version, section, change.after)?;
-        if proposal.review() != *change {
+        let (recorded, proposal) = self.preview_background_at_selected_section(editor, version, section)?;
+        if recorded != section {
             return Err(ReplayError::ChangedSectionBackground);
         }
         Ok(proposal)
+    }
+
+    pub fn preview_background_at_selected_section(
+        &self, editor: &Jueony, version: DocumentVersion, section: usize,
+    ) -> Result<(usize, SectionBackgroundProposal), ReplayError> {
+        let [Command::SetSectionBackground(change)] = self.commands.as_slice() else {
+            return Err(ReplayError::ChangedSectionBackground);
+        };
+        if !self.variables.is_empty() {
+            return Err(ReplayError::ChangedSectionBackground);
+        }
+        let proposal = SectionBackgroundProposal::preview(editor, version, section, change.after)?;
+        if proposal.review().before != change.before {
+            return Err(ReplayError::ChangedSectionBackground);
+        }
+        Ok((change.section, proposal))
     }
 
     pub fn record_section_background(

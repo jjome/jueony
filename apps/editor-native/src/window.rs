@@ -8928,8 +8928,9 @@ impl WindowState {
                     let record = matches!(action, MacroLibraryAction::RecordBackground(_));
                     let saved = store.load_recording(workspace, definition.name())?;
                     let tab = self.active_document_tab();
+                    let tab_epoch = self.manual_model_tab_epoch.get();
                     let format = self.preview.borrow().preferred_format();
-                    let proposal = if record {
+                    let (recorded, proposal) = if record {
                         let (target, before) = self.preview.borrow().current_solid_background(None)
                             .map_err(|_| "현재 구역의 단색 배경을 읽을 수 없습니다.")?;
                         let initial = before.map(|[r, g, b]| format!("#{r:02X}{g:02X}{b:02X}")).unwrap_or_default();
@@ -8938,15 +8939,17 @@ impl WindowState {
                         )? else { return Ok(None) };
                         let color = parse_solid_background(&input)?;
                         self.preview.borrow().preview_background_recording(target, color)
+                            .map(|proposal| (proposal.review().section, proposal))
                     } else {
                         let recording = saved.as_ref().ok_or("이 정의에 저장된 구역 배경 기록이 없습니다.")?;
-                        self.preview.borrow().preview_recorded_background(recording)
+                        self.preview.borrow().preview_background_at_selected_section(recording)
                     }.map_err(|_| "현재 구역과 변경 전 단색 배경을 확인하세요.")?;
-                    if !crate::model_dialog::confirm_background_macro(hwnd, proposal.review())? {
+                    if !crate::model_dialog::confirm_background_macro_target(hwnd, proposal.review(), recorded)? {
                         return Ok(None);
                     }
                     current_macro_workspace(&mut workspaces, workspace, revision)?;
-                    if tab != self.active_document_tab() || format != self.preview.borrow().preferred_format()
+                    if tab != self.active_document_tab() || tab_epoch != self.manual_model_tab_epoch.get()
+                        || format != self.preview.borrow().preferred_format()
                         || !store.list(workspace)?.contains(definition) || store.load_recording(workspace, definition.name())? != saved
                         || !self.tsf.try_borrow().is_ok_and(|slot| slot.as_ref().is_none_or(|session|
                             !session.lock_is_active() && session.document_change_ready()))

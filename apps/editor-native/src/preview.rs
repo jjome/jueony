@@ -665,6 +665,14 @@ impl Preview {
         )
     }
 
+    pub(crate) fn preview_background_at_selected_section(
+        &self, recording: &DocumentMacro,
+    ) -> Result<(usize, jueony_editor_native::macro_replay::SectionBackgroundProposal), ReplayError> {
+        let (version, at) = self.body_insertion().map_err(|_| ReplayError::ChangedSectionBackground)?;
+        recording.preview_background_at_selected_section(&self.editor, version, at.paragraph.section)
+    }
+
+    #[cfg(test)]
     pub(crate) fn preview_recorded_background(
         &self, recording: &DocumentMacro,
     ) -> Result<jueony_editor_native::macro_replay::SectionBackgroundProposal, ReplayError> {

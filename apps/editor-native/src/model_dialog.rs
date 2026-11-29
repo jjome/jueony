@@ -580,12 +580,24 @@ pub(crate) fn confirm_legacy_new_document(
 pub(crate) fn confirm_background_macro(
     owner: HWND, review: jueony_editor_native::macro_replay::SectionBackgroundChange,
 ) -> Result<bool, ModelDialogError> {
+    confirm_background_macro_target(owner, review, review.section)
+}
+
+pub(crate) fn confirm_background_macro_target(
+    owner: HWND, review: jueony_editor_native::macro_replay::SectionBackgroundChange, recorded: usize,
+) -> Result<bool, ModelDialogError> {
     let describe = |color: Option<[u8; 3]>| {
         let color = color.map(|[r, g, b]| format!("#{r:02X}{g:02X}{b:02X}"))
             .unwrap_or_else(|| "배경 없음".into());
         format!("구역 {} · 모든 쪽\n{color}", review.section.saturating_add(1))
     };
-    confirm_text_change(owner, "구역 단색 배경 기록 확인", &describe(review.before), &describe(review.after), &MACRO_EDIT_CONTROLS)
+    let before = describe(review.before);
+    let after = describe(review.after);
+    if recorded == review.section {
+        return confirm_text_change(owner, "구역 단색 배경 기록 확인", &before, &after, &MACRO_EDIT_CONTROLS);
+    }
+    let before = format!("기록된 구역 {}\r\n선택한 {before}", recorded.saturating_add(1));
+    confirm_text_change(owner, "다른 구역에 단색 배경 기록 적용 확인", &before, &after, &POSITION_AND_ROW_BREAK_CONTROLS)
 }
 
 pub(crate) fn confirm_blank_table_recipe(owner: HWND, detail: &str) -> Result<bool, ModelDialogError> {

@@ -186,6 +186,23 @@ impl Preview {
         self.apply_to_table_cell(target, apply)
     }
 
+    pub(crate) fn apply_local_trailing_title_row(&mut self, prepared: PreparedSimpleRow) -> Result<bool, DocumentError> {
+        if !prepared.review.inserts_trailing_title() {
+            return Err(DocumentError::InvalidRange);
+        }
+        // The first body row used for approval becomes the address of the
+        // inserted title row. Start at byte zero of its empty paragraph.
+        let cell = prepared.target.cell;
+        let path = CellTablePath::new(cell.table, &[]).map_err(|_| DocumentError::InvalidRange)?;
+        let changed = self.apply_agent_simple_row(prepared)?;
+        if changed && self.editor.cell_paragraph(self.version, cell) == Ok("") {
+            self.set_cell_view(path, CellViewLocation::Caret {
+                cell: CellCoordinate { row: cell.row, column: cell.column }, paragraph: 0, byte: 0,
+            });
+        }
+        Ok(changed)
+    }
+
     pub(crate) fn prepare_agent_empty_row_delete(
         &self, tab: Option<crate::document_tabs::DocumentTabId>,
         repeated_workspace: Option<crate::window::window_agent_review::RepeatedRowWorkspace>,

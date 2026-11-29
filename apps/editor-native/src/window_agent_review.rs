@@ -360,6 +360,11 @@ impl WindowState {
         };
         let prepared = self.preview.borrow().prepare_agent_simple_row(Some(tab), insertion);
         match prepared {
+            Ok(prepared) if insertion == RowInsertion::AfterLastRepeatedTitleRow
+                && !prepared.review.inserts_trailing_title() =>
+            {
+                self.set_notice(hwnd, "마지막 반복 제목 뒤에 추가하려면 첫 본문 행에서 셀을 선택하세요.");
+            }
             Ok(mut prepared) => {
                 prepared.repeated_workspace = Some(workspace);
                 self.confirm_simple_row(hwnd, prepared, true);
@@ -395,7 +400,12 @@ impl WindowState {
         let before_last_title = prepared.review.inserts_before_last_title();
         let trailing_title = prepared.review.inserts_trailing_title();
         self.run_edit_key(hwnd, |preview| {
-            match preview.apply_agent_simple_row(prepared) {
+            let applied = if local && trailing_title {
+                preview.apply_local_trailing_title_row(prepared)
+            } else {
+                preview.apply_agent_simple_row(prepared)
+            };
+            match applied {
                 Ok(_) if before_last_title => preview.show_notice("마지막 제목 행 바로 앞에 빈 제목 행을 추가했습니다."),
                 Ok(_) if trailing_title => preview.show_notice("마지막 제목과 첫 본문 사이에 빈 제목 행을 추가했습니다."),
                 Ok(_) if title => preview.show_notice("반복 제목 맨 위에 빈 제목 행을 추가했습니다."),

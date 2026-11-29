@@ -4000,31 +4000,35 @@ impl WindowState {
             return self.set_notice(hwnd, "선택 문구를 읽을 저장된 원본 파일을 확인할 수 없습니다.");
         };
         let tab_epoch = self.manual_model_tab_epoch.get();
+        let stale = "확인한 선택 범위, 문서 또는 전송 정책이 바뀌어 전송하지 않았습니다.";
+        let make_scope = |selection| LocalSelectionSummaryScope { tab, tab_epoch, selection, environment, policy };
         let prepared = if body {
             let Some((version, range)) = self.preview.borrow().local_read_selection() else {
                 return self.set_notice(hwnd, "한 본문 문단에서 요약할 문구를 선택하세요.");
             };
+            let scope = make_scope(LocalSummarySelection::Body(version, range));
             let Some(approval) = self.approve_local_body_read(hwnd, w!("요약할 선택 본문 읽기 승인")) else { return; };
+            if !self.local_selection_summary_is_current(&scope) {
+                return self.set_notice(hwnd, stale);
+            }
             self.preview.borrow().finish_local_selection_read(approval).map(|text| {
-                (LocalSummarySelection::Body(version, range), crate::model_job::LocalSelectionSummaryPrompt::from_selected_body(&text))
+                (scope, crate::model_job::LocalSelectionSummaryPrompt::from_selected_body(&text))
             })
         } else {
             let preview = self.preview.borrow();
             preview.capture_local_cell_read().map(|(target, text)| {
-                (LocalSummarySelection::Cell(target), crate::model_job::LocalSelectionSummaryPrompt::from_selected_cell(text))
+                (make_scope(LocalSummarySelection::Cell(target)), crate::model_job::LocalSelectionSummaryPrompt::from_selected_cell(text))
             })
         };
-        let Some((selection, prompt)) = prepared else {
+        let Some((scope, prompt)) = prepared else {
             if body { return self.set_notice(hwnd, "승인한 선택 본문을 읽을 수 없습니다."); }
             return self.set_notice(hwnd, "현재 쪽에 표시된 일반 셀 한 문단에서 문구를 선택하세요.");
         };
-        let scope = LocalSelectionSummaryScope { tab, tab_epoch, selection, environment, policy };
         let model = match crate::model_dialog::choose_local_model(hwnd, None) {
             Ok(Some(model)) => model,
             Ok(None) => return,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
-        let stale = "확인한 선택 범위, 문서 또는 전송 정책이 바뀌어 전송하지 않았습니다.";
         if !self.local_selection_summary_is_current(&scope) { return self.set_notice(hwnd, stale); }
         let confirm = if body { crate::model_dialog::confirm_local_body_read } else { crate::model_dialog::confirm_local_cell_read };
         let consent = match confirm(hwnd, &model, prompt.as_str()) {

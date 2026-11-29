@@ -5703,6 +5703,9 @@ impl Preview {
         if !cut && self.picture_focus.is_some() {
             return self.copy_inline_png(clipboard, tab_unchanged);
         }
+        if !cut && self.equation_focus.is_some() {
+            return self.copy_equation_script(clipboard, tab_unchanged);
+        }
         if self.has_picture_focus() || self.has_rectangle_focus() || self.text_box_focus.is_some()
             || self.equation_focus.is_some() || self.merged_cell.is_some() || self.cell_view_active()
         {
@@ -5770,6 +5773,29 @@ impl Preview {
             .transpose().map_err(|_| unavailable)?;
         if !tab_unchanged() { return Err(unavailable); }
         clipboard.write_png(&picture.png)
+    }
+
+    fn copy_equation_script(&self, clipboard: &mut impl TextClipboard, tab_unchanged: &impl Fn() -> bool)
+        -> Result<(), ClipboardError>
+    {
+        let unsupported = ClipboardError::UnsupportedTarget;
+        if self.has_ordered_object_selection() || !tab_unchanged() {
+            return Err(unsupported);
+        }
+        let equation = self.selected_equation().filter(|item| !item.script.is_empty()).ok_or(unsupported)?;
+        let expected = crate::render::PaintedEquation::from_equation(equation).ok_or(unsupported)?;
+        let same_frame = self.painted_object_owners.borrow().as_ref().is_some_and(|(version, index, painted)| {
+            if *version != self.version || self.page().is_none_or(|page| page.index != *index) {
+                return false;
+            }
+            let mut owners = painted.equations.iter().filter(|item| item.owner == equation.owner);
+            owners.next() == Some(&expected) && owners.next().is_none()
+        });
+        if !same_frame { return Err(unsupported); }
+        let _source = self.file.as_ref().map(|_| self.editor.hold_verified_source(self.version))
+            .transpose().map_err(|_| unsupported)?;
+        if !tab_unchanged() { return Err(unsupported); }
+        clipboard.write(&equation.script)
     }
 
     fn cut_inline_png(&mut self, clipboard: &mut impl TextClipboard, tab_unchanged: &impl Fn() -> bool)

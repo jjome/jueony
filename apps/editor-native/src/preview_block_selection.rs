@@ -226,6 +226,29 @@ impl Preview {
         Some(destination)
     }
 
+    pub(crate) fn move_body_adjacent_paragraph(&mut self, down: bool) -> Option<BodyCaretRect> {
+        if !self.allows_body_line_caret_move() || self.has_ordered_object_selection()
+            || self.displayed_caret_at(self.caret.byte, true).ok()?.page_index != self.page()?.index
+        {
+            return None;
+        }
+        let current = self.caret.paragraph;
+        let index = if down { current.index.checked_add(1)? } else { current.index.checked_sub(1)? };
+        let paragraph = Paragraph { index, ..current };
+        let mut addresses = self.editor.editable_body_addresses_in_section(self.version, current.section).ok()?;
+        if !addresses.any(|address| address == if down { current } else { paragraph })
+            || addresses.next() != Some(if down { paragraph } else { current })
+        {
+            return None;
+        }
+        drop(addresses);
+        let target = TextPosition { paragraph, byte: 0 };
+        let destination = self.editor.caret_rect(self.version, target).ok()?;
+        self.set_body_selection(target, target, true)?;
+        self.clear_wrapped_line_end();
+        Some(destination)
+    }
+
     fn select_all_body_edges(&self) -> Option<(TextPosition, TextPosition)> {
         if !self.body_edge_has_focus() || self.has_ordered_object_selection() {
             return None;

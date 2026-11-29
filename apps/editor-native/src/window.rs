@@ -710,7 +710,7 @@ impl Window {
         }
         if self.state.route_canvas_file_shortcut(self.hwnd, message)
             || self.state.route_canvas_page_shortcut(self.hwnd, message)
-            || self.state.route_body_paragraph_edge_shortcut(self.hwnd, message)
+            || self.state.route_body_paragraph_shortcut(self.hwnd, message)
         {
             return;
         }
@@ -5765,35 +5765,43 @@ impl WindowState {
         true
     }
 
-    fn route_body_paragraph_edge_shortcut(&self, hwnd: HWND, message: &MSG) -> bool {
+    fn route_body_paragraph_shortcut(&self, hwnd: HWND, message: &MSG) -> bool {
         use windows::Win32::UI::{
             Input::KeyboardAndMouse::VK_MENU,
             WindowsAndMessaging::WM_SYSKEYDOWN,
         };
 
-        if message.message != WM_SYSKEYDOWN || message.hwnd != hwnd {
+        if message.hwnd != hwnd || unsafe { GetFocus() } != hwnd || pressed(VK_SHIFT.0) {
             return false;
         }
-        let end = match message.wParam.0 as u16 {
-            key if key == VK_HOME.0 => false,
-            key if key == VK_END.0 => true,
+        let alt = pressed(VK_MENU.0) || message.lParam.0 & (1 << 29) != 0;
+        let control = pressed(VK_CONTROL.0);
+        let key = message.wParam.0 as u16;
+        let (adjacent, end) = match (message.message, alt, control, key) {
+            (WM_SYSKEYDOWN, true, false, key) if key == VK_HOME.0 => (false, false),
+            (WM_SYSKEYDOWN, true, false, key) if key == VK_END.0 => (false, true),
+            (WM_KEYDOWN, false, true, key) if key == VK_UP.0 => (true, false),
+            (WM_KEYDOWN, false, true, key) if key == VK_DOWN.0 => (true, true),
             _ => return false,
         };
-        if unsafe { GetFocus() } != hwnd
-            || !(pressed(VK_MENU.0) || message.lParam.0 & (1 << 29) != 0)
-            || pressed(VK_CONTROL.0) || pressed(VK_SHIFT.0) || self.rectangle_caret.get().is_some()
+        if self.rectangle_caret.get().is_some()
             || !self.preview.try_borrow().is_ok_and(|preview| preview.allows_body_line_caret_move())
         {
             return false;
         }
         if message.lParam.0 & PREVIOUS_KEY_STATE != 0 || self.file_prompt.get() || self.paint_error.get().is_some()
-            || !self.document_read_input_ready()
+            || self.tsf_is_composing() || !self.document_read_input_ready()
         {
             return true;
         }
         let destination = {
             let Ok(mut preview) = self.preview.try_borrow_mut() else { return false };
-            let Some(destination) = preview.move_body_paragraph_edge(end) else { return false };
+            let destination = if adjacent {
+                preview.move_body_adjacent_paragraph(end)
+            } else {
+                preview.move_body_paragraph_edge(end)
+            };
+            let Some(destination) = destination else { return adjacent };
             self.sync_active_tsf(&mut preview);
             destination
         };

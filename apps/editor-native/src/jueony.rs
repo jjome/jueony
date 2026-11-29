@@ -674,7 +674,8 @@ impl Jueony {
         self.host.source_locations(version)
     }
 
-    pub(crate) fn editable_body_addresses_in_section(
+    #[doc(hidden)]
+    pub fn editable_body_addresses_in_section(
         &self, version: DocumentVersion, section: usize,
     ) -> Result<impl Iterator<Item = Paragraph> + '_, DocumentError> {
         self.host.editable_body_addresses_in_section(version, section)

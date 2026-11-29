@@ -123,7 +123,8 @@ pub struct StyleBasics {
 }
 
 impl GalleryEntryPreview {
-    pub(crate) fn supports_style_import(&self) -> bool {
+    #[doc(hidden)]
+    pub fn supports_style_import(&self) -> bool {
         match self.styles.as_slice() {
             [style] => style.style_type <= 1 && style.next_package_index == 0,
             [first, second] => first.style_type == 0 && second.style_type == 0

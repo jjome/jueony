@@ -284,7 +284,7 @@ fn restore_selected(window: HWND, state: &Manager<'_>, command: u16) -> WinResul
     match state.store.read(&row.id) {
         Ok(Some(snapshot)) if Some(snapshot.format()) == row.format => {
             *state.snapshot.borrow_mut() = Some(ClaimedRecoveryDraft { snapshot, claim });
-            unsafe { EndDialog(window, isize::from(command)) }
+            unsafe { EndDialog(window, command as isize) }
         }
         Ok(Some(snapshot)) => {
             change_format(window, state, &row.id, Some(snapshot.format()))?;

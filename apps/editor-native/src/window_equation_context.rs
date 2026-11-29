@@ -128,6 +128,87 @@ impl WindowState {
         Some((page.index, equation))
     }
 
+    pub(super) fn change_selected_equation(&self, hwnd: HWND, delete: bool) {
+        let capture = |preview: &Preview| {
+            let equation = preview.selected_equation()?;
+            if preview.page()?.index != 0 || preview.has_ordered_object_selection()
+                || !preview.has_painted_equation(equation.owner)
+            {
+                return None;
+            }
+            let source = preview.file_path().map(|_| preview.view_source()).transpose().ok()?;
+            Some((preview.document_version(), preview.preferred_format(), equation.clone(), source))
+        };
+        if !self.active_document_allows_cell_edit() || self.tsf_is_composing() {
+            return self.set_notice(hwnd, "현재 문서의 수식을 편집할 수 없습니다.");
+        }
+        let Some(target) = capture(&self.preview.borrow()) else {
+            return self.set_notice(hwnd, "편집할 본문 수식 하나를 선택하세요.");
+        };
+        let Some(workspace) = self.model_workspace_environment() else {
+            return self.set_notice(hwnd, "현재 업무를 확인할 수 없습니다.");
+        };
+        let tab = self.active_document_tab();
+        let epoch = self.manual_model_tab_epoch.get();
+        let original = &target.2.script;
+        let script = if delete {
+            None
+        } else {
+            match crate::story_dialog::edit_single_line(
+                hwnd, "선택 수식 편집", "현재 수식 상자에 들어가는 한 줄 스크립트를 입력하세요.", original,
+            ) {
+                Ok(Some(script)) if script == *original => return,
+                Ok(Some(script)) if !script.trim().is_empty() && script.len() <= 4096
+                    && !script.chars().any(char::is_control) => Some(script),
+                Ok(Some(_)) => return self.set_notice(hwnd, "비어 있지 않은 한 줄 수식 스크립트를 입력하세요."),
+                Ok(None) => return,
+                Err(error) => return self.set_notice(hwnd, error.to_string()),
+            }
+        };
+        let is_current = || {
+            if unsafe { GetFocus() } != hwnd || self.active_document_tab() != tab
+                || self.manual_model_tab_epoch.get() != epoch || self.tsf_is_composing()
+                || self.model_workspace_environment().as_ref() != Some(&workspace)
+                || !self.active_document_allows_cell_edit()
+            {
+                return false;
+            }
+            // A modal focus transition clears the paint receipt. Validate the newly painted owner.
+            invalidate(hwnd);
+            let _ = unsafe { UpdateWindow(hwnd) };
+            self.manual_model_tab_epoch.get() == epoch
+                && capture(&self.preview.borrow()).as_ref() == Some(&target)
+        };
+        if !is_current() {
+            return self.set_notice(hwnd, "선택한 수식이나 원본이 바뀌었습니다.");
+        }
+        let message = match script.as_deref() {
+            Some(script) => format!("선택한 수식을 바꿀까요?\n\n기존: {original}\n변경: {script}"),
+            None => format!("선택한 수식을 삭제할까요?\n\n{original}"),
+        };
+        let question: Vec<_> = message.encode_utf16().chain([0]).collect();
+        let answer = unsafe {
+            MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), w!("수식 변경 확인"),
+                MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION)
+        };
+        if answer != IDYES {
+            return;
+        }
+        if !is_current() {
+            return self.set_notice(hwnd, "선택한 수식이나 원본이 바뀌었습니다.");
+        }
+        let (version, format, equation, _) = target;
+        let result = self.preview.borrow_mut().apply_selected_equation_script(version, format, &equation, script.as_deref());
+        match result {
+            Ok(true) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => {}
+            Err(_) => self.set_notice(hwnd, "다른 내용과 배치를 보존하는 변경만 적용할 수 있습니다."),
+        }
+    }
+
     pub(super) fn insert_equation(&self, hwnd: HWND) {
         if !self.active_document_allows_cell_edit() || self.tsf_is_composing()
             || self.rectangle_caret.get().is_some() || self.group_text_highlight.borrow().is_some()

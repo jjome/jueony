@@ -104,6 +104,209 @@ impl EngineDocument {
         if restored { result } else { Err(EditDocumentError::RecoveryFailed) }
     }
 
+    pub(crate) fn delete_inline_equation(
+        &mut self, format: crate::DocumentFormat, page: u32, owner: BodyObjectAddress, original: &str,
+    ) -> Result<(), EditDocumentError> {
+        let unsupported = EditDocumentError::UnsupportedContent;
+        let failed = EditDocumentError::EditFailed;
+        let BodyObjectAddress { anchor, control } = owner;
+        if page != 0 || anchor.section != 0 {
+            return Err(unsupported);
+        }
+
+        let expected_section = |document: &::rhwp::model::document::Document| {
+            let [section] = document.sections.as_slice() else { return Err(unsupported); };
+            if document.header.encrypted || document.header.distribution || document.provenance.hwp3_lineage {
+                return Err(unsupported);
+            }
+            let mut expected = copy_section_model(section);
+            if !raw_section_can_rebuild(section, &expected) {
+                return Err(unsupported);
+            }
+            let parent = expected.paragraphs.get_mut(anchor.paragraph).ok_or(unsupported)?;
+            let Some(Control::Equation(equation)) = parent.controls.get(control) else {
+                return Err(unsupported);
+            };
+            if parent.text.is_empty() || !parent.has_para_text || !parent.field_ranges.is_empty()
+                || control != parent.controls.len() - 1
+                || parent.control_text_positions().get(control) != Some(&parent.text.chars().count())
+                || equation.script != original || !equation.common.treat_as_char || equation.common.locked
+                || equation.attr & 1 != 0 || equation.eqedit & 1 != 0
+                || parent.ctrl_data_records.get(control).is_some_and(Option::is_some)
+            {
+                return Err(unsupported);
+            }
+            parent.char_count = parent.char_count.checked_sub(8).ok_or(unsupported)?;
+            parent.controls.pop();
+            if control < parent.ctrl_data_records.len() {
+                parent.ctrl_data_records.remove(control);
+            }
+            Ok(expected)
+        };
+        let matches_section = |mut expected: Section, actual: &Section| {
+            let Some(actual_parent) = actual.paragraphs.get(anchor.paragraph) else { return false; };
+            let parent = &mut expected.paragraphs[anchor.paragraph];
+            // Deleting the final control may rebuild its host's cached line and shape-control bit.
+            parent.line_segs.clone_from(&actual_parent.line_segs);
+            parent.control_mask = (parent.control_mask & !(1 << 11)) | (actual_parent.control_mask & (1 << 11));
+            section_model_digest(&expected) == section_model_digest(actual)
+        };
+        let layout = |document: &Self, before: bool| {
+            let mut projection = document.layout(crate::PageRange(0..1)).map_err(|_| failed)?;
+            let [page] = projection.pages.as_mut_slice() else { return Err(failed); };
+            if document.core.page_count() != 1 {
+                return Err(unsupported);
+            }
+            let mut matches = page.equations.iter().enumerate().filter(|(_, equation)| equation.owner == owner);
+            match matches.next() {
+                Some((index, equation)) if before && matches.next().is_none()
+                    && equation.script == original && equation.svg_content.is_some() => { page.equations.remove(index); }
+                None if !before => {}
+                _ => return Err(failed),
+            }
+            Ok(projection)
+        };
+        let reopen = |document: &Self| {
+            let bytes = document.encode(format).map_err(|_| failed)?;
+            crate::open_document(&bytes).map_err(|_| failed)
+        };
+        let expected_live = expected_section(self.core.document())?;
+        let live_layout = layout(self, true)?;
+        let live_resources = document_resource_state(self.core.document());
+        let saved_before = reopen(self)?;
+        let expected_saved = expected_section(saved_before.inner.core.document())?;
+        let saved_layout = layout(&saved_before.inner, true)?;
+        let saved_resources = document_resource_state(saved_before.inner.core.document());
+        let checkpoint = self.checkpoint().map_err(|_| failed)?;
+        let result = (|| {
+            self.core.delete_equation_control_native(0, anchor.paragraph, control).map_err(|_| failed)?;
+            let live = self.core.document();
+            let [section] = live.sections.as_slice() else { return Err(failed); };
+            if !matches_section(expected_live, section) || document_resource_state(live) != live_resources
+                || layout(self, false)? != live_layout
+            {
+                return Err(failed);
+            }
+            let saved = reopen(self)?;
+            let saved_model = saved.inner.core.document();
+            let [section] = saved_model.sections.as_slice() else { return Err(failed); };
+            if !matches_section(expected_saved, section) || document_resource_state(saved_model) != saved_resources
+                || layout(&saved.inner, false)? != saved_layout
+            {
+                return Err(failed);
+            }
+            Ok(())
+        })();
+        let restored = result.is_ok() || self.restore_checkpoint(&checkpoint).is_ok();
+        let _ = self.discard_checkpoint(&checkpoint);
+        if restored { result } else { Err(EditDocumentError::RecoveryFailed) }
+    }
+
+    pub(crate) fn replace_inline_equation_script(
+        &mut self, format: crate::DocumentFormat, page: u32, owner: BodyObjectAddress,
+        original: &str, script: &str,
+    ) -> Result<bool, EditDocumentError> {
+        let unsupported = EditDocumentError::UnsupportedContent;
+        let failed = EditDocumentError::EditFailed;
+        let BodyObjectAddress { anchor, control } = owner;
+        if page != 0 || anchor.section != 0 || script.trim().is_empty()
+            || script.len() > 4096 || script.chars().any(char::is_control)
+        {
+            return Err(unsupported);
+        }
+
+        let normalized_layout = |document: &Self, expected_script: &str| {
+            if document.core.page_count() != 1 {
+                return Err(unsupported);
+            }
+            let mut layout = document.layout(crate::PageRange(0..1)).map_err(|_| failed)?;
+            let [page] = layout.pages.as_mut_slice() else { return Err(failed); };
+            let mut equations = page.equations.iter_mut().filter(|equation| equation.owner == owner);
+            let equation = equations.next().ok_or(unsupported)?;
+            if equations.next().is_some() || equation.script != expected_script
+                || equation.svg_content.as_ref().is_none_or(String::is_empty)
+            {
+                return Err(failed);
+            }
+            equation.script.clear();
+            equation.svg_content = None;
+            Ok(layout)
+        };
+        let expected_section = |document: &::rhwp::model::document::Document| {
+            let [section] = document.sections.as_slice() else { return Err(unsupported); };
+            if document.header.encrypted || document.header.distribution || document.provenance.hwp3_lineage {
+                return Err(unsupported);
+            }
+            let mut expected = copy_section_model(section);
+            if !raw_section_can_rebuild(section, &expected) {
+                return Err(unsupported);
+            }
+            let paragraph = expected.paragraphs.get_mut(anchor.paragraph).ok_or(unsupported)?;
+            let Some(Control::Equation(equation)) = paragraph.controls.get_mut(control) else {
+                return Err(unsupported);
+            };
+            let common = &equation.common;
+            if equation.script != original || !common.treat_as_char || common.locked
+                || equation.attr & 1 != 0 || equation.eqedit & 1 != 0
+            {
+                return Err(unsupported);
+            }
+            let size = (common.width, common.height);
+            let (width, height) = ::rhwp::renderer::equation::intrinsic_size_hwp(script, equation.font_size);
+            if width == 0 || height == 0 || width > size.0 || height > size.1 {
+                return Err(unsupported);
+            }
+            equation.script = script.to_owned();
+            if equation.raw_ctrl_seal.is_none() {
+                equation.raw_ctrl_data.clear();
+            }
+            Ok((section_model_digest(&expected), size))
+        };
+
+        let (expected_live, (width, height)) = expected_section(self.core.document())?;
+        let live_layout = normalized_layout(self, original)?;
+        if original == script {
+            return Ok(false);
+        }
+        let reopen = |document: &Self| {
+            let bytes = document.encode(format).map_err(|_| failed)?;
+            crate::open_document(&bytes).map_err(|_| failed)
+        };
+        let saved_before = reopen(self)?;
+        let (expected_saved, _) = expected_section(saved_before.inner.core.document())?;
+        let saved_layout = normalized_layout(&saved_before.inner, original)?;
+        let live_resources = document_resource_state(self.core.document());
+        let saved_resources = document_resource_state(saved_before.inner.core.document());
+        let properties = serde_json::json!({ "script": script, "width": width, "height": height }).to_string();
+
+        let checkpoint = self.checkpoint().map_err(|_| failed)?;
+        let result = (|| {
+            self.core.set_equation_properties_native(0, anchor.paragraph, control, None, None, &properties)
+                .map_err(|_| failed)?;
+            let live = self.core.document();
+            let [live_section] = live.sections.as_slice() else { return Err(failed); };
+            if section_model_digest(live_section) != expected_live
+                || document_resource_state(live) != live_resources
+                || normalized_layout(self, script)? != live_layout
+            {
+                return Err(failed);
+            }
+            let saved = reopen(self)?;
+            let saved_model = saved.inner.core.document();
+            let [saved_section] = saved_model.sections.as_slice() else { return Err(failed); };
+            if section_model_digest(saved_section) != expected_saved
+                || document_resource_state(saved_model) != saved_resources
+                || normalized_layout(&saved.inner, script)? != saved_layout
+            {
+                return Err(failed);
+            }
+            Ok(true)
+        })();
+        let restored = result.is_ok() || self.restore_checkpoint(&checkpoint).is_ok();
+        let _ = self.discard_checkpoint(&checkpoint);
+        if restored { result } else { Err(EditDocumentError::RecoveryFailed) }
+    }
+
     pub(crate) fn insert_clipboard_equation(
         &mut self, at: crate::TextPosition, format: crate::DocumentFormat, script: &str,
     ) -> Result<(), EditDocumentError> {

@@ -1414,6 +1414,16 @@ impl Host {
         self.editing.resize_inline_png_with_recording(document, version, owner, size, publish)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn replace_inline_equation_script(
+        &mut self, version: DocumentVersion, format: DocumentFormat, page: u32,
+owner: BodyObjectAddress, original: &str, script: Option<&str>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.current_document(version)?;
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_inline_equation_script(doc, format, page, owner, original, script)
+    }
+
     pub(crate) fn insert_clipboard_equation(
         &mut self, version: DocumentVersion, at: TextPosition, format: DocumentFormat, script: &str,
     ) -> Result<DocumentVersion, DocumentError> {

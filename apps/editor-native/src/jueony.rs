@@ -1500,6 +1500,15 @@ impl Jueony {
         self.host.resize_inline_png_with_recording(version, owner, size, publish)
     }
 
+    #[cfg(windows)]
+    #[doc(hidden)]
+    pub fn replace_inline_equation_script(
+        &mut self, version: DocumentVersion, format: DocumentFormat, page: u32,
+owner: BodyObjectAddress, original: &str, script: Option<&str>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.replace_inline_equation_script(version, format, page, owner, original, script)
+    }
+
     pub fn insert_clipboard_equation(
         &mut self, version: DocumentVersion, at: TextPosition, format: DocumentFormat, script: &str,
     ) -> Result<DocumentVersion, DocumentError> {

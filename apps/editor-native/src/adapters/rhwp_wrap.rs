@@ -297,6 +297,22 @@ impl RhwpWrap {
         }, text))
     }
 
+    #[cfg(windows)]
+    pub(crate) fn replace_inline_equation_script(
+        document: &mut Document, format: DocumentFormat, page: u32, owner: BodyObjectAddress,
+original: &str, script: Option<&str>,
+    ) -> Result<bool, DocumentError> {
+        let format = match format {
+            DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
+            DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
+        };
+        let owner = engine_body_object(owner);
+        match script {
+            Some(script) => document.replace_inline_equation_script(format, page, owner, original, script),
+            None => document.delete_inline_equation(format, page, owner, original).map(|()| true),
+        }.map_err(edit_error)
+    }
+
     fn app_direct_group_text_hit(hit: rhwp_wrap::DirectGroupTextHit) -> crate::DirectGroupTextHit {
         crate::DirectGroupTextHit {
             root_bounds: hit.root_bounds.map(page_rect),

@@ -3279,6 +3279,33 @@ impl Preview {
         self.set_body_selection(next, anchor, true);
     }
 
+    pub(crate) fn apply_selected_equation_script(
+        &mut self, version: DocumentVersion, format: DocumentFormat,
+selected: &jueony_editor_native::PageEquation, script: Option<&str>,
+    ) -> Result<bool, DocumentError> {
+        if self.version != version || self.preferred_format() != format
+            || self.selected_equation() != Some(selected) || self.content_read_only()
+        {
+            return Err(DocumentError::StaleVersion);
+        }
+        let page = self.page().ok_or(DocumentError::Unsupported)?.index;
+        let _source = self.hold_text_box_edit_source(version)?;
+        if let Some(source) = &_source
+            && source.metadata().map_err(|_| DocumentError::StaleVersion)?.permissions().readonly()
+        {
+            return Err(DocumentError::Unsupported);
+        }
+        let updated = self.editor.replace_inline_equation_script(
+            version, format, page, selected.owner, &selected.script, script,
+        )?;
+        if updated != version {
+            self.refresh_story_page(updated);
+            self.equation_focus = self.page().filter(|page| page.equations.iter().any(|item| item.owner == selected.owner))
+                .map(|page| (updated, page.index, selected.owner));
+        }
+        Ok(updated != version)
+    }
+
     pub(crate) fn selected_equation(&self) -> Option<&jueony_editor_native::PageEquation> {
         let (version, page_index, owner) = self.equation_focus?;
         let page = self.page()?;

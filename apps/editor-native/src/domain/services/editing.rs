@@ -3552,6 +3552,17 @@ mod tests {
 }
 
 impl Editing<crate::adapters::RhwpWrap> {
+    #[cfg(windows)]
+    pub(crate) fn replace_inline_equation_script(
+        &self, doc: &mut EngineDocument<crate::adapters::RhwpWrap>, format: DocumentFormat,
+page: u32, owner: BodyObjectAddress, original: &str, script: Option<&str>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.record_optional_change(doc, |_, document| {
+            crate::adapters::RhwpWrap::replace_inline_equation_script(document, format, page, owner, original, script)
+                .map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn apply_stored_sum_refresh(
         &self, doc: &mut EngineDocument<crate::adapters::RhwpWrap>, source: CellParagraph,
         approved: &crate::adapters::StoredSumPlan,

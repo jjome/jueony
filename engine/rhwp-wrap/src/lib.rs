@@ -2835,6 +2835,19 @@ impl Document {
 
     /// Insert a bounded static PNG inline at a plain body UTF-8 byte boundary.
     /// Physical width and height are separate from the PNG's pixel dimensions.
+    pub fn delete_inline_equation(
+        &mut self, format: DocumentFormat, page: u32, owner: BodyObjectAddress, original: &str,
+    ) -> Result<(), EditDocumentError> {
+        self.inner.delete_inline_equation(format, page, owner, original)
+    }
+
+    pub fn replace_inline_equation_script(
+        &mut self, format: DocumentFormat, page: u32, owner: BodyObjectAddress,
+        original: &str, script: &str,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.replace_inline_equation_script(format, page, owner, original, script)
+    }
+
     pub fn insert_clipboard_equation(
         &mut self, at: TextPosition, format: DocumentFormat, script: &str,
     ) -> Result<(), EditDocumentError> {

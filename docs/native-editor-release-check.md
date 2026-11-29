@@ -44,3 +44,9 @@ $pdfInfo = (Get-Command pdfinfo.exe -CommandType Application).Source
 한글 2024 실물 비교, 외부망·네트워크 차단 환경, 물리 프린터, 편집기 GUI 및 깨끗한 Windows 설치는 `manualChecks`에서 `NOT_RUN`으로 남긴다. 해당 환경의 근거는 별도로 남기고 릴리스 검수 기록에서 함께 검토한다. [비교용 문서](evidence/native-rust/nr-08-authoring-case.md) · [설치 및 업데이트 검수](native-editor-portable-package.md#설치-및-업데이트-검수)
 
 검증한 실제 보고서 `build/rhwp-wrap/native-release-check-qa-98d7b1ba/release-check.json`의 SHA-256은 `33a28127c3507c18ac71cabd3793a37992fd40d6e41f2910413b1ae0c2c8f56c`다. 동작 오류 검사는 기존 출력, 잘못된 지문과 잠금 영수증, 독립 PDF 검사기의 제한 시간을 확인했다.
+
+## 검증 빌드 캐시
+
+`Verify-NativeReleaseCheckpoint.ps1`은 Windows GNU 릴리스 컴파일 캐시를 `build/cargo-cache/windows-gnu-release-checkpoint`에서 재사용한다. 다른 worktree에서도 같은 도구 체인과 빌드 설정을 쓰면 `-ReleaseCacheDirectory`에 이 경로의 절대 경로를 전달할 수 있다. 각 검증 폴더에는 Cargo 로그, 해당 빌드가 보고한 실행 파일 사본, 지문을 남긴다.
+
+수동 검증 배치에서는 호환되는 `--target-dir` 경로 하나를 정해 재사용한다. Cargo가 보고한 실행 파일은 다음 배치를 시작하기 전에 그 배치의 검증 폴더에 복사한다. 검증 폴더에는 로그·영수증·필수 시료와 소스 기준 커밋 및 패치 지문을 보존한다. Cargo `target` 전체를 다음 배치나 보존 폴더에 복사할 필요는 없다.

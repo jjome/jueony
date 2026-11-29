@@ -40,6 +40,7 @@ if (-not (Test-Path -LiteralPath $prepared)) {
         if ($LASTEXITCODE -ne 0) { throw "Engine patch was not applied: $($patch.Name)" }
     }
     @{baseCommit=$baseCommit;patches=$patchEvidence;sourceId=$sourceId} | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $prepared -Encoding utf8NoBOM
+    Remove-Item -LiteralPath $archive
 }
 if ($PrepareOnly) { Write-Output $sourceRoot; exit 0 }
 if ($Runtime -eq 'Wsl') {
@@ -50,21 +51,25 @@ if ($Runtime -eq 'Wsl') {
 $env:RUSTUP_HOME = Join-Path $projectRoot '.tools/rustup'
 $env:CARGO_HOME = Join-Path $projectRoot '.tools/cargo'
 $env:CARGO = Join-Path $env:CARGO_HOME 'bin/cargo.exe'
-$env:CARGO_TARGET_DIR = Join-Path $buildRoot "target/source-$sourceId"
+$nativeCache = Join-Path $buildRoot 'target/windows-wasm'
 $bindgen = Join-Path $projectRoot '.tools/downloads/wasm-bindgen-0.2.127-x86_64-pc-windows-msvc/wasm-bindgen.exe'
 if (-not (Test-Path -LiteralPath $bindgen)) { throw 'Install official wasm-bindgen 0.2.127 under .tools/downloads first.' }
 $env:PATH = (Join-Path $env:CARGO_HOME 'bin') + ';' + $env:PATH
-Push-Location $sourceRoot
+$nativeGuard = [IO.File]::Open((Join-Path $buildRoot 'windows-wasm.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
 try {
-    # Windows application control blocks the upstream wrapper's temporary Cargo proxy.
-    # Execute the installed Cargo directly; both metadata and build remain locked.
-    & $env:CARGO metadata --locked --format-version 1 --no-deps | Out-File -LiteralPath (Join-Path $sourceRoot 'cargo-metadata.json') -Encoding utf8NoBOM
-    if ($LASTEXITCODE -ne 0) { throw 'Locked Cargo metadata failed.' }
-    & $env:CARGO build --locked --target wasm32-unknown-unknown --release --lib -p rhwp
-    if ($LASTEXITCODE -ne 0) { throw 'Fresh engine WASM build failed.' }
-    & $bindgen --target web --out-dir (Join-Path $sourceRoot 'pkg') --out-name rhwp (Join-Path $env:CARGO_TARGET_DIR 'wasm32-unknown-unknown/release/rhwp.wasm')
-    if ($LASTEXITCODE -ne 0) { throw 'Fresh engine WASM bindings failed.' }
-} finally { Pop-Location }
+    $env:CARGO_TARGET_DIR = $nativeCache
+    Push-Location $sourceRoot
+    try {
+        # Windows application control blocks the upstream wrapper's temporary Cargo proxy.
+        # Execute the installed Cargo directly; both metadata and build remain locked.
+        & $env:CARGO metadata --locked --format-version 1 --no-deps | Out-File -LiteralPath (Join-Path $sourceRoot 'cargo-metadata.json') -Encoding utf8NoBOM
+        if ($LASTEXITCODE -ne 0) { throw 'Locked Cargo metadata failed.' }
+        & $env:CARGO build --locked --target wasm32-unknown-unknown --release --lib -p rhwp
+        if ($LASTEXITCODE -ne 0) { throw 'Fresh engine WASM build failed.' }
+        & $bindgen --target web --out-dir (Join-Path $sourceRoot 'pkg') --out-name rhwp (Join-Path $env:CARGO_TARGET_DIR 'wasm32-unknown-unknown/release/rhwp.wasm')
+        if ($LASTEXITCODE -ne 0) { throw 'Fresh engine WASM bindings failed.' }
+    } finally { Pop-Location }
+} finally { $nativeGuard.Dispose() }
 }
 $pkg = Join-Path $sourceRoot 'pkg'
 $requiredMethods = @(

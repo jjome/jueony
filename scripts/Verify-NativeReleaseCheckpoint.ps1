@@ -4,6 +4,7 @@ param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [Parameter(Mandatory)][string]$ToolsDirectory,
     [string]$ProbeCache = 'build/task17/target',
+    [string]$ReleaseCacheDirectory,
     [ValidateRange(1, 4)][int]$Jobs = 2,
     [switch]$PrepareOnly
 )
@@ -22,6 +23,7 @@ $cargo = (Resolve-Path -LiteralPath "$toolchain/bin/cargo.exe").Path
 $rustc = (Resolve-Path -LiteralPath "$toolchain/bin/rustc.exe").Path
 $linker = (Resolve-Path -LiteralPath "$mingw/x86_64-w64-mingw32-gcc.exe").Path
 $target = 'x86_64-pc-windows-gnu'
+if (!$ReleaseCacheDirectory) { $ReleaseCacheDirectory = Join-Path $repo 'build/cargo-cache/windows-gnu-release-checkpoint' }
 if ($pin.baseCommit -ne '1a76570e833917d15817415a53c09ad61ab3203f') { throw 'Unexpected engine base.' }
 if (Test-Path -LiteralPath $OutputDirectory) { throw 'Choose a new output directory.' }
 $out = (New-Item -ItemType Directory -Path $OutputDirectory).FullName
@@ -84,14 +86,30 @@ try {
         [Environment]::SetEnvironmentVariable($name, $settings[$name], 'Process')
     }
     $report.release = 'FAIL'
-    & $cargo build --release --locked --offline --target $target --jobs $Jobs --lib --bins `
-        --manifest-path "$source/apps/editor-native/Cargo.toml" --target-dir "$out/cargo-target" *> "$out/release-build.log"
-    $report.releaseExitCode = $LASTEXITCODE
-    if ($LASTEXITCODE -eq 0) {
-        $report.release = 'PASS'
-        $report.releaseBinaries = @(Get-ChildItem "$out/cargo-target/$target/release" -Filter '*.exe' |
-            ForEach-Object { @{ name = $_.Name; sha256 = (Get-FileHash $_.FullName).Hash } })
-    }
+    $releaseCache = (New-Item -ItemType Directory -Path $ReleaseCacheDirectory -Force).FullName
+    $releaseGuard = [IO.File]::Open((Join-Path $releaseCache 'checkpoint.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+    try {
+        $messages = "$out/release-cargo.jsonl"
+        $editorManifest = (Resolve-Path -LiteralPath "$source/apps/editor-native/Cargo.toml").ProviderPath
+        & $cargo build --release --locked --offline --target $target --jobs $Jobs --lib --bins `
+            --manifest-path $editorManifest --target-dir $releaseCache `
+            --message-format=json-render-diagnostics > $messages 2> "$out/release-build.log"
+        $report.releaseExitCode = $LASTEXITCODE
+        if ($LASTEXITCODE -eq 0) {
+            $executables = @(Get-Content -LiteralPath $messages | ForEach-Object { ConvertFrom-Json -InputObject $_ -AsHashtable } |
+                Where-Object { $_.reason -eq 'compiler-artifact' -and $_.target.kind -contains 'bin' -and $_.executable -and
+                    [IO.Path]::GetFullPath($_.manifest_path) -eq $editorManifest } |
+                ForEach-Object { $_.executable } | Sort-Object -Unique)
+            if (!$executables.Count) { throw 'Cargo reported no release executables for the editor manifest.' }
+            $destination = (New-Item -ItemType Directory -Path "$out/cargo-target/$target/release" -Force).FullName
+            $report.releaseBinaries = @(foreach ($executable in $executables) {
+                $sealed = Join-Path $destination (Split-Path -Leaf $executable)
+                Copy-Item -LiteralPath $executable -Destination $sealed
+                @{ name = Split-Path -Leaf $sealed; sha256 = (Get-FileHash -LiteralPath $sealed).Hash }
+            })
+            $report.release = 'PASS'
+        }
+    } finally { $releaseGuard.Dispose() }
     Write-Receipt
 
     $report.keyboard = 'FAIL'

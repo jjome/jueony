@@ -420,7 +420,7 @@ mod tests {
     use windows::Win32::{
         Foundation::{LPARAM, WPARAM},
         UI::WindowsAndMessaging::{FindWindowExW, GetWindow, GetWindowTextW, GW_ENABLEDPOPUP, GW_OWNER,
-            GWLP_USERDATA, GetWindowLongPtrW, IDCANCEL, KillTimer, MSG, PM_REMOVE, PeekMessageW, SendMessageW, SetTimer, SetWindowTextW, ShowWindow, SW_SHOWNOACTIVATE, WM_COMMAND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_QUIT},
+            GWLP_USERDATA, GetWindowLongPtrW, IDCANCEL, KillTimer, MSG, PeekMessageW, SendMessageW, SetTimer, SetWindowTextW, ShowWindow, SW_SHOWNOACTIVATE, WM_COMMAND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_QUIT},
     };
     use std::cell::{Cell, RefCell};
 
@@ -1052,9 +1052,12 @@ mod tests {
                     assert_eq!(std::fs::read(&file).unwrap(), bytes);
                 }
             }
+            use windows::Win32::UI::WindowsAndMessaging::{IsWindow, PM_NOREMOVE};
+            let hwnd = window.hwnd;
             drop(window);
+            assert!(!unsafe { IsWindow(Some(hwnd)) }.as_bool());
             let mut quit = MSG::default();
-            assert!(unsafe { PeekMessageW(&mut quit, None, WM_QUIT, WM_QUIT, PM_REMOVE) }.as_bool());
+            assert!(!unsafe { PeekMessageW(&mut quit, None, WM_QUIT, WM_QUIT, PM_NOREMOVE) }.as_bool());
             WORKSPACE.take();
         });
     }

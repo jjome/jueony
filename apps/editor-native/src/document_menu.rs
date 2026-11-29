@@ -389,7 +389,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ImportDocxCopy, w!("Word 문서를 HWPX 텍스트 사본으로 가져오기…")),
         (MenuCommand::ImportPdfCopy, w!("PDF를 HWPX 텍스트 사본으로 가져오기…")),
         (MenuCommand::ImportPdfOcrCopy, w!("스캔 PDF 한 쪽을 OCR로 가져오기…")),
-        (MenuCommand::PageSetup, w!("용지 설정")),
+        (MenuCommand::PageSetup, w!("용지 설정\tF7")),
         (MenuCommand::NewDocumentPaperDefaults, w!("새 문서 용지 기본값…")),
         (MenuCommand::NewDocumentFontDefaults, w!("새 문서 글꼴 기본값…")),
         (MenuCommand::ExportNewDocumentDefaults, w!("새 문서 기본값 백업…")),

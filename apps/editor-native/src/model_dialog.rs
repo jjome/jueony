@@ -783,8 +783,12 @@ pub(crate) fn confirm_local_read_range_proposal(
 }
 
 pub(crate) fn confirm_local_layout_audit(
-    owner: HWND, selection: &ModelSelection, prompt: &str,
+    owner: HWND, selection: &ModelSelection, prompt: &str, includes_selected_body: bool,
 ) -> Result<Option<NetworkConsent>, ModelDialogError> {
+    if includes_selected_body {
+        return confirm_local_observation(owner, selection, prompt, "선택 본문과 표 넘침 로컬 전송 확인",
+            "전송할 선택 본문과 표 넘침 경고", "승인한 본문 범위의 원문과 같은 쪽의 표 경고 위치·좌표를 함께 보냅니다.");
+    }
     confirm_local_observation(owner, selection, prompt, "표 넘침 로컬 전송 확인", "전송할 표 넘침 경고",
         "현재 쪽에서 확인한 표 경고의 위치와 좌표만 보냅니다. 원문은 전송하지 않습니다.")
 }

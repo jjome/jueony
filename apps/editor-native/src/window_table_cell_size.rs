@@ -269,7 +269,12 @@ impl WindowState {
     }
 
     pub(super) fn table_cell_size_context_menu(&self, hwnd: HWND, input: WPARAM, position: LPARAM) -> bool {
-        let Some(point) = self.canvas_context_anchor(hwnd, input, position) else { return false };
+        let point = if position.0 == -1 {
+            self.table_cell_keyboard_context_point(hwnd, input)
+        } else {
+            self.canvas_context_anchor(hwnd, input, position)
+        };
+        let Some(point) = point else { return false };
         let Some((target, _)) = self.capture_table_cell_size_context(hwnd, point, None) else { return false };
         let context = TableCellSizeContext { tab: self.active_document_tab(), point, target };
         self.file_prompt.set(true);
@@ -283,6 +288,25 @@ impl WindowState {
             Err(_) => self.set_notice(hwnd, "표의 문맥 메뉴를 열 수 없습니다."),
         }
         true
+    }
+
+    fn table_cell_keyboard_context_point(&self, hwnd: HWND, input: WPARAM) -> Option<POINT> {
+        if input.0 != hwnd.0 as usize || self.file_prompt.get() || !self.canvas_context_ready(hwnd) {
+            return None;
+        }
+        let preview = self.preview.try_borrow().ok()?;
+        let center = preview.table_cell_context_center()?;
+        let size = self.document_client_size(hwnd)?;
+        let scale = dpi(hwnd);
+        let viewport = viewport_in_screen(hwnd, size, scale, self.document_client_left(hwnd))?;
+        let tabs = self.tab_height.get();
+        let point = ClientPoint::visible_page_point(
+            (size.width, size.height.checked_sub(tabs)?), scale, self.view.get(), preview.sheet(), center,
+        )?;
+        Some(POINT {
+            x: viewport.left.checked_add(point.x)?,
+            y: viewport.top.checked_add(i32::try_from(tabs).ok()?)?.checked_add(point.y)?,
+        })
     }
 
     fn capture_table_cell_size_context(
@@ -2100,7 +2124,9 @@ pub(super) mod tests {
                 let (selection, _) = state.preview.borrow().table_cell_size_target().unwrap();
                 let context = context_position(0, 0);
                 assert!(!state.table_cell_size_context_menu(hwnd, sender, context_position(0, 1)));
+                assert!(!state.table_cell_size_context_menu(hwnd, WPARAM(0), LPARAM(-1)));
                 drive_single_item_popup(hwnd, false, None, || show_context(context));
+                drive_single_item_popup(hwnd, false, None, || show_context(LPARAM(-1)));
                 assert!(state.preview.borrow().verify_table_cell_target(&selection).is_ok());
                 open_dialog_with(&window, Action::Cancel, || {
                     drive_single_item_popup(hwnd, true, None, || show_context(context));
@@ -2109,6 +2135,10 @@ pub(super) mod tests {
                 drive_single_item_popup(hwnd, true, Some(change_context_cell), || show_context(context));
                 assert_eq!(state.preview.borrow().notice(), Some("표 크기 메뉴를 연 뒤 대상이 변경되었습니다."));
                 assert_eq!(state.preview.borrow().verify_table_cell_target(&selection), Err(DocumentError::StaleVersion));
+                assert_eq!(version(), original);
+                select_marker(&mut state.preview.borrow_mut());
+                drive_single_item_popup(hwnd, true, Some(change_context_cell), || show_context(LPARAM(-1)));
+                assert_eq!(state.preview.borrow().notice(), Some("표 크기 메뉴를 연 뒤 대상이 변경되었습니다."));
                 assert_eq!(version(), original);
                 select_marker(&mut state.preview.borrow_mut());
                 for action in [Action::Cancel, Action::Unchanged(initial)] {
@@ -2198,7 +2228,9 @@ pub(super) mod tests {
                             drive_single_item_popup(hwnd, true, None, || show_context(context));
                         });
                     } else {
-                        open_dialog(&window, Action::Input(input_text));
+                        open_dialog_with(&window, Action::Input(input_text), || {
+                            drive_single_item_popup(hwnd, true, None, || show_context(LPARAM(-1)));
+                        });
                     }
                     assert_eq!(version().revision, before.revision + 1, "{ext}/{axis}: {:?}", notice());
                     assert_eq!(selected_size(), applied);
@@ -2231,7 +2263,7 @@ pub(super) mod tests {
                 assert_eq!(std::fs::read(&input).unwrap(), bytes);
                 std::fs::remove_file(input.with_extension("displaced")).unwrap();
                 assert_eq!(std::fs::read(other).unwrap(), bytes);
-                println!("{ext}: exact modal units, cancel, stale editor/selection/version/tab/source, identical-byte replacement, sharing lock, one Undo/Redo and reopen");
+                println!("{ext}: pointer and keyboard context, exact modal units, stale selection/editor/version/tab/source, one Undo/Redo and reopen");
 
                 for (case, fixture) in &protected_fixtures {
                     let mut verifier = jueony_editor_native::open();
@@ -2253,6 +2285,7 @@ pub(super) mod tests {
                     let before = version();
                     assert!(!edit_menu_enabled(hwnd, MenuCommand::TableCellSize), "{ext}/{case}");
                     assert!(!state.table_cell_size_context_menu(hwnd, sender, context_position(0, 0)), "{ext}/{case}");
+                    assert!(!state.table_cell_size_context_menu(hwnd, sender, LPARAM(-1)), "{ext}/{case}");
                     command(hwnd, MenuCommand::TableCellSize);
                     command(hwnd, MenuCommand::Undo);
                     assert_eq!(version(), before);

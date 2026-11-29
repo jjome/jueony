@@ -17,7 +17,7 @@ pub(crate) struct LayoutAuditTarget {
     request: LayoutAuditRequest,
     environment: Option<LayoutAuditEnvironment>,
     body: Option<jueony_editor_native::TextRange>,
-    local_policy: Option<LayoutAuditPolicy>,
+    local_context: Option<(LayoutAuditPolicy, u64)>,
 }
 
 pub(crate) type LayoutAuditPolicy = Option<(PathBuf, [u8; 32])>;
@@ -42,12 +42,16 @@ impl LayoutAuditTarget {
         self.environment.as_ref() == Some(environment)
     }
 
-    pub(crate) fn bind_local_policy(&mut self, policy: LayoutAuditPolicy) {
-        self.local_policy = Some(policy);
+    pub(crate) fn bind_local_context(&mut self, policy: LayoutAuditPolicy, tab_epoch: u64) {
+        self.local_context = Some((policy, tab_epoch));
     }
 
-    pub(crate) fn local_policy(&self) -> Option<&LayoutAuditPolicy> {
-        self.local_policy.as_ref()
+    pub(crate) fn local_context(&self) -> Option<(&LayoutAuditPolicy, u64)> {
+        self.local_context.as_ref().map(|(policy, epoch)| (policy, *epoch))
+    }
+
+    pub(crate) fn includes_selected_body(&self) -> bool {
+        self.body.is_some()
     }
 }
 
@@ -116,7 +120,7 @@ impl Preview {
         let prompt = format!(
             "현재 표시 쪽의 표 셀 넘침 경고와 숫자 주소·좌표만 전송합니다. 개선 방향을 줄바꿈 없이 1,024자 이내의 일반 텍스트로 제안하세요. 도구 호출이나 문서 수정은 요청하지 않습니다.\n\n{metadata}"
         );
-        Ok((LayoutAuditTarget { tab, request, environment: None, body: None, local_policy: None }, prompt))
+        Ok((LayoutAuditTarget { tab, request, environment: None, body: None, local_context: None }, prompt))
     }
 
     pub(crate) fn model_layout_audit_is_current(&self, tab: Option<u64>, target: &LayoutAuditTarget) -> bool {

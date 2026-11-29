@@ -861,7 +861,8 @@ impl ModelJob {
         target: crate::preview::agent_layout_audit::LayoutAuditTarget,
         selection: ModelSelection, prompt: String, consent: NetworkConsent,
     ) -> io::Result<Self> {
-        Self::spawn_local_observation(selection, prompt, consent, false, move |result| ModelOutput::LayoutAudit(target, result))
+        Self::spawn_local_observation(selection, prompt, consent, target.includes_selected_body(),
+            move |result| ModelOutput::LayoutAudit(target, result))
     }
 
     pub(crate) fn spawn_local_cell_read(

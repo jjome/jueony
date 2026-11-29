@@ -958,6 +958,19 @@ impl Preview {
         Some((target, size))
     }
 
+    pub(crate) fn table_cell_context_center(&self) -> Option<(f64, f64)> {
+        let target = self.single_table_cell_target()?;
+        let owner = (target.cell.table, target.cell.row, target.cell.column);
+        let mut regions = self.page()?.table_cells.iter().filter(|region| {
+            (region.table, region.row, region.column) == owner
+        });
+        let bounds = regions.next()?.bounds;
+        if regions.next().is_some() || bounds.width <= 0.0 || bounds.height <= 0.0 {
+            return None;
+        }
+        Some((bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0))
+    }
+
     pub(crate) fn table_cell_size_context_target(&self, x: f64, y: f64) -> Option<(TableCellTarget, (PageLength, PageLength))> {
         if self.has_read_only_body_span() || self.has_read_only_direct_objects() {
             return None;

@@ -342,6 +342,7 @@ pub(crate) enum MenuCommand {
     ModelShowReadRangeResult = 1890,
     ModelLocalLayoutAudit = 1891,
     ModelLocalCellRead = 1892,
+    ModelLocalCombinedLayoutAudit = 1897,
     CaptureBodyFormat = 1741,
     ApplyBodyFormat = 1742,
 }
@@ -609,6 +610,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ModelLocalLayoutAudit, w!("로컬 모델로 현재 쪽 표 넘침 제안…")),
         (MenuCommand::ModelLocalCellRead, w!("로컬 모델로 선택한 셀 문구 요약…")),
         (MenuCommand::ModelCombinedLayoutAudit, w!("OpenAI 선택 본문과 표 배치 읽기 제안…")),
+        (MenuCommand::ModelLocalCombinedLayoutAudit, w!("로컬 모델로 선택 본문과 표 넘침 제안…")),
         (MenuCommand::ModelSubdivideThirds, w!("OpenAI HWP/HWPX 셀 가로 3등분 제안…")),
         (MenuCommand::ModelSubdivideVerticalThirds, w!("OpenAI HWPX 셀 세로 3등분 제안…")),
         (MenuCommand::ModelSubdivideBoundedGrid, w!("OpenAI 셀 행·열 지정 분할 제안…")),
@@ -951,6 +953,7 @@ mod tests {
             (1890, MenuCommand::ModelShowReadRangeResult),
             (1891, MenuCommand::ModelLocalLayoutAudit),
             (1892, MenuCommand::ModelLocalCellRead),
+            (1897, MenuCommand::ModelLocalCombinedLayoutAudit),
             (1893, MenuCommand::ExportParagraphOutlineBinding),
             (1894, MenuCommand::ImportParagraphOutlineBinding),
             (1548, MenuCommand::TablePagination),

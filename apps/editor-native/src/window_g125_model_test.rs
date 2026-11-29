@@ -66,7 +66,9 @@ unsafe extern "system" fn answer_layout_dialog(owner: HWND, _: u32, _: usize, _:
 const LOCAL_LAYOUT_PORT: u16 = 3210;
 const LOCAL_LAYOUT_MODEL: &str = "synthetic-local-layout";
 
-fn confirm_local_layout(owner: HWND, approve: bool, before_send: Option<Box<dyn FnOnce()>>) -> String {
+fn confirm_local_layout(
+    owner: HWND, command: MenuCommand, approve: bool, before_send: Option<Box<dyn FnOnce()>>,
+) -> Option<String> {
     use windows::Win32::UI::WindowsAndMessaging::SetDlgItemTextW;
 
     unsafe extern "system" fn answer(owner: HWND, _: u32, timer: usize, _: u32) {
@@ -83,7 +85,8 @@ fn confirm_local_layout(owner: HWND, approve: bool, before_send: Option<Box<dyn 
                 }
                 IDOK
             }
-            "표 넘침 로컬 전송 확인" => {
+            "배치 점검의 선택 본문 읽기 승인" => if BODY_APPROVE.get() { IDOK } else { IDCANCEL },
+            "표 넘침 로컬 전송 확인" | "선택 본문과 표 넘침 로컬 전송 확인" => {
                 let read = |id| {
                     let mut text = [0; 2048];
                     let len = unsafe { GetDlgItemTextW(dialog, id, &mut text) } as usize;
@@ -112,11 +115,11 @@ fn confirm_local_layout(owner: HWND, approve: bool, before_send: Option<Box<dyn 
     LOCAL_LAYOUT_BEFORE_SEND.set(before_send);
     let timer = unsafe { SetTimer(Some(owner), 770, 20, Some(answer)) };
     assert_ne!(timer, 0);
-    menu(owner, MenuCommand::ModelLocalLayoutAudit);
+    menu(owner, command);
     unsafe { let _ = KillTimer(Some(owner), timer); }
     LOCAL_LAYOUT_APPROVAL.take();
     assert!(LOCAL_LAYOUT_BEFORE_SEND.take().is_none());
-    LOCAL_LAYOUT_PROMPT.take().expect("the local model, exact destination and geometric prompt must be shown")
+    LOCAL_LAYOUT_PROMPT.take()
 }
 
 fn check_geometry_prompt(prompt: &str, table: jueony_editor_native::TableAddress) -> Value {
@@ -312,6 +315,90 @@ fn n031_combined_body_and_layout_requires_exact_dual_approval() {
                 assert_eq!(std::fs::read(&path).unwrap(), *original);
                 eprintln!("{format:?}/{case}: exactly one layout scan, no repeat or edit");
             }
+
+            use crate::model_job::{LOCAL_OFFLINE_ONLY, LOCAL_OFFLINE_REPLY};
+            LOCAL_OFFLINE_ONLY.set(true);
+            let local_policy = scratch.path().join("deny-local.json");
+            std::fs::write(&local_policy, br#"{"version":1,"rules":[]}"#).unwrap();
+            for case in ["body-cancel", "send-cancel", "source-changed", "policy", "selection-changed",
+                "tool", "success"]
+            {
+                select(prefix + "🧩".len());
+                BODY_APPROVE.set(case != "body-cancel");
+                set_institutional_policy_fixture((case == "policy").then(|| local_policy.clone().into_os_string()));
+                let scans = MODEL_LAYOUT_SCANS.get();
+                let reads = MODEL_LAYOUT_BODY_READS.get();
+                let workspace_before = WorkspaceStore::open(scratch.path()).unwrap().state().revision();
+                let (sent, observed) = mpsc::channel();
+                LOCAL_OFFLINE_REPLY.set(Some(Box::new(move |request| {
+                    sent.send(request).unwrap();
+                    let message = if case == "tool" {
+                        json!({"role":"assistant","content":"ignored","tool_calls":[{"type":"function"}]})
+                    } else {
+                        json!({"role":"assistant","content":RESULT})
+                    };
+                    json!({"choices":[{"message":message,"finish_reason":"stop"}]}).to_string().into_bytes()
+                })));
+                let parked = path.with_extension("retired-combined-source");
+                let before_send = (case == "source-changed").then(|| {
+                    let (source, parked) = (path.clone(), parked.clone());
+                    Box::new(move || {
+                        std::fs::rename(&source, &parked).unwrap();
+                        std::fs::copy(&parked, &source).unwrap();
+                    }) as Box<dyn FnOnce()>
+                });
+                let reviewed = confirm_local_layout(owner, MenuCommand::ModelLocalCombinedLayoutAudit,
+                    case != "send-cancel", before_send);
+                assert_eq!(reviewed.is_some(), case != "body-cancel");
+                if let Some(prompt) = &reviewed {
+                    assert!(!prompt.contains("PRIVATE_LEFT") && !prompt.contains("PRIVATE_RIGHT"));
+                    assert!(!prompt.contains("combined."));
+                    let metadata: Value = serde_json::from_str(prompt.split_once("\n\n").unwrap().1).unwrap();
+                    assert_eq!(metadata["selected_body"], "🧩");
+                    assert_eq!(metadata["page_index"], 1);
+                    assert_eq!(metadata["warnings"].as_array().unwrap().len(), 1);
+                }
+                if matches!(case, "body-cancel" | "send-cancel" | "source-changed" | "policy") {
+                    assert!(matches!(observed.try_recv(), Err(mpsc::TryRecvError::Empty)));
+                    assert!(LOCAL_OFFLINE_REPLY.take().is_some());
+                    if case == "source-changed" {
+                        assert_eq!(std::fs::read(&path).unwrap(), *original);
+                        std::fs::remove_file(&path).unwrap();
+                        std::fs::rename(parked, &path).unwrap();
+                    }
+                } else {
+                    let payload: Value = serde_json::from_slice(&observed.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
+                    assert_eq!(payload, json!({"model":LOCAL_LAYOUT_MODEL, "stream":false, "max_tokens":2048,
+                        "messages":[{"role":"user","content":reviewed.unwrap()}]}));
+                    assert!(LOCAL_OFFLINE_REPLY.take().is_none());
+                    if case == "selection-changed" { select(prefix); }
+                    wait_for_worker(state);
+                    APPROVE.set(true);
+                    DIALOGS.set((0, 0));
+                    SHOWN_TEXT.take();
+                    let timer = unsafe { SetTimer(Some(owner), 769, 20, Some(answer_layout_dialog)) };
+                    assert_ne!(timer, 0);
+                    let worker = state.model_session.test_worker().unwrap().id;
+                    unsafe {
+                        let _ = SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None);
+                        let _ = SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None);
+                        let _ = KillTimer(Some(owner), timer);
+                    }
+                    assert_eq!(DIALOGS.get(), if case == "success" { (1, 1) } else { (0, 0) });
+                    assert_eq!(SHOWN_TEXT.take().as_deref(), (case == "success").then_some(RESULT));
+                    assert!(matches!(observed.try_recv(), Err(mpsc::TryRecvError::Disconnected)));
+                }
+                set_institutional_policy_fixture(None);
+                assert_eq!(MODEL_LAYOUT_SCANS.get(), scans + 1);
+                assert_eq!(MODEL_LAYOUT_BODY_READS.get(), reads + usize::from(case != "body-cancel"));
+                assert_eq!(WorkspaceStore::open(scratch.path()).unwrap().state().revision(), workspace_before);
+                assert!(!state.model_session.has_request() && !state.model_session.has_review());
+                assert_eq!(state.preview.borrow().document_version(), doc);
+                assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(DocumentError::HistoryUnavailable));
+                assert_eq!(std::fs::read(&path).unwrap(), *original);
+                eprintln!("{format:?}/local/{case}: exact dual review, no edit or repeat");
+            }
+            LOCAL_OFFLINE_ONLY.set(false);
             state.close_active_tab(owner);
         }
         set_institutional_policy_fixture(None);
@@ -490,7 +577,8 @@ fn g125_regular_menu_sends_only_current_table_geometry() {
                 let change_before_send = (case == "policy-before-send").then(|| {
                     Box::new(change_policy.clone()) as Box<dyn FnOnce()>
                 });
-                let reviewed = confirm_local_layout(owner, case != "decline", change_before_send);
+                let reviewed = confirm_local_layout(owner, MenuCommand::ModelLocalLayoutAudit,
+                    case != "decline", change_before_send).expect("the exact geometric prompt must be shown");
                 let metadata = check_geometry_prompt(&reviewed, tables[1]);
                 if matches!(case, "decline" | "policy-before-send") {
                     assert!(!state.model_session.has_request(), "{ext}/{case}");

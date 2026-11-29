@@ -519,6 +519,9 @@ mod tests {
         let opened = restored.restore(&mut editor).unwrap();
         assert_eq!(editor.paragraph(opened, BODY).unwrap(), PRIVATE_TEXT);
         assert!(matches!(editor.save_document(opened), Err(FileError::NoFileBinding)));
+        drop(owner);
+        let saved = tempfile::tempdir().unwrap();
+        crate::window::verify_recovered_tab_first_save(restored, &saved.path().join("recovered.hwpx"), PRIVATE_TEXT);
         assert!(storage.read(&hwp).unwrap().is_some());
         assert!(storage.read(&hwpx).unwrap().is_some());
         assert!(storage.read(&bad).unwrap().is_none());

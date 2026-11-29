@@ -702,6 +702,55 @@ struct Window {
     state: Box<WindowState>,
 }
 
+#[cfg(test)]
+pub(crate) fn verify_recovered_tab_first_save(
+    draft: crate::recovery_prompt::ClaimedRecoveryDraft, output: &std::path::Path, expected: &str,
+) {
+    let format = draft.format();
+    let window = Window::create().unwrap();
+    let state = &window.state;
+    let hwnd = window.hwnd;
+    state.enable_document_tabs(hwnd).unwrap();
+    assert!(state.preview.borrow_mut().committed_unit(u16::from(b'X')));
+    let original = state.active_document_tab().unwrap();
+    let version = state.preview.borrow().document_version();
+
+    state.restore_recovery_document_tab(hwnd, draft);
+    let recovered = state.active_document_tab().unwrap();
+    assert_ne!(recovered, original);
+    {
+        let preview = state.preview.borrow();
+        assert!(preview.file_path().is_none());
+        assert!(preview.has_unsaved_changes());
+        assert_eq!(preview.text_snapshot().unwrap().text, expected);
+    }
+    state.cycle_document_tab(hwnd, true);
+    assert_eq!(state.active_document_tab(), Some(original));
+    {
+        let preview = state.preview.borrow();
+        assert_eq!(preview.document_version(), version);
+        assert!(preview.has_unsaved_changes());
+        assert_eq!(preview.text_snapshot().unwrap().text, "X");
+    }
+    state.cycle_document_tab(hwnd, false);
+    assert_eq!(state.active_document_tab(), Some(recovered));
+
+    let session = state.document_file_session();
+    let (save_format, save_version) = session.save_dialog_target(false).unwrap();
+    assert_eq!(save_format, format);
+    assert!(matches!(
+        session.save_first_if_current(Some(recovered), save_version, output.to_owned()),
+        Some(Ok(window_document_view::FileSaveOutcome::Written))
+    ));
+    let preview = state.preview.borrow();
+    assert_eq!(preview.file_path(), Some(output));
+    assert!(!preview.has_unsaved_changes());
+    drop(preview);
+    let mut reopened = jueony_editor_native::open();
+    let reopened_version = reopened.open_file(output.to_owned()).unwrap();
+    assert_eq!(reopened.paragraph(reopened_version, jueony_editor_native::Paragraph { section: 0, index: 0 }), Ok(expected));
+}
+
 pub fn run(launch: LaunchArguments) -> Result<()> {
     configure_dpi()?;
     let window = Window::start(launch, Window::draw_initial_frame)?;

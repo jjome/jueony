@@ -213,6 +213,17 @@ impl Jueony {
         self.host.create_document_with_defaults(paper, font_ids)
     }
 
+    /// Load an unbound, read-only snapshot.
+    #[cfg(windows)]
+    pub fn open_read_only_document(&mut self, bytes: &[u8]) -> Result<DocumentVersion, DocumentError> {
+        self.host.open_read_only_document(bytes)
+    }
+
+    #[cfg(windows)]
+    pub fn document_content_read_only(&self, version: DocumentVersion) -> Result<bool, DocumentError> {
+        self.host.document_content_read_only(version)
+    }
+
     pub fn open_document(&mut self, bytes: &[u8]) -> Result<DocumentVersion, DocumentError> {
         self.host.open_document(bytes)
     }

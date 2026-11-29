@@ -509,6 +509,10 @@ impl Preview {
         Ok(preview)
     }
 
+    pub(crate) fn content_read_only(&self) -> bool {
+        self.editor.document_content_read_only(self.version).unwrap_or(true)
+    }
+
     pub(crate) fn new_reviewed_document_copy(bytes: &[u8], format: DocumentFormat) -> Result<Self, DocumentError> {
         let mut preview = Self::new_with_defaults(Default::default())?;
         let version = preview.editor.open_document(bytes)?;

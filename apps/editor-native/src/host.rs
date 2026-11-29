@@ -535,6 +535,20 @@ impl Host {
     }
 
     #[cfg(windows)]
+    pub(crate) fn open_read_only_document(&mut self, bytes: &[u8]) -> Result<DocumentVersion, DocumentError> {
+        self.register(|editing, id| {
+            let mut document = editing.open(id, bytes)?;
+            document.seal_content();
+            Ok(document)
+        })
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn document_content_read_only(&self, version: DocumentVersion) -> Result<bool, DocumentError> {
+        Ok(self.current_document(version)?.content_read_only())
+    }
+
+    #[cfg(windows)]
     pub(crate) fn prepare_file_open(&self, path: PathBuf) -> Result<PreparedFileOpen, FileError> {
         let (file, bytes) = FileBinding::open_existing(path)?;
         match RhwpWrap.open(&bytes) {
@@ -656,7 +670,7 @@ impl Host {
     #[cfg(windows)]
     pub(crate) fn history_availability(&self, version: DocumentVersion) -> (bool, bool) {
         let Ok(document) = self.current_document(version) else { return (false, false) };
-        if document.edit_policy.as_ref().is_some_and(|(profile, _)| profile.is_none()) {
+        if document.content_read_only() || document.edit_policy.as_ref().is_some_and(|(profile, _)| profile.is_none()) {
             return (false, false);
         }
         document.history_availability()
@@ -3070,6 +3084,8 @@ impl Host {
 
     pub(crate) fn save_new_file(&mut self, version: DocumentVersion, path: PathBuf) -> Result<SaveReceipt, FileError> {
         let document = self.current_document(version).map_err(FileError::Document)?;
+        #[cfg(windows)]
+        if document.content_read_only() { return Err(FileError::Document(DocumentError::ProtectedDocument)); }
         let mut target = FileBinding::new_target(path)?;
         let bytes = self.editing.encode(document, target.format()).map_err(FileError::Document)?;
         let receipt = target.save(version, &bytes)?;

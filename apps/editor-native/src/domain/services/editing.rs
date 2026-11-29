@@ -36,12 +36,25 @@ pub(crate) struct OpenDocument<D, C> {
     version: DocumentVersion,
     history: History<C>,
     #[cfg(windows)]
+    content_read_only: bool,
+    #[cfg(windows)]
     pub(crate) edit_policy: Option<(Option<std::path::PathBuf>, std::path::PathBuf)>,
 }
 
 impl<D, C> OpenDocument<D, C> {
     #[cfg(windows)]
+    pub(crate) fn seal_content(&mut self) {
+        self.content_read_only = true;
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn content_read_only(&self) -> bool {
+        self.content_read_only
+    }
+
+    #[cfg(windows)]
     pub(crate) fn hold_edit_policy(&self) -> Result<Option<crate::workspaces::WorkspaceEditHold>, DocumentError> {
+        if self.content_read_only { return Err(DocumentError::ProtectedDocument); }
         let Some((profile, path)) = &self.edit_policy else { return Ok(None) };
         let profile = profile.as_ref().ok_or(DocumentError::ProtectedDocument)?;
         crate::workspaces::hold_document_edit(profile, path).map_err(|_| DocumentError::ProtectedDocument)
@@ -522,6 +535,8 @@ impl<E: DocumentEngine> Editing<E> {
             version: DocumentVersion::initial(id),
             history: History::new(),
             #[cfg(windows)]
+            content_read_only: false,
+            #[cfg(windows)]
             edit_policy: None,
         })
     }
@@ -535,6 +550,8 @@ impl<E: DocumentEngine> Editing<E> {
             document: self.engine.open(bytes)?,
             version: DocumentVersion::initial(id),
             history: History::new(),
+            #[cfg(windows)]
+            content_read_only: false,
             #[cfg(windows)]
             edit_policy: None,
         })

@@ -55,7 +55,10 @@ impl WindowState {
         let Ok(mut session) = self.tabs.try_borrow_mut() else { return };
         let Ok(preview) = self.preview.try_borrow() else { return };
         let store = self.tab_protection_store();
-        let protected = |document: &Preview| document_protection(&store, document.file_path());
+        let protected = |document: &Preview| {
+            if document.content_read_only() { TabProtection::ReadOnly }
+            else { document_protection(&store, document.file_path()) }
+        };
         self.document_protection.set(protected(&preview));
         let Some(WindowTabs { strip, session }) = session.as_mut() else { return };
         let changed = session.refresh_labels(&preview, protected, |entries, id| strip.replace(entries, Some(id)));
@@ -65,8 +68,10 @@ impl WindowState {
     }
 
     pub(super) fn active_document_allows_cell_edit(&self) -> bool {
-        document_protection(&self.tab_protection_store(), self.preview.borrow().file_path())
-            == TabProtection::Unprotected
+        let store = self.tab_protection_store();
+        let preview = self.preview.borrow();
+        !preview.content_read_only()
+            && document_protection(&store, preview.file_path()) == TabProtection::Unprotected
     }
 
     pub(super) fn tab_protection_store(&self) -> std::io::Result<Option<jueony_editor_native::workspaces::WorkspaceStore>> {

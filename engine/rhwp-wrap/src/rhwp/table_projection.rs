@@ -231,7 +231,7 @@ impl EngineDocument {
     ) -> Result<(), crate::EditDocumentError> {
         use crate::EditDocumentError::{EditFailed, InvalidRange, RecoveryFailed, UnsupportedContent};
         use super::preservation::{copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild};
-        use ::rhwp::model::raw_provenance::section_model_digest;
+        use ::rhwp::model::raw_provenance::{record_digest, section_model_digest};
 
         if !Arc::ptr_eq(&self.page_hide_identity, &approval.identity) || address != &approval.address {
             return Err(InvalidRange);
@@ -253,8 +253,23 @@ impl EngineDocument {
             else { return Err(UnsupportedContent); };
         let Control::Table(table) = &mut parent.cells[outer.1].paragraphs[outer.2].controls[inner.0]
             else { return Err(UnsupportedContent); };
+        const CAPTION_FLAG: u32 = 1 << 29;
+        let original_attr = table.common.attr;
+        let hwp = approval.format == crate::DocumentFormat::Hwp;
+        if hwp && (original_attr & CAPTION_FLAG == 0 || table.attr != original_attr
+            || table.raw_ctrl_data.get(..4) != Some(original_attr.to_le_bytes().as_slice())
+            || table.raw_ctrl_seal != Some(record_digest(&table.common)))
+        {
+            return Err(UnsupportedContent);
+        }
         table.caption = None;
-        table.common.attr &= !(1u32 << 29);
+        table.common.attr &= !CAPTION_FLAG;
+        if hwp {
+            // HWP reparsing derives Table.attr and the seal from the CTRL_HEADER.
+            table.attr = table.common.attr;
+            table.raw_ctrl_data[..4].copy_from_slice(&table.common.attr.to_le_bytes());
+            table.raw_ctrl_seal = Some(record_digest(&table.common));
+        }
         let expected = section_model_digest(&expected);
         let neighbors = other_section_state(document, anchor.section);
         let resources = document_resource_state(document);

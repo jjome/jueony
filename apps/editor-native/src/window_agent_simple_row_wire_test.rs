@@ -494,6 +494,7 @@ fn run_row_menu_case_with_fixture(repeated_format: Option<DocumentFormat>, delet
         cases.push(("apply-expanded", format, ext));
         cases.push(("apply-heading-span", format, ext));
         cases.push(("apply-two-heading-spans", format, ext));
+        cases.push(("local-title-edit-flow", format, ext));
     }
     if three_titles || two_pages {
         let format = repeated_format.expect("three-title and two-page cases require a file format");
@@ -700,6 +701,53 @@ fn run_row_menu_case_with_fixture(repeated_format: Option<DocumentFormat>, delet
         let invoke = || menu(owner, command);
         let stamp = || state.preview.borrow().page_with_version().unwrap().0;
         let before = stamp();
+        if case == "local-title-edit-flow" {
+            let source = editor.open_document(&original).unwrap();
+            let table = editor.tables(source, fixture::BODY).unwrap()[0];
+            let before_layout = editor.page_layout(source, 0..1).unwrap();
+            let cell = jueony_editor_native::CellParagraph { table, row, column: 0, paragraph: 0 };
+            let confirm = |command, title: &str| {
+                OBSERVED.take();
+                REVIEW_ACTION.set(Some((true, Instant::now() + Duration::from_secs(5))));
+                assert_ne!(unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) }, 0);
+                menu(owner, command);
+                unsafe { let _ = KillTimer(Some(owner), 127); }
+                assert!(REVIEW_ACTION.take().is_none(), "{ext}: missing {title}");
+                assert_eq!(OBSERVED.take().unwrap()[0], title);
+                assert!(!state.model_session.has_request());
+            };
+            let read_saved = |editor: &mut jueony_editor_native::Jueony, step: &str| {
+                let output = scratch.path().join(format!("local-title-{step}.{ext}"));
+                state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                editor.open_file(output).unwrap()
+            };
+            confirm(MenuCommand::InsertTrailingRepeatedTitleRow, "표에 빈 행 추가 확인");
+            assert_eq!(stamp().revision, before.revision + 1);
+            assert_eq!(state.preview.borrow().test_single_table_cell_owner(), Some((0, cell)));
+            let inserted = read_saved(&mut editor, "inserted");
+            assert_eq!(editor.table_pagination(inserted, table).unwrap().header_rows, 3);
+            assert_eq!(editor.cell_paragraph(inserted, cell), Ok(""));
+
+            unsafe { SendMessageW(owner, WM_CHAR, Some(WPARAM('새' as usize)), Some(LPARAM(1))); }
+            assert_eq!(stamp().revision, before.revision + 2);
+            let typed = read_saved(&mut editor, "typed");
+            assert_eq!(editor.cell_paragraph(typed, cell), Ok("새"));
+            menu(owner, MenuCommand::Undo);
+            assert_eq!(stamp().revision, before.revision + 3);
+            let blank_again = read_saved(&mut editor, "input-undone");
+            assert_eq!(editor.cell_paragraph(blank_again, cell), Ok(""));
+            assert_eq!(editor.table_pagination(blank_again, table).unwrap().header_rows, 3);
+
+            window_tabs_test::click_table_cell(&window, row, 0, false);
+            confirm(MenuCommand::DeleteTrailingEmptyRepeatedTitleRow, "마지막 빈 반복 제목 행 삭제 확인");
+            assert_eq!(stamp().revision, before.revision + 4);
+            let deleted = read_saved(&mut editor, "deleted");
+            assert_eq!(editor.table_pagination(deleted, table), editor.table_pagination(source, table));
+            assert_eq!(editor.page_layout(deleted, 0..1).unwrap(), before_layout);
+            assert_eq!(std::fs::read(&path).unwrap(), original);
+            println!("{ext}: local title insertion, direct character input, Undo and empty title deletion verified");
+            continue;
+        }
         let permissions = std::fs::metadata(&path).unwrap().permissions();
         let set_readonly = || {
             let mut readonly = permissions.clone();

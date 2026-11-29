@@ -29,6 +29,11 @@ pub(super) struct HwpxColumnIds {
 }
 
 impl HwpxColumnIds {
+    fn matches(&self, body: &[u32], cells: &[(u16, u16, u32)]) -> bool {
+        self.body == body && self.cells.len() == cells.len()
+            && cells.iter().all(|entry| self.cells.contains(entry))
+    }
+
     pub(super) fn encode(&self, core: &DocumentCore) -> Result<Vec<u8>, EditDocumentError> {
         if !supports_bound_hwpx_aux(core) { return Err(EditDocumentError::UnsupportedContent); }
         let output = ::rhwp::serializer::hwpx::serialize_hwpx_with_bound_disjoint_column_ids(
@@ -174,7 +179,7 @@ impl EngineDocument {
         use EditDocumentError::{EditFailed, UnsupportedContent};
         let model = self.core.document();
         let [section] = model.sections.as_slice() else { return Err(UnsupportedContent); };
-        if self.bound_hwpx_column_ids.is_some() || self.bound_hwpx_body_ids.is_some()
+        if self.bound_hwpx_body_ids.is_some()
             || address.anchor.section != 0 || !simple_table_anchor(&self.core, address)
             || !raw_section_can_rebuild(section, &copy_section_model(section))
             || !supports_bound_hwpx_aux(&self.core)
@@ -191,7 +196,14 @@ impl EngineDocument {
         for cell in &before.cells {
             let [paragraph] = cell.paragraphs.as_slice() else { return Err(UnsupportedContent); };
             let id = hwpx_paragraph_id(paragraph).filter(|id| used.insert(*id)).ok_or(UnsupportedContent)?;
-            cells.push((cell.row, if cell.col == 0 { 0 } else { 2 }, id));
+            cells.push((cell.row, cell.col, id));
+        }
+        // A successful reversal keeps the narrow table bound for future saves.
+        if self.bound_hwpx_column_ids.as_ref().is_some_and(|saved| !saved.matches(&body, &cells)) {
+            return Err(UnsupportedContent);
+        }
+        for (_, column, _) in &mut cells {
+            if *column == 1 { *column = 2; }
         }
         let max_id = used.into_iter().max().ok_or(UnsupportedContent)?;
         let first = max_id.checked_add(1).ok_or(UnsupportedContent)?;
@@ -276,10 +288,7 @@ impl EngineDocument {
             previous.push((cell.row, cell.col, id));
             if cell.col != 1 { cells.push((cell.row, u16::from(cell.col == 2), id)); }
         }
-        if self.bound_hwpx_column_ids.as_ref().is_some_and(|saved| {
-            saved.body != body || saved.cells.len() != previous.len()
-                || previous.iter().any(|entry| !saved.cells.contains(entry))
-        }) {
+        if self.bound_hwpx_column_ids.as_ref().is_some_and(|saved| !saved.matches(&body, &previous)) {
             return Err(UnsupportedContent);
         }
         for row in 0..2 {

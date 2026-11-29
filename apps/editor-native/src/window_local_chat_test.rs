@@ -286,6 +286,15 @@ fn check_read_range_edit<const SUITE: u8>() {
                 server.join().unwrap();
                 select("가".len(), "가🧩".len());
 
+                if case == "local-success" {
+                    assert!(invoke_read_range_review(owner, true));
+                    select(0, "가".len());
+                    menu(owner, MenuCommand::ModelEditLocalReadParagraph);
+                    assert!(!state.model_session.has_request());
+                    assert_eq!(state.preview.borrow().notice(), Some("확인한 선택 범위로 돌아가 교체 제안을 요청하세요."));
+                    select("가".len(), "가🧩".len());
+                }
+
                 if case.starts_with("local-") {
                     let proposal = json!({"slot": usize::from(case == "local-slot"), "replacement": "🧪"}).to_string();
                     let (sender, observed) = mpsc::channel();
@@ -806,7 +815,7 @@ fn n030_successful_read_locks_only_one_local_selection_for_review() {
                 if case == "source" { fs::write(&path, &bytes).unwrap(); }
                 select(paragraph, "가".len(), "가🧩".len());
                 assert!(!invoke_read_range_review(owner, true), "{format:?}/{case}: replay");
-                assert!(state.read_paragraph_proof.borrow().is_none());
+                assert_eq!(state.read_paragraph_proof.borrow().is_some(), case == "success");
                 assert!(state.pending_read_paragraph.borrow().is_none());
                 assert!(!state.model_session.has_request());
                 assert!(!state.model_session.has_review());

@@ -5757,6 +5757,12 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     fn copy_or_cut(&mut self, clipboard: &mut impl TextClipboard, cut: bool, tab_unchanged: &impl Fn() -> bool)
         -> Result<(), ClipboardError>
     {
+        if let Some([MixedObjectOwner::Equation(first), MixedObjectOwner::Equation(second)]) = self.mixed_object_owners() {
+            if cut {
+                return Err(ClipboardError::UnsupportedTarget);
+            }
+            return self.copy_equation_pair_scripts(clipboard, [first, second], tab_unchanged);
+        }
         if let Some(table) = self.selected_whole_table_for_copy() {
             if cut {
                 return self.cut_whole_table(clipboard, table, tab_unchanged);
@@ -5861,6 +5867,35 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             .transpose().map_err(|_| unavailable)?;
         if !tab_unchanged() { return Err(unavailable); }
         clipboard.write_png(&picture.png)
+    }
+
+    fn copy_equation_pair_scripts(
+        &self, clipboard: &mut impl TextClipboard, owners: [BodyObjectAddress; 2],
+        tab_unchanged: &impl Fn() -> bool,
+    ) -> Result<(), ClipboardError> {
+        let unsupported = ClipboardError::UnsupportedTarget;
+        if !tab_unchanged() || !self.has_painted_equation_pair(owners) {
+            return Err(unsupported);
+        }
+        let page = self.page().ok_or(unsupported)?;
+        let script = |owner| {
+            let equation = page.equations.iter().find(|item| item.owner == owner).ok_or(unsupported)?;
+            if equation.script.is_empty() || equation.script.len() > 4096
+                || equation.script.chars().any(char::is_control)
+            {
+                return Err(unsupported);
+            }
+            Ok(equation.script.as_str())
+        };
+        let [first, second] = owners;
+        let text = format!("{}\r\n{}", script(first)?, script(second)?);
+        let _source = self.file.as_ref().map(|_| self.editor.hold_verified_source(self.version))
+            .transpose().map_err(|_| unsupported)?;
+        if !tab_unchanged() {
+            return Err(unsupported);
+        }
+        // Keep each script separate without advertising a single-equation clipboard object.
+        clipboard.write(&text)
     }
 
     fn copy_equation_script(&self, clipboard: &mut impl TextClipboard, tab_unchanged: &impl Fn() -> bool)

@@ -61,6 +61,10 @@
 | N029 본문 문단 삽입 승인에 문단 수와 번호 표시 | `native_openai_a002_body_paragraph_insert_menu` |
 | N019 선택한 본문 인라인 PNG의 키보드 속성 메뉴 | `native_selected_png_resize_modal_recovers_both_formats` |
 | N017 알려진 자동 복구 설정의 손상값을 승인 후 교정 | 기존 버전 호환 및 알 수 없는 설정 유지, 늦은 동시 저장 거절 |
+| N031 교체 전송 취소 뒤 이미 승인한 문단 읽기 보존 | `n030_read_range_edit_requires_separate_transmission_and_application`의 취소 및 늦은 원본 변경 |
+| N012 같은 글자 모양으로 선택한 본문에서 새 글자 스타일 만들기 | 기존 글자 스타일 적용과 양형식 새 정의·혼합 선택 거절·저장/Undo/Redo |
+| N020 글상자·각주·미주 읽기 창을 닫아도 다른 창의 포커스 유지 | `n020_story_exit_restores_only_unclaimed_focus_on_the_active_owner`와 기존 선택 복원 |
+| R11 등록 양식을 검토 승인한 뒤 같은 형식의 미저장 탭에서 열기 | 기존 양식 승인·원본 변경 시험과 승인·취소·원래 탭 보존의 실제 메뉴 |
 
 실제 공급자 연결(N024–N028)에서 필요한 계정·권한·기관망과 독립 한글 비교는 합성 결과로 완료 처리하지 않는다. 개발 가능한 연결 경로는 해당 환경 검증 전에 구현한다.
 

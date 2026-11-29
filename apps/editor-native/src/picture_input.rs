@@ -5,7 +5,7 @@ use std::path::Path;
 
 use jueony_editor_native::{DocumentError, PageLength, PageOrientation, SectionPageSetup};
 
-const MAX_PNG_BYTES: u64 = 16 * 1024 * 1024;
+pub(crate) const MAX_PNG_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_SIDE: u32 = 4096;
 const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;

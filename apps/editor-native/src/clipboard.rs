@@ -42,6 +42,7 @@ pub(crate) enum PasteFormat {
     Html,
     Table,
     Rectangle,
+    Png,
 }
 
 pub enum PasteInput {
@@ -49,6 +50,7 @@ pub enum PasteInput {
     Html(Vec<(String, bool)>),
     Table(PlainTableFragment),
     Rectangle(PlainRectangleFragment),
+    Png(Vec<u8>),
 }
 
 pub trait TextClipboard {
@@ -194,6 +196,15 @@ impl TextClipboard for WindowsClipboard {
                 return read_structured_packet(id, PlainRectangleFragment::MAX_WIRE_BYTES, decode_rectangle_payload);
             }
             Some((PasteFormat::Html, id)) => id,
+            Some((PasteFormat::Png, id)) => {
+                let handle = unsafe { GetClipboardData(id) }.map_err(|_| ClipboardError::TransferFailed)?;
+                let memory = HGLOBAL(handle.0);
+                let size = unsafe { GlobalSize(memory) };
+                if size as u64 > crate::picture_input::MAX_PNG_BYTES { return Err(ClipboardError::TooLarge); }
+                let locked = LockedMemory::new(memory)?;
+                let bytes = unsafe { std::slice::from_raw_parts(locked.address.as_ptr().cast::<u8>(), size) };
+                return Ok(PasteInput::Png(bytes.to_vec()));
+            }
             _ => return read_open_unicode().map(PasteInput::Text),
         };
         let handle = unsafe { GetClipboardData(format) }.map_err(|_| ClipboardError::TransferFailed)?;
@@ -256,16 +267,18 @@ fn paste_formats() -> Result<impl Fn(PasteFormat) -> Option<u32>, ClipboardError
     }
     let table = table_clipboard_format().ok();
     let rectangle = rectangle_clipboard_format().ok();
+    let png = unsafe { RegisterClipboardFormatW(w!("PNG")) };
     Ok(move |format| match format {
         PasteFormat::Table => table,
         PasteFormat::Rectangle => rectangle,
         PasteFormat::Html => Some(html),
         PasteFormat::Unicode => Some(UNICODE_TEXT),
+        PasteFormat::Png => (png != 0).then_some(png),
     })
 }
 
 fn first_paste_format<T>(available: impl Fn(PasteFormat) -> Option<T>) -> Option<(PasteFormat, T)> {
-    [PasteFormat::Table, PasteFormat::Rectangle, PasteFormat::Html, PasteFormat::Unicode]
+    [PasteFormat::Table, PasteFormat::Rectangle, PasteFormat::Html, PasteFormat::Unicode, PasteFormat::Png]
         .into_iter().find_map(|format| available(format).map(|value| (format, value)))
 }
 

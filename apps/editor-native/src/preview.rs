@@ -5577,7 +5577,7 @@ impl Preview {
         let result = match command {
             ClipboardCommand::Copy | ClipboardCommand::Cut =>
                 self.copy_or_cut(clipboard, command == ClipboardCommand::Cut, &tab_unchanged),
-            ClipboardCommand::Paste => self.paste(clipboard),
+            ClipboardCommand::Paste => self.paste(clipboard, &tab_unchanged),
         };
         if let Err(error) = result {
             self.show_notice(match error {
@@ -5902,6 +5902,7 @@ impl Preview {
                 PasteFormat::Table => self.has_table_paste_target() && self.empty_paste_host(self.version, self.caret),
                 PasteFormat::Html => self.has_html_paste_target(),
                 PasteFormat::Unicode => true,
+                PasteFormat::Png => self.picture_insertion().is_ok(),
             }
     }
 
@@ -5924,11 +5925,26 @@ impl Preview {
         self.body_insertion().map_err(|_| ClipboardError::UnsupportedTarget)
     }
 
-    fn paste(&mut self, clipboard: &mut impl TextClipboard) -> Result<(), ClipboardError> {
+    fn paste(&mut self, clipboard: &mut impl TextClipboard, tab_unchanged: &impl Fn() -> bool) -> Result<(), ClipboardError> {
         if !self.has_paste_target() {
             return Err(ClipboardError::UnsupportedTarget);
         }
         let input = match clipboard.read_paste()? {
+            PasteInput::Png(png) => {
+                let (version, at, setup) = self.picture_insertion().map_err(|_| ClipboardError::UnsupportedTarget)?;
+                if png.len() as u64 > crate::picture_input::MAX_PNG_BYTES { return Err(ClipboardError::TooLarge); }
+                let size = crate::picture_input::inline_dimensions(&png, setup).map_err(|error| match error {
+                    DocumentError::ImageLimit => ClipboardError::TooLarge,
+                    DocumentError::InvalidImage => ClipboardError::UnsupportedFormat,
+                    _ => ClipboardError::UnsupportedTarget,
+                })?;
+                let _source = self.file.as_ref().map(|_| self.editor.hold_verified_source(version))
+                    .transpose().map_err(|_| ClipboardError::UnsupportedTarget)?;
+                if !tab_unchanged() { return Err(ClipboardError::UnsupportedTarget); }
+                self.insert_picture(version, at, size, &png).map_err(|_| ClipboardError::UnsupportedTarget)?;
+                self.cancel_pending_input();
+                return Ok(());
+            }
             PasteInput::Rectangle(fragment) => {
                 let (version, at) = self.rectangle_paste_insertion()?;
                 let edit = self.editor.insert_plain_rectangle_fragment(version, at, &fragment)

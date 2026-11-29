@@ -49,9 +49,12 @@ impl JoinTablesTarget {
             verify_copy,
         )?;
         let rear = context.next.anchor.index + 1;
+        let front_paragraph = front.anchor.index + 1;
+        let location = format!("{}쪽 · 구역 {}", u64::from(context.page) + 1, front.anchor.section + 1);
+        // The join port accepts two 1×2 tables and verifies one 2×2 result.
         let text = AgentReviewText {
-            before: format!("{}쪽 · 문단 {}의 표와 문단 {rear}의 다음 표", u64::from(context.page) + 1, rear - 2),
-            after: format!("다음 표의 행을 앞 표에 붙이고 빈 구분 문단 {}을 제거합니다.", rear - 1),
+            before: format!("{location}\n문단 {front_paragraph}과 문단 {rear}: 1행 × 2열 표 2개"),
+            after: format!("{location}\n문단 {front_paragraph}: 2행 × 2열 표 1개\n다음 표의 1행을 앞 표의 2행으로 옮기고 빈 구분 문단 {}을 제거합니다.", rear - 1),
             changed: 1,
         };
         Ok((JoinTablesReview(self), text))

@@ -124,7 +124,10 @@ fn native_openai_a049_join_release_menu() {
                 unsafe { let _ = KillTimer(Some(owner), 127); }
                 assert_eq!(REVIEW_ACTION.take().is_some(), case == "stale");
                 if case != "stale" {
-                    let [_, _, summary] = OBSERVED.take().unwrap();
+                    let [_, previous, summary] = OBSERVED.take().unwrap();
+                    assert!(previous.contains("문단 1과 문단 3: 1행 × 2열 표 2개"));
+                    assert!(summary.contains("문단 1: 2행 × 2열 표 1개"));
+                    assert!(summary.contains("다음 표의 1행을 앞 표의 2행으로 옮기고"));
                     assert!(summary.contains("빈 구분 문단"));
                 }
                 assert_eq!(stamp(), before);

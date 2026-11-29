@@ -142,7 +142,7 @@ impl WindowState {
     pub(super) fn remember_direct_group_focus(&self, selection: Option<&GroupTextHighlight>) {
         let preview = self.preview.borrow();
         let selection = selection.filter(|selected| {
-            selected.frame.page == 0 && !selected.root_selected && matches!(&selected.hit, GroupTextHit::Direct(_))
+            selected.frame.page == 0 && matches!(&selected.hit, GroupTextHit::Direct(_))
         });
         let binding = self.document_view.borrow();
         let Some(current) = binding.as_ref() else { return };
@@ -166,7 +166,9 @@ impl WindowState {
             {
                 return;
             }
-            let Some(record) = DirectGroupFocus::capture(fingerprint, source.generation, selected.point, hit)
+            let Some(record) = DirectGroupFocus::capture(
+                fingerprint, source.generation, selected.point, hit, selected.root_selected,
+            )
                 else { return; };
             record
         } else {
@@ -199,12 +201,14 @@ impl WindowState {
         let fingerprint = binding.store.cell_fingerprint_for_content(source.content).ok()?;
         let point = saved.point(fingerprint, source.generation)?;
         let GroupTextHit::Direct(hit) = preview.group_text_hit(point.0, point.1)? else { return None; };
-        if DirectGroupFocus::capture(fingerprint, source.generation, point, &hit)? != saved
-            || !frame.keeps_direct_group_visible(frame, preview, hit.bounds)
+        let root_selected = saved.selects_root();
+        let bounds = if root_selected { hit.root_bounds? } else { hit.bounds };
+        if DirectGroupFocus::capture(fingerprint, source.generation, point, &hit, root_selected)? != saved
+            || !frame.keeps_direct_group_visible(frame, preview, bounds)
         {
             return None;
         }
-        Some(GroupTextHighlight { frame, point, hit: GroupTextHit::Direct(hit), root_selected: false })
+        Some(GroupTextHighlight { frame, point, hit: GroupTextHit::Direct(hit), root_selected })
     }
 
     pub(super) fn document_file_session(&self) -> DocumentFileSession<'_> {

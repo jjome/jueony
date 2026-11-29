@@ -44,12 +44,14 @@ struct DirectGroupFocusTarget {
     point: [u64; 2],
     bounds: [u64; 4],
     range: [usize; 2],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    root_bounds: Option<[u64; 4]>,
 }
 
 impl DirectGroupFocus {
     pub fn capture(
         fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration,
-        point: (f64, f64), hit: &crate::DirectGroupTextHit,
+        point: (f64, f64), hit: &crate::DirectGroupTextHit, root_selected: bool,
     ) -> Option<Self> {
         let (x, y) = point;
         let r = hit.bounds;
@@ -60,6 +62,15 @@ impl DirectGroupFocus {
         {
             return None;
         }
+        let root_bounds = if root_selected {
+            let root = hit.root_bounds?;
+            if ![root.x, root.y, root.width, root.height, root.x + root.width, root.y + root.height]
+                .into_iter().all(f64::is_finite)
+                || root.width <= 0.0 || root.height <= 0.0 || r.x < root.x || r.y < root.y
+                || r.x + r.width > root.x + root.width || r.y + r.height > root.y + root.height
+            { return None; }
+            Some([root.x, root.y, root.width, root.height].map(f64::to_bits))
+        } else { None };
         Some(Self {
             fingerprint, generation,
             target: Some(DirectGroupFocusTarget {
@@ -67,6 +78,7 @@ impl DirectGroupFocus {
                 child: hit.child, point: [x, y].map(f64::to_bits),
                 bounds: [r.x, r.y, r.width, r.height].map(f64::to_bits),
                 range: [hit.utf16.start, hit.utf16.end],
+                root_bounds,
             }),
         })
     }
@@ -76,6 +88,8 @@ impl DirectGroupFocus {
     }
 
     pub fn has_target(self) -> bool { self.target.is_some() }
+
+    pub fn selects_root(self) -> bool { self.target.is_some_and(|target| target.root_bounds.is_some()) }
 
     pub fn point(self, fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration) -> Option<(f64, f64)> {
         if self.fingerprint != fingerprint || self.generation != generation { return None; }

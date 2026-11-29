@@ -2830,6 +2830,14 @@ fn native_g114_plain_rectangle_cut_checks_publication_and_reopens() {
             let bound = editor.open_file(input.clone()).unwrap();
             let prepared = editor.prepare_plain_rectangle_cut(bound, rectangle.owner)
                 .unwrap_or_else(|error| panic!("{extension}/{menu}: direct bound rectangle preparation: {error:?}"));
+            if extension == "hwpx" {
+                let wrong = BodyObjectAddress { control: rectangle.owner.control + 1, ..rectangle.owner };
+                assert!(editor.prepare_plain_rectangle_cut(bound, wrong).is_err());
+                assert!(editor.remove_plain_rectangle_for_cut(bound, wrong, &prepared).is_err());
+                assert_eq!(editor.undo(bound), Err(jueony_editor_native::DocumentError::HistoryUnavailable));
+                assert_eq!(editor.page_layout(bound, 0..1).unwrap().pages[0].basic_rectangle, Some(rectangle));
+                assert_eq!(std::fs::read(&input).unwrap(), bytes);
+            }
             for failure in [ClipboardError::Busy, ClipboardError::TransferFailed] {
                 SYNTHETIC_RECTANGLE_WRITE.set(Some(Err(failure)));
                 cut();

@@ -1365,7 +1365,7 @@ impl EngineDocument {
         }
         let (char_shape_id, new_shape) = match existing {
             Some(id) => (id, None),
-            None => portable_character_size_binding(info, &requested.character)?,
+            None => portable_character_binding(info, &requested.character)?,
         };
         let mut local_names = info.styles.iter().map(|style| normalized_style_name(&style.local_name))
             .collect::<Result<std::collections::HashSet<_>, _>>()?;
@@ -2323,17 +2323,9 @@ fn portable_character_shape(info: &DocInfo, id: u16) -> Result<serde_json::Value
     {
         return Err(unsupported);
     }
-    let fonts = chars.font_ids.iter().enumerate().map(|(language, id)| {
-        let faces = info.font_faces.get(language).ok_or(unsupported)?;
-        let face = faces.get(usize::from(*id)).ok_or(unsupported)?;
-        if !portable_style_label(&face.name, false) || face.subst_font.is_some()
-            || face.is_embedded || face.resolved_bin_data_id.is_some() || !face.bin_item_id_ref.is_empty()
-            || faces.iter().filter(|other| other.name == face.name).count() != 1
-        {
-            return Err(unsupported);
-        }
-        Ok(face.name.as_str())
-    }).collect::<Result<Vec<_>, _>>()?;
+    let fonts = chars.font_ids.iter().enumerate()
+        .map(|(language, id)| portable_font_name(info, language, *id).ok_or(unsupported))
+        .collect::<Result<Vec<_>, _>>()?;
     let underline = match chars.underline_type {
         UnderlineType::None => "None", UnderlineType::Bottom => "Bottom", UnderlineType::Top => "Top",
     };
@@ -2356,13 +2348,45 @@ fn portable_character_shape(info: &DocInfo, id: u16) -> Result<serde_json::Value
     Ok(character)
 }
 
-fn portable_character_size_binding(
+fn portable_font_name(info: &DocInfo, language: usize, id: u16) -> Option<&str> {
+    let faces = info.font_faces.get(language)?;
+    let face = faces.get(usize::from(id))?;
+    (portable_style_label(&face.name, false) && face.subst_font.is_none()
+        && !face.is_embedded && face.resolved_bin_data_id.is_none() && face.bin_item_id_ref.is_empty()
+        && faces.iter().filter(|other| other.name == face.name).count() == 1)
+        .then_some(face.name.as_str())
+}
+
+fn portable_single_font_change(
+    info: &DocInfo, source: &CharShape, current: &serde_json::Value, requested: &serde_json::Value,
+) -> Option<CharShapeMods> {
+    let current = current.as_array()?;
+    let requested = requested.as_array()?;
+    if current.len() != source.font_ids.len() || requested.len() != source.font_ids.len() {
+        return None;
+    }
+    let mut changes = current.iter().zip(requested).enumerate().filter(|(_, (old, new))| old != new);
+    let (language, (_, new)) = changes.next()?;
+    if changes.next().is_some() {
+        return None;
+    }
+    let name = new.as_str()?;
+    let faces = info.font_faces.get(language)?;
+    let id = u16::try_from(faces.iter().position(|face| face.name == name)?).ok()?;
+    if portable_font_name(info, language, id) != Some(name) {
+        return None;
+    }
+    let mut font_ids = source.font_ids;
+    font_ids[language] = id;
+    Some(CharShapeMods { font_ids: Some(font_ids), ..CharShapeMods::default() })
+}
+
+fn portable_character_binding(
     info: &DocInfo, requested: &serde_json::Value,
 ) -> Result<(u16, Option<CharShape>), EditDocumentError> {
     let unsupported = EditDocumentError::UnsupportedContent;
     let size = requested["fontSize"].as_i64().and_then(|size| i32::try_from(size).ok())
         .filter(|size| (100..=20000).contains(size)).ok_or(unsupported)?;
-    let mods = CharShapeMods { base_size: Some(size), ..CharShapeMods::default() };
     let mut existing = None;
     let mut addition: Option<CharShape> = None;
     let mut ambiguous_addition = false;
@@ -2376,11 +2400,22 @@ fn portable_character_size_binding(
             }
             continue;
         }
-        projection["fontSize"] = serde_json::json!(size);
+        let mods = if projection["fontFamilies"] == requested["fontFamilies"] {
+            projection["fontSize"] = serde_json::json!(size);
+            CharShapeMods { base_size: Some(size), ..CharShapeMods::default() }
+        } else {
+            if source.base_size != size {
+                continue;
+            }
+            let Some(mods) = portable_single_font_change(
+                info, source, &projection["fontFamilies"], &requested["fontFamilies"],
+            ) else { continue; };
+            projection["fontFamilies"] = requested["fontFamilies"].clone();
+            mods
+        };
         if projection != *requested {
             continue;
         }
-        // Keep every underlying font and decoration reference from the certified shape.
         let candidate = mods.apply_to(source);
         if let Some(current) = &addition {
             ambiguous_addition |= record_digest(current) != record_digest(&candidate);

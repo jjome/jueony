@@ -10,7 +10,15 @@ const PROMPT: &str = "로컬에서 확인한 사각 셀 병합을 제안하세�
 
 #[test]
 fn native_openai_a005_rectangle_merge() {
-    window_tabs_test::on_worker_desktop("native_openai_a005_rectangle_merge", || {
+    window_tabs_test::on_worker_desktop("native_openai_a005_rectangle_merge", || run_rectangle_merge(false));
+}
+
+#[test]
+fn native_openai_a005_partial_hwpx_merge() {
+    window_tabs_test::on_worker_desktop("native_openai_a005_partial_hwpx_merge", || run_rectangle_merge(true));
+}
+
+fn run_rectangle_merge(partial: bool) {
         let scratch = tempfile::tempdir().unwrap();
         MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
         let window = Window::create().unwrap();
@@ -34,24 +42,39 @@ fn native_openai_a005_rectangle_merge() {
         let mut editor = jueony_editor_native::open();
         let blank = editor.create_document().unwrap();
         let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
-        let body = editor.paste_body(blank, at, at, "\n후속 본문").unwrap().version;
-        let table = editor.insert_table_with_width(body, at, 2, 2, PageLength(24000)).unwrap();
+        let text = if partial { "\n후속 본문\n" } else { "\n후속 본문" };
+        let body = editor.paste_body(blank, at, at, text).unwrap().version;
+        let axes = if partial { 3 } else { 2 };
+        let table = editor.insert_table_with_width(body, at, axes, axes, PageLength(if partial { 27000 } else { 24000 })).unwrap();
         let mut seed = table.version;
         let front = table.table;
-        for (index, text) in ["AA", "AB", "BA", "BB"].into_iter().enumerate() {
-            let cell = CellParagraph { table: front, row: (index / 2) as u16, column: (index % 2) as u16, paragraph: 0 };
+        let mut entries = vec![(front, 0, 0, "AA"), (front, 0, 1, "AB"), (front, 1, 0, "BA"), (front, 1, 1, "BB")];
+        if partial {
+            let separator = (1..=3).map(|index| Paragraph { section: 0, index })
+                .find(|&p| editor.paragraph(seed, p) == Ok("후속 본문")).unwrap();
+            let after = TextPosition { paragraph: Paragraph { index: separator.index + 1, ..separator }, byte: 0 };
+            let sibling = editor.insert_table_with_width(seed, after, 1, 2, PageLength(18000)).unwrap();
+            seed = sibling.version;
+            entries.extend([(front, 0, 2, "AC"), (front, 1, 2, "BC"), (front, 2, 0, "CA"),
+                (front, 2, 1, "CB"), (front, 2, 2, "CC"), (sibling.table, 0, 0, "XY"), (sibling.table, 0, 1, "XZ")]);
+        }
+        for &(table, row, column, text) in &entries {
+            let cell = CellParagraph { table, row, column, paragraph: 0 };
             seed = editor.replace_cell_text(ReplaceCellText {
                 version: seed, range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement: text,
             }).unwrap().version;
         }
-        for row in 0..2 {
+        for row in 0..axes {
             let cell = CellParagraph { table: front, row, column: 0, paragraph: 0 };
             let (width, _) = editor.table_cell_size(seed, cell).unwrap();
             seed = editor.set_table_cell_size(seed, cell, (width, PageLength(5000))).unwrap();
         }
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             let original = editor.encode_document(seed, format).unwrap();
-            for case in ["deny", "policy", "coordinates", "duplicate", "stale", "decline", "join"] {
+            let cases: &[&str] = if partial && format == DocumentFormat::Hwp { &["unsupported"] }
+                else if partial { &["coordinates", "stale", "decline", "join"] }
+                else { &["deny", "policy", "coordinates", "duplicate", "stale", "decline", "join"] };
+            for &case in cases {
                 let path = scratch.path().join(format!("{case}.{ext}"));
                 std::fs::write(&path, &original).unwrap();
                 assert!(state.create_document_tab(owner, Some(path.clone())));
@@ -61,6 +84,15 @@ fn native_openai_a005_rectangle_merge() {
                 let command = MenuCommand::ModelRectangleMerge;
                 let stamp = || state.preview.borrow().page_with_version().unwrap().0;
                 let before = stamp();
+                let before_page = state.preview.borrow().page().unwrap().clone();
+                if case == "unsupported" {
+                    menu(owner, command);
+                    assert!(!state.model_session.has_request());
+                    assert_eq!(stamp(), before);
+                    assert_eq!(state.preview.borrow().page(), Some(&before_page));
+                    assert_eq!(std::fs::read(&path).unwrap(), original);
+                    continue;
+                }
                 if case == "deny" {
                     decline_network_review(owner, ProviderId::OpenAiResponses, MODEL, || menu(owner, command));
                     assert!(!state.model_session.has_request());
@@ -145,6 +177,19 @@ fn native_openai_a005_rectangle_merge() {
                         assert!(["AA", "AB", "BA", "BB"].iter().all(|text| page.text.iter().any(|run| run.text == *text)));
                         if phase == "changed" {
                             assert_eq!((page.merged_cells[0].table, page.merged_cells[0].row, page.merged_cells[0].column), (front, 0, 0));
+                        } else if partial {
+                            assert_eq!(page, &before_page);
+                        }
+                        if partial {
+                            assert_eq!(page.tables, before_page.tables);
+                            for &(table, row, column, text) in &entries[4..] {
+                                let find = |page: &jueony_editor_native::DocumentPage| {
+                                    page.table_cells.iter().find(|cell| (cell.table, cell.row, cell.column) == (table, row, column))
+                                        .map(|cell| cell.bounds).unwrap()
+                                };
+                                assert_eq!(find(page), find(&before_page));
+                                assert_eq!(editor.cell_paragraph(version, CellParagraph { table, row, column, paragraph: 0 }), Ok(text));
+                            }
                         }
                     }
                     let undone = stamp();
@@ -156,5 +201,4 @@ fn native_openai_a005_rectangle_merge() {
         }
         FIXTURE.take();
         MACRO_TEST_PROFILE.take();
-    });
 }

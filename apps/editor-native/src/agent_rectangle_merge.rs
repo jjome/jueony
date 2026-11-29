@@ -3,7 +3,13 @@ use jueony_editor_native::{CellParagraph, DocumentFormat, DocumentPage, Document
 use super::{AgentEditError, AgentReviewText, SplitPrimaryTarget, document_error, preflight_document, verify_copy};
 
 const MERGE: TableSpanEdit = TableSpanEdit::Merge { start: (0, 0), end: (1, 1) };
+// One HWPUNIT at 96 DPI, rounded up to 0.02 DIP as in the wrapper.
+const CELL_GEOMETRY_TOLERANCE_DIP: f64 = 0.02;
 const CELLS: [(u16, u16); 4] = [(0, 0), (0, 1), (1, 0), (1, 1)];
+const OUTSIDE: [(u16, u16); 5] = [(0, 2), (1, 2), (2, 0), (2, 1), (2, 2)];
+const THREE_BY_THREE: [(u16, u16); 9] = [
+    (0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2), (2, 0), (2, 1), (2, 2),
+];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RectangleMergeContext {
@@ -17,6 +23,7 @@ pub(crate) struct RectangleMergeContext {
 pub(crate) struct RectangleMergeTarget {
     seal: SplitPrimaryTarget,
     context: RectangleMergeContext,
+    partial: bool,
 }
 
 pub(crate) struct RectangleMergeReview(RectangleMergeTarget);
@@ -24,24 +31,38 @@ pub(crate) struct ApprovedRectangleMerge(RectangleMergeTarget);
 
 impl RectangleMergeTarget {
     pub(crate) fn capture(editor: &Jueony, context: RectangleMergeContext) -> Result<Self, AgentEditError> {
-        checked_page(editor, context)?;
+        let (_, _, partial) = checked_page(editor, context)?;
         let seal = SplitPrimaryTarget::seal(editor, context.version, 0, context.owner, context.format)?;
-        Ok(Self { seal, context })
+        if partial { seal.verify_writable_source()?; }
+        Ok(Self { seal, context, partial })
     }
 
     pub(crate) fn verify(&self, editor: &Jueony, context: RectangleMergeContext) -> Result<(), AgentEditError> {
         if context != self.context {
             return Err(AgentEditError::ChangedContext);
         }
-        self.seal.verify(editor, context.version, 0, Some(context.owner), context.format)
+        self.seal.verify(editor, context.version, 0, Some(context.owner), context.format)?;
+        if self.partial { self.seal.verify_writable_source()?; }
+        Ok(())
     }
 
     pub(crate) fn propose(self, editor: &Jueony, context: RectangleMergeContext)
         -> Result<(RectangleMergeReview, AgentReviewText), AgentEditError>
     {
         self.verify(editor, context)?;
-        let (original, bounds) = checked_page(editor, context)?;
+        let (original, bounds, _) = checked_page(editor, context)?;
         let table = context.owner.table;
+        let outside_words = |editor: &Jueony, version| -> Result<Vec<String>, AgentEditError> {
+            OUTSIDE.iter().map(|&(row, column)| {
+                let cell = CellParagraph { row, column, ..context.owner };
+                let word = editor.cell_paragraph(version, cell).map_err(document_error)?;
+                if editor.cell_paragraph(version, CellParagraph { paragraph: 1, ..cell }).is_ok() {
+                    return Err(AgentEditError::ProtectedRange);
+                }
+                Ok(word.to_owned())
+            }).collect()
+        };
+        let outside = if self.partial { Some(outside_words(editor, context.version)?) } else { None };
         let mut words = Vec::with_capacity(4);
         for (row, column) in CELLS {
             let cell = CellParagraph { row, column, ..context.owner };
@@ -63,9 +84,10 @@ impl RectangleMergeTarget {
                 let [changed] = layout.pages.as_slice() else { return Err(AgentEditError::PreflightReadback) };
                 if layout.total_pages != 1
                     || !changed.merged_cells.iter().any(|cell| {
-                        cell.table == table && (cell.row, cell.column) == (0, 0) && cell.bounds == bounds
+                        cell.table == table && (cell.row, cell.column) == (0, 0)
+                            && if self.partial { same_cell_bounds(cell.bounds, bounds) } else { cell.bounds == bounds }
                     })
-                    || changed.table_cells.iter().any(|cell| cell.table == table)
+                    || changed.merged_cells.iter().filter(|cell| cell.table == table).count() != 1
                 {
                     return Err(AgentEditError::PreflightReadback);
                 }
@@ -74,17 +96,33 @@ impl RectangleMergeTarget {
                 }
                 let strip = |mut page: DocumentPage| {
                     page.text.retain(|run| !contains(bounds, run.bounds));
-                    page.table_cells.retain(|cell| cell.table != table);
+                    page.table_cells.retain(|cell| cell.table != table || !CELLS.contains(&(cell.row, cell.column)));
                     page.merged_cells.retain(|cell| cell.table != table);
                     page
                 };
                 if strip(original.clone()) != strip(changed.clone()) {
                     return Err(AgentEditError::PreflightReadback);
                 }
+                if changed.table_cells.iter().any(|cell| cell.table == table && CELLS.contains(&(cell.row, cell.column))) {
+                    return Err(AgentEditError::PreflightReadback);
+                }
+                if let Some(words) = &outside {
+                    if outside_words(copy, edited)? != *words {
+                        return Err(AgentEditError::PreflightReadback);
+                    }
+                }
                 Ok(edited)
             },
             |copy, version, path| copy.save_new_file(version, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave),
-            verify_copy,
+            |copy, version, saved, reopened| {
+                verify_copy(copy, version, saved, reopened)?;
+                if let Some(words) = &outside {
+                    if outside_words(saved, reopened)? != *words {
+                        return Err(AgentEditError::PreflightReadback);
+                    }
+                }
+                Ok(())
+            },
         )?;
         let location = format!(
             "1쪽 · {}구역 · 본문 {}문단 · 1~2행 × 1~2열",
@@ -118,13 +156,19 @@ fn visible_words_match(page: &DocumentPage, bounds: PageRect, words: &[String]) 
 }
 
 fn contains(outer: PageRect, inner: PageRect) -> bool {
-    let slack = 0.02;
+    let slack = CELL_GEOMETRY_TOLERANCE_DIP;
     inner.x >= outer.x - slack && inner.y >= outer.y - slack
         && inner.x + inner.width <= outer.x + outer.width + slack
         && inner.y + inner.height <= outer.y + outer.height + slack
 }
 
-fn checked_page(editor: &Jueony, context: RectangleMergeContext) -> Result<(DocumentPage, PageRect), AgentEditError> {
+fn same_cell_bounds(actual: PageRect, expected: PageRect) -> bool {
+    [actual.x - expected.x, actual.y - expected.y,
+        actual.width - expected.width, actual.height - expected.height]
+        .into_iter().all(|difference| difference.abs() < CELL_GEOMETRY_TOLERANCE_DIP)
+}
+
+fn checked_page(editor: &Jueony, context: RectangleMergeContext) -> Result<(DocumentPage, PageRect, bool), AgentEditError> {
     let table = context.owner.table;
     if (context.owner.row, context.owner.column, context.owner.paragraph, context.end) != (0, 0, 0, (1, 1))
         || !editor.can_edit_table_span(context.version, table, MERGE)
@@ -133,7 +177,13 @@ fn checked_page(editor: &Jueony, context: RectangleMergeContext) -> Result<(Docu
     }
     let layout = editor.page_layout(context.version, 0..1).map_err(document_error)?;
     let [page] = layout.pages.as_slice() else { return Err(AgentEditError::ProtectedRange) };
-    let cells: Vec<_> = page.table_cells.iter().filter(|cell| cell.table == table).collect();
+    let table_cells = || page.table_cells.iter().filter(|cell| cell.table == table);
+    let partial = context.format == DocumentFormat::Hwpx
+        && table_cells().map(|cell| (cell.row, cell.column)).eq(THREE_BY_THREE);
+    if !partial && !table_cells().map(|cell| (cell.row, cell.column)).eq(CELLS) {
+        return Err(AgentEditError::ProtectedRange);
+    }
+    let cells: Vec<_> = table_cells().filter(|cell| CELLS.contains(&(cell.row, cell.column))).collect();
     let [first, _, _, last] = cells.as_slice() else { return Err(AgentEditError::ProtectedRange) };
     if layout.total_pages != 1 || !cells.iter().map(|cell| (cell.row, cell.column)).eq(CELLS)
         || page.merged_cells.iter().any(|cell| cell.table == table)
@@ -153,7 +203,10 @@ fn checked_page(editor: &Jueony, context: RectangleMergeContext) -> Result<(Docu
     {
         return Err(AgentEditError::ProtectedRange);
     }
-    Ok((page.clone(), bounds))
+    if partial && table_cells().any(|cell| OUTSIDE.contains(&(cell.row, cell.column)) && intersects(&cell.bounds)) {
+        return Err(AgentEditError::ProtectedRange);
+    }
+    Ok((page.clone(), bounds, partial))
 }
 
 #[cfg(test)]

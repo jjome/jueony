@@ -1875,7 +1875,12 @@ mod tests {
                 println!("N013 {ext}: dirty renamed style reserves the unhydrated saved digit");
                 state.open_document_path(hwnd, input.clone());
                 choose(3, 2, true);
-                assert!(state.preview.borrow().notice().unwrap().contains("이미 다른 번호"));
+                let moved = prefs.load_style_shortcuts().unwrap().unwrap();
+                let fingerprint = DocumentContentFingerprint::of(&bytes);
+                let slots = moved.slots(&fingerprint).unwrap();
+                assert!(slots[2].is_none());
+                assert_eq!(slots[3].as_ref().map(|choice| choice.id), Some(user));
+                choose(2, 2, true);
                 press(2);
                 read("custom", user);
                 send_command(hwnd, MenuCommand::Undo);

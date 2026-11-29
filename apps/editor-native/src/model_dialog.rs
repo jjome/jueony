@@ -429,6 +429,12 @@ pub(crate) fn confirm_section_tabs_remap(
 pub(crate) fn confirm_section_macro_edit(
     owner: HWND, review: jueony_editor_native::macro_replay::SectionPageSetupChange,
 ) -> Result<bool, ModelDialogError> {
+    confirm_section_macro_target(owner, review, review.section)
+}
+
+pub(crate) fn confirm_section_macro_target(
+    owner: HWND, review: jueony_editor_native::macro_replay::SectionPageSetupChange, recorded: usize,
+) -> Result<bool, ModelDialogError> {
     let describe = |setup: jueony_editor_native::SectionPageSetup| {
         let direction = match setup.orientation {
             jueony_editor_native::PageOrientation::Portrait => "세로",
@@ -442,7 +448,17 @@ pub(crate) fn confirm_section_macro_edit(
             margins.header.0, margins.footer.0, margins.gutter.0,
         )
     };
-    confirm_text_change(owner, "구역 용지 기록 확인", &describe(review.before), &describe(review.after), &MACRO_EDIT_CONTROLS)
+    let before = describe(review.before);
+    let after = describe(review.after);
+    if recorded == review.section {
+        return confirm_text_change(owner, "구역 용지 기록 확인", &before, &after, &MACRO_EDIT_CONTROLS);
+    }
+    let before = format!("기록된 구역 {}\r\n적용할 {before}", recorded.saturating_add(1));
+    let mut controls = MACRO_EDIT_CONTROLS;
+    controls[1].text = "기록한 구역과 현재 선택 구역의 용지";
+    controls[3].text = "현재 선택 구역에 적용할 용지";
+    controls[5].text = "선택 구역에 적용";
+    confirm_text_change(owner, "다른 구역에 용지 기록 적용 확인", &before, &after, &controls)
 }
 
 pub(crate) fn confirm_form_copy(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {

@@ -1156,6 +1156,13 @@ impl Preview {
         SectionPageSetupProposal::preview(&self.editor, version, section, updated)
     }
 
+    pub(crate) fn preview_section_paper_at_selected_section(
+        &self, recording: &DocumentMacro,
+    ) -> Result<(usize, SectionPageSetupProposal), ReplayError> {
+        recording.preview_section_paper_at_selected_section(&self.editor, self.version, self.active_section())
+    }
+
+    #[cfg(test)]
     pub(crate) fn preview_recorded_section(
         &self, recording: &DocumentMacro,
     ) -> Result<SectionPageSetupProposal, ReplayError> {

@@ -9047,6 +9047,7 @@ impl WindowState {
                     let record = matches!(action, MacroLibraryAction::RecordSection(_));
                     let saved = store.load_recording(workspace, definition.name())?;
                     let tab = self.active_document_tab();
+                    let tab_epoch = self.manual_model_tab_epoch.get();
                     let format = self.preview.borrow().preferred_format();
                     let proposal = if record {
                         let (version, section, before) = self.preview.borrow().current_page_setup()
@@ -9055,16 +9056,24 @@ impl WindowState {
                         if updated == before {
                             return Ok(Some("구역 용지 설정이 변경되지 않았습니다."));
                         }
-                        self.preview.borrow().preview_section_macro(version, section, updated)
+                        self.preview.borrow().preview_section_macro(version, section, updated).map(|proposal| (section, proposal))
                     } else {
                         let recording = saved.as_ref().ok_or("이 정의에 저장된 구역 기록이 없습니다.")?;
-                        self.preview.borrow().preview_recorded_section(recording)
+                        self.preview.borrow().preview_section_paper_at_selected_section(recording)
                     }.map_err(|_| "현재 구역의 위치와 변경 전 용지 설정을 확인하세요.")?;
-                    if !confirm_section_macro_edit(hwnd, proposal.review())? {
+                    let (recorded, proposal) = proposal;
+                    let review = proposal.review();
+                    let accepted = if recorded == review.section {
+                        confirm_section_macro_edit(hwnd, review)?
+                    } else {
+                        crate::model_dialog::confirm_section_macro_target(hwnd, review, recorded)?
+                    };
+                    if !accepted {
                         return Ok(None);
                     }
                     current_macro_workspace(&mut workspaces, workspace, revision)?;
-                    if tab != self.active_document_tab() || format != self.preview.borrow().preferred_format()
+                    if tab != self.active_document_tab() || tab_epoch != self.manual_model_tab_epoch.get()
+                        || format != self.preview.borrow().preferred_format()
                         || !store.list(workspace)?.contains(definition) || store.load_recording(workspace, definition.name())? != saved
                         || !self.tsf.try_borrow().is_ok_and(|slot| slot.as_ref().is_none_or(|session|
                             !session.lock_is_active() && session.document_change_ready()))

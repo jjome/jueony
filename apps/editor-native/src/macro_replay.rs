@@ -1356,14 +1356,25 @@ impl DocumentMacro {
     pub fn preview_recorded_section(
         &self, editor: &Jueony, version: DocumentVersion, section: usize,
     ) -> Result<SectionPageSetupProposal, ReplayError> {
-        let [Command::SetSectionPageSetup(change)] = self.commands.as_slice() else {
-            return Err(ReplayError::ChangedSectionPageSetup);
-        };
-        let proposal = SectionPageSetupProposal::preview(editor, version, section, change.after)?;
-        if proposal.review() != *change {
+        let (recorded, proposal) = self.preview_section_paper_at_selected_section(editor, version, section)?;
+        if recorded != section {
             return Err(ReplayError::ChangedSectionPageSetup);
         }
         Ok(proposal)
+    }
+
+    /// Prepare an exact before/after review for the section explicitly selected by the editor.
+    pub fn preview_section_paper_at_selected_section(
+        &self, editor: &Jueony, version: DocumentVersion, selected: usize,
+    ) -> Result<(usize, SectionPageSetupProposal), ReplayError> {
+        let [Command::SetSectionPageSetup(change)] = self.commands.as_slice() else {
+            return Err(ReplayError::ChangedSectionPageSetup);
+        };
+        let proposal = SectionPageSetupProposal::preview(editor, version, selected, change.after)?;
+        if proposal.review().before != change.before {
+            return Err(ReplayError::ChangedSectionPageSetup);
+        }
+        Ok((change.section, proposal))
     }
     pub fn record_cell_paragraph(
         &mut self, editor: &mut Jueony, current: DocumentVersion, approved: ApprovedCellParagraph,

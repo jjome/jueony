@@ -17,9 +17,16 @@ enum PictureContextAction {
 
 impl WindowState {
     pub(super) fn picture_context_menu(&self, hwnd: HWND, input: WPARAM, position: LPARAM) -> bool {
-        let Some(point) = self.canvas_context_anchor(hwnd, input, position) else { return false };
+        let (point, keyboard_target) = if position.0 == -1 {
+            let Some((point, resize)) = self.picture_keyboard_context_point(hwnd, input) else { return false };
+            (point, Some(PictureContextAction::Resize(resize)))
+        } else {
+            let Some(point) = self.canvas_context_anchor(hwnd, input, position) else { return false };
+            (point, None)
+        };
         let Some(target) = self.preview.try_borrow().ok().and_then(|preview| {
             self.visible_context_picture(hwnd, point, &preview, true)
+                .filter(|target| keyboard_target.is_none_or(|expected| target.action == expected))
         }) else { return false };
         let Some(scope) = self.capture_formatting_target(hwnd) else { return true };
         let tab = self.active_document_tab();
@@ -57,6 +64,28 @@ impl WindowState {
         }
         self.end_file_prompt(hwnd);
         true
+    }
+
+    fn picture_keyboard_context_point(&self, hwnd: HWND, input: WPARAM) -> Option<(POINT, PictureResize)> {
+        if input.0 != hwnd.0 as usize || self.file_prompt.get() || !self.canvas_context_ready(hwnd) {
+            return None;
+        }
+        let preview = self.preview.try_borrow().ok()?;
+        let selected = preview.picture_resize_for_edit().ok()?;
+        let bounds = preview.picture_selection_bounds()?;
+        let center = (bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0);
+        let size = self.document_client_size(hwnd)?;
+        let scale = dpi(hwnd);
+        let viewport = viewport_in_screen(hwnd, size, scale, self.document_client_left(hwnd))?;
+        let tabs = self.tab_height.get();
+        let point = ClientPoint::visible_page_point(
+            (size.width, size.height.checked_sub(tabs)?), scale, self.view.get(), preview.sheet(), center,
+        )?;
+        let screen = POINT {
+            x: viewport.left.checked_add(point.x)?,
+            y: viewport.top.checked_add(i32::try_from(tabs).ok()?)?.checked_add(point.y)?,
+        };
+        Some((screen, selected))
     }
 
     fn visible_context_picture(

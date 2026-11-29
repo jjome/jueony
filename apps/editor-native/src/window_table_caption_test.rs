@@ -3657,6 +3657,12 @@ fn native_inline_png_cut_in_untitled_document_has_one_undo() {
 fn exercise_png_resize(format: DocumentFormat, ext: &str) {
     use super::window_body_font::tests::drive_single_item_popup;
     use jueony_editor_native::{DocumentSourceLocation, ReplaceText, TextRange};
+
+    fn clear_picture_selection(hwnd: HWND) {
+        let state = unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState).as_ref() }.unwrap();
+        state.preview.borrow_mut().clear_pointer_object_focus();
+    }
+
     let mut editor = jueony_editor_native::open();
     let sample = editor.open_document(include_bytes!("../tests/fixtures/picture-caption.hwpx")).unwrap();
     let png = editor.page_layout(sample, 0..1).unwrap().pages[0].pictures[0].png.clone();
@@ -3703,10 +3709,14 @@ fn exercise_png_resize(format: DocumentFormat, ext: &str) {
         let position = LPARAM(((screen.y as u16 as isize) << 16) | screen.x as u16 as isize);
         unsafe { SendMessageW(hwnd, WM_CONTEXTMENU, Some(WPARAM(hwnd.0 as usize)), Some(position)) };
     };
+    let show_keyboard_context = || {
+        unsafe { SendMessageW(hwnd, WM_CONTEXTMENU, Some(WPARAM(hwnd.0 as usize)), Some(LPARAM(-1))) };
+    };
     unsafe {
         let _ = SetActiveWindow(hwnd);
         let _ = SetFocus(Some(hwnd));
     }
+    assert!(!state.picture_context_menu(hwnd, WPARAM(hwnd.0 as usize), LPARAM(-1)));
     assert!(!state.route_object_properties_key(hwnd, &properties_key(hwnd, 1)));
     click(hwnd, old_point);
     check_caret();
@@ -3739,6 +3749,21 @@ fn exercise_png_resize(format: DocumentFormat, ext: &str) {
     assert!(state.preview.borrow().is_current_version(version));
     let other_bounds = state.preview.borrow().picture_selection_bounds().unwrap();
     window.draw_initial_frame().unwrap();
+    assert!(!state.picture_context_menu(hwnd, WPARAM(0), LPARAM(-1)));
+    drive_single_item_popup(hwnd, false, None, show_keyboard_context);
+    assert_eq!(state.preview.borrow().picture_selection_bounds(), Some(other_bounds));
+    drive_object_modal(&window, Action::InspectEditableText { initial: "1500, 900" }, None, || {
+        drive_single_item_popup(hwnd, true, None, show_keyboard_context);
+    });
+    assert_eq!(unsafe { GetFocus() }, hwnd);
+    assert_eq!(state.preview.borrow().picture_selection_bounds(), Some(other_bounds));
+    assert!(state.preview.borrow().is_current_version(version));
+    window.draw_initial_frame().unwrap();
+    drive_single_item_popup(hwnd, true, Some(clear_picture_selection), show_keyboard_context);
+    assert_eq!(state.preview.borrow().notice(), Some("메뉴를 연 뒤 그림이나 문서 위치가 바뀌었습니다."));
+    assert!(state.preview.borrow().picture_selection_bounds().is_none());
+    click(hwnd, point_for_bounds(&window, other.1).0);
+    window.draw_initial_frame().unwrap();
     drive_single_item_popup(hwnd, false, None, show_size_context);
     assert_eq!(state.preview.borrow().picture_selection_bounds(), Some(other_bounds));
     window.draw_initial_frame().unwrap();
@@ -3764,7 +3789,7 @@ fn exercise_png_resize(format: DocumentFormat, ext: &str) {
     assert!(state.preview.borrow().is_current_version(version));
     window.draw_initial_frame().unwrap();
     drive_object_modal(&window, Action::Apply, Some("4500, 2250"), || {
-        drive_single_item_popup(hwnd, true, None, show_size_context);
+        drive_single_item_popup(hwnd, true, None, show_keyboard_context);
     });
     let expected = (PageLength(4_500), PageLength(2_250));
     assert_eq!(size(), expected);

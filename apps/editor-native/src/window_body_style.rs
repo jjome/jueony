@@ -366,6 +366,7 @@ impl WindowState {
         let workspace = format!("{} (ID {})", workspace.name(), workspace.id().get());
         const CLEAR: u16 = 256;
         const SWAP_FIRST: u16 = CLEAR + 1;
+        const RESET_ALL: u16 = SWAP_FIRST + 10;
         let slots = keys.saved_slots();
         let other_digit = |style: u8| {
             (0..10u8).find(|&number| number != digit
@@ -384,14 +385,18 @@ impl WindowState {
                 }
             }
         }
+        if slots.iter().flatten().count() >= 2 {
+            rows.push((RESET_ALL, "사용자 번호 배정 모두 해제".into()));
+        }
         rows.push((CLEAR, "배정 해제".into()));
         let point = style_menu_position()?;
         let Some(chosen) = crate::preview::body_font_menu::choose_declaration(
             hwnd, point.x, point.y, &rows, old.as_ref().map(|choice| u16::from(choice.id)),
         ).map_err(|_| "스타일 목록을 열 수 없습니다.")? else { return Ok(None) };
-        let swap = chosen >= SWAP_FIRST;
+        let reset_all = chosen == RESET_ALL;
+        let swap = (SWAP_FIRST..RESET_ALL).contains(&chosen);
         let replacement = match chosen {
-            CLEAR => None,
+            CLEAR | RESET_ALL => None,
             id if swap => Some(slots.get(usize::from(id - SWAP_FIRST))
                 .and_then(Option::as_ref).cloned().ok_or("교환할 번호 배정을 확인하세요.")?),
             id => Some(choices.into_iter().find(|choice| u16::from(choice.id) == id)
@@ -415,7 +420,15 @@ impl WindowState {
             let after = if swap { old_name.as_str() } else { "기본 동작" };
             format!("\nCtrl+{from}: {new_name} → {after}")
         });
-        let question = format!("업무: {workspace}\n문서: {document}\n대상: 현재 문서의 문단 스타일\nCtrl+{digit}: {old_name} → {new_name}{release}{reset}\n{lifetime}");
+        let changes = if reset_all {
+            slots.iter().enumerate().filter_map(|(number, choice)| {
+                let style = choice.as_ref()?;
+                Some(format!("Ctrl+{number}: {} → 기본 동작", label(Some(style))))
+            }).collect::<Vec<_>>().join("\n")
+        } else {
+            format!("Ctrl+{digit}: {old_name} → {new_name}{release}")
+        };
+        let question = format!("업무: {workspace}\n문서: {document}\n대상: 현재 문서의 문단 스타일\n{changes}{reset}\n{lifetime}");
         let question: Vec<_> = question.encode_utf16().chain([0]).collect();
         if unsafe { MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), w!("사용자 스타일 번호 확인"), MB_YESNO | MB_DEFBUTTON2) } != IDYES {
             return Ok(None);
@@ -426,19 +439,23 @@ impl WindowState {
         // the window did not change to a different profile during the dialog.
         let active = self.user_style_workspace().ok_or(stale)?;
         if active.directory() != store.directory() { return Err(stale) }
-        // Edit the local copy; the two slots become visible together only after publication.
-        if let Some((from, style)) = move_from {
-            preview.replace_user_style_shortcut(&mut keys, store, AssignmentChange {
-                digit: from, expected: Some(style), replacement: None,
-            }).map_err(user_style_error)?;
+        // Changes are visible together only after the saved profile is published.
+        let mut assignments = Vec::new();
+        if reset_all {
+            assignments.extend(slots.iter().enumerate().filter_map(|(number, choice)| {
+                Some(AssignmentChange { digit: number as u8, expected: Some(choice.as_ref()?.id), replacement: None })
+            }));
+        } else {
+            if let Some((from, style)) = move_from {
+                assignments.push(AssignmentChange { digit: from, expected: Some(style), replacement: None });
+            }
+            assignments.push(AssignmentChange { digit, expected: old.map(|choice| choice.id), replacement });
+            if let Some((from, old)) = swap_with {
+                assignments.push(AssignmentChange { digit: from, expected: None, replacement: Some(old) });
+            }
         }
-        preview.replace_user_style_shortcut(&mut keys, store, AssignmentChange {
-            digit, expected: old.map(|choice| choice.id), replacement,
-        }).map_err(user_style_error)?;
-        if let Some((from, old)) = swap_with {
-            preview.replace_user_style_shortcut(&mut keys, store, AssignmentChange {
-                digit: from, expected: None, replacement: Some(old),
-            }).map_err(user_style_error)?;
+        for assignment in assignments {
+            preview.replace_user_style_shortcut(&mut keys, store, assignment).map_err(user_style_error)?;
         }
         if let Some(saved) = saved_scope {
             let (path, content) = preview.view_source().map_err(|_| STYLE_PROFILE_ERROR)?;

@@ -8,7 +8,8 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Accessibility::{CAccPropServices, IAccPropServices, Name_Property_GUID};
 use windows::Win32::UI::Controls::{EM_GETSEL, EM_POSFROMCHAR, EM_SETLIMITTEXT, EM_SETSEL};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetFocus, GetKeyState, GetKeyboardState, SetFocus, SetKeyboardState, VK_CONTROL, VK_LEFT, VK_MENU, VK_SHIFT, VK_V,
+    GetActiveWindow, GetFocus, GetKeyState, GetKeyboardState, IsWindowEnabled, SetFocus, SetKeyboardState,
+    VK_CONTROL, VK_LEFT, VK_MENU, VK_SHIFT, VK_V,
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -435,7 +436,9 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     if message == RESTORE_SELECTION {
         if let Some((anchor, focus)) = state.and_then(|state| state.initial_selection) {
             if let Ok(edit) = unsafe { GetDlgItem(Some(window), EDIT.into()) } {
-                let _ = unsafe { SetFocus(Some(edit)) };
+                if !restore_owned_edit_focus(window, edit) {
+                    return 1;
+                }
                 if let Some(SelectionCapture::Paragraphs(lines)) = state.map(|state| state.capture)
                     && visible_paragraph_endpoints(edit, anchor, focus, lines).is_none()
                 {
@@ -512,6 +515,20 @@ fn apply_text(window: HWND, state: &DialogState) -> WinResult<()> {
     unsafe { SetDlgItemTextW(window, MESSAGE.into(), message) }
 }
 
+fn restore_owned_edit_focus(dialog: HWND, edit: HWND) -> bool {
+    let active_owner = || unsafe {
+        GetActiveWindow() == dialog && IsWindowEnabled(dialog).as_bool()
+            && IsWindowEnabled(edit).as_bool() && GetDlgItem(Some(dialog), EDIT.into()).ok() == Some(edit)
+    };
+    if !active_owner() {
+        return false;
+    }
+    if unsafe { GetFocus() } != edit {
+        let _ = unsafe { SetFocus(Some(edit)) };
+    }
+    active_owner() && unsafe { GetFocus() } == edit
+}
+
 fn set_edit_selection(edit: HWND, anchor: usize, focus: usize) {
     unsafe { SendMessageW(edit, EM_SETSEL, Some(WPARAM(anchor)), Some(LPARAM(focus as isize))) };
 }
@@ -568,11 +585,12 @@ unsafe extern "system" fn selection_edit_proc(
             {
                 let notice: Vec<_> = save_as(dialog, range).encode_utf16().chain([0]).collect();
                 let _ = unsafe { SetDlgItemTextW(dialog, MESSAGE.into(), PCWSTR(notice.as_ptr())) };
-                let _ = unsafe { SetFocus(Some(edit)) };
-                if anchor > focus {
-                    restore_reverse_directed_selection(edit, anchor, focus);
-                } else {
-                    set_edit_selection(edit, anchor, focus);
+                if restore_owned_edit_focus(dialog, edit) {
+                    if anchor > focus {
+                        restore_reverse_directed_selection(edit, anchor, focus);
+                    } else {
+                        set_edit_selection(edit, anchor, focus);
+                    }
                 }
             }
         }
@@ -827,4 +845,102 @@ fn native_template(
         units.extend(text.encode_utf16().chain([0, 0]));
     }
     units.chunks(2).map(|pair| u32::from(pair[0]) | (u32::from(pair.get(1).copied().unwrap_or(0)) << 16)).collect()
+}
+
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+mod owned_focus_tests {
+    use super::*;
+    use windows::Win32::UI::{
+        Input::KeyboardAndMouse::SetActiveWindow,
+        WindowsAndMessaging::{CreateWindowExW, DestroyWindow, GW_ENABLEDPOPUP, GetWindow, KillTimer,
+            PostQuitMessage, SetTimer, ShowWindow, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW},
+    };
+
+    const TIMER: usize = 19_020;
+    thread_local! {
+        static OTHER: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
+        static CHECKS: Cell<Option<(bool, bool, bool)>> = const { Cell::new(None) };
+        static ATTEMPTS: Cell<u8> = const { Cell::new(0) };
+        static SAVED: Cell<bool> = const { Cell::new(false) };
+    }
+
+    struct Owner(HWND);
+    impl Owner {
+        fn create() -> Self {
+            Self(unsafe { CreateWindowExW(WINDOW_EX_STYLE::default(), w!("STATIC"), w!("N020 합성 창"),
+                WS_OVERLAPPEDWINDOW, 0, 0, 160, 100, None, None, None, None).unwrap() })
+        }
+    }
+    impl Drop for Owner {
+        fn drop(&mut self) { let _ = unsafe { DestroyWindow(self.0) }; }
+    }
+
+    #[test]
+    fn n020_story_restore_leaves_an_independent_window_active() {
+        crate::window::on_test_desktop("N020StoryRestoreOwnership", |_| {
+            let owner = Owner::create();
+            let other = Owner::create();
+            unsafe {
+                let _ = ShowWindow(owner.0, SW_SHOWNOACTIVATE);
+                let _ = ShowWindow(other.0, SW_SHOWNOACTIVATE);
+                let _ = SetActiveWindow(owner.0);
+            }
+            OTHER.set(other.0);
+            CHECKS.set(None);
+            ATTEMPTS.set(0);
+            SAVED.set(false);
+            assert_ne!(unsafe { SetTimer(Some(owner.0), TIMER, 15, Some(probe)) }, 0);
+            let result = confirm_cell_endnote_selection(owner.0, "가나다라", Some((9, 3)), &|_, range| {
+                SAVED.set(range == (9, 3));
+                unsafe {
+                    let _ = SetActiveWindow(other.0);
+                    let _ = SetFocus(Some(other.0));
+                }
+                "합성 저장 결과".to_owned()
+            });
+            let _ = unsafe { KillTimer(Some(owner.0), TIMER) };
+            assert_eq!(result.unwrap(), None);
+            assert_eq!(CHECKS.take(), Some((true, true, true)));
+            assert!(SAVED.get(), "Alt+V must reach the active cell-note dialog before focus changes");
+        });
+    }
+
+    unsafe extern "system" fn probe(owner: HWND, _: u32, _: usize, _: u32) {
+        let dialog = unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }.ok().filter(|dialog| *dialog != owner);
+        let Some((dialog, edit)) = dialog.and_then(|dialog| {
+            unsafe { GetDlgItem(Some(dialog), EDIT.into()) }.ok().map(|edit| (dialog, edit))
+        }) else {
+            if ATTEMPTS.replace(ATTEMPTS.get() + 1) >= 100 {
+                let _ = unsafe { KillTimer(Some(owner), TIMER) };
+                if let Some(dialog) = dialog {
+                    unsafe { SendMessageW(dialog, WM_CLOSE, None, None) };
+                } else {
+                    unsafe { PostQuitMessage(1) };
+                }
+            }
+            return;
+        };
+        let _ = unsafe { KillTimer(Some(owner), TIMER) };
+        set_edit_selection(edit, 0, 0);
+        let other = OTHER.get();
+        unsafe {
+            let _ = SetActiveWindow(other);
+            let _ = SetFocus(Some(other));
+        }
+        let independent_active = unsafe { GetActiveWindow() == other && GetFocus() == other };
+        unsafe { SendMessageW(dialog, RESTORE_SELECTION, None, None); }
+        let inactive_restore_preserved = independent_active && edit_selection(edit) == (0, 0)
+            && unsafe { GetActiveWindow() == other && GetFocus() == other };
+
+        let _ = unsafe { SetActiveWindow(dialog) };
+        unsafe { SendMessageW(dialog, RESTORE_SELECTION, None, None); }
+        let active_restore_applied = edit_selection(edit) == (1, 3)
+            && unsafe { GetActiveWindow() == dialog && GetFocus() == edit };
+
+        unsafe { SendMessageW(edit, WM_SYSKEYDOWN, Some(WPARAM(usize::from(VK_V.0))), Some(LPARAM(1 | 1 << 29))); }
+        let nested_restore_preserved = unsafe { GetActiveWindow() == other && GetFocus() == other };
+        CHECKS.set(Some((inactive_restore_preserved, active_restore_applied, nested_restore_preserved)));
+        unsafe { SendMessageW(dialog, WM_CLOSE, None, None); }
+    }
 }

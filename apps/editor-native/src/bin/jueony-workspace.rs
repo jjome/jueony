@@ -5,9 +5,9 @@ mod cli {
     use std::io::{self, Write};
     use std::path::Path;
 
-    use jueony_editor_native::workspaces::WorkspaceStore;
+    use jueony_editor_native::{model_runtime::institutional_policy::InstitutionalPolicy, workspaces::WorkspaceStore};
 
-    const USAGE: &str = "Usage:\n  jueony-workspace preview <absolute-export.json>\n  jueony-workspace import <absolute-export.json> <absolute-profile-directory> <preview-sha256>\n  jueony-workspace inspect <absolute-profile-directory>\n  jueony-workspace preview-style-gallery <absolute-gallery.json> <absolute-workspaces-directory> <active-workspace-id>\n\nExport: UTF-8 JSON with format \"jueony-webview-workspace-export\", exportVersion 1, and state.version 1.\nPreview provides the SHA-256 of the exact input bytes. Import requires an existing profile directory without a workspace snapshot.";
+    const USAGE: &str = "Usage:\n  jueony-workspace preview <absolute-export.json>\n  jueony-workspace import <absolute-export.json> <absolute-profile-directory> <preview-sha256>\n  jueony-workspace inspect <absolute-profile-directory>\n  jueony-workspace inspect-institution-policy <absolute-policy.json>\n  jueony-workspace preview-style-gallery <absolute-gallery.json> <absolute-workspaces-directory> <active-workspace-id>\n\nExport: UTF-8 JSON with format \"jueony-webview-workspace-export\", exportVersion 1, and state.version 1.\nPreview provides the SHA-256 of the exact input bytes. Import requires an existing profile directory without a workspace snapshot.";
 
     pub fn run() -> Result<(), Box<dyn Error>> {
         let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -24,6 +24,11 @@ mod cli {
                     value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
                 }).ok_or("SHA-256 must be the lowercase hexadecimal preview digest")?;
                 WorkspaceStore::open(Path::new(profile))?.import_previewed_legacy_profile(Path::new(source), digest)?;
+            }
+            [command, policy] if command == "inspect-institution-policy" => {
+                let summary = InstitutionalPolicy::inspect_local(Path::new(policy))
+                    .map_err(|error| error.to_string())?;
+                print_json(&summary)?;
             }
             [command, profile] if command == "inspect" => {
                 print_json(&WorkspaceStore::open(Path::new(profile))?.summary())?;

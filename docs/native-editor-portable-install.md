@@ -87,6 +87,16 @@ $installed.Reused
 
 격리 검수에서는 합성 익스포트와 worktree의 전용 임시 대상 폴더를 사용한다. 미리보기의 업무 요약과 SHA-256을 확인한 뒤 가져오기 인수로 전달한다.
 
+## 기관 전송 정책 오프라인 점검
+
+관리자가 제공한 정책을 배포하기 전에 업무 CLI의 `inspect-institution-policy`로 확인할 수 있다. 이 명령은 정책 파일의 절대 로컬 경로를 받고, 앱이 실제 요청에 쓰는 정책 해석 규칙으로 검증한다.
+
+```powershell
+& $installed.WorkspaceCommandLineExecutable inspect-institution-policy $absolutePolicyPath
+```
+
+출력에는 정책 바이트의 SHA-256, 전체 차단 여부, 목적지 수와 목적지별 모델 항목 수가 들어간다. 배포 관리자가 별도로 제공한 지문과 비교한다. 이 명령은 정책을 설치하거나 사용자 설정을 저장하지 않으며 서버에 연결하지 않는다. 실제 앱에서는 관리자가 기존 `JUEONY_INSTITUTION_POLICY` 설정으로 해당 파일을 지정한다.
+
 ## PDF 참고자료
 
 기본 휴대 키트에서 PDF 참고자료를 쓰려면 신뢰할 수 있는 로컬 `pdftotext.exe`와 실행에 필요한 DLL을 준비한다. 키트 생성 시 `-PopplerDirectory`와 별도로 확보한 `-ExpectedPopplerManifestSha256`을 함께 지정하면 준비 파일이 선택 의존성으로 복사된다. 입력은 하위 폴더가 없는 디렉터리다. `pdftotext.exe`, 필요한 DLL, `THIRD_PARTY_NOTICES.txt`, `poppler.json`을 준비한다. 매니페스트는 `{"schema":1,"files":[{"name":"pdftotext.exe","sha256":"…"}]}` 형식으로, 자신을 제외한 전체 파일의 SHA-256을 나열한다. 키트 생성기가 읽는 입력은 로컬 파일이며 도구를 다운로드하지 않는다.

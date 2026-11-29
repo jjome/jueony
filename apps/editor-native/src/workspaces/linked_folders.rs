@@ -301,7 +301,7 @@ impl CheckedDirectory {
         Self::open_shared(path, FILE_SHARE_READ | FILE_SHARE_WRITE)
     }
 
-    pub(super) fn open_local_for_preview(path: &Path) -> Result<Self, LinkedFolderError> {
+    pub(crate) fn open_local_for_preview(path: &Path) -> Result<Self, LinkedFolderError> {
         if !is_local_drive(path) {
             return Err(LinkedFolderError::InvalidRoot);
         }

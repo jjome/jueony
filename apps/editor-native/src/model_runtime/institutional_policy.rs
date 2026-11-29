@@ -171,6 +171,25 @@ impl InstitutionalPolicy {
         }.map_err(DispatchError::Model)
     }
 
+    /// Validate a local policy with the runtime decoder without dispatching a request.
+    #[cfg(windows)]
+    pub fn inspect_local(path: &Path) -> Result<serde_json::Value, PolicyError> {
+        let name = path.file_name().ok_or(PolicyError::InvalidConfiguration)?;
+        let parent = path.parent().ok_or(PolicyError::InvalidConfiguration)?;
+        let directory = crate::workspaces::CheckedDirectory::open_local_for_preview(parent)
+            .map_err(|_| PolicyError::Read)?;
+        let (file, _) = directory.open_regular_readonly(name).map_err(|_| PolicyError::Read)?;
+        let bytes = read_policy_bytes(file)?;
+        let policy = Self::decode(&bytes)?;
+        Ok(serde_json::json!({
+            "version": 1,
+            "sha256": format!("{:x}", Sha256::digest(&bytes)),
+            "deniesAll": policy.rules.is_empty(),
+            "destinationCount": policy.rules.len(),
+            "destinationModelCount": policy.rules.values().map(|models| models.len()).sum::<usize>(),
+        }))
+    }
+
     /// Reads a locally provisioned policy snapshot. An empty rules list denies all.
     pub fn read(reader: impl Read) -> Result<Self, PolicyError> {
         Self::decode(&read_policy_bytes(reader)?)

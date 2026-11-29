@@ -110,6 +110,7 @@ pub(crate) enum MenuCommand {
     UserStyleShortcuts = 1637,
     PreviewStyleGallery = 1701,
     ImportStyleGallery = 1899,
+    CharacterStyleCreate = 1902,
     CharacterStyle = 1575,
     ParagraphFirstLineIndent = 1510,
     SectionTwoColumns = 1511,
@@ -458,6 +459,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::UserStyleShortcuts, w!("사용자 스타일 번호 배정…")),
         (MenuCommand::PreviewStyleGallery, w!("기관 스타일 프로필 미리보기…")),
         (MenuCommand::ImportStyleGallery, w!("기관 문단 스타일 가져오기…")),
+        (MenuCommand::CharacterStyleCreate, w!("새 글자 스타일")),
         (MenuCommand::CharacterStyle, w!("글자 스타일 적용")),
         (MenuCommand::ParagraphStyleCreate, w!("새 문단 스타일")),
         (MenuCommand::ParagraphStyleImport, w!("문단·글자 스타일 가져오기")),
@@ -758,6 +760,9 @@ pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_
     MenuCommand::SelectAllBody.set_available(menu, preview.is_some_and(Preview::can_select_all_body));
     MenuCommand::InsertPageBreak.set_available(menu, preview.is_some_and(Preview::can_insert_page_break));
     MenuCommand::InsertCalendarStamp.set_available(menu, preview.is_some_and(|preview| preview.calendar_stamp_target().is_ok()));
+    MenuCommand::CharacterStyleCreate.set_available(menu, preview.is_some_and(|preview| {
+        preview.body_character_style_source().is_ok()
+    }));
     MenuCommand::CharacterStyle.set_available(menu, preview.is_some_and(|preview| {
         preview.capture_character_style_selection().is_ok()
     }));

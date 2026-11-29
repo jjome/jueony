@@ -27,6 +27,30 @@ impl BodyStyleSelection {
 }
 
 impl Preview {
+    pub(crate) fn body_character_style_source(&self) -> Result<TextRange, DocumentError> {
+        if self.cell_has_focus() || self.cell_view_active() {
+            return Err(DocumentError::InvalidRange);
+        }
+        let CharacterStyleSelection::Body { anchor, caret } = self.current_character_style_selection()? else {
+            return Err(DocumentError::InvalidRange);
+        };
+        if anchor.paragraph != caret.paragraph {
+            return Err(DocumentError::InvalidRange);
+        }
+        Ok(TextRange { paragraph: caret.paragraph, bytes: anchor.byte.min(caret.byte)..anchor.byte.max(caret.byte) })
+    }
+
+    pub(crate) fn create_body_character_style(
+        &mut self, range: TextRange, name: &str,
+    ) -> Result<(), DocumentError> {
+        if self.body_character_style_source()? != range {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, _) = self.editor.create_body_character_style(self.version, range, name)?;
+        self.refresh_formatted_body(version);
+        Ok(())
+    }
+
     pub(crate) fn capture_character_style_selection(
         &self,
     ) -> Result<(CharacterStyleSelection, Vec<(u8, String)>), DocumentError> {

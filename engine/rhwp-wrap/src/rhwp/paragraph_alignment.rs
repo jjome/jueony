@@ -1477,6 +1477,37 @@ impl EngineDocument {
         self.add_style_definition_with_shape(name, 0, para, chars, next, verify_format)
     }
 
+    pub(crate) fn create_body_character_style(
+        &mut self, range: crate::TextRange, name: &str,
+    ) -> Result<u8, EditDocumentError> {
+        let paragraph = structurally_editable_paragraph(&self.core, range.paragraph)?;
+        let (prefix, selected) = super::replacement_source(&paragraph.text, &range.bytes, "")?;
+        if selected.is_empty() {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        if paragraph.char_offsets.len() != paragraph.text.chars().count()
+            || paragraph.char_shapes.first().is_none_or(|shape| shape.start_pos > paragraph.char_offsets[0])
+            || !paragraph.char_shapes.is_sorted_by_key(|shape| shape.start_pos)
+        {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let mut shapes = super::body_fonts::effective_shape_ids(paragraph)
+            .skip(prefix.chars().count()).take(selected.chars().count());
+        let id = shapes.next().ok_or(EditDocumentError::UnsupportedContent)?;
+        let info = &self.core.document().doc_info;
+        let char_shape_id = u16::try_from(id).map_err(|_| EditDocumentError::UnsupportedContent)?;
+        let shape = info.char_shapes.get(usize::from(char_shape_id)).ok_or(EditDocumentError::UnsupportedContent)?;
+        if shapes.any(|shape| shape != id) || info.para_shapes.is_empty()
+            || usize::from(shape.border_fill_id) > info.border_fills.len()
+            || shape.font_ids.iter().enumerate().any(|(language, &font)| {
+                info.font_faces.get(language).and_then(|faces| faces.get(usize::from(font))).is_none()
+            })
+        {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        self.add_style_definition(name, 1, 0, char_shape_id, Some(0), None)
+    }
+
     pub(crate) fn import_character_style(&mut self, source: &Self, style: u8, name: &str) -> Result<u8, EditDocumentError> {
         let from = &source.core.document().doc_info;
         let to = &self.core.document().doc_info;

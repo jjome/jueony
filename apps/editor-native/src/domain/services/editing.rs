@@ -197,6 +197,15 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn create_body_character_style(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, range: crate::TextRange, name: &str,
+    ) -> Result<(DocumentVersion, u8), DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, doc| engine.create_body_character_style(doc, range, name))
+    }
+
     pub(crate) fn create_paragraph_style(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, source: u8, name: &str,
     ) -> Result<(DocumentVersion, u8), DocumentError> {

@@ -2048,6 +2048,10 @@ impl Document {
         }
     }
 
+    pub fn create_body_character_style(&mut self, range: TextRange, name: &str) -> Result<u8, EditDocumentError> {
+        self.inner.create_body_character_style(range, name)
+    }
+
     pub fn create_paragraph_style(&mut self, source: u8, name: &str) -> Result<u8, EditDocumentError> {
         self.inner.create_paragraph_style(source, name)
     }

@@ -262,6 +262,20 @@ impl Host {
         self.editing.apply_character_style(document, version, selection, style)
     }
 
+    pub(crate) fn create_body_character_style(
+        &mut self, version: DocumentVersion, range: crate::TextRange, name: &str,
+    ) -> Result<(DocumentVersion, u8), DocumentError> {
+        #[cfg(windows)]
+        let _target_hold = self.files.get(&version.document)
+            .map(FileBinding::hold_verified_source).transpose().map_err(|error| match error {
+                FileError::ExternalChange | FileError::NotFound => DocumentError::StaleVersion,
+                FileError::PermissionDenied => DocumentError::ProtectedDocument,
+                _ => DocumentError::EngineFailure,
+            })?;
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.create_body_character_style(doc, version, range, name)
+    }
+
     pub(crate) fn create_paragraph_style(
         &mut self, version: DocumentVersion, source: u8, name: &str,
     ) -> Result<(DocumentVersion, u8), DocumentError> {

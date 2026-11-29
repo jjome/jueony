@@ -406,6 +406,12 @@ impl Jueony {
 
     /// Adds one paragraph style reusing the source definition's stored shapes.
     /// Returns the revision and new document-local style ID.
+    pub fn create_body_character_style(
+        &mut self, version: DocumentVersion, range: crate::TextRange, name: &str,
+    ) -> Result<(DocumentVersion, u8), DocumentError> {
+        self.host.create_body_character_style(version, range, name)
+    }
+
     pub fn create_paragraph_style(
         &mut self, version: DocumentVersion, source: u8, name: &str,
     ) -> Result<(DocumentVersion, u8), DocumentError> {

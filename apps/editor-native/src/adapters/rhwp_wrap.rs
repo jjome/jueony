@@ -1016,6 +1016,14 @@ impl DocumentEngine for RhwpWrap {
         document.apply_character_style(target, style).map_err(edit_error)
     }
 
+    fn create_body_character_style(
+        &self, document: &mut Document, range: crate::TextRange, name: &str,
+    ) -> Result<u8, DocumentError> {
+        document.create_body_character_style(rhwp_wrap::TextRange {
+            paragraph: body_paragraph(range.paragraph), bytes: range.bytes,
+        }, name).map_err(edit_error)
+    }
+
     fn create_paragraph_style(&self, document: &mut Document, source: u8, name: &str) -> Result<u8, DocumentError> {
         document.create_paragraph_style(source, name).map_err(edit_error)
     }

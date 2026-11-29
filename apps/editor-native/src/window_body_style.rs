@@ -581,6 +581,35 @@ impl WindowState {
         });
     }
 
+    pub(super) fn create_body_character_style(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let Ok(range) = self.preview.borrow().body_character_style_source() else {
+            return self.set_notice(hwnd, "일반 본문 한 문단에서 같은 글자 모양의 범위를 선택하세요.");
+        };
+        let Some(scope) = self.capture_formatting_target(hwnd) else { return };
+        self.file_prompt.set(true);
+        let name = crate::story_dialog::edit_single_line(
+            hwnd, "새 글자 스타일", "선택한 글자 모양을 저장할 이름", "",
+        );
+        self.file_prompt.set(false);
+        match name {
+            Ok(Some(name)) => self.run_formatting_edit(hwnd, scope, |preview| {
+                use jueony_editor_native::DocumentError;
+                let notice = match preview.create_body_character_style(range, &name) {
+                    Ok(()) => "새 글자 스타일을 만들었습니다.",
+                    Err(DocumentError::InvalidRange) => "스타일 이름과 기존 이름과의 중복 여부를 확인하세요.",
+                    Err(DocumentError::StaleVersion) => "문서 또는 선택이 변경되었습니다.",
+                    Err(_) => "같은 글자 모양의 일반 본문 범위를 선택하세요.",
+                };
+                preview.show_notice(notice);
+            }),
+            Ok(None) => {}
+            Err(_) => self.set_notice(hwnd, "글자 스타일 이름 창을 열 수 없습니다."),
+        }
+    }
+
     pub(super) fn choose_character_style(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;

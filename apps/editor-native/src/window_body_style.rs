@@ -352,6 +352,7 @@ impl WindowState {
             .ok_or(stale)?;
         let workspace = format!("{} (ID {})", workspace.name(), workspace.id().get());
         const CLEAR: u16 = 256;
+        const SWAP_FIRST: u16 = CLEAR + 1;
         let slots = keys.saved_slots();
         let other_digit = |style: u8| {
             (0..10u8).find(|&number| number != digit
@@ -363,13 +364,33 @@ impl WindowState {
             );
             (u16::from(choice.id), display)
         }).collect();
+        if let Some(old) = old.as_ref() {
+            for (other, choice) in slots.iter().enumerate() {
+                if let Some(choice) = choice.as_ref().filter(|choice| choice.id != old.id) {
+                    rows.push((SWAP_FIRST + other as u16, format!("Ctrl+{digit} ↔ Ctrl+{other} 배정 교환 · {}", choice.name)));
+                }
+            }
+        }
         rows.push((CLEAR, "배정 해제".into()));
         let point = style_menu_position()?;
         let Some(chosen) = crate::preview::body_font_menu::choose_declaration(
             hwnd, point.x, point.y, &rows, old.as_ref().map(|choice| u16::from(choice.id)),
         ).map_err(|_| "스타일 목록을 열 수 없습니다.")? else { return Ok(None) };
-        let replacement = choices.into_iter().find(|choice| u16::from(choice.id) == chosen);
+        let swap = chosen >= SWAP_FIRST;
+        let replacement = match chosen {
+            CLEAR => None,
+            id if swap => Some(slots.get(usize::from(id - SWAP_FIRST))
+                .and_then(Option::as_ref).cloned().ok_or("교환할 번호 배정을 확인하세요.")?),
+            id => Some(choices.into_iter().find(|choice| u16::from(choice.id) == id)
+                .ok_or("선택한 스타일을 확인하세요.")?),
+        };
         let move_from = replacement.as_ref().and_then(|choice| other_digit(choice.id).map(|from| (from, choice.id)));
+        let swap_with = if swap {
+            let (from, _) = move_from.ok_or("교환할 번호 배정을 확인하세요.")?;
+            Some((from, old.as_ref().ok_or("교환할 번호 배정을 확인하세요.")?.clone()))
+        } else {
+            None
+        };
         let label = |choice: Option<&jueony_editor_native::user_style_shortcuts::StyleChoice>| {
             choice.map_or_else(|| "기본 동작".into(), |choice| format!("[{}] {}", choice.id, choice.name))
         };
@@ -378,7 +399,8 @@ impl WindowState {
         let reset = if replaces_scope { "\n이 창의 이전 세션 배정을 비웁니다." } else { "" };
         let lifetime = if saved_scope.is_some() { "이 문서의 현재 저장본에 배정을 저장할까요?" } else { "이번 세션에 적용할까요?" };
         let release = move_from.map_or_else(String::new, |(from, _)| {
-            format!("\nCtrl+{from}: {new_name} → 기본 동작")
+            let after = if swap { old_name.as_str() } else { "기본 동작" };
+            format!("\nCtrl+{from}: {new_name} → {after}")
         });
         let question = format!("업무: {workspace}\n문서: {document}\n대상: 현재 문서의 문단 스타일\nCtrl+{digit}: {old_name} → {new_name}{release}{reset}\n{lifetime}");
         let question: Vec<_> = question.encode_utf16().chain([0]).collect();
@@ -400,6 +422,11 @@ impl WindowState {
         preview.replace_user_style_shortcut(&mut keys, store, AssignmentChange {
             digit, expected: old.map(|choice| choice.id), replacement,
         }).map_err(user_style_error)?;
+        if let Some((from, old)) = swap_with {
+            preview.replace_user_style_shortcut(&mut keys, store, AssignmentChange {
+                digit: from, expected: None, replacement: Some(old),
+            }).map_err(user_style_error)?;
+        }
         if let Some(saved) = saved_scope {
             let (path, content) = preview.view_source().map_err(|_| STYLE_PROFILE_ERROR)?;
             if path != saved.path || Some(content) != saved.content

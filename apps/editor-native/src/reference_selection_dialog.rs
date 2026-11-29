@@ -30,9 +30,9 @@ use windows::{
         Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, WPARAM},
         System::LibraryLoader::GetModuleHandleW,
         UI::{
-            Controls::EM_SETLIMITTEXT,
+            Controls::{EM_SCROLLCARET, EM_SETLIMITTEXT, EM_SETSEL},
             Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP},
-            Input::KeyboardAndMouse::EnableWindow,
+            Input::KeyboardAndMouse::{EnableWindow, SetFocus},
             WindowsAndMessaging::{
                 BS_DEFPUSHBUTTON, DLGTEMPLATE, DS_CENTER, DS_MODALFRAME, DS_SETFONT,
                 DialogBoxIndirectParamW, EN_CHANGE, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE,
@@ -1356,6 +1356,12 @@ impl Search<'_> {
                             set_text(window, EXCERPT_LABEL, &format!(
                                 "원본 읽기 전용 · {location}",
                             ))?;
+                            let preview = control(window, EXCERPT)?;
+                            unsafe {
+                                let _ = SetFocus(Some(preview));
+                                SendMessageW(preview, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(0)));
+                                SendMessageW(preview, EM_SCROLLCARET, None, None);
+                            }
                         }
                         Err(error) => {
                             self.clear_original(window)?;
@@ -2217,6 +2223,7 @@ mod original_preview_tests {
                     Ok(String::from_utf16_lossy(&buffer[..len]))
                 };
                 assert_eq!(text(EXCERPT)?, expected);
+                assert_eq!(unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetFocus() }, control(window, EXCERPT)?);
                 assert!(text(EXCERPT_LABEL)?.contains(coordinate));
                 if !table_cell {
                     let current_hit = || {

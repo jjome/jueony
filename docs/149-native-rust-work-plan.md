@@ -52,6 +52,8 @@
 | N045 동일한 파일과 지문으로 검증한 기존 포터블 설치 재사용 | 기존 설치 검증기의 동일 패키지·다른 지문·파일 변경 대조 |
 | R10 참조 전송 승인 시 다른 탭 왕복 감지 | `native_local_reference_wire_rejects_stale_sources_and_keeps_roles_separate` |
 | N019 선택한 본문 수식의 키보드 문맥 메뉴 | `native_equation_inspector_picks_visible_body_bounds_and_preserves_both_formats` |
+| N013 서로를 다음 스타일로 지정한 기관 문단 스타일 두 개 가져오기 | 기존 스타일마당 미리보기·문단 스타일 쌍에 양형식 승인·재열기·Undo·키 설정 대조 |
+| R05 기존 미저장 탭을 유지하며 복구본을 새 탭에 열기 | `modal_restores_exact_verified_format_and_keeps_unrelated_drafts`와 원래 탭·복구 원본 유지 |
 
 실제 공급자 연결(N024–N028)에서 필요한 계정·권한·기관망과 독립 한글 비교는 합성 결과로 완료 처리하지 않는다. 개발 가능한 연결 경로는 해당 환경 검증 전에 구현한다.
 

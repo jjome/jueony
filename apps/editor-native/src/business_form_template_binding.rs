@@ -47,6 +47,12 @@ impl BusinessFormTemplate {
         Ok(template)
     }
 
+    /// Return the exact registered file snapshot for a read-only in-process view.
+    pub fn registered_view_bytes(&self, expected: &LocalBusinessFormBinding) -> Result<&[u8], FileError> {
+        let _source = self.hold_local_binding(expected)?;
+        Ok(&self.bytes)
+    }
+
     pub(crate) fn hold_local_binding(&self, expected: &LocalBusinessFormBinding) -> Result<(CheckedDirectory, File), FileError> {
         let (binding, directory) = self.checked_local_binding()?;
         if &binding != expected { return Err(FileError::ExternalChange); }

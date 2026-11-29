@@ -495,12 +495,14 @@ pub(crate) enum RegisteredFormAction {
     OpenTab = 1602,
     Relink = 1603,
     Detach = 1604,
+    ViewOriginal = 1606,
 }
 
 pub(crate) fn choose_registered_form_action(owner: HWND) -> Result<Option<RegisteredFormAction>, ModelDialogError> {
     use RegisteredFormAction::*;
     let controls = [
         control(CANCEL, BUTTON, [286, 49, 80, 17], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
+        control(ViewOriginal as u16, BUTTON, [12, 49, 130, 17], WS_TABSTOP.0, "등록 원본 읽기 전용으로 열기"),
         control(SaveCopy as u16, BUTTON, [12, 19, 80, 17], WS_TABSTOP.0, "사본 저장"),
         control(OpenTab as u16, BUTTON, [98, 19, 86, 17], WS_TABSTOP.0, "새 탭에서 열기"),
         control(Relink as u16, BUTTON, [190, 19, 86, 17], WS_TABSTOP.0, "양식 변경"),
@@ -519,6 +521,7 @@ pub(crate) fn choose_registered_form_action(owner: HWND) -> Result<Option<Regist
         id if id == OpenTab as isize => Ok(Some(OpenTab)),
         id if id == Relink as isize => Ok(Some(Relink)),
         id if id == Detach as isize => Ok(Some(Detach)),
+        id if id == ViewOriginal as isize => Ok(Some(ViewOriginal)),
         _ => Err(ModelDialogError::TextUnavailable),
     }
 }
@@ -533,7 +536,8 @@ unsafe extern "system" fn registered_form_action_proc(window: HWND, message: u32
     }
     let id = word.0 as u16;
     if message == WM_COMMAND && word.0 >> 16 == 0
-        && (id == CANCEL || (RegisteredFormAction::SaveCopy as u16..=RegisteredFormAction::Detach as u16).contains(&id))
+        && (id == CANCEL || id == RegisteredFormAction::ViewOriginal as u16
+            || (RegisteredFormAction::SaveCopy as u16..=RegisteredFormAction::Detach as u16).contains(&id))
     {
         finish_dialog(window, id as isize);
         return 1;

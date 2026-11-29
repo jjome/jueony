@@ -9648,6 +9648,33 @@ impl WindowState {
                                 store.set_local_template(workspace, definition, None)?;
                                 return Ok(Some("업무 정의의 양식 연결을 해제했습니다."));
                             }
+                            RegisteredFormAction::ViewOriginal => {
+                                let binding = current.ok_or("업무 정의에 사용할 양식을 먼저 등록하세요.")?;
+                                if !self.drain_tsf(hwnd, true) {
+                                    return Ok(None);
+                                }
+                                if self.manual_model_tab_epoch.get() != form_tab_epoch
+                                    || (self.active_document_tab(), self.preview.borrow().document_version()) != library_document
+                                {
+                                    return Err("양식 선택 중 탭 또는 문서가 바뀌었습니다. 다시 선택하세요.".into());
+                                }
+                                check_context(&mut workspaces)?;
+                                let preview = {
+                                    let _workspace = workspaces.guard_workspace_activation(workspace.get(), revision)?;
+                                    let template = BusinessFormTemplate::open_registered(binding)
+                                        .map_err(|_| "등록한 양식 파일이 변경되었습니다. 등록 양식에서 다시 연결하세요.")?;
+                                    let bytes = template.registered_view_bytes(binding).map_err(file_error_message)?;
+                                    let name = binding.path().file_name().ok_or("등록 양식의 이름을 확인할 수 없습니다.")?
+                                        .to_string_lossy().into_owned();
+                                    Preview::new_read_only_reference(bytes, name)
+                                        .map_err(|_| "등록 양식 원본을 열 수 없습니다.")?
+                                };
+                                self.persist_document_view_before_transition(hwnd);
+                                if !self.publish_document_tab(hwnd, preview) {
+                                    return Ok(None);
+                                }
+                                return Ok(Some("등록 양식 원본을 읽기 전용 탭에 열었습니다."));
+                            }
                             RegisteredFormAction::SaveCopy => {}
                             RegisteredFormAction::OpenTab => open_tab = true,
                         }

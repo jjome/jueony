@@ -54,6 +54,13 @@
 | N019 선택한 본문 수식의 키보드 문맥 메뉴 | `native_equation_inspector_picks_visible_body_bounds_and_preserves_both_formats` |
 | N013 서로를 다음 스타일로 지정한 기관 문단 스타일 두 개 가져오기 | 기존 스타일마당 미리보기·문단 스타일 쌍에 양형식 승인·재열기·Undo·키 설정 대조 |
 | R05 기존 미저장 탭을 유지하며 복구본을 새 탭에 열기 | `modal_restores_exact_verified_format_and_keeps_unrelated_drafts`와 원래 탭·복구 원본 유지 |
+| N042 출력 설정 창이 열려 있을 때 승인한 문서·원본 보호 | 양형식 PDF·인쇄 입력 일치와 설정 중 탭·원본 교체 대조 |
+| N010 표 날짜 채우기의 부호 있는 일·월·년 사용자 간격 | `native_openai_n010_date_interval_fill_uses_a_local_plan`과 기존 월·직사각형 대조 |
+| N014 본문 직속 네 문단 글상자의 읽기 전용 선택 복원 | 두 방향 HWP·HWPX 재시작과 기존 세 문단 회귀 |
+| N023 글꼴 메뉴를 실제 표시되는 영역 안에 배치 | 기존 좁은 창과 크기 변경 후 최근 글꼴 옵션 양형식 표적 |
+| N029 본문 문단 삽입 승인에 문단 수와 번호 표시 | `native_openai_a002_body_paragraph_insert_menu` |
+| N019 선택한 본문 인라인 PNG의 키보드 속성 메뉴 | `native_selected_png_resize_modal_recovers_both_formats` |
+| N017 알려진 자동 복구 설정의 손상값을 승인 후 교정 | 기존 버전 호환 및 알 수 없는 설정 유지, 늦은 동시 저장 거절 |
 
 실제 공급자 연결(N024–N028)에서 필요한 계정·권한·기관망과 독립 한글 비교는 합성 결과로 완료 처리하지 않는다. 개발 가능한 연결 경로는 해당 환경 검증 전에 구현한다.
 

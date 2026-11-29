@@ -4814,7 +4814,29 @@ impl WindowState {
             slot.as_ref().filter(|dialog| dialog.mode() == mode)?.window()
         });
         if let Some(window) = same_dialog {
-            let _ = unsafe { SetActiveWindow(window) };
+            use windows::Win32::UI::{
+                Controls::edt1,
+                Input::KeyboardAndMouse::{GetActiveWindow, IsWindowEnabled},
+                WindowsAndMessaging::{GW_OWNER, GetDlgItem, GetWindow, IsChild},
+            };
+
+            unsafe {
+                if GetWindow(window, GW_OWNER).ok() != Some(hwnd)
+                    || !IsWindowEnabled(hwnd).as_bool() || !IsWindowEnabled(window).as_bool()
+                {
+                    return;
+                }
+                let active = GetActiveWindow();
+                if active == hwnd {
+                    let _ = SetActiveWindow(window);
+                }
+                if GetActiveWindow() == window && !IsChild(window, GetFocus()).as_bool()
+                    && let Ok(field) = GetDlgItem(Some(window), i32::from(edt1))
+                    && IsWindowEnabled(field).as_bool()
+                {
+                    let _ = SetFocus(Some(field));
+                }
+            }
             return;
         }
         if !self.close_find_dialog() {

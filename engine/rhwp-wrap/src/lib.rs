@@ -1992,6 +1992,10 @@ impl Document {
 
     /// Move an existing paragraph style to a new positional ID in a plain body
     /// document. The fallback style (ID 0) is fixed.
+    pub fn delete_unused_paragraph_style(&mut self, id: u8) -> Result<(), EditDocumentError> {
+        self.inner.delete_unused_paragraph_style(id)
+    }
+
     pub fn move_paragraph_style(&mut self, from: u8, to: u8) -> Result<bool, EditDocumentError> {
         self.inner.move_paragraph_style(from, to)
     }

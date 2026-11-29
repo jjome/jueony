@@ -1508,6 +1508,7 @@ impl WindowState {
             MenuCommand::Underline => self.run_character_format(hwnd, CharacterCommand::Underline),
             MenuCommand::ParagraphStyle => self.choose_body_style(hwnd),
             MenuCommand::ParagraphStyleRename => self.rename_body_style(hwnd),
+            MenuCommand::DeleteUnusedParagraphStyle => self.delete_unused_paragraph_style(hwnd),
             MenuCommand::ParagraphStyleAlignment => self.change_style_definition_alignment(hwnd),
             MenuCommand::ParagraphStyleNext => self.change_next_paragraph_style(hwnd),
             MenuCommand::UserStyleShortcuts => self.configure_user_style_shortcut(hwnd),

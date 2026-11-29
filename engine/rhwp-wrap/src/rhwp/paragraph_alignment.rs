@@ -968,6 +968,60 @@ impl EngineDocument {
         })
     }
 
+    pub(crate) fn delete_unused_paragraph_style(&mut self, id: u8) -> Result<(), EditDocumentError> {
+        let unsupported = EditDocumentError::UnsupportedContent;
+        let format = self.opened_format.ok_or(unsupported)?;
+        let document = self.core.document();
+        if id == 0 || document.header.encrypted || document.header.distribution
+            || document.layout_profile().hwp3_native_layout()
+        {
+            return Err(unsupported);
+        }
+        let owners = self.paragraph_style_owners(id)?;
+        if !owners.body.is_empty() || owners.next_style_sources.iter().any(|&source| source != id) {
+            return Err(unsupported);
+        }
+        let source = &document.doc_info.styles[usize::from(id)];
+        let defaults = crate::new_document(crate::NewDocument::default()).map_err(|_| unsupported)?;
+        let reserved = &defaults.inner.core.document().doc_info.styles;
+        for name in [&source.local_name, &source.english_name].into_iter().filter(|name| !name.is_empty()) {
+            let name = normalized_style_name(name)?;
+            for default in reserved {
+                if normalized_style_name(&default.local_name)? == name
+                    || normalized_style_name(&default.english_name)? == name
+                {
+                    return Err(unsupported);
+                }
+            }
+        }
+
+        let mut planned = document.clone();
+        planned.doc_info.styles.remove(usize::from(id));
+        planned.doc_info.raw_stream_dirty = true;
+        for style in &mut planned.doc_info.styles {
+            if style.next_style_id > id {
+                style.next_style_id -= 1;
+                style.raw_data = (format == crate::DocumentFormat::Hwp).then(|| serialize_style(style));
+            }
+        }
+        for section in &mut planned.sections {
+            if !section.paragraphs.iter().any(|paragraph| paragraph.style_id > id) {
+                continue;
+            }
+            if !raw_section_can_rebuild(section, &copy_section_model(section)) {
+                return Err(unsupported);
+            }
+            for paragraph in &mut section.paragraphs {
+                if paragraph.style_id > id {
+                    paragraph.style_id -= 1;
+                }
+            }
+            section.raw_stream = None;
+            section.raw_provenance = None;
+        }
+        self.install_portable_styles(planned, usize::from(id), format)
+    }
+
     pub(crate) fn paragraph_style_owners(&self, id: u8) -> Result<crate::ParagraphStyleOwners, EditDocumentError> {
         let document = self.core.document();
         style_shapes(&document.doc_info, id)?;

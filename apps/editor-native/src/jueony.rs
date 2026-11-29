@@ -188,7 +188,8 @@ impl Jueony {
     }
 
     #[cfg(windows)]
-    pub(crate) fn inline_png_view_stamp(
+    /// Returns the bound payload fingerprint and stored size of a direct inline PNG.
+    pub fn inline_png_view_stamp(
         &self, version: DocumentVersion, owner: BodyObjectAddress,
     ) -> Result<Option<(crate::view_preferences::DocumentContentFingerprint, PageLength, PageLength)>, DocumentError> {
         self.host.inline_png_view_stamp(version, owner)

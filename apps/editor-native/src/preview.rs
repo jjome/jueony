@@ -5628,6 +5628,9 @@ impl Preview {
         if cut && self.picture_focus.is_some() {
             return self.cut_inline_png(clipboard, tab_unchanged);
         }
+        if !cut && self.picture_focus.is_some() {
+            return self.copy_inline_png(clipboard, tab_unchanged);
+        }
         if self.has_picture_focus() || self.has_rectangle_focus() || self.text_box_focus.is_some()
             || self.equation_focus.is_some() || self.merged_cell.is_some() || self.cell_view_active()
         {
@@ -5665,6 +5668,36 @@ impl Preview {
             .map_err(|_| ClipboardError::UnsupportedTarget)?;
         clipboard.write_confirmed_text_cut(&target.text, &bold)?;
         self.finish_text_cut(target)
+    }
+
+    fn copy_inline_png(&self, clipboard: &mut impl TextClipboard, tab_unchanged: &impl Fn() -> bool)
+        -> Result<(), ClipboardError>
+    {
+        let unavailable = ClipboardError::UnsupportedTarget;
+        if self.has_ordered_object_selection() || !tab_unchanged() {
+            return Err(unavailable);
+        }
+        let (version, page, owner) = self.picture_focus.ok_or(unavailable)?;
+        if version != self.version { return Err(unavailable); }
+        let document_page = self.page().filter(|current| current.index == page).ok_or(unavailable)?;
+        let mut matches = document_page.pictures.iter().filter(|picture| picture.owner == Some(owner));
+        let picture = matches.next().filter(|picture| picture.inline && !picture.png.is_empty()).ok_or(unavailable)?;
+        if matches.next().is_some() { return Err(unavailable); }
+        let stamp = self.editor.inline_png_view_stamp(version, owner)
+            .map_err(|_| unavailable)?.ok_or(unavailable)?;
+        let payload = jueony_editor_native::view_preferences::DocumentContentFingerprint::of(&picture.png);
+        let same_frame = self.painted_object_owners.borrow().as_ref().is_some_and(|(drawn, index, painted)| {
+            if *drawn != version || *index != page { return false; }
+            let mut receipts = painted.pictures.iter().filter(|item| item.owner == owner);
+            receipts.next().is_some_and(|item| item.payload == payload) && receipts.next().is_none()
+        });
+        if stamp.0 != payload || !same_frame {
+            return Err(unavailable);
+        }
+        let _source = self.file.as_ref().map(|_| self.editor.hold_verified_source(version))
+            .transpose().map_err(|_| unavailable)?;
+        if !tab_unchanged() { return Err(unavailable); }
+        clipboard.write_png(&picture.png)
     }
 
     fn cut_inline_png(&mut self, clipboard: &mut impl TextClipboard, tab_unchanged: &impl Fn() -> bool)

@@ -3509,6 +3509,20 @@ fn native_inline_png_cut_requires_confirmed_publication_in_both_formats() {
             select(picture);
             let before = state.preview.borrow().picture_selection_bounds();
             assert_eq!(before, Some(picture.bounds));
+            window.draw_initial_frame().unwrap();
+            let copied = std::cell::Cell::new(false);
+            state.preview.borrow_mut().clipboard(ClipboardCommand::Copy, &mut Publication(|wire: &[u8]| {
+                assert_eq!(wire, png.as_slice());
+                copied.set(true);
+            }));
+            assert!(copied.get(), "{ext}: selected PNG was not copied");
+            for menu in [false, true] {
+                SYNTHETIC_PNG_WRITE.set(Some(Ok(())));
+                if menu { command(hwnd, MenuCommand::Copy); } else { shortcut(state, hwnd, VK_C.0, true, false); }
+                assert!(SYNTHETIC_PNG_WRITE.take().is_none(), "{ext}: copy did not publish");
+                assert!(state.preview.borrow().is_current_version(version));
+                assert_eq!(state.preview.borrow().picture_selection_bounds(), before);
+            }
             for error in [ClipboardError::Busy, ClipboardError::TransferFailed] {
                 SYNTHETIC_PNG_WRITE.set(Some(Err(error)));
                 cut();

@@ -742,6 +742,7 @@ impl Window {
             return;
         }
         if self.state.route_text_box_enter(self.hwnd, message)
+            || self.state.route_table_equal_size_shortcut(self.hwnd, message)
             || self.state.route_clipboard_alias_shortcut(self.hwnd, message)
             || self.state.route_tsf_key(message) || self.state.route_object_properties_key(self.hwnd, message)
         {
@@ -4785,6 +4786,31 @@ impl WindowState {
         let Some(command) = command else { return false };
         if message.lParam.0 & PREVIOUS_KEY_STATE == 0 {
             self.run_file_command(hwnd, command);
+        }
+        true
+    }
+
+    fn route_table_equal_size_shortcut(&self, hwnd: HWND, message: &MSG) -> bool {
+        use windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU;
+
+        if message.message != WM_KEYDOWN || message.hwnd != hwnd
+            || pressed(VK_CONTROL.0) || pressed(VK_SHIFT.0) || pressed(VK_MENU.0)
+            || message.lParam.0 & (1 << 29) != 0 || self.file_prompt.get()
+            || !self.canvas_context_ready(hwnd) || !self.document_read_input_ready()
+            || self.paint_error.get().is_some()
+        {
+            return false;
+        }
+        let command = match message.wParam.0 as u16 {
+            key if key == VK_H.0 => MenuCommand::EqualTableRows,
+            key if key == VK_W.0 => MenuCommand::EqualTableColumns,
+            _ => return false,
+        };
+        if !self.preview.try_borrow().is_ok_and(|preview| preview.direct_cell_block_for_size_shortcut()) {
+            return false;
+        }
+        if message.lParam.0 & PREVIOUS_KEY_STATE == 0 {
+            self.menu_command(hwnd, WPARAM(command as usize), LPARAM(0));
         }
         true
     }

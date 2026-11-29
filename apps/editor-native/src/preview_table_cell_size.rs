@@ -918,6 +918,12 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn direct_cell_block_for_size_shortcut(&self) -> bool {
+        self.cell_view_location().is_some_and(|(path, location)| {
+            path.owners().is_empty() && matches!(location, CellViewLocation::Block { .. })
+        })
+    }
+
     pub(crate) fn equal_columns_target(&self) -> Option<(TableCellTarget, u16, (u16, u16))> {
         self.equal_table_sizes_target(false)
     }

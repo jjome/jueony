@@ -21,7 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{BOOL, Error, GUID, HRESULT, IUnknown, Interface, PCWSTR, PWSTR, Ref, Result, implement};
 
 use crate::text_store::{
-    ActiveEnd, Access, LocatedPendingEdit, LocatedPreedit, LockAction, Locks, PendingEdit, Preedit,
+    ActiveEnd, Access, CompositionStart, LocatedPendingEdit, LocatedPreedit, LockAction, Locks, PendingEdit, Preedit,
     Selection, StoreError, TextChange, TextSnapshot, TextStore,
 };
 
@@ -53,6 +53,16 @@ pub struct TsfSession {
     thread: ActivatedThread,
     state: Rc<StoreState>,
     _apartment: Apartment,
+}
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[derive(Debug)]
+pub(crate) struct KeyboardTestObservation {
+    pub thread_focus: Option<bool>,
+    pub document_focus: bool,
+    pub foreground: Option<GUID>,
+    pub open: Option<i32>,
+    pub conversion: Option<u32>,
 }
 
 impl TsfSession {
@@ -118,10 +128,40 @@ impl TsfSession {
         Ok(())
     }
 
-    pub fn route_key(&self, msg: &MSG) -> Result<bool> {
+    pub(crate) fn route_key(&self, msg: &MSG, plain_escape: bool) -> Result<bool> {
         if !self.owns_keyboard_message(msg) {
             return Ok(false);
         }
+        if !matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP) {
+            return Ok(false);
+        }
+        if self.state.key_route.borrow().is_some() {
+            return self.forward_key(msg);
+        }
+        let cancel = if plain_escape && !self.lock_is_active() {
+            self.state.projection.borrow().active_composition_checkpoint()
+                .map(|start| (self.composition_generation(), start))
+        } else {
+            None
+        };
+        *self.state.key_route.borrow_mut() = Some(KeyRoute { before_write: None, cancelling: cancel.is_some() });
+        let routed = self.forward_key(msg);
+        let restored = cancel.map(|(generation, start)| {
+            let handled = routed.as_ref().is_ok_and(|eaten| *eaten);
+            self.complete_escape(generation, start, handled)
+        });
+        *self.state.key_route.borrow_mut() = None;
+        if let Some(restored) = restored {
+            self.resume_modal_update()?;
+            if let Some((change, selection_changed)) = restored? {
+                self.notify_projection_change(change, selection_changed, false)?;
+                return Ok(true);
+            }
+        }
+        routed
+    }
+
+    fn forward_key(&self, msg: &MSG) -> Result<bool> {
         unsafe {
             let eaten = match msg.message {
                 WM_KEYDOWN | WM_SYSKEYDOWN => self.keystrokes.TestKeyDown(msg.wParam, msg.lParam)?.as_bool()
@@ -132,6 +172,30 @@ impl TsfSession {
             };
             Ok(eaten)
         }
+    }
+
+    fn complete_escape(
+        &self, generation: u64, start: CompositionStart, handled: bool,
+    ) -> Result<Option<(Option<TextChange>, bool)>> {
+        if self.state.retired.get() || self.composition_generation() != generation || self.lock_is_active() {
+            return Ok(None);
+        }
+        // A TIP can consume Escape by dismissing its candidate UI while keeping the composition.
+        if !handled && self.is_composing() {
+            self.finish_composition()?;
+        }
+        if self.state.retired.get() || self.is_composing() || self.composition_generation() != generation
+            || self.lock_is_active()
+        {
+            return Ok(None);
+        }
+        let mut projection = self.state.projection.borrow_mut();
+        let previous_selection = projection.selection();
+        let change = projection.restore_composition_checkpoint(start);
+        let selection_changed = self.state.selection_restored.replace(false)
+            || projection.selection() != previous_selection;
+        self.state.redraw.set(true);
+        Ok(Some((change, selection_changed)))
     }
 
     pub fn is_composing(&self) -> bool {
@@ -166,6 +230,31 @@ impl TsfSession {
         (projection.units(0, -1).unwrap_or_default().to_vec(), projection.selection())
     }
 
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    pub(crate) fn observe_keyboard_for_test(&self) -> KeyboardTestObservation {
+        use windows::Win32::System::Variant::{VT_I4, VariantClear};
+
+        // These are thread-manager compartments. Do not read or modify the global manager.
+        let compartments = self.thread.0.cast::<ITfCompartmentMgr>().ok();
+        let read = |id: &GUID| {
+            let compartment = unsafe { compartments.as_ref()?.GetCompartment(id) }.ok()?;
+            let mut value = unsafe { compartment.GetValue() }.ok()?;
+            let result = unsafe {
+                let native = &*value.Anonymous.Anonymous;
+                (native.vt == VT_I4).then(|| native.Anonymous.lVal)
+            };
+            let _ = unsafe { VariantClear(&mut value) };
+            result
+        };
+        KeyboardTestObservation {
+            thread_focus: unsafe { self.thread.0.IsThreadFocus() }.ok().map(|focused| focused.as_bool()),
+            document_focus: unsafe { self.thread.0.GetFocus() }.is_ok_and(|document| document == self.document),
+            foreground: unsafe { self.keystrokes.GetForeground() }.ok().filter(|value| *value != GUID::from_u128(0)),
+            open: read(&GUID_COMPARTMENT_KEYBOARD_OPENCLOSE),
+            conversion: read(&GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION).map(|value| value as u32),
+        }
+    }
+
     /// Call when TSF_UPDATE_MESSAGE arrives. Commit the edit, then synchronize or reject it.
     pub fn take_pending_edit(&self, current: DocumentVersion, paragraph: Paragraph) -> Result<Option<PendingEdit>> {
         self.take_checked_edit(|projection| projection.pending_edit(current, paragraph))
@@ -181,6 +270,9 @@ impl TsfSession {
         &self, resolve: impl FnOnce(&TextStore) -> std::result::Result<Option<T>, StoreError>,
     ) -> Result<Option<T>> {
         self.state.posted.set(false);
+        if self.state.cancelling_key() {
+            return Ok(None);
+        }
         if self.state.holds(Access::Read) {
             self.state.wake()?;
             return Ok(None);
@@ -212,6 +304,10 @@ impl TsfSession {
         };
         let selection_changed = self.state.selection_restored.replace(false) || selection_changed;
         self.state.await_commit.set(false);
+        self.notify_projection_change(change, selection_changed, target_changed)
+    }
+
+    fn notify_projection_change(&self, change: Option<TextChange>, selection_changed: bool, target_changed: bool) -> Result<()> {
         if change.is_some() || target_changed || selection_changed {
             self.state.geometry.borrow_mut().carets.clear();
             self.state.geometry_changed.set(true);
@@ -283,7 +379,7 @@ impl TsfSession {
 
     /// Run outside a TSF callback and after accepting or rejecting any returned edit.
     pub fn flush_callbacks(&self) -> Result<()> {
-        if self.state.holds(Access::Read) || self.state.await_commit.get() {
+        if self.state.cancelling_key() || self.state.holds(Access::Read) || self.state.await_commit.get() {
             return Ok(());
         }
         if self.state.selection_restored.replace(false) {
@@ -371,6 +467,11 @@ impl AdvisedSink {
     }
 }
 
+struct KeyRoute {
+    before_write: Option<CompositionStart>,
+    cancelling: bool,
+}
+
 struct StoreState {
     hwnd: HWND,
     update_owner: WPARAM,
@@ -381,6 +482,7 @@ struct StoreState {
     sink: RefCell<Option<AdvisedSink>>,
     await_commit: Cell<bool>,
     composition_generation: Cell<u64>,
+    key_route: RefCell<Option<KeyRoute>>,
     posted: Cell<bool>,
     geometry_changed: Cell<bool>,
     selection_restored: Cell<bool>,
@@ -402,6 +504,7 @@ impl StoreState {
             sink: RefCell::new(None),
             await_commit: Cell::new(false),
             composition_generation: Cell::new(0),
+            key_route: RefCell::new(None),
             posted: Cell::new(false),
             geometry_changed: Cell::new(false),
             selection_restored: Cell::new(false),
@@ -468,6 +571,20 @@ impl StoreState {
         }
         self.geometry.borrow_mut().carets.clear();
         self.redraw.set(true);
+    }
+
+    fn remember_precomposition_write(&self) {
+        let mut route = self.key_route.borrow_mut();
+        let Some(key) = route.as_mut().filter(|key| key.before_write.is_none()) else { return };
+        let projection = self.projection.borrow();
+        if !projection.is_composing() {
+            // A TIP can insert initial units and move the selection before OnStartComposition.
+            key.before_write = Some(projection.composition_checkpoint());
+        }
+    }
+
+    fn cancelling_key(&self) -> bool {
+        self.key_route.borrow().as_ref().is_some_and(|key| key.cancelling)
     }
 }
 
@@ -628,6 +745,7 @@ impl ITextStoreACP_Impl for ComStore_Impl {
             _ => return Err(Error::from_hresult(E_INVALIDARG)),
         };
         self.state.wake()?;
+        self.state.remember_precomposition_write();
         self.state.projection.borrow_mut().set_selection(Selection {
             start: selection.acpStart,
             end: selection.acpEnd,
@@ -668,6 +786,7 @@ impl ITextStoreACP_Impl for ComStore_Impl {
         self.state.require(Access::ReadWrite)?;
         let replacement = read_text(text, length)?;
         self.state.wake()?;
+        self.state.remember_precomposition_write();
         let change = self.state.projection.borrow_mut().replace(start, end, replacement).map_err(store_error)?;
         self.state.signal_text_change();
         Ok(abi_change(change))
@@ -812,7 +931,8 @@ impl ITfContextOwnerCompositionSink_Impl for ComStore_Impl {
         if self.state.writes_blocked() { return Ok(BOOL(0)); }
         self.state.wake()?;
         self.state.redraw.set(true);
-        let started = self.state.projection.borrow_mut().begin_composition();
+        let before_write = self.state.key_route.borrow_mut().as_mut().and_then(|key| key.before_write.take());
+        let started = self.state.projection.borrow_mut().begin_composition_from(before_write);
         if started {
             self.state.composition_generation.set(self.state.composition_generation.get().wrapping_add(1));
         }

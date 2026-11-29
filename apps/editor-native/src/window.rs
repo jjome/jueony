@@ -140,6 +140,9 @@ mod window_split_table_test;
 #[path = "window_tabs_test.rs"]
 mod window_tabs_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_microsoft_ime_gate.rs"]
+mod window_microsoft_ime_gate;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_n024_connection_test.rs"]
 mod window_n024_connection_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -5128,7 +5131,13 @@ impl WindowState {
         !self.file_prompt.get()
             && self.preview.try_borrow().is_ok_and(|preview| !preview.has_body_span() && !preview.has_ordered_object_selection())
             && self.tsf.try_borrow().ok().is_some_and(|tsf| {
-                tsf.as_ref().is_some_and(|tsf| tsf.route_key(message).unwrap_or(false))
+                tsf.as_ref().is_some_and(|tsf| {
+                    let plain_escape = message.message == WM_KEYDOWN && message.wParam.0 == usize::from(VK_ESCAPE.0)
+                        && !pressed(VK_CONTROL.0) && !pressed(VK_SHIFT.0)
+                        && !pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0);
+                    let cancelling = plain_escape && tsf.is_composing() && tsf.owns_keyboard_message(message);
+                    tsf.route_key(message, cancelling).unwrap_or(cancelling)
+                })
             })
     }
 

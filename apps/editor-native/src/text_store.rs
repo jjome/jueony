@@ -99,7 +99,8 @@ impl<T> ParagraphSnapshot<'_, T> {
     }
 }
 
-struct CompositionStart {
+#[derive(Clone)]
+pub(crate) struct CompositionStart {
     selection: Selection,
     staged_units: Option<Vec<u16>>,
 }
@@ -182,15 +183,42 @@ impl TextStore {
         Ok(change)
     }
 
+    #[cfg(test)]
     pub fn begin_composition(&mut self) -> bool {
+        self.begin_composition_from(None)
+    }
+
+    pub(crate) fn begin_composition_from(&mut self, checkpoint: Option<CompositionStart>) -> bool {
         if self.is_composing() {
             return false;
         }
+        self.restored_reverse_selection = false;
+        self.composition_start = Some(checkpoint.unwrap_or_else(|| self.composition_checkpoint()));
+        true
+    }
+
+    pub(crate) fn composition_checkpoint(&self) -> CompositionStart {
         let staged_units = (!self.units.iter().copied().eq(self.committed.encode_utf16()))
             .then(|| self.units.clone());
-        self.restored_reverse_selection = false;
-        self.composition_start = Some(CompositionStart { selection: self.selection, staged_units });
-        true
+        CompositionStart { selection: self.selection, staged_units }
+    }
+
+    pub(crate) fn active_composition_checkpoint(&self) -> Option<CompositionStart> {
+        self.composition_start.clone()
+    }
+
+    pub(crate) fn restore_composition_checkpoint(&mut self, start: CompositionStart) -> Option<TextChange> {
+        let unchanged = match &start.staged_units {
+            Some(units) => self.units.as_slice() == units.as_slice(),
+            None => self.units.iter().copied().eq(self.committed.encode_utf16()),
+        };
+        let change = (!unchanged).then(|| {
+            let old_end = self.end();
+            self.units = start.staged_units.unwrap_or_else(|| self.committed.encode_utf16().collect());
+            TextChange { start: 0, old_end, new_end: self.end() }
+        });
+        self.restore_composition_selection(start.selection);
+        change
     }
 
     pub fn is_composing(&self) -> bool {
@@ -237,12 +265,16 @@ impl TextStore {
             None => self.units.iter().copied().eq(self.committed.encode_utf16()),
         };
         if unchanged && self.selection != start.selection {
-            self.selection = start.selection;
-            self.restored_reverse_selection = start.selection.active == ActiveEnd::Start
-                && start.selection.start < start.selection.end && !start.selection.interim;
+            self.restore_composition_selection(start.selection);
             return true;
         }
         false
+    }
+
+    fn restore_composition_selection(&mut self, selection: Selection) {
+        self.selection = selection;
+        self.restored_reverse_selection = selection.active == ActiveEnd::Start
+            && selection.start < selection.end && !selection.interim;
     }
 
     pub fn pending_edit(&self, current: DocumentVersion, paragraph: Paragraph) -> Result<Option<PendingEdit>, StoreError> {
@@ -503,6 +535,17 @@ mod tests {
         assert_eq!(pending.restored_anchor, Some(7));
         text.set_selection(Selection::caret(1)).unwrap();
         assert_eq!(text.pending_edit(version, FIRST).unwrap().unwrap().restored_anchor, None);
+
+        text.set_selection(before).unwrap();
+        let checkpoint = text.composition_checkpoint();
+        text.replace(1, 3, &[0x3131]).unwrap(); // A TIP can insert a first jamo before OnStartComposition.
+        assert!(text.begin_composition_from(Some(checkpoint.clone())));
+        text.replace(1, 2, &[0xac00]).unwrap();
+        assert!(!text.end_composition()); // The TIP can leave final units during Escape.
+        assert_eq!(text.restore_composition_checkpoint(checkpoint),
+            Some(TextChange { start: 0, old_end: 4, new_end: 5 }));
+        assert_eq!(text.selection(), before);
+        assert_eq!(text.pending_edit(version, FIRST).unwrap().unwrap(), pending);
     }
 
     #[test]

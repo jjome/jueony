@@ -70,6 +70,22 @@ impl WindowState {
                 let identity = identity.ok_or("이름을 바꿀 작업 문서를 선택하세요.")?;
                 return self.rename_work_tree_document(owner, token, workspace.id(), store.state().revision(), path, identity);
             }
+            protection_popup::Action::OpenNewTab => {
+                let identity = identity.ok_or("새 탭에서 열 작업 문서를 선택하세요.")?;
+                let fresh = session()?.ok_or("업무가 바뀌었습니다.")?;
+                let current = fresh.store();
+                if current.state().active_workspace() != Some(workspace.id())
+                    || current.state().revision() != store.state().revision()
+                {
+                    return Err("업무가 바뀌었습니다.".into());
+                }
+                let file = self.selected_work_document(current, token, &path, identity)?;
+                if self.active_document_tab().is_none() {
+                    return Err("문서 탭을 사용할 수 없습니다.".into());
+                }
+                self.create_document_tab(owner, Some(file.path().to_owned()));
+                return Ok(());
+            }
             protection_popup::Action::Duplicate => {
                 let identity = identity.ok_or("사본을 만들 작업 문서를 선택하세요.")?;
                 return self.duplicate_work_tree_document(owner, token, workspace.id(), store.state().revision(), path, identity);

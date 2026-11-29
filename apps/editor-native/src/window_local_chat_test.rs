@@ -655,7 +655,8 @@ fn check_read_range_edit<const SUITE: u8>() {
                 menu(owner, MenuCommand::Undo);
                 assert_eq!(state.preview.borrow().document_version(), unchanged);
                 assert_eq!(fs::read(&path).unwrap(), bytes);
-                assert!(state.read_paragraph_proof.borrow().is_none());
+                assert_eq!(state.read_paragraph_proof.borrow().is_some(),
+                    matches!(case, "send-cancel" | "local-send-cancel"), "{format:?}/{case}");
                 assert!(!state.model_session.has_request());
                 assert!(!state.model_session.has_review());
                 if matches!(case, "stop-after" | "unverified" | "verified-switch") {

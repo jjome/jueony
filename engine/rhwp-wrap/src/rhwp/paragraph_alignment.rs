@@ -1285,9 +1285,10 @@ impl EngineDocument {
         self.add_style_definition(&name, 0, para_shape_id, char_shape_id, None, None)
     }
 
-    pub(crate) fn export_portable_paragraph_styles(&self, roots: &[u8], pair_only: bool) -> Result<Vec<u8>, EditDocumentError> {
+    pub(crate) fn export_portable_paragraph_styles(&self, roots: &[u8], pair_only: bool, saved_format: Option<crate::DocumentFormat>,
+    ) -> Result<Vec<u8>, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
-        let format = self.opened_format.ok_or(unsupported)?;
+        let format = self.opened_format.or(saved_format).ok_or(unsupported)?;
         if self.core.document().layout_profile().hwp3_native_layout() {
             return Err(unsupported);
         }
@@ -1336,15 +1337,15 @@ impl EngineDocument {
         })).map_err(|_| EditDocumentError::EditFailed)
     }
 
-    pub(crate) fn export_portable_styles(&self, id: u8) -> Result<Vec<u8>, EditDocumentError> {
+    pub(crate) fn export_portable_styles(&self, id: u8, saved_format: Option<crate::DocumentFormat>) -> Result<Vec<u8>, EditDocumentError> {
         let document = self.core.document();
         let info = &document.doc_info;
         let style = info.styles.get(usize::from(id)).ok_or(EditDocumentError::InvalidRange)?;
         if style.style_type == 0 {
-            return self.export_portable_paragraph_styles(&[id], false);
+            return self.export_portable_paragraph_styles(&[id], false, saved_format);
         }
         let unsupported = EditDocumentError::UnsupportedContent;
-        if self.opened_format.is_none() || document.layout_profile().hwp3_native_layout()
+        if self.opened_format.or(saved_format).is_none() || document.layout_profile().hwp3_native_layout()
             || style.style_type != 1 || style.para_shape_id != 0
             || (style.next_style_id != 0 && style.next_style_id != id)
             || style.lang_id != 1042 || !portable_style_label(&style.local_name, false)

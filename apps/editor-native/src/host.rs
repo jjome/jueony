@@ -2912,7 +2912,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         &self, version: DocumentVersion, style: u8, path: &std::path::Path,
     ) -> Result<(), FileError> {
         self.publish_portable_json(version, path, |document| {
-            let bytes = document.export_portable_paragraph_pair(style)
+            let bytes = document.export_portable_paragraph_styles_from_saved_format(&[style], true, self.portable_style_source_format(version))
                 .map_err(|error| FileError::Document(crate::adapters::edit_error(error)))?;
             crate::workspaces::read_portable_paragraph_pair(&bytes)
                 .map_err(|_| FileError::Document(DocumentError::EngineFailure))?;
@@ -2925,7 +2925,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         &self, version: DocumentVersion, style: u8, path: &std::path::Path,
     ) -> Result<(), FileError> {
         self.publish_portable_json(version, path, |document| {
-            let bytes = document.export_portable_paragraph_styles(style)
+            let bytes = document.export_portable_paragraph_styles_from_saved_format(&[style], false, self.portable_style_source_format(version))
                 .map_err(|error| FileError::Document(crate::adapters::edit_error(error)))?;
             crate::workspaces::read_portable_paragraph_styles(&bytes)
                 .map_err(|_| FileError::Document(DocumentError::EngineFailure))?;
@@ -2938,7 +2938,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         &self, version: DocumentVersion, roots: &[u8], path: &std::path::Path,
     ) -> Result<(), FileError> {
         self.publish_portable_json(version, path, |document| {
-            let bytes = document.export_portable_paragraph_style_roots(roots)
+            let bytes = document.export_portable_paragraph_styles_from_saved_format(roots, false, self.portable_style_source_format(version))
                 .map_err(|error| FileError::Document(crate::adapters::edit_error(error)))?;
             crate::workspaces::read_portable_paragraph_styles(&bytes)
                 .map_err(|_| FileError::Document(DocumentError::EngineFailure))?;
@@ -2951,7 +2951,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         &self, version: DocumentVersion, style: u8, path: &std::path::Path,
     ) -> Result<(), FileError> {
         self.publish_portable_json(version, path, |document| {
-            let bytes = document.export_portable_styles(style)
+            let bytes = document.export_portable_styles_from_saved_format(style, self.portable_style_source_format(version))
                 .map_err(|error| FileError::Document(crate::adapters::edit_error(error)))?;
             crate::workspaces::read_portable_styles(&bytes)
                 .map_err(|_| FileError::Document(DocumentError::EngineFailure))?;
@@ -2967,6 +2967,14 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
             document.export_body_outline_binding(rhwp_wrap::BodyParagraph {
                 section: paragraph.section, paragraph: paragraph.index,
             }).map_err(|error| FileError::Document(crate::adapters::edit_error(error)))
+        })
+    }
+
+    #[cfg(windows)]
+    fn portable_style_source_format(&self, version: DocumentVersion) -> Option<rhwp_wrap::DocumentFormat> {
+        self.files.get(&version.document).map(|binding| match binding.format() {
+            DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
+            DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
         })
     }
 

@@ -2032,7 +2032,7 @@ impl Document {
 
     /// Serializes a mutually linked pair of supported plain paragraph styles as portable v1 JSON.
     pub fn export_portable_paragraph_pair(&self, id: u8) -> Result<Vec<u8>, EditDocumentError> {
-        self.inner.export_portable_paragraph_styles(&[id], true)
+        self.inner.export_portable_paragraph_styles(&[id], true, None)
     }
 
     /// Appends two mutually linked styles in one edit using existing exact resource bindings.
@@ -2045,11 +2045,17 @@ impl Document {
 
     /// Serializes the selected style and every paragraph style reachable through its next link.
     pub fn export_portable_paragraph_styles(&self, id: u8) -> Result<Vec<u8>, EditDocumentError> {
-        self.inner.export_portable_paragraph_styles(&[id], false)
+        self.inner.export_portable_paragraph_styles(&[id], false, None)
     }
 
     pub fn export_portable_paragraph_style_roots(&self, roots: &[u8]) -> Result<Vec<u8>, EditDocumentError> {
-        self.inner.export_portable_paragraph_styles(roots, false)
+        self.inner.export_portable_paragraph_styles(roots, false, None)
+    }
+
+    pub fn export_portable_paragraph_styles_from_saved_format(
+        &self, roots: &[u8], pair_only: bool, saved_format: Option<DocumentFormat>,
+    ) -> Result<Vec<u8>, EditDocumentError> {
+        self.inner.export_portable_paragraph_styles(roots, pair_only, saved_format)
     }
 
     /// Appends all styles and their package-local links in one verified edit.
@@ -2064,7 +2070,13 @@ impl Document {
     }
 
     pub fn export_portable_styles(&self, id: u8) -> Result<Vec<u8>, EditDocumentError> {
-        self.inner.export_portable_styles(id)
+        self.inner.export_portable_styles(id, None)
+    }
+
+    pub fn export_portable_styles_from_saved_format(
+        &self, id: u8, saved_format: Option<DocumentFormat>,
+    ) -> Result<Vec<u8>, EditDocumentError> {
+        self.inner.export_portable_styles(id, saved_format)
     }
 
     pub fn import_portable_styles(&mut self, package: &PortableStylePackage) -> Result<Vec<u8>, EditDocumentError> {

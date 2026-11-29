@@ -127,6 +127,13 @@ impl ReferencePane {
         if self.snapshot.as_ref() == Some(&next) {
             return Ok(());
         }
+        let restore = self.snapshot.as_ref()
+            .filter(|previous| previous.workspace == next.workspace)
+            .and_then(|previous| {
+                let selected = unsafe { SendMessageW(self.list, LB_GETCURSEL, None, None) }.0;
+                let row = previous.rows.get(usize::try_from(selected).ok()?)?;
+                next.rows.iter().position(|candidate| candidate == row)
+            });
         self.snapshot = None;
         unsafe { SendMessageW(self.list, LB_RESETCONTENT, None, None) };
         let rows: Vec<_> = if next.rows.is_empty() { vec!["연결된 참고 자료가 없습니다.".into()] }
@@ -139,6 +146,9 @@ impl ReferencePane {
             }
         }
         self.snapshot = Some(next);
+        if let Some(index) = restore {
+            unsafe { SendMessageW(self.list, LB_SETCURSEL, Some(WPARAM(index)), None) };
+        }
         Ok(())
     }
 
@@ -357,6 +367,18 @@ mod tests {
 
             let enter = || unsafe { SendMessageW(list, WM_KEYDOWN, Some(WPARAM(VK_RETURN.0 as usize)), None) };
             let select = |row| unsafe { SendMessageW(list, LB_SETCURSEL, Some(WPARAM(row)), None) };
+            select(2);
+            let added = scratch.path().join("new-reference-folder");
+            fs::create_dir(&added).unwrap();
+            let added_id = store.attach_folder(a, &added).unwrap();
+            state.refresh_workspace_pane_label();
+            let selected_after_refresh = || state.chat_pane.reference_pane.borrow()
+                .as_ref().unwrap().selected_target();
+            assert_eq!(selected_after_refresh(), Some((a, store.state().revision(), ReferenceId::File(file_a))));
+            store.detach_folder(a, added_id).unwrap();
+            state.refresh_workspace_pane_label();
+            assert_eq!(selected_after_refresh(), Some((a, store.state().revision(), ReferenceId::File(file_a))));
+            unsafe { SendMessageW(list, LB_SETCURSEL, Some(WPARAM(usize::MAX)), None) };
             let _ = unsafe { SetFocus(Some(hwnd)) };
             use windows::Win32::UI::Input::KeyboardAndMouse::{VK_F6, VK_F7, VK_TAB};
             let service = state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();

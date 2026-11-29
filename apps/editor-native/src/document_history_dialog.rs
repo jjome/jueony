@@ -33,6 +33,7 @@ pub(crate) const RESTORE_VERSION: u16 = 104;
 pub(crate) const OPEN_VERSION_COPY: u16 = 105;
 pub(crate) const TOGGLE_NAMED_VERSIONS: u16 = 106;
 const REMOVE_NAME: u16 = 107;
+const TOGGLE_VERSION_ORDER: u16 = 108;
 const CONTROLS: [ControlSpec; 4] = [
     (ROWS, LIST, [12, 12, 368, 113], LIST_STYLE, ""),
     (STATUS, STATIC, [12, 130, 368, 16], 0, ""),
@@ -45,7 +46,7 @@ const REMOVE_NAME_CONTROLS: [ControlSpec; 4] = [
     (CHOOSE, BUTTON, [230, 151, 72, 16], BUTTON_STYLE, "이름 지우기"),
     (CANCEL, BUTTON, [308, 151, 72, 16], BUTTON_STYLE | BS_DEFPUSHBUTTON as u32, "취소"),
 ];
-const COMPARE_CONTROLS: [ControlSpec; 10] = [
+const COMPARE_CONTROLS: [ControlSpec; 11] = [
     CONTROLS[0],
     CONTROLS[1],
     (LABEL_VERSION, BUTTON, [12, 151, 64, 16], BUTTON_STYLE, "이름 붙이기"),
@@ -55,6 +56,7 @@ const COMPARE_CONTROLS: [ControlSpec; 10] = [
     (OPEN_VERSION_COPY, BUTTON, [12, 173, 100, 16], BUTTON_STYLE, "새 탭에서 열기"),
     (TOGGLE_NAMED_VERSIONS, BUTTON, [118, 173, 110, 16], BUTTON_STYLE, "이름 있는 저장본만"),
     (REMOVE_NAME, BUTTON, [234, 173, 80, 16], BUTTON_STYLE, "이름 지우기"),
+    (TOGGLE_VERSION_ORDER, BUTTON, [12, 195, 106, 16], BUTTON_STYLE, "오래된 저장본부터"),
     (CANCEL, BUTTON, [319, 151, 61, 16], BUTTON_STYLE, "취소"),
 ];
 
@@ -126,7 +128,7 @@ pub(crate) fn choose_version<Id, T, E>(
     rows: &[VersionRow<Id>],
     read_current: impl FnOnce(&Id) -> Result<Option<T>, E>,
 ) -> Result<Option<T>, ChooseError<E>> {
-    let Some(choice) = choose_rows(owner, rows, "현재 문서의 버전 이력", Picker::Version, false, None)? else { return Ok(None) };
+    let Some(choice) = choose_rows(owner, rows, "현재 문서의 버전 이력", Picker::Version, false, false, None)? else { return Ok(None) };
     read_selection(rows, choice.index, read_current).map(Some)
 }
 
@@ -154,13 +156,22 @@ pub(crate) fn choose_workspace_comparison(
     };
     let mut notice = None;
     let mut named_only = false;
+    let mut oldest_first = false;
     let (mut rows, choice, index) = loop {
         let history = WorkspaceHistory::open_existing(store, workspace).map_err(history_error)?;
-        let rows = history.as_ref().map(|history| display_rows(history, document, format, named_only))
+        let mut rows = history.as_ref().map(|history| display_rows(history, document, format, named_only))
             .transpose().map_err(history_error)?.unwrap_or_default();
-        let Some(choice) = choose_rows(owner, &rows, "현재 문서의 버전 이력", Picker::Comparison, named_only, notice)? else { return Ok(None) };
+        if oldest_first {
+            rows.sort_by_key(|row| (row.saved_at_ms.is_none(), row.saved_at_ms));
+        }
+        let Some(choice) = choose_rows(owner, &rows, "현재 문서의 버전 이력", Picker::Comparison, named_only, oldest_first, notice)? else { return Ok(None) };
         if !current(store) {
             return Err(ChooseError::Stale);
+        }
+        if choice.command == TOGGLE_VERSION_ORDER {
+            oldest_first = !oldest_first;
+            notice = None;
+            continue;
         }
         if choice.command == TOGGLE_NAMED_VERSIONS {
             named_only = !named_only;
@@ -183,7 +194,7 @@ pub(crate) fn choose_workspace_comparison(
                 notice = Some("선택한 저장본에 지울 이름이 없습니다.");
                 continue;
             }
-            choose_rows(owner, &names, "저장본에서 지울 이름 선택", Picker::RemoveName, false,
+            choose_rows(owner, &names, "저장본에서 지울 이름 선택", Picker::RemoveName, false, false,
                 Some("지울 이름을 선택하세요. 저장본은 유지됩니다."))?
                 .and_then(|selection| selection.index)
                 .and_then(|index| names.into_iter().nth(index).map(|row| row.name))
@@ -257,7 +268,7 @@ pub(crate) fn choose_workspace_comparison(
             .map_err(history_error)?.ok_or(ChooseError::Stale)?;
         return Ok(Some(HistoryComparison::Current { name: before.name, bytes }));
     }
-    let Some(choice) = choose_rows(owner, &rows, "비교 저장본 선택", Picker::Version, false, None)? else { return Ok(None) };
+    let Some(choice) = choose_rows(owner, &rows, "비교 저장본 선택", Picker::Version, false, false, None)? else { return Ok(None) };
     if !current(store) {
         return Err(ChooseError::Stale);
     }
@@ -292,7 +303,7 @@ struct Selection { index: Option<usize>, command: u16 }
 enum Picker { Version, Comparison, RemoveName }
 
 fn choose_rows<Id, E>(
-    owner: HWND, rows: &[VersionRow<Id>], title: &str, picker: Picker, named_only: bool, notice: Option<&str>,
+    owner: HWND, rows: &[VersionRow<Id>], title: &str, picker: Picker, named_only: bool, oldest_first: bool, notice: Option<&str>,
 ) -> Result<Option<Selection>, ChooseError<E>> {
     windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
     if unsafe { GetWindowThreadProcessId(owner, None) } != unsafe { GetCurrentThreadId() } {
@@ -303,18 +314,18 @@ fn choose_rows<Id, E>(
         _ => row_label(&row.name, row.saved_at_ms),
     }).collect();
     let comparison = matches!(picker, Picker::Comparison);
-    let state = Dialog { labels: &labels, selected: Cell::new(None), comparison, named_only, notice };
+    let state = Dialog { labels: &labels, selected: Cell::new(None), comparison, named_only, oldest_first, notice };
     let controls: &[ControlSpec] = match picker {
         Picker::Version => &CONTROLS,
         Picker::Comparison => &COMPARE_CONTROLS,
         Picker::RemoveName => &REMOVE_NAME_CONTROLS,
     };
-    let template = native_template(title, if comparison { 201 } else { 179 }, controls);
+    let template = native_template(title, if comparison { 223 } else { 179 }, controls);
     let result = unsafe { run_native_dialog(owner, &template, Some(dialog_proc), &state) }
         .map_err(ChooseError::Windows)?;
     match result {
         result if result == CANCEL as isize => Ok(None),
-        result if matches!(result as u16, CHOOSE | PAIR | LABEL_VERSION | RESTORE_VERSION | OPEN_VERSION_COPY | TOGGLE_NAMED_VERSIONS | REMOVE_NAME) => state.selected.get().map(Some).ok_or(ChooseError::Stale),
+        result if matches!(result as u16, CHOOSE | PAIR | LABEL_VERSION | RESTORE_VERSION | OPEN_VERSION_COPY | TOGGLE_NAMED_VERSIONS | REMOVE_NAME | TOGGLE_VERSION_ORDER) => state.selected.get().map(Some).ok_or(ChooseError::Stale),
         -1 => Err(ChooseError::Windows(Error::from_thread())),
         _ => Err(ChooseError::Windows(Error::new(E_FAIL, "이력 행을 표시하지 못했습니다."))),
     }
@@ -333,6 +344,7 @@ struct Dialog<'a> {
     selected: Cell<Option<Selection>>,
     comparison: bool,
     named_only: bool,
+    oldest_first: bool,
     notice: Option<&'a str>,
 }
 
@@ -349,7 +361,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         let _ = unsafe { EndDialog(window, CANCEL as isize) };
         return 1;
     }
-    if message != WM_COMMAND || !matches!(word.0 as u16, CHOOSE | PAIR | LABEL_VERSION | RESTORE_VERSION | OPEN_VERSION_COPY | TOGGLE_NAMED_VERSIONS | REMOVE_NAME) || word.0 >> 16 != 0 {
+    if message != WM_COMMAND || !matches!(word.0 as u16, CHOOSE | PAIR | LABEL_VERSION | RESTORE_VERSION | OPEN_VERSION_COPY | TOGGLE_NAMED_VERSIONS | REMOVE_NAME | TOGGLE_VERSION_ORDER) || word.0 >> 16 != 0 {
         return 0;
     }
     let state = unsafe { GetWindowLongPtrW(window, DIALOG_STATE) };
@@ -358,7 +370,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     if (command != CHOOSE && !state.comparison) || (command == PAIR && state.labels.len() < 2) {
         return 1;
     }
-    if command == TOGGLE_NAMED_VERSIONS {
+    if matches!(command, TOGGLE_NAMED_VERSIONS | TOGGLE_VERSION_ORDER) {
         state.selected.set(Some(Selection { index: None, command }));
         let _ = unsafe { EndDialog(window, word.0 as isize) };
         return 1;
@@ -384,6 +396,9 @@ fn populate(window: HWND, state: &Dialog<'_>) -> windows::core::Result<()> {
             return Err(Error::new(E_FAIL, "이력 목록에 행을 추가하지 못했습니다."));
         }
     }
+    if state.oldest_first {
+        super::set_text(window, TOGGLE_VERSION_ORDER, "최신 저장본부터")?;
+    }
     if state.named_only {
         super::set_text(window, TOGGLE_NAMED_VERSIONS, "전체 저장본 보기")?;
     }
@@ -393,7 +408,7 @@ fn populate(window: HWND, state: &Dialog<'_>) -> windows::core::Result<()> {
         let text = if state.labels.is_empty() {
             "이름을 붙인 저장본이 없습니다.".to_owned()
         } else {
-            format!("이름을 붙인 저장본 {}개 · 최신순", state.labels.len())
+            format!("이름을 붙인 저장본 {}개 · {}", state.labels.len(), if state.oldest_first { "오래된순" } else { "최신순" })
         };
         super::set_text(window, STATUS, &text)?;
     } else if state.labels.is_empty() {

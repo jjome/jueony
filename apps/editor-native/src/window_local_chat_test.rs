@@ -626,16 +626,32 @@ fn check_read_range_edit<const SUITE: u8>() {
                         assert_eq!(view_read_range_result(owner), None, "another workspace cannot display the receipt");
                         store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
                         assert_eq!(view_read_range_result(owner), None, "an old workspace activation has expired");
+                          menu(owner, MenuCommand::ModelUndoReadRangeEdit);
                         assert_eq!(input(), applied);
                         assert_eq!(fs::read(&path).unwrap(), bytes);
                     }
                     let copy = directory.join(format!("verified-{case}.{extension}"));
-                    state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
+                      if case == "success" {
+                          let preview = state.preview.borrow();
+                          let encoded = preview.reference_editor().encode_document(applied.0, format).unwrap();
+                          fs::write(&copy, encoded).unwrap();
+                      } else {
+                          state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
+                      }
                     let mut reopened = jueony_editor_native::open();
                     let saved = reopened.open_file(copy).unwrap();
                     assert_eq!(reopened.paragraph(saved, paragraph).unwrap(), AFTER);
                     assert_eq!(reopened.body_character_format_at(saved, chosen).unwrap(), expected_format);
-                    menu(owner, MenuCommand::Undo);
+                      if case == "success" {
+                          menu(owner, MenuCommand::ModelUndoReadRangeEdit);
+                          let undone = input();
+                          menu(owner, MenuCommand::ModelUndoReadRangeEdit);
+                          assert_eq!(input(), undone);
+                          let restored = directory.join(format!("verified-undone.{extension}"));
+                          state.preview.borrow_mut().save_new_file(restored).unwrap();
+                      } else {
+                          menu(owner, MenuCommand::Undo);
+                      }
                     assert_eq!(text(), BEFORE);
                     state.preview.borrow_mut().save_file().unwrap();
                 } else if matches!(case, "stop-after" | "unverified" | "verified-switch") {

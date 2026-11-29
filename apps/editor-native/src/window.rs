@@ -1521,6 +1521,7 @@ impl WindowState {
             MenuCommand::ModelEditReadParagraph => self.run_model_command(hwnd, ModelCommand::EditReadParagraph, None),
             MenuCommand::ModelEditLocalReadParagraph => self.run_model_command(hwnd, ModelCommand::EditLocalReadParagraph, None),
             MenuCommand::ModelShowReadRangeResult => self.show_verified_read_range_result(hwnd),
+            MenuCommand::ModelUndoReadRangeEdit => self.undo_verified_read_range_edit(hwnd),
             MenuCommand::ModelReopenLocalSummary => self.reopen_approved_local_summary(hwnd),
             MenuCommand::ModelClearLocalSummary => {
                 if !self.file_prompt.get() && !self.model_session.has_request() && !self.model_session.has_review() {
@@ -2183,23 +2184,52 @@ impl WindowState {
         }
     }
 
+    fn verified_read_range_text<'a>(
+        &self, receipt: &crate::model_session::ReadRangeReceipt, preview: &'a Preview,
+    ) -> Option<&'a str> {
+        if self.active_document_tab().map(|tab| tab.get()) != Some(receipt.tab)
+            || !preview.is_current_version(receipt.applied)
+            || preview.view_source().ok().as_ref() != Some(&receipt.origin.source)
+        {
+            return None;
+        }
+        let text = preview.applied_read_range_text(&receipt.range, receipt.after.bytes)?;
+        (crate::model_session::ReadRangeStamp::from_text(text) == receipt.after).then_some(text)
+    }
+
+    fn undo_verified_read_range_edit(&self, hwnd: HWND) {
+        if self.model_session.has_request() || self.model_session.has_review() || self.tsf_is_composing() {
+            return;
+        }
+        self.run_edit_key(hwnd, |preview| {
+            let stale = "현재 문서에서 되돌릴 수 있는 최근 승인 본문 교체가 없습니다.";
+            let mut slot = self.model_session.read_range_receipt.borrow_mut();
+            let Some(receipt) = slot.as_ref() else { return preview.show_notice(stale); };
+            let Ok(Some(chat)) = WorkspaceSession::model_context(workspace_session_fixture()) else {
+                return preview.show_notice(stale);
+            };
+            if chat.activation_scope() != receipt.origin.workspace
+                || self.verified_read_range_text(receipt, preview).is_none()
+            {
+                return preview.show_notice(stale);
+            }
+            let Ok(_workspace) = chat.hold_current() else { return preview.show_notice(stale); };
+            let applied = receipt.applied;
+            preview.restore_history(false);
+            if !preview.is_current_version(applied) { slot.take(); }
+        });
+    }
+
     fn show_verified_read_range_result(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() { return; }
 
         let open_result = || {
             let receipt = self.model_session.read_range_receipt.try_borrow().ok()?;
             let receipt = receipt.as_ref()?;
-            if self.active_document_tab().map(|tab| tab.get()) != Some(receipt.tab) { return None; }
             let chat = WorkspaceSession::model_context(workspace_session_fixture()).ok().flatten()?;
             if chat.activation_scope() != receipt.origin.workspace { return None; }
             let preview = self.preview.try_borrow().ok()?;
-            if !preview.is_current_version(receipt.applied)
-                || preview.view_source().ok().as_ref() != Some(&receipt.origin.source)
-            {
-                return None;
-            }
-            let text = preview.applied_read_range_text(&receipt.range, receipt.after.bytes)?;
-            if crate::model_session::ReadRangeStamp::from_text(text) != receipt.after { return None; }
+            let text = self.verified_read_range_text(receipt, &preview)?;
             let end = receipt.range.bytes.start.checked_add(receipt.after.bytes)?;
             let label = format!("구역 {} · 문단 {} · UTF-8 {}..{}\r\n문자 {} → {} · 바이트 {} → {}",
                 receipt.range.paragraph.section + 1, receipt.range.paragraph.index + 1,

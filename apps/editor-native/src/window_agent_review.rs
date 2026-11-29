@@ -390,6 +390,31 @@ impl WindowState {
     }
 
     pub(super) fn confirm_prepared_empty_row_delete(&self, hwnd: HWND, prepared: crate::preview::table_cell_size::PreparedEmptyRowDelete) {
+        self.confirm_empty_row_delete(hwnd, prepared, false);
+    }
+
+    pub(super) fn run_local_vertical_merge_row_delete(&self, hwnd: HWND) {
+        use crate::agent_review::agent_empty_row_delete::RowDeletion;
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
+            return;
+        }
+        self.cancel_text_drag(hwnd);
+        if !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "보호된 문서에서는 행을 삭제할 수 없습니다.");
+        }
+        let tab = self.active_document_tab();
+        let workspace = match self.repeated_row_workspace() {
+            Ok(workspace) => workspace,
+            Err(_) => return self.set_notice(hwnd, "현재 업무를 확인할 수 없습니다."),
+        };
+        let prepared = self.preview.borrow().prepare_agent_empty_row_delete(tab, Some(workspace), RowDeletion::VerticalMerge);
+        match prepared {
+            Ok(prepared) => self.confirm_empty_row_delete(hwnd, prepared, true),
+            Err(_) => self.set_notice(hwnd, "지원되는 세로 병합 표의 오른쪽 가운데 빈 셀을 선택하세요."),
+        }
+    }
+
+    fn confirm_empty_row_delete(&self, hwnd: HWND, prepared: crate::preview::table_cell_size::PreparedEmptyRowDelete, local: bool) {
         use crate::agent_review::agent_empty_row_delete::RowDeletion;
         if self.file_prompt.get() || self.tsf_is_composing() || !self.empty_row_delete_target_is_current(&prepared) {
             return self.set_notice(hwnd, "검토하던 셀 또는 문서가 바뀌었습니다.");
@@ -398,7 +423,7 @@ impl WindowState {
         self.file_prompt.set(true);
         let kind = prepared.review.kind();
         let repeated = kind == RowDeletion::RepeatedBody;
-        let accepted = crate::model_dialog::confirm_agent_empty_row_delete(hwnd, &prepared.comparison.before, &prepared.comparison.after, kind);
+        let accepted = crate::model_dialog::confirm_agent_empty_row_delete(hwnd, &prepared.comparison.before, &prepared.comparison.after, kind, local);
         self.file_prompt.set(false);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;

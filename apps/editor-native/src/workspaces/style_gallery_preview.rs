@@ -66,6 +66,8 @@ pub struct GalleryEntryPreview {
     pub id: String,
     pub label: String,
     pub styles: Vec<StylePreview>,
+    #[serde(skip)]
+    importable: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -137,12 +139,7 @@ impl StyleGalleryPreview {
 impl GalleryEntryPreview {
     #[doc(hidden)]
     pub fn supports_style_import(&self) -> bool {
-        match self.styles.as_slice() {
-            [style] => style.style_type <= 1 && style.next_package_index == 0,
-            [first, second] => first.style_type == 0 && second.style_type == 0
-                && first.next_package_index == 1 && second.next_package_index == 0,
-            _ => false,
-        }
+        self.importable
     }
 }
 
@@ -520,7 +517,12 @@ fn parse(
         if !labels.insert(label.to_lowercase()) {
             return Err(InvalidDefinition);
         }
-        entries.push(GalleryEntryPreview { id: entry.id, label, styles: styles(&entry.package, false)? });
+        let checked = styles(&entry.package, false)?;
+        let definitions = &entry.package.styles;
+        let importable = (definitions.iter().all(|style| style.style_type == 0)
+            || portable_character_entry(definitions))
+            && definitions.iter().all(|style| validate_shapes(&style.char, &style.para, true).is_ok());
+        entries.push(GalleryEntryPreview { id: entry.id, label, styles: checked, importable });
     }
     let mut slots = HashSet::new();
     for shortcut in &mut profile.shortcuts {

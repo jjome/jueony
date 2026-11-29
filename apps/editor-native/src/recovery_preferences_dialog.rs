@@ -13,6 +13,7 @@ pub(super) const MINUTES: i32 = 612;
 pub(super) const IDLE: i32 = 613;
 pub(super) const SECONDS: i32 = 614;
 pub(super) const STATUS: i32 = 615;
+pub(super) const RESET: i32 = 616;
 const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
 const FAILED: isize = 3;
 
@@ -44,6 +45,14 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, message: u32, word: WPARAM, da
     }
     if message == WM_CLOSE || (message == WM_COMMAND && word.0 == IDCANCEL.0 as usize) {
         let _ = unsafe { EndDialog(hwnd, IDCANCEL.0 as isize) };
+        return 1;
+    }
+    if message == WM_COMMAND && word.0 == RESET as usize {
+        if initialize(hwnd, AutoRecoverySchedule::DEFAULT).is_err()
+            || unsafe { SetDlgItemTextW(hwnd, STATUS, w!("확인하면 기본값인 유휴 3초 자동 저장을 적용합니다.")) }.is_err()
+        {
+            let _ = unsafe { EndDialog(hwnd, FAILED) };
+        }
         return 1;
     }
     if message != WM_COMMAND || word.0 != IDOK.0 as usize {
@@ -115,6 +124,7 @@ fn template() -> Vec<u32> {
         (SECONDS as u16, EDIT, [169, 55, 49, 15], NUMBER, ""),
         (u16::MAX, STATIC, [225, 57, 20, 12], 0, "초"),
         (STATUS as u16, STATIC, [10, 79, 235, 26], 0, "이 창과 이후 실행에 적용됩니다."),
+        (RESET as u16, BUTTON, [10, 110, 87, 16], WS_TABSTOP.0, "기본값 복원"),
         (IDOK.0 as u16, BUTTON, [127, 110, 53, 16], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "확인"),
         (IDCANCEL.0 as u16, BUTTON, [188, 110, 53, 16], WS_TABSTOP.0, "취소"),
     ];

@@ -6,7 +6,7 @@ use jueony_editor_native::view_preferences::{
     CellDocumentFingerprint, ViewPreferencesError,
     cell_endnote_selection::{CellEndnoteSelection, CellEndnoteSelectionSnapshot}, footnote_view::BodyNoteViewSnapshot,
     input_field_view::{CellInputFieldView, CellInputFieldViewSnapshot, InputFieldViewSnapshot},
-    text_box_view::{GroupTextBoxView, TextBoxView, TextBoxViewSnapshot},
+    text_box_view::{DirectGroupFocus, GroupTextBoxView, TextBoxView, TextBoxViewSnapshot},
 };
 use std::io::{self, Write};
 use std::sync::Arc;
@@ -82,6 +82,7 @@ pub(super) struct DocumentViewBinding {
     source: PathBuf,
     canonical: PathBuf,
     workspace: WorkspaceId,
+    restore_direct_group_focus: Cell<bool>,
 }
 
 pub(super) enum FileSaveOutcome {
@@ -139,6 +140,74 @@ pub(super) struct PasswordCopyCapture {
 }
 
 impl WindowState {
+    pub(super) fn remember_direct_group_focus(&self, selection: Option<&GroupTextHighlight>) {
+        let preview = self.preview.borrow();
+        let selection = selection.filter(|selected| {
+            selected.frame.page == 0 && matches!(&selected.hit, GroupTextHit::Direct(_))
+        });
+        let binding = self.document_view.borrow();
+        let Some(current) = binding.as_ref() else { return };
+        current.restore_direct_group_focus.set(false);
+        if preview.has_unsaved_changes() { return; }
+        let Ok(snapshot) = current.store.load_direct_group_focus() else { return; };
+        if selection.is_none() && !snapshot.value().is_some_and(DirectGroupFocus::has_target) {
+            return;
+        }
+        let expected_workspace = current.workspace;
+        drop(binding);
+        let Some((tab, workspace, source)) = self.mixed_restore_frame_scope(&preview) else { return; };
+        if workspace != expected_workspace { return; }
+        let binding = self.document_view.borrow();
+        let Some(binding) = binding.as_ref() else { return; };
+        let Ok(fingerprint) = binding.store.cell_fingerprint_for_content(source.content) else { return; };
+        let record = if let Some(selected) = selection {
+            let GroupTextHit::Direct(hit) = &selected.hit else { return; };
+            if Some(selected.frame.tab) != tab || selected.frame.page != 0
+                || selected.frame.version != preview.document_version()
+            {
+                return;
+            }
+            let Some(record) = DirectGroupFocus::capture(fingerprint, source.generation, selected.point, hit)
+                else { return; };
+            record
+        } else {
+            DirectGroupFocus::cleared(fingerprint, source.generation)
+        };
+        let _ = binding.store.save_direct_group_focus(&snapshot, record);
+    }
+
+    pub(super) fn restore_direct_group_focus_after_paint(
+        &self, preview: &Preview, frame: GroupPaintFrame,
+    ) -> Option<GroupTextHighlight> {
+        let binding = self.document_view.borrow();
+        let current = binding.as_ref()?;
+        if !current.restore_direct_group_focus.replace(false) || frame.page != 0
+            || preview.has_unsaved_changes() || preview.has_ordered_object_selection()
+            || preview.picture_selection_bounds().is_some() || preview.selected_equation().is_some()
+            || preview.visible_selected_text_box().is_some() || preview.has_body_span()
+            || self.model_session.has_request() || self.model_session.has_review()
+        {
+            return None;
+        }
+        let saved = current.store.load_direct_group_focus().ok()?.value()?;
+        drop(binding);
+        let (tab, workspace, source) = self.mixed_restore_frame_scope(preview)?;
+        let binding = self.document_view.borrow();
+        let binding = binding.as_ref()?;
+        if Some(frame.tab) != tab || frame.version != preview.document_version() || workspace != binding.workspace {
+            return None;
+        }
+        let fingerprint = binding.store.cell_fingerprint_for_content(source.content).ok()?;
+        let point = saved.point(fingerprint, source.generation)?;
+        let GroupTextHit::Direct(hit) = preview.group_text_hit(point.0, point.1)? else { return None; };
+        if DirectGroupFocus::capture(fingerprint, source.generation, point, &hit)? != saved
+            || !frame.keeps_direct_group_visible(frame, preview, hit.bounds)
+        {
+            return None;
+        }
+        Some(GroupTextHighlight { frame, point, hit: GroupTextHit::Direct(hit) })
+    }
+
     pub(super) fn document_file_session(&self) -> DocumentFileSession<'_> {
         DocumentFileSession {
             preview: &self.preview,
@@ -1319,7 +1388,9 @@ impl DocumentFileSession<'_> {
                 view.restore_scroll(scroll, width, height, preview.sheet());
             }
         }
-        Some((DocumentViewBinding { store, snapshot, source, canonical, workspace }, view))
+        Some((DocumentViewBinding {
+            store, snapshot, source, canonical, workspace, restore_direct_group_focus: Cell::new(restore),
+        }, view))
     }
 
     fn replace_view(&self, restore: bool, viewport: Option<(f32, f32)>) {
@@ -1602,6 +1673,7 @@ mod n016_endnote_view_tests {
             let snapshot = store.load().unwrap();
             DocumentViewBinding {
                 store, snapshot, source: source.to_owned(), canonical: source.canonicalize().unwrap(), workspace,
+                restore_direct_group_focus: Cell::new(false),
             }
         };
 

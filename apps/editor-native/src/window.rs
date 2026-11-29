@@ -5021,6 +5021,9 @@ impl WindowState {
             _ => false,
         };
         if allowed || (message == WM_KEYDOWN && key == VK_ESCAPE.0) {
+            if message == WM_KEYDOWN && key == VK_ESCAPE.0 {
+                self.remember_direct_group_focus(None);
+            }
             self.clear_group_text_highlight();
             invalidate(hwnd);
         }
@@ -5260,10 +5263,22 @@ impl WindowState {
                             invalidate(hwnd);
                         }
                         if restored_mixed || !preview.retain_painted_mixed_objects() { invalidate(hwnd); }
+                        let restored_group = !pending_mixed && !pending_direct && !cell_view
+                            && self.group_text_highlight.borrow().is_none()
+                            && group_frame.and_then(|frame| {
+                                if self.current_group_frame(hwnd, &preview) != Some(frame) { return None; }
+                                self.restore_direct_group_focus_after_paint(&preview, frame)
+                            }).is_some_and(|selection| {
+                                *self.group_text_highlight.borrow_mut() = Some(selection);
+                                self.story_writes_suspended.set(true);
+                                invalidate(hwnd);
+                                true
+                            });
                         self.first_frame.set(true);
                         self.paint_error.set(None);
                         if self.rectangle_caret.get().is_some() || cell_view || picture.is_some()
-                            || picture_pair.is_some() || direct_highlight || restored_mixed || group_bounds.is_some() {
+                            || picture_pair.is_some() || direct_highlight || restored_mixed || restored_group
+                            || group_bounds.is_some() {
                             self.clear_tsf_viewport();
                         } else {
                             self.publish_tsf_viewport(hwnd, size, dpi, carets);
@@ -5321,6 +5336,7 @@ impl WindowState {
     }
 
     fn begin_text_drag(&self, hwnd: HWND, input: WPARAM, lparam: LPARAM) -> bool {
+        let dismissed_group = self.group_text_highlight.borrow().is_some();
         self.clear_group_text_highlight();
         let request = self.cell_endnote_read.borrow_mut().take();
         if let Some(request) = request
@@ -5375,10 +5391,19 @@ impl WindowState {
                 preview.clear_picture_pair_focus();
                 preview.clear_cell_input_field_focus();
             }
+            if dismissed_group && !self.file_prompt.get() && !self.tsf_is_composing() {
+                self.remember_direct_group_focus(None);
+            }
             invalidate(hwnd);
             return false;
         };
-        let PointerSelection::Drag(drag) = selection else { return true; };
+        let PointerSelection::Drag(drag) = selection else {
+            let selected = self.group_text_highlight.borrow().clone();
+            self.remember_direct_group_focus(selected.as_ref());
+            invalidate(hwnd);
+            return true;
+        };
+        self.remember_direct_group_focus(None);
         unsafe {
             if GetFocus() != hwnd {
                 let _ = SetFocus(Some(hwnd));

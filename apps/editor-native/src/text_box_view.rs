@@ -3,6 +3,63 @@ use crate::BodyObjectAddress;
 
 const MAX_BYTES: u64 = 2048;
 const GROUP_TEXT_BOX_SELECTION: &str = "group-text-box.json";
+const DIRECT_GROUP_FOCUS: &str = "direct-group-focus.json";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DirectGroupFocus {
+    fingerprint: CellDocumentFingerprint,
+    generation: ViewSourceGeneration,
+    target: Option<DirectGroupFocusTarget>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DirectGroupFocusTarget {
+    address: [usize; 3],
+    child: usize,
+    point: [u64; 2],
+    bounds: [u64; 4],
+    range: [usize; 2],
+}
+
+impl DirectGroupFocus {
+    pub fn capture(
+        fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration,
+        point: (f64, f64), hit: &crate::DirectGroupTextHit,
+    ) -> Option<Self> {
+        let (x, y) = point;
+        let r = hit.bounds;
+        if ![x, y, r.x, r.y, r.width, r.height, r.x + r.width, r.y + r.height]
+            .into_iter().all(f64::is_finite)
+            || !(x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height)
+            || hit.utf16.is_empty()
+        {
+            return None;
+        }
+        Some(Self {
+            fingerprint, generation,
+            target: Some(DirectGroupFocusTarget {
+                address: [hit.group.anchor.section, hit.group.anchor.index, hit.group.control],
+                child: hit.child, point: [x, y].map(f64::to_bits),
+                bounds: [r.x, r.y, r.width, r.height].map(f64::to_bits),
+                range: [hit.utf16.start, hit.utf16.end],
+            }),
+        })
+    }
+
+    pub fn cleared(fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration) -> Self {
+        Self { fingerprint, generation, target: None }
+    }
+
+    pub fn has_target(self) -> bool { self.target.is_some() }
+
+    pub fn point(self, fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration) -> Option<(f64, f64)> {
+        if self.fingerprint != fingerprint || self.generation != generation { return None; }
+        let [x, y] = self.target?.point.map(f64::from_bits);
+        (x.is_finite() && y.is_finite()).then_some((x, y))
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -42,6 +99,19 @@ impl GroupTextBoxView {
 }
 
 impl ViewPreferencesStore {
+    pub fn load_direct_group_focus(&self) -> Result<footnote_view::ScopedSelectionSnapshot<DirectGroupFocus>, ViewPreferencesError> {
+        self.load_scoped_selection(DIRECT_GROUP_FOCUS, |selection: &DirectGroupFocus| {
+            selection.fingerprint.scope == self.cell_scope()
+        })
+    }
+
+    pub fn save_direct_group_focus(
+        &self, expected: &footnote_view::ScopedSelectionSnapshot<DirectGroupFocus>, selection: DirectGroupFocus,
+    ) -> Result<(), ViewPreferencesError> {
+        if selection.fingerprint.scope != self.cell_scope() { return Err(ViewPreferencesError::Conflict); }
+        self.save_scoped_selection(DIRECT_GROUP_FOCUS, expected, selection)
+    }
+
     pub fn load_group_text_box_view(&self) -> Result<footnote_view::ScopedSelectionSnapshot<GroupTextBoxView>, ViewPreferencesError> {
         self.load_scoped_selection(GROUP_TEXT_BOX_SELECTION, |selection: &GroupTextBoxView| {
             selection.view.fingerprint.scope == self.cell_scope()

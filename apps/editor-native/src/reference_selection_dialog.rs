@@ -746,7 +746,11 @@ pub(crate) fn pick_workspace_reference_document(
         if matches!(control.0, ATTACH | PASTE_FILE) || control.0 == LABEL && control.2[1] == 270 {
             return None;
         }
-        if control.0 == CHOOSE { control.4 = "읽기 전용으로 열기"; }
+        if control.0 == CANCEL { control.3 &= !(BS_DEFPUSHBUTTON as u32); }
+        if control.0 == CHOOSE {
+            control.3 |= BS_DEFPUSHBUTTON as u32;
+            control.4 = "열기";
+        }
         if control.0 == LABEL && control.2[0] == 164 { control.4 = "연결 HWP·HWPX 파일 한 개"; }
         Some(control)
     }).collect();
@@ -943,12 +947,18 @@ impl Browser<'_> {
         });
         let files_only = !entries.is_empty() && (!self.native_only || entries.len() == 1)
             && entries.iter().all(|entry| entry.kind == FolderEntryKind::File);
-        if id == FILES {
-            if notification == LBN_SELCHANGE {
-                set_buttons(window, [(OPEN_FOLDER, directory.is_some()), (CHOOSE, files_only)])?;
+        let id = if id == FILES {
+            match notification {
+                LBN_SELCHANGE => {
+                    set_buttons(window, [(OPEN_FOLDER, directory.is_some()),
+                        (CHOOSE, files_only || self.native_only && directory.is_some())])?;
+                    return Ok(false);
+                }
+                LBN_DBLCLK if self.native_only && (files_only || directory.is_some()) => CHOOSE,
+                _ => return Ok(false),
             }
-            return Ok(false);
-        }
+        } else { id };
+        let id = if self.native_only && id == CHOOSE && directory.is_some() { OPEN_FOLDER } else { id };
         if id == CHOOSE {
             if files_only {
                 let office_count = entries.iter().filter(|entry| is_office(entry.path.as_path())).count();

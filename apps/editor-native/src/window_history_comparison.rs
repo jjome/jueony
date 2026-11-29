@@ -5,7 +5,10 @@ use crate::{
     workspace_dialog::document_history::{HistoryComparison, choose_workspace_comparison},
 };
 use crate::workspace_session::WorkspaceSession;
-use jueony_editor_native::{DocumentFormat, workspaces::{WorkspaceId, WorkspaceRootError, WorkspaceStore}};
+use jueony_editor_native::{
+    DocumentFormat, document_compare::ComparisonSide, document_history::compare_workspace_versions,
+    workspaces::{WorkspaceId, WorkspaceRootError, WorkspaceStore},
+};
 use windows::Win32::Foundation::HWND;
 
 #[path = "window_history_restore.rs"]
@@ -107,14 +110,32 @@ impl WindowState {
                 self.restore_workspace_history(hwnd, store, tab, workspace, current, &name, &id);
                 return;
             }
-            HistoryComparison::Saved { before, after, comparison } => {
-                let (left, right) = comparison_text(comparison.report());
-                if let Err(error) = show_saved_document_comparison(hwnd, &before, &after, &left, &right) {
-                    self.set_notice(hwnd, error.to_string());
-                } else {
-                    self.publish_history_summary(hwnd, scope, comparison.report(), [&before, &after]);
+            HistoryComparison::Saved { mut before, mut after, mut comparison } => {
+                let generation = store.state().revision();
+                loop {
+                    let (left, right) = comparison_text(comparison.report());
+                    match show_saved_document_comparison(hwnd, &before, &after, &left, &right) {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            self.publish_history_summary(hwnd, scope, comparison.report(), [&before, &after]);
+                            return;
+                        }
+                        Err(error) => return self.set_notice(hwnd, error.to_string()),
+                    }
+                    if !same_document() || !binding_is_current(store) || store.refresh().is_err()
+                        || store.state().active_workspace() != Some(workspace)
+                        || store.state().revision() != generation
+                    {
+                        return self.set_notice(hwnd, "문서 또는 업무가 변경됐습니다. 이력을 다시 열어 주세요.");
+                    }
+                    match compare_workspace_versions(store, workspace, document, format,
+                        comparison.version_id(ComparisonSide::After), comparison.version_id(ComparisonSide::Before),
+                    ) {
+                        Ok(swapped) => comparison = Box::new(swapped),
+                        Err(error) => return self.set_notice(hwnd, error.to_string()),
+                    }
+                    std::mem::swap(&mut before, &mut after);
                 }
-                return;
             }
         };
         let mut other = jueony_editor_native::open();

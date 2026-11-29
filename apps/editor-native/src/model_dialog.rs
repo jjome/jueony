@@ -646,7 +646,7 @@ pub(crate) fn choose_review_bundle_attachment(
     let body = review_bundle_filename(bundle.document_name());
     let labels: Vec<_> = attachments.iter().map(|(_, name)| review_bundle_filename(name)).collect();
     let targets: Vec<_> = labels.iter().map(String::as_str).collect();
-    let state = DialogState::new(Stage::Comparison { before: &body, after: bundle.memo(), targets: &targets });
+    let state = DialogState::new(Stage::Comparison { before: &body, after: bundle.memo(), targets: &targets, saved: false });
     if !run_dialog(owner, &state, "검토 묶음 붙임 선택", 222, &REVIEW_BUNDLE_ATTACHMENT_CONTROLS)? {
         return Ok(None);
     }
@@ -892,13 +892,14 @@ fn text_change_review<'a>(
 pub(crate) fn show_document_comparison(
     owner: HWND, before: &str, after: &str, targets: &[&str],
 ) -> Result<Option<usize>, ModelDialogError> {
-    show_comparison(owner, before, after, targets, false)
+    show_comparison(owner, before, after, targets, false).map(|(selection, _)| selection)
 }
 
 pub(crate) fn show_saved_document_comparison(
     owner: HWND, before_name: &str, after_name: &str, before: &str, after: &str,
-) -> Result<(), ModelDialogError> {
-    show_comparison(owner, &comparison_heading(before_name, before), &comparison_heading(after_name, after), &[], true).map(|_| ())
+) -> Result<bool, ModelDialogError> {
+    show_comparison(owner, &comparison_heading(before_name, before), &comparison_heading(after_name, after), &[], true)
+        .map(|(_, swap)| swap)
 }
 
 pub(crate) fn comparison_heading(name: &str, text: &str) -> String {
@@ -918,17 +919,18 @@ fn display_single_line(text: &str) -> String {
 
 fn show_comparison(
     owner: HWND, before: &str, after: &str, targets: &[&str], saved: bool,
-) -> Result<Option<usize>, ModelDialogError> {
+) -> Result<(Option<usize>, bool), ModelDialogError> {
     if [before, after].into_iter().any(|text| text.len() > MAX_RESPONSE_BYTES || text.as_bytes().contains(&0)) {
         return Err(ModelDialogError::TextUnavailable);
     }
-    let state = DialogState::new(Stage::Comparison { before, after, targets });
+    let state = DialogState::new(Stage::Comparison { before, after, targets, saved });
     let mut controls = COMPARISON_CONTROLS.to_vec();
     let title = if saved {
         controls[1].id = 111;
         controls[1].text = "기준 저장본 · 이 저장본의 위치";
         controls[3].id = 112;
         controls[3].text = "비교 저장본 · 이 저장본의 위치";
+        controls.push(control(ACTION, BUTTON, [187, 248, 105, 15], WS_TABSTOP.0, "기준·비교 바꾸기"));
         "두 저장본 비교"
     } else {
         "문서 본문·일반 표 비교"
@@ -937,8 +939,8 @@ fn show_comparison(
         controls[0].geometry[1] = 330;
         controls.extend(COMPARISON_TARGET_CONTROLS);
     }
-    run_dialog(owner, &state, title, if targets.is_empty() { 272 } else { 354 }, &controls)?;
-    Ok(state.comparison_target.get())
+    let accepted = run_dialog(owner, &state, title, if targets.is_empty() { 272 } else { 354 }, &controls)?;
+    Ok((state.comparison_target.get(), saved && accepted))
 }
 
 /// Displays returned text in a read-only window on the editor UI thread.
@@ -989,7 +991,7 @@ enum Stage<'a> {
     },
     Review { draft: &'a Draft, local_scope: Option<&'a str> },
     AgentEdit { before: &'a str, after: &'a str, fit_work_area: bool },
-    Comparison { before: &'a str, after: &'a str, targets: &'a [&'a str] },
+    Comparison { before: &'a str, after: &'a str, targets: &'a [&'a str], saved: bool },
     Response { model: &'a str, text: &'a str },
     CopyPassword,
     OpenPassword,
@@ -1227,6 +1229,7 @@ unsafe extern "system" fn dialog_proc(
                 return 1;
             }
         }
+        Stage::Comparison { saved: true, .. } => {}
         Stage::Comparison { targets, .. } => {
             let Ok(list) = (unsafe { GetDlgItem(Some(window), i32::from(COMPARISON_TARGET)) }) else { return 1 };
             let index = unsafe { SendMessageW(list, LB_GETCURSEL, None, None) }.0;

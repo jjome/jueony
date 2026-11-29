@@ -22,6 +22,7 @@ enum Step {
     First(Option<String>),
     Second(Option<String>, Option<Switch>),
     Result(String, String),
+    SwapResult(String, String),
     Label(String, Option<&'static str>),
     LabelFirstSave(String, DocumentFormat),
     Name(Option<&'static str>, Option<Switch>),
@@ -500,7 +501,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
             let expected = match step {
                 Step::First(_) => "현재 문서의 버전 이력",
                 Step::Second(..) => "비교 저장본 선택",
-                Step::Result(..) => "두 저장본 비교",
+                Step::Result(..) | Step::SwapResult(..) => "두 저장본 비교",
                 Step::Label(..) | Step::LabelFirstSave(..) | Step::Current(_) | Step::BudgetCurrent(..) | Step::ListNotice(_) | Step::ToggleNamed(..) => "현재 문서의 버전 이력",
                 Step::Name(..) => "저장 버전에 이름 붙이기",
                 Step::CurrentResult(_) | Step::BudgetResult => "문서 본문·일반 표 비교",
@@ -576,6 +577,9 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
             (106, actual_count == count && text(106) == label)
         }
         Step::ListNotice(notice) => (IDCANCEL.0 as usize, text(101).contains(notice)),
+        Step::SwapResult(before, after) => (IDOK.0 as usize,
+            text(108).starts_with(&before) && text(109).starts_with(&after)
+                && text(IDOK.0) == "기준·비교 바꾸기"),
         Step::Result(before, after) => {
             let baseline = text(108);
             let candidate = text(109);
@@ -584,7 +588,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                 && baseline.contains("2행 1열") && candidate.contains("2행 1열")
                 && baseline.contains("빈 셀 텍스트") && candidate.contains("1,450만 원")
                 && unsafe { GetDlgItem(Some(popup), 110) }.is_err()
-                && unsafe { GetDlgItem(Some(popup), IDOK.0) }.is_err())
+                && text(IDOK.0) == "기준·비교 바꾸기")
         }
         Step::First(None) | Step::Second(None, _) => (IDCANCEL.0 as usize, true),
     };
@@ -681,6 +685,7 @@ fn history_pane_compares_two_saved_versions_in_both_formats() {
             run([Step::First(Some(before.clone())), Step::Second(None, None)].into());
             assert_eq!(snapshot(), original);
             run([Step::First(Some(before.clone())), Step::Second(Some(after.clone()), None),
+                Step::SwapResult(before.clone(), after.clone()), Step::SwapResult(after.clone(), before.clone()),
                 Step::Result(before.clone(), after.clone())].into());
             assert_eq!(snapshot(), original);
             let summary = unsafe { GetDlgItem(Some(hwnd), 1730) }.unwrap();

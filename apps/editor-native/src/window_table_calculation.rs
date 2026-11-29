@@ -67,13 +67,13 @@ impl WindowState {
         };
         let Ok(source) = source else { return self.set_notice(hwnd, CALCULATION_STALE); };
         let approved_values = RefCell::new(None);
-        let approval = dialog::approve_formula_fill(hwnd, output, &|template| {
+        let approval = dialog::approve_formula_fill(hwnd, output, &|template, format| {
             let preview = self.preview.try_borrow().map_err(|_| "현재 표를 읽을 수 없습니다.")?;
             let result = match output {
                 FormulaFillOutput::StoredFormula => preview.preview_formula_fill(target, template),
                 FormulaFillOutput::PlainValue => {
                     approved_values.replace(None);
-                    preview.preview_formula_value_fill(target, template).map(|(summary, values)| {
+                    preview.preview_formula_value_fill(target, template, format).map(|(summary, values)| {
                         approved_values.replace(Some(values));
                         summary
                     })
@@ -109,7 +109,7 @@ impl WindowState {
                     .map(|()| "수식 채우기를 적용했습니다."),
                 FormulaFillOutput::PlainValue => {
                     let Some(values) = approved_values.as_deref() else { return preview.show_notice(CALCULATION_STALE); };
-                    preview.apply_formula_value_fill(target, &approval.formula, values).map(|changed| {
+                    preview.apply_formula_value_fill(target, &approval.formula, approval.format, values).map(|changed| {
                         if changed { "계산값 채우기를 적용했습니다." } else { "계산값이 기존 셀 값과 같습니다." }
                     })
                 }

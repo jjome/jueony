@@ -24,6 +24,7 @@ pub struct LinkedOriginal {
 }
 
 pub struct OpenedLinkedOriginal {
+    pub file_name: String,
     pub bytes: Vec<u8>,
     pub format: DocumentFormat,
     pub location: DocumentSourceLocation,
@@ -62,7 +63,9 @@ impl LinkedOriginal {
     /// Explicitly reopen as verified bytes. The caller can open these bytes in memory.
     pub fn open(&self, store: &mut WorkspaceStore) -> io::Result<OpenedLinkedOriginal> {
         let bytes = self.file.open(store)?;
-        Ok(OpenedLinkedOriginal { bytes, format: self.format, location: self.location })
+        let file_name = self.file.path.as_path().file_name().and_then(|name| name.to_str())
+            .ok_or_else(changed_source)?.to_owned();
+        Ok(OpenedLinkedOriginal { file_name, bytes, format: self.format, location: self.location })
     }
 }
 

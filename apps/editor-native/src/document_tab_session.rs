@@ -191,11 +191,14 @@ fn tab_label(preview: &Preview, id: DocumentTabId) -> String {
 }
 
 fn tab_label_with_protection(preview: &Preview, id: DocumentTabId, protection: TabProtection) -> String {
-    let Some(name) = preview.file_path().and_then(|path| path.file_name()) else {
-        return format!("제목 없음 {}", id.get());
+    let (name, prefix) = if let Some(name) = preview.linked_original_name() {
+        (std::borrow::Cow::Borrowed(name), "[참고 원본 · 읽기 전용] ".to_owned())
+    } else {
+        let Some(name) = preview.file_path().and_then(|path| path.file_name()) else {
+            return format!("제목 없음 {}", id.get());
+        };
+        (name.to_string_lossy(), protection.label().map_or_else(String::new, |label| format!("[{label}] ")))
     };
-    let name = name.to_string_lossy();
-    let prefix = protection.label().map_or_else(String::new, |label| format!("[{label}] "));
     let mut remaining = MAX_LABEL_UNITS;
     prefix.chars().chain(name.chars()).take_while(|character| {
         let needed = character.len_utf16();

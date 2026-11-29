@@ -163,6 +163,7 @@ pub(crate) enum RectangleMacroProposal {
 
 pub struct Preview {
     formatting_owner: Arc<()>,
+    linked_original_name: Option<String>,
     format_copy_source: Option<(DocumentVersion, TextPosition)>,
     editor: Jueony,
     version: DocumentVersion,
@@ -398,6 +399,7 @@ impl Preview {
         let page = first_page(&editor, version)?;
         Ok(Self {
             formatting_owner: Arc::new(()),
+            linked_original_name: None,
             format_copy_source: None,
             editor,
             version,
@@ -513,6 +515,10 @@ impl Preview {
         self.editor.document_content_read_only(self.version).unwrap_or(true)
     }
 
+    pub(crate) fn linked_original_name(&self) -> Option<&str> {
+        self.linked_original_name.as_deref()
+    }
+
     pub(crate) fn new_linked_original(
         snapshot: jueony_editor_native::workspaces::OpenedLinkedOriginal,
     ) -> Result<(Self, (f32, f32)), DocumentError> {
@@ -535,6 +541,7 @@ impl Preview {
             return Err(DocumentError::InvalidPageRange);
         }
         preview.saved_version = Some(version);
+        preview.linked_original_name = Some(snapshot.file_name);
         Ok((preview, (caret.x as f32, caret.y as f32)))
     }
 
@@ -6791,6 +6798,7 @@ impl Preview {
             }
         };
         self.version = version;
+        self.linked_original_name = None;
         self.release_recovery_claim();
         self.draft_text_box = None;
         self.caret = START;

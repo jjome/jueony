@@ -31,8 +31,11 @@ impl EngineDocument {
             return Err(UnsupportedContent);
         }
         let index = table.cell_index_at(target.row, target.column).ok_or(InvalidRange)?;
+        let vertical = !field_tail && self.opened_format == Some(DocumentFormat::Hwpx)
+            && self.core.page_count() == 1 && vertical_primary_shape(table, target);
         let cell = table.cells.get(index).filter(|cell| (cell.row, cell.col) == (target.row, target.column)
-            && cell.row_span == 1 && cell.col_span > 1 && !cell.cell_protect() && !cell.is_header
+            && ((cell.row_span == 1 && cell.col_span > 1) || vertical)
+            && !cell.cell_protect() && !cell.is_header
             && cell.field_name.is_none() && cell.text_direction == 0)
             .ok_or(UnsupportedContent)?;
         let source = cell.paragraphs.get(target.paragraph).ok_or(InvalidRange)?;
@@ -80,6 +83,18 @@ impl EngineDocument {
         if source.text != original {
             return Err(InvalidRange);
         }
+        let vertical = vertical_primary_shape(table, target);
+        let source_shapes = (source.style_id, source.para_shape_id, source.char_shapes[0].char_shape_id);
+        let vertical_frame = if vertical {
+            if original.is_empty() || original.chars().count() != replacement.chars().count()
+                || original.encode_utf16().count() != replacement.encode_utf16().count()
+            {
+                return Err(InvalidRange);
+            }
+            Some(vertical_primary_frame(&self.core, target, original_page)?)
+        } else {
+            None
+        };
         let mut expected = table.clone();
         let paragraph = &mut expected.cells[index].paragraphs[target.paragraph];
         let count = original.chars().count();
@@ -121,6 +136,24 @@ impl EngineDocument {
             let table = body_table(core, address).ok_or(EditFailed)?;
             if grid_page(core, address, table)? != Some(original_page) {
                 return Err(EditFailed);
+            }
+            if let Some(frame) = vertical_frame {
+                let live = core.build_page_render_tree(original_page).map_err(|_| EditFailed)?;
+                if vertical_primary_frame(core, target, original_page)? != frame {
+                    return Err(EditFailed);
+                }
+                let output = core.export_hwpx_native_with_report().map_err(|_| EditFailed)?;
+                if !output.content_loss().is_empty() { return Err(EditFailed); }
+                let reopened = EngineDocument::open(&output.into_bytes()).map_err(|_| EditFailed)?;
+                let (_, _, saved, page) = reopened.merged_primary_source(target)?;
+                let readback = reopened.core.build_page_render_tree(page).map_err(|_| EditFailed)?;
+                if page != original_page || saved.text != replacement
+                    || (saved.style_id, saved.para_shape_id, saved.char_shapes[0].char_shape_id) != source_shapes
+                    || record_digest(&live.root) != record_digest(&readback.root)
+                    || document_resource_state(core.document()) != document_resource_state(reopened.core.document())
+                {
+                    return Err(EditFailed);
+                }
             }
             if let Some(before) = mixed_sibling.as_ref() {
                 restore_hwp_mixed_sibling_line(core, target, index, before)?;
@@ -751,6 +784,41 @@ fn complete_grid(core: &DocumentCore, address: TableAddress, table: &Table) -> R
     Ok(grid_page(core, address, table)?.is_some())
 }
 
+fn vertical_primary_shape(table: &Table, target: CellParagraph) -> bool {
+    (table.row_count, table.col_count, target.row, target.column, target.paragraph) == (2, 2, 0, 0, 0)
+        && matches!(table.cells.as_slice(), [owner, top, bottom]
+            if (owner.row, owner.col, owner.row_span, owner.col_span, owner.paragraphs.len()) == (0, 0, 2, 1, 1)
+                && (top.row, top.col, top.row_span, top.col_span) == (0, 1, 1, 1)
+                && (bottom.row, bottom.col, bottom.row_span, bottom.col_span) == (1, 1, 1, 1))
+}
+
+fn vertical_primary_frame(core: &DocumentCore, target: CellParagraph, page: u32) -> Result<[u8; 32], EditDocumentError> {
+    use EditDocumentError::EditFailed;
+    fn omit_target(node: &mut RenderNode, target: CellParagraph) -> usize {
+        if matches!(&node.node_type, RenderNodeType::Table(owner)
+            if owner.section_index == Some(target.table.anchor.section)
+                && owner.para_index == Some(target.table.anchor.paragraph)
+                && owner.control_index == Some(target.table.control) && owner.cell_context.is_none())
+        {
+            let mut matches = 0;
+            for child in &mut node.children {
+                if matches!(&child.node_type, RenderNodeType::TableCell(cell)
+                    if (cell.row, cell.col, cell.row_span, cell.col_span) == (0, 0, 2, 1) && !cell.page_fragment)
+                {
+                    child.children.clear();
+                    matches += 1;
+                }
+            }
+            return matches;
+        }
+        node.children.iter_mut().map(|child| omit_target(child, target)).sum()
+    }
+
+    let mut tree = core.build_page_render_tree(page).map_err(|_| EditFailed)?;
+    if omit_target(&mut tree.root, target) != 1 { return Err(EditFailed); }
+    Ok(record_digest(&tree.root))
+}
+
 fn grid_page(core: &DocumentCore, address: TableAddress, table: &Table) -> Result<Option<u32>, EditDocumentError> {
     let coordinates: Vec<_> = table.cells.iter().map(|cell| (cell.row, cell.col)).collect();
     complete_grid_page(core, address, table.row_count, table.col_count, &coordinates)
@@ -761,6 +829,37 @@ mod tests {
     use super::*;
     use crate::{BodyParagraph, CellParagraph, CellTextRange, DocumentFormat, NewDocument, PageLength, TextPosition};
     use ::rhwp::model::control::Control;
+
+    #[test]
+    fn n004_vertical_primary_hwpx_replaces_one_equal_length_paragraph() {
+        let format = DocumentFormat::Hwpx;
+        let mut seed = EngineDocument::create(NewDocument::default()).unwrap();
+        seed.core.create_table_native(0, 0, 0, 2, 2).unwrap();
+        let table = seed.tables_in_paragraph(BodyParagraph { section: 0, paragraph: 0 }).unwrap()[0];
+        seed.core.insert_text_in_cell_native(0, 0, table.control, 0, 0, 0, "앞 셀").unwrap();
+        seed.core.insert_text_in_cell_native(0, 0, table.control, 3, 0, 0, "이웃").unwrap();
+        seed.core.merge_table_cells_native(0, 0, table.control, 0, 0, 1, 0).unwrap();
+        let bytes = seed.encode(format).unwrap();
+        let mut document = EngineDocument::open(&bytes).unwrap();
+        let target = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+        let covered = CellParagraph { row: 1, ..target };
+        let neighbor = CellParagraph { row: 1, column: 1, ..target };
+        let original = document.encode(format).unwrap();
+        let undo = document.core.save_snapshot_native();
+        for (cell, replacement) in [(target, "길어진 셀"), (covered, "뒤 셀")] {
+            assert!(document.replace_merged_primary_paragraph(cell, "앞 셀", replacement).is_err());
+            assert_eq!(document.encode(format).unwrap(), original);
+        }
+        let shapes = document.merged_primary_paragraph_shape_ids(target).unwrap();
+        document.replace_merged_primary_paragraph(target, "앞 셀", "앞 칸").unwrap();
+        let edited = document.encode(format).unwrap();
+        let reopened = EngineDocument::open(&edited).unwrap();
+        assert_eq!(reopened.merged_primary_paragraph(target), Ok("앞 칸"));
+        assert_eq!(reopened.merged_primary_paragraph_shape_ids(target), Ok(shapes));
+        assert_eq!(reopened.cell_paragraph_text(neighbor), Ok("이웃"));
+        document.core.restore_snapshot_native(undo).unwrap();
+        assert_eq!(document.encode(format).unwrap(), original);
+    }
 
     #[test]
     fn n004_public_hwp_mixed_sibling_repair_round_trips_and_restores_checkpoints() {

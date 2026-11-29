@@ -164,8 +164,8 @@ fn object_intersects(node: &RenderNode, bounds: Rect) -> bool {
         || node.children.iter().any(|child| object_intersects(child, bounds))
 }
 
-pub(in crate::rhwp) fn style_order_top_caption_line(
-    tree: &RenderNode, table: TableAddress, table_bounds: Rect, text: &str,
+pub(in crate::rhwp) fn style_order_caption_line(
+    tree: &RenderNode, table: TableAddress, table_bounds: Rect, direction: CaptionDirection, text: &str,
 ) -> Option<Rect> {
     let owner = BodyObjectAddress { anchor: table.anchor, control: table.control };
     let mut lines = Vec::new();
@@ -178,7 +178,12 @@ pub(in crate::rhwp) fn style_order_top_caption_line(
 
     let bounds = page_rect(line_node.bbox);
     let paper = page_rect(tree.bbox);
-    if !fits_paper(bounds, paper) || bounds.y + bounds.height > table_bounds.y + 0.02 {
+    let matches_side = match direction {
+        CaptionDirection::Top => bounds.y + bounds.height <= table_bounds.y + 0.02,
+        CaptionDirection::Bottom => bounds.y >= table_bounds.y + table_bounds.height - 0.02,
+        _ => false,
+    };
+    if !fits_paper(bounds, paper) || !matches_side {
         return None;
     }
     let mut painted = String::new();

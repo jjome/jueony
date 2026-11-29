@@ -3192,6 +3192,8 @@ fn native_g114_pure_rectangle_cut_preserves_the_object_and_history() {
 #[test]
 fn native_inline_png_cut_requires_confirmed_publication_in_both_formats() {
     use crate::clipboard::{ClipboardCommand, ClipboardError, SYNTHETIC_PNG_WRITE, TextClipboard};
+    use crate::profile_directory::{ProfileArea, ProfileDirectory, MACRO_TEST_PROFILE};
+    use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceCommand, WorkspaceMutations, WorkspaceStore};
     use jueony_editor_native::{ReplaceText, TextRange};
 
     struct Publication<F>(F);
@@ -3222,13 +3224,26 @@ fn native_inline_png_cut_requires_confirmed_publication_in_both_formats() {
         let neighbor = editor.insert_inline_png(neighbor, split.caret, PageLength(2500), PageLength(1600), &png).unwrap();
         let authored = editor.insert_inline_png(neighbor, end, PageLength(6000), PageLength(3500), &png).unwrap();
         let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().join("work");
+        std::fs::create_dir(&root).unwrap();
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let directory = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+        let mut store = WorkspaceStore::open(&directory).unwrap();
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "G114 합성 업무" }).unwrap();
+        let workspace = store.state().active_workspace().unwrap();
+        store.set_work_root(workspace, Some(&root)).unwrap();
+        let work_root = store.state().workspace(workspace).unwrap().work_root().unwrap();
+        let policy = WorkspaceMutations::for_workspace(work_root, &directory, workspace).unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
         let window = Window::create().unwrap();
         let hwnd = window.hwnd;
         let state = &window.state;
+        state.load_view_profile(profile);
         let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
         let cut = || shortcut(state, hwnd, VK_X.0, true, false);
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
-            let input = scratch.path().join(format!("input.{ext}"));
+            let name = format!("input.{ext}");
+            let input = root.join(&name);
             let bytes = editor.encode_document(authored, format).unwrap();
             let baseline = editor.open_document(&bytes).unwrap();
             let canonical = editor.encode_document(baseline, format).unwrap();
@@ -3270,6 +3285,17 @@ fn native_inline_png_cut_requires_confirmed_publication_in_both_formats() {
                 assert_eq!(preview.picture_selection_bounds(), before, "{ext}");
                 assert_eq!(hash(&std::fs::read(&input).unwrap()), source_hash, "{ext}");
             };
+            assert_preserved();
+
+            let relative = FolderRelativePath::parse(std::path::Path::new(&name)).unwrap();
+            policy.protect_file(&relative, true).unwrap();
+            for menu in [false, true] {
+                SYNTHETIC_PNG_WRITE.set(Some(Ok(())));
+                if menu { command(hwnd, MenuCommand::Cut); } else { cut(); }
+                assert_eq!(SYNTHETIC_PNG_WRITE.take(), Some(Ok(())),
+                    "{ext}: a protected PNG was published (menu={menu})");
+            }
+            policy.protect_file(&relative, false).unwrap();
             assert_preserved();
 
             let published = std::cell::Cell::new(false);
@@ -3337,6 +3363,7 @@ fn native_inline_png_cut_requires_confirmed_publication_in_both_formats() {
             assert_eq!(state.preview.borrow().page().unwrap().pictures.len(), 1);
             assert_eq!(hash(&std::fs::read(input).unwrap()), source_hash);
         }
+        MACRO_TEST_PROFILE.set(None);
     });
 }
 
@@ -4889,6 +4916,17 @@ fn g091_f2_caret_moves_across_emoji_before_korean_insertion_in_both_formats() {
                 let (viewport, carets) = tsf.geometry_snapshot();
                 assert!(viewport.is_none() && carets.is_empty());
             }
+
+            let original_file = scratch.path().join(format!("original.{ext}"));
+            std::fs::rename(&source, &original_file).unwrap();
+            std::fs::write(&source, fixture).unwrap();
+            character('한');
+            assert_eq!(state.preview.borrow().document_version(), before, "{ext}: replaced source accepted WM_CHAR");
+            assert_eq!(state.preview.borrow().selected_text_box_for_edit().unwrap().original, "가😀다");
+            assert_eq!(std::fs::read(&source).unwrap(), fixture);
+            std::fs::remove_file(&source).unwrap();
+            std::fs::rename(&original_file, &source).unwrap();
+            draw(3);
 
             character('한');
             character('글');

@@ -3,7 +3,7 @@ use jueony_editor_native::{
     CharacterFormat, DocumentFormat, FontSlant, FontWeight, FormatBodyText, Paragraph,
     ReplaceText, TextPosition, TextRange,
     macro_replay::{BodySelectionProposal, DocumentMacro, manual_model::*},
-    macro_store::MacroStore,
+    macro_store::{MacroStore, MacroStoreError},
     workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore},
 };
 
@@ -61,11 +61,21 @@ fn plain_line_at_three_carets_replays_through_json_and_masked_ai() {
             let mut recording = DocumentMacro::default();
             recording.record_approved_body(&mut editor, version, candidate.approve()).unwrap();
             sender.save_recording(workspace, &name, &recording).unwrap();
-            receiver.save(workspace, &name, "원문", "후").unwrap();
+            let definition = receiver.save(workspace, &name, "원문", "후").unwrap();
             let json = scratch.path().join(format!("{name}.json"));
             sender.export_manual_recording(workspace, &name, &recording, &json).unwrap();
+            let input = std::fs::read(&json).unwrap();
             let import = MacroStore::preview_manual_import(&json, workspace).unwrap();
-            receiver.import_manual_recording(&json, workspace, &import).unwrap();
+
+            assert!(receiver.remove(workspace, &definition).unwrap());
+            let replacement = receiver.save(workspace, &name, "새 원문", "새 결과").unwrap();
+            assert!(matches!(receiver.import_manual_recording_for_reviewed_definition(&json, workspace, &import, &definition),
+                Err(MacroStoreError::ChangedDefinition)));
+            assert!(receiver.load_recording(workspace, &name).unwrap().is_none());
+            assert_eq!(std::fs::read(&json).unwrap(), input);
+
+            let current_import = MacroStore::preview_manual_import(&json, workspace).unwrap();
+            receiver.import_manual_recording_for_reviewed_definition(&json, workspace, &current_import, &replacement).unwrap();
             let reopened = editor.open_file(file.clone()).unwrap();
             let altered = editor.replace_text(ReplaceText {
                 version: reopened, range: TextRange { paragraph, bytes: body.len()..body.len() }, replacement: "끝",

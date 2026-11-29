@@ -59,14 +59,7 @@ impl MacroStore {
     pub fn import_manual_recording(
         &self, source: &Path, workspace: WorkspaceId, approved: &ManualImport,
     ) -> Result<(), MacroStoreError> {
-        if approved.exchange.workspace != workspace {
-            return Err(MacroStoreError::WrongWorkspace);
-        }
-        let file = open_exchange_source(source, SHARE_READ)?;
-        let current = read_import(&file, workspace)?;
-        if current.identity != approved.identity || current.digest != approved.digest {
-            return Err(MacroStoreError::ChangedSnapshot);
-        }
+        let (_source, current) = hold_approved_import(source, workspace, approved)?;
         let name = &current.exchange.name;
         let _directory = CheckedDirectory::open_for_store(&self.directory)?;
         let _definitions = lock_writers(&self.workspace_path(workspace, "lock")?)?;
@@ -75,6 +68,34 @@ impl MacroStore {
         }
         self.insert_recording(workspace, name, &current.exchange.recipe)
     }
+
+    /// Add the approved JSON only to the exact definition selected before confirmation.
+    pub fn import_manual_recording_for_reviewed_definition(
+        &self, source: &Path, workspace: WorkspaceId, approved: &ManualImport, definition: &MacroDefinition,
+    ) -> Result<(), MacroStoreError> {
+        if definition.workspace() != workspace {
+            return Err(MacroStoreError::WrongWorkspace);
+        }
+        let (_source, current) = hold_approved_import(source, workspace, approved)?;
+        if definition.name() != current.name() {
+            return Err(MacroStoreError::ChangedDefinition);
+        }
+        self.insert_recording_for_reviewed_definition(definition, &current.exchange.recipe)
+    }
+}
+
+fn hold_approved_import(
+    source: &Path, workspace: WorkspaceId, approved: &ManualImport,
+) -> Result<(File, ManualImport), MacroStoreError> {
+    if approved.exchange.workspace != workspace {
+        return Err(MacroStoreError::WrongWorkspace);
+    }
+    let file = open_exchange_source(source, SHARE_READ)?;
+    let current = read_import(&file, workspace)?;
+    if current.identity != approved.identity || current.digest != approved.digest {
+        return Err(MacroStoreError::ChangedSnapshot);
+    }
+    Ok((file, current))
 }
 
 fn read_import(file: &File, workspace: WorkspaceId) -> Result<ManualImport, MacroStoreError> {

@@ -1,6 +1,6 @@
 use super::*;
 use crate::render::rectangle_story_probe::canvas_caret_bounds;
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_BACK, VK_DELETE, VK_F2};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_BACK, VK_DELETE, VK_F2, VK_S};
 
 #[test]
 fn g091_f2_backspace_and_delete_remove_one_emoji_in_both_formats() {
@@ -49,6 +49,21 @@ fn g091_f2_backspace_and_delete_remove_one_emoji_in_both_formats() {
                     SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(action.0.into())), Some(LPARAM(PREVIOUS_KEY_STATE | 1)));
                 }
                 assert_eq!(state.preview.borrow().document_version(), before, "{ext}/{label}: held key may not commit");
+                let original_file = scratch.path().join(format!("original.{ext}"));
+                std::fs::rename(&source, &original_file).unwrap();
+                std::fs::write(&source, fixture).unwrap();
+                key(action.0);
+                {
+                    let mut preview = state.preview.borrow_mut();
+                    assert_eq!(preview.document_version(), before, "{ext}/{label}: replaced source advanced the revision");
+                    assert_eq!(preview.selected_text_box_for_edit().unwrap().original, "가😀다");
+                    assert!(!preview.has_unsaved_changes());
+                    assert_eq!(preview.test_read_loop_undo(), Err(DocumentError::HistoryUnavailable));
+                }
+                assert_eq!(std::fs::read(&source).unwrap(), fixture);
+                std::fs::remove_file(&source).unwrap();
+                std::fs::rename(&original_file, &source).unwrap();
+                draw(target);
                 key(action.0);
                 key(action.0);
                 {
@@ -70,6 +85,22 @@ fn g091_f2_backspace_and_delete_remove_one_emoji_in_both_formats() {
                 assert_eq!(select_text_box_for_view(&window), owner);
                 assert_eq!(state.preview.borrow().selected_text_box_for_edit().unwrap().original, "가😀다");
                 assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(DocumentError::HistoryUnavailable));
+                assert!(state.preview.borrow().has_unsaved_changes());
+                assert_eq!(select_text_box_for_view(&window), owner);
+                key(VK_F2.0);
+                draw(0);
+                assert!(state.rectangle_caret.get().is_some());
+                assert!(state.story_writes_suspended.get());
+                if action == VK_BACK {
+                    shortcut(state, hwnd, VK_S.0, true, false);
+                } else {
+                    command(hwnd, MenuCommand::Save);
+                }
+                assert!(state.rectangle_caret.get().is_none(), "{ext}/{label}: Save left the F2 mode active");
+                assert!(!state.story_writes_suspended.get());
+                assert!(!state.preview.borrow().has_unsaved_changes(), "{ext}/{label}: Save did not persist the undo");
+                let saved = inspector.open_file(scratch.path().join(format!("edited.{ext}"))).unwrap();
+                assert_eq!(inspector.body_object_text(saved, owner, BodyObjectStory::TextBox, 0), Ok("가😀다"));
                 assert_eq!(std::fs::read(source).unwrap(), fixture);
                 println!("{ext}/{label}: removed one emoji at the drawn F2 caret and restored it with one Undo");
                 drop(window);

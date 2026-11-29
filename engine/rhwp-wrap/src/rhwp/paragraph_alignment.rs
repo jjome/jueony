@@ -671,7 +671,7 @@ impl EngineDocument {
             use ::rhwp::model::shape::CaptionDirection;
 
             let [paragraph] = caption.paragraphs.as_slice() else { return Err(unsupported); };
-            if caption.direction != CaptionDirection::Top
+            if !matches!(caption.direction, CaptionDirection::Top | CaptionDirection::Bottom)
                 || paragraph.text.trim().is_empty() || paragraph.line_segs.len() != 1
                 || paragraph.line_segs[0].line_height <= 0
                 || !super::sources::supports_cell_paragraph_source(paragraph)
@@ -684,10 +684,10 @@ impl EngineDocument {
             let root = &self.core.build_page_render_tree(0).map_err(|_| unsupported)?.root;
             let table_node = super::table_rows::complete_table_fragment(root, table, rows, columns)
                 .map_err(|_| unsupported)?.ok_or(unsupported)?;
-            let bounds = super::objects::style_order_top_caption_line(
-                root, table, super::page_rect(table_node.bbox), &paragraph.text,
+            let bounds = super::objects::style_order_caption_line(
+                root, table, super::page_rect(table_node.bbox), caption.direction, &paragraph.text,
             ).ok_or(unsupported)?;
-            Some(FlatTableCaptionStyle { style: paragraph.style_id, bounds })
+            Some(FlatTableCaptionStyle { style: paragraph.style_id, direction: caption.direction, bounds })
         } else {
             if super::table_rows::complete_grid_page(&self.core, table, rows, columns, &coordinates)? != Some(0) {
                 return Err(unsupported);
@@ -2418,6 +2418,7 @@ struct FlatTableStyleOrder {
 #[derive(Clone, Copy, PartialEq)]
 struct FlatTableCaptionStyle {
     style: u8,
+    direction: ::rhwp::model::shape::CaptionDirection,
     bounds: crate::Rect,
 }
 

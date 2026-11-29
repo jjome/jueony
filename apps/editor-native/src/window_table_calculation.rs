@@ -43,6 +43,11 @@ impl WindowState {
     }
 
     pub(super) fn run_table_formula_fill(&self, hwnd: HWND, output: FormulaFillOutput) {
+        let writable_source = |preview: &Preview| match preview.view_source() {
+            Ok(source) if std::fs::metadata(&source.0).is_ok_and(|metadata| !metadata.permissions().readonly()) => Ok(Some(source)),
+            Err(jueony_editor_native::FileError::NoFileBinding) => Ok(None),
+            _ => Err(()),
+        };
         if self.file_prompt.get() || self.tsf_is_composing() {
             return self.set_notice(hwnd, "현재 수식 채우기를 실행할 수 없습니다.");
         }
@@ -54,17 +59,13 @@ impl WindowState {
         let (target, source) = {
             let preview = self.preview.borrow();
             let target = preview.formula_fill_target();
-            let source = preview.view_source();
+            let source = writable_source(&preview);
             (target, source)
         };
         let Some(target) = target else {
             return self.set_notice(hwnd, "수식을 채울 셀 블록을 선택하세요.");
         };
-        let source = match source {
-            Ok(source) => Some(source),
-            Err(jueony_editor_native::FileError::NoFileBinding) => None,
-            Err(_) => return self.set_notice(hwnd, CALCULATION_STALE),
-        };
+        let Ok(source) = source else { return self.set_notice(hwnd, CALCULATION_STALE); };
         let approved_values = RefCell::new(None);
         let approval = dialog::approve_formula_fill(hwnd, output, &|template| {
             let preview = self.preview.try_borrow().map_err(|_| "현재 표를 읽을 수 없습니다.")?;
@@ -100,12 +101,7 @@ impl WindowState {
         }
         let approved_values = approved_values.into_inner();
         self.run_edit_key(hwnd, |preview| {
-            let unchanged = match preview.view_source() {
-                Ok(current) => source.as_ref() == Some(&current),
-                Err(jueony_editor_native::FileError::NoFileBinding) => source.is_none(),
-                Err(_) => false,
-            };
-            if !unchanged {
+            if writable_source(preview).as_ref() != Ok(&source) {
                 return preview.show_notice(CALCULATION_STALE);
             }
             let result = match output {
@@ -242,6 +238,7 @@ mod tests {
     enum SourceChange {
         Replace(PathBuf),
         Lock(PathBuf),
+        Readonly(PathBuf),
     }
 
     unsafe extern "system" fn close_save_error(code: i32, word: WPARAM, data: LPARAM) -> LRESULT {
@@ -715,6 +712,35 @@ mod tests {
         assert!(edit_menu_enabled(hwnd, fill));
         let before = revision();
         let old_page = state.preview.borrow().page().unwrap().clone();
+        let permissions = std::fs::metadata(&input).unwrap().permissions();
+        let mut readonly = permissions.clone();
+        readonly.set_readonly(true);
+        std::fs::set_permissions(&input, readonly).unwrap();
+        command(fill);
+        std::fs::set_permissions(&input, permissions.clone()).unwrap();
+        assert_eq!(state.preview.borrow().notice(), Some(CALCULATION_STALE));
+        assert_eq!(revision(), before);
+        assert_eq!(state.preview.borrow().page(), Some(&old_page));
+
+        select();
+        SOURCE_CHANGE.replace(Some(SourceChange::Readonly(input.clone())));
+        DRIVER.replace(Some(Driver {
+            preview: &state.preview, mode: Mode::FormulaGrid { stale: false, output },
+            cancel: false, attempts: 0, observed: false,
+        }));
+        assert_ne!(unsafe { SetTimer(Some(hwnd), 222, 25, Some(drive)) }, 0);
+        command(fill);
+        let _ = unsafe { KillTimer(Some(hwnd), 222) };
+        assert!(std::fs::metadata(&input).unwrap().permissions().readonly());
+        std::fs::set_permissions(&input, permissions).unwrap();
+        assert!(DRIVER.take().is_some_and(|driver| driver.observed));
+        assert!(SOURCE_CHANGE.take().is_none());
+        assert_eq!(state.preview.borrow().notice(), Some(CALCULATION_STALE));
+        command(MenuCommand::Undo);
+        assert_eq!(revision(), before);
+        assert_eq!(state.preview.borrow().page(), Some(&old_page));
+        assert_eq!(std::fs::read(&input).unwrap(), bytes);
+
         for (cancel, stale) in [(true, false), (false, true), (false, false)] {
             select();
             DRIVER.replace(Some(Driver {
@@ -1236,6 +1262,11 @@ mod tests {
                 use std::os::windows::fs::OpenOptionsExt;
                 let file = std::fs::OpenOptions::new().read(true).share_mode(0).open(path).unwrap();
                 SOURCE_LOCK.replace(Some(file));
+            }
+            Some(SourceChange::Readonly(path)) => {
+                let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+                permissions.set_readonly(true);
+                std::fs::set_permissions(path, permissions).unwrap();
             }
             None => {}
         }

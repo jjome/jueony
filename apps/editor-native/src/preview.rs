@@ -1594,6 +1594,7 @@ impl Preview {
         &mut self, owner: BodyObjectAddress, acp: u32, character: char,
     ) -> Result<bool, DocumentError> {
         let (capture, byte) = self.selected_text_box_caret_for_edit(owner, acp)?;
+        let _source = self.hold_text_box_caret_source(capture.version)?;
         self.replace_selected_text_box_text(capture, byte..byte, character.encode_utf8(&mut [0; 4]))
     }
 
@@ -1607,7 +1608,13 @@ impl Preview {
             capture.original[byte..].chars().next().map(|character| byte..byte + character.len_utf8())
         };
         let Some(bytes) = bytes else { return Ok(false) };
+        let _source = self.hold_text_box_caret_source(capture.version)?;
         self.replace_selected_text_box_text(capture, bytes, "")
+    }
+
+    fn hold_text_box_caret_source(&self, version: DocumentVersion) -> Result<Option<std::fs::File>, DocumentError> {
+        self.file.as_ref().map(|_| self.editor.hold_verified_source(version)).transpose()
+            .map_err(|_| DocumentError::StaleVersion)
     }
 
     fn selected_text_box_caret_for_edit(
@@ -5618,6 +5625,7 @@ impl Preview {
         -> Result<(), ClipboardError>
     {
         let version = self.version;
+        self.editor.check_document_edit_policy(version).map_err(|_| ClipboardError::UnsupportedTarget)?;
         let selection = self.picture_focus;
         let bounds = self.picture_selection_bounds().ok_or(ClipboardError::UnsupportedTarget)?;
         let owner = self.selected_caption_owner().ok_or(ClipboardError::UnsupportedTarget)?;

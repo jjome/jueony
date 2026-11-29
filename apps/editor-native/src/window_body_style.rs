@@ -2960,11 +2960,11 @@ mod tests {
                 }
                 assert_eq!(std::fs::read(input).unwrap(), bytes);
             }
-            assert_g038_top_caption_style_order(&window, scratch.path());
+            assert_g038_caption_style_order(&window, scratch.path());
         });
     }
 
-    fn assert_g038_top_caption_style_order(window: &Window, scratch: &Path) {
+    fn assert_g038_caption_style_order(window: &Window, scratch: &Path) {
         use crate::file_dialog::modal_test::FORM_SAVE_REQUEST;
         use crate::story_dialog::{STYLE_DOWN, STYLE_UP};
         use jueony_editor_native::{BodyObjectAddress, BodyObjectStory, CellParagraph, CellTextRange, ReplaceCellText};
@@ -3025,6 +3025,7 @@ mod tests {
         });
         let top = editor.open_document(&fixture("TOP")).unwrap();
         let bottom = editor.open_document(&fixture("BOTTOM")).unwrap();
+        let lateral = editor.open_document(&fixture("LEFT")).unwrap();
         let hwnd = window.hwnd;
         let state = &window.state;
         let choose = |button, rows| {
@@ -3036,24 +3037,71 @@ mod tests {
         };
         let current = || state.preview.borrow().page_with_version().unwrap().0;
         for (format, ext) in [(DocumentFormat::Hwpx, "hwpx"), (DocumentFormat::Hwp, "hwp")] {
-            let bytes = editor.encode_document(top, format).unwrap();
-            let before = editor.open_document(&bytes).unwrap();
-            let layout = editor.page_layout(before, 0..1).unwrap();
-            let owner = BodyObjectAddress { anchor: table.anchor, control: table.control };
-            assert_eq!(layout.total_pages, 1);
-            assert_eq!(layout.pages[0].table_cells.len(), 2);
-            assert_eq!(editor.paragraph(before, after_table), Ok(""), "{format:?} input");
-            assert_eq!(editor.paragraph_style(before, after_table), Ok(0), "{format:?} input");
-            assert_eq!(editor.paragraph(before, neighbor), Ok("독립 본문"), "{format:?} input");
-            assert_eq!(editor.paragraph_style(before, neighbor), Ok(neighboring_style), "{format:?} input");
-            assert_eq!(editor.body_object_owners(before, host, BodyObjectStory::Caption).unwrap(), [owner]);
-            assert_eq!(editor.body_object_text(before, owner, BodyObjectStory::Caption, 0), Ok("Caption1"));
-            let proof = g038_top_caption_reference(&bytes);
-            assert_eq!(proof.0, caption_style);
+            for (direction, caption_document) in [("TOP", top), ("BOTTOM", bottom)] {
+                let bytes = editor.encode_document(caption_document, format).unwrap();
+                let before = editor.open_document(&bytes).unwrap();
+                let layout = editor.page_layout(before, 0..1).unwrap();
+                let owner = BodyObjectAddress { anchor: table.anchor, control: table.control };
+                assert_eq!(layout.total_pages, 1);
+                assert_eq!(layout.pages[0].table_cells.len(), 2);
+                assert_eq!(editor.paragraph(before, after_table), Ok(""), "{format:?} input");
+                assert_eq!(editor.paragraph_style(before, after_table), Ok(0), "{format:?} input");
+                assert_eq!(editor.paragraph(before, neighbor), Ok("독립 본문"), "{format:?} input");
+                assert_eq!(editor.paragraph_style(before, neighbor), Ok(neighboring_style), "{format:?} input");
+                assert_eq!(editor.body_object_owners(before, host, BodyObjectStory::Caption).unwrap(), [owner]);
+                assert_eq!(editor.body_object_text(before, owner, BodyObjectStory::Caption, 0), Ok("Caption1"));
+                let proof = g038_caption_reference(&bytes, direction);
+                assert_eq!(proof.0, caption_style);
 
-            let unsupported = scratch.join(format!("g038-bottom-caption.{ext}"));
-            let bottom_bytes = editor.encode_document(bottom, format).unwrap();
-            std::fs::write(&unsupported, &bottom_bytes).unwrap();
+
+                let input = scratch.join(format!("g038-{direction}-caption.{ext}"));
+                std::fs::write(&input, &bytes).unwrap();
+                state.open_document_path(hwnd, input.clone());
+                let verify = |bytes: &[u8], moved: bool| {
+                    let (caption, neighbor_id) = if moved { (neighboring_style, caption_style) } else { (caption_style, neighboring_style) };
+                    let mut reader = jueony_editor_native::open();
+                    let version = reader.open_document(bytes).unwrap();
+                    let declarations = reader.paragraph_style_declarations(version).unwrap();
+                    assert!(declarations.contains(&(caption, "G038 위쪽 캡션".into())));
+                    assert!(declarations.contains(&(neighbor_id, "G038 표 이웃".into())));
+                    assert_eq!(reader.next_paragraph_style(version, caption), Ok(Some(neighbor_id)));
+                    assert_eq!(reader.next_paragraph_style(version, neighbor_id), Ok(Some(caption)));
+                    assert_eq!(reader.paragraph(version, after_table), Ok(""));
+                    assert_eq!(reader.paragraph_style(version, after_table), Ok(0));
+                    assert_eq!(reader.paragraph_style(version, neighbor), Ok(neighbor_id));
+                    assert_eq!(reader.paragraph(version, neighbor), Ok("독립 본문"));
+                    assert_eq!(reader.body_object_owners(version, host, BodyObjectStory::Caption).unwrap(), [owner]);
+                    assert_eq!(reader.body_object_text(version, owner, BodyObjectStory::Caption, 0), Ok("Caption1"));
+                    assert_eq!(reader.page_layout(version, 0..1).unwrap(), layout);
+                    assert_eq!(g038_grid_cell_references(bytes, false, None), [(0, 0, neighbor_id), (0, 1, caption)]);
+                    assert_eq!(g038_caption_reference(bytes, direction), (caption, proof.1, proof.2));
+                };
+                let readback = |moved| verify(&state.preview.borrow().serialize_for_page_approval_test(format), moved);
+                let previous = current();
+                choose(STYLE_UP, 1);
+                assert!(!STYLE_ORDER_REJECTED.take(), "{format:?} direct {direction} caption");
+                assert_eq!(current().revision, previous.revision + 1);
+                readback(true);
+                send_command(hwnd, MenuCommand::Undo);
+                readback(false);
+                let undone = current();
+                send_command(hwnd, MenuCommand::Undo);
+                assert_eq!(current(), undone);
+                send_command(hwnd, MenuCommand::Redo);
+                assert_eq!(current().revision, undone.revision + 1);
+                readback(true);
+
+                let output = scratch.join(format!("g038-{direction}-caption-saved.{ext}"));
+                FORM_SAVE_REQUEST.set(Some((output.clone(), false)));
+                send_command(hwnd, MenuCommand::SaveAs);
+                assert!(FORM_SAVE_REQUEST.take().is_none());
+                verify(&std::fs::read(output).unwrap(), true);
+                assert_eq!(std::fs::read(input).unwrap(), bytes);
+            }
+
+            let unsupported = scratch.join(format!("g038-lateral-caption.{ext}"));
+            let lateral_bytes = editor.encode_document(lateral, format).unwrap();
+            std::fs::write(&unsupported, &lateral_bytes).unwrap();
             state.open_document_path(hwnd, unsupported.clone());
             let unchanged = current();
             choose(STYLE_DOWN, 2);
@@ -3061,55 +3109,11 @@ mod tests {
             assert_eq!(current(), unchanged);
             send_command(hwnd, MenuCommand::Undo);
             assert_eq!(current(), unchanged);
-            assert_eq!(std::fs::read(unsupported).unwrap(), bottom_bytes);
-
-            let input = scratch.join(format!("g038-top-caption.{ext}"));
-            std::fs::write(&input, &bytes).unwrap();
-            state.open_document_path(hwnd, input.clone());
-            let verify = |bytes: &[u8], moved: bool| {
-                let (caption, neighbor_id) = if moved { (neighboring_style, caption_style) } else { (caption_style, neighboring_style) };
-                let mut reader = jueony_editor_native::open();
-                let version = reader.open_document(bytes).unwrap();
-                let declarations = reader.paragraph_style_declarations(version).unwrap();
-                assert!(declarations.contains(&(caption, "G038 위쪽 캡션".into())));
-                assert!(declarations.contains(&(neighbor_id, "G038 표 이웃".into())));
-                assert_eq!(reader.next_paragraph_style(version, caption), Ok(Some(neighbor_id)));
-                assert_eq!(reader.next_paragraph_style(version, neighbor_id), Ok(Some(caption)));
-                assert_eq!(reader.paragraph(version, after_table), Ok(""));
-                assert_eq!(reader.paragraph_style(version, after_table), Ok(0));
-                assert_eq!(reader.paragraph_style(version, neighbor), Ok(neighbor_id));
-                assert_eq!(reader.paragraph(version, neighbor), Ok("독립 본문"));
-                assert_eq!(reader.body_object_owners(version, host, BodyObjectStory::Caption).unwrap(), [owner]);
-                assert_eq!(reader.body_object_text(version, owner, BodyObjectStory::Caption, 0), Ok("Caption1"));
-                assert_eq!(reader.page_layout(version, 0..1).unwrap(), layout);
-                assert_eq!(g038_grid_cell_references(bytes, false, None), [(0, 0, neighbor_id), (0, 1, caption)]);
-                assert_eq!(g038_top_caption_reference(bytes), (caption, proof.1, proof.2));
-            };
-            let readback = |moved| verify(&state.preview.borrow().serialize_for_page_approval_test(format), moved);
-            let previous = current();
-            choose(STYLE_UP, 1);
-            assert!(!STYLE_ORDER_REJECTED.take(), "{format:?} direct top caption");
-            assert_eq!(current().revision, previous.revision + 1);
-            readback(true);
-            send_command(hwnd, MenuCommand::Undo);
-            readback(false);
-            let undone = current();
-            send_command(hwnd, MenuCommand::Undo);
-            assert_eq!(current(), undone);
-            send_command(hwnd, MenuCommand::Redo);
-            assert_eq!(current().revision, undone.revision + 1);
-            readback(true);
-
-            let output = scratch.join(format!("g038-top-caption-saved.{ext}"));
-            FORM_SAVE_REQUEST.set(Some((output.clone(), false)));
-            send_command(hwnd, MenuCommand::SaveAs);
-            assert!(FORM_SAVE_REQUEST.take().is_none());
-            verify(&std::fs::read(output).unwrap(), true);
-            assert_eq!(std::fs::read(input).unwrap(), bytes);
+            assert_eq!(std::fs::read(unsupported).unwrap(), lateral_bytes);
         }
     }
 
-    fn g038_top_caption_reference(bytes: &[u8]) -> (u8, u16, u16) {
+    fn g038_caption_reference(bytes: &[u8], direction: &str) -> (u8, u16, u16) {
         use std::io::Read;
 
         let document = rhwp_wrap::open_document(bytes).unwrap();
@@ -3121,7 +3125,7 @@ mod tests {
         let mut captions = tree.descendants().filter(|node| node.has_tag_name("caption"));
         let caption = captions.next().expect("one saved caption");
         assert!(captions.next().is_none());
-        assert_eq!(caption.attribute("side"), Some("TOP"));
+        assert_eq!(caption.attribute("side"), Some(direction));
         assert!(caption.parent().unwrap().has_tag_name("tbl"));
         let paragraph = g038_story_paragraph(&tree, "caption");
         let mut runs = paragraph.children().filter(|node| node.has_tag_name("run"));

@@ -220,7 +220,7 @@ impl BodyFontMenu {
             }
         }
         let choice = unsafe {
-            TrackPopupMenu(popup.0, TPM_RETURNCMD | TPM_NONOTIFY, screen_x, screen_y, None, window, None)
+            TrackPopupMenu(popup.0, TPM_RETURNCMD | TPM_NONOTIFY | TPM_WORKAREA, screen_x, screen_y, None, window, None)
         }.0;
         Ok(match choice as usize {
             DISPLAY_OPTIONS => Some(BodyFontChoice::DisplayOptions),
@@ -241,7 +241,7 @@ pub(crate) fn choose_declaration<Id: Copy + Into<u16>>(
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     DECLARATION_POPUP_ANCHOR.set(Some((window, screen_x, screen_y)));
     let choice = unsafe {
-        TrackPopupMenu(popup.0, TPM_RETURNCMD | TPM_NONOTIFY, screen_x, screen_y, None, window, None)
+        TrackPopupMenu(popup.0, TPM_RETURNCMD | TPM_NONOTIFY | TPM_WORKAREA, screen_x, screen_y, None, window, None)
     }.0;
     Ok(declarations.iter().find_map(|(id, _)| {
         let command: u16 = (*id).into();

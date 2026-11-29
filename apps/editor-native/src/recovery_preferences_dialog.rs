@@ -12,7 +12,7 @@ pub(super) const PERIODIC: i32 = 611;
 pub(super) const MINUTES: i32 = 612;
 pub(super) const IDLE: i32 = 613;
 pub(super) const SECONDS: i32 = 614;
-const STATUS: i32 = 615;
+pub(super) const STATUS: i32 = 615;
 const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
 const FAILED: isize = 3;
 
@@ -90,8 +90,10 @@ fn read_schedule(window: HWND) -> Option<AutoRecoverySchedule> {
     let number = |checking, field| {
         if !checked(checking)? { return Some(None); }
         let edit = unsafe { GetDlgItem(Some(window), field) }.ok()?;
-        let mut units = [0u16; 4];
+        // Read one extra character so a programmatic edit cannot turn a longer value into a valid prefix.
+        let mut units = [0u16; 5];
         let length = usize::try_from(unsafe { GetWindowTextW(edit, &mut units) }).ok()?;
+        if length > 3 { return None; }
         let value = String::from_utf16(units.get(..length)?).ok()?.parse().ok()?;
         Some(Some(value))
     };

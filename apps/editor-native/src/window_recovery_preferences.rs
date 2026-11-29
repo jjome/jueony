@@ -196,6 +196,29 @@ mod tests {
             }
             focused = next;
         }
+        if let Some(schedule) = toggle.schedule.filter(|_| toggle.accept) {
+            let status = control(dialog::STATUS)?;
+            for (field, overlong, valid) in [
+                (dialog::MINUTES, "1209", schedule.periodic_minutes()),
+                (dialog::SECONDS, "6009", schedule.idle_seconds()),
+            ] {
+                let Some(valid) = valid else { continue };
+                unsafe { SetDlgItemTextW(popup, dialog::STATUS, windows::core::w!("입력 확인 중")) }
+                    .map_err(|error| format!("resetting the schedule notice: {error}"))?;
+                let overlong: Vec<_> = overlong.encode_utf16().chain([0]).collect();
+                unsafe {
+                    SetDlgItemTextW(popup, field, windows::core::PCWSTR(overlong.as_ptr()))
+                        .map_err(|error| format!("setting overlong schedule field {field}: {error}"))?;
+                    SendMessageW(popup, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None);
+                }
+                if !window_text(status).starts_with("저장 방식") {
+                    return Err(format!("schedule field {field} did not show the validation notice"));
+                }
+                let valid: Vec<_> = valid.to_string().encode_utf16().chain([0]).collect();
+                unsafe { SetDlgItemTextW(popup, field, windows::core::PCWSTR(valid.as_ptr())) }
+                    .map_err(|error| format!("restoring valid schedule field {field}: {error}"))?;
+            }
+        }
         let key = if toggle.accept { VK_RETURN } else { VK_ESCAPE };
         if !dialog_key(popup, focused, WM_KEYDOWN, key.0) {
             return Err(format!("action key {} was ignored at {}", key.0, control_id(focused)));

@@ -558,6 +558,7 @@ fn assert_local_cell_summary(
                 RESULT_DIALOGS.set((confirmed + 1, shown));
                 IDYES
             }
+            "AI 요청 취소" => IDYES,
             "OpenAI 호환 (로컬) 응답" => {
                 let (confirmed, shown) = RESULT_DIALOGS.get();
                 RESULT_DIALOGS.set((confirmed, shown + 1));
@@ -573,7 +574,7 @@ fn assert_local_cell_summary(
     let policy = directory.join("local-cell-policy.json");
     std::fs::write(&policy, br#"{"version":1,"rules":[]}"#).unwrap();
     LOCAL_OFFLINE_ONLY.set(true);
-    for case in ["decline", "policy", "reverse-after-send", "external-identical-source", "approved"] {
+    for case in ["decline", "policy", "cancel-after-reply", "reverse-after-send", "external-identical-source", "approved"] {
         let path = directory.join(format!("local-cell-{case}.{ext}"));
         std::fs::write(&path, original).unwrap();
         assert!(state.create_document_tab(owner, Some(path.clone())));
@@ -619,6 +620,16 @@ fn assert_local_cell_summary(
             }
             wait_for_worker(state);
             let id = state.model_session.test_worker().unwrap().id;
+            if case == "cancel-after-reply" {
+                // The reply is already waiting on the worker, but the UI has
+                // not consumed its completion timer yet.
+                let worker = state.model_session.test_worker().unwrap();
+                assert!(!worker.cancellation.is_cancelled());
+                menu(owner, MenuCommand::ModelLocalCellRead);
+                assert!(worker.cancellation.is_cancelled());
+                assert_eq!(state.model_session.test_worker().unwrap().id, id);
+                assert!(LOCAL_OFFLINE_REPLY.take().is_none());
+            }
             unsafe {
                 SendMessageW(owner, WM_TIMER, Some(WPARAM(id)), None);
                 SendMessageW(owner, WM_TIMER, Some(WPARAM(id)), None);
@@ -631,6 +642,9 @@ fn assert_local_cell_summary(
         unsafe { let _ = KillTimer(Some(owner), timer); }
         assert_eq!(RESULT_DIALOGS.get(), if case == "approved" { (1, 1) } else { (0, 0) }, "{ext}/{case}");
         assert_eq!(RESPONSE.take().as_deref(), (case == "approved").then_some(RESULT));
+        if case == "cancel-after-reply" {
+            assert_eq!(state.preview.borrow().notice(), Some("AI 요청을 취소했습니다."));
+        }
         assert!(!state.model_session.has_request() && !state.model_session.has_review());
         assert_eq!(state.active_document_tab(), tab);
         assert_eq!(state.preview.borrow().document_version(), version);

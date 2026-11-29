@@ -206,6 +206,7 @@ pub(crate) fn view_paragraph_footnote<const PARAGRAPHS: u8>(
         2 => return view_two_paragraph_selection(owner, "각주 두 문단 보기", text, initial),
         3 => "각주 세 문단 보기",
         4 => "각주 네 문단 보기",
+        0 => "각주 여러 문단 보기",
         _ => return Err(StoryDialogError::InvalidText),
     };
     let valid = |range| ParagraphFootnoteSelection::<PARAGRAPHS>::range_is_valid(text, range);
@@ -215,7 +216,7 @@ pub(crate) fn view_paragraph_footnote<const PARAGRAPHS: u8>(
     let (confirmed, units) = show_native_text(
         owner, title, "읽기 전용 · 확인하면 선택 위치를 기억합니다.",
         text, true, Some(initial.filter(|&range| valid(range)).unwrap_or((0, 0))),
-        SelectionCapture::Paragraphs(PARAGRAPHS), None, true,
+        SelectionCapture::Paragraphs(if PARAGRAPHS == 0 { text.split("\r\n").count() as u8 } else { PARAGRAPHS }), None, true,
     )?;
     Ok(confirmed.and_then(|_| utf16_selection(text, units)).filter(|&range| valid(range)))
 }
@@ -751,12 +752,16 @@ fn native_template(
         }
         (height, fields)
     } else if read_only && multiline && tracked {
-        (144, vec![
+        let extra = match capture {
+            SelectionCapture::Paragraphs(lines @ 5..=8) => 12 * u16::from(lines - 4),
+            _ => 0,
+        };
+        (144 + extra, vec![
             (u16::MAX, STATIC, [10, 12, 282, 20], 0, label),
-            (EDIT, FIELD, [10, 36, 282, 72], WS_TABSTOP.0 | WS_BORDER.0
+            (EDIT, FIELD, [10, 36, 282, 72 + extra], WS_TABSTOP.0 | WS_BORDER.0
                 | (ES_MULTILINE | ES_READONLY | ES_NOHIDESEL) as u32, ""),
-            (APPLY, BUTTON, [160, 115, 62, 16], WS_TABSTOP.0, "확인"),
-            (CANCEL, BUTTON, [230, 115, 62, 16], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
+            (APPLY, BUTTON, [160, 115 + extra, 62, 16], WS_TABSTOP.0, "확인"),
+            (CANCEL, BUTTON, [230, 115 + extra, 62, 16], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
         ])
     } else if read_only && tracked {
         (72, vec![

@@ -31,6 +31,7 @@ fn paragraph_footnote_extension<const PARAGRAPHS: u8>() -> Result<&'static str, 
         2 => Ok("footnote-two-paragraphs.json"),
         3 => Ok("footnote-three-paragraphs.json"),
         4 => Ok("footnote-four-paragraphs.json"),
+        0 => Ok("footnote-extended-paragraphs.json"),
         _ => Err(ViewPreferencesError::InvalidEntry),
     }
 }
@@ -65,8 +66,12 @@ impl<const PARAGRAPHS: u8> ParagraphFootnoteSelection<PARAGRAPHS> {
                     && text.encode_utf16().take(4097).count() <= 4096
                     && super::text_box_view::TextBoxView::paragraph_range_is_valid(text, range)
             }
-            3 | 4 => text.encode_utf16().take(4097).count() <= 4096
-                && text.split("\r\n").count() == usize::from(PARAGRAPHS)
+            0 | 3 | 4 => text.encode_utf16().take(4097).count() <= 4096
+                && {
+                    let count = text.split("\r\n").count();
+                    if PARAGRAPHS == 0 { (5..=8).contains(&count) }
+                    else { count == usize::from(PARAGRAPHS) }
+                }
                 && text.split("\r\n").all(|paragraph| {
                     !paragraph.is_empty() && !paragraph.chars().any(char::is_control)
                 })

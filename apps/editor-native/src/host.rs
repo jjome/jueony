@@ -1328,6 +1328,10 @@ impl Host {
         RhwpWrap::three_paragraph_footnote_view(self.current_document(version)?.document(), page, address)
     }
 
+    pub(crate) fn extended_root_footnote_view(&self, version: DocumentVersion, page: u32, address: BodyNoteAddress) -> Result<String, DocumentError> {
+        RhwpWrap::extended_root_footnote_view(self.current_document(version)?.document(), page, address)
+    }
+
     pub(crate) fn four_paragraph_footnote_view(
         &self, version: DocumentVersion, page: u32, address: BodyNoteAddress,
     ) -> Result<String, DocumentError> {

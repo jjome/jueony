@@ -214,6 +214,7 @@ pub(crate) enum ReadOnlyFootnoteDialog {
     Two(String),
     Three(String),
     Four(String),
+    Extended(String),
 }
 
 #[derive(PartialEq, Eq)]
@@ -1963,6 +1964,7 @@ impl Preview {
             2 => self.editor.two_paragraph_footnote_view(version, page, address),
             3 => self.editor.three_paragraph_footnote_view(version, page, address).map(Some),
             4 => self.editor.four_paragraph_footnote_view(version, page, address).map(Some),
+            0 => self.editor.extended_root_footnote_view(version, page, address).map(Some),
             _ => Err(DocumentError::Unsupported),
         }
     }
@@ -1977,8 +1979,12 @@ impl Preview {
             Ok(Some(text)) => Some(ReadOnlyFootnoteDialog::Two(text)),
             Err(DocumentError::Unsupported) => match self.paragraph_footnote_view::<3>(version, address) {
                 Ok(Some(text)) => Some(ReadOnlyFootnoteDialog::Three(text)),
-                Err(DocumentError::Unsupported) => self.paragraph_footnote_view::<4>(version, address)
-                    .ok().flatten().map(ReadOnlyFootnoteDialog::Four),
+                Err(DocumentError::Unsupported) => match self.paragraph_footnote_view::<4>(version, address) {
+                    Ok(Some(text)) => Some(ReadOnlyFootnoteDialog::Four(text)),
+                    Err(DocumentError::Unsupported) => self.paragraph_footnote_view::<0>(version, address)
+                        .ok().flatten().map(ReadOnlyFootnoteDialog::Extended),
+                    _ => None,
+                },
                 _ => None,
             },
             _ => None,

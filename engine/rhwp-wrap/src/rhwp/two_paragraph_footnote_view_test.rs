@@ -304,6 +304,38 @@ fn g099_four_paragraph_root_footnote_hwpx() {
     exercise_four_paragraph_note(DocumentFormat::Hwpx, "hwpx");
 }
 
+#[test]
+fn g099_extended_root_footnote_in_both_formats() {
+    let fifth = "다섯째🚀 문단";
+    let sixth = "여섯째 문단";
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        for additional in [vec![THIRD, FOURTH, fifth], vec![THIRD, FOURTH, fifth, sixth]] {
+            let bytes = extended_note_seed(&additional).encode(format).unwrap();
+            let document = open_document(&bytes).unwrap();
+            let before = document.encode(format).unwrap();
+            let notes = document.body_notes(BODY).unwrap();
+            let expected = [NOTE_FIRST, SECOND].into_iter().chain(additional).collect::<Vec<_>>().join("\r\n");
+            assert_eq!(document.extended_root_footnote_view(0, notes[0]), Ok(expected));
+            if notes.len() == 5 {
+                if let Some(directory) = std::env::var_os("JUEONY_G099_EXTENDED_FOOTNOTE_FIXTURES") {
+                    use std::io::Write;
+                    let directory = std::path::PathBuf::from(directory);
+                    assert!(directory.is_absolute() && directory.is_dir());
+                    let extension = if format == DocumentFormat::Hwp { "hwp" } else { "hwpx" };
+                    std::fs::OpenOptions::new().write(true).create_new(true)
+                        .open(directory.join(format!("root-five-paragraph-note.{extension}"))).unwrap()
+                        .write_all(&bytes).unwrap();
+                }
+            }
+            for address in &notes[1..] {
+                assert_eq!(document.extended_root_footnote_view(0, *address), Err(BodyNoteError::UnsupportedContent));
+            }
+            assert_eq!(document.extended_root_footnote_view(1, notes[0]), Err(BodyNoteError::UnsupportedContent));
+            assert_eq!(document.encode(format).unwrap(), before);
+        }
+    }
+}
+
 fn exercise_four_paragraph_note(format: DocumentFormat, extension: &str) {
     let unsupported = Err(BodyNoteError::UnsupportedContent);
     let original = extended_note_seed(&[THIRD, FOURTH]).encode(format).unwrap();

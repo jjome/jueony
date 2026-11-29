@@ -6959,6 +6959,7 @@ impl WindowState {
             Some(ReadOnlyFootnoteDialog::Two(text)) => return self.view_paragraph_footnote::<2>(hwnd, version, address, &text),
             Some(ReadOnlyFootnoteDialog::Three(text)) => return self.view_paragraph_footnote::<3>(hwnd, version, address, &text),
             Some(ReadOnlyFootnoteDialog::Four(text)) => return self.view_paragraph_footnote::<4>(hwnd, version, address, &text),
+            Some(ReadOnlyFootnoteDialog::Extended(text)) => return self.view_paragraph_footnote::<0>(hwnd, version, address, &text),
             None => {}
         }
         if kind == BodyNoteKind::Footnote && !self.active_document_allows_cell_edit() {

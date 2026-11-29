@@ -327,6 +327,21 @@ impl EngineDocument {
         self.exact_root_footnote_view::<4>(page, address)
     }
 
+    pub(crate) fn extended_root_footnote_view(
+        &self, page: u32, address: BodyNoteAddress,
+    ) -> Result<String, BodyNoteError> {
+        let unsupported = BodyNoteError::UnsupportedContent;
+        let (source, _) = self.root_footnote_source(page, address, 1, 5..=8)?;
+        if direct_footnote_on_page(&self.core, page).ok() != Some(address) {
+            return Err(unsupported);
+        }
+        let paint = self.core.build_page_render_tree(page).map_err(|_| unsupported)?;
+        if !footnote_paint_matches_models(&paint.root, [(&source, "1)")], true) {
+            return Err(unsupported);
+        }
+        Ok(source.join("\r\n"))
+    }
+
     fn exact_root_footnote_view<const N: usize>(
         &self, page: u32, address: BodyNoteAddress,
     ) -> Result<String, BodyNoteError> {
@@ -345,6 +360,13 @@ impl EngineDocument {
     fn exact_root_footnote_source<const N: usize>(
         &self, page: u32, address: BodyNoteAddress, number: u16,
     ) -> Result<([&str; N], TextPosition), BodyNoteError> {
+        let (source, marker) = self.root_footnote_source(page, address, number, N..=N)?;
+        Ok((source.try_into().map_err(|_| BodyNoteError::UnsupportedContent)?, marker))
+    }
+
+    fn root_footnote_source(
+        &self, page: u32, address: BodyNoteAddress, number: u16, counts: std::ops::RangeInclusive<usize>,
+    ) -> Result<(Vec<&str>, TextPosition), BodyNoteError> {
         let unsupported = BodyNoteError::UnsupportedContent;
         if address.kind != BodyNoteKind::Footnote || address.paragraph != 0 {
             return Err(unsupported);
@@ -353,12 +375,13 @@ impl EngineDocument {
         let Some(Control::Footnote(note)) = host.controls.get(address.control) else {
             return Err(BodyNoteError::NoteNotFound);
         };
-        let paragraphs: &[Paragraph; N] = note.paragraphs.as_slice().try_into().map_err(|_| unsupported)?;
+        let paragraphs = note.paragraphs.as_slice();
+        if !counts.contains(&paragraphs.len()) || paragraphs.is_empty() { return Err(unsupported); }
         let first = &paragraphs[0];
         let [Control::AutoNumber(marker)] = first.controls.as_slice() else { return Err(unsupported) };
         let model = self.core.document();
-        let source = paragraphs.each_ref().map(|paragraph| paragraph.text.as_str());
-        let max_text_units = FOOTNOTE_VIEW_MAX_UTF16 - (N - 1) * 2;
+        let source: Vec<_> = paragraphs.iter().map(|paragraph| paragraph.text.as_str()).collect();
+        let max_text_units = FOOTNOTE_VIEW_MAX_UTF16 - (source.len() - 1) * 2;
         if model.header.encrypted || model.header.distribution || model.provenance.hwp3_lineage
             || !supports_body_caret(host) || host.ctrl_data_records.get(address.control).is_some_and(Option::is_some)
             || note.list_header_property != 0 || note.number != number
@@ -554,7 +577,7 @@ fn rendered_root_footnote_paragraphs(core: &DocumentCore, page: u32, section: us
 fn root_footnote_paint_matches_model<const N: usize>(
     root: &::rhwp::renderer::render_tree::RenderNode, source: [&str; N], number: &str,
 ) -> bool {
-    footnote_paint_matches_models(root, [(source, number)], N == 4)
+    footnote_paint_matches_models(root, [(&source, number)], N == 4)
 }
 
 fn paired_footnote_paint_matches_model(
@@ -562,7 +585,7 @@ fn paired_footnote_paint_matches_model(
 ) -> bool {
     let [one, two] = source;
     root_body_note_markers_match(root, owners)
-        && footnote_paint_matches_models(root, [(one, "1)"), (two, "2)")], true)
+        && footnote_paint_matches_models(root, [(&one, "1)"), (&two, "2)")], true)
 }
 
 fn root_body_note_markers_match(
@@ -627,21 +650,21 @@ fn on_footnote_page(node: &::rhwp::renderer::render_tree::RenderNode, (width, he
         && b.x + b.width <= width + FOOTNOTE_PAINT_EPSILON && b.y + b.height <= height + FOOTNOTE_PAINT_EPSILON
 }
 
-fn footnote_paint_matches_models<const N: usize, const NOTES: usize>(
+fn footnote_paint_matches_models<const NOTES: usize>(
     root: &::rhwp::renderer::render_tree::RenderNode,
-    models: [([&str; N], &str); NOTES], require_order: bool,
+    models: [(&[&str], &str); NOTES], require_order: bool,
 ) -> bool {
     use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
 
-    struct Coverage<const N: usize> {
-        offsets: [usize; N],
+    struct Coverage {
+        offsets: Vec<usize>,
         numbered: bool,
         next_paragraph: usize,
         vertical_bounds: Option<(f64, f64)>,
     }
 
-    fn match_runs<const N: usize, const NOTES: usize>(
-        node: &RenderNode, models: &[([&str; N], &str); NOTES], coverage: &mut [Coverage<N>; NOTES],
+    fn match_runs<const NOTES: usize>(
+        node: &RenderNode, models: &[(&[&str], &str); NOTES], coverage: &mut [Coverage; NOTES],
         page: Option<(f64, f64)>, next_note: &mut usize,
     ) -> Option<()> {
         if !node.visible || node.editor_only {
@@ -688,7 +711,7 @@ fn footnote_paint_matches_models<const N: usize, const NOTES: usize>(
                 *offset += count;
                 if page.is_some() && *offset == paragraph.chars().count() {
                     coverage.next_paragraph += 1;
-                    if coverage.next_paragraph == N {
+                    if coverage.next_paragraph == source.len() {
                         *next_note += 1;
                     }
                 }
@@ -711,13 +734,13 @@ fn footnote_paint_matches_models<const N: usize, const NOTES: usize>(
     } else {
         None
     };
-    let mut coverage = std::array::from_fn(|_| Coverage {
-        offsets: [0; N], numbered: false, next_paragraph: 0, vertical_bounds: None,
+    let mut coverage = std::array::from_fn(|index| Coverage {
+        offsets: vec![0; models[index].0.len()], numbered: false, next_paragraph: 0, vertical_bounds: None,
     });
     let mut next_note = 0;
     match_runs(area, &models, &mut coverage, page, &mut next_note).is_some()
         && coverage.iter().zip(models).all(|(covered, (source, _))| {
-            covered.numbered && covered.offsets == source.map(|text| text.chars().count())
+            covered.numbered && covered.offsets.iter().copied().eq(source.iter().map(|text| text.chars().count()))
         })
         && coverage.windows(2).all(|pair| {
             pair[0].vertical_bounds.zip(pair[1].vertical_bounds)

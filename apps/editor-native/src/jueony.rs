@@ -1469,6 +1469,10 @@ impl Jueony {
     }
 
     /// Read four verified paragraphs of the sole root footnote on the displayed page.
+    pub fn extended_root_footnote_view(&self, version: DocumentVersion, page: u32, address: crate::note_editing::BodyNoteAddress) -> Result<String, DocumentError> {
+        self.host.extended_root_footnote_view(version, page, address)
+    }
+
     pub fn four_paragraph_footnote_view(
         &self, version: DocumentVersion, page: u32, address: crate::note_editing::BodyNoteAddress,
     ) -> Result<String, DocumentError> {

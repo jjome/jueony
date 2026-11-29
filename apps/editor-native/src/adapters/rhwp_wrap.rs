@@ -3123,6 +3123,10 @@ impl RhwpWrap {
         document.three_paragraph_footnote_view(page, engine_note(address)).map_err(note_error)
     }
 
+    pub(crate) fn extended_root_footnote_view(document: &Document, page: u32, address: BodyNoteAddress) -> Result<String, DocumentError> {
+        document.extended_root_footnote_view(page, engine_note(address)).map_err(note_error)
+    }
+
     pub(crate) fn four_paragraph_footnote_view(
         document: &Document, page: u32, address: BodyNoteAddress,
     ) -> Result<String, DocumentError> {

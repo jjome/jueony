@@ -2287,8 +2287,29 @@ fn g099_root_four_paragraph_footnote_selection_restarts_in_both_formats() {
     );
 }
 
+const EXTENDED_FOOTNOTE_ROOT: &str = "JUEONY_G099_EXTENDED_FOOTNOTE_RESTART_ROOT";
+const EXTENDED_FOOTNOTE_PREFIX: &str = "g099-extended-footnote-";
+const EXTENDED_FOOTNOTE_PROBE: &str = "window::window_footnote_test::g099_extended_footnote_restart_probe";
+
+#[test]
+#[ignore = "run with both sealed five-paragraph G099 fixtures"]
+fn g099_extended_footnote_selection_restarts_in_both_formats() {
+    window_tabs_test::on_ignored_worker_desktop("g099_extended_footnote_selection_restarts_in_both_formats", || {
+        run_g099_footnote_selection_restart(5, EXTENDED_FOOTNOTE_ROOT, EXTENDED_FOOTNOTE_PREFIX, EXTENDED_FOOTNOTE_PROBE);
+    });
+}
+
+#[test]
+fn g099_extended_footnote_restart_probe() {
+    if std::env::var_os(EXTENDED_FOOTNOTE_ROOT).is_none() { return; }
+    window_tabs_test::on_worker_desktop(EXTENDED_FOOTNOTE_PROBE, || {
+        run_g099_footnote_restart_child(5, EXTENDED_FOOTNOTE_ROOT, EXTENDED_FOOTNOTE_PREFIX);
+    });
+}
+
 fn run_g099_footnote_selection_restart(lines: u8, child_root: &str, prefix: &str, probe: &str) {
-    let variable = if lines == 4 { "JUEONY_G099_FOUR_PARAGRAPH_FOOTNOTE_FIXTURES" }
+    let variable = if lines == 5 { "JUEONY_G099_EXTENDED_FOOTNOTE_FIXTURES" }
+        else if lines == 4 { "JUEONY_G099_FOUR_PARAGRAPH_FOOTNOTE_FIXTURES" }
         else { "JUEONY_G099_TWO_PARAGRAPH_FOOTNOTE_FIXTURES" };
     let fixtures = PathBuf::from(std::env::var_os(variable).unwrap());
     let root = tempfile::Builder::new().prefix(prefix).tempdir().unwrap();
@@ -2351,6 +2372,7 @@ fn g099_footnote_restart_case(lines: u8) -> (&'static str, (usize, usize)) {
         2 => ("two", (11, 3)),
         3 => ("three", (16, 3)),
         4 => ("four", (24, 3)),
+        5 => ("five", (35, 3)),
         _ => panic!("unsupported synthetic note paragraph count"),
     }
 }

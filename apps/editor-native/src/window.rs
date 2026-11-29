@@ -10172,17 +10172,36 @@ impl WindowState {
             Ok(None) => return self.set_notice(hwnd, "보관한 자동 복구본이 없습니다."),
             Err(error) => return show_file_error(hwnd, &error.to_string()),
         };
-        let snapshot = match show_recovery_manager(hwnd, &directory) {
-            Ok(Some(RecoverySelection::Replace(snapshot))) => snapshot,
-            Ok(Some(RecoverySelection::NewTab(snapshot))) => {
-                self.restore_recovery_document_tab(hwnd, snapshot);
-                return;
-            }
+        let tab = self.active_document_tab();
+        let epoch = self.manual_model_tab_epoch.get();
+        let version = self.preview.borrow().document_version();
+        let is_current = || self.active_document_tab() == tab
+            && self.manual_model_tab_epoch.get() == epoch
+            && self.preview.borrow().is_current_version(version);
+        let selection = match show_recovery_manager(hwnd, &directory) {
+            Ok(Some(selection)) => selection,
             Ok(None) => return,
             Err(error) => return show_file_error(hwnd, &error.to_string()),
         };
+        if !is_current() {
+            return self.set_notice(hwnd, "복구본을 선택하는 동안 문서가 바뀌었습니다. 다시 선택하세요.");
+        }
+        let snapshot = match selection {
+            RecoverySelection::Replace(snapshot) => snapshot,
+            RecoverySelection::NewTab(snapshot) => {
+                self.restore_recovery_document_tab(hwnd, snapshot);
+                return;
+            }
+        };
         if !self.confirm_document_change(hwnd) {
             return;
+        }
+        let confirmed_document = self.preview.borrow().document_version();
+        if self.active_document_tab() != tab || self.manual_model_tab_epoch.get() != epoch
+            || confirmed_document.document != version.document
+            || (confirmed_document != version && self.preview.borrow().has_unsaved_changes())
+        {
+            return self.set_notice(hwnd, "복구를 확인하는 동안 문서가 바뀌었습니다. 다시 선택하세요.");
         }
         self.persist_document_view();
         let result = self.preview.borrow_mut().restore_claimed_untitled(snapshot);

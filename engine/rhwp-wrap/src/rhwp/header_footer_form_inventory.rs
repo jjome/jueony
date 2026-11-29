@@ -5,7 +5,7 @@ use crate::rhwp::{
         raw_section_can_rebuild, ResourceState},
 };
 use crate::{BodyParagraph, EditDocumentError, HeaderFooterAddress};
-use ::rhwp::model::raw_provenance::section_model_digest;
+use ::rhwp::model::{document::Section, raw_provenance::section_model_digest};
 
 const UNSUPPORTED: EditDocumentError = EditDocumentError::UnsupportedContent;
 
@@ -19,6 +19,19 @@ pub struct DirectStoryFormParagraph {
     pub target: DirectStoryFormTarget,
     pub text: String,
     pub character_shapes: Vec<u32>,
+}
+
+impl DirectStoryFormParagraph {
+    pub(in crate::rhwp) fn body(address: BodyParagraph, source: &Paragraph) -> Result<Self, EditDocumentError> {
+        let editable = supports_plain_body_edit(source);
+        if !editable && (has_unmapped_annotations(source)
+            || !source.controls.iter().all(|control| matches!(control,
+                Control::SectionDef(_) | Control::ColumnDef(_) | Control::Header(_) | Control::Footer(_))))
+        {
+            return Err(UNSUPPORTED);
+        }
+        read_paragraph(DirectStoryFormTarget::Body { address, editable }, source)
+    }
 }
 
 pub struct DirectStoryForm {
@@ -48,24 +61,31 @@ impl EngineDocument {
         {
             return Err(UNSUPPORTED);
         }
-        let stories = self.section_header_footers(0).map_err(|_| UNSUPPORTED)?;
-        if stories.is_empty() { return Err(UNSUPPORTED); }
         let mut expected = copy_section_model(section);
         if !raw_section_can_rebuild(section, &expected) { return Err(UNSUPPORTED); }
         let mut paragraphs = Vec::new();
         for (index, source) in section.paragraphs.iter().enumerate() {
             let address = BodyParagraph { section: 0, paragraph: index };
-            let editable = supports_plain_body_edit(source);
-            if !editable && (has_unmapped_annotations(source)
-                || !source.controls.iter().all(|control| matches!(control,
-                    Control::SectionDef(_) | Control::ColumnDef(_) | Control::Header(_) | Control::Footer(_))))
-            {
-                return Err(UNSUPPORTED);
+            let row = DirectStoryFormParagraph::body(address, source)?;
+            if matches!(row.target, DirectStoryFormTarget::Body { editable: true, .. }) {
+                erase_text_for_structure_check(&mut expected.paragraphs[index]);
             }
-            paragraphs.push(read_paragraph(DirectStoryFormTarget::Body { address, editable }, source)?);
-            if editable { erase_text_for_structure_check(&mut expected.paragraphs[index]); }
+            paragraphs.push(row);
         }
+        let bands = self.append_direct_form_stories(section, &mut expected, &mut paragraphs)?;
+        if bands.is_empty() { return Err(UNSUPPORTED); }
+        Ok(DirectStoryForm {
+            paragraphs, bands, page_count: self.core.page_count(), structure: section_model_digest(&expected),
+            resources: form_resource_state(document),
+        })
+    }
 
+    pub(in crate::rhwp) fn append_direct_form_stories(
+        &self, section: &Section, expected: &mut Section, paragraphs: &mut Vec<DirectStoryFormParagraph>,
+    ) -> Result<Vec<(HeaderFooterAddress, Vec<u32>)>, EditDocumentError> {
+        let document = self.core.document();
+        if !supports_form_section(document, section) { return Err(UNSUPPORTED); }
+        let stories = self.section_header_footers(0).map_err(|_| UNSUPPORTED)?;
         let mut bands = Vec::new();
         for address in stories {
             let host = body_paragraph(&self.core, address.anchor).ok_or(UNSUPPORTED)?;
@@ -101,10 +121,7 @@ impl EngineDocument {
             }
             bands.push((address, active_pages));
         }
-        Ok(DirectStoryForm {
-            paragraphs, bands, page_count: self.core.page_count(), structure: section_model_digest(&expected),
-            resources: form_resource_state(document),
-        })
+        Ok(bands)
     }
 }
 

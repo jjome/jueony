@@ -2079,6 +2079,40 @@ fn portable_empty_border(info: &DocInfo, id: u16) -> bool {
     })
 }
 
+fn portable_paragraph_decoration(info: &DocInfo, id: u16) -> Result<Option<serde_json::Value>, EditDocumentError> {
+    if portable_empty_border(info, id) {
+        return Ok(None);
+    }
+    let unsupported = EditDocumentError::UnsupportedContent;
+    let index = usize::from(id.checked_sub(1).ok_or(unsupported)?);
+    let border = info.border_fills.get(index).ok_or(unsupported)?;
+    let fill = &border.fill;
+    let line = border.borders[0];
+    let solid = fill.solid.as_ref().filter(|solid| {
+        solid.pattern_type == -1 && solid.background_color <= 0x00ff_ffff && solid.pattern_color <= 0x00ff_ffff
+    }).ok_or(unsupported)?;
+    if border.attr != 0 || border.three_d || border.center_line != Default::default()
+        || line.line_type != BorderLineType::Solid || line.width > 15 || line.color > 0x00ff_ffff
+        || border.borders != [line; 4] || fill.fill_type != FillType::Solid
+        || fill.alpha != 0 || fill.gradient.is_some() || fill.image.is_some()
+        || border.raw_data.as_deref().is_some_and(|raw| raw != serialize_border_fill(border))
+    {
+        return Err(unsupported);
+    }
+    let side = serde_json::json!({ "type": 1, "width": line.width, "color": portable_rgb(line.color) });
+    Ok(Some(serde_json::json!({
+        "borderLeft": side, "borderRight": side, "borderTop": side, "borderBottom": side,
+        "fillType": "solid", "fillColor": portable_rgb(solid.background_color),
+        "patternColor": portable_rgb(solid.pattern_color), "patternType": -1,
+        "borderSpacing": [0, 0, 0, 0],
+    })))
+}
+
+fn portable_rgb(bgr: u32) -> String {
+    format!("#{:02x}{:02x}{:02x}", bgr as u8, (bgr >> 8) as u8, (bgr >> 16) as u8)
+}
+
+
 fn portable_horizontal_geometry(units: i32) -> Option<serde_json::Value> {
     // Legacy v1 stores one decimal CSS pixel and imports at 150 native units per pixel.
     if !(-150_000..=150_000).contains(&units) || units % 15 != 0 {
@@ -2099,6 +2133,7 @@ fn portable_plain_shapes(
     let para = &info.para_shapes[usize::from(para)];
     let chars = &info.char_shapes[usize::from(chars)];
     let tab = info.tab_defs.get(usize::from(para.tab_def_id)).ok_or(unsupported)?;
+    let decoration = portable_paragraph_decoration(info, para.border_fill_id)?;
     let margin_left = portable_horizontal_geometry(para.margin_left).ok_or(unsupported)?;
     let margin_right = portable_horizontal_geometry(para.margin_right).ok_or(unsupported)?;
     let indent = portable_horizontal_geometry(para.indent).ok_or(unsupported)?;
@@ -2111,7 +2146,7 @@ fn portable_plain_shapes(
         || para.line_spacing_v2 != 0 && para.line_spacing_v2 != para.line_spacing as u32
         || para.attr1 & (1 << 8) == 0
         || para.spacing_before != 0 || para.spacing_after != 0
-        || para.border_spacing != [0; 4] || !portable_empty_border(info, para.border_fill_id)
+        || para.border_spacing != [0; 4]
         || tab.attr & !3 != 0 || tab.tabs.len() > 32
         || tab.tabs.iter().any(|stop| !(1..=283465).contains(&stop.position) || stop.tab_type > 3 || stop.fill_type > 3)
         || tab.tabs.windows(2).any(|pair| pair[0].position >= pair[1].position)
@@ -2147,7 +2182,6 @@ fn portable_plain_shapes(
         }
         Ok(face.name.as_str())
     }).collect::<Result<Vec<_>, _>>()?;
-    let color = |bgr: u32| format!("#{:02x}{:02x}{:02x}", bgr as u8, (bgr >> 8) as u8, (bgr >> 16) as u8);
     let underline = match chars.underline_type {
         UnderlineType::None => "None", UnderlineType::Bottom => "Bottom", UnderlineType::Top => "Top",
     };
@@ -2175,12 +2209,16 @@ fn portable_plain_shapes(
             "autoLeft": tab.auto_tab_left, "autoRight": tab.auto_tab_right, "stops": stops,
         });
     }
+    if let Some(decoration) = decoration {
+        paragraph["decoration"] = decoration;
+    }
     Ok((paragraph, serde_json::json!({
         "fontFamilies": fonts, "fontSize": chars.base_size,
         "bold": chars.bold, "italic": chars.italic, "underline": underline != "None", "underlineType": underline,
-        "underlineColor": color(chars.underline_color), "strikethrough": chars.strikethrough,
-        "strikeColor": color(chars.strike_color), "textColor": color(chars.text_color), "shadeColor": color(chars.shade_color),
-        "shadowType": chars.shadow_type, "shadowColor": color(chars.shadow_color),
+        "underlineColor": portable_rgb(chars.underline_color), "strikethrough": chars.strikethrough,
+        "strikeColor": portable_rgb(chars.strike_color), "textColor": portable_rgb(chars.text_color),
+        "shadeColor": portable_rgb(chars.shade_color), "shadowType": chars.shadow_type,
+        "shadowColor": portable_rgb(chars.shadow_color),
         "shadowOffsetX": chars.shadow_offset_x, "shadowOffsetY": chars.shadow_offset_y,
         "outlineType": chars.outline_type, "subscript": chars.subscript, "superscript": chars.superscript,
         "emboss": chars.emboss, "engrave": chars.engrave, "emphasisDot": chars.emphasis_dot,

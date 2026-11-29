@@ -181,6 +181,47 @@ impl PortableTabs {
 }
 
 
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PortableParagraphDecoration {
+    border_left: PortableBorderSide,
+    border_right: PortableBorderSide,
+    border_top: PortableBorderSide,
+    border_bottom: PortableBorderSide,
+    fill_type: String,
+    fill_color: String,
+    pattern_color: String,
+    pattern_type: i8,
+    border_spacing: [u16; 4],
+}
+
+#[derive(Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct PortableBorderSide {
+    #[serde(rename = "type")]
+    line_type: u8,
+    width: u8,
+    color: String,
+}
+
+impl PortableParagraphDecoration {
+    fn canonicalize(&mut self) -> bool {
+        let valid_rgb = |color: &mut String| {
+            color.make_ascii_lowercase();
+            color.len() == 7 && color.starts_with('#') && color.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
+        };
+        for side in [&mut self.border_left, &mut self.border_right, &mut self.border_top, &mut self.border_bottom] {
+            if side.line_type != 1 || side.width > 15 || !valid_rgb(&mut side.color) {
+                return false;
+            }
+        }
+        self.border_right == self.border_left && self.border_top == self.border_left && self.border_bottom == self.border_left
+            && self.fill_type == "solid" && self.pattern_type == -1 && self.border_spacing == [0; 4]
+            && valid_rgb(&mut self.fill_color) && valid_rgb(&mut self.pattern_color)
+    }
+}
+
+
 fn unique_shape<'de, D: serde::Deserializer<'de>>(value: D) -> std::result::Result<Map<String, Value>, D::Error> {
     struct ShapeVisitor;
     impl<'de> serde::de::Visitor<'de> for ShapeVisitor {
@@ -195,6 +236,12 @@ fn unique_shape<'de, D: serde::Deserializer<'de>>(value: D) -> std::result::Resu
                         return Err(serde::de::Error::custom("invalid portable paragraph tabs"));
                     }
                     serde_json::to_value(tabs).map_err(serde::de::Error::custom)?
+                } else if key == "decoration" {
+                    let mut decoration: PortableParagraphDecoration = input.next_value()?;
+                    if !decoration.canonicalize() {
+                        return Err(serde::de::Error::custom("invalid portable paragraph decoration"));
+                    }
+                    serde_json::to_value(decoration).map_err(serde::de::Error::custom)?
                 } else {
                     input.next_value()?
                 };
@@ -412,7 +459,7 @@ fn parse_portable_paragraph_pair(bytes: &[u8]) -> Result<Package> {
     Ok(package)
 }
 
-fn styles(package: &Package, permit_tabs: bool) -> Result<Vec<StylePreview>> {
+fn styles(package: &Package, portable_references: bool) -> Result<Vec<StylePreview>> {
     if package.format != "jueony-styles" || package.version != 1 {
         return Err(UnsupportedVersion);
     }
@@ -434,7 +481,7 @@ fn styles(package: &Package, permit_tabs: bool) -> Result<Vec<StylePreview>> {
         {
             return Err(InvalidDefinition);
         }
-        validate_shapes(&style.char, &style.para, permit_tabs)?;
+        validate_shapes(&style.char, &style.para, portable_references)?;
         let definition = serde_json::to_vec(style).map_err(|_| InvalidDefinition)?;
         let basics = StyleBasics {
             fonts: serde_json::from_value(style.char["fontFamilies"].clone()).map_err(|_| InvalidDefinition)?,
@@ -467,7 +514,7 @@ fn valid_text(value: &str, limit: usize, empty_allowed: bool) -> bool {
         && !value.bytes().any(|b| b < 32 || b == 127)
 }
 
-fn validate_shapes(char: &Map<String, Value>, para: &Map<String, Value>, permit_tabs: bool) -> Result<()> {
+fn validate_shapes(char: &Map<String, Value>, para: &Map<String, Value>, portable_references: bool) -> Result<()> {
     const COLORS: &[&str] = &["underlineColor", "strikeColor", "textColor", "shadeColor", "shadowColor"];
     const CHAR_FLAGS: &[&str] = &["bold", "italic", "underline", "strikethrough", "subscript", "superscript", "emboss", "engrave", "kerning"];
     const PARA_FLAGS: &[&str] = &["widowOrphan", "keepWithNext", "keepLines", "pageBreakBefore", "fontLineHeight", "singleLine", "autoSpaceKrEn", "autoSpaceKrNum"];
@@ -490,7 +537,7 @@ fn validate_shapes(char: &Map<String, Value>, para: &Map<String, Value>, permit_
         || COLORS.contains(&key) || CHAR_FLAGS.contains(&key)
         || CHAR_NUMBERS.iter().any(|item| item.0 == key) || LANGUAGE_VALUES.iter().any(|item| item.0 == key);
     let para_known = |key: &str| matches!(key, "alignment" | "lineSpacingType")
-        || permit_tabs && key == "tabs"
+        || portable_references && matches!(key, "tabs" | "decoration")
         || PARA_FLAGS.contains(&key) || OPTIONAL_PARA.contains(&key) || PARA_NUMBERS.iter().any(|item| item.0 == key);
     if char.keys().any(|key| !char_known(key)) || para.keys().any(|key| !para_known(key)) {
         return Err(UnsupportedDefinition);

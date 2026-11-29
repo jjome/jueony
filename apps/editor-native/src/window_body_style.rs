@@ -3986,6 +3986,9 @@ mod tests {
         });
     }
 
+    const PORTABLE_PAIR_BORDER: [u8; 3] = [22, 85, 132];
+    const PORTABLE_PAIR_BACKGROUND: [u8; 3] = [232, 241, 250];
+
     fn assert_portable_paragraph_pair_export(window: &Window, scratch: &Path) {
         use crate::file_dialog::modal_test::VIEW_BACKUP_REQUEST;
 
@@ -4008,13 +4011,14 @@ mod tests {
         let geometry = jueony_editor_native::ParagraphGeometry {
             margin_left: 4320, margin_right: 2400, indent: -750, spacing_before: 0, spacing_after: 0,
         };
-        let (authored_source, source_tab) = author_portable_pair_with_tabs(
+        let (authored_source, source_resources) = author_portable_pair_with_tabs(
             &mut editor, &canonical, [first, second], geometry, false,
         );
-        let (authored_target, target_tab) = author_portable_pair_with_tabs(
+        let (authored_target, target_resources) = author_portable_pair_with_tabs(
             &mut editor, &canonical, [first, second], geometry, true,
         );
-        assert_ne!(source_tab, target_tab);
+        assert_ne!(source_resources.0, target_resources.0);
+        assert_ne!(source_resources.1, target_resources.1);
         let (unrepresentable, _) = author_portable_pair_with_tabs(
             &mut editor, &canonical, [first, second],
             jueony_editor_native::ParagraphGeometry { margin_left: 4321, ..geometry }, false,
@@ -4069,6 +4073,12 @@ mod tests {
                 assert_eq!(item["para"]["marginLeft"], serde_json::json!(28.8));
                 assert_eq!(item["para"]["marginRight"], 16);
                 assert_eq!(item["para"]["indent"], -5);
+                let side = serde_json::json!({ "type": 1, "width": 8, "color": "#165584" });
+                assert_eq!(item["para"]["decoration"], serde_json::json!({
+                    "borderLeft": side, "borderRight": side, "borderTop": side, "borderBottom": side,
+                    "fillType": "solid", "fillColor": "#e8f1fa",
+                    "patternColor": "#000000", "patternType": -1, "borderSpacing": [0, 0, 0, 0],
+                }));
                 assert_eq!(item["para"]["tabs"], serde_json::json!({
                     "autoLeft": true, "autoRight": false,
                     "stops": [
@@ -4087,16 +4097,23 @@ mod tests {
                 Err(jueony_editor_native::FileError::TargetExists));
             assert_eq!(std::fs::read(no_clobber).unwrap(), b"existing JSON file");
             assert_eq!(std::fs::read(&source).unwrap(), bytes);
-            let duplicate = String::from_utf8(json).unwrap().replacen(
+            let json = String::from_utf8(json).unwrap();
+            let duplicate = json.replacen(
                 "\"position\": 3600", "\"position\": 3600, \"position\": 3610", 1,
             );
             assert!(duplicate.contains("\"position\": 3600, \"position\": 3610"));
             assert!(jueony_editor_native::workspaces::read_portable_paragraph_pair(duplicate.as_bytes()).is_err());
+            let duplicate_width = json.replacen("\"width\": 8", "\"width\": 8, \"width\": 9", 1);
+            assert_ne!(duplicate_width, json);
+            assert!(jueony_editor_native::workspaces::read_portable_paragraph_pair(duplicate_width.as_bytes()).is_err());
+            let no_fill = json.replacen("\"fillType\": \"solid\"", "\"fillType\": \"none\"", 1);
+            assert_ne!(no_fill, json);
+            assert!(jueony_editor_native::workspaces::read_portable_paragraph_pair(no_fill.as_bytes()).is_err());
 
             let target = scratch.join(format!("portable-pair-target.{ext}"));
             std::fs::write(&target, editor.encode_document(authored_target, format).unwrap()).unwrap();
             state.open_document_path(hwnd, target.clone());
-            assert_portable_paragraph_pair_import(window, scratch, format, ext, &target, &output, target_tab, geometry);
+            assert_portable_paragraph_pair_import(window, scratch, format, ext, &target, &output, target_resources, geometry);
         }
 
         let (paragraph_shape, _) = editor.paragraph_style_shape_ids(cycle, second).unwrap();
@@ -4140,7 +4157,7 @@ mod tests {
     fn author_portable_pair_with_tabs(
         editor: &mut jueony_editor_native::Jueony, canonical: &[u8], styles: [u8; 2],
         geometry: jueony_editor_native::ParagraphGeometry, shifted: bool,
-    ) -> (jueony_editor_native::DocumentVersion, u16) {
+    ) -> (jueony_editor_native::DocumentVersion, (u16, u16)) {
         use jueony_editor_native::{ParagraphTabStop, ParagraphTabs};
         use std::io::Read;
 
@@ -4151,6 +4168,7 @@ mod tests {
                 auto_left: false, auto_right: false,
                 stops: vec![ParagraphTabStop { position: 1200, alignment: 0, leader: 0 }],
             }).unwrap();
+            version = editor.set_paragraph_solid_background(version, paragraph, [5, 9, 19]).unwrap();
         }
         let tabs = ParagraphTabs {
             auto_left: true, auto_right: false,
@@ -4161,6 +4179,8 @@ mod tests {
         };
         version = editor.set_paragraph_tabs(version, paragraph, tabs.clone()).unwrap();
         version = editor.set_paragraph_geometry(version, paragraph, geometry).unwrap();
+        version = editor.set_paragraph_solid_background(version, paragraph, PORTABLE_PAIR_BACKGROUND).unwrap();
+        version = editor.set_paragraph_solid_border(version, paragraph, PORTABLE_PAIR_BORDER).unwrap();
         assert_eq!(editor.paragraph_tabs(version, paragraph), Ok(tabs));
         assert_eq!(editor.paragraph_geometry(version, paragraph), Ok(geometry));
         let shaped = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
@@ -4188,12 +4208,12 @@ mod tests {
         let document = editor.open_document(&shaped).unwrap();
         assert_eq!(editor.paragraph_geometry(document, paragraph), Ok(geometry));
         let shape = editor.paragraph_style_shape_ids(document, styles[1]).unwrap().0;
-        let tab = portable_pair_saved_tab_reference(&shaped, styles[1]);
-        assert_eq!(shape, tab.0);
-        (document, tab.1)
+        let (saved_shape, tab, border) = portable_pair_saved_resources(&shaped, styles[1]);
+        assert_eq!(shape, saved_shape);
+        (document, (tab, border))
     }
 
-    fn portable_pair_saved_tab_reference(hwpx: &[u8], style: u8) -> (u16, u16) {
+    fn portable_pair_saved_resources(hwpx: &[u8], style: u8) -> (u16, u16, u16) {
         use std::io::Read;
 
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(hwpx)).unwrap();
@@ -4204,16 +4224,19 @@ mod tests {
         let shape = xml.descendants().find(|node| {
             node.has_tag_name("style") && node.attribute("id") == Some(style.as_str())
         }).unwrap().attribute("paraPrIDRef").unwrap();
-        let tab = xml.descendants().find(|node| {
+        let para = xml.descendants().find(|node| {
             node.has_tag_name("paraPr") && node.attribute("id") == Some(shape)
-        }).unwrap().attribute("tabPrIDRef").unwrap();
-        (shape.parse().unwrap(), tab.parse().unwrap())
+        }).unwrap();
+        let tab = para.attribute("tabPrIDRef").unwrap();
+        let border = para.children().find(|node| node.has_tag_name("border"))
+            .unwrap().attribute("borderFillIDRef").unwrap();
+        (shape.parse().unwrap(), tab.parse().unwrap(), border.parse().unwrap())
     }
 
 
     fn assert_portable_paragraph_pair_import(
         window: &Window, scratch: &Path, format: DocumentFormat, ext: &str,
-        original: &Path, package: &Path, tab: u16, geometry: jueony_editor_native::ParagraphGeometry,
+        original: &Path, package: &Path, resources: (u16, u16), geometry: jueony_editor_native::ParagraphGeometry,
     ) {
         use crate::file_dialog::modal_test::{FORM_SAVE_REQUEST, VIEW_BACKUP_REQUEST};
 
@@ -4244,7 +4267,8 @@ mod tests {
             for slot in [0, 1] {
                 let style = expected_ids[slot];
                 assert_eq!(editor.next_paragraph_style(saved, style), Ok(Some(expected_ids[1 - slot])));
-                assert_eq!(portable_pair_saved_tab_reference(&hwpx, style).1, tab);
+                let (_, tab, border) = portable_pair_saved_resources(&hwpx, style);
+                assert_eq!((tab, border), resources);
                 let original_name = expected_names[slot].split(" (").next().unwrap();
                 let original_style = originals.iter().find(|(_, name)| name == original_name).unwrap().0;
                 assert_eq!(editor.paragraph_style_shape_ids(saved, style),
@@ -4255,6 +4279,8 @@ mod tests {
             assert_eq!(editor.paragraph(saved, paragraph), Ok(body));
             assert_eq!(editor.paragraph_style(saved, paragraph), Ok(owner));
             assert_eq!(editor.paragraph_geometry(saved, paragraph), Ok(geometry));
+            assert_eq!(editor.paragraph_solid_border(saved, paragraph), Ok(Some(PORTABLE_PAIR_BORDER)));
+            assert_eq!(editor.paragraph_solid_background(saved, paragraph), Ok(Some(PORTABLE_PAIR_BACKGROUND)));
             assert_eq!(editor.page_layout(saved, 0..1).unwrap(), layout);
         };
         let revision = || state.preview.borrow().page_with_version().unwrap().0;

@@ -778,6 +778,23 @@ pub(crate) fn confirm_local_read_range_proposal(
     Ok(approved.then(|| NetworkConsent::from_user_approval(selection)))
 }
 
+pub(crate) fn confirm_local_layout_audit(
+    owner: HWND, selection: &ModelSelection, prompt: &str,
+) -> Result<Option<NetworkConsent>, ModelDialogError> {
+    if !matches!(selection.provider(), ProviderId::OpenAiCompatibleLoopback(_)) {
+        return Err(ModelDialogError::TextUnavailable);
+    }
+    let draft = Draft { selection: selection.clone(), prompt: prompt.to_owned(), replacement_key: None };
+    let state = DialogState::new(Stage::Review { draft: &draft,
+        local_scope: Some("현재 쪽에서 확인한 표 경고의 위치와 좌표만 보냅니다. 원문은 전송하지 않습니다.") });
+    let mut controls = REVIEW_CONTROLS;
+    controls[2].text = "로컬 전송 주소";
+    controls[6].text = "전송할 표 넘침 경고";
+    controls[8].text = "전송 승인";
+    let approved = run_dialog(owner, &state, "표 넘침 로컬 전송 확인", 246, &controls)?;
+    Ok(approved.then(|| NetworkConsent::from_user_approval(selection)))
+}
+
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 pub(crate) const SYNTHETIC_CONNECTION_TITLE: &str = "N024 synthetic connection";
 

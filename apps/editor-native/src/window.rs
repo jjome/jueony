@@ -386,6 +386,7 @@ enum ModelCommand {
     ReadSuggestion { retry: bool },
     BodyDraft,
     LayoutAudit,
+    LocalLayoutAudit,
     CombinedLayoutAudit,
     WithReference,
     CitationRewrite,
@@ -1479,6 +1480,7 @@ impl WindowState {
             MenuCommand::ModelBodyDraft => self.run_model_command(hwnd, ModelCommand::BodyDraft, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelReadSuggestion => self.run_model_command(hwnd, ModelCommand::ReadSuggestion { retry: false }, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelLayoutAudit => self.run_model_command(hwnd, ModelCommand::LayoutAudit, Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelLocalLayoutAudit => self.run_model_command(hwnd, ModelCommand::LocalLayoutAudit, None),
             MenuCommand::ModelCombinedLayoutAudit => self.run_model_command(hwnd, ModelCommand::CombinedLayoutAudit, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelSubdivideThirds => self.run_model_command(hwnd, ModelCommand::Subdivision { rows: 1, columns: 3 }, None),
             MenuCommand::ModelSubdivideBoundedGrid => self.run_model_command(hwnd, ModelCommand::BoundedSubdivision, None),
@@ -1627,6 +1629,7 @@ impl WindowState {
                     ModelCommand::ReviewReadParagraph => self.review_read_paragraph_selection(hwnd),
                     ModelCommand::EditReadParagraph => self.start_read_paragraph_edit(hwnd, false),
                     ModelCommand::EditLocalReadParagraph => self.start_read_paragraph_edit(hwnd, true),
+                    ModelCommand::LocalLayoutAudit => self.start_local_layout_audit(hwnd),
                     _ => self.start_model_request(hwnd, command, provider),
                 }
             }
@@ -2493,7 +2496,7 @@ impl WindowState {
         let citation_tab = self.active_document_tab();
         let mut edit = match command {
             ModelCommand::Prompt | ModelCommand::LocalPrompt | ModelCommand::LocalConnectionCheck | ModelCommand::ReadSeed | ModelCommand::ReadSeedParagraph | ModelCommand::ReviewReadParagraph | ModelCommand::EditReadParagraph | ModelCommand::EditLocalReadParagraph | ModelCommand::BodyDraft | ModelCommand::WithReference | ModelCommand::Bookmark | ModelCommand::LayoutAudit | ModelCommand::CombinedLayoutAudit
-                | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete | ModelCommand::SimpleCellTextWithExcel
+                | ModelCommand::LocalLayoutAudit | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete | ModelCommand::SimpleCellTextWithExcel
                 | ModelCommand::ParagraphOutline | ModelCommand::NumberingClone | ModelCommand::FormulaFill | ModelCommand::StoredSum | ModelCommand::MonthFill | ModelCommand::DateIntervalFill | ModelCommand::SectionTabs | ModelCommand::SectionPaper | ModelCommand::SectionMerge | ModelCommand::RemoveEmptySection | ModelCommand::PageHide | ModelCommand::SectionBreak | ModelCommand::SectionColumns | ModelCommand::PositionedNestedCaption(_) | ModelCommand::TableRowSplit | ModelCommand::NextStyle | ModelCommand::ApplyStyle | ModelCommand::BodyWeight | ModelCommand::BodyParagraphFormat | ModelCommand::BasicListCreate { .. } | ModelCommand::ChangeStoredList | ModelCommand::BlankTable | ModelCommand::BodyParagraphInsert | ModelCommand::StyleCreate | ModelCommand::StyleRename | ModelCommand::HeaderFooterAlignment | ModelCommand::HeaderFooterBold | ModelCommand::HeaderFooterCreation(_) | ModelCommand::HeaderFooterDeletion(_) | ModelCommand::HeaderFooterText | ModelCommand::MasterLine { .. } | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::ReplacePrimaryChar | ModelCommand::SimpleCellText | ModelCommand::JoinTables | ModelCommand::RectangleMerge | ModelCommand::RepeatTitles | ModelCommand::AssignTitles | ModelCommand::TablePageBreak | ModelCommand::CellWidth | ModelCommand::RowHeight | ModelCommand::CellPadding | ModelCommand::CellBold | ModelCommand::CellAlignment | ModelCommand::InsertSimpleRow | ModelCommand::InsertRepeatedBodyRow | ModelCommand::InsertVerticalMergeRow | ModelCommand::InsertFirstRepeatedTitleRow | ModelCommand::InsertLastRepeatedTitleRow | ModelCommand::DeleteEmptyRow | ModelCommand::DeleteRepeatedBodyRow | ModelCommand::DeleteVerticalMergeRow | ModelCommand::DeleteEmptyFirstTitleRow | ModelCommand::DeleteEmptyLastTitleRow | ModelCommand::DeleteEmptyColumn | ModelCommand::InsertSimpleColumn | ModelCommand::Subdivision { .. } | ModelCommand::BoundedSubdivision => None,
             ModelCommand::Rewrite | ModelCommand::CitationRewrite | ModelCommand::BodyCandidates | ModelCommand::ReadSuggestion { .. } => {
                 let captured = self.preview.borrow().capture_agent_tool_review(None);
@@ -3754,6 +3757,63 @@ impl WindowState {
         self.document_read_input_ready()
             && self.preview.borrow().model_layout_audit_is_current(tab, target)
             && self.model_layout_audit_environment().is_some_and(|environment| target.matches_environment(&environment))
+            && target.local_policy().is_none_or(|policy| read_range_policy_snapshot().as_ref() == Some(policy))
+    }
+
+    fn start_local_layout_audit(&self, hwnd: HWND) {
+        use jueony_editor_native::model_runtime::{GenerationRequest, institutional_policy::check_configured_request};
+
+        let Some(policy) = read_range_policy_snapshot() else {
+            return self.set_notice(hwnd, "표 넘침 제안의 기관 전송 정책을 확인할 수 없습니다.");
+        };
+        let Some(environment) = self.model_layout_audit_environment() else {
+            return self.set_notice(hwnd, "표 넘침을 확인할 업무 또는 원본 파일을 확인할 수 없습니다.");
+        };
+        let tab = self.active_document_tab().map(|tab| tab.get());
+        let prepared = self.preview.borrow().prepare_model_layout_audit(tab);
+        let (mut target, prompt) = match prepared {
+            Ok(prepared) => prepared,
+            Err(_) => return self.set_notice(hwnd, "현재 쪽의 표 셀 넘침 경고가 정확히 한 건일 때 읽기 제안을 요청할 수 있습니다."),
+        };
+        target.bind_environment(environment);
+        target.bind_local_policy(policy.clone());
+        let selection = match crate::model_dialog::choose_local_model(hwnd, None) {
+            Ok(Some(selection)) => selection,
+            Ok(None) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        let stale = "확인한 문서, 표시 쪽 또는 전송 정책이 바뀌어 전송하지 않았습니다.";
+        if !self.model_layout_audit_is_current(&target) {
+            return self.set_notice(hwnd, stale);
+        }
+        let consent = match crate::model_dialog::confirm_local_layout_audit(hwnd, &selection, &prompt) {
+            Ok(Some(consent)) => consent,
+            Ok(None) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        let request = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
+        if let Err(error) = check_configured_request(policy.as_ref().map(|(path, _)| path.as_path()), &request, false, false) {
+            return self.set_notice(hwnd, error.to_string());
+        }
+        if !self.model_layout_audit_is_current(&target) {
+            return self.set_notice(hwnd, stale);
+        }
+
+        let mut failure = None;
+        let started = self.model_session.start(None, None, |id| {
+            if unsafe { SetTimer(Some(hwnd), id, 125, None) } == 0 {
+                return Err("표 넘침 제안 상태 확인을 시작할 수 없습니다.");
+            }
+            ModelJob::spawn_local_layout_audit(target, selection, prompt, consent).map_err(|error| {
+                let _ = unsafe { KillTimer(Some(hwnd), id) };
+                failure = Some(error.to_string());
+                "로컬 표 넘침 제안을 시작할 수 없습니다."
+            })
+        });
+        match started {
+            Ok(()) => self.set_notice(hwnd, "로컬 표 넘침 제안을 기다립니다. Ctrl+Shift+M으로 취소할 수 있습니다."),
+            Err(message) => self.set_notice(hwnd, failure.unwrap_or_else(|| message.to_owned())),
+        }
     }
 
     fn review_model_layout_audit(&self, hwnd: HWND, target: &crate::preview::agent_layout_audit::LayoutAuditTarget,
@@ -9572,7 +9632,7 @@ impl ModelCommand {
         matches!(
             self,
             Self::ReadSeed | Self::ReadSeedParagraph | Self::ReviewReadParagraph
-                | Self::ReadSuggestion { .. } | Self::LayoutAudit | Self::CombinedLayoutAudit
+                | Self::ReadSuggestion { .. } | Self::LayoutAudit | Self::LocalLayoutAudit | Self::CombinedLayoutAudit
         )
     }
 }

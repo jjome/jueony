@@ -855,6 +855,23 @@ impl ModelJob {
         })
     }
 
+    pub(crate) fn spawn_local_layout_audit(
+        target: crate::preview::agent_layout_audit::LayoutAuditTarget,
+        selection: ModelSelection, prompt: String, consent: NetworkConsent,
+    ) -> io::Result<Self> {
+        if !matches!(selection.provider(), ProviderId::OpenAiCompatibleLoopback(_)) || !consent.permits(&selection) {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, ModelFailure::ConsentRequired));
+        }
+        Self::spawn_approved_local_text(selection, consent, prompt, None, false, |result| {
+            if !jueony_editor_native::model_runtime::valid_body_draft(&result.text)
+                || result.text.trim_start().starts_with(['{', '[', '`'])
+            {
+                return Err(ModelFailure::InvalidResponse);
+            }
+            Ok(ModelOutput::LayoutAudit(target, result))
+        })
+    }
+
     fn spawn_local_read_only(
         current: &ChatModelSettings, approval: ChatModelApproval, prompt: String,
         references: Option<ModelReferenceData>, includes_selected_body: bool,

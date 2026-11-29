@@ -1046,7 +1046,9 @@ fn native_institution_body_form_fields_fill_saved_copy_without_editing_active_ta
             assert_active();
             exercise_table_body_form(&window, scratch.path(), format, extension);
             assert_active();
-            exercise_story_body_form(&window, scratch.path(), format, extension);
+            exercise_story_body_form(&window, scratch.path(), format, extension, false);
+            assert_active();
+            exercise_story_body_form(&window, scratch.path(), format, extension, true);
             assert_active();
         }
         MACRO_TEST_PROFILE.set(None);
@@ -1123,9 +1125,10 @@ fn exercise_table_body_form(window: &Window, directory: &Path, format: DocumentF
     assert_eq!(window.state.active_document_tab(), current);
 }
 
-fn exercise_story_body_form(window: &Window, directory: &Path, format: DocumentFormat, extension: &str) {
+fn exercise_story_body_form(window: &Window, directory: &Path, format: DocumentFormat, extension: &str, with_table: bool) {
     use jueony_editor_native::{
-        HeaderFooterKind::{Footer, Header}, HeaderFooterPages, ReplaceHeaderFooterText, TextPosition,
+        CellParagraph, CellTextRange, CharacterFormat, FontWeight, FormatBodyText, HeaderFooterKind::{Footer, Header},
+        HeaderFooterPages, ReplaceCellText, ReplaceHeaderFooterText, TextPosition,
         business_form::BusinessFormTemplate,
     };
 
@@ -1134,8 +1137,9 @@ fn exercise_story_body_form(window: &Window, directory: &Path, format: DocumentF
     let first = Paragraph { section: 0, index: 0 };
     let body = editor.split_paragraph(blank, TextPosition { paragraph: first, byte: 0 }).unwrap();
     let paragraph = body.caret.paragraph;
+    let body_text = "본문 {{부서}}";
     let version = editor.replace_text(ReplaceText {
-        version: body.version, range: TextRange { paragraph, bytes: 0..0 }, replacement: "본문 {{부서}}",
+        version: body.version, range: TextRange { paragraph, bytes: 0..0 }, replacement: body_text,
     }).unwrap();
     let header = editor.create_header_footer(version, 0, Header, HeaderFooterPages::All).unwrap();
     let version = editor.replace_header_footer_text(ReplaceHeaderFooterText {
@@ -1148,12 +1152,27 @@ fn exercise_story_body_form(window: &Window, directory: &Path, format: DocumentF
     }).unwrap();
     let even = editor.create_header_footer(version, 0, Footer, HeaderFooterPages::Even).unwrap();
     let even_text = "짝수 쪽 원문";
-    let version = editor.replace_header_footer_text(ReplaceHeaderFooterText {
+    let mut version = editor.replace_header_footer_text(ReplaceHeaderFooterText {
         version: even.version, address: even.address, bytes: 0..0, replacement: even_text,
     }).unwrap();
-    let source = directory.join(format!("institution-stories.{extension}"));
-    let hidden = directory.join(format!("institution-hidden-story.{extension}"));
-    let target = directory.join(format!("institution-stories-copy.{extension}"));
+    let anchor = Paragraph { index: paragraph.index + 1, ..paragraph };
+    if with_table {
+        version = editor.set_body_character_format(FormatBodyText {
+            version, range: TextRange { paragraph, bytes: 0..body_text.len() },
+            format: CharacterFormat { weight: Some(FontWeight::Bold), slant: None },
+        }).unwrap();
+        version = editor.insert_table(version, TextPosition { paragraph, byte: body_text.len() }, 2, 2).unwrap();
+        let table = editor.tables(version, anchor).unwrap()[0];
+        for (row, column, replacement) in [(0, 0, "담당 {{부서}}"), (0, 1, "비고 {{본문:안내}}"), (1, 1, "표 원문")] {
+            let paragraph = CellParagraph { table, row, column, paragraph: 0 };
+            let range = CellTextRange { paragraph, bytes: 0..0 };
+            version = editor.replace_cell_text(ReplaceCellText { version, range, replacement }).unwrap().version;
+        }
+    }
+    let stem = if with_table { "institution-stories-table" } else { "institution-stories" };
+    let source = directory.join(format!("{stem}.{extension}"));
+    let hidden = directory.join(format!("{stem}-hidden.{extension}"));
+    let target = directory.join(format!("{stem}-copy.{extension}"));
     let bytes = editor.encode_document(version, format).unwrap();
     std::fs::write(&source, &bytes).unwrap();
     let version = editor.replace_header_footer_text(ReplaceHeaderFooterText {
@@ -1187,6 +1206,9 @@ fn exercise_story_body_form(window: &Window, directory: &Path, format: DocumentF
     let (_, after) = MASTER_REVIEW.take().unwrap();
     assert!(after.contains("본문 업무팀") && after.contains("모든 쪽 머리말 1문단 · 수신 업무팀 · 안내 다음 회의"));
     assert!(after.contains("홀수 쪽 꼬리말 1문단 · 발신 업무팀") && after.contains(even_text));
+    if with_table {
+        assert!(after.contains("표 1행 1열 · 담당 업무팀") && after.contains("표 1행 2열 · 비고 다음 회의"));
+    }
     assert!(!target.exists());
     assert_eq!(window.state.active_document_tab(), current);
     run(IDOK.0 as usize, true);
@@ -1198,6 +1220,14 @@ fn exercise_story_body_form(window: &Window, directory: &Path, format: DocumentF
     assert_eq!(editor.header_footer_text(saved, header.address), Ok("수신 업무팀 · 안내 다음 회의"));
     assert_eq!(editor.header_footer_text(saved, odd.address), Ok("발신 업무팀"));
     assert_eq!(editor.header_footer_text(saved, even.address), Ok(even_text));
+    if with_table {
+        let table = editor.tables(saved, anchor).unwrap()[0];
+        for (row, column, expected) in [(0, 0, "담당 업무팀"), (0, 1, "비고 다음 회의"), (1, 0, ""), (1, 1, "표 원문")] {
+            assert_eq!(editor.cell_paragraph(saved, CellParagraph { table, row, column, paragraph: 0 }), Ok(expected));
+        }
+        let at = TextPosition { paragraph, byte: "본문 ".len() };
+        assert_eq!(editor.body_character_format_at(saved, at).unwrap().weight, FontWeight::Bold);
+    }
     assert_eq!(std::fs::read(source).unwrap(), bytes);
     window.state.close_active_tab(window.hwnd);
     assert_eq!(window.state.active_document_tab(), current);

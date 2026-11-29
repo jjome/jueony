@@ -7,7 +7,8 @@ use super::{
         raw_section_can_rebuild, ResourceState},
     table_rows::complete_table_fragment,
 };
-use crate::{BodyParagraph, CellParagraph, DocumentSourceLocation, EditDocumentError, Rect, TableAddress};
+use crate::{BodyParagraph, CellParagraph, DirectStoryFormParagraph, DocumentSourceLocation, EditDocumentError,
+    HeaderFooterAddress, Rect, TableAddress};
 
 const MAX_CELLS: usize = 200;
 const UNSUPPORTED: EditDocumentError = EditDocumentError::UnsupportedContent;
@@ -22,19 +23,22 @@ pub struct FormSourceParagraph {
 
 pub struct FlatTableForm {
     pub paragraphs: Vec<FormSourceParagraph>,
+    /// Stored direct story paragraphs and their read-only body hosts.
+    pub story_paragraphs: Vec<DirectStoryFormParagraph>,
     table: TableAddress,
     page: u32,
     page_count: u32,
     cell_geometry: Vec<Rect>,
+    story_bands: Vec<(HeaderFooterAddress, Vec<u32>)>,
     structure: [u8; 32],
     resources: ResourceState,
 }
 
 impl FlatTableForm {
-    /// Check the same table, physical page and cell rectangles after editing.
+    /// Check the same table, physical page, cell rectangles and story owners after editing.
     pub fn same_grid(&self, other: &Self) -> bool {
         self.table == other.table && self.page == other.page && self.page_count == other.page_count
-            && self.cell_geometry == other.cell_geometry
+            && self.cell_geometry == other.cell_geometry && self.story_bands == other.story_bands
     }
 
     /// Compare all non-text section metadata and resources in the staged document.
@@ -63,15 +67,19 @@ impl EngineDocument {
         let origin = page_rect(fragment.bbox);
         let mut geometry = Vec::with_capacity(table.cells.len());
         let mut paragraphs = Vec::new();
+        let mut story_paragraphs = Vec::new();
         let mut model = copy_section_model(section);
         if !raw_section_can_rebuild(section, &model) { return Err(UNSUPPORTED); }
 
         for (index, original) in section.paragraphs.iter().enumerate() {
             let body = BodyParagraph { section: 0, paragraph: index };
             if body != address.anchor {
-                if !supports_plain_body_edit(original) { return Err(UNSUPPORTED); }
-                paragraphs.push(read_paragraph(DocumentSourceLocation::Body(body), original)?);
-                erase_text_for_structure_check(&mut model.paragraphs[index]);
+                if supports_plain_body_edit(original) {
+                    paragraphs.push(read_paragraph(DocumentSourceLocation::Body(body), original)?);
+                    erase_text_for_structure_check(&mut model.paragraphs[index]);
+                } else {
+                    story_paragraphs.push(DirectStoryFormParagraph::body(body, original)?);
+                }
                 continue;
             }
             let Some(Control::Table(table_copy)) = model.paragraphs[index].controls.get_mut(address.control) else {
@@ -96,9 +104,10 @@ impl EngineDocument {
             }
         }
         if rendered_cells.next().is_some() || geometry.len() != table.cells.len() { return Err(UNSUPPORTED); }
+        let story_bands = self.append_direct_form_stories(section, &mut model, &mut story_paragraphs)?;
 
         Ok(FlatTableForm {
-            paragraphs, table: address, page, page_count: self.core.page_count(), cell_geometry: geometry,
+            paragraphs, story_paragraphs, table: address, page, page_count: self.core.page_count(), cell_geometry: geometry, story_bands,
             structure: section_model_digest(&model), resources: form_resource_state(document),
         })
     }

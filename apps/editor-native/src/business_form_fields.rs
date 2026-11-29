@@ -90,7 +90,7 @@ impl BusinessFormTemplate {
                 Ok(table) => (table_rows(&table), FormScope::Table(table)),
                 Err(_) => {
                     let stories = editor.direct_story_form(version).map_err(|_| BodyFormError::document())?;
-                    (story_rows(&stories), FormScope::Stories(stories))
+                    (story_rows(&stories.paragraphs).collect(), FormScope::Stories(stories))
                 }
             }
         };
@@ -213,7 +213,8 @@ impl BodyFormFields {
                 let staged = self.editor.direct_story_form(version).map_err(|_| BodyFormError::document())?;
                 let persisted = reopened.direct_story_form(saved).map_err(|_| BodyFormError::document())?;
                 if !original.preserves_structure(&staged) || !staged.same_story_owners(&persisted)
-                    || story_rows(&staged) != expected || story_rows(&persisted) != expected
+                    || story_rows(&staged.paragraphs).collect::<Vec<_>>() != expected
+                    || story_rows(&persisted.paragraphs).collect::<Vec<_>>() != expected
                 {
                     return Err(BodyFormError::document());
                 }
@@ -285,12 +286,12 @@ fn table_rows(table: &rhwp_wrap::FlatTableForm) -> Vec<FormParagraph> {
     table.paragraphs.iter().map(|paragraph| FormParagraph {
         location: FormLocation::Document(app_source_location(paragraph.location)), text: paragraph.text.clone(),
         character_shapes: Some(paragraph.character_shapes.clone()),
-    }).collect()
+    }).chain(story_rows(&table.story_paragraphs)).collect()
 }
 
-fn story_rows(form: &rhwp_wrap::DirectStoryForm) -> Vec<FormParagraph> {
+fn story_rows(paragraphs: &[rhwp_wrap::DirectStoryFormParagraph]) -> impl Iterator<Item = FormParagraph> + '_ {
     use rhwp_wrap::DirectStoryFormTarget;
-    form.paragraphs.iter().map(|row| {
+    paragraphs.iter().map(|row| {
         let location = match row.target {
             DirectStoryFormTarget::Body { address, editable } => {
                 let body = Paragraph { section: address.section, index: address.paragraph };
@@ -300,7 +301,7 @@ fn story_rows(form: &rhwp_wrap::DirectStoryForm) -> Vec<FormParagraph> {
                 FormLocation::Story { address: footer_address(address), paragraph, page },
         };
         FormParagraph { location, text: row.text.clone(), character_shapes: Some(row.character_shapes.clone()) }
-    }).collect()
+    })
 }
 
 fn single_character_shape(

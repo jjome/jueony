@@ -2,7 +2,7 @@ use super::{FileCommand, HWND, PREVIOUS_KEY_STATE, WindowState, pressed, window_
 use jueony_editor_native::PageNumberLocation::{BottomCenter, TopCenter};
 use std::time::{Duration, Instant};
 use windows::Win32::UI::{
-    Input::KeyboardAndMouse::{GetFocus, VK_CONTROL, VK_E, VK_LCONTROL, VK_MENU, VK_N, VK_P, VK_RCONTROL, VK_SHIFT, VK_T},
+    Input::KeyboardAndMouse::{GetFocus, VK_CONTROL, VK_E, VK_I, VK_LCONTROL, VK_M, VK_MENU, VK_N, VK_P, VK_RCONTROL, VK_SHIFT, VK_T},
     WindowsAndMessaging::{KillTimer, MSG, SetTimer, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN},
 };
 
@@ -22,6 +22,8 @@ enum PrefixAction {
     InsertTable,
     InsertFootnote,
     InsertEndnote,
+    InsertPicture,
+    InsertEquation,
     IgnoreTable,
 }
 
@@ -29,6 +31,8 @@ impl PrefixAction {
     fn for_key(key: u16) -> Option<Self> {
         match key {
             key if key == VK_E.0 => Some(Self::InsertEndnote),
+            key if key == VK_I.0 => Some(Self::InsertPicture),
+            key if key == VK_M.0 => Some(Self::InsertEquation),
             key if key == VK_N.0 => Some(Self::InsertFootnote),
             key if key == VK_P.0 => Some(Self::PageNumber),
             key if key == VK_T.0 => Some(Self::InsertTable),
@@ -40,6 +44,8 @@ impl PrefixAction {
         match self {
             Self::InsertFootnote => VK_N.0,
             Self::InsertEndnote => VK_E.0,
+            Self::InsertPicture => VK_I.0,
+            Self::InsertEquation => VK_M.0,
             Self::PageNumber => VK_P.0,
             Self::InsertTable | Self::IgnoreTable => VK_T.0,
         }
@@ -121,7 +127,8 @@ impl WindowState {
                         PrefixAction::PageNumber if current => Some(PrefixAction::PageNumber),
                         PrefixAction::InsertTable if current && self.body_insert_prefix_target_ready() => Some(PrefixAction::InsertTable),
                         PrefixAction::InsertFootnote if current && self.body_insert_prefix_target_ready() => Some(PrefixAction::InsertFootnote),
-                        PrefixAction::InsertEndnote if current && self.body_insert_prefix_target_ready() => Some(PrefixAction::InsertEndnote),
+                        PrefixAction::InsertEndnote | PrefixAction::InsertPicture | PrefixAction::InsertEquation
+                            if current && self.body_insert_prefix_target_ready() => Some(action),
                         PrefixAction::InsertTable => Some(PrefixAction::IgnoreTable),
                         _ => None,
                     };
@@ -216,6 +223,16 @@ impl WindowState {
             Some(PrefixAction::InsertEndnote) => {
                 if self.body_insert_prefix_target_ready() {
                     self.run_file_command(hwnd, FileCommand::AddEndnote);
+                }
+            }
+            Some(action @ (PrefixAction::InsertPicture | PrefixAction::InsertEquation)) => {
+                if self.body_insert_prefix_target_ready() {
+                    let command = if action == PrefixAction::InsertPicture {
+                        FileCommand::InsertPng
+                    } else {
+                        FileCommand::InsertEquation
+                    };
+                    self.run_file_command(hwnd, command);
                 }
             }
             None => self.run_file_command(hwnd, FileCommand::New),

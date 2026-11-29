@@ -17,16 +17,21 @@ pub(super) const RESET: i32 = 616;
 const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
 const FAILED: isize = 3;
 
-pub(super) fn choose(owner: HWND, current: AutoRecoverySchedule) -> Result<Option<AutoRecoverySchedule>> {
-    let mut schedule = current;
+struct DialogState {
+    schedule: AutoRecoverySchedule,
+    needs_repair: bool,
+}
+
+pub(super) fn choose(owner: HWND, current: AutoRecoverySchedule, needs_repair: bool) -> Result<Option<AutoRecoverySchedule>> {
+    let mut state = DialogState { schedule: current, needs_repair };
     let template = template();
     let module = unsafe { GetModuleHandleW(None)? };
     let result = unsafe {
         DialogBoxIndirectParamW(Some(HINSTANCE(module.0)), template.as_ptr().cast(), Some(owner),
-            Some(dialog_proc), LPARAM((&mut schedule as *mut AutoRecoverySchedule) as isize))
+            Some(dialog_proc), LPARAM((&mut state as *mut DialogState) as isize))
     };
     match result {
-        response if response == IDOK.0 as isize => Ok(Some(schedule)),
+        response if response == IDOK.0 as isize => Ok(Some(state.schedule)),
         response if response == IDCANCEL.0 as isize => Ok(None),
         FAILED => Err(Error::from_hresult(E_FAIL)),
         _ => Err(Error::from_thread()),
@@ -36,8 +41,13 @@ pub(super) fn choose(owner: HWND, current: AutoRecoverySchedule) -> Result<Optio
 unsafe extern "system" fn dialog_proc(hwnd: HWND, message: u32, word: WPARAM, data: LPARAM) -> isize {
     if message == WM_INITDIALOG {
         unsafe { SetWindowLongPtrW(hwnd, STATE, data.0) };
-        if !unsafe { (data.0 as *const AutoRecoverySchedule).as_ref() }
-            .is_some_and(|schedule| initialize(hwnd, *schedule).is_ok())
+        if !unsafe { (data.0 as *const DialogState).as_ref() }
+            .is_some_and(|state| {
+                initialize(hwnd, state.schedule).is_ok()
+                    && (!state.needs_repair || unsafe {
+                        SetDlgItemTextW(hwnd, STATUS, w!("잘못된 설정을 발견했습니다. 확인하면 이 값으로 바꿉니다."))
+                    }.is_ok())
+            })
         {
             let _ = unsafe { EndDialog(hwnd, FAILED) };
         }
@@ -58,13 +68,13 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, message: u32, word: WPARAM, da
     if message != WM_COMMAND || word.0 != IDOK.0 as usize {
         return 0;
     }
-    let pointer = unsafe { GetWindowLongPtrW(hwnd, STATE) } as *mut AutoRecoverySchedule;
-    let Some(schedule) = (unsafe { pointer.as_mut() }) else {
+    let pointer = unsafe { GetWindowLongPtrW(hwnd, STATE) } as *mut DialogState;
+    let Some(state) = (unsafe { pointer.as_mut() }) else {
         let _ = unsafe { EndDialog(hwnd, FAILED) };
         return 1;
     };
     if let Some(selected) = read_schedule(hwnd) {
-        *schedule = selected;
+        state.schedule = selected;
         let _ = unsafe { EndDialog(hwnd, IDOK.0 as isize) };
     } else {
         let _ = unsafe { SetDlgItemTextW(hwnd, STATUS, w!("저장 방식 하나 이상을 선택하세요. 주기는 1~120분, 유휴 시간은 3초 또는 5~600초입니다.")) };

@@ -34,7 +34,7 @@ impl WindowState {
         let opened = || -> Result<_, Box<dyn std::error::Error>> {
             let directory = profile.as_ref().ok_or(crate::profile_directory::ProfileError::InvalidDirectory)?.ensure()?;
             let store = ViewPreferencesStore::open(&directory)?;
-            let expected = store.load_auto_recovery_setting()?;
+            let expected = store.load_auto_recovery_setting_for_edit()?;
             Ok((directory, store, expected))
         };
         let Ok((directory, store, expected)) = opened() else {
@@ -42,7 +42,7 @@ impl WindowState {
             return self.set_notice(hwnd, "자동 복구 설정을 읽을 수 없어 새 자동 저장을 중지했습니다.");
         };
 
-        let schedule = match dialog::choose(hwnd, expected.schedule()) {
+        let schedule = match dialog::choose(hwnd, expected.schedule(), expected.needs_repair()) {
             Ok(Some(schedule)) => schedule,
             Ok(None) => return,
             Err(_) => return self.set_notice(hwnd, "자동 복구 설정 창을 열 수 없습니다."),

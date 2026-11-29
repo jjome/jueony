@@ -54,12 +54,14 @@ pub struct AutoRecoverySetting {
     // Hold the checked directory while the displayed option is awaiting approval.
     _profile_hold: CheckedDirectory,
     bytes: Option<Vec<u8>>,
+    needs_repair: bool,
     schedule: AutoRecoverySchedule,
 }
 
 impl AutoRecoverySetting {
     pub fn enabled(&self) -> bool { self.schedule.enabled() }
     pub fn schedule(&self) -> AutoRecoverySchedule { self.schedule }
+    pub fn needs_repair(&self) -> bool { self.needs_repair }
 }
 
 fn decode(bytes: Option<&[u8]>) -> Result<AutoRecoverySchedule, ViewPreferencesError> {
@@ -83,13 +85,31 @@ fn decode(bytes: Option<&[u8]>) -> Result<AutoRecoverySchedule, ViewPreferencesE
 
 impl ViewPreferencesStore {
     pub fn load_auto_recovery_setting(&self) -> Result<AutoRecoverySetting, ViewPreferencesError> {
+        self.load_auto_recovery_snapshot(false)
+    }
+
+    /// Allows explicit repair of an invalid schedule in a recognized version.
+    pub fn load_auto_recovery_setting_for_edit(&self) -> Result<AutoRecoverySetting, ViewPreferencesError> {
+        self.load_auto_recovery_snapshot(true)
+    }
+
+    fn load_auto_recovery_snapshot(&self, allow_repair: bool) -> Result<AutoRecoverySetting, ViewPreferencesError> {
         if self.document {
             return Err(ViewPreferencesError::InvalidEntry);
         }
         let directory = checked_directory(&self.directory)?;
         let bytes = snapshot_bytes(&self.directory.join(FILE), MAX_SETTING_BYTES)?;
-        let schedule = decode(bytes.as_deref())?;
-        Ok(AutoRecoverySetting { profile: self.directory.clone(), _profile_hold: directory, bytes, schedule })
+        let (schedule, needs_repair) = match decode(bytes.as_deref()) {
+            Ok(schedule) => (schedule, false),
+            Err(ViewPreferencesError::CorruptSnapshot) if allow_repair && bytes.as_deref()
+                .and_then(|bytes| serde_json::from_slice::<SnapshotHeader>(bytes).ok())
+                .is_some_and(|header| matches!(header.schema, 1 | 2)) =>
+            {
+                (AutoRecoverySchedule::DEFAULT.paused(), true)
+            }
+            Err(error) => return Err(error),
+        };
+        Ok(AutoRecoverySetting { profile: self.directory.clone(), _profile_hold: directory, bytes, needs_repair, schedule })
     }
 
     pub fn save_auto_recovery_setting(
@@ -117,7 +137,7 @@ impl ViewPreferencesStore {
         if before != expected.bytes {
             return Err(ViewPreferencesError::Conflict);
         }
-        if expected.schedule == schedule {
+        if !expected.needs_repair && expected.schedule == schedule {
             return Ok(());
         }
         let bytes = serde_json::to_vec(&ScheduleRecord { schema: 2, schedule })
@@ -178,6 +198,23 @@ mod tests {
             }
             assert!(matches!(store.save_auto_recovery_setting(&disabled, true), Err(ViewPreferencesError::Conflict)));
             assert_eq!(std::fs::read(&target).unwrap(), bytes);
+            let editable = store.load_auto_recovery_setting_for_edit();
+            if expected == "future" {
+                assert!(matches!(editable, Err(ViewPreferencesError::UnsupportedSchema(3))));
+                continue;
+            }
+            let repair = editable.unwrap();
+            assert!(repair.needs_repair());
+            assert_eq!(repair.schedule(), AutoRecoverySchedule::DEFAULT.paused());
+            assert_eq!(std::fs::read(&target).unwrap(), bytes);
+            std::fs::write(&target, legacy).unwrap();
+            assert!(matches!(store.save_auto_recovery_schedule(&repair, repair.schedule()), Err(ViewPreferencesError::Conflict)));
+            assert_eq!(std::fs::read(&target).unwrap(), legacy);
+            std::fs::write(&target, bytes).unwrap();
+            store.save_auto_recovery_schedule(&repair, repair.schedule()).unwrap();
+            let repaired = store.load_auto_recovery_setting().unwrap();
+            assert!(!repaired.needs_repair());
+            assert_eq!(repaired.schedule(), AutoRecoverySchedule::DEFAULT.paused());
         }
     }
 }

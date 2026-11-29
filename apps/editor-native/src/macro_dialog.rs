@@ -278,8 +278,8 @@ fn read_input(window: HWND, mode: Mode<'_>, suggest: bool) -> Result<Input, Inpu
             use jueony_editor_native::business_form::BasicDraft;
             let input = build_input(&needle, &replacement, &variables)?;
             if matches!(mode, Mode::BasicDraft(BasicDraft::OfficialLetter))
-                && let Some(title) = input.variables.get(BasicDraft::ENCLOSURE_VARIABLE)
-                && !BasicDraft::valid_enclosure_title(title)
+                && BasicDraft::ENCLOSURE_VARIABLES.iter().any(|&name|
+                    input.variables.get(name).is_some_and(|title| !BasicDraft::valid_enclosure_title(title)))
             {
                 return Err(InputError::Field(VARIABLES, format!(
                     "붙임 제목은 줄 구분 문자 없이 UTF-16 기준 {}자 이내로 입력하세요.",
@@ -397,7 +397,7 @@ fn native_template(mode: Mode<'_>) -> Vec<u32> {
     let template_field = if matches!(mode, Mode::BasicDraft(_)) { FIELD | windows::Win32::UI::WindowsAndMessaging::ES_READONLY as u32 } else { FIELD };
     let two_lines = matches!(mode, Mode::FinalTwoLine);
     let variable_hint = if matches!(mode, Mode::BasicDraft(jueony_editor_native::business_form::BasicDraft::OfficialLetter)) {
-        "변수는 한 줄에 이름=값. enclosure=붙임 제목 (선택, 텍스트만)"
+        "한 줄에 이름=값. enclosure / enclosure2: 붙임 제목 두 개까지 (선택)"
     } else {
         "변수 값 (한 줄에 이름=값, 값의 공백은 그대로 유지)"
     };

@@ -29,6 +29,7 @@ impl BasicDraft {
     pub const NOTICE: &'static str = "연습용 기본 초안";
 
     pub const ENCLOSURE_VARIABLE: &'static str = "enclosure";
+    pub const ENCLOSURE_VARIABLES: [&str; 2] = [Self::ENCLOSURE_VARIABLE, "enclosure2"];
     pub const ENCLOSURE_MAX_UNITS: usize = 160;
 
     pub fn valid_enclosure_title(title: &str) -> bool {
@@ -62,13 +63,22 @@ impl BasicDraft {
             recipe.declare_variable(field, VariableType::Text)?;
         }
         let mut replacement = self.template().to_owned();
-        if self == Self::OfficialLetter && let Some(title) = values.get(Self::ENCLOSURE_VARIABLE) {
-            if !Self::valid_enclosure_title(title) {
-                return Err(ReplayError::InvalidVariable(Self::ENCLOSURE_VARIABLE.into()));
+        if self == Self::OfficialLetter {
+            let mut titles = Vec::new();
+            for name in Self::ENCLOSURE_VARIABLES {
+                let Some(title) = values.get(name) else { continue };
+                if !Self::valid_enclosure_title(title) {
+                    return Err(ReplayError::InvalidVariable(name.into()));
+                }
+                recipe.declare_variable(name, VariableType::Text)?;
+                if !title.trim().is_empty() {
+                    titles.push(name);
+                }
             }
-            recipe.declare_variable(Self::ENCLOSURE_VARIABLE, VariableType::Text)?;
-            if !title.trim().is_empty() {
-                replacement.push_str(" / 붙임: ${enclosure}");
+            match titles.as_slice() {
+                [first, second] => replacement.push_str(&format!(" / 붙임 1: ${{{first}}} / 붙임 2: ${{{second}}}")),
+                [only] => replacement.push_str(&format!(" / 붙임: ${{{only}}}")),
+                _ => {}
             }
         }
         recipe.add_replacement(Self::MARKER, &replacement)?;
@@ -294,7 +304,15 @@ mod tests {
 
         let title = "설명서 ① 📝 ${title}";
         values.insert(BasicDraft::ENCLOSURE_VARIABLE.into(), title.into());
-        let expected = format!("{old} / 붙임: {title}");
+        assert_eq!(draft.preview(&values).unwrap().paragraph(body).unwrap(), format!("{old} / 붙임: {title}"));
+        values.insert("enclosure2".into(), "점검표 🧾".into());
+        values.remove(BasicDraft::ENCLOSURE_VARIABLE);
+        assert_eq!(draft.preview(&values).unwrap().paragraph(body).unwrap(), format!("{old} / 붙임: 점검표 🧾"));
+        values.insert(BasicDraft::ENCLOSURE_VARIABLE.into(), title.into());
+        values.insert("enclosure2".into(), "크".repeat(161));
+        assert_eq!(draft.preview(&values).err(), Some(ReplayError::InvalidVariable("enclosure2".into())));
+        values.insert("enclosure2".into(), "점검표 🧾".into());
+        let expected = format!("{old} / 붙임 1: {title} / 붙임 2: 점검표 🧾");
         let directory = tempfile::tempdir().unwrap();
         let target = directory.path().join("approved.hwpx");
         let occupied = directory.path().join("existing.hwpx");

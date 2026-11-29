@@ -1818,7 +1818,7 @@ fn native_basic_drafts_review_save_and_reopen_hwpx() {
         let occupied = scratch.path().join("occupied.hwpx");
         std::fs::write(&occupied, b"protected target").unwrap();
         for (button, values, expected) in [
-            (625, "title=안내\r\nrecipient=업무팀\r\nrequest=회신", "공문 · 제목: 안내 / 수신: 업무팀 / 요청: 회신"),
+            (625, "title=안내\r\nrecipient=업무팀\r\nrequest=회신\r\nenclosure=첫 붙임 📝\r\nenclosure2=둘째 붙임", "공문 · 제목: 안내 / 수신: 업무팀 / 요청: 회신 / 붙임 1: 첫 붙임 📝 / 붙임 2: 둘째 붙임"),
             (626, "title=정리\r\npurpose=정비\r\nschedule=11월", "계획 · 제목: 정리 / 목적: 정비 / 일정: 11월"),
             (627, "title=정리\r\nactivity=점검\r\noutcome=완료", "결과 보고 · 제목: 정리 / 수행 내용: 점검 / 결과: 완료"),
         ] {

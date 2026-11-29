@@ -1476,12 +1476,16 @@ impl Preview {
         if captured.paragraph == 0 {
             return self.text_box_view_matches(captured);
         }
-        captured.paragraph == 1
-            && self.page().is_some_and(|page| {
-                let mut matching = page.text_boxes.iter().filter(|item| item.owner == captured.owner);
-                matches!((matching.next(), matching.next()),
-                    (Some(item), None) if item.restorable_second_paragraph)
-            })
+        self.page().is_some_and(|page| {
+            let mut matching = page.text_boxes.iter().filter(|item| item.owner == captured.owner);
+            let (Some(item), None) = (matching.next(), matching.next()) else { return false; };
+            match captured.paragraph {
+                1 => item.restorable_second_paragraph,
+                2 => item.restorable_middle_paragraph,
+                3..=7 => item.restorable_plain_paragraph_count == captured.paragraph.checked_add(1),
+                _ => false,
+            }
+        })
             && self.selected_text_box_for_edit().is_ok_and(|current| current == *captured)
     }
 

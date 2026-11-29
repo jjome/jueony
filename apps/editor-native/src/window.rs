@@ -5549,7 +5549,8 @@ impl WindowState {
         let Some(target) = self.rectangle_caret_target(hwnd) else { return false };
         if flags.0 & PREVIOUS_KEY_STATE == 0 {
             self.rectangle_caret_painted.set(false);
-            self.rectangle_caret_acp.set(0);
+            let acp = self.preview.borrow().recovered_text_box_caret_acp(target.owner).unwrap_or(0);
+            self.rectangle_caret_acp.set(acp);
             self.story_writes_suspended.set(true);
             self.rectangle_caret.set(Some(target));
             self.clear_tsf_viewport();

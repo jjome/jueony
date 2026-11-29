@@ -1539,6 +1539,19 @@ impl Preview {
             .then(|| selection.restore(captured.owner, &captured.original)).flatten()
     }
 
+    pub(crate) fn recovered_text_box_caret_acp(&self, owner: BodyObjectAddress) -> Option<u32> {
+        self.recovered_format?;
+        let capture = self.selected_text_box_for_edit().ok()?;
+        if capture.owner != owner || capture.paragraph != 0 { return None; }
+        let (anchor, focus) = self.draft_text_box_range(&capture)?;
+        if anchor != focus { return None; }
+        let acp = u32::try_from(capture.original.get(..focus)?.encode_utf16().count()).ok()?;
+        let page = self.page()?;
+        let [item] = page.text_boxes.as_slice() else { return None; };
+        if item.owner != owner { return None; }
+        crate::render::rectangle_story_caret_run(page, item.story_runs?, acp).map(|_| acp)
+    }
+
     pub(crate) fn visible_selected_text_box(&self) -> Option<BodyObjectAddress> {
         let (version, page_index, owner) = self.text_box_focus?;
         let page = self.page()?;
@@ -1608,7 +1621,12 @@ impl Preview {
     ) -> Result<bool, DocumentError> {
         let (capture, byte) = self.selected_text_box_caret_for_edit(owner, acp)?;
         let _source = self.hold_text_box_caret_source(capture.version)?;
-        self.replace_selected_text_box_text(capture, byte..byte, character.encode_utf8(&mut [0; 4]))
+        let changed = self.replace_selected_text_box_text(capture, byte..byte, character.encode_utf8(&mut [0; 4]))?;
+        if changed {
+            let caret = byte + character.len_utf8();
+            self.remember_draft_text_box(owner, (caret, caret));
+        }
+        Ok(changed)
     }
 
     pub(crate) fn delete_at_selected_text_box_caret(
@@ -1622,7 +1640,12 @@ impl Preview {
         };
         let Some(bytes) = bytes else { return Ok(false) };
         let _source = self.hold_text_box_caret_source(capture.version)?;
-        self.replace_selected_text_box_text(capture, bytes, "")
+        let caret = bytes.start;
+        let changed = self.replace_selected_text_box_text(capture, bytes, "")?;
+        if changed {
+            self.remember_draft_text_box(owner, (caret, caret));
+        }
+        Ok(changed)
     }
 
     fn hold_text_box_caret_source(&self, version: DocumentVersion) -> Result<Option<std::fs::File>, DocumentError> {

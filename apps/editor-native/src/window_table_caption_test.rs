@@ -2751,6 +2751,47 @@ fn exercise_equation_inspector(format: DocumentFormat, ext: &str) {
     assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(DocumentError::HistoryUnavailable));
     assert_eq!(std::fs::read(&destination).unwrap(), destination_bytes);
     assert_eq!(std::fs::read(input).unwrap(), source);
+
+    use crate::clipboard::SYNTHETIC_PNG_TRANSFER;
+    let sample = editor.open_document(include_bytes!("../tests/fixtures/picture-caption.hwpx")).unwrap();
+    let png = editor.page_layout(sample, 0..1).unwrap().pages[0].pictures[0].png.clone();
+    let paragraph = Paragraph { section: 0, index: 0 };
+    let authored = editor.insert_inline_png(blank, TextPosition { paragraph, byte: 0 },
+        PageLength(6000), PageLength(3500), &png).unwrap();
+    let picture_source = scratch.path().join(format!("picture-source.{ext}"));
+    let picture_bytes = editor.encode_document(authored, format).unwrap();
+    std::fs::write(&picture_source, &picture_bytes).unwrap();
+    state.open_document_path(hwnd, picture_source.clone());
+    window.draw_initial_frame().unwrap();
+    let bounds = state.preview.borrow().page().unwrap().pictures[0].bounds;
+    click(hwnd, point_for_bounds(&window, bounds).0);
+    window.draw_initial_frame().unwrap();
+    SYNTHETIC_PNG_TRANSFER.set(Some(Vec::new()));
+    shortcut(state, hwnd, VK_C.0, true, false);
+    let copied = SYNTHETIC_PNG_TRANSFER.take().unwrap();
+    assert_eq!(copied, png);
+
+    state.open_document_path(hwnd, destination.clone());
+    let before = state.preview.borrow().document_version();
+    SYNTHETIC_PNG_TRANSFER.set(Some(copied));
+    command(hwnd, MenuCommand::Paste);
+    assert!(SYNTHETIC_PNG_TRANSFER.take().is_none());
+    {
+        let preview = state.preview.borrow();
+        assert_eq!(preview.document_version().revision, before.revision + 1, "{ext}: {:?}", preview.notice());
+        assert!(matches!(preview.page().unwrap().pictures.as_slice(), [item] if item.inline && item.png == png));
+    }
+    let saved = scratch.path().join(format!("pasted-picture.{ext}"));
+    state.preview.borrow_mut().save_new_file(saved.clone()).unwrap();
+    let reopened = editor.open_file(saved).unwrap();
+    let layout = editor.page_layout(reopened, 0..1).unwrap();
+    assert!(matches!(layout.pages[0].pictures.as_slice(), [item] if item.inline && item.png == png));
+    assert_eq!(editor.paragraph(reopened, paragraph), Ok(""));
+    command(hwnd, MenuCommand::Undo);
+    assert!(state.preview.borrow().page().unwrap().pictures.is_empty());
+    assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(DocumentError::HistoryUnavailable));
+    assert_eq!(std::fs::read(picture_source).unwrap(), picture_bytes);
+    assert_eq!(std::fs::read(destination).unwrap(), destination_bytes);
 }
 
 #[test]

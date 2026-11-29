@@ -18,6 +18,8 @@ const MAX_EQUATION_SCRIPT_BYTES: usize = 4096;
 thread_local! {
     pub(crate) static SYNTHETIC_EQUATION_TRANSFER: std::cell::Cell<Option<Vec<u8>>> =
         const { std::cell::Cell::new(None) };
+    pub(crate) static SYNTHETIC_PNG_TRANSFER: std::cell::Cell<Option<Vec<u8>>> =
+        const { std::cell::Cell::new(None) };
 }
 
 #[path = "clipboard_html.rs"]
@@ -173,6 +175,11 @@ impl TextClipboard for WindowsClipboard {
         if png.is_empty() {
             return Err(ClipboardError::InvalidText);
         }
+        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+        if SYNTHETIC_PNG_TRANSFER.take().is_some() {
+            SYNTHETIC_PNG_TRANSFER.set(Some(png.to_vec()));
+            return Ok(());
+        }
         let format = unsafe { RegisterClipboardFormatW(w!("PNG")) };
         if format == 0 {
             return Err(ClipboardError::TransferFailed);
@@ -213,6 +220,10 @@ impl TextClipboard for WindowsClipboard {
         #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
         if let Some(payload) = SYNTHETIC_EQUATION_TRANSFER.take() {
             return decode_equation_payload(&payload);
+        }
+        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+        if let Some(png) = SYNTHETIC_PNG_TRANSFER.take() {
+            return Ok(PasteInput::Png(png));
         }
         #[cfg(test)]
         if let Some(bytes) = SYNTHETIC_TABLE_PASTE.take() {

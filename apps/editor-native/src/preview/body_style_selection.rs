@@ -164,14 +164,14 @@ impl Preview {
     pub(crate) fn import_gallery_styles(
         &mut self, store: &mut WorkspaceStore, review: &jueony_editor_native::workspaces::StyleGalleryPreview,
         source: &std::path::Path,
-    ) -> Result<(), DocumentError> {
+    ) -> Result<Vec<u8>, DocumentError> {
         self.gallery_paragraph_style()?;
         if self.file_path().is_none() || self.has_unsaved_changes() {
             return Err(DocumentError::Unsupported);
         }
-        let (version, _) = self.editor.import_reviewed_gallery_styles(self.version, store, review, source)?;
+        let (version, imported) = self.editor.import_reviewed_gallery_styles(self.version, store, review, source)?;
         self.refresh_formatted_body(version);
-        Ok(())
+        Ok(imported)
     }
 
     pub(crate) fn gallery_next_is_self(&self, style: &jueony_editor_native::ParagraphStyleBasics) -> Option<bool> {

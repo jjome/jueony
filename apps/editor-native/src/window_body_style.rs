@@ -297,18 +297,52 @@ impl WindowState {
         })();
         self.file_prompt.set(false);
         match approval {
-            Ok(Some((path, review))) => self.run_formatting_edit(hwnd, target, |preview| {
-                let notice = match preview.import_gallery_styles(&mut store, &review, &path) {
-                    Ok(()) => "검토한 기관 스타일 정의를 추가했습니다.",
-                    Err(jueony_editor_native::DocumentError::StaleVersion) =>
-                        "기관 프로필 또는 활성 업무가 변경되었습니다. 다시 선택하세요.",
-                    Err(error) => style_import_error_notice(error),
-                };
-                preview.show_notice(notice);
-            }),
+            Ok(Some((path, review))) => {
+                let mut imported = None;
+                self.run_formatting_edit(hwnd, target, |preview| {
+                    let notice = match preview.import_gallery_styles(&mut store, &review, &path) {
+                        Ok(ids) => {
+                            imported = Some(ids);
+                            "검토한 기관 스타일 정의를 추가했습니다."
+                        }
+                        Err(jueony_editor_native::DocumentError::StaleVersion) =>
+                            "기관 프로필 또는 활성 업무가 변경되었습니다. 다시 선택하세요.",
+                        Err(error) => style_import_error_notice(error),
+                    };
+                    preview.show_notice(notice);
+                });
+                if let Some(ids) = imported {
+                    self.offer_imported_gallery_paragraph(hwnd, &ids);
+                }
+            },
             Ok(None) => {}
             Err(message) => self.set_notice(hwnd, message),
         }
+    }
+
+    fn offer_imported_gallery_paragraph(&self, hwnd: HWND, ids: &[u8]) {
+        let Ok(selection) = self.preview.borrow().capture_body_style_selection() else { return };
+        let mut rows: Vec<_> = ids.iter().filter_map(|id| {
+            selection.declarations.iter().find(|(candidate, _)| candidate == id)
+                .map(|(id, name)| (u16::from(*id), format!("선택 문단에 적용: {name}")))
+        }).collect();
+        if rows.is_empty() { return; }
+        const KEEP: u16 = 256;
+        rows.push((KEEP, "가져오기만 완료".into()));
+        let Some(target) = self.capture_formatting_target(hwnd) else { return };
+        let Ok(point) = style_menu_position() else { return };
+        self.file_prompt.set(true);
+        let choice = crate::preview::body_font_menu::choose_declaration(hwnd, point.x, point.y, &rows, None);
+        self.file_prompt.set(false);
+        let Ok(Some(id)) = choice else { return };
+        let Ok(id) = u8::try_from(id) else { return };
+        if self.tsf_is_composing() { return; }
+        self.run_formatting_edit(hwnd, target, |preview| {
+            match preview.apply_body_style_selection(selection, id) {
+                Ok(()) => preview.show_notice("가져온 기관 스타일을 선택 문단에 적용했습니다."),
+                Err(_) => preview.show_notice("선택 문단에 기관 스타일을 적용할 수 없습니다."),
+            }
+        });
     }
 
     pub(super) fn configure_user_style_shortcut(&self, hwnd: HWND) {

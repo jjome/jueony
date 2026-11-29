@@ -1168,6 +1168,140 @@ impl EngineDocument {
         self.add_style_definition(&name, 0, para_shape_id, char_shape_id, None, None)
     }
 
+    pub(crate) fn export_portable_paragraph_pair(&self, id: u8) -> Result<Vec<u8>, EditDocumentError> {
+        let unsupported = EditDocumentError::UnsupportedContent;
+        if self.opened_format.is_none() {
+            return Err(unsupported);
+        }
+        self.check_style_reference_resources()?;
+        let info = &self.core.document().doc_info;
+        let (first_para, first_char) = style_shapes(info, id)?;
+        let first = &info.styles[usize::from(id)];
+        let second_id = first.next_style_id;
+        let (second_para, second_char) = style_shapes(info, second_id)?;
+        let second = &info.styles[usize::from(second_id)];
+        if id == second_id || second.next_style_id != id
+            || normalized_style_name(&first.local_name)? == normalized_style_name(&second.local_name)?
+            || !first.english_name.is_empty()
+                && normalized_style_name(&first.english_name)? == normalized_style_name(&second.english_name)?
+        {
+            return Err(unsupported);
+        }
+        let entry = |style: &Style, para, chars, next| {
+            if style.lang_id != 1042 || !portable_style_label(&style.local_name, false)
+                || !portable_style_label(&style.english_name, true)
+            {
+                return Err(unsupported);
+            }
+            let (para, chars) = portable_plain_shapes(info, para, chars)?;
+            Ok(serde_json::json!({
+                "name": style.local_name, "englishName": style.english_name, "type": 0,
+                "next": next, "char": chars, "para": para,
+            }))
+        };
+        let styles = [
+            entry(first, first_para, first_char, 1)?,
+            entry(second, second_para, second_char, 0)?,
+        ];
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "format": "jueony-styles", "version": 1, "styles": styles,
+        })).map_err(|_| EditDocumentError::EditFailed)
+    }
+
+
+    pub(crate) fn import_portable_paragraph_pair(
+        &mut self, styles: &[crate::PortableParagraphStyleDefinition; 2],
+    ) -> Result<[u8; 2], EditDocumentError> {
+        let unsupported = EditDocumentError::UnsupportedContent;
+        let failed = EditDocumentError::EditFailed;
+        let format = self.opened_format.ok_or(unsupported)?;
+        self.check_style_reference_resources()?;
+        let document = self.core.document();
+        let info = &document.doc_info;
+        let first = u8::try_from(info.styles.len()).map_err(|_| unsupported)?;
+        let second = first.checked_add(1).ok_or(unsupported)?;
+        let ids = [first, second];
+
+        let mut checked = std::collections::HashSet::new();
+        let mut bindings = [None; 2];
+        for style in &info.styles {
+            let ids = (style.para_shape_id, style.char_shape_id);
+            if style.style_type != 0 || !checked.insert(ids) {
+                continue;
+            }
+            let Ok((para, chars)) = portable_plain_shapes(info, ids.0, ids.1) else { continue; };
+            for (slot, requested) in styles.iter().enumerate() {
+                if requested.paragraph == para && requested.character == chars
+                    && bindings[slot].replace(ids).is_some()
+                {
+                    // The JSON carries portable properties, so it cannot choose
+                    // between distinct existing resource IDs with the same projection.
+                    return Err(unsupported);
+                }
+            }
+        }
+        let [Some(first_binding), Some(second_binding)] = bindings else { return Err(unsupported); };
+
+        let mut local_names = info.styles.iter().map(|style| normalized_style_name(&style.local_name))
+            .collect::<Result<std::collections::HashSet<_>, _>>()?;
+        let mut english_names = info.styles.iter().map(|style| normalized_style_name(&style.english_name))
+            .collect::<Result<std::collections::HashSet<_>, _>>()?;
+        let mut planned = document.clone();
+        for (slot, (requested, (para_shape_id, char_shape_id))) in
+            styles.iter().zip([first_binding, second_binding]).enumerate()
+        {
+            planned.doc_info.styles.push(Style {
+                raw_data: None,
+                local_name: portable_import_name(&requested.name, false, &mut local_names)?,
+                english_name: portable_import_name(&requested.english_name, true, &mut english_names)?,
+                style_type: 0,
+                next_style_id: ids[1 - slot],
+                lang_id: 1042,
+                para_shape_id,
+                char_shape_id,
+                lock_form: false,
+            });
+        }
+        planned.doc_info.raw_stream_dirty = true;
+
+        let expected = document_resource_state(&planned);
+        let sections = other_section_state(&planned, usize::MAX);
+        let section_models: Vec<_> = planned.sections.iter().map(section_model_digest).collect();
+        let raw = planned.doc_info.raw_stream.as_deref().map(bytes_digest);
+        let seal = planned.doc_info.raw_provenance.clone();
+        let mut saved_info = planned.doc_info.clone();
+        if format == crate::DocumentFormat::Hwp {
+            for entry in &mut saved_info.styles[usize::from(first)..] {
+                entry.raw_data = Some(serialize_style(entry));
+            }
+        }
+        let saved_resources = document_resource_state_with_doc_info(&planned, &saved_info);
+        let mut staged = crate::new_document(crate::NewDocument::default()).map_err(|_| failed)?;
+        staged.inner.core.set_document(planned.clone());
+        let saved = crate::open_document(&staged.encode(format).map_err(|_| unsupported)?)
+            .map_err(|_| unsupported)?;
+        let reopened = saved.inner.core.document();
+        if document_resource_state(reopened) != saved_resources
+            || !reopened.sections.iter().map(section_model_digest).eq(section_models)
+        {
+            return Err(failed);
+        }
+
+        self.atomic_edit(move |core| {
+            core.set_document(planned);
+            let actual = core.document();
+            if document_resource_state(actual) != expected
+                || other_section_state(actual, usize::MAX) != sections
+                || actual.doc_info.raw_stream.as_deref().map(bytes_digest) != raw
+                || actual.doc_info.raw_provenance != seal
+            {
+                return Err(failed);
+            }
+            Ok(ids)
+        })
+    }
+
+
     pub(crate) fn import_paragraph_style(
         &mut self, source: &Self, style: u8, name: &str,
     ) -> Result<u8, EditDocumentError> {
@@ -1863,6 +1997,138 @@ fn style_references_exist(resources: &DocInfo, style: &Style) -> bool {
     usize::from(style.para_shape_id) < resources.para_shapes.len()
         && usize::from(style.char_shape_id) < resources.char_shapes.len()
 }
+
+fn portable_style_label(value: &str, empty_allowed: bool) -> bool {
+    (empty_allowed || !value.trim().is_empty()) && value.encode_utf16().count() <= 250
+        && !value.chars().any(|ch| ch.is_control())
+}
+
+fn portable_import_name(
+    original: &str, empty_allowed: bool, used: &mut std::collections::HashSet<String>,
+) -> Result<String, EditDocumentError> {
+    if !portable_style_label(original, empty_allowed) {
+        return Err(EditDocumentError::InvalidRange);
+    }
+    if original.is_empty() || used.insert(normalized_style_name(original)?) {
+        return Ok(original.to_owned());
+    }
+    let prefix: String = original.chars().scan(0, |length, ch| {
+        *length += ch.len_utf16();
+        (*length <= 225).then_some(ch)
+    }).collect();
+    for suffix in 1..=256 {
+        let candidate = format!("{prefix} (가져옴 {suffix})");
+        if used.insert(normalized_style_name(&candidate)?) {
+            return Ok(candidate);
+        }
+    }
+    Err(EditDocumentError::InvalidRange)
+}
+
+
+fn portable_empty_border(info: &DocInfo, id: u16) -> bool {
+    let Some(index) = id.checked_sub(1) else { return true; };
+    info.border_fills.get(usize::from(index)).is_some_and(|border| {
+        let fill = &border.fill;
+        let transparent = matches!(fill.fill_type, FillType::None | FillType::Solid)
+            && fill.alpha == 0 && fill.gradient.is_none() && fill.image.is_none()
+            && fill.solid.as_ref().is_none_or(|solid| {
+                solid.background_color == u32::MAX && solid.pattern_type == -1
+            });
+        border.attr == 0 && border.borders.iter().all(|line| {
+            line.line_type == BorderLineType::None && line.width == 0 && line.color == 0
+        })
+            && border.center_line == Default::default()
+            && !border.three_d && transparent
+            && border.raw_data.as_deref().is_none_or(|raw| raw == serialize_border_fill(border))
+    })
+}
+
+fn portable_plain_shapes(
+    info: &DocInfo, para: u16, chars: u16,
+) -> Result<(serde_json::Value, serde_json::Value), EditDocumentError> {
+    use ::rhwp::model::style::{LineSpacingType, UnderlineType};
+    let unsupported = EditDocumentError::UnsupportedContent;
+    let para = &info.para_shapes[usize::from(para)];
+    let chars = &info.char_shapes[usize::from(chars)];
+    let tab = info.tab_defs.get(usize::from(para.tab_def_id)).ok_or(unsupported)?;
+    // The first v1 writer supports ordinary percent spacing and zero dimensional
+    // offsets. The legacy editor's portable schema stores offsets in CSS units.
+    const PARA_BITS: u32 = 0x1ff | (0x7f << 16);
+    if !raw_shape_can_rebuild(para) || para.attr1 & !PARA_BITS != 0
+        || para.attr2 & !0x30 != 0 || para.hwpx_text_direction.is_some()
+        || para.suppress_line_numbers || para.head_type != HeadType::None
+        || para.numbering_id != 0 || para.para_level != 0 || para.line_spacing_type != LineSpacingType::Percent
+        || para.attr3 & !3 != 0 || !(0..=1000).contains(&para.line_spacing)
+        || para.line_spacing_v2 != 0 && para.line_spacing_v2 != para.line_spacing as u32
+        || para.attr1 & (1 << 8) == 0
+        || [para.margin_left, para.margin_right, para.indent, para.spacing_before, para.spacing_after] != [0; 5]
+        || para.border_spacing != [0; 4] || !portable_empty_border(info, para.border_fill_id)
+        || tab.auto_tab_left || tab.auto_tab_right || !tab.tabs.is_empty()
+        || tab.raw_data.as_deref().is_some_and(|raw| raw != serialize_tab_def(tab))
+    {
+        return Err(unsupported);
+    }
+    let english = (para.attr1 >> 5) & 3;
+    if english > 2 || para.break_latin_word.as_deref().is_some_and(|value| value != "KEEP_WORD" || english != 0) {
+        return Err(unsupported);
+    }
+    if !portable_empty_border(info, chars.border_fill_id)
+        || chars.raw_data.as_deref().is_some_and(|raw| raw != serialize_char_shape(chars))
+        || chars.use_font_space || chars.attr & ((1 << 17) | (1 << 31)) != 0
+        || chars.strikethrough && chars.attr & (7 << 18) > (2 << 18)
+        || !(100..=20000).contains(&chars.base_size) || chars.ratios.contains(&0) || chars.relative_sizes.contains(&0)
+        || chars.shadow_type > 2 || chars.outline_type > 6 || chars.emphasis_dot > 15
+        || chars.underline_shape > 16 || chars.strike_shape > 16
+        || [chars.underline_color, chars.strike_color, chars.text_color, chars.shadow_color]
+            .into_iter().any(|color| color > 0x00ff_ffff)
+        || chars.shade_color != u32::MAX && chars.shade_color > 0x00ff_ffff
+    {
+        return Err(unsupported);
+    }
+    let fonts = chars.font_ids.iter().enumerate().map(|(language, id)| {
+        let faces = info.font_faces.get(language).ok_or(unsupported)?;
+        let face = faces.get(usize::from(*id)).ok_or(unsupported)?;
+        if !portable_style_label(&face.name, false) || face.subst_font.is_some()
+            || face.is_embedded || face.resolved_bin_data_id.is_some() || !face.bin_item_id_ref.is_empty()
+            || faces.iter().filter(|other| other.name == face.name).count() != 1
+        {
+            return Err(unsupported);
+        }
+        Ok(face.name.as_str())
+    }).collect::<Result<Vec<_>, _>>()?;
+    let color = |bgr: u32| format!("#{:02x}{:02x}{:02x}", bgr as u8, (bgr >> 8) as u8, (bgr >> 16) as u8);
+    let underline = match chars.underline_type {
+        UnderlineType::None => "None", UnderlineType::Bottom => "Bottom", UnderlineType::Top => "Top",
+    };
+    let alignment = match para.alignment {
+        Alignment::Justify => "justify", Alignment::Left => "left", Alignment::Right => "right",
+        Alignment::Center => "center", Alignment::Distribute => "distribute", Alignment::Split => "distribute-space",
+    };
+    let flag = |word: u32, bit: u32| word & (1 << bit) != 0;
+    Ok((serde_json::json!({
+        "alignment": alignment, "lineSpacingType": "Percent", "lineSpacing": para.line_spacing,
+        "marginLeft": 0, "marginRight": 0, "indent": 0, "spacingBefore": 0, "spacingAfter": 0,
+        "widowOrphan": flag(para.attr1, 16), "keepWithNext": flag(para.attr1, 17),
+        "keepLines": flag(para.attr1, 18), "pageBreakBefore": flag(para.attr1, 19),
+        "verticalAlign": (para.attr1 >> 20) & 3, "fontLineHeight": flag(para.attr1, 22), "singleLine": false,
+        "autoSpaceKrEn": flag(para.attr2, 4), "autoSpaceKrNum": flag(para.attr2, 5),
+        "englishBreakUnit": english, "koreanBreakUnit": (para.attr1 >> 7) & 1,
+        "borderConnect": false, "borderIgnoreMargin": false,
+    }), serde_json::json!({
+        "fontFamilies": fonts, "fontSize": chars.base_size,
+        "bold": chars.bold, "italic": chars.italic, "underline": underline != "None", "underlineType": underline,
+        "underlineColor": color(chars.underline_color), "strikethrough": chars.strikethrough,
+        "strikeColor": color(chars.strike_color), "textColor": color(chars.text_color), "shadeColor": color(chars.shade_color),
+        "shadowType": chars.shadow_type, "shadowColor": color(chars.shadow_color),
+        "shadowOffsetX": chars.shadow_offset_x, "shadowOffsetY": chars.shadow_offset_y,
+        "outlineType": chars.outline_type, "subscript": chars.subscript, "superscript": chars.superscript,
+        "emboss": chars.emboss, "engrave": chars.engrave, "emphasisDot": chars.emphasis_dot,
+        "underlineShape": chars.underline_shape, "strikeShape": chars.strike_shape, "kerning": chars.kerning,
+        "ratios": chars.ratios, "spacings": chars.spacings, "relativeSizes": chars.relative_sizes, "charOffsets": chars.char_offsets,
+    })))
+}
+
 
 fn style_shapes(resources: &DocInfo, id: u8) -> Result<(u16, u16), EditDocumentError> {
     let style = resources.styles.get(usize::from(id)).filter(|style| style.style_type == 0)

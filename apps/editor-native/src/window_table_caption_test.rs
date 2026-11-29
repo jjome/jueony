@@ -3218,6 +3218,7 @@ fn native_inline_png_cut_in_untitled_document_has_one_undo() {
 }
 
 fn exercise_png_resize(format: DocumentFormat, ext: &str) {
+    use super::window_body_font::tests::drive_single_item_popup;
     use jueony_editor_native::{DocumentSourceLocation, ReplaceText, TextRange};
     let mut editor = jueony_editor_native::open();
     let sample = editor.open_document(include_bytes!("../tests/fixtures/picture-caption.hwpx")).unwrap();
@@ -3258,6 +3259,13 @@ fn exercise_png_resize(format: DocumentFormat, ext: &str) {
     };
     let size = || state.preview.borrow().picture_resize_for_edit().unwrap().size;
     let old_point = point_for_bounds(&window, bounds).0;
+    let show_size_context = || {
+        let point = ClientPoint::from_mouse_parameter(old_point.0);
+        let mut screen = POINT { x: point.x, y: point.y };
+        assert!(unsafe { ClientToScreen(hwnd, &mut screen) }.as_bool());
+        let position = LPARAM(((screen.y as u16 as isize) << 16) | screen.x as u16 as isize);
+        unsafe { SendMessageW(hwnd, WM_CONTEXTMENU, Some(WPARAM(hwnd.0 as usize)), Some(position)) };
+    };
     unsafe {
         let _ = SetActiveWindow(hwnd);
         let _ = SetFocus(Some(hwnd));
@@ -3292,11 +3300,24 @@ fn exercise_png_resize(format: DocumentFormat, ext: &str) {
         assert!(state.route_object_properties_key(hwnd, &properties_key(hwnd, 1)));
     });
     assert!(state.preview.borrow().is_current_version(version));
+    let other_bounds = state.preview.borrow().picture_selection_bounds().unwrap();
+    window.draw_initial_frame().unwrap();
+    drive_single_item_popup(hwnd, false, None, show_size_context);
+    assert_eq!(state.preview.borrow().picture_selection_bounds(), Some(other_bounds));
+    window.draw_initial_frame().unwrap();
+    drive_object_modal(&window, Action::InspectEditableText { initial: "6000, 3500" }, None, || {
+        drive_single_item_popup(hwnd, true, None, show_size_context);
+    });
+    assert_eq!(unsafe { GetFocus() }, hwnd);
+    assert_eq!(state.preview.borrow().picture_selection_bounds(), Some(other_bounds));
+    assert_eq!(size(), (PageLength(1500), PageLength(900)));
+    assert!(state.preview.borrow().is_current_version(version));
     click(hwnd, old_point);
+    window.draw_initial_frame().unwrap();
     drive_object_modal(&window, Action::PictureSize {
         initial: "6000, 3500", switch_to: Some((other.0, other.1.x + 1.0, other.1.y + 1.0)),
     }, Some("4500, 2250"), || {
-        assert!(state.route_object_properties_key(hwnd, &properties_key(hwnd, 1)));
+        drive_single_item_popup(hwnd, true, None, show_size_context);
     });
     assert!(state.preview.borrow().is_current_version(version));
     assert_eq!(size(), (PageLength(1500), PageLength(900)));
@@ -3304,9 +3325,9 @@ fn exercise_png_resize(format: DocumentFormat, ext: &str) {
     assert_eq!(size(), initial);
     modal_text(&window, MenuCommand::ResizePicture, Action::Apply, "0, 2250");
     assert!(state.preview.borrow().is_current_version(version));
+    window.draw_initial_frame().unwrap();
     drive_object_modal(&window, Action::Apply, Some("4500, 2250"), || {
-        assert!(!state.route_tsf_key(&properties_key(hwnd, 1)));
-        assert!(state.route_object_properties_key(hwnd, &properties_key(hwnd, 1)));
+        drive_single_item_popup(hwnd, true, None, show_size_context);
     });
     let expected = (PageLength(4_500), PageLength(2_250));
     assert_eq!(size(), expected);

@@ -408,6 +408,13 @@ impl Jueony {
     /// Applies an existing paragraph style to one body paragraph.
     /// Reapplying its current style leaves the version unchanged.
     /// Import a paragraph style using matching resources already in the target document.
+    #[cfg(windows)]
+    pub fn import_portable_paragraph_pair(
+        &mut self, version: DocumentVersion, source: &std::path::Path,
+    ) -> Result<(DocumentVersion, [u8; 2]), DocumentError> {
+        self.host.import_portable_paragraph_pair(version, source)
+    }
+
     pub fn import_paragraph_style(
         &mut self, version: DocumentVersion, source_bytes: &[u8], style: u8, name: &str,
     ) -> Result<(DocumentVersion, u8), DocumentError> {
@@ -2560,6 +2567,13 @@ impl Jueony {
         &self, version: DocumentVersion, style: u8, name: &str, path: std::path::PathBuf,
     ) -> Result<(SaveReceipt, u8), FileError> {
         self.host.export_paragraph_style_copy(version, style, name, path)
+    }
+
+    #[cfg(windows)]
+    pub fn export_portable_paragraph_pair(
+        &self, version: DocumentVersion, style: u8, path: &std::path::Path,
+    ) -> Result<(), FileError> {
+        self.host.export_portable_paragraph_pair(version, style, path)
     }
 
     pub fn export_character_style_copy(

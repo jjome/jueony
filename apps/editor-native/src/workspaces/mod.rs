@@ -10,7 +10,8 @@ mod model;
 mod legacy_import;
 mod store;
 mod style_gallery_preview;
-pub use style_gallery_preview::{StyleGalleryPreview, StyleGalleryPreviewError};
+pub(crate) use style_gallery_preview::hold_portable_paragraph_pair;
+pub use style_gallery_preview::{read_portable_paragraph_pair, StyleGalleryPreview, StyleGalleryPreviewError};
 
 pub use linked_folders::{
     FolderEntry, FolderEntryKind, FolderId, FolderListing, FolderRelativePath, LinkedFolder,

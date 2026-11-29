@@ -333,6 +333,12 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn import_portable_paragraph_pair(
+        &self, _: &mut Self::Document, _: &[rhwp_wrap::PortableParagraphStyleDefinition; 2],
+    ) -> Result<[u8; 2], DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn import_paragraph_style(
         &self, _: &mut Self::Document, _: &Self::Document, _: u8, _: &str,
     ) -> Result<u8, DocumentError> {

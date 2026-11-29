@@ -85,6 +85,8 @@ mod window_basic_list_agent;
 mod window_body_font;
 #[path = "window_equation_context.rs"]
 mod window_equation_context;
+#[path = "window_picture_context.rs"]
+mod window_picture_context;
 #[path = "window_table_calculation.rs"]
 mod window_table_calculation;
 #[path = "window_table_pagination.rs"]
@@ -1010,6 +1012,7 @@ unsafe extern "system" fn window_proc(
         }
         WM_MOUSEWHEEL => state.wheel(hwnd, wparam),
         WM_CONTEXTMENU if state.equation_context_menu(hwnd, wparam, lparam)
+            || state.picture_size_context_menu(hwnd, wparam, lparam)
             || state.table_cell_size_context_menu(hwnd, wparam, lparam) => (),
         WM_KEYDOWN if state.rectangle_caret_key(hwnd, wparam, lparam) => (),
         WM_CHAR if state.rectangle_caret.get().is_some() => state.rectangle_caret_character(hwnd, wparam, lparam),
@@ -1325,6 +1328,8 @@ impl WindowState {
             MenuCommand::ParagraphStyleCreate => self.create_body_style(hwnd),
             MenuCommand::ParagraphStyleImport => self.import_body_style(hwnd),
             MenuCommand::ExportParagraphStyle => self.export_body_style(hwnd),
+            MenuCommand::ExportPortableParagraphPair => self.export_portable_paragraph_pair(hwnd),
+            MenuCommand::ImportPortableParagraphPair => self.import_portable_paragraph_pair(hwnd),
             MenuCommand::ParagraphNumbering => self.change_paragraph_numbering(hwnd),
             MenuCommand::CreateBasicNumbering => self.create_basic_numbering(hwnd),
             MenuCommand::CloneBasicNumbering => self.clone_basic_numbering(hwnd),
@@ -6212,6 +6217,14 @@ impl WindowState {
         let Ok(capture) = capture else {
             return self.set_notice(hwnd, "크기를 바꿀 본문 PNG 그림을 선택하세요.");
         };
+        self.run_picture_resize_dialog(hwnd, tab, capture, |preview, size| preview.apply_picture_resize(capture, size));
+    }
+
+    fn run_picture_resize_dialog(
+        &self, hwnd: HWND, tab: Option<crate::document_tabs::DocumentTabId>, capture: crate::preview::PictureResize,
+        apply: impl FnOnce(&mut Preview, (jueony_editor_native::PageLength, jueony_editor_native::PageLength))
+            -> std::result::Result<bool, DocumentError>,
+    ) {
         let (width, height) = capture.size;
         let original = format!("{}, {}", width.0, height.0);
         let edited = match crate::story_dialog::edit_single_line(
@@ -6230,9 +6243,8 @@ impl WindowState {
         if tab != self.active_document_tab() {
             return self.set_notice(hwnd, "선택한 문서 탭이 바뀌어 그림 크기를 적용하지 않았습니다.");
         }
-        let result = self.preview.borrow_mut().apply_picture_resize(
-            capture, (jueony_editor_native::PageLength(width), jueony_editor_native::PageLength(height)),
-        );
+        let result = apply(&mut self.preview.borrow_mut(),
+            (jueony_editor_native::PageLength(width), jueony_editor_native::PageLength(height)));
         match result {
             Ok(true) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());

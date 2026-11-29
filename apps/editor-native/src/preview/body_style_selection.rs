@@ -668,6 +668,15 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn export_portable_paragraph_pair(
+        &self, version: DocumentVersion, style: u8, path: &std::path::Path,
+    ) -> Result<(), jueony_editor_native::FileError> {
+        if self.version != version {
+            return Err(jueony_editor_native::FileError::Document(DocumentError::StaleVersion));
+        }
+        self.editor.export_portable_paragraph_pair(version, style, path)
+    }
+
     pub(crate) fn export_body_style(
         &self, version: DocumentVersion, style: u8, name: &str, path: std::path::PathBuf,
     ) -> Result<(), jueony_editor_native::FileError> {
@@ -675,6 +684,17 @@ impl Preview {
             return Err(jueony_editor_native::FileError::Document(DocumentError::StaleVersion));
         }
         self.editor.export_paragraph_style_copy(version, style, name, path)?;
+        Ok(())
+    }
+
+    pub(crate) fn import_portable_paragraph_pair(
+        &mut self, version: DocumentVersion, source: &std::path::Path,
+    ) -> Result<(), DocumentError> {
+        if self.version != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, _) = self.editor.import_portable_paragraph_pair(version, source)?;
+        self.refresh_formatted_body(version);
         Ok(())
     }
 

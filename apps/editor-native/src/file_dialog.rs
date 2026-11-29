@@ -301,6 +301,15 @@ pub(crate) fn save_new_document(
     Ok(selected)
 }
 
+pub(crate) fn open_portable_paragraph_pair(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    macro_exchange_path(owner, false, w!("문단 스타일 쌍 (*.json)"), w!(""), "문단 스타일 쌍 가져오기")
+}
+
+pub(crate) fn save_portable_paragraph_pair(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    macro_exchange_path(owner, true, w!("문단 스타일 쌍 (*.json)"), w!("문단 스타일 쌍 내보내기"), "")?
+        .map(new_destination).transpose()
+}
+
 pub(crate) fn save_paragraph_style_copy(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
     let _apartment = DialogApartment::enter()?;
     let filters = [COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwpx)"), pszSpec: w!("*.hwpx") }];

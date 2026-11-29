@@ -320,6 +320,14 @@ pub struct ParagraphStyleBasics {
     pub alignment: &'static str,
 }
 
+/// One validated plain v1 definition. The pair's order determines its mutual next link.
+pub struct PortableParagraphStyleDefinition {
+    pub name: String,
+    pub english_name: String,
+    pub paragraph: serde_json::Value,
+    pub character: serde_json::Value,
+}
+
 /// Paragraph distances in the document model's native units (1/14400 inch).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParagraphGeometry {
@@ -1976,6 +1984,18 @@ impl Document {
         &mut self, range: CharacterStyleRange, style: u8,
     ) -> Result<bool, EditDocumentError> {
         self.inner.apply_character_style(range, style)
+    }
+
+    /// Serializes a mutually linked pair of supported plain paragraph styles as portable v1 JSON.
+    pub fn export_portable_paragraph_pair(&self, id: u8) -> Result<Vec<u8>, EditDocumentError> {
+        self.inner.export_portable_paragraph_pair(id)
+    }
+
+    /// Appends two mutually linked styles in one edit using existing exact resource bindings.
+    pub fn import_portable_paragraph_pair(
+        &mut self, styles: &[PortableParagraphStyleDefinition; 2],
+    ) -> Result<[u8; 2], EditDocumentError> {
+        self.inner.import_portable_paragraph_pair(styles)
     }
 
     pub fn create_paragraph_style(&mut self, source: u8, name: &str) -> Result<u8, EditDocumentError> {

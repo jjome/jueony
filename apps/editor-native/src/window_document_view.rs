@@ -244,7 +244,7 @@ impl WindowState {
                 return show_file_error(hwnd, &error.to_string());
             }
         };
-        let result = self.document_file_session().publish_new_password_copy(&target, |target| {
+        let result = self.document_file_session().publish_new_copy(&target, |target| {
             edit.save_new_copy(revision, target.to_owned(), &password).map(|_| ())
         });
         drop(password);
@@ -406,7 +406,7 @@ impl WindowState {
             return show_file_error(hwnd, file_error_message(FileError::TargetExists));
         }
         let copy = Cell::new(Some(copy));
-        let result = policy.publish_new_password_copy(&destination, |authorized_path| {
+        let result = policy.publish_new_copy(&destination, |authorized_path| {
             if canonical_copy_destination(authorized_path)? != destination {
                 return Err(FileError::InvalidTarget);
             }
@@ -1074,12 +1074,20 @@ impl DocumentFileSession<'_> {
     }
 
     pub(super) fn publish_password_copy(&self, path: &Path, password: &[u8], confirmation: &[u8]) -> std::result::Result<(), FileError> {
-        self.publish_new_password_copy(path, |target| {
+        self.publish_new_copy(path, |target| {
             self.preview.borrow().write_password_copy(target.to_owned(), password, confirmation)
         })
     }
 
-    fn publish_new_password_copy(
+    pub(super) fn publish_portable_paragraph_pair(
+        &self, path: &Path, version: jueony_editor_native::DocumentVersion, style: u8,
+    ) -> std::result::Result<(), FileError> {
+        self.publish_new_copy(path, |target| {
+            self.preview.borrow().export_portable_paragraph_pair(version, style, target)
+        })
+    }
+
+    fn publish_new_copy(
         &self, path: &Path, publish: impl Fn(&Path) -> std::result::Result<(), FileError>,
     ) -> std::result::Result<(), FileError> {
         self.with_file_policy(path, true, &publish, |target, _, _| {

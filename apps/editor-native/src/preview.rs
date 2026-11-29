@@ -1714,6 +1714,10 @@ impl Preview {
     pub(crate) fn picture_resize_for_edit(&self) -> Result<PictureResize, DocumentError> {
         let owner = self.picture_focus.and_then(|_| self.selected_caption_owner())
             .ok_or(DocumentError::Unsupported)?;
+        self.picture_resize_for_owner(owner)
+    }
+
+    pub(crate) fn picture_resize_for_owner(&self, owner: BodyObjectAddress) -> Result<PictureResize, DocumentError> {
         let size = self.editor.inline_png_size(self.version, owner)?;
         Ok(PictureResize { version: self.version, owner, size })
     }
@@ -1826,10 +1830,24 @@ impl Preview {
     pub(crate) fn apply_picture_resize(
         &mut self, capture: PictureResize, size: (PageLength, PageLength),
     ) -> Result<bool, DocumentError> {
-        let current = self.picture_resize_for_edit().map_err(|_| DocumentError::StaleVersion)?;
-        if current.version != capture.version || current.owner != capture.owner || current.size != capture.size {
+        if self.picture_resize_for_edit().ok() != Some(capture) {
             return Err(DocumentError::StaleVersion);
         }
+        self.commit_picture_resize(capture, size)
+    }
+
+    pub(crate) fn apply_context_picture_resize(
+        &mut self, capture: PictureResize, size: (PageLength, PageLength),
+    ) -> Result<bool, DocumentError> {
+        if self.picture_resize_for_owner(capture.owner).ok() != Some(capture) {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.commit_picture_resize(capture, size)
+    }
+
+    fn commit_picture_resize(
+        &mut self, capture: PictureResize, size: (PageLength, PageLength),
+    ) -> Result<bool, DocumentError> {
         let updated = self.editor.resize_inline_png(capture.version, capture.owner, size)?;
         if updated == capture.version {
             return Ok(false);

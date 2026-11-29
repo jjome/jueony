@@ -293,7 +293,7 @@ fn parse(
         if !labels.insert(label.to_lowercase()) {
             return Err(InvalidDefinition);
         }
-        entries.push(GalleryEntryPreview { id: entry.id, label, styles: styles(entry.package)? });
+        entries.push(GalleryEntryPreview { id: entry.id, label, styles: styles(&entry.package)? });
     }
     let mut slots = HashSet::new();
     for shortcut in &mut profile.shortcuts {
@@ -311,7 +311,67 @@ fn parse(
     })
 }
 
-fn styles(package: Package) -> Result<Vec<StylePreview>> {
+/// Validates a standalone plain two-style v1 package with a closed mutual next-style link.
+pub fn read_portable_paragraph_pair(bytes: &[u8]) -> Result<Vec<StylePreview>> {
+    let package = parse_portable_paragraph_pair(bytes)?;
+    styles(&package)
+}
+
+pub(crate) fn hold_portable_paragraph_pair(
+    source: &Path,
+) -> Result<(std::fs::File, [rhwp_wrap::PortableParagraphStyleDefinition; 2])> {
+    let (hold, bytes) = read_legacy_source(source).map_err(Source)?;
+    let package = parse_portable_paragraph_pair(&bytes)?;
+    styles(&package)?;
+    let [first, second]: [Style; 2] = package.styles.try_into().map_err(|_| InvalidDefinition)?;
+    Ok((hold, [portable_paragraph_definition(first), portable_paragraph_definition(second)]))
+}
+
+fn portable_paragraph_definition(mut style: Style) -> rhwp_wrap::PortableParagraphStyleDefinition {
+    for key in ["borderConnect", "borderIgnoreMargin"] {
+        style.para.entry(key.to_owned()).or_insert(Value::Bool(false));
+    }
+    for key in ["underlineColor", "strikeColor", "textColor", "shadeColor", "shadowColor"] {
+        if let Some(Value::String(color)) = style.char.get_mut(key) {
+            color.make_ascii_lowercase();
+        }
+    }
+    fn canonicalize_numbers(value: &mut Value) {
+        match value {
+            Value::Number(number) => {
+                if let Some(integer) = number.as_f64().filter(|number| number.fract() == 0.0) {
+                    *number = (integer as i64).into();
+                }
+            }
+            Value::Array(values) => values.iter_mut().for_each(canonicalize_numbers),
+            Value::Object(values) => values.values_mut().for_each(canonicalize_numbers),
+            _ => {}
+        }
+    }
+    let mut paragraph = Value::Object(style.para);
+    let mut character = Value::Object(style.char);
+    canonicalize_numbers(&mut paragraph);
+    canonicalize_numbers(&mut character);
+    rhwp_wrap::PortableParagraphStyleDefinition {
+        name: style.name, english_name: style.english_name, paragraph, character,
+    }
+}
+
+fn parse_portable_paragraph_pair(bytes: &[u8]) -> Result<Package> {
+    if bytes.len() > 256_000 {
+        return Err(Source(WorkspaceStoreError::TooLarge));
+    }
+    let package: Package = serde_json::from_slice(bytes).map_err(|error| {
+        if error.is_syntax() || error.is_eof() { CorruptJson } else { InvalidDefinition }
+    })?;
+    let [first, second] = package.styles.as_slice() else { return Err(UnsupportedDefinition); };
+    if first.style_type != 0 || second.style_type != 0 || first.next != 1 || second.next != 0 {
+        return Err(UnsupportedDefinition);
+    }
+    Ok(package)
+}
+
+fn styles(package: &Package) -> Result<Vec<StylePreview>> {
     if package.format != "jueony-styles" || package.version != 1 {
         return Err(UnsupportedVersion);
     }

@@ -264,6 +264,23 @@ impl Host {
         self.editing.create_paragraph_style(doc, version, source, name)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn import_portable_paragraph_pair(
+        &mut self, version: DocumentVersion, source: &std::path::Path,
+    ) -> Result<(DocumentVersion, [u8; 2]), DocumentError> {
+        self.current_document(version)?;
+        let (_source_hold, styles) = crate::workspaces::hold_portable_paragraph_pair(source)
+            .map_err(|_| DocumentError::Unsupported)?;
+        let _target_hold = self.files.get(&version.document)
+            .map(FileBinding::hold_verified_source).transpose().map_err(|error| match error {
+                FileError::ExternalChange | FileError::NotFound => DocumentError::StaleVersion,
+                FileError::PermissionDenied => DocumentError::ProtectedDocument,
+                _ => DocumentError::EngineFailure,
+            })?;
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.import_portable_paragraph_pair(doc, version, &styles)
+    }
+
     pub(crate) fn import_paragraph_style(
         &mut self, version: DocumentVersion, source_bytes: &[u8], style: u8, name: &str,
     ) -> Result<(DocumentVersion, u8), DocumentError> {
@@ -2608,6 +2625,29 @@ impl Host {
         let bytes = self.pdf_bytes(version, pages).map_err(FileError::Document)?;
         let path = write_new_pdf(path, &bytes)?;
         Ok(PdfReceipt { version, path })
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn export_portable_paragraph_pair(
+        &self, version: DocumentVersion, style: u8, path: &std::path::Path,
+    ) -> Result<(), FileError> {
+        if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+            || !path.file_name().is_some_and(|name| !name.as_encoded_bytes().contains(&b':'))
+        {
+            return Err(FileError::InvalidTarget);
+        }
+        let document = self.current_document(version).map_err(FileError::Document)?;
+        let bytes = document.engine_document().export_portable_paragraph_pair(style)
+            .map_err(|error| FileError::Document(crate::adapters::edit_error(error)))?;
+        crate::workspaces::read_portable_paragraph_pair(&bytes)
+            .map_err(|_| FileError::Document(DocumentError::EngineFailure))?;
+        let _verified_source = self.files.get(&version.document)
+            .map(FileBinding::hold_verified_source).transpose()?;
+        crate::native_storage::write_new_output(path, &bytes).map_err(|error| match error.kind() {
+            std::io::ErrorKind::AlreadyExists => FileError::TargetExists,
+            std::io::ErrorKind::PermissionDenied => FileError::PermissionDenied,
+            _ => FileError::WriteFailed,
+        })
     }
 
     pub(crate) fn export_paragraph_style_copy(

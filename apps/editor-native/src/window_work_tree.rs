@@ -286,6 +286,28 @@ impl WindowState {
         Ok(())
     }
 
+    pub(super) fn refresh_work_tree_from_menu(&self, owner: HWND) {
+        if !self.begin_file_prompt(owner) { return; }
+        let result = (|| -> std::result::Result<(), Box<dyn std::error::Error>> {
+            let tree = self.chat_pane.work_tree.borrow();
+            let tree = tree.as_ref().ok_or("업무 패널을 먼저 여세요.")?;
+            match WorkspaceSession::existing(workspace_session_fixture()) {
+                Ok(Some(session)) => tree.reload(session.store())?,
+                Ok(None) => tree.clear(),
+                Err(error) => {
+                    tree.clear();
+                    return Err(error);
+                }
+            }
+            Ok(())
+        })();
+        self.end_file_prompt(owner);
+        match result {
+            Ok(()) => self.set_notice(owner, "작업 문서 목록을 새로 고쳤습니다."),
+            Err(error) => self.set_notice(owner, error.to_string()),
+        }
+    }
+
     pub(super) fn reload_work_document_tree(&self, session: Option<&WorkspaceSession>) {
         let tree = self.chat_pane.work_tree.borrow();
         let Some(tree) = tree.as_ref() else { return };

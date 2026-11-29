@@ -2292,7 +2292,7 @@ impl WindowState {
             if tab.is_none() || self.active_document_tab() != tab || !self.preview.borrow().is_current_version(version) {
                 return Err("참고 자료 선택 중 탭 또는 문서가 바뀌었습니다.".to_owned());
             }
-            let (preview, point) = Preview::new_linked_body_original(snapshot)
+            let (preview, point) = Preview::new_linked_original(snapshot)
                 .map_err(|_| "원본 문서의 선택 위치를 확인할 수 없습니다.".to_owned())?;
             if !self.publish_document_tab(hwnd, preview) {
                 return Err("원본 문서의 읽기 전용 탭을 열 수 없습니다.".to_owned());

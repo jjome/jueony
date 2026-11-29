@@ -1363,7 +1363,7 @@ impl Search<'_> {
             if id == OPEN_ORIGINAL_TAB {
                 let pending = self.original.as_ref().and_then(|actions| actions.pending_tab);
                 if let Some(pending) = pending
-                    && matches!(citation, SearchCitation::Native(hit) if matches!(hit.location(), DocumentSourceLocation::Body(_)))
+                    && matches!(citation, SearchCitation::Native(_))
                     && self.bound_original.borrow().as_ref().is_some_and(|(bound, token)|
                         bound == citation && matches!(token, OriginalBinding::Native(_)))
                     && let Some((_, OriginalBinding::Native(binding))) = self.bound_original.take()
@@ -1421,12 +1421,12 @@ impl Search<'_> {
                     {
                         match (actions.bind)(citation) {
                             Ok(token) => {
+                                let can_open_tab = matches!(&token, OriginalBinding::Native(_))
+                                    && matches!(citation, SearchCitation::Native(_));
                                 self.bound_original.replace(Some((citation.clone(), token)));
                                 set_buttons(window, [(OPEN_ORIGINAL, true)])?;
                                 if actions.pending_tab.is_some() {
-                                    let body = matches!(citation, SearchCitation::Native(hit)
-                                        if matches!(hit.location(), DocumentSourceLocation::Body(_)));
-                                    set_buttons(window, [(OPEN_ORIGINAL_TAB, body)])?;
+                                    set_buttons(window, [(OPEN_ORIGINAL_TAB, can_open_tab)])?;
                                 }
                             }
                             Err(error) => set_text(window, STATUS, &error)?,

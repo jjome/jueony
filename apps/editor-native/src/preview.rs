@@ -513,24 +513,54 @@ impl Preview {
         self.editor.document_content_read_only(self.version).unwrap_or(true)
     }
 
-    pub(crate) fn new_linked_body_original(
+    pub(crate) fn new_linked_original(
         snapshot: jueony_editor_native::workspaces::OpenedLinkedOriginal,
     ) -> Result<(Self, (f32, f32)), DocumentError> {
-        let jueony_editor_native::DocumentSourceLocation::Body(paragraph) = snapshot.location else {
-            return Err(DocumentError::Unsupported);
-        };
+
         let mut preview = Self::new_with_defaults(Default::default())?;
         let version = preview.editor.open_read_only_document(&snapshot.bytes)?;
         preview.editor.source_text(version, snapshot.location)?;
-        let position = TextPosition { paragraph, byte: 0 };
-        let caret = preview.editor.caret_rect(version, position)?;
         preview.activate_document(version)?;
-        preview.set_body_selection(position, position, true).ok_or(DocumentError::InvalidPageRange)?;
+        let caret = match snapshot.location {
+            DocumentSourceLocation::Body(paragraph) => {
+                let position = TextPosition { paragraph, byte: 0 };
+                let caret = preview.editor.caret_rect(version, position)?;
+                preview.set_body_selection(position, position, true).ok_or(DocumentError::InvalidPageRange)?;
+                caret
+            }
+            DocumentSourceLocation::Cell(paragraph) => preview.focus_linked_original_cell(paragraph)
+                .ok_or(DocumentError::Unsupported)?,
+        };
         if preview.page().map(|page| page.index) != Some(caret.page_index) {
             return Err(DocumentError::InvalidPageRange);
         }
         preview.saved_version = Some(version);
         Ok((preview, (caret.x as f32, caret.y as f32)))
+    }
+
+    fn focus_linked_original_cell(&mut self, paragraph: CellParagraph) -> Option<BodyCaretRect> {
+        let version = self.version;
+        let path = CellTablePath::new(paragraph.table, &[]).ok()?;
+        let cell = CellCoordinate { row: paragraph.row, column: paragraph.column };
+        let location = CellViewLocation::Caret { cell, paragraph: paragraph.paragraph.try_into().ok()?, byte: 0 };
+        // Use the exact direct-cell locator from history and the read-only view resolver.
+        let caret = self.editor.cell_caret_rect(version, CellTextPosition { paragraph, byte: 0 }).ok()?;
+        let resolver = self.editor.cell_view_resolver(version).ok()?;
+        let rendered = resolver.caret(&path, location)?;
+        let (page, block) = resolver.block(&path, cell, cell)?;
+        let [bounds] = block.as_slice() else { return None };
+        if page != caret.page_index || rendered.page_index != page
+            || rendered.x != caret.x || rendered.y != caret.y || rendered.height != caret.height
+            || !(bounds.x..bounds.x + bounds.width).contains(&caret.x)
+            || !(bounds.y..bounds.y + bounds.height).contains(&caret.y)
+        {
+            return None;
+        }
+        self.publish_cell_view(CellViewFocus {
+            version, path, location, text_anchor: None, page, caret: Some(rendered),
+            block: Vec::new(), input_field: None,
+        })?;
+        Some(caret)
     }
 
     pub(crate) fn new_reviewed_document_copy(bytes: &[u8], format: DocumentFormat) -> Result<Self, DocumentError> {

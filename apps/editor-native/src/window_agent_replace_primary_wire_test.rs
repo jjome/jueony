@@ -639,9 +639,19 @@ fn assert_local_cell_summary(
                 std::fs::rename(moved, &path).unwrap();
             }
         }
-        unsafe { let _ = KillTimer(Some(owner), timer); }
         assert_eq!(RESULT_DIALOGS.get(), if case == "approved" { (1, 1) } else { (0, 0) }, "{ext}/{case}");
         assert_eq!(RESPONSE.take().as_deref(), (case == "approved").then_some(RESULT));
+        if case == "approved" {
+            menu(owner, MenuCommand::ModelReopenLocalSummary);
+            assert_eq!(RESULT_DIALOGS.get(), (1, 2));
+            assert_eq!(RESPONSE.take().as_deref(), Some(RESULT));
+            assert!(matches!(observed.try_recv(), Err(mpsc::TryRecvError::Disconnected)));
+            select(false);
+            menu(owner, MenuCommand::ModelReopenLocalSummary);
+            assert_eq!(RESULT_DIALOGS.get(), (1, 2));
+            assert!(state.approved_local_summary.borrow().is_none());
+        }
+        unsafe { let _ = KillTimer(Some(owner), timer); }
         if case == "cancel-after-reply" {
             assert_eq!(state.preview.borrow().notice(), Some("AI 요청을 취소했습니다."));
         }

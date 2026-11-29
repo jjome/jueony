@@ -666,6 +666,7 @@ struct WindowState {
     seed_followup: RefCell<Option<SeedFollowup>>,
     pending_read_paragraph: RefCell<Option<(usize, ReadParagraphScope)>>,
     read_paragraph_proof: RefCell<Option<ReadParagraphProof>>,
+    approved_local_summary: RefCell<Option<(LocalSelectionSummaryScope, jueony_editor_native::model_runtime::GenerationOutcome)>>,
     manual_model: RefCell<Option<window_manual_macro_model::PendingManualModel>>,
     pending_form_suggestions: RefCell<Option<window_body_form_fields::PendingFormSuggestions>>,
     manual_model_tab_epoch: Cell<u64>,
@@ -909,6 +910,7 @@ impl Window {
             seed_followup: RefCell::new(None),
             pending_read_paragraph: RefCell::new(None),
             read_paragraph_proof: RefCell::new(None),
+            approved_local_summary: RefCell::new(None),
             manual_model: RefCell::new(None),
             pending_form_suggestions: RefCell::new(None),
             manual_model_tab_epoch: Cell::new(0),
@@ -1487,6 +1489,7 @@ impl WindowState {
             MenuCommand::ModelEditReadParagraph => self.run_model_command(hwnd, ModelCommand::EditReadParagraph, None),
             MenuCommand::ModelEditLocalReadParagraph => self.run_model_command(hwnd, ModelCommand::EditLocalReadParagraph, None),
             MenuCommand::ModelShowReadRangeResult => self.show_verified_read_range_result(hwnd),
+            MenuCommand::ModelReopenLocalSummary => self.reopen_approved_local_summary(hwnd),
             MenuCommand::ModelRewrite => self.run_model_command(hwnd, ModelCommand::Rewrite, None),
             MenuCommand::ModelBookmark => self.run_model_command(hwnd, ModelCommand::Bookmark, None),
             MenuCommand::ModelBookmarkRename => self.run_model_command(hwnd, ModelCommand::BookmarkRename, None),
@@ -4051,11 +4054,11 @@ impl WindowState {
         }
     }
 
-    fn review_local_selection_summary(&self, hwnd: HWND, scope: &LocalSelectionSummaryScope,
-        result: &jueony_editor_native::model_runtime::GenerationOutcome,
+    fn review_local_selection_summary(&self, hwnd: HWND, scope: LocalSelectionSummaryScope,
+        result: jueony_editor_native::model_runtime::GenerationOutcome,
     ) {
         let stale = "선택 범위, 문서 또는 전송 정책이 바뀌어 요약을 표시하지 않았습니다.";
-        if !self.local_selection_summary_is_current(scope) { return self.set_notice(hwnd, stale); }
+        if !self.local_selection_summary_is_current(&scope) { return self.set_notice(hwnd, stale); }
         let (question, title) = if matches!(&scope.selection, LocalSummarySelection::Body(..)) {
             (w!("선택 본문의 요약을 표시할까요?"), w!("선택 본문 요약 표시 확인"))
         } else {
@@ -4066,8 +4069,31 @@ impl WindowState {
                 MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION)
         };
         if answer != IDYES { return self.set_notice(hwnd, "선택 문구 요약 표시를 취소했습니다."); }
-        if !self.local_selection_summary_is_current(scope) { return self.set_notice(hwnd, stale); }
+        if !self.local_selection_summary_is_current(&scope) { return self.set_notice(hwnd, stale); }
         self.present_model_response(hwnd, &result.selection, &result.text, None);
+        if self.local_selection_summary_is_current(&scope) {
+            self.approved_local_summary.replace(Some((scope, result)));
+        }
+    }
+
+    fn reopen_approved_local_summary(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.model_session.has_request() || self.model_session.has_review()
+            || !self.document_read_input_ready()
+        {
+            return;
+        }
+        let approved = {
+            let summary = self.approved_local_summary.borrow();
+            summary.as_ref().filter(|(scope, _)| self.local_selection_summary_is_current(scope))
+                .map(|(_, result)| (result.selection.clone(), result.text.clone()))
+        };
+        let Some((selection, text)) = approved else {
+            self.approved_local_summary.take();
+            return self.set_notice(hwnd, "현재 선택에서 다시 볼 수 있는 승인한 로컬 요약이 없습니다.");
+        };
+        self.file_prompt.set(true);
+        self.present_model_response(hwnd, &selection, &text, None);
+        self.end_file_prompt(hwnd);
     }
 
     fn review_model_layout_audit(&self, hwnd: HWND, target: &crate::preview::agent_layout_audit::LayoutAuditTarget,
@@ -4156,7 +4182,7 @@ impl WindowState {
                 self.review_current_body_draft(hwnd, generation, &text);
             }
             Ok(Ok(ModelOutput::LayoutAudit(target, result))) => self.review_model_layout_audit(hwnd, &target, &result),
-            Ok(Ok(ModelOutput::LocalSelectionSummary(scope, result))) => self.review_local_selection_summary(hwnd, &scope, &result),
+            Ok(Ok(ModelOutput::LocalSelectionSummary(scope, result))) => self.review_local_selection_summary(hwnd, scope, result),
             Ok(Ok(ModelOutput::LocalConnectionCheck(scope, result))) => {
                 if self.local_connection_scope(hwnd) == Some(scope) {
                     self.present_model_response(hwnd, &result.selection, &result.text, None);

@@ -428,6 +428,7 @@ impl WindowState {
     }
 
     fn exchange_tab(&self, mut document: TabDocument) -> TabDocument {
+        self.approved_local_summary.take();
         self.cell_endnote_read.borrow_mut().take();
         self.clear_rectangle_caret();
         self.pending_read_paragraph.borrow_mut().take();

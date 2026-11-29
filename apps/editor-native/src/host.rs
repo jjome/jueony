@@ -3057,6 +3057,9 @@ impl Host {
     ) -> Result<(SaveReceipt, R), FileError> {
         if let Some(path) = new_path {
             let document = self.current_document(version).map_err(FileError::Document)?;
+            if document.content_read_only() {
+                return Err(FileError::Document(DocumentError::ProtectedDocument));
+            }
             let mut target = FileBinding::new_target(path)?;
             let bytes = self.editing.encode(document, target.format()).map_err(FileError::Document)?;
             let receipt = target.save(version, &bytes)?;

@@ -10410,6 +10410,10 @@ impl WindowState {
     }
 
     fn save_file(&self, hwnd: HWND, new_path: bool) -> bool {
+        if self.preview.borrow().content_read_only() {
+            self.set_notice(hwnd, "읽기 전용 참고 원본 탭은 저장할 수 없습니다.");
+            return false;
+        }
         let session = self.document_file_session();
         let source_tab = self.active_document_tab();
         let source_tab_epoch = self.manual_model_tab_epoch.get();

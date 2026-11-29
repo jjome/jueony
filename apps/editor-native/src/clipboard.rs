@@ -14,6 +14,12 @@ const UNICODE_TEXT: u32 = CF_UNICODETEXT.0 as u32;
 const MAX_TEXT_BYTES: usize = 2 * 1024 * 1024;
 const MAX_EQUATION_SCRIPT_BYTES: usize = 4096;
 
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+thread_local! {
+    pub(crate) static SYNTHETIC_EQUATION_TRANSFER: std::cell::Cell<Option<Vec<u8>>> =
+        const { std::cell::Cell::new(None) };
+}
+
 #[path = "clipboard_html.rs"]
 mod html;
 #[cfg(test)]
@@ -128,12 +134,17 @@ impl WindowsClipboard {
 impl TextClipboard for WindowsClipboard {
     fn write_equation(&mut self, script: &str) -> Result<(), ClipboardError> {
         if !equation_script_is_supported(script) { return self.write(script); }
-        let Ok(format) = equation_clipboard_format() else { return self.write(script); };
-        let text: Vec<_> = encode(script)?.into_iter().flat_map(u16::to_le_bytes).collect();
         let mut packet = Vec::with_capacity(5 + script.len());
         packet.extend(((1 + script.len()) as u32).to_le_bytes());
         packet.push(1);
         packet.extend(script.as_bytes());
+        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+        if SYNTHETIC_EQUATION_TRANSFER.take().is_some() {
+            SYNTHETIC_EQUATION_TRANSFER.set(Some(packet[4..].to_vec()));
+            return Ok(());
+        }
+        let Ok(format) = equation_clipboard_format() else { return self.write(script); };
+        let text: Vec<_> = encode(script)?.into_iter().flat_map(u16::to_le_bytes).collect();
         let unicode_memory = OwnedMemory::from_bytes(&text)?;
         let equation_memory = OwnedMemory::from_bytes(&packet)?;
         let _access = ClipboardAccess::open(self.0)?;
@@ -199,6 +210,10 @@ impl TextClipboard for WindowsClipboard {
     }
 
     fn read_paste(&mut self) -> Result<PasteInput, ClipboardError> {
+        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+        if let Some(payload) = SYNTHETIC_EQUATION_TRANSFER.take() {
+            return decode_equation_payload(&payload);
+        }
         #[cfg(test)]
         if let Some(bytes) = SYNTHETIC_TABLE_PASTE.take() {
             return decode_table_payload(&bytes);

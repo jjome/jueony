@@ -2690,7 +2690,7 @@ fn exercise_equation_inspector(format: DocumentFormat, ext: &str) {
         assert_eq!((projected.bounds.width, projected.bounds.height), (selected.bounds.width, selected.bounds.height));
         assert_eq!(projected.svg_content, selected.svg_content);
     }
-    assert_eq!(std::fs::read(input).unwrap(), source);
+    assert_eq!(std::fs::read(&input).unwrap(), source);
 
     // Ordinary body input resumes after the inspector closes and selection is cleared.
     click(hwnd, point);
@@ -2704,6 +2704,53 @@ fn exercise_equation_inspector(format: DocumentFormat, ext: &str) {
     assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "p");
     command(hwnd, MenuCommand::Undo);
     assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "");
+
+    // Carry the typed payload across the two real commands without using the OS clipboard.
+    use crate::clipboard::SYNTHETIC_EQUATION_TRANSFER;
+    state.open_document_path(hwnd, input.clone());
+    window.draw_initial_frame().unwrap();
+    click(hwnd, point_for_bounds(&window, primary.bounds).0);
+    window.draw_initial_frame().unwrap();
+    SYNTHETIC_EQUATION_TRANSFER.set(Some(Vec::new()));
+    command(hwnd, MenuCommand::Copy);
+    let packet = SYNTHETIC_EQUATION_TRANSFER.take().unwrap();
+    assert_eq!(packet.split_first(), Some((&1, primary.script.as_bytes())));
+    assert_eq!(std::fs::read(&input).unwrap(), source);
+
+    let destination = scratch.path().join(format!("destination.{ext}"));
+    let blank = editor.create_document().unwrap();
+    let destination_bytes = editor.encode_document(blank, format).unwrap();
+    std::fs::write(&destination, &destination_bytes).unwrap();
+    state.open_document_path(hwnd, destination.clone());
+    let before = state.preview.borrow().document_version();
+    let mut unknown_version = packet.clone();
+    unknown_version[0] = 2;
+    SYNTHETIC_EQUATION_TRANSFER.set(Some(unknown_version));
+    command(hwnd, MenuCommand::Paste);
+    assert!(SYNTHETIC_EQUATION_TRANSFER.take().is_none());
+    assert_eq!(state.preview.borrow().document_version(), before);
+    assert!(state.preview.borrow().page().unwrap().equations.is_empty());
+
+    SYNTHETIC_EQUATION_TRANSFER.set(Some(packet));
+    command(hwnd, MenuCommand::Paste);
+    assert!(SYNTHETIC_EQUATION_TRANSFER.take().is_none());
+    {
+        let preview = state.preview.borrow();
+        assert_eq!(preview.document_version().revision, before.revision + 1, "{ext}: {:?}", preview.notice());
+        assert!(matches!(preview.page().unwrap().equations.as_slice(), [item] if item.script == primary.script));
+    }
+    let saved = scratch.path().join(format!("pasted-equation.{ext}"));
+    state.preview.borrow_mut().save_new_file(saved.clone()).unwrap();
+    let reopened = editor.open_file(saved).unwrap();
+    let layout = editor.page_layout(reopened, 0..1).unwrap();
+    assert!(matches!(layout.pages[0].equations.as_slice(), [item]
+        if item.script == primary.script && item.svg_content.is_some()));
+    assert_eq!(editor.paragraph(reopened, Paragraph { section: 0, index: 0 }), Ok(""));
+    command(hwnd, MenuCommand::Undo);
+    assert!(state.preview.borrow().page().unwrap().equations.is_empty());
+    assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(DocumentError::HistoryUnavailable));
+    assert_eq!(std::fs::read(&destination).unwrap(), destination_bytes);
+    assert_eq!(std::fs::read(input).unwrap(), source);
 }
 
 #[test]

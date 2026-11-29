@@ -331,23 +331,23 @@ impl EngineDocument {
         if !raw_section_can_rebuild(section, &expected) { return Err(UnsupportedContent); }
         let neighbors = other_section_state(document, anchor.section);
         let resources = document_resource_state(document);
-        let Control::Table(parent) = &mut expected.paragraphs[anchor.paragraph].controls[outer.0]
-            else { return Err(UnsupportedContent); };
-        let Control::Table(target) = &mut parent.cells[outer.1].paragraphs[outer.2].controls[inner.0]
-            else { return Err(UnsupportedContent); };
-        let hwp = approval.format == crate::DocumentFormat::Hwp;
-        let flags = target.common.attr;
-        if target.caption.is_some() || flags & FLAG != 0 || (hwp && (target.attr != flags
-            || target.raw_ctrl_data.get(..4) != Some(flags.to_le_bytes().as_slice())
-            || target.raw_ctrl_seal != Some(record_digest(&target.common))))
-        {
-            return Err(UnsupportedContent);
-        }
         let top = approval.direction == crate::NestedVerticalCaption::Top;
         let direction = if top { ::rhwp::model::shape::CaptionDirection::Top } else { ::rhwp::model::shape::CaptionDirection::Bottom };
         let request = serde_json::json!({"token": approval.token, "text": text}).to_string();
         let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
         let result = (|| {
+            let Control::Table(parent) = &mut expected.paragraphs[anchor.paragraph].controls[outer.0]
+                else { return Err(UnsupportedContent); };
+            let Control::Table(target) = &mut parent.cells[outer.1].paragraphs[outer.2].controls[inner.0]
+                else { return Err(UnsupportedContent); };
+            let hwp = approval.format == crate::DocumentFormat::Hwp;
+            let flags = target.common.attr;
+            if target.caption.is_some() || flags & FLAG != 0 || (hwp && (target.attr != flags
+                || target.raw_ctrl_data.get(..4) != Some(flags.to_le_bytes().as_slice())
+                || target.raw_ctrl_seal != Some(record_digest(&target.common))))
+            {
+                return Err(UnsupportedContent);
+            }
             self.core.create_nested_vertical_caption_native(anchor.section, anchor.paragraph, &path, &request, top)
                 .map_err(|_| EditFailed)?;
             let live = self.core.document();

@@ -1347,8 +1347,14 @@ fn two_page_leading_title_trial(format: DocumentFormat, inserting: bool) {
     assert_eq!(readback.layout(PageRange(0..2)).unwrap(), public_layout);
     if inserting {
         assert!(readback.insert_first_repeated_title_row(address).is_err());
-        assert!(readback.delete_empty_first_title_row(address, 0).is_err());
         assert_eq!(readback.layout(PageRange(0..2)).unwrap(), public_layout);
+        assert_eq!(readback.delete_empty_first_title_row(address, 0), Ok((11, 2)));
+        assert_eq!(readback.table_pagination(address), Ok(headings));
+        let reversed = readback.encode(format).unwrap();
+        let reopened = open_document(&reversed).unwrap();
+        assert_eq!(reopened.layout(PageRange(0..2)).unwrap(), readback.layout(PageRange(0..2)).unwrap());
+        let pages = reopened.project_table_cells(PageRange(0..2)).unwrap();
+        assert_eq!(direct_two_page_owner(&reopened, &pages, headings), address);
     }
     let public_redo = opened.checkpoint().unwrap();
     opened.restore_checkpoint(&public_undo).unwrap();

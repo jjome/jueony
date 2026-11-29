@@ -37,10 +37,11 @@ impl EmptyRowDeleteReview {
             }
             Some(vertical_heights::<3>(editor, version, cell)?)
         } else { None };
-        let last_title_options = if kind == RowDeletion::LastTitle {
+        let title_options = if matches!(kind, RowDeletion::FirstTitle | RowDeletion::LastTitle) {
             let options = editor.table_pagination(version, cell.table).map_err(document_error)?;
             if page != 0 || cell.paragraph != 0 || !options.repeat_header
-                || options.header_rows < 2 || row.checked_add(1) != Some(options.header_rows)
+                || options.header_rows < 2
+                || (kind == RowDeletion::LastTitle && row.checked_add(1) != Some(options.header_rows))
             {
                 return Err(AgentEditError::ProtectedRange);
             }
@@ -50,12 +51,7 @@ impl EmptyRowDeleteReview {
         preflight_document(editor, version, format, |copy, version| {
             delete_row(copy, version, cell, kind)
         }, |copy, version, path| {
-            if kind == RowDeletion::FirstTitle
-                && !copy.table_pagination(version, cell.table).is_ok_and(|options| options.repeat_header && options.header_rows == 1)
-            {
-                return Err(AgentEditError::PreflightReadback);
-            }
-            if let Some(mut expected) = last_title_options {
+            if let Some(mut expected) = title_options {
                 expected.header_rows -= 1;
                 if copy.table_pagination(version, cell.table).map_err(document_error)? != expected {
                     return Err(AgentEditError::PreflightReadback);
@@ -89,9 +85,10 @@ impl EmptyRowDeleteReview {
             before.push_str(&format!("\r\n2행 2열: 빈 셀 · 삭제 행 {blank} HWPUNIT\r\n왼쪽 1–3행 병합 {merged} HWPUNIT · 오른쪽 {upper}, {blank}, {lower} HWPUNIT"));
             format!("가운데 빈 행 삭제 · 왼쪽 1–2행 병합 {remaining_merge} HWPUNIT · 오른쪽 {remaining_upper}, {remaining_lower} HWPUNIT")
         } else if kind == RowDeletion::FirstTitle {
-            before.push_str("\r\n첫 제목 행 1·2열: 빈 셀 · 반복 제목 2행");
-            "첫 빈 제목 행 삭제 · 기존 둘째 제목 행을 첫 제목 행으로 유지 · 반복 제목 1행".into()
-        } else if let Some(options) = last_title_options {
+            let headings = title_options.ok_or(AgentEditError::PreflightReadback)?.header_rows;
+            before.push_str(&format!("\r\n첫 제목 행 1·2열: 빈 셀 · 반복 제목 {headings}행"));
+            format!("첫 빈 제목 행 삭제 · 기존 둘째 제목 행을 첫 제목 행으로 유지 · 반복 제목 {}행", headings - 1)
+        } else if let Some(options) = title_options {
             before.push_str(&format!("\r\n마지막 제목 행: 빈 셀 · 반복 제목 {}행", options.header_rows));
             format!("마지막 빈 제목 행 삭제 · 앞 제목 행 유지 · 반복 제목 {}행", options.header_rows - 1)
         } else {

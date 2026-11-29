@@ -208,7 +208,8 @@ impl EngineDocument {
         let document = self.core.document();
         let table = body_table(&self.core, address).ok_or(InvalidRange)?;
         let headings = self.table_pagination(address).map_err(|_| UnsupportedContent)?.header_rows;
-        let two_pages = self.core.page_count() == 2 && headings == 2 && table.col_count == 2;
+        let two_pages = self.core.page_count() == 2 && table.col_count == 2
+            && (headings == 2 || (kind == RepeatedEmptyRow::FirstTitle && headings == 3));
         let body_span = if kind == RepeatedEmptyRow::FirstBody && two_pages {
             later_body_span(table, headings)
         } else { None };

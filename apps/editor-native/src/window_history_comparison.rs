@@ -1,7 +1,7 @@
 use super::{WindowState, workspace_session_fixture};
 use super::window_history_summary::SummaryScope;
 use crate::{
-    comparison_text::comparison_text, document_tabs::DocumentTabId, model_dialog::show_saved_document_comparison,
+    comparison_text::comparison_text, document_tabs::DocumentTabId, model_dialog::{SavedComparisonAction, show_saved_document_comparison},
     workspace_dialog::document_history::{HistoryComparison, choose_workspace_comparison},
 };
 use crate::workspace_session::WorkspaceSession;
@@ -116,19 +116,24 @@ impl WindowState {
                 let generation = store.state().revision();
                 loop {
                     let (left, right) = comparison_text(comparison.report());
-                    match show_saved_document_comparison(hwnd, &before, &after, &left, &right) {
-                        Ok(true) => {}
-                        Ok(false) => {
+                    let action = match show_saved_document_comparison(hwnd, &before, &after, &left, &right) {
+                        Ok(SavedComparisonAction::Close) => {
                             self.publish_history_summary(hwnd, scope, comparison.report(), [&before, &after]);
                             return;
                         }
+                        Ok(action) => action,
                         Err(error) => return self.set_notice(hwnd, error.to_string()),
-                    }
+                    };
                     if !same_document() || !binding_is_current(store) || store.refresh().is_err()
                         || store.state().active_workspace() != Some(workspace)
                         || store.state().revision() != generation
                     {
                         return self.set_notice(hwnd, "문서 또는 업무가 변경됐습니다. 이력을 다시 열어 주세요.");
+                    }
+                    if action == SavedComparisonAction::RestoreCompared {
+                        self.restore_workspace_history(hwnd, store, tab, workspace, current,
+                            &after, comparison.version_id(ComparisonSide::After));
+                        return;
                     }
                     match compare_workspace_versions(store, workspace, document, format,
                         comparison.version_id(ComparisonSide::After), comparison.version_id(ComparisonSide::Before),

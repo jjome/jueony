@@ -45,6 +45,7 @@ const REVIEW_DESTINATION: u16 = 107;
 const EDIT_BEFORE: u16 = 108;
 const EDIT_AFTER: u16 = 109;
 const COMPARISON_TARGET: u16 = 110;
+const RESTORE_COMPARED_VERSION: u16 = 1605;
 const LOCAL_PORT: u16 = 111;
 pub(crate) const PASSWORD_CONFIRMATION: u16 = 112;
 pub(crate) const COPY_PASSWORD: u16 = 113;
@@ -998,11 +999,14 @@ pub(crate) fn show_document_comparison(
     show_comparison(owner, before, after, targets, false).map(|(selection, _)| selection)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SavedComparisonAction { Close, Swap, RestoreCompared }
+
 pub(crate) fn show_saved_document_comparison(
     owner: HWND, before_name: &str, after_name: &str, before: &str, after: &str,
-) -> Result<bool, ModelDialogError> {
+) -> Result<SavedComparisonAction, ModelDialogError> {
     show_comparison(owner, &comparison_heading(before_name, before), &comparison_heading(after_name, after), &[], true)
-        .map(|(_, swap)| swap)
+        .map(|(_, action)| action)
 }
 
 pub(crate) fn comparison_heading(name: &str, text: &str) -> String {
@@ -1022,7 +1026,7 @@ pub(crate) fn display_single_line(text: &str) -> String {
 
 fn show_comparison(
     owner: HWND, before: &str, after: &str, targets: &[&str], saved: bool,
-) -> Result<(Option<usize>, bool), ModelDialogError> {
+) -> Result<(Option<usize>, SavedComparisonAction), ModelDialogError> {
     if [before, after].into_iter().any(|text| text.len() > MAX_RESPONSE_BYTES || text.as_bytes().contains(&0)) {
         return Err(ModelDialogError::TextUnavailable);
     }
@@ -1034,6 +1038,7 @@ fn show_comparison(
         controls[3].id = 112;
         controls[3].text = "비교 저장본 · 이 저장본의 위치";
         controls.push(control(ACTION, BUTTON, [187, 248, 105, 15], WS_TABSTOP.0, "기준·비교 바꾸기"));
+        controls.push(control(RESTORE_COMPARED_VERSION, BUTTON, [67, 248, 114, 15], WS_TABSTOP.0, "비교 저장본 복원…"));
         "두 저장본 비교"
     } else {
         "문서 본문·일반 표 비교"
@@ -1043,7 +1048,14 @@ fn show_comparison(
         controls.extend(COMPARISON_TARGET_CONTROLS);
     }
     let accepted = run_dialog(owner, &state, title, if targets.is_empty() { 272 } else { 354 }, &controls)?;
-    Ok((state.comparison_target.get(), saved && accepted))
+    let action = if state.restore_compared.get() {
+        SavedComparisonAction::RestoreCompared
+    } else if saved && accepted {
+        SavedComparisonAction::Swap
+    } else {
+        SavedComparisonAction::Close
+    };
+    Ok((state.comparison_target.get(), action))
 }
 
 /// Displays returned text in a read-only window on the editor UI thread.
@@ -1108,6 +1120,7 @@ struct DialogState<'a> {
     request: RefCell<Option<Draft>>,
     local_selection: RefCell<Option<ModelSelection>>,
     comparison_target: Cell<Option<usize>>,
+    restore_compared: Cell<bool>,
     failure: Cell<Option<ModelDialogError>>,
     prompt_keys: Cell<PromptKeys>,
     copy_passwords: RefCell<Option<[Zeroizing<Vec<u8>>; 2]>>,
@@ -1126,7 +1139,7 @@ struct PromptKeys {
 
 impl<'a> DialogState<'a> {
     fn new(stage: Stage<'a>) -> Self {
-        Self { stage, request: RefCell::new(None), local_selection: RefCell::new(None), comparison_target: Cell::new(None),
+        Self { stage, request: RefCell::new(None), local_selection: RefCell::new(None), comparison_target: Cell::new(None), restore_compared: Cell::new(false),
             failure: Cell::new(None), prompt_keys: Cell::default(), copy_passwords: RefCell::new(None),
             open_password: RefCell::new(None), protected_open_command: RefCell::new(None),
             protected_replacement: RefCell::new(None),
@@ -1281,12 +1294,20 @@ unsafe extern "system" fn dialog_proc(
         return 0;
     }
     if message != WM_COMMAND || word.0 >> 16 != 0
-        || !matches!(word.0 as u16, ACTION | PROTECTED_CHANGE_PASSWORD | PROTECTED_UNPROTECTED_COPY)
+        || !matches!(word.0 as u16, ACTION | PROTECTED_CHANGE_PASSWORD | PROTECTED_UNPROTECTED_COPY | RESTORE_COMPARED_VERSION)
     {
         return 0;
     }
     let pointer = unsafe { GetWindowLongPtrW(window, DIALOG_STATE) } as *const DialogState<'_>;
     let Some(state) = (unsafe { pointer.as_ref() }) else { return 0 };
+    if word.0 as u16 == RESTORE_COMPARED_VERSION {
+        if !matches!(state.stage, Stage::Comparison { saved: true, .. }) {
+            return 0;
+        }
+        state.restore_compared.set(true);
+        finish_dialog(window, ACTION as isize);
+        return 1;
+    }
     if word.0 as u16 != ACTION {
         if !matches!(state.stage, Stage::OpenPassword) {
             return 0;

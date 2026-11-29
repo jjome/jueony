@@ -4893,17 +4893,39 @@ impl Preview {
 
     pub(crate) fn review_legacy_body_replay<'a>(
         &self, replay: &'a jueony_editor_native::macro_store::legacy_body_exchange::LegacyBodyReplay,
-    ) -> Result<(jueony_editor_native::macro_replay::BodySelectionProposal, Paragraph, &'a str, String),
-        jueony_editor_native::macro_store::legacy_body_exchange::LegacyBodyReplayError> {
-        replay.review(&self.editor, self.version)
+    ) -> Result<(LegacyBodyApproval, Paragraph, &'a str, String), Box<dyn std::error::Error>> {
+        use jueony_editor_native::macro_store::legacy_body_exchange::LegacyBodyPlan;
+        let (paragraph, before, plan) = replay.review(&self.editor, self.version)?;
+        let (approval, after) = match plan {
+            LegacyBodyPlan::Replace { proposal, after } => (LegacyBodyApproval::Replace(proposal), after),
+            LegacyBodyPlan::Append(paragraphs) => {
+                let review = crate::agent_review::body_paragraph_insert::LegacyBodyAppendReview::prepare(
+                    &self.editor, self.version, paragraph, paragraphs, self.preferred_format(),
+                )?;
+                (LegacyBodyApproval::Append(review), format!("{before}\r\n{}", paragraphs.join("\r\n")))
+            }
+        };
+        Ok((approval, paragraph, before, after))
     }
 
     pub(crate) fn apply_legacy_body_replay(
-        &mut self, approved: jueony_editor_native::macro_replay::ApprovedBodySelection,
-    ) -> Result<(), ReplayError> {
-        let range = approved.range();
-        let caret = TextPosition { paragraph: range.paragraph, byte: range.bytes.start };
-        self.commit_body_recording(approved, Some(caret)).map(|_| ())
+        &mut self, approved: LegacyBodyApproval,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        match approved {
+            LegacyBodyApproval::Replace(proposal) => {
+                let approved = proposal.approve();
+                let range = approved.range();
+                let caret = TextPosition { paragraph: range.paragraph, byte: range.bytes.start };
+                self.commit_body_recording(approved, Some(caret))
+                    .map_err(|_| "검토한 문단이 변경되었거나 편집할 수 없습니다.")?;
+            }
+            LegacyBodyApproval::Append(review) => {
+                let receipt = review.apply(&mut self.editor, self.version)?;
+                self.cancel_pending_input();
+                self.apply_edit(Ok(receipt));
+            }
+        }
+        Ok(())
     }
 
     fn commit_body_recording(
@@ -6698,6 +6720,11 @@ impl Preview {
         self.page = page.ok();
         self.notice = self.page.is_none().then(|| "쪽 표시를 갱신하지 못했습니다.".to_owned());
     }
+}
+
+pub(crate) enum LegacyBodyApproval {
+    Replace(jueony_editor_native::macro_replay::BodySelectionProposal),
+    Append(crate::agent_review::body_paragraph_insert::LegacyBodyAppendReview),
 }
 
 fn body_insert_target(at: TextPosition) -> crate::agent_review::body_paragraph_insert::BodyInsertTarget {

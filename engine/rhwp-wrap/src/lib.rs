@@ -2743,6 +2743,13 @@ impl Document {
         self.inner.set_cell_paragraph_margins(target, left, right)
     }
 
+    /// Adjusts the existing margins of an adjacent pair in a supported direct table atomically.
+    pub fn adjust_adjacent_cell_paragraph_margins(
+        &mut self, targets: [CellParagraph; 2], left_delta: i32, right_delta: i32,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.adjust_adjacent_cell_paragraph_margins(targets, left_delta, right_delta)
+    }
+
     pub fn cell_centered(&self, target: CellParagraph) -> Result<bool, EditDocumentError> {
         self.inner.cell_centered(target)
     }

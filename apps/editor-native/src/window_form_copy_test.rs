@@ -3586,7 +3586,8 @@ fn native_empty_row_delete_macro_records_replays_and_undoes() {
 fn native_manual_json_exchange_replays_in_both_formats() {
     use crate::file_dialog::VIEW_BACKUP_REQUEST;
     use crate::selection::Direction;
-    use jueony_editor_native::{ParagraphAlignment, TextPosition, macro_replay::{BodySelectionProposal, DocumentMacro}};
+    use jueony_editor_native::{CharacterFormat, FontWeight, FormatBodyText, ParagraphAlignment, TextPosition,
+        macro_replay::{BodySelectionProposal, DocumentMacro}};
     use std::fs;
 
     on_test_desktop("ManualExchange", |_| {
@@ -3701,6 +3702,21 @@ fn native_manual_json_exchange_replays_in_both_formats() {
             let version = editor.replace_text(ReplaceText {
                 version: split.version, range: TextRange { paragraph: target, bytes: 0..0 }, replacement: anchor,
             }).unwrap();
+            let split = editor.split_paragraph(version, TextPosition { paragraph: target, byte: anchor.len() }).unwrap();
+            let following = split.caret.paragraph;
+            let following_text = "그대로 남을 문단";
+            let version = editor.replace_text(ReplaceText {
+                version: split.version, range: TextRange { paragraph: following, bytes: 0..0 }, replacement: following_text,
+            }).unwrap();
+            let version = editor.set_paragraph_alignment(version, following, ParagraphAlignment::Right).unwrap();
+            let version = editor.set_body_character_format(FormatBodyText {
+                version, range: TextRange { paragraph: target, bytes: 0..anchor.len() },
+                format: CharacterFormat { weight: Some(FontWeight::Bold), slant: None },
+            }).unwrap();
+            let mut anchor_geometry = editor.paragraph_geometry(version, target).unwrap();
+            anchor_geometry.spacing_after = 1200;
+            let version = editor.set_paragraph_geometry(version, target, anchor_geometry).unwrap();
+            let following_geometry = editor.paragraph_geometry(version, following).unwrap();
             let source = scratch.path().join(format!("legacy-source.{ext}"));
             editor.save_new_file(version, source.clone()).unwrap();
             let source_bytes = fs::read(&source).unwrap();
@@ -3761,6 +3777,48 @@ fn native_manual_json_exchange_replays_in_both_formats() {
             assert_eq!(fs::read(&source).unwrap(), source_bytes);
             assert!(local.load_recording(workspace, "레거시 합성").unwrap().is_none());
 
+            let added = ["삽입 🙂 첫째", "둘째 문단"];
+            let append = serde_json::to_vec(&legacy_record(serde_json::json!({
+                "kind": "insert_body_paragraphs", "after": "s0p0", "paragraphs": added,
+            }))).unwrap();
+            fs::write(&record_path, &append).unwrap();
+            let before = window.state.preview.borrow().document_version();
+            drive_legacy(Some(false));
+            assert_eq!(window.state.preview.borrow().document_version(), before);
+            drive_legacy(Some(true));
+            let output = scratch.path().join(format!("legacy-appended.{ext}"));
+            {
+                let mut preview = window.state.preview.borrow_mut();
+                assert_eq!(preview.document_version().revision, before.revision + 1);
+                assert_eq!(preview.paragraph_snapshot().unwrap().text, added[1]);
+                preview.save_new_file(output.clone()).unwrap();
+                preview.restore_history(false);
+                preview.return_from_story(TextPosition { paragraph: target, byte: 0 });
+                assert_eq!(preview.paragraph_snapshot().unwrap().text, anchor);
+                preview.return_from_story(TextPosition { paragraph: following, byte: 0 });
+                assert_eq!(preview.paragraph_snapshot().unwrap().text, following_text);
+                let undone = preview.document_version();
+                preview.restore_history(false);
+                assert_eq!(preview.document_version(), undone);
+            }
+            let mut verifier = jueony_editor_native::open();
+            let saved = verifier.open_file(output).unwrap();
+            assert_eq!(verifier.paragraph(saved, paragraph), Ok(unrelated));
+            for (offset, text) in [anchor, added[0], added[1]].into_iter().enumerate() {
+                let inserted = Paragraph { index: target.index + offset, ..target };
+                assert_eq!(verifier.paragraph(saved, inserted), Ok(text));
+                assert_eq!(verifier.paragraph_geometry(saved, inserted), Ok(anchor_geometry));
+                assert_eq!(verifier.body_character_format_at(saved, TextPosition { paragraph: inserted, byte: 0 }).unwrap().weight,
+                    FontWeight::Bold);
+            }
+            let moved = Paragraph { index: following.index + added.len(), ..following };
+            assert_eq!(verifier.paragraph(saved, moved), Ok(following_text));
+            assert_eq!(verifier.paragraph_alignment(saved, moved), Ok(ParagraphAlignment::Right));
+            assert_eq!(verifier.paragraph_geometry(saved, moved), Ok(following_geometry));
+            assert_eq!(fs::read(&source).unwrap(), source_bytes);
+            assert_eq!(fs::read(&record_path).unwrap(), append);
+            assert!(local.load_recording(workspace, "레거시 합성").unwrap().is_none());
+
             let doubled = editor.replace_text(ReplaceText {
                 version, range: TextRange { paragraph, bytes: 0..unrelated.len() }, replacement: anchor,
             }).unwrap();
@@ -3768,6 +3826,7 @@ fn native_manual_json_exchange_replays_in_both_formats() {
             editor.save_new_file(doubled, duplicate.clone()).unwrap();
             window.state.open_document_path(window.hwnd, duplicate);
             let before = window.state.preview.borrow().document_version();
+            fs::write(&record_path, &delete).unwrap();
             drive_legacy(None);
             let preview = window.state.preview.borrow();
             assert_eq!(preview.document_version(), before);

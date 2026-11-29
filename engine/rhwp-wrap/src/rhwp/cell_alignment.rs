@@ -10,7 +10,9 @@ use super::preservation::{
     copy_section_model, doc_info_can_rebuild, document_resource_state,
     document_resource_state_with_doc_info, other_section_state, raw_section_can_rebuild,
 };
-use crate::{CellParagraph, EditDocumentError, ParagraphAlignment, ParagraphGeometry};
+use crate::{CellParagraph, EditDocumentError, ParagraphAlignment, ParagraphGeometry, TableAddress};
+
+const MARGIN_LIMIT: i32 = 999 * 200;
 
 impl EngineDocument {
     pub(crate) fn cell_centered(&self, cell: CellParagraph) -> Result<bool, EditDocumentError> {
@@ -54,7 +56,7 @@ impl EngineDocument {
         }
         let (alignment, properties) = super::paragraph_alignment::native_alignment(requested_alignment);
         let mods = ParaShapeMods { alignment: Some(alignment), ..ParaShapeMods::default() };
-        self.apply_simple_cell_paragraph_shape(target, &mods, properties)
+        self.apply_simple_cell_paragraph_shapes(target.table, &[(target, mods, properties.to_owned())])
     }
 
     pub(crate) fn cell_paragraph_geometry(&self, target: CellParagraph) -> Result<ParagraphGeometry, EditDocumentError> {
@@ -68,7 +70,7 @@ impl EngineDocument {
     pub(crate) fn set_cell_paragraph_margins(
         &mut self, target: CellParagraph, left: i32, right: i32,
     ) -> Result<bool, EditDocumentError> {
-        if !(0..=999 * 200).contains(&left) || !(0..=999 * 200).contains(&right) {
+        if !(0..=MARGIN_LIMIT).contains(&left) || !(0..=MARGIN_LIMIT).contains(&right) {
             return Err(EditDocumentError::InvalidRange);
         }
         let shape = self.simple_cell_paragraph_shape(target)?;
@@ -78,26 +80,56 @@ impl EngineDocument {
         if !super::paragraph_alignment::raw_shape_can_rebuild(shape) {
             return Err(EditDocumentError::UnsupportedContent);
         }
-        let mods = ParaShapeMods { margin_left: Some(left), margin_right: Some(right), ..ParaShapeMods::default() };
-        let properties = format!(r#"{{"marginLeft":{left},"marginRight":{right}}}"#);
-        self.apply_simple_cell_paragraph_shape(target, &mods, &properties)
+        self.apply_simple_cell_paragraph_shapes(target.table, &[margin_change(target, left, right)])
     }
 
-    fn apply_simple_cell_paragraph_shape(
-        &mut self, target: CellParagraph, mods: &ParaShapeMods, properties: &str,
+    pub(crate) fn adjust_adjacent_cell_paragraph_margins(
+        &mut self, targets: [CellParagraph; 2], left_delta: i32, right_delta: i32,
     ) -> Result<bool, EditDocumentError> {
-        let page = simple_grid_page(&self.core, target.table, 2, 2)?
+        let [first, second] = targets;
+        if first.table != second.table || [first.paragraph, second.paragraph] != [0, 0]
+            || !matches!((first.row.abs_diff(second.row), first.column.abs_diff(second.column)), (0, 1) | (1, 0))
+        {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let mut changes = Vec::with_capacity(2);
+        for target in targets {
+            let shape = self.simple_cell_paragraph_shape(target)?;
+            if !(0..=MARGIN_LIMIT).contains(&shape.margin_left) || !(0..=MARGIN_LIMIT).contains(&shape.margin_right) {
+                return Err(EditDocumentError::UnsupportedContent);
+            }
+            let left = shape.margin_left.saturating_add(left_delta).clamp(0, MARGIN_LIMIT);
+            let right = shape.margin_right.saturating_add(right_delta).clamp(0, MARGIN_LIMIT);
+            if (left, right) != (shape.margin_left, shape.margin_right) {
+                if !super::paragraph_alignment::raw_shape_can_rebuild(shape) {
+                    return Err(EditDocumentError::UnsupportedContent);
+                }
+                changes.push(margin_change(target, left, right));
+            }
+        }
+        self.apply_simple_cell_paragraph_shapes(first.table, &changes)
+    }
+
+    fn apply_simple_cell_paragraph_shapes(
+        &mut self, table: TableAddress, changes: &[(CellParagraph, ParaShapeMods, String)],
+    ) -> Result<bool, EditDocumentError> {
+        if changes.is_empty() { return Ok(false); }
+        let page = simple_grid_page(&self.core, table, 2, 2)?
             .ok_or(EditDocumentError::UnsupportedContent)?;
-        let resolved = resolve_cell_paragraph(&self.core, target)?;
-        let cell_index = resolved.index;
-        let paragraph_id = resolved.paragraph.para_shape_id;
         let document = self.core.document();
         let info = &document.doc_info;
         let mut plan = Document { doc_info: info.clone(), ..Document::default() };
-        let requested = mods.apply_to(&info.para_shapes[usize::from(paragraph_id)]);
-        let mapped = plan.find_or_create_para_shape(paragraph_id, mods);
-        if plan.doc_info.para_shapes.get(usize::from(mapped)) != Some(&requested) {
-            return Err(EditDocumentError::UnsupportedContent);
+        let mut edits = Vec::with_capacity(changes.len());
+        for (target, mods, properties) in changes {
+            let resolved = resolve_cell_paragraph(&self.core, *target)?;
+            let paragraph_id = resolved.paragraph.para_shape_id;
+            let shape = info.para_shapes.get(usize::from(paragraph_id)).ok_or(EditDocumentError::UnsupportedContent)?;
+            let requested = mods.apply_to(shape);
+            let mapped = plan.find_or_create_para_shape(paragraph_id, mods);
+            if plan.doc_info.para_shapes.get(usize::from(mapped)) != Some(&requested) {
+                return Err(EditDocumentError::UnsupportedContent);
+            }
+            edits.push((*target, resolved.index, mapped, properties.as_str()));
         }
         if plan.doc_info.para_shapes.len() != info.para_shapes.len() && !doc_info_can_rebuild(document) {
             return Err(EditDocumentError::UnsupportedContent);
@@ -105,7 +137,7 @@ impl EngineDocument {
         let resources = document_resource_state_with_doc_info(document, &plan.doc_info);
         let raw_info = info.raw_stream.as_deref().map(bytes_digest);
         let info_seal = info.raw_provenance.clone();
-        let anchor = target.table.anchor;
+        let anchor = table.anchor;
         let section = &document.sections[anchor.section];
         let neighbors = other_section_state(document, anchor.section);
         let mut expected = copy_section_model(section);
@@ -113,23 +145,27 @@ impl EngineDocument {
             return Err(EditDocumentError::UnsupportedContent);
         }
         self.atomic_edit(|core| {
-            core.apply_para_format_in_cell_native(anchor.section, anchor.paragraph,
-                target.table.control, cell_index, 0, properties)
-                .map_err(|_| EditDocumentError::EditFailed)?;
-            let actual = resolve_cell_paragraph(core, target)?;
-            if actual.index != cell_index || actual.paragraph.para_shape_id != mapped {
-                return Err(EditDocumentError::EditFailed);
+            for &(_, cell_index, _, properties) in &edits {
+                core.apply_para_format_in_cell_native(anchor.section, anchor.paragraph,
+                    table.control, cell_index, 0, properties)
+                    .map_err(|_| EditDocumentError::EditFailed)?;
             }
-            let Control::Table(table) = &mut expected.paragraphs[anchor.paragraph].controls[target.table.control] else {
+            let Control::Table(expected_table) = &mut expected.paragraphs[anchor.paragraph].controls[table.control] else {
                 return Err(EditDocumentError::EditFailed);
             };
-            let paragraph = &mut table.cells[cell_index].paragraphs[0];
-            paragraph.para_shape_id = mapped;
-            paragraph.line_segs.clone_from(&actual.paragraph.line_segs);
-            paragraph.hwpx_axis_shift = actual.paragraph.hwpx_axis_shift;
-            paragraph.layout_only_fill_lines = actual.paragraph.layout_only_fill_lines;
+            for &(target, cell_index, mapped, _) in &edits {
+                let actual = resolve_cell_paragraph(core, target)?;
+                if actual.index != cell_index || actual.paragraph.para_shape_id != mapped {
+                    return Err(EditDocumentError::EditFailed);
+                }
+                let paragraph = &mut expected_table.cells[cell_index].paragraphs[0];
+                paragraph.para_shape_id = mapped;
+                paragraph.line_segs.clone_from(&actual.paragraph.line_segs);
+                paragraph.hwpx_axis_shift = actual.paragraph.hwpx_axis_shift;
+                paragraph.layout_only_fill_lines = actual.paragraph.layout_only_fill_lines;
+            }
             let document = core.document();
-            if core.page_count() != 1 || simple_grid_page(core, target.table, 2, 2)? != Some(page)
+            if core.page_count() != 1 || simple_grid_page(core, table, 2, 2)? != Some(page)
                 || section_model_digest(&document.sections[anchor.section]) != section_model_digest(&expected)
                 || other_section_state(document, anchor.section) != neighbors
                 || document_resource_state(document) != resources
@@ -142,6 +178,12 @@ impl EngineDocument {
         })?;
         Ok(true)
     }
+}
+
+fn margin_change(target: CellParagraph, left: i32, right: i32) -> (CellParagraph, ParaShapeMods, String) {
+    let mods = ParaShapeMods { margin_left: Some(left), margin_right: Some(right), ..ParaShapeMods::default() };
+    let properties = format!(r#"{{"marginLeft":{left},"marginRight":{right}}}"#);
+    (target, mods, properties)
 }
 
 #[cfg(test)]

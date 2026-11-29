@@ -520,11 +520,11 @@ fn n022_margin_chords_preserve_table_cell_and_body() {
         }
         let source_hwpx = editor.encode_document(source, DocumentFormat::Hwpx).unwrap();
         let protected = editor.open_document(&fixture::protect_first_cell(&source_hwpx)).unwrap();
-        let focus_cell = || {
+        let focus_cell = |column| {
             unsafe { let _ = SetActiveWindow(hwnd); let _ = SetFocus(Some(hwnd)); }
             assert_eq!(unsafe { GetFocus() }, hwnd);
             window.draw_initial_frame().unwrap();
-            click_table_cell(&window, 0, 0, false);
+            click_table_cell(&window, 0, column, false);
         };
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             let bytes = editor.encode_document(source, format).unwrap();
@@ -534,7 +534,7 @@ fn n022_margin_chords_preserve_table_cell_and_body() {
             let input = scratch.path().join(format!("table.{ext}"));
             std::fs::write(&input, &bytes).unwrap();
             state.open_document_path(hwnd, input.clone());
-            focus_cell();
+            focus_cell(0);
             for _ in 0..3 { shortcut(state, hwnd, VK_RIGHT.0, false, false); }
             shortcut(state, hwnd, VK_LEFT.0, false, true);
             let current = || {
@@ -553,7 +553,7 @@ fn n022_margin_chords_preserve_table_cell_and_body() {
                 let (version, position, selection) = current();
                 assert_eq!((version.revision, position, selection), (before.revision + step as u64 + 1, caret, anchor), "{ext} chord {step}");
             }
-            let save = |editor: &mut jueony_editor_native::Jueony, name, left, right| {
+            let save = |editor: &mut jueony_editor_native::Jueony, name, left, right, peer_delta| {
                 let output = scratch.path().join(format!("{name}.{ext}"));
                 state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
                 let saved = editor.open_file(output).unwrap();
@@ -561,7 +561,11 @@ fn n022_margin_chords_preserve_table_cell_and_body() {
                     margin_left: initial.margin_left + left, margin_right: initial.margin_right + right, ..initial
                 };
                 assert_eq!(editor.cell_paragraph_geometry(saved, target), Ok(expected));
-                assert_eq!(editor.cell_paragraph_geometry(saved, neighbor), Ok(neighbor_geometry));
+                assert_eq!(editor.cell_paragraph_geometry(saved, neighbor), Ok(jueony_editor_native::ParagraphGeometry {
+                    margin_left: neighbor_geometry.margin_left + peer_delta,
+                    margin_right: neighbor_geometry.margin_right + peer_delta,
+                    ..neighbor_geometry
+                }));
                 assert_eq!(editor.cell_paragraph(saved, target), Ok(TEXT));
                 assert_eq!(editor.cell_paragraph(saved, neighbor), Ok("이웃"));
                 assert_eq!(editor.paragraph_geometry(saved, BODY), editor.paragraph_geometry(baseline, BODY));
@@ -569,26 +573,40 @@ fn n022_margin_chords_preserve_table_cell_and_body() {
                 assert_eq!(editor.paragraph(saved, BODY), Ok(TEXT));
                 assert_eq!(editor.tables(saved, NEXT), Ok(vec![table]));
             };
-            save(&mut editor, "table-copy", 200, 200);
+            save(&mut editor, "table-copy", 200, 200, 0);
             send_command(hwnd, MenuCommand::Undo);
-            save(&mut editor, "table-undo", 400, 400);
+            save(&mut editor, "table-undo", 400, 400, 0);
             send_command(hwnd, MenuCommand::Redo);
-            save(&mut editor, "table-redo", 200, 200);
+            save(&mut editor, "table-redo", 200, 200, 0);
             assert_eq!(std::fs::read(input).unwrap(), bytes);
 
-            focus_cell();
+            focus_cell(1);
             shortcut(state, hwnd, VK_F5.0, false, false);
             assert!(state.preview.borrow().cell_view_active() && !state.preview.borrow().cell_has_focus());
             let before_block = state.preview.borrow().document_version();
             assert!(chord(hwnd, VK_F7.0, false, false, false, true));
             assert_eq!(state.preview.borrow().document_version(), before_block);
             assert!(state.preview.borrow().cell_view_active());
+            shortcut(state, hwnd, VK_LEFT.0, false, false);
+            let block = state.preview.borrow().cell_view_overlay().1.to_vec();
+            assert_eq!(block.len(), 2, "{ext}: reverse ordinary F5 pair");
+            assert!(state.preview.borrow().editable_cell_margin_target().is_some());
+            assert!(chord(hwnd, VK_F7.0, false, false, false, true));
+            let after = state.preview.borrow().document_version();
+            assert_eq!(after.document, before_block.document);
+            assert_eq!(after.revision, before_block.revision + 1, "{ext}: one revision for both margins");
+            assert_eq!(state.preview.borrow().cell_view_overlay().1, block.as_slice());
+            save(&mut editor, "table-block", 400, 400, 200);
+            send_command(hwnd, MenuCommand::Undo);
+            save(&mut editor, "table-block-undo", 200, 200, 0);
+            send_command(hwnd, MenuCommand::Redo);
+            save(&mut editor, "table-block-redo", 400, 400, 200);
 
             let protected_bytes = editor.encode_document(protected, format).unwrap();
             let protected_path = scratch.path().join(format!("protected.{ext}"));
             std::fs::write(&protected_path, &protected_bytes).unwrap();
             state.open_document_path(hwnd, protected_path.clone());
-            focus_cell();
+            focus_cell(0);
             assert!(state.preview.borrow().cell_has_focus() || state.preview.borrow().cell_view_active());
             let version = state.preview.borrow().document_version();
             let caret = state.preview.borrow().cell_view_overlay().0;
@@ -599,10 +617,23 @@ fn n022_margin_chords_preserve_table_cell_and_body() {
                 assert_eq!(state.preview.borrow().document_version(), version);
                 assert_eq!(state.preview.borrow().cell_view_overlay().0, caret);
             }
+            focus_cell(1);
+            shortcut(state, hwnd, VK_F5.0, false, false);
+            shortcut(state, hwnd, VK_LEFT.0, false, false);
+            let mixed_block = state.preview.borrow().cell_view_overlay().1.to_vec();
+            assert_eq!(mixed_block.len(), 2, "{ext}: ordinary first, protected second");
+            assert!(state.preview.borrow().editable_cell_margin_target().is_some());
+            assert!(chord(hwnd, VK_F7.0, false, false, false, true));
+            assert_eq!(state.preview.borrow().document_version(), version);
+            assert_eq!(state.preview.borrow().cell_view_overlay().1, mixed_block.as_slice());
+            let mixed_copy = scratch.path().join(format!("mixed-unchanged.{ext}"));
+            state.preview.borrow_mut().save_new_file(mixed_copy.clone()).unwrap();
+            let retained = editor.open_file(mixed_copy).unwrap();
+            assert_eq!(editor.cell_paragraph_geometry(retained, neighbor), Ok(neighbor_geometry));
             send_command(hwnd, MenuCommand::Undo);
             assert_eq!(state.preview.borrow().document_version(), version);
             assert_eq!(std::fs::read(protected_path).unwrap(), protected_bytes);
-            println!("N022 {ext}: four editable-cell chords preserved the reverse selection, body and sibling; reopen, Undo/Redo and F5/protected-cell no-ops passed");
+            println!("N022 {ext}: single-cell and adjacent F5 margins reopened with one Undo/Redo; mixed protected pair remained unchanged");
         }
     });
 }

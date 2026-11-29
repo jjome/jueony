@@ -3614,7 +3614,101 @@ mod tests {
             verify(&mut editor, "undo-import.hwp", blank_shape, false, false);
             assert!(std::fs::read(source_path).unwrap() == source_bytes);
             assert_eq!(std::fs::read(input_target).unwrap(), target_bytes);
+            assert_custom_hwpx_paragraph_style_copy(&window, scratch.path());
         });
+    }
+
+    fn assert_custom_hwpx_paragraph_style_copy(window: &Window, scratch: &Path) {
+        use crate::file_dialog::modal_test::FORM_SAVE_REQUEST;
+
+        const MARGIN: i32 = 4320;
+        const PRIVATE_BODY: &str = "사본에 들어가지 않을 문장";
+        const TARGET_BODY: &str = "서식을 적용할 문장";
+        const EXPORTED: &str = "사용자 왼쪽 여백";
+        const IMPORTED: &str = "가져온 사용자 왼쪽 여백";
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let mut editor = jueony_editor_native::open();
+        let format = DocumentFormat::Hwpx;
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let blank = editor.create_document().unwrap();
+        let styles = editor.paragraph_style_declarations(blank).unwrap();
+        let (index, (style, _)) = styles.iter().enumerate().find(|(_, (_, name))| name == "본문").unwrap();
+        assert!(index < 9);
+        let key = b'1' + index as u8;
+        let (shape, _) = editor.paragraph_style_shape_ids(blank, *style).unwrap();
+        let target = editor.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: TARGET_BODY,
+        }).unwrap();
+        let original_geometry = editor.paragraph_geometry(target, paragraph).unwrap();
+        assert_ne!(original_geometry.margin_left, MARGIN);
+        let target_path = scratch.join("custom-shape-target.hwpx");
+        let target_bytes = editor.encode_document(target, format).unwrap();
+        std::fs::write(&target_path, &target_bytes).unwrap();
+        let source = editor.replace_text(ReplaceText {
+            version: target, range: TextRange { paragraph, bytes: 0..TARGET_BODY.len() }, replacement: PRIVATE_BODY,
+        }).unwrap();
+        let source = editor.set_paragraph_style(source, paragraph, *style).unwrap();
+        let source_bytes = rewrite_style_header(&editor.encode_document(source, format).unwrap(), |mut header| {
+            let xml = roxmltree::Document::parse(&header).unwrap();
+            let wanted = shape.to_string();
+            let owner = xml.descendants().find(|node| {
+                node.has_tag_name("paraPr") && node.attribute("id") == Some(wanted.as_str())
+            }).unwrap();
+            let mut left_margins: Vec<_> = owner.descendants().filter(|node| node.has_tag_name("left")
+                && node.parent().is_some_and(|parent| parent.has_tag_name("margin")))
+                .map(|node| {
+                    assert_eq!(node.attribute("unit"), Some("HWPUNIT"));
+                    let half = node.ancestors().any(|ancestor| ancestor.has_tag_name("case"));
+                    (node.attribute_node("value").unwrap().range_value(), if half { MARGIN / 2 } else { MARGIN })
+                }).collect();
+            assert!(!left_margins.is_empty());
+            left_margins.sort_unstable_by_key(|(range, _)| range.start);
+            for (range, value) in left_margins.into_iter().rev() {
+                header.replace_range(range, &value.to_string());
+            }
+            header
+        });
+        let source_path = scratch.join("custom-shape-source.hwpx");
+        std::fs::write(&source_path, &source_bytes).unwrap();
+        let authored = editor.open_file(source_path.clone()).unwrap();
+        let geometry = editor.paragraph_geometry(authored, paragraph).unwrap();
+        assert_eq!(geometry.margin_left, MARGIN);
+        state.open_document_path(hwnd, source_path.clone());
+        let revision = || state.preview.borrow().page_with_version().unwrap().0;
+        let before = revision();
+        let copy = scratch.join("custom-shape-copy.hwpx");
+        FORM_SAVE_REQUEST.set(Some((copy.clone(), false)));
+        drive_style_dialogs(hwnd, MenuCommand::ExportParagraphStyle, StyleDialogAnswers {
+            path: None, name: Some(EXPORTED), name_title: EXPORT_NAME_TITLE, popup_key: Some(key), step: 1,
+        }, 3);
+        assert!(FORM_SAVE_REQUEST.take().is_none());
+        assert_eq!(revision(), before);
+        assert!(copy.is_file(), "custom export: {:?}", state.preview.borrow().notice());
+        let copied = editor.open_file(copy.clone()).unwrap();
+        assert_eq!(editor.paragraph(copied, paragraph), Ok(""));
+        let rows = u8::try_from(editor.character_style_declarations(copied).unwrap().len() + 1).unwrap();
+
+        state.open_document_path(hwnd, target_path.clone());
+        let before = revision();
+        STYLE_ORDER_ROWS_FROM_END.set(rows);
+        drive_style_dialogs(hwnd, MenuCommand::ParagraphStyleImport, StyleDialogAnswers {
+            path: Some(copy.to_str().unwrap().to_owned()), name: Some(IMPORTED), name_title: IMPORT_NAME_TITLE, popup_key: None, step: 0,
+        }, 3);
+        assert_eq!(STYLE_DIALOG_INITIAL.take(), EXPORTED);
+        assert_eq!(revision().revision, before.revision + 1, "custom import: {:?}", state.preview.borrow().notice());
+        shortcut(state, hwnd, VK_RIGHT.0, false, true);
+        choose_last_popup_entry(hwnd, MenuCommand::ParagraphStyle, None);
+        assert_eq!(revision().revision, before.revision + 2);
+        let saved = scratch.join("custom-shape-applied.hwpx");
+        state.preview.borrow_mut().save_new_file(saved.clone()).unwrap();
+        let reopened = editor.open_file(saved).unwrap();
+        assert_eq!(editor.paragraph(reopened, paragraph), Ok(TARGET_BODY));
+        assert_eq!(editor.paragraph_geometry(reopened, paragraph), Ok(geometry));
+        let selected = editor.paragraph_style(reopened, paragraph).unwrap();
+        assert!(editor.paragraph_style_declarations(reopened).unwrap().contains(&(selected, IMPORTED.to_owned())));
+        assert_eq!(std::fs::read(source_path).unwrap(), source_bytes);
+        assert_eq!(std::fs::read(target_path).unwrap(), target_bytes);
     }
 
     #[test]

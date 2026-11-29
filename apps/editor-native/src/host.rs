@@ -1779,6 +1779,13 @@ impl Host {
         self.editing.set_cell_paragraph_margins(document, version, cell, left, right)
     }
 
+    pub(crate) fn adjust_adjacent_cell_paragraph_margins(
+        &mut self, version: DocumentVersion, cells: [CellParagraph; 2], left_delta: i32, right_delta: i32,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.adjust_adjacent_cell_paragraph_margins(document, version, cells, left_delta, right_delta)
+    }
+
     pub(crate) fn set_cell_alignment(
         &mut self, version: DocumentVersion, cell: CellParagraph, alignment: ParagraphAlignment,
     ) -> Result<DocumentVersion, DocumentError> {

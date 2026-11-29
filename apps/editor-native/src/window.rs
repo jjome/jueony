@@ -6887,7 +6887,7 @@ impl WindowState {
                         return Err("검토한 대상 문서가 변경되었습니다. 다시 실행하세요.".into());
                     }
                     let _source = replay.hold_source(&source)?;
-                    self.preview.borrow_mut().apply_legacy_body_replay(proposal.approve())
+                    self.preview.borrow_mut().apply_legacy_body_replay(proposal)
                         .map_err(|_| "검토한 문단이 변경되었거나 편집할 수 없습니다.")?;
                     self.sync_active_tsf(&mut self.preview.borrow_mut());
                     self.refresh_file_view(hwnd);

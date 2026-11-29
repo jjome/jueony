@@ -50,7 +50,7 @@ impl WindowState {
             ParagraphMeasure::Both(delta) => (delta, delta, 0),
             ParagraphMeasure::FirstLine(delta) => (0, 0, delta),
         };
-        if indent == 0 && self.cell_has_focus() {
+        if indent == 0 && (self.cell_has_focus() || self.cell_view_active()) {
             self.apply_cell_margin_shortcut(hwnd, left, right);
             return;
         }
@@ -77,7 +77,7 @@ impl WindowState {
         let Ok(mut preview) = self.preview.try_borrow_mut() else { return };
         match preview.adjust_cell_paragraph_margins(target, left, right) {
             Ok(true) => self.sync_active_tsf(&mut preview),
-            Ok(false) => preview.show_notice("현재 셀 문단의 위치가 조절 한계에 있습니다."),
+            Ok(false) => preview.show_notice("선택한 셀 문단의 여백이 조절 한계에 있습니다."),
             Err(_) => preview.show_notice("선택한 셀 문단의 여백을 바꿀 수 없습니다."),
         }
         invalidate(hwnd);

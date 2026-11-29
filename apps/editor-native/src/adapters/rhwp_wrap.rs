@@ -1524,6 +1524,12 @@ impl DocumentEngine for RhwpWrap {
         document.set_cell_paragraph_margins(engine_cell(cell), left, right).map_err(edit_error)
     }
 
+    fn adjust_adjacent_cell_paragraph_margins(
+        &self, document: &mut Document, cells: [CellParagraph; 2], left_delta: i32, right_delta: i32,
+    ) -> Result<bool, DocumentError> {
+        document.adjust_adjacent_cell_paragraph_margins(cells.map(engine_cell), left_delta, right_delta).map_err(edit_error)
+    }
+
     fn table_cell_padding(&self, document: &Document, cell: CellParagraph) -> Result<crate::CellPadding, DocumentError> {
         document.table_cell_padding(engine_table(cell.table), (cell.row, cell.column))
             .map(|padding| crate::CellPadding {

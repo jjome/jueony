@@ -1,5 +1,8 @@
 use super::*;
-use jueony_editor_native::{DocumentSourceLocation, Paragraph};
+use jueony_editor_native::{
+    BodyCharacterFormat, BodyScript, BodyUnderline, DocumentSourceLocation, Paragraph,
+    ParagraphAlignment, ParagraphGeometry, ParagraphTabs,
+};
 
 /// The trusted caller supplies the current selection, never an address from a model response.
 #[derive(Clone, Copy)]
@@ -146,6 +149,119 @@ impl ApprovedBodyParagraphInsert {
         review.check_target(editor, version, target)?;
         review.preflight(editor)?;
         editor.paste_body(version, review.at, review.at, &review.insertion).map_err(document_error)
+    }
+}
+
+#[derive(PartialEq, Eq)]
+struct LegacyPlainParagraph {
+    text: String,
+    style: LegacyParagraphStyle,
+}
+
+#[derive(PartialEq, Eq)]
+struct LegacyParagraphStyle {
+    alignment: ParagraphAlignment,
+    geometry: ParagraphGeometry,
+    tabs: ParagraphTabs,
+    character: BodyCharacterFormat,
+    font: [u16; 7],
+    font_size: i32,
+    color: [u8; 4],
+    underline: BodyUnderline,
+    strike: Option<bool>,
+    script: BodyScript,
+}
+
+impl LegacyPlainParagraph {
+    fn read(editor: &Jueony, version: DocumentVersion, paragraph: Paragraph) -> Result<Option<Self>, AgentEditError> {
+        let text = match editor.paragraph(version, paragraph) {
+            Ok(text) => text,
+            Err(DocumentError::InvalidRange) => return Ok(None),
+            Err(error) => return Err(document_error(error)),
+        };
+        let at = TextPosition { paragraph, byte: 0 };
+        editor.check_body_format_source(version, at).map_err(document_error)?;
+        if text.is_empty() || editor.paragraph_style(version, paragraph).map_err(document_error)? != 0
+            || editor.paragraph_numbering(version, paragraph).map_err(document_error)?.is_some()
+            || editor.paragraph_solid_border(version, paragraph).map_err(document_error)?.is_some()
+            || editor.paragraph_solid_background(version, paragraph).map_err(document_error)?.is_some()
+            || !editor.body_range_has_single_character_shape(version, TextRange { paragraph, bytes: 0..text.len() })
+                .map_err(document_error)?
+        {
+            return Err(AgentEditError::ProtectedRange);
+        }
+        Ok(Some(Self {
+            text: text.into(),
+            style: LegacyParagraphStyle {
+                alignment: editor.paragraph_alignment(version, paragraph).map_err(document_error)?,
+                geometry: editor.paragraph_geometry(version, paragraph).map_err(document_error)?,
+                tabs: editor.paragraph_tabs(version, paragraph).map_err(document_error)?,
+                character: editor.body_character_format_at(version, at).map_err(document_error)?,
+                font: editor.body_font_ids_at(version, at).map_err(document_error)?,
+                font_size: editor.body_font_size_at(version, at).map_err(document_error)?,
+                color: editor.body_text_color_at(version, at).map_err(document_error)?,
+                underline: editor.body_underline_at(version, at).map_err(document_error)?,
+                strike: editor.body_strike_at(version, at).map_err(document_error)?,
+                script: editor.body_script_at(version, at).map_err(document_error)?,
+            },
+        }))
+    }
+}
+
+pub(crate) struct LegacyBodyAppendReview {
+    owner: Arc<()>,
+    version: DocumentVersion,
+    at: TextPosition,
+    capture: AgentEditCapture,
+    anchor: LegacyPlainParagraph,
+    following: Option<LegacyPlainParagraph>,
+    inserted: Vec<String>,
+    format: DocumentFormat,
+}
+
+impl LegacyBodyAppendReview {
+    pub(crate) fn prepare(
+        editor: &Jueony, version: DocumentVersion, target: Paragraph,
+        inserted: &[String], format: DocumentFormat,
+    ) -> Result<Self, AgentEditError> {
+        let anchor = LegacyPlainParagraph::read(editor, version, target)?.ok_or(AgentEditError::InvalidRange)?;
+        let at = TextPosition { paragraph: target, byte: anchor.text.len() };
+        let following = LegacyPlainParagraph::read(editor, version, Paragraph { index: target.index + 1, ..target })?;
+        let capture = AgentEditCapture::capture(editor, version, TextRange { paragraph: target, bytes: 0..at.byte })?;
+        verify_bound_source(editor, version)?;
+        Ok(Self { owner: editor.review_identity(), version, at, capture, anchor, following, inserted: inserted.to_vec(), format })
+    }
+
+    /// Applies the reviewed paragraphs after the anchor as one native history entry.
+    pub(crate) fn apply(self, editor: &mut Jueony, version: DocumentVersion) -> Result<EditReceipt, AgentEditError> {
+        if !Arc::ptr_eq(&self.owner, &editor.review_identity()) || version.document != self.version.document {
+            return Err(AgentEditError::StaleDocument);
+        }
+        if version != self.version {
+            return Err(AgentEditError::StaleRevision);
+        }
+        self.capture.validate_context(editor, version)?;
+        let paragraph = |offset| Paragraph { index: self.at.paragraph.index + offset, ..self.at.paragraph };
+        let insertion = format!("\n{}", self.inserted.join("\n"));
+        preflight_document(editor, version, self.format, |copy, version| {
+            let edit = copy.paste_body(version, self.at, self.at, &insertion).map_err(document_error)?;
+            if LegacyPlainParagraph::read(copy, edit.version, paragraph(0))?.as_ref() != Some(&self.anchor)
+                || LegacyPlainParagraph::read(copy, edit.version, paragraph(self.inserted.len() + 1))? != self.following
+            {
+                return Err(AgentEditError::PreflightReadback);
+            }
+            for (index, text) in self.inserted.iter().enumerate() {
+                let inserted = LegacyPlainParagraph::read(copy, edit.version, paragraph(index + 1))?
+                    .ok_or(AgentEditError::PreflightReadback)?;
+                if inserted.text != *text || inserted.style != self.anchor.style {
+                    return Err(AgentEditError::PreflightReadback);
+                }
+            }
+            Ok(edit.version)
+        }, |copy, version, path| {
+            copy.save_new_file(version, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave)
+        }, verify_copy)?;
+        editor.paste_body(version, self.at, self.at, &insertion).map_err(document_error)
     }
 }
 

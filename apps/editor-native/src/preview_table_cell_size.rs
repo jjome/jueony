@@ -121,6 +121,11 @@ pub(crate) struct TableCellTarget {
     text_focus: Option<CellFocus>,
 }
 
+pub(crate) struct CellMarginTarget {
+    primary: TableCellTarget,
+    adjacent: Option<CellParagraph>,
+}
+
 fn agent_join_context(target: &TableCellTarget, next: TableAddress, format: DocumentFormat, tab: Option<u64>) -> crate::agent_review::JoinTablesContext {
     crate::agent_review::JoinTablesContext { version: target.version, cell: target.cell, next, page: target.page, format, tab }
 }
@@ -820,21 +825,43 @@ impl Preview {
         Some(self.capture_table_cell_target(page, cell, location))
     }
 
-    pub(crate) fn editable_cell_margin_target(&self) -> Option<TableCellTarget> {
-        let focus = self.cell_focus?;
-        let target = self.single_table_cell_target()?;
-        (focus.caret.paragraph == target.cell).then_some(target)
+    pub(crate) fn editable_cell_margin_target(&self) -> Option<CellMarginTarget> {
+        if let Some(focus) = self.cell_focus {
+            let primary = self.single_table_cell_target()?;
+            return (focus.caret.paragraph == primary.cell).then_some(CellMarginTarget { primary, adjacent: None });
+        }
+        let view = self.active_cell_view()?;
+        let selection = self.table_fill_selection(1)?;
+        let peer = CellParagraph { row: selection.through.0, column: selection.through.1, ..selection.first };
+        if view.block.len() != 2 || selection.first.row.abs_diff(peer.row) > 1 || selection.first.column.abs_diff(peer.column) > 1 {
+            return None;
+        }
+        let page = self.page()?;
+        if [selection.first, peer].iter().any(|cell| {
+            page.table_cells.iter().filter(|region| {
+                (region.table, region.row, region.column) == (cell.table, cell.row, cell.column)
+            }).count() != 1
+        }) {
+            return None;
+        }
+        let primary = self.capture_table_cell_target(selection.page, selection.first, view.location);
+        Some(CellMarginTarget { primary, adjacent: Some(peer) })
     }
 
     pub(crate) fn adjust_cell_paragraph_margins(
-        &mut self, target: TableCellTarget, left: i32, right: i32,
+        &mut self, target: CellMarginTarget, left: i32, right: i32,
     ) -> Result<bool, DocumentError> {
+        if let Some(peer) = target.adjacent {
+            return self.apply_to_table_cell(target.primary, |editor, version, cell| {
+                editor.adjust_adjacent_cell_paragraph_margins(version, [cell, peer], left, right)
+            });
+        }
         const LIMIT: i32 = 999 * 200;
         let measure = |value: i32, delta| {
             (0..=LIMIT).contains(&value).then(|| value.saturating_add(delta).clamp(0, LIMIT))
                 .ok_or(DocumentError::Unsupported)
         };
-        self.apply_to_table_cell(target, |editor, version, cell| {
+        self.apply_to_table_cell(target.primary, |editor, version, cell| {
             let geometry = editor.cell_paragraph_geometry(version, cell)?;
             let left = measure(geometry.margin_left, left)?;
             let right = measure(geometry.margin_right, right)?;

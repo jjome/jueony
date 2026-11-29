@@ -1157,7 +1157,7 @@ impl EngineDocument {
     pub(crate) fn import_paragraph_style(
         &mut self, source: &Self, style: u8, name: &str,
     ) -> Result<u8, EditDocumentError> {
-        let (para, chars) = self.imported_style_shapes(source, style)?;
+        let (para, chars) = self.plan_imported_style_shapes(source, style, true)?;
         let from = &source.core.document().doc_info;
         let next = from.styles[usize::from(style)].next_style_id;
         let next = if next == style {
@@ -1165,11 +1165,12 @@ impl EngineDocument {
         } else {
             Some(self.resolve_imported_next_style(source, next)?)
         };
-        let verify_format = match self.core.document().doc_info.para_shapes[usize::from(para)].head_type {
-            HeadType::Outline => self.opened_format,
+        let verify_format = match &para {
+            ImportedParagraphShape::Existing(id)
+                if self.core.document().doc_info.para_shapes[usize::from(*id)].head_type == HeadType::Outline => self.opened_format,
             _ => None,
         };
-        self.add_style_definition(name, 0, para, chars, next, verify_format)
+        self.add_style_definition_with_shape(name, 0, para, chars, next, verify_format)
     }
 
     pub(crate) fn import_character_style(&mut self, source: &Self, style: u8, name: &str) -> Result<u8, EditDocumentError> {
@@ -1217,12 +1218,21 @@ impl EngineDocument {
     }
 
     fn imported_style_shapes(&self, source: &Self, style: u8) -> Result<(u16, u16), EditDocumentError> {
+        let (ImportedParagraphShape::Existing(para), chars) = self.plan_imported_style_shapes(source, style, false)?
+            else { return Err(EditDocumentError::UnsupportedContent) };
+        Ok((para, chars))
+    }
+
+    fn plan_imported_style_shapes(
+        &self, source: &Self, style: u8, allow_plain_append: bool,
+    ) -> Result<(ImportedParagraphShape, u16), EditDocumentError> {
         let from = &source.core.document().doc_info;
         let to = &self.core.document().doc_info;
         let cross_format = source.opened_format.zip(self.opened_format)
             .is_some_and(|(from, to)| from != to);
         let (para, chars) = style_shapes(from, style)?;
         let mut para = from.para_shapes[usize::from(para)].clone();
+        let can_rebuild_source = raw_shape_can_rebuild(&para);
         if para.numbering_id != 0 {
             return Err(EditDocumentError::UnsupportedContent);
         }
@@ -1278,7 +1288,7 @@ impl EngineDocument {
                 tab.raw_data = None;
             }
         })?;
-        let para = existing_shape(&to.para_shapes, &para, |shape| {
+        let existing_para = existing_shape(&to.para_shapes, &para, |shape| {
             if (!cross_format && !remapped_border) || raw_shape_can_rebuild(shape) {
                 shape.raw_data = None;
             }
@@ -1286,14 +1296,32 @@ impl EngineDocument {
             if cross_format && shape.attr1 & (3 << 5) == 0 && shape.break_latin_word.is_none() {
                 shape.break_latin_word = Some("KEEP_WORD".to_owned());
             }
-        })?;
+        });
         let chars = imported_character_shape(from, to, chars, cross_format)?;
+        let para = match existing_para {
+            Ok(id) => ImportedParagraphShape::Existing(id),
+            Err(_) if allow_plain_append && self.opened_format.is_some() && self.opened_format == source.opened_format
+                && para.head_type == HeadType::None && can_rebuild_source =>
+            {
+                para.raw_data = None;
+                ImportedParagraphShape::Append(para)
+            }
+            Err(error) => return Err(error),
+        };
         Ok((para, chars))
     }
 
     fn add_style_definition(
         &mut self, name: &str, style_type: u8, para_shape_id: u16, char_shape_id: u16, next: Option<u8>,
         verify_outline_format: Option<crate::DocumentFormat>,
+    ) -> Result<u8, EditDocumentError> {
+        self.add_style_definition_with_shape(name, style_type, ImportedParagraphShape::Existing(para_shape_id),
+            char_shape_id, next, verify_outline_format)
+    }
+
+    fn add_style_definition_with_shape(
+        &mut self, name: &str, style_type: u8, paragraph_shape: ImportedParagraphShape,
+        char_shape_id: u16, next: Option<u8>, verify_outline_format: Option<crate::DocumentFormat>,
     ) -> Result<u8, EditDocumentError> {
         if !valid_style_name(name) {
             return Err(EditDocumentError::InvalidRange);
@@ -1311,6 +1339,14 @@ impl EngineDocument {
         if !doc_info_can_rebuild(document) {
             return Err(EditDocumentError::UnsupportedContent);
         }
+        let (para_shape_id, new_shape) = match paragraph_shape {
+            ImportedParagraphShape::Existing(id) => (id, None),
+            ImportedParagraphShape::Append(shape) => {
+                let id = u16::try_from(resources.para_shapes.len()).map_err(|_| EditDocumentError::UnsupportedContent)?;
+                (id, Some(shape))
+            }
+        };
+        let verify_format = verify_outline_format.or_else(|| new_shape.as_ref().and(self.opened_format));
         let id = u8::try_from(resources.styles.len()).map_err(|_| EditDocumentError::UnsupportedContent)?;
         let added = Style {
             raw_data: None,
@@ -1324,6 +1360,9 @@ impl EngineDocument {
             lock_form: false,
         };
         let mut planned = resources.clone();
+        if let Some(shape) = &new_shape {
+            planned.para_shapes.push(shape.clone());
+        }
         planned.styles.push(added.clone());
         planned.raw_stream_dirty = true;
         let expected = document_resource_state_with_doc_info(document, &planned);
@@ -1335,6 +1374,9 @@ impl EngineDocument {
             // An unused definition does not change layout. Applying it later
             // goes through the normal style command and rebuilds that section.
             let resources = &mut core.document_mut().doc_info;
+            if let Some(shape) = new_shape {
+                resources.para_shapes.push(shape);
+            }
             resources.styles.push(added);
             resources.raw_stream_dirty = true;
             let document = core.document();
@@ -1345,7 +1387,7 @@ impl EngineDocument {
             {
                 return Err(EditDocumentError::EditFailed);
             }
-            if let Some(format) = verify_outline_format {
+            if let Some(format) = verify_format {
                 let original = document;
                 let saved = match format {
                     crate::DocumentFormat::Hwp => core.export_hwp_with_adapter_snapshot_with_report(),
@@ -1354,8 +1396,13 @@ impl EngineDocument {
                 if !saved.content_loss().is_empty() { return Err(EditDocumentError::UnsupportedContent); }
                 let reopened = Self::open(&saved.into_bytes()).map_err(|_| EditDocumentError::UnsupportedContent)?;
                 let result = reopened.core.document();
-                let (old_id, old_outline) = section_outline_definition(core)?;
-                let (new_id, new_outline) = section_outline_definition(&reopened.core)?;
+                if verify_outline_format.is_some() {
+                    let (old_id, old_outline) = section_outline_definition(core)?;
+                    let (new_id, new_outline) = section_outline_definition(&reopened.core)?;
+                    if old_id != new_id || !same_outline_definition(old_outline, new_outline) {
+                        return Err(EditDocumentError::EditFailed);
+                    }
+                }
                 let declared = result.doc_info.para_shapes
                     .get(usize::from(para_shape_id)).ok_or(EditDocumentError::EditFailed)?;
                 let added = result.doc_info.styles.get(usize::from(id)).ok_or(EditDocumentError::EditFailed)?;
@@ -1364,11 +1411,11 @@ impl EngineDocument {
                 let mut expected_shape = original.doc_info.para_shapes[usize::from(para_shape_id)].clone();
                 expected_shape.raw_data = None;
                 let expected_chars = imported_character_shape(&original.doc_info, &result.doc_info, char_shape_id, false)?;
-                if old_id != new_id || !same_outline_definition(old_outline, new_outline)
-                    || record_digest(&added) != added_digest
+                if record_digest(&added) != added_digest
                     || !same_target_shape(declared, &expected_shape)
                     || added.char_shape_id != expected_chars
-                    || section_model_digest(&result.sections[0]) != section_model_digest(&original.sections[0])
+                    || result.sections.len() != original.sections.len()
+                    || !result.sections.iter().map(section_model_digest).eq(original.sections.iter().map(section_model_digest))
                 {
                     return Err(EditDocumentError::EditFailed);
                 }
@@ -1810,6 +1857,11 @@ fn style_shapes(resources: &DocInfo, id: u8) -> Result<(u16, u16), EditDocumentE
         return Err(EditDocumentError::UnsupportedContent);
     }
     Ok((style.para_shape_id, style.char_shape_id))
+}
+
+enum ImportedParagraphShape {
+    Existing(u16),
+    Append(ParaShape),
 }
 
 fn existing_shape<T: Clone + serde::Serialize>(
@@ -2687,7 +2739,53 @@ mod tests {
             let target = EngineDocument::open(&target.encode(format).unwrap()).unwrap();
             assert_eq!(target.body_paragraph_style(BODY), Ok(imported));
             assert_eq!(style_shapes(&target.core.document().doc_info, imported), Ok(target_refs));
+            assert_import_appends_missing_plain_paragraph_shape(format);
         }
+    }
+
+    fn assert_import_appends_missing_plain_paragraph_shape(format: DocumentFormat) {
+        let blank = EngineDocument::create(NewDocument::default()).unwrap();
+        let mut source = EngineDocument::open(&blank.encode(format).unwrap()).unwrap();
+        let style = source.body_paragraph_style(BODY).unwrap();
+        let info = &mut source.core.document_mut().doc_info;
+        let (para, chars) = style_shapes(info, style).unwrap();
+        let desired = ParaShapeMods { margin_left: Some(4320), alignment: Some(Alignment::Right), ..Default::default() }
+            .apply_to(&info.para_shapes[usize::from(para)]);
+        let new_para = u16::try_from(info.para_shapes.len()).unwrap();
+        info.para_shapes.push(desired);
+        info.raw_stream_dirty = true;
+        let id = source.add_style_definition("원본 직접 여백", 0, new_para, chars, None, None).unwrap();
+        let source_bytes = source.encode(format).unwrap();
+        let source = EngineDocument::open(&source_bytes).unwrap();
+
+        let mut target = EngineDocument::open(&blank.encode(format).unwrap()).unwrap();
+        target.core.insert_text_native(0, 0, 0, "대상 본문").unwrap();
+        let target_bytes = target.encode(format).unwrap();
+        let mut target = EngineDocument::open(&target_bytes).unwrap();
+        assert_eq!(target.imported_style_shapes(&source, id), Err(EditDocumentError::UnsupportedContent));
+        let before = target.encode(format).unwrap();
+        let old_shape_count = target.core.document().doc_info.para_shapes.len();
+        let old_sections = other_section_state(target.core.document(), usize::MAX);
+        let checkpoint = target.checkpoint().unwrap();
+        let imported = target.import_paragraph_style(&source, id, "가져온 직접 여백").unwrap();
+        let expected_id = u16::try_from(old_shape_count).unwrap();
+        assert_eq!(target.core.document().doc_info.para_shapes.len(), old_shape_count + 1);
+        assert_eq!(other_section_state(target.core.document(), usize::MAX), old_sections);
+        assert_eq!(target.import_paragraph_style(&source, id, "가져온 직접 여백"), Err(EditDocumentError::InvalidRange));
+        assert_eq!(target.core.document().doc_info.para_shapes.len(), old_shape_count + 1);
+        let encoded = target.encode(format).unwrap();
+        let mut reopened = EngineDocument::open(&encoded).unwrap();
+        assert_eq!(reopened.paragraph_style_shape_ids(imported).unwrap().0, expected_id);
+        assert_eq!(reopened.next_paragraph_style(imported), Ok(Some(imported)));
+        assert_eq!(reopened.paragraph_text(BODY), Ok("대상 본문"));
+        reopened.set_body_paragraph_style(BODY, imported).unwrap();
+        let applied = EngineDocument::open(&reopened.encode(format).unwrap()).unwrap();
+        assert_eq!(applied.body_paragraph_geometry(BODY).unwrap().margin_left, 4320);
+        assert_eq!(applied.paragraph_style_basics(imported).unwrap().alignment, "right");
+        assert_eq!(applied.paragraph_text(BODY), Ok("대상 본문"));
+        assert_eq!(source.encode(format).unwrap(), source_bytes);
+        target.restore_checkpoint(&checkpoint).unwrap();
+        assert_eq!(target.encode(format).unwrap(), before);
     }
 
     #[test]

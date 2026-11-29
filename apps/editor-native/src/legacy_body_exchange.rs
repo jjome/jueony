@@ -33,6 +33,57 @@ struct LegacyTemplate {
 enum LegacyOperation {
     ReplaceBodyText { target: String, start: usize, count: usize, text: String },
     DeleteBodyText { target: String, start: usize, count: usize },
+    InsertBodyParagraphs { after: String, paragraphs: Vec<String> },
+}
+
+impl LegacyOperation {
+    fn anchor_key(&self) -> &str {
+        match self {
+            Self::ReplaceBodyText { target, .. } | Self::DeleteBodyText { target, .. } => target,
+            Self::InsertBodyParagraphs { after, .. } => after,
+        }
+    }
+
+    fn into_change(self, anchor: &str) -> Result<LegacyBodyChange, LegacyBodyReplayError> {
+        use LegacyBodyReplayError::InvalidRecord;
+        let is_replace = matches!(&self, Self::ReplaceBodyText { .. });
+        let (start, count, replacement) = match self {
+            Self::ReplaceBodyText { start, count, text, .. } => (start, count, text),
+            Self::DeleteBodyText { start, count, .. } => (start, count, String::new()),
+            Self::InsertBodyParagraphs { paragraphs, .. } => {
+                if !(1..=3).contains(&paragraphs.len()) || paragraphs.iter().any(|text| {
+                    text.trim().is_empty() || text.chars().count() > 120 || !plain_literal(text)
+                }) {
+                    return Err(InvalidRecord);
+                }
+                return Ok(LegacyBodyChange::Append(paragraphs));
+            }
+        };
+        if replacement.encode_utf16().count() > 16_000 || !plain_literal(&replacement) {
+            return Err(InvalidRecord);
+        }
+        let mut byte_boundaries = anchor.char_indices().map(|(byte, _)| byte).chain([anchor.len()]);
+        let from = byte_boundaries.nth(start).ok_or(InvalidRecord)?;
+        let to = if count == 0 { from } else {
+            byte_boundaries.nth(count - 1).ok_or(InvalidRecord)?
+        };
+        if &anchor[from..to] == replacement.as_str() || (is_replace
+            && anchor.chars().count() - count + replacement.chars().count() > 4_000)
+        {
+            return Err(InvalidRecord);
+        }
+        Ok(LegacyBodyChange::Replace { bytes: from..to, replacement })
+    }
+}
+
+enum LegacyBodyChange {
+    Replace { bytes: Range<usize>, replacement: String },
+    Append(Vec<String>),
+}
+
+pub enum LegacyBodyPlan<'a> {
+    Replace { proposal: BodySelectionProposal, after: String },
+    Append(&'a [String]),
 }
 
 #[derive(Debug)]
@@ -48,7 +99,7 @@ impl fmt::Display for LegacyBodyReplayError {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
         output.write_str(match self {
             Self::ReadSource => "레거시 기록 JSON 파일을 읽을 수 없습니다.",
-            Self::InvalidRecord => "변수 없는 레거시 v1 본문 치환 또는 삭제 기록 한 건을 선택하세요.",
+            Self::InvalidRecord => "변수 없는 레거시 v1 본문 치환·삭제·문단 삽입 기록 한 건을 선택하세요.",
             Self::ChangedSource => "검토한 레거시 기록 파일이 변경되었습니다. 파일을 다시 선택하세요.",
             Self::MissingParagraph => "기록의 기준과 일치하는 편집 가능한 본문 문단을 찾을 수 없습니다.",
             Self::AmbiguousParagraph => "기록의 기준과 일치하는 본문 문단이 여러 개입니다.",
@@ -65,8 +116,7 @@ pub struct LegacyBodyReplay {
     name: String,
     id: String,
     anchor: String,
-    bytes: Range<usize>,
-    replacement: String,
+    change: LegacyBodyChange,
 }
 
 impl LegacyBodyReplay {
@@ -77,38 +127,22 @@ impl LegacyBodyReplay {
         use LegacyBodyReplayError::InvalidRecord;
         let LegacyMacro { workspace_id, name, id, created_at, template } = serde_json::from_slice(&bytes).map_err(|_| InvalidRecord)?;
         let LegacyTemplate { version, operations: [operation], anchors: (key, anchor) } = template;
-        let is_replace = matches!(&operation, LegacyOperation::ReplaceBodyText { .. });
-        let (target, start, count, replacement) = match operation {
-            LegacyOperation::ReplaceBodyText { target, start, count, text } => (target, start, count, text),
-            LegacyOperation::DeleteBodyText { target, start, count } => (target, start, count, String::new()),
-        };
         if version != 1 || created_at > 8_640_000_000_000_000
             || !valid_name(&id) || !valid_name(&workspace_id) || !valid_name(&name)
-            || target != key || !valid_anchor_key(&key) || anchor.is_empty() || anchor.encode_utf16().count() > 16_000
-            || anchor.chars().any(char::is_control) || replacement.encode_utf16().count() > 16_000
-            || replacement.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
-            || has_legacy_variable(&replacement)
+            || operation.anchor_key() != key.as_str() || !valid_anchor_key(&key) || anchor.is_empty()
+            || anchor.encode_utf16().count() > 16_000 || anchor.chars().any(char::is_control)
         {
             return Err(InvalidRecord);
         }
-        let mut byte_boundaries = anchor.char_indices().map(|(byte, _)| byte).chain([anchor.len()]);
-        let from = byte_boundaries.nth(start).ok_or(InvalidRecord)?;
-        let to = if count == 0 { from } else {
-            byte_boundaries.nth(count - 1).ok_or(InvalidRecord)?
-        };
-        if &anchor[from..to] == replacement.as_str() || (is_replace
-            && anchor.chars().count() - count + replacement.chars().count() > 4_000)
-        {
-            return Err(InvalidRecord);
-        }
-        Ok(Self { identity, digest: Sha256::digest(bytes).into(), workspace_id, name, id, anchor, bytes: from..to, replacement })
+        let change = operation.into_change(&anchor)?;
+        Ok(Self { identity, digest: Sha256::digest(bytes).into(), workspace_id, name, id, anchor, change })
     }
 
     pub fn origin(&self) -> (&str, &str, &str) {
         (&self.workspace_id, &self.name, &self.id)
     }
 
-    pub fn review(&self, editor: &Jueony, version: DocumentVersion) -> Result<(BodySelectionProposal, Paragraph, &str, String), LegacyBodyReplayError> {
+    pub fn review(&self, editor: &Jueony, version: DocumentVersion) -> Result<(Paragraph, &str, LegacyBodyPlan<'_>), LegacyBodyReplayError> {
         let mut matches = editor.source_locations(version).map_err(|_| LegacyBodyReplayError::MissingParagraph)?
             .filter_map(|location| match location {
                 DocumentSourceLocation::Body(paragraph) if editor.source_text(version, location) == Ok(self.anchor.as_str()) => Some(paragraph),
@@ -118,12 +152,18 @@ impl LegacyBodyReplay {
         if matches.next().is_some() {
             return Err(LegacyBodyReplayError::AmbiguousParagraph);
         }
-        let range = TextRange { paragraph, bytes: self.bytes.clone() };
-        let proposal = BodySelectionProposal::preview(editor, version, range, &self.anchor[self.bytes.clone()], &self.replacement)
-            .map_err(|_| LegacyBodyReplayError::MissingParagraph)?;
-        let mut after = self.anchor.clone();
-        after.replace_range(self.bytes.clone(), &self.replacement);
-        Ok((proposal, paragraph, &self.anchor, after))
+        let plan = match &self.change {
+            LegacyBodyChange::Replace { bytes, replacement } => {
+                let range = TextRange { paragraph, bytes: bytes.clone() };
+                let proposal = BodySelectionProposal::preview(editor, version, range, &self.anchor[bytes.clone()], replacement)
+                    .map_err(|_| LegacyBodyReplayError::MissingParagraph)?;
+                let mut after = self.anchor.clone();
+                after.replace_range(bytes.clone(), replacement);
+                LegacyBodyPlan::Replace { proposal, after }
+            }
+            LegacyBodyChange::Append(paragraphs) => LegacyBodyPlan::Append(paragraphs),
+        };
+        Ok((paragraph, &self.anchor, plan))
     }
 
     /// Keep the verified record immutable through the document edit.
@@ -156,6 +196,10 @@ fn has_legacy_variable(text: &str) -> bool {
             })
         })
     })
+}
+
+fn plain_literal(text: &str) -> bool {
+    !text.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}')) && !has_legacy_variable(text)
 }
 
 fn only_anchor<'de, D: Deserializer<'de>>(deserializer: D) -> Result<(String, String), D::Error> {

@@ -26,7 +26,7 @@ use windows::{
 
 use super::*;
 use workspace_layout::{unscale, workspace_layout, MAX_RIGHT_DIP as MAX_WIDTH, MIN_RIGHT_DIP as MIN_WIDTH};
-use workspace_layout::scale;
+pub(super) use workspace_layout::scale;
 use crate::work_document_tree::WorkDocumentTree;
 use jueony_editor_native::view_preferences::{ChatPaneViewSnapshot, ChatPaneWidthSnapshot, ViewPreferencesError};
 use super::window_history_summary::HistorySummaryPane;
@@ -314,10 +314,9 @@ impl WindowState {
             let dpi = dpi(owner);
             let layout = self.chat_pane.layout(size.width, dpi);
             let height = size.height as i32;
-            let available = if self.chat_pane.controls.get().is_some() {
-                (height / 2).min(scale(245, dpi))
-            } else { height };
-            self.chat_pane.history_summary.layout(owner, layout.right, available, dpi)
+            self.chat_pane.history_summary.layout(
+                owner, layout.right, height, dpi, self.chat_pane.controls.get().is_some(),
+            )
         });
         if let (Some(size), Some(controls)) = (client_size(owner), self.chat_pane.controls.get()) {
             if let Some((width, handle)) = self.chat_pane.extent(size.width, dpi(owner)) {

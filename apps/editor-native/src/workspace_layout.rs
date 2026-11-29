@@ -58,7 +58,7 @@ pub(super) fn reference_pane_height(available: i32, dpi: u32) -> i32 {
     (available / 3).max(minimum)
 }
 
-pub(super) fn scale(dip: i32, dpi: u32) -> i32 {
+pub(in crate::window) fn scale(dip: i32, dpi: u32) -> i32 {
     ((i64::from(dip) * i64::from(dpi.max(1)) + 48) / 96) as i32
 }
 

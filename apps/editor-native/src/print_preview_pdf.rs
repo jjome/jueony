@@ -15,7 +15,7 @@ const POINTS_PER_DIP: f32 = 0.75;
 const IMAGE_NAMES: [Name<'static>; 4] = [Name(b"P0"), Name(b"P1"), Name(b"P2"), Name(b"P3")];
 const TARGET_EXISTS: &str = "같은 이름의 파일이 있습니다. 새 파일 이름을 선택하세요.";
 
-pub(super) fn save_copy(source: &[u8], pages: &[u32], mode: NUpMode, stock: OutputSheet, margin: OutputMargin, path: PathBuf) -> Result<(), String> {
+pub(super) fn save_copy(source: &[u8], pages: &[u32], mode: NUpMode, stock: OutputSheet, margin: OutputMargin, path: PathBuf) -> Result<PathBuf, String> {
     // The target may have appeared after the save dialog closed. The writer
     // still enforces exclusive publication if it appears during rendering.
     if path.is_absolute() && path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
@@ -34,8 +34,7 @@ pub(super) fn save_copy(source: &[u8], pages: &[u32], mode: NUpMode, stock: Outp
         FileError::TargetExists => TARGET_EXISTS,
         FileError::InvalidTarget => "확장자가 .pdf인 새 파일 이름을 선택하세요.",
         _ => "PDF 사본을 저장하지 못했습니다.",
-    }.to_owned())?;
-    Ok(())
+    }.to_owned())
 }
 
 fn impose(source: &[u8], pages: &[u32], mode: NUpMode, stock: OutputSheet, margin: OutputMargin) -> Result<Vec<u8>, String> {

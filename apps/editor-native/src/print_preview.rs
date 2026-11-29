@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::fmt;
 use std::io;
 use std::ops::{ControlFlow, Range};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
@@ -18,12 +19,12 @@ use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     BS_DEFPUSHBUTTON, DLGTEMPLATE, DS_CENTER, DS_MODALFRAME, DS_SETFONT, DialogBoxIndirectParamW,
-    EndDialog, GetDlgItem, GetWindowLongPtrW, GetWindowThreadProcessId, IDCANCEL, KillTimer,
+    EndDialog, GetDlgItem, GetWindowLongPtrW, GetWindowThreadProcessId, IDCANCEL, KillTimer, MB_OK, MessageBoxW,
     SetDlgItemTextW, SetTimer, SetWindowLongPtrW, WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND,
     WM_DRAWITEM, WM_INITDIALOG, WM_TIMER, WS_CAPTION, WS_CHILD, WS_POPUP, WS_SYSMENU, WS_TABSTOP,
     WS_VISIBLE,
 };
-use windows::core::{Error, PCWSTR, Result as WinResult};
+use windows::core::{Error, PCWSTR, Result as WinResult, w};
 
 use crate::{
     n_up::{NUpLayout, NUpMode, NUpPage, NUpSize},
@@ -44,6 +45,7 @@ const FOUR_UP: u16 = 586;
 const SAVE_COPY: u16 = 587;
 const STOCK_FIRST: u16 = 588;
 const MARGIN_FIRST: u16 = 592;
+const SAVED_COPY: u16 = 595;
 const STOCKS: [(u16, OutputSheet); 4] = [
     (STOCK_FIRST, OutputSheet::A4Portrait), (STOCK_FIRST + 1, OutputSheet::A4Landscape),
     (STOCK_FIRST + 2, OutputSheet::LetterPortrait), (STOCK_FIRST + 3, OutputSheet::LetterLandscape),
@@ -184,6 +186,7 @@ pub(crate) fn show_print_preview(
         failure: RefCell::new(None),
         export: RefCell::new(None),
         export_notice: RefCell::new(None),
+        saved_copy: RefCell::new(None),
         #[cfg(test)]
         painted: Cell::new(None),
     };
@@ -225,8 +228,9 @@ struct PreviewState {
     job: RefCell<Option<PageJob>>,
     bitmap: RefCell<Option<DisplayedPage>>,
     failure: RefCell<Option<PrintPreviewError>>,
-    export: RefCell<Option<JoinHandle<Result<(), String>>>>,
+    export: RefCell<Option<JoinHandle<Result<PathBuf, String>>>>,
     export_notice: RefCell<Option<String>>,
+    saved_copy: RefCell<Option<PathBuf>>,
     #[cfg(test)]
     painted: Cell<Option<u32>>,
 }
@@ -262,7 +266,10 @@ impl PreviewState {
         if self.export.borrow().as_ref().is_some_and(JoinHandle::is_finished) {
             let export = self.export.borrow_mut().take().ok_or(PrintPreviewError::WorkerFailed)?;
             let notice = match export.join() {
-                Ok(Ok(())) => "PDF 사본을 저장했습니다.".to_owned(),
+                Ok(Ok(path)) => {
+                    self.saved_copy.replace(Some(path));
+                    "PDF 사본을 저장했습니다.".to_owned()
+                }
                 Ok(Err(error)) => error,
                 Err(_) => "PDF 사본을 저장하지 못했습니다.".to_owned(),
             };
@@ -315,6 +322,13 @@ impl PreviewState {
         self.export.replace(Some(worker));
         self.export_notice.replace(None);
         self.refresh(window)?;
+        Ok(())
+    }
+
+    fn show_saved_copy(&self, window: HWND) -> Result<(), PrintPreviewError> {
+        let Some(path) = self.saved_copy.borrow().clone() else { return Ok(()); };
+        let text: Vec<_> = format!("저장한 PDF 사본\n{}", path.display()).encode_utf16().chain([0]).collect();
+        unsafe { let _ = MessageBoxW(Some(window), PCWSTR(text.as_ptr()), w!("PDF 사본 저장 위치"), MB_OK); }
         Ok(())
     }
 
@@ -392,6 +406,7 @@ impl PreviewState {
                 let _ = EnableWindow(control(window, id)?, selectable);
             }
             let _ = EnableWindow(control(window, SAVE_COPY)?, !loading && !exporting);
+            let _ = EnableWindow(control(window, SAVED_COPY)?, !exporting && self.saved_copy.borrow().is_some());
             let _ = EnableWindow(control(window, CLOSE)?, !exporting);
             let _ = InvalidateRect(Some(control(window, VIEWPORT)?), None, false);
         }
@@ -567,6 +582,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             state.change_layout(window, mode)
         }
         WM_COMMAND if word.0 >> 16 == 0 && command == SAVE_COPY => state.save_pdf_copy(window),
+        WM_COMMAND if word.0 >> 16 == 0 && command == SAVED_COPY => state.show_saved_copy(window),
         WM_COMMAND if word.0 >> 16 == 0 && (STOCK_FIRST..STOCK_FIRST + STOCKS.len() as u16).contains(&command) => {
             state.change_stock(window, STOCKS[usize::from(command - STOCK_FIRST)].1)
         }
@@ -596,7 +612,8 @@ fn native_template() -> Vec<u32> {
     const BUTTON: u16 = 0x0080;
     const SS_OWNERDRAW: u32 = 13;
     let controls = [
-        (PAGE_LABEL, STATIC, [10, 10, 332, 14], 0, ""),
+        (PAGE_LABEL, STATIC, [10, 10, 251, 14], 0, ""),
+        (SAVED_COPY, BUTTON, [264, 7, 78, 17], WS_TABSTOP.0, "저장 위치 확인"),
         (VIEWPORT, STATIC, [10, 29, 332, 213], SS_OWNERDRAW, ""),
         (PREVIOUS, BUTTON, [10, 250, 48, 17], WS_TABSTOP.0, "이전"),
         (NEXT, BUTTON, [62, 250, 48, 17], WS_TABSTOP.0, "다음"),

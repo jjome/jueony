@@ -30,9 +30,9 @@
 | HWPX에 저장된 표 수식과 표시 형식 변경 | 구현 반영 · 검증 대기 | 기존 수식 불러오기 → SUM/AVERAGE 변경 → 값 미리보기·승인 → 저장 및 재열기 |
 | 자동 복구본을 새 탭에 열고 저장 | 구현 반영 · 검증 대기 | 원래 탭의 미저장 편집 확인 → 복구본 첫 저장 → 독립 재열기 |
 
-#### 자정 이후 합본 실행 순서
+#### 후속 합본 실행 후보
 
-2026-11-30 00:00 KST 이후 제품 커밋을 동결한다. 준비 엔진 입력이 동일하면 기존 정규 엔진과 공유 Cargo 캐시를 사용한다. 격리 앱은 `--bin jueony-editor-native --features native-isolated-desktop-tests,model-loopback-tests`로 한 번 빌드한다. 빌드 결과의 목록에서 전체 테스트 경로와 ignored 여부를 확인하고 다음 기존 표적만 우선 실행한다.
+현재 작업은 로컬 제품 구현만 진행한다. 자동 검증 착수 시각은 두지 않는다. 실행 검증과 AI 에이전트 연결은 후속 작업으로 남긴다. 준비 엔진 입력이 동일하면 기존 정규 엔진과 공유 Cargo 캐시를 사용한다. 격리 앱은 `--bin jueony-editor-native --features native-isolated-desktop-tests,model-loopback-tests`로 한 번 빌드한다. 빌드 결과의 목록에서 전체 테스트 경로와 ignored 여부를 확인하고 다음 기존 표적만 우선 실행한다.
 
 | 사용자 동작 | 기존 표적 이름 |
 | --- | --- |

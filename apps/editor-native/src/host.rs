@@ -1599,6 +1599,27 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.body_object_text(self.current_document(version)?, owner, story, paragraph)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn replace_group_text_line(
+        &mut self, version: DocumentVersion, point: (f64, f64), hit: &crate::DirectGroupTextHit,
+        original: &str, replacement: &str, preflight: bool,
+    ) -> Result<(DocumentVersion, bool), DocumentError> {
+        let format = self.bound_file_format(version).map_err(|_| DocumentError::StaleVersion)?;
+        let source = self.hold_verified_source(version).map_err(|_| DocumentError::StaleVersion)?;
+        if source.metadata().map_err(|_| DocumentError::StaleVersion)?.permissions().readonly() {
+            return Err(DocumentError::Unsupported);
+        }
+        if preflight {
+            let bytes = self.editing.encode(self.current_document(version)?, format)?;
+            let mut copy = rhwp_wrap::open_document(&bytes).map_err(|_| DocumentError::InvalidDocument)?;
+            return RhwpWrap::replace_group_text_line(&mut copy, format, point, hit, original, replacement)
+                .map(|changed| (version, changed));
+        }
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_group_text_line(doc, format, point, hit, original, replacement)
+            .map(|updated| (updated, updated != version))
+    }
+
     pub(crate) fn replace_body_object_text(
         &mut self, request: ReplaceBodyObjectText<'_>,
     ) -> Result<DocumentVersion, DocumentError> {

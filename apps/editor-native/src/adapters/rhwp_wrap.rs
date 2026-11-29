@@ -313,6 +313,24 @@ original: &str, script: Option<&str>,
         }.map_err(edit_error)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn replace_group_text_line(
+        document: &mut Document, format: DocumentFormat, point: (f64, f64),
+        hit: &crate::DirectGroupTextHit, original: &str, replacement: &str,
+    ) -> Result<bool, DocumentError> {
+        let (engine_hit, current) = document.direct_group_text_view(0, point.0, point.1)
+            .ok_or(DocumentError::StaleVersion)?;
+        if current != original || Self::app_direct_group_text_hit(engine_hit.clone()) != *hit {
+            return Err(DocumentError::StaleVersion);
+        }
+        let format = match format {
+            DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
+            DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
+        };
+        document.replace_direct_group_text_line(format, point, &engine_hit, original, replacement)
+            .map_err(edit_error)
+    }
+
     fn app_direct_group_text_hit(hit: rhwp_wrap::DirectGroupTextHit) -> crate::DirectGroupTextHit {
         crate::DirectGroupTextHit {
             root_bounds: hit.root_bounds.map(page_rect),

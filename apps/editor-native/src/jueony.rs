@@ -1682,6 +1682,15 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.body_object_text(version, owner, story, paragraph)
     }
 
+    #[cfg(windows)]
+    #[doc(hidden)]
+    pub fn replace_group_text_line(
+        &mut self, version: DocumentVersion, point: (f64, f64), hit: &crate::DirectGroupTextHit,
+        original: &str, replacement: &str, preflight: bool,
+    ) -> Result<(DocumentVersion, bool), DocumentError> {
+        self.host.replace_group_text_line(version, point, hit, original, replacement, preflight)
+    }
+
     pub fn replace_body_object_text(
         &mut self, request: ReplaceBodyObjectText<'_>,
     ) -> Result<DocumentVersion, DocumentError> {

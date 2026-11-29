@@ -6616,6 +6616,11 @@ impl WindowState {
         let preview = self.preview.try_borrow().ok().filter(|_| !self.file_prompt.get() && !self.tsf_is_composing());
         crate::document_menu::refresh_edit_popup(menu, preview.as_deref(), || self.active_document_allows_cell_edit());
         if self.group_text_highlight.borrow().is_some() {
+            MenuCommand::EditTextBox.set_available(menu, preview.as_deref().is_some_and(|preview| {
+                self.active_document_allows_cell_edit()
+                    && self.selected_group_text_box_view(hwnd, preview)
+                        .is_some_and(|(selected, hit, _)| selected.frame.page == 0 && hit.root_bounds.is_some())
+            }));
             MenuCommand::ViewTextBoxParagraphs.set_available(menu, preview.as_deref().is_some_and(|preview| {
                 self.selected_group_text_box_view(hwnd, preview).is_some()
                     || self.selected_nested_group_text_box_view(hwnd, preview).is_some()
@@ -6995,6 +7000,9 @@ impl WindowState {
     }
 
     fn run_file_command(&self, hwnd: HWND, command: FileCommand) {
+        if command == FileCommand::EditTextBox && self.group_text_highlight.borrow().is_some() {
+            return self.edit_selected_group_text_line(hwnd);
+        }
         if command == FileCommand::SavePasswordCopy && !self.tsf.try_borrow().is_ok_and(|tsf| {
             tsf.as_ref().is_none_or(|tsf| !tsf.lock_is_active() && tsf.document_change_ready())
         }) {
@@ -7525,6 +7533,94 @@ impl WindowState {
             Ok(false) => {}
             Err(DocumentError::StaleVersion) => self.set_notice(hwnd, "선택한 그림이 바뀌어 크기를 적용하지 않았습니다."),
             Err(_) => self.set_notice(hwnd, "선택한 그림에 해당 크기를 적용할 수 없습니다."),
+        }
+    }
+
+    fn edit_selected_group_text_line(&self, hwnd: HWND) {
+        let tab_epoch = self.manual_model_tab_epoch.get();
+        let Some((selected, hit, original)) = self.selected_group_text_box_view(hwnd, &self.preview.borrow())
+            .filter(|(selected, hit, _)| selected.frame.page == 0 && hit.root_bounds.is_some())
+            .filter(|_| self.active_document_allows_cell_edit())
+        else {
+            return self.set_notice(hwnd, "편집할 수 있는 그룹 안의 한 줄 글상자를 선택하세요.");
+        };
+        let Ok(source) = self.preview.borrow().view_source() else {
+            return self.set_notice(hwnd, "그룹 글상자의 원본 파일을 확인할 수 없습니다.");
+        };
+        let Some(workspace) = self.model_workspace_environment() else {
+            return self.set_notice(hwnd, "현재 업무를 확인할 수 없습니다.");
+        };
+        let owner = self.preview.borrow().story_view_owner();
+        let is_current = || {
+            if unsafe { GetFocus() } != hwnd || self.manual_model_tab_epoch.get() != tab_epoch
+                || !self.active_document_allows_cell_edit()
+            {
+                return false;
+            }
+            // Owned dialogs clear the old paint receipt when the editor loses focus.
+            invalidate(hwnd);
+            let _ = unsafe { UpdateWindow(hwnd) };
+            let preview = self.preview.borrow();
+            self.manual_model_tab_epoch.get() == tab_epoch
+                && self.model_workspace_environment().as_ref() == Some(&workspace)
+                && Arc::ptr_eq(&owner, &preview.story_view_owner())
+                && self.group_paint_frame.get() == Some(selected.frame)
+                && self.current_group_frame(hwnd, &preview) == Some(selected.frame)
+                && preview.view_source().as_ref() == Ok(&source)
+                && !self.model_session.has_request() && !self.model_session.has_review()
+                && self.group_text_highlight.borrow().as_ref().is_none_or(|current| {
+                    current.frame == selected.frame && current.point == selected.point
+                        && current.hit == selected.hit && !current.root_selected
+                })
+                && preview.direct_group_text_view(selected.point.0, selected.point.1).as_ref()
+                    .is_some_and(|(current, text)| current == &hit && text == &original)
+        };
+
+        self.file_prompt.set(true);
+        let input = crate::story_dialog::edit_single_line(
+            hwnd, "그룹 글상자 한 줄 편집", "원래 줄의 글자 수와 UTF-16 경계를 유지하세요.", &original,
+        );
+        self.file_prompt.set(false);
+        let replacement = match input {
+            Ok(Some(text)) if text != original => text,
+            Ok(_) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        if !is_current() {
+            return self.set_notice(hwnd, "원본이나 선택이 바뀌어 편집을 적용하지 않았습니다.");
+        }
+        let staged = self.preview.borrow_mut().replace_group_text_line(
+            selected.point, &hit, &original, &replacement, true,
+        );
+        if staged != Ok(true) {
+            return self.set_notice(hwnd, "같은 형식의 사본에서 글상자 변경을 확인할 수 없습니다.");
+        }
+
+        let question: Vec<_> = format!("이 그룹 글상자의 한 줄을 바꿀까요?\n\n기존: {original}\n변경: {replacement}")
+            .encode_utf16().chain([0]).collect();
+        self.file_prompt.set(true);
+        let approved = unsafe {
+            MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), w!("그룹 글상자 편집 확인"),
+                MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION)
+        };
+        self.file_prompt.set(false);
+        if approved != IDYES {
+            return;
+        }
+        if !is_current() {
+            return self.set_notice(hwnd, "원본이나 선택이 바뀌어 편집을 적용하지 않았습니다.");
+        }
+        let result = self.preview.borrow_mut().replace_group_text_line(
+            selected.point, &hit, &original, &replacement, false,
+        );
+        match result {
+            Ok(true) => {
+                self.clear_group_text_highlight();
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => {}
+            Err(_) => self.set_notice(hwnd, "그룹 글상자에 변경을 적용할 수 없습니다."),
         }
     }
 

@@ -497,6 +497,22 @@ impl Preview {
         self.editor.direct_group_text_view(self.version, page.index, x, y)
     }
 
+    pub(crate) fn replace_group_text_line(
+        &mut self, point: (f64, f64), hit: &jueony_editor_native::DirectGroupTextHit,
+        original: &str, replacement: &str, preflight: bool,
+    ) -> Result<bool, DocumentError> {
+        if self.content_read_only() || self.page().map(|page| page.index) != Some(0) {
+            return Err(DocumentError::Unsupported);
+        }
+        let (updated, changed) = self.editor.replace_group_text_line(
+            self.version, point, hit, original, replacement, preflight,
+        )?;
+        if updated != self.version {
+            self.refresh_story_page(updated);
+        }
+        Ok(changed)
+    }
+
     pub fn page(&self) -> Option<&DocumentPage> {
         self.page.as_ref()
     }

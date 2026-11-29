@@ -3563,6 +3563,17 @@ page: u32, owner: BodyObjectAddress, original: &str, script: Option<&str>,
         }).map(|(version, ())| version)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn replace_group_text_line(
+        &self, doc: &mut EngineDocument<crate::adapters::RhwpWrap>, format: DocumentFormat,
+        point: (f64, f64), hit: &crate::DirectGroupTextHit, original: &str, replacement: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.record_optional_change(doc, |_, document| {
+            crate::adapters::RhwpWrap::replace_group_text_line(document, format, point, hit, original, replacement)
+                .map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn apply_stored_sum_refresh(
         &self, doc: &mut EngineDocument<crate::adapters::RhwpWrap>, source: CellParagraph,
         approved: &crate::adapters::StoredSumPlan,

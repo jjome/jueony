@@ -1,7 +1,7 @@
 use std::{collections::HashMap, fmt, ops::Range, sync::Arc};
 
 use crate::{
-    CellParagraph, DocumentError, DocumentSourceLocation, DocumentVersion, Jueony, Paragraph,
+    BodyObjectAddress, CellParagraph, DocumentError, DocumentSourceLocation, DocumentVersion, Jueony, Paragraph,
     FontWeight, HeaderFooterAddress, HeaderFooterKind, PageLength, PageOrientation, ParagraphAlignment, ParagraphTabs,
     SectionPageBorderPolicy, TableAddress, TablePageBreak, TextPosition, TextRange,
     model::ComparisonSourceTable,
@@ -115,6 +115,7 @@ pub struct DocumentComparison {
     section_column_changes: Vec<SectionColumnsChange>,
     section_border_policy_changes: Vec<SectionBorderPolicyChange>,
     direct_story_text_changes: Vec<DirectStoryTextChange>,
+    inline_png_size_change: Option<InlinePngSizeChange>,
     table: Option<FlatTableComparison>,
 }
 
@@ -149,6 +150,14 @@ pub struct DirectStoryTextChange {
     pub owner: HeaderFooterAddress,
     pub before: String,
     pub after: String,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct InlinePngSizeChange {
+    pub owner: BodyObjectAddress,
+    /// Stored width and height in HWPUNIT.
+    pub before: (PageLength, PageLength),
+    pub after: (PageLength, PageLength),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -415,6 +424,10 @@ impl DocumentComparison {
         &self.direct_story_text_changes
     }
 
+    pub fn inline_png_size_change(&self) -> Option<InlinePngSizeChange> {
+        self.inline_png_size_change
+    }
+
     pub fn flat_table(&self) -> Option<&FlatTableComparison> {
         self.table.as_ref()
     }
@@ -543,6 +556,7 @@ fn compare_with_text_budget(
     let section_column_changes = compare_section_columns(before_editor, &before, after_editor, &after);
     let section_border_policy_changes = compare_section_border_policies(before_editor, &before, after_editor, &after);
     let direct_story_text_changes = compare_direct_story_text(before_editor, &before, after_editor, &after).unwrap_or_default();
+    let inline_png_size_change = compare_inline_png_size(before_editor, &before, after_editor, &after);
     let table = if include_table {
         Some(compare_flat_table(before_editor, &before, after_editor, &after)?)
     } else {
@@ -551,8 +565,61 @@ fn compare_with_text_budget(
     Ok(DocumentComparison {
         before, after, hunks, paragraph_alignment_changes, paragraph_weight_changes, paragraph_background_changes,
         paragraph_border_changes, paragraph_tab_changes, paragraph_spacing_after_changes, paragraph_margin_changes, first_page_setup_change,
-        section_column_changes, section_border_policy_changes, direct_story_text_changes, table,
+        section_column_changes, section_border_policy_changes, direct_story_text_changes, inline_png_size_change, table,
     })
+}
+
+fn compare_inline_png_size(
+    before_editor: &Jueony, before: &Snapshot, after_editor: &Jueony, after: &Snapshot,
+) -> Option<InlinePngSizeChange> {
+    if before.paragraphs != after.paragraphs || before.paragraphs.iter().any(|paragraph| paragraph.address.section != 0) {
+        return None;
+    }
+    // A direct picture host is absent from the plain-body snapshot. Look for exactly
+    // one gap before asking for a page projection, including when the picture is last.
+    let anchor_index = before.paragraphs.iter().enumerate().position(|(index, paragraph)| paragraph.address.index != index)
+        .unwrap_or(before.paragraphs.len());
+    if !before.paragraphs[anchor_index..].iter().enumerate().all(|(offset, paragraph)| {
+        paragraph.address.index == anchor_index + offset + 1
+    }) {
+        return None;
+    }
+    let anchor = Paragraph { section: 0, index: anchor_index };
+    let old_anchor = before_editor.paragraph(before.version, anchor).ok()?;
+    let new_anchor = after_editor.paragraph(after.version, anchor).ok()?;
+    if old_anchor.len() > before.remaining_text_bytes.min(after.remaining_text_bytes) || old_anchor != new_anchor {
+        return None;
+    }
+    let end = Paragraph { section: 0, index: before.paragraphs.len() + 1 };
+    let sole_picture = |editor: &Jueony, version| {
+        if editor.paragraph(version, end) != Err(DocumentError::InvalidRange)
+            || editor.section_page_setup(version, 1) != Err(DocumentError::InvalidRange)
+        {
+            return None;
+        }
+        let mut layout = editor.page_layout(version, 0..1).ok()?;
+        let [page] = layout.pages.as_mut_slice() else { return None };
+        if layout.total_pages != 1 || page.index != 0 || page.pictures.len() != 1 {
+            return None;
+        }
+        let picture = page.pictures.pop()?;
+        let owner = picture.owner.filter(|owner| owner.anchor == anchor)?;
+        picture.inline.then_some((owner, picture.png))
+    };
+    if before_editor.section_page_setup(before.version, 0).ok()? != after_editor.section_page_setup(after.version, 0).ok()? {
+        return None;
+    }
+    let (owner, png) = sole_picture(before_editor, before.version)?;
+    let (new_owner, new_png) = sole_picture(after_editor, after.version)?;
+    let old_size = before_editor.inline_png_size(before.version, owner).ok()?;
+    let new_size = after_editor.inline_png_size(after.version, new_owner).ok()?;
+    if owner != new_owner || png != new_png || old_size == new_size
+        || before_editor.inline_png_for_cut(before.version, owner).ok()? != png
+        || after_editor.inline_png_for_cut(after.version, owner).ok()? != png
+    {
+        return None;
+    }
+    Some(InlinePngSizeChange { owner, before: old_size, after: new_size })
 }
 
 fn compare_direct_story_text(

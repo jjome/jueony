@@ -1395,14 +1395,14 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
-    pub(crate) fn replace_two_paragraph_header_footer_text(
+    pub(crate) fn replace_header_footer_form_text(
         &self, document: &mut EngineDocument<E>, page: u32, paragraph: usize, request: ReplaceHeaderFooterText<'_>,
     ) -> Result<DocumentVersion, DocumentError> {
         if document.version() != request.version {
             return Err(DocumentError::StaleVersion);
         }
         self.record_optional_change(document, |engine, document| {
-            engine.replace_two_paragraph_header_footer_text(
+            engine.replace_header_footer_form_text(
                 document, page, request.address, paragraph, request.bytes, request.replacement,
             ).map(|changed| ((), changed))
         }).map(|(version, ())| version)

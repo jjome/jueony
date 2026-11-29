@@ -66,6 +66,8 @@ mod window_document_view;
 mod window_business_review_bundle;
 #[path = "window_business_review_reader.rs"]
 mod window_business_review_reader;
+#[path = "window_body_form_fields.rs"]
+mod window_body_form_fields;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_business_review_bundle_test.rs"]
 mod window_business_review_bundle_test;
@@ -268,6 +270,7 @@ enum FileCommand {
     OpenReviewBundle,
     OpenReviewBundleAttachment,
     ArchiveReviewBundle,
+    FillBodyFormFields,
     PageSetup,
     AllSectionsPageSetup,
     SectionRangePageSetup,
@@ -691,7 +694,8 @@ fn independent_section_selection_menu(command: MenuCommand) -> bool {
     use MenuCommand::*;
     matches!(command,
         New | Open | NewTab | OpenInNewTab | CloseTab | Close | Save | SaveAs | SavePasswordCopy
-        | ExportPdf | ExportReviewBundle | OpenReviewBundle | OpenReviewBundleAttachment | ArchiveReviewBundle | Print | PrintOrdered | PrintTwoUp | PrintFourUp | PrintPreview
+        | ExportPdf | ExportReviewBundle | OpenReviewBundle | OpenReviewBundleAttachment | ArchiveReviewBundle
+        | FillBodyFormFields | Print | PrintOrdered | PrintTwoUp | PrintFourUp | PrintPreview
         | Find | PreviousPage | NextPage | FitPage | FitWidth | ActualSize | SetZoomPercent
         | SaveStartupView | ExportStartupView | ImportStartupView | DocumentFocusView | AutoRecoverySettings | NewDocumentPaperDefaults
         | NewDocumentFontDefaults | ExportNewDocumentDefaults | ImportNewDocumentDefaults
@@ -1130,6 +1134,7 @@ impl WindowState {
             MenuCommand::OpenReviewBundle => self.run_file_command(hwnd, FileCommand::OpenReviewBundle),
             MenuCommand::OpenReviewBundleAttachment => self.run_file_command(hwnd, FileCommand::OpenReviewBundleAttachment),
             MenuCommand::ArchiveReviewBundle => self.run_file_command(hwnd, FileCommand::ArchiveReviewBundle),
+            MenuCommand::FillBodyFormFields => self.run_file_command(hwnd, FileCommand::FillBodyFormFields),
             MenuCommand::ImportDocxCopy => self.run_file_command(hwnd, FileCommand::ImportDocxCopy),
             MenuCommand::ImportPdfCopy => self.run_file_command(hwnd, FileCommand::ImportPdfCopy),
             MenuCommand::ImportPdfOcrCopy => self.run_file_command(hwnd, FileCommand::ImportPdfOcrCopy),
@@ -5731,6 +5736,7 @@ impl WindowState {
             FileCommand::OpenReviewBundle => self.open_business_review_bundle(hwnd, false),
             FileCommand::OpenReviewBundleAttachment => self.open_business_review_bundle(hwnd, true),
             FileCommand::ArchiveReviewBundle => self.archive_business_review_bundle(hwnd),
+            FileCommand::FillBodyFormFields => self.fill_body_form_fields(hwnd),
             FileCommand::ImportDocxCopy => self.import_docx_copy(hwnd),
             FileCommand::ImportPdfCopy => self.import_pdf_copy(hwnd),
             FileCommand::ImportPdfOcrCopy => self.import_pdf_ocr_copy(hwnd),
@@ -8251,7 +8257,7 @@ impl WindowState {
                         let review = template.preview_story_replacement(page, kind, &needle, &replacement)
                             .map_err(|error| match error {
                                 jueony_editor_native::macro_replay::ReplayError::MissingMatch => "현재 쪽의 머리말 또는 꼬리말에서 찾을 문구를 확인하세요.",
-                                _ => "현재 쪽에 직접 지정된 한 줄 또는 두 문단의 머리말·꼬리말에서 문구와 표시 범위를 확인하세요.",
+                                _ => "현재 쪽에 직접 지정된 머리말·꼬리말에서 문구와 표시 범위(최대 네 문단)를 확인하세요.",
                             })?;
                         let address = review.story();
                         let kind = match kind { HeaderFooterKind::Header => "머리말", HeaderFooterKind::Footer => "꼬리말" };

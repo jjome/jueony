@@ -7,6 +7,10 @@ use crate::{
     Jueony, ReplaceHeaderFooterText, SaveReceipt,
 };
 
+#[path = "business_form_fields.rs"]
+mod fields;
+pub use fields::{BodyFormError, BodyFormFieldReview, BodyFormFields};
+
 #[cfg(windows)]
 #[path = "business_form_template_binding.rs"]
 mod template_binding;
@@ -128,19 +132,21 @@ impl BusinessFormTemplate {
         let address = editor.direct_page_header_footer(version, page, kind).map_err(replay_error)?
             .ok_or(ReplayError::MissingMatch)?;
         let (before, after, version, after_style) = if let Some((before, original_style)) =
-            editor.two_paragraph_header_footer(version, page, address)
+            editor.header_footer_form(version, page, address)
         {
-            let (first, second) = before.split_once("\r\n").ok_or(ReplayError::ChangedText)?;
-            let (paragraph, range) = find_story_match(&[first, second], needle)?;
-            let offset = if paragraph == 0 { 0 } else { first.len() + 2 };
+            let rows: Vec<_> = before.split("\r\n").collect();
+            let (paragraph, range) = find_story_match(&rows, needle)?;
+            let offset = rows[..paragraph].iter().map(|row| row.len() + 2).sum::<usize>();
             let mut after = before.clone();
             after.replace_range(offset + range.start..offset + range.end, replacement);
-            let version = editor.replace_two_paragraph_header_footer_text(page, paragraph, ReplaceHeaderFooterText {
+            let version = editor.replace_header_footer_form_text(page, paragraph, ReplaceHeaderFooterText {
                 version, address, bytes: range, replacement,
             }).map_err(replay_error)?;
-            let (checked, styles) = editor.two_paragraph_header_footer(version, page, address)
+            let (checked, styles) = editor.header_footer_form(version, page, address)
                 .ok_or(ReplayError::ChangedText)?;
-            if checked != after || styles[1 - paragraph] != original_style[1 - paragraph] {
+            let other_styles_match = styles.len() == original_style.len()
+                && styles.iter().zip(&original_style).enumerate().all(|(index, (new, old))| index == paragraph || new == old);
+            if checked != after || !other_styles_match {
                 return Err(ReplayError::ChangedText);
             }
             (before, after, version, Some(styles))
@@ -159,7 +165,7 @@ impl BusinessFormTemplate {
         let mut reopened = crate::open();
         let saved = reopened.open_document(&encoded).map_err(replay_error)?;
         let projection_matches = if let Some(styles) = after_style {
-            reopened.two_paragraph_header_footer(saved, page, address)
+            reopened.header_footer_form(saved, page, address)
                 .is_some_and(|(text, reopened_style)| text == after && reopened_style == styles)
         } else {
             reopened.header_footer_text(saved, address).map_err(replay_error)? == after

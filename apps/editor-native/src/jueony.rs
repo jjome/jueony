@@ -1543,6 +1543,13 @@ impl Jueony {
         self.host.two_paragraph_header_footer(version, page, address)
     }
 
+    #[doc(hidden)]
+    pub fn header_footer_form(
+        &self, version: DocumentVersion, page: u32, address: HeaderFooterAddress,
+    ) -> Option<(String, Vec<[u8; 32]>)> {
+        self.host.header_footer_form(version, page, address)
+    }
+
     pub fn delete_header_footer(
         &mut self, version: DocumentVersion, address: HeaderFooterAddress,
     ) -> Result<DocumentVersion, DocumentError> {
@@ -1593,10 +1600,10 @@ impl Jueony {
         self.host.replace_single_line_header_footer_text(request)
     }
 
-    pub(crate) fn replace_two_paragraph_header_footer_text(
+    pub(crate) fn replace_header_footer_form_text(
         &mut self, page: u32, paragraph: usize, request: ReplaceHeaderFooterText<'_>,
     ) -> Result<DocumentVersion, DocumentError> {
-        self.host.replace_two_paragraph_header_footer_text(page, paragraph, request)
+        self.host.replace_header_footer_form_text(page, paragraph, request)
     }
 
     /// Inserts a blank row before the given index, or appends it at the old row count.

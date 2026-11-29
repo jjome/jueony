@@ -419,8 +419,16 @@ fn representative(
         let label = crate::comparison_text::direct_story_label(change.owner.kind);
         let _ = writeln!(text, "\n{label} 문구 변경 · 1구역 1쪽\n기준 {}\n비교 {}", excerpt(&change.before), excerpt(&change.after));
     }
+    let inline_png = report.inline_png_size_change();
+    if let Some(change) = inline_png {
+        use crate::comparison_text::{inline_png_size_location, inline_png_size_rows};
+        let _ = writeln!(text, "\n인라인 PNG 크기 변경 · {}", inline_png_size_location(&change));
+        for (axis, old, new) in inline_png_size_rows(&change) {
+            let _ = writeln!(text, "{axis} · 기준 {} HWPUNIT · 비교 {} HWPUNIT", old.0, new.0);
+        }
+    }
     if !has_table_format_change && margins.is_empty() && orientation.is_none() && paper_size.is_none()
-        && columns.is_none() && borders.is_empty() && stories.is_empty()
+        && columns.is_none() && borders.is_empty() && stories.is_empty() && inline_png.is_none()
         && spacing_after.is_none() && paragraph_margins.is_none() && tabs.is_none()
         && decorations.iter().all(|(_, change)| change.is_none()) && targets == [None; 2]
         && report.hunks().iter().all(|hunk| hunk.kind == ParagraphChangeKind::Equal)
@@ -524,6 +532,86 @@ mod tests {
             let second = editor.open_document(&seed.encode_document(new, format).unwrap()).unwrap();
             assert!(compare_documents_with_flat_table(&editor, first, &editor, second).unwrap().direct_story_text_changes().is_empty());
             assert_eq!(std::fs::read(baseline_path).unwrap(), baseline_bytes);
+            assert_saved_inline_png_size_comparison(temp.path(), format, ext);
+        }
+    }
+
+    fn assert_saved_inline_png_size_comparison(directory: &std::path::Path, format: DocumentFormat, ext: &str) {
+        use jueony_editor_native::{ReplaceText, TextRange, document_compare::InlinePngSizeChange};
+
+        let mut editor = open();
+        let anchor = Paragraph { section: 0, index: 0 };
+        let anchor_text = "그림 문단";
+        let original_size = (PageLength(3000), PageLength(2200));
+        let resized_width = (PageLength(3800), original_size.1);
+        let resized_height = (resized_width.0, PageLength(2600));
+        let insert_picture = |editor: &mut Jueony, color: [u8; 3], size: (PageLength, PageLength)| {
+            let mut png = Vec::new();
+            let mut encoder = png::Encoder::new(&mut png, 1, 1);
+            encoder.set_color(png::ColorType::Rgb);
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(&color).unwrap();
+            writer.finish().unwrap();
+            let blank = editor.create_document().unwrap();
+            let seed = editor.replace_text(ReplaceText {
+                version: blank, range: TextRange { paragraph: anchor, bytes: 0..0 }, replacement: "그림 문단이웃 문단",
+            }).unwrap();
+            let at = TextPosition { paragraph: anchor, byte: anchor_text.len() };
+            let split = editor.split_paragraph(seed, at).unwrap();
+            editor.insert_inline_png(split.version, at, size.0, size.1, &png).unwrap()
+        };
+        let seed = insert_picture(&mut editor, [8, 64, 255], original_size);
+        let write = |editor: &Jueony, version, label| {
+            let bytes = editor.encode_document(version, format).unwrap();
+            let path = directory.join(format!("inline-png-{label}.{ext}"));
+            std::fs::write(&path, &bytes).unwrap();
+            (path, bytes)
+        };
+        let (source, original) = write(&editor, seed, "before");
+        let before = editor.open_file(source.clone()).unwrap();
+        let owner = editor.page_layout(before, 0..1).unwrap().pages[0].pictures[0].owner.unwrap();
+        assert_eq!(owner.anchor, anchor);
+        assert_eq!(editor.paragraph(before, anchor), Ok(anchor_text));
+        let asset = editor.inline_png_for_cut(before, owner)
+            .unwrap_or_else(|error| panic!("{ext}: baseline private inline PNG is not readable: {error:?}"));
+        let draft = editor.open_document(&original).unwrap();
+        let width = editor.resize_inline_png(draft, owner, resized_width).unwrap();
+        let (width_path, width_bytes) = write(&editor, width, "width");
+        let height = editor.resize_inline_png(width, owner, resized_height).unwrap();
+        let (height_path, height_bytes) = write(&editor, height, "height");
+        let wide_saved = editor.open_file(width_path.clone()).unwrap();
+        let tall_saved = editor.open_file(height_path.clone()).unwrap();
+        for (left, right, old, new, axis, omitted, old_value, new_value) in [
+            (before, wide_saved, original_size, resized_width, "너비", "높이", 3000, 3800),
+            (wide_saved, tall_saved, resized_width, resized_height, "높이", "너비", 2200, 2600),
+            (tall_saved, wide_saved, resized_height, resized_width, "높이", "너비", 2600, 2200),
+        ] {
+            assert_eq!(editor.inline_png_size(right, owner), Ok(new), "{ext}: reopened size");
+            assert_eq!(editor.inline_png_for_cut(right, owner).unwrap(), asset, "{ext}: same saved asset");
+            let report = compare_documents_with_flat_table(&editor, left, &editor, right).unwrap();
+            assert_eq!(report.inline_png_size_change(), Some(InlinePngSizeChange { owner, before: old, after: new }),
+                "{ext}: compare actual {axis} of one matched inline PNG");
+            let location = format!("1구역 1문단 개체 슬롯 {}", owner.control + 1);
+            let (left, right) = crate::comparison_text::comparison_text(&report);
+            assert!(left.contains(&format!("인라인 PNG 크기 변경\n{location} · {axis} · {old_value} HWPUNIT")), "{ext}: {left}");
+            assert!(right.contains(&format!("인라인 PNG 크기 변경\n{location} · {axis} · {new_value} HWPUNIT")), "{ext}: {right}");
+            assert!(!left.contains(omitted) && !right.contains(omitted));
+            let (summary, targets) = representative(&report, ["기준 저장본", "대조 저장본"], true);
+            assert!(summary.contains(&format!("인라인 PNG 크기 변경 · {location}\r\n{axis} · 기준 {old_value} HWPUNIT · 비교 {new_value} HWPUNIT")),
+                "{ext}: {summary}");
+            assert!(!summary.contains(omitted) && !summary.contains("표시할 변경이 없습니다"));
+            assert_eq!(targets, [None; 2]);
+            assert!(crate::comparison_text::comparison_targets(&report).is_empty());
+        }
+        let changed_asset = insert_picture(&mut editor, [200, 24, 99], resized_width);
+        let changed_asset_bytes = editor.encode_document(changed_asset, format).unwrap();
+        let changed_asset = editor.open_document(&changed_asset_bytes).unwrap();
+        assert_ne!(editor.inline_png_for_cut(changed_asset, owner).unwrap(), asset);
+        assert!(compare_documents_with_flat_table(&editor, before, &editor, changed_asset).unwrap().inline_png_size_change().is_none());
+        let same = editor.open_document(&original).unwrap();
+        assert!(compare_documents_with_flat_table(&editor, before, &editor, same).unwrap().inline_png_size_change().is_none());
+        for (path, bytes) in [(source, original), (width_path, width_bytes), (height_path, height_bytes)] {
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
         }
     }
 

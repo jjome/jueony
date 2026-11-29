@@ -1351,6 +1351,12 @@ impl Host {
         RhwpWrap::two_paragraph_header_footer(self.current_document(version).ok()?.document(), page, address)
     }
 
+    pub(crate) fn header_footer_form(
+        &self, version: DocumentVersion, page: u32, address: HeaderFooterAddress,
+    ) -> Option<(String, Vec<[u8; 32]>)> {
+        RhwpWrap::header_footer_form(self.current_document(version).ok()?.document(), page, address)
+    }
+
     pub(crate) fn direct_page_header_footer(
         &self, version: DocumentVersion, page: u32, kind: HeaderFooterKind,
     ) -> Result<Option<HeaderFooterAddress>, DocumentError> {
@@ -1414,11 +1420,11 @@ impl Host {
         self.editing.replace_single_line_header_footer_text(doc, request)
     }
 
-    pub(crate) fn replace_two_paragraph_header_footer_text(
+    pub(crate) fn replace_header_footer_form_text(
         &mut self, page: u32, paragraph: usize, request: ReplaceHeaderFooterText<'_>,
     ) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&request.version.document).ok_or(DocumentError::DocumentNotFound)?;
-        self.editing.replace_two_paragraph_header_footer_text(doc, page, paragraph, request)
+        self.editing.replace_header_footer_form_text(doc, page, paragraph, request)
     }
 
     pub(crate) fn can_delete_table_strip(&self, version: DocumentVersion, cell: CellParagraph, by_row: bool) -> bool {

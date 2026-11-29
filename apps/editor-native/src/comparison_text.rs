@@ -1,8 +1,8 @@
 use std::fmt::Write;
 
 use jueony_editor_native::{FontWeight, HeaderFooterKind, ParagraphAlignment, document_compare::{
-    ComparedParagraph, ComparedTableSpan, ComparisonSelection, ComparisonSide, DocumentComparison, FlatTableComparison, ParagraphAlignmentChange, ParagraphChangeKind,
-    ParagraphMarginChange, SectionBorderPolicyChange,
+    ComparedParagraph, ComparedTableSpan, ComparisonSelection, ComparisonSide, DocumentComparison, FlatTableComparison,
+    InlinePngSizeChange, ParagraphAlignmentChange, ParagraphChangeKind, ParagraphMarginChange, SectionBorderPolicyChange,
 }};
 
 const MAX_DISPLAY_BYTES: usize = 120 * 1024;
@@ -74,6 +74,7 @@ pub(crate) fn comparison_text(comparison: &DocumentComparison) -> (String, Strin
             && comparison.section_column_changes().is_empty()
             && comparison.section_border_policy_changes().is_empty()
             && comparison.direct_story_text_changes().is_empty()
+            && comparison.inline_png_size_change().is_none()
         {
             "비교한 일반 본문에 변경이 없습니다."
         } else {
@@ -121,6 +122,13 @@ pub(crate) fn comparison_text(comparison: &DocumentComparison) -> (String, Strin
             let label = direct_story_label(change.owner.kind);
             (format!("{label} · {}\n", change.before), format!("{label} · {}\n", change.after))
         }));
+    if let Some(change) = comparison.inline_png_size_change() {
+        let location = inline_png_size_location(&change);
+        append_format_rows(&mut before, &mut after, "\n\n인라인 PNG 크기 변경\n", "\n인라인 PNG 크기 변경은 표시 한도를 넘었습니다.",
+            inline_png_size_rows(&change).map(|(axis, old, new)| {
+                (format!("{location} · {axis} · {} HWPUNIT\n", old.0), format!("{location} · {axis} · {} HWPUNIT\n", new.0))
+            }));
+    }
     append_paragraph_alignment(&mut before, &mut after, comparison.paragraph_alignment_changes());
     append_format_rows(&mut before, &mut after, "\n\n본문 굵기 변경\n", "\n이후 굵기 변경은 표시 한도를 넘었습니다.",
         comparison.paragraph_weight_changes().iter().enumerate().map(|(index, change)| {
@@ -356,6 +364,18 @@ pub(crate) fn table_span_change_text(change: &ComparedTableSpan) -> (String, [St
         ComparisonSide::After => [separate, single],
     };
     (location, values)
+}
+
+pub(crate) fn inline_png_size_location(change: &InlinePngSizeChange) -> String {
+    let owner = change.owner;
+    format!("{}구역 {}문단 개체 슬롯 {}", owner.anchor.section + 1, owner.anchor.index + 1, owner.control + 1)
+}
+
+pub(crate) fn inline_png_size_rows(
+    change: &InlinePngSizeChange,
+) -> impl Iterator<Item = (&'static str, jueony_editor_native::PageLength, jueony_editor_native::PageLength)> {
+    [("너비", change.before.0, change.after.0), ("높이", change.before.1, change.after.1)].into_iter()
+        .filter(|(_, old, new)| old != new)
 }
 
 fn append_flat_table(before: &mut String, after: &mut String, comparison: &FlatTableComparison) {

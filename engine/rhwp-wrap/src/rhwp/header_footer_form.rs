@@ -10,11 +10,28 @@ use super::{
 };
 use crate::rhwp::header_footer_view::plain_style;
 use crate::rhwp::paragraph_alignment::raw_shape_can_rebuild;
+use crate::HeaderFooterForm;
 
 const UNSUPPORTED: HeaderFooterError = HeaderFooterError::UnsupportedContent;
+const FORM_PARAGRAPH_COUNT: std::ops::RangeInclusive<usize> = 2..=4;
 
 impl EngineDocument {
-    pub(crate) fn replace_two_paragraph_header_footer_text(
+    pub(crate) fn header_footer_form(&self, page: u32, address: HeaderFooterAddress) -> Option<HeaderFooterForm> {
+        if self.page_header_footer(page, address.kind, true).ok().flatten()? != address {
+            return None;
+        }
+        let document = self.core.document();
+        let section = document.sections.get(address.anchor.section)?;
+        if !supports_form_section(document, section) { return None; }
+        let paragraphs = story_paragraphs(section, address)?;
+        let rows: Vec<_> = paragraphs.iter().map(|paragraph| paragraph.text.as_str()).collect();
+        let style_fingerprints = paragraphs.iter().map(|paragraph| form_style(paragraph, &document.doc_info))
+            .collect::<Option<Vec<_>>>()?;
+        if !covered_pages(&self.core, address, &rows)?.contains(&page) { return None; }
+        Some(HeaderFooterForm { text: rows.join("\r\n"), style_fingerprints })
+    }
+
+    pub(crate) fn replace_header_footer_form_text(
         &mut self, page: u32, address: HeaderFooterAddress, target: usize, bytes: Range<usize>, replacement: &str,
     ) -> Result<AppliedHeaderFooterEdit, HeaderFooterError> {
         if self.page_header_footer(page, address.kind, true)? != Some(address) {
@@ -23,14 +40,12 @@ impl EngineDocument {
         let document = self.core.document();
         let section_index = address.anchor.section;
         let section = document.sections.get(section_index).ok_or(UNSUPPORTED)?;
-        if document.header.encrypted || document.header.distribution || document.provenance.hwp3_lineage
-            || section.section_def.text_direction != 0
-        {
+        if !supports_form_section(document, section) {
             return Err(UNSUPPORTED);
         }
         let original = story_paragraphs(section, address).ok_or(UNSUPPORTED)?;
         for paragraph in original {
-            if !supported_paragraph(paragraph, &document.doc_info) { return Err(UNSUPPORTED); }
+            if form_style(paragraph, &document.doc_info).is_none() { return Err(UNSUPPORTED); }
         }
         let paragraph = original.get(target).ok_or(HeaderFooterError::InvalidRange)?;
         let (prefix, selected) = replacement_source(&paragraph.text, &bytes, replacement)
@@ -38,9 +53,10 @@ impl EngineDocument {
                 EditDocumentError::InvalidRange => HeaderFooterError::InvalidRange,
                 _ => UNSUPPORTED,
             })?;
-        let old_text = original.each_ref().map(|p| p.text.as_str());
-        let pages = covered_pages(&self.core, address, old_text).ok_or(UNSUPPORTED)?;
+        let mut rows: Vec<_> = original.iter().map(|paragraph| paragraph.text.as_str()).collect();
+        let pages = covered_pages(&self.core, address, &rows).ok_or(UNSUPPORTED)?;
         if !pages.contains(&page) { return Err(UNSUPPORTED); }
+        let row_count = rows.len();
 
         let start = prefix.chars().count();
         let end = start + selected.chars().count();
@@ -55,9 +71,8 @@ impl EngineDocument {
         let mut expected_text = paragraph.text.clone();
         expected_text.replace_range(bytes, replacement);
         if !valid_plain_text(&expected_text) { return Err(UNSUPPORTED); }
-        let mut expected_rows = old_text;
-        expected_rows[target] = &expected_text;
-        if !fits_text_budget(expected_rows) { return Err(UNSUPPORTED); }
+        rows[target] = &expected_text;
+        if !fits_text_budget(&rows) { return Err(UNSUPPORTED); }
         let new_end = start + replacement.chars().count();
 
         let mut expected = copy_section_model(section);
@@ -81,15 +96,17 @@ impl EngineDocument {
             let document = core.document();
             let section = document.sections.get(section_index).ok_or(edit_failed)?;
             let updated_story = story_paragraphs(section, address).ok_or(edit_failed)?;
-            let updated = &updated_story[target];
+            if updated_story.len() != row_count { return Err(edit_failed); }
+            let updated = updated_story.get(target).ok_or(edit_failed)?;
             let updated_styles = character_shapes(updated).ok_or(edit_failed)?;
+            let updated_rows: Vec<_> = updated_story.iter().map(|paragraph| paragraph.text.as_str()).collect();
             if updated.text != expected_text
                 || updated_styles.get(..start) != styles.get(..start)
                 || updated_styles.get(new_end..) != styles.get(end..)
                 || !updated_styles.get(start..new_end).is_some_and(|runs| runs.iter().all(|style| *style == selected_style))
                 || !paragraph_properties_preserved(before, updated)
                 || core.page_count() != page_count
-                || covered_pages(core, address, updated_story.each_ref().map(|p| p.text.as_str())).as_ref() != Some(&pages)
+                || covered_pages(core, address, &updated_rows).as_ref() != Some(&pages)
             {
                 return Err(edit_failed);
             }
@@ -114,11 +131,12 @@ fn valid_plain_text(text: &str) -> bool {
     !text.trim().is_empty() && !text.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}' | '\u{fffc}'))
 }
 
-fn fits_text_budget(rows: [&str; 2]) -> bool {
-    rows.iter().map(|text| text.encode_utf16().count()).sum::<usize>() <= 4094
+fn fits_text_budget(rows: &[&str]) -> bool {
+    let separators = 2 * rows.len().saturating_sub(1);
+    rows.iter().map(|text| text.encode_utf16().count()).sum::<usize>() + separators <= 4096
 }
 
-fn story_paragraphs(section: &Section, address: HeaderFooterAddress) -> Option<&[Paragraph; 2]> {
+fn story_paragraphs(section: &Section, address: HeaderFooterAddress) -> Option<&[Paragraph]> {
     let host = section.paragraphs.get(address.anchor.paragraph)?;
     if host.ctrl_data_records.get(address.control).is_some_and(Option::is_some) { return None; }
     let marker = page_marker(address.pages);
@@ -132,26 +150,32 @@ fn story_paragraphs(section: &Section, address: HeaderFooterAddress) -> Option<&
             && footer.list_attr == 0 && footer.text_ref == 0 && footer.num_ref == 0 => &footer.paragraphs,
         _ => return None,
     };
-    let paragraphs: &[Paragraph; 2] = paragraphs.as_slice().try_into().ok()?;
-    fits_text_budget(paragraphs.each_ref().map(|p| p.text.as_str())).then_some(paragraphs)
+    if !FORM_PARAGRAPH_COUNT.contains(&paragraphs.len()) { return None; }
+    let rows: Vec<_> = paragraphs.iter().map(|paragraph| paragraph.text.as_str()).collect();
+    fits_text_budget(&rows).then_some(paragraphs.as_slice())
 }
 
-fn supported_paragraph(paragraph: &Paragraph, info: &::rhwp::model::document::DocInfo) -> bool {
-    if !paragraph.controls.is_empty() || !valid_plain_text(&paragraph.text) || paragraph.line_segs.len() > 1
-        || plain_style(paragraph, info).is_none() || paragraph.char_shapes[0].start_pos != 0
-    {
-        return false;
+fn supports_form_section(document: &super::EngineModel, section: &Section) -> bool {
+    !document.header.encrypted && !document.header.distribution && !document.provenance.hwp3_lineage
+        && section.section_def.text_direction == 0
+}
+
+fn form_style(paragraph: &Paragraph, info: &::rhwp::model::document::DocInfo) -> Option<[u8; 32]> {
+    if !paragraph.controls.is_empty() || !valid_plain_text(&paragraph.text) || paragraph.line_segs.len() > 1 {
+        return None;
     }
+    let fingerprint = plain_style(paragraph, info)?;
     let shape = &info.para_shapes[usize::from(paragraph.para_shape_id)];
-    if matches!(shape.hwpx_text_direction, Some(ParagraphTextDirection::Rtl | ParagraphTextDirection::Unknown(_)))
+    if paragraph.char_shapes[0].start_pos != 0
+        || matches!(shape.hwpx_text_direction, Some(ParagraphTextDirection::Rtl | ParagraphTextDirection::Unknown(_)))
         || !raw_shape_can_rebuild(shape)
     {
-        return false;
+        return None;
     }
     paragraph.char_shapes.iter().all(|run| {
         let shape = &info.char_shapes[run.char_shape_id as usize];
         shape.raw_data.as_deref().is_none_or(|raw| raw == serialize_char_shape(shape))
-    })
+    }).then_some(fingerprint)
 }
 
 fn remove_target(section: &mut Section, address: HeaderFooterAddress, target: usize) -> Option<Paragraph> {
@@ -161,10 +185,10 @@ fn remove_target(section: &mut Section, address: HeaderFooterAddress, target: us
         Control::Footer(footer) if address.kind == HeaderFooterKind::Footer => &mut footer.paragraphs,
         _ => return None,
     };
-    (paragraphs.len() == 2 && target < 2).then(|| paragraphs.remove(target))
+    (FORM_PARAGRAPH_COUNT.contains(&paragraphs.len()) && target < paragraphs.len()).then(|| paragraphs.remove(target))
 }
 
-fn covered_pages(core: &DocumentCore, address: HeaderFooterAddress, rows: [&str; 2]) -> Option<Vec<u32>> {
+fn covered_pages(core: &DocumentCore, address: HeaderFooterAddress, rows: &[&str]) -> Option<Vec<u32>> {
     let mut pages = Vec::new();
     let kind = match address.kind {
         HeaderFooterKind::Header => super::RenderedStoryKind::Header,
@@ -182,7 +206,7 @@ fn covered_pages(core: &DocumentCore, address: HeaderFooterAddress, rows: [&str;
         if stories.next().is_some() { return None; }
         let (area, paper) = page_bounds(core, page, address.kind)?;
         let mut lines = story.children.iter().filter(|node| matches!(node.node_type, RenderNodeType::TextLine(_)));
-        for (index, text) in rows.into_iter().enumerate() {
+        for (index, &text) in rows.iter().enumerate() {
             let line = lines.next()?;
             let mut rendered = String::new();
             if !collect_line_text(line, index, &area, &paper, &mut rendered) || rendered != text {

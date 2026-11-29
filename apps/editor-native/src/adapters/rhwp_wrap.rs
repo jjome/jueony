@@ -2646,11 +2646,11 @@ impl DocumentEngine for RhwpWrap {
             .map_err(footer_error).map(|edit| edit.changed)
     }
 
-    fn replace_two_paragraph_header_footer_text(
+    fn replace_header_footer_form_text(
         &self, document: &mut Document, page: u32, address: HeaderFooterAddress,
         paragraph: usize, bytes: Range<usize>, replacement: &str,
     ) -> Result<bool, DocumentError> {
-        document.replace_two_paragraph_header_footer_text(page, engine_footer(address), paragraph, bytes, replacement)
+        document.replace_header_footer_form_text(page, engine_footer(address), paragraph, bytes, replacement)
             .map_err(footer_error).map(|edit| edit.changed)
     }
 
@@ -3048,6 +3048,13 @@ impl RhwpWrap {
     ) -> Option<(String, [[u8; 32]; 2])> {
         let view = document.two_paragraph_header_footer(page, engine_footer(address))?;
         Some((view.text, view.style_fingerprint))
+    }
+
+    pub(crate) fn header_footer_form(
+        document: &Document, page: u32, address: HeaderFooterAddress,
+    ) -> Option<(String, Vec<[u8; 32]>)> {
+        let form = document.header_footer_form(page, engine_footer(address))?;
+        Some((form.text, form.style_fingerprints))
     }
 
     pub(crate) fn page_after_caret(

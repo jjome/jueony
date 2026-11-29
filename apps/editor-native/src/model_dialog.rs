@@ -434,6 +434,15 @@ pub(crate) fn confirm_template_copy(
     confirm_text_change(owner, "업무 양식 사본 확인", &before, after, &controls)
 }
 
+pub(crate) fn confirm_body_form_copy(
+    owner: HWND, source: &std::path::Path, before: &str, after: &str,
+) -> Result<bool, ModelDialogError> {
+    let mut controls = MACRO_EDIT_CONTROLS;
+    controls[1].text = "양식 파일 및 입력 전 본문";
+    let before = format!("원본 파일: {}\r\n\r\n{before}", display_single_line(&source.to_string_lossy()));
+    confirm_text_change(owner, "기관 양식 항목 확인", &before, after, &controls)
+}
+
 fn template_copy_heading(definition: &str, source: &str, before: &str) -> String {
     let definition = display_single_line(definition);
     let source = display_single_line(source);

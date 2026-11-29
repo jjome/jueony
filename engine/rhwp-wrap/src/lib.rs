@@ -382,6 +382,13 @@ pub struct HeaderFooterAddress {
     pub pages: HeaderFooterPages,
 }
 
+/// Plain text and stored style identities for a fully rendered authored form story.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeaderFooterForm {
+    pub text: String,
+    pub style_fingerprints: Vec<[u8; 32]>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AppliedHeaderFooterEdit {
     pub changed: bool,
@@ -1647,6 +1654,11 @@ impl Document {
         self.inner.header_footer_text(address)
     }
 
+    /// Read two to four fully rendered paragraphs of a direct form story.
+    pub fn header_footer_form(&self, page: u32, address: HeaderFooterAddress) -> Option<HeaderFooterForm> {
+        self.inner.header_footer_form(page, address)
+    }
+
     pub fn body_notes(&self, anchor: BodyParagraph) -> Result<Vec<BodyNoteAddress>, BodyNoteError> {
         self.inner.body_notes(anchor)
     }
@@ -1846,7 +1858,20 @@ impl Document {
     pub fn replace_two_paragraph_header_footer_text(
         &mut self, page: u32, address: HeaderFooterAddress, paragraph: usize, bytes: Range<usize>, replacement: &str,
     ) -> Result<AppliedHeaderFooterEdit, HeaderFooterError> {
-        self.inner.replace_two_paragraph_header_footer_text(page, address, paragraph, bytes, replacement)
+        if self.direct_page_header_footer(page, address.kind)? != Some(address) {
+            return Err(HeaderFooterError::StoryNotFound);
+        }
+        if self.two_paragraph_header_footer(page, address).is_none() {
+            return Err(HeaderFooterError::UnsupportedContent);
+        }
+        self.replace_header_footer_form_text(page, address, paragraph, bytes, replacement)
+    }
+
+    /// Replaces a range in one of two to four fully rendered direct story paragraphs.
+    pub fn replace_header_footer_form_text(
+        &mut self, page: u32, address: HeaderFooterAddress, paragraph: usize, bytes: Range<usize>, replacement: &str,
+    ) -> Result<AppliedHeaderFooterEdit, HeaderFooterError> {
+        self.inner.replace_header_footer_form_text(page, address, paragraph, bytes, replacement)
     }
 
     pub fn read_text(&self, range: TextRange) -> Result<String, ReadDocumentError> {

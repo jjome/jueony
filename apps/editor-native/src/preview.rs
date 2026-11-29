@@ -2152,9 +2152,10 @@ impl Preview {
     pub(crate) fn restore_input_field_view(
         &self, stored: jueony_editor_native::view_preferences::input_field_view::InputFieldView,
         fingerprint: jueony_editor_native::view_preferences::CellDocumentFingerprint,
+        generation: jueony_editor_native::view_preferences::ViewSourceGeneration,
         version: DocumentVersion, field: &jueony_editor_native::field_editing::BodyField,
     ) -> Option<(usize, usize)> {
-        stored.restore(fingerprint, &self.editor, version, field)
+        stored.restore_bound(fingerprint, generation, &self.editor, version, field)
     }
 
     pub(crate) fn replace_input_field_value(

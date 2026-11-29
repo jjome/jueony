@@ -2410,6 +2410,30 @@ mod tests {
                     println!("{ext} bound Save and independent reopen: {phase}");
                 }
 
+                const RENAMED: &str = "가져온 본문 글자 스타일";
+                let before_rename = version();
+                let style_id = state.preview.borrow().stored_character_styles().unwrap().into_iter()
+                    .find(|(_, name)| name == IMPORTED).unwrap().0;
+                drive_style_dialogs(hwnd, MenuCommand::CharacterStyleRename, StyleDialogAnswers {
+                    path: None, name: Some(RENAMED), name_title: "글자 스타일 이름 변경", popup_key: Some(b'2'), step: 1,
+                }, 3);
+                assert_eq!(version().revision, before_rename.revision + 1);
+                assert_eq!(state.preview.borrow().capture_character_style_selection().unwrap().0, reverse);
+                for (command, name) in [(MenuCommand::Undo, IMPORTED), (MenuCommand::Redo, RENAMED)] {
+                    send_command(hwnd, command);
+                    send_command(hwnd, MenuCommand::Save);
+                    let mut readback = jueony_editor_native::open();
+                    let saved = readback.open_file(path.clone()).unwrap();
+                    let styles = readback.character_style_declarations(saved).unwrap();
+                    assert!(styles.iter().any(|(id, stored)| *id == style_id && stored == name));
+                    assert!(!styles.iter().any(|(_, stored)| stored == if name == IMPORTED { RENAMED } else { IMPORTED }));
+                    let (saved_shape, structure, runs) = shape_snapshot(&readback, saved, style_id, name);
+                    assert_eq!(saved_shape, shape);
+                    assert_eq!(runs, styled_runs);
+                    assert_eq!(readback.paragraph_style(saved, body), Ok(paragraph_style));
+                    assert_eq!(&structure[1..], &resources.as_ref().unwrap()[1..]);
+                }
+
                 // A separate tab keeps the deliberately replaced binding away from Save.
                 let stale_path = scratch.path().join(format!("stale.{ext}"));
                 let saved = undone_bytes.unwrap();

@@ -30,6 +30,7 @@ enum Step {
     CurrentResult(&'static str),
     BudgetResult,
     ListNotice(&'static str),
+    ToggleNamed(isize, &'static str),
 }
 
 #[cfg(feature = "model-loopback-tests")]
@@ -500,7 +501,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
                 Step::First(_) => "현재 문서의 버전 이력",
                 Step::Second(..) => "비교 저장본 선택",
                 Step::Result(..) => "두 저장본 비교",
-                Step::Label(..) | Step::LabelFirstSave(..) | Step::Current(_) | Step::BudgetCurrent(..) | Step::ListNotice(_) => "현재 문서의 버전 이력",
+                Step::Label(..) | Step::LabelFirstSave(..) | Step::Current(_) | Step::BudgetCurrent(..) | Step::ListNotice(_) | Step::ToggleNamed(..) => "현재 문서의 버전 이력",
                 Step::Name(..) => "저장 버전에 이름 붙이기",
                 Step::CurrentResult(_) | Step::BudgetResult => "문서 본문·일반 표 비교",
             };
@@ -569,6 +570,10 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
             let saved = text(109);
             (IDCANCEL.0 as usize, current.contains("2행 2열") && current.contains("14,500,000원")
                 && saved.starts_with("결재 제출본") && saved.contains("2행 2열") && saved.contains("12,000,000원"))
+        }
+        Step::ToggleNamed(count, label) => {
+            let actual_count = unsafe { SendDlgItemMessageW(popup, 100, LB_GETCOUNT, WPARAM(0), LPARAM(0)) }.0;
+            (106, actual_count == count && text(106) == label)
         }
         Step::ListNotice(notice) => (IDCANCEL.0 as usize, text(101).contains(notice)),
         Step::Result(before, after) => {
@@ -690,6 +695,8 @@ fn history_pane_compares_two_saved_versions_in_both_formats() {
             let label = "결재 제출본";
             run([Step::Label(before.clone(), None), Step::Name(None, None), Step::First(None)].into());
             assert!(history.labeled_versions(&document, format).unwrap().is_empty());
+            run([Step::ToggleNamed(2, "이름 있는 저장본만"), Step::ToggleNamed(0, "전체 저장본 보기"),
+                Step::First(None)].into());
             run([Step::Label(before.clone(), None),
                 Step::Name(Some(label), Some(Switch::Workspace(workspace_dir.clone(), neighbor)))].into());
             assert!(history.labeled_versions(&document, format).unwrap().is_empty());
@@ -710,6 +717,8 @@ fn history_pane_compares_two_saved_versions_in_both_formats() {
                 Step::First(None)].into());
             assert_eq!(history.labeled_versions(&document, format).unwrap().len(), 1);
             run([Step::Current(label.into()), Step::CurrentResult(label)].into());
+            run([Step::ToggleNamed(2, "이름 있는 저장본만"), Step::BudgetCurrent(label.into(), 1),
+                Step::CurrentResult(label)].into());
             assert_eq!(snapshot(), original);
             run([Step::First(Some(label.into())), Step::Second(Some(after.clone()),
                 Some(Switch::Workspace(workspace_dir.clone(), neighbor)))].into());

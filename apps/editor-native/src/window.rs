@@ -1330,6 +1330,7 @@ impl WindowState {
             MenuCommand::FillTableIntegers => self.run_table_fill(hwnd, TableFillKind::Integers),
             MenuCommand::FillTableDatesDaily => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Days(1))),
             MenuCommand::FillTableDatesWeekly => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Days(7))),
+            MenuCommand::FillTableDatesDayInterval => self.run_table_fill_with_day_interval(hwnd, None),
             MenuCommand::FillTableDatesMonthly => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Months(1))),
             MenuCommand::FillTableDatesYearly => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Years(1))),
             MenuCommand::SplitTableCell => self.run_table_span_command(hwnd, |preview| preview.edit_table_span(true)),
@@ -6284,6 +6285,12 @@ impl WindowState {
     }
 
     fn run_table_fill(&self, hwnd: HWND, kind: TableFillKind) {
+        self.run_table_fill_with_day_interval(hwnd, Some(kind));
+    }
+
+    fn run_table_fill_with_day_interval(&self, hwnd: HWND, fixed_kind: Option<TableFillKind>) {
+        let date_kind = TableFillKind::Dates(TableDateStep::Days(1));
+        let kind = fixed_kind.unwrap_or(date_kind);
         let (title, selection_help) = match kind {
             TableFillKind::Integers => (w!("정수 채우기"), "정수 두 개로 시작하는 셀 범위를 선택하세요. 직사각형에서는 각 행의 왼쪽 두 셀을 사용합니다."),
             TableFillKind::Dates(_) => (w!("날짜 채우기"), "날짜 형식은 YYYY-MM-DD, YYYY.MM.DD, YYYY년 MM월 DD일 또는 2024년 02월 29일 (목)입니다. 2×2 범위에서는 왼쪽 두 셀의 날짜로 각 행의 오른쪽을 채웁니다."),
@@ -6305,6 +6312,40 @@ impl WindowState {
         };
         let Ok(source) = writable_source(&self.preview.borrow()) else {
             return self.set_notice(hwnd, "원본 파일을 확인하거나 수정할 수 없습니다.");
+        };
+        let kind = if let Some(kind) = fixed_kind {
+            kind
+        } else {
+            let capture = |preview: &Preview| {
+                preview.manual_fill_grid_selection(date_kind).or_else(|| preview.table_fill_selection(1))
+                    .map(|selection| (preview.read_paragraph_editor_identity(), selection))
+            };
+            let Some((owner, selection)) = capture(&self.preview.borrow()) else {
+                return self.set_notice(hwnd, selection_help);
+            };
+            self.file_prompt.set(true);
+            let input = crate::story_dialog::edit_single_line(
+                hwnd, "날짜 채우기 일 간격", "일 간격을 정수로 입력하세요. 예: 14 또는 -14", "1",
+            );
+            self.file_prompt.set(false);
+            let text = match input {
+                Ok(Some(text)) => text,
+                Ok(None) => return self.set_notice(hwnd, "셀 채우기를 취소했습니다."),
+                Err(_) => return self.set_notice(hwnd, "일 간격 입력 창을 열 수 없습니다."),
+            };
+            let Some(days) = text.trim().parse::<i32>().ok().filter(|days| *days != 0) else {
+                return self.set_notice(hwnd, "일 간격은 0이 아닌 정수여야 합니다.");
+            };
+            if self.tsf_is_composing() || self.active_document_tab() != tab
+                || !self.active_document_allows_cell_edit()
+                || writable_source(&self.preview.borrow()).as_ref() != Ok(&source)
+                || !capture(&self.preview.borrow()).is_some_and(|(current_owner, current_selection)| {
+                    std::sync::Arc::ptr_eq(&owner, &current_owner) && current_selection == selection
+                })
+            {
+                return self.set_notice(hwnd, "현재 표나 원본 보호 상태가 바뀌었습니다.");
+            }
+            TableFillKind::Dates(TableDateStep::Days(days))
         };
         let proposal = self.preview.borrow().preview_manual_table_fill(kind);
         let proposal = match proposal {

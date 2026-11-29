@@ -4056,7 +4056,7 @@ impl Preview {
             || self.manual_fill_grid_selection(kind).is_some()
     }
 
-    fn manual_fill_grid_selection(&self, kind: TableFillKind) -> Option<TableFillSelection> {
+    pub(crate) fn manual_fill_grid_selection(&self, kind: TableFillKind) -> Option<TableFillSelection> {
         self.table_fill_grid_selection().filter(|selection| {
             selection.first.column.abs_diff(selection.through.1) >= kind.minimum_distance()
         })

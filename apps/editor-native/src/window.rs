@@ -214,7 +214,7 @@ use crate::{
     print_dialog::{select_printer, select_printer_with_order},
     print_preview::show_print_preview,
     print_sink::{PrintScale, QueuedPrintJob},
-    print_workflow::{PageOrder, PrintWorkflowError, start_print_with_options},
+    print_workflow::{PageOrder, PrintWorkflowError, start_print_preview, start_print_with_options},
     profile_directory::{ProfileArea, ProfileDirectory, ProfileError},
     recent_documents::RecentDocuments,
     recovery_manager::{RecoverySelection, show_recovery_manager},
@@ -10856,15 +10856,21 @@ impl WindowState {
             Ok(bytes) => bytes,
             Err(error) => return show_file_error(hwnd, &format!("인쇄할 쪽을 만들 수 없습니다. {error:?}")),
         };
-        if unsafe { SetTimer(Some(hwnd), PRINT_POLL_TIMER, 100, None) } == 0 {
-            return show_file_error(hwnd, "인쇄 작업 상태 확인을 시작할 수 없습니다.");
-        }
         let title = match mode {
             NUpMode::One => "Jueony 문서".into(),
             NUpMode::Two | NUpMode::Four => format!("Jueony 문서 ({}쪽씩)", mode.pages_per_sheet()),
         };
-        let job = start_print_with_options(pdf, settings, title, mode, order, scale);
-        match job {
+        self.queue_print(hwnd, || start_print_with_options(pdf, settings, title, mode, order, scale));
+    }
+
+    fn queue_print(
+        &self, hwnd: HWND,
+        start: impl FnOnce() -> std::io::Result<JoinHandle<std::result::Result<QueuedPrintJob, PrintWorkflowError>>>,
+    ) {
+        if unsafe { SetTimer(Some(hwnd), PRINT_POLL_TIMER, 100, None) } == 0 {
+            return show_file_error(hwnd, "인쇄 작업 상태 확인을 시작할 수 없습니다.");
+        }
+        match start() {
             Ok(job) => {
                 self.print_job.replace(Some(job));
                 self.preview.borrow_mut().show_notice("인쇄 큐로 문서를 전송 중입니다.");
@@ -10917,8 +10923,20 @@ impl WindowState {
         let Ok(pdf) = pdf else {
             return self.set_notice(hwnd, "인쇄 미리보기를 위한 문서 쪽을 만들 수 없습니다.");
         };
-        if let Err(error) = show_print_preview(hwnd, pdf, pages) {
-            self.set_notice(hwnd, error.to_string());
+        match show_print_preview(hwnd, pdf, pages) {
+            Ok(Some((pdf, settings))) => {
+                if self.pdf_output_scope() != scope || self.print_job.borrow().is_some() {
+                    return self.set_notice(hwnd, "인쇄 미리보기 중 문서 또는 인쇄 작업이 바뀌었습니다.");
+                }
+                let source = match self.preview.borrow().hold_pdf_output_source() {
+                    Ok(source) => source,
+                    Err(error) => return show_file_error(hwnd, file_error_message(error)),
+                };
+                self.queue_print(hwnd, || start_print_preview(pdf, settings, "Jueony 인쇄 미리보기".into()));
+                drop(source);
+            }
+            Ok(None) => {}
+            Err(error) => self.set_notice(hwnd, error.to_string()),
         }
     }
 

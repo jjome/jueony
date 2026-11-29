@@ -27,6 +27,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{Error, PCWSTR, Result as WinResult, w};
 
 use crate::{
+    print_dialog::PrintSettings,
     n_up::{NUpLayout, NUpMode, NUpPage, NUpSize},
     page::Sheet,
     print_raster::{PrintRasterError, PrintRasterPage, render_page_sequence},
@@ -46,6 +47,7 @@ const SAVE_COPY: u16 = 587;
 const STOCK_FIRST: u16 = 588;
 const MARGIN_FIRST: u16 = 592;
 const SAVED_COPY: u16 = 595;
+const PRINT_PREVIEW: u16 = 596;
 const STOCKS: [(u16, OutputSheet); 4] = [
     (STOCK_FIRST, OutputSheet::A4Portrait), (STOCK_FIRST + 1, OutputSheet::A4Landscape),
     (STOCK_FIRST + 2, OutputSheet::LetterPortrait), (STOCK_FIRST + 3, OutputSheet::LetterLandscape),
@@ -164,7 +166,7 @@ impl std::error::Error for PrintPreviewError {
 /// PDF pages are stored in the same order as the zero-based original document indices.
 pub(crate) fn show_print_preview(
     owner: HWND, pdf: Vec<u8>, document_pages: Vec<u32>,
-) -> Result<(), PrintPreviewError> {
+) -> Result<Option<(Arc<Vec<u8>>, PrintSettings)>, PrintPreviewError> {
     windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
     let mut process = 0;
     let thread = unsafe { GetWindowThreadProcessId(owner, Some(&mut process)) };
@@ -187,6 +189,7 @@ pub(crate) fn show_print_preview(
         export: RefCell::new(None),
         export_notice: RefCell::new(None),
         saved_copy: RefCell::new(None),
+        approved_print: RefCell::new(None),
         #[cfg(test)]
         painted: Cell::new(None),
     };
@@ -202,10 +205,11 @@ pub(crate) fn show_print_preview(
     if let Some(error) = state.failure.into_inner() {
         return Err(error);
     }
-    if result != CLOSE as isize {
-        return Err(PrintPreviewError::Windows(Error::from_thread()));
+    match result {
+        result if result == CLOSE as isize => Ok(None),
+        result if result == PRINT_PREVIEW as isize => Ok(state.approved_print.into_inner().map(|settings| (state.pdf, settings))),
+        _ => Err(PrintPreviewError::Windows(Error::from_thread())),
     }
-    Ok(())
 }
 
 struct PageJob {
@@ -231,6 +235,7 @@ struct PreviewState {
     export: RefCell<Option<JoinHandle<Result<PathBuf, String>>>>,
     export_notice: RefCell<Option<String>>,
     saved_copy: RefCell<Option<PathBuf>>,
+    approved_print: RefCell<Option<PrintSettings>>,
     #[cfg(test)]
     painted: Cell<Option<u32>>,
 }
@@ -297,6 +302,22 @@ impl PreviewState {
             self.request(window, self.offset.get(), desired_dpi)?;
         }
         Ok(())
+    }
+
+    fn print_document_pages(&self, window: HWND) -> Result<(), PrintPreviewError> {
+        if self.mode.get() != NUpMode::One || self.job.borrow().is_some() || self.export.borrow().is_some() {
+            return Ok(());
+        }
+        let settings = match crate::print_dialog::select_printer(window, self.count()) {
+            Ok(Some(settings)) => settings,
+            Ok(None) => return Ok(()),
+            Err(error) => {
+                self.export_notice.replace(Some(format!("인쇄 설정을 열 수 없습니다. {error:?}")));
+                return self.refresh(window).map_err(Into::into);
+            }
+        };
+        self.approved_print.replace(Some(settings));
+        close_dialog(window, PRINT_PREVIEW as isize).map_err(Into::into)
     }
 
     fn save_pdf_copy(&self, window: HWND) -> Result<(), PrintPreviewError> {
@@ -406,6 +427,7 @@ impl PreviewState {
                 let _ = EnableWindow(control(window, id)?, selectable);
             }
             let _ = EnableWindow(control(window, SAVE_COPY)?, !loading && !exporting);
+            let _ = EnableWindow(control(window, PRINT_PREVIEW)?, !loading && !exporting && self.mode.get() == NUpMode::One);
             let _ = EnableWindow(control(window, SAVED_COPY)?, !exporting && self.saved_copy.borrow().is_some());
             let _ = EnableWindow(control(window, CLOSE)?, !exporting);
             let _ = InvalidateRect(Some(control(window, VIEWPORT)?), None, false);
@@ -581,6 +603,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             let mode = match command { ONE_UP => NUpMode::One, TWO_UP => NUpMode::Two, _ => NUpMode::Four };
             state.change_layout(window, mode)
         }
+        WM_COMMAND if word.0 >> 16 == 0 && command == PRINT_PREVIEW => state.print_document_pages(window),
         WM_COMMAND if word.0 >> 16 == 0 && command == SAVE_COPY => state.save_pdf_copy(window),
         WM_COMMAND if word.0 >> 16 == 0 && command == SAVED_COPY => state.show_saved_copy(window),
         WM_COMMAND if word.0 >> 16 == 0 && (STOCK_FIRST..STOCK_FIRST + STOCKS.len() as u16).contains(&command) => {
@@ -615,6 +638,7 @@ fn native_template() -> Vec<u32> {
         (PAGE_LABEL, STATIC, [10, 10, 251, 14], 0, ""),
         (SAVED_COPY, BUTTON, [264, 7, 78, 17], WS_TABSTOP.0, "저장 위치 확인"),
         (VIEWPORT, STATIC, [10, 29, 332, 213], SS_OWNERDRAW, ""),
+        (PRINT_PREVIEW, BUTTON, [10, 318, 106, 17], WS_TABSTOP.0, "이 미리보기 인쇄 (1쪽)"),
         (PREVIOUS, BUTTON, [10, 250, 48, 17], WS_TABSTOP.0, "이전"),
         (NEXT, BUTTON, [62, 250, 48, 17], WS_TABSTOP.0, "다음"),
         (ONE_UP, BUTTON, [122, 250, 36, 17], WS_TABSTOP.0, "1쪽"),
@@ -625,7 +649,7 @@ fn native_template() -> Vec<u32> {
     ];
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
     let count = (controls.len() + STOCKS.len() + MARGINS.len()) as u16;
-    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, count, 0, 0, 352, 323, 0, 0];
+    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, count, 0, 0, 352, 345, 0, 0];
     units.extend("인쇄 미리보기".encode_utf16().chain([0, 9]));
     units.extend("Segoe UI".encode_utf16().chain([0]));
     let stock_controls = STOCKS.into_iter().enumerate().map(|(index, (id, stock))| {

@@ -96,10 +96,10 @@ diff --git a/src/document_core/commands/table_ops/nested_caption_attach/removal.
 new file mode 100644
 --- /dev/null
 +++ b/src/document_core/commands/table_ops/nested_caption_attach/removal.rs
-@@ -0,0 +1,129 @@
+@@ -0,0 +1,166 @@
 +//! Remove exactly one verified plain Top caption from its owned nested table.
 +use super::{box_size, inside, overlaps, parse_json, path_value, reads_target_cell, same_cells,
-+    verify_top_placement, CaptionDirection, DocumentCore, HwpError, Path, Placement, Value,
++    hwpunit_to_px, translated, translated_rows, CaptionDirection, DocumentCore, HwpError, Path, Placement, Value,
 +    TABLE_CAPTION_CELL_SENTINEL};
 +use serde_json::json;
 +
@@ -134,6 +134,46 @@ new file mode 100644
 +        if overlaps(table, box_size(obstacle)?) { return None; }
 +    }
 +    Some(())
++}
++
++fn verify_removed_top_placement(
++    before: &Placement, after: &Placement, section: usize, parent: usize, path: &Path,
++    evidence: &Value, dpi: f64,
++) -> Option<()> {
++    let [line] = evidence["lines"].as_array()?.as_slice() else { return None; };
++    // The stored line box determines displacement independently of the glyph run.
++    let height = i32::try_from(line["line_height"].as_i64()?).ok().filter(|height| *height > 0)?;
++    let spacing = i32::try_from(evidence["spacing"].as_i64()?).ok().filter(|gap| *gap == 283)?;
++    let dy = -hwpunit_to_px(height.checked_add(spacing)?, dpi);
++    if !dy.is_finite() || dy >= 0.0 || before.fixed[0] != after.fixed[0]
++        || before.owner_box != after.owner_box || before.paper != after.paper
++    {
++        return None;
++    }
++    let old_boxes = before.fixed[1].as_array()?;
++    let new_boxes = after.fixed[1].as_array()?;
++    let old_controls = before.fixed[2]["controls"].as_array()?;
++    let new_controls = after.fixed[2]["controls"].as_array()?;
++    let ancestor = json!([section, parent, path[0].0]);
++    let [old_table] = old_controls.iter().filter(|row| row["type"] == "table"
++        && row["stableIndex"] != ancestor && same_cells(old_boxes, row)).collect::<Vec<_>>()[..]
++        else { return None; };
++    let [new_table] = new_controls.iter().filter(|row| row["type"] == "table"
++        && row["stableIndex"] == old_table["stableIndex"] && same_cells(new_boxes, row)).collect::<Vec<_>>()[..]
++        else { return None; };
++    if !translated(old_table, new_table, dy, &["y", "cells"])
++        || !translated_rows(&old_boxes.iter().collect::<Vec<_>>(), &new_boxes.iter().collect::<Vec<_>>(), dy)
++        || !old_controls.iter().filter(|row| !std::ptr::eq(*row, old_table))
++            .eq(new_controls.iter().filter(|row| !std::ptr::eq(*row, new_table)))
++    {
++        return None;
++    }
++    let owner = &path_value(&path[..1])[0];
++    let own = |row: &&Value| reads_target_cell(row, section, parent, path, owner);
++    let (old_text, old_other): (Vec<_>, Vec<_>) = before.fixed[3].as_array()?.iter().partition(own);
++    let (new_text, new_other): (Vec<_>, Vec<_>) = after.fixed[3].as_array()?.iter().partition(own);
++    if old_other != new_other || !translated_rows(&old_text, &new_text, dy) { return None; }
++    clear_raised_table(after, section, parent, path)
 +}
 +
 +impl DocumentCore {
@@ -198,11 +238,8 @@ new file mode 100644
 +            if !after.runs.is_empty() || self.table_axis_caption_evidence(section, parent, path)? != "null" {
 +                return Err(unavailable());
 +            }
-+            // The existing attach proof establishes the inverse of the only allowed movement.
-+            // Deletion also has to check the area occupied by the raised table.
-+            verify_top_placement(&after, &plan.layout, section, parent, path, &plan.layout.runs[0], &plan.caption, self.dpi)
++            verify_removed_top_placement(&plan.layout, &after, section, parent, path, &plan.caption, self.dpi)
 +                .ok_or_else(unavailable)?;
-+            clear_raised_table(&after, section, parent, path).ok_or_else(unavailable)?;
 +            let after_stories = parse_json(self.get_document_story_information_native()?)?;
 +            let caption_story = format!("section/{section}/body/p/{parent}/control/{}/cell/{}/p/{}/control/{}/caption/p/0",
 +                path[0].0, path[0].1, path[0].2, path[1].0);

@@ -20,6 +20,96 @@ thread_local! {
 }
 
 impl EngineDocument {
+    pub(crate) fn insert_clipboard_equation(
+        &mut self, at: crate::TextPosition, format: crate::DocumentFormat, script: &str,
+    ) -> Result<(), EditDocumentError> {
+        let unsupported = EditDocumentError::UnsupportedContent;
+        let failed = EditDocumentError::EditFailed;
+        if script.trim().is_empty() || script.len() > 4096 || script.chars().any(char::is_control) {
+            return Err(unsupported);
+        }
+        let parent = super::structurally_editable_paragraph(&self.core, at.paragraph)?;
+        // Append at the body paragraph's text end, after existing section controls.
+        if at.byte != parent.text.len() { return Err(unsupported); }
+        let offset = parent.text.chars().count();
+        let control = parent.controls.len();
+        let char_count = parent.char_count.checked_add(8).ok_or(unsupported.clone())?;
+        let styles = character_shapes(parent).ok_or(unsupported.clone())?;
+        let BodyParagraph { section, paragraph } = at.paragraph;
+        let document = self.core.document();
+        if document.header.encrypted || document.header.distribution || document.provenance.hwp3_lineage {
+            return Err(unsupported);
+        }
+        let original = &document.sections[section];
+        let mut expected = copy_section_model(original);
+        if !raw_section_can_rebuild(original, &expected) { return Err(unsupported); }
+        expected.paragraphs[paragraph].align_ctrl_data_records();
+        let resources = document_resource_state(document);
+        let neighbors = other_section_state(document, section);
+        let verify_equation = |parent: &Paragraph| {
+            matches!(parent.controls.get(control), Some(Control::Equation(equation))
+                if equation.script == script && equation.common.treat_as_char
+                    && equation.common.width > 0 && equation.common.height > 0)
+                && parent.control_text_positions().get(control) == Some(&offset)
+                && parent.controls.len() == control + 1
+        };
+        self.atomic_edit(|core| {
+            core.insert_equation_native(section, paragraph, offset, script, 1_000, 0).map_err(|_| failed.clone())?;
+            let document = core.document();
+            let Some(Control::Equation(inserted)) = document.sections[section].paragraphs[paragraph].controls.get(control)
+                else { return Err(failed); };
+            if document.sections.iter().flat_map(|section| &section.paragraphs)
+                .flat_map(|paragraph| &paragraph.controls).filter(|item| {
+                    matches!(item, Control::Equation(equation) if equation.common.instance_id == inserted.common.instance_id)
+                }).count() != 1
+            {
+                return Err(failed);
+            }
+            let mut actual = copy_section_model(&document.sections[section]);
+            let parent = &mut actual.paragraphs[paragraph];
+            if !verify_equation(parent) || parent.char_count != char_count
+                || character_shapes(parent).as_ref() != Some(&styles)
+                || parent.ctrl_data_records.get(control).is_none_or(Option::is_some)
+            {
+                return Err(failed.clone());
+            }
+            parent.controls.remove(control);
+            parent.ctrl_data_records.remove(control);
+            let before = &mut expected.paragraphs[paragraph];
+            if parent.control_mask != (before.control_mask | (1 << 11)) || !parent.has_para_text {
+                return Err(failed.clone());
+            }
+            before.char_count = parent.char_count;
+            before.control_mask = parent.control_mask;
+            before.has_para_text = parent.has_para_text;
+            before.char_offsets.clone_from(&parent.char_offsets);
+            before.char_shapes.clone_from(&parent.char_shapes);
+            for (before, after) in expected.paragraphs.iter_mut().zip(&actual.paragraphs) {
+                before.line_segs.clone_from(&after.line_segs);
+                before.layout_only_fill_lines = after.layout_only_fill_lines;
+                before.hwpx_axis_shift = after.hwpx_axis_shift;
+            }
+            if section_model_digest(&actual) != section_model_digest(&expected)
+                || document_resource_state(document) != resources || other_section_state(document, section) != neighbors
+            {
+                return Err(failed.clone());
+            }
+            let exported = match format {
+                crate::DocumentFormat::Hwp => core.export_hwp_with_adapter_snapshot_with_report(),
+                crate::DocumentFormat::Hwpx => core.export_hwpx_native_with_report(),
+            }.map_err(|_| failed.clone())?;
+            if !exported.content_loss().is_empty() { return Err(failed.clone()); }
+            let reopened = crate::open_document(&exported.into_bytes()).map_err(|_| failed.clone())?;
+            if !body_paragraph(&reopened.inner.core, at.paragraph).is_some_and(|saved| {
+                verify_equation(saved) && saved.text == expected.paragraphs[paragraph].text
+                    && character_shapes(saved).as_ref() == Some(&styles)
+            }) {
+                return Err(failed.clone());
+            }
+            Ok(())
+        })
+    }
+
     pub(crate) fn direct_group_text_hit(
         &self, page: u32, x: f64, y: f64,
     ) -> Option<crate::DirectGroupTextHit> {

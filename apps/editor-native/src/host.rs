@@ -1373,6 +1373,13 @@ impl Host {
         self.editing.resize_inline_png_with_recording(document, version, owner, size, publish)
     }
 
+    pub(crate) fn insert_clipboard_equation(
+        &mut self, version: DocumentVersion, at: TextPosition, format: DocumentFormat, script: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_clipboard_equation(document, version, at, format, script)
+    }
+
     pub(crate) fn insert_inline_png(
         &mut self, version: DocumentVersion, at: TextPosition, width: crate::model::PageLength,
         height: crate::model::PageLength, png: &[u8],

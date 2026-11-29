@@ -1202,6 +1202,15 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(EditReceipt { version, caret })
     }
 
+    pub(crate) fn insert_clipboard_equation(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition,
+        format: crate::DocumentFormat, script: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() { return Err(DocumentError::StaleVersion); }
+        self.record_change(document, |engine, document| engine.insert_clipboard_equation(document, at, format, script))
+            .map(|(version, ())| version)
+    }
+
     pub(crate) fn insert_inline_png(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition,
         width: crate::model::PageLength, height: crate::model::PageLength, png: &[u8],

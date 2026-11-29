@@ -12,6 +12,7 @@ use windows::Win32::{System::Ole::{CF_HDROP, CF_UNICODETEXT}, UI::Shell::HDROP};
 
 const UNICODE_TEXT: u32 = CF_UNICODETEXT.0 as u32;
 const MAX_TEXT_BYTES: usize = 2 * 1024 * 1024;
+const MAX_EQUATION_SCRIPT_BYTES: usize = 4096;
 
 #[path = "clipboard_html.rs"]
 mod html;
@@ -42,6 +43,7 @@ pub(crate) enum PasteFormat {
     Html,
     Table,
     Rectangle,
+    Equation,
     Png,
 }
 
@@ -50,6 +52,7 @@ pub enum PasteInput {
     Html(Vec<(String, bool)>),
     Table(PlainTableFragment),
     Rectangle(PlainRectangleFragment),
+    Equation(String),
     Png(Vec<u8>),
 }
 
@@ -69,6 +72,10 @@ pub trait TextClipboard {
 
     fn write_png(&mut self, _png: &[u8]) -> Result<(), ClipboardError> {
         Err(ClipboardError::UnsupportedFormat)
+    }
+
+    fn write_equation(&mut self, script: &str) -> Result<(), ClipboardError> {
+        self.write(script)
     }
 
     fn write_table_fragment(&mut self, _: &PlainTableFragment) -> Result<(), ClipboardError> {
@@ -119,6 +126,24 @@ impl WindowsClipboard {
 }
 
 impl TextClipboard for WindowsClipboard {
+    fn write_equation(&mut self, script: &str) -> Result<(), ClipboardError> {
+        if !equation_script_is_supported(script) { return self.write(script); }
+        let Ok(format) = equation_clipboard_format() else { return self.write(script); };
+        let text: Vec<_> = encode(script)?.into_iter().flat_map(u16::to_le_bytes).collect();
+        let mut packet = Vec::with_capacity(5 + script.len());
+        packet.extend(((1 + script.len()) as u32).to_le_bytes());
+        packet.push(1);
+        packet.extend(script.as_bytes());
+        let unicode_memory = OwnedMemory::from_bytes(&text)?;
+        let equation_memory = OwnedMemory::from_bytes(&packet)?;
+        let _access = ClipboardAccess::open(self.0)?;
+        unsafe { EmptyClipboard() }.map_err(|_| ClipboardError::TransferFailed)?;
+        publish_open(UNICODE_TEXT, unicode_memory)?;
+        let expected = publish_open(format, equation_memory)?;
+        let actual = unsafe { GetClipboardData(format) }.map_err(|_| ClipboardError::TransferFailed)?;
+        confirm_publication(expected, HGLOBAL(actual.0), &packet)
+    }
+
     fn write_confirmed_text_cut(
         &mut self, text: &str, bold: &[std::ops::Range<usize>],
     ) -> Result<(), ClipboardError> {
@@ -195,6 +220,9 @@ impl TextClipboard for WindowsClipboard {
             Some((PasteFormat::Rectangle, id)) => {
                 return read_structured_packet(id, PlainRectangleFragment::MAX_WIRE_BYTES, decode_rectangle_payload);
             }
+            Some((PasteFormat::Equation, id)) => {
+                return read_structured_packet(id, MAX_EQUATION_SCRIPT_BYTES + 1, decode_equation_payload);
+            }
             Some((PasteFormat::Html, id)) => id,
             Some((PasteFormat::Png, id)) => {
                 let handle = unsafe { GetClipboardData(id) }.map_err(|_| ClipboardError::TransferFailed)?;
@@ -267,10 +295,12 @@ fn paste_formats() -> Result<impl Fn(PasteFormat) -> Option<u32>, ClipboardError
     }
     let table = table_clipboard_format().ok();
     let rectangle = rectangle_clipboard_format().ok();
+    let equation = equation_clipboard_format().ok();
     let png = unsafe { RegisterClipboardFormatW(w!("PNG")) };
     Ok(move |format| match format {
         PasteFormat::Table => table,
         PasteFormat::Rectangle => rectangle,
+        PasteFormat::Equation => equation,
         PasteFormat::Html => Some(html),
         PasteFormat::Unicode => Some(UNICODE_TEXT),
         PasteFormat::Png => (png != 0).then_some(png),
@@ -278,7 +308,7 @@ fn paste_formats() -> Result<impl Fn(PasteFormat) -> Option<u32>, ClipboardError
 }
 
 fn first_paste_format<T>(available: impl Fn(PasteFormat) -> Option<T>) -> Option<(PasteFormat, T)> {
-    [PasteFormat::Table, PasteFormat::Rectangle, PasteFormat::Html, PasteFormat::Unicode, PasteFormat::Png]
+    [PasteFormat::Table, PasteFormat::Rectangle, PasteFormat::Equation, PasteFormat::Html, PasteFormat::Unicode, PasteFormat::Png]
         .into_iter().find_map(|format| available(format).map(|value| (format, value)))
 }
 
@@ -298,6 +328,24 @@ thread_local! {
 fn table_clipboard_format() -> Result<u32, ClipboardError> {
     let format = unsafe { RegisterClipboardFormatW(w!("Jueony.PlainTable.v1")) };
     (format != 0).then_some(format).ok_or(ClipboardError::TransferFailed)
+}
+
+fn equation_clipboard_format() -> Result<u32, ClipboardError> {
+    let format = unsafe { RegisterClipboardFormatW(w!("Jueony.InlineEquation.v1")) };
+    (format != 0).then_some(format).ok_or(ClipboardError::TransferFailed)
+}
+
+fn equation_script_is_supported(script: &str) -> bool {
+    !script.trim().is_empty() && script.len() <= MAX_EQUATION_SCRIPT_BYTES && !script.chars().any(char::is_control)
+}
+
+fn decode_equation_payload(bytes: &[u8]) -> Result<PasteInput, ClipboardError> {
+    let Some((1, script)) = bytes.split_first().map(|(version, script)| (*version, script)) else {
+        return Err(ClipboardError::UnsupportedFormat);
+    };
+    let script = std::str::from_utf8(script).map_err(|_| ClipboardError::InvalidText)?;
+    if !equation_script_is_supported(script) { return Err(ClipboardError::InvalidText); }
+    Ok(PasteInput::Equation(script.to_owned()))
 }
 
 fn rectangle_clipboard_format() -> Result<u32, ClipboardError> {

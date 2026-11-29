@@ -2809,6 +2809,12 @@ impl Document {
 
     /// Insert a bounded static PNG inline at a plain body UTF-8 byte boundary.
     /// Physical width and height are separate from the PNG's pixel dimensions.
+    pub fn insert_clipboard_equation(
+        &mut self, at: TextPosition, format: DocumentFormat, script: &str,
+    ) -> Result<(), EditDocumentError> {
+        self.inner.insert_clipboard_equation(at, format, script)
+    }
+
     pub fn insert_inline_png(
         &mut self,
         at: TextPosition,

@@ -2496,6 +2496,16 @@ impl DocumentEngine for RhwpWrap {
         Ok(TextPosition { paragraph: Paragraph { section: at.paragraph.section, index: at.paragraph.paragraph }, byte: at.byte })
     }
 
+    fn insert_clipboard_equation(
+        &self, document: &mut Document, at: TextPosition, format: DocumentFormat, script: &str,
+    ) -> Result<(), DocumentError> {
+        let format = match format {
+            DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
+            DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
+        };
+        document.insert_clipboard_equation(engine_position(at), format, script).map_err(edit_error)
+    }
+
     fn insert_inline_png(
         &self, document: &mut Document, at: TextPosition, width: PageLength, height: PageLength, png: &[u8],
     ) -> Result<(), DocumentError> {

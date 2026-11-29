@@ -5806,7 +5806,7 @@ impl Preview {
         let _source = self.file.as_ref().map(|_| self.editor.hold_verified_source(self.version))
             .transpose().map_err(|_| unsupported)?;
         if !tab_unchanged() { return Err(unsupported); }
-        clipboard.write(&equation.script)
+        clipboard.write_equation(&equation.script)
     }
 
     fn cut_inline_png(&mut self, clipboard: &mut impl TextClipboard, tab_unchanged: &impl Fn() -> bool)
@@ -6005,6 +6005,7 @@ impl Preview {
                 PasteFormat::Html => self.has_html_paste_target(),
                 PasteFormat::Unicode => true,
                 PasteFormat::Png => self.picture_insertion().is_ok(),
+                PasteFormat::Equation => self.equation_paste_insertion().is_ok(),
             }
     }
 
@@ -6027,11 +6028,32 @@ impl Preview {
         self.body_insertion().map_err(|_| ClipboardError::UnsupportedTarget)
     }
 
+    fn equation_paste_insertion(&self) -> Result<(DocumentVersion, TextPosition), ClipboardError> {
+        let (version, at) = self.body_insertion().map_err(|_| ClipboardError::UnsupportedTarget)?;
+        if self.editor.paragraph(version, at.paragraph).is_ok_and(|text| at.byte == text.len()) {
+            Ok((version, at))
+        } else {
+            Err(ClipboardError::UnsupportedTarget)
+        }
+    }
+
     fn paste(&mut self, clipboard: &mut impl TextClipboard, tab_unchanged: &impl Fn() -> bool) -> Result<(), ClipboardError> {
         if !self.has_paste_target() {
             return Err(ClipboardError::UnsupportedTarget);
         }
         let input = match clipboard.read_paste()? {
+            PasteInput::Equation(script) => {
+                let (version, at) = self.equation_paste_insertion()?;
+                let _source = self.file.as_ref().map(|_| self.editor.hold_verified_source(version))
+                    .transpose().map_err(|_| ClipboardError::UnsupportedTarget)?;
+                if !tab_unchanged() { return Err(ClipboardError::UnsupportedTarget); }
+                let format = self.preferred_format();
+                let version = self.editor.insert_clipboard_equation(version, at, format, &script)
+                    .map_err(|_| ClipboardError::UnsupportedTarget)?;
+                self.cancel_pending_input();
+                self.apply_edit(Ok(EditReceipt { version, caret: at }));
+                return Ok(());
+            }
             PasteInput::Png(png) => {
                 let (version, at, setup) = self.picture_insertion().map_err(|_| ClipboardError::UnsupportedTarget)?;
                 if png.len() as u64 > crate::picture_input::MAX_PNG_BYTES { return Err(ClipboardError::TooLarge); }

@@ -1488,6 +1488,12 @@ impl Jueony {
         self.host.resize_inline_png_with_recording(version, owner, size, publish)
     }
 
+    pub fn insert_clipboard_equation(
+        &mut self, version: DocumentVersion, at: TextPosition, format: DocumentFormat, script: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.insert_clipboard_equation(version, at, format, script)
+    }
+
     pub fn insert_inline_png(
         &mut self, version: DocumentVersion, at: TextPosition, width: PageLength, height: PageLength, png: &[u8],
     ) -> Result<DocumentVersion, DocumentError> {

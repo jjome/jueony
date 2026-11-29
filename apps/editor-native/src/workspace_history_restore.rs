@@ -14,6 +14,7 @@ pub enum RestoreError {
     File(FileError),
     History(HistoryError),
     Policy(io::Error),
+    Checkpoint,
 }
 
 impl fmt::Display for RestoreError {
@@ -26,6 +27,7 @@ impl fmt::Display for RestoreError {
             Self::File(_) => output.write_str("원본 파일을 복원할 수 없습니다."),
             Self::History(error) => fmt::Display::fmt(error, output),
             Self::Policy(_) => output.write_str("업무의 파일 수정 권한을 확인할 수 없습니다."),
+            Self::Checkpoint => output.write_str("복원 전 현재 파일의 이력을 기록하지 못했습니다. 복원을 중단했습니다."),
         }
     }
 }
@@ -130,10 +132,31 @@ impl Jueony {
             .filter(|(owner, _, _)| *owner == target.workspace).ok_or(RestoreError::StaleSelection)?;
         let policy = WorkspaceMutations::for_workspace(root, store.directory(), owner).map_err(RestoreError::Policy)?;
         let prepared = policy.prepare_edit(relative).map_err(RestoreError::Policy)?;
+        let history = WorkspaceHistory::open_existing(store, target.workspace).map_err(RestoreError::History)?
+            .ok_or(RestoreError::StaleSelection)?;
         let (receipt, stamp) = policy.commit_existing(prepared, || {
-            Ok(self.host.restore_bound_history(target.version, store.directory(), &bytes))
-        })
-            .map_err(RestoreError::Policy)?.map_err(RestoreError::File)?;
+            let mut restore = || -> Result<_, RestoreError> {
+                let (original_receipt, original) = self.host.verified_bound_history_bytes(target.version)
+                    .map_err(RestoreError::File)?;
+                if original != bytes {
+                    let latest = history.versions(&target.document, target.format).map_err(RestoreError::History)?
+                        .into_iter().next();
+                    let backed_up = if let Some(latest) = latest {
+                        history.read_version(&target.document, target.format, &latest.id).map_err(RestoreError::History)?
+                            .is_some_and(|saved| saved == original)
+                    } else {
+                        false
+                    };
+                    if !backed_up {
+                        let event = crate::automatic_history::before_restore_event().map_err(|_| RestoreError::Checkpoint)?;
+                        history.record_verified(&target.document, &event, &original_receipt, &original)
+                            .map_err(|_| RestoreError::Checkpoint)?;
+                    }
+                }
+                self.host.restore_bound_history(target.version, store.directory(), &bytes).map_err(RestoreError::File)
+            };
+            Ok(restore())
+        }).map_err(RestoreError::Policy)??;
         drop(activation);
         let history = stamp.ok_or_else(|| io::Error::other("missing verified restored file stamp"))
             .and_then(|stamp| registry.bind(stamp, &target.document))

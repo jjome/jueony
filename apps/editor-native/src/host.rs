@@ -3078,6 +3078,13 @@ impl Host {
     }
 
     #[cfg(windows)]
+    pub(crate) fn verified_bound_history_bytes(&self, version: DocumentVersion) -> Result<(SaveReceipt, Vec<u8>), FileError> {
+        self.current_document(version).map_err(FileError::Document)?;
+        self.files.get(&version.document).ok_or(FileError::NoFileBinding)?
+            .verified_history_source(version).map_err(|_| FileError::ExternalChange)
+    }
+
+    #[cfg(windows)]
     pub(crate) fn restore_bound_history(
         &mut self, version: DocumentVersion, profile: &std::path::Path, bytes: &[u8],
     ) -> Result<(SaveReceipt, Option<[u8; 32]>), FileError> {

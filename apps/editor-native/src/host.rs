@@ -253,6 +253,11 @@ impl Host {
     pub(crate) fn apply_character_style(
         &mut self, version: DocumentVersion, selection: crate::CharacterStyleSelection, style: u8,
     ) -> Result<DocumentVersion, DocumentError> {
+        self.current_document(version)?;
+        #[cfg(windows)]
+        let _source = self.files.get(&version.document)
+            .map(FileBinding::hold_verified_source).transpose()
+            .map_err(|_| DocumentError::StaleVersion)?;
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.apply_character_style(document, version, selection, style)
     }

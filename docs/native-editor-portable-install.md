@@ -97,6 +97,20 @@ $installed.Reused
 
 출력에는 정책 바이트의 SHA-256, 전체 차단 여부, 목적지 수와 목적지별 모델 항목 수가 들어간다. 배포 관리자가 별도로 제공한 지문과 비교한다. 이 명령은 정책을 설치하거나 사용자 설정을 저장하지 않으며 서버에 연결하지 않는다. 실제 앱에서는 관리자가 기존 `JUEONY_INSTITUTION_POLICY` 설정으로 해당 파일을 지정한다.
 
+설치할 때 `-InstitutionPolicyPath` 및 `-ExpectedInstitutionPolicySha256`를 함께 지정하면, 신뢰 지문과 일치하는 기존 정책 파일을 성공한 설치 또는 동일 패키지 재사용 뒤 현재 PowerShell 세션에 연결한다.
+
+```powershell
+$installed = & ./Install-NativeEditorPortable.ps1 `
+  -PackageDirectory ./package `
+  -ExpectedManifestSha256 $trustedManifestSha256 `
+  -InstallRoot $installRoot `
+  -InstitutionPolicyPath $absolutePolicyPath `
+  -ExpectedInstitutionPolicySha256 $trustedPolicySha256
+$installed.InstitutionPolicy
+```
+
+나중에 이 세션에서 시작하는 편집기가 `JUEONY_INSTITUTION_POLICY` 경로와 `JUEONY_INSTITUTION_POLICY_SHA256` 신뢰 지문을 상속한다. 앱은 한 번 열어 읽은 정책 바이트의 SHA-256을 확인하고 그 바이트를 해석한다. 지문 형식이 잘못됐거나 파일이 없거나 지문이 달라지면 전송을 차단한다. 기존에 정책 경로만 지정하는 배포도 계속 지원한다. 정책 파일과 설치 패키지에는 쓰지 않으며 Windows 사용자나 시스템 환경에도 저장하지 않는다. `-CheckOnly`는 같은 정책 파일을 확인하고 경로와 지문을 반환하되 세션 설정을 적용하지 않는다. 정책의 해석과 요청별 허가 여부는 실제 앱에서 기존 정책 규칙으로 검사한다.
+
 ## PDF 참고자료
 
 기본 휴대 키트에서 PDF 참고자료를 쓰려면 신뢰할 수 있는 로컬 `pdftotext.exe`와 실행에 필요한 DLL을 준비한다. 키트 생성 시 `-PopplerDirectory`와 별도로 확보한 `-ExpectedPopplerManifestSha256`을 함께 지정하면 준비 파일이 선택 의존성으로 복사된다. 입력은 하위 폴더가 없는 디렉터리다. `pdftotext.exe`, 필요한 DLL, `THIRD_PARTY_NOTICES.txt`, `poppler.json`을 준비한다. 매니페스트는 `{"schema":1,"files":[{"name":"pdftotext.exe","sha256":"…"}]}` 형식으로, 자신을 제외한 전체 파일의 SHA-256을 나열한다. 키트 생성기가 읽는 입력은 로컬 파일이며 도구를 다운로드하지 않는다.

@@ -58,7 +58,8 @@ impl Preview {
     }
 
     fn change_body_word_selection(&mut self, forward: bool, extend: bool) -> Option<BodyCaretRect> {
-        if !self.allows_body_line_caret_move() || self.has_ordered_object_selection()
+        let allowed = if extend { self.allows_body_word_extension() } else { self.allows_body_line_caret_move() };
+        if !allowed || self.has_ordered_object_selection()
             || self.displayed_caret_at(self.caret.byte, true).ok()?.page_index != self.page()?.index
         {
             return None;
@@ -74,7 +75,6 @@ impl Preview {
                 ..self.caret
             },
             None => {
-                if extend { return None; }
                 let paragraph = self.adjacent_editable_body_paragraph(forward)?;
                 let byte = if forward { 0 } else { self.editor.paragraph(self.version, paragraph).ok()?.len() };
                 TextPosition { paragraph, byte }
@@ -82,6 +82,20 @@ impl Preview {
         };
         let destination = self.editor.caret_rect(self.version, target).ok()?;
         let anchor = if extend { self.selection.anchor().unwrap_or(self.caret) } else { target };
+        if extend && target.paragraph != anchor.paragraph {
+            if target.paragraph.section != anchor.paragraph.section
+                || target.paragraph.index.abs_diff(anchor.paragraph.index) != 1
+                || self.editor.caret_rect(self.version, anchor).ok()?.page_index != destination.page_index
+            {
+                return None;
+            }
+            let (start, end) = if target.paragraph.index < anchor.paragraph.index {
+                (target, anchor)
+            } else {
+                (anchor, target)
+            };
+            self.editor.body_span_cut_text(self.version, start, end).ok()?;
+        }
         self.set_body_selection(target, anchor, true)?;
         self.clear_wrapped_line_end();
         Some(destination)

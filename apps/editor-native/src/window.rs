@@ -6141,6 +6141,7 @@ impl WindowState {
         let alt = pressed(VK_MENU.0) || message.lParam.0 & (1 << 29) != 0;
         let control = pressed(VK_CONTROL.0);
         let key = message.wParam.0 as u16;
+        let extend_word = !alt && control && pressed(VK_SHIFT.0) && [VK_LEFT.0, VK_RIGHT.0].contains(&key);
         type Move = fn(&mut Preview, bool) -> Option<BodyCaretRect>;
         let (move_caret, forward): (Move, bool) = match (message.message, alt, control, pressed(VK_SHIFT.0), key) {
             (WM_SYSKEYDOWN, true, false, false, key) if key == VK_HOME.0 => (Preview::move_body_paragraph_edge, false),
@@ -6154,7 +6155,9 @@ impl WindowState {
             _ => return false,
         };
         if self.rectangle_caret.get().is_some()
-            || !self.preview.try_borrow().is_ok_and(|preview| preview.allows_body_line_caret_move())
+            || !self.preview.try_borrow().is_ok_and(|preview| {
+                if extend_word { preview.allows_body_word_extension() } else { preview.allows_body_line_caret_move() }
+            })
         {
             return false;
         }

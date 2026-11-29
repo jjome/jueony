@@ -187,6 +187,11 @@ impl Preview {
             && self.selection.anchor().is_none_or(|anchor| anchor.paragraph == self.caret.paragraph)
     }
 
+    pub(crate) fn allows_body_word_extension(&self) -> bool {
+        self.body_edge_has_focus() && !self.has_read_only_body_span() && !self.block_selection_active()
+            && !self.has_ordered_object_selection()
+    }
+
     pub(crate) fn has_save_canvas_focus(&self) -> bool {
         (self.body_edge_has_focus() || self.cell_focus.is_some()) && self.text_snapshot().is_ok()
     }

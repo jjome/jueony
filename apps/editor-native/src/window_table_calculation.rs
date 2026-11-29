@@ -1214,7 +1214,7 @@ mod tests {
             let format = unsafe { GetDlgItem(Some(dialog), dialog::ONE_DECIMAL.into()) }.ok();
             let observed = String::from_utf16_lossy(&initial[..length]) == "=SUM(A1:A2)"
                 && set(w!("=AVERAGE(A1:A2)")) && format.is_some_and(|button| {
-                    unsafe { SendMessageW(button, BM_CLICK, None, None) };
+                    unsafe { SendMessageW(button, windows::Win32::UI::WindowsAndMessaging::BM_CLICK, None, None) };
                     press(dialog::PREVIEW.into());
                     label().is_some_and(|text| text == "저장값 → 결과  3 → 10.5")
                 });

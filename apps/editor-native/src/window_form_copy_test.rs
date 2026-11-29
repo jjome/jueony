@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    file_dialog::modal_test::{DOCUMENT_OPEN_REQUEST, FORM_SAVE_REQUEST},
+    file_dialog::modal_test::{DOCUMENT_OPEN_REQUEST, FORM_SAVE_REQUEST, VIEW_BACKUP_REQUEST},
     profile_directory::MACRO_TEST_PROFILE,
 };
 use jueony_editor_native::{DocumentFormat, Paragraph, ReplaceText, TextRange, workspaces::{WorkspaceChange, WorkspaceCommand}};

@@ -1,0 +1,50 @@
+diff --git a/src/parser/hwpx/caret.rs b/src/parser/hwpx/caret.rs
+--- a/src/parser/hwpx/caret.rs
++++ b/src/parser/hwpx/caret.rs
+@@ -61,6 +61,26 @@
+     }
+     para.char_count == end + 9
+ }
++// A blank native HWPX still stores its two structural slots as caret
++// position 16 when the serializer appends the non-text page-number control.
++const BLANK_ROOT_CARET: u32 = 16;
++
++fn blank_root_page_number(doc: &Document, para: &Paragraph) -> bool {
++    let [section] = doc.sections.as_slice() else { return false; };
++    let [Control::SectionDef(_), Control::ColumnDef(columns), Control::PageNumberPos(number)] =
++        para.controls.as_slice() else { return false; };
++    section.paragraphs.len() == 1
++        && doc.hwpx_aux_entry(crate::model::document::HWP5_ORIGIN_HWPX_MARKER_PATH).is_none()
++        && doc.hwpx_aux_entry(crate::model::document::HWP3_ORIGIN_HWPX_MARKER_PATH).is_none()
++        && para.text.is_empty()
++        && para.char_offsets.is_empty()
++        && para.ctrl_data_records.is_empty()
++        && para.char_count == BLANK_ROOT_CARET + 9
++        && columns.column_count == 1
++        && number.format == 0 && matches!(number.position, 2 | 5) && number.dash_char == '-'
++        && number.prefix_char == '\0' && number.suffix_char == '\0' && number.user_symbol == '\0'
++}
++
+ fn supported(doc:&Document, allow_trailing_number: bool)->bool{
+     if doc.sections.len()!=1||doc.provenance.hwp3_lineage{return false;}
+     let s=&doc.sections[0];
+@@ -71,6 +91,9 @@
+         count+=p.text.chars().count();
+         if count>100000||!p.field_ranges.is_empty()||!p.orphan_field_ends.is_empty()||!p.title_marks.is_empty()||!p.range_tags.is_empty()||!p.tab_extended.is_empty()||p.text.chars().any(char::is_control){return false;}
+         if p.char_offsets.len()!=p.text.chars().count(){return false;}
++        if i == 0 && allow_trailing_number && blank_root_page_number(doc, p) {
++            continue;
++        }
+         if i != 0 && !p.controls.is_empty() {
+             if !allow_trailing_number || found_number || !trailing_page_number(p) { return false; }
+             found_number = true;
+@@ -97,6 +120,9 @@
+     if !supported(doc, true) { return None; }
+     let caret = doc.hwpx_aux_entry("settings.xml").and_then(read)?;
+     let para = doc.sections[0].paragraphs.get(caret.para)?;
++    if caret.para == 0 && blank_root_page_number(doc, para) {
++        return (caret.pos == BLANK_ROOT_CARET).then_some((0, BLANK_ROOT_CARET));
++    }
+     index(para, caret.pos)?;
+     Some((caret.para, caret.pos))
+ }

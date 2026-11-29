@@ -99,3 +99,68 @@ fn n021_native_page_number_position_roundtrip_probe() {
         println!("{format:?}: same-format page-number render, unchanged body, stale target and multiple sections refused; single checkpoint rollback and redo");
     }
 }
+
+
+#[test]
+fn n021_native_blank_hwpx_page_number_roundtrip() {
+    let format = DocumentFormat::Hwpx;
+    let first = BodyParagraph { section: 0, paragraph: 0 };
+    let seed = new_document(NewDocument::default()).unwrap();
+    let bytes = ::rhwp::serializer::hwpx::serialize_hwpx(seed.inner.core.document()).unwrap();
+    let mut document = open_document(&bytes).unwrap();
+    assert_eq!(document.check_first_hwpx_page_number(first), Ok(()));
+    assert_eq!(document.page_number_placement(), Ok(None));
+    let initial = document.encode(format).unwrap();
+    let baseline = document.checkpoint().unwrap();
+    let before_page = body_page(&document, None).unwrap();
+    let before_model = document.inner.core.document();
+    let settings = before_model.hwpx_aux_entry("settings.xml").unwrap().to_vec();
+    assert_eq!(saved_body_caret(before_model), Some((0, BLANK_ROOT_CARET)));
+
+    for location in [PageNumberLocation::TopCenter, PageNumberLocation::BottomCenter] {
+        assert_eq!(document.set_page_number_placement(first, None, location), Ok(true));
+        let expected = Some(PageNumberPlacement { owner: first, location });
+        let saved = document.encode(format).unwrap();
+        let reopened = open_document(&saved).unwrap();
+        let reopened_model = reopened.inner.core.document();
+        assert_eq!(reopened.page_number_placement(), Ok(expected));
+        assert_eq!(reopened.paragraph_text(first), Ok(""));
+        assert_eq!(body_page(&reopened, expected).unwrap(), before_page);
+        assert_eq!(reopened_model.hwpx_aux_entry("settings.xml"), Some(settings.as_slice()));
+        assert_eq!(saved_body_caret(reopened_model), Some((0, BLANK_ROOT_CARET)));
+        assert!(reopened_model.hwpx_aux_entry(HWP5_ORIGIN_HWPX_MARKER_PATH).is_none());
+
+        assert_eq!(document.set_page_number_placement(first, expected, location), Ok(false));
+        assert_eq!(document.encode(format).unwrap(), saved);
+        let alternate = if location == PageNumberLocation::TopCenter {
+            PageNumberLocation::BottomCenter
+        } else {
+            PageNumberLocation::TopCenter
+        };
+        assert_eq!(document.set_page_number_placement(first, expected, alternate), Ok(true));
+        let updated = open_document(&document.encode(format).unwrap()).unwrap();
+        assert_eq!(updated.page_number_placement(), Ok(Some(PageNumberPlacement { owner: first, location: alternate })));
+        assert_eq!(updated.inner.core.document().hwpx_aux_entry("settings.xml"), Some(settings.as_slice()));
+        document.restore_checkpoint(&baseline).unwrap();
+        assert_eq!(document.encode(format).unwrap(), initial);
+    }
+
+    let mut marked = open_document(&seed.encode(format).unwrap()).unwrap();
+    let marked_before = marked.encode(format).unwrap();
+    assert!(marked.inner.core.document().hwpx_aux_entry(HWP5_ORIGIN_HWPX_MARKER_PATH).is_some());
+    assert_eq!(marked.check_first_hwpx_page_number(first), Err(UNSUPPORTED));
+    assert_eq!(marked.set_page_number_placement(first, None, PageNumberLocation::TopCenter), Err(UNSUPPORTED));
+    assert_eq!(marked.encode(format).unwrap(), marked_before);
+
+    let mut wrong_caret = open_document(&initial).unwrap();
+    let model = wrong_caret.inner.core.document_mut();
+    let (_, settings) = model.hwpx_aux_entries.iter_mut().find(|(path, _)| path == "settings.xml").unwrap();
+    let xml = String::from_utf8(settings.clone()).unwrap();
+    let changed = xml.replacen("pos=\"16\"", "pos=\"24\"", 1);
+    assert_ne!(changed, xml);
+    *settings = changed.into_bytes();
+    model.doc_properties.caret_char_pos = 24;
+    let mut wrong_caret = open_document(&wrong_caret.encode(format).unwrap()).unwrap();
+    assert_eq!(wrong_caret.check_first_hwpx_page_number(first), Err(UNSUPPORTED));
+    assert_eq!(wrong_caret.set_page_number_placement(first, None, PageNumberLocation::TopCenter), Err(UNSUPPORTED));
+}

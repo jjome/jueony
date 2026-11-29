@@ -1,5 +1,6 @@
 use ::rhwp::model::{
-    control::{Control, PageNumberPos}, document::{HWP5_ORIGIN_HWPX_MARKER_PATH, Section},
+    control::{Control, PageNumberPos}, document::{Document as EngineDocument, HWP3_ORIGIN_HWPX_MARKER_PATH,
+        HWP5_ORIGIN_HWPX_MARKER_PATH, Section},
     raw_provenance::section_model_digest,
 };
 use ::rhwp::parser::hwpx::saved_body_caret;
@@ -50,6 +51,27 @@ fn section(document: &Document) -> Result<&Section, EditDocumentError> {
         return Err(UNSUPPORTED);
     }
     Ok(section)
+}
+
+// The native HWPX serializer writes the two structural controls first and
+// appends pageNum without a binary CTRL_DATA slot.
+const BLANK_ROOT_CARET: u32 = 16;
+
+fn blank_native_hwpx_root(document: &EngineDocument, source: &Section, numbered: bool) -> bool {
+    let [host] = source.paragraphs.as_slice() else { return false };
+    let structural_controls = match (numbered, host.controls.as_slice()) {
+        (false, [Control::SectionDef(_), Control::ColumnDef(columns)])
+        | (true, [Control::SectionDef(_), Control::ColumnDef(columns), Control::PageNumberPos(_)]) => {
+            columns.column_count == 1
+        }
+        _ => false,
+    };
+    let expected_char_count = BLANK_ROOT_CARET + 1 + if numbered { 8 } else { 0 };
+    structural_controls && host.text.is_empty() && host.char_offsets.is_empty()
+        && host.ctrl_data_records.is_empty() && host.char_count == expected_char_count
+        && !document.provenance.hwp3_lineage
+        && document.hwpx_aux_entry(HWP3_ORIGIN_HWPX_MARKER_PATH).is_none()
+        && document.hwpx_aux_entry(HWP5_ORIGIN_HWPX_MARKER_PATH).is_none()
 }
 
 fn body_page(document: &Document, current: Option<PageNumberPlacement>) -> Result<Page, EditDocumentError> {
@@ -108,15 +130,28 @@ impl Document {
     }
 
     fn first_hwpx_page_number_caret(&self, source: &Section, anchor: BodyParagraph) -> Result<(usize, u32), EditDocumentError> {
-        if anchor.section != 0 || anchor.paragraph == 0
-            || source.paragraphs.get(anchor.paragraph).is_none_or(|para| para.text.is_empty() || !para.ctrl_data_records.is_empty())
+        let document = self.inner.core.document();
+        if anchor.section != 0 {
+            return Err(UNSUPPORTED);
+        }
+        if anchor.paragraph == 0 {
+            if !blank_native_hwpx_root(document, source, false) {
+                return Err(UNSUPPORTED);
+            }
+            return self.checked_page_number_caret(anchor).and_then(|caret| {
+                (caret == (0, BLANK_ROOT_CARET)).then_some(caret).ok_or(UNSUPPORTED)
+            });
+        }
+        if source.paragraphs.get(anchor.paragraph).is_none_or(|para| para.text.is_empty() || !para.ctrl_data_records.is_empty())
+            || document.hwpx_aux_entry(HWP5_ORIGIN_HWPX_MARKER_PATH).is_none()
         {
             return Err(UNSUPPORTED);
         }
+        self.checked_page_number_caret(anchor)
+    }
+
+    fn checked_page_number_caret(&self, anchor: BodyParagraph) -> Result<(usize, u32), EditDocumentError> {
         let document = self.inner.core.document();
-        if document.hwpx_aux_entry(HWP5_ORIGIN_HWPX_MARKER_PATH).is_none() {
-            return Err(UNSUPPORTED);
-        }
         let (paragraph, position) = saved_body_caret(document).ok_or(UNSUPPORTED)?;
         let properties = &document.doc_properties;
         if paragraph != anchor.paragraph || position == 0 || properties.caret_list_id != 0
@@ -140,8 +175,14 @@ impl Document {
         }
         if current.is_some_and(|placement| placement.location == location) { return Ok(false); }
         let format = self.inner.opened_format.ok_or(UNSUPPORTED)?;
+        let native_blank = format == DocumentFormat::Hwpx && anchor.paragraph == 0
+            && blank_native_hwpx_root(original, source, current.is_some());
         let saved_caret = if format == DocumentFormat::Hwpx && current.is_none() {
             Some(self.first_hwpx_page_number_caret(source, anchor)?)
+        } else if native_blank {
+            let caret = self.checked_page_number_caret(anchor)?;
+            if caret != (0, BLANK_ROOT_CARET) { return Err(UNSUPPORTED); }
+            Some(caret)
         } else {
             None
         };
@@ -153,8 +194,28 @@ impl Document {
         let mut predicted = copy_section_model(source);
         if !raw_section_can_rebuild(source, &predicted) { return Err(report_failure("source rebuild check", UNSUPPORTED)); }
         let before_layout = body_page(self, current).map_err(|error| report_failure("source layout", error))?;
-        let mut staged = new_document(NewDocument::default()).map_err(|_| report_failure("staged document creation", UNSUPPORTED))?;
-        staged.inner.core.set_document(original.clone());
+        let mut staged = if native_blank {
+            // Reopen a detached native HWPX; an empty HWP-origin core would
+            // manufacture a lineage marker when exporting this model.
+            let bytes = self.encode(format).map_err(|_| report_failure("staged source serialization", UNSUPPORTED))?;
+            let staged = open_document(&bytes).map_err(|_| report_failure("staged source open", UNSUPPORTED))?;
+            let staged_section = section(&staged).map_err(|error| report_failure("staged source shape", error))?;
+            let staged_model = staged.inner.core.document();
+            if staged.page_number_placement()? != current
+                || section_model_digest(source) != section_model_digest(staged_section)
+                || document_resource_state(original) != document_resource_state(staged_model)
+                || saved_body_caret(staged_model) != saved_caret
+                || body_page(&staged, current)? != before_layout
+            {
+                return Err(report_failure("staged source equivalence", UNSUPPORTED));
+            }
+            staged
+        } else {
+            let mut staged = new_document(NewDocument::default())
+                .map_err(|_| report_failure("staged document creation", UNSUPPORTED))?;
+            staged.inner.core.set_document(original.clone());
+            staged
+        };
         let owner = if let Some(current) = current {
             let host = &mut predicted.paragraphs[current.owner.paragraph];
             let value = host.controls.iter_mut().find_map(|control| {
@@ -171,12 +232,18 @@ impl Document {
                 format: 0, position: location as u8, dash_char: '-',
                 user_symbol: '\0', prefix_char: '\0', suffix_char: '\0',
             });
-            host.controls.insert(0, number);
-            // HWPX pageNum has no HWP CTRL_DATA slot. HWP5-origin HWPX also
-            // skips XML import synthesis of the HWP control mask.
-            if saved_caret.is_none() {
-                host.ctrl_data_records.insert(0, None);
+            if native_blank {
+                host.controls.push(number);
+                // The native HWPX import synthesizes the page-number mask.
                 host.control_mask |= 1 << 21;
+            } else {
+                host.controls.insert(0, number);
+                // HWPX pageNum has no HWP CTRL_DATA slot. HWP5-origin HWPX
+                // also skips XML import synthesis of the HWP control mask.
+                if saved_caret.is_none() {
+                    host.ctrl_data_records.insert(0, None);
+                    host.control_mask |= 1 << 21;
+                }
             }
             host.char_count = host.char_count.checked_add(8).ok_or_else(|| report_failure("staged character count", UNSUPPORTED))?;
             host.has_para_text = true;

@@ -4,7 +4,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 /// Binds creation to the inspected document and selected nested table.
-pub struct NestedBottomCaptionCreation {
+pub struct NestedVerticalCaptionCreation {
+    direction: crate::NestedVerticalCaption,
     identity: Arc<()>,
     address: crate::NestedCellAddress,
     format: crate::DocumentFormat,
@@ -282,9 +283,9 @@ fn check_caption_clearance(
 }
 
 impl EngineDocument {
-    pub(crate) fn prepare_nested_bottom_caption_creation(
-        &self, page: u32, address: &crate::NestedCellAddress,
-    ) -> Result<NestedBottomCaptionCreation, crate::EditDocumentError> {
+    pub(crate) fn prepare_nested_vertical_caption_creation(
+        &self, page: u32, address: &crate::NestedCellAddress, direction: crate::NestedVerticalCaption,
+    ) -> Result<NestedVerticalCaptionCreation, crate::EditDocumentError> {
         use crate::EditDocumentError::UnsupportedContent;
         let format = self.opened_format.ok_or(UnsupportedContent)?;
         if page != 0 || self.core.page_count() != 1 || address.path.len() != 2 {
@@ -292,16 +293,16 @@ impl EngineDocument {
         }
         let (_, path) = super::nested_cell::resolve_leaf_model(&self.core, address)?;
         let anchor = address.anchor;
-        let evidence = self.core.inspect_nested_bottom_caption_creation_native(anchor.section, anchor.paragraph, &path)
+        let evidence = self.core.inspect_nested_vertical_caption_creation_native(anchor.section, anchor.paragraph, &path, direction == crate::NestedVerticalCaption::Top)
             .map_err(|_| UnsupportedContent)?;
         let token = evidence["token"].as_str().ok_or(UnsupportedContent)?.to_owned();
-        Ok(NestedBottomCaptionCreation {
-            identity: Arc::clone(&self.page_hide_identity), address: address.clone(), format, token,
+        Ok(NestedVerticalCaptionCreation {
+            identity: Arc::clone(&self.page_hide_identity), address: address.clone(), format, token, direction,
         })
     }
 
-    pub(crate) fn create_nested_bottom_caption(
-        &mut self, page: u32, address: &crate::NestedCellAddress, approval: NestedBottomCaptionCreation, text: &str,
+    pub(crate) fn create_nested_vertical_caption(
+        &mut self, page: u32, address: &crate::NestedCellAddress, approval: NestedVerticalCaptionCreation, text: &str,
     ) -> Result<(), crate::EditDocumentError> {
         use crate::EditDocumentError::{EditFailed, InvalidRange, RecoveryFailed, UnsupportedContent};
         use super::preservation::{copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild};
@@ -314,7 +315,7 @@ impl EngineDocument {
         {
             return Err(InvalidRange);
         }
-        let current = self.prepare_nested_bottom_caption_creation(page, address)?;
+        let current = self.prepare_nested_vertical_caption_creation(page, address, approval.direction)?;
         if current.token != approval.token || current.format != approval.format { return Err(InvalidRange); }
         let (_, path) = super::nested_cell::resolve_leaf_model(&self.core, address)?;
         let [outer, inner] = path.as_slice() else { return Err(InvalidRange); };
@@ -337,10 +338,12 @@ impl EngineDocument {
         {
             return Err(UnsupportedContent);
         }
+        let top = approval.direction == crate::NestedVerticalCaption::Top;
+        let direction = if top { ::rhwp::model::shape::CaptionDirection::Top } else { ::rhwp::model::shape::CaptionDirection::Bottom };
         let request = serde_json::json!({"token": approval.token, "text": text}).to_string();
         let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
         let result = (|| {
-            self.core.create_nested_bottom_caption_native(anchor.section, anchor.paragraph, &path, &request)
+            self.core.create_nested_vertical_caption_native(anchor.section, anchor.paragraph, &path, &request, top)
                 .map_err(|_| EditFailed)?;
             let live = self.core.document();
             let live_section = &live.sections[anchor.section];
@@ -350,7 +353,7 @@ impl EngineDocument {
                 else { return Err(EditFailed); };
             let caption = table.caption.as_ref().ok_or(EditFailed)?;
             let [paragraph] = caption.paragraphs.as_slice() else { return Err(EditFailed); };
-            if caption.direction != ::rhwp::model::shape::CaptionDirection::Bottom || caption.spacing != 283
+            if caption.direction != direction || caption.spacing != 283
                 || caption.width != target.common.width || caption.max_width != target.common.width
                 || caption.include_margin || paragraph.text != text || !paragraph.controls.is_empty()
             {

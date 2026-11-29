@@ -428,14 +428,17 @@ pub(crate) fn app_search_fragment(fragment: rhwp_wrap::CellSearchFragment) -> cr
     }
 }
 
+fn engine_vertical_caption(direction: crate::NestedVerticalCaption) -> rhwp_wrap::NestedVerticalCaption {
+    match direction {
+        crate::NestedVerticalCaption::Top => rhwp_wrap::NestedVerticalCaption::Top,
+        crate::NestedVerticalCaption::Bottom => rhwp_wrap::NestedVerticalCaption::Bottom,
+    }
+}
+
 fn engine_caption_direction(direction: crate::NestedCaptionDirection) -> rhwp_wrap::NestedCaptionDirection {
     match direction {
-        crate::NestedCaptionDirection::Vertical(vertical) => {
-            rhwp_wrap::NestedCaptionDirection::Vertical(match vertical {
-                crate::NestedVerticalCaption::Top => rhwp_wrap::NestedVerticalCaption::Top,
-                crate::NestedVerticalCaption::Bottom => rhwp_wrap::NestedVerticalCaption::Bottom,
-            })
-        }
+        crate::NestedCaptionDirection::Vertical(vertical) =>
+            rhwp_wrap::NestedCaptionDirection::Vertical(engine_vertical_caption(vertical)),
         crate::NestedCaptionDirection::Left => rhwp_wrap::NestedCaptionDirection::Left,
         crate::NestedCaptionDirection::Right => rhwp_wrap::NestedCaptionDirection::Right,
     }
@@ -2191,19 +2194,19 @@ impl DocumentEngine for RhwpWrap {
         ).map_err(edit_error)
     }
 
-    fn inspect_nested_bottom_caption_creation(
-        &self, document: &Document, page: u32, address: &crate::NestedCellAddress,
+    fn inspect_nested_vertical_caption_creation(
+        &self, document: &Document, page: u32, address: &crate::NestedCellAddress, direction: crate::NestedVerticalCaption,
     ) -> Result<(), DocumentError> {
-        document.prepare_nested_bottom_caption_creation(page, &engine_nested_cell(address))
+        document.prepare_nested_vertical_caption_creation(page, &engine_nested_cell(address), engine_vertical_caption(direction))
             .map(|_| ()).map_err(edit_error)
     }
 
-    fn create_nested_bottom_caption(
-        &self, document: &mut Document, page: u32, address: &crate::NestedCellAddress, text: &str,
+    fn create_nested_vertical_caption(
+        &self, document: &mut Document, page: u32, address: &crate::NestedCellAddress, direction: crate::NestedVerticalCaption, text: &str,
     ) -> Result<(), DocumentError> {
         let address = engine_nested_cell(address);
-        let approval = document.prepare_nested_bottom_caption_creation(page, &address).map_err(edit_error)?;
-        document.create_nested_bottom_caption(page, &address, approval, text).map_err(edit_error)
+        let approval = document.prepare_nested_vertical_caption_creation(page, &address, engine_vertical_caption(direction)).map_err(edit_error)?;
+        document.create_nested_vertical_caption(page, &address, approval, text).map_err(edit_error)
     }
 
     fn inspect_nested_top_caption_removal(

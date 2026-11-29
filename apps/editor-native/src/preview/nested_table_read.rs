@@ -365,18 +365,18 @@ impl Preview {
         })
     }
 
-    pub(crate) fn inspect_nested_bottom_caption_creation(
-        &self, target: &NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId,
+    pub(crate) fn inspect_nested_vertical_caption_creation(
+        &self, target: &NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId, direction: crate::NestedVerticalCaption,
     ) -> Result<(), DocumentError> {
         self.read_nested_table_target(target, workspace, thread)?;
-        self.editor.inspect_nested_bottom_caption_creation(target.version, target.page, &target.address)
+        self.editor.inspect_nested_vertical_caption_creation(target.version, target.page, &target.address, direction)
     }
 
-    pub(crate) fn apply_nested_bottom_caption_creation(
-        &mut self, target: NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId, text: &str,
+    pub(crate) fn apply_nested_vertical_caption_creation(
+        &mut self, target: NestedTableReadTarget, workspace: WorkspaceId, thread: ThreadId, direction: crate::NestedVerticalCaption, text: &str,
     ) -> Result<(), DocumentError> {
         self.read_nested_table_target(&target, workspace, thread)?;
-        let version = self.editor.create_nested_bottom_caption(target.version, target.page, &target.address, text)?;
+        let version = self.editor.create_nested_vertical_caption(target.version, target.page, &target.address, direction, text)?;
         let caret = TextPosition { paragraph: target.address.anchor, byte: 0 };
         self.apply_edit(Ok(EditReceipt { version, caret }));
         Ok(())

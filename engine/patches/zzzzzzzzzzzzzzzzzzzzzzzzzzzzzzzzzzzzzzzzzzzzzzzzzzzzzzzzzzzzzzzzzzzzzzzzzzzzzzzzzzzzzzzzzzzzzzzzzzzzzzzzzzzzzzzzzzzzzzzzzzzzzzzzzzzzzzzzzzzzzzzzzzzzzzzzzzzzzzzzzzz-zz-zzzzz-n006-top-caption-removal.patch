@@ -96,7 +96,7 @@ diff --git a/src/document_core/commands/table_ops/nested_caption_attach/removal.
 new file mode 100644
 --- /dev/null
 +++ b/src/document_core/commands/table_ops/nested_caption_attach/removal.rs
-@@ -0,0 +1,224 @@
+@@ -0,0 +1,225 @@
 +//! Remove exactly one verified plain Top caption from its owned nested table.
 +use super::{box_size, inside, overlaps, parse_json, path_value, reads_target_cell, same_cells,
 +    hwpunit_to_px, translated, translated_rows, CaptionDirection, DocumentCore, HwpError, Path, Placement, Value,
@@ -206,22 +206,23 @@ new file mode 100644
 +        Ok(RemovalPlan { layout, caption, text: text.clone(), token })
 +    }
 +
-+    pub fn inspect_nested_bottom_caption_creation_native(
-+        &self, section: usize, parent: usize, path: &Path,
++    pub fn inspect_nested_vertical_caption_creation_native(
++        &self, section: usize, parent: usize, path: &Path, top: bool,
 +    ) -> Result<Value, HwpError> {
-+        self.inspect_nested_table_caption_attachment(section, parent, path)
++        if top { self.inspect_nested_table_top_caption_attachment(section, parent, path) } else { self.inspect_nested_table_caption_attachment(section, parent, path) }
 +    }
 +
-+    pub fn create_nested_bottom_caption_native(
-+        &mut self, section: usize, parent: usize, path: &Path, request: &str,
++    pub fn create_nested_vertical_caption_native(
++        &mut self, section: usize, parent: usize, path: &Path, request: &str, top: bool,
 +    ) -> Result<Value, HwpError> {
 +        use crate::model::raw_provenance::record_digest;
 +        const FLAG: u32 = 1 << 29;
++        let attach = if top { Self::attach_plain_nested_table_top_caption } else { Self::attach_plain_nested_table_caption };
 +        let hwp = matches!(self.source_format, crate::parser::FileFormat::Hwp);
 +        if !hwp {
-+            return self.attach_plain_nested_table_caption(section, parent, path, request);
++            return attach(self, section, parent, path, request);
 +        }
-+        self.inspect_nested_table_caption_attachment(section, parent, path)?;
++        if top { self.inspect_nested_table_top_caption_attachment(section, parent, path) } else { self.inspect_nested_table_caption_attachment(section, parent, path) }?;
 +        let table = self.nested_axis_table(section, parent, path).ok_or_else(unavailable)?;
 +        let flags = table.common.attr;
 +        if flags & FLAG != 0 || table.attr != flags
@@ -231,7 +232,7 @@ new file mode 100644
 +            return Err(unavailable());
 +        }
 +        let original = self.document.sections[section].clone();
-+        let result = self.attach_plain_nested_table_caption(section, parent, path, request)?;
++        let result = attach(self, section, parent, path, request)?;
 +        match self.resolve_table_mut_by_cell_path(section, parent, path) {
 +            Ok(table) if table.common.attr == flags | FLAG => {
 +                table.attr = table.common.attr;

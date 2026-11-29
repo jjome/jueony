@@ -362,10 +362,11 @@ impl WindowState {
         });
     }
 
-    pub(super) fn confirm_nested_bottom_caption_creation(&self, hwnd: HWND) {
+    pub(super) fn confirm_nested_vertical_caption_creation(&self, hwnd: HWND, direction: NestedVerticalCaption) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
             return;
         }
+        let label = nested_caption_label(NestedCaptionDirection::Vertical(direction));
         let directory = nested_workspace_directory();
         let live_scope = || {
             let session = WorkspaceSession::existing(directory.clone()).ok()??;
@@ -387,23 +388,23 @@ impl WindowState {
             let preview = self.preview.borrow();
             let file = writable_source(&preview)?;
             let target = preview.capture_nested_table_read(workspace, thread).ok()?;
-            preview.inspect_nested_bottom_caption_creation(&target, workspace, thread).ok()?;
+            preview.inspect_nested_vertical_caption_creation(&target, workspace, thread, direction).ok()?;
             Some((file, target))
         })();
         let Some((file, target)) = prepared else {
-            return self.set_notice(hwnd, "저장된 문서에서 아래쪽 캡션을 추가할 중첩 표의 셀을 선택하세요.");
+            return self.set_notice(hwnd, &format!("저장된 문서에서 {label} 캡션을 추가할 중첩 표의 셀을 선택하세요."));
         };
         self.file_prompt.set(true);
         let input = crate::story_dialog::edit_single_line(
-            hwnd, "중첩 표 아래쪽 캡션 추가", "추가할 한 줄의 캡션을 입력하세요.", "",
+            hwnd, &format!("중첩 표 {label} 캡션 추가"), "추가할 한 줄의 캡션을 입력하세요.", "",
         );
         let approved = match input {
             Ok(Some(text)) if !text.is_empty() && text.trim() == text
                 && text.chars().take(161).count() <= 160
                 && !text.chars().any(|ch| ch.is_control() || matches!(ch, '\u{fffc}' | '\u{2028}' | '\u{2029}')) =>
             {
-                let summary = format!("{}\n{}\n\n추가할 아래쪽 캡션: {text}", file.0.display(), target.description());
-                Ok(show(hwnd, w!("중첩 표 아래쪽 캡션 추가 확인"), &summary).then_some(text))
+                let summary = format!("{}\n{}\n\n추가할 {label} 캡션: {text}", file.0.display(), target.description());
+                Ok(show(hwnd, w!("중첩 표 캡션 추가 확인"), &summary).then_some(text))
             }
             Ok(Some(_)) => Err("앞뒤 공백 없이 160자 이내 한 줄을 입력하세요."),
             Ok(None) => Ok(None),
@@ -428,8 +429,8 @@ impl WindowState {
             {
                 return preview.show_notice("업무·탭·원본 또는 문서 권한이 바뀌어 추가하지 않았습니다.");
             }
-            match preview.apply_nested_bottom_caption_creation(target, workspace, thread, &text) {
-                Ok(()) => preview.show_notice("중첩 표 아래쪽 캡션을 추가했습니다. 저장하면 파일에 반영됩니다."),
+            match preview.apply_nested_vertical_caption_creation(target, workspace, thread, direction, &text) {
+                Ok(()) => preview.show_notice(format!("중첩 표 {label} 캡션을 추가했습니다. 저장하면 파일에 반영됩니다.")),
                 Err(_) => preview.show_notice("선택이 바뀌었거나 추가 후 문서 보존을 확인할 수 없습니다."),
             }
         });

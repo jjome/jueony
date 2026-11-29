@@ -123,17 +123,17 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(version)
     }
 
-    pub(crate) fn inspect_nested_bottom_caption_creation(
-        &self, doc: &EngineDocument<E>, page: u32, address: &NestedCellAddress,
+    pub(crate) fn inspect_nested_vertical_caption_creation(
+        &self, doc: &EngineDocument<E>, page: u32, address: &NestedCellAddress, direction: crate::NestedVerticalCaption,
     ) -> Result<(), DocumentError> {
-        self.engine.inspect_nested_bottom_caption_creation(&doc.document, page, address)
+        self.engine.inspect_nested_vertical_caption_creation(&doc.document, page, address, direction)
     }
 
-    pub(crate) fn create_nested_bottom_caption(
-        &self, doc: &mut EngineDocument<E>, page: u32, address: &NestedCellAddress, text: &str,
+    pub(crate) fn create_nested_vertical_caption(
+        &self, doc: &mut EngineDocument<E>, page: u32, address: &NestedCellAddress, direction: crate::NestedVerticalCaption, text: &str,
     ) -> Result<DocumentVersion, DocumentError> {
         let (version, ()) = self.record_optional_change(doc, |engine, doc| {
-            engine.create_nested_bottom_caption(doc, page, address, text)?;
+            engine.create_nested_vertical_caption(doc, page, address, direction, text)?;
             Ok(((), true))
         })?;
         Ok(version)

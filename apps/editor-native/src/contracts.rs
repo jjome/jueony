@@ -574,14 +574,14 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
-    fn inspect_nested_bottom_caption_creation(
-        &self, _document: &Self::Document, _page: u32, _address: &crate::NestedCellAddress,
+    fn inspect_nested_vertical_caption_creation(
+        &self, _document: &Self::Document, _page: u32, _address: &crate::NestedCellAddress, _direction: crate::NestedVerticalCaption,
     ) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)
     }
 
-    fn create_nested_bottom_caption(
-        &self, _document: &mut Self::Document, _page: u32, _address: &crate::NestedCellAddress, _text: &str,
+    fn create_nested_vertical_caption(
+        &self, _document: &mut Self::Document, _page: u32, _address: &crate::NestedCellAddress, _direction: crate::NestedVerticalCaption, _text: &str,
     ) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)
     }

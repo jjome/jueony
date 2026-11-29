@@ -26,7 +26,7 @@ pub use rhwp::page_paper_paste::BodyPagePaperPaste;
 
 pub use rhwp::table_projection::{
     BottomCaptionCellGeometry, CaptionRunGeometry, NestedBottomCaptionEvidence, NestedTopCaptionEvidence,
-    NestedBottomCaptionCreation, NestedTopCaptionRemoval,
+    NestedVerticalCaptionCreation, NestedTopCaptionRemoval,
     ProjectedCellText, ProjectedRightCaption, ProjectedRightTextBox, ProjectedTableCell, ProjectedTableOwner, TableCellPage, TableOwnerStep,
 };
 
@@ -3186,16 +3186,16 @@ impl Document {
         self.inner.prepare_nested_top_caption_removal(page, address)
     }
 
-    pub fn prepare_nested_bottom_caption_creation(
-        &self, page: u32, address: &NestedCellAddress,
-    ) -> Result<NestedBottomCaptionCreation, EditDocumentError> {
-        self.inner.prepare_nested_bottom_caption_creation(page, address)
+    pub fn prepare_nested_vertical_caption_creation(
+        &self, page: u32, address: &NestedCellAddress, direction: NestedVerticalCaption,
+    ) -> Result<NestedVerticalCaptionCreation, EditDocumentError> {
+        self.inner.prepare_nested_vertical_caption_creation(page, address, direction)
     }
 
-    pub fn create_nested_bottom_caption(
-        &mut self, page: u32, address: &NestedCellAddress, approval: NestedBottomCaptionCreation, text: &str,
+    pub fn create_nested_vertical_caption(
+        &mut self, page: u32, address: &NestedCellAddress, approval: NestedVerticalCaptionCreation, text: &str,
     ) -> Result<(), EditDocumentError> {
-        self.inner.create_nested_bottom_caption(page, address, approval, text)
+        self.inner.create_nested_vertical_caption(page, address, approval, text)
     }
 
     pub fn remove_nested_top_caption(

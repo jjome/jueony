@@ -21,6 +21,17 @@ thread_local! {
     pub(super) static PROTECTED_ORIGINAL_UNVERIFIED_RESPONSE: Cell<bool> = const { Cell::new(false) };
 }
 
+fn restore_story_owner_focus(owner: HWND) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, IsWindowEnabled};
+    // The modal loop normally restores focus. Fill an empty focus only while
+    // the editor still owns the active window, without reclaiming a peer.
+    unsafe {
+        if GetActiveWindow() == owner && GetFocus().0.is_null() && IsWindowEnabled(owner).as_bool() {
+            let _ = SetFocus(Some(owner));
+        }
+    }
+}
+
 fn protected_original_error(error: FileError) -> &'static str {
     match error {
         FileError::Document(DocumentError::ProtectedDocument) =>
@@ -513,7 +524,7 @@ impl WindowState {
             self.file_prompt.set(true);
             let result = crate::story_dialog::inspect_nested_group_text_box(hwnd, &text);
             self.file_prompt.set(false);
-            let _ = unsafe { SetFocus(Some(hwnd)) };
+            restore_story_owner_focus(hwnd);
             if let Err(error) = result {
                 self.set_notice(hwnd, error.to_string());
             }
@@ -536,7 +547,7 @@ impl WindowState {
         self.file_prompt.set(true);
         let result = crate::story_dialog::inspect_group_text_box(hwnd, &text, opened.as_ref().and_then(|(_, range)| *range));
         self.file_prompt.set(false);
-        let _ = unsafe { SetFocus(Some(hwnd)) };
+        restore_story_owner_focus(hwnd);
         let range = match result {
             Ok(Some(range)) => range,
             Ok(None) => return,
@@ -710,7 +721,7 @@ impl WindowState {
         self.file_prompt.set(true);
         let result = crate::story_dialog::confirm_cell_endnote_selection(hwnd, &text, initial, &save_as);
         self.file_prompt.set(false);
-        let _ = unsafe { SetFocus(Some(hwnd)) };
+        restore_story_owner_focus(hwnd);
         let range = match result {
             Ok(Some(range)) => range,
             Ok(None) => return true,
@@ -891,7 +902,7 @@ impl WindowState {
         if !is_current_owner(&self.preview.borrow()) {
             return;
         }
-        let _ = unsafe { SetFocus(Some(hwnd)) };
+        restore_story_owner_focus(hwnd);
         let range = match result {
             Ok(Some(range)) => range,
             Ok(None) => return,
@@ -1726,4 +1737,57 @@ mod cell_input_field_publication_tests {
             Err(ViewPreferencesError::Busy)
         ));
     }
+}
+
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[test]
+fn n020_story_exit_restores_only_unclaimed_focus_on_the_active_owner() {
+    use windows::Win32::UI::{
+        Input::KeyboardAndMouse::{GetActiveWindow, SetActiveWindow},
+        WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, ShowWindow, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE,
+            WINDOW_STYLE, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE,
+        },
+    };
+
+    struct WindowHandle(HWND);
+    impl WindowHandle {
+        fn new(parent: Option<HWND>, style: WINDOW_STYLE) -> Self {
+            Self(unsafe { CreateWindowExW(WINDOW_EX_STYLE::default(), w!("STATIC"), w!("N020 읽기 창 포커스"),
+                style, 0, 0, 200, 120, parent, None, None, None) }.unwrap())
+        }
+    }
+    impl Drop for WindowHandle {
+        fn drop(&mut self) { let _ = unsafe { DestroyWindow(self.0) }; }
+    }
+
+    crate::window::on_test_desktop("N020StoryExitOwner", |_| {
+        let owner = WindowHandle::new(None, WS_OVERLAPPEDWINDOW);
+        let peer = WindowHandle::new(None, WS_OVERLAPPEDWINDOW);
+        let child = WindowHandle::new(Some(owner.0), WS_CHILD | WS_VISIBLE | WS_TABSTOP);
+        unsafe {
+            let _ = ShowWindow(owner.0, SW_SHOWNOACTIVATE);
+            let _ = ShowWindow(peer.0, SW_SHOWNOACTIVATE);
+            let _ = SetActiveWindow(peer.0);
+            let _ = SetFocus(Some(peer.0));
+        }
+        assert_eq!(unsafe { (GetActiveWindow(), GetFocus()) }, (peer.0, peer.0));
+        restore_story_owner_focus(owner.0);
+        assert_eq!(unsafe { (GetActiveWindow(), GetFocus()) }, (peer.0, peer.0));
+
+        unsafe {
+            let _ = SetActiveWindow(owner.0);
+            let _ = SetFocus(Some(child.0));
+        }
+        assert_eq!(unsafe { (GetActiveWindow(), GetFocus()) }, (owner.0, child.0));
+        restore_story_owner_focus(owner.0);
+        assert_eq!(unsafe { GetFocus() }, child.0);
+
+        let _ = unsafe { SetFocus(None) };
+        assert_eq!(unsafe { GetActiveWindow() }, owner.0);
+        assert!(unsafe { GetFocus() }.0.is_null());
+        restore_story_owner_focus(owner.0);
+        assert_eq!(unsafe { (GetActiveWindow(), GetFocus()) }, (owner.0, owner.0));
+    });
 }

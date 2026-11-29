@@ -2413,6 +2413,7 @@ impl WindowState {
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
         let tab = self.active_document_tab();
+        let tab_epoch = self.manual_model_tab_epoch.get();
         let version = self.preview.borrow().document_version();
         let selection = match crate::model_dialog::choose_local_model(hwnd, None) {
             Ok(Some(selection)) => selection,
@@ -2452,7 +2453,9 @@ impl WindowState {
         } else {
             None
         };
-        if self.active_document_tab() != tab || !self.preview.borrow().is_current_version(version) {
+        if self.active_document_tab() != tab || self.manual_model_tab_epoch.get() != tab_epoch
+            || !self.preview.borrow().is_current_version(version)
+        {
             return self.set_notice(hwnd, "확인한 탭 또는 문서가 바뀌어 전송하지 않았습니다.");
         }
         let settings = match chat.confirm_local_settings(selection) {

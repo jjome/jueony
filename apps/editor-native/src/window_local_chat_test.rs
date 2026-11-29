@@ -1614,7 +1614,7 @@ fn native_local_reference_wire_rejects_stale_sources_and_keeps_roles_separate() 
             assert_eq!(visited, 3);
         };
 
-        for case in ["cancel", "tab", "workspace", "replacement"] {
+        for case in ["cancel", "tab", "tab-return", "workspace", "replacement"] {
             let no_request = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
             no_request.set_nonblocking(true).unwrap();
             let port = no_request.local_addr().unwrap().port();
@@ -1627,9 +1627,14 @@ fn native_local_reference_wire_rejects_stale_sources_and_keeps_roles_separate() 
             invoke_reference(port, scenario(samples[0].0, HWP), Box::new(move || {
                 match case {
                     "cancel" => return false,
-                    "tab" => {
+                    "tab" | "tab-return" => {
                         let state = unsafe { (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState).as_ref() }.unwrap();
                         state.change_tab_during_test_prompt(owner);
+                        if case == "tab-return" {
+                            state.change_tab_during_test_prompt(owner);
+                            assert_eq!(state.active_document_tab(), tab);
+                            assert!(state.preview.borrow().is_current_version(version));
+                        }
                     }
                     "workspace" => {
                         let mut competing = WorkspaceStore::open(&directory).unwrap();
@@ -1651,6 +1656,9 @@ fn native_local_reference_wire_rejects_stale_sources_and_keeps_roles_separate() 
                 assert_eq!(state.active_document_tab(), tab);
             }
             assert!(state.preview.borrow().is_current_version(version));
+            if case == "tab-return" {
+                assert_eq!(state.preview.borrow().notice(), Some("확인한 탭 또는 문서가 바뀌어 전송하지 않았습니다."));
+            }
             if case == "workspace" {
                 store.refresh().unwrap();
                 store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();

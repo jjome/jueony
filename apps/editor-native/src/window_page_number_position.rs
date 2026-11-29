@@ -20,12 +20,14 @@ pub(super) struct PageNumberPrefix {
 enum PrefixAction {
     PageNumber,
     InsertTable,
+    InsertFootnote,
     IgnoreTable,
 }
 
 impl PrefixAction {
     fn for_key(key: u16) -> Option<Self> {
         match key {
+            key if key == VK_N.0 => Some(Self::InsertFootnote),
             key if key == VK_P.0 => Some(Self::PageNumber),
             key if key == VK_T.0 => Some(Self::InsertTable),
             _ => None,
@@ -34,6 +36,7 @@ impl PrefixAction {
 
     fn key(self) -> u16 {
         match self {
+            Self::InsertFootnote => VK_N.0,
             Self::PageNumber => VK_P.0,
             Self::InsertTable | Self::IgnoreTable => VK_T.0,
         }
@@ -52,11 +55,10 @@ impl WindowState {
         let key = message.wParam.0 as u16;
         match message.message {
             WM_KEYDOWN => self.page_number_prefix_keydown(hwnd, key, message.lParam.0, message.time),
-            WM_KEYUP if key == VK_N.0 => {
-                self.page_number_prefix_key_held.set(false);
-                false
-            }
-            WM_KEYUP if key == VK_P.0 || key == VK_T.0 => {
+            WM_KEYUP => {
+                if key == VK_N.0 {
+                    self.page_number_prefix_key_held.set(false);
+                }
                 if self.page_number_prefix.borrow().as_ref().and_then(|prefix| prefix.action.map(PrefixAction::key)) != Some(key) {
                     return false;
                 }
@@ -114,7 +116,8 @@ impl WindowState {
                     let current = self.page_number_prefix_target_is_current(hwnd, &prefix.target);
                     let chosen = match action {
                         PrefixAction::PageNumber if current => Some(PrefixAction::PageNumber),
-                        PrefixAction::InsertTable if current && self.table_prefix_target_ready() => Some(PrefixAction::InsertTable),
+                        PrefixAction::InsertTable if current && self.body_insert_prefix_target_ready() => Some(PrefixAction::InsertTable),
+                        PrefixAction::InsertFootnote if current && self.body_insert_prefix_target_ready() => Some(PrefixAction::InsertFootnote),
                         PrefixAction::InsertTable => Some(PrefixAction::IgnoreTable),
                         _ => None,
                     };
@@ -166,7 +169,7 @@ impl WindowState {
         })
     }
 
-    fn table_prefix_target_ready(&self) -> bool {
+    fn body_insert_prefix_target_ready(&self) -> bool {
         self.active_document_allows_cell_edit()
             && self.preview.try_borrow().is_ok_and(|preview| preview.body_insertion().is_ok())
     }
@@ -197,8 +200,13 @@ impl WindowState {
         match prefix.action {
             Some(PrefixAction::PageNumber) => self.change_page_number_placement(hwnd),
             Some(PrefixAction::InsertTable) => {
-                if self.table_prefix_target_ready() {
+                if self.body_insert_prefix_target_ready() {
                     self.run_file_command(hwnd, FileCommand::InsertTable);
+                }
+            }
+            Some(PrefixAction::InsertFootnote) => {
+                if self.body_insert_prefix_target_ready() {
+                    self.run_file_command(hwnd, FileCommand::AddFootnote);
                 }
             }
             None => self.run_file_command(hwnd, FileCommand::New),

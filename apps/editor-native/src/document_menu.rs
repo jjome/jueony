@@ -544,7 +544,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::DeleteTableRow, w!("선택한 행 삭제")),
         (MenuCommand::DeleteTableColumn, w!("선택한 열 삭제")),
         (MenuCommand::EditMergedPrimaryParagraph, w!("병합 셀 문단 교체…")),
-        (MenuCommand::AddFootnote, w!("새 각주 삽입")),
+        (MenuCommand::AddFootnote, w!("새 각주 삽입\tCtrl+N,N")),
         (MenuCommand::EditFootnote, w!("캐럿 위치의 각주 편집")),
         (MenuCommand::EditEndnote, w!("캐럿 위치의 미주 편집")),
         (MenuCommand::ViewBodyEndnote, w!("캐럿 위치의 미주 첫 문단 보기")),

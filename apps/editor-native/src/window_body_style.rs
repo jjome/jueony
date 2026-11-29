@@ -732,12 +732,38 @@ impl WindowState {
         };
         let Some(scope) = self.capture_formatting_target(hwnd) else { return };
         self.file_prompt.set(true);
-        let selected = crate::file_dialog::open_portable_styles(hwnd);
+        let selected = (|| {
+            let Some(path) = crate::file_dialog::open_portable_styles(hwnd)
+                .map_err(|_| "스타일 파일을 열 수 없습니다.")? else { return Ok(None); };
+            let current = || !self.tsf_is_composing() && self.formatting_target_matches(&self.preview.borrow(), &scope);
+            if !current() { return Err("파일 선택 중 대상 문서가 변경되었습니다."); }
+            let review = jueony_editor_native::workspaces::PortableStyleImportReview::read(&path)
+                .map_err(|_| "가져올 수 있는 문단 또는 글자 스타일 JSON을 선택하세요.")?;
+            let styles = review.styles();
+            let mut definitions = String::new();
+            for style in styles {
+                if style.style_type == 0 {
+                    let next = &styles[style.next_package_index];
+                    definitions.push_str(&format!("문단: {} · 다음 스타일: {}\r\n", style.name, next.name));
+                } else {
+                    definitions.push_str(&format!("글자: {}\r\n", style.name));
+                }
+            }
+            let summary = format!("스타일 정의 {}개를 현재 문서에 추가합니다.", styles.len());
+            if !crate::model_dialog::confirm_portable_style_import(hwnd, &summary, &definitions)
+                .map_err(|_| "스타일 가져오기 확인 창을 열 수 없습니다.")? {
+                return Ok(None);
+            }
+            if !current() { return Err("확인 중 대상 문서가 변경되었습니다."); }
+            Ok(Some((path, review)))
+        })();
         self.file_prompt.set(false);
         match selected {
-            Ok(Some(path)) => self.run_formatting_edit(hwnd, scope, |preview| {
-                let message = match preview.import_portable_styles(version, &path) {
+            Ok(Some((path, review))) => self.run_formatting_edit(hwnd, scope, |preview| {
+                let message = match preview.import_portable_styles(version, &path, &review) {
                     Ok(()) => "스타일을 가져왔습니다.",
+                    Err(jueony_editor_native::DocumentError::StaleVersion) =>
+                        "확인한 JSON 원본 또는 대상 문서가 변경되었습니다. 파일을 다시 선택하세요.",
                     Err(jueony_editor_native::DocumentError::Unsupported) =>
                         "스타일의 JSON 형식과 대상 문서에 있는 서식을 확인하세요.",
                     Err(error) => style_import_error_notice(error),
@@ -745,7 +771,7 @@ impl WindowState {
                 preview.show_notice(message);
             }),
             Ok(None) => {}
-            Err(_) => self.set_notice(hwnd, "스타일 파일을 열 수 없습니다."),
+            Err(message) => self.set_notice(hwnd, message),
         }
     }
 
@@ -2743,6 +2769,7 @@ mod tests {
         static IMPORT_WRITER: RefCell<Option<std::fs::File>> = const { RefCell::new(None) };
         static CHARACTER_FILE_REPLACEMENT: RefCell<Option<(PathBuf, Vec<u8>)>> = const { RefCell::new(None) };
         static RENAME_CONFIRM: std::cell::Cell<Option<(bool, Option<fn(HWND)>)>> = const { std::cell::Cell::new(None) };
+        static PORTABLE_IMPORT_CONFIRM: std::cell::Cell<Option<(bool, Option<fn(HWND)>)>> = const { std::cell::Cell::new(None) };
     }
 
     fn replace_character_style_file(_: HWND) {
@@ -2755,9 +2782,16 @@ mod tests {
     }
 
     unsafe extern "system" fn answer_style_dialog(owner: HWND, _: u32, _: usize, _: u32) {
-        if RENAME_CONFIRM.get().is_some() {
-            if let Ok(dialog) = unsafe { FindWindowExW(None, None, w!("#32770"), w!("문단 스타일 이름 변경 확인")) } {
-                let (accept, before) = RENAME_CONFIRM.take().unwrap();
+        let confirmation = if RENAME_CONFIRM.get().is_some() {
+            Some((&RENAME_CONFIRM, w!("문단 스타일 이름 변경 확인")))
+        } else if PORTABLE_IMPORT_CONFIRM.get().is_some() {
+            Some((&PORTABLE_IMPORT_CONFIRM, w!("JSON 스타일 가져오기 확인")))
+        } else {
+            None
+        };
+        if let Some((answer, title)) = confirmation {
+            if let Ok(dialog) = unsafe { FindWindowExW(None, None, w!("#32770"), title) } {
+                let (accept, before) = answer.take().unwrap();
                 if let Some(before) = before { before(owner); }
                 let button = if accept { IDOK.0 as usize } else { 2 };
                 unsafe {
@@ -2860,6 +2894,18 @@ mod tests {
                 SendMessageW(window, WM_CLOSE, None, None);
             }
         }
+    }
+
+    fn import_portable_style_via_menu(hwnd: HWND, path: &Path, accept: bool) {
+        use crate::file_dialog::modal_test::VIEW_BACKUP_REQUEST;
+
+        VIEW_BACKUP_REQUEST.set(Some((path.to_owned(), false)));
+        PORTABLE_IMPORT_CONFIRM.set(Some((accept, None)));
+        assert_ne!(unsafe { SetTimer(Some(hwnd), 872, 100, Some(answer_style_dialog)) }, 0);
+        send_command(hwnd, MenuCommand::ImportPortableParagraphStyles);
+        let _ = unsafe { KillTimer(Some(hwnd), 872) };
+        assert!(VIEW_BACKUP_REQUEST.take().is_none());
+        assert!(PORTABLE_IMPORT_CONFIRM.take().is_none(), "missing import confirmation: {path:?}");
     }
 
     fn import_via_menu(hwnd: HWND, path: Option<&Path>, name: Option<&'static str>, steps: u8) {
@@ -4417,11 +4463,7 @@ mod tests {
         let (authored, _) = author_portable_pair_with_tabs(
             &mut editor, &canonical, &[single, third, second, first], geometry, false,
         );
-        let import = |path: &Path| {
-            VIEW_BACKUP_REQUEST.set(Some((path.to_owned(), false)));
-            send_command(hwnd, MenuCommand::ImportPortableParagraphStyles);
-            assert!(VIEW_BACKUP_REQUEST.take().is_none());
-        };
+        let import = |path: &Path| import_portable_style_via_menu(hwnd, path, true);
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             let bytes = editor.encode_document(authored, format).unwrap();
             let source = scratch.join(format!("style-chain-source.{ext}"));
@@ -4564,11 +4606,7 @@ mod tests {
         let (target_template, target_shape) = author(true, None);
         let (resized_template, _) = author(false, Some(1773));
         assert_ne!(source_shape, target_shape);
-        let choose_import = |path: &Path, cancel| {
-            VIEW_BACKUP_REQUEST.set(Some((path.to_owned(), cancel)));
-            send_command(hwnd, MenuCommand::ImportPortableParagraphStyles);
-            assert!(VIEW_BACKUP_REQUEST.take().is_none());
-        };
+        let choose_import = |path: &Path, cancel: bool| import_portable_style_via_menu(hwnd, path, !cancel);
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             let source_bytes = editor.encode_document(source_template, format).unwrap();
             let target_bytes = editor.encode_document(target_template, format).unwrap();
@@ -4933,11 +4971,10 @@ mod tests {
         original: &Path, package: &Path, resources: PortablePairResources, geometry: jueony_editor_native::ParagraphGeometry,
         outline_id: u16,
     ) {
-        use crate::file_dialog::modal_test::{FORM_SAVE_REQUEST, VIEW_BACKUP_REQUEST};
+        use crate::file_dialog::modal_test::FORM_SAVE_REQUEST;
 
         let state = &window.state;
         let hwnd = window.hwnd;
-        let command = MenuCommand::ImportPortableParagraphStyles;
         let original_bytes = std::fs::read(original).unwrap();
         let package_bytes = std::fs::read(package).unwrap();
         let mut reference = jueony_editor_native::open();
@@ -4983,11 +5020,7 @@ mod tests {
         };
         let revision = || state.preview.borrow().page_with_version().unwrap().0;
         let encode = || state.preview.borrow().serialize_for_page_approval_test(format);
-        let choose = |path: &Path, cancel| {
-            VIEW_BACKUP_REQUEST.set(Some((path.to_owned(), cancel)));
-            send_command(hwnd, command);
-            assert!(VIEW_BACKUP_REQUEST.take().is_none());
-        };
+        let choose = |path: &Path, cancel: bool| import_portable_style_via_menu(hwnd, path, !cancel);
 
         let before = revision();
         let unchanged = encode();

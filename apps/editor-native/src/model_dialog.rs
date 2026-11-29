@@ -294,6 +294,12 @@ pub(crate) fn confirm_style_alignment(
     confirm_text_change(owner, "문단 스타일 정의 정렬 변경 확인", before, after, &AGENT_EDIT_CONTROLS)
 }
 
+pub(crate) fn confirm_portable_style_import(
+    owner: HWND, summary: &str, definitions: &str,
+) -> Result<bool, ModelDialogError> {
+    confirm_text_change(owner, "JSON 스타일 가져오기 확인", summary, definitions, &AGENT_EDIT_CONTROLS)
+}
+
 pub(crate) fn confirm_gallery_style_import(
     owner: HWND, before: &str, after: &str,
 ) -> Result<bool, ModelDialogError> {

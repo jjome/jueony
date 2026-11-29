@@ -78,6 +78,41 @@ pub struct StylePreview {
     pub basics: StyleBasics,
 }
 
+pub struct PortableStyleImportReview {
+    source_identity: LinkedFileIdentity,
+    source_sha256: String,
+    styles: Vec<StylePreview>,
+}
+
+impl PortableStyleImportReview {
+    pub fn read(source: &Path) -> Result<Self> {
+        let (file, bytes) = read_legacy_source(source).map_err(Source)?;
+        let source_identity = LinkedFileIdentity::read(&file).map_err(|error| Source(error.into()))?;
+        Ok(Self {
+            source_identity,
+            source_sha256: digest(&bytes),
+            styles: read_portable_styles(&bytes)?,
+        })
+    }
+
+    pub fn styles(&self) -> &[StylePreview] {
+        &self.styles
+    }
+
+    pub(crate) fn hold(
+        &self, source: &Path,
+    ) -> Result<(std::fs::File, rhwp_wrap::PortableStylePackage)> {
+        let (file, bytes) = read_legacy_source(source).map_err(|_| SourceChanged)?;
+        let identity = LinkedFileIdentity::read(&file).map_err(|error| Source(error.into()))?;
+        if identity != self.source_identity || digest(&bytes) != self.source_sha256 {
+            return Err(SourceChanged);
+        }
+        let package = parse_portable_styles(&bytes, PortableStyleScope::AllSupported)?;
+        styles(&package, true)?;
+        Ok((file, portable_package(package)?))
+    }
+}
+
 #[derive(Debug)]
 pub struct StyleBasics {
     pub fonts: [String; 7],

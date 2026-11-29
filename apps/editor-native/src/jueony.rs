@@ -443,6 +443,14 @@ impl Jueony {
         self.host.import_portable_styles(version, source, crate::workspaces::PortableStyleScope::AllSupported)
     }
 
+    #[cfg(windows)]
+    pub fn import_reviewed_portable_styles(
+        &mut self, version: DocumentVersion, source: &std::path::Path,
+        review: &crate::workspaces::PortableStyleImportReview,
+    ) -> Result<(DocumentVersion, Vec<u8>), DocumentError> {
+        self.host.import_reviewed_portable_styles(version, source, review)
+    }
+
     /// Adds the sole self-linked paragraph style from a reviewed institution profile.
     #[cfg(windows)]
     pub fn import_reviewed_gallery_paragraph(

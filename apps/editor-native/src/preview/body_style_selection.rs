@@ -748,11 +748,12 @@ impl Preview {
 
     pub(crate) fn import_portable_styles(
         &mut self, version: DocumentVersion, source: &std::path::Path,
+        review: &jueony_editor_native::workspaces::PortableStyleImportReview,
     ) -> Result<(), DocumentError> {
         if self.version != version {
             return Err(DocumentError::StaleVersion);
         }
-        let (version, _) = self.editor.import_portable_styles(version, source)?;
+        let (version, _) = self.editor.import_reviewed_portable_styles(version, source, review)?;
         self.refresh_formatted_body(version);
         Ok(())
     }

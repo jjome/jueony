@@ -302,6 +302,20 @@ impl Host {
     }
 
     #[cfg(windows)]
+    pub(crate) fn import_reviewed_portable_styles(
+        &mut self, version: DocumentVersion, source: &std::path::Path,
+        review: &crate::workspaces::PortableStyleImportReview,
+    ) -> Result<(DocumentVersion, Vec<u8>), DocumentError> {
+        use crate::workspaces::StyleGalleryPreviewError;
+        self.current_document(version)?;
+        let (_source_hold, styles) = review.hold(source).map_err(|error| match error {
+            StyleGalleryPreviewError::SourceChanged => DocumentError::StaleVersion,
+            _ => DocumentError::Unsupported,
+        })?;
+        self.import_resolved_portable_styles(version, &styles)
+    }
+
+    #[cfg(windows)]
     pub(crate) fn import_reviewed_gallery_styles(
         &mut self, version: DocumentVersion, store: &mut crate::workspaces::WorkspaceStore,
         review: &crate::workspaces::StyleGalleryPreview, source: &std::path::Path,

@@ -1513,6 +1513,7 @@ impl EngineDocument {
         {
             return Err(EditDocumentError::UnsupportedContent);
         }
+        drop(shapes);
         self.add_style_definition(name, 1, 0, char_shape_id, Some(0), None)
     }
 

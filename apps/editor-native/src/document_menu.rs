@@ -382,7 +382,7 @@ const FONT_ITEMS: MenuItems = &[
 
 const MENUS: &[(PCWSTR, MenuItems)] = &[
     (w!("파일(&F)"), &[
-        (MenuCommand::New, w!("새 문서\tCtrl+N")),
+        (MenuCommand::New, w!("새 문서\tAlt+N / Ctrl+N")),
         (MenuCommand::Open, w!("열기\tCtrl+O")),
         (MenuCommand::NewTab, w!("새 문서 탭\tCtrl+T")),
         (MenuCommand::OpenInNewTab, w!("새 탭에서 열기")),
@@ -484,7 +484,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ParagraphSpacingAfter, w!("문단 뒤 6pt 간격")),
         (MenuCommand::ParagraphTabs, w!("문단 탭 위치")),
         (MenuCommand::Find, w!("본문 찾기\tCtrl+F")),
-        (MenuCommand::Replace, w!("본문 바꾸기\tCtrl+H")),
+        (MenuCommand::Replace, w!("본문 바꾸기\tCtrl+H / Ctrl+F2")),
         (MenuCommand::InsertSymbol, w!("특수 문자 넣기")),
         (MenuCommand::InsertCalendarStamp, w!("날짜·시간 문자열…\tCtrl+K,D")),
         (MenuCommand::InsertPageBreak, w!("쪽 나누기")),

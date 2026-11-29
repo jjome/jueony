@@ -370,7 +370,9 @@ fn find_shortcut(key: u16, control: bool, shift: bool) -> Option<FindDialogMode>
     }
     match key {
         key if key == VK_F.0 => Some(FindDialogMode::Find),
-        key if key == VK_H.0 => Some(FindDialogMode::Replace),
+        key if key == VK_H.0 || key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F2.0 => {
+            Some(FindDialogMode::Replace)
+        }
         _ => None,
     }
 }
@@ -1187,6 +1189,7 @@ impl WindowState {
             WindowsAndMessaging::WM_SYSKEYDOWN,
         };
         let command = match message.wParam.0 as u16 {
+            key if key == VK_N.0 => FileCommand::New,
             key if key == VK_O.0 => FileCommand::Open,
             key if key == VK_S.0 => FileCommand::Save,
             key if key == VK_V.0 => FileCommand::SaveNew,
@@ -1206,6 +1209,7 @@ impl WindowState {
             return true;
         }
         let menu = match command {
+            FileCommand::New => Some(MenuCommand::New),
             FileCommand::Open => Some(MenuCommand::Open),
             FileCommand::Print(NUpMode::One) => Some(MenuCommand::Print),
             _ => None,

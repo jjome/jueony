@@ -13,6 +13,7 @@ const DESKTOP_TEST_CHILD: &str = "JUEONY_TABLE_CAPTION_DESKTOP_TEST_CHILD";
 enum Action {
     Cancel,
     Apply,
+    ReplaceSourceAndApply { source: PathBuf, displaced: PathBuf },
     SwitchSelection { point: LPARAM, page_x: f64, page_y: f64 },
     SwitchTab(PathBuf),
     Inspect { script: String, bounds: String },
@@ -281,6 +282,19 @@ fn exercise_text_box(format: DocumentFormat, ext: &str, source: &[u8]) {
     assert!(!state.preview.borrow().has_unsaved_changes());
     command(hwnd, MenuCommand::Undo);
     assert!(state.preview.borrow().is_current_version(version));
+    let displaced = scratch.path().join(format!("displaced.{ext}"));
+    drive_object_modal(&window, Action::ReplaceSourceAndApply { source: input.clone(), displaced: displaced.clone() },
+        Some(REPLACEMENT), open);
+    assert_eq!(unsafe { GetFocus() }, hwnd);
+    assert_eq!(caret(), before);
+    assert_eq!(read(), "가😀다");
+    assert!(state.preview.borrow().is_current_version(version));
+    assert!(!state.preview.borrow().has_unsaved_changes());
+    assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(DocumentError::HistoryUnavailable));
+    assert_eq!(std::fs::read(&input).unwrap(), source);
+    assert_eq!(std::fs::read(&displaced).unwrap(), source);
+    std::fs::remove_file(&input).unwrap();
+    std::fs::rename(displaced, &input).unwrap();
     drive_object_modal(&window, Action::Apply, Some(REPLACEMENT), open);
     assert_eq!(unsafe { GetFocus() }, hwnd);
     assert_eq!(caret(), before);
@@ -4252,6 +4266,11 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
         match driver.action {
             Action::Cancel | Action::InspectEditableText { .. } => return IDCANCEL,
             Action::Apply => {}
+            Action::ReplaceSourceAndApply { source, displaced } => {
+                let bytes = std::fs::read(&source).unwrap();
+                std::fs::rename(&source, displaced).unwrap();
+                std::fs::write(source, bytes).unwrap();
+            }
             Action::Inspect { script, bounds } => {
                 use windows::Win32::UI::WindowsAndMessaging::{ES_READONLY, GWL_STYLE, GetWindowLongPtrW};
                 let field = unsafe { GetDlgItem(Some(dialog), CAPTION_EDIT).unwrap() };

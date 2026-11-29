@@ -1670,6 +1670,7 @@ impl Preview {
         if edited == capture.original {
             return Ok(false);
         }
+        let _source = self.hold_text_box_edit_source(capture.version)?;
         let (bytes, replacement) = story_difference(&capture.original, edited);
         self.replace_selected_text_box_text(capture, bytes, replacement)
     }
@@ -1700,7 +1701,7 @@ impl Preview {
         &mut self, owner: BodyObjectAddress, acp: u32, character: char,
     ) -> Result<bool, DocumentError> {
         let (capture, byte) = self.selected_text_box_caret_for_edit(owner, acp)?;
-        let _source = self.hold_text_box_caret_source(capture.version)?;
+        let _source = self.hold_text_box_edit_source(capture.version)?;
         let changed = self.replace_selected_text_box_text(capture, byte..byte, character.encode_utf8(&mut [0; 4]))?;
         if changed {
             let caret = byte + character.len_utf8();
@@ -1719,7 +1720,7 @@ impl Preview {
             capture.original[byte..].chars().next().map(|character| byte..byte + character.len_utf8())
         };
         let Some(bytes) = bytes else { return Ok(false) };
-        let _source = self.hold_text_box_caret_source(capture.version)?;
+        let _source = self.hold_text_box_edit_source(capture.version)?;
         let caret = bytes.start;
         let changed = self.replace_selected_text_box_text(capture, bytes, "")?;
         if changed {
@@ -1728,7 +1729,7 @@ impl Preview {
         Ok(changed)
     }
 
-    fn hold_text_box_caret_source(&self, version: DocumentVersion) -> Result<Option<std::fs::File>, DocumentError> {
+    fn hold_text_box_edit_source(&self, version: DocumentVersion) -> Result<Option<std::fs::File>, DocumentError> {
         self.file.as_ref().map(|_| self.editor.hold_verified_source(version)).transpose()
             .map_err(|_| DocumentError::StaleVersion)
     }

@@ -542,7 +542,11 @@ impl StoredOrderedDirectObjects {
         fingerprint: CellDocumentFingerprint, editor: &crate::Jueony, version: crate::DocumentVersion,
         page: &crate::DocumentPage, order: &[OrderedDirectObjectAddress], generation: ViewSourceGeneration,
     ) -> Option<Self> {
-        if !(2..=32).contains(&order.len()) || page.equations.len() + page.pictures.len() != order.len() {
+        let roster = (page.equations.len(), page.pictures.len());
+        let count = roster.0.checked_add(roster.1)?;
+        if !(2..=32).contains(&count) || !(2..=count).contains(&order.len())
+            || (roster == (2, 2) && order.len() != count)
+        {
             return None;
         }
         let ordered_members = order.iter().map(|address| match *address {

@@ -88,28 +88,28 @@ pub(crate) struct PaintedPicture {
     pub(crate) payload: jueony_editor_native::view_preferences::DocumentContentFingerprint,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) enum DirectObjectPaint {
     TwoPictures { equation: PaintedEquation, pictures: [jueony_editor_native::BodyObjectAddress; 2] },
     TwoEquations { equations: [PaintedEquation; 2], picture: PaintedPicture },
-    Four { equations: [PaintedEquation; 2], pictures: [PaintedPicture; 2] },
+    Ordered { equations: Vec<PaintedEquation>, pictures: Vec<PaintedPicture> },
 }
 
 impl DirectObjectPaint {
-    pub(crate) fn matches(self, equations: &[PaintedEquation], pictures: &[PaintedPicture]) -> bool {
+    pub(crate) fn matches(&self, equations: &[PaintedEquation], pictures: &[PaintedPicture]) -> bool {
         match self {
-            Self::TwoPictures { equation, pictures: owners } => equations == [equation]
+            Self::TwoPictures { equation, pictures: owners } => equations == [*equation]
                 && pictures.len() == 2 && owners.iter().all(|owner| pictures.iter().any(|entry| entry.owner == *owner)),
             Self::TwoEquations { equations: [first, second], picture } =>
-                (equations == [first, second] || equations == [second, first]) && pictures == [picture],
-            Self::Four { equations: expected_equations, pictures: expected_pictures } =>
-                equations.len() == 2 && pictures.len() == 2
+                (equations == [*first, *second] || equations == [*second, *first]) && pictures == [*picture],
+            Self::Ordered { equations: expected_equations, pictures: expected_pictures } =>
+                equations.len() == expected_equations.len() && pictures.len() == expected_pictures.len()
                     && expected_equations.iter().all(|item| equations.contains(item))
                     && expected_pictures.iter().all(|item| pictures.contains(item)),
         }
     }
 
-    pub(crate) fn is_two_equations(self) -> bool { matches!(self, Self::TwoEquations { .. }) }
+    pub(crate) fn is_two_equations(&self) -> bool { matches!(self, Self::TwoEquations { .. }) }
 }
 
 pub(crate) struct DirectObjectHighlight {

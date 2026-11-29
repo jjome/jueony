@@ -37,6 +37,7 @@ impl WindowState {
         self.update_tab_name();
         self.png_tab_scope.borrow_mut().clear();
         self.reference_tab_scope.borrow_mut().clear();
+        self.reference_search_return.take();
         self.stamp_open_tab_scopes();
         Ok(())
     }
@@ -61,6 +62,18 @@ impl WindowState {
         };
         self.document_protection.set(protected(&preview));
         let Some(WindowTabs { strip, session }) = session.as_mut() else { return };
+        {
+            let active = session.active();
+            let version = |id| if id == active { Some(preview.document_version()) }
+                else { session.parked_preview(id).map(Preview::document_version) };
+            let mut pending = self.reference_search_return.borrow_mut();
+            if pending.as_ref().is_some_and(|resume|
+                version(resume.source_tab) != Some(resume.source_version)
+                || version(resume.request_tab) != Some(resume.request_version))
+            {
+                pending.take();
+            }
+        }
         let changed = session.refresh_labels(&preview, protected, |entries, id| strip.replace(entries, Some(id)));
         if matches!(changed, Ok(true)) {
             self.tab_height.set(strip.height_px());

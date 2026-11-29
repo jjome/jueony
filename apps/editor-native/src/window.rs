@@ -2327,6 +2327,15 @@ impl WindowState {
             })
     }
 
+    fn discard_stale_reference_registration(&self, store: Option<&WorkspaceStore>) {
+        let mut pending = self.reference_search_return.borrow_mut();
+        if pending.as_ref().is_some_and(|resume|
+            !store.is_some_and(|store| resume.source.registration_is_current(store)))
+        {
+            pending.take();
+        }
+    }
+
     fn resume_reference_search(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.model_session.has_request() || self.model_session.has_review()
             || self.tsf_is_composing() || !self.drain_tsf(hwnd, true)

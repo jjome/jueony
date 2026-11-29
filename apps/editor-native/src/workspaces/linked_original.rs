@@ -60,6 +60,15 @@ impl LinkedOriginal {
         Ok(Self { file, format, location })
     }
 
+    /// Check the in-memory registration scope without reopening the source.
+    pub fn registration_is_current(&self, store: &WorkspaceStore) -> bool {
+        let state = store.state();
+        store.directory() == self.file.profile
+            && state.active_workspace() == Some(self.file.workspace)
+            && state.revision() == self.file.revision
+            && state.linked_folder(self.file.workspace, self.file.folder).is_some()
+    }
+
     /// Explicitly reopen as verified bytes. The caller can open these bytes in memory.
     pub fn open(&self, store: &mut WorkspaceStore) -> io::Result<OpenedLinkedOriginal> {
         let bytes = self.file.open(store)?;

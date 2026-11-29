@@ -253,9 +253,13 @@ impl WindowState {
     }
 
     pub(super) fn refresh_workspace_pane_label(&self) {
-        let Some(button) = self.chat_pane.workspace_button.get() else { return };
+        let button = self.chat_pane.workspace_button.get();
+        if button.is_none() && self.reference_search_return.borrow().is_none() { return; }
         let session = WorkspaceSession::existing(workspace_session_fixture());
-        self.reload_work_document_tree(session.as_ref().ok().and_then(|session| session.as_ref()));
+        let current = session.as_ref().ok().and_then(|session| session.as_ref());
+        self.discard_stale_reference_registration(current.map(WorkspaceSession::store));
+        let Some(button) = button else { return };
+        self.reload_work_document_tree(current);
         if let Some(pane) = self.chat_pane.reference_pane.borrow_mut().as_mut() {
             let store = session.as_ref().ok().and_then(|session| session.as_ref()).map(WorkspaceSession::store);
             let _ = pane.reload(store);

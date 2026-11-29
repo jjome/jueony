@@ -1703,6 +1703,14 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     pub(crate) fn delete_table_strip(
         &mut self, version: DocumentVersion, cell: CellParagraph, by_row: bool,
     ) -> Result<(DocumentVersion, crate::TableDimensions), DocumentError> {
+        self.current_document(version)?;
+        let source = self.files.get(&version.document).map(FileBinding::hold_verified_source)
+            .transpose().map_err(|_| DocumentError::StaleVersion)?;
+        if let Some(source) = &source {
+            if source.metadata().map_err(|_| DocumentError::StaleVersion)?.permissions().readonly() {
+                return Err(DocumentError::ProtectedDocument);
+            }
+        }
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.delete_table_strip(doc, version, cell, by_row)
     }

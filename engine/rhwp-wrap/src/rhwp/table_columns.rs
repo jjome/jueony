@@ -31,7 +31,7 @@ pub(super) struct HwpxColumnIds {
 impl HwpxColumnIds {
     pub(super) fn encode(&self, core: &DocumentCore) -> Result<Vec<u8>, EditDocumentError> {
         if !supports_bound_hwpx_aux(core) { return Err(EditDocumentError::UnsupportedContent); }
-        let output = ::rhwp::serializer::hwpx::serialize_hwpx_with_bound_inserted_column_ids(
+        let output = ::rhwp::serializer::hwpx::serialize_hwpx_with_bound_disjoint_column_ids(
             core.document(), &self.body, &self.cells,
         ).map_err(|_| EditDocumentError::EditFailed)?;
         if !output.content_loss().is_empty() { return Err(EditDocumentError::EditFailed); }
@@ -241,6 +241,94 @@ impl EngineDocument {
         })?;
         self.bound_hwpx_column_ids = Some(ids);
         Ok(())
+    }
+
+    pub(super) fn can_reverse_disjoint_hwpx_column(&self, address: TableAddress, column: u16) -> bool {
+        self.opened_format == Some(DocumentFormat::Hwpx) && column == 1
+            && address.anchor.section == 0 && self.core.page_count() == 1
+            && simple_table_anchor(&self.core, address) && supports_bound_hwpx_aux(&self.core)
+            && body_table(&self.core, address).is_some_and(|table| has_disjoint_column_grid(table, 3))
+    }
+
+    pub(super) fn reverse_disjoint_hwpx_column(
+        &mut self, address: TableAddress,
+    ) -> Result<(u16, u16), EditDocumentError> {
+        use ::rhwp::model::style::HeadType;
+        use EditDocumentError::{EditFailed, UnsupportedContent};
+        if !self.can_reverse_disjoint_hwpx_column(address, 1) || self.bound_hwpx_body_ids.is_some() {
+            return Err(UnsupportedContent);
+        }
+        let anchor = address.anchor;
+        let model = self.core.document();
+        let [section] = model.sections.as_slice() else { return Err(UnsupportedContent); };
+        let mut expected = copy_section_model(section);
+        if !raw_section_can_rebuild(section, &expected) { return Err(UnsupportedContent); }
+        let before = body_table(&self.core, address).ok_or(UnsupportedContent)?;
+        let body = section.paragraphs.iter().map(hwpx_paragraph_id).collect::<Option<Vec<_>>>()
+            .ok_or(UnsupportedContent)?;
+        let mut used = HashSet::new();
+        if !body.iter().all(|id| used.insert(*id)) { return Err(UnsupportedContent); }
+        let mut cells = Vec::with_capacity(3);
+        let mut previous = Vec::with_capacity(5);
+        for cell in &before.cells {
+            let [paragraph] = cell.paragraphs.as_slice() else { return Err(UnsupportedContent); };
+            let id = hwpx_paragraph_id(paragraph).filter(|id| used.insert(*id)).ok_or(UnsupportedContent)?;
+            previous.push((cell.row, cell.col, id));
+            if cell.col != 1 { cells.push((cell.row, u16::from(cell.col == 2), id)); }
+        }
+        if self.bound_hwpx_column_ids.as_ref().is_some_and(|saved| {
+            saved.body != body || saved.cells.len() != previous.len()
+                || previous.iter().any(|entry| !saved.cells.contains(entry))
+        }) {
+            return Err(UnsupportedContent);
+        }
+        for row in 0..2 {
+            let empty = &before.cells[before.cell_index_at(row, 1).ok_or(UnsupportedContent)?];
+            let original = &before.cells[before.cell_index_at(row, 2).ok_or(UnsupportedContent)?];
+            let paragraph = &empty.paragraphs[0];
+            if paragraph.para_shape_id != original.paragraphs[0].para_shape_id
+                || !model.doc_info.para_shapes.get(usize::from(paragraph.para_shape_id))
+                    .is_some_and(|shape| shape.head_type == HeadType::None)
+            {
+                return Err(UnsupportedContent);
+            }
+        }
+        let width = before.get_column_widths()[1];
+        let old_layout = disjoint_column_layout(&self.core, address, 3, None)?;
+        let Control::Table(table) = &mut expected.paragraphs[anchor.paragraph].controls[address.control]
+            else { return Err(UnsupportedContent); };
+        table.delete_column(1).map_err(|_| UnsupportedContent)?;
+        if !has_disjoint_column_grid(table, 2) { return Err(UnsupportedContent); }
+        for cell in before.cells.iter().filter(|cell| cell.col != 1) {
+            let mut expected_cell = cell.clone();
+            expected_cell.col = u16::from(cell.col == 2);
+            let index = table.cell_index_at(expected_cell.row, expected_cell.col).ok_or(UnsupportedContent)?;
+            if record_digest(&table.cells[index]) != record_digest(&expected_cell) {
+                return Err(UnsupportedContent);
+            }
+        }
+        let expected_digest = section_model_digest(&expected);
+        let resources = document_resource_state(model);
+        let ids = Arc::new(HwpxColumnIds { body, cells });
+        self.atomic_edit(|core| {
+            core.delete_table_column_native(anchor.section, anchor.paragraph, address.control, 1)
+                .map_err(|_| EditFailed)?;
+            let verify = |core: &DocumentCore| {
+                if section_model_digest(&core.document().sections[anchor.section]) != expected_digest
+                    || document_resource_state(core.document()) != resources
+                {
+                    return Err(EditFailed);
+                }
+                let layout = disjoint_column_layout(core, address, 2, Some(old_layout.table.bounds))?;
+                if !matches_disjoint_column_layout(&old_layout, &layout, width, false) { return Err(EditFailed); }
+                Ok(())
+            };
+            verify(core)?;
+            let reopened = EngineDocument::open(&ids.encode(core)?).map_err(|_| EditFailed)?;
+            verify(&reopened.core)
+        })?;
+        self.bound_hwpx_column_ids = Some(ids);
+        Ok((2, 2))
     }
 
     pub(super) fn can_reverse_disjoint_hwp_column(&self, address: TableAddress, column: u16) -> bool {

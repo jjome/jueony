@@ -143,7 +143,8 @@ impl EngineDocument {
     }
 
     pub(crate) fn can_delete_table_strip(&self, address: TableAddress, index: u16, by_row: bool) -> bool {
-        (!by_row && self.can_reverse_disjoint_hwp_column(address, index))
+        (!by_row && (self.can_reverse_disjoint_hwp_column(address, index)
+            || self.can_reverse_disjoint_hwpx_column(address, index)))
             || self.deletable_table_strip(address, index, by_row).is_ok()
     }
 
@@ -152,6 +153,9 @@ impl EngineDocument {
     ) -> Result<(u16, u16), EditDocumentError> {
         if !by_row && self.can_reverse_disjoint_hwp_column(address, index) {
             return self.edit_disjoint_hwp_column(address, false);
+        }
+        if !by_row && self.can_reverse_disjoint_hwpx_column(address, index) {
+            return self.reverse_disjoint_hwpx_column(address);
         }
         self.delete_table_strip_checked(address, index, by_row, None)
     }

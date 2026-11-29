@@ -69,8 +69,9 @@ fn verify_hwp_sum_copy(original: &[u8], candidate: &[u8], old: &str, new: &str) 
         ([old], [new]) if old.is_ascii_digit() && new.is_ascii_digit() => {
             verify_equal_width_sum_body(&mut expected, &actual, *old, *new)?;
         }
-        _ if is_two_digit_sum(new) && (is_one_digit_sum(old) || is_two_digit_sum(old)) => {
-            verify_two_digit_sum_body(&expected, &actual, old, new)?;
+        _ if is_one_digit_sum(old) && is_two_digit_sum(new)
+            || is_two_digit_sum(old) && (is_one_digit_sum(new) || is_two_digit_sum(new)) => {
+            verify_sum_body_with_two_digit_value(&expected, &actual, old, new)?;
         }
         _ => return None,
     }
@@ -108,7 +109,7 @@ fn is_one_digit_sum(value: &str) -> bool {
     matches!(value.as_bytes(), [digit] if digit.is_ascii_digit())
 }
 
-fn verify_two_digit_sum_body(original: &[u8], candidate: &[u8], old: &str, new: &str) -> Option<()> {
+fn verify_sum_body_with_two_digit_value(original: &[u8], candidate: &[u8], old: &str, new: &str) -> Option<()> {
     use ::rhwp::parser::{record::Record, tags};
 
     let encode = |records: &[Record]| -> Option<Vec<u8>> {
@@ -129,7 +130,6 @@ fn verify_two_digit_sum_body(original: &[u8], candidate: &[u8], old: &str, new: 
     let new_command = utf16(&format!("=SUM(A1:A2)??%.0f;;{new}"));
     let old_display = utf16(old);
     let new_display = utf16(new);
-    let delta = u32::try_from(new_command.len().checked_sub(old_command.len())? / 2).ok()?;
     let mut command = None;
     let mut display = None;
     for (index, record) in records.iter_mut().enumerate() {
@@ -159,12 +159,14 @@ fn verify_two_digit_sum_body(original: &[u8], candidate: &[u8], old: &str, new: 
     let header = owner(display?)?;
     if owner(command?)? != header { return None; }
     let header = &mut records[header];
-    let old_count = 17 + u32::try_from(old.len()).ok()?;
+    let old_units = u32::try_from(old_display.len() / 2).ok()?;
+    let new_units = u32::try_from(new_display.len() / 2).ok()?;
+    let old_count = 17 + old_units;
     if header.level != 2 || header.data.len() != 24 || header.data.get(..4)? != (0x8000_0000 | old_count).to_le_bytes() {
         return None;
     }
     let count = u32::from_le_bytes(header.data[..4].try_into().ok()?);
-    let new_count = (count & 0x7fff_ffff).checked_add(delta)?;
+    let new_count = (count & 0x7fff_ffff).checked_sub(old_units)?.checked_add(new_units)?;
     header.data[..4].copy_from_slice(&((count & 0x8000_0000) | new_count).to_le_bytes());
     (encode(&records)? == candidate).then_some(())
 }
@@ -461,7 +463,7 @@ mod stored_sum_probe {
             ("4", "8", "8", Some("12")),
             ("5", "96", "9", None),
             ("8", "9", "12", Some("13")),
-            ("8", "5", "12", None),
+            ("8", "5", "12", Some("9")),
         ] {
             let (seed, table) = seeded_sum("4", seed_operand);
             let original = seed.encode(format).unwrap();
@@ -793,11 +795,12 @@ impl EngineDocument {
         let changes: serde_json::Value = serde_json::from_str(&changes).ok()?;
         let calculated = changes["value"].as_str()?;
         let two_digit_result = is_two_digit_sum(calculated);
-        let grows = one_digit_source && two_digit_result;
-        if !(two_digit_result || one_digit_source && is_one_digit_sum(calculated)) || calculated == displayed
+        let changes_width = displayed.len() != calculated.len();
+        let has_two_digit_value = !one_digit_source || two_digit_result;
+        if !(two_digit_result || is_one_digit_sum(calculated)) || calculated == displayed
             || changes["dependentChanges"] != serde_json::json!([])
         { return None; }
-        if two_digit_result {
+        if has_two_digit_value {
             let paragraph = &table.cells.get(index)?.paragraphs[0];
             let original_count = if one_digit_source { 18 } else { 19 };
             if paragraph.char_count != original_count || !paragraph.char_count_msb { return None; }
@@ -817,9 +820,10 @@ impl EngineDocument {
         let stored = displayed.to_owned();
         staged.core.update_table_formula_field(0, 0, target.table.control, index, id, &command, sum, precision).ok()?;
         let live = staged.layout(PageRange(0..1)).ok()?;
-        if grows {
+        if changes_width {
             let bounds = live.pages.first()?.text.get(run_index)?.bounds;
-            if old_bounds.width <= 0.0 || bounds.width != old_bounds.width * 2.0
+            let expected_width = if one_digit_source { old_bounds.width * 2.0 } else { old_bounds.width / 2.0 };
+            if old_bounds.width <= 0.0 || bounds.width != expected_width
                 || bounds.x < owner.x || bounds.x + bounds.width > owner.x + owner.width
                 || bounds.y < owner.y || bounds.y + bounds.height > owner.y + owner.height
             { return None; }
@@ -834,10 +838,11 @@ impl EngineDocument {
         {
             return None;
         }
-        if two_digit_result {
+        if has_two_digit_value {
             let (cell, field, _) = reopened.stored_formula_field(target)?;
             let paragraph = body_table(&reopened.core, target.table)?.cells.get(cell)?.paragraphs.first()?;
-            if field.field_id != id || paragraph.char_count != 19 || !paragraph.char_count_msb { return None; }
+            let result_count = if two_digit_result { 19 } else { 18 };
+            if field.field_id != id || paragraph.char_count != result_count || !paragraph.char_count_msb { return None; }
         }
         Some(crate::VerifiedHwpSumCopy { bytes, stored, calculated: calculated.to_owned() })
     }

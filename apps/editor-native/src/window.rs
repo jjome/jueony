@@ -254,6 +254,9 @@ const MK_CONTROL: usize = 0x0008;
 const PREVIOUS_KEY_STATE: isize = 1 << 30;
 const PRINT_POLL_TIMER: usize = 1;
 const RECOVERY_TIMER: usize = 2;
+const BODY_DRAG_EDGE_TIMER: usize = 4;
+const BODY_DRAG_EDGE_INTERVAL_MS: u32 = 55;
+const BODY_DRAG_EDGE_INSET: f32 = 18.0;
 const RECOVERY_FAILED: &str = "자동 복구본을 저장하지 못했습니다.";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -607,6 +610,7 @@ struct WindowState {
     rectangle_caret_painted: Cell<bool>,
     cell_endnote_read: RefCell<Option<window_document_view::CellEndnoteReadRequest>>,
     text_drag: Cell<Option<TextDrag>>,
+    body_drag_edge: Cell<Option<LPARAM>>,
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     scripted_paste: Cell<Option<&'static str>>,
     find_dialog: RefCell<Option<FindDialog>>,
@@ -848,6 +852,7 @@ impl Window {
             rectangle_caret_painted: Cell::new(false),
             cell_endnote_read: RefCell::new(None),
             text_drag: Cell::new(None),
+            body_drag_edge: Cell::new(None),
             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
             scripted_paste: Cell::new(None),
             find_dialog: RefCell::new(None),
@@ -1005,9 +1010,14 @@ unsafe extern "system" fn window_proc(
             if state.clear_rectangle_caret() { invalidate(hwnd); }
             state.begin_text_drag(hwnd, wparam, lparam)
         } => (),
-        WM_MOUSEMOVE if wparam.0 & MK_LBUTTON != 0 && state.extend_text_drag(hwnd, lparam) => (),
+        WM_MOUSEMOVE if wparam.0 & MK_LBUTTON != 0 && state.extend_text_drag(hwnd, lparam) => {
+            state.update_body_drag_edge(hwnd, lparam);
+        }
         WM_LBUTTONUP if state.extend_text_drag(hwnd, lparam) => state.cancel_text_drag(hwnd),
-        WM_CAPTURECHANGED => state.text_drag.set(None),
+        WM_CAPTURECHANGED => {
+            state.text_drag.set(None);
+            state.stop_body_drag_edge(hwnd);
+        }
         WM_CANCELMODE => {
             if state.clear_rectangle_caret() { invalidate(hwnd); }
             state.cancel_text_drag(hwnd);
@@ -1096,6 +1106,7 @@ unsafe extern "system" fn window_proc(
         WM_CLOSE => state.run_file_command(hwnd, FileCommand::Close),
         WM_TIMER if wparam.0 == PRINT_POLL_TIMER => state.finish_print_if_ready(hwnd),
         WM_TIMER if wparam.0 == RECOVERY_TIMER => state.poll_auto_recovery(hwnd),
+        WM_TIMER if wparam.0 == BODY_DRAG_EDGE_TIMER => state.scroll_body_drag_edge(hwnd),
         WM_TIMER if wparam.0 == window_page_number_position::PAGE_NUMBER_PREFIX_TIMER => state.expire_page_number_prefix(hwnd),
         WM_TIMER if wparam.0 == window_history_summary::SUMMARY_TIMER => state.check_history_summary(hwnd, true),
         WM_TIMER => state.finish_model_if_ready(hwnd, wparam.0),
@@ -1106,6 +1117,7 @@ unsafe extern "system" fn window_proc(
             }
         }
         WM_NCDESTROY => {
+            state.stop_body_drag_edge(hwnd);
             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
             state.synthetic_connection.take();
             if let Some(id) = state.model_session.retire_request() {
@@ -5269,7 +5281,81 @@ impl WindowState {
         Some(selected)
     }
 
+    fn body_drag_edge_target(
+        &self, hwnd: HWND, lparam: LPARAM, sheet: Sheet,
+    ) -> Option<(PageDirection, (f32, f32), f32)> {
+        let point = ClientPoint::from_mouse_parameter(lparam.0);
+        let dip = 96.0 / dpi(hwnd) as f32;
+        let (width, height) = self.document_viewport(hwnd)?;
+        let x = (point.x - self.document_client_left(hwnd)) as f32 * dip;
+        let y = (point.y as f32 - self.tab_height.get() as f32) * dip;
+        let page = self.view.get().page(width, height, sheet);
+        let bottom = height - STATUS_HEIGHT;
+        if !(0.0..width).contains(&x) || !(page.left..page.right).contains(&x)
+            || !(0.0..bottom).contains(&y)
+        {
+            return None;
+        }
+        let inset = BODY_DRAG_EDGE_INSET.min(bottom / 4.0);
+        let direction = if y < inset {
+            PageDirection::Previous
+        } else if y >= bottom - inset {
+            PageDirection::Next
+        } else {
+            return None;
+        };
+        Some((direction, (width, height), x))
+    }
+
+    fn body_drag_edge_input_ready(&self, hwnd: HWND) -> bool {
+        (unsafe { GetCapture() == hwnd && GetFocus() == hwnd })
+            && !self.file_prompt.get() && self.document_read_input_ready()
+    }
+
+    fn update_body_drag_edge(&self, hwnd: HWND, lparam: LPARAM) {
+        let armed = self.text_drag.get().is_some_and(TextDrag::is_body)
+            && self.body_drag_edge_input_ready(hwnd)
+            && self.preview.try_borrow().is_ok_and(|preview|
+                self.body_drag_edge_target(hwnd, lparam, preview.sheet()).is_some());
+        if !armed {
+            self.stop_body_drag_edge(hwnd);
+        } else if self.body_drag_edge.get().is_some()
+            || unsafe { SetTimer(Some(hwnd), BODY_DRAG_EDGE_TIMER, BODY_DRAG_EDGE_INTERVAL_MS, None) } != 0
+        {
+            self.body_drag_edge.set(Some(lparam));
+        }
+    }
+
+    fn scroll_body_drag_edge(&self, hwnd: HWND) {
+        let Some(lparam) = self.body_drag_edge.get() else { return };
+        let Some(drag) = self.text_drag.get().filter(|_| self.body_drag_edge_input_ready(hwnd)) else {
+            self.stop_body_drag_edge(hwnd);
+            return;
+        };
+        let Ok(mut preview) = self.preview.try_borrow_mut() else { return };
+        let Some((direction, viewport, x)) = self.body_drag_edge_target(hwnd, lparam, preview.sheet()) else {
+            self.stop_body_drag_edge(hwnd);
+            return;
+        };
+        let mut view = self.view.get();
+        if !preview.scroll_body_drag_edge(drag, direction, &mut view, viewport, x) {
+            self.stop_body_drag_edge(hwnd);
+            return;
+        }
+        self.view.set(view);
+        preview.record_painted_object_owners(None);
+        self.sync_active_tsf(&mut preview);
+        invalidate(hwnd);
+    }
+
+    fn stop_body_drag_edge(&self, hwnd: HWND) {
+        if self.body_drag_edge.take().is_some() {
+            let _ = unsafe { KillTimer(Some(hwnd), BODY_DRAG_EDGE_TIMER) };
+        }
+    }
+
     fn cancel_text_drag(&self, hwnd: HWND) {
+        self.stop_body_drag_edge(hwnd);
         if self.text_drag.take().is_some() && unsafe { GetCapture() } == hwnd {
             let _ = unsafe { ReleaseCapture() };
         }

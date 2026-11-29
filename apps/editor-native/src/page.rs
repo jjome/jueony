@@ -125,6 +125,17 @@ impl View {
         self.scroll(0.0, 0.0, width, height, sheet);
     }
 
+    pub(crate) fn scroll_to_vertical_edge(
+        &mut self, edge: PageDirection, width: f32, height: f32, sheet: Sheet,
+    ) {
+        let (max_x, max_y) = self.scroll_limits(width, height, sheet);
+        self.scroll_x = self.scroll_x.min(max_x);
+        self.scroll_y = match edge {
+            PageDirection::Previous => 0.0,
+            PageDirection::Next => max_y,
+        };
+    }
+
     pub fn scroll(&mut self, steps_x: f32, steps_y: f32, width: f32, height: f32, sheet: Sheet) {
         let (max_x, max_y) = self.scroll_limits(width, height, sheet);
         self.scroll_x = (self.scroll_x + steps_x * SCROLL_STEP).clamp(0.0, max_x);

@@ -689,8 +689,147 @@ fn native_shift_selection_across_a_paginated_body_and_undo() {
             window_tabs_test::shortcut(state, hwnd, VK_Z.0, true, false);
             assert_saved(&window, &mut editor, &path, &original);
             println!("{name}: keyboard selection crossed a naturally paginated body, then Delete and Undo survived reopening");
+            exercise_stationary_body_drag(&window, &editor, reopened, next, &path);
+            println!("{name}: a held Win32 body drag scrolled and crossed the natural page boundary in both directions");
         }
     });
+}
+
+fn exercise_stationary_body_drag(
+    window: &Window, editor: &Jueony, geometry: DocumentVersion, split: usize, path: &std::path::Path,
+) {
+    #[derive(Default)]
+    struct CapturedText(Option<String>);
+    impl TextClipboard for CapturedText {
+        fn read(&mut self) -> std::result::Result<Option<String>, ClipboardError> {
+            Err(ClipboardError::TransferFailed)
+        }
+
+        fn write(&mut self, text: &str) -> std::result::Result<(), ClipboardError> {
+            self.0 = Some(text.to_owned());
+            Ok(())
+        }
+    }
+
+    fn mouse_point(x: i32, y: i32) -> LPARAM {
+        LPARAM(((y as u16 as isize) << 16) | x as u16 as isize)
+    }
+
+    let hwnd = window.hwnd;
+    let state = &window.state;
+    let source = std::fs::read(path).unwrap();
+    let selection = || {
+        let preview = state.preview.borrow();
+        let snapshot = preview.paragraph_snapshot().unwrap();
+        let caret = TextPosition { paragraph: snapshot.paragraph, byte: snapshot.caret };
+        (caret, preview.page().unwrap().index, snapshot.version)
+    };
+    let selected_text = || {
+        let mut captured = CapturedText::default();
+        state.preview.borrow_mut().clipboard_with_tab_guard(ClipboardCommand::Copy, &mut captured, || true);
+        captured.0
+    };
+    let body_point = |position| {
+        let hit = editor.caret_rect(geometry, position).unwrap();
+        assert_eq!(hit.page_index, selection().1);
+        let (width, height) = state.document_viewport(hwnd).unwrap();
+        let projected = state.view.get().page(width, height, state.preview.borrow().sheet());
+        let scale = dpi(hwnd) as f64 / 96.0;
+        let x = ((f64::from(projected.left) + hit.x * f64::from(projected.zoom)) * scale).round() as i32
+            + state.document_client_left(hwnd);
+        let y = ((f64::from(projected.top) + (hit.y + hit.height / 2.0) * f64::from(projected.zoom))
+            * scale).round() as i32 + state.tab_height.get() as i32;
+        (x, y)
+    };
+    let send = |message, input, point| unsafe {
+        SendMessageW(hwnd, message, Some(WPARAM(input)), Some(point))
+    };
+    let tick = || {
+        send(WM_TIMER, BODY_DRAG_EDGE_TIMER, LPARAM(0));
+    };
+    let edge_point = |x, direction| {
+        let (_, height) = state.document_viewport(hwnd).unwrap();
+        let y = match direction {
+            PageDirection::Previous => 4.0,
+            PageDirection::Next => height - STATUS_HEIGHT - 4.0,
+        };
+        mouse_point(x, (y * dpi(hwnd) as f32 / 96.0).round() as i32 + state.tab_height.get() as i32)
+    };
+
+    focus(hwnd);
+    state.navigate_document_page(hwnd, PageDirection::Previous);
+    assert_eq!(selection().1, 0);
+    // Actual-size scroll proves that a stationary pointer scrolls before turning a page.
+    let mut actual = View::fit();
+    actual.actual_size();
+    state.view.set(actual);
+    let first = at(0, "앞".len());
+    let (x, y) = body_point(first);
+    send(WM_LBUTTONDOWN, MK_LBUTTON, mouse_point(x, y));
+    assert_eq!(selection().0, first);
+    send(WM_MOUSEMOVE, MK_LBUTTON, edge_point(x, PageDirection::Next));
+    assert!(state.body_drag_edge.get().is_some(), "bottom edge should arm while captured");
+    tick();
+    assert_eq!(selection().1, 0, "first tick should scroll within this page");
+    assert!(state.view.get() != actual, "stationary pointer must scroll actual-size paper");
+    assert!(!state.preview.borrow().body_span_fragments().is_empty());
+    send(WM_CANCELMODE, 0, LPARAM(0));
+    let cancelled = selection();
+    let scroll = state.view.get();
+    assert!(state.body_drag_edge.get().is_none());
+    assert_ne!(unsafe { GetCapture() }, hwnd);
+    tick();
+    assert_eq!(selection(), cancelled);
+    assert!(state.view.get() == scroll);
+
+    state.view.set(View::fit());
+    let previous = at(split - 1, "앞".len());
+    let next = at(split, "앞".len());
+    let version = selection().2;
+    for (anchor, expected, from, to, direction) in [
+        (previous, next, 0, 1, PageDirection::Next),
+        (next, previous, 1, 0, PageDirection::Previous),
+    ] {
+        assert_eq!(selection().1, from);
+        let (x, y) = body_point(anchor);
+        send(WM_LBUTTONDOWN, MK_LBUTTON, mouse_point(x, y));
+        assert_eq!(selection(), (anchor, from, version));
+        assert_eq!(unsafe { GetCapture() }, hwnd);
+        let edge = edge_point(x, direction);
+        send(WM_MOUSEMOVE, MK_LBUTTON, edge);
+        assert!(state.body_drag_edge.get().is_some());
+        assert_eq!(selection().1, from, "fresh mouse move should only arm the edge timer");
+        for _ in 0..3 {
+            tick();
+            if selection().1 == to {
+                break;
+            }
+        }
+        assert_eq!(selection(), (expected, to, version), "exact endpoint after {direction:?}");
+        assert_eq!(unsafe { GetCapture() }, hwnd, "capture must span the page turn");
+        assert_eq!(selected_text().as_deref(), Some("🙂\r\n앞"), "fixed anchor after {direction:?}");
+        state.paint(hwnd);
+        assert_eq!(state.paint_error.get(), None);
+        assert!(!state.preview.borrow().body_span_fragments().is_empty());
+        assert!(state.renderer.borrow().search_highlight_count() > 0);
+
+        // Normal pointer movement on the adjacent page must continue the same cross-page selection.
+        let extended = match direction {
+            PageDirection::Next => at(split + 1, "앞".len()),
+            PageDirection::Previous => at(split - 2, "앞".len()),
+        };
+        let (x, y) = body_point(extended);
+        let inside = mouse_point(x, y);
+        send(WM_MOUSEMOVE, MK_LBUTTON, inside);
+        assert!(state.body_drag_edge.get().is_none());
+        assert_eq!(selection(), (extended, to, version));
+        assert_eq!(selected_text().as_deref(), Some("🙂\r\n앞🙂\r\n앞"));
+        send(WM_LBUTTONUP, 0, inside);
+        assert_ne!(unsafe { GetCapture() }, hwnd);
+        tick();
+        assert_eq!(selection(), (extended, to, version));
+    }
+    assert_eq!(std::fs::read(path).unwrap(), source, "selection must leave the source untouched");
 }
 
 #[test]

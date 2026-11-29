@@ -88,7 +88,7 @@ use jueony_editor_native::document_compare::{ComparisonSelection, ComparisonSide
 use crate::clipboard::{ClipboardCommand, ClipboardError, PasteFormat, PasteInput, TextClipboard, copy_selection, read_paragraph, read_text};
 use crate::file_dialog::document_format;
 use crate::find_dialog::FindDirection;
-use crate::page::{PageDirection, Sheet};
+use crate::page::{PageDirection, STATUS_HEIGHT, Sheet, View};
 use crate::selection::{BodySelection, Direction, horizontal_span, text_span};
 use crate::text_store::{LocatedPendingEdit, TextSnapshot};
 #[cfg(test)]
@@ -270,9 +270,15 @@ pub struct TextDrag {
     anchor: PointerPosition,
 }
 
+impl TextDrag {
+    pub(crate) fn is_body(self) -> bool {
+        matches!(self.anchor, PointerPosition::Body { .. })
+    }
+}
+
 #[derive(Clone, Copy)]
 enum PointerPosition {
-    Body(TextPosition),
+    Body { anchor: TextPosition, page: u32 },
     Cell(CellTextPosition),
     MergedCell,
     Picture,
@@ -505,10 +511,7 @@ impl Preview {
     }
 
     pub fn sheet(&self) -> Sheet {
-        self.page.as_ref().map_or(Sheet::A4, |page| Sheet {
-            width: page.size.width as f32,
-            height: page.size.height as f32,
-        })
+        self.page.as_ref().map_or(Sheet::A4, page_sheet)
     }
 
     pub(crate) fn current_page_setup(&self) -> Result<(DocumentVersion, usize, SectionPageSetup), DocumentError> {
@@ -3430,7 +3433,7 @@ impl Preview {
         } else {
             let caret = self.body_hit(x, y)?;
             self.set_pointer_selection(caret, caret)?;
-            PointerPosition::Body(caret)
+            PointerPosition::Body { anchor: caret, page: self.page()?.index }
         };
         Some(TextDrag { version, anchor })
     }
@@ -3440,12 +3443,111 @@ impl Preview {
             return false;
         }
         match drag.anchor {
-            PointerPosition::Body(anchor) => self.body_hit(x, y)
-                .and_then(|caret| self.set_pointer_selection(caret, anchor)),
+            PointerPosition::Body { anchor, page } => self.body_hit(x, y).and_then(|caret| {
+                let displayed = self.page()?.index;
+                if displayed == page {
+                    return self.set_pointer_selection(caret, anchor);
+                }
+                if self.editor.caret_rect(self.version, caret).ok()?.page_index != displayed {
+                    return None;
+                }
+                self.set_body_selection(caret, anchor, true)
+            }),
             PointerPosition::Cell(anchor) => self.cell_hit(x, y).filter(|caret| caret.paragraph == anchor.paragraph)
                 .and_then(|caret| self.set_cell_selection(caret, anchor.byte)),
             PointerPosition::MergedCell | PointerPosition::CellView | PointerPosition::Picture => None,
         }.unwrap_or(false)
+    }
+
+    pub(crate) fn scroll_body_drag_edge(
+        &mut self, drag: TextDrag, direction: PageDirection, view: &mut View,
+        viewport: (f32, f32), pointer_x: f32,
+    ) -> bool {
+        let PointerPosition::Body { anchor, .. } = drag.anchor else { return false };
+        if drag.version != self.version || self.selection.is_read_only()
+            || self.selection.anchor().unwrap_or(self.caret) != anchor
+            || self.cell_focus.is_some() || self.cell_view.is_some() || self.merged_cell.is_some()
+        {
+            return false;
+        }
+        let Some(page) = self.page() else { return false };
+        let displayed = page.index;
+        let mut scrolled = *view;
+        let (width, height) = viewport;
+        let steps = match direction {
+            PageDirection::Previous => -0.5,
+            PageDirection::Next => 0.5,
+        };
+        scrolled.scroll(0.0, steps, width, height, self.sheet());
+        let edge = self.body_drag_edge_hit(page, anchor, scrolled, viewport, pointer_x, direction);
+        let selection_changed = edge.filter(|at| *at != self.caret)
+            .and_then(|at| self.set_body_selection(at, anchor, true)) == Some(true);
+        if scrolled != *view {
+            *view = scrolled;
+            return true;
+        }
+        if selection_changed {
+            return true;
+        }
+        if edge != Some(self.caret) {
+            return false;
+        }
+
+        let (adjacent, entry) = match direction {
+            PageDirection::Previous => (displayed.checked_sub(1), PageDirection::Next),
+            PageDirection::Next => (displayed.checked_add(1), PageDirection::Previous),
+        };
+        let Some(adjacent) = adjacent.filter(|next| self.page_count().is_ok_and(|count| *next < count))
+            else { return false };
+        let Ok(page) = document_page(&self.editor, self.version, adjacent) else { return false };
+        scrolled.scroll_to_vertical_edge(entry, width, height, page_sheet(&page));
+        let Some(caret) = self.body_drag_edge_hit(&page, anchor, scrolled, viewport, pointer_x, entry)
+            else { return false };
+        if self.set_body_selection(caret, anchor, true) != Some(true) {
+            return false;
+        }
+        *view = scrolled;
+        true
+    }
+
+    fn body_drag_edge_hit(
+        &self, page: &DocumentPage, anchor: TextPosition, view: View, (width, height): (f32, f32),
+        pointer_x: f32, edge: PageDirection,
+    ) -> Option<TextPosition> {
+        let sheet = page_sheet(page);
+        let projected = view.page(width, height, sheet);
+        let top = f64::from((-projected.top / projected.zoom).max(0.0));
+        let bottom = f64::from(((height - STATUS_HEIGHT - projected.top) / projected.zoom).min(sheet.height));
+        let left = f64::from((-projected.left / projected.zoom).max(0.0));
+        let right = f64::from(((width - projected.left) / projected.zoom).min(sheet.width));
+        let pointer_x = f64::from((pointer_x - projected.left) / projected.zoom);
+        let edge_y = match edge {
+            PageDirection::Previous => top,
+            PageDirection::Next => bottom,
+        };
+        let mut samples: Vec<_> = page.text.iter().filter_map(|run| {
+            let bounds = run.bounds;
+            let (x0, x1) = (bounds.x.max(left), (bounds.x + bounds.width).min(right));
+            let (y0, y1) = (bounds.y.max(top), (bounds.y + bounds.height).min(bottom));
+            if run.text.is_empty() || x0 >= x1 || y0 >= y1 {
+                return None;
+            }
+            // Keep the sample inside the run and the viewport even at a clipped edge.
+            let inset = ((x1 - x0) / 4.0).min(0.01);
+            let x = pointer_x.clamp(x0 + inset, x1 - inset);
+            let y = (y0 + y1) / 2.0;
+            Some((x, y, y0, y1))
+        }).collect();
+        samples.sort_unstable_by(|a, b| (a.1 - edge_y).abs().total_cmp(&(b.1 - edge_y).abs())
+            .then_with(|| (a.0 - pointer_x).abs().total_cmp(&(b.0 - pointer_x).abs())));
+        samples.into_iter().find_map(|(x, y, y0, y1)| {
+            let at = self.editor.hit_test_body(self.version, page.index, x, y).ok()??;
+            if at.paragraph.section != anchor.paragraph.section {
+                return None;
+            }
+            let rect = self.editor.caret_rect(self.version, at).ok()?;
+            (rect.page_index == page.index && rect.y < y1 && rect.y + rect.height > y0).then_some(at)
+        })
     }
 
     pub(crate) fn cell_endnote_read_cell(&self, x: f64, y: f64) -> Option<CellParagraph> {
@@ -6938,6 +7040,10 @@ fn story_difference<'a>(old: &str, edited: &'a str) -> (Range<usize>, &'a str) {
 
 fn first_page(editor: &Jueony, version: DocumentVersion) -> Result<DocumentPage, DocumentError> {
     document_page(editor, version, 0)
+}
+
+fn page_sheet(page: &DocumentPage) -> Sheet {
+    Sheet { width: page.size.width as f32, height: page.size.height as f32 }
 }
 
 fn document_page(editor: &Jueony, version: DocumentVersion, index: u32) -> Result<DocumentPage, DocumentError> {

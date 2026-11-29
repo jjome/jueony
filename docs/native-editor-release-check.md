@@ -50,3 +50,5 @@ $pdfInfo = (Get-Command pdfinfo.exe -CommandType Application).Source
 `Verify-NativeReleaseCheckpoint.ps1`은 연결된 worktree에서 메인 작업 폴더의 `build/cargo-cache/windows-gnu-release-checkpoint`를 공유한다. 릴리스와 키보드 시험의 Cargo 빌드는 실행 파일 복사까지 잠금으로 보호한다. 다른 캐시는 `-ReleaseCacheDirectory`, 기준 커밋과 일치하는 별도 준비 엔진은 `-EngineSourceDirectory`로 지정한다. 검증 폴더에는 Cargo 로그, 배포용 실행 파일, 키보드 시험 로그, 엔진 매니페스트와 재현 지문을 남긴다. `-PrepareOnly`는 후속 재현을 위해 소스를 출력 폴더에 남긴다.
 
 수동 검증 배치도 [공용 실행기](../scripts/Invoke-NativeVerificationBatch.ps1)를 사용한다. `-Commit`에 기준 커밋, `-CacheKey`에 호환되는 도구 체인·타깃·프로필의 이름, `-Inputs`에 패치 지문과 시험 인자를 전달한다. `-Run`은 보존 폴더, 전용 임시 폴더, 공유 Cargo 경로를 차례로 받는다. Cargo에는 세 번째 경로를 `--target-dir`로 전달하고, 로그·필수 시료·배포본은 첫 번째 경로에 저장한다. 임시 소스와 테스트 EXE는 두 번째 경로에 둔다. 검증 실패도 예외로 반환하면 실행기가 실패 영수증을 남기고 자기 임시 폴더를 정리한다. 여러 배치가 동일한 Cargo 출력 이름을 재사용할 때는 빌드와 실행 파일 복사를 함께 잠그거나 Cargo JSON이 보고한 배치별 실행 파일을 사용한다.
+
+공유하지 않는 검증은 두 실행기에서 `-IsolatedCache`를 지정한다. 해당 배치의 임시 폴더 안에 전용 Cargo 캐시를 만들고 `CARGO_TARGET_DIR`로 설정한다. 배치가 성공하거나 실패하면 임시 소스와 캐시를 함께 정리한다. `-PrepareOnly`는 다음 실행에 사용할 준비 소스를 남기는 모드다. 프로세스를 강제 종료하면 배치 종료 정리가 실행되지 않을 수 있다.

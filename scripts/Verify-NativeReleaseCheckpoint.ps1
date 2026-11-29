@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory)][string]$ToolsDirectory,
     [string]$ProbeCache,
     [string]$ReleaseCacheDirectory,
+    [switch]$IsolatedCache,
     [string]$EngineSourceDirectory,
     [ValidateRange(1, 4)][int]$Jobs = 2,
     [switch]$PrepareOnly
@@ -194,6 +195,6 @@ if ($PrepareOnly) {
     return
 }
 & "$PSScriptRoot/Invoke-NativeVerificationBatch.ps1" -Commit $Commit -OutputDirectory $OutputDirectory `
-    -CacheKey 'windows-gnu-release-checkpoint' -CacheDirectory $ReleaseCacheDirectory `
+    -CacheKey 'windows-gnu-release-checkpoint' -CacheDirectory $ReleaseCacheDirectory -IsolatedCache:$IsolatedCache `
     -Inputs @{ engineSourceId = $pin.sourceId; target = $target; profile = 'release'; jobs = $Jobs } `
     -Run $runCheckpoint

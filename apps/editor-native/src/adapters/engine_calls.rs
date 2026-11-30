@@ -240,6 +240,107 @@ impl RhwpWrap {
 }
 
 impl RhwpWrap {
+    /// The stored link of a named character style and the body and cell text that stores its shape.
+    pub(crate) fn character_style_link(
+        document: &Document, style: u8,
+    ) -> Result<crate::CharacterStyleLink, DocumentError> {
+        let link = document.character_style_link(style).map_err(edit_error)?;
+        Ok(crate::CharacterStyleLink {
+            shape: link.shape,
+            definition: link.definition,
+            ownership: match link.ownership {
+                rhwp_wrap::CharacterStyleOwnership::Owned => crate::CharacterStyleOwnership::Owned,
+                rhwp_wrap::CharacterStyleOwnership::SharedWithStyles(styles) =>
+                    crate::CharacterStyleOwnership::SharedWithStyles(styles),
+                rhwp_wrap::CharacterStyleOwnership::ReferencedByResources =>
+                    crate::CharacterStyleOwnership::ReferencedByResources,
+            },
+            linked: link.linked.into_iter().map(|range| crate::CharacterStyleLinkedRange {
+                anchor: app_paragraph(range.anchor), in_table: range.in_table, bytes: range.bytes, text: range.text,
+            }).collect(),
+            other_references: link.other_references,
+        })
+    }
+
+    /// Changes an owned character style definition and moves its linked text in the same engine edit.
+    pub(crate) fn set_character_style_definition(
+        document: &mut Document, style: u8, definition: [u8; 32], change: crate::CharacterStyleDefinitionChange,
+    ) -> Result<crate::CharacterStyleDefinitionEdit, DocumentError> {
+        let crate::CharacterStyleDefinitionChange { weight, slant, underline, strikethrough, size, text_color } = change;
+        let change = rhwp_wrap::CharacterStyleDefinitionChange {
+            weight: weight.map(|weight| match weight {
+                FontWeight::Regular => rhwp_wrap::FontWeight::Regular,
+                FontWeight::Bold => rhwp_wrap::FontWeight::Bold,
+            }),
+            slant: slant.map(|slant| match slant {
+                FontSlant::Upright => rhwp_wrap::FontSlant::Upright,
+                FontSlant::Italic => rhwp_wrap::FontSlant::Italic,
+            }),
+            underline, strikethrough, size, text_color,
+        };
+        let edit = document.set_character_style_definition(style, definition, change).map_err(edit_error)?;
+        Ok(crate::CharacterStyleDefinitionEdit { changed: edit.changed, shape: edit.shape, ranges: edit.ranges })
+    }
+}
+
+impl RhwpWrap {
+    /// The single direct table and its stored SUM fields, read for a version comparison.
+    pub(crate) fn comparison_source_sum_table(
+        document: &Document, max_cells: usize,
+    ) -> Option<crate::model::ComparisonSumTable<'_>> {
+        use crate::model::{ComparisonStoredSum, ComparisonSumCell, ComparisonSumTable};
+
+        let source = document.comparison_source_sum_table(max_cells)?;
+        Some(ComparisonSumTable {
+            address: app_table(source.address),
+            dimensions: source.dimensions,
+            cells: source.cells.into_iter().map(|cell| ComparisonSumCell {
+                start: cell.start,
+                paragraphs: cell.paragraphs,
+                stored_sum: cell.stored_sum.map(|sum| ComparisonStoredSum {
+                    field_id: sum.field_id, expression: sum.expression, precision: sum.precision, value: sum.value,
+                }),
+            }).collect(),
+        })
+    }
+}
+
+/// Builds the wrapper's import package from a checked Jueony style package.
+#[cfg(windows)]
+pub(super) fn engine_portable_styles(styles: &crate::model::PortableStyles) -> rhwp_wrap::PortableStylePackage {
+    use crate::model::{PortableStyleDefinition, PortableStyles};
+    let definition = |style: &PortableStyleDefinition| rhwp_wrap::PortableParagraphStyleDefinition {
+        name: style.name.clone(),
+        english_name: style.english_name.clone(),
+        paragraph: style.paragraph.clone(),
+        character: style.character.clone(),
+    };
+    match styles {
+        PortableStyles::Character(style) => rhwp_wrap::PortableStylePackage::Character(definition(style)),
+        PortableStyles::Paragraphs(entries) => rhwp_wrap::PortableStylePackage::Paragraphs(
+            entries.iter().map(|entry| rhwp_wrap::PortableParagraphStyleEntry {
+                definition: definition(&entry.definition),
+                next_package_index: entry.next_package_index,
+            }).collect(),
+        ),
+    }
+}
+
+/// Converts the wrapper's story reading, keeping its record identities only as provenance.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(super) fn story_evidence(
+    owner: crate::story_evidence::StoryOwner, formats: rhwp_wrap::StoryFormatEvidence,
+) -> Option<crate::story_evidence::StoryEvidence> {
+    use crate::story_evidence::ParagraphRecordIdentity;
+    let identity = |value: rhwp_wrap::ParagraphRecordIdentity| match value {
+        rhwp_wrap::ParagraphRecordIdentity::Semantic => ParagraphRecordIdentity::Semantic,
+        rhwp_wrap::ParagraphRecordIdentity::Instance(instance) => ParagraphRecordIdentity::Instance(instance),
+    };
+    let story = formats.generated_identities.into_iter().map(identity).collect();
+    crate::story_evidence::StoryEvidence::new(owner, formats.host_text, formats.styles, story, identity(formats.host_identity))
+}
+
+impl RhwpWrap {
     /// Whether one body cell can be split into this many rows and columns.
     pub(crate) fn supports_body_cell_subdivision_dimensions(rows: u16, columns: u16) -> bool {
         rhwp_wrap::supports_body_cell_subdivision_dimensions(rows, columns)

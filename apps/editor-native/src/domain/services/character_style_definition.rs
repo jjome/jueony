@@ -27,13 +27,13 @@ impl Editing<RhwpWrap> {
     /// undoable edit. An unchanged definition keeps the revision.
     pub(crate) fn set_character_style_definition(
         &self, document: &mut EngineDocument<RhwpWrap>, version: DocumentVersion, style: u8, definition: [u8; 32],
-        change: rhwp_wrap::CharacterStyleDefinitionChange,
-    ) -> Result<(DocumentVersion, rhwp_wrap::CharacterStyleDefinitionEdit), DocumentError> {
+        change: crate::CharacterStyleDefinitionChange,
+    ) -> Result<(DocumentVersion, crate::CharacterStyleDefinitionEdit), DocumentError> {
         if document.version() != version {
             return Err(DocumentError::StaleVersion);
         }
         self.record_optional_change(document, |_, document| {
-            let edit = document.set_character_style_definition(style, definition, change).map_err(edit_error)?;
+            let edit = RhwpWrap::set_character_style_definition(document, style, definition, change)?;
             Ok((edit, edit.changed))
         })
     }

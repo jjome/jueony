@@ -30,6 +30,8 @@ mod hwpx_rectangle_package;
 pub(crate) mod protected_format;
 #[path = "engine_calls.rs"]
 pub(crate) mod engine_calls;
+#[path = "form_projection.rs"]
+pub(crate) mod form_projection;
 
 pub(crate) struct RhwpWrap;
 
@@ -108,8 +110,8 @@ impl RhwpWrap {
         document.commit_bound_hwpx_table_cut(cut.0, &published.0).map(app_position).map_err(edit_error)
     }
 
-    pub(crate) fn flat_table_form(document: &Document) -> Result<rhwp_wrap::FlatTableForm, DocumentError> {
-        document.flat_table_form().map_err(edit_error)
+    pub(crate) fn flat_table_form(document: &Document) -> Result<form_projection::TableFormProjection, DocumentError> {
+        document.flat_table_form().map(form_projection::TableFormProjection).map_err(edit_error)
     }
 
     #[cfg(windows)]
@@ -1093,15 +1095,17 @@ impl DocumentEngine for RhwpWrap {
         document.create_paragraph_style(source, name).map_err(edit_error)
     }
 
+    #[cfg(windows)]
     fn import_portable_styles(
-        &self, document: &mut Document, styles: &rhwp_wrap::PortableStylePackage,
+        &self, document: &mut Document, styles: &crate::model::PortableStyles,
         saved_format: Option<DocumentFormat>,
     ) -> Result<Vec<u8>, DocumentError> {
         let saved_format = saved_format.map(|format| match format {
             DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
             DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
         });
-        document.import_portable_styles_with_validation_format(styles, saved_format).map_err(edit_error)
+        let styles = engine_calls::engine_portable_styles(styles);
+        document.import_portable_styles_with_validation_format(&styles, saved_format).map_err(edit_error)
     }
 
     fn import_paragraph_style(
@@ -3299,21 +3303,23 @@ impl RhwpWrap {
     }
 
     #[cfg_attr(not(windows), allow(dead_code))]
-    pub(crate) fn root_footnote_format_evidence(
+    pub(crate) fn root_footnote_story_evidence(
         document: &Document, address: BodyNoteAddress,
-    ) -> Option<rhwp_wrap::StoryFormatEvidence> {
-        document.root_footnote_format_evidence(engine_note(address))
+    ) -> Option<crate::story_evidence::StoryEvidence> {
+        let formats = document.root_footnote_format_evidence(engine_note(address))?;
+        engine_calls::story_evidence(crate::story_evidence::StoryOwner::RootFootnote(address), formats)
     }
 
     #[cfg_attr(not(windows), allow(dead_code))]
-    pub(crate) fn header_footer_format_evidence(
+    pub(crate) fn header_footer_story_evidence(
         document: &Document, address: HeaderFooterAddress,
-    ) -> Option<rhwp_wrap::StoryFormatEvidence> {
-        document.header_footer_format_evidence(engine_footer(address))
+    ) -> Option<crate::story_evidence::StoryEvidence> {
+        let formats = document.header_footer_format_evidence(engine_footer(address))?;
+        engine_calls::story_evidence(crate::story_evidence::StoryOwner::HeaderFooter(address), formats)
     }
 
-    pub(crate) fn direct_story_form(document: &Document) -> Result<rhwp_wrap::DirectStoryForm, DocumentError> {
-        document.direct_story_form().map_err(edit_error)
+    pub(crate) fn direct_story_form(document: &Document) -> Result<form_projection::StoryFormProjection, DocumentError> {
+        document.direct_story_form().map(form_projection::StoryFormProjection).map_err(edit_error)
     }
 
     pub(crate) fn page_after_caret(

@@ -86,16 +86,6 @@ impl StoryEvidence {
         Some(Self { owner, host_text, styles, provenance: GeneratedParagraphIdentities { story, host } })
     }
 
-    /// Converts the engine's reading, keeping its record identities as provenance.
-    pub(crate) fn from_engine(owner: StoryOwner, formats: rhwp_wrap::StoryFormatEvidence) -> Option<Self> {
-        let identity = |value: rhwp_wrap::ParagraphRecordIdentity| match value {
-            rhwp_wrap::ParagraphRecordIdentity::Semantic => ParagraphRecordIdentity::Semantic,
-            rhwp_wrap::ParagraphRecordIdentity::Instance(instance) => ParagraphRecordIdentity::Instance(instance),
-        };
-        let story = formats.generated_identities.into_iter().map(identity).collect();
-        Self::new(owner, formats.host_text, formats.styles, story, identity(formats.host_identity))
-    }
-
     pub fn owner(&self) -> StoryOwner {
         self.owner
     }

@@ -9,7 +9,7 @@ impl Jueony {
     /// body and table-cell text currently stores it.
     pub fn character_style_link(
         &self, version: DocumentVersion, style: u8,
-    ) -> Result<rhwp_wrap::CharacterStyleLink, DocumentError> {
+    ) -> Result<crate::CharacterStyleLink, DocumentError> {
         self.host.character_style_link(version, style)
     }
 
@@ -27,8 +27,8 @@ impl Jueony {
     /// refused without a change.
     pub fn set_character_style_definition(
         &mut self, version: DocumentVersion, style: u8, definition: [u8; 32],
-        change: rhwp_wrap::CharacterStyleDefinitionChange,
-    ) -> Result<(DocumentVersion, rhwp_wrap::CharacterStyleDefinitionEdit), DocumentError> {
+        change: crate::CharacterStyleDefinitionChange,
+    ) -> Result<(DocumentVersion, crate::CharacterStyleDefinitionEdit), DocumentError> {
         self.host.set_character_style_definition(version, style, definition, change)
     }
 }

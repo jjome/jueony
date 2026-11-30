@@ -9,9 +9,8 @@ use crate::model::DocumentVersion;
 impl Host {
     pub(crate) fn character_style_link(
         &self, version: DocumentVersion, style: u8,
-    ) -> Result<rhwp_wrap::CharacterStyleLink, DocumentError> {
-        self.current_document(version)?.engine_document().character_style_link(style)
-            .map_err(crate::adapters::edit_error)
+    ) -> Result<crate::CharacterStyleLink, DocumentError> {
+        crate::adapters::RhwpWrap::character_style_link(self.current_document(version)?.engine_document(), style)
     }
 
     pub(crate) fn dedicate_character_style_shape(
@@ -25,8 +24,8 @@ impl Host {
 
     pub(crate) fn set_character_style_definition(
         &mut self, version: DocumentVersion, style: u8, definition: [u8; 32],
-        change: rhwp_wrap::CharacterStyleDefinitionChange,
-    ) -> Result<(DocumentVersion, rhwp_wrap::CharacterStyleDefinitionEdit), DocumentError> {
+        change: crate::CharacterStyleDefinitionChange,
+    ) -> Result<(DocumentVersion, crate::CharacterStyleDefinitionEdit), DocumentError> {
         #[cfg(windows)]
         let _source_hold = self.hold_bound_source(version)?;
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;

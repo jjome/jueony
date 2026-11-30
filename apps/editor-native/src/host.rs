@@ -402,7 +402,7 @@ impl Host {
 
     #[cfg(windows)]
     fn import_resolved_portable_styles(
-        &mut self, version: DocumentVersion, styles: &rhwp_wrap::PortableStylePackage,
+        &mut self, version: DocumentVersion, styles: &crate::model::PortableStyles,
     ) -> Result<(DocumentVersion, Vec<u8>), DocumentError> {
         let _target_hold = self.files.get(&version.document)
             .map(FileBinding::hold_verified_source).transpose().map_err(|error| match error {
@@ -790,11 +790,11 @@ impl Host {
         Ok(self.editing.comparison_source_table(self.current_document(version)?, max_cells))
     }
 
-    pub(crate) fn comparison_source_sum_table(&self, version: DocumentVersion, max_cells: usize) -> Option<rhwp_wrap::ComparisonSourceTable<'_>> {
-        self.current_document(version).ok()?.engine_document().comparison_source_sum_table(max_cells)
+    pub(crate) fn comparison_source_sum_table(&self, version: DocumentVersion, max_cells: usize) -> Option<crate::model::ComparisonSumTable<'_>> {
+        RhwpWrap::comparison_source_sum_table(self.current_document(version).ok()?.engine_document(), max_cells)
     }
 
-    pub(crate) fn flat_table_form(&self, version: DocumentVersion) -> Result<rhwp_wrap::FlatTableForm, DocumentError> {
+    pub(crate) fn flat_table_form(&self, version: DocumentVersion) -> Result<crate::adapters::form_projection::TableFormProjection, DocumentError> {
         RhwpWrap::flat_table_form(self.current_document(version)?.document())
     }
 
@@ -1597,20 +1597,20 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     }
 
     #[cfg_attr(not(windows), allow(dead_code))]
-    pub(crate) fn root_footnote_format_evidence(
+    pub(crate) fn root_footnote_story_evidence(
         &self, version: DocumentVersion, address: BodyNoteAddress,
-    ) -> Option<rhwp_wrap::StoryFormatEvidence> {
-        RhwpWrap::root_footnote_format_evidence(self.current_document(version).ok()?.document(), address)
+    ) -> Option<crate::story_evidence::StoryEvidence> {
+        RhwpWrap::root_footnote_story_evidence(self.current_document(version).ok()?.document(), address)
     }
 
     #[cfg_attr(not(windows), allow(dead_code))]
-    pub(crate) fn header_footer_format_evidence(
+    pub(crate) fn header_footer_story_evidence(
         &self, version: DocumentVersion, address: HeaderFooterAddress,
-    ) -> Option<rhwp_wrap::StoryFormatEvidence> {
-        RhwpWrap::header_footer_format_evidence(self.current_document(version).ok()?.document(), address)
+    ) -> Option<crate::story_evidence::StoryEvidence> {
+        RhwpWrap::header_footer_story_evidence(self.current_document(version).ok()?.document(), address)
     }
 
-    pub(crate) fn direct_story_form(&self, version: DocumentVersion) -> Result<rhwp_wrap::DirectStoryForm, DocumentError> {
+    pub(crate) fn direct_story_form(&self, version: DocumentVersion) -> Result<crate::adapters::form_projection::StoryFormProjection, DocumentError> {
         RhwpWrap::direct_story_form(self.current_document(version)?.document())
     }
 

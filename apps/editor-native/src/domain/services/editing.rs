@@ -267,7 +267,7 @@ impl<E: DocumentEngine> Editing<E> {
     #[cfg(windows)]
     pub(crate) fn import_portable_styles(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion,
-        styles: &rhwp_wrap::PortableStylePackage, saved_format: Option<DocumentFormat>,
+        styles: &crate::model::PortableStyles, saved_format: Option<DocumentFormat>,
     ) -> Result<(DocumentVersion, Vec<u8>), DocumentError> {
         if version != document.version() {
             return Err(DocumentError::StaleVersion);

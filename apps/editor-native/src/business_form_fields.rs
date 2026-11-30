@@ -4,7 +4,7 @@ use super::{BusinessFormTemplate, FormReview};
 use crate::{
     CellParagraph, CellTextRange, DocumentFormat, DocumentSourceLocation, DocumentVersion, HeaderFooterAddress, HeaderFooterKind,
     HeaderFooterPages, Jueony, Paragraph, ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, TextRange,
-    adapters::{app_source_location, footer_address},
+    adapters::form_projection::{FormSourceRow, FormSourceTarget, StoryFormProjection, TableFormProjection},
 };
 use crate::file_storage::FileBinding;
 
@@ -42,8 +42,8 @@ pub struct BodyFormFields {
 
 enum FormScope {
     Plain,
-    Table(rhwp_wrap::FlatTableForm),
-    Stories(rhwp_wrap::DirectStoryForm),
+    Table(TableFormProjection),
+    Stories(StoryFormProjection),
 }
 
 struct Marker {
@@ -163,7 +163,7 @@ impl BusinessFormTemplate {
                 Ok(table) => (table_rows(&table), FormScope::Table(table)),
                 Err(_) => {
                     let stories = editor.direct_story_form(version).map_err(|_| BodyFormError::document())?;
-                    (story_rows(&stories.paragraphs).collect(), FormScope::Stories(stories))
+                    (story_rows(&stories), FormScope::Stories(stories))
                 }
             }
         };
@@ -348,8 +348,8 @@ impl BodyFormFields {
                 let staged = self.editor.direct_story_form(version).map_err(|_| BodyFormError::document())?;
                 let persisted = reopened.direct_story_form(saved).map_err(|_| BodyFormError::document())?;
                 if !original.preserves_structure(&staged) || !staged.same_story_owners(&persisted)
-                    || story_rows(&staged.paragraphs).collect::<Vec<_>>() != expected
-                    || story_rows(&persisted.paragraphs).collect::<Vec<_>>() != expected
+                    || story_rows(&staged) != expected
+                    || story_rows(&persisted) != expected
                 {
                     return Err(BodyFormError::document());
                 }
@@ -423,31 +423,29 @@ fn check_row_sizes<'a>(rows: impl Iterator<Item = &'a str>) -> Result<(), BodyFo
     Ok(())
 }
 
-fn table_rows(table: &rhwp_wrap::FlatTableForm) -> Vec<FormParagraph> {
-    table.paragraphs.iter().map(|paragraph| FormParagraph {
-        location: match app_source_location(paragraph.location) {
-            DocumentSourceLocation::Cell(cell) if paragraph.two_paragraph_cell => FormLocation::TwoParagraphCell(cell),
-            DocumentSourceLocation::Cell(cell) if paragraph.column_span == 2 => FormLocation::MergedCell(cell),
-            origin => FormLocation::Document(origin),
-        },
-        text: paragraph.text.clone(),
-        character_shapes: Some(paragraph.character_shapes.clone()),
-    }).chain(story_rows(&table.story_paragraphs)).collect()
+fn table_rows(table: &TableFormProjection) -> Vec<FormParagraph> {
+    form_rows(table.rows())
 }
 
-fn story_rows(paragraphs: &[rhwp_wrap::DirectStoryFormParagraph]) -> impl Iterator<Item = FormParagraph> + '_ {
-    use rhwp_wrap::DirectStoryFormTarget;
-    paragraphs.iter().map(|row| {
+fn story_rows(stories: &StoryFormProjection) -> Vec<FormParagraph> {
+    form_rows(stories.rows())
+}
+
+fn form_rows(rows: Vec<FormSourceRow>) -> Vec<FormParagraph> {
+    rows.into_iter().map(|row| {
         let location = match row.target {
-            DirectStoryFormTarget::Body { address, editable } => {
-                let body = Paragraph { section: address.section, index: address.paragraph };
-                if editable { FormLocation::Document(DocumentSourceLocation::Body(body)) } else { FormLocation::StoryAnchor(body) }
-            }
-            DirectStoryFormTarget::Story { address, paragraph, page } =>
-                FormLocation::Story { address: footer_address(address), paragraph, page },
+            FormSourceTarget::Source { location: DocumentSourceLocation::Cell(cell), two_paragraph_cell: true, .. } =>
+                FormLocation::TwoParagraphCell(cell),
+            FormSourceTarget::Source { location: DocumentSourceLocation::Cell(cell), column_span: 2, .. } =>
+                FormLocation::MergedCell(cell),
+            FormSourceTarget::Source { location, .. } => FormLocation::Document(location),
+            FormSourceTarget::Body { paragraph, editable: true } =>
+                FormLocation::Document(DocumentSourceLocation::Body(paragraph)),
+            FormSourceTarget::Body { paragraph, editable: false } => FormLocation::StoryAnchor(paragraph),
+            FormSourceTarget::Story { address, paragraph, page } => FormLocation::Story { address, paragraph, page },
         };
-        FormParagraph { location, text: row.text.clone(), character_shapes: Some(row.character_shapes.clone()) }
-    })
+        FormParagraph { location, text: row.text, character_shapes: Some(row.character_shapes) }
+    }).collect()
 }
 
 fn single_character_shape(

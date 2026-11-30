@@ -8,6 +8,7 @@ use super::{
     CheckedDirectory, LinkedFileIdentity, WorkspaceMutations, WorkspaceStore, WorkspaceStoreError,
     save_owner, store::read_legacy_source,
 };
+use crate::model::{PortableStyleDefinition, PortableStyleEntry, PortableStyles};
 
 #[derive(Debug)]
 pub enum StyleGalleryPreviewError {
@@ -105,7 +106,7 @@ impl PortableStyleImportReview {
 
     pub(crate) fn hold(
         &self, source: &Path,
-    ) -> Result<(std::fs::File, rhwp_wrap::PortableStylePackage)> {
+    ) -> Result<(std::fs::File, PortableStyles)> {
         let (file, bytes) = read_legacy_source(source).map_err(|_| SourceChanged)?;
         let identity = LinkedFileIdentity::read(&file).map_err(|error| Source(error.into()))?;
         if identity != self.source_identity || digest(&bytes) != self.source_sha256 {
@@ -396,7 +397,7 @@ impl WorkspaceStore {
 
     pub(crate) fn with_reviewed_gallery_styles<R>(
         &mut self, review: &StyleGalleryPreview, source: &Path,
-        import: impl FnOnce(&rhwp_wrap::PortableStylePackage) -> R,
+        import: impl FnOnce(&PortableStyles) -> R,
     ) -> Result<R> {
         self.with_reviewed_gallery_source(review, source, |_, bytes, parsed| {
             let entry = match review.import_entry_id.as_deref() {
@@ -674,23 +675,23 @@ pub(crate) enum PortableStyleScope { Pair, Paragraphs, AllSupported }
 
 pub(crate) fn hold_portable_styles(
     source: &Path, scope: PortableStyleScope,
-) -> Result<(std::fs::File, rhwp_wrap::PortableStylePackage)> {
+) -> Result<(std::fs::File, PortableStyles)> {
     let (hold, bytes) = read_legacy_source(source).map_err(Source)?;
     let package = parse_portable_styles(&bytes, scope)?;
     styles(&package, true)?;
     Ok((hold, portable_package(package)?))
 }
 
-fn portable_package(package: Package) -> Result<rhwp_wrap::PortableStylePackage> {
+fn portable_package(package: Package) -> Result<PortableStyles> {
     if matches!(package.styles.as_slice(), [style] if style.style_type == 1) {
         if !portable_character_entry(&package.styles) {
             return Err(UnsupportedDefinition);
         }
         let style = package.styles.into_iter().next().ok_or(InvalidDefinition)?;
-        return Ok(rhwp_wrap::PortableStylePackage::Character(portable_paragraph_definition(style)));
+        return Ok(PortableStyles::Character(portable_paragraph_definition(style)));
     }
-    Ok(rhwp_wrap::PortableStylePackage::Paragraphs(
-        package.styles.into_iter().map(|style| rhwp_wrap::PortableParagraphStyleEntry {
+    Ok(PortableStyles::Paragraphs(
+        package.styles.into_iter().map(|style| PortableStyleEntry {
             next_package_index: style.next,
             definition: portable_paragraph_definition(style),
         }).collect(),
@@ -702,7 +703,7 @@ fn portable_character_entry(styles: &[Style]) -> bool {
         && !["tabs", "decoration", "outline"].iter().any(|key| style.para.contains_key(*key)))
 }
 
-fn portable_paragraph_definition(mut style: Style) -> rhwp_wrap::PortableParagraphStyleDefinition {
+fn portable_paragraph_definition(mut style: Style) -> PortableStyleDefinition {
     for key in ["borderConnect", "borderIgnoreMargin"] {
         style.para.entry(key.to_owned()).or_insert(Value::Bool(false));
     }
@@ -732,7 +733,7 @@ fn portable_paragraph_definition(mut style: Style) -> rhwp_wrap::PortableParagra
     let mut character = Value::Object(style.char);
     canonicalize_numbers(&mut paragraph);
     canonicalize_numbers(&mut character);
-    rhwp_wrap::PortableParagraphStyleDefinition {
+    PortableStyleDefinition {
         name: style.name, english_name: style.english_name, paragraph, character,
     }
 }

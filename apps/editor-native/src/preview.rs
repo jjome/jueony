@@ -215,6 +215,8 @@ mod agent_blank_table;
 #[cfg(windows)]
 #[path = "preview_history_restore.rs"]
 mod history_restore;
+#[path = "preview_recipe_extension.rs"]
+pub(crate) mod recipe_extension;
 
 pub(crate) enum ReadOnlyFootnoteDialog {
     Two(String),

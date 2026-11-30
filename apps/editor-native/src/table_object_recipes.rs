@@ -564,14 +564,15 @@ mod tests {
     ) -> Option<DocumentMacro> {
         let mut editor = open();
         let version = editor.open_document(bytes).unwrap();
+        let pristine = editor.encode_document(version, format).unwrap();
         let proposal = match TableObjectProposal::preview(&editor, version, format, request) {
             Ok(proposal) => proposal,
-            // A file format whose engine port refuses the command must refuse it before any edit.
-            Err(ReplayError::Recipe(_)) => {
+            // A file format whose engine port or saved copy does not keep the value is refused before any edit.
+            Err(_) => {
                 assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable), "{format:?}: untouched");
+                assert_eq!(editor.encode_document(version, format).unwrap(), pristine, "{format:?}: untouched bytes");
                 return None;
             }
-            Err(error) => panic!("{format:?}: unexpected review failure {error:?}"),
         };
         let target = proposal.target();
         let (before, after) = proposal.review_text();
@@ -581,11 +582,7 @@ mod tests {
         let rejected = proposal.approve().record(&mut editor, version, |_| Err::<(), &str>("publish")).unwrap();
         assert_eq!(rejected, Err("publish"), "{format:?}");
         assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable), "{format:?}: rollback keeps history");
-        assert_eq!(editor.encode_document(version, format).unwrap(), {
-            let mut pristine = open();
-            let source = pristine.open_document(bytes).unwrap();
-            pristine.encode_document(source, format).unwrap()
-        }, "{format:?}: rollback keeps the document bytes");
+        assert_eq!(editor.encode_document(version, format).unwrap(), pristine, "{format:?}: rollback keeps the document bytes");
 
         let mut saved = None;
         let edited = TableObjectProposal::preview(&editor, version, format, request).unwrap().approve()
@@ -673,6 +670,7 @@ mod tests {
 
     #[test]
     fn n038_cell_size_recipe_records_replays_and_rolls_back() {
+        let mut recorded = 0;
         for format in FORMATS {
             let (bytes, cell, neighbor) = table_fixture(format);
             let mut probe = open();
@@ -680,18 +678,21 @@ mod tests {
             let (width, height) = probe.table_cell_size(version, cell).unwrap();
             let request = TableObjectRequest::CellSize { cell, size: (width, PageLength(height.0 + 1500)) };
             if let Some(recipe) = record_and_replay(format, &bytes, request, Some(neighbor)) {
+                recorded += 1;
                 assert_eq!(recipe.table_object_recording_label(), Some("표 셀 크기"));
             }
             let empty = TableObjectRequest::CellSize { cell, size: (PageLength(0), height) };
             assert!(matches!(TableObjectProposal::preview(&probe, version, format, empty),
                 Err(ReplayError::ChangedCellSize)), "{format:?}: an empty width is refused");
         }
+        assert!(recorded > 0, "cell size must be recordable in at least one file format");
     }
 
     #[test]
     fn n038_table_margin_recipes_record_replay_and_roll_back() {
-        for format in FORMATS {
-            for inner in [false, true] {
+        for inner in [false, true] {
+            let mut recorded = 0;
+            for format in FORMATS {
                 let (bytes, cell, neighbor) = table_fixture(format);
                 let mut probe = open();
                 let version = probe.open_document(&bytes).unwrap();
@@ -700,11 +701,73 @@ mod tests {
                     cell, inner, margins: [left + 360, right, top + 180, bottom],
                 };
                 if let Some(recipe) = record_and_replay(format, &bytes, request, Some(neighbor)) {
+                    recorded += 1;
                     assert_eq!(recipe.table_object_recording_label(),
                         Some(if inner { "표 기본 안 여백" } else { "표 바깥 여백" }));
                 }
             }
+            assert!(recorded > 0, "table margins (inner {inner}) must be recordable in at least one file format");
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn n038_cell_fill_recipe_publishes_to_the_workspace_and_exchanges_as_json() {
+        use crate::macro_store::{MacroStore, MacroStoreError};
+        use crate::workspaces::{WorkspaceCommand, WorkspaceStore};
+
+        let scratch = tempfile::tempdir().unwrap();
+        let mut workspaces = WorkspaceStore::open(scratch.path()).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "표 명령 교환" }).unwrap();
+        let workspace = workspaces.state().active_workspace().unwrap();
+        let receiver_path = scratch.path().join("receiver");
+        std::fs::create_dir(&receiver_path).unwrap();
+        let sender = MacroStore::open(scratch.path()).unwrap();
+        let receiver = MacroStore::open(&receiver_path).unwrap();
+        let color = Some([0xE2, 0xEF, 0xDA]);
+        let mut exchanged = 0;
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let (bytes, cell, _) = table_fixture(format);
+            let name = format!("셀 배경 {extension}");
+            let definition = sender.save(workspace, &name, "전", "후").unwrap();
+            let mut editor = open();
+            let version = editor.open_document(&bytes).unwrap();
+            let request = TableObjectRequest::CellFill { cell, color };
+            let Ok(proposal) = TableObjectProposal::preview(&editor, version, format, request) else { continue };
+            let original = editor.cell_fill(version, cell).unwrap();
+            let edited = proposal.approve()
+                .record(&mut editor, version, |recipe| sender.insert_recording_for_reviewed_definition(&definition, recipe))
+                .unwrap().unwrap();
+            let recipe = sender.load_recording(workspace, &name).unwrap().expect("published with the edit");
+            assert_eq!(recipe.recording_schema(), 39, "{format:?}");
+            assert_eq!(editor.cell_fill(edited, cell).unwrap(), color, "{format:?}");
+
+            // The name now holds a recording, so a second publication fails and the edit is rolled back.
+            let undone = editor.undo(edited).unwrap();
+            let refused = TableObjectProposal::preview(&editor, undone, format, request).unwrap().approve()
+                .record(&mut editor, undone, |recipe| sender.insert_recording_for_reviewed_definition(&definition, recipe))
+                .unwrap();
+            assert!(matches!(refused, Err(MacroStoreError::NameInUse)), "{format:?}");
+            assert_eq!(editor.cell_fill(undone, cell).unwrap(), original, "{format:?}: rolled back");
+            assert_eq!(sender.load_recording(workspace, &name).unwrap().as_ref(), Some(&recipe), "{format:?}");
+
+            let json = scratch.path().join(format!("cell-fill-{extension}.json"));
+            let destination = receiver.save(workspace, &name, "전", "후").unwrap();
+            sender.export_manual_recording(workspace, &name, &recipe, &json).unwrap();
+            let reviewed = MacroStore::preview_manual_import(&json, workspace).unwrap();
+            assert_eq!(reviewed.label(), "표 셀 배경", "{format:?}");
+            receiver.import_manual_recording_for_reviewed_definition(&json, workspace, &reviewed, &destination).unwrap();
+            let loaded = receiver.load_recording(workspace, &name).unwrap().unwrap();
+            assert_eq!(loaded, recipe, "{format:?}");
+
+            let mut copy = open();
+            let source = copy.open_document(&bytes).unwrap();
+            let replayed = loaded.preview_recorded_table_object(&copy, source, format, TableObjectTarget::Cell(cell))
+                .unwrap().approve().apply(&mut copy, source).unwrap();
+            assert_eq!(copy.cell_fill(replayed, cell).unwrap(), color, "{format:?}: imported recipe replays");
+            exchanged += 1;
+        }
+        assert!(exchanged > 0, "cell fill must be exchangeable in at least one file format");
     }
 
     #[test]

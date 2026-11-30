@@ -243,6 +243,7 @@ impl PreparedManualRequest {
 
     pub fn can_save_recording(&self) -> bool {
         matches!(self.context.target, ManualTarget::Table(_) | ManualTarget::InlinePng(_) | ManualTarget::Rectangle(_) | ManualTarget::SectionPaper(_) | ManualTarget::SectionBackground(_) | ManualTarget::MasterPosition(_) | ManualTarget::SectionTabs(_) | ManualTarget::SectionLineNumbers(_) | ManualTarget::SectionColumns(_) | ManualTarget::MasterLine(_))
+            || recipe_extension::owns(self.plan.steps[0])
     }
 
     pub fn request_preview(&self) -> Result<String, ManualModelError> {

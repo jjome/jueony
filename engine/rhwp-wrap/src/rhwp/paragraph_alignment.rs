@@ -893,7 +893,12 @@ impl EngineDocument {
         let expected_resources = document_resource_state(&planned);
         let expected_sections = other_section_state(&planned, usize::MAX);
         if story.is_some() || header_footer_readback.is_some() || flat_readback.is_some() || nested_readback.is_some() {
-            let failed = EditDocumentError::EditFailed;
+            // Every check here runs on staged copies before anything is edited, so
+            // a plan that cannot be proven is refused, not reported as a failed
+            // edit (G038, like the plain and all-owner paths). A table inserted
+            // in memory and moved at once lands here: its staged replacement does
+            // not reproduce the live state until the document is saved and reopened.
+            let failed = unsupported;
             let format = self.opened_format.ok_or(unsupported)?;
             let pages = 0..self.core.page_count();
             let before = self.layout(crate::PageRange(pages.clone())).map_err(|_| failed)?;

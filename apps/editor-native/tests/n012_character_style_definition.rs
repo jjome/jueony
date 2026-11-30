@@ -77,3 +77,39 @@ fn n012_definition_edit_follows_linked_ranges_with_one_undo_in_both_formats() {
         assert!(editor.encode_document(redone, format).unwrap() == after);
     }
 }
+
+#[test]
+fn n012_owned_style_from_selection_is_linked_in_one_undo_step_in_both_formats() {
+    let paragraph = Paragraph { section: 0, index: 0 };
+    let bold = CharacterStyleDefinitionChange { weight: Some(FontWeight::Bold), ..Default::default() };
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let mut editor = open();
+        let blank = editor.create_document().unwrap();
+        let typed = editor.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: TEXT,
+        }).unwrap();
+        let version = editor.open_document(&editor.encode_document(typed, format).unwrap()).unwrap();
+        let before = editor.encode_document(version, format).unwrap();
+        let catalog = editor.character_style_declarations(version).unwrap();
+
+        let (created, style) = editor.create_owned_body_character_style(
+            version, TextRange { paragraph, bytes: at(1)..at(3) }, "N012 소유 강조", true,
+        ).unwrap();
+        assert_eq!(created.revision, version.revision + 1);
+        let link = editor.character_style_link(created, style).unwrap();
+        assert_eq!(link.ownership, CharacterStyleOwnership::Owned, "{format:?}");
+        assert_eq!(link.linked.len(), 1);
+        assert_eq!(link.linked[0].text, "나다");
+
+        // No separate dedication step is needed before the first definition edit.
+        let (edited, edit) = editor.set_character_style_definition(created, style, link.definition, bold).unwrap();
+        assert_eq!(edit.ranges, 1);
+        let reopened = editor.open_document(&editor.encode_document(edited, format).unwrap()).unwrap();
+        assert_eq!(editor.character_style_link(reopened, style).unwrap().linked, link.linked);
+
+        let undone = editor.undo(edited).unwrap();
+        let undone = editor.undo(undone).unwrap();
+        assert!(editor.encode_document(undone, format).unwrap() == before);
+        assert_eq!(editor.character_style_declarations(undone), Ok(catalog));
+    }
+}

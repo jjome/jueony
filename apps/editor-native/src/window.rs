@@ -1569,6 +1569,7 @@ impl WindowState {
             MenuCommand::PreviewStyleGallery => self.preview_style_gallery(hwnd),
             MenuCommand::ImportStyleGallery => self.import_gallery_paragraph(hwnd),
             MenuCommand::ApplyStyleGalleryShortcuts => self.apply_gallery_style_shortcuts(hwnd),
+            MenuCommand::ParagraphBothMarginKeys => self.configure_both_margin_keys(hwnd),
             MenuCommand::CharacterStyleCreate => self.create_body_character_style(hwnd),
             MenuCommand::CharacterStyleRename => self.rename_stored_character_style(hwnd),
             MenuCommand::CharacterStyle => self.choose_character_style(hwnd),

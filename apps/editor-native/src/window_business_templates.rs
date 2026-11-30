@@ -13,6 +13,10 @@ use jueony_editor_native::business_template::{
 mod dialog;
 use dialog::{BusinessTemplateAction, TemplateRow};
 
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_business_templates_test.rs"]
+mod tests;
+
 type TemplateError = Box<dyn std::error::Error>;
 type TemplateDocument = (u64, Option<crate::document_tabs::DocumentTabId>, DocumentVersion);
 

@@ -1,6 +1,6 @@
 # Jueony Rust 네이티브 구현·검증 계획
 
-최종 갱신 2026-11-26 · [진행 체크리스트](native-rust-progress.md) · [아키텍처](148-native-rust-architecture.md) · [rhwp-wrap 공개 계약](../engine/rhwp-wrap/.dosa/lib.md) · [기존 기능 이관 작업표](native-rust-migration.csv)
+최종 갱신 2026-12-01 · [진행 체크리스트](native-rust-progress.md) · [아키텍처](148-native-rust-architecture.md) · [rhwp-wrap 공개 계약](../engine/rhwp-wrap/.dosa/lib.md) · [기존 기능 이관 작업표](native-rust-migration.csv) · [2026-12-01 NR-11·NR-12 세션 인계](nr-11-12-handoff-20261201.md)
 
 ## 진행 기준
 

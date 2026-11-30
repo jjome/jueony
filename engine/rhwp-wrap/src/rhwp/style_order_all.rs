@@ -28,58 +28,65 @@ enum StyleReference {
     Ruby { style: u16 },
 }
 
-/// A style reference the walk hands to its visitor.
+/// A style reference the walk hands to its visitor. The flag is set inside a locked
+/// object or table and inside a protected cell, whose stored content the user has
+/// protected from edits; a move may not change a reference there.
 enum Slot<'a> {
-    Paragraph(&'a mut u8, &'a str),
-    Ruby(&'a mut u16),
+    Paragraph(&'a mut u8, &'a str, bool),
+    Ruby(&'a mut u16, bool),
 }
 
 type Visit<'v> = dyn FnMut(Slot<'_>) -> Result<(), EditDocumentError> + 'v;
 
 fn walk_section(section: &mut Section, visit: &mut Visit<'_>) -> Result<(), EditDocumentError> {
     for page in &mut section.section_def.master_pages {
-        walk_paragraphs(&mut page.paragraphs, &mut *visit)?;
+        walk_paragraphs(&mut page.paragraphs, false, &mut *visit)?;
     }
-    walk_paragraphs(&mut section.paragraphs, visit)
+    walk_paragraphs(&mut section.paragraphs, false, visit)
 }
 
-fn walk_paragraphs(paragraphs: &mut [Paragraph], visit: &mut Visit<'_>) -> Result<(), EditDocumentError> {
+fn walk_paragraphs(paragraphs: &mut [Paragraph], protected: bool, visit: &mut Visit<'_>) -> Result<(), EditDocumentError> {
     for paragraph in paragraphs {
-        visit(Slot::Paragraph(&mut paragraph.style_id, paragraph.text.as_str()))?;
+        visit(Slot::Paragraph(&mut paragraph.style_id, paragraph.text.as_str(), protected))?;
         for control in &mut paragraph.controls {
-            walk_control(control, &mut *visit)?;
+            walk_control(control, protected, &mut *visit)?;
         }
     }
     Ok(())
 }
 
-fn walk_caption(caption: Option<&mut Caption>, visit: &mut Visit<'_>) -> Result<(), EditDocumentError> {
+fn walk_caption(caption: Option<&mut Caption>, protected: bool, visit: &mut Visit<'_>) -> Result<(), EditDocumentError> {
     match caption {
-        Some(caption) => walk_paragraphs(&mut caption.paragraphs, visit),
+        Some(caption) => walk_paragraphs(&mut caption.paragraphs, protected, visit),
         None => Ok(()),
     }
 }
 
-fn walk_control(control: &mut Control, visit: &mut Visit<'_>) -> Result<(), EditDocumentError> {
+fn walk_control(control: &mut Control, protected: bool, visit: &mut Visit<'_>) -> Result<(), EditDocumentError> {
     match control {
         Control::Table(table) => {
+            let locked = protected || table.common.locked;
             for cell in &mut table.cells {
-                walk_paragraphs(&mut cell.paragraphs, &mut *visit)?;
+                let cell_protected = locked || cell.cell_protect();
+                walk_paragraphs(&mut cell.paragraphs, cell_protected, &mut *visit)?;
             }
-            walk_caption(table.caption.as_mut(), visit)
+            walk_caption(table.caption.as_mut(), locked, visit)
         }
-        Control::Shape(shape) => walk_shape(shape, visit),
-        Control::Picture(picture) => walk_caption(picture.caption.as_mut(), visit),
-        Control::Header(header) => walk_paragraphs(&mut header.paragraphs, visit),
-        Control::Footer(footer) => walk_paragraphs(&mut footer.paragraphs, visit),
-        Control::Footnote(note) => walk_paragraphs(&mut note.paragraphs, visit),
-        Control::Endnote(note) => walk_paragraphs(&mut note.paragraphs, visit),
-        Control::HiddenComment(comment) => walk_paragraphs(&mut comment.paragraphs, visit),
-        Control::Field(field) => walk_paragraphs(&mut field.memo_paragraphs, visit),
-        Control::Ruby(ruby) => visit(Slot::Ruby(&mut ruby.style_id_ref)),
+        Control::Shape(shape) => walk_shape(shape, protected, visit),
+        Control::Picture(picture) => {
+            let locked = protected || picture.common.locked;
+            walk_caption(picture.caption.as_mut(), locked, visit)
+        }
+        Control::Header(header) => walk_paragraphs(&mut header.paragraphs, protected, visit),
+        Control::Footer(footer) => walk_paragraphs(&mut footer.paragraphs, protected, visit),
+        Control::Footnote(note) => walk_paragraphs(&mut note.paragraphs, protected, visit),
+        Control::Endnote(note) => walk_paragraphs(&mut note.paragraphs, protected, visit),
+        Control::HiddenComment(comment) => walk_paragraphs(&mut comment.paragraphs, protected, visit),
+        Control::Field(field) => walk_paragraphs(&mut field.memo_paragraphs, protected, visit),
+        Control::Ruby(ruby) => visit(Slot::Ruby(&mut ruby.style_id_ref, protected)),
         Control::SectionDef(definition) => {
             for page in &mut definition.master_pages {
-                walk_paragraphs(&mut page.paragraphs, &mut *visit)?;
+                walk_paragraphs(&mut page.paragraphs, protected, &mut *visit)?;
             }
             Ok(())
         }
@@ -89,24 +96,25 @@ fn walk_control(control: &mut Control, visit: &mut Visit<'_>) -> Result<(), Edit
     }
 }
 
-fn walk_shape(shape: &mut ShapeObject, visit: &mut Visit<'_>) -> Result<(), EditDocumentError> {
+fn walk_shape(shape: &mut ShapeObject, protected: bool, visit: &mut Visit<'_>) -> Result<(), EditDocumentError> {
+    let protected = protected || shape.common().locked;
     match shape {
         ShapeObject::Group(group) => {
             for child in &mut group.children {
-                walk_shape(child, &mut *visit)?;
+                walk_shape(child, protected, &mut *visit)?;
             }
-            return walk_caption(group.caption.as_mut(), visit);
+            return walk_caption(group.caption.as_mut(), protected, visit);
         }
-        ShapeObject::Picture(picture) => return walk_caption(picture.caption.as_mut(), visit),
-        ShapeObject::Chart(chart) => walk_caption(chart.caption.as_mut(), &mut *visit)?,
-        ShapeObject::Ole(ole) => walk_caption(ole.caption.as_mut(), &mut *visit)?,
+        ShapeObject::Picture(picture) => return walk_caption(picture.caption.as_mut(), protected, visit),
+        ShapeObject::Chart(chart) => walk_caption(chart.caption.as_mut(), protected, &mut *visit)?,
+        ShapeObject::Ole(ole) => walk_caption(ole.caption.as_mut(), protected, &mut *visit)?,
         _ => {}
     }
     if let Some(drawing) = shape.drawing_mut() {
         if let Some(text_box) = drawing.text_box.as_mut() {
-            walk_paragraphs(&mut text_box.paragraphs, &mut *visit)?;
+            walk_paragraphs(&mut text_box.paragraphs, protected, &mut *visit)?;
         }
-        walk_caption(drawing.caption.as_mut(), visit)?;
+        walk_caption(drawing.caption.as_mut(), protected, visit)?;
     }
     Ok(())
 }
@@ -149,18 +157,18 @@ fn remap_sections(
         let mut changed = false;
         walk_section(section, &mut |slot: Slot<'_>| -> Result<(), EditDocumentError> {
             match slot {
-                Slot::Paragraph(style, text) => {
+                Slot::Paragraph(style, text, protected) => {
                     let old = usize::from(*style);
-                    if old >= count {
+                    if old >= count || protected && usize::from(new_ids[old]) != old {
                         return Err(unsupported);
                     }
                     *style = new_ids[old];
                     changed |= usize::from(*style) != old;
                     references.push(StyleReference::Paragraph { style: *style, text: text.to_owned() });
                 }
-                Slot::Ruby(style) => {
+                Slot::Ruby(style, protected) => {
                     let old = usize::from(*style);
-                    if old >= count {
+                    if old >= count || protected && usize::from(new_ids[old]) != old {
                         return Err(unsupported);
                     }
                     *style = u16::from(new_ids[old]);
@@ -187,8 +195,8 @@ fn style_references(model: &EngineModel) -> Result<Vec<StyleReference>, EditDocu
     for section in &mut sections {
         walk_section(section, &mut |slot: Slot<'_>| -> Result<(), EditDocumentError> {
             references.push(match slot {
-                Slot::Paragraph(style, text) => StyleReference::Paragraph { style: *style, text: text.to_owned() },
-                Slot::Ruby(style) => StyleReference::Ruby { style: *style },
+                Slot::Paragraph(style, text, _) => StyleReference::Paragraph { style: *style, text: text.to_owned() },
+                Slot::Ruby(style, _) => StyleReference::Ruby { style: *style },
             });
             Ok(())
         })?;
@@ -345,7 +353,8 @@ mod tests {
         for section in &mut model.sections {
             let mut index = 0usize;
             walk_section(section, &mut |slot: Slot<'_>| -> Result<(), EditDocumentError> {
-                if let Slot::Paragraph(style, _) = slot {
+                // Protected owners keep their references; a move refuses to renumber them.
+                if let Slot::Paragraph(style, _, false) = slot {
                     *style = if index % 2 == 0 { first } else { second };
                     index += 1;
                 }
@@ -455,6 +464,65 @@ mod tests {
         let mut broken = model.clone();
         broken.sections[0].paragraphs[1].controls.push(ruby(9));
         assert_eq!(remap_sections(&mut broken, &new_ids, 4, true), Err(EditDocumentError::UnsupportedContent));
+    }
+
+    #[test]
+    fn g038_all_owner_walk_keeps_locked_objects_and_protected_cells() {
+        use ::rhwp::model::{
+            shape::{RectangleShape, ShapeObject, TextBox},
+            table::{Cell, Table},
+        };
+        let paragraph = |style: u8| {
+            let mut paragraph = Paragraph::default();
+            paragraph.style_id = style;
+            paragraph
+        };
+        let new_ids = moved_style_ids(4, 1, 2);
+        let model_with = |control: Control| {
+            let mut host = paragraph(0);
+            host.controls.push(control);
+            let mut section = Section::default();
+            section.paragraphs.push(host);
+            let mut model = EngineModel::default();
+            model.sections.push(section);
+            model
+        };
+        let protected_cell = |style: u8| {
+            let mut cell = Cell::default();
+            cell.set_cell_protect(true);
+            cell.paragraphs.push(paragraph(style));
+            let mut table = Table::default();
+            table.cells.push(cell);
+            Control::Table(Box::new(table))
+        };
+        let locked_table = |style: u8| {
+            let mut cell = Cell::default();
+            cell.paragraphs.push(paragraph(style));
+            let mut table = Table::default();
+            table.common.locked = true;
+            table.cells.push(cell);
+            Control::Table(Box::new(table))
+        };
+        let locked_rectangle = |style: u8| {
+            let mut rectangle = RectangleShape::default();
+            rectangle.common.locked = true;
+            let mut text_box = TextBox::default();
+            text_box.paragraphs.push(paragraph(style));
+            rectangle.drawing.text_box = Some(text_box);
+            Control::Shape(Box::new(ShapeObject::Rectangle(rectangle)))
+        };
+        let guards: [(&str, &dyn Fn(u8) -> Control); 3] = [
+            ("protected cell", &protected_cell), ("locked table", &locked_table), ("locked rectangle", &locked_rectangle),
+        ];
+        for (name, guarded) in guards {
+            // A protected owner may hold a reference the move leaves alone.
+            let mut untouched = model_with(guarded(3));
+            assert!(remap_sections(&mut untouched, &new_ids, 4, true).is_ok(), "{name}");
+            // It may not hold one the move would renumber; nothing is accepted.
+            let mut renumbered = model_with(guarded(1));
+            assert_eq!(remap_sections(&mut renumbered, &new_ids, 4, true),
+                Err(EditDocumentError::UnsupportedContent), "{name}");
+        }
     }
 
     #[test]

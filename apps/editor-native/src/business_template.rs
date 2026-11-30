@@ -23,7 +23,10 @@ mod store;
 mod review;
 #[path = "business_template_sample.rs"]
 mod sample;
+#[path = "business_template_migration.rs"]
+mod migration;
 
+pub use migration::{MacroFormImport, MacroFormMove, MacroFormOutcome, MacroFormRow};
 pub use review::{TemplateFieldSource, TemplateReviewRow, TemplateReviewSheet};
 pub use sample::{
     SYNTHETIC_FORM_NOTICE, SYNTHETIC_OFFICIAL_LETTER_ROWS, save_synthetic_official_letter,

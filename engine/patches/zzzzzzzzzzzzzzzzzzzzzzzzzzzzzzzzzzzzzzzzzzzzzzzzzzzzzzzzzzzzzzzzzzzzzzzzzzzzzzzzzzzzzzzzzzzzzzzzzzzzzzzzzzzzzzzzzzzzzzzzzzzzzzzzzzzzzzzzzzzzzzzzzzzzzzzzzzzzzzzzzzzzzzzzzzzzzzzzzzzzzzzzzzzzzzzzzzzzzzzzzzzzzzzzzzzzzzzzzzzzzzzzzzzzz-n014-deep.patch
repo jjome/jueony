@@ -1,0 +1,116 @@
+diff --git a/src/renderer/render_tree.rs b/src/renderer/render_tree.rs
+--- a/src/renderer/render_tree.rs
++++ b/src/renderer/render_tree.rs
+@@ -173,6 +173,9 @@
+     /// Model provenance of any direct child of a root body group, whatever its shape kind.
+     #[serde(skip)]
+     pub(crate) direct_group_child_source: Option<DirectGroupRectangleSource>,
++    /// Model provenance of a text box Rectangle three or more group levels below a root body group.
++    #[serde(skip)]
++    pub(crate) deep_group_rectangle_source: Option<DeepGroupRectangleSource>,
+ }
+
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+@@ -183,6 +186,15 @@
+     pub children: [usize; 2],
+ }
+
++/// The child index at each group level from a root body group down to a text box Rectangle.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct DeepGroupRectangleSource {
++    pub section: usize,
++    pub paragraph: usize,
++    pub control: usize,
++    pub path: Vec<usize>,
++}
++
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub struct DirectGroupRectangleSource {
+     pub section: usize,
+@@ -214,6 +226,7 @@
+             direct_group_rectangle_source: None,
+             nested_group_rectangle_source: None,
+             direct_group_child_source: None,
++            deep_group_rectangle_source: None,
+         }
+     }
+
+@@ -230,6 +243,11 @@
+         self.direct_group_child_source
+     }
+
++    /// The child path of a text box Rectangle three or more group levels below a root group.
++    pub fn deep_group_rectangle_source(&self) -> Option<&DeepGroupRectangleSource> {
++        self.deep_group_rectangle_source.as_ref()
++    }
++
+     /// 레이어 메타데이터를 부여한 노드를 반환한다.
+     pub fn with_layer(mut self, layer: RenderLayerInfo) -> Self {
+         self.layer = Some(layer);
+diff --git a/src/renderer/layout/shape_layout.rs b/src/renderer/layout/shape_layout.rs
+--- a/src/renderer/layout/shape_layout.rs
++++ b/src/renderer/layout/shape_layout.rs
+@@ -2224,6 +2224,21 @@
+                                 );
+                             }
+                         }
++                        // Text box Rectangles three or more group levels down keep their child
++                        // path while every group on the way renders its model children in order.
++                        if inherited_group_origin.is_none() && group.shape_attr.group_level == 0
++                            && parent_cell_path.is_empty() && table_cell_ref.is_none()
++                            && sa.render_b == 0.0 && sa.render_c == 0.0
++                            && sa.render_sx == 1.0 && sa.render_sy == 1.0
++                            && matches!(child, ShapeObject::Group(_))
++                        {
++                            if let [node] = &mut group_node.children[emitted_start..] {
++                                let mut path = vec![child_index];
++                                mark_deep_group_rectangles(
++                                    child, node, &mut path, (section_index, para_index, control_index),
++                                );
++                            }
++                        }
+                         if inherited_group_origin.is_none() && group.shape_attr.group_level == 0
+                             && parent_cell_path.is_empty() && table_cell_ref.is_none()
+                             && sa.render_b == 0.0 && sa.render_c == 0.0
+@@ -4713,6 +4728,41 @@
+     }
+ }
+
++/// Marks text box Rectangles three or more group levels below a root body group with their
++/// child path while every group on the way renders exactly its model children in order.
++fn mark_deep_group_rectangles(
++    model: &ShapeObject, node: &mut RenderNode, path: &mut Vec<usize>, owner: (usize, usize, usize),
++) {
++    match model {
++        ShapeObject::Group(group) => {
++            if !matches!(node.node_type, RenderNodeType::Group(_)) || node.children.len() != group.children.len() {
++                return;
++            }
++            for (index, (child, rendered)) in group.children.iter().zip(node.children.iter_mut()).enumerate() {
++                let sa = child.shape_attr();
++                if sa.render_b != 0.0 || sa.render_c != 0.0 || sa.render_sx != 1.0 || sa.render_sy != 1.0 {
++                    continue;
++                }
++                path.push(index);
++                mark_deep_group_rectangles(child, rendered, path, owner);
++                path.pop();
++            }
++        }
++        ShapeObject::Rectangle(rect)
++            if path.len() >= 3 && rect.drawing.text_box.is_some()
++                && matches!(node.node_type, RenderNodeType::Rectangle(_)) =>
++        {
++            node.deep_group_rectangle_source = Some(DeepGroupRectangleSource {
++                section: owner.0,
++                paragraph: owner.1,
++                control: owner.2,
++                path: path.clone(),
++            });
++        }
++        _ => {}
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;

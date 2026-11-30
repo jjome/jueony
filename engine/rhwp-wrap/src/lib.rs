@@ -234,6 +234,17 @@ pub struct NestedGroupTextHit {
     pub bounds: Rect,
 }
 
+/// N014: a read-only hit on the line of a text box three or more group levels below a root
+/// body group, with the child index at each level.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeepGroupTextHit {
+    pub group: BodyObjectAddress,
+    pub path: Vec<usize>,
+    /// Range in the leaf's sole paragraph, in UTF-16 code units.
+    pub utf16: std::ops::Range<usize>,
+    pub bounds: Rect,
+}
+
 /// N015: a read-only hit on a direct child of a root body group, of any shape kind, with its visible bounds.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DirectGroupShapeHit {
@@ -271,6 +282,11 @@ impl Document {
     /// A caller holding a previously painted frame must separately validate its revision.
     pub fn direct_group_text_hit(&self, page: u32, x: f64, y: f64) -> Option<DirectGroupTextHit> {
         self.inner.direct_group_text_hit(page, x, y)
+    }
+
+    /// Reads the whole plain line of a text box three or more group levels below a root body group.
+    pub fn deep_group_text_view(&self, page: u32, x: f64, y: f64) -> Option<(DeepGroupTextHit, String)> {
+        self.inner.deep_group_text_view(page, x, y)
     }
 
     /// The one direct child of a root body group visible under the point, of any shape kind.

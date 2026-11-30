@@ -439,7 +439,7 @@ impl EngineDocument {
         })
     }
 
-    fn with_group_run<T>(
+    pub(super) fn with_group_run<T>(
         &self, page: u32, x: f64, y: f64,
         resolve: impl FnOnce(&RenderNode, Rect, &[&RenderNode]) -> Option<T>,
     ) -> Option<T> {
@@ -595,7 +595,7 @@ fn group_line_edit_preserves_model(
     section_model_digest(&baseline) == section_model_digest(&actual)
 }
 
-fn verified_group_run(
+pub(super) fn verified_group_run(
     paragraph: &Paragraph, node: &RenderNode, clip: Rect, rectangle: &RenderNode, owner: BodyObjectAddress,
 ) -> Option<(Range<usize>, Rect)> {
     if !paragraph.controls.is_empty() || has_unmapped_annotations(paragraph)
@@ -1087,7 +1087,7 @@ pub(super) fn story_paragraph_count(paragraphs: &[Paragraph]) -> Option<usize> {
 /// The most paragraphs of a direct text box story that carry a restorable selection.
 pub(crate) const MAX_TEXT_BOX_STORY_PARAGRAPHS: usize = 16;
 
-fn plain_text_box_paragraph(paragraph: &Paragraph) -> bool {
+pub(super) fn plain_text_box_paragraph(paragraph: &Paragraph) -> bool {
     text_box_paragraph_has_plain_content(paragraph)
         && character_shapes(paragraph).is_some_and(|styles| styles.windows(2).all(|pair| pair[0] == pair[1]))
 }

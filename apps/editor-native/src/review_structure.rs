@@ -368,6 +368,11 @@ impl crate::model_session::PendingDocumentEdit {
             Self::BlankTable(_, review) => review.structure_units(),
             Self::Bookmark(review) => review.structure_units(),
             Self::DeleteBookmark(review) => review.structure_units(),
+            Self::HeaderFooterText(review) => review.structure_units(),
+            Self::HeaderFooterBold(review) => review.structure_units(),
+            Self::HeaderFooterAlignment(_, review) => review.structure_units(),
+            Self::HeaderFooterCreation(review) => review.structure_units(),
+            Self::HeaderFooterDeletion(review) => review.structure_units(),
             _ => return None,
         })
     }

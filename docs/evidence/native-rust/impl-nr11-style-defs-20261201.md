@@ -308,3 +308,11 @@ HWP·HWPX의 글자 런에는 스타일 ID가 없다. 런은 글자 모양 ID만
 - **바꾼 파일.** `portable_construction.rs`(`declare_portable_font`, 글꼴 조회)
 - **시험 표적.** `...::portable_construction::tests::n011_portable_package_builds_missing_paragraph_and_character_shapes_in_both_formats`. 이전의 '없는 글꼴 거절' 단언을 '선언 추가 후 같은 투영'과 '잘못된 이름 거절'로 바꿨다.
 - **남은 것.** 실제 글꼴 파일의 유무와 렌더링 대체는 Windows 글꼴 환경에 달려 있다. 이 동작은 선언만 추가한다.
+
+### 4-4 N011 portable 가져오기의 개요 연결 문단 스타일
+
+- **사용자 동작.** portable v1 파일의 개요 연결 문단 스타일(`para.outline`)이 대상의 어느 모양과도 정확히 맞지 않아도 가져온다. 수준(0–6)에 맞는 개요 머리 문단 모양을 만들어 대상 구역의 개요 정의에 연결한다.
+  - 마지막 투영 검사에는 대상 구역의 인증된 개요 정의가 들어간다. 그래서 파일의 개요 정의가 대상과 다르면 바꾼 내용 없이 거절한다.
+  - 정의까지 옮기려면 문서 간 가져오기의 4-2 경로를 쓴다.
+- **바꾼 파일.** `portable_construction.rs`(개요 수준 읽기, `head_type`·`para_level` 설정, 모듈 설명)
+- **시험 표적.** `...::portable_construction::tests::n011_portable_outline_style_builds_a_shape_linked_to_the_target_outline`

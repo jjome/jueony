@@ -380,6 +380,9 @@ impl crate::model_session::PendingDocumentEdit {
             Self::StoredSum(review) => review.structure_units(),
             Self::FormulaFill(review) => review.structure_units(),
             Self::MonthFill(target) => target.structure_units(),
+            Self::SplitPrimary(review) => review.structure_units(),
+            Self::ReplacePrimary(review) => review.structure_units(),
+            Self::SimpleCellText(review) => review.structure_units(),
             _ => return None,
         })
     }

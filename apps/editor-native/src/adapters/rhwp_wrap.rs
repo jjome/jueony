@@ -2405,6 +2405,21 @@ impl DocumentEngine for RhwpWrap {
         returned_caret(document.insert_column_break(at).map_err(edit_error)?)
     }
 
+    fn region_columns_at(&self, document: &Document, at: Paragraph) -> Result<(u8, crate::PageLength), DocumentError> {
+        document.region_columns_at(body_paragraph(at)).map(|(count, gap)| (count, crate::PageLength(gap.0))).map_err(edit_error)
+    }
+
+    fn can_insert_multi_column_break(&self, document: &Document, at: TextPosition) -> bool {
+        document.can_insert_multi_column_break(rhwp_wrap::TextPosition { paragraph: body_paragraph(at.paragraph), byte: at.byte })
+    }
+
+    fn insert_multi_column_break(
+        &self, document: &mut Document, at: TextPosition, count: u8, gap: crate::PageLength,
+    ) -> Result<TextPosition, DocumentError> {
+        let at = rhwp_wrap::TextPosition { paragraph: body_paragraph(at.paragraph), byte: at.byte };
+        returned_caret(document.insert_multi_column_break(at, count, rhwp_wrap::PageLength(gap.0)).map_err(edit_error)?)
+    }
+
     fn split_paragraph(
         &self,
         document: &mut Document,

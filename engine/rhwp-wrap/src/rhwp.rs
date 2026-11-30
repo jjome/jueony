@@ -22,6 +22,7 @@ mod page_background_png;
 pub(super) mod page_border_policy;
 mod page_break;
 mod column_break;
+mod multi_column_break;
 mod plain_character_shape;
 mod notes;
 mod cell_endnote_view;

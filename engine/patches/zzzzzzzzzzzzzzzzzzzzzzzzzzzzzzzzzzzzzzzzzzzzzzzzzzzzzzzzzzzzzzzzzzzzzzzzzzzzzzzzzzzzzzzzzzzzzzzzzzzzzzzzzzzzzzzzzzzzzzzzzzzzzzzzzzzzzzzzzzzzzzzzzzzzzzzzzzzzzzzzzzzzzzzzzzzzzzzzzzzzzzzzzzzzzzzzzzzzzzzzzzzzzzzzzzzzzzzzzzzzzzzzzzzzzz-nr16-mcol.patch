@@ -1,0 +1,181 @@
+diff --git a/src/document_core/commands/mod.rs b/src/document_core/commands/mod.rs
+index be88d3b..bb4bb12 100644
+--- a/src/document_core/commands/mod.rs
++++ b/src/document_core/commands/mod.rs
+@@ -38,6 +38,7 @@ pub mod page_extract;
+ mod table_ops;
+ mod text_editing;
+ mod section_ops;
++mod multi_column_break;
+ // [#5769] Stage 4 — 구역 raw 저널. SectionRawCapture 타입이 DocumentCore 필드로
+ // 쓰이므로 pub(crate).
+ pub(crate) mod section_raw_journal;
+diff --git a/src/document_core/commands/multi_column_break.rs b/src/document_core/commands/multi_column_break.rs
+new file mode 100644
+index 0000000..6c30299
+--- /dev/null
++++ b/src/document_core/commands/multi_column_break.rs
+@@ -0,0 +1,163 @@
++//! 다단 설정 나누기 (한글 Ctrl+Alt+Enter).
++//!
++//! 캐럿에서 본문 문단을 나누고 뒤 문단 머리에 새 `ColumnDef`를 둔다. 뒤 문단은
++//! `MultiColumn` 나눔(HWP 나누기 비트 0x02)으로 새 단 영역을 시작한다. 새 단 정의는
++//! 캐럿 문단까지 마지막으로 선언된 정의를 복사하고 단 수와 간격만 바꾼다.
++//! 구역 나누기와 같이 개체·필드·범위 태그가 있는 문단은 거절한다.
++
++use crate::document_core::DocumentCore;
++use crate::error::HwpError;
++use crate::model::control::Control;
++use crate::model::event::DocumentEvent;
++use crate::model::page::ColumnDef;
++use crate::model::paragraph::{ColumnBreakType, Paragraph};
++
++/// HWP 문단 머리의 나누기 종류 중 다단 나누기 비트.
++pub(crate) const MULTI_COLUMN_BREAK: u8 = 0x02;
++/// 확장 제어문자 하나가 쓰는 UTF-16 code unit 수.
++const COLUMN_DEF_UNITS: u32 = 8;
++
++fn invalid(reason: &str) -> HwpError {
++    HwpError::InvalidField(reason.to_string())
++}
++
++/// 문단 머리에 단 정의 하나와 그 스트림 자리를 함께 넣는다.
++/// 컨트롤 순서에 기대는 필드 범위와 컨트롤 데이터 기록도 한 칸씩 민다.
++pub(crate) fn install_column_definition(para: &mut Paragraph, columns: ColumnDef) {
++    for range in &mut para.field_ranges {
++        range.control_idx += 1;
++    }
++    para.shift_for_control_slot_insert(0);
++    para.char_count = para.char_count.saturating_add(COLUMN_DEF_UNITS);
++    para.controls.insert(0, Control::ColumnDef(columns));
++    para.ctrl_data_records.insert(0, None);
++    para.control_mask |= 1 << 2;
++    para.has_para_text = true;
++    para.column_type = ColumnBreakType::MultiColumn;
++    para.raw_break_type = MULTI_COLUMN_BREAK;
++    para.page_break_synthesized = false;
++    para.invalidate_layout_inputs();
++}
++
++impl DocumentCore {
++    /// 다단 설정 나누기. `char_offset`은 문단의 논리 글자 위치이고 문단 처음·끝에서도
++    /// 나눈다. 뒤 문단이 새 단 영역의 첫 문단이 되며 캐럿은 그 문단 처음이다.
++    pub fn insert_multi_column_break_native(
++        &mut self,
++        section_idx: usize,
++        para_idx: usize,
++        char_offset: usize,
++        column_count: u16,
++        spacing: i16,
++    ) -> Result<String, HwpError> {
++        if !(1..=255).contains(&column_count) || spacing < 0 {
++            return Err(invalid("단 수 또는 단 간격이 범위를 벗어났습니다"));
++        }
++        let section = self
++            .document
++            .sections
++            .get(section_idx)
++            .ok_or_else(|| invalid("구역 인덱스가 범위를 벗어났습니다"))?;
++        let paragraph = section
++            .paragraphs
++            .get(para_idx)
++            .ok_or_else(|| invalid("본문 문단 인덱스가 범위를 벗어났습니다"))?;
++        let length = paragraph.text.chars().count();
++        if char_offset > length {
++            return Err(invalid("본문 글자 위치가 범위를 벗어났습니다"));
++        }
++        if paragraph.char_offsets.len() != length {
++            return Err(invalid("문단의 문자 위치 정보가 완전하지 않습니다"));
++        }
++        if !paragraph.field_ranges.is_empty()
++            || !paragraph.range_tags.is_empty()
++            || paragraph.controls.iter().any(|control| {
++                !matches!(
++                    control,
++                    Control::SectionDef(_)
++                        | Control::ColumnDef(_)
++                        | Control::Header(_)
++                        | Control::Footer(_)
++                )
++            })
++        {
++            return Err(invalid(
++                "개체·필드·범위 태그가 있는 문단에서는 다단 설정을 나눌 수 없습니다",
++            ));
++        }
++        let mut columns = Self::find_column_def_for_paragraph(&section.paragraphs, para_idx);
++        columns.column_count = column_count;
++        columns.same_width = true;
++        columns.widths.clear();
++        columns.gaps.clear();
++        columns.spacing = spacing;
++        // 0이면 직렬화가 바뀐 필드로 attr를 다시 만든다.
++        columns.raw_attr = 0;
++
++        self.document.sections[section_idx].raw_stream = None;
++        let new_para_idx = para_idx + 1;
++        {
++            let paragraphs = &mut self.document.sections[section_idx].paragraphs;
++            let original_tabs = paragraphs[para_idx].tab_extended.clone();
++            let mut tail = paragraphs[para_idx].split_at(char_offset);
++            let before_tabs = paragraphs[para_idx]
++                .text
++                .chars()
++                .filter(|ch| *ch == '\t')
++                .count()
++                .min(original_tabs.len());
++            paragraphs[para_idx].tab_extended = original_tabs[..before_tabs].to_vec();
++            tail.tab_extended = original_tabs[before_tabs..].to_vec();
++            install_column_definition(&mut tail, columns);
++            paragraphs.insert(new_para_idx, tail);
++        }
++        // 문단별 단 번호 표는 다음 조판에서 다시 만든다.
++        self.para_column_map.clear();
++        self.pending_pagination_job = None;
++        self.deferred_pagination_descriptor = None;
++        self.deferred_pagination_revision = self.deferred_pagination_revision.wrapping_add(1);
++
++        self.reflow_paragraph(section_idx, para_idx);
++        let stored_end_for_reset = crate::renderer::composer::paragraph_flow_end(
++            &self.document.sections[section_idx].paragraphs[new_para_idx],
++        );
++        // 새 단 정의가 다스리는 문단은 다음 단 정의 앞까지다. 단 폭이 바뀌었으므로
++        // 그 문단들의 줄 나눔을 새 폭으로 다시 접는다.
++        let region_end = {
++            let paragraphs = &self.document.sections[section_idx].paragraphs;
++            (new_para_idx + 1..paragraphs.len())
++                .find(|&index| {
++                    paragraphs[index].controls.iter().any(|control| {
++                        matches!(control, Control::SectionDef(_) | Control::ColumnDef(_))
++                    })
++                })
++                .unwrap_or(paragraphs.len())
++        };
++        for index in new_para_idx..region_end {
++            self.reflow_paragraph(section_idx, index);
++        }
++        let doc_hwp3_layout = self.document.layout_profile().hwp3_layout();
++        crate::renderer::composer::recalculate_section_vpos(
++            &mut self.document.sections[section_idx].paragraphs,
++            new_para_idx,
++            Some(new_para_idx..new_para_idx + 1),
++            stored_end_for_reset,
++            &self.styles,
++            self.dpi,
++            doc_hwp3_layout,
++        );
++        self.recompose_section(section_idx);
++        self.paginate_if_needed();
++        self.invalidate_page_tree_cache();
++
++        self.event_log.push(DocumentEvent::ParagraphSplit {
++            section: section_idx,
++            para: para_idx,
++            offset: char_offset,
++        });
++        Ok(super::super::helpers::json_ok_with(&format!(
++            "\"paraIdx\":{},\"charOffset\":0",
++            new_para_idx
++        )))
++    }
++}

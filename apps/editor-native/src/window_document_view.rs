@@ -14,6 +14,9 @@ use crate::preview::CellInputFieldFocus;
 
 use super::*;
 
+#[path = "window_rectangle_set_view.rs"]
+mod rectangle_set_view;
+
 use jueony_editor_native::workspaces::{LinkedFileIdentity, ProtectedOriginalSaveApproval};
 
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -1488,6 +1491,9 @@ impl DocumentFileSession<'_> {
                 view.restore_scroll(scroll, width, height, preview.sheet());
             }
         }
+        if restore {
+            rectangle_set_view::restore(&store, preview, fingerprint);
+        }
         Some((DocumentViewBinding {
             store, snapshot, source, canonical, workspace, restore_direct_group_focus: Cell::new(restore),
         }, view))
@@ -1550,6 +1556,7 @@ impl DocumentFileSession<'_> {
                 .map(|(_, fingerprint)| fingerprint)
         };
         let view = self.view.get();
+        rectangle_set_view::persist(binding, &preview, fingerprint);
         if preview.mixed_object_owners().is_some() {
             if let Some(fingerprint) = fingerprint.and_then(|content| binding.store.cell_fingerprint_for_content(content).ok()) {
                 let saved = if let Some(selection) = preview.capture_equation_pair_view(fingerprint) {

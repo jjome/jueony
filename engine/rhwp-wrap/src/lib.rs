@@ -843,6 +843,9 @@ pub struct Page {
     pub basic_rectangle: Option<PageBasicRectangle>,
     pub basic_rectangle_pair: Option<[PageBasicRectangle; 2]>,
     pub basic_rectangle_triple: Option<[PageBasicRectangle; 3]>,
+    /// Four to thirty-two verified, unlocked, unobscured body rectangles in
+    /// section, paragraph, control order. Empty for every other count.
+    pub basic_rectangle_set: Vec<PageBasicRectangle>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

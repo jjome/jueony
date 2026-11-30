@@ -6389,6 +6389,9 @@ fn n014_group_child_click_highlights_current_frame_in_both_formats() {
 #[path = "window_group_text_box_view_test.rs"]
 mod group_text_box_view_test;
 
+#[path = "window_rectangle_set_test.rs"]
+mod rectangle_set_test;
+
 #[test]
 fn n014_group_text_hit_keeps_direct_rectangle_edit_closed_in_both_formats() {
     on_worker_desktop("n014_group_text_hit_keeps_direct_rectangle_edit_closed_in_both_formats", || {

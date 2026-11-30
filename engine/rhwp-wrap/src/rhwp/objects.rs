@@ -775,7 +775,11 @@ pub(super) enum BasicRectangles {
     Single(PageBasicRectangle),
     Pair([PageBasicRectangle; 2]),
     Triple([PageBasicRectangle; 3]),
+    /// Four to thirty-two independently selectable rectangles in address order.
+    Set(Vec<PageBasicRectangle>),
 }
+
+pub(crate) const MAX_BASIC_RECTANGLE_SET: usize = 32;
 
 pub(super) fn preview_basic_rectangles(
     core: &DocumentCore, root: &RenderNode, page: Rect,
@@ -794,8 +798,32 @@ pub(super) fn preview_basic_rectangles(
             Some(BasicRectangles::Pair(pair))
         }
         [_, _, _] => project_basic_rectangle_triple(core, root, section, clip, &candidates).map(BasicRectangles::Triple),
+        many if (4..=MAX_BASIC_RECTANGLE_SET).contains(&many.len()) =>
+            project_basic_rectangle_set(core, root, section, clip, many).map(BasicRectangles::Set),
         _ => None,
     }
+}
+
+/// Every candidate must pass the single-rectangle projection and stay unlocked,
+/// so a page either exposes its complete eligible set or none of it.
+fn project_basic_rectangle_set(
+    core: &DocumentCore, root: &RenderNode, section: usize, clip: Rect, candidates: &[&RenderNode],
+) -> Option<Vec<PageBasicRectangle>> {
+    if !(4..=MAX_BASIC_RECTANGLE_SET).contains(&candidates.len()) {
+        return None;
+    }
+    let mut set = Vec::with_capacity(candidates.len());
+    for node in candidates {
+        let projected = project_basic_rectangle(core, root, section, node, clip)?;
+        let host = body_paragraph(core, projected.owner.anchor)?;
+        let Control::Shape(shape) = host.controls.get(projected.owner.control)? else { return None };
+        if shape.common().locked || shape.common().size_protect {
+            return None;
+        }
+        set.push(projected);
+    }
+    set.sort_by_key(rectangle_key);
+    set.windows(2).all(|pair| pair[0].owner != pair[1].owner).then_some(set)
 }
 
 fn rectangle_key(rectangle: &PageBasicRectangle) -> (usize, usize, usize) {
@@ -1399,6 +1427,65 @@ mod tests {
                     rejected.inner.core.set_document(model);
                     let unchanged = rejected.encode(format).unwrap();
                     assert_eq!(rejected.basic_rectangle_triple(0), Ok(None), "{format:?}/{case}");
+                    assert_eq!(rejected.encode(format).unwrap(), unchanged);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn four_or_more_direct_rectangles_project_one_ordered_set_in_both_formats() {
+        use crate::PageRange;
+        for rows in 1..=2 {
+            let mut seed = new_document(NewDocument::default()).unwrap();
+            for row in 0..rows {
+                for column in 0..4 {
+                    seed.inner.core.create_shape_control_native(
+                        0, 0, 0, 6_000, 4_000, 12_000 + column * 8_000, 18_000 + row * 8_000,
+                        false, "Square", "rectangle", false, false, &[],
+                    ).unwrap();
+                }
+            }
+            let expected = rows as usize * 4;
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let bytes = seed.encode(format).unwrap();
+                let document = open_document(&bytes).unwrap();
+                let before = document.encode(format).unwrap();
+                let projection = document.layout(PageRange(0..1)).unwrap();
+                let page = &projection.pages[0];
+                assert!(page.basic_rectangle.is_none() && page.basic_rectangle_pair.is_none()
+                    && page.basic_rectangle_triple.is_none(), "{format:?}/{expected}");
+                let set = page.basic_rectangle_set.clone();
+                assert_eq!(set.len(), expected, "{format:?}");
+                let owners: Vec<_> = document.body_objects(BodyParagraph { section: 0, paragraph: 0 }).unwrap()
+                    .into_iter().filter(|object| object.kind == BodyObjectKind::Shape).map(|object| object.address).collect();
+                assert_eq!(set.iter().map(|rectangle| rectangle.owner).collect::<Vec<_>>(), owners);
+                assert_eq!(document.encode(format).unwrap(), before);
+                assert_eq!(open_document(&before).unwrap().layout(PageRange(0..1)).unwrap().pages[0].basic_rectangle_set, set);
+
+                let last = set[expected - 1].owner;
+                for case in ["locked", "size-protected", "rotation", "group", "caption", "clipped", "overlap"] {
+                    let mut rejected = open_document(&before).unwrap();
+                    let mut model = rejected.inner.core.document().clone();
+                    let controls = &mut model.sections[last.anchor.section].paragraphs[last.anchor.paragraph].controls;
+                    let Control::Shape(shape) = &mut controls[last.control] else { unreachable!() };
+                    let ShapeObject::Rectangle(rectangle) = shape.as_mut() else { unreachable!() };
+                    match case {
+                        "locked" => rectangle.common.locked = true,
+                        "size-protected" => rectangle.common.size_protect = true,
+                        "rotation" => rectangle.drawing.shape_attr.rotation_angle = 15,
+                        "group" => rectangle.drawing.shape_attr.group_level = 1,
+                        "caption" => rectangle.drawing.caption = Some(Default::default()),
+                        "clipped" => rectangle.common.horizontal_offset = 5_000,
+                        "overlap" => rectangle.common.horizontal_offset = 12_000,
+                        _ => unreachable!(),
+                    }
+                    rejected.inner.core.set_document(model);
+                    let unchanged = rejected.encode(format).unwrap();
+                    let page = rejected.layout(PageRange(0..1)).unwrap().pages.remove(0);
+                    assert!(page.basic_rectangle_set.is_empty(), "{format:?}/{expected}/{case}");
+                    assert!(page.basic_rectangle.is_none() && page.basic_rectangle_pair.is_none()
+                        && page.basic_rectangle_triple.is_none(), "{format:?}/{expected}/{case}");
                     assert_eq!(rejected.encode(format).unwrap(), unchanged);
                 }
             }

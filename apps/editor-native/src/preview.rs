@@ -8,6 +8,8 @@ use jueony_editor_native::macro_replay::manual_model::{
 use jueony_editor_native::macro_store::MacroStore as ManualMacroStore;
 #[path = "preview/rectangle_view.rs"]
 mod rectangle_view;
+#[path = "preview/rectangle_set_view.rs"]
+mod rectangle_set_view;
 #[path = "preview/picture_pair_view.rs"]
 mod picture_pair_view;
 pub(crate) use picture_pair_view::MixedObjectOwner;
@@ -2512,6 +2514,7 @@ impl Preview {
         if displayed.pictures.len() != 1 || displayed.pictures[0].owner != Some(owner)
             || !displayed.tables.is_empty() || !displayed.text_boxes.is_empty() || !displayed.equations.is_empty()
             || displayed.basic_rectangle.is_some() || displayed.basic_rectangle_pair.is_some() || displayed.basic_rectangle_triple.is_some()
+            || !displayed.basic_rectangle_set.is_empty()
         {
             return Err(DocumentError::Unsupported);
         }

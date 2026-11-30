@@ -748,6 +748,8 @@ pub struct DocumentPage {
     pub basic_rectangle: Option<PageBasicRectangle>,
     pub basic_rectangle_pair: Option<[PageBasicRectangle; 2]>,
     pub basic_rectangle_triple: Option<[PageBasicRectangle; 3]>,
+    /// Four to thirty-two eligible direct rectangles in address order; empty for every other count.
+    pub basic_rectangle_set: Vec<PageBasicRectangle>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

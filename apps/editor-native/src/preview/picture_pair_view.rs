@@ -162,6 +162,7 @@ fn ordered_object_frame(page: &DocumentPage) -> Option<(Vec<(MixedObjectOwner, P
                 .chain(page.basic_rectangle.iter().map(|item| item.bounds))
                 .chain(page.basic_rectangle_pair.iter().flatten().map(|item| item.bounds))
                 .chain(page.basic_rectangle_triple.iter().flatten().map(|item| item.bounds))
+                .chain(page.basic_rectangle_set.iter().map(|item| item.bounds))
                 .any(|other| rectangles_overlap(bounds, other))
         {
             return None;

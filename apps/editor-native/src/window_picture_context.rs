@@ -180,7 +180,8 @@ impl WindowState {
             || page.text_boxes.iter().any(|text_box| hits(text_box.bounds))
             || page.tables.iter().copied().any(hits)
             || page.basic_rectangle.iter().chain(page.basic_rectangle_pair.iter().flatten())
-                .chain(page.basic_rectangle_triple.iter().flatten()).any(|rectangle| rectangle.hits(x, y))
+                .chain(page.basic_rectangle_triple.iter().flatten())
+                .chain(page.basic_rectangle_set.iter()).any(|rectangle| rectangle.hits(x, y))
         {
             return None;
         }

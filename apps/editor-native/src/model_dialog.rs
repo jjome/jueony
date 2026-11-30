@@ -355,8 +355,10 @@ pub(crate) fn confirm_agent_simple_column(owner: HWND, before: &str, after: &str
     change_outline::confirm(owner, "AI 빈 열 추가 확인", before, after, &AGENT_EDIT_CONTROLS, Some(crate::review_structure::StructureKind::Table))
 }
 
-pub(crate) fn confirm_agent_cell_width(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
-    change_outline::confirm(owner, "AI 열 너비 변경 확인", before, after, &AGENT_EDIT_CONTROLS, Some(crate::review_structure::StructureKind::Table))
+pub(crate) fn confirm_agent_cell_width(
+    owner: HWND, source: impl Into<crate::review_structure::StructureSource>, before: &str, after: &str,
+) -> Result<bool, ModelDialogError> {
+    change_outline::confirm(owner, "AI 열 너비 변경 확인", before, after, &AGENT_EDIT_CONTROLS, source)
 }
 
 pub(crate) fn confirm_agent_row_height(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {

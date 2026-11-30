@@ -230,9 +230,11 @@ mod tests {
         seed.inner.core.insert_text_native(0, 0, 0, "그림 테두리").unwrap();
         let seed = crate::open_document(&seed.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
         let mut seed = crate::open_document(&seed.encode(format).unwrap()).unwrap();
+        // A paragraph that holds a picture is not plain text, so the style is
+        // made from the text before the picture goes in.
+        let style = seed.create_body_character_style(TextRange { paragraph: BODY, bytes: 0.."그".len() }, "합성 그림 테두리").unwrap();
         let end = TextPosition { paragraph: BODY, byte: "그림 테두리".len() };
         seed.insert_inline_png(end, crate::PageLength(720), crate::PageLength(360), image).unwrap();
-        let style = seed.create_body_character_style(TextRange { paragraph: BODY, bytes: 0.."그".len() }, "합성 그림 테두리").unwrap();
         let model = seed.inner.core.document_mut();
         let position = u16::try_from(model.bin_data_content.len()).unwrap();
         let info = &mut model.doc_info;

@@ -355,3 +355,15 @@ HWP·HWPX의 글자 런에는 스타일 ID가 없다. 런은 글자 모양 ID만
   - 형식 사이 복사: HWP→HWPX는 원시 XML이 없어 기록기가 이미지를 쓰지 못하고, HWPX→HWP는 HWP 의미가 정해지지 않았다.
   - HWP 의미는 한글이 만든 그림 글머리표 HWP 표본으로 확인해야 한다(외부 표본 필요).
 - **시험 표적.** `rhwp::paragraph_alignment::style_resource_copy::image_assets::tests::n011_hwpx_picture_bullet_copies_its_picture_and_rewrites_its_references`. 기존 `n011_image_filled_border_copies_its_picture_asset_in_four_transfers`도 같은 자산 계획을 쓴다.
+
+### 통합 시험 3건 실패 수정(`97759b045` 기준)
+
+- **portable 구성의 HWP `EditFailed`**(`n011_portable_package_builds_missing_paragraph_and_character_shapes_in_both_formats`).
+  - 원인: `ParaShapeMods::apply_to`는 정렬 필드를 바꿔도 `attr1`의 정렬 비트(2–4)를 고치지 않는다. 엔진 `stage_alignment_shape`의 주석대로 HWP 기록기는 그 비트를 필드에서 묶어 쓰고, 판독기는 묶인 값을 저장한다. 그래서 새로 만든 문단 모양이 HWP 저장·재열기 뒤 엄격 비교에서 어긋났다. 글자 모양 `attr`와 같은 종류의 문제다.
+  - 수정: 추가 문단 모양을 HWP 기록기가 묶을 `attr1`로 맞춘 뒤 비교한다(`para_shape_fingerprint`). portable로 만든 문단 모양은 처음부터 그 값으로 둔다(`canonical_para_attr`).
+- **portable 개요 시험의 HWP 내보내기 `UnsupportedContent`**(`n011_portable_outline_style_builds_a_shape_linked_to_the_target_outline`).
+  - 원인: 템플릿 개요는 HWPX 머리 10개라, HWP로 저장해도 원시 레코드에 확장 머리가 남는다. 엔진 번호 목록(`agent_cloneable_numbering`)은 이를 '확장 번호 원본은 기본 7수준 정의로 축소하지 않습니다'로 인증하지 않는다. 그래서 기존 portable 개요 투영이 내보내기를 거절했다. 계약대로의 동작이다.
+  - 수정: HWP 시료는 개요 정의를 모델에서 다시 쓰게 해 기본 7수준 레코드로 만든다. 2c 개요 이동 시험의 HWP 원본과 같은 준비다.
+- **그림 테두리 시험의 `UnsupportedContent`**(`n011_image_filled_border_copies_its_picture_asset_in_four_transfers`).
+  - 원인: 시험이 그림을 문단에 넣은 뒤 같은 문단으로 글자 스타일을 만들었다. 개체가 든 문단은 스타일 생성이 거절한다. HWP 고유 문제가 아니라 첫 반복이 HWP였을 뿐이다.
+  - 수정: 스타일을 먼저 만들고 그림을 넣는다.

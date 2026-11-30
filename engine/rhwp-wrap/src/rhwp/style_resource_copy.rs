@@ -596,6 +596,24 @@ pub(super) fn char_shape_fingerprint(shape: &CharShape) -> [u8; 32] {
     record_digest(&shape)
 }
 
+/// What both writers keep of a paragraph shape. `ParaShapeMods::apply_to`
+/// changes the alignment field without its bits in `attr1`; the HWP writer
+/// packs those bits from the field and its reader stores the packed word.
+/// Comparing the word the writer would pack makes both sides agree.
+pub(super) fn para_shape_fingerprint(shape: &ParaShape) -> [u8; 32] {
+    let mut shape = shape.clone();
+    shape.raw_data = None;
+    shape.attr1 = canonical_para_attr(&shape);
+    record_digest(&shape)
+}
+
+/// The first word of the HWP paragraph shape record: `attr1` with the bits
+/// the writer derives from the model fields.
+pub(super) fn canonical_para_attr(shape: &ParaShape) -> u32 {
+    let raw = serialize_para_shape(shape);
+    raw.get(..4).and_then(|word| <[u8; 4]>::try_from(word).ok()).map_or(shape.attr1, u32::from_le_bytes)
+}
+
 /// What both writers keep of a border. Of `attr`, only the diagonal shape
 /// bits (2–12) are written back from the word itself; 3D and the centre line
 /// are model fields.
@@ -659,7 +677,7 @@ fn verify_copied_resources(
         });
     let paragraphs = planned.para_shapes[original.para_shapes..].iter()
         .zip(&saved.para_shapes[original.para_shapes..])
-        .all(|(expected, actual)| same_target_shape(actual, expected));
+        .all(|(expected, actual)| para_shape_fingerprint(expected) == para_shape_fingerprint(actual));
     let characters = planned.char_shapes[original.char_shapes..].iter()
         .zip(&saved.char_shapes[original.char_shapes..])
         .all(|(expected, actual)| char_shape_fingerprint(expected) == char_shape_fingerprint(actual));

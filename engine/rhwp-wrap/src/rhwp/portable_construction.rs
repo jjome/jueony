@@ -348,8 +348,11 @@ mod tests {
     #[test]
     fn n011_portable_package_builds_missing_paragraph_and_character_shapes_in_both_formats() {
         for format in FORMATS {
-            let blank = crate::new_document(NewDocument::default()).unwrap();
-            let mut source = crate::open_document(&blank.encode(format).unwrap()).unwrap();
+            // A new document saved straight to HWP keeps template DocInfo
+            // records the portable ports refuse, so the blank goes through HWPX.
+            let fresh = crate::new_document(NewDocument::default()).unwrap();
+            let blank = crate::open_document(&fresh.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+            let source = crate::open_document(&blank.encode(format).unwrap()).unwrap();
             let base = source.body_paragraph_style(BODY).unwrap();
             let package: serde_json::Value = serde_json::from_slice(
                 &source.inner.export_portable_paragraph_styles(&[base], false, None).unwrap(),

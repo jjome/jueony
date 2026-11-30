@@ -510,12 +510,31 @@ fn bullet_fingerprint(bullet: &Bullet) -> [u8; 32] {
     ))
 }
 
-/// A face compared across formats, without the stored record bytes.
+/// What both writers keep of a face. The HWPX reader rebuilds the HWP5
+/// default name from its own table of known faces, so a face it does not know
+/// returns without the default name that an HWP source carried.
 fn font_fingerprint(font: &Font) -> [u8; 32] {
-    let mut font = font.clone();
-    normalize_cross_format_font(&mut font);
-    font.raw_data = None;
-    record_digest(&font)
+    record_digest(&(&font.name, font.is_embedded, &font.bin_item_id_ref))
+}
+
+/// What both writers keep of a character shape. HWP packs most flags into
+/// `attr` and its reader stores that word, while the HWPX reader sets only a
+/// few of its bits; the flags themselves are fields of the model.
+pub(super) fn char_shape_fingerprint(shape: &CharShape) -> [u8; 32] {
+    let mut shape = shape.clone();
+    shape.raw_data = None;
+    shape.attr = 0;
+    record_digest(&shape)
+}
+
+/// What both writers keep of a border. Of `attr`, only the diagonal shape
+/// bits (2–12) are written back from the word itself; 3D and the centre line
+/// are model fields.
+fn border_semantics(border: &BorderFill) -> [u8; 32] {
+    let mut border = border.clone();
+    border.attr &= 0x1ffc;
+    border.raw_data = None;
+    border_fingerprint(&border, true)
 }
 
 /// Compares every appended record with the copy that was saved and reopened.
@@ -551,7 +570,7 @@ fn verify_copied_resources(
     }
     let borders = planned.border_fills[original.border_fills..].iter()
         .zip(&saved.border_fills[original.border_fills..])
-        .all(|(expected, actual)| border_fingerprint(expected, true) == border_fingerprint(actual, true));
+        .all(|(expected, actual)| border_semantics(expected) == border_semantics(actual));
     let tabs = planned.tab_defs[original.tab_defs..].iter()
         .zip(&saved.tab_defs[original.tab_defs..])
         .all(|(expected, actual)| tab_fingerprint(expected) == tab_fingerprint(actual));
@@ -566,7 +585,7 @@ fn verify_copied_resources(
         .all(|(expected, actual)| same_target_shape(actual, expected));
     let characters = planned.char_shapes[original.char_shapes..].iter()
         .zip(&saved.char_shapes[original.char_shapes..])
-        .all(|(expected, actual)| expected == actual);
+        .all(|(expected, actual)| char_shape_fingerprint(expected) == char_shape_fingerprint(actual));
     if borders && tabs && numberings && bullets && paragraphs && characters {
         Ok(())
     } else {

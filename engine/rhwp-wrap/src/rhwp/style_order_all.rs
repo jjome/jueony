@@ -224,7 +224,10 @@ impl EngineDocument {
     /// `move_paragraph_style` uses this only after its narrower owner checks decline.
     pub(super) fn move_paragraph_style_everywhere(&mut self, from: u8, to: u8) -> Result<bool, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
-        let failed = EditDocumentError::EditFailed;
+        // Every check below runs on staged copies before anything is edited.
+        // A plan that cannot be proven is refused like the narrower owner
+        // checks refuse (G038), so callers can tell it from a failed edit.
+        let failed = EditDocumentError::UnsupportedContent;
         let format = self.opened_format.ok_or(unsupported)?;
         self.check_style_reference_resources()?;
         let document = self.core.document();

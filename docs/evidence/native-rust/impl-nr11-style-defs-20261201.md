@@ -239,3 +239,23 @@ HWP·HWPX의 글자 런에는 스타일 ID가 없다. 런은 글자 모양 ID만
   - `g038_style_order_preserves_links_and_remote_body_in_both_formats`
   - 나머지 `g038_*` 전체
   - 이 시험이 여전히 실패하면, 실패 지점은 평문 경로가 아니라 다른 갈래다. 그때는 `RUST_TEST_THREADS=1` 단독 실행 결과로 다시 확인해야 한다.
+
+### 통합 시험 7건 실패 수정(`f17014f43` 기준)
+
+엔진 원본을 읽어 찾은 원인과 수정이다. 시험은 돌리지 않았다.
+
+- **HWP·HWPX 레코드 표현 차이**(N012 정의 변경 3건, N011 점선·글꼴 HWP→HWPX).
+  - `CharShapeMods::apply_to`는 굵게 등 필드만 바꾸고 묶음 비트 `attr`는 그대로 둔다. HWP 기록기는 필드를 `attr`에 묶어 쓰고 판독기는 그 값을 그대로 저장한다. HWPX 판독기는 `attr`의 일부 비트(13, 14)만 다시 만든다. `CharShape` 동등 비교는 `attr`를 포함하므로, 저장·재열기 뒤 같은 모양이 다르게 보였다.
+  - HWPX 판독기는 글꼴의 `default_name`을 자기 HWP5 글꼴 이름표로 다시 만든다. 그래서 표에 없는 합성 글꼴은 HWP 원본의 기본 이름을 잃는다.
+  - 수정(`940208fdf`): 추가 레코드 대조를 두 형식이 공통으로 보존하는 값으로 바꿨다.
+    - 글자 모양: `attr`·원시 바이트를 뺀 필드
+    - 테두리: 대각선 비트 2–12만 남긴 `attr`와 정규화한 채우기
+    - 글꼴: 이름·내장 여부·자산 참조
+  - 같은 비교를 N012 정의 변경의 재열기 확인에도 썼다.
+- **새 문서를 바로 HWP로 저장한 시험 원본**(N012 소유 가져오기, N011 portable 구성).
+  - 템플릿 DocInfo 레코드가 남아 `check_style_reference_resources`가 불투명으로 거절한다. G038의 legacy 단언이 지키는 계약이다. 그래서 portable 내보내기 단계에서 `UnsupportedContent`가 났다.
+  - 수정(`5efa3cfcf`, N012 정의 변경 시험의 시드는 `940208fdf`): 시험 원본을 HWPX를 거쳐 만들었다. 기존 G038 HWP 성공 시험과 같은 방식이다.
+- **G038 특수 영역 단언**(`g038_refuses_opaque_style_records_and_special_stories`의 1×1 표).
+  - nr11-gallery의 `move_paragraph_style_everywhere`(`3b8a4ae20`)는 좁은 확인이 거절한 문서를 모든 소유자 이동으로 시도한다. 그런데 편집 전 사본 검증이 실패해도 `EditFailed`를 돌려줬다. 문서는 바뀌지 않으므로 계약상 '이동 전 거절'(`UnsupportedContent`)이다.
+  - 수정(`61715bddc`): 그 함수의 편집 전 검증 실패 값을 `UnsupportedContent`로 바꿨다. 편집 안의 실패(`atomic_edit`)는 `EditFailed`로 남는다.
+  - 1×1 표가 실제로 옮겨져야 하는지(기대값 `Ok(true)`)는 G038 확장 담당(nr11-gallery)이 정할 일이다. 이 문서에서 계획 증명이 실패하는 이유도 그쪽에서 확인해야 한다. 원인 후보는 삽입 직후의 실제 조판과 새 코어에 올린 계획의 조판 비교다.

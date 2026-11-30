@@ -262,11 +262,14 @@ mod tests {
         TEXT.char_indices().nth(characters).map_or(TEXT.len(), |(byte, _)| byte)
     }
 
+    /// A new document saved straight to HWP keeps template DocInfo records
+    /// that the style ports refuse as opaque, so the seed goes through HWPX.
     fn seeded(format: DocumentFormat) -> crate::Document {
         let mut seed = crate::new_document(NewDocument::default()).unwrap();
         seed.apply(DocumentEdit::ReplaceText {
             range: TextRange { paragraph: BODY, bytes: 0..0 }, replacement: TEXT,
         }).unwrap();
+        let seed = crate::open_document(&seed.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
         crate::open_document(&seed.encode(format).unwrap()).unwrap()
     }
 

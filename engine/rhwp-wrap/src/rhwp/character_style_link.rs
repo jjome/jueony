@@ -274,7 +274,8 @@ impl EngineDocument {
                 let (ranges, _) = linked_ranges(model, new_shape);
                 if ranges != expected_ranges
                     || stored_reference_total(model, old)? != 0
-                    || model.doc_info.char_shapes.get(usize::from(new_id)).is_none_or(|saved| *saved != shape)
+                    || model.doc_info.char_shapes.get(usize::from(new_id))
+                        .is_none_or(|saved| char_shape_semantics(saved) != char_shape_semantics(&shape))
                     || model.doc_info.styles.get(usize::from(style)).map(|entry| entry.char_shape_id) != Some(new_id)
                 {
                     return Err(failed);
@@ -283,6 +284,17 @@ impl EngineDocument {
             Ok(new_id)
         })
     }
+}
+
+/// What both writers keep of a character shape. `CharShapeMods::apply_to`
+/// changes the flag fields but not the packed `attr` word; the HWP writer
+/// packs the fields into `attr` and its reader stores that word, while the
+/// HWPX reader rebuilds only a few of its bits.
+fn char_shape_semantics(shape: &CharShape) -> [u8; 32] {
+    let mut shape = shape.clone();
+    shape.raw_data = None;
+    shape.attr = 0;
+    record_digest(&shape)
 }
 
 fn char_raw_can_rebuild(shape: &CharShape) -> bool {
@@ -601,12 +613,15 @@ mod tests {
         TextRange { paragraph: BODY, bytes: bytes(characters) }
     }
 
+    /// A new document saved straight to HWP keeps template DocInfo records
+    /// that the style ports refuse as opaque (see the G038 legacy case). The
+    /// seed goes through HWPX first, like the other style order fixtures.
     fn seeded() -> crate::Document {
         let mut seed = new_document(NewDocument::default()).unwrap();
         seed.apply(DocumentEdit::ReplaceText {
             range: TextRange { paragraph: BODY, bytes: 0..0 }, replacement: TEXT,
         }).unwrap();
-        seed
+        open_document(&seed.encode(DocumentFormat::Hwpx).unwrap()).unwrap()
     }
 
     fn shape_ids(document: &crate::Document) -> Vec<u32> {

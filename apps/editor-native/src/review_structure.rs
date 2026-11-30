@@ -350,6 +350,7 @@ impl crate::model_session::PendingDocumentEdit {
         Some(match self {
             Self::BodyWeight(review) => review.structure_units(),
             Self::Outline(review) => review.structure_units(),
+            Self::NumberingClear(review) => review.structure_units(),
             _ => return None,
         })
     }

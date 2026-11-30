@@ -43,6 +43,14 @@ impl NumberingClearReview {
         }
     }
 
+    /// The paragraph number removed from one body paragraph, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        use crate::review_structure::{StructureKind, StructureUnit};
+        let location = format!("구역 {} · 문단 {}", self.caret.paragraph.section + 1, self.caret.paragraph.index + 1);
+        let numbering = format!("번호 정의 ID {} · 수준 {}", self.numbering.definition_id, self.numbering.level + 1);
+        vec![StructureUnit::delete(StructureKind::List, &location, &numbering)]
+    }
+
     pub(crate) fn approve(self) -> ApprovedNumberingClear {
         ApprovedNumberingClear(self)
     }

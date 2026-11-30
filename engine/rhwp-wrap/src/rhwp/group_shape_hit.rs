@@ -20,13 +20,15 @@ fn collect_group_children<'a>(
         let Some(body_clip) = intersect_rects(clip, page_rect(*body)) else { return };
         clip = body_clip;
     }
-    if let Some(group) = parent
-        && matches!(&group.node_type, RenderNodeType::Group(_))
-        && node.direct_group_child_source().is_some()
-    {
-        if let Some(visible) = intersect_rects(clip, page_rect(node.bbox))
-            && x >= visible.x && x < visible.x + visible.width && y >= visible.y && y < visible.y + visible.height
-        {
+    // rhwp-wrap is edition 2021, so these conditions are written without let chains.
+    let group = parent.filter(|group| {
+        matches!(&group.node_type, RenderNodeType::Group(_)) && node.direct_group_child_source().is_some()
+    });
+    if let Some(group) = group {
+        let visible = intersect_rects(clip, page_rect(node.bbox)).filter(|visible| {
+            x >= visible.x && x < visible.x + visible.width && y >= visible.y && y < visible.y + visible.height
+        });
+        if let Some(visible) = visible {
             hits.push((group, node, visible));
         }
         return;

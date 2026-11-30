@@ -245,10 +245,10 @@ fn native_merged_primary_paragraph_replacement_round_trips_both_formats() {
             std::fs::write(&unsupported, &unsupported_bytes).unwrap();
             state.open_document_path(hwnd, unsupported.clone());
             click_table_cell(&window, 0, 0, true);
-            // N004: a primary that covers two rows accepts only an equal-length paragraph edit.
+            // N004: a primary that covers two rows refuses a change that grows its rows.
             let unsupported_version = state.preview.borrow().page_with_version().unwrap().0;
             drive_single_line_dialogs(&window, MenuCommand::EditMergedPrimaryParagraph,
-                &[("병합 셀 문단 선택", Some("2"), None), ("병합 셀 문단 교체", Some("원래보다 긴 문장"), None)]);
+                &[("병합 셀 문단 선택", Some("2"), None), ("병합 셀 문단 교체", Some("가나다라마바사아자차카타파하가나다라마바사아자차카타파하가나다라마바사아자차카타파하"), None)]);
             assert_eq!(state.preview.borrow().notice(), Some("이 문단에 교체 내용을 적용할 수 없습니다."), "{ext}");
             command(hwnd, MenuCommand::Undo);
             assert_eq!(state.preview.borrow().page_with_version().unwrap().0, unsupported_version);

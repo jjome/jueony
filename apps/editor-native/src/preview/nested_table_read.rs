@@ -232,7 +232,8 @@ impl Preview {
         if !matches!(scope, (Some(_), Some((Some(_), _)))) {
             return Err(AgentEditError::ChangedContext);
         }
-        let (page, address) = self.selected_single_nested_read_address().map_err(document_error)?;
+        // A table two or more levels deep is bound through its owner chain, as for creation and removal.
+        let (page, address) = self.selected_caption_address().map_err(document_error)?;
         let focus = self.active_cell_view().ok_or(AgentEditError::ChangedContext)?;
         let (_, byte) = body_style_selection::nested_text_position(&focus.path, focus.location).ok_or(AgentEditError::ChangedContext)?;
         let (direction, source) = self.read_nested_caption_in_direction(self.version, page, &address, direction)

@@ -213,7 +213,7 @@ impl WindowState {
         let prepared = (|| {
             let preview = self.preview.borrow();
             let file = preview.view_source().ok()?;
-            let target = preview.capture_nested_table_read(workspace, thread).ok()?;
+            let target = preview.capture_nested_caption_target(workspace, thread).ok()?;
             let (direction, source, end_edit) = match preview.capture_nested_caption_direction(
                 &target, workspace, thread, vertical.map(NestedCaptionDirection::Vertical))
             {

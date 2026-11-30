@@ -9,7 +9,8 @@
 //! 3. a fingerprint of the chain and the leaf text, which the confirmation shows and which is
 //!    derived again before reading or editing.
 //!
-//! Captions of deeper tables stay unsupported: the engine proves caption placement for depth one only.
+//! Caption commands bind a deeper table through `selected_caption_address`; the engine proves
+//! caption placement along the whole owner chain.
 
 use std::sync::Arc;
 

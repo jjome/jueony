@@ -54,3 +54,25 @@ impl RhwpWrap {
             .map_err(|_| DocumentError::EngineFailure)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blank_template_reports_fonts_and_rejects_defaults_it_cannot_take() {
+        let blank = BlankTemplate::new().unwrap();
+        let template = blank.body_font_ids().unwrap();
+        for (language, id) in template.into_iter().enumerate() {
+            let declared = blank.font_declarations(language).unwrap();
+            assert!(declared.iter().any(|(candidate, _)| *candidate == id), "language {language}");
+        }
+        assert!(blank.font_declarations(7).is_err());
+
+        let same = BlankTemplate::with_defaults(None, Some(template)).unwrap();
+        assert_eq!(same.body_font_ids().unwrap(), template);
+        assert!(matches!(BlankTemplate::with_defaults(None, Some([u16::MAX; 7])), Err(DocumentError::InvalidRange)));
+        let document = BlankTemplate::with_defaults(None, None).unwrap().into_document();
+        assert_eq!(document.paragraph_text(BodyParagraph { section: 0, paragraph: 0 }).unwrap(), "");
+    }
+}

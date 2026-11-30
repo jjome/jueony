@@ -1322,11 +1322,9 @@ pub struct NewDocumentFontChoices {
 
 /// Provides the blank template's portable named faces in native language order.
 pub fn new_document_font_choices() -> Result<NewDocumentFontChoices, ViewPreferencesError> {
-    let blank = rhwp_wrap::new_document(rhwp_wrap::NewDocument::default())
+    let blank = crate::adapters::engine_calls::BlankTemplate::new()
         .map_err(|_| ViewPreferencesError::InvalidEntry)?;
-    let template = blank.body_font_ids_at(rhwp_wrap::TextPosition {
-        paragraph: rhwp_wrap::BodyParagraph { section: 0, paragraph: 0 }, byte: 0,
-    }).map_err(|_| ViewPreferencesError::InvalidEntry)?;
+    let template = blank.body_font_ids().map_err(|_| ViewPreferencesError::InvalidEntry)?;
     let mut by_language = std::array::from_fn(|_| Vec::new());
     for (language, choices) in by_language.iter_mut().enumerate() {
         let declared = blank.font_declarations(language).map_err(|_| ViewPreferencesError::InvalidEntry)?;
@@ -1364,7 +1362,7 @@ impl ViewPreferencesStore {
             return Err(ViewPreferencesError::Conflict);
         }
         let _directory = checked_directory(&self.directory)?;
-        rhwp_wrap::new_document_with_defaults(defaults.paper.map(crate::adapters::engine_page_setup), defaults.font_ids)
+        crate::adapters::engine_calls::BlankTemplate::with_defaults(defaults.paper, defaults.font_ids)
             .map_err(|_| ViewPreferencesError::InvalidEntry)?;
         let _writer = lock_writers(&self.directory.join("new-document-defaults.lock"))?;
         let target = self.directory.join(NEW_DOCUMENT_DEFAULTS);
@@ -1393,7 +1391,7 @@ impl ViewPreferencesStore {
     /// Exports paper and named language defaults from the current blank template.
     pub fn export_new_document_defaults(&self) -> Result<Vec<u8>, ViewPreferencesError> {
         let NewDocumentDefaults { paper, font_ids } = self.load_new_document_defaults()?;
-        let blank = rhwp_wrap::new_document_with_defaults(paper.map(crate::adapters::engine_page_setup), font_ids)
+        let blank = crate::adapters::engine_calls::BlankTemplate::with_defaults(paper, font_ids)
             .map_err(|_| ViewPreferencesError::InvalidEntry)?;
         let font_names = font_ids.map(|ids| {
             let mut names: [String; 7] = std::array::from_fn(|_| String::new());
@@ -1422,7 +1420,7 @@ impl ViewPreferencesStore {
         let backup: NewDocumentDefaultsBackup = serde_json::from_slice(bytes)
             .map_err(|_| ViewPreferencesError::CorruptSnapshot)?;
         let font_ids = backup.font_names.map(|names| {
-            let blank = rhwp_wrap::new_document(rhwp_wrap::NewDocument::default()).map_err(|_| ViewPreferencesError::InvalidEntry)?;
+            let blank = crate::adapters::engine_calls::BlankTemplate::new().map_err(|_| ViewPreferencesError::InvalidEntry)?;
             let mut ids = [0; 7];
             for (language, (name, id)) in names.into_iter().zip(&mut ids).enumerate() {
                 let fonts = blank.font_declarations(language).map_err(|_| ViewPreferencesError::InvalidEntry)?;

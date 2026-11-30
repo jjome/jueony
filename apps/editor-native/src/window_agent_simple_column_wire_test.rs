@@ -548,3 +548,113 @@ fn native_openai_a036_simple_column_menu() {
         FIXTURE.take();
     });
 }
+
+/// N007: AI column insertion and blank-column deletion beside a merged title, in both formats.
+#[cfg(feature = "native-isolated-desktop-tests")]
+#[test]
+fn native_openai_n007_merged_title_column_insert_and_delete() {
+    use jueony_editor_native::{CellParagraph, CellTextRange, PageLength, Paragraph, ReplaceCellText, TableSpanEdit, TextPosition};
+    window_tabs_test::on_worker_desktop("native_openai_n007_merged_title_column_insert_and_delete", || {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let scratch = tempfile::tempdir().unwrap();
+        let (fallback, _) = mpsc::channel();
+        FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
+        state.enable_document_tabs(hwnd).unwrap();
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
+        window.draw_initial_frame().unwrap();
+        state.last_provider.set(ProviderId::OpenAiResponses);
+        state.model_preferences.borrow_mut().push(ModelPreferences {
+            provider: ProviderId::OpenAiResponses, model: MODEL.into(),
+            key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+        });
+        let policy = scratch.path().join("policy.json");
+        let destination = ModelSelection::openai(MODEL.into()).unwrap().destination();
+        std::fs::write(&policy, json!({"version":1,"rules":[{
+            "provider":"open_ai","model":MODEL,"destination":destination,"uploads":["prompt"]
+        }]}).to_string()).unwrap();
+        let mut editor = jueony_editor_native::open();
+        let blank = editor.create_document().unwrap();
+        let made = editor.insert_table_with_width(blank, TextPosition {
+            paragraph: Paragraph { section: 0, index: 0 }, byte: 0,
+        }, 3, 3, PageLength(27_000)).unwrap();
+        let table = made.table;
+        let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+        let mut version = made.version;
+        for (row, height) in [(0, 2400), (1, 2600), (2, 2800)] {
+            let (width, _) = editor.table_cell_size(version, cell(row, 0)).unwrap();
+            version = editor.set_table_cell_size(version, cell(row, 0), (width, PageLength(height))).unwrap();
+        }
+        for (address, replacement) in [(cell(0, 0), "제목🙂"), (cell(1, 0), "가"), (cell(1, 1), "나"), (cell(1, 2), "다"),
+            (cell(2, 0), "라"), (cell(2, 1), "마"), (cell(2, 2), "바")] {
+            version = editor.replace_cell_text(ReplaceCellText {
+                version, range: CellTextRange { paragraph: address, bytes: 0..0 }, replacement,
+            }).unwrap().version;
+        }
+        let merged = editor.edit_table_span(version, table, TableSpanEdit::Merge { start: (0, 0), end: (0, 2) }).unwrap();
+        let run = |command: MenuCommand, tool: &str, prompt: &str, title: &str| {
+            let payload = serde_json::to_vec(&json!({"status":"completed","output":[{
+                "type":"function_call","status":"completed","call_id":"merged_title","name":tool,
+                "arguments":json!({"slot":0}).to_string()
+            }]})).unwrap();
+            let (port, wire, server) = openai_server_with_response_gate(payload, false, None);
+            OPENAI_WIRE.set(Some(port));
+            set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
+            with_review_driver(hwnd, ProviderId::OpenAiResponses, Some(MODEL), None, None, || menu(hwnd, command));
+            set_institutional_policy_fixture(None);
+            let sent: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
+            assert_eq!(sent["input"], prompt);
+            server.join().unwrap();
+            wait_for_worker(state);
+            let worker = state.model_session.test_worker().unwrap().id;
+            REVIEW_ACTION.set(Some((true, Instant::now() + Duration::from_secs(5))));
+            assert_ne!(unsafe { SetTimer(Some(hwnd), 127, 25, Some(drive_bookmark_dialog)) }, 0);
+            unsafe { SendMessageW(hwnd, WM_TIMER, Some(WPARAM(worker)), None); }
+            unsafe { let _ = KillTimer(Some(hwnd), 127); }
+            assert!(REVIEW_ACTION.take().is_none());
+            assert_eq!(OBSERVED.take().unwrap()[0], title);
+        };
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let original = editor.encode_document(merged, format).unwrap();
+            let source = scratch.path().join(format!("merged-title.{ext}"));
+            std::fs::write(&source, &original).unwrap();
+            assert!(state.create_document_tab(hwnd, Some(source.clone())));
+            let stamp = || state.preview.borrow().page_with_version().unwrap().0;
+            let before = stamp();
+            let baseline = state.preview.borrow().page().unwrap().clone();
+
+            window_tabs_test::click_table_cell(&window, 1, 1, false);
+            run(MenuCommand::ModelInsertSimpleColumn, TOOL, PROMPT, "AI 빈 열 추가 확인");
+            assert_eq!(stamp().revision, before.revision + 1, "{ext}");
+            let widened = state.preview.borrow().page().unwrap().clone();
+            let title = |page: &jueony_editor_native::DocumentPage| {
+                let [owner] = page.merged_cells.as_slice() else { panic!("{ext}: one merged title") };
+                (owner.row, owner.column, owner.bounds.width)
+            };
+            let (row, column, width) = title(&widened);
+            assert_eq!((row, column), (0, 0), "{ext}");
+            assert!(width > title(&baseline).2 + 1.0, "{ext}: the title widened");
+            let copy = scratch.path().join(format!("widened.{ext}"));
+            state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
+            let saved = editor.open_file(copy).unwrap();
+            let saved_table = editor.tables(saved, Paragraph { section: 0, index: 0 }).unwrap()[0];
+            for (row, column, value) in [(1, 1, "나"), (1, 2, ""), (1, 3, "다"), (2, 1, "마"), (2, 2, ""), (2, 3, "바")] {
+                let address = CellParagraph { table: saved_table, row, column, paragraph: 0 };
+                assert_eq!(editor.cell_paragraph(saved, address), Ok(value), "{ext} {row},{column}");
+            }
+
+            window_tabs_test::click_table_cell(&window, 1, 2, false);
+            run(MenuCommand::ModelDeleteEmptyColumn, "delete_empty_table_column",
+                "로컬에서 지정한 빈 열 삭제를 제안하세요.", "AI 빈 열 삭제 확인");
+            assert_eq!(stamp().revision, before.revision + 2, "{ext}");
+            assert_eq!(state.preview.borrow().page().unwrap(), &baseline, "{ext}");
+            menu(hwnd, MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().page().unwrap(), &widened, "{ext}");
+            menu(hwnd, MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().page().unwrap(), &baseline, "{ext}");
+            assert_eq!(std::fs::read(source).unwrap(), original, "{ext}");
+        }
+        FIXTURE.take();
+    });
+}

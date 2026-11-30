@@ -22,19 +22,38 @@ use crate::{DocumentFormat, EditDocumentError, Rect, SpanGridEdit, TableAddress}
 pub(in crate::rhwp) const MAX_ROWS: usize = 128;
 pub(in crate::rhwp) const MAX_COLUMNS: usize = 64;
 
-/// Stored column widths and row heights in HWP units.
+/// Stored column widths and row heights in HWP units, and the number of repeated title rows.
 #[derive(Clone, PartialEq, Eq)]
 pub(in crate::rhwp) struct GridTracks {
     pub(in crate::rhwp) widths: Vec<u32>,
     pub(in crate::rhwp) heights: Vec<u32>,
+    /// Leading repeated title rows. Zero for a table without repeated titles.
+    pub(in crate::rhwp) headings: u16,
 }
 
 fn track_sum(values: &[u32]) -> u64 {
     values.iter().map(|&value| u64::from(value)).sum()
 }
 
+/// The repeated title rows of a row-break table. Every title cell is marked, no body cell is,
+/// and no merged cell crosses the boundary. At least one body row remains.
+fn repeated_headings(table: &Table) -> Option<u16> {
+    if !table.repeat_header {
+        return (table.page_break == TablePageBreak::None && table.cells.iter().all(|cell| !cell.is_header)).then_some(0);
+    }
+    if table.page_break != TablePageBreak::RowBreak {
+        return None;
+    }
+    let headings = (0..table.row_count)
+        .take_while(|&row| table.cells.iter().filter(|cell| cell.row == row).all(|cell| cell.is_header))
+        .count() as u16;
+    (headings > 0 && headings < table.row_count && table.cells.iter().all(|cell| {
+        cell.is_header == (cell.row < headings) && (cell.row >= headings || cell.row + cell.row_span <= headings)
+    })).then_some(headings)
+}
+
 fn plain_cell(cell: &Cell) -> bool {
-    !cell.cell_protect() && !cell.editable_in_form() && cell.field_name.is_none() && !cell.is_header
+    !cell.cell_protect() && !cell.editable_in_form() && cell.field_name.is_none()
         && cell.text_direction == 0 && cell.line_wrap == 0 && !cell.paragraphs.is_empty()
         && cell.paragraphs.iter().all(|paragraph| {
             paragraph.controls.is_empty() && !has_unmapped_annotations(paragraph)
@@ -46,8 +65,8 @@ fn plain_cell(cell: &Cell) -> bool {
 /// `None` means that a size is ambiguous or that the table is outside this contract.
 pub(in crate::rhwp) fn grid_tracks(table: &Table, require_span: bool) -> Option<GridTracks> {
     let (rows, columns) = (usize::from(table.row_count), usize::from(table.col_count));
+    let headings = repeated_headings(table)?;
     if !(1..=MAX_ROWS).contains(&rows) || !(1..=MAX_COLUMNS).contains(&columns)
-        || table.page_break != TablePageBreak::None || table.repeat_header
         || table.caption.is_some() || !table.zones.is_empty() || table.cell_spacing != 0
         || table.common.treat_as_char || table.common.locked || table.common.size_protect
         || table.common.horizontal_offset != 0 || table.common.vertical_offset != 0
@@ -107,7 +126,7 @@ pub(in crate::rhwp) fn grid_tracks(table: &Table, require_span: bool) -> Option<
     {
         return None;
     }
-    Some(GridTracks { widths, heights })
+    Some(GridTracks { widths, heights, headings })
 }
 
 /// Requires every rendered cell to sit exactly on the stored tracks and returns the table frame.
@@ -282,7 +301,8 @@ impl EngineDocument {
         if index > table.row_count {
             return Err(InvalidRange);
         }
-        if usize::from(table.row_count) >= MAX_ROWS {
+        // Title rows have their own verified insertion. A repeated-title table takes body rows here.
+        if usize::from(table.row_count) >= MAX_ROWS || index < tracks.headings {
             return Err(UnsupportedContent);
         }
         let before = table.clone();
@@ -291,7 +311,7 @@ impl EngineDocument {
         let added = tracks.heights[usize::from(template)];
         let mut heights = tracks.heights.clone();
         heights.insert(usize::from(index), added);
-        let wanted = GridTracks { widths: tracks.widths.clone(), heights };
+        let wanted = GridTracks { widths: tracks.widths.clone(), heights, headings: tracks.headings };
         let mut expected = before.clone();
         expected.insert_row(template, below).map_err(|_| UnsupportedContent)?;
         if !matches_inserted_span_row(&before, &expected, index, added, &wanted) {
@@ -320,7 +340,9 @@ impl EngineDocument {
         if index >= table.row_count || (empty_only && index + 1 >= table.row_count) {
             return Err(InvalidRange);
         }
-        if table.row_count < 2 || (empty_only && table.cells.iter().any(|cell| {
+        // A repeated-title table keeps its title rows and at least one body row.
+        if table.row_count < 2 || index < tracks.headings || table.row_count - tracks.headings < 2
+            || (empty_only && table.cells.iter().any(|cell| {
             cell.row == index && cell.row_span == 1 && !self.is_empty_title_cell(cell)
         })) {
             return Err(UnsupportedContent);
@@ -329,7 +351,7 @@ impl EngineDocument {
         let removed = tracks.heights[usize::from(index)];
         let mut heights = tracks.heights.clone();
         heights.remove(usize::from(index));
-        let wanted = GridTracks { widths: tracks.widths.clone(), heights };
+        let wanted = GridTracks { widths: tracks.widths.clone(), heights, headings: tracks.headings };
         let mut expected = before.clone();
         expected.delete_row(index).map_err(|_| UnsupportedContent)?;
         if !matches_deleted_span_row(&before, &expected, index, removed, &wanted) {
@@ -520,6 +542,77 @@ mod tests {
             assert_eq!(document.layout(PageRange(0..1)).unwrap().pages.remove(0), before_page);
             document.restore_checkpoint(&redo).unwrap();
             assert_eq!(document.encode(format).unwrap(), filled);
+        }
+    }
+
+    /// 4×3 with one repeated title row merged across, and a body vertical merge over rows 2–3.
+    fn repeated_title_fixture() -> EngineDocument {
+        use crate::{TablePageBreak as PageBreak, TablePagination};
+        let mut sample = EngineDocument::create(NewDocument::default()).unwrap();
+        sample.core.create_table_native(0, 0, 0, 4, 3).unwrap();
+        let address = sample.tables_in_paragraph(FIRST).unwrap()[0];
+        sample.set_table_pagination(address, TablePagination {
+            page_break: PageBreak::Row, header_rows: 1, repeat_header: true,
+        }).unwrap();
+        sample.core.merge_table_cells_native(0, 0, address.control, 0, 0, 0, 2).unwrap();
+        sample.core.merge_table_cells_native(0, 0, address.control, 2, 0, 3, 0).unwrap();
+        let texts = ["제목🙂", "가", "나", "다", "구분", "라", "마", "바", "사"];
+        for (cell, text) in texts.into_iter().enumerate() {
+            sample.core.insert_text_in_cell_native(0, 0, address.control, cell, 0, 0, text).unwrap();
+        }
+        let heights = [2000_u32, 2200, 2400, 2600];
+        let section = &mut sample.core.document_mut().sections[0];
+        section.raw_stream = None;
+        let Control::Table(table) = &mut section.paragraphs[0].controls[address.control] else { panic!() };
+        let owners: Vec<_> = table.cells.iter().map(|cell| (cell.row, cell.col)).collect();
+        assert_eq!(owners, [(0, 0), (1, 0), (1, 1), (1, 2), (2, 0), (2, 1), (2, 2), (3, 1), (3, 2)]);
+        let total: u32 = heights.iter().sum();
+        table.common.height = total;
+        if let Some(bytes) = table.raw_ctrl_data.get_mut(16..20) {
+            bytes.copy_from_slice(&total.to_le_bytes());
+        }
+        for cell in &mut table.cells {
+            let rows = usize::from(cell.row)..usize::from(cell.row + cell.row_span);
+            cell.height = heights[rows].iter().sum();
+        }
+        sample
+    }
+
+    #[test]
+    fn n007_span_grid_repeated_title_table_edits_body_rows_only_in_both_formats() {
+        let sample = repeated_title_fixture();
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut document = EngineDocument::open(&sample.encode(format).unwrap()).unwrap();
+            let address = document.tables_in_paragraph(FIRST).unwrap()[0];
+            let table = body_table(&document.core, address).unwrap();
+            assert_eq!(grid_tracks(table, true).map(|tracks| tracks.headings), Some(1), "{format:?}");
+            let pagination = document.table_pagination(address).unwrap();
+            let original = document.encode(format).unwrap();
+            let before_page = document.layout(PageRange(0..1)).unwrap().pages.remove(0);
+
+            // The title row keeps its own verified edits.
+            for edit in [SpanGridEdit::InsertRow { index: 0 }, SpanGridEdit::DeleteRow { row: 0, empty_only: false }] {
+                assert_eq!(document.edit_span_grid(address, edit), Err(EditDocumentError::UnsupportedContent), "{format:?}");
+            }
+            assert_eq!(document.encode(format).unwrap(), original);
+
+            // Row 3 lies inside the body vertical merge, which grows by the new row.
+            assert_eq!(document.edit_span_grid(address, SpanGridEdit::InsertRow { index: 3 }), Ok((5, 3)), "{format:?}");
+            let reopened = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
+            let table = body_table(&reopened.core, address).unwrap();
+            assert_eq!(table.get_raw_row_heights(), [2000, 2200, 2400, 2600, 2600], "{format:?}");
+            let merged = &table.cells[table.cell_index_at(2, 0).unwrap()];
+            assert_eq!((merged.row_span, merged.paragraphs[0].text.as_str()), (3, "구분"));
+            assert!(table.cells.iter().all(|cell| cell.is_header == (cell.row == 0)), "{format:?}");
+            assert_eq!(reopened.table_pagination(address).unwrap(), pagination, "{format:?}");
+            for (row, column, expected) in [(3, 1, ""), (3, 2, ""), (4, 1, "바"), (4, 2, "사")] {
+                assert_eq!(text(&reopened, address, row, column), expected, "{format:?} {row},{column}");
+            }
+            assert_eq!(reopened.layout(PageRange(0..1)).unwrap().pages,
+                document.layout(PageRange(0..1)).unwrap().pages, "{format:?}");
+
+            assert_eq!(document.edit_span_grid(address, SpanGridEdit::DeleteRow { row: 3, empty_only: true }), Ok((4, 3)));
+            assert_eq!(document.layout(PageRange(0..1)).unwrap().pages.remove(0), before_page, "{format:?}");
         }
     }
 

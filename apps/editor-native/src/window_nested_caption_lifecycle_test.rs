@@ -11,7 +11,8 @@ use windows::Win32::{
         SW_SHOWNOACTIVATE, SendMessageW, SetTimer, SetWindowTextW, ShowWindow, WM_COMMAND, WM_LBUTTONDOWN, WM_LBUTTONUP},
 };
 
-const CAPTION: &str = "새 캡션 설명";
+// One plain run, as in the existing nested caption fixtures.
+const CAPTION: &str = "Nested note";
 
 thread_local! {
     static INPUT: Cell<&'static str> = const { Cell::new("") };
@@ -76,9 +77,9 @@ fn exercise(direction: NestedVerticalCaption) {
 
     let (label, other, create, remove, adding, deleting) = match direction {
         NestedVerticalCaption::Top => ("위쪽", NestedVerticalCaption::Bottom, MenuCommand::CreateNestedTopCaption,
-            MenuCommand::DeleteNestedTopCaption, "추가할 위쪽 캡션: 새 캡션 설명", "삭제할 위쪽 캡션: 새 캡션 설명"),
+            MenuCommand::DeleteNestedTopCaption, "추가할 위쪽 캡션: Nested note", "삭제할 위쪽 캡션: Nested note"),
         NestedVerticalCaption::Bottom => ("아래쪽", NestedVerticalCaption::Top, MenuCommand::CreateNestedBottomCaption,
-            MenuCommand::DeleteNestedBottomCaption, "추가할 아래쪽 캡션: 새 캡션 설명", "삭제할 아래쪽 캡션: 새 캡션 설명"),
+            MenuCommand::DeleteNestedBottomCaption, "추가할 아래쪽 캡션: Nested note", "삭제할 아래쪽 캡션: Nested note"),
     };
     assert_eq!((MenuCommand::CreateNestedBottomCaption as u32, MenuCommand::DeleteNestedBottomCaption as u32), (1937, 1933));
     assert_eq!((MenuCommand::CreateNestedTopCaption as u32, MenuCommand::DeleteNestedTopCaption as u32), (1932, 1843));

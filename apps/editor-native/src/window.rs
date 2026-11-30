@@ -125,6 +125,8 @@ mod window_body_spacing_test;
 pub(crate) mod window_agent_review;
 #[path = "window_candidate_activity.rs"]
 mod window_candidate_activity;
+#[path = "window_agent_loop.rs"]
+mod window_agent_loop;
 use window_agent_review::AGENT_APPLY_MESSAGE;
 #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
 pub(crate) fn take_openai_edit_test_port() -> Option<u16> {
@@ -705,6 +707,7 @@ struct WindowState {
     manual_model: RefCell<Option<window_manual_macro_model::PendingManualModel>>,
     pending_form_suggestions: RefCell<Option<window_body_form_fields::PendingFormSuggestions>>,
     manual_model_tab_epoch: Cell<u64>,
+    agent_loop: RefCell<window_agent_loop::AgentLoopSlot>,
 }
 
 struct ReferenceSearchReturn {
@@ -1025,6 +1028,7 @@ impl Window {
             manual_model: RefCell::new(None),
             pending_form_suggestions: RefCell::new(None),
             manual_model_tab_epoch: Cell::new(0),
+            agent_loop: RefCell::default(),
         });
         unsafe {
             let instance = HINSTANCE(GetModuleHandleW(None)?.0);
@@ -1646,6 +1650,8 @@ impl WindowState {
             MenuCommand::ModelEditReadParagraph => self.run_model_command(hwnd, ModelCommand::EditReadParagraph, None),
             MenuCommand::ModelEditLocalReadParagraph => self.run_model_command(hwnd, ModelCommand::EditLocalReadParagraph, None),
             MenuCommand::ModelShowReadRangeResult => self.show_verified_read_range_result(hwnd),
+            MenuCommand::ModelAgentLoop => self.run_agent_loop_command(hwnd),
+            MenuCommand::ModelAgentRunRecord => self.show_last_agent_run(hwnd),
             MenuCommand::ModelUndoReadRangeEdit => self.undo_verified_read_range_edit(hwnd),
             MenuCommand::ModelReopenLocalSummary => self.reopen_approved_local_summary(hwnd),
             MenuCommand::ModelClearLocalSummary => {
@@ -4461,6 +4467,10 @@ impl WindowState {
         let manual = self.manual_model.borrow_mut().take();
         let form_suggestions = self.pending_form_suggestions.borrow_mut().take();
         match result {
+            // N031 turns close their own run, including on cancellation and invalidation.
+            result if self.is_agent_loop_turn(id) => {
+                self.continue_agent_loop(hwnd, id, result, cancellation.is_cancelled(), candidate_invalidated);
+            }
             _ if candidate_invalidated => self.set_notice(hwnd, "검토 대상 문서 또는 선택 범위가 바뀌었습니다."),
             _ if cancellation.is_cancelled() => self.set_notice(hwnd, "AI 요청을 취소했습니다."),
             _ if stale_paragraph_reply => self.set_notice(hwnd, "읽은 문단, 원본 또는 업무·채팅 범위가 바뀌어 응답을 표시하지 않았습니다."),

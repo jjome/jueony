@@ -760,6 +760,11 @@ impl WindowAgentReview {
         self.version
     }
 
+    /// The body selection this review was captured for, in UTF-8 coordinates of `version`.
+    pub(crate) fn selection(&self) -> &TextRange {
+        &self.selection
+    }
+
     pub(crate) fn matches_selection(&self, editor: &Jueony, selection: Option<&TextRange>) -> bool {
         Arc::ptr_eq(&self.editor, &editor.review_identity()) && selection == Some(&self.selection)
     }

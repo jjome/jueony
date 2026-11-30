@@ -766,9 +766,7 @@ impl ModelJob {
         provider: HyperClovaChatCompletions, selection: ModelSelection, prompt: String,
         consent: NetworkConsent, key: Arc<ApiKey>,
     ) -> io::Result<Self> {
-        Self::spawn_tool_rewrite_with(selection, prompt, consent, move |request, cancellation| {
-            provider.generate_body_tools(request, &key, cancellation, REQUEST_TIMEOUT)
-        })
+        Self::spawn_body_tool_rewrite(Arc::new(provider), selection, prompt, consent, key, REQUEST_TIMEOUT)
     }
 
     pub(crate) fn spawn_tool_rewrite_with(
@@ -813,7 +811,9 @@ impl ModelJob {
             if window_model_agent_test::fixture_active() {
                 return Err(io::Error::other("missing synthetic HyperCLOVA transport"));
             }
-            return Self::spawn_hyperclova_rewrite(HyperClovaChatCompletions::new(), selection, prompt, consent, key);
+            return Self::spawn_body_tool_rewrite(
+                ports::body_tools(ProviderId::HyperClovaChatCompletions)?, selection, prompt, consent, key, REQUEST_TIMEOUT,
+            );
         }
         #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
         if selection.provider() == ProviderId::GeminiGenerateContent {

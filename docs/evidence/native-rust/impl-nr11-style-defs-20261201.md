@@ -286,3 +286,15 @@ HWP·HWPX의 글자 런에는 스타일 ID가 없다. 런은 글자 모양 ID만
   - HWPX 기록기는 글머리표의 이미지 참조(`<hh:img binaryItemIDRef>`)를 원시 머리 XML이 있을 때만 쓴다.
   - HWP는 이미지 ID를 `image_bullet`과 `image_data[3]` 중 어느 필드로 읽는지 판독기와 기록기의 의미가 엇갈린다.
   - 엔진 모델·기록기 패치와 한글이 만든 실제 그림 글머리표 파일로 의미를 확인해야 한다(외부 표본 필요).
+
+### 4-2 N011 여러 구역 문서의 개요 정의 이동
+
+- **사용자 동작.** 구역이 여러 개인 문서에서 개요 문단 스타일을 가져올 때, 사용자가 원본 구역(옮길 개요 정의)과 대상 구역(받을 구역)을 고른다.
+  - 대상 구역의 어느 문단(모든 이야기 포함)도 개요 문단 모양을 쓰지 않을 때만 그 구역의 개요 정의를 새로 추가한 원본 정의로 바꾼다.
+  - 다른 구역은 자기 개요 정의와 모델·원시 바이트를 그대로 둔다.
+  - 기존 단일 구역 API는 (0, 0) 구역으로 이 경로를 부른다.
+- **바꾼 파일.**
+  - `outline_move.rs`: `import_outline_paragraph_style_into_section`, 구역별 `section_outline_at`. 사용 여부 확인과 설치·재열기 대조를 대상 구역 기준으로 바꿨다.
+  - `lib.rs` 메서드 하나
+  - 앱 N012 파일 네 개(어댑터·편집·호스트·`Jueony::import_outline_paragraph_style_into_section`)
+- **시험 표적.** `rhwp::paragraph_alignment::style_resource_copy::outline_move::tests::n011_outline_definition_moves_into_a_chosen_section_of_a_multi_section_target`

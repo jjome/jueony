@@ -17,6 +17,25 @@ impl EngineDocument {
     pub(crate) fn import_outline_paragraph_style_with_definition(
         &mut self, source: &Self, style: u8, name: &str,
     ) -> Result<u8, EditDocumentError> {
+        let unsupported = EditDocumentError::UnsupportedContent;
+        if source.core.document().sections.len() != 1 || self.core.document().sections.len() != 1 {
+            return Err(unsupported);
+        }
+        self.import_outline_paragraph_style_into_section(source, 0, style, name, 0)
+    }
+
+    /// Like `import_outline_paragraph_style_with_definition` for documents with
+    /// several sections: the outline definition of `source_section` moves into
+    /// `target_section`, whose paragraphs must not use an outline shape. Other
+    /// sections keep their own outline definitions and are not changed.
+    pub(crate) fn import_outline_paragraph_style_into_section(
+        &mut self, source: &Self, source_section: usize, style: u8, name: &str, target_section: usize,
+    ) -> Result<u8, EditDocumentError> {
+        if source_section >= source.core.document().sections.len()
+            || target_section >= self.core.document().sections.len()
+        {
+            return Err(EditDocumentError::InvalidRange);
+        }
         match self.import_paragraph_style_with_resources(source, style, name) {
             Err(EditDocumentError::UnsupportedContent) => {}
             outcome => return outcome,
@@ -35,7 +54,7 @@ impl EngineDocument {
         {
             return Err(unsupported);
         }
-        let (source_outline_id, source_outline) = section_outline_definition(&source.core)?;
+        let (source_outline_id, source_outline) = section_outline_at(&source.core, source_section)?;
         certify_section_outline(&source.core, source_outline_id)?;
         let next = declaration.next_style_id;
         let next = if next == style { None } else { Some(self.resolve_imported_next_style(source, next)?) };
@@ -51,8 +70,8 @@ impl EngineDocument {
                 return Err(EditDocumentError::InvalidRange);
             }
         }
-        let [_] = document.sections.as_slice() else { return Err(unsupported) };
-        if outline_shapes_in_use(document)? {
+        let target = &document.sections[target_section];
+        if outline_shapes_in_use(document, target)? {
             return Err(unsupported);
         }
 
@@ -65,6 +84,7 @@ impl EngineDocument {
         outline.raw_para_heads_namespaces = None;
         let outline_id = u16::try_from(planned.numberings.len() + 1).map_err(|_| unsupported)?;
         if planned.numberings.len() >= 200
+            || document.sections.iter().any(|section| section.section_def.outline_numbering_id == outline_id)
             || planned.para_shapes.iter().any(|shape| {
                 matches!(shape.head_type, HeadType::Number | HeadType::Outline) && shape.numbering_id == outline_id
             })
@@ -120,12 +140,12 @@ impl EngineDocument {
             char_shape_id: chars,
             lock_form: false,
         };
-        self.install_outline_style(planned, original, added, outline_id, formats.1)
+        self.install_outline_style(planned, original, added, outline_id, target_section, formats.1)
     }
 
     fn install_outline_style(
         &mut self, mut planned: DocInfo, mut original: OriginalCounts, added: Style, outline_id: u16,
-        format: DocumentFormat,
+        target_section: usize, format: DocumentFormat,
     ) -> Result<u8, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
         let failed = EditDocumentError::EditFailed;
@@ -135,7 +155,8 @@ impl EngineDocument {
         }
         let assets = std::mem::take(&mut original.assets);
         let first_asset = document.bin_data_content.len();
-        let section = document.sections.first().ok_or(unsupported)?;
+        let section = document.sections.get(target_section).ok_or(unsupported)?;
+        let other_sections = other_section_state(document, target_section);
         let mut expected_section = copy_section_model(section);
         if !raw_section_can_rebuild(section, &expected_section) {
             return Err(unsupported);
@@ -174,13 +195,14 @@ impl EngineDocument {
                 resources.bin_data_list.extend_from_slice(&planned.bin_data_list[original.bin_data..]);
                 resources.raw_stream_dirty = true;
                 model.bin_data_content.extend(assets.iter().cloned());
-                let section = &mut model.sections[0];
+                let section = &mut model.sections[target_section];
                 repoint_section_outline(section, outline_id)?;
                 section.raw_stream = None;
             }
             let document = core.document();
             if document_resource_state(document) != expected
-                || section_model_digest(&document.sections[0]) != expected_section_digest
+                || section_model_digest(&document.sections[target_section]) != expected_section_digest
+                || other_section_state(document, target_section) != other_sections
                 || document.doc_info.raw_stream.as_deref().map(bytes_digest) != raw
                 || document.doc_info.raw_provenance != seal
             {
@@ -198,7 +220,7 @@ impl EngineDocument {
             if !super::image_assets::assets_saved(reopened.core.document(), first_asset, &assets) {
                 return Err(failed);
             }
-            let (saved_id, saved_outline) = section_outline_definition(&reopened.core)?;
+            let (saved_id, saved_outline) = section_outline_at(&reopened.core, target_section)?;
             if saved_id != outline_id || numbering_fingerprint(saved_outline) != outline_fingerprint {
                 return Err(failed);
             }
@@ -225,8 +247,29 @@ fn repoint_section_outline(section: &mut Section, outline_id: u16) -> Result<(),
     Ok(())
 }
 
-/// Whether any paragraph, in any story, uses an outline paragraph shape.
-fn outline_shapes_in_use(document: &::rhwp::model::document::Document) -> Result<bool, EditDocumentError> {
+/// The outline definition one section points at, with the same limits as
+/// `section_outline_definition` applies to a single-section document.
+fn section_outline_at(core: &DocumentCore, section: usize) -> Result<(u16, &Numbering), EditDocumentError> {
+    let unsupported = EditDocumentError::UnsupportedContent;
+    let document = core.document();
+    let section = document.sections.get(section).ok_or(EditDocumentError::InvalidRange)?;
+    let id = section.section_def.outline_numbering_id;
+    let index = usize::from(id.checked_sub(1).ok_or(unsupported)?);
+    let definition = document.doc_info.numberings.get(index).ok_or(unsupported)?;
+    if definition.heads.iter().any(|head| head.char_shape_id != u32::MAX
+        || head.attr & !0x1ff != 0 || head.attr & 3 == 3 || head.number_format > 14)
+        || definition.level_formats.iter().any(|format| format.is_empty()
+            || format.chars().count() > 500 || format.chars().any(char::is_control))
+    {
+        return Err(unsupported);
+    }
+    Ok((id, definition))
+}
+
+/// Whether any paragraph of `section`, in any story, uses an outline paragraph shape.
+fn outline_shapes_in_use(
+    document: &::rhwp::model::document::Document, section: &Section,
+) -> Result<bool, EditDocumentError> {
     fn collect(value: &serde_json::Value, found: &mut std::collections::HashSet<u64>) {
         match value {
             serde_json::Value::Object(fields) => {
@@ -240,11 +283,9 @@ fn outline_shapes_in_use(document: &::rhwp::model::document::Document) -> Result
         }
     }
     let mut used = std::collections::HashSet::new();
-    for section in &document.sections {
-        let value = serde_json::to_value((&section.section_def, &section.paragraphs))
-            .map_err(|_| EditDocumentError::UnsupportedContent)?;
-        collect(&value, &mut used);
-    }
+    let value = serde_json::to_value((&section.section_def, &section.paragraphs))
+        .map_err(|_| EditDocumentError::UnsupportedContent)?;
+    collect(&value, &mut used);
     Ok(used.into_iter().any(|id| {
         usize::try_from(id).ok().and_then(|id| document.doc_info.para_shapes.get(id))
             .is_some_and(|shape| shape.head_type == HeadType::Outline)
@@ -301,6 +342,56 @@ mod tests {
                 Err(EditDocumentError::UnsupportedContent),
             );
             assert!(target.encode(format).unwrap() == before);
+        }
+    }
+
+    #[test]
+    fn n011_outline_definition_moves_into_a_chosen_section_of_a_multi_section_target() {
+        use crate::{DocumentEdit, TextPosition, TextRange};
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let fresh = crate::new_document(NewDocument::default()).unwrap();
+            let blank = crate::open_document(&fresh.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+            let mut source = crate::open_document(&blank.encode(format).unwrap()).unwrap();
+            let (outline_id, _) = section_outline_definition(&source.inner.core).unwrap();
+            let definition = &mut source.inner.core.document_mut().doc_info.numberings[usize::from(outline_id - 1)];
+            definition.level_formats[0] = "제^1부".into();
+            definition.raw_data = None;
+            definition.raw_para_heads = None;
+            definition.raw_para_heads_namespaces = None;
+            source.inner.core.document_mut().doc_info.raw_stream_dirty = true;
+            let source = crate::open_document(&source.encode(format).unwrap()).unwrap();
+            let style = source.paragraph_style_declarations().into_iter()
+                .find(|(_, name)| name == "개요 1").unwrap().0;
+
+            // Two sections. The first already numbers a heading with its outline.
+            let mut seed = crate::new_document(NewDocument::default()).unwrap();
+            seed.apply(DocumentEdit::ReplaceText {
+                range: TextRange { paragraph: BODY, bytes: 0..0 }, replacement: "앞 구역뒤 구역",
+            }).unwrap();
+            seed.insert_section_break(TextPosition { paragraph: BODY, byte: "앞 구역".len() }).unwrap();
+            let heading = seed.paragraph_style_declarations().into_iter()
+                .find(|(_, name)| name == "개요 2").unwrap().0;
+            seed.set_body_paragraph_style(BODY, heading).unwrap();
+            let seed = crate::open_document(&seed.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+            let mut target = crate::open_document(&seed.encode(format).unwrap()).unwrap();
+            let before = target.encode(format).unwrap();
+            assert_eq!(
+                target.inner.import_outline_paragraph_style_with_definition(&source.inner, style, "거절"),
+                Err(EditDocumentError::UnsupportedContent),
+            );
+            assert_eq!(
+                target.inner.import_outline_paragraph_style_into_section(&source.inner, 0, style, "거절", 0),
+                Err(EditDocumentError::UnsupportedContent), "{format:?}",
+            );
+            assert!(target.encode(format).unwrap() == before);
+            let first = section_outline_at(&target.inner.core, 0).unwrap().0;
+            let imported = target.inner.import_outline_paragraph_style_into_section(&source.inner, 0, style, "가져온 부 개요", 1)
+                .unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
+            let reopened = crate::open_document(&target.encode(format).unwrap()).unwrap();
+            assert_eq!(section_outline_at(&reopened.inner.core, 0).unwrap().0, first);
+            assert_eq!(section_outline_at(&reopened.inner.core, 1).unwrap().1.level_formats[0], "제^1부");
+            assert!(reopened.paragraph_style_declarations().contains(&(imported, "가져온 부 개요".into())));
+            assert_eq!(reopened.paragraph_text(BODY), Ok("앞 구역"));
         }
     }
 }

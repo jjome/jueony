@@ -97,6 +97,23 @@ impl Editing<RhwpWrap> {
         })
     }
 
+    /// N011: the same into a chosen section of a document with several sections.
+    pub(crate) fn import_outline_paragraph_style_into_section(
+        &self, document: &mut EngineDocument<RhwpWrap>, version: DocumentVersion, source_bytes: &[u8],
+        source_section: usize, style: u8, name: &str, target_section: usize,
+    ) -> Result<(DocumentVersion, u8), DocumentError> {
+        use crate::contracts::DocumentEngine;
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let source = self.engine.open(source_bytes)?;
+        self.record_change(document, |_, document| {
+            RhwpWrap::import_outline_paragraph_style_into_section(
+                document, &source, source_section, style, name, target_section,
+            )
+        })
+    }
+
     /// N011: imports a checked portable package as one undoable edit, building
     /// the paragraph and character shapes the document lacks.
     #[cfg(windows)]

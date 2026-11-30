@@ -528,6 +528,67 @@ mod tests {
         }
     }
 
+    /// Numbering heads and bullets name a character shape, not a style. A
+    /// paragraph style whose character shape they also draw with
+    /// (`ReferencedByResources` for a character style) still moves, and the
+    /// heads keep their shape and the paragraph its number.
+    #[test]
+    fn g038_style_order_keeps_numbering_and_bullet_heads_on_the_style_shape() {
+        use crate::{
+            new_document, open_document, BasicNumbering, BasicNumberingPattern, BodyParagraph, DocumentEdit,
+            NewDocument, TextRange,
+        };
+        const TEXT: &str = "번호 문단🙂";
+        const NAME: &str = "G038 번호 스타일";
+        let body = BodyParagraph { section: 0, paragraph: 0 };
+        let mut source = new_document(NewDocument::default()).unwrap();
+        source.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: body, bytes: 0..0 }, replacement: TEXT })
+            .unwrap();
+        let builtin = source.paragraph_style_declarations().into_iter().find(|(id, _)| *id != 0).unwrap().0;
+        let user = source.create_paragraph_style(builtin, NAME).unwrap();
+        source.set_body_paragraph_style(body, user).unwrap();
+        let numbering = source.create_basic_numbering(body, BasicNumbering {
+            pattern: BasicNumberingPattern::Decimal, level: 0, start: 1,
+        }).unwrap();
+        let model = source.inner.core.document_mut();
+        let shape = u32::from(model.doc_info.styles[usize::from(user)].char_shape_id);
+        for head in &mut model.doc_info.numberings[usize::from(numbering - 1)].heads {
+            head.char_shape_id = shape;
+        }
+        model.doc_info.bullets.push(::rhwp::model::style::Bullet { bullet_char: '●', char_shape_id: shape, ..Default::default() });
+        model.doc_info.bullet_count = model.doc_info.bullets.len() as u32;
+        model.doc_info.raw_stream_dirty = true;
+        let source = open_document(&source.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        let heads = |document: &crate::Document| {
+            let info = &document.inner.core.document().doc_info;
+            let numbering: Vec<Vec<u32>> = info.numberings.iter()
+                .map(|numbering| numbering.heads.iter().map(|head| head.char_shape_id).collect()).collect();
+            let bullets: Vec<u32> = info.bullets.iter().map(|bullet| bullet.char_shape_id).collect();
+            (numbering, bullets)
+        };
+        let expected = heads(&source);
+        assert!(expected.1.contains(&shape) && expected.0[usize::from(numbering - 1)].contains(&shape), "{expected:?}");
+
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut document = open_document(&source.encode(format).unwrap()).unwrap();
+            assert_eq!(heads(&document), expected, "{format:?}");
+            let numbered = document.body_paragraph_numbering(body).unwrap();
+            assert!(numbered.is_some(), "{format:?}");
+            let before = document.encode(format).unwrap();
+            let checkpoint = document.checkpoint().unwrap();
+            assert_eq!(document.move_paragraph_style(user, builtin), Ok(true), "{format:?}");
+
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.body_paragraph_style(body), Ok(builtin), "{format:?}");
+            assert!(reopened.paragraph_style_declarations().contains(&(builtin, NAME.into())), "{format:?}");
+            assert_eq!(reopened.body_paragraph_numbering(body), Ok(numbered), "{format:?}");
+            assert_eq!(heads(&reopened), expected, "{format:?}: the heads keep the character shape");
+            assert_eq!(reopened.paragraph_text(body), Ok(TEXT));
+            document.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(document.encode(format).unwrap(), before, "{format:?}");
+        }
+    }
+
     #[test]
     #[ignore = "exports the G038 all-owner inputs for the isolated HWND checks"]
     fn g038_export_all_owner_order_fixtures() {

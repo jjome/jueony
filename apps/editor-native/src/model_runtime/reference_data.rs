@@ -101,6 +101,10 @@ mod word_tests;
 #[cfg(test)]
 #[path = "excel_reference_data_tests.rs"]
 mod excel_tests;
+// N037 builds evaluation payloads here so the product type keeps no unapproved constructor.
+#[cfg(test)]
+#[path = "grounding_evaluation.rs"]
+mod grounding_evaluation;
 
 impl fmt::Debug for ModelReferenceData {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {

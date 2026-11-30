@@ -66,6 +66,22 @@ impl StoredSumReview {
     pub(crate) fn saves_hwp_copy(&self) -> bool {
         matches!(self.plan, StoredSumPlan::SaveHwpCopy { .. })
     }
+
+    /// The stored SUM value of the cell, and the HWP copy it is saved to, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        use crate::review_structure::{StructureKind, StructureUnit};
+        // Each side of the approval text is the cell and formula, then the stored value.
+        let text = self.comparison();
+        let mut before = text.before.lines();
+        let mut after = text.after.lines().skip(1);
+        let location = before.next().unwrap_or_default().to_owned();
+        let mut units = vec![StructureUnit::replace(StructureKind::TableCell, &location,
+            before.next().unwrap_or_default(), after.next().unwrap_or_default())];
+        if self.saves_hwp_copy() {
+            units.push(StructureUnit::insert(StructureKind::Other, "", "새 HWP 갱신 사본으로 저장"));
+        }
+        units
+    }
 }
 
 impl Preview {

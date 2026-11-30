@@ -784,6 +784,20 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(EditReceipt { version, caret })
     }
 
+    pub(crate) fn can_insert_column_break(&self, document: &EngineDocument<E>, at: TextPosition) -> bool {
+        self.engine.can_insert_column_break(&document.document, at)
+    }
+
+    pub(crate) fn insert_column_break(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition,
+    ) -> Result<EditReceipt, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, caret) = self.record_change(document, |engine, document| engine.insert_column_break(document, at))?;
+        Ok(EditReceipt { version, caret })
+    }
+
     pub(crate) fn split_paragraph(
         &self,
         document: &mut EngineDocument<E>,
@@ -3007,6 +3021,24 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn set_plain_body_character_shape(
+        &self,
+        document: &mut EngineDocument<E>,
+        version: DocumentVersion,
+        range: TextRange,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        if !range.is_valid_in(self.paragraph(document, range.paragraph)?) {
+            return Err(DocumentError::InvalidRange);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_plain_body_character_shape(document, range)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn body_font_size_at(
         &self,
         document: &EngineDocument<E>,
@@ -3583,8 +3615,8 @@ impl Editing<crate::adapters::RhwpWrap> {
         &self, doc: &mut EngineDocument<crate::adapters::RhwpWrap>, format: DocumentFormat,
 page: u32, owner: BodyObjectAddress, original: &str, script: Option<&str>,
     ) -> Result<DocumentVersion, DocumentError> {
-        self.record_optional_change(doc, |_, document| {
-            crate::adapters::RhwpWrap::replace_inline_equation_script(document, format, page, owner, original, script)
+        self.record_optional_change(doc, |engine, document| {
+            crate::contracts::DocumentApprovals::replace_inline_equation_script(engine, document, format, page, owner, original, script)
                 .map(|changed| ((), changed))
         }).map(|(version, ())| version)
     }
@@ -3594,8 +3626,8 @@ page: u32, owner: BodyObjectAddress, original: &str, script: Option<&str>,
         &self, doc: &mut EngineDocument<crate::adapters::RhwpWrap>, format: DocumentFormat,
         point: (f64, f64), hit: &crate::DirectGroupTextHit, original: &str, replacement: &str,
     ) -> Result<DocumentVersion, DocumentError> {
-        self.record_optional_change(doc, |_, document| {
-            crate::adapters::RhwpWrap::replace_group_text_line(document, format, point, hit, original, replacement)
+        self.record_optional_change(doc, |engine, document| {
+            crate::contracts::DocumentApprovals::replace_group_text_line(engine, document, format, point, hit, original, replacement)
                 .map(|changed| ((), changed))
         }).map(|(version, ())| version)
     }
@@ -3613,8 +3645,8 @@ page: u32, owner: BodyObjectAddress, original: &str, script: Option<&str>,
         source: &<crate::adapters::RhwpWrap as DocumentEngine>::Document,
         source_page: u32, approved: &crate::adapters::engine_calls::BodyPagePaperPastePlan,
     ) -> Result<EditReceipt, DocumentError> {
-        let (version, caret) = self.record_change(target, |_, document| {
-            crate::adapters::RhwpWrap::apply_body_page_paper_paste(document, source, source_page, approved)
+        let (version, caret) = self.record_change(target, |engine, document| {
+            crate::contracts::DocumentApprovals::apply_body_page_paper_paste(engine, document, source, source_page, approved)
         })?;
         Ok(EditReceipt { version, caret })
     }
@@ -3623,8 +3655,8 @@ page: u32, owner: BodyObjectAddress, original: &str, script: Option<&str>,
         &self, doc: &mut EngineDocument<crate::adapters::RhwpWrap>,
         source: &crate::adapters::engine_calls::PngBodyPageSource, at: TextPosition,
     ) -> Result<EditReceipt, DocumentError> {
-        let (version, caret) = self.record_change(doc, |_, document| {
-            crate::adapters::RhwpWrap::append_png_body_page(document, source, at)
+        let (version, caret) = self.record_change(doc, |engine, document| {
+            crate::contracts::DocumentApprovals::append_png_body_page(engine, document, source, at)
         })?;
         Ok(EditReceipt { version, caret })
     }
@@ -3633,8 +3665,8 @@ page: u32, owner: BodyObjectAddress, original: &str, script: Option<&str>,
         &self, doc: &mut EngineDocument<crate::adapters::RhwpWrap>,
         evidence: &crate::adapters::engine_calls::PngBodyPageTransfer, at: TextPosition,
     ) -> Result<EditReceipt, DocumentError> {
-        let (version, caret) = self.record_change(doc, |_, document| {
-            crate::adapters::RhwpWrap::append_png_page_transfer(document, evidence, at)
+        let (version, caret) = self.record_change(doc, |engine, document| {
+            crate::contracts::DocumentApprovals::append_png_page_transfer(engine, document, evidence, at)
         })?;
         Ok(EditReceipt { version, caret })
     }

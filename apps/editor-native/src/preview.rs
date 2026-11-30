@@ -56,6 +56,10 @@ use std::sync::Arc;
 pub(crate) mod body_font_menu;
 #[path = "preview/paste_choice.rs"]
 mod paste_choice;
+#[path = "preview/cell_block_span.rs"]
+mod cell_block_span;
+#[path = "preview/hangul_editing.rs"]
+mod hangul_editing;
 #[path = "preview/body_size.rs"]
 mod body_size;
 #[path = "preview/agent_body_weight.rs"]
@@ -4435,6 +4439,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         if let Some((path, edit)) = self.nested_table_span_request(split) {
             return self.editor.can_edit_nested_table_span(self.version, path, edit);
         }
+        if let Some((path, edit)) = self.direct_block_span_request(split) {
+            return self.editor.can_edit_table_span(self.version, path.root(), edit);
+        }
         self.table_span_request(split).is_some_and(|(table, edit)| self.editor.can_edit_table_span(self.version, table, edit))
     }
 
@@ -4583,6 +4590,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             let cell = CellCoordinate { row, column };
             self.set_cell_view(path, CellViewLocation::Block { anchor: cell, focus: cell });
             return;
+        }
+        if let Some((path, edit)) = self.direct_block_span_request(split) {
+            return self.apply_direct_block_span(path, edit);
         }
         let Some((table, edit)) = self.table_span_request(split) else {
             return self.show_notice("편집할 셀 또는 병합 범위를 선택하세요.");

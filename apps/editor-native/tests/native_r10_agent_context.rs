@@ -213,3 +213,75 @@ fn r10_run_records_hold_counts_only_and_refuse_inconsistent_runs() {
     assert!(records.all().iter().all(|record| record == &applied));
     println!("run record: counts and outcomes only; impossible counts and outcome pairs refused; session store bounded");
 }
+
+#[test]
+fn r10_agent_run_records_persist_in_their_chat_only_after_approval() {
+    use jueony_editor_native::workspaces::{
+        ActivityRunId, AgentRunActivity, WorkspaceChange, WorkspaceCommand, WorkspaceError, WorkspaceStore, WorkspaceStoreError,
+    };
+    use std::fs;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let snapshot = scratch.path().join("workspaces.json");
+    let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+    let WorkspaceChange::WorkspaceCreated(workspace) = store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무" }).unwrap()
+        else { panic!("workspace") };
+    let thread = store.state().workspace(workspace).unwrap().active_thread();
+    store.append_exchange(workspace, thread, store.state().revision(), "기존 질문", "기존 답변").unwrap();
+    let original = fs::read(&snapshot).unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&original).unwrap()["schema"], 1);
+
+    let record = AgentRunRecord {
+        limits: RunLimits::DEFAULT, model_turns: 3, tools: vec![ToolKind::Read, ToolKind::ProposeEdit],
+        read_characters: 4, input_characters: 2_400, replanned: true,
+        edit: RunEdit::AppliedVerified, end: RunEnd::Completed,
+    };
+    let entry = AgentRunActivity { run: ActivityRunId::new().unwrap(), record: record.clone() };
+
+    // A review alone writes nothing; an inconsistent record never becomes a review.
+    let scope = || store.capture_activity_scope(workspace, thread).unwrap();
+    drop(scope().review_agent_run(&store, entry.clone()).unwrap());
+    let broken = AgentRunActivity { record: AgentRunRecord { model_turns: 99, ..record.clone() }, ..entry.clone() };
+    assert!(matches!(scope().review_agent_run(&store, broken),
+        Err(WorkspaceStoreError::Command(WorkspaceError::InvalidActivity))));
+    assert_eq!(fs::read(&snapshot).unwrap(), original);
+
+    let review = scope().review_agent_run(&store, entry.clone()).unwrap();
+    let stale = scope().review_agent_run(&store, entry.clone()).unwrap();
+    assert_eq!(store.append_approved_agent_run(review.approve()).unwrap(), WorkspaceChange::Updated);
+    // The second approval was captured at the old revision and is refused.
+    assert!(matches!(store.append_approved_agent_run(stale.approve()), Err(WorkspaceStoreError::StaleState)));
+    let saved = fs::read(&snapshot).unwrap();
+
+    let reopened = WorkspaceStore::open(scratch.path()).unwrap();
+    let chat = reopened.state().thread(workspace, thread).unwrap();
+    assert_eq!(chat.agent_runs(), &[entry.clone()]);
+    assert!(chat.activity().is_empty());
+    assert_eq!(chat.messages().len(), 2);
+    let json: Value = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(json["schema"], 3);
+    let stored = &json["state"]["workspaces"][0]["threads"][0]["agent_runs"][0];
+    assert_eq!(stored["record"]["end"], "completed");
+    assert_eq!(stored["record"]["edit"], "applied_verified");
+    assert_eq!(stored["record"]["tools"], json!(["read", "propose_edit"]));
+    assert!(!stored.to_string().contains("기존"));
+
+    // The same run is recorded once; a different record under its ID conflicts.
+    let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+    let again = store.capture_activity_scope(workspace, thread).unwrap().review_agent_run(&store, entry.clone()).unwrap();
+    assert_eq!(store.append_approved_agent_run(again.approve()).unwrap(), WorkspaceChange::Unchanged);
+    let changed = AgentRunActivity { record: AgentRunRecord { end: RunEnd::Cancelled, ..record.clone() }, ..entry.clone() };
+    let conflict = store.capture_activity_scope(workspace, thread).unwrap().review_agent_run(&store, changed).unwrap();
+    assert!(matches!(store.append_approved_agent_run(conflict.approve()),
+        Err(WorkspaceStoreError::Command(WorkspaceError::ActivityConflict))));
+    assert_eq!(fs::read(&snapshot).unwrap(), saved);
+
+    // An agent run in a schema 2 snapshot is refused instead of being read by an older format.
+    let mut downgraded = json.clone();
+    downgraded["schema"] = json!(2);
+    fs::write(&snapshot, serde_json::to_vec(&downgraded).unwrap()).unwrap();
+    assert!(matches!(WorkspaceStore::open(scratch.path()), Err(WorkspaceStoreError::CorruptSnapshot)));
+    fs::write(&snapshot, &saved).unwrap();
+    assert!(WorkspaceStore::open(scratch.path()).is_ok());
+    println!("agent run record: review writes nothing, one approval appends once in schema 3, stale and conflicting approvals refused");
+}

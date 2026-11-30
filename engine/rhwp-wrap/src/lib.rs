@@ -134,11 +134,31 @@ pub enum CharacterStyleOwnership {
     ReferencedByResources,
 }
 
+/// The story that holds a linked character range.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CharacterStyleStory {
+    /// Body paragraphs, including table cells anchored in the body.
+    Body,
+    Header,
+    Footer,
+    Footnote,
+    Endnote,
+    /// Hidden comments and field memos.
+    Memo,
+    TextBox,
+    /// Table, picture and drawing captions.
+    Caption,
+    MasterPage,
+}
+
 /// One stretch of text that stores the shape declared by a character style.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CharacterStyleLinkedRange {
-    /// The body paragraph, or the body paragraph that anchors the table.
+    /// The body paragraph that anchors the story's outermost control. For a
+    /// master page it is the first paragraph of its section.
     pub anchor: BodyParagraph,
+    pub story: CharacterStyleStory,
+    /// The text is in a table cell of that story.
     pub in_table: bool,
     /// UTF-8 bytes in the paragraph that holds the text.
     pub bytes: Range<usize>,
@@ -154,10 +174,11 @@ pub struct CharacterStyleLink {
     /// must present the value read from the current document.
     pub definition: [u8; 32],
     pub ownership: CharacterStyleOwnership,
-    /// Text in body paragraphs and table cells that a definition edit moves.
+    /// Text in every story that a definition edit moves to the new definition.
     pub linked: Vec<CharacterStyleLinkedRange>,
-    /// Stored references a definition edit cannot move: other stories such as
-    /// headers, notes and text boxes, and positions that hold no text.
+    /// Stored references outside the listed text, such as paragraph-end marks,
+    /// overlapped characters and duplicated master page copies. A definition
+    /// edit of an owned style moves them as well.
     pub other_references: usize,
 }
 
@@ -3236,6 +3257,15 @@ impl Document {
         self.inner.can_insert_page_break(at)
     }
 
+    /// Splits a body paragraph in a multi-column region and starts the rest in the next column.
+    pub fn insert_column_break(&mut self, at: TextPosition) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.insert_column_break(at)
+    }
+
+    pub fn can_insert_column_break(&self, at: TextPosition) -> bool {
+        self.inner.can_insert_column_break(at)
+    }
+
     /// Splits inside a plain body paragraph and starts a new section with the
     /// current section's page setup. The resulting caret is at the new start.
     /// Read-only fingerprint of the exact section accepted by manual section splitting.
@@ -3584,6 +3614,11 @@ impl Document {
 
     pub fn set_body_script(&mut self, range: TextRange, script: BodyScript) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.set_body_script(range, script)
+    }
+
+    /// Turns off bold, italic, underline, strikethrough and scripts in one body range.
+    pub fn set_plain_body_character_shape(&mut self, range: TextRange) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_plain_body_character_shape(range)
     }
 
     /// Read the effective base font size in hundredths of a point.

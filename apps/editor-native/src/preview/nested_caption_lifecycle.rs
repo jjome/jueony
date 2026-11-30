@@ -300,6 +300,53 @@ mod tests {
     }
 
     #[test]
+    fn n006_agent_caption_lifecycle_keeps_later_pages_of_a_multi_page_document_in_both_formats() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut reader = jueony_editor_native::open();
+        let seed = reader.open_document(&fixture::isolated_captionless_nested_table_with_following_body(80)).unwrap();
+        let scope = agent_scope();
+        let caption = "Nested note";
+        for direction in [NestedVerticalCaption::Bottom, NestedVerticalCaption::Top] {
+            for (format, ext) in [(DocumentFormat::Hwpx, "hwpx"), (DocumentFormat::Hwp, "hwp")] {
+                let input = folder.path().join(format!("{direction:?}-pages.{ext}"));
+                let bytes = reader.encode_document(seed, format).unwrap();
+                std::fs::write(&input, &bytes).unwrap();
+                let mut preview = open_selected(input.clone());
+                let before = preview.editor.page_layout(preview.version, 0..1).unwrap();
+                let pages = before.total_pages;
+                assert!(pages >= 2, "{format:?}: the fixture must continue on a second page");
+                let later = preview.editor.page_layout(preview.version, 1..pages).unwrap().pages;
+                let target = preview.capture_agent_nested_caption_lifecycle(scope, direction, true)
+                    .unwrap_or_else(|error| panic!("{direction:?}/{format:?} creation target: {error:?}"));
+                let address = target.address.clone();
+                let review = preview.prepare_agent_nested_caption_lifecycle(scope, target, Some(caption.into()))
+                    .unwrap_or_else(|error| panic!("{direction:?}/{format:?} creation copy: {error:?}"));
+                assert_eq!(preview.apply_agent_positioned_nested_caption(scope, review).map_err(|error| error.to_string()), Ok(true));
+                let created = folder.path().join(format!("{direction:?}-pages-created.{ext}"));
+                preview.save_new_file(created.clone()).unwrap();
+                let reopened = reader.open_file(created.clone()).unwrap();
+                assert_eq!(reader.inspect_nested_vertical_caption_removal(reopened, 0, &address, direction).as_deref(), Ok(caption));
+                let after = reader.page_layout(reopened, 0..1).unwrap();
+                assert_eq!(after.total_pages, pages, "{direction:?}/{format:?}");
+                assert!(only_caption_differs(&before.pages[0], &after.pages[0], caption), "{direction:?}/{format:?}");
+                assert_eq!(reader.page_layout(reopened, 1..pages).unwrap().pages, later, "{direction:?}/{format:?}: later pages");
+
+                let mut preview = open_selected(created);
+                let target = preview.capture_agent_nested_caption_lifecycle(scope, direction, false).unwrap();
+                let review = preview.prepare_agent_nested_caption_lifecycle(scope, target, None).unwrap();
+                assert_eq!(preview.apply_agent_positioned_nested_caption(scope, review).map_err(|error| error.to_string()), Ok(true));
+                let removed = folder.path().join(format!("{direction:?}-pages-removed.{ext}"));
+                preview.save_new_file(removed.clone()).unwrap();
+                let reopened = reader.open_file(removed).unwrap();
+                assert!(reader.inspect_nested_vertical_caption_removal(reopened, 0, &address, direction).is_err());
+                assert_eq!(reader.page_layout(reopened, 1..pages).unwrap().pages, later,
+                    "{direction:?}/{format:?}: later pages after removal");
+                assert_eq!(std::fs::read(&input).unwrap(), bytes);
+            }
+        }
+    }
+
+    #[test]
     fn n006_agent_bottom_caption_removal_rejects_a_moved_caret_and_keeps_neighbor_cells_in_both_formats() {
         let folder = tempfile::tempdir().unwrap();
         let mut reader = jueony_editor_native::open();

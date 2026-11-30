@@ -30,6 +30,32 @@ pub fn isolated_captionless_nested_table() -> Vec<u8> {
     nested_caption_fixture("NONE", 283, false, true, false, "", true)
 }
 
+/// The isolated captionless nested table followed by `paragraphs` plain body paragraphs,
+/// so that the document continues on later pages.
+pub fn isolated_captionless_nested_table_with_following_body(paragraphs: usize) -> Vec<u8> {
+    let seed = isolated_captionless_nested_table();
+    let mut input = zip::ZipArchive::new(Cursor::new(seed.as_slice())).unwrap();
+    let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..input.len() {
+        let mut entry = input.by_index(index).unwrap();
+        output.start_file(entry.name(), zip::write::SimpleFileOptions::default()
+            .compression_method(entry.compression())).unwrap();
+        if entry.name() != "Contents/section0.xml" {
+            std::io::copy(&mut entry, &mut output).unwrap();
+            continue;
+        }
+        let mut xml = String::new();
+        entry.read_to_string(&mut xml).unwrap();
+        // After the isolation edits the last table end closes the outer table.
+        let table_end = xml.rfind("</hp:tbl>").unwrap();
+        let host_end = table_end + xml[table_end..].find("</hp:p>").unwrap() + "</hp:p>".len();
+        let filler = r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>채움 본문</hp:t></hp:run></hp:p>"#;
+        xml.insert_str(host_end, &filler.repeat(paragraphs));
+        output.write_all(xml.as_bytes()).unwrap();
+    }
+    output.finish().unwrap().into_inner()
+}
+
 pub fn nested_centered_vertical_caption(side: &str) -> Vec<u8> {
     nested_caption(side, 0, false, true, false, "Nested proof")
 }

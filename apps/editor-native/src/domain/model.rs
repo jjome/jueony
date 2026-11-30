@@ -114,11 +114,31 @@ pub enum CharacterStyleOwnership {
     ReferencedByResources,
 }
 
-/// One stretch of body or table-cell text that stores the shape a character style declares.
+/// The story that holds a linked character range.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CharacterStyleStory {
+    /// Body paragraphs, including table cells anchored in the body.
+    Body,
+    Header,
+    Footer,
+    Footnote,
+    Endnote,
+    /// Hidden comments and field memos.
+    Memo,
+    TextBox,
+    /// Table, picture and drawing captions.
+    Caption,
+    MasterPage,
+}
+
+/// One stretch of text, in any story, that stores the shape a character style declares.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CharacterStyleLinkedRange {
-    /// The body paragraph, or the body paragraph that anchors the table.
+    /// The body paragraph that anchors the story's outermost control. For a
+    /// master page it is the first paragraph of its section.
     pub anchor: Paragraph,
+    pub story: CharacterStyleStory,
+    /// The text is in a table cell of that story.
     pub in_table: bool,
     /// UTF-8 bytes in the paragraph that holds the text.
     pub bytes: Range<usize>,
@@ -136,8 +156,8 @@ pub struct CharacterStyleLink {
     pub ownership: CharacterStyleOwnership,
     /// Text in body paragraphs and table cells that a definition edit moves.
     pub linked: Vec<CharacterStyleLinkedRange>,
-    /// Stored references a definition edit cannot move, such as other stories
-    /// and positions that hold no text.
+    /// Stored references outside the listed text, such as paragraph-end marks
+    /// and overlapped characters. An owned style's definition edit moves them too.
     pub other_references: usize,
 }
 

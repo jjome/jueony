@@ -182,9 +182,7 @@ impl WindowState {
             else { return Ok(None) };
         check_context()?;
         let _workspace_guard = context.workspace.as_ref().map(|workspace| {
-            WorkspaceStore::open(&workspace.directory).and_then(|mut store| {
-                store.guard_workspace_activation_snapshot(workspace.active, workspace.revision)
-            })
+            WorkspaceSession::guard_activation_snapshot(&workspace.directory, workspace.active, workspace.revision)
         }).transpose().map_err(|_| "업무 상태를 고정할 수 없어 양식 사본을 저장하지 않았습니다.")?;
         let saved = review.approve().save_new_file(target).map_err(file_error_message)?;
         Ok(Some(saved.path))

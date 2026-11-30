@@ -12,6 +12,7 @@
 - 읽기 전용 두 문단 머리말·꼬리말, 본문 각주 2·3·4·5–8문단 보기: 열 때 증거를 읽어 저장 기록과 맞을 때만 처음 선택을 복원하고, 확인할 때 투영·원본과 함께 증거를 다시 대조한 뒤 기록에 묶는다.
 - 한 문단 본문 각주(편집 대화상자): 기록에 증거를 넣고 복원에서 대조한다. 미주는 G099 범위 밖이라 증거를 쓰지 않는다.
 - 두 문단 머리말·꼬리말 보기를 닫은 뒤 같은 탭·같은 미리 보기일 때 편집 창 포커스를 채운다(각주 보기와 같은 규칙).
+- **세·네 문단 머리말·꼬리말(새 동작):** 머리말·꼬리말 편집 명령에서 세·네 문단 이야기는 이전처럼 "구조를 편집할 수 없습니다"로 끝나지 않고 읽기 전용 보기로 열린다. 엔진의 기존 양식 투영(`header_footer_form`, 완전히 그려진 평문 2–4문단과 문단별 서식 지문)을 그대로 쓴다. 확인한 정·역방향 선택을 업무·문서별 `header-paragraphs.json`/`footer-paragraphs.json`에 쪽·소유·텍스트·문단별 서식·파일 세대·이야기 증거와 함께 저장하고, 새 프로세스에서 모두 같을 때만 복원한다. 상속 쪽은 엔진 투영이 원래 선언으로 해석한다.
 
 증거 구성과 출처 분리: 논리 소유자, 소유 본문 문단 텍스트, 이야기 각 문단의 텍스트와 서식 다이제스트(기존 `plain_style`과 같은 스타일·문단 모양·글자 모양 구간)를 SHA-256으로 묶는다. 재생성되는 문단 레코드 번호는 `GeneratedParagraphIdentities`라는 별도 형식으로만 전달하며 지문 계산과 저장 기록에 들어가지 않는다([계약](../../../apps/editor-native/.dosa/story_evidence.md)).
 
@@ -27,22 +28,26 @@
 | `apps/editor-native/src/lib.rs` | `pub mod story_evidence;` |
 | `apps/editor-native/src/adapters/rhwp_wrap.rs`, `host.rs`, `jueony.rs` | 증거 조회 경로(`root_footnote_story_evidence`, `header_footer_story_evidence`) |
 | `apps/editor-native/src/footnote_view.rs` | `BodyNoteView`·`ParagraphFootnoteSelection`에 선택 필드 `evidence` |
-| `apps/editor-native/src/header_footer_view_state.rs` | `TwoParagraphStorySelection`·`StoredHeaderFooterSelection`에 선택 필드 `evidence` |
-| `apps/editor-native/src/preview.rs` | `Preview::story_evidence` 도우미 한 개 |
-| `apps/editor-native/src/window_document_view.rs` | 각주·두 문단 머리말 보기의 증거 대조·저장, 포커스 |
+| `apps/editor-native/src/header_footer_view_state.rs` | `TwoParagraphStorySelection`·`StoredHeaderFooterSelection`에 선택 필드 `evidence`, 세·네 문단 기록 `ParagraphStorySelection`과 저장소 |
+| `apps/editor-native/src/view_preferences.rs` | 새 기록 형식 재공개 한 줄(기존 필드·스키마 변경 없음) |
+| `apps/editor-native/src/preview.rs` | `Preview::story_evidence`, `Preview::paragraph_header_footer` 도우미 |
+| `apps/editor-native/src/story_dialog.rs` | 세·네 문단 읽기 전용 보기 함수 |
+| `apps/editor-native/src/window_document_view.rs` | 각주·머리말 보기의 증거 대조·저장, 포커스, 세·네 문단 보기 흐름 |
+| `apps/editor-native/src/window.rs` | 머리말·꼬리말 편집 분기에 세·네 문단 보기 한 줄 |
 | `apps/editor-native/tests/native_g099_story_evidence.rs` (새 파일) | 통합 테스트 |
 | `apps/editor-native/.dosa/story_evidence.md` (새 파일) | 계약 |
 
 ### 작성한 테스트(합본 빌드 표적)
 
 - 엔진 `rhwp-wrap`: `g099_story_evidence_rejects_other_owners_and_empty_stories`, `g099_root_footnote_formats_survive_reopening_while_record_identities_stay_apart`(ignored, `JUEONY_G099_EVIDENCE_FIXTURES`에 기존 `JUEONY_G099_EXPORT_TWO_PARAGRAPH_FOOTNOTES`·`..._FOUR_...` 내보내기 시료를 둔다)
-- 앱 라이브러리: `g099_regenerated_paragraph_identities_do_not_change_the_story_fingerprint`, `g099_owner_context_text_and_each_paragraph_format_change_the_story_fingerprint`, `g099_incomplete_story_evidence_is_not_accepted`
+- 앱 라이브러리: `g099_regenerated_paragraph_identities_do_not_change_the_story_fingerprint`, `g099_owner_context_text_and_each_paragraph_format_change_the_story_fingerprint`, `g099_incomplete_story_evidence_is_not_accepted`, `g099_three_and_four_paragraph_story_selection_is_bound_to_owner_page_text_and_formats`
 - 통합(`--test native_g099_story_evidence`): `g099_header_format_change_with_the_same_text_rejects_the_saved_selection_in_both_formats`, `g099_root_footnote_selection_carries_story_evidence_and_reads_earlier_records_in_both_formats`
 - 회귀로 다시 돌릴 기존 Win32 표적(증거 경로를 그대로 지난다): `g099_footnote_selection_restart` 계열, `g099_two_paragraph_header_footer` 계열, `g099_story_boundary` 계열, `g099_mixed_footnote` 계열, `g099_extended_footnote_selection_restarts_in_both_formats`, 상속 두 문단 머리말 시험, `native_header_footer` 통합 시험 두 건
 
 ### 못 끝낸 것과 이유
 
-- **3–8문단 머리말·꼬리말 선택 — 미착수.** 엔진 투영이 정확히 두 문단만 지원한다(`two_paragraph_header_footer`). 3문단 이상은 기존처럼 "구조를 편집할 수 없습니다" 안내로 끝난다.
+- **5문단 이상 머리말·꼬리말 선택 — 미착수.** 재사용한 엔진 양식 투영이 최대 네 문단만 받는다. 다섯 문단 이상은 기존 안내로 끝난다.
+- **세·네 문단 머리말·꼬리말의 Win32 재시작 표적 — 미작성.** 세·네 문단 머리말 시료 생성기가 없어 실제 창 시험은 쓰지 않았다. 합본에서 엔진 `JUEONY_G099_EXPORT_TWO_PARAGRAPH_FIXTURES` 생성기에 문단을 더한 시료로 기존 `exercise_g099_two_paragraph_header_footer` 패턴을 따라 추가해야 한다.
 - **여러 쪽 문서의 다문단 각주 — 미착수.** 엔진 투영이 한 쪽 문서의 첫 쪽만 받는다. 같은 쪽 각주 여러 개의 기록 덮어쓰기(문서당 한 슬롯)도 그대로다.
 - **혼합 서식 다문단 각주 전용 시료 — 미작성.** 서식 차이를 다른 이야기로 보는 동작은 머리말 굵기 변경 통합 테스트와 지문 단위 테스트로 대신 확인하게 했다.
 - **한글 2024 직접 비교 — 외부 환경 필요.**

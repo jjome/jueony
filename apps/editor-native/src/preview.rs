@@ -1361,6 +1361,18 @@ impl Preview {
         Some((self.version, page, owner, text, styles))
     }
 
+    /// Reads the displayed header or footer when it is a fully rendered plain
+    /// story of three or four paragraphs, with each paragraph's format digest.
+    pub(crate) fn paragraph_header_footer(
+        &self, kind: HeaderFooterKind,
+    ) -> Option<(DocumentVersion, u32, HeaderFooterAddress, String, Vec<[u8; 32]>)> {
+        let page = self.page()?.index;
+        let owner = self.editor.page_header_footer(self.version, page, kind).ok().flatten()?;
+        let (text, styles) = self.editor.header_footer_form(self.version, page, owner)?;
+        jueony_editor_native::view_preferences::STORY_VIEW_PARAGRAPHS.contains(&styles.len())
+            .then_some((self.version, page, owner, text, styles))
+    }
+
     pub(crate) fn header_footer_for_deletion(
         &self, kind: HeaderFooterKind,
     ) -> Result<Option<HeaderFooterSelection>, DocumentError> {

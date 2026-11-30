@@ -1158,6 +1158,74 @@ impl WindowState {
         true
     }
 
+    /// Opens a three- or four-paragraph header or footer read-only and keeps
+    /// the confirmed selection for the same owner, page, text and formats.
+    pub(super) fn view_paragraph_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind) -> bool {
+        use jueony_editor_native::{story_evidence::StoryOwner, view_preferences::ParagraphStorySelection};
+
+        let (capture, preview_owner, evidence) = {
+            let preview = self.preview.borrow();
+            let Some(capture) = preview.paragraph_header_footer(kind) else { return false };
+            let evidence = preview.story_evidence(capture.0, StoryOwner::HeaderFooter(capture.2), &capture.3);
+            (capture, preview.story_view_owner(), evidence)
+        };
+        let (version, page, address, text, styles) = &capture;
+        let tab = self.active_document_tab();
+        let source_scope = || self.verified_story_view_source();
+        let opened = source_scope().and_then(|scope| {
+            let binding = self.document_view.borrow();
+            let snapshot = binding.as_ref()?.store.load_paragraph_story(kind).ok()?;
+            Some((scope, snapshot))
+        });
+        let initial = opened.as_ref().and_then(|((_, source, fingerprint), snapshot)| {
+            snapshot.value()?.restore(*fingerprint, source.generation, *address, *page, text, styles, evidence)
+        });
+        let paragraphs = match (kind, styles.len()) {
+            (HeaderFooterKind::Header, 3) => "머리말 세 문단 보기",
+            (HeaderFooterKind::Header, _) => "머리말 네 문단 보기",
+            (HeaderFooterKind::Footer, 3) => "꼬리말 세 문단 보기",
+            (HeaderFooterKind::Footer, _) => "꼬리말 네 문단 보기",
+        };
+        // The existing EditStory command owns the file prompt guard.
+        let result = crate::story_dialog::view_paragraph_header_footer(hwnd, paragraphs, text, styles, initial);
+        let same_owner = |preview: &Preview| {
+            tab == self.active_document_tab() && Arc::ptr_eq(&preview_owner, &preview.story_view_owner())
+        };
+        if same_owner(&self.preview.borrow()) {
+            restore_story_owner_focus(hwnd);
+        }
+        let range = match result {
+            Ok(Some(range)) => range,
+            Ok(None) => return true,
+            Err(error) => {
+                self.set_notice(hwnd, error.to_string());
+                return true;
+            }
+        };
+        let Some((opened_scope, snapshot)) = opened else { return true };
+        let preview = self.preview.borrow();
+        let same_projection = same_owner(&preview)
+            && preview.paragraph_header_footer(kind).as_ref() == Some(&capture)
+            && preview.story_evidence(*version, StoryOwner::HeaderFooter(*address), text) == evidence;
+        drop(preview);
+        if !same_projection || source_scope().as_ref() != Some(&opened_scope) {
+            return true;
+        }
+        let (_, source, fingerprint) = opened_scope;
+        if let Some(selection) = ParagraphStorySelection::capture(
+            fingerprint, source.generation, *address, *page, text, styles, range,
+        ) {
+            let selection = match evidence {
+                Some(evidence) => selection.bind_evidence(evidence),
+                None => selection,
+            };
+            if let Some(binding) = self.document_view.borrow().as_ref() {
+                let _ = binding.store.save_paragraph_story(&snapshot, selection);
+            }
+        }
+        true
+    }
+
     pub(super) fn persist_story_selection(
         &self, owner: jueony_editor_native::HeaderFooterAddress, range: (usize, usize),
         body_return: Option<TextPosition>,

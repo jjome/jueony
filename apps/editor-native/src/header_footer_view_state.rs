@@ -146,6 +146,98 @@ impl ViewPreferencesStore {
     }
 }
 
+/// Paragraph counts handled by the read-only multi-paragraph header/footer
+/// view. Two paragraphs keep their own record above.
+pub const STORY_VIEW_PARAGRAPHS: std::ops::RangeInclusive<usize> = 3..=4;
+
+/// A directed selection in a read-only three- or four-paragraph header or
+/// footer, bound to its owner, page, text and each paragraph's format.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ParagraphStorySelection {
+    fingerprint: CellDocumentFingerprint,
+    generation: ViewSourceGeneration,
+    owner: StoryOwner,
+    page: u32,
+    text: DocumentContentFingerprint,
+    styles: Vec<[u8; 32]>,
+    range: (usize, usize),
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    evidence: Option<StoryEvidenceFingerprint>,
+}
+
+pub type ParagraphStorySnapshot = super::footnote_view::ScopedSelectionSnapshot<ParagraphStorySelection>;
+
+impl ParagraphStorySelection {
+    pub fn range_is_valid(text: &str, styles: &[[u8; 32]], range: (usize, usize)) -> bool {
+        let paragraphs = text.split("\r\n").count();
+        STORY_VIEW_PARAGRAPHS.contains(&paragraphs) && styles.len() == paragraphs
+            && text.encode_utf16().take(4097).count() <= 4096
+            && TextBoxView::paragraph_range_is_valid(text, range)
+    }
+
+    pub fn capture(
+        fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration,
+        owner: HeaderFooterAddress, page: u32, text: &str, styles: &[[u8; 32]], range: (usize, usize),
+    ) -> Option<Self> {
+        if !Self::range_is_valid(text, styles, range) {
+            return None;
+        }
+        Some(Self {
+            fingerprint, generation, owner: owner.try_into().ok()?, page,
+            text: DocumentContentFingerprint::of(text.as_bytes()), styles: styles.to_vec(), range, evidence: None,
+        })
+    }
+
+    /// Binds the selection to the story evidence read when it was made.
+    pub fn bind_evidence(mut self, evidence: StoryEvidenceFingerprint) -> Self {
+        self.evidence = Some(evidence);
+        self
+    }
+
+    /// Restores the range only for the same owner, page, text, paragraph
+    /// formats, file generation and, when recorded, story evidence.
+    pub fn restore(
+        &self, fingerprint: CellDocumentFingerprint, generation: ViewSourceGeneration,
+        owner: HeaderFooterAddress, page: u32, text: &str, styles: &[[u8; 32]],
+        evidence: Option<StoryEvidenceFingerprint>,
+    ) -> Option<(usize, usize)> {
+        if self.evidence.is_some_and(|stored| evidence != Some(stored)) {
+            return None;
+        }
+        let mut current = Self::capture(fingerprint, generation, owner, page, text, styles, self.range)?;
+        current.evidence = self.evidence;
+        (current == *self).then_some(self.range)
+    }
+}
+
+impl ViewPreferencesStore {
+    pub fn load_paragraph_story(&self, kind: HeaderFooterKind) -> Result<ParagraphStorySnapshot, ViewPreferencesError> {
+        let scope = self.cell_scope();
+        self.load_scoped_selection(paragraph_story_extension(kind), |selection: &ParagraphStorySelection| {
+            selection.fingerprint.scope == scope && selection.owner.kind == kind.into()
+                && STORY_VIEW_PARAGRAPHS.contains(&selection.styles.len())
+        })
+    }
+
+    pub fn save_paragraph_story(
+        &self, expected: &ParagraphStorySnapshot, selection: ParagraphStorySelection,
+    ) -> Result<(), ViewPreferencesError> {
+        if selection.fingerprint.scope != self.cell_scope() {
+            return Err(ViewPreferencesError::Conflict);
+        }
+        let kind = selection.owner.kind.into();
+        self.save_scoped_selection(paragraph_story_extension(kind), expected, selection)
+    }
+}
+
+fn paragraph_story_extension(kind: HeaderFooterKind) -> &'static str {
+    match kind {
+        HeaderFooterKind::Header => "header-paragraphs.json",
+        HeaderFooterKind::Footer => "footer-paragraphs.json",
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum StoryKind {
@@ -299,5 +391,72 @@ impl StoredHeaderFooterSelection {
             return Err(ViewPreferencesError::InvalidBodyPosition);
         }
         Ok(RestoredHeaderFooterSelection { page: self.page, owner, anchor, focus, body_return })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{HeaderFooterPages, Paragraph};
+
+    fn owner(kind: HeaderFooterKind) -> HeaderFooterAddress {
+        HeaderFooterAddress { anchor: Paragraph { section: 0, index: 0 }, control: 1, kind, pages: HeaderFooterPages::All }
+    }
+
+    fn evidence(byte: u8) -> StoryEvidenceFingerprint {
+        serde_json::from_value(serde_json::json!([byte; 32])).unwrap()
+    }
+
+    #[test]
+    fn g099_three_and_four_paragraph_story_selection_is_bound_to_owner_page_text_and_formats() {
+        let root = tempfile::tempdir().unwrap();
+        let mut workspaces = crate::workspaces::WorkspaceStore::open(root.path()).unwrap();
+        workspaces.apply(crate::workspaces::WorkspaceCommand::CreateWorkspace { name: "여러 문단 머리말" }).unwrap();
+        let workspace = workspaces.state().active_workspace().unwrap();
+        let source = root.path().join("story.hwpx");
+        std::fs::write(&source, b"synthetic source").unwrap();
+        let store = ViewPreferencesStore::open_document(root.path(), workspace, &source).unwrap();
+        let fingerprint = store.cell_fingerprint_for_content(DocumentContentFingerprint::of(b"synthetic source")).unwrap();
+        let generation = ViewSourceGeneration([9; 32]);
+        let header = owner(HeaderFooterKind::Header);
+        let text = "첫 문단 🙂\r\n둘째\r\n셋째 끝";
+        let styles = [[1; 32], [2; 32], [1; 32]];
+        let reverse = (text.len(), "첫 ".len());
+
+        let saved = ParagraphStorySelection::capture(fingerprint, generation, header, 0, text, &styles, reverse).unwrap();
+        assert_eq!(saved.restore(fingerprint, generation, header, 0, text, &styles, None), Some(reverse));
+        // The same text with one paragraph's format changed is another story.
+        assert_eq!(saved.restore(fingerprint, generation, header, 0, text, &[[1; 32], [3; 32], [1; 32]], None), None);
+        assert_eq!(saved.restore(fingerprint, generation, header, 1, text, &styles, None), None);
+        assert_eq!(saved.restore(fingerprint, ViewSourceGeneration([8; 32]), header, 0, text, &styles, None), None);
+        assert_eq!(saved.restore(fingerprint, generation, HeaderFooterAddress { control: 2, ..header }, 0, text, &styles, None), None);
+        assert_eq!(saved.restore(fingerprint, generation, owner(HeaderFooterKind::Footer), 0, text, &styles, None), None);
+        assert_eq!(saved.restore(fingerprint, generation, header, 0, "첫 문단\r\n 🙂둘째\r\n셋째 끝", &styles, None), None);
+
+        let carriage_return = text.find("\r\n").unwrap() + 1;
+        assert!(ParagraphStorySelection::capture(fingerprint, generation, header, 0, text, &styles, (carriage_return, 0)).is_none());
+        assert!(ParagraphStorySelection::capture(fingerprint, generation, header, 0, "가\r\n나", &[[1; 32]; 2], (0, 0)).is_none());
+        assert!(ParagraphStorySelection::capture(fingerprint, generation, header, 0, text, &styles[..2], (0, 0)).is_none());
+        let five = "가\r\n나\r\n다\r\n라\r\n마";
+        assert!(ParagraphStorySelection::capture(fingerprint, generation, header, 0, five, &[[1; 32]; 5], (0, 0)).is_none());
+        let four = "가\r\n나\r\n다\r\n라";
+        assert!(ParagraphStorySelection::capture(fingerprint, generation, header, 0, four, &[[1; 32]; 4], (four.len(), 0)).is_some());
+
+        // Story evidence is compared only when the record carries it.
+        let bound = saved.clone().bind_evidence(evidence(5));
+        assert_eq!(bound.restore(fingerprint, generation, header, 0, text, &styles, Some(evidence(5))), Some(reverse));
+        assert_eq!(bound.restore(fingerprint, generation, header, 0, text, &styles, Some(evidence(6))), None);
+        assert_eq!(bound.restore(fingerprint, generation, header, 0, text, &styles, None), None);
+        assert_eq!(saved.restore(fingerprint, generation, header, 0, text, &styles, Some(evidence(6))), Some(reverse));
+
+        let snapshot = store.load_paragraph_story(HeaderFooterKind::Header).unwrap();
+        assert!(snapshot.value().is_none());
+        store.save_paragraph_story(&snapshot, bound.clone()).unwrap();
+        assert_eq!(store.load_paragraph_story(HeaderFooterKind::Header).unwrap().value(), Some(bound.clone()));
+        assert!(store.load_paragraph_story(HeaderFooterKind::Footer).unwrap().value().is_none());
+        assert!(matches!(store.save_paragraph_story(&snapshot, bound), Err(ViewPreferencesError::Conflict)));
+        assert!(store.load_two_paragraph_story(HeaderFooterKind::Header).unwrap().selection.is_none());
+        assert_eq!(store.load().unwrap().value(), None);
+        assert_eq!(std::fs::read(&source).unwrap(), b"synthetic source");
     }
 }

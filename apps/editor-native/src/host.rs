@@ -3216,12 +3216,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
             return Err(FileError::ExternalChange);
         }
         let (_, original) = file.verified_history_source(version).map_err(|_| FileError::ReadFailed)?;
-        let kind = match kind {
-            HeaderFooterKind::Header => rhwp_wrap::HeaderFooterKind::Header,
-            HeaderFooterKind::Footer => rhwp_wrap::HeaderFooterKind::Footer,
-        };
-        let Some(bytes) = rhwp_wrap::encode_blank_story_review_copy(&original, kind)
-            .map_err(|_| FileError::Document(DocumentError::EngineFailure))?
+        let Some(bytes) = RhwpWrap::encode_blank_story_review_copy(&original, kind).map_err(FileError::Document)?
         else {
             return Ok(false);
         };

@@ -28,6 +28,8 @@ mod hwpx_rectangle_package;
 #[cfg(windows)]
 #[path = "protected_format.rs"]
 pub(crate) mod protected_format;
+#[path = "engine_calls.rs"]
+mod engine_calls;
 
 pub(crate) struct RhwpWrap;
 

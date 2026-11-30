@@ -37,7 +37,7 @@ impl WindowState {
             return self.set_notice(hwnd, "참고 원본 탭에서만 검색으로 돌아갈 수 있습니다.");
         }
         let verify = || -> std::io::Result<()> {
-            let mut store = WorkspaceStore::open(&resume.profile).map_err(std::io::Error::other)?;
+            let mut store = crate::workspace_session::WorkspaceSession::store_at(&resume.profile).map_err(std::io::Error::other)?;
             resume.source.open(&mut store).map(drop)
         };
         if let Err(error) = verify() {

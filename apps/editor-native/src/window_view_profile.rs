@@ -2,10 +2,7 @@ use super::*;
 
 impl WindowState {
     pub(super) fn load_view_profile(&self, profile: ProfileDirectory) {
-        let preference = profile.existing().ok().flatten()
-            .and_then(|directory| ViewPreferencesStore::open(&directory).ok())
-            .and_then(|store| store.load().ok())
-            .and_then(|snapshot| snapshot.value())
+        let preference = crate::preference_session::startup_view(&profile)
             .unwrap_or(ViewPreferences::FitPage);
         let view = View::from_preference(preference);
         self.observe_chat_pane_view(&profile);
@@ -18,9 +15,7 @@ impl WindowState {
         let save = || -> std::result::Result<(), Box<dyn std::error::Error>> {
             let profile = self.view_profile.borrow();
             let profile = profile.as_ref().ok_or(crate::profile_directory::ProfileError::InvalidDirectory)?;
-            let store = ViewPreferencesStore::open(&profile.ensure()?)?;
-            store.save(&store.load()?, preference)?;
-            Ok(())
+            crate::preference_session::save_startup_view(profile, preference)
         };
         match save() {
             Ok(()) => {
@@ -35,7 +30,7 @@ impl WindowState {
         let run = || -> std::result::Result<Option<&'static str>, Box<dyn std::error::Error>> {
             let profile = self.view_profile.borrow().clone().ok_or(ProfileError::InvalidDirectory)?;
             let observed = profile.existing()?.map(|dir| {
-                let store = ViewPreferencesStore::open(&dir)?;
+                let store = crate::preference_session::at(&dir)?;
                 if export {
                     Ok::<_, jueony_editor_native::view_preferences::ViewPreferencesError>((store.export_startup_view()?, None))
                 } else {
@@ -55,7 +50,7 @@ impl WindowState {
                 let (store, expected) = match observed.and_then(|(_, revision)| revision) {
                     Some(observed) => observed,
                     None => {
-                        let store = ViewPreferencesStore::open(&profile.ensure()?)?;
+                        let store = crate::preference_session::ensure(&profile)?;
                         let expected = store.load()?;
                         if expected.value().is_some() {
                             return Err(jueony_editor_native::view_preferences::ViewPreferencesError::Conflict.into());

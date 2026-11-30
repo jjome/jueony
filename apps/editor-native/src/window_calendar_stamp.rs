@@ -1,4 +1,4 @@
-use super::{FileCommand, PREVIOUS_KEY_STATE, ProfileArea, ProfileDirectory, ViewPreferencesStore, WindowState, pressed};
+use super::{FileCommand, PREVIOUS_KEY_STATE, ProfileArea, ProfileDirectory, WindowState, pressed};
 use jueony_editor_native::{DocumentError, DocumentVersion, TextPosition, view_preferences::CalendarStampFormat};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, SYSTEMTIME, WPARAM};
@@ -126,10 +126,7 @@ impl WindowState {
         let tab_epoch = self.manual_model_tab_epoch.get();
         let profile = self.view_profile.borrow().clone()
             .map(Ok).unwrap_or_else(|| ProfileDirectory::for_current_user(ProfileArea::ViewPreferences));
-        let stored = profile.as_ref().ok().and_then(|profile| match profile.existing().ok()? {
-            Some(directory) => ViewPreferencesStore::open(&directory).ok()?.load_calendar_format().ok(),
-            None => Some(CalendarStampFormat::default()),
-        });
+        let stored = profile.as_ref().ok().and_then(crate::preference_session::calendar_format);
         let (format, text) = match choose(hwnd, stored) {
             Ok(Some(selection)) => selection,
             Ok(None) => return,
@@ -148,10 +145,7 @@ impl WindowState {
         }
         self.sync_active_tsf(&mut self.preview.borrow_mut());
         self.refresh_file_view(hwnd);
-        let saved = profile.ok().is_some_and(|profile| {
-            profile.ensure().ok().and_then(|directory| ViewPreferencesStore::open(&directory).ok())
-                .is_some_and(|store| store.save_calendar_format(format).is_ok())
-        });
+        let saved = profile.ok().is_some_and(|profile| crate::preference_session::save_calendar_format(&profile, format));
         if !saved {
             self.set_notice(hwnd, "날짜·시간을 넣었습니다. 마지막 형식을 저장하지 못했습니다.");
         }

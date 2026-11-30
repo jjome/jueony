@@ -195,6 +195,17 @@ impl Host {
         )
     }
 
+    /// Reads one stored paragraph style as canonical portable shapes without publishing a file.
+    #[cfg(windows)]
+    pub(crate) fn stored_portable_paragraph_shapes(
+        &self, version: DocumentVersion, style: u8,
+    ) -> Result<crate::workspaces::PortableShapes, DocumentError> {
+        let exported = self.current_document(version)?.engine_document()
+            .export_portable_paragraph_styles_from_saved_format(&[style], false, self.portable_style_source_format(version))
+            .map_err(crate::adapters::edit_error)?;
+        crate::workspaces::stored_portable_shapes(&exported).map_err(|_| DocumentError::Unsupported)
+    }
+
     pub(crate) fn next_paragraph_style(&self, version: DocumentVersion, style: u8) -> Result<Option<u8>, DocumentError> {
         self.editing.next_paragraph_style(self.current_document(version)?, style)
     }

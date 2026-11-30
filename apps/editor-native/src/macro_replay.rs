@@ -75,7 +75,7 @@ use section_structure_recipes::{
 #[path = "nested_object_recipes.rs"]
 mod nested_object_recipes;
 pub use nested_object_recipes::{ApprovedNestedObjectEdit, NestedObjectProposal, NestedObjectRequest};
-use nested_object_recipes::{EquationScriptChange, NestedCellTextChange, TableSpanChange};
+use nested_object_recipes::{EquationScriptChange, NestedCellTextChange, NestedTableSpanChange, TableSpanChange};
 use sha2::{Digest, Sha256};
 
 use crate::{DocumentFormat, DocumentVersion, Jueony, Paragraph, ReplaceText, SectionPageSetup, TextRange};
@@ -202,6 +202,7 @@ enum Command {
     EditTableSpan(TableSpanChange),
     ReplaceNestedCellText(NestedCellTextChange),
     ReplaceEquationScript(EquationScriptChange),
+    EditNestedTableSpan(NestedTableSpanChange),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1508,6 +1509,7 @@ impl DocumentMacro {
             Command::SetPageNumberPosition(_) | Command::SetPageHide(_) | Command::SetSectionGradient(_)
             | Command::SetSectionPngBackground(_) | Command::InsertSectionBreak(_) | Command::MergeSections(_) => 40,
             Command::EditTableSpan(_) | Command::ReplaceNestedCellText(_) | Command::ReplaceEquationScript(_) => 41,
+            Command::EditNestedTableSpan(_) => 42,
         }).max().unwrap_or(1)
     }
 
@@ -1648,7 +1650,8 @@ impl DocumentMacro {
                 Command::SetPageNumberPosition(_) | Command::SetPageHide(_) | Command::SetSectionGradient(_)
                 | Command::SetSectionPngBackground(_) | Command::InsertSectionBreak(_) | Command::MergeSections(_) =>
                     self.commands.len() == 1 && self.variables.is_empty() && section_structure_recipes::valid_command(command),
-                Command::EditTableSpan(_) | Command::ReplaceNestedCellText(_) | Command::ReplaceEquationScript(_) =>
+                Command::EditTableSpan(_) | Command::ReplaceNestedCellText(_) | Command::ReplaceEquationScript(_)
+                | Command::EditNestedTableSpan(_) =>
                     self.commands.len() == 1 && self.variables.is_empty() && nested_object_recipes::valid_command(command),
             })
     }
@@ -1752,7 +1755,8 @@ impl DocumentMacro {
                 Command::SetPageNumberPosition(_) | Command::SetPageHide(_) | Command::SetSectionGradient(_)
                 | Command::SetSectionPngBackground(_) | Command::InsertSectionBreak(_) | Command::MergeSections(_) =>
                     section_structure_recipes::apply_command_to_copy(command, &mut editor, version)?,
-                Command::EditTableSpan(_) | Command::ReplaceNestedCellText(_) | Command::ReplaceEquationScript(_) =>
+                Command::EditTableSpan(_) | Command::ReplaceNestedCellText(_) | Command::ReplaceEquationScript(_)
+                | Command::EditNestedTableSpan(_) =>
                     nested_object_recipes::apply_command_to_copy(command, &mut editor, version)?,
             };
         }

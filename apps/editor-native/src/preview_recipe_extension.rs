@@ -40,10 +40,11 @@ pub(crate) enum RecipeExtensionKind {
     TableSpan,
     NestedCellText,
     EquationScript,
+    NestedTableSpan,
 }
 
 /// The commands offered when a definition has no recording yet, in menu order.
-pub(crate) const RECIPE_EXTENSION_KINDS: [(RecipeExtensionKind, &str); 20] = [
+pub(crate) const RECIPE_EXTENSION_KINDS: [(RecipeExtensionKind, &str); 21] = [
     (RecipeExtensionKind::PageBorder, "구역 쪽 테두리 표시 범위"),
     (RecipeExtensionKind::OddBackground, "구역 홀수 쪽 배경"),
     (RecipeExtensionKind::EvenBackground, "구역 짝수 쪽 배경"),
@@ -61,6 +62,7 @@ pub(crate) const RECIPE_EXTENSION_KINDS: [(RecipeExtensionKind, &str); 20] = [
     (RecipeExtensionKind::TableDefaultPadding, "표 기본 안 여백"),
     (RecipeExtensionKind::TableSpan, "표 셀 병합·나누기"),
     (RecipeExtensionKind::NestedCellText, "중첩 표 셀 문구 바꾸기"),
+    (RecipeExtensionKind::NestedTableSpan, "중첩 표 셀 병합·나누기"),
     (RecipeExtensionKind::TextBoxText, "글상자 첫 문단"),
     (RecipeExtensionKind::CaptionText, "개체 캡션 첫 문단"),
     (RecipeExtensionKind::EquationScript, "현재 쪽 수식 바꾸기"),
@@ -83,6 +85,7 @@ impl RecipeExtensionKind {
             Self::TableSpan => "병합 시작행 시작열 끝행 끝열, 또는 나누기 행 열 (1부터)",
             Self::NestedCellText => "찾을 문구 => 바꿀 문구 (중첩 표 셀에서 한 곳만 일치해야 함)",
             Self::EquationScript => "현재 쪽의 수식 하나에 넣을 스크립트",
+            Self::NestedTableSpan => "병합 또는 나누기 (중첩 표 셀 보기에서 같은 행의 셀 블록이나 나눌 셀을 먼저 고름)",
             Self::PngBackground | Self::SectionBreak | Self::SectionMerge => "",
         }
     }
@@ -99,7 +102,7 @@ impl RecipeExtensionKind {
 
     fn is_round_two(self) -> bool {
         matches!(self, Self::PageNumber | Self::PageHide | Self::Gradient | Self::PngBackground | Self::SectionBreak
-            | Self::SectionMerge | Self::TableSpan | Self::NestedCellText | Self::EquationScript)
+            | Self::SectionMerge | Self::TableSpan | Self::NestedCellText | Self::EquationScript | Self::NestedTableSpan)
     }
 }
 
@@ -405,6 +408,7 @@ impl Preview {
         // A split or merge can remove the old caret paragraph, and a span edit can remove the old cell.
         let body_caret = match &review {
             RecipeExtensionReview::Structure(proposal) => proposal.caret_after(),
+            RecipeExtensionReview::NestedObject(proposal) => proposal.body_caret(),
             _ => None,
         };
         let span_caret = match &review {
@@ -433,7 +437,8 @@ impl Preview {
         };
         self.cancel_pending_input();
         match (body_caret, span_caret, cell_target, cell_caret) {
-            (Some(caret), ..) if self.cell_focus.is_none() => self.apply_edit(Ok(EditReceipt { version: updated, caret })),
+            // `publish_body_edit` leaves any table cell focus, so the new caret is always a body caret.
+            (Some(caret), ..) => self.apply_edit(Ok(EditReceipt { version: updated, caret })),
             (_, Some(caret), _, Some(_)) => self.finish_table_structure(updated, caret, "승인한 표 명령을 적용했습니다."),
             (_, _, true, Some(caret)) => self.finish_table_structure(updated, caret, "승인한 표 명령을 적용했습니다."),
             _ => self.refresh_story_page(updated),
@@ -487,7 +492,7 @@ mod tests {
         let shown = format_recipe_border(SectionPageBorderPolicy { both: included, ..current });
         assert_eq!(shown, "모든쪽 머리말포함 꼬리말포함");
         assert!(parse_recipe_border(&shown, current).is_some());
-        assert_eq!(RECIPE_EXTENSION_KINDS.len(), 20);
+        assert_eq!(RECIPE_EXTENSION_KINDS.len(), 21);
         assert!(RECIPE_EXTENSION_KINDS.iter().all(|(kind, label)| !label.is_empty() && kind.prompt().is_empty() != kind.needs_input()));
         let mut kinds: Vec<_> = RECIPE_EXTENSION_KINDS.iter().map(|(kind, _)| format!("{kind:?}")).collect();
         kinds.sort();

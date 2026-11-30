@@ -196,6 +196,17 @@ impl Preview {
                 let (page, equation) = self.single_equation(version)?;
                 self.nested_review(version, NestedObjectRequest::Equation { page, owner: equation.owner, script: input })
             }
+            Kind::NestedTableSpan => {
+                let split = match input.trim() {
+                    "병합" => false,
+                    "나누기" => true,
+                    _ => return Err(INVALID),
+                };
+                let (path, edit) = self.nested_table_span_request(split)
+                    .ok_or("중첩 표 셀 보기에서 병합할 같은 행의 셀 블록이나 나눌 셀을 고르세요.")?;
+                let path = path.clone();
+                self.nested_review(self.version, NestedObjectRequest::NestedTableSpan { path: &path, edit })
+            }
             _ => Err(REFUSED),
         }
     }

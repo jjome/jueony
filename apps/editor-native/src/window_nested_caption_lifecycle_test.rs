@@ -56,18 +56,33 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
 #[test]
 fn native_n006_creates_and_deletes_bottom_caption_on_one_nested_table() {
     on_worker_desktop("native_n006_creates_and_deletes_bottom_caption_on_one_nested_table", || {
-        exercise(NestedVerticalCaption::Bottom);
+        exercise(NestedVerticalCaption::Bottom, false);
     });
 }
 
 #[test]
 fn native_n006_creates_and_deletes_top_caption_on_one_nested_table() {
     on_worker_desktop("native_n006_creates_and_deletes_top_caption_on_one_nested_table", || {
-        exercise(NestedVerticalCaption::Top);
+        exercise(NestedVerticalCaption::Top, false);
     });
 }
 
-fn exercise(direction: NestedVerticalCaption) {
+#[test]
+fn native_n006_creates_and_deletes_bottom_caption_two_tables_deep() {
+    on_worker_desktop("native_n006_creates_and_deletes_bottom_caption_two_tables_deep", || {
+        exercise(NestedVerticalCaption::Bottom, true);
+    });
+}
+
+#[test]
+fn native_n006_creates_and_deletes_top_caption_two_tables_deep() {
+    on_worker_desktop("native_n006_creates_and_deletes_top_caption_two_tables_deep", || {
+        exercise(NestedVerticalCaption::Top, true);
+    });
+}
+
+/// `deep` selects the copy two tables deep in the two-level fixture instead of the depth-one cell.
+fn exercise(direction: NestedVerticalCaption, deep: bool) {
     mod fixture {
         include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/nested_caption_audit_fixture.rs"));
     }
@@ -104,7 +119,9 @@ fn exercise(direction: NestedVerticalCaption) {
         let (width, height) = window.state.document_viewport(window.hwnd).unwrap();
         let point = {
             let preview = window.state.preview.borrow();
-            let rect = preview.page().unwrap().text.iter().find(|run| run.text == "왼쪽").unwrap().bounds;
+            let words = preview.page().unwrap().text.iter().filter(|run| run.text == "왼쪽");
+            // The deep copy sits in the right-hand cell of the first nested table.
+            let rect = if deep { words.max_by(|left, right| left.bounds.x.total_cmp(&right.bounds.x)) } else { words.min_by(|left, right| left.bounds.x.total_cmp(&right.bounds.x)) }.unwrap().bounds;
             let view = window.state.view.get().page(width, height, preview.sheet());
             let pixels = f64::from(dpi(window.hwnd)) / 96.0;
             let x = (f64::from(view.left) + (rect.x + rect.width / 2.0) * f64::from(view.zoom)) * pixels;
@@ -136,7 +153,7 @@ fn exercise(direction: NestedVerticalCaption) {
     let undo = || unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None); };
     let redo = || unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Redo as usize)), None); };
 
-    let seed = reader.open_document(&fixture::isolated_captionless_nested_table()).unwrap();
+    let seed = reader.open_document(&if deep { fixture::isolated_two_level_nested_table() } else { fixture::isolated_captionless_nested_table() }).unwrap();
     for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
         let bytes = reader.encode_document(seed, format).unwrap();
         let file = sources.join(format!("captionless-{direction:?}.{ext}"));
@@ -148,7 +165,7 @@ fn exercise(direction: NestedVerticalCaption) {
             let (workspace, thread) = session.active_chat().unwrap();
             (workspace.id(), thread)
         });
-        let address = window.state.preview.borrow().capture_nested_table_read(workspace, thread)
+        let address = window.state.preview.borrow().capture_nested_caption_target(workspace, thread)
             .unwrap().selected_address().clone();
         let before = stamp();
         let initial = reader.open_document(&bytes).unwrap();

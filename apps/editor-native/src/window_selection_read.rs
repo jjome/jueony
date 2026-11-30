@@ -350,7 +350,7 @@ impl WindowState {
         let prepared = (|| {
             let preview = self.preview.borrow();
             let file = writable_source(&preview)?;
-            let target = preview.capture_nested_table_read(workspace, thread).ok()?;
+            let target = preview.capture_nested_caption_target(workspace, thread).ok()?;
             let source = preview.inspect_nested_vertical_caption_removal(&target, workspace, thread, direction).ok()?;
             Some((file, target, source))
         })();
@@ -412,7 +412,7 @@ impl WindowState {
         let prepared = (|| {
             let preview = self.preview.borrow();
             let file = writable_source(&preview)?;
-            let target = preview.capture_nested_table_read(workspace, thread).ok()?;
+            let target = preview.capture_nested_caption_target(workspace, thread).ok()?;
             preview.inspect_nested_vertical_caption_creation(&target, workspace, thread, direction).ok()?;
             Some((file, target))
         })();

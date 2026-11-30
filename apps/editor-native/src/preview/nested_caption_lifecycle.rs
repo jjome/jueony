@@ -3,12 +3,13 @@
 //! The request reuses the positioned caption review. The model never receives the caption,
 //! the table address, or the file name; it only confirms slot 0 of a fixed tool.
 
-use jueony_editor_native::{DocumentPage, NestedCaptionDirection, NestedVerticalCaption};
+use jueony_editor_native::{DocumentPage, NestedCaptionDirection, NestedCellAddress, NestedVerticalCaption,
+    workspaces::{ThreadId, WorkspaceId}};
 
 use crate::agent_review::{AgentEditError, document_error, next_paragraph_style::NextStyleScope, verify_bound_source};
 
-use super::{PositionedNestedCaptionOperation, PositionedNestedCaptionReview, PositionedNestedCaptionTarget, Preview,
-    body_style_selection};
+use super::{DocumentError, NestedTableReadTarget, PositionedNestedCaptionOperation, PositionedNestedCaptionReview,
+    PositionedNestedCaptionTarget, Preview, body_style_selection};
 
 /// What an AI menu command asks of the selected nested table caption.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -64,7 +65,27 @@ impl PositionedNestedCaptionReview {
 }
 
 impl Preview {
-    /// Binds a caption creation or removal to the selected depth-one nested table.
+    /// The selected nested cell for a caption command: a depth-one cell, or a cell two or more
+    /// tables deep bound by its whole owner chain and painted frames.
+    pub(super) fn selected_caption_address(&self) -> Result<(u32, NestedCellAddress), DocumentError> {
+        match self.selected_single_nested_read_address() {
+            Ok(found) => Ok(found),
+            Err(_) => self.selected_deep_nested_address(),
+        }
+    }
+
+    /// A manual caption creation or removal handle for the selected nested cell at any depth.
+    /// Reading and word replacement keep the depth-one `capture_nested_table_read`.
+    pub(crate) fn capture_nested_caption_target(
+        &self, workspace: WorkspaceId, thread: ThreadId,
+    ) -> Result<NestedTableReadTarget, DocumentError> {
+        let (page, address) = self.selected_caption_address()?;
+        Ok(NestedTableReadTarget {
+            editor: self.editor.review_identity(), workspace, thread, version: self.version, page, address,
+        })
+    }
+
+    /// Binds a caption creation or removal to the selected nested table.
     /// `source` is empty for a creation and the stored caption for a removal.
     pub(crate) fn capture_agent_nested_caption_lifecycle(
         &self, scope: NextStyleScope, direction: NestedVerticalCaption, create: bool,
@@ -72,11 +93,7 @@ impl Preview {
         if !matches!(scope, (Some(_), Some((Some(_), _)))) {
             return Err(AgentEditError::ChangedContext);
         }
-        // A cell two or more tables deep is bound by its whole owner chain and painted frames.
-        let (page, address) = match self.selected_single_nested_read_address() {
-            Ok(found) => found,
-            Err(_) => self.selected_deep_nested_address().map_err(document_error)?,
-        };
+        let (page, address) = self.selected_caption_address().map_err(document_error)?;
         let focus = self.active_cell_view().ok_or(AgentEditError::ChangedContext)?;
         let (_, byte) = body_style_selection::nested_text_position(&focus.path, focus.location)
             .ok_or(AgentEditError::ChangedContext)?;
@@ -358,6 +375,64 @@ mod tests {
             .max_by(|left, right| left.bounds.x.total_cmp(&right.bounds.x)).unwrap().bounds;
         assert!(preview.begin_text_drag(rect.x + rect.width / 2.0, rect.y + rect.height / 2.0).is_some());
         preview
+    }
+
+    #[test]
+    fn n006_manual_caption_target_reaches_a_two_level_table_in_both_formats() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut reader = jueony_editor_native::open();
+        let seed = reader.open_document(&fixture::isolated_two_level_nested_table()).unwrap();
+        let workspace = serde_json::from_str("1").unwrap();
+        let other_workspace = serde_json::from_str("2").unwrap();
+        let thread = serde_json::from_str("1").unwrap();
+        let bottom = NestedVerticalCaption::Bottom;
+        let caption = "Nested note";
+        for (format, ext) in [(DocumentFormat::Hwpx, "hwpx"), (DocumentFormat::Hwp, "hwp")] {
+            let input = folder.path().join(format!("manual-deep.{ext}"));
+            let bytes = reader.encode_document(seed, format).unwrap();
+            std::fs::write(&input, &bytes).unwrap();
+            let mut preview = open_deep_selected(input.clone());
+            // Reading and word replacement keep their depth-one handle.
+            assert!(preview.capture_nested_table_read(workspace, thread).is_err(), "{format:?}");
+            let target = preview.capture_nested_caption_target(workspace, thread).unwrap();
+            assert_eq!(target.address.path.len(), 3);
+            let address = target.address.clone();
+            let description = target.description();
+            for part in ["중첩 깊이 2", "부모 셀", "2단계 중첩 표", "선택 셀 1행 1열"] {
+                assert!(description.contains(part), "{format:?}: {part} in {description}");
+            }
+            assert_eq!(preview.read_nested_table_target(&target, workspace, thread), Ok("왼쪽"));
+            assert_eq!(preview.read_nested_table_target(&target, other_workspace, thread), Err(DocumentError::StaleVersion));
+            preview.inspect_nested_vertical_caption_creation(&target, workspace, thread, bottom).unwrap();
+            // The same word one level up is a different cell, so the handle becomes stale.
+            let shallow = preview.page().unwrap().text.iter().filter(|run| run.text == "왼쪽")
+                .min_by(|left, right| left.bounds.x.total_cmp(&right.bounds.x)).unwrap().bounds;
+            assert!(preview.begin_text_drag(shallow.x + shallow.width / 2.0, shallow.y + shallow.height / 2.0).is_some());
+            assert_eq!(preview.read_nested_table_target(&target, workspace, thread), Err(DocumentError::StaleVersion));
+            let original = preview.version;
+            assert!(preview.apply_nested_vertical_caption_creation(target, workspace, thread, bottom, caption).is_err());
+            assert_eq!(preview.version, original);
+
+            let mut preview = open_deep_selected(input.clone());
+            let target = preview.capture_nested_caption_target(workspace, thread).unwrap();
+            preview.apply_nested_vertical_caption_creation(target, workspace, thread, bottom, caption)
+                .unwrap_or_else(|error| panic!("{format:?} manual deep caption: {error:?}"));
+            let created = folder.path().join(format!("manual-deep-created.{ext}"));
+            preview.save_new_file(created.clone()).unwrap();
+            let reopened = reader.open_file(created.clone()).unwrap();
+            assert_eq!(reader.inspect_nested_vertical_caption_removal(reopened, 0, &address, bottom).as_deref(), Ok(caption));
+
+            let mut preview = open_deep_selected(created);
+            let target = preview.capture_nested_caption_target(workspace, thread).unwrap();
+            let source = preview.inspect_nested_vertical_caption_removal(&target, workspace, thread, bottom).unwrap();
+            assert_eq!(source, caption);
+            preview.apply_nested_vertical_caption_removal(target, workspace, thread, bottom, &source).unwrap();
+            let removed = folder.path().join(format!("manual-deep-removed.{ext}"));
+            preview.save_new_file(removed.clone()).unwrap();
+            let reopened = reader.open_file(removed).unwrap();
+            assert!(reader.inspect_nested_vertical_caption_removal(reopened, 0, &address, bottom).is_err());
+            assert_eq!(std::fs::read(&input).unwrap(), bytes);
+        }
     }
 
     #[test]

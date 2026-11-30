@@ -1039,8 +1039,11 @@ impl WindowState {
             if !current {
                 return Err("검토 대상 문서 또는 선택 범위가 바뀌었습니다.".into());
             }
+            use crate::review_structure::{StructureKind, StructureSource};
+            let source = review.structure_units()
+                .map_or_else(|| StructureSource::from(StructureKind::Paragraph), StructureSource::Typed);
             if !crate::model_dialog::inspect_agent_candidate(
-                hwnd, index + 1, candidates.len(), &comparison.before, &comparison.after,
+                hwnd, index + 1, candidates.len(), source, &comparison.before, &comparison.after,
             ).map_err(|error| error.to_string())? || !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
                 return Ok(None);
             }

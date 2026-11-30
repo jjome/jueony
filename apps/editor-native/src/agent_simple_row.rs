@@ -54,6 +54,8 @@ pub(crate) struct SimpleRowReview {
     insertion: RowInsertion,
     owner: SplitPrimaryTarget,
     row: u16,
+    /// The structure list rows, recorded while the selected cell and table layout are known.
+    units: Vec<crate::review_structure::StructureUnit>,
 }
 
 impl SimpleRowReview {
@@ -206,7 +208,27 @@ impl SimpleRowReview {
             review.before.push_str(&format!("\r\n왼쪽 열 1–2행 병합 · {height} HWPUNIT"));
             review.after.push_str(&format!("\r\n왼쪽 열 1–3행 병합 · {merged} HWPUNIT · 추가 행 {added} HWPUNIT"));
         }
-        Ok((Self { owner, row, insertion }, review))
+        let units = {
+            use crate::review_structure::{StructureKind, StructureUnit};
+            let location = format!("{}쪽 · {}행 {}열", u64::from(page) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1);
+            let mut units = vec![StructureUnit::insert(StructureKind::Table, &location,
+                review.after.lines().next().unwrap_or_default())];
+            if insertion.is_title() {
+                units.push(StructureUnit::replace(StructureKind::Table, &location,
+                    &format!("반복 제목 {heading_rows}행"), &format!("반복 제목 {}행", heading_rows + 1)));
+            }
+            if let (Some(height), Some((merged, _))) = (vertical, proposed_heights) {
+                units.push(StructureUnit::replace(StructureKind::Table, "왼쪽 열",
+                    &format!("1–2행 병합 · {height} HWPUNIT"), &format!("1–3행 병합 · {merged} HWPUNIT")));
+            }
+            units
+        };
+        Ok((Self { owner, row, insertion, units }, review))
+    }
+
+    /// The inserted row and the title or merge it extends, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.units.clone()
     }
 
     pub(crate) fn apply_approved(self, editor: &mut Jueony, selection: Selection) -> Result<DocumentVersion, AgentEditError> {

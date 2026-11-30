@@ -248,7 +248,9 @@ mod tests {
         png
     }
 
-    /// 본문 한 문단에 PNG를 `count`개 넣고 `floating`이면 모두 띄운다.
+    /// 본문 한 문단에 PNG를 `count`개 넣는다. `floating`이면 모두 띄워 어울림으로 두고,
+    /// 아니면 모두 글자처럼 취급한다. 엔진은 본문 그림을 떠 있는 개체로 넣으므로(한글 기본값)
+    /// 인라인 그림도 속성을 따로 정해야 한다.
     fn source(count: usize, floating: bool) -> crate::Document {
         let png = png();
         let mut source = new_document(NewDocument::default()).unwrap();
@@ -257,15 +259,17 @@ mod tests {
         for offset in (0..count).rev() {
             core.insert_picture_native(0, 0, offset, &[], &png, 3_000, 1_500, 1, 1, "png", "", None, None).unwrap();
         }
-        if floating {
-            let pictures = source.pictures_in_paragraph(ANCHOR).unwrap();
-            for (index, address) in pictures.iter().enumerate() {
-                let props = format!(
+        let pictures = source.pictures_in_paragraph(ANCHOR).unwrap();
+        for (index, address) in pictures.iter().enumerate() {
+            let props = if floating {
+                format!(
                     r#"{{"treatAsChar":false,"horzOffset":{},"vertOffset":900,"textWrap":"Square"}}"#,
                     1_500 + index * 2_000,
-                );
-                source.inner.core.set_picture_properties_native(0, 0, address.control, &props).unwrap();
-            }
+                )
+            } else {
+                r#"{"treatAsChar":true}"#.to_owned()
+            };
+            source.inner.core.set_picture_properties_native(0, 0, address.control, &props).unwrap();
         }
         source
     }
@@ -282,6 +286,7 @@ mod tests {
         for format in FORMATS {
             let mut document = open_document(&source.encode(format).unwrap()).unwrap();
             let inline = document.pictures_in_paragraph(ANCHOR).unwrap()[0];
+            assert!(document.body_png_picture(inline).unwrap().inline, "{format:?}: the fixture picture is inline");
             let before = document.encode(format).unwrap();
             assert_eq!(document.floating_png_placement(inline), Err(PictureError::UnsupportedContent), "{format:?}");
             assert_eq!(document.move_floating_png(inline, 283, 0), Err(PictureError::UnsupportedContent));

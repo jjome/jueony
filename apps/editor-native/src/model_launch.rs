@@ -156,3 +156,10 @@ pub(crate) fn agent_turn_port(model: &Arc<ApprovedModel>) -> Result<TurnPort, &'
         }
     })
 }
+
+/// One agent turn over a turn port from this boundary. `tab` lets the window drop a stale turn.
+pub(crate) fn agent_turn(
+    port: impl AgentModelPort + Send + 'static, payload: String, tab: Option<u64>,
+) -> io::Result<ModelJob> {
+    ModelJob::spawn_agent_turn(port, payload, tab)
+}

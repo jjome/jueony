@@ -42,7 +42,7 @@ use crate::agent_edit_controller::{ReviewApplication, ReviewDecision};
 use crate::agent_review::{AgentToolCall, REPLACE_BODY_TOOL, ReadRangeEditOrigin, WindowAgentReview};
 use crate::chat_record::ChatActivationScope;
 use crate::model_dialog::{ApprovedModelRequest, confirm_scoped_model_request, confirm_structured_agent_edit};
-use crate::model_job::{ModelJob, ModelOutput};
+use crate::model_job::ModelOutput;
 use crate::workspace_session::WorkspaceSession;
 
 type TurnPort = Arc<dyn AgentModelPort + Send + Sync>;
@@ -298,7 +298,7 @@ impl WindowState {
                 return Err("AI 작업 상태 확인을 시작할 수 없습니다.");
             }
             turn = Some(id);
-            ModelJob::spawn_agent_turn(port, payload, Some(tab)).map_err(|_| {
+            crate::model_launch::agent_turn(port, payload, Some(tab)).map_err(|_| {
                 let _ = unsafe { KillTimer(Some(hwnd), id) };
                 "AI 실행 요청을 시작할 수 없습니다."
             })

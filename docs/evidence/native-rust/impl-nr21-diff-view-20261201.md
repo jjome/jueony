@@ -125,3 +125,21 @@
 
 - 단위의 위치·값 문구는 승인 문자열과 따로 만든다. 생산자 문자열 형식이 바뀌면 이동 위치는 직전 단위 위치로 물러날 수 있다.
 - 스타일 이름 변경·다음 스타일 단위의 이전 값이 비어 있는 점(2차)은 그대로다.
+
+## R10 시험 대상 컴파일 수정
+
+2026-12-01 · 통합 브랜치 `f17014f43`을 합친 뒤 `7747237de`로 고쳤다. 빌드는 실행하지 않았다.
+
+`apps/editor-native/tests/native_r10_context_boundary.rs`는 `agent_review.rs`·`model_job.rs`·`model_session.rs` 등을 `#[path]`로 직접 컴파일한다. 기본 기능 빌드의 오류 123건은 이 대상에 없는 crate-root 모듈과 스텁에 없는 멤버 때문이었다.
+
+- `review_structure.rs`를 이 대상에도 `#[path]`로 넣었다. 이 파일의 단위 시험 11개는 여기서도 컴파일·실행된다.
+- `agent_repeat_titles.rs`와 `agent_table_page_break.rs`의 쪽 나눔 문구는 `crate::comparison_text` 대신 파일 안의 match로 만든다. 이 대상에 두 문서 비교 모듈과 그 엔진 시험을 끌어오지 않기 위해서다. 문구는 같다.
+- 시험 파일의 스텁을 현재 코드에 맞췄다. 창 스코프 `LocalConnectionScope`·`LocalSelectionSummaryScope`를 추가했다. 스텁 검토 형식에는 승인 목록용 `structure_units`를 추가했고, 다른 세션이 추가한 다음 메서드도 같은 시그니처로 맞췄다:
+  - `StoredSumReview`의 `saves_hwp_copy`·`edit_prompt`·`with_model_proposal`
+  - `MonthFillTarget::is_copy_fill`
+  - `PositionedNestedCaptionReview`의 `lifecycle`·`lifecycle_prompt`
+  - `LayoutAuditTarget::includes_selected_body`
+- `PreparedSimpleRow`는 실제 `SimpleRowReview`를 담는 `review` 필드를 가진 구조체 스텁으로 바꿨다.
+- 이 대상에서 만들 수 없는 형식은 계속 빈 열거형이다.
+
+확인할 표적: `cargo test --test native_r10_context_boundary`(기본 기능). 기준 커밋에서도 `crate::window::LocalConnectionScope`가 스텁에 없어 이 대상은 이미 컴파일되지 않았을 수 있다. 실제 오류 목록이 아니라 파일 간 참조를 대조해 고쳤으므로, 합본 빌드에서 남는 오류가 있으면 그 목록으로 다시 맞춘다.

@@ -14,6 +14,8 @@ mod rectangle_set_view;
 mod rectangle_object_mix;
 #[path = "preview/group_child_order.rs"]
 mod group_child_order;
+#[path = "preview/cell_text_box.rs"]
+mod cell_text_box;
 #[path = "preview/rotated_text_box.rs"]
 mod rotated_text_box;
 #[path = "preview/text_box_story_draft.rs"]
@@ -205,6 +207,8 @@ pub struct Preview {
     rectangle_triple_focus: Option<(DocumentVersion, u32, Vec<usize>)>,
     /// N015 click order over the page's mixed rectangle, picture and equation set.
     rectangle_object_mix: Option<(DocumentVersion, u32, Vec<usize>)>,
+    /// N014 text box in a direct table cell, read and viewed through its cell path.
+    cell_text_box_focus: Option<(DocumentVersion, u32, jueony_editor_native::CellTextBoxAddress)>,
     /// N015 click points and hits of text-bearing children in one direct group.
     group_child_order: Option<(DocumentVersion, u32, Vec<((f64, f64), jueony_editor_native::DirectGroupTextHit)>)>,
     rectangle_focus: Option<(DocumentVersion, u32, jueony_editor_native::PageBasicRectangle, (f64, f64))>,
@@ -450,6 +454,7 @@ impl Preview {
             rectangle_pair_focus: None,
             rectangle_triple_focus: None,
             rectangle_object_mix: None,
+            cell_text_box_focus: None,
             group_child_order: None,
             rectangle_focus: None,
             text_box_focus: None,
@@ -3594,6 +3599,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         self.rectangle_pair_focus = None;
         self.clear_rectangle_triple_focus();
         self.rectangle_object_mix = None;
+        self.cell_text_box_focus = None;
         self.group_child_order = None;
     }
 
@@ -3658,6 +3664,18 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             self.set_pointer_selection(caret, caret)?;
             self.text_box_focus = Some((version, page, owner));
             self.show_notice("회전한 글상자를 선택했습니다.");
+            PointerPosition::Picture
+        } else if let Some((page, owner)) = self.page().and_then(|page| {
+            // A text box in a table cell is chosen before the cell itself takes the click.
+            page.cell_text_boxes.iter().rev().find(|item| {
+                let bounds = item.bounds;
+                x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height
+            }).map(|item| (page.index, item.owner))
+        }) {
+            let caret = TextPosition { paragraph: owner.table.anchor, byte: 0 };
+            self.set_pointer_selection(caret, caret)?;
+            self.cell_text_box_focus = Some((version, page, owner));
+            self.show_notice("표 셀 글상자를 선택했습니다.");
             PointerPosition::Picture
         } else if let Some((page, rectangle)) = self.page().and_then(|page| {
             page.basic_rectangle.filter(|rectangle| rectangle.hits(x, y)).map(|rectangle| (page.index, rectangle))

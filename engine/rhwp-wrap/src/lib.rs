@@ -951,6 +951,29 @@ pub struct Page {
     /// Direct text boxes drawn with a rotation. They are kept apart from `text_boxes`, whose
     /// single-box rules, caret geometry and F2 input assume an unrotated frame.
     pub rotated_text_boxes: Vec<PageRotatedTextBox>,
+    /// Direct text boxes in a cell paragraph of a direct body table.
+    pub cell_text_boxes: Vec<PageCellTextBox>,
+}
+
+/// A direct text box anchored in a paragraph of one cell of a direct body table.
+/// `table` names the table control in its body paragraph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CellTextBoxAddress {
+    pub table: BodyObjectAddress,
+    /// Index in the table's cell list.
+    pub cell: usize,
+    /// Paragraph inside that cell.
+    pub paragraph: usize,
+    /// Shape control inside that cell paragraph.
+    pub control: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PageCellTextBox {
+    pub owner: CellTextBoxAddress,
+    pub bounds: Rect,
+    /// One to sixteen paragraphs whose last paragraph is a supported edit target.
+    pub story_paragraphs: Option<usize>,
 }
 
 /// A direct body text box painted as `frame` rotated clockwise by `rotation` degrees about its center.
@@ -3058,6 +3081,19 @@ impl Document {
         self.inner.replace_body_text_box_text(owner, paragraph, bytes, replacement)
     }
 
+    /// Read one paragraph of a text box in a cell paragraph of a direct body table.
+    pub fn cell_text_box_text(&self, owner: CellTextBoxAddress, paragraph: usize) -> Result<&str, EditDocumentError> {
+        self.inner.cell_text_box_text(owner, paragraph)
+    }
+
+    /// Replace a UTF-8 byte range inside one plain paragraph of a cell text box atomically.
+    pub fn replace_cell_text_box_text(
+        &mut self, owner: CellTextBoxAddress, paragraph: usize,
+        bytes: std::ops::Range<usize>, replacement: &str,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.replace_cell_text_box_text(owner, paragraph, bytes, replacement)
+    }
+
     /// Read one paragraph of an existing caption on a direct body table or picture.
     pub fn body_caption_text(
         &self, owner: BodyObjectAddress, paragraph: usize,
@@ -3363,6 +3399,22 @@ impl Document {
 
     pub fn can_insert_column_break(&self, at: TextPosition) -> bool {
         self.inner.can_insert_column_break(at)
+    }
+
+    /// Equal-width column count and gap (HWPUNIT) of the column region holding a body paragraph.
+    pub fn region_columns_at(&self, at: BodyParagraph) -> Result<(u8, PageLength), EditDocumentError> {
+        self.inner.region_columns_at(at)
+    }
+
+    /// Splits a body paragraph and starts a new equal-width column region with the rest.
+    pub fn insert_multi_column_break(
+        &mut self, at: TextPosition, count: u8, gap: PageLength,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.insert_multi_column_break(at, count, gap)
+    }
+
+    pub fn can_insert_multi_column_break(&self, at: TextPosition) -> bool {
+        self.inner.can_insert_multi_column_break(at)
     }
 
     /// Splits inside a plain body paragraph and starts a new section with the

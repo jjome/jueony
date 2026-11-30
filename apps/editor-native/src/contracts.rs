@@ -665,6 +665,21 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// Equal-width column count and gap (HWPUNIT) of the column region holding a body paragraph.
+    fn region_columns_at(&self, _document: &Self::Document, _at: Paragraph) -> Result<(u8, PageLength), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn can_insert_multi_column_break(&self, _document: &Self::Document, _at: TextPosition) -> bool {
+        false
+    }
+
+    fn insert_multi_column_break(
+        &self, _document: &mut Self::Document, _at: TextPosition, _count: u8, _gap: PageLength,
+    ) -> Result<TextPosition, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn split_paragraph(
         &self,
         document: &mut Self::Document,
@@ -902,6 +917,20 @@ pub(crate) trait DocumentEngine {
 
     fn replace_body_object_text(
         &self, _document: &mut Self::Document, _request: ReplaceBodyObjectText<'_>,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// One paragraph of a text box in a cell paragraph of a direct body table.
+    fn cell_text_box_text<'a>(
+        &self, _document: &'a Self::Document, _owner: crate::CellTextBoxAddress, _paragraph: usize,
+    ) -> Result<&'a str, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn replace_cell_text_box_text(
+        &self, _document: &mut Self::Document, _owner: crate::CellTextBoxAddress, _paragraph: usize,
+        _bytes: Range<usize>, _replacement: &str,
     ) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }

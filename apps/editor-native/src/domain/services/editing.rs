@@ -798,6 +798,28 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(EditReceipt { version, caret })
     }
 
+    pub(crate) fn region_columns_at(
+        &self, document: &EngineDocument<E>, at: Paragraph,
+    ) -> Result<(u8, PageLength), DocumentError> {
+        self.engine.region_columns_at(&document.document, at)
+    }
+
+    pub(crate) fn can_insert_multi_column_break(&self, document: &EngineDocument<E>, at: TextPosition) -> bool {
+        self.engine.can_insert_multi_column_break(&document.document, at)
+    }
+
+    pub(crate) fn insert_multi_column_break(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, count: u8, gap: PageLength,
+    ) -> Result<EditReceipt, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, caret) = self.record_change(document, |engine, document| {
+            engine.insert_multi_column_break(document, at, count, gap)
+        })?;
+        Ok(EditReceipt { version, caret })
+    }
+
     pub(crate) fn split_paragraph(
         &self,
         document: &mut EngineDocument<E>,
@@ -1534,6 +1556,25 @@ impl<E: DocumentEngine> Editing<E> {
         }
         self.record_optional_change(document, |engine, document| {
             engine.replace_body_object_text(document, request).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn cell_text_box_text<'a>(
+        &self, document: &'a EngineDocument<E>, owner: crate::CellTextBoxAddress, paragraph: usize,
+    ) -> Result<&'a str, DocumentError> {
+        self.engine.cell_text_box_text(&document.document, owner, paragraph)
+    }
+
+    /// Replaces text in one cell text box paragraph and records one history entry when it changes.
+    pub(crate) fn replace_cell_text_box_text(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, owner: crate::CellTextBoxAddress,
+        paragraph: usize, bytes: std::ops::Range<usize>, replacement: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.replace_cell_text_box_text(document, owner, paragraph, bytes, replacement).map(|changed| ((), changed))
         }).map(|(version, ())| version)
     }
 

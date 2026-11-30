@@ -17,6 +17,9 @@ mod profile_directory;
 mod reference_approval;
 #[path = "../src/reference_citation_edit.rs"]
 mod reference_citation_edit;
+// The staged edits name the document structures they change for the approval window.
+#[path = "../src/review_structure.rs"]
+mod review_structure;
 #[path = "support/excel_fixture.rs"]
 mod workbook_fixture;
 
@@ -26,7 +29,14 @@ mod window {
         #[derive(Clone)]
         pub(crate) enum RepeatedRowWorkspace {}
     }
+
+    // Local model outputs carry these window scopes. R10 never starts those jobs.
+    pub(crate) enum LocalConnectionScope {}
+    pub(crate) enum LocalSelectionSummaryScope {}
 }
+
+/// The approval list rows of a stubbed review. R10 never constructs one.
+pub(crate) type StructureUnits = Vec<crate::review_structure::StructureUnit>;
 
 // Unrelated imported app modules refer to the UI page validator. The tested
 // WindowAgentReview::apply receives an explicit failure injector instead.
@@ -35,13 +45,24 @@ mod preview {
 
     // Imported model variants carry this type, but R10 never constructs an A044 review.
     pub(crate) enum SolidBackgroundAgentReview {}
+    impl SolidBackgroundAgentReview {
+        pub(crate) fn structure_units(&self) -> crate::StructureUnits { match *self {} }
+    }
     pub(crate) enum HeaderFooterAlignmentReview {}
+    impl HeaderFooterAlignmentReview {
+        pub(crate) fn structure_units(&self) -> crate::StructureUnits { match *self {} }
+    }
     pub(crate) enum HeaderFooterBoldReview {}
+    impl HeaderFooterBoldReview {
+        pub(crate) fn structure_units(&self) -> crate::StructureUnits { match *self {} }
+    }
     pub(crate) enum HeaderFooterCreationReview {}
     impl HeaderFooterCreationReview {
         pub(crate) fn workspace(&self) -> Option<&crate::window::window_agent_review::RepeatedRowWorkspace> {
             match *self {}
         }
+
+        pub(crate) fn structure_units(&self) -> crate::StructureUnits { match *self {} }
     }
 
     pub(crate) enum HeaderFooterDeletionReview {}
@@ -49,18 +70,35 @@ mod preview {
         pub(crate) fn workspace(&self) -> Option<&crate::window::window_agent_review::RepeatedRowWorkspace> {
             match *self {}
         }
+
+        pub(crate) fn structure_units(&self) -> crate::StructureUnits { match *self {} }
     }
 
     pub(crate) enum HeaderFooterTextReview {}
+    impl HeaderFooterTextReview {
+        pub(crate) fn structure_units(&self) -> crate::StructureUnits { match *self {} }
+    }
     pub(crate) enum SectionColumnsReview {}
+    impl SectionColumnsReview {
+        pub(crate) fn structure_units(&self) -> crate::StructureUnits { match *self {} }
+    }
     pub(crate) mod table_calculation {
         pub(crate) struct StoredSumReview {
             pub(crate) workspace: crate::window::window_agent_review::RepeatedRowWorkspace,
+        }
+        impl StoredSumReview {
+            pub(crate) fn saves_hwp_copy(&self) -> bool { match self.workspace {} }
+            pub(crate) fn edit_prompt(&self) -> Option<&str> { match self.workspace {} }
+            pub(crate) fn with_model_proposal(self, _expression: String, _format: String) -> Self { match self.workspace {} }
+            pub(crate) fn structure_units(&self) -> crate::StructureUnits { match self.workspace {} }
         }
     }
     pub(crate) mod formula_fill_agent {
         pub(crate) struct FormulaFillReview {
             pub(crate) workspace: crate::window::window_agent_review::RepeatedRowWorkspace,
+        }
+        impl FormulaFillReview {
+            pub(crate) fn structure_units(&self) -> crate::StructureUnits { match self.workspace {} }
         }
     }
     pub(crate) mod month_fill_agent {
@@ -71,31 +109,48 @@ mod preview {
             pub(crate) fn is_month_shortcut(&self) -> bool {
                 match self.workspace {}
             }
+
+            pub(crate) fn is_copy_fill(&self) -> bool { match self.workspace {} }
+            pub(crate) fn structure_units(&self) -> crate::StructureUnits { match self.workspace {} }
         }
     }
     pub(crate) mod nested_table_read {
         pub(crate) enum PositionedNestedCaptionReview {}
         impl PositionedNestedCaptionReview {
             pub(crate) fn direction(&self) -> jueony_editor_native::NestedCaptionDirection { match *self {} }
+            pub(crate) fn lifecycle(&self) -> Option<(jueony_editor_native::NestedVerticalCaption, bool)> { match *self {} }
+            pub(crate) fn lifecycle_prompt(&self) -> Option<&'static str> { match *self {} }
+            pub(crate) fn structure_units(&self) -> crate::StructureUnits { match *self {} }
         }
     }
     pub(crate) mod agent_layout_audit {
         pub(crate) enum LayoutAuditTarget {}
+        impl LayoutAuditTarget {
+            pub(crate) fn includes_selected_body(&self) -> bool { match *self {} }
+        }
     }
     pub(crate) enum MasterLineAgentReview {}
     impl MasterLineAgentReview {
         pub(crate) fn is_deletion(&self) -> bool {
             match *self {}
         }
+
+        pub(crate) fn structure_units(&self) -> crate::StructureUnits { match *self {} }
     }
     pub(crate) mod table_cell_size {
         pub(crate) enum PreparedCellAlignment {}
         pub(crate) enum PreparedCellBold {}
         pub(crate) enum PreparedCellPadding {}
         pub(crate) enum TableRowSplitReview {}
+        impl TableRowSplitReview {
+            pub(crate) fn structure_units(&self) -> crate::StructureUnits { match *self {} }
+        }
         pub(crate) enum PreparedRowHeight {}
         pub(crate) enum PreparedCellWidth {}
-        pub(crate) enum PreparedSimpleRow {}
+        /// The OpenAI title-row prompt reads the real row review. R10 never constructs one.
+        pub(crate) struct PreparedSimpleRow {
+            pub(crate) review: crate::agent_review::agent_simple_row::SimpleRowReview,
+        }
         pub(crate) enum PreparedEmptyRowDelete {}
         pub(crate) enum PreparedEmptyColumnDelete {}
         pub(crate) enum PreparedSimpleColumn {}

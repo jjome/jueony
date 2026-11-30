@@ -947,6 +947,23 @@ impl Host {
         self.editing.insert_column_break(document, version, at)
     }
 
+    pub(crate) fn region_columns_at(
+        &self, version: DocumentVersion, at: Paragraph,
+    ) -> Result<(u8, crate::PageLength), DocumentError> {
+        self.editing.region_columns_at(self.current_document(version)?, at)
+    }
+
+    pub(crate) fn can_insert_multi_column_break(&self, version: DocumentVersion, at: TextPosition) -> bool {
+        self.current_document(version).is_ok_and(|document| self.editing.can_insert_multi_column_break(document, at))
+    }
+
+    pub(crate) fn insert_multi_column_break(
+        &mut self, version: DocumentVersion, at: TextPosition, count: u8, gap: crate::PageLength,
+    ) -> Result<EditReceipt, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_multi_column_break(document, version, at, count, gap)
+    }
+
     pub(crate) fn split_paragraph(
         &mut self,
         version: DocumentVersion,
@@ -1595,6 +1612,20 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     ) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&request.version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.replace_body_object_text(doc, request)
+    }
+
+    pub(crate) fn cell_text_box_text(
+        &self, version: DocumentVersion, owner: crate::CellTextBoxAddress, paragraph: usize,
+    ) -> Result<&str, DocumentError> {
+        self.editing.cell_text_box_text(self.current_document(version)?, owner, paragraph)
+    }
+
+    pub(crate) fn replace_cell_text_box_text(
+        &mut self, version: DocumentVersion, owner: crate::CellTextBoxAddress, paragraph: usize,
+        bytes: std::ops::Range<usize>, replacement: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_cell_text_box_text(doc, version, owner, paragraph, bytes, replacement)
     }
 
     pub(crate) fn header_footer_text(&self, version: DocumentVersion, address: HeaderFooterAddress) -> Result<&str, DocumentError> {

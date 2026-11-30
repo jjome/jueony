@@ -406,6 +406,7 @@ pub(crate) enum MenuCommand {
     ToggleBasicToolbar = 2182,
     ToggleFormatToolbar = 2183,
     CustomizeToolbars = 2184,
+    InsertMultiColumnBreak = 2185,
     RegisterCommonSnippet = 1883,
     InsertCommonSnippet = 1884,
     ManageCommonSnippets = 1885,
@@ -589,6 +590,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::InsertCalendarStamp, w!("날짜·시간 문자열…\tCtrl+K,D")),
         (MenuCommand::InsertPageBreak, w!("쪽 나누기")),
         (MenuCommand::InsertColumnBreak, w!("단 나누기\tCtrl+Shift+Enter")),
+        (MenuCommand::InsertMultiColumnBreak, w!("다단 설정 나누기…\tCtrl+Alt+Enter")),
         (MenuCommand::InsertSectionBreak, w!("구역 나누기")),
         (MenuCommand::MergeBodySection, w!("이전 구역과 합치기")),
         (MenuCommand::RemoveEmptySection, w!("현재 빈 구역 삭제...")),
@@ -923,7 +925,7 @@ pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_
         preview.capture_character_style_selection().is_ok()
     }));
     MenuCommand::ViewTextBoxParagraphs.set_available(menu, preview.is_some_and(|preview| {
-        preview.selected_text_box_paragraphs().is_some()
+        preview.selected_text_box_paragraphs().is_some() || preview.selected_cell_text_box_view().is_some()
     }));
     MenuCommand::EditCellBlockFocus.set_available(menu,
         allows_edit && preview.is_some_and(Preview::can_edit_direct_cell_block_focus));

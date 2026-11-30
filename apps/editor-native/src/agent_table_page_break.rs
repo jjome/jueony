@@ -95,7 +95,11 @@ impl PageBreakReview {
         let RepeatTitlesContext { page, cell, .. } = self.context.table;
         let location = format!("{}쪽 · {}행 {}열 · 제목 {}행", u64::from(page) + 1,
             u32::from(cell.row) + 1, u32::from(cell.column) + 1, self.before.header_rows);
-        let label = |mode| format!("쪽 나눔 {}", crate::comparison_text::table_page_break_label(mode));
+        let label = |mode: TablePageBreak| format!("쪽 나눔 {}", match mode {
+            TablePageBreak::None => "나누지 않음",
+            TablePageBreak::Cell => "셀 단위",
+            TablePageBreak::Row => "행 단위",
+        });
         vec![StructureUnit::replace(StructureKind::Table, &location, &label(self.before.page_break), &label(self.mode))]
     }
 

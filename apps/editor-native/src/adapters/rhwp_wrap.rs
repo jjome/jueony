@@ -816,6 +816,12 @@ fn engine_body_object(owner: BodyObjectAddress) -> rhwp_wrap::BodyObjectAddress 
     }
 }
 
+fn engine_cell_text_box(owner: crate::CellTextBoxAddress) -> rhwp_wrap::CellTextBoxAddress {
+    rhwp_wrap::CellTextBoxAddress {
+        table: engine_body_object(owner.table), cell: owner.cell, paragraph: owner.paragraph, control: owner.control,
+    }
+}
+
 fn picture_address(owner: BodyObjectAddress) -> rhwp_wrap::PictureAddress {
     rhwp_wrap::PictureAddress { anchor: body_paragraph(owner.anchor), control: owner.control }
 }
@@ -2405,6 +2411,21 @@ impl DocumentEngine for RhwpWrap {
         returned_caret(document.insert_column_break(at).map_err(edit_error)?)
     }
 
+    fn region_columns_at(&self, document: &Document, at: Paragraph) -> Result<(u8, crate::PageLength), DocumentError> {
+        document.region_columns_at(body_paragraph(at)).map(|(count, gap)| (count, crate::PageLength(gap.0))).map_err(edit_error)
+    }
+
+    fn can_insert_multi_column_break(&self, document: &Document, at: TextPosition) -> bool {
+        document.can_insert_multi_column_break(rhwp_wrap::TextPosition { paragraph: body_paragraph(at.paragraph), byte: at.byte })
+    }
+
+    fn insert_multi_column_break(
+        &self, document: &mut Document, at: TextPosition, count: u8, gap: crate::PageLength,
+    ) -> Result<TextPosition, DocumentError> {
+        let at = rhwp_wrap::TextPosition { paragraph: body_paragraph(at.paragraph), byte: at.byte };
+        returned_caret(document.insert_multi_column_break(at, count, rhwp_wrap::PageLength(gap.0)).map_err(edit_error)?)
+    }
+
     fn split_paragraph(
         &self,
         document: &mut Document,
@@ -2903,6 +2924,20 @@ impl DocumentEngine for RhwpWrap {
         }.map_err(edit_error)
     }
 
+    fn cell_text_box_text<'a>(
+        &self, document: &'a Self::Document, owner: crate::CellTextBoxAddress, paragraph: usize,
+    ) -> Result<&'a str, DocumentError> {
+        document.cell_text_box_text(engine_cell_text_box(owner), paragraph).map_err(edit_error)
+    }
+
+    fn replace_cell_text_box_text(
+        &self, document: &mut Self::Document, owner: crate::CellTextBoxAddress, paragraph: usize,
+        bytes: Range<usize>, replacement: &str,
+    ) -> Result<bool, DocumentError> {
+        document.replace_cell_text_box_text(engine_cell_text_box(owner), paragraph, bytes, replacement)
+            .map_err(edit_error)
+    }
+
     fn header_footer_text<'a>(&self, document: &'a Document, address: HeaderFooterAddress) -> Result<&'a str, DocumentError> {
         document.header_footer_text(engine_footer(address)).map_err(footer_error)
     }
@@ -3284,6 +3319,17 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
                 },
                 frame: page_rect(item.frame),
                 rotation: item.rotation,
+                bounds: page_rect(item.bounds),
+                story_paragraphs: item.story_paragraphs,
+            }).collect(),
+            cell_text_boxes: page.cell_text_boxes.into_iter().map(|item| crate::model::PageCellTextBox {
+                owner: crate::CellTextBoxAddress {
+                    table: BodyObjectAddress {
+                        anchor: Paragraph { section: item.owner.table.anchor.section, index: item.owner.table.anchor.paragraph },
+                        control: item.owner.table.control,
+                    },
+                    cell: item.owner.cell, paragraph: item.owner.paragraph, control: item.owner.control,
+                },
                 bounds: page_rect(item.bounds),
                 story_paragraphs: item.story_paragraphs,
             }).collect(),

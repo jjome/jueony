@@ -51,6 +51,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 #[path = "window_manual_macro_model.rs"]
 mod window_manual_macro_model;
+#[path = "window_recipe_extension.rs"]
+mod window_recipe_extension;
 #[path = "window_tabs.rs"]
 mod window_tabs;
 #[path = "window_selection_read.rs"]
@@ -9300,6 +9302,11 @@ impl WindowState {
                     self.sync_active_tsf(&mut self.preview.borrow_mut());
                     self.refresh_file_view(hwnd);
                     Ok(Some(if saved.is_none() { "셀 세로 정렬을 바꾸고 업무에 기록했습니다." } else { "셀 세로 정렬 기록을 실행했습니다." }))
+                }
+                MacroLibraryAction::RecipeExtension(index) => {
+                    let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
+                    let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
+                    self.run_recipe_extension(hwnd, &mut workspaces, workspace, revision, &store, definition)
                 }
                 MacroLibraryAction::CellBoldRecording(index) => {
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;

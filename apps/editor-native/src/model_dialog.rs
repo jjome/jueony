@@ -675,6 +675,10 @@ pub(crate) fn confirm_manual_macro_model(owner: HWND, before: &str, after: &str)
     confirm_text_change(owner, "AI 응답 기록 재생 승인", before, after, &MACRO_EDIT_CONTROLS)
 }
 
+pub(crate) fn confirm_recipe_extension_macro(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
+    confirm_text_change(owner, "구역·쪽·표·개체 반복 작업 확인", before, after, &MACRO_EDIT_CONTROLS)
+}
+
 pub(crate) fn confirm_center_paragraph(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
     confirm_text_change(owner, "문단 정렬 확인", before, after, &MACRO_EDIT_CONTROLS)
 }

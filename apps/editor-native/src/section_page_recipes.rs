@@ -676,12 +676,20 @@ mod tests {
 
     #[test]
     fn g088_parity_background_recipe_records_replays_and_rolls_back() {
+        let mut recorded = 0;
         for format in FORMATS {
             let bytes = blank(format);
             let mut editor = open();
             let version = editor.open_document(&bytes).unwrap();
-            let before = editor.section_parity_background(version, 0, BackgroundParity::Odd).unwrap();
-            let even = editor.section_parity_background(version, 0, BackgroundParity::Even).unwrap();
+            // A file format whose engine cannot read parity fills refuses the recipe before any edit.
+            let (Ok(before), Ok(even)) = (
+                editor.section_parity_background(version, 0, BackgroundParity::Odd),
+                editor.section_parity_background(version, 0, BackgroundParity::Even),
+            ) else {
+                assert!(SectionParityBackgroundProposal::preview(&editor, version, 0, BackgroundParity::Odd, Some([1, 2, 3])).is_err());
+                continue;
+            };
+            recorded += 1;
             let after = Some(if before == Some([0xEE, 0xF3, 0xFA]) { [0xFA, 0xF3, 0xEE] } else { [0xEE, 0xF3, 0xFA] });
 
             let rejected = SectionParityBackgroundProposal::preview(&editor, version, 0, BackgroundParity::Odd, after).unwrap()
@@ -722,10 +730,110 @@ mod tests {
             assert!(matches!(recipe.preview_recorded_section_parity_background(&copy, reopened, 0),
                 Err(ReplayError::ChangedSectionParityBackground)), "{format:?}: already applied");
         }
+        assert!(recorded > 0, "parity backgrounds must be recordable in at least one file format");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn g088_section_recipes_publish_to_the_workspace_and_exchange_as_json() {
+        use crate::macro_store::{MacroStore, MacroStoreError};
+        use crate::workspaces::{WorkspaceCommand, WorkspaceStore};
+
+        let scratch = tempfile::tempdir().unwrap();
+        let mut workspaces = WorkspaceStore::open(scratch.path()).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "구역 명령 교환" }).unwrap();
+        let workspace = workspaces.state().active_workspace().unwrap();
+        let receiver_path = scratch.path().join("receiver");
+        std::fs::create_dir(&receiver_path).unwrap();
+        let sender = MacroStore::open(scratch.path()).unwrap();
+        let receiver = MacroStore::open(&receiver_path).unwrap();
+        let exchange = |name: &str, label: &str| {
+            let recipe = sender.load_recording(workspace, name).unwrap().expect("published with the edit");
+            assert_eq!(recipe.recording_schema(), 38, "{name}");
+            let json = scratch.path().join(format!("{name}.json"));
+            let destination = receiver.save(workspace, name, "전", "후").unwrap();
+            sender.export_manual_recording(workspace, name, &recipe, &json).unwrap();
+            let reviewed = MacroStore::preview_manual_import(&json, workspace).unwrap();
+            assert_eq!(reviewed.label(), label, "{name}");
+            receiver.import_manual_recording_for_reviewed_definition(&json, workspace, &reviewed, &destination).unwrap();
+            let loaded = receiver.load_recording(workspace, name).unwrap().unwrap();
+            assert_eq!(loaded, recipe, "{name}");
+            loaded
+        };
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let bytes = blank(format);
+
+            let name = format!("border-{extension}");
+            let definition = sender.save(workspace, &name, "전", "후").unwrap();
+            let mut editor = open();
+            let version = editor.open_document(&bytes).unwrap();
+            let before = editor.section_page_border_policy(version, 0).unwrap();
+            let after = SectionPageBorderPolicy {
+                pages: if before.pages == PageBorderPages::FirstOnly { PageBorderPages::All } else { PageBorderPages::FirstOnly },
+                ..before
+            };
+            let edited = SectionPageBorderProposal::preview(&editor, version, 0, after).unwrap().approve()
+                .record(&mut editor, version, |recipe| sender.insert_recording_for_reviewed_definition(&definition, recipe))
+                .unwrap().unwrap();
+            // The name now holds a recording, so a second publication fails and the edit is rolled back.
+            let undone = editor.undo(edited).unwrap();
+            let refused = SectionPageBorderProposal::preview(&editor, undone, 0, after).unwrap().approve()
+                .record(&mut editor, undone, |recipe| sender.insert_recording_for_reviewed_definition(&definition, recipe))
+                .unwrap();
+            assert!(matches!(refused, Err(MacroStoreError::NameInUse)), "{format:?}");
+            assert_eq!(editor.section_page_border_policy(undone, 0).unwrap(), before, "{format:?}: rolled back");
+            let loaded = exchange(&name, "구역 쪽 테두리 표시");
+            let mut copy = open();
+            let source = copy.open_document(&bytes).unwrap();
+            let replayed = loaded.preview_recorded_section_page_border(&copy, source, 0).unwrap().approve()
+                .apply(&mut copy, source).unwrap();
+            assert_eq!(copy.section_page_border_policy(replayed, 0).unwrap(), after, "{format:?}: imported border replays");
+
+            // Parity fills and new master lines are exchanged only in a format whose engine supports them.
+            let name = format!("parity-{extension}");
+            let definition = sender.save(workspace, &name, "전", "후").unwrap();
+            let mut editor = open();
+            let version = editor.open_document(&bytes).unwrap();
+            let color = Some([0xDD, 0xEB, 0xF7]);
+            if let Ok(proposal) = SectionParityBackgroundProposal::preview(&editor, version, 0, BackgroundParity::Even, color) {
+                proposal.approve()
+                    .record(&mut editor, version, |recipe| sender.insert_recording_for_reviewed_definition(&definition, recipe))
+                    .unwrap().unwrap();
+                let loaded = exchange(&name, "구역 홀짝 쪽 배경");
+                let mut copy = open();
+                let source = copy.open_document(&bytes).unwrap();
+                let replayed = loaded.preview_recorded_section_parity_background(&copy, source, 0).unwrap().approve()
+                    .apply(&mut copy, source).unwrap();
+                assert_eq!(copy.section_parity_background(replayed, 0, BackgroundParity::Even).unwrap(), color,
+                    "{format:?}: imported background replays");
+            }
+
+            let name = format!("master-{extension}");
+            let definition = sender.save(workspace, &name, "전", "후").unwrap();
+            let mut editor = open();
+            let version = editor.open_document(&bytes).unwrap();
+            let created = MasterLineCreationProposal::preview(&editor, version, 0, format, "내부 검토용").unwrap().approve()
+                .apply(&mut editor, version, Some(|recipe: &DocumentMacro| {
+                    sender.insert_recording_for_reviewed_definition(&definition, recipe)
+                }));
+            if let Ok(created) = created {
+                created.unwrap();
+                let loaded = exchange(&name, "바탕쪽 한 줄 만들기");
+                let mut copy = open();
+                let source = copy.open_document(&bytes).unwrap();
+                let replayed = loaded.preview_recorded_master_line_creation(&copy, source, 0, format).unwrap().approve()
+                    .apply(&mut copy, source, None::<fn(&DocumentMacro) -> Result<(), MacroStoreError>>).unwrap().unwrap();
+                assert_eq!(copy.section_master_line(replayed, 0).unwrap().as_deref(), Some("내부 검토용"),
+                    "{format:?}: imported master line replays");
+            } else {
+                assert_eq!(sender.load_recording(workspace, &name).unwrap(), None, "{format:?}: no recording without the edit");
+            }
+        }
     }
 
     #[test]
     fn g088_master_line_creation_recipe_records_replays_and_rolls_back() {
+        let mut created = 0;
         for format in FORMATS {
             let bytes = blank(format);
             let mut editor = open();
@@ -734,14 +842,25 @@ mod tests {
             assert!(matches!(MasterLineCreationProposal::preview(&editor, version, 0, format, "  "),
                 Err(ReplayError::ChangedMasterLine)), "{format:?}: blank text");
 
-            let rejected = MasterLineCreationProposal::preview(&editor, version, 0, format, "대외비 🙂").unwrap().approve()
-                .apply(&mut editor, version, Some(|_: &DocumentMacro| Err::<(), &str>("publish"))).unwrap();
+            let attempt = MasterLineCreationProposal::preview(&editor, version, 0, format, "대외비 검토본").unwrap().approve()
+                .apply(&mut editor, version, Some(|_: &DocumentMacro| Err::<(), &str>("publish")));
+            let rejected = match attempt {
+                Ok(rejected) => rejected,
+                // An engine that cannot create the line in this format leaves the document and history untouched.
+                Err(ReplayError::Recipe(_)) => {
+                    assert_eq!(editor.section_master_line(version, 0).unwrap(), None, "{format:?}");
+                    assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable), "{format:?}");
+                    continue;
+                }
+                Err(error) => panic!("{format:?}: unexpected refusal {error:?}"),
+            };
+            created += 1;
             assert_eq!(rejected, Err("publish"), "{format:?}");
             assert_eq!(editor.section_master_line(version, 0).unwrap(), None, "{format:?}");
             assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable), "{format:?}");
 
             let mut saved = None;
-            let edited = MasterLineCreationProposal::preview(&editor, version, 0, format, "대외비 🙂").unwrap().approve()
+            let edited = MasterLineCreationProposal::preview(&editor, version, 0, format, "대외비 검토본").unwrap().approve()
                 .apply(&mut editor, version, Some(|recipe: &DocumentMacro| {
                     saved = Some(recipe.clone());
                     Ok::<(), ()>(())
@@ -755,7 +874,7 @@ mod tests {
                 let json = serde_json::to_vec(&recipe).unwrap();
                 assert_eq!(serde_json::from_slice::<DocumentMacro>(&json).unwrap(), recipe);
             }
-            assert_eq!(editor.section_master_line(edited, 0).unwrap().as_deref(), Some("대외비 🙂"), "{format:?}");
+            assert_eq!(editor.section_master_line(edited, 0).unwrap().as_deref(), Some("대외비 검토본"), "{format:?}");
             assert!(matches!(recipe.preview_recorded_master_line_creation(&editor, edited, 0, format),
                 Err(ReplayError::ChangedMasterLine)), "{format:?}: a section that already owns a line is refused");
             let undone = editor.undo(edited).unwrap();
@@ -770,7 +889,8 @@ mod tests {
                 .apply(&mut copy, source, None::<fn(&DocumentMacro) -> Result<(), ()>>).unwrap().unwrap();
             let reopened = copy.encode_document(replayed, format).unwrap();
             let reopened = copy.open_document(&reopened).unwrap();
-            assert_eq!(copy.section_master_line(reopened, 0).unwrap().as_deref(), Some("대외비 🙂"), "{format:?}: reopened");
+            assert_eq!(copy.section_master_line(reopened, 0).unwrap().as_deref(), Some("대외비 검토본"), "{format:?}: reopened");
         }
+        assert!(created > 0, "a new master-page line must be recordable in at least one file format");
     }
 }

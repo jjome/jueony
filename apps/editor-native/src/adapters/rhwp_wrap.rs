@@ -3312,7 +3312,7 @@ impl RhwpWrap {
         Some((form.text, form.style_fingerprints))
     }
 
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg(windows)]
     pub(crate) fn root_footnote_story_evidence(
         document: &Document, address: BodyNoteAddress,
     ) -> Option<crate::story_evidence::StoryEvidence> {
@@ -3320,7 +3320,7 @@ impl RhwpWrap {
         engine_calls::story_evidence(crate::story_evidence::StoryOwner::RootFootnote(address), formats)
     }
 
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg(windows)]
     pub(crate) fn header_footer_story_evidence(
         document: &Document, address: HeaderFooterAddress,
     ) -> Option<crate::story_evidence::StoryEvidence> {

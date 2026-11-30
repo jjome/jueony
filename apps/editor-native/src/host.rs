@@ -33,6 +33,9 @@ mod recipe_extension;
 // N012: stored character style link and definition edits.
 #[path = "host_character_style_definition.rs"]
 mod character_style_definition;
+// R05: encode, verified publication and follow-up in one save order.
+#[path = "host_save.rs"]
+pub(crate) mod save;
 
 #[cfg(windows)]
 pub enum PreparedFileOpen {
@@ -206,9 +209,9 @@ impl Host {
     pub(crate) fn stored_portable_paragraph_shapes(
         &self, version: DocumentVersion, style: u8,
     ) -> Result<crate::workspaces::PortableShapes, DocumentError> {
-        let exported = self.current_document(version)?.engine_document()
-            .export_portable_paragraph_styles_from_saved_format(&[style], false, self.portable_style_source_format(version))
-            .map_err(crate::adapters::edit_error)?;
+        let exported = RhwpWrap::export_portable_paragraph_styles(
+            self.current_document(version)?.engine_document(), &[style], false, self.portable_style_source_format(version),
+        )?;
         crate::workspaces::stored_portable_shapes(&exported).map_err(|_| DocumentError::Unsupported)
     }
 
@@ -588,9 +591,7 @@ impl Host {
                 FileError::PermissionDenied => DocumentError::ProtectedDocument,
                 _ => DocumentError::EngineFailure,
             })?;
-        let level = document.engine_document().checked_body_outline_binding_level(
-            rhwp_wrap::BodyParagraph { section: paragraph.section, paragraph: paragraph.index }, &bytes,
-        ).map_err(crate::adapters::edit_error)?;
+        let level = RhwpWrap::checked_body_outline_binding_level(document.engine_document(), paragraph, &bytes)?;
         self.set_paragraph_outline(version, paragraph, Some(level))
     }
 
@@ -1596,14 +1597,14 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         RhwpWrap::header_footer_form(self.current_document(version).ok()?.document(), page, address)
     }
 
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg(windows)]
     pub(crate) fn root_footnote_story_evidence(
         &self, version: DocumentVersion, address: BodyNoteAddress,
     ) -> Option<crate::story_evidence::StoryEvidence> {
         RhwpWrap::root_footnote_story_evidence(self.current_document(version).ok()?.document(), address)
     }
 
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg(windows)]
     pub(crate) fn header_footer_story_evidence(
         &self, version: DocumentVersion, address: HeaderFooterAddress,
     ) -> Option<crate::story_evidence::StoryEvidence> {
@@ -2922,8 +2923,8 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         &self, version: DocumentVersion, style: u8, path: &std::path::Path,
     ) -> Result<(), FileError> {
         self.publish_portable_json(version, path, |document| {
-            let bytes = document.export_portable_paragraph_styles_from_saved_format(&[style], true, self.portable_style_source_format(version))
-                .map_err(|error| FileError::Document(crate::adapters::edit_error(error)))?;
+            let bytes = RhwpWrap::export_portable_paragraph_styles(document, &[style], true, self.portable_style_source_format(version))
+                .map_err(FileError::Document)?;
             crate::workspaces::read_portable_paragraph_pair(&bytes)
                 .map_err(|_| FileError::Document(DocumentError::EngineFailure))?;
             Ok(bytes)
@@ -2935,8 +2936,8 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         &self, version: DocumentVersion, style: u8, path: &std::path::Path,
     ) -> Result<(), FileError> {
         self.publish_portable_json(version, path, |document| {
-            let bytes = document.export_portable_paragraph_styles_from_saved_format(&[style], false, self.portable_style_source_format(version))
-                .map_err(|error| FileError::Document(crate::adapters::edit_error(error)))?;
+            let bytes = RhwpWrap::export_portable_paragraph_styles(document, &[style], false, self.portable_style_source_format(version))
+                .map_err(FileError::Document)?;
             crate::workspaces::read_portable_paragraph_styles(&bytes)
                 .map_err(|_| FileError::Document(DocumentError::EngineFailure))?;
             Ok(bytes)
@@ -2948,8 +2949,8 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         &self, version: DocumentVersion, roots: &[u8], path: &std::path::Path,
     ) -> Result<(), FileError> {
         self.publish_portable_json(version, path, |document| {
-            let bytes = document.export_portable_paragraph_styles_from_saved_format(roots, false, self.portable_style_source_format(version))
-                .map_err(|error| FileError::Document(crate::adapters::edit_error(error)))?;
+            let bytes = RhwpWrap::export_portable_paragraph_styles(document, roots, false, self.portable_style_source_format(version))
+                .map_err(FileError::Document)?;
             crate::workspaces::read_portable_paragraph_styles(&bytes)
                 .map_err(|_| FileError::Document(DocumentError::EngineFailure))?;
             Ok(bytes)
@@ -2961,8 +2962,8 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         &self, version: DocumentVersion, style: u8, path: &std::path::Path,
     ) -> Result<(), FileError> {
         self.publish_portable_json(version, path, |document| {
-            let bytes = document.export_portable_styles_from_saved_format(style, self.portable_style_source_format(version))
-                .map_err(|error| FileError::Document(crate::adapters::edit_error(error)))?;
+            let bytes = RhwpWrap::export_portable_styles(document, style, self.portable_style_source_format(version))
+                .map_err(FileError::Document)?;
             crate::workspaces::read_portable_styles(&bytes)
                 .map_err(|_| FileError::Document(DocumentError::EngineFailure))?;
             Ok(bytes)
@@ -2974,18 +2975,13 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         &self, version: DocumentVersion, paragraph: Paragraph, path: &std::path::Path,
     ) -> Result<(), FileError> {
         self.publish_portable_json(version, path, |document| {
-            document.export_body_outline_binding(rhwp_wrap::BodyParagraph {
-                section: paragraph.section, paragraph: paragraph.index,
-            }).map_err(|error| FileError::Document(crate::adapters::edit_error(error)))
+            RhwpWrap::export_body_outline_binding(document, paragraph).map_err(FileError::Document)
         })
     }
 
     #[cfg(windows)]
-    fn portable_style_source_format(&self, version: DocumentVersion) -> Option<rhwp_wrap::DocumentFormat> {
-        self.files.get(&version.document).map(|binding| match binding.format() {
-            DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
-            DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
-        })
+    fn portable_style_source_format(&self, version: DocumentVersion) -> Option<DocumentFormat> {
+        self.files.get(&version.document).map(FileBinding::format)
     }
 
     #[cfg(windows)]
@@ -3055,16 +3051,8 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         Ok((target.save(version, &bytes)?, id))
     }
 
-    fn encode_bound_save(&self, version: DocumentVersion) -> Result<Vec<u8>, FileError> {
-        let document = self.current_document(version).map_err(FileError::Document)?;
-        let format = self.files.get(&version.document).ok_or(FileError::NoFileBinding)?.format();
-        self.editing.encode(document, format).map_err(FileError::Document)
-    }
-
     pub(crate) fn save_document(&mut self, version: DocumentVersion) -> Result<SaveReceipt, FileError> {
-        let bytes = self.encode_bound_save(version)?;
-        let file = self.files.get_mut(&version.document).ok_or(FileError::NoFileBinding)?;
-        file.save(version, &bytes)
+        self.save_bound_in_order(version, |_, _, _, _| ()).map(|(receipt, ())| receipt)
     }
 
     #[cfg(windows)]
@@ -3098,9 +3086,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         &mut self, version: DocumentVersion,
         record: impl FnOnce(&SaveReceipt, &[u8]) -> Result<(), E>,
     ) -> Result<(SaveReceipt, Result<(), E>), FileError> {
-        let bytes = self.encode_bound_save(version)?;
-        let file = self.files.get_mut(&version.document).ok_or(FileError::NoFileBinding)?;
-        file.save_with_history(version, &bytes, record)
+        self.save_bound_in_order(version, |receipt, bytes, _, _| record(receipt, bytes))
     }
 
     #[cfg(windows)]
@@ -3165,24 +3151,10 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         &mut self, version: DocumentVersion, new_path: Option<PathBuf>,
         record: impl FnOnce(&SaveReceipt, &[u8], Option<[u8; 32]>, Option<[u8; 32]>) -> R,
     ) -> Result<(SaveReceipt, R), FileError> {
-        if let Some(path) = new_path {
-            let document = self.current_document(version).map_err(FileError::Document)?;
-            if document.content_read_only() {
-                return Err(FileError::Document(DocumentError::ProtectedDocument));
-            }
-            let mut target = FileBinding::new_target(path)?;
-            let bytes = self.editing.encode(document, target.format()).map_err(FileError::Document)?;
-            let receipt = target.save(version, &bytes)?;
-            let result = record(&receipt, &bytes, None, target.history_stamp());
-            self.files.insert(version.document, target);
-            return Ok((receipt, result));
+        match new_path {
+            Some(path) => self.save_new_in_order(version, path, |receipt, bytes, after| record(receipt, bytes, None, after)),
+            None => self.save_bound_in_order(version, record),
         }
-        let bytes = self.encode_bound_save(version)?;
-        let file = self.files.get_mut(&version.document).ok_or(FileError::NoFileBinding)?;
-        let before = file.history_stamp();
-        let receipt = file.save(version, &bytes)?;
-        let result = record(&receipt, &bytes, before, file.history_stamp());
-        Ok((receipt, result))
     }
 
     /// Writes an isolated A021 review copy without rebinding the source document.
@@ -3218,14 +3190,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     }
 
     pub(crate) fn save_new_file(&mut self, version: DocumentVersion, path: PathBuf) -> Result<SaveReceipt, FileError> {
-        let document = self.current_document(version).map_err(FileError::Document)?;
-        #[cfg(windows)]
-        if document.content_read_only() { return Err(FileError::Document(DocumentError::ProtectedDocument)); }
-        let mut target = FileBinding::new_target(path)?;
-        let bytes = self.editing.encode(document, target.format()).map_err(FileError::Document)?;
-        let receipt = target.save(version, &bytes)?;
-        self.files.insert(version.document, target);
-        Ok(receipt)
+        self.save_new_in_order(version, path, |_, _, _| ()).map(|(receipt, ())| receipt)
     }
 
     #[cfg(windows)]

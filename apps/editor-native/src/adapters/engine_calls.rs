@@ -305,6 +305,107 @@ impl RhwpWrap {
     }
 }
 
+#[cfg(windows)]
+impl RhwpWrap {
+    /// A Jueony style package with the given paragraph style roots. A pair export keeps only
+    /// a style and its next style. `saved_format` is the format of the bound file, if any.
+    pub(crate) fn export_portable_paragraph_styles(
+        document: &Document, roots: &[u8], pair_only: bool, saved_format: Option<crate::DocumentFormat>,
+    ) -> Result<Vec<u8>, DocumentError> {
+        document.export_portable_paragraph_styles_from_saved_format(roots, pair_only, saved_format.map(engine_format))
+            .map_err(edit_error)
+    }
+
+    /// A Jueony style package for one paragraph or character style.
+    pub(crate) fn export_portable_styles(
+        document: &Document, style: u8, saved_format: Option<crate::DocumentFormat>,
+    ) -> Result<Vec<u8>, DocumentError> {
+        document.export_portable_styles_from_saved_format(style, saved_format.map(engine_format)).map_err(edit_error)
+    }
+
+    /// The outline numbering binding of one body paragraph as a portable file body.
+    pub(crate) fn export_body_outline_binding(document: &Document, paragraph: Paragraph) -> Result<Vec<u8>, DocumentError> {
+        document.export_body_outline_binding(body_paragraph(paragraph)).map_err(edit_error)
+    }
+
+    /// The outline level that a portable binding gives one body paragraph, checked against this document.
+    pub(crate) fn checked_body_outline_binding_level(
+        document: &Document, paragraph: Paragraph, bytes: &[u8],
+    ) -> Result<u8, DocumentError> {
+        document.checked_body_outline_binding_level(body_paragraph(paragraph), bytes).map_err(edit_error)
+    }
+}
+
+/// What a same-format shadow copy proved before one floating PNG is placed like a character.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct InlinePngPlacementProof {
+    /// UTF-8 byte of the picture's text anchor in its body paragraph.
+    pub(crate) anchor_byte: usize,
+    /// Stored width and height in HWPUNIT.
+    pub(crate) size: (u32, u32),
+}
+
+impl RhwpWrap {
+    /// Reopens `saved`, the encoded current document, and checks that its single page holds exactly the
+    /// floating PNG the editor showed, with the same bytes, bounds and anchor paragraph `text`. It then
+    /// places that PNG inline on the shadow copy, saves it in `format`, reopens it and checks that the page,
+    /// the picture, its anchor and the paragraph match. `None` when any step differs.
+    pub(crate) fn prove_inline_png_placement(
+        saved: &[u8], format: DocumentFormat, owner: BodyObjectAddress,
+        shown_png: &[u8], shown_bounds: [f64; 4], text: &str,
+    ) -> Option<InlinePngPlacementProof> {
+        use rhwp_wrap::{BodyPngPicture, PageRange};
+
+        let address = picture_address(owner);
+        let mut shadow = rhwp_wrap::open_document(saved).ok()?;
+        let original_layout = shadow.layout(PageRange(0..1)).ok()?;
+        let [saved_page] = original_layout.pages.as_slice() else { return None };
+        let [pictured] = saved_page.pictures.as_slice() else { return None };
+        let before = shadow.body_png_picture(address).ok()?;
+        let anchor = shadow.body_picture_anchor(address).ok()?;
+        let bounds = [pictured.bounds.x, pictured.bounds.y, pictured.bounds.width, pictured.bounds.height];
+        if original_layout.total_pages != 1 || pictured.address != address || pictured.inline || before.inline
+            || pictured.png != shown_png || before.png != shown_png || !text.is_char_boundary(anchor.byte)
+            || bounds != shown_bounds || shadow.paragraph_text(address.anchor).ok() != Some(text)
+        {
+            #[cfg(test)]
+            eprintln!("PNG placement {format:?}: floating image did not retain its exact owner, anchor or bounds after initial reopen");
+            return None;
+        }
+        let proof = InlinePngPlacementProof { anchor_byte: anchor.byte, size: (before.width.0, before.height.0) };
+
+        if !shadow.make_body_png_inline(address).ok()? { return None; }
+        let staged = shadow.layout(PageRange(0..1)).ok()?;
+        let wire = match format {
+            DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
+            DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
+        };
+        let output = shadow.encode(wire).ok()?;
+        let reopened = rhwp_wrap::open_document(&output).ok()?;
+        let expected = BodyPngPicture { inline: true, ..before };
+        if staged.total_pages != 1 || reopened.layout(PageRange(0..1)).ok()? != staged
+            || shadow.body_png_picture(address).ok()? != expected
+            || reopened.body_png_picture(address).ok()? != expected
+            || shadow.body_picture_anchor(address).ok()? != anchor
+            || reopened.body_picture_anchor(address).ok()? != anchor
+            || reopened.paragraph_text(address.anchor).ok() != Some(text)
+        {
+            #[cfg(test)]
+            eprintln!("PNG placement {format:?}: inline image, anchor, or whole-page layout changed after same-format reopen");
+            return None;
+        }
+        Some(proof)
+    }
+}
+
+#[cfg(windows)]
+fn engine_format(format: crate::DocumentFormat) -> rhwp_wrap::DocumentFormat {
+    match format {
+        crate::DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
+        crate::DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
+    }
+}
+
 /// Builds the wrapper's import package from a checked Jueony style package.
 #[cfg(windows)]
 pub(super) fn engine_portable_styles(styles: &crate::model::PortableStyles) -> rhwp_wrap::PortableStylePackage {
@@ -327,7 +428,7 @@ pub(super) fn engine_portable_styles(styles: &crate::model::PortableStyles) -> r
 }
 
 /// Converts the wrapper's story reading, keeping its record identities only as provenance.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(windows)]
 pub(super) fn story_evidence(
     owner: crate::story_evidence::StoryOwner, formats: rhwp_wrap::StoryFormatEvidence,
 ) -> Option<crate::story_evidence::StoryEvidence> {

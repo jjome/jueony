@@ -29,6 +29,9 @@ pub mod selection_read;
 mod editing;
 mod factory;
 pub mod field_editing;
+#[cfg(windows)]
+#[path = "adapters/protected_file.rs"]
+mod protected_file;
 #[path = "adapters/file_storage.rs"]
 mod file_storage;
 mod host;
@@ -99,7 +102,7 @@ pub use host::save::SaveStage;
 #[cfg(all(windows, feature = "native-isolated-desktop-tests"))]
 pub use file_storage::{observe_next_save_final_probe, observe_next_save_publish, observe_next_save_readback};
 #[cfg(windows)]
-pub use file_storage::{PasswordChangeError, PasswordCopyError, PreparedUnprotectedCopy, ProtectedCopyEditSession, ProtectedFileOpen, ProtectedFileReadSession};
+pub use protected_file::{PasswordChangeError, PasswordCopyError, PreparedUnprotectedCopy, ProtectedCopyEditSession, ProtectedFileOpen, ProtectedFileReadSession};
 #[cfg(windows)]
 pub use host::{PreparedFileOpen, PreparedPlainFile};
 #[cfg(windows)]

@@ -12,7 +12,13 @@
 | 승인 근거 타입 | `BodyPagePaperPastePlan`, `PngBodyPageSource`, `PngBodyPageTransfer` — 엔진이 만든 승인 근거를 불투명하게 보관하고 필요한 값만 접근자로 노출 |
 | 본문 읽기 | `body_span_text`, `read_body_section_projection`, `body_line_range`, `visible_body_line_end`, `viewport_body_line` |
 | 구역·서식 판정 | `section_break_fingerprint`, `section_merge_fingerprint`, `matching_body_weight_copy_format`, `matching_cross_document_body_weight_copy_format`, `body_page_paper_source` |
+| 스타일 | `character_style_link`, `set_character_style_definition`, `export_portable_paragraph_styles`, `export_portable_styles`, `engine_portable_styles`(가져오기 패키지 조립) |
+| 개요 번호 묶음 | `export_body_outline_binding`, `checked_body_outline_binding_level` |
+| 비교·이야기 근거 | `comparison_source_sum_table`(Jueony `ComparisonSumTable`), `story_evidence`(Jueony `StoryEvidence`) |
+| 그림 배치 | `prove_inline_png_placement` — 그림자 사본에서 떠 있는 PNG를 인라인으로 바꿔 같은 형식으로 저장·재열기한 뒤 `InlinePngPlacementProof`만 돌려준다 |
 | 기타 | `supports_body_cell_subdivision_dimensions`, `encode_blank_story_review_copy` |
+
+업무 양식의 평면 표·직접 이야기 투영은 [양식 투영 어댑터](form_projection.md)에 있다.
 
 ## 로컬 IPR
 

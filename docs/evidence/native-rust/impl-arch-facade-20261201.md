@@ -67,28 +67,68 @@ cargo test --manifest-path apps/editor-native/Cargo.toml --lib adapters::engine_
 
 시험의 기대값 가운데 빈 문서의 쪽 수 1, 잘못된 글꼴 ID `[u16::MAX; 7]` 거절은 래퍼 구현을 읽고 추정한 값이다. 합본 빌드에서 어긋나면 시험 쪽을 고친다.
 
+## 2차 (통합 브랜치 `449666f82` 합친 뒤)
+
+통합 담당이 1차 커밋 20개를 `claude/native-integration-20261201`에 합쳐 타입 체크를 통과시킨 뒤, 1차에 남긴 스타일·양식 타입 경계와 R05 저장 순서를 이어서 했다. 시작할 때 통합 브랜치를 합쳤다(빠른 전진). 이번에도 빌드·시험은 실행하지 않았다.
+
+### R04 (NR-03)
+
+| 커밋 | 옮긴 경계 지점 | 바꾼 파일 |
+| --- | --- | --- |
+| `c0d9089b6` | 머리말·꼬리말·뿌리 각주의 이야기 서식 근거. 어댑터가 `StoryEvidence`를 바로 만든다. `StoryEvidence::from_engine`을 없앴다 | `engine_calls.rs`, `rhwp_wrap.rs`, `host.rs`, `jueony.rs`, `story_evidence.rs` |
+| `ff6590775` | N012 글자 스타일 연결·정의 변경의 공개 타입. `CharacterStyleLink`·`CharacterStyleOwnership`·`CharacterStyleLinkedRange`·`CharacterStyleDefinitionChange`·`CharacterStyleDefinitionEdit`를 Jueony 모델이 소유하고 `jueony_editor_native::`로 공개한다. 필드 이름은 래퍼와 같다 | `domain/model.rs`, `lib.rs`, `engine_calls.rs`, `domain/services/character_style_definition.rs`, `host_character_style_definition.rs`, `jueony_character_style_definition.rs`, `tests/n012_character_style_definition.rs` |
+| `3412fbd0f` | 저장 SUM 비교 표. `ComparisonSumTable`·`ComparisonSumCell`·`ComparisonStoredSum` 모델 타입 | `domain/model.rs`, `engine_calls.rs`, `host.rs`, `jueony.rs`, `document_compare.rs`(2줄) |
+| `27d78c6ea` | 업무 양식의 평면 표·직접 이야기. 새 `adapters/form_projection.rs`의 `TableFormProjection`·`StoryFormProjection`이 구조 근거를 숨기고 행을 `FormSourceRow`(Jueony 주소)로 준다 | `form_projection.rs`(신규), `rhwp_wrap.rs`, `host.rs`, `jueony.rs`, `business_form_fields.rs` |
+| `261e431b3` | 이식 스타일 패키지. `PortableStyles`·`PortableStyleEntry`·`PortableStyleDefinition`(Windows 전용, `serde_json` 값)을 모델이 소유하고 `DocumentEngine::import_portable_styles` 계약이 이 타입을 받는다. 래퍼 패키지 조립은 어댑터 `engine_portable_styles` | `domain/model.rs`, `contracts.rs`, `rhwp_wrap.rs`, `engine_calls.rs`, `domain/services/editing.rs`, `host.rs`, `workspaces/style_gallery_preview.rs` |
+| `84d69d891` | 이식 스타일 내보내기 5곳과 개요 번호 묶음 내보내기·가져오기. host가 저장 형식을 Jueony `DocumentFormat`으로 넘긴다 | `engine_calls.rs`, `host.rs` |
+| `9c13df7cf` | PNG 배치 기록의 그림자 사본 검증 전체. 어댑터 `prove_inline_png_placement`가 재열기·인라인 배치·같은 형식 저장·재열기 대조를 하고 기준 앵커와 크기만 돌려준다. 지문은 같은 값으로 계산한다 | `engine_calls.rs`, `png_placement_recording.rs` |
+
+이로써 `apps/editor-native/src`의 제품 코드에서 어댑터 밖의 `rhwp_wrap::` 직접 참조는 0곳이다. `host.rs`, `jueony.rs`, `contracts.rs`, `business_form_fields.rs`, `workspaces/style_gallery_preview.rs`, `story_evidence.rs`, `png_placement_recording.rs`와 N012 세 파일 모두 0곳이다. 남은 참조는 `#[cfg(test)]` 시험과 `*_test.rs`의 시료 생성, `tests/` 통합 시험뿐이다.
+
+### R05 (NR-17)
+
+| 커밋 | 내용 | 바꾼 파일 |
+| --- | --- | --- |
+| `b3c5319ef` | 열린 문서의 저장을 한 순서로 묶었다: ① 대상 파일 형식으로 정확한 개정 인코딩 ② 검증 파일 포트로 게시(임시 파일·flush·원본 확인·교체·읽기 확인) ③ 검증된 바이트와 영수증으로 후속 작업(이력). 새 `host_save.rs`의 `save_to_binding`·`save_to_new_file`과 `Host::save_bound_in_order`·`save_new_in_order`가 이 순서를 갖고, `save_document`·`save_document_with_history`·`save_with_automatic_history`(두 갈래)·`save_new_file`이 모두 이것을 부른다. 새 파일은 검증된 게시 뒤에만 바인딩한다 | `host_save.rs`(신규), `host.rs`, `lib.rs` |
+
+실패 구별을 공개 타입으로 만들었다. `FileError::save_stage()`가 `SaveStage::Encode`(쓰기 전 거절: 낡은 개정, 형식 손실, 형식 불일치), `SaveStage::Disk`(게시 전 거절: 바인딩·대상·원본 변경·잠금·권한·디스크), `SaveStage::Readback`(게시됐을 수 있으나 읽기 확인 실패)을 돌려주고, `SaveStage::current_file_unchanged()`는 앞의 둘에서만 참이다. `jueony_editor_native::SaveStage`로 공개한다.
+
+동작 차이 한 가지: `save_document_with_history`(업무 이름 붙여 저장)는 예전에 `FileBinding::save_with_history`를 직접 불러 격리 데스크톱 시험용 저장 관찰자(`observe_next_save_*`)를 건너뛰었다. 이제 다른 저장과 같은 `FileBinding::save`를 거치므로 그 기능 플래그에서는 관찰자가 업무 저장에도 적용된다. 일반 빌드의 동작은 같다. `FileBinding::save_with_history`는 이제 호출되지 않는다(기존 `#[allow(dead_code)]`).
+
+### 2차에 작성한 시험
+
+```powershell
+cargo test --manifest-path apps/editor-native/Cargo.toml --lib host::save::tests
+cargo test --manifest-path apps/editor-native/Cargo.toml --test n012_character_style_definition
+```
+
+| 시험 | 확인 내용 |
+| --- | --- |
+| `every_file_error_names_one_save_stage` | `FileError` 12종이 세 단계 중 하나로 정해지고, 읽기 확인 단계만 현재 파일이 바뀌었을 수 있다고 답한다 |
+| `refused_saves_keep_the_current_file_and_skip_the_follow_up_in_both_formats` | HWP·HWPX 각각 낡은 개정(Encode), 이미 있는 대상(Disk), 같은 바이트 교체 원본(Disk)에서 파일 바이트와 옮긴 원본이 그대로이고 후속 작업이 불리지 않음. 검증된 저장은 후속 작업에 게시된 바이트와 전후 지문을 넘김 |
+| `n012_definition_edit_follows_linked_ranges_with_one_undo_in_both_formats`(기존, 타입만 교체) | 공개 타입이 Jueony 타입으로 바뀐 뒤에도 같은 기대값 |
+
+합본에서 다시 볼 기존 회귀: `business_form` 양식 채우기 시험(`business_form.rs`, `window_form_copy_test.rs`), `document_compare`의 저장 SUM 비교, `workspaces` 스타일 갤러리·이식 스타일 가져오기 시험, `macro_replay`의 PNG 배치 기록, `recovery_process_test.rs`·`window_protected_open_test.rs`의 저장 관찰자 시험, `automatic_history.rs`·`document_history_tests.rs`의 저장·이력 시험.
+
 ## 못 끝낸 것
 
-R04에 남은 제품 코드의 래퍼 직접 참조다. 다른 세션이 같은 영역을 구현 중이라 충돌을 피하려고 남긴 것과 시간이 모자라 남긴 것을 구분했다.
+R04:
 
 | 남은 지점 | 위치 | 이유 |
 | --- | --- | --- |
-| `PortableStylePackage`가 소비자 계약에 그대로 있음 | `contracts.rs:353`, `editing.rs:265`, `host.rs`의 `import_portable_styles`·`portable_style_source_format`, `workspaces/style_gallery_preview.rs` 9곳 | NR-11 세션 두 개가 스타일 가져오기·갤러리를 수정 중 |
-| 개요 번호 묶음 내보내기·가져오기의 문단 주소 | `host.rs`의 `import_paragraph_outline_binding`, `export_paragraph_outline_binding` | 같은 NR-11 영역 |
-| `FlatTableForm`·`DirectStoryForm`·`ComparisonSourceTable` 반환 | `host.rs` 3곳, `jueony.rs` 3곳, `business_form_fields.rs` 5곳 | NR-23 양식 세션 영역. 양식 행 투영을 Jueony 타입으로 옮겨야 함 |
-| PNG 배치 기록의 사본 검증 전체 | `png_placement_recording.rs` | 래퍼 문서를 직접 열어 대조하는 약 50줄. 시간 부족 |
-| `host.rs`가 `engine_document()`로 어댑터 연관 함수를 부르는 구조 | `host.rs` 전반 | 타입 이름은 사라졌지만 host가 엔진 문서 핸들을 넘긴다. `DocumentEngine` 메서드로 올리는 일은 계약 변경이라 범위 밖으로 두었다 |
-| 시험 코드의 래퍼 직접 사용 | `window_*_test.rs`, `preview_agent_header_footer.rs` 등 | 시료 생성용이라 옮기지 않았다 |
+| host가 `engine_document()`로 엔진 문서 핸들을 어댑터 연관 함수에 넘기는 구조 | `host.rs` 전반 | 래퍼 타입 이름은 사라졌다. 이 호출들을 `DocumentEngine` 메서드로 올리면 계약 크기가 크게 늘어 범위 밖으로 두었다 |
+| 시험 코드의 래퍼 직접 사용 | `window_*_test.rs`, `preview_agent_header_footer.rs`, `domain/services/editing.rs` 끝의 시험, `tests/` | 시료 생성용이라 옮기지 않았다 |
+| `FileError`·`SaveReceipt`가 파일 어댑터에 정의돼 있음 | `adapters/file_storage.rs` | 계약 쪽으로 옮기면 `apps/editor/native-storage-tests`의 대역 구성도 바꿔야 해서 남겼다 |
 
-R05에서 하지 않은 것:
+R05:
 
-- 평문 원본을 암호 원본으로 바꾸는 저장과 그때의 평문 복구본 정리. [기존 판정](nr-17-r05-recovery-fence-product-scope.md)대로 복구 저장소 범위 고정이 먼저 필요하고 이번 범위가 아니다.
-- 저장 순서(인코딩 → 검증 게시 → 이력)를 한 유스케이스 타입으로 묶는 일. host의 `save_document`·`save_new_file`·`save_with_automatic_history`가 같은 순서를 각자 갖고 있다. 실패 구별은 이미 `FileError`로 되어 있어 동작 차이는 없다.
-- `apps/editor/native-storage-tests`는 `file_storage.rs`를 대역 타입으로 포함한다. Windows에서는 이번 변경 전부터 `crate::ProtectedFirstPage` 등으로 컴파일되지 않았고, 지금도 `crate::adapters::protected_format` 대역이 없어 같다. 비Windows 빌드에는 영향이 없다.
+- 평문 원본을 암호 원본으로 바꾸는 저장과 그때의 평문 복구본 정리. [기존 판정](nr-17-r05-recovery-fence-product-scope.md)대로 복구 저장소 범위 고정이 먼저다.
+- 새 파일을 바인딩하지 않는 사본 저장(스타일 사본 2종, 암호 사본, HWP 합계 사본, 빈 이야기 검토 사본)과 이력 복원(`restore_bound_history`)은 저장 유스케이스를 거치지 않는다. 원본 잠금을 인코딩과 게시 사이에 쥐는 등 순서가 저마다 달라 그대로 두었다. 모두 `FileBinding::save`의 검증 게시는 쓴다.
+- `apps/editor/native-storage-tests`는 Windows에서 1차 이전부터 컴파일되지 않는 상태 그대로다(대역 타입 부족).
 
 ## 통합 때 볼 것
 
-- 충돌 가능 공유 파일: `host.rs`(호출부 20여 곳), `jueony.rs`(구조체 필드 3줄과 접근 3줄), `domain/services/editing.rs`(끝부분 PNG·쪽 붙이기 함수 3개), `adapters/rhwp_wrap.rs`(27행 아래 모듈 선언 5줄), `lib.rs`(135행 아래 함수 1개), `view_preferences.rs`(새 문서 기본값 4곳), `adapters/file_storage.rs`.
-- 다른 브랜치가 `Editing::append_png_page_with`를 새로 부르면 컴파일되지 않는다. `append_png_page_transfer`를 쓰거나 어댑터 함수를 `record_change`로 감싼다.
-- 다른 브랜치가 `RhwpWrap`에 같은 이름의 연관 함수를 추가했으면 중복 정의가 된다. 이름 목록은 [계약 문서](../../../apps/editor-native/.dosa/adapters/engine_calls.md)에 있다.
-- 이 worktree에는 git 사용자 설정이 없어 커밋 작성자를 명령 단위로 `Claude <noreply@anthropic.com>`으로 지정했다. 저장소 설정은 바꾸지 않았다.
+- 2차 충돌 가능 공유 파일: `domain/model.rs`(`CharacterStyleSelection` 뒤 5개 타입, `ComparisonSourceCell` 뒤 6개 타입), `lib.rs`(`SaveStage`·글자 스타일 타입 재공개 2곳), `host.rs`(저장 함수 4개 본문, 모듈 선언 3줄, 스타일 내보내기 5곳), `contracts.rs`(`import_portable_styles` 1곳), `adapters/rhwp_wrap.rs`(모듈 선언, 양식 2곳, 이야기 근거 2곳, 스타일 가져오기 1곳), `business_form_fields.rs`, `workspaces/style_gallery_preview.rs`, `document_compare.rs`(2줄), `story_evidence.rs`, N012 세 파일과 `tests/n012_character_style_definition.rs`.
+- 다른 브랜치가 다음을 새로 쓰면 컴파일되지 않는다: `StoryEvidence::from_engine`, `Host::root_footnote_format_evidence`·`header_footer_format_evidence`(이름이 `*_story_evidence`로 바뀜), 래퍼 `CharacterStyleDefinitionChange`로 Jueony 함수 호출, `FlatTableForm`·`DirectStoryForm` 필드 직접 접근, `rhwp_wrap::PortableStylePackage`를 host·편집 서비스에 넘기기, `Host::encode_bound_save`.
+- 1차 주의 사항도 유효하다: `Editing::append_png_page_with` 제거, `RhwpWrap` 연관 함수 이름 중복. 이름 목록은 [계약 문서](../../../apps/editor-native/.dosa/adapters/engine_calls.md)에 있다.
+- 커밋 작성자는 명령 단위로 `Claude <noreply@anthropic.com>`을 지정했다. 저장소 설정은 바꾸지 않았다.

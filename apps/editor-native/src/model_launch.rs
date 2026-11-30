@@ -85,3 +85,12 @@ pub(crate) fn local_connection_check(
 ) -> io::Result<ModelJob> {
     ModelJob::spawn_local_connection_check(scope, selection, prompt, consent)
 }
+
+/// A chat answer on the local model chosen in the chat settings.
+pub(crate) fn local_text(
+    current: &jueony_editor_native::model_runtime::ChatModelSettings,
+    approval: jueony_editor_native::model_runtime::ChatModelApproval,
+    prompt: String, references: Option<ModelReferenceData>,
+) -> io::Result<ModelJob> {
+    ModelJob::spawn_local_text(current, approval, prompt, references)
+}

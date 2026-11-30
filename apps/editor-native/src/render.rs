@@ -379,20 +379,25 @@ impl Surface {
             let clipped_viewport = (top_pixels != 0 || content_width != self.size.width).then_some(viewport);
             let draw_body = clipped_viewport.is_none_or(|clip| clip.bottom > clip.top && clip.right > clip.left);
             let document_page = frame.document_page.filter(|_| draw_body);
-            let selected_proof = document_page.and_then(|document| {
-                let selection = frame.selected_text_box.filter(|_| frame.focused)?;
-                if let [item] = document.text_boxes.as_slice()
-                    && selection.owner == item.owner && item.restorable_selection
-                {
-                    return item.story_runs;
-                }
-                // N014: a selected rotated one-line box; its page runs are painted unrotated.
-                let mut rotated = document.rotated_text_boxes.iter().filter(|item| item.owner == selection.owner);
-                match (rotated.next(), rotated.next()) {
-                    (Some(item), None) => item.story_runs,
-                    _ => None,
-                }
+            let selected_text_box = document_page.and_then(|document| {
+                let [item] = document.text_boxes.as_slice() else { return None };
+                let selection = frame.selected_text_box?;
+                (frame.focused && selection.owner == item.owner && item.restorable_selection)
+                    .then_some(item)
             });
+            // N014: without a selected plain box, a selected rotated one-line box supplies the
+            // story proof; its page runs are painted unrotated like every page run.
+            let selected_proof = match selected_text_box {
+                Some(item) => item.story_runs,
+                None => document_page.and_then(|document| {
+                    let selection = frame.selected_text_box.filter(|_| frame.focused)?;
+                    let mut rotated = document.rotated_text_boxes.iter().filter(|item| item.owner == selection.owner);
+                    match (rotated.next(), rotated.next()) {
+                        (Some(item), None) => item.story_runs,
+                        _ => None,
+                    }
+                }),
+            };
             let selected_story = document_page.zip(selected_proof).and_then(|(document, proof)| {
                 let end = proof.first.checked_add(proof.count)?;
                 let runs = document.text.get(proof.first..end)?;

@@ -194,6 +194,8 @@ impl ModelSession {
     ) -> Result<(usize, AgentReviewText), String> {
         self.stage_internal_review(|| {
             preview.check_agent_stored_sum(tab, &target).map_err(|error| error.to_string())?;
+            // A proposed expression and format must evaluate on this document before review.
+            let target = preview.bind_agent_formula_proposal(target).map_err(|error| error.to_string())?;
             let comparison = target.comparison();
             Ok((PendingDocumentEdit::StoredSum(target), comparison))
         })

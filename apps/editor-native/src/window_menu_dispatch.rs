@@ -406,6 +406,7 @@ impl WindowState {
             MenuCommand::ModelNumberingClone => self.run_model_command(hwnd, ModelCommand::NumberingClone, None),
             MenuCommand::ModelStyleRename => self.run_model_command(hwnd, ModelCommand::StyleRename, None),
             MenuCommand::ModelStoredSum => self.run_model_command(hwnd, ModelCommand::StoredSum, None),
+            MenuCommand::ModelStoredFormulaEdit => self.run_model_command(hwnd, ModelCommand::StoredFormulaEdit, None),
             MenuCommand::ModelFormulaFill => self.run_model_command(hwnd, ModelCommand::FormulaFill, None),
             MenuCommand::ModelDateIntervalFill => self.run_model_command(hwnd, ModelCommand::DateIntervalFill, None),
             MenuCommand::ModelMonthFill => self.run_model_command(hwnd, ModelCommand::MonthFill, None),

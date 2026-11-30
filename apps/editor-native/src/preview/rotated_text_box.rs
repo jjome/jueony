@@ -32,11 +32,9 @@ impl Preview {
         (!paragraphs.is_empty()).then_some(paragraphs)
     }
 
-    /// A rotated draft is kept only for the first page, where no page evidence is needed.
+    /// The displayed rotated box of `owner` with its complete supported story, on any page:
+    /// the digest binds the owner, rotation and every paragraph, so no page evidence is needed.
     fn supported_rotated_story(&self, owner: BodyObjectAddress) -> Option<(PageRotatedTextBox, Vec<String>)> {
-        if self.page()?.index != 0 {
-            return None;
-        }
         let item = self.displayed_rotated_text_box(owner)?;
         let story = self.rotated_story(self.version, owner)?;
         (item.story_paragraphs == Some(story.len())).then_some((item, story))
@@ -52,12 +50,14 @@ impl Preview {
         }
         let paragraphs: Vec<&str> = story.iter().map(String::as_str).collect();
         let selection = DraftTextBoxSelection::capture_rotated(owner, item.rotation, &paragraphs, range)?;
-        Some((self.version, 0, selection))
+        Some((self.version, self.page()?.index, selection))
     }
 
     pub(super) fn rotated_draft_range(&self, captured: &SelectedCaptionEdit) -> Option<(usize, usize)> {
         let (version, page, selection) = self.draft_text_box?;
-        if !self.has_unsaved_changes() || captured.version != version || page != 0 || selection.owner() != captured.owner {
+        if !self.has_unsaved_changes() || captured.version != version || self.page()?.index != page
+            || selection.owner() != captured.owner
+        {
             return None;
         }
         let (item, story) = self.supported_rotated_story(captured.owner)?;
@@ -75,15 +75,36 @@ impl Preview {
         })
     }
 
-    /// Reselects a rotated box of a restored draft on the first page when its rotation and
-    /// complete story still match. The document stays restored either way.
+    /// Reselects a rotated box of a restored draft on the first recovered page that shows it,
+    /// when its rotation and complete story still match. The document stays restored either way.
     pub(super) fn restore_rotated_draft(&mut self, version: DocumentVersion, selection: DraftTextBoxSelection) -> bool {
-        if self.version != version || !self.holds_rotated_draft(selection) {
+        let owner = selection.owner();
+        if self.version != version {
             return false;
         }
-        self.text_box_focus = Some((version, 0, selection.owner()));
-        self.draft_text_box = Some((version, 0, selection));
-        true
+        let Some(story) = self.rotated_story(version, owner) else { return false };
+        let paragraphs: Vec<&str> = story.iter().map(String::as_str).collect();
+        for index in self.draft_page_indexes(version) {
+            let Some(page) = self.draft_page(version, index) else { return false };
+            let item = {
+                let mut matching = page.rotated_text_boxes.iter().filter(|item| item.owner == owner);
+                match (matching.next(), matching.next()) {
+                    (Some(item), None) => *item,
+                    (None, _) => continue,
+                    _ => return false,
+                }
+            };
+            if item.story_paragraphs != Some(paragraphs.len())
+                || selection.restore_rotated(owner, item.rotation, &paragraphs).is_none()
+                || !self.show_draft_page(version, page, owner.anchor)
+            {
+                return false;
+            }
+            self.text_box_focus = Some((version, index, owner));
+            self.draft_text_box = Some((version, index, selection));
+            return true;
+        }
+        false
     }
 
     /// Outline of the selected rotated box: its rotated frame's axis-aligned bounds.
@@ -99,8 +120,9 @@ mod tests {
     use super::*;
     use jueony_editor_native::{DocumentFormat, DraftRecovery, DraftSnapshot};
 
-    /// `object-stories.hwpx` with its text box rotated 15 degrees and `added` paragraphs.
-    fn rotated_fixture(added: &[&str]) -> Vec<u8> {
+    /// `object-stories.hwpx` with its text box rotated 15 degrees and `added` paragraphs. With
+    /// `second_page` the box moves into a last paragraph that starts a new page.
+    fn rotated_fixture(added: &[&str], second_page: bool) -> Vec<u8> {
         use std::io::{Cursor, Read, Write};
         let fixture = include_bytes!("../../tests/fixtures/object-stories.hwpx");
         let mut input = zip::ZipArchive::new(Cursor::new(fixture.as_slice())).unwrap();
@@ -121,6 +143,15 @@ mod tests {
                     r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>{text}</hp:t></hp:run></hp:p>"#,
                 )).collect();
                 xml.insert_str(end, &paragraphs);
+                if second_page {
+                    let start = xml.find("<hp:rect ").unwrap();
+                    let end = xml[start..].find("</hp:rect>").unwrap() + start + "</hp:rect>".len();
+                    let rect: String = xml.drain(start..end).collect();
+                    let close = xml.rfind("</hs:sec>").unwrap();
+                    xml.insert_str(close, &format!(
+                        r#"<hp:p id="9" paraPrIDRef="0" styleIDRef="0" pageBreak="1" columnBreak="0" merged="0"><hp:run charPrIDRef="0">{rect}<hp:t>둘째 쪽</hp:t></hp:run></hp:p>"#,
+                    ));
+                }
                 output.start_file(entry.name(), zip::write::SimpleFileOptions::default()).unwrap();
                 output.write_all(xml.as_bytes()).unwrap();
             } else {
@@ -133,7 +164,7 @@ mod tests {
     #[test]
     fn rotated_text_box_selects_reads_and_restores_its_draft_in_both_formats() {
         for (added, last) in [(&[][..], "가😀다"), (&["나😀끝"][..], "나😀끝")] {
-            let fixture = rotated_fixture(added);
+            let fixture = rotated_fixture(added, false);
             for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
                 let scratch = tempfile::tempdir().unwrap();
                 let source = scratch.path().join(format!("rotated.{extension}"));
@@ -197,6 +228,57 @@ mod tests {
                 }
                 assert_eq!(std::fs::read(&source).unwrap(), bytes, "{format:?}");
             }
+        }
+    }
+
+    #[test]
+    fn g091_rotated_text_box_draft_reopens_on_its_second_page_in_both_formats() {
+        let fixture = rotated_fixture(&[], true);
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let scratch = tempfile::tempdir().unwrap();
+            let source = scratch.path().join(format!("rotated-second.{extension}"));
+            let drafts = scratch.path().join("drafts");
+            std::fs::create_dir(&drafts).unwrap();
+            let mut writer = jueony_editor_native::open();
+            let seed = writer.open_document(&fixture).unwrap();
+            let bytes = writer.encode_document(seed, format).unwrap();
+            std::fs::write(&source, &bytes).unwrap();
+            let mut preview = Preview::new().unwrap();
+            preview.open_file(source.clone()).unwrap();
+            assert!(preview.page().unwrap().rotated_text_boxes.is_empty(), "{format:?}: the box is on the next page");
+            assert!(preview.browse_page(crate::page::PageDirection::Next).unwrap(), "{format:?}");
+            let item = {
+                let page = preview.page().unwrap();
+                assert_eq!(page.index, 1, "{format:?}");
+                let [item] = page.rotated_text_boxes.as_slice() else { panic!("{format:?}: one rotated box") };
+                *item
+            };
+            let center = (item.frame.x + item.frame.width / 2.0, item.frame.y + item.frame.height / 2.0);
+            assert!(preview.begin_text_drag(center.0, center.1).is_some(), "{format:?}");
+            let capture = preview.selected_text_box_for_edit().unwrap();
+            let owner = capture.owner();
+            assert_eq!((owner, capture.original.as_str()), (item.owner, "가😀다"), "{format:?}");
+            let edited = "가😀다!";
+            assert_eq!(preview.apply_selected_text_box_text(capture, edited), Ok(true), "{format:?}");
+            let range = (0, "가😀".len());
+            preview.remember_draft_text_box(owner, range);
+            let capture = preview.selected_text_box_for_edit().unwrap();
+            assert_eq!(preview.draft_text_box_range(&capture), Some(range), "{format:?}");
+            let snapshot = preview.recovery_snapshot(preview.version).unwrap();
+            let recorded = snapshot.text_box_selection().expect("rotated draft selection on the second page");
+            assert_eq!(recorded.restore_rotated(owner, item.rotation, &[edited]), Some(range), "{format:?}");
+
+            let store = DraftRecovery::open(&drafts).unwrap();
+            let id = store.publish(None, &snapshot).unwrap();
+            let read = DraftRecovery::open(&drafts).unwrap().read(&id).unwrap().unwrap();
+            let mut restored = Preview::new().unwrap();
+            restored.restore_untitled(&read).unwrap();
+            assert_eq!(restored.page().map(|page| page.index), Some(1), "{format:?}: reopened on the box's page");
+            let capture = restored.selected_text_box_for_edit().unwrap();
+            assert_eq!((capture.owner(), capture.original.as_str()), (owner, edited), "{format:?}");
+            assert_eq!(restored.draft_text_box_range(&capture), Some(range), "{format:?}");
+            assert_eq!(restored.selected_rotated_text_box_bounds(), Some(item.bounds), "{format:?}");
+            assert_eq!(std::fs::read(&source).unwrap(), bytes, "{format:?}");
         }
     }
 

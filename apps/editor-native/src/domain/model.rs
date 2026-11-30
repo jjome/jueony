@@ -750,6 +750,16 @@ pub struct SectionPageSetup {
     pub margins: PageMargins,
 }
 
+/// N014: the line of a text box three or more group levels below a root body group.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DeepGroupTextHit {
+    pub group: BodyObjectAddress,
+    /// The child index at each group level below the root group.
+    pub path: Vec<usize>,
+    pub utf16: std::ops::Range<usize>,
+    pub bounds: PageRect,
+}
+
 /// N015: a direct child of a root body group under a point, of any shape kind.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DirectGroupShapeHit {
@@ -953,6 +963,8 @@ pub struct PageRotatedTextBox {
     pub bounds: PageRect,
     /// One to sixteen paragraphs whose last paragraph is a supported edit target.
     pub story_paragraphs: Option<usize>,
+    /// The page runs of a one-paragraph box on one line, inside its unrotated frame.
+    pub story_runs: Option<TextBoxStoryRuns>,
 }
 
 impl PageRotatedTextBox {

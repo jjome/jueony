@@ -308,6 +308,16 @@ impl RhwpWrap {
         document.direct_group_text_view(page, x, y).map(|(hit, text)| (Self::app_direct_group_text_hit(hit), text))
     }
 
+    pub(crate) fn deep_group_text_view(
+        document: &Document, page: u32, x: f64, y: f64,
+    ) -> Option<(crate::DeepGroupTextHit, String)> {
+        let (hit, text) = document.deep_group_text_view(page, x, y)?;
+        Some((crate::DeepGroupTextHit {
+            group: crate::BodyObjectAddress { anchor: app_paragraph(hit.group.anchor), control: hit.group.control },
+            path: hit.path, utf16: hit.utf16, bounds: page_rect(hit.bounds),
+        }, text))
+    }
+
     pub(crate) fn nested_group_text_view(
         document: &Document, page: u32, x: f64, y: f64,
     ) -> Option<(crate::NestedGroupTextHit, String)> {
@@ -3395,6 +3405,9 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
                 rotation: item.rotation,
                 bounds: page_rect(item.bounds),
                 story_paragraphs: item.story_paragraphs,
+                story_runs: item.story_runs.map(|runs| crate::TextBoxStoryRuns {
+                    first: runs.first, count: runs.count, utf16_len: runs.utf16_len,
+                }),
             }).collect(),
             cell_text_boxes: page.cell_text_boxes.into_iter().map(|item| crate::model::PageCellTextBox {
                 owner: crate::CellTextBoxAddress {

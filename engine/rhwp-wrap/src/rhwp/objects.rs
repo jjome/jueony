@@ -439,7 +439,7 @@ impl EngineDocument {
         })
     }
 
-    fn with_group_run<T>(
+    pub(super) fn with_group_run<T>(
         &self, page: u32, x: f64, y: f64,
         resolve: impl FnOnce(&RenderNode, Rect, &[&RenderNode]) -> Option<T>,
     ) -> Option<T> {
@@ -595,7 +595,7 @@ fn group_line_edit_preserves_model(
     section_model_digest(&baseline) == section_model_digest(&actual)
 }
 
-fn verified_group_run(
+pub(super) fn verified_group_run(
     paragraph: &Paragraph, node: &RenderNode, clip: Rect, rectangle: &RenderNode, owner: BodyObjectAddress,
 ) -> Option<(Range<usize>, Rect)> {
     if !paragraph.controls.is_empty() || has_unmapped_annotations(paragraph)
@@ -1066,6 +1066,7 @@ pub(super) fn preview_rotated_text_box(
     let story_paragraphs = story_paragraph_count(&text_box.paragraphs);
     Some(crate::PageRotatedTextBox {
         owner: BodyObjectAddress { anchor, control }, frame, rotation: transform.rotation, bounds, story_paragraphs,
+        story_runs: None,
     })
 }
 
@@ -1087,7 +1088,7 @@ pub(super) fn story_paragraph_count(paragraphs: &[Paragraph]) -> Option<usize> {
 /// The most paragraphs of a direct text box story that carry a restorable selection.
 pub(crate) const MAX_TEXT_BOX_STORY_PARAGRAPHS: usize = 16;
 
-fn plain_text_box_paragraph(paragraph: &Paragraph) -> bool {
+pub(super) fn plain_text_box_paragraph(paragraph: &Paragraph) -> bool {
     text_box_paragraph_has_plain_content(paragraph)
         && character_shapes(paragraph).is_some_and(|styles| styles.windows(2).all(|pair| pair[0] == pair[1]))
 }
@@ -1588,7 +1589,7 @@ mod tests {
         let frame = Rect { x: -50.0, y: -10.0, width: 100.0, height: 20.0 };
         let rotated = |rotation| crate::PageRotatedTextBox {
             owner: BodyObjectAddress { anchor: BodyParagraph { section: 0, paragraph: 0 }, control: 0 },
-            frame, rotation, bounds: frame, story_paragraphs: Some(1),
+            frame, rotation, bounds: frame, story_paragraphs: Some(1), story_runs: None,
         };
         // Clockwise on a y-down page turns the right end of a horizontal bar downward.
         assert!(rotated(45.0).hits(30.0, 30.0) && !rotated(45.0).hits(30.0, -30.0));

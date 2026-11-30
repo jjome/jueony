@@ -160,6 +160,13 @@ impl DocumentReads for RhwpWrap {
     }
 
     #[cfg(windows)]
+    fn deep_group_text_view(
+        &self, document: &Document, page: u32, x: f64, y: f64,
+    ) -> Option<(crate::DeepGroupTextHit, String)> {
+        RhwpWrap::deep_group_text_view(document, page, x, y)
+    }
+
+    #[cfg(windows)]
     fn direct_group_text_view(
         &self, document: &Document, page: u32, x: f64, y: f64,
     ) -> Option<(crate::DirectGroupTextHit, String)> {

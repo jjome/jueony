@@ -272,3 +272,32 @@
 ### 4차에서 만진 공유 파일
 
 `engine/rhwp-wrap/src/lib.rs`(`DirectGroupShapeHit`, `Document::direct_group_shape_hit`), `engine/rhwp-wrap/src/rhwp.rs`(모듈 선언 1줄), `engine/rhwp-wrap/src/rhwp/objects.rs`(캡션 문단 수 범위 1줄·시험), `engine/patches/`(새 패치 1개), `apps/editor-native/src/domain/model.rs`(`DirectGroupShapeHit`), `lib.rs`(내보내기 1줄), `contracts_queries.rs`(기본 메서드 1개), `adapters/rhwp_wrap.rs`, `adapters/engine_queries.rs`, `host.rs`, `jueony.rs`, `recovery.rs`, `story_dialog.rs`(함수 1개), `preview.rs`(필드 1개 추가·1개 형 변경, 모듈 선언 2개, 복구 사슬 2곳, 조건 2곳), `window_document_view.rs`(`DocumentViewBinding` 필드 1개와 리터럴 2곳, 저장 경로 2줄), `window_paint.rs`(1줄), `window_object_commands.rs`(직속 그룹 편집 대화상자, 셀 분기 3줄), `window_rectangle_set_test.rs`. `DocumentViewBinding`을 필드로 나열해 만드는 다른 코드는 `ordered_restore: RefCell::new(None)`을 넣어야 한다.
+
+## 5차 (4차 목록 9·10번)
+
+시작 전과 항목마다 `claude/native-integration-20261201`를 합쳤고 충돌은 없었다. 빌드·검사·시험과 `git apply --check`는 실행하지 않았다. 래퍼 크레이트가 2021판이라 새 엔진 코드에는 let 체인을 쓰지 않았다.
+
+| 목록 | 커밋 | 상태 |
+| --- | --- | --- |
+| 10 | `32fd8bc69`(엔진 패치·래퍼), `6ee13c6ad`(앱) | 완료(작성) — 세 단계 이상 중첩 그룹 글상자의 선택·읽기 전용 보기·선택 재열기 |
+| 9 | `47ec87097` | 부분 — 회전 한 줄 글상자의 복원 캐럿 표시. 입력은 열지 않았다 |
+
+### 10. 세 단계 이상 중첩 그룹 (N014)
+
+- **엔진 패치** `engine/patches/z×229-n014-deep.patch`: `RenderNode::deep_group_rectangle_source`(`DeepGroupRectangleSource { section, paragraph, control, path }`)를 더한다. `shape_layout.rs`의 루트 그룹 자식 배치 뒤 `mark_deep_group_rectangles`가 모델 그룹과 렌더 그룹 노드를 같은 순서로 짝지어 내려가며, 세 단계 이상 아래에 있는 글상자 사각형에 전체 자식 경로를 붙인다. 어느 그룹이든 렌더 자식 수가 모델 자식 수와 다르거나 변환(기울이기·배율)이 있으면 그 아래는 표시하지 않는다. 두 단계는 기존 중첩 표시의 몫이라 붙이지 않는다. `render_tree.rs`·`shape_layout.rs`를 고치는 앞 패치는 z가 226개 이하라 이 패치가 뒤에 적용된다. LF, 끝 공백 없음.
+- **래퍼** `rhwp/deep_group.rs::deep_group_text_view`: 클릭 지점의 글 런 하나에서 표시가 있는 사각형까지 올라가 그 사이가 글상자·줄 노드뿐인지 본다. 렌더 그룹 수가 경로 길이와 같고 모두 같은 루트 컨트롤인지도 본다. 모델 경로를 따라 내려가 한 문단 평문 전체 줄, 잠금·캡션·회전·뒤집기 없음을 확인한다. 3–8단계까지 받는다. 이를 위해 `objects.rs`의 `with_group_run`, `verified_group_run`, `plain_text_box_paragraph`를 `pub(super)`로 넓혔다.
+- **앱**: `DeepGroupTextHit`, `DocumentReads::deep_group_text_view`(기본 `None`) → `RhwpWrap` → `Host` → `Jueony`. 미리보기는 클릭(`begin_text_drag`, 표 셀 글상자 분기 다음)으로 `deep_group_focus`를 잡는다. 그 뒤 “글상자 문단 보기”가 켜지고 `window_deep_group_view.rs`가 읽기 전용 줄 보기(`inspect_nested_group_text_box`)를 연다. 확인한 선택은 새 기록 `deep-group-text-box.json`(스키마 1)에 문서 지문·루트 그룹·경로·줄과 함께 저장되고, 같은 줄을 다시 볼 때 복원된다. 선택은 쓸 때마다 저장된 클릭 지점을 다시 적중해 같은 경로·줄일 때만 유효하다. `has_rectangle_focus`가 본문 입력을 막고 `ordered_object_bounds`가 윤곽을 그린다.
+- **하지 않은 것**: 깊은 그룹 줄의 편집과 미저장 복원은 넣지 않았다. 직속·두 단계 편집은 템플릿 경로 단계를 고정 길이로 쓰므로 같은 방식으로 늘릴 수 있으나 이번 범위 밖이다.
+- 시험 표적: 엔진 `rhwp::deep_group::tests::n014_deep_group_line_is_read_with_its_whole_path_hwp`·`_hwpx`(3·4단계, 두 단계는 받지 않음, 패치 적용 필요). 앱 `view_preferences::deep_group_text_box_view::tests::n014_deep_group_view_binds_the_root_group_path_and_line`. 창 시험은 쓰지 않았다.
+
+### 9. 회전 글상자 캐럿 (N014)
+
+- 이 편집기의 렌더러는 쪽 글 런을 회전 없이 그린다. 회전 글상자 안의 글 런도 회전 전 틀 안 좌표로 쪽 글 런에 들어가므로, 캐럿을 그 런 위에 두면 화면 글자와 맞는다. 이 판단은 고정 엔진의 투영 코드(`run.rotation`은 글자 회전이고 도형 회전은 사각형 변환에 있음)를 읽고 한 것이라 실제 화면으로 확인해야 한다.
+- **엔진**: `PageRotatedTextBox::story_runs`를 더했다. 한 문단 회전 글상자는 평문 글상자와 같은 증명(`owned_direct_story_runs`)으로 자기 런 범위를 남긴다. 이 함수는 소유자와 바깥 경계를 따로 받도록 바꿨다. 회전 글상자의 바깥 경계는 회전 전 틀이다.
+- **앱**: `Preview::rotated_text_box_caret`는 선택된 한 문단 회전 글상자에 접힌 미저장 범위가 있을 때 그 위치(UTF-16)를 돌려준다. `window_paint.rs`가 이를 그리기 틀의 선택 글상자·캐럿으로 넘기고, `render.rs`는 선택 증명을 평문 글상자에서 못 찾으면 회전 글상자에서 찾는다. F2 캐럿 모드·TSF 입력·캐럿 이동은 회전 글상자에 열지 않았다. 입력 경로(`insert_at_selected_text_box_caret` 등)가 단일 평문 글상자만 받기 때문이다.
+- **부분인 이유**: 캐럿은 보이지만 그 자리에서 입력할 수 없다. 여러 문단·여러 줄 회전 글상자에는 캐럿을 그리지 않는다. 엔진 렌더(인쇄·PDF)는 회전해서 그리므로 그쪽 화면과는 위치가 다르다.
+- 시험 표적: 앱 `preview::rotated_text_box::tests::n014_rotated_one_line_box_shows_its_restored_caret_in_both_formats`. 엔진 회귀: 기존 `rotated_*`, `captioned_*`, 직속 글상자 `story_runs` 시험(도우미 서명 변경).
+
+### 5차에서 만진 공유 파일
+
+`engine/rhwp-wrap/src/lib.rs`(`DeepGroupTextHit`, `Document::deep_group_text_view`, `PageRotatedTextBox::story_runs`), `engine/rhwp-wrap/src/rhwp.rs`(모듈 선언 1줄, 회전 런 기록), `rhwp/objects.rs`(가시성 3곳, 회전 리터럴 2곳), `rhwp/cell_search_geometry.rs`(도우미 서명), `engine/patches/`(새 패치 1개), `apps/editor-native/src/domain/model.rs`(`DeepGroupTextHit`, `PageRotatedTextBox::story_runs`), `lib.rs`(내보내기), `contracts_queries.rs`(기본 메서드 1개), `adapters/rhwp_wrap.rs`, `adapters/engine_queries.rs`, `host.rs`, `jueony.rs`, `preview.rs`(필드 1개·모듈 선언·클릭 분기·초기화), `preview/rectangle_view.rs`(1줄), `preview/group_child_order.rs`(1줄), `view_preferences.rs`(모듈 선언), `document_menu.rs`(1줄), `window_document_view.rs`(모듈 선언·호출), `window_paint.rs`(선택 글상자·캐럿 입력), `render.rs`(선택 증명 조회). `PageRotatedTextBox`를 필드로 나열해 만드는 다른 코드는 `story_runs: None`을 넣어야 한다.

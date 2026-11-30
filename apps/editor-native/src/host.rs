@@ -2717,6 +2717,13 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     }
 
     #[cfg(windows)]
+    pub(crate) fn deep_group_text_view(
+        &self, version: DocumentVersion, page: u32, x: f64, y: f64,
+    ) -> Option<(crate::DeepGroupTextHit, String)> {
+        self.engine().deep_group_text_view(self.current_document(version).ok()?.document(), page, x, y)
+    }
+
+    #[cfg(windows)]
     pub(crate) fn direct_group_text_view(
         &self, version: DocumentVersion, page: u32, x: f64, y: f64,
     ) -> Option<(crate::DirectGroupTextHit, String)> {

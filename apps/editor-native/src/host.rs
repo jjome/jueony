@@ -721,13 +721,13 @@ impl Host {
         approved_binding: &crate::view_preferences::VerifiedViewSource, approved: &BoundHwpSumCopy,
         path: PathBuf,
     ) -> Result<SaveReceipt, FileError> {
-        let (_source, binding, copy) = self.stage_bound_hwp_sum_copy(version, target)?;
+        let (source, binding, copy) = self.stage_bound_hwp_sum_copy(version, target)?;
         if &binding != approved_binding || &copy != approved { return Err(FileError::ExternalChange); }
         let _policy = self.current_document(version).map_err(FileError::Document)?
             .hold_edit_policy().map_err(FileError::Document)?;
-        let mut destination = FileBinding::new_target(path)?;
-        if destination.format() != DocumentFormat::Hwp { return Err(FileError::FormatMismatch); }
-        destination.save(version, copy.bytes())
+        // The original held since staging is handed to the copy stage and kept until publication.
+        save::save_copy(path, version, Some(DocumentFormat::Hwp), |_| Ok((copy.bytes().to_vec(), ())), || Ok(Some(source)))
+            .map(|(receipt, ())| receipt)
     }
 
     fn current_document(&self, version: DocumentVersion) -> Result<&EngineDocument, DocumentError> {
@@ -3020,12 +3020,9 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         &self, version: DocumentVersion, style: u8, name: &str, path: PathBuf,
     ) -> Result<(SaveReceipt, u8), FileError> {
         let source = self.current_document(version).map_err(FileError::Document)?;
-        let mut target = FileBinding::new_target(path)?;
-        if target.format() != DocumentFormat::Hwpx {
-            return Err(FileError::FormatMismatch);
-        }
-        let (bytes, id) = self.editing.paragraph_style_copy(source, style, name).map_err(FileError::Document)?;
-        Ok((target.save(version, &bytes)?, id))
+        save::save_copy(path, version, Some(DocumentFormat::Hwpx), |_| {
+            self.editing.paragraph_style_copy(source, style, name)
+        }, || Ok(None))
     }
 
     #[cfg(windows)]
@@ -3043,23 +3040,21 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         if source.format() != format || crate::file_storage::path_format(&path) != Some(format) {
             return Err(FileError::FormatMismatch.into());
         }
-        let mut target = FileBinding::new_target(path)?;
-        let bytes = self.engine().encode_password_protected_copy(document.engine_document(), format, password)
-            .map_err(FileError::Document)?;
-        let _source_guard = source.hold_verified_source()?;
-        Ok(target.save(version, &bytes)?)
+        // The bound original is held from the end of encoding until the copy is published.
+        let engine = self.engine();
+        save::save_copy(path, version, Some(format), |format| {
+            engine.encode_password_protected_copy(document.engine_document(), format, password).map(|bytes| (bytes, ()))
+        }, || source.hold_verified_source().map(Some))
+            .map(|(receipt, ())| receipt).map_err(Into::into)
     }
 
     pub(crate) fn export_character_style_copy(
         &self, version: DocumentVersion, style: u8, name: &str, path: PathBuf,
     ) -> Result<(SaveReceipt, u8), FileError> {
         let source = self.current_document(version).map_err(FileError::Document)?;
-        let mut target = FileBinding::new_target(path)?;
-        if target.format() != DocumentFormat::Hwpx {
-            return Err(FileError::FormatMismatch);
-        }
-        let (bytes, id) = self.editing.character_style_copy(source, style, name).map_err(FileError::Document)?;
-        Ok((target.save(version, &bytes)?, id))
+        save::save_copy(path, version, Some(DocumentFormat::Hwpx), |_| {
+            self.editing.character_style_copy(source, style, name)
+        }, || Ok(None))
     }
 
     pub(crate) fn save_document(&mut self, version: DocumentVersion) -> Result<SaveReceipt, FileError> {
@@ -3146,10 +3141,10 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         let id = allocate_document_id().map_err(FileError::Document)?;
         let file = self.files.get_mut(&version.document).ok_or(FileError::NoFileBinding)?;
         file.validate_format(bytes)?;
+        // The selected snapshot's bytes stand in for encoding: they must open as a document first.
         let mut restored = self.editing.open(id, bytes).map_err(FileError::Document)?;
         restored.edit_policy = policy;
-        let receipt = file.save(restored.version(), bytes)?;
-        let stamp = file.history_stamp();
+        let (receipt, stamp) = save::save_to_binding(file, restored.version(), |_| Ok(bytes.to_vec()), |_, _, _, after| after)?;
         let file = self.files.remove(&version.document).expect("verified binding");
         self.documents.remove(&version.document);
         self.documents.insert(id, restored);
@@ -3183,20 +3178,18 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
             return Ok(false);
         }
 
-        let _source_guard = file.hold_verified_source()?;
+        let source_guard = file.hold_verified_source()?;
         if &file.verified_streaming_view_source()? != source {
             return Err(FileError::ExternalChange);
         }
         let (_, original) = file.verified_history_source(version).map_err(|_| FileError::ReadFailed)?;
+        // The review copy derives from the saved original, so it is encoded before a target exists:
+        // a source outside the writer's contract returns false without touching the target.
         let Some(bytes) = self.engine().encode_blank_story_review_copy(&original, kind).map_err(FileError::Document)?
         else {
             return Ok(false);
         };
-        let mut target = FileBinding::new_target(path)?;
-        if target.format() != DocumentFormat::Hwpx {
-            return Err(FileError::FormatMismatch);
-        }
-        target.save(version, &bytes)?;
+        save::save_copy(path, version, Some(DocumentFormat::Hwpx), |_| Ok((bytes, ())), || Ok(Some(source_guard)))?;
         Ok(true)
     }
 

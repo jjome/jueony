@@ -9918,7 +9918,7 @@ impl WindowState {
                 }
                 MacroLibraryAction::CopyForm(index) | MacroLibraryAction::CopyFormFromFile(index)
                 | MacroLibraryAction::CopyFormStory(index) | MacroLibraryAction::RegisteredForm(index) => {
-                    use jueony_editor_native::{business_form::BusinessFormTemplate, macro_replay::{DocumentMacro, VariableType}};
+                    use jueony_editor_native::{business_template::form_link::{self, BusinessFormTemplate}, macro_replay::{DocumentMacro, VariableType}};
                     let registered = matches!(action, MacroLibraryAction::RegisteredForm(_));
                     let from_file = matches!(action, MacroLibraryAction::CopyFormFromFile(_)) || registered;
                     let story_page = if matches!(action, MacroLibraryAction::CopyFormStory(_)) {
@@ -9958,8 +9958,7 @@ impl WindowState {
                             RegisteredFormAction::Relink => {
                                 let Some(path) = file_dialog::open_document(hwnd).map_err(|error| error.to_string())?
                                     else { return Ok(None) };
-                                let form = BusinessFormTemplate::open(path).map_err(file_error_message)?;
-                                let binding = form.local_binding().map_err(file_error_message)?;
+                                let (form, binding) = form_link::inspect_candidate(path).map_err(file_error_message)?;
                                 if !crate::model_dialog::confirm_local_template_binding(
                                     hwnd, definition.name(), current.map(|value| value.path()), Some(binding.path()),
                                 )? { return Ok(None); }
@@ -9990,7 +9989,7 @@ impl WindowState {
                                 check_context(&mut workspaces)?;
                                 let preview = {
                                     let _workspace = workspaces.guard_workspace_activation(workspace.get(), revision)?;
-                                    let template = BusinessFormTemplate::open_registered(binding)
+                                    let template = form_link::open_linked(binding)
                                         .map_err(|_| "등록한 양식 파일이 변경되었습니다. 등록 양식에서 다시 연결하세요.")?;
                                     let bytes = template.registered_view_bytes(binding).map_err(file_error_message)?;
                                     let name = binding.path().file_name().ok_or("등록 양식의 이름을 확인할 수 없습니다.")?
@@ -10010,7 +10009,7 @@ impl WindowState {
                     }
                     let (source_path, active_source, template) = if registered {
                         let binding = definition.local_template().ok_or("업무 정의에 사용할 양식을 먼저 등록하세요.")?;
-                        let template = BusinessFormTemplate::open_registered(binding)
+                        let template = form_link::open_linked(binding)
                             .map_err(|_| "등록한 양식 파일이 변경되었습니다. 등록 양식에서 다시 연결하세요.")?;
                         (binding.path().to_owned(), None, template)
                     } else if from_file {

@@ -1007,7 +1007,7 @@ pub struct Page {
 
 /// A direct text box anchored in a paragraph of one cell of a direct body table.
 /// `table` names the table control in its body paragraph.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CellTextBoxAddress {
     pub table: BodyObjectAddress,
     /// Index in the table's cell list.

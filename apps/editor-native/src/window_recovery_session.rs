@@ -66,6 +66,13 @@ impl WindowState {
                 preview.show_notice(RECOVERY_FAILED);
                 invalidate(hwnd);
             }
+            RecoveryUpdate::OutOfScope(error) => {
+                let notice = RecoveryUpdate::scope_notice(error);
+                if preview.notice() != Some(notice) {
+                    preview.show_notice(notice);
+                    invalidate(hwnd);
+                }
+            }
             RecoveryUpdate::Published if preview.notice() == Some(RECOVERY_FAILED) => {
                 preview.show_notice("자동 복구본을 저장했습니다.");
                 invalidate(hwnd);

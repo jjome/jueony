@@ -159,6 +159,8 @@ impl DocumentTabSession {
                 let state = recovery.poll_with_schedule(now, preview.dirty_version(), schedule, |version| preview.recovery_snapshot(version));
                 if state == RecoveryUpdate::Failed {
                     preview.show_notice(RECOVERY_FAILED);
+                } else if let RecoveryUpdate::OutOfScope(error) = state {
+                    preview.show_notice(RecoveryUpdate::scope_notice(error));
                 }
             }
         }

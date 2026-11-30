@@ -1,5 +1,5 @@
 use crate::profile_directory::{ProfileArea, ProfileDirectory, ProfileError};
-use jueony_editor_native::{DocumentError, DocumentVersion, DraftId, DraftRecovery, DraftSnapshot};
+use jueony_editor_native::{DocumentError, DocumentVersion, DraftId, DraftRecovery, DraftSnapshot, RecoveryScopeError, RecoveryScopePin};
 use jueony_editor_native::view_preferences::AutoRecoverySchedule;
 use jueony_editor_native::workspaces::WorkspaceStore;
 use std::thread::{self, JoinHandle};
@@ -34,7 +34,8 @@ struct ObservedDraft {
 struct PublishJob {
     version: DocumentVersion,
     captured_at: Instant,
-    worker: JoinHandle<Option<DraftId>>,
+    /// `Err(Some(_))` when the original's pinned recovery scope refused the draft.
+    worker: JoinHandle<Result<DraftId, Option<RecoveryScopeError>>>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -42,6 +43,22 @@ pub(crate) enum RecoveryUpdate {
     Idle,
     Published,
     Failed,
+    /// The original's pinned recovery scope refused the draft: another store holds its drafts,
+    /// or the original is being or has been converted to a protected file.
+    OutOfScope(RecoveryScopeError),
+}
+
+impl RecoveryUpdate {
+    /// What the window tells the user when the recovery scope refused a draft.
+    pub(crate) fn scope_notice(error: RecoveryScopeError) -> &'static str {
+        match error {
+            RecoveryScopeError::Moved =>
+                "이 원본의 자동 복구본은 다른 업무 창에서 저장합니다. 이 창에서는 자동 복구본을 저장하지 않습니다.",
+            RecoveryScopeError::Converting | RecoveryScopeError::Protected =>
+                "이 원본은 암호 원본으로 바뀌어 평문 자동 복구본을 저장하지 않습니다.",
+            _ => "이 원본의 자동 복구 범위를 확인하지 못해 자동 복구본을 저장하지 않았습니다.",
+        }
+    }
 }
 
 impl AutoRecovery {
@@ -141,12 +158,26 @@ impl AutoRecovery {
                 };
                 eprintln!("jueony-auto-recovery phase=ProfileDirectory io_kind={:?} os_code={:?}",
                     io.map(std::io::Error::kind), io.and_then(std::io::Error::raw_os_error));
-            }).ok()?;
-            let store = DraftRecovery::open(&directory).map_err(log_recovery_error).ok()?;
-            let id = match store.publish(previous.as_ref(), &snapshot) {
+            }).map_err(|()| None::<RecoveryScopeError>)?;
+            let store = DraftRecovery::open(&directory).map_err(log_recovery_error).map_err(|()| None::<RecoveryScopeError>)?;
+            let publish = || match store.publish(previous.as_ref(), &snapshot) {
                 Err(error) if error.is_missing_entry() => store.publish(None, &snapshot),
                 result => result,
-            }.map_err(log_recovery_error).ok()?;
+            }.map_err(log_recovery_error).map_err(|()| None::<RecoveryScopeError>);
+            // A draft of a saved original is published only inside that original's pinned
+            // recovery scope, so a protected conversion can see and stop every plain draft of it.
+            let id = match snapshot.source_scope() {
+                Some(key) => {
+                    let root = location.recovery_root().ensure().map_err(|_| None::<RecoveryScopeError>)?;
+                    RecoveryScopePin::pin(&root, &directory, key)
+                        .and_then(|pin| pin.publish_if_current(publish))
+                        .map_err(|error| {
+                            eprintln!("jueony-auto-recovery phase=Scope error={error:?}");
+                            Some(error)
+                        })??
+                }
+                None => publish()?,
+            };
             #[cfg(test)]
             if let Some(after_v3) = after_v3 {
                 after_v3();
@@ -157,7 +188,7 @@ impl AutoRecovery {
                     WorkspaceStore::open(&path).ok()?.guard_recovery_activation(workspace, generation)
                 });
             }
-            Some(id)
+            Ok(id)
         });
         match worker {
             Ok(worker) => {
@@ -177,7 +208,11 @@ impl AutoRecovery {
         }
         let Some(job) = self.sent.take() else { return RecoveryUpdate::Idle };
         match job.worker.join() {
-            Ok(Some(id)) => {
+            Ok(Err(Some(scope))) => {
+                self.retry_after = Some(now + RETRY_PERIOD);
+                RecoveryUpdate::OutOfScope(scope)
+            }
+            Ok(Ok(id)) => {
                 self.published = Some((job.version, id));
                 if let Some(observed) = self.observed.as_mut()
                     && observed.version.document == job.version.document && observed.version != job.version
@@ -305,5 +340,35 @@ mod tests {
         assert_ne!(recreated, existing);
         let restored = store.read(&recreated[0]).unwrap().unwrap().restore(&mut restored_editor).unwrap();
         assert_eq!(restored_editor.paragraph(restored, BODY).unwrap(), "한글 끝");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_saved_original_publishes_drafts_only_in_its_pinned_recovery_store() {
+        let base = tempfile::tempdir().unwrap();
+        let root = ProfileDirectory::from_local_app_data(base.path(), ProfileArea::Recovery).unwrap();
+        let workspace = root.for_recovery_workspace(4);
+        let mut editor = open();
+        let start = editor.create_document().unwrap();
+        editor.save_new_file(start, base.path().join("원본.hwpx")).unwrap();
+        let body = editor.replace_text(ReplaceText {
+            version: start, range: TextRange { paragraph: BODY, bytes: 0..0 }, replacement: "범위",
+        }).unwrap();
+        let now = Instant::now();
+        let later = now + QUIET_PERIOD;
+
+        let mut pinned_window = AutoRecovery::with_activation(workspace, None);
+        pinned_window.poll(now, Some(body), |_| panic!("captured before quiet period"));
+        pinned_window.poll(later, Some(body), |version| DraftSnapshot::capture(&editor, version, DocumentFormat::Hwpx));
+        assert_eq!(finish(&mut pinned_window, later), RecoveryUpdate::Published);
+
+        // A window scoped to another store may not add plain drafts of the same original.
+        let mut other_window = AutoRecovery::with_activation(root.clone(), None);
+        other_window.poll(now, Some(body), |_| panic!("captured before quiet period"));
+        other_window.poll(later, Some(body), |version| DraftSnapshot::capture(&editor, version, DocumentFormat::Hwpx));
+        assert_eq!(finish(&mut other_window, later), RecoveryUpdate::OutOfScope(RecoveryScopeError::Moved));
+        let root_store = root.existing().unwrap().unwrap();
+        assert!(DraftRecovery::open(&root_store).unwrap().drafts().unwrap().is_empty());
+        assert!(RecoveryUpdate::scope_notice(RecoveryScopeError::Moved).contains("다른 업무 창"));
     }
 }

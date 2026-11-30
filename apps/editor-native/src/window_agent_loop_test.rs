@@ -184,8 +184,11 @@ fn n031_agent_loop_menu_reads_edits_once_and_verifies_in_both_formats() {
                         assert_eq!(text, EDITED);
                         // The existing read-range receipt and its one-step undo apply to the run's edit.
                         assert!(state.model_session.read_range_receipt.borrow().is_some());
+                        // The run's own receipt needs no file and re-reads the live revision.
+                        assert!(state.last_agent_run_receipt().unwrap().contains("승인한 문구 그대로 확인됨"));
                         menu(owner, MenuCommand::Undo);
                         assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, BODY);
+                        assert!(state.last_agent_run_receipt().unwrap().contains("확인하지 않음"));
                     }
                     "declined" => {
                         assert_eq!((record.end, record.edit), (RunEnd::EditDeclined, RunEdit::Declined));

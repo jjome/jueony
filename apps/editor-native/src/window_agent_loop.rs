@@ -57,6 +57,9 @@ const DEFAULT_INSTRUCTION: &str = "선택한 문장을 공문서에 맞게 다�
 pub(super) struct AgentLoopSlot {
     active: Option<ActiveAgentRun>,
     records: SessionRunRecords,
+    /// The tab and receipts of the latest run's commit. It needs no file, so it also covers
+    /// a new document that was never saved.
+    last_applied: Option<(u64, Vec<AppliedEdit>)>,
 }
 
 struct ActiveAgentRun {
@@ -502,7 +505,12 @@ impl WindowState {
             self.model_session.discard_document_review(review);
         }
         let Some(record) = active.run.record() else { return };
-        let saved = self.agent_loop.borrow_mut().records.record(&record);
+        let saved = {
+            let mut slot = self.agent_loop.borrow_mut();
+            let applied = active.run.committed_all();
+            slot.last_applied = (!applied.is_empty()).then(|| (active.tab, applied.to_vec()));
+            slot.records.record(&record)
+        };
         let mut notice = record.summary();
         if saved.is_err() {
             notice.push_str(" 실행 기록을 남기지 못했습니다.");
@@ -560,9 +568,13 @@ impl WindowState {
             return;
         }
         let latest = self.agent_loop.borrow().records.latest().map(describe_record);
-        let Some((label, text)) = latest else {
+        let Some((label, mut text)) = latest else {
             return self.set_notice(hwnd, "이 창에서 끝난 AI 실행이 없습니다.");
         };
+        if let Some(receipt) = self.describe_last_applied() {
+            text.push_str("\r\n\r\n");
+            text.push_str(&receipt);
+        }
         self.file_prompt.set(true);
         let shown = crate::story_dialog::inspect_text(hwnd, "최근 AI 실행 기록", &label, &text);
         self.end_file_prompt(hwnd);
@@ -579,6 +591,46 @@ impl WindowState {
     #[cfg(test)]
     pub(super) fn has_active_agent_run(&self) -> bool {
         self.agent_loop.borrow().active.is_some()
+    }
+
+    /// The latest commit's location and size, checked against the live document now. Saved and
+    /// new documents alike: the check reads the applied revision, not the file on disk.
+    fn describe_last_applied(&self) -> Option<String> {
+        let slot = self.agent_loop.try_borrow().ok()?;
+        let (tab, applied) = slot.last_applied.as_ref()?;
+        let preview = self.preview.try_borrow().ok()?;
+        let same_tab = self.active_document_tab().map(|current| current.get()) == Some(*tab);
+        let mut lines = vec!["최근 적용 결과".to_owned()];
+        for edit in applied {
+            let current = same_tab && preview.is_current_version(edit.applied);
+            // Earlier ranges of the same paragraph in one commit shift this one.
+            let shift = applied.iter()
+                .filter(|other| other.range.paragraph == edit.range.paragraph && other.range.bytes.start < edit.range.bytes.start)
+                .map(|other| other.approved.bytes as isize - other.before.bytes as isize).sum::<isize>();
+            let matches = current && edit.range.bytes.start.checked_add_signed(shift).and_then(|start| {
+                let moved = jueony_editor_native::TextRange { paragraph: edit.range.paragraph, bytes: start..start };
+                preview.applied_read_range_text(&moved, edit.approved.bytes)
+            }).is_some_and(|text| TextStamp::of(text) == edit.approved);
+            let status = if matches {
+                "현재 문서에서 승인한 문구 그대로 확인됨"
+            } else if current {
+                "현재 문서에서 승인한 문구를 확인하지 못함"
+            } else {
+                "그 뒤 문서가 바뀌었거나 다른 탭이어서 확인하지 않음"
+            };
+            lines.push(format!(
+                "구역 {} · 문단 {} · 원본 UTF-8 {}..{} · {}자 → {}자 · 리비전 {} → {} · {status}",
+                edit.range.paragraph.section + 1, edit.range.paragraph.index + 1,
+                edit.range.bytes.start, edit.range.bytes.end, edit.before.characters, edit.approved.characters,
+                edit.original.revision, edit.applied.revision,
+            ));
+        }
+        Some(lines.join("\r\n"))
+    }
+
+    #[cfg(test)]
+    pub(super) fn last_agent_run_receipt(&self) -> Option<String> {
+        self.describe_last_applied()
     }
 
     fn agent_run_is_stale(&self, active: &ActiveAgentRun) -> bool {

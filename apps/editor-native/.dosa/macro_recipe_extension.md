@@ -35,3 +35,21 @@
 | 기록 실패가 편집을 남기지 않는다 | 체크포인트 → 편집 → 기록 게시 → 실패 시 복원, 성공 시 이력·리비전 확정 | `publish_recorded_edit`, `*_with_recording` |
 | 저장 형식이 값을 버리지 않는다 | 같은 형식 사본에 적용·저장·재열기하고 값과 셀 원문을 확인한다 | `TableObjectChange::preflight` |
 | 모델에는 고정 계획만 보낸다 | 단계 이름과 슬롯만 직렬화하고 응답을 같은 계획과 비교한다 | `manual_recipe_extension::step`, `accept_response` |
+
+## 2차 명령
+
+[구역 구조 명령](../src/section_structure_recipes.rs) · [표·중첩 표·수식 명령](../src/nested_object_recipes.rs) · [업무 메뉴 입력](../src/preview_recipe_round_two.rs)
+
+| 명령(기록 스키마) | 기록하는 대상과 기준값 | 재생 조건 |
+| --- | --- | --- |
+| `SetPageNumberPosition`(40) | 소유 문단과 원문, 파일 형식, 기존 쪽 번호 위치, 새 위치(위·아래 가운데) | 같은 형식이고 문단 원문과 기존 위치가 같을 때 |
+| `SetPageHide`(40) | 쪽 번호, 소유 문단과 원문, 구역 용지, 감춤 전후 값 | 같은 쪽·문단·용지이고 이전 감춤 값이 같을 때 |
+| `SetSectionGradient`(40) | 구역, 모든/홀수/짝수 쪽, 용지, 이전·새 그러데이션 | 용지와 이전 그러데이션이 같을 때 |
+| `SetSectionPngBackground`(40) | 구역, 용지, 이전 배경 SHA-256, PNG 바이트(512 KiB 이하)와 SHA-256 | 용지와 이전 배경 지문이 같을 때 |
+| `InsertSectionBreak`(40) | 캐럿 문단·바이트, 문단 원문, 엔진 나누기 지문 | 원문과 지문이 같을 때 |
+| `MergeSections`(40) | 오른쪽 구역 번호, 엔진 합치기 지문 | 지문이 같을 때 |
+| `EditTableSpan`(41) | 표 주소, 앵커·시작 셀 원문, 표 격자 지문, 병합 범위 또는 나눌 셀 | 원문·격자가 같고 엔진이 병합·나누기를 허용할 때 |
+| `ReplaceNestedCellText`(41) | 중첩 셀 경로, 앵커 원문, 셀 원문 전체, 바꿀 바이트 범위와 문구 | 같은 경로·범위·원문일 때 |
+| `ReplaceEquationScript`(41) | 쪽, 수식 개체 주소, 앵커 원문, 형식, 원래·새 스크립트 | 같은 형식·쪽·개체이고 원래 스크립트가 같을 때 |
+
+2차 명령은 기록된 대상에서만 재생한다(다른 구역으로 옮기지 않는다). 검토는 같은 형식 사본에 적용·저장·재열기해 결과를 확인하고, 기록 게시 실패는 체크포인트로 되돌린다. 마스킹 AI 단계 이름은 `set_page_number_position`, `set_page_hide`, `set_section_gradient`, `set_section_png_background`, `insert_section_break`, `merge_sections`, `edit_table_span`, `replace_nested_cell_text`, `replace_equation_script`이며, 현재 캐럿 대상(문단·구역·캐럿·표)이 기록된 대상과 같을 때만 적용한다.

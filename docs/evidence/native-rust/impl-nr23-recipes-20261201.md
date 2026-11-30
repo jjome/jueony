@@ -72,3 +72,71 @@
 - `apps/editor-native/src/macro_library_dialog.rs`: 상수 `RECIPE_EXTENSION = 697`, `MacroLibraryAction::RecipeExtension`, 단추 위치 `[145, 716, 124, 18]`, 활성화 두 줄.
 - `apps/editor-native/src/window.rs`: 모듈 선언 두 줄과 `MacroLibraryAction::RecipeExtension` 분기 5줄.
 - `apps/editor-native/src/preview.rs`(모듈 선언 두 줄), `model_dialog.rs`(확인 함수 한 개), `jueony.rs`·`host.rs`·`domain/services/editing.rs`(모듈 선언 각 두세 줄).
+
+## 2차 (통합 담당 2차 요청)
+
+기준: 통합 브랜치 `claude/native-integration-20261201`을 항목마다 합친 뒤 작업했다. 커밋 `24b57c0ff`(2차 recipe·AI 단계·업무 메뉴), `4bb8061c3`(글상자·캡션 fixture 시험). 빌드·시험은 이번에도 실행하지 않았다.
+
+공통
+
+- 기록 스키마: G088 2차 명령은 40, N038 2차 명령은 41. `LATEST_RECORDING_SCHEMA`를 39에서 41로 올렸다. `Command`·`ReplayError`·`Step` 끝에 변형만 추가했다.
+- 새 파일: `section_structure_recipes.rs`(G088 2차), `nested_object_recipes.rs`(N038 2차), `preview_recipe_round_two.rs`(업무 메뉴 입력 해석·검토). 원자 게시 편집 9개를 기존 내 파일(`recipe_extension_edits.rs`·`host_recipe_extension.rs`·`jueony_recipe_extension.rs`)에 추가했다.
+- 2차 명령은 기록된 대상(문단·쪽·구역·캐럿·표)에만 재생한다. 검토 단계에서 같은 형식 사본에 적용·저장·재열기해 결과가 유지되는지 확인하고, 유지되지 않거나 엔진이 거절하는 형식은 편집 없이 거절한다. 기록 게시가 실패하면 체크포인트로 되돌린다.
+- 업무 메뉴 **구역·쪽·표·개체 기록·실행**의 명령 목록이 20개로 늘었다. PNG 배경은 기존 PNG 선택 창(1 MiB 이하, 고정 로컬 드라이브)을 쓰고 기록에는 승인한 바이트(최대 512 KiB)를 넣는다. 구역 나누기·합치기는 입력 없이 변경 전후 확인만 한다.
+- AI 재생: `set_page_number_position`, `set_page_hide`, `set_section_gradient`, `set_section_png_background`, `insert_section_break`, `merge_sections`, `edit_table_span`, `replace_nested_cell_text`, `replace_equation_script` 단계를 추가했다. 명령 이름과 슬롯만 보내고, 현재 캐럿 대상이 기록된 대상과 같을 때만 적용한다(`same_target`). JSON 내보내기·가져오기 이름표도 추가했다.
+
+### G088 2차 — 구현 완료(검증 대기)
+
+사용자 동작
+
+1. 쪽 번호 위치: 캐럿 문단에 쪽 가운데 위/아래 번호를 두거나 옮긴다. 기록은 문단·원문·형식과 기존 위치를 저장하고, HWPX에서 처음 번호를 둘 때는 기존 `check_first_hwpx_page_number` 조건을 따른다. 다른 형식의 재생은 거절한다.
+2. 현재 쪽 감추기: 머리말·꼬리말·바탕쪽·테두리·채우기·쪽 번호 감춤을 기록한다. 쪽 번호, 소유 문단과 원문, 구역 용지, 이전 감춤 값을 확인한다.
+3. 구역 그러데이션 배경(모든/홀수/짝수 쪽): 두 색과 각도(0–359)를 기록하고 이전 그러데이션·용지를 확인한다.
+4. 구역 첫 쪽 PNG 배경: PNG 서명·SHA-256·크기를 확인하고 이전 배경 지문과 용지가 같을 때만 재생한다.
+5. 구역 나누기·앞 구역과 합치기: 엔진의 기존 승인 지문(`section_break_fingerprint`, `section_merge_fingerprint`)과 문단 원문을 저장하고, 재생 직전에 다시 비교한다. 적용 뒤 캐럿은 새 구역 첫 문단(나누기) 또는 앞 구역 첫 문단(합치기)으로 옮긴다.
+
+작성한 시험(`cargo test -p jueony-editor-native --lib section_structure_recipes`)
+
+- `macro_replay::section_structure_recipes::tests::g088_page_hide_recipe_records_replays_and_rolls_back`
+- `…::g088_gradient_recipe_records_replays_and_rolls_back` — 전체·홀수 쪽, 360도 거절
+- `…::g088_png_background_recipe_records_replays_and_rolls_back` — `picture-caption.hwpx`의 PNG, PNG 아닌 바이트 거절
+- `…::g088_section_break_and_merge_recipes_record_replay_and_roll_back` — 다른 원문의 지문 거절, 나눈 사본의 합치기, 첫 구역 합치기 거절
+- `…::g088_page_number_recipe_records_replays_and_rolls_back` — 다른 형식 거절
+- `…::g088_structure_codes_round_trip` — 감춤·홀짝·위치 부호의 왕복
+- 각 시험의 공통 도우미가 형식별로 게시 실패 원복(바이트·이력), 한 번 Undo, 스키마 40, JSON 왕복, 이미 적용된 대상 거절, 낡은 승인 거절, 별도 사본 재생·재열기, `stage` 사본을 확인한다. 엔진이 지원하지 않는 형식은 편집 없이 거절됐는지 확인하고, 명령마다 최소 한 형식에서 기록돼야 통과한다.
+- 실행 파일: `preview::recipe_extension::round_two::tests::nr23_round_two_inputs_parse_only_the_documented_notation`, `macro_replay::manual_model::recipe_extension::tests::nr23_round_two_steps_run_only_on_their_recorded_target`.
+
+못 끝낸 것과 이유
+
+- 빌드·시험·Windows 실제 창 검증: 합본 빌드 대기. 형식별 엔진 지원(HWP의 그러데이션·PNG 배경 등)은 시험을 돌려야 확정된다.
+- AI 재생으로 구역을 합치면 `apply_manual_model`의 기존 갱신 경로(`publish_page_setup`)가 캐럿을 옮기지 않는다. 업무 메뉴 실행은 캐럿을 옮기지만, AI 경로는 기존 함수 수정이 필요해 남겼다.
+
+### N038 2차 — 부분(코드 가능한 항목 완료, 엔진 포트 2건 보류)
+
+사용자 동작
+
+1. 표 셀 병합·나누기: 캐럿 표에서 `병합 시작행 시작열 끝행 끝열` 또는 `나누기 행 열`(1부터)을 기록한다. 표 주소, 앵커 문단·시작 셀 원문, 표 격자 지문(`cell_geometry`)과 엔진의 `can_edit_table_span`을 확인한다. 표 셀에 캐럿이 있으면 적용 뒤 캐럿을 병합 시작 셀로 옮긴다.
+2. 중첩 표 셀 문구: `찾을 문구 => 바꿀 문구`가 중첩 표 셀에서 한 곳만 일치할 때 기록한다. 셀 경로, 셀 원문 전체와 바이트 범위를 저장하고, 재생은 같은 경로·범위·원문일 때만 한다.
+3. 본문 수식 스크립트: 현재 쪽에 직접 수식이 하나일 때 스크립트를 바꿔 기록한다. 쪽, 개체 주소, 앵커 원문, 형식과 원래 스크립트를 확인하고 기존 `replace_inline_equation_script`를 사용한다.
+4. 글상자·캡션 문단(1차 명령)을 `object-stories.hwp/hwpx` fixture로 기록·재생하는 시험을 추가했다.
+
+작성한 시험(`cargo test -p jueony-editor-native --lib nested_object_recipes table_object_recipes`)
+
+- `macro_replay::nested_object_recipes::tests::n038_table_merge_and_split_recipes_record_replay_and_roll_back` — 2×3 표 병합, 병합 사본의 나누기, 역순 범위 거절
+- `…::n038_nested_cell_text_recipe_records_replays_and_rolls_back` — `nested-cell-search.hwpx`, 빈 범위 거절
+- `…::n038_equation_script_recipe_records_replays_and_rolls_back` — `equation-inspector.hwpx`, 다른 형식·빈 스크립트 거절
+- `macro_replay::table_object_recipes::tests::n038_object_text_recipes_record_and_replay_on_caption_and_text_box_fixtures` — 캡션·글상자 각각, 다른 개체 보존, 원문이 다른 사본 거절
+
+못 끝낸 것과 이유
+
+- 사각형 채움: 래퍼에 채움을 바꾸는 포트가 없다. 공식 엔진의 `set_shape_properties_native`는 좌표(x/y_coords)를 다시 쓴다(기존 감사 `nr-23-n038-textbox-fill-port-audit.md`). 좌표·변환·원시 레코드를 보존하는 포트는 `engine/rhwp-wrap/src/rhwp/objects.rs`에서 upstream rhwp의 도형 직렬화 경로를 보고 만들어야 하는데, 이 worktree에는 `upstream/`이 없어 API와 직렬화 동작을 확인하거나 엔진을 빌드할 수 없다. 추측한 엔진 코드가 합본 빌드를 깨지 않도록 작성하지 않았다. 필요한 것: upstream 소스와 엔진 빌드가 있는 환경에서 `resize_body_rectangle_extents`와 같은 형태(복사한 섹션 모델 digest 대조 + `atomic_edit`)의 단색 채움 포트와 양형식 왕복 시험.
+- PNG 이외 그림 명령: 래퍼의 그림 API(`body_png_picture`, `resize_inline_png`, 레이아웃의 `PagePicture.png`)가 PNG 전용이다. JPEG 등은 `rhwp/pictures.rs`의 엔진 확장이 먼저 필요해 같은 이유로 보류했다.
+- 중첩 표 셀 병합·나누기: 엔진 API(`edit_nested_table_span`)는 있으나 Windows 전용 보기 상태 타입 `CellTablePath`를 기록에 담는 형식과 중첩 표 격자 지문 설계가 더 필요해 이번에는 셀 문구 명령만 했다.
+- 빌드·시험·Windows 실제 창 검증: 합본 빌드 대기.
+
+### 2차에서 바꾼 공유 파일
+
+- `macro_store.rs`: `LATEST_RECORDING_SCHEMA` 39→41(한 줄).
+- `macro_replay.rs`: 모듈 선언 두 개, `ReplayError` 6개·`Command` 9개 변형, `recording_schema`·`manual_exchange_label`·`is_valid_recording`·`stage` 분기.
+- `manual_macro_model.rs`: `Step` 끝 변형 9개.
+- `window.rs`·`macro_library_dialog.rs`·`model_dialog.rs`·`preview.rs`는 2차에서 바꾸지 않았다.

@@ -20,6 +20,9 @@ mod owned_character_style;
 // N011: portable v1 packages whose shapes the target lacks.
 #[path = "portable_construction.rs"]
 mod portable_construction;
+// N011: outline paragraph styles that bring their section outline definition.
+#[path = "outline_move.rs"]
+mod outline_move;
 
 /// Record counts of the target before any resource was appended.
 struct OriginalCounts {

@@ -2300,6 +2300,16 @@ impl Document {
         self.inner.import_portable_styles_constructing(package, saved_format)
     }
 
+    /// Imports an outline paragraph style and, when the two section outline
+    /// definitions differ, moves the source definition into this document's
+    /// single section. Refused while any paragraph here uses an outline shape,
+    /// because those paragraphs would be renumbered.
+    pub fn import_outline_paragraph_style_with_definition(
+        &mut self, source: &Self, style: u8, name: &str,
+    ) -> Result<u8, EditDocumentError> {
+        self.inner.import_outline_paragraph_style_with_definition(&source.inner, style, name)
+    }
+
     /// Imports a portable v1 character style onto a record of its own.
     pub fn import_owned_portable_character_style(
         &mut self, style: &PortableParagraphStyleDefinition, saved_format: Option<DocumentFormat>,

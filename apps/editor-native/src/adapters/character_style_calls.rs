@@ -33,6 +33,13 @@ impl RhwpWrap {
         document.import_owned_portable_character_style(&style, saved_format).map_err(edit_error)
     }
 
+    /// N011: imports an outline paragraph style with its section outline definition.
+    pub(crate) fn import_outline_paragraph_style_with_definition(
+        document: &mut Document, source: &Document, style: u8, name: &str,
+    ) -> Result<u8, DocumentError> {
+        document.import_outline_paragraph_style_with_definition(source, style, name).map_err(edit_error)
+    }
+
     /// N011: imports a checked portable package, building the shapes the target lacks.
     #[cfg(windows)]
     pub(crate) fn import_portable_styles_constructing(

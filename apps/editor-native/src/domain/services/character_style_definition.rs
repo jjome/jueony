@@ -81,6 +81,22 @@ impl Editing<RhwpWrap> {
         })
     }
 
+    /// N011: imports an outline paragraph style with its section outline
+    /// definition as one undoable edit.
+    pub(crate) fn import_outline_paragraph_style_with_definition(
+        &self, document: &mut EngineDocument<RhwpWrap>, version: DocumentVersion, source_bytes: &[u8],
+        style: u8, name: &str,
+    ) -> Result<(DocumentVersion, u8), DocumentError> {
+        use crate::contracts::DocumentEngine;
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let source = self.engine.open(source_bytes)?;
+        self.record_change(document, |_, document| {
+            RhwpWrap::import_outline_paragraph_style_with_definition(document, &source, style, name)
+        })
+    }
+
     /// N011: imports a checked portable package as one undoable edit, building
     /// the paragraph and character shapes the document lacks.
     #[cfg(windows)]

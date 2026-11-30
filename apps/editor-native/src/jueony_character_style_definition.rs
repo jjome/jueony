@@ -57,6 +57,16 @@ impl Jueony {
         self.host.import_owned_portable_character_style(version, source)
     }
 
+    /// N011: imports an outline paragraph style from another document as one
+    /// undoable edit. When the two section outline definitions differ, the
+    /// source definition moves into this document's single section. Refused
+    /// while any paragraph here uses an outline shape.
+    pub fn import_outline_paragraph_style_with_definition(
+        &mut self, version: DocumentVersion, source_bytes: &[u8], style: u8, name: &str,
+    ) -> Result<(DocumentVersion, u8), DocumentError> {
+        self.host.import_outline_paragraph_style_with_definition(version, source_bytes, style, name)
+    }
+
     /// N011: imports a portable v1 style file as one undoable edit. Unlike
     /// `import_portable_styles`, it builds paragraph shapes, character
     /// shapes, tab definitions and basic borders the document lacks, and

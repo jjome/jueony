@@ -207,3 +207,21 @@ HWP·HWPX의 글자 런에는 스타일 ID가 없다. 런은 글자 모양 ID만
   - `lib.rs` 메서드 한 개
   - 앱의 N012 파일 네 개(어댑터·편집·호스트·공개 API)에 각 함수 한 개
 - **시험 표적.** `rhwp::paragraph_alignment::style_resource_copy::portable_construction::tests::n011_portable_package_builds_missing_paragraph_and_character_shapes_in_both_formats`
+
+### N011-2c 구역 개요 정의의 다른 문서 이동
+
+- **사용자 동작.** 개요 수준 문단 스타일(예: '개요 1')을 다른 문서로 가져올 때 두 문서의 구역 개요 정의가 다르면, 원본 개요 정의를 대상에 새로 추가하고 대상의 단일 구역이 그 정의를 쓰게 한다.
+  - 대상에서 개요 문단 모양을 쓰는 문단이 하나라도 있으면(모든 이야기 포함) 그 번호가 바뀌므로 바꾼 내용 없이 거절한다.
+  - 개요 문단 모양·글자 모양·테두리·탭·글꼴은 2a의 복사 규칙을 따르고, 한 번의 Undo 단계다.
+  - 저장·재열기에서 구역의 개요 ID, 추가한 개요 정의 지문, 추가 레코드를 대조한다.
+- **기존 동작과의 관계.** 기존 가져오기는 그대로 두었다. 같은 정의만 허용하고 문서의 구역 정의를 바꾸지 않는다. 이 동작은 구역 정의를 바꾸므로 별도 API로 열었다.
+  - 래퍼: `Document::import_outline_paragraph_style_with_definition`
+  - 앱: `Jueony::import_outline_paragraph_style_with_definition(version, source_bytes, style, name)`
+  - 메뉴 연결은 nr11-gallery가 한다.
+- **바꾼 파일.**
+  - `engine/rhwp-wrap/src/rhwp/outline_move.rs`(새 파일)
+  - `style_resource_copy.rs` 모듈 선언
+  - `lib.rs` 메서드
+  - 앱 N012 파일 네 개에 각 함수 한 개
+- **시험 표적.** `rhwp::paragraph_alignment::style_resource_copy::outline_move::tests::n011_outline_style_moves_its_section_outline_definition_when_the_target_has_no_outline_text`
+- **못 한 것.** 여러 구역 문서는 거절한다. 구역마다 개요 정의가 달라 어느 구역에 둘지 사용자 선택이 필요하다.

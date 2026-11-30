@@ -564,15 +564,19 @@ impl ModelJob {
         selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
         rounds: Option<usize>, tab: Option<u64>, policy_path: Option<PathBuf>,
     ) -> io::Result<Self> {
-        #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
-        let provider = OpenAiResponses::loopback(crate::window::take_openai_edit_test_port()
-            .ok_or_else(|| io::Error::other("missing OpenAI candidate loopback port"))?);
-        #[cfg(not(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests")))]
-        let provider = OpenAiResponses::new();
+        let port = ports::openai_usage("OpenAI candidate")?;
+        Self::spawn_body_candidates_over(port, selection, prompt, consent, key, rounds, tab, policy_path)
+    }
+
+    /// G083: bounded candidate rounds run over any port that reports token usage.
+    pub(crate) fn spawn_body_candidates_over(
+        port: ports::UsagePort, selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
+        rounds: Option<usize>, tab: Option<u64>, policy_path: Option<PathBuf>,
+    ) -> io::Result<Self> {
+        use jueony_editor_native::model_runtime::UsageTextPort;
         Self::spawn_body_candidates_with(selection, prompt, consent, rounds, tab, policy_path,
-            move |request, cancellation, timeout, max_output_tokens| match max_output_tokens {
-                Some(limit) => provider.generate_candidate_with_usage(request, &key, cancellation, timeout, limit),
-                None => provider.generate_with_usage(request, &key, cancellation, timeout),
+            move |request, cancellation, timeout, max_output_tokens| {
+                port.generate_counted(request, &key, cancellation, timeout, max_output_tokens)
             })
     }
 
@@ -1594,6 +1598,49 @@ mod tests {
                 else { panic!("an agent turn publishes only its own output") };
             assert_eq!(result, reply.map(str::to_owned));
         }
+    }
+
+    #[test]
+    fn g083_body_candidates_run_over_an_injected_usage_port() {
+        use jueony_editor_native::model_runtime::{BODY_CANDIDATE_OUTPUT_TOKENS_PER_CALL, UsageTextPort};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct SyntheticUsage(Arc<AtomicUsize>, std::thread::ThreadId);
+        impl UsageTextPort for SyntheticUsage {
+            fn generate_counted(
+                &self, request: GenerationRequest<'_>, _: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+                max_output_tokens: Option<u32>,
+            ) -> Result<(GenerationOutcome, OpenAiUsage), ModelFailure> {
+                assert_ne!(thread::current().id(), self.1);
+                assert!(!cancellation.is_cancelled());
+                assert!(timeout > Duration::ZERO && timeout <= REQUEST_TIMEOUT);
+                assert_eq!(max_output_tokens, Some(BODY_CANDIDATE_OUTPUT_TOKENS_PER_CALL));
+                assert_eq!(request.prompt, "합성 승인");
+                self.0.fetch_add(1, Ordering::Relaxed);
+                Ok((GenerationOutcome { selection: request.selection.clone(), text: r#""합성 후보""#.into() }, OpenAiUsage::Missing))
+            }
+        }
+
+        let model = ModelSelection::openai("synthetic-model".into()).unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let job = ModelJob::spawn_body_candidates_over(
+            Arc::new(SyntheticUsage(Arc::clone(&calls), thread::current().id())), model.clone(), "합성 승인".into(),
+            NetworkConsent::from_user_approval(&model), Arc::new(ApiKey::new("synthetic-key".into()).unwrap()),
+            Some(2), Some(42), None,
+        ).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while !job.is_finished() {
+            assert!(std::time::Instant::now() < deadline, "synthetic candidate worker did not finish");
+            job.check_candidate_dispatch(true, |tab| {
+                assert_eq!(tab, Some(42));
+                Some(true)
+            });
+            thread::sleep(Duration::from_millis(1));
+        }
+        let summary = job.candidate_summary().unwrap();
+        assert!(matches!(job.finish().unwrap(), Ok(ModelOutput::ConvergedBodyCandidate(text)) if text == "합성 후보"));
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        assert_eq!(summary.calls, [Some(OpenAiUsage::Missing); 2]);
     }
 
     #[test]

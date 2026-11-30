@@ -361,6 +361,7 @@ impl crate::model_session::PendingDocumentEdit {
             Self::BodyParagraphInsert(_, review) => review.structure_units(),
             Self::StyleCreate(review) => review.structure_units(),
             Self::StyleRename(review) => review.structure_units(),
+            Self::PageHide(target) => target.structure_units(),
             _ => return None,
         })
     }

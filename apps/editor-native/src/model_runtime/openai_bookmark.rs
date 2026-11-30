@@ -914,6 +914,18 @@ impl OpenAiResponses {
             "Propose applying the locally prepared table formula fill at slot 0.")
     }
 
+    pub const COPY_FILL_PROMPT: &str = "로컬 슬롯의 같은 값 채우기를 제안하세요.";
+
+    pub fn generate_copy_fill(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::COPY_FILL_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "fill_table_copies",
+            "Propose copying the locally prepared seed cell values at slot 0.")
+    }
+
     pub const MONTH_FILL_PROMPT: &str = "로컬 슬롯의 한 달 간격 날짜 채우기를 제안하세요.";
 
     pub fn generate_month_fill(

@@ -225,6 +225,7 @@ impl OpenAiEditRequest {
             Self::HeaderFooterAlignment(..) => OpenAiResponses::HEADER_FOOTER_ALIGNMENT_PROMPT,
             Self::FormulaFill(_) => OpenAiResponses::FORMULA_FILL_PROMPT,
             Self::StoredSum(target) => target.edit_prompt().unwrap_or(OpenAiResponses::STORED_SUM_PROMPT),
+            Self::MonthFill(target) if target.is_copy_fill() => OpenAiResponses::COPY_FILL_PROMPT,
             Self::MonthFill(target) if target.is_month_shortcut() => OpenAiResponses::MONTH_FILL_PROMPT,
             Self::MonthFill(_) => OpenAiResponses::DATE_INTERVAL_FILL_PROMPT,
             Self::SectionTabs(_) => OpenAiResponses::SECTION_TABS_PROMPT,
@@ -473,7 +474,9 @@ impl ModelJob {
                 OpenAiEditRequest::FormulaFill(target) => provider.generate_formula_fill(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiFormulaFill(target)),
                 OpenAiEditRequest::MonthFill(target) => {
-                    let result = if target.is_month_shortcut() {
+                    let result = if target.is_copy_fill() {
+                        provider.generate_copy_fill(request, &key, cancellation, REQUEST_TIMEOUT)
+                    } else if target.is_month_shortcut() {
                         provider.generate_month_fill(request, &key, cancellation, REQUEST_TIMEOUT)
                     } else {
                         provider.generate_date_interval_fill(request, &key, cancellation, REQUEST_TIMEOUT)

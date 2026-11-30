@@ -277,3 +277,6 @@ fn selected(list: HWND) -> isize {
 fn first_line(pane: HWND) -> isize {
     unsafe { SendMessageW(pane, EM_GETFIRSTVISIBLELINE, None, None) }.0
 }
+
+#[path = "model_dialog_change_outline_uia_test.rs"]
+mod automation;

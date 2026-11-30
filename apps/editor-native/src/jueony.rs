@@ -78,7 +78,7 @@ pub struct BodyPagePaperPastePreview {
     source: DocumentVersion,
     source_page: u32,
     target: DocumentVersion,
-    plan: rhwp_wrap::BodyPagePaperPaste,
+    plan: crate::adapters::engine_calls::BodyPagePaperPastePlan,
 }
 
 impl BodyPagePaperPastePreview {

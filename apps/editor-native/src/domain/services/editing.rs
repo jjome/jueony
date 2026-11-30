@@ -3583,23 +3583,14 @@ page: u32, owner: BodyObjectAddress, original: &str, script: Option<&str>,
         }).map(|(version, ())| version)
     }
     pub(crate) fn apply_body_page_paper_paste(
-        &self, target: &mut EngineDocument<crate::adapters::RhwpWrap>, source: &rhwp_wrap::Document,
-        source_page: u32, approved: &rhwp_wrap::BodyPagePaperPaste,
+        &self, target: &mut EngineDocument<crate::adapters::RhwpWrap>,
+        source: &<crate::adapters::RhwpWrap as DocumentEngine>::Document,
+        source_page: u32, approved: &crate::adapters::engine_calls::BodyPagePaperPastePlan,
     ) -> Result<EditReceipt, DocumentError> {
         let (version, caret) = self.record_change(target, |_, document| {
-            document.apply_body_page_paper_paste(source, source_page, approved).map_err(|error| match error {
-                rhwp_wrap::EditDocumentError::InvalidRange => DocumentError::StaleVersion,
-                rhwp_wrap::EditDocumentError::UnsupportedContent => DocumentError::Unsupported,
-                _ => DocumentError::EngineFailure,
-            })
+            crate::adapters::RhwpWrap::apply_body_page_paper_paste(document, source, source_page, approved)
         })?;
-        Ok(EditReceipt {
-            version,
-            caret: TextPosition {
-                paragraph: Paragraph { section: caret.paragraph.section, index: caret.paragraph.paragraph },
-                byte: caret.byte,
-            },
-        })
+        Ok(EditReceipt { version, caret })
     }
 
     pub(crate) fn append_png_body_page(

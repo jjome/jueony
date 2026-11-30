@@ -43,6 +43,41 @@ impl BlankTemplate {
     }
 }
 
+/// Engine-owned evidence for one reviewed body-page paste that also carries the page's paper.
+#[derive(Debug)]
+pub(crate) struct BodyPagePaperPastePlan(rhwp_wrap::BodyPagePaperPaste);
+
+impl BodyPagePaperPastePlan {
+    pub(crate) fn target_page(&self) -> u32 { self.0.target_page() }
+    pub(crate) fn source_text(&self) -> &str { self.0.source_text() }
+    pub(crate) fn restores_target_paper(&self) -> bool { self.0.restores_target_paper() }
+}
+
+impl RhwpWrap {
+    /// Read-only review of inserting a different-paper body page after the exact target page.
+    pub(crate) fn preview_body_page_paper_paste(
+        target: &Document, source: &Document, source_page: u32, target_page: u32,
+    ) -> Result<BodyPagePaperPastePlan, DocumentError> {
+        target.preview_body_page_paper_paste(source, source_page, target_page)
+            .map(BodyPagePaperPastePlan)
+            .map_err(|_| DocumentError::Unsupported)
+    }
+
+    /// Revalidates the approved review against both documents and applies it atomically.
+    /// A review that no longer matches is stale, not a range error.
+    pub(crate) fn apply_body_page_paper_paste(
+        target: &mut Document, source: &Document, source_page: u32, approved: &BodyPagePaperPastePlan,
+    ) -> Result<TextPosition, DocumentError> {
+        target.apply_body_page_paper_paste(source, source_page, &approved.0)
+            .map(app_position)
+            .map_err(|error| match error {
+                EditDocumentError::InvalidRange => DocumentError::StaleVersion,
+                EditDocumentError::UnsupportedContent => DocumentError::Unsupported,
+                _ => DocumentError::EngineFailure,
+            })
+    }
+}
+
 #[cfg(windows)]
 impl RhwpWrap {
     /// A detached HWPX review copy with one blank direct story in its second section.

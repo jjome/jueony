@@ -1049,16 +1049,16 @@ impl Host {
 
     pub(crate) fn preview_body_page_paper_paste(
         &self, origin: &Self, source: DocumentVersion, source_page: u32, target: DocumentVersion, target_page: u32,
-    ) -> Result<rhwp_wrap::BodyPagePaperPaste, DocumentError> {
+    ) -> Result<crate::adapters::engine_calls::BodyPagePaperPastePlan, DocumentError> {
         let source = origin.current_document(source)?.engine_document();
-        self.current_document(target)?.engine_document()
-            .preview_body_page_paper_paste(source, source_page, target_page)
-            .map_err(|_| DocumentError::Unsupported)
+        RhwpWrap::preview_body_page_paper_paste(
+            self.current_document(target)?.engine_document(), source, source_page, target_page,
+        )
     }
 
     pub(crate) fn apply_body_page_paper_paste(
         &mut self, source: DocumentVersion, source_page: u32, target: DocumentVersion,
-        approved: &rhwp_wrap::BodyPagePaperPaste,
+        approved: &crate::adapters::engine_calls::BodyPagePaperPastePlan,
     ) -> Result<EditReceipt, DocumentError> {
         self.current_document(source)?;
         self.current_document(target)?;
@@ -1070,7 +1070,7 @@ impl Host {
 
     pub(crate) fn apply_body_page_paper_paste_from(
         &mut self, origin: &Self, source: DocumentVersion, source_page: u32, target: DocumentVersion,
-        approved: &rhwp_wrap::BodyPagePaperPaste,
+        approved: &crate::adapters::engine_calls::BodyPagePaperPastePlan,
     ) -> Result<EditReceipt, DocumentError> {
         let source = origin.current_document(source)?.engine_document();
         self.current_document(target)?;

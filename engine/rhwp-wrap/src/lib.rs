@@ -1388,6 +1388,21 @@ pub struct BodyField {
     pub value: String,
 }
 
+/// A footnote owned by a paragraph of a direct table cell, read whole from
+/// the page it is drawn on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CellFootnoteView {
+    pub cell: CellParagraph,
+    /// Control index of the footnote in the cell paragraph.
+    pub control: usize,
+    /// The number drawn with the footnote.
+    pub number: u16,
+    /// Plain text of the note's paragraphs joined by CRLF.
+    pub text: String,
+    /// Format digest of each note paragraph.
+    pub style_fingerprints: Vec<[u8; 32]>,
+}
+
 /// Exact paragraph of a cell endnote, independent of the rendered virtual paragraph.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DirectCellEndnoteAddress {
@@ -1905,6 +1920,13 @@ impl Document {
     /// The three CRLF separators are part of the read-only view text.
     pub fn extended_root_footnote_view(&self, page: u32, address: BodyNoteAddress) -> Result<String, BodyNoteError> {
         self.inner.extended_root_footnote_view(page, address)
+    }
+
+    /// Read the only footnote drawn on `page` when a paragraph of a direct,
+    /// unmerged, unprotected table cell owns it and the whole note is drawn
+    /// there. Notes of one to sixteen plain paragraphs are read.
+    pub fn page_cell_footnote_view(&self, page: u32) -> Result<CellFootnoteView, BodyNoteError> {
+        self.inner.page_cell_footnote_view(page)
     }
 
     pub fn four_paragraph_footnote_view(

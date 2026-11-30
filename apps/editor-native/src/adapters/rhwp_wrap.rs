@@ -1095,15 +1095,17 @@ impl DocumentEngine for RhwpWrap {
         document.create_paragraph_style(source, name).map_err(edit_error)
     }
 
+    #[cfg(windows)]
     fn import_portable_styles(
-        &self, document: &mut Document, styles: &rhwp_wrap::PortableStylePackage,
+        &self, document: &mut Document, styles: &crate::model::PortableStyles,
         saved_format: Option<DocumentFormat>,
     ) -> Result<Vec<u8>, DocumentError> {
         let saved_format = saved_format.map(|format| match format {
             DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
             DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
         });
-        document.import_portable_styles_with_validation_format(styles, saved_format).map_err(edit_error)
+        let styles = engine_calls::engine_portable_styles(styles);
+        document.import_portable_styles_with_validation_format(&styles, saved_format).map_err(edit_error)
     }
 
     fn import_paragraph_style(

@@ -305,6 +305,27 @@ impl RhwpWrap {
     }
 }
 
+/// Builds the wrapper's import package from a checked Jueony style package.
+#[cfg(windows)]
+pub(super) fn engine_portable_styles(styles: &crate::model::PortableStyles) -> rhwp_wrap::PortableStylePackage {
+    use crate::model::{PortableStyleDefinition, PortableStyles};
+    let definition = |style: &PortableStyleDefinition| rhwp_wrap::PortableParagraphStyleDefinition {
+        name: style.name.clone(),
+        english_name: style.english_name.clone(),
+        paragraph: style.paragraph.clone(),
+        character: style.character.clone(),
+    };
+    match styles {
+        PortableStyles::Character(style) => rhwp_wrap::PortableStylePackage::Character(definition(style)),
+        PortableStyles::Paragraphs(entries) => rhwp_wrap::PortableStylePackage::Paragraphs(
+            entries.iter().map(|entry| rhwp_wrap::PortableParagraphStyleEntry {
+                definition: definition(&entry.definition),
+                next_package_index: entry.next_package_index,
+            }).collect(),
+        ),
+    }
+}
+
 /// Converts the wrapper's story reading, keeping its record identities only as provenance.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(super) fn story_evidence(

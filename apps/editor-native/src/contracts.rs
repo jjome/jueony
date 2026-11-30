@@ -349,8 +349,9 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    #[cfg(windows)]
     fn import_portable_styles(
-        &self, _: &mut Self::Document, _: &rhwp_wrap::PortableStylePackage, _: Option<DocumentFormat>,
+        &self, _: &mut Self::Document, _: &crate::model::PortableStyles, _: Option<DocumentFormat>,
     ) -> Result<Vec<u8>, DocumentError> {
         Err(DocumentError::Unsupported)
     }

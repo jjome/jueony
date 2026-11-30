@@ -380,6 +380,33 @@ pub(crate) struct ComparisonStoredSum<'a> {
     pub value: &'a str,
 }
 
+/// One validated plain v1 style definition from a Jueony style package.
+/// The paragraph and character fields keep the package's canonical JSON objects.
+#[cfg(windows)]
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PortableStyleDefinition {
+    pub name: String,
+    pub english_name: String,
+    pub paragraph: serde_json::Value,
+    pub character: serde_json::Value,
+}
+
+/// A portable paragraph style and the index of its next style in the same package.
+#[cfg(windows)]
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PortableStyleEntry {
+    pub definition: PortableStyleDefinition,
+    pub next_package_index: usize,
+}
+
+/// A supported standalone package after its names, fields and local links were checked.
+#[cfg(windows)]
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum PortableStyles {
+    Paragraphs(Vec<PortableStyleEntry>),
+    Character(PortableStyleDefinition),
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TableDimensions {
     pub rows: u16,

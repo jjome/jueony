@@ -402,7 +402,7 @@ impl Host {
 
     #[cfg(windows)]
     fn import_resolved_portable_styles(
-        &mut self, version: DocumentVersion, styles: &rhwp_wrap::PortableStylePackage,
+        &mut self, version: DocumentVersion, styles: &crate::model::PortableStyles,
     ) -> Result<(DocumentVersion, Vec<u8>), DocumentError> {
         let _target_hold = self.files.get(&version.document)
             .map(FileBinding::hold_verified_source).transpose().map_err(|error| match error {

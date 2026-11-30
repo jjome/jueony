@@ -1134,6 +1134,7 @@ unsafe extern "system" fn window_proc(
             state.layout_chat_pane(hwnd);
         }
         WM_MOVE => invalidate(hwnd),
+        message if crate::modal_activation::route_owner_message(hwnd, message, wparam, lparam) => (),
         WM_SETFOCUS => {
             if unsafe { GetFocus() } == hwnd && state.tsf_restore_on_focus.replace(false) {
                 state.attach_tsf(hwnd);

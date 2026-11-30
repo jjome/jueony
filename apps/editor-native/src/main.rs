@@ -35,6 +35,8 @@ mod macro_dialog;
 #[cfg(windows)]
 mod macro_library_dialog;
 #[cfg(windows)]
+mod modal_activation;
+#[cfg(windows)]
 mod model_dialog;
 #[cfg(windows)]
 mod n_up;

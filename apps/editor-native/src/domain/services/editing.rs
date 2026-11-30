@@ -24,6 +24,8 @@ mod body_paste;
 pub(crate) mod cell_find;
 #[path = "nested_cell_find.rs"]
 pub(crate) mod nested_cell_find;
+#[path = "recipe_extension_edits.rs"]
+mod recipe_extension_edits;
 
 const MAX_BODY_MATCHES: usize = 4096;
 

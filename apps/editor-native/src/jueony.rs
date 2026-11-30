@@ -33,6 +33,9 @@ pub mod final_two_line_approval;
 #[path = "workspace_history_restore.rs"]
 pub mod workspace_history_restore;
 
+#[path = "jueony_recipe_extension.rs"]
+mod recipe_extension;
+
 pub struct Jueony {
     host: Host,
     identity: Arc<()>,

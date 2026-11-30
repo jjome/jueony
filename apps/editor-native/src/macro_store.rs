@@ -25,7 +25,7 @@ mod diagnostic;
 const SCHEMA: u32 = 1;
 const LOCAL_TEMPLATE_SCHEMA: u32 = 2;
 const RECORDING_ALIAS_SCHEMA: u32 = 3;
-const LATEST_RECORDING_SCHEMA: u32 = 37;
+const LATEST_RECORDING_SCHEMA: u32 = 39;
 const MAX_NAME_BYTES: usize = 512;
 const MAX_DEFINITIONS: usize = 128;
 const MAX_SNAPSHOT_BYTES: usize = 4 * 1024 * 1024;

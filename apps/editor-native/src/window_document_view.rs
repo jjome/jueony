@@ -18,6 +18,8 @@ use super::*;
 mod rectangle_set_view;
 #[path = "window_cell_text_box_view.rs"]
 mod cell_text_box_view;
+#[path = "window_nested_group_edit.rs"]
+mod nested_group_edit;
 
 use jueony_editor_native::workspaces::{LinkedFileIdentity, ProtectedOriginalSaveApproval};
 

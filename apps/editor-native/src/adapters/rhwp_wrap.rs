@@ -343,6 +343,28 @@ original: &str, script: Option<&str>,
             .map_err(edit_error)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn replace_nested_group_text_line(
+        document: &mut Document, format: DocumentFormat, point: (f64, f64),
+        hit: &crate::NestedGroupTextHit, original: &str, replacement: &str,
+    ) -> Result<bool, DocumentError> {
+        let (engine_hit, current) = document.nested_group_text_view(0, point.0, point.1)
+            .ok_or(DocumentError::StaleVersion)?;
+        let app_hit = crate::NestedGroupTextHit {
+            group: crate::BodyObjectAddress { anchor: app_paragraph(engine_hit.group.anchor), control: engine_hit.group.control },
+            children: engine_hit.children, utf16: engine_hit.utf16.clone(), bounds: page_rect(engine_hit.bounds),
+        };
+        if current != original || app_hit != *hit {
+            return Err(DocumentError::StaleVersion);
+        }
+        let format = match format {
+            DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
+            DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
+        };
+        document.replace_nested_group_text_line(format, point, &engine_hit, original, replacement)
+            .map_err(edit_error)
+    }
+
     fn app_direct_group_text_hit(hit: rhwp_wrap::DirectGroupTextHit) -> crate::DirectGroupTextHit {
         crate::DirectGroupTextHit {
             root_bounds: hit.root_bounds.map(page_rect),

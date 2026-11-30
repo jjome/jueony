@@ -154,6 +154,9 @@ impl WindowState {
     }
 
     pub(super) fn edit_selected_group_text_line(&self, hwnd: HWND) {
+        if self.group_text_highlight.borrow().as_ref().is_some_and(|selected| matches!(selected.hit, GroupTextHit::Nested(_))) {
+            return self.edit_selected_nested_group_text_line(hwnd);
+        }
         let tab_epoch = self.manual_model_tab_epoch.get();
         let Some((selected, hit, original)) = self.selected_group_text_box_view(hwnd, &self.preview.borrow())
             .filter(|(selected, hit, _)| selected.frame.page == 0 && hit.root_bounds.is_some())

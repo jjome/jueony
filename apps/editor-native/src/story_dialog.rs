@@ -187,11 +187,11 @@ pub(crate) fn view_text_box_paragraph_selection(
     owner: HWND, text: &str, initial: Option<(usize, usize)>,
 ) -> Result<Option<(usize, usize)>, StoryDialogError> {
     use jueony_editor_native::view_preferences::text_box_view::TextBoxView;
-    if !TextBoxView::paragraph_range_is_valid(text, (0, 0)) {
+    if !TextBoxView::story_range_is_valid(text, (0, 0)) {
         return Err(StoryDialogError::InvalidText);
     }
     let lines = text.split("\r\n").count() as u8;
-    let valid = |range| TextBoxView::paragraph_range_is_valid(text, range);
+    let valid = |range| TextBoxView::story_range_is_valid(text, range);
     let (confirmed, units) = show_native_text(
         owner, "글상자 문단 보기", "읽기 전용 · 확인하면 선택 위치를 기억합니다.",
         text, true, initial.filter(|&range| valid(range)), SelectionCapture::Paragraphs(lines), None, true,
@@ -777,7 +777,8 @@ fn native_template(
         (height, fields)
     } else if read_only && multiline && tracked {
         let extra = match capture {
-            SelectionCapture::Paragraphs(lines @ 5..=8) => 12 * u16::from(lines - 4),
+            // One edit line per paragraph, up to the sixteen-paragraph text box story.
+            SelectionCapture::Paragraphs(lines @ 5..=16) => 12 * u16::from(lines - 4),
             _ => 0,
         };
         (144 + extra, vec![

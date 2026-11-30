@@ -984,10 +984,15 @@ pub(super) fn preview_text_box(
                 && plain_text_box_paragraph(first) && plain_text_box_paragraph(last)
                 && text_box_paragraph_has_plain_content(middle) && character_shapes(middle).is_some());
     let paragraphs = text_box.paragraphs.as_slice();
-    let restorable_plain_paragraph_count = (plain_rectangle && (4..=8).contains(&paragraphs.len())
-        && paragraphs.first().is_some_and(|paragraph| !paragraph.text.is_empty())
-        && paragraphs.last().is_some_and(|paragraph| !paragraph.text.is_empty())
-        && paragraphs.iter().all(plain_text_box_paragraph)).then_some(paragraphs.len());
+    // Four to sixteen paragraphs follow the three-paragraph rule: the first and the last,
+    // which is the edit target, keep one character shape; paragraphs between them are only read.
+    let restorable_plain_paragraph_count = (plain_rectangle
+        && (4..=MAX_TEXT_BOX_STORY_PARAGRAPHS).contains(&paragraphs.len())
+        && paragraphs.first().is_some_and(|paragraph| !paragraph.text.is_empty() && plain_text_box_paragraph(paragraph))
+        && paragraphs.last().is_some_and(|paragraph| !paragraph.text.is_empty() && plain_text_box_paragraph(paragraph))
+        && paragraphs[1..paragraphs.len() - 1].iter().all(|paragraph| {
+            text_box_paragraph_has_plain_content(paragraph) && character_shapes(paragraph).is_some()
+        })).then_some(paragraphs.len());
     let bounds = intersect_rects(page_rect(node.bbox), clip)?;
     Some(PageTextBox {
         owner: BodyObjectAddress { anchor, control }, bounds,
@@ -995,6 +1000,9 @@ pub(super) fn preview_text_box(
         restorable_plain_paragraph_count, story_runs: None,
     })
 }
+
+/// The most paragraphs of a direct text box story that carry a restorable selection.
+pub(crate) const MAX_TEXT_BOX_STORY_PARAGRAPHS: usize = 16;
 
 fn plain_text_box_paragraph(paragraph: &Paragraph) -> bool {
     text_box_paragraph_has_plain_content(paragraph)

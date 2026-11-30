@@ -156,9 +156,21 @@ mod tests {
     use super::*;
     use jueony_editor_native::{DocumentFormat, DraftRecovery, DraftSnapshot};
 
-    /// `object-stories.hwpx` holds one direct text box with the paragraph "가😀다".
+    fn plain_runs(text: &str) -> String {
+        format!(r#"<hp:run charPrIDRef="0"><hp:t>{text}</hp:t></hp:run>"#)
+    }
+
     fn two_paragraph_fixture(second: &str) -> Vec<u8> {
+        story_fixture(&[plain_runs(second)])
+    }
+
+    /// `object-stories.hwpx` holds one direct text box with the paragraph "가😀다".
+    /// Each entry of `added` is the run markup of one more paragraph in that box.
+    fn story_fixture(added: &[String]) -> Vec<u8> {
         use std::io::{Cursor, Read, Write};
+        let added: String = added.iter().map(|runs| {
+            format!(r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">{runs}</hp:p>"#)
+        }).collect();
         let fixture = include_bytes!("../../tests/fixtures/object-stories.hwpx");
         let mut input = zip::ZipArchive::new(Cursor::new(fixture.as_slice())).unwrap();
         let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -173,7 +185,7 @@ mod tests {
                     let drawing = document.descendants().find(|node| node.tag_name().name() == "drawText").unwrap();
                     drawing.descendants().find(|node| node.tag_name().name() == "p").unwrap().range().end
                 };
-                xml.insert_str(end, &format!(r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>{second}</hp:t></hp:run></hp:p>"#));
+                xml.insert_str(end, &added);
                 output.start_file(entry.name(), zip::write::SimpleFileOptions::default()).unwrap();
                 output.write_all(xml.as_bytes()).unwrap();
                 rewritten = true;
@@ -183,6 +195,63 @@ mod tests {
         }
         assert!(rewritten);
         output.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn n014_story_view_covers_mixed_middle_runs_and_up_to_sixteen_paragraphs_in_both_formats() {
+        use jueony_editor_native::view_preferences::text_box_view::TextBoxView;
+        let mixed = r#"<hp:run charPrIDRef="0"><hp:t>나</hp:t></hp:run><hp:run charPrIDRef="5"><hp:t>😀끝</hp:t></hp:run>"#;
+        let plain = |count: usize| (0..count).map(|index| plain_runs(&format!("문단{index}"))).collect::<Vec<_>>();
+        let with = |mut added: Vec<String>, at: usize, runs: &str| {
+            added[at] = runs.to_owned();
+            added
+        };
+        // Each case lists the paragraphs after "가😀다" and the paragraph count the engine must report.
+        let cases = [
+            ("four plain", plain(3), Some(4)),
+            ("five with mixed second", with(plain(4), 0, mixed), Some(5)),
+            ("eight with mixed seventh", with(plain(7), 5, mixed), Some(8)),
+            ("nine plain", plain(8), Some(9)),
+            ("sixteen with mixed fourth", with(plain(15), 2, mixed), Some(16)),
+            ("seventeen plain", plain(16), None),
+            ("five with mixed last", with(plain(4), 3, mixed), None),
+            ("five with empty last", with(plain(4), 3, &plain_runs("")), None),
+        ];
+        for (name, added, expected) in cases {
+            let fixture = story_fixture(&added);
+            for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+                let scratch = tempfile::tempdir().unwrap();
+                let source = scratch.path().join(format!("story.{extension}"));
+                let mut writer = jueony_editor_native::open();
+                let seed = writer.open_document(&fixture).unwrap();
+                let bytes = writer.encode_document(seed, format).unwrap();
+                std::fs::write(&source, &bytes).unwrap();
+                let mut preview = Preview::new().unwrap();
+                preview.open_file(source.clone()).unwrap();
+                let item = {
+                    let [item] = preview.page().unwrap().text_boxes.as_slice() else { panic!("{name}: one direct text box") };
+                    *item
+                };
+                assert_eq!(item.restorable_plain_paragraph_count, expected, "{name} {format:?}");
+                assert!(!item.restorable_selection && !item.restorable_second_paragraph
+                    && !item.restorable_middle_paragraph, "{name} {format:?}");
+                let center = (item.bounds.x + item.bounds.width / 2.0, item.bounds.y + item.bounds.height / 2.0);
+                assert!(preview.begin_text_drag(center.0, center.1).is_some(), "{name} {format:?}");
+                let capture = preview.selected_text_box_for_edit().unwrap();
+                assert_eq!(capture.paragraph, added.len(), "{name} {format:?}");
+                assert_eq!(preview.saved_text_box_view_matches(&capture), expected.is_some(), "{name} {format:?}");
+                let view = preview.selected_text_box_paragraphs();
+                assert_eq!(view.is_some(), expected.is_some(), "{name} {format:?}");
+                if let Some((_, text)) = view {
+                    assert_eq!(text.split("\r\n").count(), added.len() + 1, "{name} {format:?}");
+                    assert!(text.starts_with("가😀다\r\n"), "{name} {format:?}");
+                    let reverse = (text.len(), "가😀".len());
+                    assert!(TextBoxView::story_range_is_valid(&text, reverse), "{name} {format:?}");
+                }
+                assert!(!preview.has_unsaved_changes(), "{name} {format:?}");
+                assert_eq!(std::fs::read(&source).unwrap(), bytes, "{name} {format:?}");
+            }
+        }
     }
 
     #[test]

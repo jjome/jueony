@@ -204,12 +204,21 @@ impl Preview {
         source: &std::path::Path,
     ) -> Result<Vec<u8>, DocumentError> {
         self.gallery_paragraph_style()?;
-        if self.file_path().is_none() || self.has_unsaved_changes() {
+        let (version, imported) = if self.file_path().is_none() {
+            // N013: a never-saved document must accept the import in both save formats.
+            self.editor.import_reviewed_gallery_styles_before_first_save(self.version, store, review, source)?
+        } else if self.has_unsaved_changes() {
             return Err(DocumentError::Unsupported);
-        }
-        let (version, imported) = self.editor.import_reviewed_gallery_styles(self.version, store, review, source)?;
+        } else {
+            self.editor.import_reviewed_gallery_styles(self.version, store, review, source)?
+        };
         self.refresh_formatted_body(version);
         Ok(imported)
+    }
+
+    /// Whether the gallery import targets a never-saved document.
+    pub(crate) fn gallery_import_before_first_save(&self) -> bool {
+        self.file_path().is_none()
     }
 
     pub(crate) fn gallery_next_is_self(&self, style: &jueony_editor_native::ParagraphStyleBasics) -> Option<bool> {
@@ -288,7 +297,11 @@ impl Preview {
     pub(crate) fn apply_imported_body_style_selection(
         &mut self, captured: BodyStyleSelection, style_id: u8,
     ) -> Result<(), DocumentError> {
-        let _source = self.editor.hold_verified_source(self.version).map_err(|_| DocumentError::StaleVersion)?;
+        // A never-saved document has no source; its revision and selection still bind the edit.
+        let _source = match self.file_path() {
+            Some(_) => Some(self.editor.hold_verified_source(self.version).map_err(|_| DocumentError::StaleVersion)?),
+            None => None,
+        };
         self.apply_body_style_selection(captured, style_id)
     }
 

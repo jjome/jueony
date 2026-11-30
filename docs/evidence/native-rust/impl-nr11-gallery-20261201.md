@@ -243,3 +243,38 @@ nr11-style-defs가 만든 공개 API(`character_style_link`, `dedicate_character
 - 회귀: `n012_imported_character_style_ordinary_save_preserves_definition_and_range`, `n012_native_body_character_style_keeps_exact_stored_shape_and_undo`, `n012_reopened_character_style_menu_uses_repointed_shape_in_both_formats`, `n012_delete_unused_character_style_menu_roundtrips_both_formats`, N011 Win32 가져오기 시험. 생성·가져오기가 소유 레코드로 바뀌었으므로 저장 모양 ID를 직접 단언하는 기대값이 있으면 확인이 필요하다.
 
 **남은 것.** 머리말·꼬리말·각주·미주·글상자·캡션의 연결 범위는 래퍼가 옮기지 않아, 그런 참조가 있으면 메뉴가 멈춘다(이야기별 소유 범위 계약 필요). Agent 경로는 연결하지 않았다. 한글 2024 대조는 외부 환경 필요.
+
+### N013 · 저장 전 새 문서의 기관 스타일 적용 (구현 완료 · 미검증)
+
+**형식 계약.** 저장한 문서는 파일 형식으로 가져오기를 검증한다. 저장한 적 없는 새 문서는 아직 형식이 없으므로, HWP와 HWPX **두 형식 모두**에서 통과해야 가져온다. 현재 리비전을 엔진 계약(`DocumentEngine::encode`·`open`)으로 HWP와 HWPX 사본으로 만들어 다시 연 뒤, 같은 검토 패키지를 각 형식 검증으로 가져와 본다. 둘 다 통과하면 실제 문서에 한 편집으로 가져온다(검증 형식 HWPX). 그래서 첫 저장 때 어느 형식을 골라도 같은 정의가 저장된다. 원본 고정과 승인 중 교체 거절은 저장한 문서와 같은 `with_reviewed_gallery_styles`가 맡는다.
+
+**사용자 동작**
+
+- 메뉴 1899는 저장한 적 없는 문서에서도 열린다. 확인 창에 "아직 저장하지 않은 새 문서입니다. HWP와 HWPX 두 저장 형식의 검증을 모두 통과한 정의만 가져오며, 본문은 유지합니다."를 표시한다.
+- 가져온 뒤의 '가져오기만 완료/선택에 적용' 목록은 저장한 문서와 같다. 새 문서에는 원본 파일이 없으므로 적용 직전 원본 확인을 건너뛰고, 리비전·탭·선택 고정으로 대상을 묶는다.
+- 저장한 문서는 기존처럼 저장 뒤 바뀌지 않았을 때만 가져온다. 안내 문구를 "변경 사항을 저장한 뒤 일반 본문 문단에서 기관 스타일을 가져오세요."로 바꿨다.
+
+**바꾼 파일**
+
+- 새 파일
+  - `apps/editor-native/src/host_gallery_before_save.rs`: 두 형식 검증과 가져오기
+  - `apps/editor-native/src/jueony_gallery_before_save.rs`: 공개 API `import_reviewed_gallery_styles_before_first_save`와 라이브러리 시험
+- `apps/editor-native/src/host.rs`, `apps/editor-native/src/jueony.rs`: 모듈 선언 각 세 줄
+- `apps/editor-native/src/preview/body_style_selection.rs`: 새 문서 분기, `gallery_import_before_first_save`, 원본 확인을 바인딩 문서에만 적용
+- `apps/editor-native/src/window_body_style.rs`: 1899의 대상 조건·확인 문구
+- `apps/editor-native/src/window_gallery_style_shortcuts_test.rs`: 시험 추가, 바뀐 문구 단언
+
+**합본 빌드에서 실행할 시험**
+
+- 라이브러리 `jueony::gallery_before_save::tests::n013_gallery_import_before_first_save_holds_for_both_formats`
+  - 저장 전 문서에서 한 편집으로 가져오기와 적용
+  - HWP·HWPX 첫 저장본의 정의·참조·원문, Undo 두 단계
+  - 교체된 프로필은 `StaleVersion`이고 문서는 그대로
+  - 바인딩 문서는 `Unsupported`
+- 앱 `native-isolated-desktop-tests` `window::window_body_style::gallery_style_shortcuts::tests::n013_gallery_import_before_first_save_applies_and_saves_in_both_formats`
+  - 창의 첫 새 문서에서 취소, 가져오기와 바로 적용(리비전 +2)
+  - 저장 여부 불변, HWP·HWPX 다른 이름으로 저장 뒤 재열기
+  - Undo 두 단계, 프로필 바이트 불변
+- 회귀: `n013_gallery_import_only_and_apply_are_separate_edits_in_both_formats`. 변경된 저장 문서 거절 문구를 바꿨다.
+
+**남은 것.** 메뉴 1705(번호 선언 일괄 적용)는 저장한 문서만 지원한다. 저장 전 문서는 저장 정의를 형식 없이 휴대용 정의로 내보낼 수 없어 선언마다 '전체 정의 확인 불가'로 거절되고 번호 배정은 바뀌지 않는다. 첫 저장 뒤 다시 실행하면 된다. 한글 2024 대조는 외부 환경 필요.

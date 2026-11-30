@@ -93,6 +93,8 @@ const USER_STYLE_DIGIT_TITLE: &str = "사용자 스타일 번호 배정";
 const GALLERY_TITLE: &str = "기관 스타일 프로필 미리보기";
 const STYLE_PROFILE_ERROR: &str = "프로필의 사용자 스타일 번호 배정을 읽거나 저장할 수 없습니다.";
 const GALLERY_IMPORT_ONLY_NOTICE: &str = "기관 스타일 정의만 가져왔습니다. 본문 서식은 바꾸지 않았습니다.";
+const GALLERY_BEFORE_FIRST_SAVE: &str =
+    "아직 저장하지 않은 새 문서입니다. HWP와 HWPX 두 저장 형식의 검증을 모두 통과한 정의만 가져오며, 본문은 유지합니다.";
 const GALLERY_APPLY_STALE_NOTICE: &str =
     "문서 원본 또는 선택이 변경되어 가져온 스타일을 적용하지 않았습니다. 가져온 정의는 문서에 남아 있습니다.";
 
@@ -246,12 +248,15 @@ impl WindowState {
 
     pub(super) fn import_gallery_paragraph(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) { return; }
-        let eligible = {
+        // N013: a never-saved document may import; a saved one must be unchanged since its save.
+        let (eligible, before_first_save) = {
             let preview = self.preview.borrow();
-            preview.file_path().is_some() && !preview.has_unsaved_changes() && preview.gallery_paragraph_style().is_ok()
+            let before_first_save = preview.gallery_import_before_first_save();
+            ((before_first_save || !preview.has_unsaved_changes()) && preview.gallery_paragraph_style().is_ok(),
+                before_first_save)
         };
         if !eligible {
-            return self.set_notice(hwnd, "파일을 저장한 뒤 일반 본문 문단에서 기관 스타일을 가져오세요.");
+            return self.set_notice(hwnd, "변경 사항을 저장한 뒤 일반 본문 문단에서 기관 스타일을 가져오세요.");
         }
         let Some(mut store) = self.user_style_workspace() else {
             return self.set_notice(hwnd, "기관 스타일을 가져올 활성 업무를 확인하세요.");
@@ -295,9 +300,13 @@ impl WindowState {
                 comparison.push_str(&format!("\n{title}\n정의 SHA-256: {}", style.definition_sha256));
             }
             if !current() { return Err("파일 선택 중 문서 또는 활성 업무가 변경되었습니다."); }
-            if !crate::model_dialog::confirm_gallery_style_import(
-                hwnd, "본문과 저장된 스타일·번호 지정은 유지합니다.", &comparison,
-            ).map_err(|_| "기관 스타일 확인 창을 열 수 없습니다.")? {
+            let before = if before_first_save {
+                GALLERY_BEFORE_FIRST_SAVE
+            } else {
+                "본문과 저장된 스타일·번호 지정은 유지합니다."
+            };
+            if !crate::model_dialog::confirm_gallery_style_import(hwnd, before, &comparison)
+                .map_err(|_| "기관 스타일 확인 창을 열 수 없습니다.")? {
                 return Ok(None);
             }
             let review = review.select_import_entry(&entry_id).map_err(|_| "선택한 기관 스타일 항목이 변경되었습니다.")?;

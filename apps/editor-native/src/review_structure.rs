@@ -160,6 +160,12 @@ impl ReviewStructure {
             if same && index == 0 && total > 1 {
                 continue;
             }
+            if !same {
+                if let Some(units) = cell_rows(hint, old_lines, new_lines) {
+                    units.into_iter().for_each(|unit| structure.push(unit));
+                    continue;
+                }
+            }
             structure.push(unit(hint, old_lines, new_lines, same));
         }
         structure
@@ -349,6 +355,108 @@ fn unit(hint: Option<StructureKind>, old: &[Line<'_>], new: &[Line<'_>], same: b
     }
 }
 
+/// Splits a block that lists one table cell per line, such as a formula or date fill, into a
+/// unit per cell whose value differs. Lines without a cell address are keyed by their first
+/// segment, so a setting shown on one side only is still listed. Cells repeated unchanged on
+/// both sides are context and are not listed.
+fn cell_rows(hint: Option<StructureKind>, old: &[Line<'_>], new: &[Line<'_>]) -> Option<Vec<StructureUnit>> {
+    let (old_rows, new_rows) = (keyed_rows(old), keyed_rows(new));
+    let cells = |rows: &[KeyedRow<'_, '_>]| rows.iter().filter(|row| row.cell).count();
+    let (old_cells, new_cells) = (cells(&old_rows), cells(&new_rows));
+    let listed = old_cells.max(new_cells) >= 2 || (old_cells >= 1 && new_cells >= 1 && old.len() != new.len());
+    if !listed {
+        return None;
+    }
+    // Keys in order of first appearance, before side first.
+    let mut order: Vec<&str> = Vec::with_capacity(old_rows.len() + new_rows.len());
+    let mut seen = std::collections::HashSet::with_capacity(order.capacity());
+    for row in old_rows.iter().chain(&new_rows) {
+        if seen.insert(row.key) {
+            order.push(row.key);
+        }
+    }
+    let old_by_key: std::collections::HashMap<&str, &KeyedRow<'_, '_>> = old_rows.iter().map(|row| (row.key, row)).collect();
+    let new_by_key: std::collections::HashMap<&str, &KeyedRow<'_, '_>> = new_rows.iter().map(|row| (row.key, row)).collect();
+    if old_by_key.len() != old_rows.len() || new_by_key.len() != new_rows.len() {
+        // A repeated key would hide one of its lines, so the block stays one unit.
+        return None;
+    }
+    let block_start = |lines: &[Line<'_>]| lines.first().map_or(0..0, |line| line.at.start..line.at.start);
+    let mut units = Vec::new();
+    for key in order {
+        let (left, right) = (old_by_key.get(key), new_by_key.get(key));
+        if let (Some(left), Some(right)) = (left, right) {
+            if left.line.text == right.line.text {
+                continue;
+            }
+        }
+        let value = |row: Option<&&KeyedRow<'_, '_>>| row.map_or(String::new(), |row| row.value.to_owned());
+        let (before, after) = match (left, right) {
+            (Some(left), Some(right)) if left.cell && right.cell => {
+                let (_, old_rest, new_rest) = differing_segments(left.value, right.value);
+                (old_rest, new_rest)
+            }
+            _ => (value(left), value(right)),
+        };
+        let cell = left.or(right).is_some_and(|row| row.cell);
+        let kind = hint.unwrap_or_else(|| if cell { StructureKind::TableCell } else { kind_of(key, &before, &after) });
+        let operation = match (left, right) {
+            (None, Some(_)) => StructureOperation::Insert,
+            (Some(_), None) => StructureOperation::Delete,
+            _ => inferred_operation(false, &before, &after),
+        };
+        units.push(StructureUnit {
+            kind, operation,
+            location: single_line(key, MAX_LOCATION_CHARS),
+            before: single_line(&before, MAX_VALUE_CHARS),
+            after: single_line(&after, MAX_VALUE_CHARS),
+            before_at: left.map_or_else(|| block_start(old), |row| row.line.at.clone()),
+            after_at: right.map_or_else(|| block_start(new), |row| row.line.at.clone()),
+        });
+    }
+    // A block whose only differences are outside keyed rows keeps the whole-block unit.
+    (!units.is_empty()).then_some(units)
+}
+
+struct KeyedRow<'a, 'b> {
+    line: &'b Line<'a>,
+    /// The cell address, or the first segment of a line without one.
+    key: &'a str,
+    value: &'a str,
+    cell: bool,
+}
+
+/// One row per line with content. A cell address is `N행 M열`, alone or after one label segment.
+fn keyed_rows<'a, 'b>(lines: &'b [Line<'a>]) -> Vec<KeyedRow<'a, 'b>> {
+    lines.iter().filter(|line| !line.text.trim().is_empty()).map(|line| {
+        let text = line.text.trim();
+        let mut ends = text.match_indices(SEGMENT).map(|(at, _)| at).chain([text.len()]);
+        let first = ends.next().unwrap_or(text.len());
+        let second = ends.next();
+        let split = move |end: usize| (&text[..end], text.get(end + SEGMENT.len()..).unwrap_or(""));
+        if is_cell_address(&text[..first]) && first < text.len() {
+            let (key, value) = split(first);
+            return KeyedRow { line, key, value, cell: true };
+        }
+        if let Some(second) = second.filter(|&end| end < text.len()) {
+            if is_cell_address(&text[first + SEGMENT.len()..second]) {
+                let (key, value) = split(second);
+                return KeyedRow { line, key, value, cell: true };
+            }
+        }
+        let (key, value) = if first < text.len() { split(first) } else { (text, "") };
+        KeyedRow { line, key, value, cell: false }
+    }).collect()
+}
+
+/// Exactly `N행 M열` with decimal numbers.
+fn is_cell_address(segment: &str) -> bool {
+    let Some((row, column)) = segment.split_once(' ') else { return false };
+    let number = |part: &str, unit: &str| part.strip_suffix(unit)
+        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()));
+    number(row, "행") && number(column, "열")
+}
+
 /// The first differing line of one side.
 fn value_text(lines: &[Line<'_>]) -> String {
     lines.iter().map(|line| line.text.trim()).find(|text| !text.is_empty()).unwrap_or_default().to_owned()
@@ -390,7 +498,7 @@ fn stated_operation(location: &str) -> Option<StructureOperation> {
 fn inferred_operation(describes_action: bool, before: &str, after: &str) -> StructureOperation {
     let absent = |value: &str| {
         let value = value.trim();
-        value.is_empty() || value.ends_with("없음") || matches!(value, "(빈 내용)" | "(빈 셀 텍스트)")
+        value.is_empty() || value.ends_with("없음") || matches!(value, "(빈 내용)" | "(빈 셀)" | "(빈 셀 텍스트)")
     };
     match (absent(before), absent(after)) {
         (true, false) => StructureOperation::Insert,
@@ -585,6 +693,48 @@ mod tests {
             let [unit] = structure.units() else { panic!("{before:?}: one unit expected, got {:?}", structure.units()) };
             assert_eq!((unit.kind, unit.operation), (kind, operation), "{before:?} → {after:?}");
         }
+    }
+
+    #[test]
+    fn multi_cell_fills_list_each_changed_cell_and_skip_unchanged_context() {
+        // The layout of the formula fill review: one line per cell, the template only after.
+        let before = "1행 2열 · 10\n2행 2열 · 20\n3행 2열 · 30";
+        let after = "원본 수식 · =A1*2\n1행 2열 · =A1*2 → 2\n2행 2열 · 20\n3행 2열 · =A3*2 → 6";
+        let structure = ReviewStructure::derive(Some(StructureKind::TableCell), before, after);
+        let rows: Vec<_> = structure.units().iter()
+            .map(|unit| (unit.location.as_str(), unit.operation, unit.before.as_str(), unit.after.as_str())).collect();
+        assert_eq!(rows, [
+            ("1행 2열", StructureOperation::Replace, "10", "=A1*2 → 2"),
+            ("3행 2열", StructureOperation::Replace, "30", "=A3*2 → 6"),
+            ("원본 수식", StructureOperation::Insert, "", "=A1*2"),
+        ], "the unchanged 2행 2열 is context, and the template on one side is still listed");
+        assert_eq!(structure.summary(), "3개 · 표 셀 3");
+        let third = structure.row_target(1).unwrap();
+        assert_eq!(third, (utf16(before, "3행 2열"), utf16(after, "3행 2열")));
+        // A line only on one side moves the other pane to the start of its block.
+        assert_eq!(structure.row_target(2), Some((0, 0)));
+
+        // The layout of the date fill review: shared interval and seed, then the filled cells.
+        let side = |second: &str, third: &str| format!(
+            "간격 · 한 달\n기준 셀 · 1행 1열 · 2026-01-31\n1행 2열 · {second}\n1행 3열 · {third}");
+        let structure = ReviewStructure::derive(None, &side("(빈 셀)", "2026-03-31"), &side("2026-02-28", "2026-03-31"));
+        let [unit] = structure.units() else { panic!("{:?}", structure.units()) };
+        assert_eq!((unit.kind, unit.operation, unit.location.as_str(), unit.after.as_str()),
+            (StructureKind::TableCell, StructureOperation::Insert, "1행 2열", "2026-02-28"));
+    }
+
+    #[test]
+    fn a_single_cell_or_a_location_line_keeps_the_block_unit() {
+        // One addressed value per side with the same layout is one unit, as before.
+        let structure = ReviewStructure::derive(None, "2행 3열 · =SUM(A1:A2)\n100", "2행 3열 · =SUM(A1:A2)\n123");
+        let [unit] = structure.units() else { panic!("{:?}", structure.units()) };
+        assert_eq!((unit.location.as_str(), unit.before.as_str(), unit.after.as_str()), ("2행 3열 · =SUM(A1:A2)", "100", "123"));
+        // Repeated keys on one side would hide a line, so the block is not split.
+        let structure = ReviewStructure::derive(None, "1행 1열 · 가\n1행 1열 · 나", "1행 1열 · 다\n1행 1열 · 라");
+        assert_eq!(structure.units().len(), 1);
+        assert!(is_cell_address("12행 3열"));
+        assert!(!is_cell_address("시작 위치 1행 1열"));
+        assert!(!is_cell_address("1~2행 × 1~2열"));
     }
 
     #[test]

@@ -191,48 +191,45 @@ fn n007_vertical_merge_grows_and_shrinks_with_a_crossing_row_in_both_formats() {
 }
 
 #[test]
-fn n007_hwp_column_insert_extends_title_merge_and_hwpx_is_refused_unchanged() {
+fn n007_column_insert_extends_title_merge_and_reverses_in_both_formats() {
     let mut editor = open();
-    let [hwp, hwpx] = title_fixture(&mut editor);
+    let inputs = title_fixture(&mut editor);
+    for (format, input) in FORMATS.into_iter().zip(inputs) {
+        let original = editor.open_document(&input).unwrap();
+        let table = editor.tables(original, HOST).unwrap()[0];
+        let before = encodings(&editor, original);
+        let before_layout = editor.page_layout(original, 0..1).unwrap();
+        let old_title = merged_owner(&before_layout.pages[0], table);
+        let (inserted, size) = editor.edit_merged_table_grid(original, table, MergedTableEdit::InsertColumn { index: 1 }).unwrap();
+        assert_eq!(size, TableDimensions { rows: 3, columns: 4 });
+        let after_insert = [
+            (1, 0, "가"), (1, 1, ""), (1, 2, "나"), (1, 3, "다"), (2, 0, "라"), (2, 1, ""), (2, 2, "마"), (2, 3, "바"),
+        ];
+        assert_cells(&editor, inserted, table, &after_insert);
+        // HWPX saves the surviving paragraph IDs, so a second save is byte-identical.
+        let saved = editor.encode_document(inserted, format).unwrap();
+        assert_eq!(editor.encode_document(inserted, format).unwrap(), saved, "{format:?}");
+        let reopened = editor.open_document(&saved).unwrap();
+        let reopened_table = editor.tables(reopened, HOST).unwrap()[0];
+        assert_cells(&editor, reopened, reopened_table, &after_insert);
+        let layout = editor.page_layout(reopened, 0..1).unwrap();
+        let title = merged_owner(&layout.pages[0], reopened_table);
+        assert_eq!(text_inside(&layout.pages[0], title.bounds), "제목🙂");
+        let added = layout.pages[0].table_cells.iter()
+            .find(|region| (region.table, region.row, region.column) == (reopened_table, 1, 1)).unwrap();
+        assert!((title.bounds.width - old_title.bounds.width - added.bounds.width).abs() < 0.02);
 
-    let original = editor.open_document(&hwp).unwrap();
-    let table = editor.tables(original, HOST).unwrap()[0];
-    let before = encodings(&editor, original);
-    let before_layout = editor.page_layout(original, 0..1).unwrap();
-    let old_title = merged_owner(&before_layout.pages[0], table);
-    let (inserted, size) = editor.edit_merged_table_grid(original, table, MergedTableEdit::InsertColumn { index: 1 }).unwrap();
-    assert_eq!(size, TableDimensions { rows: 3, columns: 4 });
-    let after_insert = [
-        (1, 0, "가"), (1, 1, ""), (1, 2, "나"), (1, 3, "다"), (2, 0, "라"), (2, 1, ""), (2, 2, "마"), (2, 3, "바"),
-    ];
-    assert_cells(&editor, inserted, table, &after_insert);
-    let saved = editor.encode_document(inserted, DocumentFormat::Hwp).unwrap();
-    let reopened = editor.open_document(&saved).unwrap();
-    let reopened_table = editor.tables(reopened, HOST).unwrap()[0];
-    assert_cells(&editor, reopened, reopened_table, &after_insert);
-    let layout = editor.page_layout(reopened, 0..1).unwrap();
-    let title = merged_owner(&layout.pages[0], reopened_table);
-    assert_eq!(text_inside(&layout.pages[0], title.bounds), "제목🙂");
-    let added = layout.pages[0].table_cells.iter()
-        .find(|region| (region.table, region.row, region.column) == (reopened_table, 1, 1)).unwrap();
-    assert!((title.bounds.width - old_title.bounds.width - added.bounds.width).abs() < 0.02);
-
-    let (deleted, size) = editor.edit_merged_table_grid(
-        inserted, table, MergedTableEdit::DeleteColumn { column: 1, empty_only: true },
-    ).unwrap();
-    assert_eq!(size, TableDimensions { rows: 3, columns: 3 });
-    assert_eq!(editor.page_layout(deleted, 0..1).unwrap(), before_layout);
-    let widened = editor.undo(deleted).unwrap();
-    let undone = editor.undo(widened).unwrap();
-    assert_eq!(encodings(&editor, undone), before);
-
-    // HWPX keeps the existing protection: no merged-table column edit outside the bound two-row shape.
-    let xml = editor.open_document(&hwpx).unwrap();
-    let xml_table = editor.tables(xml, HOST).unwrap()[0];
-    let xml_before = encodings(&editor, xml);
-    for edit in [MergedTableEdit::InsertColumn { index: 1 }, MergedTableEdit::DeleteColumn { column: 1, empty_only: false }] {
-        assert_eq!(editor.edit_merged_table_grid(xml, xml_table, edit), Err(DocumentError::Unsupported));
+        assert!(matches!(
+            editor.edit_merged_table_grid(inserted, table, MergedTableEdit::DeleteColumn { column: 2, empty_only: true }),
+            Err(DocumentError::Unsupported),
+        ), "{format:?}: an occupied column stays");
+        let (deleted, size) = editor.edit_merged_table_grid(
+            inserted, table, MergedTableEdit::DeleteColumn { column: 1, empty_only: true },
+        ).unwrap();
+        assert_eq!(size, TableDimensions { rows: 3, columns: 3 });
+        assert_eq!(editor.page_layout(deleted, 0..1).unwrap(), before_layout);
+        let widened = editor.undo(deleted).unwrap();
+        let undone = editor.undo(widened).unwrap();
+        assert_eq!(encodings(&editor, undone), before);
     }
-    assert_eq!(encodings(&editor, xml), xml_before);
-    assert_eq!(editor.undo(xml), Err(DocumentError::HistoryUnavailable));
 }

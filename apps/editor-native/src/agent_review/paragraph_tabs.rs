@@ -54,6 +54,29 @@ impl ParagraphTabsReview {
         AgentReviewText { before: describe(&self.before), after: describe(&self.after), changed: 1 }
     }
 
+    /// Each tab setting of one body paragraph that changes, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        use crate::review_structure::{StructureKind, StructureUnit};
+        let location = format!("구역 {} · 문단 {}", self.caret.paragraph.section + 1, self.caret.paragraph.index + 1);
+        let flag = |name: &str, enabled: bool| format!("{name} {}", if enabled { "켬" } else { "끔" });
+        let stops = |tabs: &ParagraphTabs| match tabs.stops.len() {
+            0 => "사용자 탭 없음".to_owned(),
+            count => format!("사용자 탭 {count}개 · {}", tabs.stops.iter()
+                .map(|stop| stop.position.to_string()).collect::<Vec<_>>().join(", ")),
+        };
+        let (old, new) = (&self.before, &self.after);
+        let mut units = Vec::new();
+        for (name, before, after) in [("자동 왼쪽 탭", old.auto_left, new.auto_left), ("자동 오른쪽 탭", old.auto_right, new.auto_right)] {
+            if before != after {
+                units.push(StructureUnit::replace(StructureKind::Paragraph, &location, &flag(name, before), &flag(name, after)));
+            }
+        }
+        if old.stops != new.stops {
+            units.push(StructureUnit::replace(StructureKind::Paragraph, &location, &stops(old), &stops(new)));
+        }
+        units
+    }
+
     pub(crate) fn approve(self) -> ApprovedParagraphTabs {
         ApprovedParagraphTabs(self)
     }

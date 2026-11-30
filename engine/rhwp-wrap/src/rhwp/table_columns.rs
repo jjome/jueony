@@ -28,15 +28,27 @@ const RAW_WIDTH: Range<usize> = 12..16;
 pub(super) struct HwpxColumnIds {
     body: Vec<u32>,
     cells: Vec<(u16, u16, u32)>,
+    /// A merged-table column edit stamped unique IDs on the model. Each save reads them back.
+    derived: bool,
 }
 
 impl HwpxColumnIds {
     fn matches(&self, body: &[u32], cells: &[(u16, u16, u32)]) -> bool {
-        self.body == body && self.cells.len() == cells.len()
-            && cells.iter().all(|entry| self.cells.contains(entry))
+        // Derived IDs are the model's own, which the caller has just read.
+        self.derived || (self.body == body && self.cells.len() == cells.len()
+            && cells.iter().all(|entry| self.cells.contains(entry)))
     }
 
     pub(super) fn encode(&self, core: &DocumentCore) -> Result<Vec<u8>, EditDocumentError> {
+        if self.derived {
+            // A later edit can add a paragraph without an XML ID. The ordinary writer then
+            // numbers paragraphs like every other HWPX save.
+            return span_grid::encode_table_ids(core).or_else(|_| {
+                let output = core.export_hwpx_native_with_report().map_err(|_| EditDocumentError::EditFailed)?;
+                if !output.content_loss().is_empty() { return Err(EditDocumentError::EditFailed); }
+                Ok(output.into_bytes())
+            });
+        }
         if !supports_bound_hwpx_aux(core) { return Err(EditDocumentError::UnsupportedContent); }
         let output = ::rhwp::serializer::hwpx::serialize_hwpx_with_bound_disjoint_column_ids(
             core.document(), &self.body, &self.cells,
@@ -211,7 +223,7 @@ impl EngineDocument {
         let first = max_id.checked_add(1).ok_or(UnsupportedContent)?;
         let second = first.checked_add(1).ok_or(UnsupportedContent)?;
         cells.extend([(0, 1, first), (1, 1, second)]);
-        let ids = Arc::new(HwpxColumnIds { body, cells });
+        let ids = Arc::new(HwpxColumnIds { body, cells, derived: false });
         let width = before.get_column_widths()[1];
         before.common.width.checked_add(width).filter(|width| *width <= i32::MAX as u32)
             .ok_or(UnsupportedContent)?;
@@ -322,7 +334,7 @@ impl EngineDocument {
         }
         let expected_digest = section_model_digest(&expected);
         let resources = document_resource_state(model);
-        let ids = Arc::new(HwpxColumnIds { body, cells });
+        let ids = Arc::new(HwpxColumnIds { body, cells, derived: false });
         self.atomic_edit(|core| {
             core.delete_table_column_native(anchor.section, anchor.paragraph, address.control, 1)
                 .map_err(|_| EditFailed)?;

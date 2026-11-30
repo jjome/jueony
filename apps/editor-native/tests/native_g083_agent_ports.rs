@@ -241,3 +241,82 @@ fn g083_model_ports_send_only_the_payload_under_the_approved_model() {
     assert!(LoopbackTurnPort::new(local).is_ok());
     println!("text, strict-tool and loopback ports: approved model only, payload only, foreign reply and missing key refused");
 }
+
+/// A thread-safe strict tool port that records each call and replies from a script.
+struct ScriptedStrictPort {
+    calls: std::sync::Mutex<Vec<(String, String, serde_json::Value)>>,
+    replies: std::sync::Mutex<std::collections::VecDeque<Result<String, ModelFailure>>>,
+}
+
+impl StrictToolPort for ScriptedStrictPort {
+    fn call_strict_tool(
+        &self, request: GenerationRequest<'_>, references: Option<ModelReferenceData>, tool: StrictTool<'_>,
+        _: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<String, ModelFailure> {
+        assert!(references.is_none());
+        assert!(request.consent.is_some_and(|consent| consent.permits(request.selection)));
+        assert!(!cancellation.is_cancelled());
+        assert!(timeout > Duration::ZERO && timeout <= Duration::from_secs(7));
+        self.calls.lock().unwrap().push((request.prompt.to_owned(), tool.name.to_owned(), tool.parameters));
+        self.replies.lock().unwrap().pop_front().expect("unscripted strict tool call")
+    }
+}
+
+#[test]
+fn g083_structured_edit_contracts_run_over_an_injected_strict_tool_port() {
+    use jueony_editor_native::model_runtime::{OPENAI_BOOKMARK_MODEL, OpenAiResponses};
+
+    let port = Arc::new(ScriptedStrictPort { calls: Default::default(), replies: Default::default() });
+    let script = |replies: &[&str]| {
+        *port.replies.lock().unwrap() = replies.iter().map(|reply| Ok((*reply).to_owned())).collect();
+    };
+    let contracts = OpenAiResponses::over_strict_port(port.clone());
+    let model = ModelSelection::openai(OPENAI_BOOKMARK_MODEL.into()).unwrap();
+    let consent = NetworkConsent::from_user_approval(&model);
+    let key = ApiKey::new("synthetic-key".into()).unwrap();
+    let cancel = Cancellation::default();
+    let timeout = Duration::from_secs(7);
+    let request = |prompt| GenerationRequest { selection: &model, prompt, consent: Some(&consent) };
+
+    // The contract owns the tool name, schema and argument checks; the port only carries the call.
+    script(&[r#"{"slot":0,"name":"합성_책갈피"}"#, r#"{"slot":0}"#, r#"{"slot":1}"#, r#"{"slot":0,"extra":true}"#]);
+    assert_eq!(contracts.generate_bookmark(request("책갈피 제안"), &key, &cancel, timeout), Ok("합성_책갈피".into()));
+    assert_eq!(contracts.generate_bookmark_delete(request("책갈피 삭제"), &key, &cancel, timeout), Ok(()));
+    assert_eq!(contracts.generate_bookmark_delete(request("책갈피 삭제"), &key, &cancel, timeout),
+        Err(ModelFailure::InvalidResponse));
+    assert_eq!(contracts.generate_bookmark_delete(request("책갈피 삭제"), &key, &cancel, timeout),
+        Err(ModelFailure::InvalidResponse));
+    {
+        let calls = port.calls.lock().unwrap();
+        assert_eq!(calls.len(), 4);
+        assert_eq!((calls[0].0.as_str(), calls[0].1.as_str()), ("책갈피 제안", "add_body_bookmark"));
+        assert_eq!(calls[1].1, "delete_body_bookmark");
+        assert_eq!(calls[1].2["properties"]["slot"]["enum"], serde_json::json!([0]));
+        assert_eq!(calls[1].2["additionalProperties"], serde_json::json!(false));
+    }
+
+    // Consent, model and fixed-prompt checks run before the port is entered.
+    port.calls.lock().unwrap().clear();
+    script(&[]);
+    let other = ModelSelection::openai("gpt-other".into()).unwrap();
+    let other_consent = NetworkConsent::from_user_approval(&other);
+    assert_eq!(contracts.generate_bookmark_delete(
+        GenerationRequest { selection: &model, prompt: "삭제", consent: Some(&other_consent) }, &key, &cancel, timeout,
+    ), Err(ModelFailure::ConsentRequired));
+    assert_eq!(contracts.generate_bookmark_delete(
+        GenerationRequest { selection: &other, prompt: "삭제", consent: Some(&other_consent) }, &key, &cancel, timeout,
+    ), Err(ModelFailure::InvalidModel));
+    assert_eq!(contracts.generate_rectangle_merge(request("다른 지시"), &key, &cancel, timeout),
+        Err(ModelFailure::InvalidPrompt));
+    cancel.cancel();
+    assert_eq!(contracts.generate_bookmark_delete(request("삭제"), &key, &cancel, timeout), Err(ModelFailure::Cancelled));
+    assert!(port.calls.lock().unwrap().is_empty());
+
+    // A port failure reaches the caller unchanged.
+    let failing = Arc::new(ScriptedStrictPort { calls: Default::default(), replies: Default::default() });
+    failing.replies.lock().unwrap().push_back(Err(ModelFailure::HttpStatus(503)));
+    let contracts = OpenAiResponses::over_strict_port(failing.clone());
+    assert_eq!(contracts.generate_bookmark_delete(request("삭제"), &key, &Cancellation::default(), timeout),
+        Err(ModelFailure::HttpStatus(503)));
+    println!("structured contracts over an injected port: schema and checks kept, unapproved requests never reach the port");
+}

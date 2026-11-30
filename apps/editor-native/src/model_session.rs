@@ -215,10 +215,22 @@ impl ModelSession {
     }
 
     /// The document structure the staged review changes, for the approval window's structure list.
+    #[allow(dead_code)] // Kept for callers that only need the kind.
     pub(crate) fn review_structure_kind(&self, id: usize) -> Option<crate::review_structure::StructureKind> {
         let slot = self.review.borrow();
         let pending = slot.as_ref().filter(|pending| pending.id == id)?;
         pending.review.structure_kind()
+    }
+
+    /// The units the staged review's producer typed, or else its kind, for the structure list.
+    pub(crate) fn review_outline(&self, id: usize) -> crate::review_structure::StructureSource {
+        use crate::review_structure::StructureSource;
+        let slot = self.review.borrow();
+        let Some(pending) = slot.as_ref().filter(|pending| pending.id == id) else {
+            return StructureSource::Derived(None);
+        };
+        pending.review.structure_units()
+            .map_or_else(|| StructureSource::Derived(pending.review.structure_kind()), StructureSource::Typed)
     }
 
     pub(crate) fn confirmed_subdivision_scope(

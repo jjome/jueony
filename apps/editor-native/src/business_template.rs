@@ -15,13 +15,18 @@ pub mod form_link;
 pub mod form_copy;
 #[path = "business_template_drafts.rs"]
 pub mod drafts;
+#[path = "business_template_fields.rs"]
+pub mod form_fields;
 #[path = "business_template_store.rs"]
 mod store;
 #[path = "business_template_review.rs"]
 mod review;
 #[path = "business_template_sample.rs"]
 mod sample;
+#[path = "business_template_migration.rs"]
+mod migration;
 
+pub use migration::{MacroFormImport, MacroFormMove, MacroFormOutcome, MacroFormRow};
 pub use review::{TemplateFieldSource, TemplateReviewRow, TemplateReviewSheet};
 pub use sample::{
     SYNTHETIC_FORM_NOTICE, SYNTHETIC_OFFICIAL_LETTER_ROWS, save_synthetic_official_letter,

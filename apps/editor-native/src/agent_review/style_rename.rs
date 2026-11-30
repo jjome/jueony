@@ -33,6 +33,14 @@ impl RenameReview {
     pub(crate) fn approve_fixed(self) -> ApprovedRename {
         ApprovedRename(self)
     }
+
+    /// The renamed paragraph style, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        use crate::review_structure::{StructureKind, StructureUnit};
+        // The previous name is shown in the pane. The list names the style by its number.
+        let location = format!("스타일 ID {}", self.id);
+        vec![StructureUnit::replace(StructureKind::Style, &location, "", &format!("이름: {}", self.name))]
+    }
     pub(crate) fn capture(editor: &Jueony, version: DocumentVersion, tab: DocumentTabId, paragraph: Paragraph, name: &str, format: DocumentFormat)
         -> Result<(Self, AgentReviewText), AgentEditError>
     {

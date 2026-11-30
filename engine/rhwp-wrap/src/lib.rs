@@ -1798,6 +1798,13 @@ impl Document {
         self.inner.header_footer_form(page, address)
     }
 
+    /// Read two to eight fully rendered single-line plain paragraphs of the
+    /// page's header or footer, with each paragraph's stored style identity.
+    /// The view is read-only; editing keeps the four-paragraph form limit.
+    pub fn header_footer_view(&self, page: u32, address: HeaderFooterAddress) -> Option<HeaderFooterForm> {
+        self.inner.header_footer_view(page, address)
+    }
+
     /// Inventory plain body paragraphs and all direct story declarations in a single section.
     pub fn direct_story_form(&self) -> Result<DirectStoryForm, EditDocumentError> {
         self.inner.direct_story_form()

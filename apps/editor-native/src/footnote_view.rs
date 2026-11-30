@@ -107,7 +107,7 @@ impl<const PARAGRAPHS: u8> ParagraphFootnoteSelection<PARAGRAPHS> {
             0 | 3 | 4 => text.encode_utf16().take(4097).count() <= 4096
                 && {
                     let count = text.split("\r\n").count();
-                    if PARAGRAPHS == 0 { (5..=8).contains(&count) }
+                    if PARAGRAPHS == 0 { (5..=16).contains(&count) }
                     else { count == usize::from(PARAGRAPHS) }
                 }
                 && text.split("\r\n").all(|paragraph| {

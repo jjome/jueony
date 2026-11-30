@@ -193,7 +193,7 @@ fn two_paragraph_story_extension(kind: HeaderFooterKind) -> &'static str {
 
 /// Paragraph counts handled by the read-only multi-paragraph header/footer
 /// view. Two paragraphs keep their own record above.
-pub const STORY_VIEW_PARAGRAPHS: std::ops::RangeInclusive<usize> = 3..=8;
+pub const STORY_VIEW_PARAGRAPHS: std::ops::RangeInclusive<usize> = 3..=16;
 
 /// A directed selection in a read-only header or footer of three to eight
 /// paragraphs, bound to its owner, page, text and each paragraph's format.
@@ -230,7 +230,7 @@ impl ParagraphStorySelection {
         let paragraphs = text.split("\r\n").count();
         STORY_VIEW_PARAGRAPHS.contains(&paragraphs) && styles.len() == paragraphs
             && text.encode_utf16().take(4097).count() <= 4096
-            && TextBoxView::paragraph_range_is_valid(text, range)
+            && TextBoxView::story_range_is_valid(text, range)
     }
 
     pub fn capture(
@@ -516,8 +516,14 @@ mod tests {
         reordered.swap(6, 7);
         assert_eq!(longest.restore(fingerprint, generation, header, 0, eight, &reordered, None), None);
         assert!(serde_json::to_vec(&longest).unwrap().len() < 1024);
-        let nine = "가\r\n나\r\n다\r\n라\r\n마\r\n바\r\n사\r\n아\r\n자";
-        assert!(ParagraphStorySelection::capture(fingerprint, generation, header, 0, nine, &[[1; 32]; 9], (0, 0)).is_none());
+        // Nine to sixteen paragraphs are kept like text box stories; seventeen are not.
+        let rows = |count: usize| (0..count).map(|index| format!("문단{index}")).collect::<Vec<_>>().join("\r\n");
+        let sixteen = rows(16);
+        let widest = ParagraphStorySelection::capture(fingerprint, generation, header, 0, &sixteen, &[[7; 32]; 16], (sixteen.len(), 0)).unwrap();
+        assert_eq!(widest.restore(fingerprint, generation, header, 0, &sixteen, &[[7; 32]; 16], None), Some((sixteen.len(), 0)));
+        assert!(serde_json::to_vec(&widest).unwrap().len() < 1024);
+        assert!(ParagraphStorySelection::capture(fingerprint, generation, header, 0, &rows(9), &[[1; 32]; 9], (0, 0)).is_some());
+        assert!(ParagraphStorySelection::capture(fingerprint, generation, header, 0, &rows(17), &[[1; 32]; 17], (0, 0)).is_none());
         let four = "가\r\n나\r\n다\r\n라";
         assert!(ParagraphStorySelection::capture(fingerprint, generation, header, 0, four, &[[1; 32]; 4], (four.len(), 0)).is_some());
 

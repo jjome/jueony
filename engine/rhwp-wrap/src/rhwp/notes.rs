@@ -340,7 +340,7 @@ impl EngineDocument {
     ) -> Result<String, BodyNoteError> {
         let unsupported = BodyNoteError::UnsupportedContent;
         let number = root_footnote_number(&self.core, address).ok_or(unsupported)?;
-        let (source, _) = self.root_footnote_source(page, address, number, 5..=8)?;
+        let (source, _) = self.root_footnote_source(page, address, number, 5..=16)?;
         if sole_footnote_on_page(&self.core, page).ok() != Some(address) {
             return Err(unsupported);
         }

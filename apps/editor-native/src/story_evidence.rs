@@ -15,7 +15,7 @@ use crate::{
 };
 
 const DOMAIN: &[u8] = b"Jueony.StoryEvidence.v1\0";
-pub const MAX_STORY_PARAGRAPHS: usize = 8;
+pub const MAX_STORY_PARAGRAPHS: usize = 16;
 
 /// How the stored file identifies one paragraph record.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

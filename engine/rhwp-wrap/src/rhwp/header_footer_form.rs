@@ -166,8 +166,8 @@ fn story_paragraphs_within(
     fits_text_budget(&rows).then_some(paragraphs.as_slice())
 }
 
-/// Paragraph counts of the read-only story view. Editing keeps the form limit.
-const VIEW_PARAGRAPH_COUNT: std::ops::RangeInclusive<usize> = 2..=8;
+/// Paragraph counts of the read-only story view, as for text box stories.
+const VIEW_PARAGRAPH_COUNT: std::ops::RangeInclusive<usize> = 2..=16;
 
 impl EngineDocument {
     /// Reads two to eight fully rendered single-line plain paragraphs of the

@@ -3,7 +3,7 @@ use ::rhwp::model::{control::Control, document::DocInfo, paragraph::Paragraph};
 use super::header_footer_view::plain_style;
 use crate::{BodyNoteAddress, BodyNoteKind, Document, HeaderFooterAddress, HeaderFooterKind};
 
-const MAX_STORY_PARAGRAPHS: usize = 8;
+const MAX_STORY_PARAGRAPHS: usize = 16;
 
 /// How the stored file identifies one paragraph record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

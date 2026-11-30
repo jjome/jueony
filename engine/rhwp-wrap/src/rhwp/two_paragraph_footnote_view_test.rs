@@ -337,6 +337,31 @@ fn g099_extended_root_footnote_in_both_formats() {
     }
 }
 
+/// Root footnotes of nine to sixteen plain paragraphs are read like text box
+/// stories; seventeen paragraphs are refused.
+#[test]
+fn g099_root_footnotes_up_to_sixteen_paragraphs_in_both_formats() {
+    let rows = |last: usize| (3..=last).map(|index| format!("{index}번째 문단")).collect::<Vec<_>>();
+    let twelve = rows(12);
+    let twelve: Vec<&str> = twelve.iter().map(String::as_str).collect();
+    let seventeen = rows(17);
+    let seventeen: Vec<&str> = seventeen.iter().map(String::as_str).collect();
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let document = open_document(&extended_note_seed(&twelve).encode(format).unwrap()).unwrap();
+        let owner = document.body_notes(BODY).unwrap()[0];
+        let expected = [NOTE_FIRST, SECOND].into_iter().chain(twelve.iter().copied()).collect::<Vec<_>>().join("\r\n");
+        assert_eq!(expected.split("\r\n").count(), 12);
+        assert_eq!(document.extended_root_footnote_view(0, owner), Ok(expected), "{format:?}");
+        let evidence = document.root_footnote_format_evidence(owner).unwrap();
+        assert_eq!(evidence.styles.len(), 12);
+
+        let over = open_document(&extended_note_seed(&seventeen).encode(format).unwrap()).unwrap();
+        let owner = over.body_notes(BODY).unwrap()[0];
+        assert_eq!(over.extended_root_footnote_view(0, owner), Err(BodyNoteError::UnsupportedContent));
+        assert!(over.root_footnote_format_evidence(owner).is_none());
+    }
+}
+
 /// Two two-paragraph root footnotes that share the second page are read there
 /// by owner; the first page refuses them.
 #[test]

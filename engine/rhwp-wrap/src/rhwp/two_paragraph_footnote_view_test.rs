@@ -337,6 +337,34 @@ fn g099_extended_root_footnote_in_both_formats() {
     }
 }
 
+/// Two two-paragraph root footnotes that share the second page are read there
+/// by owner; the first page refuses them.
+#[test]
+fn g099_paired_root_footnotes_on_a_later_page_in_both_formats() {
+    let unsupported = Err(BodyNoteError::UnsupportedContent);
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let mut seed = paired_note_seed(4);
+        // Break before both markers so the body text and both notes move to the next page.
+        seed.inner.core.insert_page_break_native(0, 0, 1).unwrap();
+        let document = open_document(&seed.encode(format).unwrap()).unwrap();
+        let before = document.encode(format).unwrap();
+        assert_eq!(document.inner.core.page_count(), 2, "{format:?}");
+        let owners: Vec<_> = (0..4)
+            .filter_map(|paragraph| document.body_notes(BodyParagraph { section: 0, paragraph }).ok())
+            .flatten()
+            .filter(|note| note.kind == BodyNoteKind::Footnote && note.paragraph == 0)
+            .collect();
+        let [first, second] = owners.as_slice() else { panic!("two root footnotes") };
+        assert_eq!(page_root_footnote_owner(&document.inner.core, 1, 0), Ok(*first));
+        assert_eq!(page_root_footnote_owner(&document.inner.core, 1, 1), Ok(*second));
+        assert_eq!(document.two_paragraph_footnote_view(1, *first), Ok(Some([NOTE_FIRST, SECOND].join("\r\n"))));
+        assert_eq!(document.two_paragraph_footnote_view(1, *second), Ok(Some([OTHER_FIRST, OTHER_LAST].join("\r\n"))));
+        assert_eq!(document.two_paragraph_footnote_view(0, *first), unsupported);
+        assert_eq!(document.two_paragraph_footnote_view(0, *second), unsupported);
+        assert_eq!(document.encode(format).unwrap(), before);
+    }
+}
+
 /// A multi-paragraph root footnote whose marker moves to the second page is
 /// read on that page only, in both formats.
 #[test]

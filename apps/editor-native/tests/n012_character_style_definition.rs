@@ -4,7 +4,7 @@
 use jueony_editor_native::{
     CharacterStyleSelection, DocumentError, DocumentFormat, Paragraph, ReplaceText, TextPosition, TextRange, open,
 };
-use rhwp_wrap::{CharacterStyleDefinitionChange, CharacterStyleOwnership, FontWeight};
+use jueony_editor_native::{CharacterStyleDefinitionChange, CharacterStyleOwnership, FontWeight};
 
 const TEXT: &str = "가나다라마";
 

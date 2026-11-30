@@ -154,6 +154,11 @@ pub fn supports_body_cell_subdivision_dimensions(rows: u16, columns: u16) -> boo
     adapters::RhwpWrap::supports_body_cell_subdivision_dimensions(rows, columns)
 }
 
+pub use model::{
+    CharacterStyleDefinitionChange, CharacterStyleDefinitionEdit, CharacterStyleLink, CharacterStyleLinkedRange,
+    CharacterStyleOwnership,
+};
+
 pub use model::{NestedCaptionDirection, NestedVerticalCaption};
 pub use model::{BasicNumbering, BasicNumberingPattern, ParagraphOutline};
 pub use model::{PageBorderInclusion, PageBorderPages, SectionPageBorderPolicy};

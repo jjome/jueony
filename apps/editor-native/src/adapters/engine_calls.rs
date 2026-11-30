@@ -239,6 +239,50 @@ impl RhwpWrap {
     }
 }
 
+impl RhwpWrap {
+    /// The stored link of a named character style and the body and cell text that stores its shape.
+    pub(crate) fn character_style_link(
+        document: &Document, style: u8,
+    ) -> Result<crate::CharacterStyleLink, DocumentError> {
+        let link = document.character_style_link(style).map_err(edit_error)?;
+        Ok(crate::CharacterStyleLink {
+            shape: link.shape,
+            definition: link.definition,
+            ownership: match link.ownership {
+                rhwp_wrap::CharacterStyleOwnership::Owned => crate::CharacterStyleOwnership::Owned,
+                rhwp_wrap::CharacterStyleOwnership::SharedWithStyles(styles) =>
+                    crate::CharacterStyleOwnership::SharedWithStyles(styles),
+                rhwp_wrap::CharacterStyleOwnership::ReferencedByResources =>
+                    crate::CharacterStyleOwnership::ReferencedByResources,
+            },
+            linked: link.linked.into_iter().map(|range| crate::CharacterStyleLinkedRange {
+                anchor: app_paragraph(range.anchor), in_table: range.in_table, bytes: range.bytes, text: range.text,
+            }).collect(),
+            other_references: link.other_references,
+        })
+    }
+
+    /// Changes an owned character style definition and moves its linked text in the same engine edit.
+    pub(crate) fn set_character_style_definition(
+        document: &mut Document, style: u8, definition: [u8; 32], change: crate::CharacterStyleDefinitionChange,
+    ) -> Result<crate::CharacterStyleDefinitionEdit, DocumentError> {
+        let crate::CharacterStyleDefinitionChange { weight, slant, underline, strikethrough, size, text_color } = change;
+        let change = rhwp_wrap::CharacterStyleDefinitionChange {
+            weight: weight.map(|weight| match weight {
+                FontWeight::Regular => rhwp_wrap::FontWeight::Regular,
+                FontWeight::Bold => rhwp_wrap::FontWeight::Bold,
+            }),
+            slant: slant.map(|slant| match slant {
+                FontSlant::Upright => rhwp_wrap::FontSlant::Upright,
+                FontSlant::Italic => rhwp_wrap::FontSlant::Italic,
+            }),
+            underline, strikethrough, size, text_color,
+        };
+        let edit = document.set_character_style_definition(style, definition, change).map_err(edit_error)?;
+        Ok(crate::CharacterStyleDefinitionEdit { changed: edit.changed, shape: edit.shape, ranges: edit.ranges })
+    }
+}
+
 /// Converts the wrapper's story reading, keeping its record identities only as provenance.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(super) fn story_evidence(

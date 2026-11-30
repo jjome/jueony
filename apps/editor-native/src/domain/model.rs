@@ -103,6 +103,68 @@ pub enum CharacterStyleSelection {
     NestedCell { address: crate::NestedCellAddress, anchor: usize, caret: usize },
 }
 
+/// Who else stores the character shape that a named character style declares.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CharacterStyleOwnership {
+    /// No other style declares the shape, so every run that stores it belongs to this style.
+    Owned,
+    /// These other style definitions declare the same shape, and their text cannot be told apart.
+    SharedWithStyles(Vec<u8>),
+    /// A numbering head or bullet draws with the same shape.
+    ReferencedByResources,
+}
+
+/// One stretch of body or table-cell text that stores the shape a character style declares.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CharacterStyleLinkedRange {
+    /// The body paragraph, or the body paragraph that anchors the table.
+    pub anchor: Paragraph,
+    pub in_table: bool,
+    /// UTF-8 bytes in the paragraph that holds the text.
+    pub bytes: Range<usize>,
+    pub text: String,
+}
+
+/// The stored link between a named character style and the text using it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CharacterStyleLink {
+    /// The character-shape record ID the style declares.
+    pub shape: u16,
+    /// Identity of the declaration and its shape content. A definition edit
+    /// must present the value read from the current document.
+    pub definition: [u8; 32],
+    pub ownership: CharacterStyleOwnership,
+    /// Text in body paragraphs and table cells that a definition edit moves.
+    pub linked: Vec<CharacterStyleLinkedRange>,
+    /// Stored references a definition edit cannot move, such as other stories
+    /// and positions that hold no text.
+    pub other_references: usize,
+}
+
+/// Properties to change in a character style definition. `None` keeps the value.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct CharacterStyleDefinitionChange {
+    pub weight: Option<FontWeight>,
+    pub slant: Option<FontSlant>,
+    /// Turns the bottom underline on or off. Its colour and line shape stay.
+    pub underline: Option<bool>,
+    pub strikethrough: Option<bool>,
+    /// Size in hundredths of a point, from 100 through 20000.
+    pub size: Option<i32>,
+    /// Text colour as red, green and blue.
+    pub text_color: Option<[u8; 3]>,
+}
+
+/// What one character style definition edit changed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CharacterStyleDefinitionEdit {
+    pub changed: bool,
+    /// The character-shape record the style declares after the edit.
+    pub shape: u16,
+    /// Linked text ranges that received the new definition.
+    pub ranges: usize,
+}
+
 /// Identifies a live document in this process. Reopening a file issues a fresh ID.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct DocumentId(pub(crate) u64);

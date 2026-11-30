@@ -54,6 +54,9 @@ pub enum SpanError {
     /// A covered paragraph is not an editable body paragraph (a table anchor, a protected or
     /// structural paragraph).
     NotBody,
+    /// The text being edited is a table cell, text box or other story, not the body. The run's
+    /// read and edit protocol addresses body paragraphs only.
+    OtherStory,
     Engine(DocumentError),
 }
 
@@ -73,6 +76,7 @@ impl SpanError {
             Self::TooManyRanges => "글자가 선택된 문단은 한 번에 최대 8개입니다.",
             Self::TooManyCharacters => "한 번에 선택할 수 있는 본문은 최대 4,000자입니다.",
             Self::NotBody => "표나 보호된 문단이 섞인 선택은 실행할 수 없습니다.",
+            Self::OtherStory => "표 셀, 글상자, 머리말·꼬리말 안의 글자는 아직 AI 실행 범위로 쓸 수 없습니다. 본문 문단을 선택하세요.",
         }
     }
 }

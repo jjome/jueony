@@ -14,8 +14,12 @@ use jueony_editor_native::{
 impl Preview {
     /// The body selection as one range per paragraph with selected characters, in document order.
     pub(crate) fn agent_selection_ranges(&self) -> Result<Vec<TextRange>, SpanError> {
-        if self.cell_focus.is_some() || self.cell_view_active() {
-            return Err(SpanError::NotBody);
+        // Typing goes to a focused cell, text box or merged cell, not to the body selection
+        // behind it. The run's protocol addresses body paragraphs only, so these are refused.
+        if self.cell_focus.is_some() || self.cell_view_active() || self.text_box_focus.is_some()
+            || self.cell_text_box_focus.is_some() || self.merged_cell.is_some()
+        {
+            return Err(SpanError::OtherStory);
         }
         let span = self.selection.span(self.caret).map_err(|_| SpanError::InvalidSpan)?
             .ok_or(SpanError::InvalidSpan)?;

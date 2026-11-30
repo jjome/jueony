@@ -234,7 +234,7 @@ fn n013_gallery_import_only_and_apply_are_separate_edits_in_both_formats() {
             crate::file_dialog::STYLE_GALLERY_REQUEST.set(Some((json.clone(), true)));
             send_command(hwnd, MenuCommand::ImportStyleGallery);
             assert!(crate::file_dialog::STYLE_GALLERY_REQUEST.take().is_some(), "{ext}: a changed document opened the picker");
-            assert!(notice().contains("파일을 저장한 뒤"), "{ext}: {}", notice());
+            assert!(notice().contains("변경 사항을 저장한 뒤"), "{ext}: {}", notice());
             assert_eq!(version(), dirty);
 
             assert_eq!(std::fs::read(&input).unwrap(), bytes, "{ext}: the opened file is not rewritten");
@@ -369,5 +369,59 @@ fn n013_gallery_declared_digits_apply_in_one_approval_in_both_formats() {
             assert_eq!(std::fs::read(&json).unwrap(), gallery, "{ext}: the profile is not rewritten");
             println!("N013 {ext}: declared digits listed, refused, declined, replaced, approved, reopened");
         }
+    });
+}
+
+#[test]
+fn n013_gallery_import_before_first_save_applies_and_saves_in_both_formats() {
+    use crate::file_dialog::modal_test::FORM_SAVE_REQUEST;
+    on_test_desktop("N013GalleryBeforeFirstSave", |_| {
+        crate::window::window_body_style::set_test_style_menu_position(POINT { x: 64, y: 64 });
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); let _ = SetActiveWindow(hwnd); let _ = SetFocus(Some(hwnd)); }
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let mut store = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무" }).unwrap();
+        state.load_view_profile(profile);
+        let gallery = serde_json::to_vec(&author_profile(scratch.path(), DocumentFormat::Hwpx, "hwpx")).unwrap();
+        let json = scratch.path().join("gallery.json");
+        std::fs::write(&json, &gallery).unwrap();
+
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let version = || state.preview.borrow().page_with_version().unwrap().0;
+        let notice = || state.preview.borrow().notice().map(str::to_owned).unwrap_or_default();
+        let imported = || state.preview.borrow().stored_body_styles().unwrap().1.into_iter()
+            .find(|(_, name)| name == "기관 제목").map(|(id, _)| id);
+        assert!(state.preview.borrow().file_path().is_none(), "the window starts with a never-saved document");
+        let created = version();
+
+        run(hwnd, MenuCommand::ImportStyleGallery, &json, &[Step::Confirm(false)]);
+        assert_eq!((version(), imported()), (created, None), "cancelled review");
+        run(hwnd, MenuCommand::ImportStyleGallery, &json, &[Step::Confirm(true), Step::Popup(2)]);
+        let style = imported().unwrap_or_else(|| panic!("import before the first save failed: {}", notice()));
+        assert_eq!(version().revision, created.revision + 2, "import and apply are two edits");
+        assert_eq!(state.preview.borrow().current_body_style_id(), Some(style));
+        assert!(state.preview.borrow().file_path().is_none(), "importing does not save");
+
+        // The first save may choose either format.
+        for ext in ["hwp", "hwpx"] {
+            let path = scratch.path().join(format!("first-save.{ext}"));
+            FORM_SAVE_REQUEST.set(Some((path.clone(), false)));
+            send_command(hwnd, MenuCommand::SaveAs);
+            assert!(FORM_SAVE_REQUEST.take().is_none(), "{ext}: save dialog");
+            let mut reader = jueony_editor_native::open();
+            let saved = reader.open_file(path).unwrap();
+            assert_eq!(reader.paragraph_style(saved, paragraph), Ok(style), "{ext}");
+            assert!(reader.paragraph_style_declarations(saved).unwrap().contains(&(style, "기관 제목".into())), "{ext}");
+        }
+        send_command(hwnd, MenuCommand::Undo);
+        send_command(hwnd, MenuCommand::Undo);
+        assert_eq!(imported(), None, "two Undo steps remove the application and the import");
+        assert_eq!(std::fs::read(&json).unwrap(), gallery, "the profile is not rewritten");
+        println!("N013: never-saved document imported, applied and saved as HWP and HWPX");
     });
 }

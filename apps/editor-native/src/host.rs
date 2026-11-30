@@ -33,6 +33,9 @@ mod recipe_extension;
 // N012: stored character style link and definition edits.
 #[path = "host_character_style_definition.rs"]
 mod character_style_definition;
+// N013: institution styles in a document that has never been saved.
+#[path = "host_gallery_before_save.rs"]
+mod gallery_before_save;
 // R05: encode, verified publication and follow-up in one save order.
 #[path = "host_save.rs"]
 pub(crate) mod save;

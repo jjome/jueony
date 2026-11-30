@@ -38,6 +38,9 @@ mod recipe_extension;
 // N012: public API for a named character style's stored link.
 #[path = "jueony_character_style_definition.rs"]
 mod character_style_definition;
+// N013: institution styles before a new document's first save.
+#[path = "jueony_gallery_before_save.rs"]
+mod gallery_before_save;
 
 pub struct Jueony {
     host: Host,

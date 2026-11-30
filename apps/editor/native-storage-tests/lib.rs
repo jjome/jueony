@@ -19,6 +19,13 @@ mod contracts {
     pub struct DocumentError;
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     pub enum DocumentFormat { Hwp, Hwpx }
+
+    // The real file port results, so the adapter under test reports exactly what the editor sees.
+    // Inline module paths in this root file are relative to `contracts/`.
+    #[allow(dead_code)]
+    #[path = "../../../editor-native/src/contracts_file.rs"]
+    mod file;
+    pub use file::{FileError, PdfReceipt, SaveReceipt};
 }
 
 #[cfg(test)]

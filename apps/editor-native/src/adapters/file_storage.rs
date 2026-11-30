@@ -37,21 +37,8 @@ pub fn observe_next_save_readback(observer: impl FnOnce(&Path) + 'static) {
     NEXT_SAVE_READBACK.with_borrow_mut(|slot| assert!(slot.replace(Box::new(observer)).is_none()));
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FileError {
-    Document(DocumentError),
-    NoFileBinding,
-    InvalidTarget,
-    FormatMismatch,
-    NotFound,
-    TargetExists,
-    ExternalChange,
-    AtomicSaveUnavailable,
-    PermissionDenied,
-    ReadFailed,
-    WriteFailed,
-    OutcomeUnknown,
-}
+// The file port's results belong to the contracts; this adapter produces them.
+pub use crate::contracts::{FileError, PdfReceipt, SaveReceipt};
 
 #[cfg(windows)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -63,20 +50,6 @@ pub enum PasswordCopyError {
 #[cfg(windows)]
 impl From<FileError> for PasswordCopyError {
     fn from(error: FileError) -> Self { Self::File(error) }
-}
-
-/// Identifies the revision, format, and destination of a successful file publication.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SaveReceipt {
-    pub version: DocumentVersion,
-    pub format: DocumentFormat,
-    pub path: PathBuf,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct PdfReceipt {
-    pub version: DocumentVersion,
-    pub path: PathBuf,
 }
 
 #[derive(Debug, Eq, PartialEq)]

@@ -36,11 +36,11 @@ AI 메뉴에서 OpenAI·Claude·Gemini·HyperCLOVA X를 고른다. `Ctrl+Shift+M
 | 본문·개체·표·구역 명령 | [body_commands](../src/window_body_commands.rs) · [body_notes](../src/window_body_notes.rs) · [body_bookmarks](../src/window_body_bookmarks.rs) · [body_memos](../src/window_body_memos.rs) · [body_input_field](../src/window_body_input_field.rs) · [header_footer](../src/window_header_footer.rs) · [object_commands](../src/window_object_commands.rs) · [object_caption](../src/window_object_caption.rs) · [insert_commands](../src/window_insert_commands.rs) · [table_commands](../src/window_table_commands.rs) · [section_design](../src/window_section_design.rs) · [section_structure](../src/window_section_structure.rs) |
 | 업무·매크로·AI | [workspaces](../src/window_workspaces.rs) · [chat_history](../src/window_chat_history.rs) · [document_audit](../src/window_document_audit.rs) · [macro_library](../src/window_macro_library.rs) · [model_keys](../src/window_model_keys.rs) · [model_requests](../src/window_model_requests.rs) · [model_completion](../src/window_model_completion.rs) · [read_requests](../src/window_read_requests.rs) · [reference_requests](../src/window_reference_requests.rs) · [local_model](../src/window_local_model.rs) · [local_audit](../src/window_local_audit.rs) · [header_footer_agent](../src/window_header_footer_agent.rs) · [section_agent](../src/window_section_agent.rs) |
 | 소유 대화상자의 활성화와 배치 | [modal_activation](../src/modal_activation.rs) · [screen_fit](../src/screen_fit.rs) |
-| 저장소·모델 경계(세션) | [preference_session](../src/preference_session.rs) · [workspace_session](../src/workspace_session.rs) · [model_session](../src/model_session.rs) · [model_port_router](../src/model_port_router.rs) |
+| 저장소·모델 경계(세션) | [preference_session](../src/preference_session.rs) · [workspace_session](../src/workspace_session.rs) · [credential_session](../src/credential_session.rs) · [model_session](../src/model_session.rs) · [model_launch](../src/model_launch.rs) · [model_port_router](../src/model_port_router.rs) |
 
 위 표는 셸에서 나눈 모듈이다. 이 밖의 `window_*.rs`는 기능별로 따로 만든 모듈이며 같은 방식으로 `WindowState`에 메서드를 더한다.
 
-창 모듈은 보기 설정·업무·매크로·업무 양식 저장소를 직접 열지 않는다. 한 번에 끝나는 읽기와 저장은 세션 함수가 값으로 돌려준다. 예상 개정을 읽고 대화상자를 거쳐 저장하는 흐름은 세션이 연 저장소를 받는다. AI 요청은 `ModelSession::start`가 작업 수명을 맡고, 공급자 어댑터는 `model_port_router`가 고른다.
+창 모듈은 보기 설정·업무·매크로·업무 양식·자격 증명 저장소를 직접 열지 않는다. 한 번에 끝나는 읽기와 저장은 세션 함수가 값으로 돌려준다. 예상 개정을 읽고 대화상자를 거쳐 저장하는 흐름은 세션이 연 저장소를 받는다. AI 요청은 `ModelSession::start`가 작업 수명을 맡는다. 창은 그 시작 클로저 안에서 `model_launch`에 하려는 일을 말한다. `model_launch`는 `ModelJob`을 고르고, 공급자 포트는 `model_port_router`가 고른다.
 
 ## 로컬 IPR
 

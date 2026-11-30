@@ -311,8 +311,8 @@ impl EngineDocument {
         if numbers[0] == numbers[1] {
             return Err(unsupported);
         }
-        let (one, marker_one) = self.exact_root_footnote_source::<2>(page, first, numbers[0])?;
-        let (two, marker_two) = self.exact_root_footnote_source::<2>(page, second, numbers[1])?;
+        let (one, marker_one, _) = self.exact_root_footnote_source::<2>(page, first, Some(numbers[0]))?;
+        let (two, marker_two, _) = self.exact_root_footnote_source::<2>(page, second, Some(numbers[1]))?;
         if marker_one == marker_two {
             return Err(unsupported);
         }
@@ -339,8 +339,7 @@ impl EngineDocument {
         &self, page: u32, address: BodyNoteAddress,
     ) -> Result<String, BodyNoteError> {
         let unsupported = BodyNoteError::UnsupportedContent;
-        let number = root_footnote_number(&self.core, address).ok_or(unsupported)?;
-        let (source, _) = self.root_footnote_source(page, address, number, 5..=16)?;
+        let (source, _, number) = self.root_footnote_source(page, address, None, 5..=16)?;
         if sole_footnote_on_page(&self.core, page).ok() != Some(address) {
             return Err(unsupported);
         }
@@ -420,8 +419,7 @@ impl EngineDocument {
         &self, page: u32, address: BodyNoteAddress,
     ) -> Result<String, BodyNoteError> {
         let unsupported = BodyNoteError::UnsupportedContent;
-        let number = root_footnote_number(&self.core, address).ok_or(unsupported)?;
-        let (source, _) = self.exact_root_footnote_source::<N>(page, address, number)?;
+        let (source, _, number) = self.exact_root_footnote_source::<N>(page, address, None)?;
         if sole_footnote_on_page(&self.core, page).ok() != Some(address) {
             return Err(unsupported);
         }
@@ -433,15 +431,18 @@ impl EngineDocument {
     }
 
     fn exact_root_footnote_source<const N: usize>(
-        &self, page: u32, address: BodyNoteAddress, number: u16,
-    ) -> Result<([&str; N], TextPosition), BodyNoteError> {
-        let (source, marker) = self.root_footnote_source(page, address, number, N..=N)?;
-        Ok((source.try_into().map_err(|_| BodyNoteError::UnsupportedContent)?, marker))
+        &self, page: u32, address: BodyNoteAddress, number: Option<u16>,
+    ) -> Result<([&str; N], TextPosition, u16), BodyNoteError> {
+        let (source, marker, number) = self.root_footnote_source(page, address, number, N..=N)?;
+        Ok((source.try_into().map_err(|_| BodyNoteError::UnsupportedContent)?, marker, number))
     }
 
+    /// Checks a root footnote and returns its paragraphs, marker position and
+    /// stored number. `number` names the number the note must carry; `None`
+    /// takes the note's own number. A missing body or note keeps its own error.
     fn root_footnote_source(
-        &self, page: u32, address: BodyNoteAddress, number: u16, counts: std::ops::RangeInclusive<usize>,
-    ) -> Result<(Vec<&str>, TextPosition), BodyNoteError> {
+        &self, page: u32, address: BodyNoteAddress, number: Option<u16>, counts: std::ops::RangeInclusive<usize>,
+    ) -> Result<(Vec<&str>, TextPosition, u16), BodyNoteError> {
         let unsupported = BodyNoteError::UnsupportedContent;
         if address.kind != BodyNoteKind::Footnote || address.paragraph != 0 {
             return Err(unsupported);
@@ -459,7 +460,7 @@ impl EngineDocument {
         let max_text_units = FOOTNOTE_VIEW_MAX_UTF16 - (source.len() - 1) * 2;
         if model.header.encrypted || model.header.distribution || model.provenance.hwp3_lineage
             || !supports_body_caret(host) || host.ctrl_data_records.get(address.control).is_some_and(Option::is_some)
-            || note.list_header_property != 0 || note.number != number
+            || note.list_header_property != 0 || number.is_some_and(|expected| note.number != expected)
             || marker.number_type != AutoNumberType::Footnote || marker.format != 0
             || marker.superscript || marker.prefix_char != '\0' || marker.suffix_char != ')'
             || first.control_text_positions() != [0] || !source[0].starts_with(' ')
@@ -473,7 +474,7 @@ impl EngineDocument {
         if !self.caret_rect(marker).is_ok_and(|rect| rect.page_index == page) {
             return Err(unsupported);
         }
-        Ok((source, marker))
+        Ok((source, marker, note.number))
     }
 
     pub(crate) fn body_note_view_text(&self, address: BodyNoteAddress) -> Result<&str, BodyNoteError> {

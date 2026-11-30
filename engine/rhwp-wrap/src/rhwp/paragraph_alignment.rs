@@ -752,8 +752,16 @@ impl EngineDocument {
                                                     None
                                                 }
                                                 Err(EditDocumentError::UnsupportedContent) => {
-                                                    let (owner, id) = self.style_order_direct_rectangle()?;
-                                                    Some((Story::Rectangle(owner), id))
+                                                    match self.style_order_direct_rectangle() {
+                                                        Ok((owner, id)) => Some((Story::Rectangle(owner), id)),
+                                                        // G038: captions, text boxes, groups, comments, memos,
+                                                        // master pages, ruby and mixed owners together.
+                                                        Err(EditDocumentError::UnsupportedContent) => {
+                                                            let (from, to) = (from as u8, to as u8);
+                                                            return self.move_paragraph_style_everywhere(from, to);
+                                                        }
+                                                        Err(error) => return Err(error),
+                                                    }
                                                 }
                                                 Err(error) => return Err(error),
                                             }

@@ -1,38 +1,57 @@
-//! R05: pins one original file to a single recovery store and writer generation.
+//! R05: pins one original file to a single recovery store and writer generation, and carries
+//! its conversion to a password-protected original through a record that survives a restart.
 //!
 //! Before a plain original is saved as a password-protected file, every plain draft of it must be
 //! where the conversion can see it, and every writer that could still add one must be stoppable.
 //! Auto recovery picks its store per window from the workspace that was active at start-up, so two
 //! windows, or a later process, can write drafts of the same file into different stores. A pin
-//! records under the profile's recovery root which store may hold drafts of one file identity and
-//! which writer generation may publish there:
+//! records under the profile's recovery root which store may hold drafts of one file identity,
+//! which writer generation may publish there and where its conversion stands:
 //!
 //! - pinning the same file to another store is refused, so a new process cannot move the scope;
 //! - a writer publishes only inside `publish_if_current`, under a shared lock, while the pin still
-//!   names its store and generation;
-//! - `retire_writers` advances the generation under the exclusive lock, so every writer that holds
-//!   the old generation is refused from then on;
-//! - `foreign_drafts` counts drafts in the other stores under the root. A draft records no file
-//!   identity that a survey could compare, so any of them blocks a conversion.
+//!   names its store and generation and no conversion is in progress or done;
+//! - `begin_conversion` advances the generation under the exclusive lock and records the original
+//!   path, so every writer is refused until the conversion is finished or abandoned;
+//! - `conversion_survey` finds the plain drafts of this original from the identity that schema 6
+//!   drafts record. A draft whose identity is unknown, or a draft of this original outside the
+//!   pinned store, blocks the conversion;
+//! - `resume_protected_conversions` settles a conversion that a crash interrupted, from the
+//!   original's identity and bytes on disk.
 //!
-//! A pin never deletes a draft and never grants a write to the original.
+//! A pin never grants a write to the original.
 
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
+use crate::recovery_store::{RecoveryId, RecoveryStore};
+
 const PIN_DIRECTORY: &str = ".scope-pins";
 const LOCK_NAME: &str = ".lock";
 const PIN_SUFFIX: &str = ".pin";
 const SIGNATURE: &[u8; 8] = b"JUEONYSP";
-const SCHEMA: u8 = 1;
+const STORE_SCHEMA: u8 = 1;
+const PHASE_SCHEMA: u8 = 2;
 const WORKSPACE_PREFIX: &str = "workspace-";
-const MAX_PIN: u64 = 1024;
+const MAX_PIN: u64 = 64 * 1024;
+const MAX_ORIGINAL: usize = 32 * 1024;
 
 /// The identity of an original file on its volume, without its content.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RecoveryScopeKey(pub(crate) [u8; 32]);
+
+/// Where the protected conversion of a pinned original stands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RecoveryScopePhase {
+    /// Plain drafts may be published.
+    Open,
+    /// The protected original is being published. No writer may publish.
+    Converting,
+    /// The original is protected and its plain drafts were removed. No writer may publish.
+    Protected,
+}
 
 /// Why a pin was not created, kept or used.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -43,13 +62,19 @@ pub enum RecoveryScopeError {
     Moved,
     /// A newer writer generation was pinned after this one.
     Retired,
+    /// A protected conversion of this original is in progress.
+    Converting,
+    /// This original was converted to a protected file.
+    Protected,
+    /// The pin is not in the conversion step the call needs.
+    NotConverting,
     /// The pin record could not be verified.
     Corrupt,
     /// The writer generation cannot advance any further.
     Exhausted,
     /// A recovery store under the root could not be listed.
     Survey,
-    /// Drafts remain that a protected conversion cannot attribute to another file.
+    /// Drafts remain that a protected conversion cannot remove or attribute to another file.
     DraftsRemain(usize),
     /// A file operation failed.
     File(io::ErrorKind),
@@ -61,9 +86,12 @@ impl std::fmt::Display for RecoveryScopeError {
             Self::InvalidStore => "이 위치는 자동 복구 저장소가 아닙니다.",
             Self::Moved => "이 원본의 자동 복구 저장소가 다른 업무로 고정되어 있습니다.",
             Self::Retired => "이 원본의 자동 복구 저장이 새 세대로 넘어가 이전 저장을 멈췄습니다.",
+            Self::Converting => "이 원본을 암호 원본으로 바꾸는 중이라 자동 복구본을 저장하지 않습니다.",
+            Self::Protected => "이 원본은 암호 원본으로 바뀌어 평문 자동 복구본을 저장하지 않습니다.",
+            Self::NotConverting => "이 원본의 암호 전환 기록이 예상한 단계에 있지 않습니다.",
             Self::Corrupt => "자동 복구 저장소 고정 기록을 확인할 수 없습니다.",
             Self::Exhausted => "자동 복구 저장 세대를 더 늘릴 수 없습니다.",
-            Self::Survey => "다른 자동 복구 저장소를 확인할 수 없습니다.",
+            Self::Survey => "자동 복구 저장소를 확인할 수 없습니다.",
             Self::DraftsRemain(_) => "이 원본의 평문 자동 복구본이 남아 있을 수 있어 암호 원본으로 바꿀 수 없습니다.",
             Self::File(_) => "자동 복구 저장소 고정 기록에 접근할 수 없습니다.",
         })
@@ -72,18 +100,27 @@ impl std::fmt::Display for RecoveryScopeError {
 
 impl std::error::Error for RecoveryScopeError {}
 
+/// One verified pin record.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct PinRecord {
+    store: String,
+    generation: u64,
+    phase: RecoveryScopePhase,
+    original: Option<PathBuf>,
+}
+
 /// The single store and writer generation pinned for one original file.
 #[derive(Debug)]
 pub struct RecoveryScopePin {
     root: PathBuf,
     key: RecoveryScopeKey,
-    store: String,
-    generation: u64,
+    record: PinRecord,
 }
 
 impl RecoveryScopePin {
     /// Pins `store` for the file, or returns the existing pin when it already names `store`.
     /// `store` is the recovery root itself or a `workspace-{id}` directory directly under it.
+    /// A pin in a conversion step is returned as it is; its writers are refused.
     pub fn pin(root: &Path, store: &Path, key: RecoveryScopeKey) -> Result<Self, RecoveryScopeError> {
         let root = root.canonicalize().map_err(file_error)?;
         let store = store_name(&root, store)?;
@@ -92,91 +129,257 @@ impl RecoveryScopePin {
         let gate = open_gate(&directory)?;
         gate.lock().map_err(file_error)?;
         let path = pin_path(&directory, key);
-        let generation = match read_pin(&path, key)? {
-            Some((pinned, generation)) if pinned == store => generation,
+        let record = match read_pin(&path, key)? {
+            Some(record) if record.store == store => record,
             Some(_) => return Err(RecoveryScopeError::Moved),
             None => {
-                write_pin(&directory, &path, key, &store, 1)?;
-                1
+                let record = PinRecord { store, generation: 1, phase: RecoveryScopePhase::Open, original: None };
+                write_pin(&directory, &path, key, &record)?;
+                record
             }
         };
-        Ok(Self { root, key, store, generation })
+        Ok(Self { root, key, record })
+    }
+
+    pub fn key(&self) -> RecoveryScopeKey {
+        self.key
     }
 
     /// The directory of the pinned recovery store.
     pub fn store(&self) -> PathBuf {
-        if self.store.is_empty() { self.root.clone() } else { self.root.join(&self.store) }
+        if self.record.store.is_empty() { self.root.clone() } else { self.root.join(&self.record.store) }
     }
 
     pub fn generation(&self) -> u64 {
-        self.generation
+        self.record.generation
     }
 
-    /// Runs one draft publication while the pin still names this store and generation.
-    /// A retired or moved pin refuses without running `publish`.
+    pub fn phase(&self) -> RecoveryScopePhase {
+        self.record.phase
+    }
+
+    /// The original path recorded when the conversion began.
+    pub fn original(&self) -> Option<&Path> {
+        self.record.original.as_deref()
+    }
+
+    /// Runs one draft publication while the pin still names this store and generation and no
+    /// conversion has begun. Otherwise refuses without running `publish`.
     pub fn publish_if_current<R>(&self, publish: impl FnOnce() -> R) -> Result<R, RecoveryScopeError> {
         let directory = self.root.join(PIN_DIRECTORY);
         let gate = open_gate(&directory)?;
         gate.lock_shared().map_err(file_error)?;
-        self.check_current(&directory)?;
-        Ok(publish())
+        let current = self.current(&directory)?;
+        match current.phase {
+            RecoveryScopePhase::Open => Ok(publish()),
+            RecoveryScopePhase::Converting => Err(RecoveryScopeError::Converting),
+            RecoveryScopePhase::Protected => Err(RecoveryScopeError::Protected),
+        }
     }
 
     /// Advances the writer generation, so every writer holding an older generation is refused.
     /// Only the holder of the current generation can advance it.
     pub fn retire_writers(&mut self) -> Result<u64, RecoveryScopeError> {
-        let directory = self.root.join(PIN_DIRECTORY);
-        let gate = open_gate(&directory)?;
-        gate.lock().map_err(file_error)?;
-        self.check_current(&directory)?;
-        let next = self.generation.checked_add(1).ok_or(RecoveryScopeError::Exhausted)?;
-        write_pin(&directory, &pin_path(&directory, self.key), self.key, &self.store, next)?;
-        self.generation = next;
-        Ok(next)
+        self.transition(|record| {
+            record.generation = record.generation.checked_add(1).ok_or(RecoveryScopeError::Exhausted)?;
+            Ok(())
+        })?;
+        Ok(self.record.generation)
+    }
+
+    /// Starts a protected conversion of `original`: advances the generation and refuses every
+    /// writer until `finish_conversion` or `abort_conversion`.
+    pub fn begin_conversion(&mut self, original: &Path) -> Result<u64, RecoveryScopeError> {
+        let original = original.to_str().filter(|path| path.len() <= MAX_ORIGINAL && original.is_absolute())
+            .ok_or(RecoveryScopeError::InvalidStore)?.to_owned();
+        self.transition(|record| match record.phase {
+            RecoveryScopePhase::Open => {
+                record.generation = record.generation.checked_add(1).ok_or(RecoveryScopeError::Exhausted)?;
+                record.phase = RecoveryScopePhase::Converting;
+                record.original = Some(PathBuf::from(original));
+                Ok(())
+            }
+            RecoveryScopePhase::Converting => Err(RecoveryScopeError::Converting),
+            RecoveryScopePhase::Protected => Err(RecoveryScopeError::Protected),
+        })?;
+        Ok(self.record.generation)
+    }
+
+    /// Ends a conversion that did not publish the protected original. Writers may publish again
+    /// under the advanced generation; existing drafts were never touched.
+    pub fn abort_conversion(&mut self) -> Result<(), RecoveryScopeError> {
+        self.transition(|record| match record.phase {
+            RecoveryScopePhase::Converting => {
+                record.phase = RecoveryScopePhase::Open;
+                record.original = None;
+                Ok(())
+            }
+            _ => Err(RecoveryScopeError::NotConverting),
+        })
+    }
+
+    /// Ends a conversion whose protected original was verified and whose plain drafts are gone.
+    pub fn finish_conversion(&mut self) -> Result<(), RecoveryScopeError> {
+        self.transition(|record| match record.phase {
+            RecoveryScopePhase::Converting => {
+                record.phase = RecoveryScopePhase::Protected;
+                Ok(())
+            }
+            _ => Err(RecoveryScopeError::NotConverting),
+        })
+    }
+
+    /// Plain drafts of this original in the pinned store, which the conversion removes after the
+    /// protected original is verified. Unknown drafts anywhere, and drafts of this original in
+    /// another store, block the conversion. Drafts of other files are left alone.
+    pub(crate) fn conversion_survey(&self) -> Result<Vec<RecoveryId>, RecoveryScopeError> {
+        let mut plain = Vec::new();
+        let mut blocking = 0;
+        for store in stores(&self.root)? {
+            let pinned = store == self.record.store;
+            let directory = if store.is_empty() { self.root.clone() } else { self.root.join(&store) };
+            let drafts = RecoveryStore::open(&directory).and_then(|store| store.draft_scopes())
+                .map_err(|_| RecoveryScopeError::Survey)?;
+            for (id, scope) in drafts {
+                match scope {
+                    Ok(Some(key)) if key == self.key && pinned => plain.push(id),
+                    Ok(Some(key)) if key != self.key => {}
+                    _ => blocking += 1,
+                }
+            }
+        }
+        if blocking == 0 { Ok(plain) } else { Err(RecoveryScopeError::DraftsRemain(blocking)) }
+    }
+
+    /// Removes the surveyed plain drafts from the pinned store during a conversion. Returns how
+    /// many could not be removed; a draft that is already gone counts as removed.
+    pub(crate) fn discard_plain_drafts(&self, drafts: &[RecoveryId]) -> Result<usize, RecoveryScopeError> {
+        if self.record.phase != RecoveryScopePhase::Converting {
+            return Err(RecoveryScopeError::NotConverting);
+        }
+        let store = RecoveryStore::open(&self.store()).map_err(|_| RecoveryScopeError::Survey)?;
+        Ok(drafts.iter().filter(|id| store.discard(id).is_err()).count())
     }
 
     /// Counts drafts in every recovery store under the root except the pinned one.
     pub fn foreign_drafts(&self) -> Result<usize, RecoveryScopeError> {
         let mut drafts = 0;
         for store in stores(&self.root)? {
-            if store == self.store {
+            if store == self.record.store {
                 continue;
             }
             let directory = if store.is_empty() { self.root.clone() } else { self.root.join(&store) };
-            let entries = crate::recovery_store::RecoveryStore::open(&directory)
-                .and_then(|store| store.entries())
+            let entries = RecoveryStore::open(&directory).and_then(|store| store.entries())
                 .map_err(|_| RecoveryScopeError::Survey)?;
             drafts += entries.len();
         }
         Ok(drafts)
     }
 
-    /// Whether a protected conversion of the pinned original may start: this pin is current and
-    /// no store under the root holds a draft. Drafts record no file identity, so a draft of any
-    /// file, in the pinned store or elsewhere, could be a plain copy of this original and blocks it.
-    /// Call it after `retire_writers`, so no writer holding the old generation can add one later.
-    pub fn check_protected_conversion(&self) -> Result<(), RecoveryScopeError> {
-        let directory = self.root.join(PIN_DIRECTORY);
+    /// Every pin under the root whose conversion a crash or a failed step left in progress.
+    pub fn pending_conversions(root: &Path) -> Result<Vec<Self>, RecoveryScopeError> {
+        let root = root.canonicalize().map_err(file_error)?;
+        let directory = root.join(PIN_DIRECTORY);
+        let entries = match fs::read_dir(&directory) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(file_error(error)),
+        };
         let gate = open_gate(&directory)?;
-        gate.lock().map_err(file_error)?;
-        self.check_current(&directory)?;
-        let pinned = crate::recovery_store::RecoveryStore::open(&self.store())
-            .and_then(|store| store.entries())
-            .map_err(|_| RecoveryScopeError::Survey)?
-            .len();
-        match pinned + self.foreign_drafts()? {
-            0 => Ok(()),
-            drafts => Err(RecoveryScopeError::DraftsRemain(drafts)),
+        gate.lock_shared().map_err(file_error)?;
+        let mut pending = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(file_error)?;
+            let Some(key) = entry.file_name().to_str().and_then(key_from_pin_name) else { continue };
+            if let Some(record) = read_pin(&entry.path(), key)?
+                && record.phase == RecoveryScopePhase::Converting
+            {
+                pending.push(Self { root: root.clone(), key, record });
+            }
         }
+        Ok(pending)
     }
 
-    fn check_current(&self, directory: &Path) -> Result<(), RecoveryScopeError> {
+    fn current(&self, directory: &Path) -> Result<PinRecord, RecoveryScopeError> {
         match read_pin(&pin_path(directory, self.key), self.key)? {
-            Some((store, generation)) if store == self.store && generation == self.generation => Ok(()),
-            Some((store, _)) if store == self.store => Err(RecoveryScopeError::Retired),
+            Some(record) if record.store == self.record.store && record.generation == self.record.generation => Ok(record),
+            Some(record) if record.store == self.record.store => Err(RecoveryScopeError::Retired),
             Some(_) => Err(RecoveryScopeError::Moved),
             None => Err(RecoveryScopeError::Corrupt),
         }
+    }
+
+    /// Applies `change` to the current record under the exclusive lock and publishes it.
+    fn transition(
+        &mut self, change: impl FnOnce(&mut PinRecord) -> Result<(), RecoveryScopeError>,
+    ) -> Result<(), RecoveryScopeError> {
+        let directory = self.root.join(PIN_DIRECTORY);
+        let gate = open_gate(&directory)?;
+        gate.lock().map_err(file_error)?;
+        let mut record = self.current(&directory)?;
+        change(&mut record)?;
+        write_pin(&directory, &pin_path(&directory, self.key), self.key, &record)?;
+        self.record = record;
+        Ok(())
+    }
+}
+
+/// How a conversion that a crash interrupted was settled at start-up.
+#[cfg(windows)]
+#[derive(Debug, Eq, PartialEq)]
+pub enum ConversionResume {
+    /// The original on disk is protected, so its plain drafts were removed.
+    Finished { original: PathBuf, discarded: usize },
+    /// The original on disk is still plain, so the conversion was abandoned and drafts kept.
+    Reverted { original: PathBuf },
+    /// The original could not be identified; the record and every draft stay as they were.
+    Unresolved { original: Option<PathBuf>, reason: RecoveryScopeError },
+}
+
+/// Settles every conversion left in progress under the recovery root. A protected original with
+/// the pinned identity finishes the conversion; a plain one abandons it. Anything else is left
+/// for the user, because a guess could delete the last plain draft or keep a plaintext copy.
+#[cfg(windows)]
+pub fn resume_protected_conversions(root: &Path) -> Result<Vec<ConversionResume>, RecoveryScopeError> {
+    let mut outcomes = Vec::new();
+    for mut pin in RecoveryScopePin::pending_conversions(root)? {
+        let original = pin.original().map(Path::to_path_buf);
+        let unresolved = |reason| ConversionResume::Unresolved { original: original.clone(), reason };
+        let Some(path) = original.clone() else {
+            outcomes.push(unresolved(RecoveryScopeError::Corrupt));
+            continue;
+        };
+        let Ok((binding, bytes)) = crate::file_storage::FileBinding::open_existing(path.clone()) else {
+            outcomes.push(unresolved(RecoveryScopeError::File(io::ErrorKind::NotFound)));
+            continue;
+        };
+        if binding.recovery_scope_key() != Some(pin.key.0) {
+            outcomes.push(unresolved(RecoveryScopeError::Moved));
+            continue;
+        }
+        let outcome = if crate::adapters::protected_format::is_password_protected(&bytes) {
+            pin.conversion_survey_of_pinned_store()
+                .and_then(|drafts| Ok((pin.discard_plain_drafts(&drafts)?, drafts.len())))
+                .and_then(|(remaining, surveyed)| match remaining {
+                    0 => pin.finish_conversion().map(|()| ConversionResume::Finished { original: path.clone(), discarded: surveyed }),
+                    remaining => Err(RecoveryScopeError::DraftsRemain(remaining)),
+                })
+        } else {
+            pin.abort_conversion().map(|()| ConversionResume::Reverted { original: path.clone() })
+        };
+        outcomes.push(outcome.unwrap_or_else(unresolved));
+    }
+    Ok(outcomes)
+}
+
+impl RecoveryScopePin {
+    /// Plain drafts of this original in the pinned store only. A resumed conversion already
+    /// passed the full survey before it published, so drafts of other files never block it.
+    #[cfg(windows)]
+    fn conversion_survey_of_pinned_store(&self) -> Result<Vec<RecoveryId>, RecoveryScopeError> {
+        let drafts = RecoveryStore::open(&self.store()).and_then(|store| store.draft_scopes())
+            .map_err(|_| RecoveryScopeError::Survey)?;
+        Ok(drafts.into_iter().filter(|(_, scope)| *scope == Ok(Some(self.key))).map(|(id, _)| id).collect())
     }
 }
 
@@ -227,20 +430,44 @@ fn pin_path(directory: &Path, key: RecoveryScopeKey) -> PathBuf {
     directory.join(name)
 }
 
-fn encode_pin(key: RecoveryScopeKey, store: &str, generation: u64) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(8 + 1 + 32 + 8 + 2 + store.len() + 32);
+fn key_from_pin_name(name: &str) -> Option<RecoveryScopeKey> {
+    let hex = name.strip_suffix(PIN_SUFFIX)?;
+    if hex.len() != 64 {
+        return None;
+    }
+    let mut key = [0; 32];
+    for (index, byte) in key.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(hex.get(index * 2..index * 2 + 2)?, 16).ok()?;
+    }
+    Some(RecoveryScopeKey(key))
+}
+
+fn phase_byte(phase: RecoveryScopePhase) -> u8 {
+    match phase {
+        RecoveryScopePhase::Open => 0,
+        RecoveryScopePhase::Converting => 1,
+        RecoveryScopePhase::Protected => 2,
+    }
+}
+
+fn encode_pin(key: RecoveryScopeKey, record: &PinRecord) -> Vec<u8> {
+    let original = record.original.as_deref().and_then(Path::to_str).unwrap_or_default();
+    let mut bytes = Vec::with_capacity(8 + 1 + 32 + 8 + 1 + 2 + record.store.len() + 2 + original.len() + 32);
     bytes.extend_from_slice(SIGNATURE);
-    bytes.push(SCHEMA);
+    bytes.push(PHASE_SCHEMA);
     bytes.extend_from_slice(&key.0);
-    bytes.extend_from_slice(&generation.to_le_bytes());
-    bytes.extend_from_slice(&(store.len() as u16).to_le_bytes());
-    bytes.extend_from_slice(store.as_bytes());
+    bytes.extend_from_slice(&record.generation.to_le_bytes());
+    bytes.push(phase_byte(record.phase));
+    bytes.extend_from_slice(&(record.store.len() as u16).to_le_bytes());
+    bytes.extend_from_slice(record.store.as_bytes());
+    bytes.extend_from_slice(&(original.len() as u16).to_le_bytes());
+    bytes.extend_from_slice(original.as_bytes());
     let digest: [u8; 32] = Sha256::digest(&bytes).into();
     bytes.extend_from_slice(&digest);
     bytes
 }
 
-fn read_pin(path: &Path, key: RecoveryScopeKey) -> Result<Option<(String, u64)>, RecoveryScopeError> {
+fn read_pin(path: &Path, key: RecoveryScopeKey) -> Result<Option<PinRecord>, RecoveryScopeError> {
     let file = match File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -250,29 +477,46 @@ fn read_pin(path: &Path, key: RecoveryScopeKey) -> Result<Option<(String, u64)>,
     file.take(MAX_PIN + 1).read_to_end(&mut bytes).map_err(file_error)?;
     let corrupt = RecoveryScopeError::Corrupt;
     let body = bytes.len().checked_sub(32).ok_or(corrupt)?;
-    if bytes.len() as u64 > MAX_PIN || body < 8 + 1 + 32 + 8 + 2
-        || bytes[..8] != *SIGNATURE || bytes[8] != SCHEMA || bytes[9..41] != key.0
+    if bytes.len() as u64 > MAX_PIN || body < 8 + 1 + 32 + 8
+        || bytes[..8] != *SIGNATURE || !matches!(bytes[8], STORE_SCHEMA | PHASE_SCHEMA) || bytes[9..41] != key.0
         || <[u8; 32]>::from(Sha256::digest(&bytes[..body])) != bytes[body..]
     {
         return Err(corrupt);
     }
     let generation = u64::from_le_bytes(bytes[41..49].try_into().map_err(|_| corrupt)?);
-    let length = u16::from_le_bytes(bytes[49..51].try_into().map_err(|_| corrupt)?) as usize;
-    if 51 + length != body || generation == 0 {
+    let mut at = 49;
+    let phase = if bytes[8] == PHASE_SCHEMA {
+        let phase = match bytes.get(at) {
+            Some(0) => RecoveryScopePhase::Open,
+            Some(1) => RecoveryScopePhase::Converting,
+            Some(2) => RecoveryScopePhase::Protected,
+            _ => return Err(corrupt),
+        };
+        at += 1;
+        phase
+    } else {
+        RecoveryScopePhase::Open
+    };
+    let field = |at: &mut usize| -> Result<String, RecoveryScopeError> {
+        let length = u16::from_le_bytes(bytes.get(*at..*at + 2).ok_or(corrupt)?.try_into().map_err(|_| corrupt)?) as usize;
+        let value = bytes.get(*at + 2..*at + 2 + length).filter(|_| *at + 2 + length <= body).ok_or(corrupt)?;
+        *at += 2 + length;
+        String::from_utf8(value.to_vec()).map_err(|_| corrupt)
+    };
+    let store = field(&mut at)?;
+    let original = if bytes[8] == PHASE_SCHEMA { field(&mut at)? } else { String::new() };
+    if at != body || generation == 0 || (!store.is_empty() && !is_workspace_store(&store))
+        || (phase == RecoveryScopePhase::Open) != original.is_empty()
+    {
         return Err(corrupt);
     }
-    let store = std::str::from_utf8(&bytes[51..body]).map_err(|_| corrupt)?;
-    if !store.is_empty() && !is_workspace_store(store) {
-        return Err(corrupt);
-    }
-    Ok(Some((store.to_owned(), generation)))
+    let original = (!original.is_empty()).then(|| PathBuf::from(original));
+    Ok(Some(PinRecord { store, generation, phase, original }))
 }
 
-fn write_pin(
-    directory: &Path, path: &Path, key: RecoveryScopeKey, store: &str, generation: u64,
-) -> Result<(), RecoveryScopeError> {
+fn write_pin(directory: &Path, path: &Path, key: RecoveryScopeKey, record: &PinRecord) -> Result<(), RecoveryScopeError> {
     let mut stage = tempfile::Builder::new().prefix(".stage-").tempfile_in(directory).map_err(file_error)?;
-    stage.write_all(&encode_pin(key, store, generation)).map_err(file_error)?;
+    stage.write_all(&encode_pin(key, record)).map_err(file_error)?;
     stage.as_file().sync_all().map_err(file_error)?;
     stage.persist(path).map_err(|error| file_error(error.error))?;
     Ok(())
@@ -358,25 +602,127 @@ mod tests {
         assert_eq!(in_workspace.foreign_drafts(), Ok(1));
     }
 
-    #[test]
-    fn a_protected_conversion_needs_the_current_pin_and_no_draft_anywhere() {
-        use crate::{DocumentFormat, DraftRecovery, DraftSnapshot};
-        let (_scratch, root, workspace) = root_with_workspace();
-        let writer = RecoveryScopePin::pin(&root, &workspace, key(7)).unwrap();
-        let mut conversion = RecoveryScopePin::pin(&root, &workspace, key(7)).unwrap();
-        conversion.retire_writers().unwrap();
-        assert_eq!(conversion.check_protected_conversion(), Ok(()));
-        assert_eq!(writer.check_protected_conversion(), Err(RecoveryScopeError::Retired));
+    fn draft(directory: &Path, scope: Option<RecoveryScopeKey>) -> RecoveryId {
+        use crate::{contracts::DocumentFormat, model::{DocumentId, DocumentVersion}, recovery::DraftSourceOrigin,
+            recovery_store::RecoverySnapshot};
+        let snapshot = RecoverySnapshot {
+            version: DocumentVersion { document: DocumentId(1), revision: 1 },
+            format: DocumentFormat::Hwpx, bytes: b"PK\x03\x04 plain draft".to_vec(),
+            text_box: None, metadata: None,
+            origin: scope.map(|_| DraftSourceOrigin([9; 32])), scope,
+        };
+        RecoveryStore::open(directory).unwrap().create(&snapshot).unwrap()
+    }
 
-        let mut editor = crate::open();
-        let version = editor.create_document().unwrap();
-        let snapshot = DraftSnapshot::capture(&editor, version, DocumentFormat::Hwp).unwrap();
-        let id = DraftRecovery::open(&workspace).unwrap().publish(None, &snapshot).unwrap();
-        assert_eq!(conversion.check_protected_conversion(), Err(RecoveryScopeError::DraftsRemain(1)));
-        DraftRecovery::open(&root).unwrap().publish(None, &snapshot).unwrap();
-        assert_eq!(conversion.check_protected_conversion(), Err(RecoveryScopeError::DraftsRemain(2)));
-        assert!(DraftRecovery::open(&workspace).unwrap().discard(&id).unwrap());
-        assert_eq!(conversion.check_protected_conversion(), Err(RecoveryScopeError::DraftsRemain(1)));
+    fn drafts_in(directory: &Path) -> Vec<RecoveryId> {
+        let mut drafts = RecoveryStore::open(directory).unwrap().entries().unwrap();
+        drafts.sort();
+        drafts
+    }
+
+    #[test]
+    fn conversion_phases_refuse_writers_and_outlive_the_pin_that_set_them() {
+        let (scratch, root, workspace) = root_with_workspace();
+        let original = scratch.path().join("원본.hwpx");
+        let writer = RecoveryScopePin::pin(&root, &workspace, key(8)).unwrap();
+        let mut conversion = RecoveryScopePin::pin(&root, &workspace, key(8)).unwrap();
+        assert_eq!(conversion.begin_conversion(&original), Ok(2));
+        assert_eq!(conversion.phase(), RecoveryScopePhase::Converting);
+        assert_eq!(writer.publish_if_current(|| ()), Err(RecoveryScopeError::Retired));
+        let restarted = RecoveryScopePin::pin(&root, &workspace, key(8)).unwrap();
+        assert_eq!((restarted.phase(), restarted.original()), (RecoveryScopePhase::Converting, Some(original.as_path())));
+        assert_eq!(restarted.publish_if_current(|| ()), Err(RecoveryScopeError::Converting));
+        assert_eq!(conversion.begin_conversion(&original), Err(RecoveryScopeError::Converting));
+        assert_eq!(RecoveryScopePin::pending_conversions(&root).unwrap().len(), 1);
+        assert_eq!(conversion.begin_conversion(Path::new("relative.hwpx")), Err(RecoveryScopeError::InvalidStore));
+
+        conversion.abort_conversion().unwrap();
+        assert_eq!(conversion.abort_conversion(), Err(RecoveryScopeError::NotConverting));
+        let reopened = RecoveryScopePin::pin(&root, &workspace, key(8)).unwrap();
+        assert_eq!((reopened.generation(), reopened.phase(), reopened.original()), (2, RecoveryScopePhase::Open, None));
+        assert_eq!(reopened.publish_if_current(|| 1), Ok(1));
+        assert!(RecoveryScopePin::pending_conversions(&root).unwrap().is_empty());
+
+        assert_eq!(conversion.begin_conversion(&original), Ok(3));
+        conversion.finish_conversion().unwrap();
+        assert_eq!(conversion.finish_conversion(), Err(RecoveryScopeError::NotConverting));
+        let protected = RecoveryScopePin::pin(&root, &workspace, key(8)).unwrap();
+        assert_eq!(protected.phase(), RecoveryScopePhase::Protected);
+        assert_eq!(protected.publish_if_current(|| ()), Err(RecoveryScopeError::Protected));
+        assert!(RecoveryScopePin::pending_conversions(&root).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_conversion_survey_attributes_drafts_by_original_identity() {
+        let (scratch, root, workspace) = root_with_workspace();
+        let plain = draft(&workspace, Some(key(9)));
+        let other_file = draft(&workspace, Some(key(10)));
+        let other_root = draft(&root, Some(key(10)));
+        let mut pin = RecoveryScopePin::pin(&root, &workspace, key(9)).unwrap();
+        assert_eq!(pin.conversion_survey(), Ok(vec![plain.clone()]));
+
+        // A draft of this original outside the pinned store blocks the conversion.
+        let outside = draft(&root, Some(key(9)));
+        assert_eq!(pin.conversion_survey(), Err(RecoveryScopeError::DraftsRemain(1)));
+        assert!(RecoveryStore::open(&root).unwrap().discard(&outside).unwrap());
+        // So does a draft whose original is unknown, even in the pinned store.
+        let unknown = draft(&workspace, None);
+        assert_eq!(pin.conversion_survey(), Err(RecoveryScopeError::DraftsRemain(1)));
+        assert!(RecoveryStore::open(&workspace).unwrap().discard(&unknown).unwrap());
+
+        let surveyed = pin.conversion_survey().unwrap();
+        assert_eq!(pin.discard_plain_drafts(&surveyed), Err(RecoveryScopeError::NotConverting));
+        pin.begin_conversion(&scratch.path().join("원본.hwp")).unwrap();
+        assert_eq!(pin.discard_plain_drafts(&surveyed), Ok(0));
+        assert_eq!(pin.discard_plain_drafts(&surveyed), Ok(0), "an already removed draft counts as removed");
+        assert_eq!(drafts_in(&workspace), vec![other_file]);
+        assert_eq!(drafts_in(&root), vec![other_root]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_restart_settles_interrupted_conversions_from_the_original_on_disk_in_both_formats() {
+        let password = [b'a'; 16];
+        for (wire, extension) in [(rhwp_wrap::DocumentFormat::Hwp, "hwp"), (rhwp_wrap::DocumentFormat::Hwpx, "hwpx")] {
+            let (scratch, root, workspace) = root_with_workspace();
+            let path = |stem: &str| scratch.path().join(format!("{stem}.{extension}"));
+            let mut editor = crate::open();
+            let mut pinned = |stem: &str| {
+                let version = editor.create_document().unwrap();
+                editor.save_new_file(version, path(stem)).unwrap();
+                let key = editor.recovery_scope_key(version).unwrap();
+                let mut pin = RecoveryScopePin::pin(&root, &workspace, key).unwrap();
+                let plain_draft = draft(&workspace, Some(key));
+                pin.begin_conversion(&path(stem)).unwrap();
+                (key, plain_draft)
+            };
+            let (protected_key, _) = pinned("protected");
+            let (plain_key, plain_draft) = pinned("plain");
+            let (missing_key, missing_draft) = pinned("missing");
+            let unrelated = draft(&workspace, None);
+
+            // The protected original keeps its file identity: its bytes are replaced in place.
+            let cipher = rhwp_wrap::new_document(rhwp_wrap::NewDocument::A4Portrait).unwrap()
+                .encode_password_protected_copy(wire, &password).unwrap();
+            OpenOptions::new().write(true).truncate(true).open(path("protected")).unwrap().write_all(&cipher).unwrap();
+            fs::remove_file(path("missing")).unwrap();
+
+            let outcomes = resume_protected_conversions(&root).unwrap();
+            assert_eq!(outcomes.len(), 3, "{extension}");
+            assert!(outcomes.contains(&ConversionResume::Finished { original: path("protected"), discarded: 1 }));
+            assert!(outcomes.contains(&ConversionResume::Reverted { original: path("plain") }));
+            assert!(outcomes.contains(&ConversionResume::Unresolved {
+                original: Some(path("missing")), reason: RecoveryScopeError::File(io::ErrorKind::NotFound),
+            }));
+
+            let phase = |key| RecoveryScopePin::pin(&root, &workspace, key).unwrap().phase();
+            assert_eq!(phase(protected_key), RecoveryScopePhase::Protected);
+            assert_eq!(phase(plain_key), RecoveryScopePhase::Open);
+            assert_eq!(phase(missing_key), RecoveryScopePhase::Converting);
+            let mut expected = vec![plain_draft, missing_draft, unrelated];
+            expected.sort();
+            assert_eq!(drafts_in(&workspace), expected);
+        }
     }
 
     #[cfg(windows)]

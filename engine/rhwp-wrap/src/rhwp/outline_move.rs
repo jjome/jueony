@@ -57,7 +57,8 @@ impl EngineDocument {
         }
 
         let mut planned = document.doc_info.clone();
-        let original = OriginalCounts::of(&planned);
+        let mut original = OriginalCounts::of(&planned);
+        let prepared = self.prepare_style_source(source, style, &mut planned, &mut original)?;
         let mut outline = source_outline.clone();
         outline.raw_data = None;
         outline.raw_para_heads = None;
@@ -74,8 +75,8 @@ impl EngineDocument {
 
         let mut shape = source_shape.clone();
         shape.raw_data = None;
-        shape.border_fill_id = copy_border(from, &mut planned, shape.border_fill_id, cross_format)?;
-        shape.tab_def_id = copy_tab(from, &mut planned, shape.tab_def_id)?;
+        shape.border_fill_id = copy_border(&prepared, &mut planned, shape.border_fill_id, cross_format)?;
+        shape.tab_def_id = copy_tab(&prepared, &mut planned, shape.tab_def_id)?;
         if shape.numbering_id != 0 {
             shape.numbering_id = outline_id;
         }
@@ -106,7 +107,7 @@ impl EngineDocument {
                 u16::try_from(planned.para_shapes.len() - 1).map_err(|_| unsupported)?
             }
         };
-        let chars = copy_character_shape(from, &mut planned, chars, formats)?;
+        let chars = copy_character_shape(&prepared, &mut planned, chars, formats)?;
         let id = u8::try_from(document.doc_info.styles.len()).map_err(|_| unsupported)?;
         let added = Style {
             raw_data: None,
@@ -123,7 +124,7 @@ impl EngineDocument {
     }
 
     fn install_outline_style(
-        &mut self, mut planned: DocInfo, original: OriginalCounts, added: Style, outline_id: u16,
+        &mut self, mut planned: DocInfo, mut original: OriginalCounts, added: Style, outline_id: u16,
         format: DocumentFormat,
     ) -> Result<u8, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
@@ -132,6 +133,8 @@ impl EngineDocument {
         if !doc_info_can_rebuild(document) || document.layout_profile().hwp3_native_layout() {
             return Err(unsupported);
         }
+        let assets = std::mem::take(&mut original.assets);
+        let first_asset = document.bin_data_content.len();
         let section = document.sections.first().ok_or(unsupported)?;
         let mut expected_section = copy_section_model(section);
         if !raw_section_can_rebuild(section, &expected_section) {
@@ -141,7 +144,13 @@ impl EngineDocument {
         let id = u8::try_from(document.doc_info.styles.len()).map_err(|_| unsupported)?;
         planned.styles.push(added.clone());
         planned.raw_stream_dirty = true;
-        let expected = document_resource_state_with_doc_info(document, &planned);
+        let expected = if assets.is_empty() {
+            document_resource_state_with_doc_info(document, &planned)
+        } else {
+            let mut with_assets = document.clone();
+            with_assets.bin_data_content.extend(assets.iter().cloned());
+            document_resource_state_with_doc_info(&with_assets, &planned)
+        };
         let raw = document.doc_info.raw_stream.as_deref().map(bytes_digest);
         let seal = document.doc_info.raw_provenance.clone();
         let added_digest = record_digest(&added);
@@ -162,7 +171,9 @@ impl EngineDocument {
                     faces.extend_from_slice(&appended[*from..]);
                 }
                 resources.styles.push(added);
+                resources.bin_data_list.extend_from_slice(&planned.bin_data_list[original.bin_data..]);
                 resources.raw_stream_dirty = true;
+                model.bin_data_content.extend(assets.iter().cloned());
                 let section = &mut model.sections[0];
                 repoint_section_outline(section, outline_id)?;
                 section.raw_stream = None;
@@ -184,6 +195,9 @@ impl EngineDocument {
             }
             let reopened = Self::open(&saved.into_bytes()).map_err(|_| unsupported)?;
             verify_copied_resources(&planned, &reopened.core.document().doc_info, &original, id, &[added_digest])?;
+            if !super::image_assets::assets_saved(reopened.core.document(), first_asset, &assets) {
+                return Err(failed);
+            }
             let (saved_id, saved_outline) = section_outline_definition(&reopened.core)?;
             if saved_id != outline_id || numbering_fingerprint(saved_outline) != outline_fingerprint {
                 return Err(failed);

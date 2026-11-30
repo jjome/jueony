@@ -1,4 +1,9 @@
-//! N011: copies one stored style together with the referenced resources that
+    let image_without_asset = match &border.fill.image {
+        Some(image) => image.bin_data_id == 0,
+        None => border.fill.fill_type == FillType::Image,
+    };
+    if image_without_asset
+        || border.raw_data.as_ref().is_some_and(|raw| *raw != serialize_border_fill(border))//! N011: copies one stored style together with the referenced resources that
 //! the target document does not have yet.
 //!
 //! The strict import in the parent module only reuses target resources and
@@ -23,6 +28,9 @@ mod portable_construction;
 // N011: outline paragraph styles that bring their section outline definition.
 #[path = "outline_move.rs"]
 mod outline_move;
+// N011: image assets painted by copied borders.
+#[path = "image_assets.rs"]
+mod image_assets;
 
 /// Record counts of the target before any resource was appended.
 struct OriginalCounts {
@@ -33,6 +41,9 @@ struct OriginalCounts {
     para_shapes: usize,
     char_shapes: usize,
     font_faces: Vec<usize>,
+    bin_data: usize,
+    /// Image assets planned for the target, in position order.
+    assets: Vec<::rhwp::model::bin_data::BinDataContent>,
 }
 
 impl OriginalCounts {
@@ -45,6 +56,8 @@ impl OriginalCounts {
             para_shapes: info.para_shapes.len(),
             char_shapes: info.char_shapes.len(),
             font_faces: info.font_faces.iter().map(Vec::len).collect(),
+            bin_data: info.bin_data_list.len(),
+            assets: Vec::new(),
         }
     }
 }
@@ -72,8 +85,10 @@ impl EngineDocument {
         let next = declaration.next_style_id;
         let next = if next == style { None } else { Some(self.resolve_imported_next_style(source, next)?) };
         let mut planned = self.core.document().doc_info.clone();
-        let original = OriginalCounts::of(&planned);
-        let para = self.plan_copied_paragraph_shape(source, &mut planned, para, formats)?;
+        let mut original = OriginalCounts::of(&planned);
+        let prepared = self.prepare_style_source(source, style, &mut planned, &mut original)?;
+        let from = &prepared;
+        let para = self.plan_copied_paragraph_shape(source, from, &mut planned, para, formats)?;
         let chars = copy_character_shape(from, &mut planned, chars, formats)?;
         self.install_copied_style(planned, original, name, 0, para, chars, next)
     }
@@ -99,18 +114,21 @@ impl EngineDocument {
         {
             return Err(unsupported);
         }
+        let shape = declaration.char_shape_id;
         let mut planned = self.core.document().doc_info.clone();
-        let original = OriginalCounts::of(&planned);
-        let chars = copy_character_shape(from, &mut planned, declaration.char_shape_id, formats)?;
+        let mut original = OriginalCounts::of(&planned);
+        let prepared = self.prepare_style_source(source, style, &mut planned, &mut original)?;
+        let from = &prepared;
+        let chars = copy_character_shape(from, &mut planned, shape, formats)?;
         self.install_copied_style(planned, original, name, 1, 0, chars, Some(0))
     }
 
+    /// `from` is the source resources prepared by `prepare_style_source`.
     fn plan_copied_paragraph_shape(
-        &self, source: &Self, planned: &mut DocInfo, para: u16, formats: Formats,
+        &self, source: &Self, from: &DocInfo, planned: &mut DocInfo, para: u16, formats: Formats,
     ) -> Result<u16, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
         let cross_format = formats.0 != formats.1;
-        let from = &source.core.document().doc_info;
         let mut para = from.para_shapes.get(usize::from(para)).ok_or(unsupported)?.clone();
         if !raw_shape_can_rebuild(&para) {
             return Err(unsupported);
@@ -119,10 +137,10 @@ impl EngineDocument {
         match para.head_type {
             HeadType::None if para.numbering_id == 0 => {}
             HeadType::Number if para.para_level <= 6 => {
-                para.numbering_id = self.plan_copied_numbering(source, planned, para.numbering_id, formats)?;
+                para.numbering_id = self.plan_copied_numbering(source, from, planned, para.numbering_id, formats)?;
             }
             HeadType::Bullet if para.para_level == 0 => {
-                para.numbering_id = self.plan_copied_bullet(source, planned, para.numbering_id, formats)?;
+                para.numbering_id = self.plan_copied_bullet(source, from, planned, para.numbering_id, formats)?;
             }
             // A section outline belongs to the target section definition and
             // stays with the strict import.
@@ -179,7 +197,7 @@ impl EngineDocument {
     /// Numbered paragraphs that share a definition share its counter, so the
     /// copied style always receives an independent definition.
     fn plan_copied_numbering(
-        &self, source: &Self, planned: &mut DocInfo, id: u16, formats: Formats,
+        &self, source: &Self, from: &DocInfo, planned: &mut DocInfo, id: u16, formats: Formats,
     ) -> Result<u16, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
         // The engine catalog marks a definition editable when its stored
@@ -192,7 +210,6 @@ impl EngineDocument {
         }) {
             return Err(unsupported);
         }
-        let from = &source.core.document().doc_info;
         let mut definition = from.numberings[usize::from(id - 1)].clone();
         definition.raw_data = None;
         definition.raw_para_heads = None;
@@ -218,10 +235,9 @@ impl EngineDocument {
     }
 
     fn plan_copied_bullet(
-        &self, source: &Self, planned: &mut DocInfo, id: u16, formats: Formats,
+        &self, source: &Self, from: &DocInfo, planned: &mut DocInfo, id: u16, formats: Formats,
     ) -> Result<u16, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
-        let from = &source.core.document().doc_info;
         let mut bullet = id.checked_sub(1).and_then(|index| from.bullets.get(usize::from(index)))
             .ok_or(unsupported)?.clone();
         // Character and check bullets carry their glyphs inline. A picture
@@ -302,11 +318,13 @@ impl EngineDocument {
     /// one edit, then saves and reopens a copy in `format` and compares every
     /// appended record. Returns the ID of the first added style.
     pub(super) fn install_copied_styles(
-        &mut self, mut planned: DocInfo, original: OriginalCounts, added: Vec<Style>, format: DocumentFormat,
+        &mut self, mut planned: DocInfo, mut original: OriginalCounts, added: Vec<Style>, format: DocumentFormat,
     ) -> Result<u8, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
         let failed = EditDocumentError::EditFailed;
         let document = self.core.document();
+        let assets = std::mem::take(&mut original.assets);
+        let first_asset = document.bin_data_content.len();
         if added.is_empty() || !doc_info_can_rebuild(document) || document.layout_profile().hwp3_native_layout() {
             return Err(unsupported);
         }
@@ -314,7 +332,13 @@ impl EngineDocument {
         u8::try_from(document.doc_info.styles.len() + added.len() - 1).map_err(|_| unsupported)?;
         planned.styles.extend(added.iter().cloned());
         planned.raw_stream_dirty = true;
-        let expected = document_resource_state_with_doc_info(document, &planned);
+        let expected = if assets.is_empty() {
+            document_resource_state_with_doc_info(document, &planned)
+        } else {
+            let mut with_assets = document.clone();
+            with_assets.bin_data_content.extend(assets.iter().cloned());
+            document_resource_state_with_doc_info(&with_assets, &planned)
+        };
         let sections = other_section_state(document, usize::MAX);
         let section_models: Vec<_> = document.sections.iter().map(section_model_digest).collect();
         let raw = document.doc_info.raw_stream.as_deref().map(bytes_digest);
@@ -338,8 +362,10 @@ impl EngineDocument {
                     faces.extend_from_slice(&added[*from..]);
                 }
                 resources.styles.extend(added);
+                resources.bin_data_list.extend_from_slice(&planned.bin_data_list[original.bin_data..]);
                 resources.raw_stream_dirty = true;
             }
+            core.document_mut().bin_data_content.extend(assets.iter().cloned());
             let document = core.document();
             if document_resource_state(document) != expected
                 || other_section_state(document, usize::MAX) != sections
@@ -358,7 +384,9 @@ impl EngineDocument {
             let reopened = Self::open(&saved.into_bytes()).map_err(|_| unsupported)?;
             let result = reopened.core.document();
             verify_copied_resources(&planned, &result.doc_info, &original, id, &added_digests)?;
-            if !result.sections.iter().map(section_model_digest).eq(section_models) {
+            if !result.sections.iter().map(section_model_digest).eq(section_models)
+                || !image_assets::assets_saved(result, first_asset, &assets)
+            {
                 return Err(failed);
             }
             Ok(id)
@@ -368,8 +396,10 @@ impl EngineDocument {
 
 /// Finds the source border in the target or appends a copy. Any line type,
 /// width, diagonal, centre line, 3D flag, solid, pattern or gradient fill is
-/// copied; an image fill needs its binary asset and is refused. Two equal
-/// candidates stay ambiguous and are refused.
+/// copied. `from` comes from `prepare_style_source`: an image fill there
+/// already names its planned target asset, and position 0 marks an image the
+/// style does not reach, which is refused. Two equal candidates stay ambiguous
+/// and are refused.
 fn copy_border(from: &DocInfo, to: &mut DocInfo, id: u16, cross_format: bool) -> Result<u16, EditDocumentError> {
     if matching_border(from, to, id, cross_format) {
         return Ok(id);
@@ -377,17 +407,20 @@ fn copy_border(from: &DocInfo, to: &mut DocInfo, id: u16, cross_format: bool) ->
     let unsupported = EditDocumentError::UnsupportedContent;
     let border = id.checked_sub(1).and_then(|index| from.border_fills.get(usize::from(index)))
         .ok_or(unsupported)?;
-    if border.fill.image.is_some() || border.fill.fill_type == FillType::Image
+    let image_without_asset = match &border.fill.image {
+        Some(image) => image.bin_data_id == 0,
+        None => border.fill.fill_type == FillType::Image,
+    };
+    if image_without_asset
         || border.raw_data.as_ref().is_some_and(|raw| *raw != serialize_border_fill(border))
     {
         return Err(unsupported);
     }
+    // An image fill compares by its target asset position, so an equal
+    // candidate paints with the same planned or existing picture.
     let wanted = border_fingerprint(border, true);
     let located: Vec<usize> = to.border_fills.iter().enumerate()
-        .filter(|(_, candidate)| {
-            candidate.fill.image.is_none() && candidate.fill.fill_type != FillType::Image
-                && border_fingerprint(candidate, true) == wanted
-        })
+        .filter(|(_, candidate)| border_fingerprint(candidate, true) == wanted)
         .map(|(index, _)| index).take(2).collect();
     match located.as_slice() {
         [index] => u16::try_from(index + 1).map_err(|_| unsupported),
@@ -550,6 +583,7 @@ fn verify_copied_resources(
         }
     }
     if saved.border_fills.len() != planned.border_fills.len()
+        || saved.bin_data_list.len() != planned.bin_data_list.len()
         || saved.tab_defs.len() != planned.tab_defs.len()
         || saved.numberings.len() != planned.numberings.len()
         || saved.bullets.len() != planned.bullets.len()

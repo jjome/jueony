@@ -1857,14 +1857,14 @@ impl Document {
         self.inner.header_footer_text(address)
     }
 
-    /// Read two to four fully rendered paragraphs of a direct form story.
+    /// Read two to eight fully rendered paragraphs of a direct form story.
     pub fn header_footer_form(&self, page: u32, address: HeaderFooterAddress) -> Option<HeaderFooterForm> {
         self.inner.header_footer_form(page, address)
     }
 
-    /// Read two to eight fully rendered single-line plain paragraphs of the
+    /// Read two to sixteen fully rendered single-line plain paragraphs of the
     /// page's header or footer, with each paragraph's stored style identity.
-    /// The view is read-only; editing keeps the four-paragraph form limit.
+    /// The view is read-only and reaches sixteen paragraphs; the editable form reaches eight.
     pub fn header_footer_view(&self, page: u32, address: HeaderFooterAddress) -> Option<HeaderFooterForm> {
         self.inner.header_footer_view(page, address)
     }

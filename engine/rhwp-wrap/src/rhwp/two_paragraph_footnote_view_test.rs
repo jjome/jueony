@@ -337,6 +337,59 @@ fn g099_extended_root_footnote_in_both_formats() {
     }
 }
 
+/// Root footnotes of nine to sixteen plain paragraphs are read like text box
+/// stories; seventeen paragraphs are refused.
+#[test]
+fn g099_root_footnotes_up_to_sixteen_paragraphs_in_both_formats() {
+    let rows = |last: usize| (3..=last).map(|index| format!("{index}번째 문단")).collect::<Vec<_>>();
+    let twelve = rows(12);
+    let twelve: Vec<&str> = twelve.iter().map(String::as_str).collect();
+    let seventeen = rows(17);
+    let seventeen: Vec<&str> = seventeen.iter().map(String::as_str).collect();
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let document = open_document(&extended_note_seed(&twelve).encode(format).unwrap()).unwrap();
+        let owner = document.body_notes(BODY).unwrap()[0];
+        let expected = [NOTE_FIRST, SECOND].into_iter().chain(twelve.iter().copied()).collect::<Vec<_>>().join("\r\n");
+        assert_eq!(expected.split("\r\n").count(), 12);
+        assert_eq!(document.extended_root_footnote_view(0, owner), Ok(expected), "{format:?}");
+        let evidence = document.root_footnote_format_evidence(owner).unwrap();
+        assert_eq!(evidence.styles.len(), 12);
+
+        let over = open_document(&extended_note_seed(&seventeen).encode(format).unwrap()).unwrap();
+        let owner = over.body_notes(BODY).unwrap()[0];
+        assert_eq!(over.extended_root_footnote_view(0, owner), Err(BodyNoteError::UnsupportedContent));
+        assert!(over.root_footnote_format_evidence(owner).is_none());
+    }
+}
+
+/// Two two-paragraph root footnotes that share the second page are read there
+/// by owner; the first page refuses them.
+#[test]
+fn g099_paired_root_footnotes_on_a_later_page_in_both_formats() {
+    let unsupported = Err(BodyNoteError::UnsupportedContent);
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let mut seed = paired_note_seed(4);
+        // Break before both markers so the body text and both notes move to the next page.
+        seed.inner.core.insert_page_break_native(0, 0, 1).unwrap();
+        let document = open_document(&seed.encode(format).unwrap()).unwrap();
+        let before = document.encode(format).unwrap();
+        assert_eq!(document.inner.core.page_count(), 2, "{format:?}");
+        let owners: Vec<_> = (0..4)
+            .filter_map(|paragraph| document.body_notes(BodyParagraph { section: 0, paragraph }).ok())
+            .flatten()
+            .filter(|note| note.kind == BodyNoteKind::Footnote && note.paragraph == 0)
+            .collect();
+        let [first, second] = owners.as_slice() else { panic!("two root footnotes") };
+        assert_eq!(page_root_footnote_owner(&document.inner.core, 1, 0), Ok(*first));
+        assert_eq!(page_root_footnote_owner(&document.inner.core, 1, 1), Ok(*second));
+        assert_eq!(document.two_paragraph_footnote_view(1, *first), Ok(Some([NOTE_FIRST, SECOND].join("\r\n"))));
+        assert_eq!(document.two_paragraph_footnote_view(1, *second), Ok(Some([OTHER_FIRST, OTHER_LAST].join("\r\n"))));
+        assert_eq!(document.two_paragraph_footnote_view(0, *first), unsupported);
+        assert_eq!(document.two_paragraph_footnote_view(0, *second), unsupported);
+        assert_eq!(document.encode(format).unwrap(), before);
+    }
+}
+
 /// A multi-paragraph root footnote whose marker moves to the second page is
 /// read on that page only, in both formats.
 #[test]

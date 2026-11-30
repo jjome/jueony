@@ -294,7 +294,8 @@ impl EngineDocument {
     ) -> Result<String, BodyNoteError> {
         let unsupported = BodyNoteError::UnsupportedContent;
         let core = &self.core;
-        if page != 0 || core.page_count() != 1 || core.get_page_footnote_info_native(page, 2).is_ok() {
+        // Exactly two root footnotes on the page, on any page of the document.
+        if core.get_page_footnote_info_native(page, 2).is_ok() {
             return Err(unsupported);
         }
         let first = page_root_footnote_owner(core, page, 0).map_err(|_| unsupported)?;
@@ -303,13 +304,20 @@ impl EngineDocument {
             return Err(unsupported);
         }
         let selected = [first, second].iter().position(|&owner| owner == address).ok_or(unsupported)?;
-        let (one, marker_one) = self.exact_root_footnote_source::<2>(page, first, 1)?;
-        let (two, marker_two) = self.exact_root_footnote_source::<2>(page, second, 2)?;
+        let numbers = [
+            root_footnote_number(core, first).ok_or(unsupported)?,
+            root_footnote_number(core, second).ok_or(unsupported)?,
+        ];
+        if numbers[0] == numbers[1] {
+            return Err(unsupported);
+        }
+        let (one, marker_one) = self.exact_root_footnote_source::<2>(page, first, numbers[0])?;
+        let (two, marker_two) = self.exact_root_footnote_source::<2>(page, second, numbers[1])?;
         if marker_one == marker_two {
             return Err(unsupported);
         }
         let paint = core.build_page_render_tree(page).map_err(|_| unsupported)?;
-        if !paired_footnote_paint_matches_model(&paint.root, [first, second], [one, two]) {
+        if !paired_footnote_paint_matches_numbers(&paint.root, [first, second], numbers, [one, two]) {
             return Err(unsupported);
         }
         Ok([one, two][selected].join("\r\n"))
@@ -332,7 +340,7 @@ impl EngineDocument {
     ) -> Result<String, BodyNoteError> {
         let unsupported = BodyNoteError::UnsupportedContent;
         let number = root_footnote_number(&self.core, address).ok_or(unsupported)?;
-        let (source, _) = self.root_footnote_source(page, address, number, 5..=8)?;
+        let (source, _) = self.root_footnote_source(page, address, number, 5..=16)?;
         if sole_footnote_on_page(&self.core, page).ok() != Some(address) {
             return Err(unsupported);
         }
@@ -582,21 +590,32 @@ fn root_footnote_paint_matches_model<const N: usize>(
     footnote_paint_matches_models(root, [(&source, number)], N == 4)
 }
 
+/// The pair numbered `1)` and `2)`, as the existing paint tests build it.
+#[cfg(test)]
 fn paired_footnote_paint_matches_model(
     root: &::rhwp::renderer::render_tree::RenderNode, owners: [BodyNoteAddress; 2], source: [[&str; 2]; 2],
 ) -> bool {
-    let [one, two] = source;
-    root_body_note_markers_match(root, owners)
-        && footnote_paint_matches_models(root, [(&one, "1)"), (&two, "2)")], true)
+    paired_footnote_paint_matches_numbers(root, owners, [1, 2], source)
 }
 
-fn root_body_note_markers_match(
-    root: &::rhwp::renderer::render_tree::RenderNode, owners: [BodyNoteAddress; 2],
+/// The two notes' markers and paint, with each note's own number.
+fn paired_footnote_paint_matches_numbers(
+    root: &::rhwp::renderer::render_tree::RenderNode, owners: [BodyNoteAddress; 2], numbers: [u16; 2],
+    source: [[&str; 2]; 2],
+) -> bool {
+    let [one, two] = source;
+    let labels = numbers.map(|number| format!("{number})"));
+    root_body_note_markers_match_numbers(root, owners, numbers)
+        && footnote_paint_matches_models(root, [(&one, labels[0].as_str()), (&two, labels[1].as_str())], true)
+}
+
+fn root_body_note_markers_match_numbers(
+    root: &::rhwp::renderer::render_tree::RenderNode, owners: [BodyNoteAddress; 2], numbers: [u16; 2],
 ) -> bool {
     use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
 
     fn collect(
-        node: &RenderNode, owners: &[BodyNoteAddress; 2], seen: &mut [bool; 2],
+        node: &RenderNode, owners: &[BodyNoteAddress; 2], numbers: [u16; 2], seen: &mut [bool; 2],
         page: (f64, f64),
     ) -> Option<()> {
         if !node.visible || node.editor_only {
@@ -608,7 +627,7 @@ fn root_body_note_markers_match(
                     (marker.section_index, marker.para_index, marker.control_index)
                         == (owner.anchor.section, owner.anchor.paragraph, owner.control)
                 })?;
-                if seen[slot] || marker.number != [1, 2][slot] || marker.text != ["1)", "2)"][slot]
+                if seen[slot] || marker.number != numbers[slot] || marker.text != format!("{})", numbers[slot])
                     || !on_footnote_page(node, page)
                 {
                     return None;
@@ -617,7 +636,7 @@ fn root_body_note_markers_match(
             }
             RenderNodeType::Body { .. } | RenderNodeType::Column(_) | RenderNodeType::TextLine(_) => {
                 for child in &node.children {
-                    collect(child, owners, seen, page)?;
+                    collect(child, owners, numbers, seen, page)?;
                 }
             }
             _ => {}
@@ -632,7 +651,7 @@ fn root_body_note_markers_match(
         return false;
     }
     let mut seen = [false; 2];
-    collect(body_node, &owners, &mut seen, page).is_some() && seen == [true; 2]
+    collect(body_node, &owners, numbers, &mut seen, page).is_some() && seen == [true; 2]
 }
 
 const FOOTNOTE_PAINT_EPSILON: f64 = 1e-6;

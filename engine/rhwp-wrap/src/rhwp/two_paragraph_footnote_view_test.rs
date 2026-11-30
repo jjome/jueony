@@ -422,7 +422,9 @@ fn body_seed() -> Document {
 /// single-paragraph note keeps its own view.
 #[test]
 fn g099_three_root_footnotes_on_one_page_in_both_formats() {
-    let unsupported = Err(BodyNoteError::UnsupportedContent);
+    // The two-paragraph view answers `Option`; the longer views answer the text.
+    let unsupported: Result<String, BodyNoteError> = Err(BodyNoteError::UnsupportedContent);
+    let unsupported_two: Result<Option<String>, BodyNoteError> = Err(BodyNoteError::UnsupportedContent);
     for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
         let mut seed = paired_note_seed(4);
         add_root_note(&mut seed, 6, &["셋째 각주"]);
@@ -434,13 +436,13 @@ fn g099_three_root_footnotes_on_one_page_in_both_formats() {
         assert!(core.get_page_footnote_info_native(0, 3).is_err());
         let roots = root_footnotes(&document);
         let [first, second, third] = roots.as_slice() else { panic!("three root footnotes") };
-        assert_eq!((0..3).map(|slot| page_root_footnote_owner(core, 0, slot)).collect::<Vec<_>>(),
-            roots.iter().copied().map(Ok).collect::<Vec<_>>());
+        assert_eq!((0..3).map(|slot| page_root_footnote_owner(core, 0, slot).ok()).collect::<Vec<_>>(),
+            roots.iter().copied().map(Some).collect::<Vec<_>>());
         assert_eq!(document.two_paragraph_footnote_view(0, *first), Ok(Some([NOTE_FIRST, SECOND].join("\r\n"))));
         assert_eq!(document.two_paragraph_footnote_view(0, *second), Ok(Some([OTHER_FIRST, OTHER_LAST].join("\r\n"))));
         assert_eq!(document.two_paragraph_footnote_view(0, *third), Ok(None));
         assert_eq!(document.three_paragraph_footnote_view(0, *first), unsupported);
-        assert_eq!(document.two_paragraph_footnote_view(1, *first), unsupported);
+        assert_eq!(document.two_paragraph_footnote_view(1, *first), unsupported_two);
         assert_eq!(document.encode(format).unwrap(), before);
     }
 }
@@ -449,7 +451,9 @@ fn g099_three_root_footnotes_on_one_page_in_both_formats() {
 /// three or more paragraphs, each with the view that fits its own length.
 #[test]
 fn g099_root_footnote_pairs_with_a_longer_note_in_both_formats() {
-    let unsupported = Err(BodyNoteError::UnsupportedContent);
+    // The two-paragraph view answers `Option`; the longer views answer the text.
+    let unsupported: Result<String, BodyNoteError> = Err(BodyNoteError::UnsupportedContent);
+    let unsupported_two: Result<Option<String>, BodyNoteError> = Err(BodyNoteError::UnsupportedContent);
     let fifth = "다섯째🚀 문단";
     for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
         // Two paragraphs beside three.
@@ -461,7 +465,7 @@ fn g099_root_footnote_pairs_with_a_longer_note_in_both_formats() {
         let [first, second]: [BodyNoteAddress; 2] = root_footnotes(&document).try_into().unwrap();
         assert_eq!(document.two_paragraph_footnote_view(0, first), Ok(Some([NOTE_FIRST, SECOND].join("\r\n"))));
         assert_eq!(document.three_paragraph_footnote_view(0, second), Ok([OTHER_FIRST, OTHER_LAST, THIRD].join("\r\n")));
-        assert_eq!(document.two_paragraph_footnote_view(0, second), unsupported);
+        assert_eq!(document.two_paragraph_footnote_view(0, second), unsupported_two);
         assert_eq!(document.four_paragraph_footnote_view(0, second), unsupported);
         assert_eq!(document.three_paragraph_footnote_view(1, second), unsupported);
         assert_eq!(document.encode(format).unwrap(), before);

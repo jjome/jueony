@@ -366,6 +366,9 @@ fn portable_paragraph_record(
     let mut shape = mods.apply_to(base);
     shape.line_spacing_v2 = shape.line_spacing as u32;
     shape.raw_data = None;
+    // Keep `attr1` as the HWP writer packs it from the fields, so an equal
+    // record read back from a file is recognised and reopening agrees.
+    shape.attr1 = canonical_para_attr(&shape);
     if let Some(index) = planned.para_shapes.iter().position(|candidate| *candidate == shape) {
         return u16::try_from(index).map_err(|_| unsupported);
     }
@@ -461,7 +464,27 @@ mod tests {
         for format in FORMATS {
             let fresh = crate::new_document(NewDocument::default()).unwrap();
             let blank = crate::open_document(&fresh.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
-            let source = crate::open_document(&blank.encode(format).unwrap()).unwrap();
+            // The template outline has ten HWPX heads. Saved to HWP, its record
+            // keeps the extended heads, which the engine catalog does not
+            // certify for a seven-level definition. Rewriting the definition
+            // from the model gives the canonical seven-level HWP record that the
+            // portable outline projection supports.
+            let fixture = match format {
+                DocumentFormat::Hwpx => blank.encode(format).unwrap(),
+                DocumentFormat::Hwp => {
+                    let mut hwp = crate::open_document(&blank.encode(format).unwrap()).unwrap();
+                    let outline = hwp.inner.core.document().sections[0].section_def.outline_numbering_id;
+                    let info = &mut hwp.inner.core.document_mut().doc_info;
+                    let definition = &mut info.numberings[usize::from(outline - 1)];
+                    definition.raw_data = None;
+                    definition.raw_para_heads = None;
+                    definition.raw_para_heads_namespaces = None;
+                    info.raw_stream_dirty = true;
+                    hwp.encode(format).unwrap()
+                }
+            };
+            let blank = crate::open_document(&fixture).unwrap();
+            let source = crate::open_document(&fixture).unwrap();
             let heading = source.paragraph_style_declarations().into_iter()
                 .find(|(_, name)| name == "개요 1").unwrap().0;
             let package: serde_json::Value = serde_json::from_slice(

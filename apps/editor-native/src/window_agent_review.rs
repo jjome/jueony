@@ -540,7 +540,8 @@ impl WindowState {
         }
         let focus = unsafe { GetFocus() };
         self.file_prompt.set(true);
-        let accepted = crate::model_dialog::confirm_agent_simple_column(hwnd, &prepared.comparison.before, &prepared.comparison.after);
+        let accepted = crate::model_dialog::confirm_agent_simple_column(
+            hwnd, prepared.review.structure_units(), &prepared.comparison.before, &prepared.comparison.after);
         self.file_prompt.set(false);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;

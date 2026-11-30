@@ -353,8 +353,10 @@ pub(crate) fn confirm_agent_empty_column_delete(owner: HWND, before: &str, after
     change_outline::confirm(owner, "AI 빈 열 삭제 확인", before, after, &AGENT_EDIT_CONTROLS, Some(crate::review_structure::StructureKind::Table))
 }
 
-pub(crate) fn confirm_agent_simple_column(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
-    change_outline::confirm(owner, "AI 빈 열 추가 확인", before, after, &AGENT_EDIT_CONTROLS, Some(crate::review_structure::StructureKind::Table))
+pub(crate) fn confirm_agent_simple_column(
+    owner: HWND, source: impl Into<crate::review_structure::StructureSource>, before: &str, after: &str,
+) -> Result<bool, ModelDialogError> {
+    change_outline::confirm(owner, "AI 빈 열 추가 확인", before, after, &AGENT_EDIT_CONTROLS, source)
 }
 
 pub(crate) fn confirm_agent_cell_width(

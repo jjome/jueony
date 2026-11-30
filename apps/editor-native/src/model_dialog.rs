@@ -335,7 +335,10 @@ pub(crate) fn confirm_agent_simple_row(
     change_outline::confirm(owner, title, before, after, &AGENT_EDIT_CONTROLS, source)
 }
 
-pub(crate) fn confirm_agent_empty_row_delete(owner: HWND, before: &str, after: &str, kind: crate::agent_review::agent_empty_row_delete::RowDeletion, local: bool) -> Result<bool, ModelDialogError> {
+pub(crate) fn confirm_agent_empty_row_delete(
+    owner: HWND, source: impl Into<crate::review_structure::StructureSource>, before: &str, after: &str,
+    kind: crate::agent_review::agent_empty_row_delete::RowDeletion, local: bool,
+) -> Result<bool, ModelDialogError> {
     use crate::agent_review::agent_empty_row_delete::RowDeletion;
     let title = match kind {
         RowDeletion::Empty => "AI 빈 행 삭제 확인",
@@ -346,7 +349,7 @@ pub(crate) fn confirm_agent_empty_row_delete(owner: HWND, before: &str, after: &
         RowDeletion::LastTitle if local => "마지막 빈 반복 제목 행 삭제 확인",
         RowDeletion::LastTitle => "AI 반복 제목 표 마지막 빈 제목 행 삭제 확인",
     };
-    change_outline::confirm(owner, title, before, after, &AGENT_EDIT_CONTROLS, Some(crate::review_structure::StructureKind::Table))
+    change_outline::confirm(owner, title, before, after, &AGENT_EDIT_CONTROLS, source)
 }
 
 pub(crate) fn confirm_agent_empty_column_delete(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {

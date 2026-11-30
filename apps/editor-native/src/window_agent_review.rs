@@ -466,7 +466,8 @@ impl WindowState {
         self.file_prompt.set(true);
         let kind = prepared.review.kind();
         let repeated = kind == RowDeletion::RepeatedBody;
-        let accepted = crate::model_dialog::confirm_agent_empty_row_delete(hwnd, &prepared.comparison.before, &prepared.comparison.after, kind, local);
+        let accepted = crate::model_dialog::confirm_agent_empty_row_delete(
+            hwnd, prepared.review.structure_units(), &prepared.comparison.before, &prepared.comparison.after, kind, local);
         self.file_prompt.set(false);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;

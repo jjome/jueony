@@ -1,0 +1,206 @@
+diff --git a/src/document_core/commands/object_ops/shape.rs b/src/document_core/commands/object_ops/shape.rs
+index 29479b6..a59bd4c 100644
+--- a/src/document_core/commands/object_ops/shape.rs
++++ b/src/document_core/commands/object_ops/shape.rs
+@@ -752,6 +752,101 @@ impl DocumentCore {
+         Ok(true)
+     }
+ 
++    /// Read the plain solid fill of a shape: `Some(None)` is no fill and `Some(Some(color))`
++    /// is an opaque solid `0x00BBGGRR` without a pattern. Any other fill is `None`.
++    fn plain_rectangle_fill(fill: &crate::model::style::Fill) -> Option<Option<u32>> {
++        use crate::model::style::FillType;
++
++        if fill.gradient.is_some() || fill.image.is_some() || fill.alpha != 0 {
++            return None;
++        }
++        match (fill.fill_type, fill.solid) {
++            (FillType::None, _) => Some(None),
++            (FillType::Solid, Some(solid))
++                if solid.pattern_type <= 0 && solid.background_color >> 24 == 0 =>
++            {
++                Some(Some(solid.background_color))
++            }
++            _ => None,
++        }
++    }
++
++    /// Read the plain solid fill of one direct body rectangle, or fail for any other fill.
++    pub fn direct_rectangle_solid_fill_native(
++        &self,
++        section_index: usize,
++        paragraph_index: usize,
++        control_index: usize,
++    ) -> Result<Option<u32>, HwpError> {
++        let unsupported = || HwpError::RenderError("Unsupported direct rectangle fill".into());
++        let section = self.document.sections.get(section_index).ok_or_else(unsupported)?;
++        let paragraph = section.paragraphs.get(paragraph_index).ok_or_else(unsupported)?;
++        let Some(Control::Shape(shape)) = paragraph.controls.get(control_index) else {
++            return Err(unsupported());
++        };
++        let ShapeObject::Rectangle(rectangle) = shape.as_ref() else {
++            return Err(unsupported());
++        };
++        Self::plain_rectangle_fill(&rectangle.drawing.fill).ok_or_else(unsupported)
++    }
++
++    /// Set or clear the plain solid fill of one direct body rectangle.
++    /// Unlike `set_shape_properties_native`, this keeps the stored extents, vertices,
++    /// transform and rendering matrix; only the fill type and the solid brush change.
++    /// `expected` is the inspected fill and must still match.
++    pub fn set_direct_rectangle_solid_fill_native(
++        &mut self,
++        section_index: usize,
++        paragraph_index: usize,
++        control_index: usize,
++        expected: Option<u32>,
++        color: Option<u32>,
++    ) -> Result<bool, HwpError> {
++        use crate::model::style::{FillType, SolidFill};
++
++        let unsupported = || HwpError::RenderError("Unsupported direct rectangle fill".into());
++        if color.is_some_and(|value| value >> 24 != 0) {
++            return Err(HwpError::RenderError("Rectangle fill color out of range".into()));
++        }
++        let section = self.document.sections.get_mut(section_index).ok_or_else(unsupported)?;
++        let paragraph = section.paragraphs.get_mut(paragraph_index).ok_or_else(unsupported)?;
++        let Some(Control::Shape(shape)) = paragraph.controls.get_mut(control_index) else {
++            return Err(unsupported());
++        };
++        let ShapeObject::Rectangle(rectangle) = shape.as_mut() else {
++            return Err(unsupported());
++        };
++        let fill = &mut rectangle.drawing.fill;
++        let current = Self::plain_rectangle_fill(fill).ok_or_else(unsupported)?;
++        if current != expected {
++            return Err(unsupported());
++        }
++        if current == color {
++            return Ok(false);
++        }
++        match color {
++            Some(value) => {
++                let previous = fill.solid;
++                fill.fill_type = FillType::Solid;
++                fill.solid = Some(SolidFill {
++                    background_color: value,
++                    pattern_color: previous.map_or(0, |solid| solid.pattern_color),
++                    pattern_type: -1,
++                });
++            }
++            None => {
++                fill.fill_type = FillType::None;
++                fill.solid = None;
++            }
++        }
++
++        section.raw_stream = None;
++        self.recompose_section(section_index);
++        self.paginate_if_needed();
++        self.invalidate_page_tree_cache();
++        Ok(true)
++    }
++
+     /// [Task #1138] Shape 속성 → JSON. get_shape_properties_native +
+     /// get_cell_shape_properties_by_path_native 공유.
+     pub(crate) fn format_shape_props_inner(
+@@ -3065,6 +3160,99 @@ mod resize_clamp_tests {
+         assert_eq!(common.height, 8000);
+     }
+ 
++    /// [NR-23] A direct rectangle's solid fill changes without normalizing its vertices
++    /// or touching its extents and transform.
++    #[test]
++    fn direct_rectangle_solid_fill_keeps_vertices_and_transform() {
++        use crate::model::style::FillType;
++
++        fn rectangle(
++            core: &mut DocumentCore,
++            para: usize,
++            ctrl: usize,
++        ) -> &mut crate::model::shape::RectangleShape {
++            match &mut core.document.sections[0].paragraphs[para].controls[ctrl] {
++                Control::Shape(shape) => match shape.as_mut() {
++                    ShapeObject::Rectangle(rect) => rect,
++                    _ => panic!("expected Rectangle variant"),
++                },
++                _ => panic!("expected shape"),
++            }
++        }
++
++        let mut core = make_test_core();
++        let (para, ctrl) = create_rectangle(&mut core);
++        // Vertices that a full property write would normalize to the box.
++        rectangle(&mut core, para, ctrl).x_coords = [10, 8990, 8990, 10];
++        rectangle(&mut core, para, ctrl).y_coords = [20, 20, 6730, 6730];
++        let initial = core
++            .direct_rectangle_solid_fill_native(0, para, ctrl)
++            .expect("plain fill");
++        let before = rectangle(&mut core, para, ctrl).clone();
++
++        let wrong = Some(initial.map_or(0x0011_2233, |color| color ^ 0x0001_0101));
++        assert!(core
++            .set_direct_rectangle_solid_fill_native(0, para, ctrl, wrong, Some(0x00CC_F2FF))
++            .is_err());
++        assert!(core
++            .set_direct_rectangle_solid_fill_native(0, para, ctrl, initial, Some(0x0100_0000))
++            .is_err());
++        assert_eq!(
++            core.direct_rectangle_solid_fill_native(0, para, ctrl).unwrap(),
++            initial
++        );
++
++        let target = if initial == Some(0x00CC_F2FF) {
++            0x00DD_EBF7
++        } else {
++            0x00CC_F2FF
++        };
++        assert!(core
++            .set_direct_rectangle_solid_fill_native(0, para, ctrl, initial, Some(target))
++            .unwrap());
++        assert!(!core
++            .set_direct_rectangle_solid_fill_native(0, para, ctrl, Some(target), Some(target))
++            .unwrap());
++        assert_eq!(
++            core.direct_rectangle_solid_fill_native(0, para, ctrl).unwrap(),
++            Some(target)
++        );
++        let after = rectangle(&mut core, para, ctrl).clone();
++        assert_eq!(after.drawing.fill.fill_type, FillType::Solid);
++        assert_eq!(after.x_coords, before.x_coords);
++        assert_eq!(after.y_coords, before.y_coords);
++        assert_eq!(
++            (after.common.width, after.common.height),
++            (before.common.width, before.common.height)
++        );
++        let (old, new) = (&before.drawing.shape_attr, &after.drawing.shape_attr);
++        assert_eq!(
++            (new.current_width, new.current_height),
++            (old.current_width, old.current_height)
++        );
++        assert_eq!(
++            (new.original_width, new.original_height),
++            (old.original_width, old.original_height)
++        );
++        assert_eq!((new.rotation_angle, new.flip), (old.rotation_angle, old.flip));
++        assert_eq!(new.raw_rendering, old.raw_rendering);
++
++        assert!(core
++            .set_direct_rectangle_solid_fill_native(0, para, ctrl, Some(target), None)
++            .unwrap());
++        assert_eq!(
++            core.direct_rectangle_solid_fill_native(0, para, ctrl).unwrap(),
++            None
++        );
++        assert_eq!(rectangle(&mut core, para, ctrl).x_coords, before.x_coords);
++
++        rectangle(&mut core, para, ctrl).drawing.fill.gradient = Some(Default::default());
++        assert!(core.direct_rectangle_solid_fill_native(0, para, ctrl).is_err());
++        assert!(core
++            .set_direct_rectangle_solid_fill_native(0, para, ctrl, None, Some(target))
++            .is_err());
++    }
++
+     #[test]
+     fn textbox_direction_is_queryable_and_roundtrips_supported_formats() {
+         let mut core = DocumentCore::from_bytes(include_bytes!(

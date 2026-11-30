@@ -608,7 +608,7 @@ impl Host {
         let (file, bytes) = FileBinding::open_existing(path)?;
         match RhwpWrap.open(&bytes) {
             Ok(document) => Ok(PreparedFileOpen::Plain(PreparedPlainFile { file, document })),
-            Err(DocumentError::ProtectedDocument) if rhwp_wrap::is_password_protected(&bytes) =>
+            Err(DocumentError::ProtectedDocument) if crate::adapters::protected_format::is_password_protected(&bytes) =>
                 Ok(PreparedFileOpen::Protected(crate::ProtectedFileOpen::from_bound(file))),
             Err(error) => Err(FileError::Document(error)),
         }

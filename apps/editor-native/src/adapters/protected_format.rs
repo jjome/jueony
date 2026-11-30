@@ -15,6 +15,11 @@ fn engine_format(format: DocumentFormat) -> rhwp_wrap::DocumentFormat {
     }
 }
 
+/// Whether these bytes are a native document that needs a password before it can be opened.
+pub(crate) fn is_password_protected(bytes: &[u8]) -> bool {
+    rhwp_wrap::is_password_protected(bytes)
+}
+
 /// Encodes a separate password-protected copy of an open document and checks that it reopens.
 /// The live document is unchanged and nothing is published here.
 pub(crate) fn encode_protected_copy(
@@ -160,6 +165,18 @@ mod tests {
     fn cipher(format: DocumentFormat) -> Vec<u8> {
         rhwp_wrap::new_document(rhwp_wrap::NewDocument::A4Portrait).unwrap()
             .encode_password_protected_copy(engine_format(format), &PASSWORD).unwrap()
+    }
+
+    #[test]
+    fn protection_is_reported_for_cipher_bytes_and_not_for_plain_documents_in_both_formats() {
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let blank = rhwp_wrap::new_document(rhwp_wrap::NewDocument::A4Portrait).unwrap();
+            assert!(!is_password_protected(&blank.encode(engine_format(format)).unwrap()));
+            let protected = encode_protected_copy(&blank, format, &PASSWORD).unwrap();
+            assert!(is_password_protected(&protected));
+            assert_eq!(verify_password(&protected, format, &PASSWORD), Ok(()));
+        }
+        assert!(!is_password_protected(b"not a document"));
     }
 
     #[test]

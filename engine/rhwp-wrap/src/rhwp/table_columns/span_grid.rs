@@ -440,9 +440,16 @@ mod tests {
     const FIRST: BodyParagraph = BodyParagraph { section: 0, paragraph: 0 };
 
     /// 3×3: the first row is one title cell and the first column of rows 1–2 is one vertical merge.
+    /// The columns are narrow so one more column still fits inside the body; a full-width table
+    /// would leave the page, which the edit correctly refuses.
     fn fixture() -> EngineDocument {
+        use ::rhwp::document_core::{TableColumnWidths, TableCreationOptions};
         let mut sample = EngineDocument::create(NewDocument::default()).unwrap();
-        sample.core.create_table_native(0, 0, 0, 3, 3).unwrap();
+        let options = TableCreationOptions {
+            column_widths: Some(TableColumnWidths::Absolute(vec![6_000, 7_000, 8_000])),
+            ..TableCreationOptions::default()
+        };
+        sample.core.create_table_with_options_native(0, 0, 0, 3, 3, &options).unwrap();
         let address = sample.tables_in_paragraph(FIRST).unwrap()[0];
         sample.core.merge_table_cells_native(0, 0, address.control, 0, 0, 0, 2).unwrap();
         sample.core.merge_table_cells_native(0, 0, address.control, 1, 0, 2, 0).unwrap();

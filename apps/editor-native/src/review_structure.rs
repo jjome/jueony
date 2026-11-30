@@ -378,6 +378,7 @@ impl crate::model_session::PendingDocumentEdit {
             Self::SectionColumns(review) => review.structure_units(),
             Self::TableRowSplit(review) => review.structure_units(),
             Self::StoredSum(review) => review.structure_units(),
+            Self::FormulaFill(review) => review.structure_units(),
             _ => return None,
         })
     }

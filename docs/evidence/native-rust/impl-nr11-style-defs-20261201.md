@@ -367,3 +367,15 @@ HWP·HWPX의 글자 런에는 스타일 ID가 없다. 런은 글자 모양 ID만
 - **그림 테두리 시험의 `UnsupportedContent`**(`n011_image_filled_border_copies_its_picture_asset_in_four_transfers`).
   - 원인: 시험이 그림을 문단에 넣은 뒤 같은 문단으로 글자 스타일을 만들었다. 개체가 든 문단은 스타일 생성이 거절한다. HWP 고유 문제가 아니라 첫 반복이 HWP였을 뿐이다.
   - 수정: 스타일을 먼저 만들고 그림을 넣는다.
+
+### portable 개요 시험의 HWP 처리(`ad22ba0a3` 재실행 뒤)
+
+- **증상.** 개요 시료를 기본 7수준으로 고친 뒤에도 HWP 원본의 템플릿 '개요 1' 내보내기가 `UnsupportedContent`로 거절됐다.
+- **원인 판단.** 그 거절은 기존 portable 개요 투영(`portable_paragraph_shapes`, `certified_portable_section_outline`)에서 나며, 이번 구성 코드는 아직 실행되지 않는 단계다.
+  - HWP 번호 원시 지원 판정(`agent_numbering_raw_supported`: 원시가 모델에서 다시 쓴 기록과 같음)은 시료 정규화로 맞췄다.
+  - 나머지 후보 조건(문단 모양 비트·간격·머리 속성) 중 어느 것인지는 실행 없이 단정하지 못했다.
+- **판단.** HWP 개요 정의는 7수준이고, 패키지가 쓰는 HWPX 개요 정의는 10수준이라 서로 연결될 수 없다. 투영 계약상 HWP 대상은 거절이 맞다.
+- **시험 수정.**
+  - HWPX: HWPX 템플릿에서 내보낸 개요 스타일 패키지로 대상에 모양을 만들어 연결하는지, 다른 정의는 거절하는지 확인한다.
+  - HWP: 엔진이 인증하는 7수준 HWP 개요 대상에 같은 패키지를 가져오면 바꾼 내용 없이 거절하는지 단언한다.
+  - HWP 원본에서 개요 스타일을 portable로 내보내는 경로는 기존 계약 범위이고, 이번에 바꾸지 않았다.

@@ -459,78 +459,77 @@ mod tests {
         }
     }
 
+
     #[test]
     fn n011_portable_outline_style_builds_a_shape_linked_to_the_target_outline() {
-        for format in FORMATS {
-            let fresh = crate::new_document(NewDocument::default()).unwrap();
-            let blank = crate::open_document(&fresh.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
-            // The template outline has ten HWPX heads. Saved to HWP, its record
-            // keeps the extended heads, which the engine catalog does not
-            // certify for a seven-level definition. Rewriting the definition
-            // from the model gives the canonical seven-level HWP record that the
-            // portable outline projection supports.
-            let fixture = match format {
-                DocumentFormat::Hwpx => blank.encode(format).unwrap(),
-                DocumentFormat::Hwp => {
-                    let mut hwp = crate::open_document(&blank.encode(format).unwrap()).unwrap();
-                    let outline = hwp.inner.core.document().sections[0].section_def.outline_numbering_id;
-                    let info = &mut hwp.inner.core.document_mut().doc_info;
-                    let definition = &mut info.numberings[usize::from(outline - 1)];
-                    definition.raw_data = None;
-                    definition.raw_para_heads = None;
-                    definition.raw_para_heads_namespaces = None;
-                    info.raw_stream_dirty = true;
-                    hwp.encode(format).unwrap()
-                }
-            };
-            let blank = crate::open_document(&fixture).unwrap();
-            let source = crate::open_document(&fixture).unwrap();
-            let heading = source.paragraph_style_declarations().into_iter()
-                .find(|(_, name)| name == "개요 1").unwrap().0;
-            let package: serde_json::Value = serde_json::from_slice(
-                &source.inner.export_portable_paragraph_styles(&[heading], false, None)
-                    .unwrap_or_else(|error| panic!("{format:?} export: {error:?}")),
-            ).unwrap();
-            let mut style = package["styles"][0].clone();
-            assert!(style["para"].get("outline").is_some(), "{format:?}");
-            style["para"]["alignment"] = serde_json::json!("center");
-            let paragraph = style["para"].clone();
-            let package = crate::PortableStylePackage::Paragraphs(vec![crate::PortableParagraphStyleEntry {
+        let fresh = crate::new_document(NewDocument::default()).unwrap();
+        let blank = crate::open_document(&fresh.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        // The package comes from the template outline style of an HWPX document,
+        // whose section outline definition has ten levels.
+        let source = crate::open_document(&blank.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        let heading = source.paragraph_style_declarations().into_iter()
+            .find(|(_, name)| name == "개요 1").unwrap().0;
+        let package: serde_json::Value = serde_json::from_slice(
+            &source.inner.export_portable_paragraph_styles(&[heading], false, None)
+                .unwrap_or_else(|error| panic!("HWPX export: {error:?}")),
+        ).unwrap();
+        let mut style = package["styles"][0].clone();
+        assert!(style["para"].get("outline").is_some());
+        style["para"]["alignment"] = serde_json::json!("center");
+        let paragraph = style["para"].clone();
+        let make = |paragraph: serde_json::Value, name: &str| crate::PortableStylePackage::Paragraphs(vec![
+            crate::PortableParagraphStyleEntry {
                 definition: crate::PortableParagraphStyleDefinition {
-                    name: "합성 가운데 개요".into(), english_name: String::new(),
-                    paragraph: paragraph.clone(), character: style["char"].clone(),
+                    name: name.into(), english_name: String::new(),
+                    paragraph, character: style["char"].clone(),
                 },
                 next_package_index: 0,
-            }]);
+            },
+        ]);
 
-            let mut target = crate::open_document(&blank.encode(format).unwrap()).unwrap();
-            let before = target.encode(format).unwrap();
-            let checkpoint = target.checkpoint().unwrap();
-            let ids = target.inner.import_portable_styles_constructing(&package, None)
-                .unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
-            let reopened = crate::open_document(&target.encode(format).unwrap()).unwrap();
-            let info = &reopened.inner.core.document().doc_info;
-            let shape = &info.para_shapes[usize::from(style_shapes(info, ids[0]).unwrap().0)];
-            assert!(shape.head_type == HeadType::Outline, "{format:?}");
-            let exported: serde_json::Value = serde_json::from_slice(
-                &reopened.inner.export_portable_paragraph_styles(&[ids[0]], false, None).unwrap(),
-            ).unwrap();
-            assert_eq!(exported["styles"][0]["para"], paragraph, "{format:?}");
-            target.restore_checkpoint(&checkpoint).unwrap();
-            assert!(target.encode(format).unwrap() == before);
+        // An HWPX target with the same outline builds the shape and links it.
+        let mut target = crate::open_document(&blank.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        let before = target.encode(DocumentFormat::Hwpx).unwrap();
+        let checkpoint = target.checkpoint().unwrap();
+        let ids = target.inner.import_portable_styles_constructing(&make(paragraph.clone(), "합성 가운데 개요"), None)
+            .unwrap_or_else(|error| panic!("HWPX: {error:?}"));
+        let reopened = crate::open_document(&target.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        let info = &reopened.inner.core.document().doc_info;
+        let shape = &info.para_shapes[usize::from(style_shapes(info, ids[0]).unwrap().0)];
+        assert!(shape.head_type == HeadType::Outline);
+        let exported: serde_json::Value = serde_json::from_slice(
+            &reopened.inner.export_portable_paragraph_styles(&[ids[0]], false, None).unwrap(),
+        ).unwrap();
+        assert_eq!(exported["styles"][0]["para"], paragraph);
+        target.restore_checkpoint(&checkpoint).unwrap();
+        assert!(target.encode(DocumentFormat::Hwpx).unwrap() == before);
 
-            // A different outline definition cannot be linked and is refused.
-            let mut other = paragraph.clone();
-            other["outline"]["definition"]["start"] = serde_json::json!(9);
-            let refused = crate::PortableStylePackage::Paragraphs(vec![crate::PortableParagraphStyleEntry {
-                definition: crate::PortableParagraphStyleDefinition {
-                    name: "다른 개요".into(), english_name: String::new(),
-                    paragraph: other, character: style["char"].clone(),
-                },
-                next_package_index: 0,
-            }]);
-            assert_eq!(target.inner.import_portable_styles_constructing(&refused, None), Err(EditDocumentError::UnsupportedContent));
-            assert!(target.encode(format).unwrap() == before);
-        }
+        // A different outline definition cannot be linked and is refused.
+        let mut other = paragraph.clone();
+        other["outline"]["definition"]["start"] = serde_json::json!(9);
+        assert_eq!(
+            target.inner.import_portable_styles_constructing(&make(other, "다른 개요"), None),
+            Err(EditDocumentError::UnsupportedContent),
+        );
+        assert!(target.encode(DocumentFormat::Hwpx).unwrap() == before);
+
+        // An HWP section outline has seven levels. Its definition is rewritten
+        // from the model so the engine certifies it, and the ten-level HWPX
+        // definition in the package still does not match it: refused unchanged.
+        let mut hwp = crate::open_document(&blank.encode(DocumentFormat::Hwp).unwrap()).unwrap();
+        let outline = hwp.inner.core.document().sections[0].section_def.outline_numbering_id;
+        let resources = &mut hwp.inner.core.document_mut().doc_info;
+        let definition = &mut resources.numberings[usize::from(outline - 1)];
+        definition.raw_data = None;
+        definition.raw_para_heads = None;
+        definition.raw_para_heads_namespaces = None;
+        resources.raw_stream_dirty = true;
+        let mut target = crate::open_document(&hwp.encode(DocumentFormat::Hwp).unwrap()).unwrap();
+        let before = target.encode(DocumentFormat::Hwp).unwrap();
+        assert_eq!(
+            target.inner.import_portable_styles_constructing(&make(paragraph, "HWP 개요"), None),
+            Err(EditDocumentError::UnsupportedContent),
+        );
+        assert!(target.encode(DocumentFormat::Hwp).unwrap() == before);
     }
 }

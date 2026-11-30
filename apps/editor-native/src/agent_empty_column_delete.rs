@@ -8,6 +8,8 @@ pub(crate) struct EmptyColumnDeleteReview {
     owner: SplitPrimaryTarget,
     column: u16,
     reverse_source: Option<jueony_editor_native::view_preferences::VerifiedViewSource>,
+    /// The structure list rows, recorded while the selected cell is known.
+    units: Vec<crate::review_structure::StructureUnit>,
 }
 
 impl EmptyColumnDeleteReview {
@@ -48,11 +50,23 @@ impl EmptyColumnDeleteReview {
             after,
             changed: 1,
         };
-        let token = Self { owner, column, reverse_source };
+        let units = {
+            use crate::review_structure::{StructureKind, StructureUnit};
+            let location = format!("{}쪽 · {}행 {}열", u64::from(page) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1);
+            let merge = if span_grid { " · 지나는 가로 병합 한 열 축소" } else { "" };
+            vec![StructureUnit::delete(StructureKind::Table, &location,
+                &format!("빈 열 ({}열){merge}", u32::from(column) + 1))]
+        };
+        let token = Self { owner, column, reverse_source, units };
         if token.is_reverse() {
             token.verify(editor, selection)?;
         }
         Ok((token, review))
+    }
+
+    /// The deleted column, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.units.clone()
     }
 
     pub(crate) fn is_reverse(&self) -> bool {

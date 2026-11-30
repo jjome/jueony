@@ -5,7 +5,7 @@
 //! 순서는 엔진 패치 `…-nr16-zord.patch`의 `change_object_z_order_native`로 바꾼다.
 //! 어느 쪽이든 예상 구역 모델과 다이제스트로 비교하고 맞지 않으면 원자적으로 되돌린다.
 
-use ::rhwp::model::{control::Control, document::Section, shape::{CommonObjAttr, TextWrap}};
+use ::rhwp::model::{control::Control, document::Section, image::Picture, shape::{ShapeComponentAttr, TextWrap}};
 
 use super::{
     body_picture, copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild,
@@ -51,9 +51,11 @@ impl EngineDocument {
         let horizontal = moved(placement.horizontal_offset, dx).ok_or(PictureError::InvalidPosition)?;
         let vertical = moved(placement.vertical_offset, dy).ok_or(PictureError::InvalidPosition)?;
         let props = format!(r#"{{"horzOffset":{horizontal},"vertOffset":{vertical}}}"#);
-        self.edit_floating_png(address, &props, |common| {
-            common.horizontal_offset = horizontal as u32;
-            common.vertical_offset = vertical as u32;
+        self.edit_floating_png(address, &props, |picture| {
+            picture.common.horizontal_offset = horizontal as u32;
+            picture.common.vertical_offset = vertical as u32;
+            // 위치는 엔진의 변환 지문에 들어 있어, 바뀌면 엔진이 렌더링 행렬을 새로 세운다.
+            reset_render_matrix(&mut picture.shape_attr);
         })
     }
 
@@ -63,7 +65,7 @@ impl EngineDocument {
             return Ok(false);
         }
         let (name, wrap) = if over { ("InFrontOfText", TextWrap::InFrontOfText) } else { ("BehindText", TextWrap::BehindText) };
-        self.edit_floating_png(address, &format!(r#"{{"textWrap":"{name}"}}"#), |common| common.text_wrap = wrap)
+        self.edit_floating_png(address, &format!(r#"{{"textWrap":"{name}"}}"#), |picture| picture.common.text_wrap = wrap)
     }
 
     /// 같은 구역의 도형·그림 사이에서 떠 있는 PNG의 순서를 바꾼다. 이미 끝이면 바꾸지 않는다.
@@ -115,7 +117,7 @@ impl EngineDocument {
 
     /// 엔진 그림 속성 설정 한 번을 예상 모델과 비교해 적용한다.
     fn edit_floating_png(
-        &mut self, address: PictureAddress, props: &str, expect: impl FnOnce(&mut CommonObjAttr),
+        &mut self, address: PictureAddress, props: &str, expect: impl FnOnce(&mut Picture),
     ) -> Result<bool, PictureError> {
         let picture = body_picture(&self.core, address)?;
         if picture.common.locked {
@@ -131,7 +133,7 @@ impl EngineDocument {
         let Some(Control::Picture(planned)) = expected.paragraphs[paragraph].controls.get_mut(address.control) else {
             return Err(PictureError::PictureNotFound);
         };
-        expect(&mut planned.common);
+        expect(&mut **planned);
         let neighbors = other_section_state(document, section);
         let resources = document_resource_state(document);
         self.atomic_edit(|core| {
@@ -166,6 +168,18 @@ impl EngineDocument {
             Ok(true)
         }).map_err(picture_edit_error)
     }
+}
+
+/// 엔진 `apply_picture_props_inner`가 변환(크기·위치·회전·대칭)이 바뀐 뒤 하는 일과 같다.
+/// 원본 렌더링 바이트를 버리고 행렬을 개체 요소 위치의 평행 이동으로 되돌린다.
+fn reset_render_matrix(attr: &mut ShapeComponentAttr) {
+    attr.raw_rendering.clear();
+    attr.render_tx = f64::from(attr.offset_x);
+    attr.render_ty = f64::from(attr.offset_y);
+    attr.render_sx = 1.0;
+    attr.render_sy = 1.0;
+    attr.render_b = 0.0;
+    attr.render_c = 0.0;
 }
 
 fn picture_edit_error(error: EditDocumentError) -> PictureError {
@@ -248,7 +262,9 @@ mod tests {
         png
     }
 
-    /// 본문 한 문단에 PNG를 `count`개 넣고 `floating`이면 모두 띄운다.
+    /// 본문 한 문단에 PNG를 `count`개 넣는다. `floating`이면 모두 띄워 어울림으로 두고,
+    /// 아니면 모두 글자처럼 취급한다. 엔진은 본문 그림을 떠 있는 개체로 넣으므로(한글 기본값)
+    /// 인라인 그림도 속성을 따로 정해야 한다.
     fn source(count: usize, floating: bool) -> crate::Document {
         let png = png();
         let mut source = new_document(NewDocument::default()).unwrap();
@@ -257,15 +273,17 @@ mod tests {
         for offset in (0..count).rev() {
             core.insert_picture_native(0, 0, offset, &[], &png, 3_000, 1_500, 1, 1, "png", "", None, None).unwrap();
         }
-        if floating {
-            let pictures = source.pictures_in_paragraph(ANCHOR).unwrap();
-            for (index, address) in pictures.iter().enumerate() {
-                let props = format!(
+        let pictures = source.pictures_in_paragraph(ANCHOR).unwrap();
+        for (index, address) in pictures.iter().enumerate() {
+            let props = if floating {
+                format!(
                     r#"{{"treatAsChar":false,"horzOffset":{},"vertOffset":900,"textWrap":"Square"}}"#,
                     1_500 + index * 2_000,
-                );
-                source.inner.core.set_picture_properties_native(0, 0, address.control, &props).unwrap();
-            }
+                )
+            } else {
+                r#"{"treatAsChar":true}"#.to_owned()
+            };
+            source.inner.core.set_picture_properties_native(0, 0, address.control, &props).unwrap();
         }
         source
     }
@@ -282,6 +300,7 @@ mod tests {
         for format in FORMATS {
             let mut document = open_document(&source.encode(format).unwrap()).unwrap();
             let inline = document.pictures_in_paragraph(ANCHOR).unwrap()[0];
+            assert!(document.body_png_picture(inline).unwrap().inline, "{format:?}: the fixture picture is inline");
             let before = document.encode(format).unwrap();
             assert_eq!(document.floating_png_placement(inline), Err(PictureError::UnsupportedContent), "{format:?}");
             assert_eq!(document.move_floating_png(inline, 283, 0), Err(PictureError::UnsupportedContent));

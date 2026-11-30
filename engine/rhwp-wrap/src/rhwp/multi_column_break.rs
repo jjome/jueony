@@ -263,8 +263,9 @@ mod tests {
             let split = at(0, "한 단 영역🙂".len());
             assert_eq!(document.region_columns_at(FIRST), Ok((1, PageLength(0))));
             assert!(document.can_insert_multi_column_break(split), "{format:?}");
+            // 바이트 1은 세 바이트 글자 "한"의 한가운데라 글자 경계가 아니다.
             assert_eq!(
-                document.insert_multi_column_break(at(0, "한".len() + 1), 2, PageLength(1200)),
+                document.insert_multi_column_break(at(0, 1), 2, PageLength(1200)),
                 Err(EditDocumentError::InvalidRange),
             );
             assert_eq!(document.insert_multi_column_break(split, 0, PageLength(0)), Err(EditDocumentError::InvalidRange));

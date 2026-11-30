@@ -388,6 +388,7 @@ impl crate::model_session::PendingDocumentEdit {
             Self::TablePageBreak(_, review) => review.structure_units(),
             Self::JoinTables(review) => review.structure_units(),
             Self::Subdivision(review) => review.structure_units(),
+            Self::SectionMerge(_, review) => review.structure_units(),
             _ => return None,
         })
     }

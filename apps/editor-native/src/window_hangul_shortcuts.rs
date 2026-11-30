@@ -12,6 +12,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP};
 use jueony_editor_native::DocumentId;
+use jueony_editor_native::floating_picture_editing::FloatingPictureEdit;
 
 const CHORD_MS: u32 = 500;
 const LEAD_N: u16 = VK_N.0;
@@ -45,7 +46,13 @@ pub(super) enum HangulAlias {
     BlockLine(bool),
     /// 선택한 그림의 너비·높이를 한 단계 바꾼다(Shift+화살표).
     ObjectResize(i8, i8),
+    /// 고른 떠 있는 그림의 이동(화살표)·순서(Shift+PageUp/PageDown·Shift+Home/End)·
+    /// 글 앞뒤(Ctrl+Shift+Home/End). 그림을 고르지 않았으면 기존 키 동작에 맡긴다.
+    FloatingObject(FloatingPictureEdit),
 }
+
+/// 화살표 한 번에 떠 있는 개체를 옮기는 거리(1mm, HWPUNIT).
+const OBJECT_MOVE_STEP: i32 = 283;
 
 pub(super) fn hangul_alias(message: u32, key: u16, control: bool, alt: bool, shift: bool) -> Option<HangulAlias> {
     let system = message == WM_SYSKEYDOWN;
@@ -80,6 +87,20 @@ pub(super) fn hangul_alias(message: u32, key: u16, control: bool, alt: bool, shi
         (false, false, true) if !system && key == VK_RIGHT.0 => HangulAlias::ObjectResize(1, 0),
         (false, false, true) if !system && key == VK_UP.0 => HangulAlias::ObjectResize(0, -1),
         (false, false, true) if !system && key == VK_DOWN.0 => HangulAlias::ObjectResize(0, 1),
+        (false, false, false) if !system && key == VK_LEFT.0 =>
+            HangulAlias::FloatingObject(FloatingPictureEdit::Move(-OBJECT_MOVE_STEP, 0)),
+        (false, false, false) if !system && key == VK_RIGHT.0 =>
+            HangulAlias::FloatingObject(FloatingPictureEdit::Move(OBJECT_MOVE_STEP, 0)),
+        (false, false, false) if !system && key == VK_UP.0 =>
+            HangulAlias::FloatingObject(FloatingPictureEdit::Move(0, -OBJECT_MOVE_STEP)),
+        (false, false, false) if !system && key == VK_DOWN.0 =>
+            HangulAlias::FloatingObject(FloatingPictureEdit::Move(0, OBJECT_MOVE_STEP)),
+        (false, false, true) if !system && key == VK_PRIOR.0 => HangulAlias::FloatingObject(FloatingPictureEdit::Forward),
+        (false, false, true) if !system && key == VK_NEXT.0 => HangulAlias::FloatingObject(FloatingPictureEdit::Backward),
+        (false, false, true) if !system && key == VK_HOME.0 => HangulAlias::FloatingObject(FloatingPictureEdit::Front),
+        (false, false, true) if !system && key == VK_END.0 => HangulAlias::FloatingObject(FloatingPictureEdit::Back),
+        (true, false, true) if key == VK_HOME.0 => HangulAlias::FloatingObject(FloatingPictureEdit::OverText(true)),
+        (true, false, true) if key == VK_END.0 => HangulAlias::FloatingObject(FloatingPictureEdit::OverText(false)),
         _ => return None,
     })
 }
@@ -295,6 +316,24 @@ impl WindowState {
         });
     }
 
+    fn edit_selected_floating_picture(&self, hwnd: HWND, edit: FloatingPictureEdit) {
+        if self.tsf_is_composing() {
+            return;
+        }
+        if !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "보호된 문서의 그림은 옮기거나 순서를 바꿀 수 없습니다.");
+        }
+        self.run_edit_key(hwnd, |preview| {
+            if preview.edit_selected_floating_picture(edit).is_err() {
+                preview.show_notice(match edit {
+                    FloatingPictureEdit::Move(..) => "선택한 그림을 더 옮길 수 없습니다.",
+                    FloatingPictureEdit::OverText(_) => "선택한 그림의 글 앞뒤 배치를 바꿀 수 없습니다.",
+                    _ => "선택한 그림의 순서를 바꿀 수 없습니다.",
+                });
+            }
+        });
+    }
+
     fn hangul_shortcut_ready(&self, hwnd: HWND) -> bool {
         self.canvas_context_ready(hwnd) && !self.file_prompt.get() && self.paint_error.get().is_none()
     }
@@ -400,6 +439,14 @@ impl WindowState {
                 return false;
             }
             self.nudge_selected_picture(hwnd, dx, dy);
+            return true;
+        }
+        if let HangulAlias::FloatingObject(edit) = alias {
+            // 떠 있는 그림을 고르지 않았으면 화살표·Shift+PageUp·Shift+Home 등은 기존 캐럿·선택 키다.
+            if !self.preview.try_borrow().is_ok_and(|preview| preview.can_edit_selected_floating_picture()) {
+                return false;
+            }
+            self.edit_selected_floating_picture(hwnd, edit);
             return true;
         }
         let Some(command) = self.hangul_alias_command(alias) else { return false };
@@ -560,7 +607,19 @@ mod key_tests {
         assert_eq!(hangul_alias(down, VK_F8.0, false, false, false), Some(HangulAlias::BlockLine(false)));
         assert_eq!(hangul_alias(down, VK_LEFT.0, false, false, true), Some(HangulAlias::ObjectResize(-1, 0)));
         assert_eq!(hangul_alias(down, VK_DOWN.0, false, false, true), Some(HangulAlias::ObjectResize(0, 1)));
-        assert_eq!(hangul_alias(down, VK_LEFT.0, false, false, false), None, "plain arrows keep moving the caret");
+        // 3차: 떠 있는 그림 키. 그림을 고르지 않았으면 라우터가 기존 캐럿·선택 키로 돌려준다.
+        let floating = |edit| Some(HangulAlias::FloatingObject(edit));
+        assert_eq!(hangul_alias(down, VK_LEFT.0, false, false, false), floating(FloatingPictureEdit::Move(-283, 0)));
+        assert_eq!(hangul_alias(down, VK_DOWN.0, false, false, false), floating(FloatingPictureEdit::Move(0, 283)));
+        assert_eq!(hangul_alias(down, VK_PRIOR.0, false, false, true), floating(FloatingPictureEdit::Forward));
+        assert_eq!(hangul_alias(down, VK_NEXT.0, false, false, true), floating(FloatingPictureEdit::Backward));
+        assert_eq!(hangul_alias(down, VK_HOME.0, false, false, true), floating(FloatingPictureEdit::Front));
+        assert_eq!(hangul_alias(down, VK_END.0, false, false, true), floating(FloatingPictureEdit::Back));
+        assert_eq!(hangul_alias(down, VK_HOME.0, true, false, true), floating(FloatingPictureEdit::OverText(true)));
+        assert_eq!(hangul_alias(down, VK_END.0, true, false, true), floating(FloatingPictureEdit::OverText(false)));
+        assert_eq!(hangul_alias(down, VK_HOME.0, false, false, false), None, "plain Home stays a caret key");
+        assert_eq!(hangul_alias(down, VK_PRIOR.0, false, false, false), None, "plain PageUp stays a view key");
+        assert_eq!(hangul_alias(system, VK_LEFT.0, false, true, false), None, "Alt+arrows are not object keys");
         assert_eq!(hangul_alias(down, VK_TAB.0, false, false, false), None, "plain Tab stays with the cell and text paths");
         assert_eq!(hangul_alias(down, VK_TAB.0, true, false, true), None, "Ctrl+Shift+Tab switches document tabs");
         assert_eq!(hangul_alias(down, VK_F7.0, true, false, false), None);

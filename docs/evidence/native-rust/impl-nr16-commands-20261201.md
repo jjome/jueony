@@ -191,3 +191,77 @@ cargo test --offline --locked --jobs 1 --target x86_64-pc-windows-gnu --manifest
 ### 2차 공유 파일
 
 1차 목록에 더해 `preview.rs`(모듈 2줄·블록 갈래), `contracts.rs`·`adapters/rhwp_wrap.rs`·`domain/services/editing.rs`·`host.rs`·`jueony.rs`(단 나누기·보통 모양 메서드), `engine/rhwp-wrap/src/lib.rs`·`rhwp.rs`(모듈 2줄·공개 메서드 3개), `window_menu_dispatch.rs`(메뉴 갈래). ID 2175~2184.
+
+## 3차
+
+통합 담당이 준비한 엔진 원본(`…/integration/build/rhwp-wrap/pinned-rhwp`, 읽기만 함)으로 2차에 남긴 엔진 의존 항목을 진행했다. 원본은 고치지 않았다. 고칠 파일은 worktree 밖 스크래치 복사본(LF)에서 고친 뒤 `a/src/…`·`b/src/…` 경로의 unified diff로 새 패치를 만들었다. 두 패치 모두 원본과 같은 기준 파일에 `git apply --check --whitespace=error-all`로 적용됨을 확인했고, CR과 줄 끝 공백이 없다. 파일 이름 접두는 통합 담당 지시대로 z 230개다. 접두 뒤를 길게 쓰면 파일 이름이 255자를 넘어 만들 수 없어 짧은 접미 `-nr16-mcol.patch`·`-nr16-zord.patch`를 썼다(246자). 빌드와 시험은 돌리지 않았다(이 PC의 SSD 문제로 금지).
+
+커밋: `ae5b92452`(다단 설정 나누기) · `ad13252bc`(떠 있는 그림 키). 각 항목 전에 통합 브랜치를 합쳤다(`526571128` 등).
+
+### 1. Ctrl+Alt+Enter 다단 설정 나누기
+
+사용자 동작: 본문 캐럿에서 Ctrl+Alt+Enter(또는 편집 › 다단 설정 나누기…)를 누르면 새 단 영역의 단 수와 간격(HWPUNIT)을 묻는다. 지금 영역이 다단이면 `1, 0`을, 한 단이면 `2, 1200`(또는 지금 간격)을 먼저 제안한다. 확인하면 캐럿에서 문단을 나누고, 뒤 문단부터 같은 너비의 새 단 영역이 시작된다. 묻는 동안 캐럿·문서·탭이 바뀌었으면 나누지 않고 알린다. 표 셀·셀 블록·개체 선택·읽기 선택·보호 문서·한글 조합 중에는 받지 않는다. 되돌리기 한 단계다.
+
+- 엔진 패치 `z…(230개)-nr16-mcol.patch`: 새 파일 `src/document_core/commands/multi_column_break.rs`와 `commands/mod.rs`의 모듈 1줄. `DocumentCore::insert_multi_column_break_native(section, para, char_offset, column_count, spacing)`은 구역 나누기와 같은 검사를 먼저 한다(글자 위치 범위, `char_offsets` 완전성, 필드·범위 태그와 구역/단 정의·머리말/꼬리말 밖의 컨트롤 거절). 그다음 `split_at`으로 나누고(탭 확장 정보도 나눔) 뒤 문단 머리에 단 정의 컨트롤과 8유닛 스트림 자리를 넣는다. 새 정의는 캐럿 문단을 다스리던 정의(`find_column_def_for_paragraph`)를 복사해 단 수·같은 너비·간격만 바꾸고, `raw_attr=0`으로 속성을 다시 만들게 한다. 뒤 문단은 `ColumnBreakType::MultiColumn`, HWP 나누기 비트 `0x02`다. 새 정의가 다스리는 문단(다음 단·구역 정의 앞까지)을 새 폭으로 다시 접고 vpos·조판·쪽 나눔을 갱신한다.
+- 래퍼 `engine/rhwp-wrap/src/rhwp/multi_column_break.rs`: `Document::insert_multi_column_break(at, count, gap)`, `can_insert_multi_column_break(at)`, `region_columns_at(paragraph)`. 단 수 0이나 본문 폭을 넘는 단·간격은 `InvalidRange`이고, 한 단이면 간격을 0으로 맞춘다. 편집 결과는 예상 구역 모델과 다이제스트로 비교한다(앞 문단은 같은 `split_at` 결과, 뒤 문단은 실제 문단에 계획한 단 정의를 끼운 것). 뒤 문단은 글자, 글자 모양, 문단 모양, 스타일, 컨트롤 1개, 나누기 종류·비트, `char_count`·`char_offsets`의 8유닛 이동을 따로 확인한다. 다른 구역·문서 자원 상태와, 새 문단의 캐럿이 앞 영역 아래(또는 다음 쪽)에 있는지도 본다. 하나라도 다르면 원자적으로 되돌린다.
+- 앱: 파사드 3메서드(`contracts.rs` 기본 구현 · `adapters/rhwp_wrap.rs` · `domain/services/editing.rs` · `host.rs` · `jueony.rs`), `preview/hangul_editing.rs`(`multi_column_break_target`, `insert_captured_multi_column_break`), `window_quick_menu.rs`(입력 창·실행·편집 메뉴 상태), `window_hangul_shortcuts.rs`(Ctrl+Alt+Enter, AltGr 제외), `document_menu.rs`(`InsertMultiColumnBreak = 2185`, 편집 메뉴 1줄), `window_menu_dispatch.rs`(갈래). 대응표 B123을 없음에서 부분으로 바꾸고 매트릭스에 행을 더했다.
+
+작성한 시험:
+
+- 래퍼 `rhwp::multi_column_break::tests::n021_multi_column_break_starts_a_new_column_region_and_reopens`(HWP·HWPX): 잘못된 위치·단 수 0·폭 초과 거절과 무변경, 나눈 뒤 두 문단의 글자, 앞 영역 1단과 새 영역 2단/1200, 같은 쪽 아래에서 시작, 새 영역에서 단 나누기 가능, 되돌리기 후 바이트 동일.
+- 래퍼 `…::n021_multi_column_break_back_to_one_column_ends_the_region`.
+- 앱 `window_hangul_shortcuts::key_tests`(Ctrl+Alt+Enter, Ctrl+Alt+Shift+Enter는 대상 아님), `shortcut_matrix::tests::n021_special_areas_never_run_document_structure_shortcuts`(Ctrl+Shift+Enter·Ctrl+Alt+Enter 추가), `hangul_command_map::tests::n019_new_menu_ids_stay_in_the_reserved_range_and_are_installed`(2160~2185).
+- 격리 Win32 `window_hangul_shortcuts::tests::n021_third_round_multi_column_break_applies_only_to_the_captured_caret_in_both_formats`: 편집 메뉴 켜짐, 캐럿이 옮겨지면 무변경, 한 번의 편집, 저장·재열기 후 영역별 단 수.
+
+못 끝낸 것:
+
+- 한글의 단 설정 창(단마다 다른 너비, 구분선, 단 방향, 배분·평행) 대신 같은 너비 단의 수와 간격만 묻는다.
+- 새 영역이 생긴 구역은 단 정의가 둘 이상이라 기존 `구역 단 설정`(`set_section_columns`)이 `UnsupportedContent`로 거절한다.
+- HWPX에서 다단 나누기는 문단 속성이 아니라 단 정의 컨트롤로만 남는다. 재열기 시험이 첫 확인이다.
+- 모달 입력 창 때문에 키로 입력 창을 여는 격리 시험은 쓰지 않았고, 미리보기 메서드를 직접 부르는 시험만 있다.
+- 한글 2024와의 쪽 배치 대조는 **외부 환경 필요**.
+
+### 2. 떠 있는 그림 이동·개체 순서·글 앞뒤 배치
+
+사용자 동작은 떠 있는 PNG를 클릭해 고른 때만 바뀐다. 고르지 않았거나 글자처럼 놓인 그림이면 기존 캐럿·선택 키가 그대로다.
+
+- 화살표: 1mm(283 HWPUNIT)씩 옮긴다. 용지의 긴 변을 넘는 위치는 거절한다.
+- Shift+PageUp / Shift+PageDown: 같은 구역의 도형·그림 사이에서 한 단계 앞·뒤로.
+- Shift+Home / Shift+End: 맨 앞·맨 뒤로.
+- Ctrl+Shift+Home / Ctrl+Shift+End: 글 앞으로·글 뒤로(배치를 InFrontOfText·BehindText로).
+- 키마다 되돌리기 한 단계이고 그림 선택은 유지된다. 이미 그 끝·그 배치면 문서를 바꾸지 않는다. 보호 문서와 한글 조합 중에는 받지 않는다.
+
+**키 배정 판단**: 통합 담당 지시는 "글 앞뒤 배치(Shift+Home/End)"였다. 이 표현은 1차에 내가 대응표 B177에 적은 것을 따른 것이다. 한글 개체 순서 메뉴(맨 앞으로·맨 뒤로·앞으로·뒤로·글 앞으로·글 뒤로)에서 Shift+Home/End는 맨 앞·맨 뒤이고 Ctrl+Shift+Home/End가 글 앞·글 뒤로 알고 있어 그렇게 배정했다. 두 기능 모두 구현했다. 한글 2024 설치본으로 정확한 배정을 확인하는 일은 **외부 환경 필요**다. 다르면 `window_hangul_shortcuts.rs`의 `hangul_alias`에서 네 줄만 바꾸면 된다.
+
+- 엔진 패치 `z…(230개)-nr16-zord.patch`: 새 파일 `src/document_core/commands/object_ops/object_order.rs`와 `object_ops/mod.rs`의 모듈 1줄. 기존 `change_shape_z_order_native`는 도형만 모은다. 새 `change_object_z_order_native`는 도형과 그림을 함께 (z_order, 문단, 컨트롤) 순으로 늘어놓고 같은 규칙으로 바꾼다: 이웃과 값이 다르면 맞바꾸고 같으면 대상만 ±1, 맨 앞·맨 뒤는 최댓값+1·최솟값−1, 넘침은 거절. 응답의 `changed`로 무변경을 알린다.
+- 이동과 글 앞뒤 배치는 원본에 이미 있는 `set_picture_properties_native`의 `horzOffset`·`vertOffset`·`textWrap`을 쓴다(패치 없음).
+- 래퍼 `engine/rhwp-wrap/src/rhwp/floating_picture.rs`(`pictures.rs`에 모듈 2줄): `floating_png_placement`, `move_floating_png`, `reorder_floating_png(ObjectOrder)`, `set_floating_png_over_text`. 글자처럼 놓인 그림과 잠긴 그림은 거절한다. 순서는 엔진과 같은 규칙으로 예상 모델을 만들어 다이제스트로 비교한다. 이동·배치는 예상 모델에 바꾼 필드를 넣고, 엔진이 다시 채우는 알려진 속성 비트 밖에서 바뀐 것이 없는지 본 뒤 비교한다(그림 둘레로 다시 접힌 줄 정보는 실제 값을 쓴다). 다른 구역과 자원 상태도 확인하고, 다르면 되돌린다. 공개 타입 `ObjectOrder`, `FloatingPicturePlacement`(래퍼 `lib.rs`).
+- 앱: 새 파일 `apps/editor-native/src/floating_picture_editing.rs`(`FloatingPictureEdit`, `FloatingPicturePlacement`; 앱 `lib.rs`에 모듈 1줄), 파사드 2메서드(`floating_png_placement`, `edit_floating_png`)를 층마다, `preview/hangul_editing.rs`(`can_edit_selected_floating_picture`, `edit_selected_floating_picture`, `floating_png_placement`), `window_hangul_shortcuts.rs`(`HangulAlias::FloatingObject`, 라우팅·처리). 대응표 B176·B177을 없음에서 키 전용으로 바꾸고 B178 설명을 고쳤다. 매트릭스는 화살표·Shift+Home/End·Ctrl+Shift+Home/End 행의 개체 영역과 설명을 고치고 `Shift+PageUp / Shift+PageDown` 행을 더했다.
+
+대응표 수: 대응 55 · 부분 56 · 키 전용 6 · 없음 65.
+
+작성한 시험:
+
+- 래퍼 `rhwp::pictures::floating::tests::n021_inline_png_is_not_a_floating_object`.
+- 래퍼 `…::n021_floating_png_moves_reorders_and_changes_text_side_in_both_formats`(HWP·HWPX): 이동·무이동·넘침 거절, 글 뒤로와 반복 무변경, 맨 앞·맨 뒤 끝에서 무변경, 앞으로·뒤로·맨 뒤로의 순서 뒤바뀜, 다른 그림의 배치 유지, 재열기 후 같은 값, 되돌리기 후 바이트 동일.
+- 앱 `window_hangul_shortcuts::key_tests`: 새 키 8개, 그리고 수식키 없는 Home·PageUp과 Alt+화살표는 대상이 아님.
+- 격리 Win32 `window_hangul_shortcuts::tests::n021_third_round_object_keys_move_reorder_and_place_the_selected_floating_png_in_both_formats`(`tests/fixtures/floating-behind-text-png.hwpx`): 고르기 전 화살표 무변경, 고른 뒤 →·↑ 두 번의 편집, Shift+Home 뒤 Shift+PageUp 무변경, Ctrl+Shift+Home 한 번, 선택 유지, 저장·재열기 값, Ctrl+Shift+End와 되돌리기 한 단계.
+
+못 끝낸 것:
+
+- 사각형·글상자·수식·묶은 개체와 표는 이 키를 받지 않는다. 엔진의 순서 함수는 도형도 함께 정렬하지만, 앱 선택 경로는 PNG만 연결했다.
+- Alt+화살표의 미세 이동, 마우스 끌기 이동, 다른 쪽으로 넘기기는 없다.
+- 렌더러가 그림과 도형을 같은 z_order 축으로 겹쳐 그리는지는 합본 화면 검수가 첫 확인이다.
+- 한글 2024 대조는 **외부 환경 필요**.
+
+### 3. 단 나누기 HWP 나누기 비트 확인
+
+엔진 원본에서 확인했다. 파서 `src/parser/body_text.rs`는 규격 표 61대로 "0x01 구역 나누기, 0x02 다단 나누기, 0x04 쪽 나누기, 0x08 단 나누기"로 읽는다. 저장기 `src/serializer/body_text.rs`는 `ColumnBreakType::Column => 0x08`, `MultiColumn => 0x02`로 쓴다. 원본의 `insert_column_break_native`(`commands/text_editing.rs`)도 `raw_break_type = 0x08`이다. 래퍼 `column_break.rs`의 `COLUMN_BREAK = 0x08`과 같아 고칠 것이 없다. 1번 패치의 다단 나누기는 `0x02`다.
+
+### 3차 공유 파일
+
+- 앱: `contracts.rs`·`adapters/rhwp_wrap.rs`·`domain/services/editing.rs`·`host.rs`·`jueony.rs`(메서드 5개 추가), `lib.rs`(모듈 1줄), `preview/hangul_editing.rs`, `document_menu.rs`(enum·편집 메뉴 각 1줄), `window_menu_dispatch.rs`(갈래 1줄), `window_quick_menu.rs`, `window_hangul_shortcuts.rs`, `.dosa/document_menu.md`(ID 범위 숫자).
+- 래퍼: `lib.rs`(공개 타입 2개·메서드 7개), `rhwp.rs`(모듈 1줄), `rhwp/pictures.rs`(모듈 2줄).
+- 엔진 패치 2개는 원본의 `commands/mod.rs`·`commands/object_ops/mod.rs`에 모듈을 한 줄씩 더한다. 같은 줄 근처를 고치는 다른 패치와 적용 순서상 겹칠 수 있다.
+- ID 2185.
+- **키 동작 변경**: 떠 있는 PNG를 고른 동안 화살표·Shift+Home/End·Ctrl+Shift+Home/End·Shift+PageUp/PageDown이 그림 편집이 된다. 그림을 고르지 않았으면 이전과 같다.

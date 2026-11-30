@@ -1160,6 +1160,24 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn floating_png_placement(
+        &self, document: &EngineDocument<E>, owner: BodyObjectAddress,
+    ) -> Result<crate::floating_picture_editing::FloatingPicturePlacement, DocumentError> {
+        self.engine.floating_png_placement(&document.document, owner)
+    }
+
+    pub(crate) fn edit_floating_png(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, owner: BodyObjectAddress,
+        edit: crate::floating_picture_editing::FloatingPictureEdit,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.edit_floating_png(document, owner, edit).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn record_body_png_inline<P>(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, owner: BodyObjectAddress,
         publish: impl FnOnce() -> Result<(), P>,

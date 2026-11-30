@@ -1289,6 +1289,20 @@ impl Host {
         self.editing.make_body_png_inline(document, version, owner)
     }
 
+    pub(crate) fn floating_png_placement(
+        &self, version: DocumentVersion, owner: BodyObjectAddress,
+    ) -> Result<crate::floating_picture_editing::FloatingPicturePlacement, DocumentError> {
+        self.editing.floating_png_placement(self.current_document(version)?, owner)
+    }
+
+    pub(crate) fn edit_floating_png(
+        &mut self, version: DocumentVersion, owner: BodyObjectAddress,
+        edit: crate::floating_picture_editing::FloatingPictureEdit,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.edit_floating_png(document, version, owner, edit)
+    }
+
     pub(crate) fn record_body_png_inline<P>(
         &mut self, version: DocumentVersion, owner: BodyObjectAddress, publish: impl FnOnce() -> Result<(), P>,
     ) -> Result<Result<DocumentVersion, P>, DocumentError> {

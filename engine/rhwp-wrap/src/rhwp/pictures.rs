@@ -25,6 +25,8 @@ const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 #[path = "picture_placement.rs"]
 mod placement;
+#[path = "floating_picture.rs"]
+mod floating;
 
 impl EngineDocument {
     pub(crate) fn inspect_single_png_body_page(

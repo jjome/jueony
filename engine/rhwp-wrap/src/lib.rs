@@ -699,6 +699,27 @@ pub struct AppliedTableCreation {
     pub width: PageLength,
 }
 
+/// Relative stacking change for a floating body object among the section's shapes and pictures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObjectOrder {
+    Forward,
+    Backward,
+    Front,
+    Back,
+}
+
+/// Position, stacking and text side of a floating body PNG.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FloatingPicturePlacement {
+    /// Signed HWPUNIT offset from the horizontal reference.
+    pub horizontal_offset: i32,
+    /// Signed HWPUNIT offset from the vertical reference.
+    pub vertical_offset: i32,
+    pub z_order: i32,
+    /// `Some(true)` in front of the text, `Some(false)` behind it, `None` for wrapping layouts.
+    pub over_text: Option<bool>,
+}
+
 /// A top-level picture control in a body paragraph.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PictureAddress {
@@ -3168,6 +3189,26 @@ impl Document {
     /// Returns whether its placement changed.
     pub fn make_body_png_inline(&mut self, address: PictureAddress) -> Result<bool, PictureError> {
         self.inner.make_body_png_inline(address)
+    }
+
+    /// Reads the position, stacking and text side of a direct floating PNG.
+    pub fn floating_png_placement(&self, address: PictureAddress) -> Result<FloatingPicturePlacement, PictureError> {
+        self.inner.floating_png_placement(address)
+    }
+
+    /// Moves a direct floating PNG by signed HWPUNIT steps. Returns whether it moved.
+    pub fn move_floating_png(&mut self, address: PictureAddress, dx: i32, dy: i32) -> Result<bool, PictureError> {
+        self.inner.move_floating_png(address, dx, dy)
+    }
+
+    /// Changes a direct floating PNG's stacking among the section's shapes and pictures.
+    pub fn reorder_floating_png(&mut self, address: PictureAddress, order: ObjectOrder) -> Result<bool, PictureError> {
+        self.inner.reorder_floating_png(address, order)
+    }
+
+    /// Places a direct floating PNG in front of (`true`) or behind the body text.
+    pub fn set_floating_png_over_text(&mut self, address: PictureAddress, over: bool) -> Result<bool, PictureError> {
+        self.inner.set_floating_png_over_text(address, over)
     }
 
     /// Resize a direct inline PNG without replacing its embedded image.

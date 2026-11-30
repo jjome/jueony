@@ -1353,6 +1353,21 @@ impl Jueony {
         self.host.make_body_png_inline(version, owner)
     }
 
+    /// Position, stacking and text side of a direct floating body PNG.
+    pub fn floating_png_placement(
+        &self, version: DocumentVersion, owner: BodyObjectAddress,
+    ) -> Result<crate::floating_picture_editing::FloatingPicturePlacement, DocumentError> {
+        self.host.floating_png_placement(version, owner)
+    }
+
+    /// Moves, reorders or changes the text side of a direct floating body PNG in one history entry.
+    pub fn edit_floating_png(
+        &mut self, version: DocumentVersion, owner: BodyObjectAddress,
+        edit: crate::floating_picture_editing::FloatingPictureEdit,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.edit_floating_png(version, owner, edit)
+    }
+
     pub(crate) fn record_body_png_inline<P>(
         &mut self, version: DocumentVersion, owner: BodyObjectAddress, publish: impl FnOnce() -> Result<(), P>,
     ) -> Result<Result<DocumentVersion, P>, DocumentError> {

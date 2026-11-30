@@ -1,0 +1,130 @@
+diff --git a/src/document_core/commands/object_ops/mod.rs b/src/document_core/commands/object_ops/mod.rs
+index 5ddd911..590a8f6 100644
+--- a/src/document_core/commands/object_ops/mod.rs
++++ b/src/document_core/commands/object_ops/mod.rs
+@@ -9,6 +9,7 @@ mod common;
+ mod connector;
+ mod equation;
+ mod note;
++mod object_order;
+ mod picture;
+ mod shape;
+ mod table;
+diff --git a/src/document_core/commands/object_ops/object_order.rs b/src/document_core/commands/object_ops/object_order.rs
+new file mode 100644
+index 0000000..83ec6ff
+--- /dev/null
++++ b/src/document_core/commands/object_ops/object_order.rs
+@@ -0,0 +1,112 @@
++//! 그림까지 포함한 개체 순서 바꾸기 (한글 Shift+PageUp·Shift+PageDown·Shift+Home·Shift+End).
++//!
++//! `change_shape_z_order_native`는 도형만 모아 순서를 정한다. 본문 그림도 같은 구역의
++//! `z_order` 축에서 도형과 겹쳐 그려지므로 여기서는 도형과 그림을 함께 모아
++//! (z_order, 문단, 컨트롤) 순서로 늘어놓고 대상을 옮긴다. 이웃과 z_order가 다르면
++//! 두 값을 맞바꾸고, 같으면 대상만 한 칸 옮긴다. 이미 끝에 있으면 바꾸지 않는다.
++
++use crate::document_core::DocumentCore;
++use crate::error::HwpError;
++use crate::model::control::Control;
++
++fn object_z_order(control: &Control) -> Option<i32> {
++    match control {
++        Control::Shape(shape) => Some(shape.z_order()),
++        Control::Picture(picture) => Some(picture.common.z_order),
++        _ => None,
++    }
++}
++
++fn set_object_z_order(control: &mut Control, z_order: i32) {
++    match control {
++        Control::Shape(shape) => shape.common_mut().z_order = z_order,
++        Control::Picture(picture) => picture.common.z_order = z_order,
++        _ => {}
++    }
++}
++
++impl DocumentCore {
++    /// 본문 도형·그림의 순서를 바꾼다. `operation`은 `forward`·`backward`·`front`·`back`.
++    /// 응답의 `changed`가 거짓이면 이미 그 끝에 있어 문서를 바꾸지 않았다.
++    pub fn change_object_z_order_native(
++        &mut self,
++        section_idx: usize,
++        para_idx: usize,
++        control_idx: usize,
++        operation: &str,
++    ) -> Result<String, HwpError> {
++        let section = self.document.sections.get(section_idx).ok_or_else(|| {
++            HwpError::RenderError(format!("구역 인덱스 {} 범위 초과", section_idx))
++        })?;
++        let mut objects: Vec<(i32, usize, usize)> = Vec::new();
++        for (pi, para) in section.paragraphs.iter().enumerate() {
++            for (ci, ctrl) in para.controls.iter().enumerate() {
++                if let Some(z_order) = object_z_order(ctrl) {
++                    objects.push((z_order, pi, ci));
++                }
++            }
++        }
++        // 렌더링 순서와 같은 (z_order, 문단, 컨트롤) 정렬.
++        objects.sort();
++        let target_pos = objects
++            .iter()
++            .position(|&(_, pi, ci)| pi == para_idx && ci == control_idx)
++            .ok_or_else(|| HwpError::RenderError("대상 도형·그림을 찾을 수 없습니다".to_string()))?;
++        let current_z = objects[target_pos].0;
++        let last_pos = objects.len() - 1;
++        let overflow = || HwpError::RenderError("개체 순서 값이 범위를 벗어났습니다".to_string());
++        // (대상 새 z_order, 이웃 변경 (문단, 컨트롤, 새 z_order))
++        let change: Option<(i32, Option<(usize, usize, i32)>)> = match operation {
++            "front" if target_pos < last_pos => {
++                Some((objects[last_pos].0.checked_add(1).ok_or_else(overflow)?, None))
++            }
++            "back" if target_pos > 0 => {
++                Some((objects[0].0.checked_sub(1).ok_or_else(overflow)?, None))
++            }
++            "forward" if target_pos < last_pos => {
++                let neighbor = objects[target_pos + 1];
++                if neighbor.0 == current_z {
++                    Some((current_z.checked_add(1).ok_or_else(overflow)?, None))
++                } else {
++                    Some((neighbor.0, Some((neighbor.1, neighbor.2, current_z))))
++                }
++            }
++            "backward" if target_pos > 0 => {
++                let neighbor = objects[target_pos - 1];
++                if neighbor.0 == current_z {
++                    Some((current_z.checked_sub(1).ok_or_else(overflow)?, None))
++                } else {
++                    Some((neighbor.0, Some((neighbor.1, neighbor.2, current_z))))
++                }
++            }
++            "front" | "back" | "forward" | "backward" => None,
++            _ => {
++                return Err(HwpError::RenderError(format!(
++                    "알 수 없는 operation: {}",
++                    operation
++                )))
++            }
++        };
++        let Some((new_z, neighbor)) = change else {
++            return Ok(crate::document_core::helpers::json_ok_with(&format!(
++                "\"zOrder\":{},\"changed\":false",
++                current_z
++            )));
++        };
++        {
++            let paragraphs = &mut self.document.sections[section_idx].paragraphs;
++            set_object_z_order(&mut paragraphs[para_idx].controls[control_idx], new_z);
++            if let Some((n_pi, n_ci, n_z)) = neighbor {
++                set_object_z_order(&mut paragraphs[n_pi].controls[n_ci], n_z);
++            }
++        }
++        self.document.sections[section_idx].raw_stream = None;
++        self.recompose_section(section_idx);
++        self.paginate_if_needed();
++        self.invalidate_page_tree_cache();
++        Ok(crate::document_core::helpers::json_ok_with(&format!(
++            "\"zOrder\":{},\"changed\":true",
++            new_z
++        )))
++    }
++}

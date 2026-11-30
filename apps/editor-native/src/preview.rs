@@ -4671,7 +4671,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             Err(DocumentError::TableColumnWouldChangeLayout) => {
                 return self.show_notice("빈 열을 넣으면 표나 주변 배치가 바뀝니다. 여유가 있는 표에서 시도하세요.");
             }
-            // A merged HWP table keeps every span through its verified grid edit.
+            // A merged table keeps every span through its verified grid edit.
             Err(DocumentError::Unsupported) => {
                 let index = source.column.saturating_add(u16::from(side == TableColumnSide::Right));
                 match self.editor.edit_merged_table_grid(

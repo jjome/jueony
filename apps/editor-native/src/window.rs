@@ -68,6 +68,8 @@ mod window_business_review_bundle;
 mod window_business_review_reader;
 #[path = "window_body_form_fields.rs"]
 mod window_body_form_fields;
+#[path = "window_business_templates.rs"]
+mod window_business_templates;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_business_review_bundle_test.rs"]
 mod window_business_review_bundle_test;
@@ -281,6 +283,7 @@ enum FileCommand {
     OpenReviewBundleAttachment,
     ArchiveReviewBundle,
     FillBodyFormFields,
+    BusinessTemplates,
     PageSetup,
     AllSectionsPageSetup,
     SectionRangePageSetup,
@@ -872,7 +875,7 @@ fn independent_section_selection_menu(command: MenuCommand) -> bool {
     matches!(command,
         New | Open | NewTab | OpenInNewTab | CloseTab | Close | Save | SaveAs | SavePasswordCopy
         | ExportPdf | ExportReviewBundle | OpenReviewBundle | OpenReviewBundleAttachment | ArchiveReviewBundle
-        | FillBodyFormFields | Print | PrintFit | PrintOrdered | PrintTwoUp | PrintFourUp | PrintPreview
+        | FillBodyFormFields | BusinessTemplates | Print | PrintFit | PrintOrdered | PrintTwoUp | PrintFourUp | PrintPreview
         | Find | PreviousPage | NextPage | FitPage | FitWidth | ActualSize | SetZoomPercent
         | SaveStartupView | ResetStartupView | ExportStartupView | ImportStartupView | DocumentFocusView | AutoRecoverySettings | NewDocumentPaperDefaults
         | NewDocumentFontDefaults | ExportNewDocumentDefaults | ImportNewDocumentDefaults
@@ -1374,6 +1377,7 @@ impl WindowState {
             MenuCommand::OpenReviewBundleAttachment => self.run_file_command(hwnd, FileCommand::OpenReviewBundleAttachment),
             MenuCommand::ArchiveReviewBundle => self.run_file_command(hwnd, FileCommand::ArchiveReviewBundle),
             MenuCommand::FillBodyFormFields => self.run_file_command(hwnd, FileCommand::FillBodyFormFields),
+            MenuCommand::BusinessTemplates => self.run_file_command(hwnd, FileCommand::BusinessTemplates),
             MenuCommand::ImportDocxCopy => self.run_file_command(hwnd, FileCommand::ImportDocxCopy),
             MenuCommand::ImportPdfCopy => self.run_file_command(hwnd, FileCommand::ImportPdfCopy),
             MenuCommand::ImportPdfOcrCopy => self.run_file_command(hwnd, FileCommand::ImportPdfOcrCopy),
@@ -7238,6 +7242,7 @@ impl WindowState {
             FileCommand::OpenReviewBundleAttachment => self.open_business_review_bundle(hwnd, true),
             FileCommand::ArchiveReviewBundle => self.archive_business_review_bundle(hwnd),
             FileCommand::FillBodyFormFields => self.fill_body_form_fields(hwnd),
+            FileCommand::BusinessTemplates => self.open_business_templates(hwnd),
             FileCommand::ImportDocxCopy => self.import_docx_copy(hwnd),
             FileCommand::ImportPdfCopy => self.import_pdf_copy(hwnd),
             FileCommand::ImportPdfOcrCopy => self.import_pdf_ocr_copy(hwnd),

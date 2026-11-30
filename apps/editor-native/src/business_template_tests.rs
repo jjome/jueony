@@ -1,0 +1,352 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+
+use serde_json::{Value, json};
+
+use super::*;
+use crate::macro_store::MacroStore;
+use crate::workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceId, WorkspaceStore};
+use crate::{DocumentFormat, FileError, Paragraph, ReplaceText, TextPosition, TextRange};
+
+const FORMATS: [(DocumentFormat, &str); 2] = [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")];
+
+fn new_workspace(directory: &Path, name: &str) -> WorkspaceId {
+    let mut store = WorkspaceStore::open(directory).unwrap();
+    match store.apply(WorkspaceCommand::CreateWorkspace { name }).unwrap() {
+        WorkspaceChange::WorkspaceCreated(id) => id,
+        _ => panic!("expected workspace creation"),
+    }
+}
+
+fn write_form(path: &Path, rows: &[&str]) -> Vec<u8> {
+    let mut editor = crate::open();
+    let mut version = editor.create_document().unwrap();
+    let mut paragraph = Paragraph { section: 0, index: 0 };
+    for (index, row) in rows.iter().enumerate() {
+        if index != 0 {
+            let split = editor.split_paragraph(version, TextPosition { paragraph, byte: rows[index - 1].len() }).unwrap();
+            version = split.version;
+            paragraph = split.caret.paragraph;
+        }
+        version = editor.replace_text(ReplaceText {
+            version, range: TextRange { paragraph, bytes: 0..0 }, replacement: *row,
+        }).unwrap();
+    }
+    editor.save_new_file(version, path.to_owned()).unwrap();
+    fs::read(path).unwrap()
+}
+
+fn label(name: &str) -> TemplateLabel {
+    TemplateLabel { name: name.to_owned(), agency: "합성 기관".to_owned(), kind: BusinessTemplateKind::OfficialLetter }
+}
+
+fn letter_values() -> BTreeMap<String, String> {
+    [
+        ("기관명", "합성 기관"), ("수신", "수신 부서장"), ("제목", "연습 협조 요청"),
+        ("요청 내용", "합성 자료를 검토해 주시기 바랍니다."), ("붙임", "검토 자료 1부"),
+        ("부서", "기록팀"), ("담당자", "담당자 갑"), ("연락처", "000-0000-0000"),
+        ("문서번호", "기록팀-0001"), ("시행일", "2026. 12. 1."),
+    ].into_iter().map(|(name, value)| (name.to_owned(), value.to_owned())).collect()
+}
+
+const FILLED_LETTER: [&str; 9] = [
+    SYNTHETIC_FORM_NOTICE,
+    "합성 기관",
+    "수신: 수신 부서장",
+    "제목: 연습 협조 요청",
+    "합성 자료를 검토해 주시기 바랍니다.",
+    "붙임: 검토 자료 1부",
+    "담당: 기록팀 담당자 갑 (000-0000-0000)",
+    "시행: 기록팀-0001 · 2026. 12. 1.",
+    "발신: 합성 기관 기록팀",
+];
+
+fn agency_facts() -> BTreeMap<String, String> {
+    letter_values().into_iter()
+        .filter(|(name, _)| ["기관명", "부서", "담당자", "연락처"].contains(&name.as_str())).collect()
+}
+
+#[test]
+fn n040_synthetic_official_letter_declares_plain_and_narrative_fields_in_both_formats() {
+    for (format, extension) in FORMATS {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join(format!("synthetic.{extension}"));
+        fs::write(&path, synthetic_official_letter(format).unwrap()).unwrap();
+        let form = InspectedForm::open(path.clone()).unwrap();
+        assert_eq!(form.format(), format);
+        let mut expected: Vec<_> = letter_values().into_keys().collect();
+        expected.sort();
+        let fields = form.fields();
+        assert_eq!(fields.iter().map(|field| field.name().to_owned()).collect::<Vec<_>>(), expected);
+        let narrative: Vec<_> = fields.iter().filter(|field| field.narrative()).map(TemplateField::name).collect();
+        assert_eq!(narrative, ["요청 내용"]);
+
+        let saved = scratch.path().join(format!("saved.{extension}"));
+        assert_eq!(save_synthetic_official_letter(saved.clone()).unwrap().format, format);
+        assert!(matches!(save_synthetic_official_letter(saved.clone()), Err(FileError::TargetExists)));
+        let mut reopened = crate::open();
+        let version = reopened.open_file(saved).unwrap();
+        for (index, row) in SYNTHETIC_OFFICIAL_LETTER_ROWS.into_iter().enumerate() {
+            assert_eq!(reopened.paragraph(version, Paragraph { section: 0, index }).unwrap(), row);
+        }
+    }
+}
+
+#[test]
+fn n040_template_registers_prefills_reviews_and_saves_a_copy_in_both_formats() {
+    for (format, extension) in FORMATS {
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = scratch.path().join("templates");
+        fs::create_dir(&profile).unwrap();
+        let workspace = new_workspace(scratch.path(), "합성 업무");
+        let other = new_workspace(scratch.path(), "다른 업무");
+        let source = scratch.path().join(format!("letter.{extension}"));
+        save_synthetic_official_letter(source.clone()).unwrap();
+        let original = fs::read(&source).unwrap();
+
+        let store = BusinessTemplateStore::open(&profile).unwrap();
+        assert!(store.list(workspace).unwrap().is_empty());
+        assert_eq!(fs::read_dir(&profile).unwrap().count(), 0);
+        let inspected = InspectedForm::open(source.clone()).unwrap();
+        let registered = store.register(workspace, &label("연습 공문"), &inspected).unwrap();
+        assert!(matches!(store.register(workspace, &label("연습 공문"), &inspected), Err(BusinessTemplateError::NameInUse)));
+        assert!(matches!(
+            store.register(workspace, &label(" 앞 공백"), &inspected), Err(BusinessTemplateError::InvalidName)
+        ));
+        assert!(store.list(other).unwrap().is_empty());
+        assert_eq!(registered.fields().len(), 10);
+        assert!(registered.defaults().is_empty());
+
+        let narrative = BTreeMap::from([("요청 내용".to_owned(), "매번 다른 내용".to_owned())]);
+        assert!(matches!(store.save_defaults(&registered, &narrative),
+            Err(BusinessTemplateError::InvalidDefault(name)) if name == "요청 내용"));
+        let unknown = BTreeMap::from([("없는 항목".to_owned(), "값".to_owned())]);
+        assert!(matches!(store.save_defaults(&registered, &unknown), Err(BusinessTemplateError::InvalidDefault(_))));
+        let marker = BTreeMap::from([("기관명".to_owned(), "{{기관명}}".to_owned())]);
+        assert!(matches!(store.save_defaults(&registered, &marker), Err(BusinessTemplateError::InvalidDefault(_))));
+        let template = store.save_defaults(&registered, &agency_facts()).unwrap();
+        assert!(matches!(store.save_defaults(&registered, &agency_facts()), Err(BusinessTemplateError::ChangedTemplate)));
+
+        let listed = BusinessTemplateStore::open(&profile).unwrap().list(workspace).unwrap();
+        assert!(listed.len() == 1 && listed[0] == template);
+        assert_eq!(listed[0].defaults(), &agency_facts());
+        assert_eq!(listed[0].agency(), "합성 기관");
+        assert_eq!(listed[0].kind().label(), "공문");
+        assert_eq!(fs::read(&source).unwrap(), original);
+
+        let fill = |values: &BTreeMap<String, String>| {
+            let form = template.open_form().unwrap();
+            assert_eq!(form.format(), format);
+            let lines = template.fill_lines(&form);
+            assert!(lines.contains("기관명=합성 기관") && lines.contains("연락처=000-0000-0000"));
+            assert!(lines.split("\r\n").any(|line| line == "제목="));
+            assert!(form.parse_values(&lines).is_err());
+            let input = values.iter().map(|(name, value)| format!("{name}={value}")).collect::<Vec<_>>().join("\r\n");
+            assert_eq!(&form.parse_values(&input).unwrap(), values);
+            let review = form.preview(values).unwrap();
+            let (before, after) = review.text();
+            let sheet = TemplateReviewSheet::build(&template, format, values, before, after);
+            (review, sheet)
+        };
+        let values = letter_values();
+        let (review, sheet) = fill(&values);
+        assert!(sheet.blocking().is_empty());
+        assert_eq!(sheet.filled(), FILLED_LETTER.join("\r\n"));
+        assert!(sheet.summary().contains("업무 템플릿: 연습 공문") && sheet.summary().contains("· 통과: 항목 10개 입력"));
+        assert!(sheet.summary().ends_with(&SYNTHETIC_OFFICIAL_LETTER_ROWS.join("\r\n")));
+        for row in sheet.rows() {
+            let expected = if agency_facts().contains_key(&row.name) {
+                TemplateFieldSource::SavedDefault
+            } else {
+                TemplateFieldSource::Entered
+            };
+            assert_eq!(row.source, expected, "{}", row.name);
+            assert_eq!(row.narrative, row.name == "요청 내용");
+        }
+        let mut candidates = values.clone();
+        candidates.remove("요청 내용");
+        assert_eq!(template.defaults_from_values(&values), candidates);
+        let lines = template.default_lines(None);
+        assert!(lines.contains("부서=기록팀") && lines.contains("제목=") && !lines.contains("요청 내용"));
+        assert_eq!(template.parse_default_lines(&lines).unwrap(), agency_facts());
+        assert_eq!(template.parse_default_lines(&template.default_lines(Some(&candidates))).unwrap(), candidates);
+        assert_eq!(template.suggested_defaults(&values), None);
+        assert_eq!(registered.suggested_defaults(&values), Some(candidates.clone()));
+        let mut moved = values.clone();
+        moved.insert("부서".to_owned(), "총무팀".to_owned());
+        moved.insert("제목".to_owned(), "다른 제목".to_owned());
+        let mut expected = agency_facts();
+        expected.insert("부서".to_owned(), "총무팀".to_owned());
+        assert_eq!(template.suggested_defaults(&moved), Some(expected));
+        for rejected in ["요청 내용=매번 다른 내용", "없는 항목=", "부서=기록팀\r\n부서=총무팀", "등호 없는 줄"] {
+            assert!(matches!(template.parse_default_lines(rejected), Err(BusinessTemplateError::InvalidDefault(_))), "{rejected}");
+        }
+        drop(review);
+        assert_eq!(fs::read(&source).unwrap(), original);
+
+        // The same template and values reproduce the same result fingerprint. A changed value does not.
+        let (review, repeated) = fill(&values);
+        assert_eq!(repeated.fingerprint(), sheet.fingerprint());
+        assert_eq!(repeated.fingerprint_label().len(), 16);
+        let mut edited = values.clone();
+        edited.insert("부서".to_owned(), "총무팀".to_owned());
+        let (_, changed) = fill(&edited);
+        assert_ne!(changed.fingerprint(), sheet.fingerprint());
+        assert!(changed.rows().iter().any(|row| row.name == "부서" && row.source == TemplateFieldSource::ChangedDefault));
+        assert!(changed.notes().iter().any(|note| note.contains("부서")));
+
+        let occupied = scratch.path().join(format!("occupied.{extension}"));
+        fs::write(&occupied, b"existing").unwrap();
+        let target = scratch.path().join(format!("copy.{extension}"));
+        let mut approved = review.approve();
+        assert_eq!(approved.save_new_file(occupied.clone()), Err(FileError::TargetExists));
+        assert_eq!(approved.save_new_file(source.clone()), Err(FileError::TargetExists));
+        assert_eq!(fs::read(&occupied).unwrap(), b"existing");
+        assert_eq!(approved.save_new_file(target.clone()).unwrap().format, format);
+        let mut reopened = crate::open();
+        let version = reopened.open_file(target).unwrap();
+        for (index, row) in FILLED_LETTER.into_iter().enumerate() {
+            assert_eq!(reopened.paragraph(version, Paragraph { section: 0, index }).unwrap(), row);
+        }
+        assert_eq!(fs::read(&source).unwrap(), original);
+        assert!(BusinessTemplateStore::open(&profile).unwrap().list(workspace).unwrap()[0] == template);
+    }
+}
+
+#[test]
+fn n040_changed_replaced_or_missing_form_is_refused_until_it_is_linked_again() {
+    for (_, extension) in FORMATS {
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = scratch.path().join("templates");
+        fs::create_dir(&profile).unwrap();
+        let workspace = new_workspace(scratch.path(), "합성 업무");
+        let source = scratch.path().join(format!("letter.{extension}"));
+        let original = write_form(&source, &["{{기관명}} 안내", "담당 {{담당자}} · {{본문:안내}}"]);
+        let store = BusinessTemplateStore::open(&profile).unwrap();
+        let template = store.register(workspace, &label("안내문"), &InspectedForm::open(source.clone()).unwrap()).unwrap();
+        let facts = BTreeMap::from([
+            ("기관명".to_owned(), "합성 기관".to_owned()), ("담당자".to_owned(), "담당자 갑".to_owned()),
+        ]);
+        let template = store.save_defaults(&template, &facts).unwrap();
+        assert!(template.open_form().is_ok());
+
+        // Same bytes at the same path, but a different file.
+        let retired = scratch.path().join(format!("retired.{extension}"));
+        fs::rename(&source, &retired).unwrap();
+        fs::copy(&retired, &source).unwrap();
+        assert_eq!(fs::read(&source).unwrap(), original);
+        assert!(matches!(template.open_form(), Err(BusinessTemplateError::ChangedForm)));
+        assert!(matches!(template.open_original(), Err(BusinessTemplateError::ChangedForm)));
+        fs::remove_file(&source).unwrap();
+        assert!(matches!(template.open_form(), Err(BusinessTemplateError::MissingForm)));
+        fs::rename(&retired, &source).unwrap();
+        assert!(template.open_form().is_ok());
+
+        // An edited form keeps its path but not its reviewed bytes.
+        let edited = scratch.path().join(format!("edited.{extension}"));
+        write_form(&edited, &["{{기관명}} 알림", "문의 {{연락처}}"]);
+        fs::rename(&source, &retired).unwrap();
+        fs::rename(&edited, &source).unwrap();
+        assert!(matches!(template.open_form(), Err(BusinessTemplateError::ChangedForm)));
+
+        let relinked = store.relink(&template, &InspectedForm::open(source.clone()).unwrap()).unwrap();
+        assert_eq!(relinked.fields().iter().map(TemplateField::name).collect::<Vec<_>>(), ["기관명", "연락처"]);
+        assert_eq!(relinked.defaults(), &BTreeMap::from([("기관명".to_owned(), "합성 기관".to_owned())]));
+        assert_eq!(relinked.name(), "안내문");
+        assert!(relinked.open_form().is_ok());
+        assert!(matches!(store.save_defaults(&template, &facts), Err(BusinessTemplateError::ChangedTemplate)));
+        assert!(matches!(store.remove(&template), Err(BusinessTemplateError::ChangedTemplate)));
+
+        let plain = scratch.path().join(format!("plain.{extension}"));
+        write_form(&plain, &["자리표식이 없는 문서"]);
+        assert!(matches!(InspectedForm::open(plain), Err(BusinessTemplateError::Form(_))));
+        assert!(matches!(
+            InspectedForm::open(scratch.path().join(format!("none.{extension}"))), Err(BusinessTemplateError::MissingForm)
+        ));
+
+        // A catalog whose recorded field list no longer matches the linked bytes is not filled.
+        let snapshot = profile.join(format!("business-templates-{}.json", workspace.get()));
+        let mut saved: Value = serde_json::from_slice(&fs::read(&snapshot).unwrap()).unwrap();
+        saved["templates"][0]["fields"] = json!([{"name": "기관명", "narrative": false}]);
+        fs::write(&snapshot, serde_json::to_vec(&saved).unwrap()).unwrap();
+        let drifted = store.list(workspace).unwrap().remove(0);
+        assert!(matches!(drifted.open_form(), Err(BusinessTemplateError::ChangedFields)));
+    }
+}
+
+#[test]
+fn r11_business_templates_keep_their_own_workspace_snapshot_beside_macro_definitions() {
+    let scratch = tempfile::tempdir().unwrap();
+    let profile = scratch.path().join("definitions");
+    fs::create_dir(&profile).unwrap();
+    let first = new_workspace(scratch.path(), "첫 업무");
+    let second = new_workspace(scratch.path(), "둘째 업무");
+    let source = scratch.path().join("letter.hwpx");
+    save_synthetic_official_letter(source.clone()).unwrap();
+
+    let macros = MacroStore::open(&profile).unwrap();
+    macros.save(first, "기존 치환", "원문", "유지").unwrap();
+    let macro_path = profile.join(format!("macro-definitions-{}.json", first.get()));
+    let macro_bytes = fs::read(&macro_path).unwrap();
+
+    let store = BusinessTemplateStore::open(&profile).unwrap();
+    let inspected = InspectedForm::open(source.clone()).unwrap();
+    let letter = store.register(first, &label("공문"), &inspected).unwrap();
+    let plan = store.register(first, &TemplateLabel {
+        name: "계획".to_owned(), agency: String::new(), kind: BusinessTemplateKind::Plan,
+    }, &inspected).unwrap();
+    let elsewhere = store.register(second, &label("공문"), &inspected).unwrap();
+    assert_eq!(store.list(first).unwrap().iter().map(BusinessTemplate::name).collect::<Vec<_>>(), ["계획", "공문"]);
+    assert!(store.list(second).unwrap() == [elsewhere.clone()]);
+    assert_eq!(fs::read(&macro_path).unwrap(), macro_bytes);
+    assert!(macros.list(first).unwrap().iter().all(|definition| definition.local_template().is_none()));
+
+    let snapshot = profile.join(format!("business-templates-{}.json", first.get()));
+    let saved: Value = serde_json::from_slice(&fs::read(&snapshot).unwrap()).unwrap();
+    assert_eq!(saved["schema"], json!(1));
+    assert_eq!(saved["workspace"], json!(first));
+    assert_eq!(saved["templates"][0]["name"], json!("계획"));
+    assert_eq!(saved["templates"][0]["kind"], json!("plan"));
+    assert!(saved["templates"][0].get("agency").is_none() && saved["templates"][0].get("defaults").is_none());
+    assert_eq!(saved["templates"][1]["agency"], json!("합성 기관"));
+
+    // `letter` was listed before `plan` was added, so it no longer names the current catalog.
+    assert!(matches!(store.relabel(&letter, &label("새 이름")), Err(BusinessTemplateError::ChangedTemplate)));
+    let listed = store.list(first).unwrap();
+    assert!(matches!(store.relabel(&listed[1], &TemplateLabel { name: "계획".to_owned(), ..label("공문") }),
+        Err(BusinessTemplateError::NameInUse)));
+    let renamed = store.relabel(&listed[1], &TemplateLabel {
+        name: "가 공문".to_owned(), agency: "다른 합성 기관".to_owned(), kind: BusinessTemplateKind::Other,
+    }).unwrap();
+    assert_eq!((renamed.name(), renamed.agency(), renamed.kind()), ("가 공문", "다른 합성 기관", BusinessTemplateKind::Other));
+    assert_eq!(renamed.form_path(), letter.form_path());
+    let listed = store.list(first).unwrap();
+    assert_eq!(listed.iter().map(BusinessTemplate::name).collect::<Vec<_>>(), ["가 공문", "계획"]);
+    assert!(matches!(store.remove(&plan), Err(BusinessTemplateError::ChangedTemplate)));
+    assert!(store.remove(&listed[1]).unwrap());
+    assert!(!store.remove(&listed[1]).unwrap());
+    assert_eq!(store.list(first).unwrap().len(), 1);
+    assert!(store.list(second).unwrap() == [elsewhere]);
+    assert_eq!(fs::read(&macro_path).unwrap(), macro_bytes);
+    assert!(source.exists());
+
+    let mut future = saved.clone();
+    future["schema"] = json!(99);
+    fs::write(&snapshot, serde_json::to_vec(&future).unwrap()).unwrap();
+    assert!(matches!(store.list(first), Err(BusinessTemplateError::UnsupportedSchema(99))));
+    let mut foreign = saved;
+    foreign["workspace"] = json!(second);
+    fs::write(&snapshot, serde_json::to_vec(&foreign).unwrap()).unwrap();
+    assert!(matches!(store.list(first), Err(BusinessTemplateError::CorruptSnapshot)));
+    assert!(matches!(store.register(first, &label("거절"), &inspected), Err(BusinessTemplateError::CorruptSnapshot)));
+}
+
+#[test]
+fn n040_template_kinds_are_read_only_from_their_exact_labels() {
+    for kind in BusinessTemplateKind::ALL {
+        assert_eq!(BusinessTemplateKind::parse_label(&format!(" {} ", kind.label())), Some(kind));
+    }
+    assert_eq!(BusinessTemplateKind::parse_label("공문서"), None);
+    assert_eq!(BusinessTemplateKind::parse_label(""), None);
+}

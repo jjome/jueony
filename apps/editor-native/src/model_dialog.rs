@@ -588,6 +588,19 @@ pub(crate) fn confirm_body_form_copy(
     confirm_text_change(owner, "기관 양식 항목 확인", &before, after, &controls)
 }
 
+pub(crate) const BUSINESS_TEMPLATE_REVIEW_TITLE: &str = "기관 양식 업무 템플릿 검토";
+
+/// Shows a template's value table and form checks beside the text the copy will contain.
+pub(crate) fn confirm_business_template_copy(
+    owner: HWND, summary: &str, filled: &str, open_tab: bool,
+) -> Result<bool, ModelDialogError> {
+    let mut controls = MACRO_EDIT_CONTROLS;
+    controls[1].text = "템플릿 · 입력 항목 · 양식 검사 · 입력 전 양식";
+    controls[3].text = "사본에 저장될 본문";
+    controls[5].text = if open_tab { "새 탭에서 열기" } else { "사본 저장" };
+    confirm_text_change(owner, BUSINESS_TEMPLATE_REVIEW_TITLE, summary, filled, &controls)
+}
+
 fn template_copy_heading(definition: &str, source: &str, before: &str) -> String {
     let definition = display_single_line(definition);
     let source = display_single_line(source);

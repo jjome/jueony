@@ -165,7 +165,19 @@ fn rectangle_set_records(root: &std::path::Path) -> Vec<std::path::PathBuf> {
 
 #[test]
 fn n015_stale_rectangle_set_does_not_override_a_later_body_caret() {
-    on_worker_desktop("n015_stale_rectangle_set_does_not_override_a_later_body_caret", || {
+    on_worker_desktop("n015_stale_rectangle_set_does_not_override_a_later_body_caret", || exercise_stale_rectangle_set(false));
+}
+
+/// The later body click lands at byte 0 of the body run, the caret the order itself saved
+/// when the active rectangle is anchored there. The failed clearing write must still keep
+/// the order from returning.
+#[test]
+fn n015_stale_rectangle_set_does_not_return_for_a_zero_byte_body_click() {
+    on_worker_desktop("n015_stale_rectangle_set_does_not_return_for_a_zero_byte_body_click", || exercise_stale_rectangle_set(true));
+}
+
+fn exercise_stale_rectangle_set(head: bool) {
+    {
         use jueony_editor_native::{DocumentFormat, open};
         use jueony_editor_native::workspaces::WorkspaceCommand;
         use std::os::windows::fs::OpenOptionsExt;
@@ -202,10 +214,15 @@ fn n015_stale_rectangle_set_does_not_override_a_later_body_caret() {
             let [record] = added.as_slice() else { panic!("{format:?}: one new record, got {added:?}") };
             let selected = std::fs::read(record).unwrap();
 
-            // Click after the last character of the body run so the caret leaves byte 0.
+            // Click after the last character of the body run so the caret leaves byte 0, or at
+            // the run start so the caret may equal the one the order saved.
             let run = state.preview.borrow().page().unwrap().text[0].bounds;
-            let tail = jueony_editor_native::PageRect { x: run.x + run.width * 0.8, width: run.width * 0.2, ..run };
-            picture_boundary_click(&window, tail, false);
+            let target = if head {
+                jueony_editor_native::PageRect { width: 0.5, ..run }
+            } else {
+                jueony_editor_native::PageRect { x: run.x + run.width * 0.8, width: run.width * 0.2, ..run }
+            };
+            picture_boundary_click(&window, target, false);
             assert!(set_highlights(&window).is_empty(), "{format:?}");
             // A reader that denies replacement makes the clearing write fail during the transition.
             let lock = std::fs::OpenOptions::new().read(true).share_mode(1).open(record).unwrap();
@@ -225,7 +242,7 @@ fn n015_stale_rectangle_set_does_not_override_a_later_body_caret() {
         }
         drop(window);
         crate::profile_directory::MACRO_TEST_PROFILE.set(None);
-    });
+    }
 }
 
 /// Three direct rectangles with a plain paragraph after their anchor paragraph,

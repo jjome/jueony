@@ -1651,7 +1651,7 @@ impl DocumentFileSession<'_> {
                 .map(|(_, fingerprint)| fingerprint)
         };
         let view = self.view.get();
-        rectangle_set_view::persist(binding, &preview, fingerprint);
+        let stale_orders = rectangle_set_view::persist(binding, &preview, fingerprint);
         if preview.mixed_object_owners().is_some() {
             if let Some(fingerprint) = fingerprint.and_then(|content| binding.store.cell_fingerprint_for_content(content).ok()) {
                 let saved = if let Some(selection) = preview.capture_equation_pair_view(fingerprint) {
@@ -1757,7 +1757,9 @@ impl DocumentFileSession<'_> {
             }
             return;
         }
-        let selection = fingerprint.and_then(|fingerprint| preview.capture_view_selection(fingerprint));
+        // N015: a caret at byte 0 of a stale order's anchor paragraph would revive that order.
+        let selection = fingerprint.and_then(|fingerprint| preview.capture_view_selection(fingerprint))
+            .filter(|body| !stale_orders.claims(body));
         let next = DocumentViewState { view: view.preference(), scroll: view.saved_scroll(), selection };
         if binding.snapshot.document_state() == Some(next) && binding.snapshot.cell_selection().is_none()
             && binding.snapshot.picture_selection().is_none()

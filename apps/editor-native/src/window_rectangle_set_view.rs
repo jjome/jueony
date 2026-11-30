@@ -47,17 +47,40 @@ pub(super) fn restore(
 
 /// Keeps the scoped records in step with the selection shown for the clean, saved file.
 /// `content` is absent while the document has unsaved changes; the records then stay as they are.
+/// Returns the orders whose clearing write failed: the caller then keeps a body caret that
+/// equals their saved caret out of the view state, so the stale order is not restored later.
 pub(super) fn persist(
     binding: &DocumentViewBinding, preview: &Preview, content: Option<DocumentContentFingerprint>,
-) {
+) -> StaleOrders {
     let Some(fingerprint) = content.and_then(|content| binding.store.cell_fingerprint_for_content(content).ok())
-        else { return };
-    persist_set(binding, preview, fingerprint);
-    persist_mix(binding, preview, fingerprint);
+        else { return StaleOrders::default() };
+    let stale = StaleOrders {
+        set: persist_set(binding, preview, fingerprint),
+        mix: persist_mix(binding, preview, fingerprint),
+    };
     persist_group(binding, preview, fingerprint);
+    stale
 }
 
-fn persist_set(binding: &DocumentViewBinding, preview: &Preview, fingerprint: CellDocumentFingerprint) {
+/// Saved orders that are still on disk although the shown selection no longer has them.
+#[derive(Default)]
+pub(super) struct StaleOrders {
+    set: Option<StoredRectangleSet>,
+    mix: Option<StoredRectangleObjectMix>,
+}
+
+impl StaleOrders {
+    /// A body caret that a stale order would accept as its own, such as a click at byte 0 of
+    /// the active rectangle's anchor paragraph.
+    pub(super) fn claims(&self, body: &StoredBodySelection) -> bool {
+        self.set.as_ref().is_some_and(|saved| saved.matches_body_caret(body))
+            || self.mix.as_ref().is_some_and(|saved| saved.matches_body_caret(body))
+    }
+}
+
+fn persist_set(
+    binding: &DocumentViewBinding, preview: &Preview, fingerprint: CellDocumentFingerprint,
+) -> Option<StoredRectangleSet> {
     let selection = preview.capture_rectangle_set_view(fingerprint);
     let snapshot = match binding.store.load_rectangle_set_view() {
         Ok(snapshot) => snapshot,
@@ -65,20 +88,26 @@ fn persist_set(binding: &DocumentViewBinding, preview: &Preview, fingerprint: Ce
             if selection.is_some() {
                 report_view_preferences_error("N015 rectangle set view", "load", &error);
             }
-            return;
+            return None;
         }
     };
+    let stale = snapshot.value().filter(StoredRectangleSet::has_target);
+    let clearing = selection.is_none();
     let record = match selection {
         Some(selection) => selection,
-        None if snapshot.value().is_some_and(|saved| saved.has_target()) => StoredRectangleSet::cleared(fingerprint),
-        None => return,
+        None if stale.is_some() => StoredRectangleSet::cleared(fingerprint),
+        None => return None,
     };
     if let Err(error) = binding.store.save_rectangle_set_view(&snapshot, record) {
         report_view_preferences_error("N015 rectangle set view", "save", &error);
+        return stale.filter(|_| clearing);
     }
+    None
 }
 
-fn persist_mix(binding: &DocumentViewBinding, preview: &Preview, fingerprint: CellDocumentFingerprint) {
+fn persist_mix(
+    binding: &DocumentViewBinding, preview: &Preview, fingerprint: CellDocumentFingerprint,
+) -> Option<StoredRectangleObjectMix> {
     let selection = preview.capture_rectangle_object_mix(fingerprint);
     let snapshot = match binding.store.load_rectangle_object_mix() {
         Ok(snapshot) => snapshot,
@@ -86,17 +115,21 @@ fn persist_mix(binding: &DocumentViewBinding, preview: &Preview, fingerprint: Ce
             if selection.is_some() {
                 report_view_preferences_error("N015 rectangle object mix", "load", &error);
             }
-            return;
+            return None;
         }
     };
+    let stale = snapshot.value().filter(StoredRectangleObjectMix::has_target);
+    let clearing = selection.is_none();
     let record = match selection {
         Some(selection) => selection,
-        None if snapshot.value().is_some_and(|saved| saved.has_target()) => StoredRectangleObjectMix::cleared(fingerprint),
-        None => return,
+        None if stale.is_some() => StoredRectangleObjectMix::cleared(fingerprint),
+        None => return None,
     };
     if let Err(error) = binding.store.save_rectangle_object_mix(&snapshot, record) {
         report_view_preferences_error("N015 rectangle object mix", "save", &error);
+        return stale.filter(|_| clearing);
     }
+    None
 }
 
 fn persist_group(binding: &DocumentViewBinding, preview: &Preview, fingerprint: CellDocumentFingerprint) {

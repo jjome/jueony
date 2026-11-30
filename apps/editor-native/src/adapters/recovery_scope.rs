@@ -49,6 +49,8 @@ pub enum RecoveryScopeError {
     Exhausted,
     /// A recovery store under the root could not be listed.
     Survey,
+    /// Drafts remain that a protected conversion cannot attribute to another file.
+    DraftsRemain(usize),
     /// A file operation failed.
     File(io::ErrorKind),
 }
@@ -62,6 +64,7 @@ impl std::fmt::Display for RecoveryScopeError {
             Self::Corrupt => "자동 복구 저장소 고정 기록을 확인할 수 없습니다.",
             Self::Exhausted => "자동 복구 저장 세대를 더 늘릴 수 없습니다.",
             Self::Survey => "다른 자동 복구 저장소를 확인할 수 없습니다.",
+            Self::DraftsRemain(_) => "이 원본의 평문 자동 복구본이 남아 있을 수 있어 암호 원본으로 바꿀 수 없습니다.",
             Self::File(_) => "자동 복구 저장소 고정 기록에 접근할 수 없습니다.",
         })
     }
@@ -146,6 +149,25 @@ impl RecoveryScopePin {
             drafts += entries.len();
         }
         Ok(drafts)
+    }
+
+    /// Whether a protected conversion of the pinned original may start: this pin is current and
+    /// no store under the root holds a draft. Drafts record no file identity, so a draft of any
+    /// file, in the pinned store or elsewhere, could be a plain copy of this original and blocks it.
+    /// Call it after `retire_writers`, so no writer holding the old generation can add one later.
+    pub fn check_protected_conversion(&self) -> Result<(), RecoveryScopeError> {
+        let directory = self.root.join(PIN_DIRECTORY);
+        let gate = open_gate(&directory)?;
+        gate.lock().map_err(file_error)?;
+        self.check_current(&directory)?;
+        let pinned = crate::recovery_store::RecoveryStore::open(&self.store())
+            .and_then(|store| store.entries())
+            .map_err(|_| RecoveryScopeError::Survey)?
+            .len();
+        match pinned + self.foreign_drafts()? {
+            0 => Ok(()),
+            drafts => Err(RecoveryScopeError::DraftsRemain(drafts)),
+        }
     }
 
     fn check_current(&self, directory: &Path) -> Result<(), RecoveryScopeError> {

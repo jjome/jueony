@@ -398,7 +398,7 @@ impl WindowState {
         let focus = unsafe { GetFocus() };
         // The same structure-aware review the regular agent edits use.
         let accepted = confirm_structured_agent_edit(
-            hwnd, self.model_session.review_structure_kind(id), &comparison.before, &comparison.after);
+            hwnd, self.model_session.review_outline(id), &comparison.before, &comparison.after);
         restore_focus(hwnd, focus);
         let declined = matches!(accepted, Ok(false));
         match self.model_session.resolve_document_review(id, accepted.map_err(|error| error.to_string())) {

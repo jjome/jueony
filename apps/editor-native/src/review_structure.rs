@@ -89,8 +89,22 @@ pub(crate) struct StructureUnit {
 }
 
 impl StructureUnit {
-    /// Builds a unit for a caller that already knows the structure, without pane positions.
-    #[allow(dead_code)] // Typed producers adopt this as they stop describing changes as free text.
+    /// A changed value of a structure that exists on both sides.
+    pub(crate) fn replace(kind: StructureKind, location: &str, before: &str, after: &str) -> Self {
+        Self::new(kind, StructureOperation::Replace, location, before, after)
+    }
+
+    /// A structure that only the after side has.
+    pub(crate) fn insert(kind: StructureKind, location: &str, after: &str) -> Self {
+        Self::new(kind, StructureOperation::Insert, location, "", after)
+    }
+
+    /// A structure that only the before side has.
+    pub(crate) fn delete(kind: StructureKind, location: &str, before: &str) -> Self {
+        Self::new(kind, StructureOperation::Delete, location, before, "")
+    }
+
+    /// Builds a unit for a producer that knows the structure. Pane positions are found later.
     pub(crate) fn new(
         kind: StructureKind, operation: StructureOperation, location: &str, before: &str, after: &str,
     ) -> Self {
@@ -171,11 +185,29 @@ impl ReviewStructure {
         structure
     }
 
-    /// Builds the structure from units a caller already typed.
-    #[allow(dead_code)] // See `StructureUnit::new`.
+    /// Builds the structure from units a caller already typed, without pane positions.
+    #[allow(dead_code)] // Used by tests and by callers that render their own view.
     pub(crate) fn from_units(units: impl IntoIterator<Item = StructureUnit>) -> Self {
         let mut structure = Self::default();
         for unit in units {
+            structure.push(unit);
+        }
+        structure
+    }
+
+    /// Builds the structure from typed units and finds where each starts in the two panes.
+    ///
+    /// A unit is found by its location, or by its value when the location is empty or absent,
+    /// searching forward from the previous unit. A unit that cannot be found keeps the previous
+    /// position, so selecting it never moves a pane backwards past text already listed.
+    pub(crate) fn anchored(units: impl IntoIterator<Item = StructureUnit>, before: &str, after: &str) -> Self {
+        let (mut left, mut right) = (Anchor::new(before), Anchor::new(after));
+        let mut structure = Self::default();
+        for mut unit in units {
+            if structure.units.len() < MAX_LISTED_UNITS {
+                unit.before_at = left.find(&[unit.location.as_str(), unit.before.as_str()]);
+                unit.after_at = right.find(&[unit.location.as_str(), unit.after.as_str()]);
+            }
             structure.push(unit);
         }
         structure
@@ -241,7 +273,85 @@ impl ReviewStructure {
     }
 }
 
+/// Where the approval window's structure list comes from.
+pub(crate) enum StructureSource {
+    /// Read from the approval text, with the kind the caller knows, if any.
+    Derived(Option<StructureKind>),
+    /// Typed by the producer of the approval text.
+    Typed(Vec<StructureUnit>),
+}
+
+impl From<Option<StructureKind>> for StructureSource {
+    fn from(kind: Option<StructureKind>) -> Self {
+        Self::Derived(kind)
+    }
+}
+
+impl From<StructureKind> for StructureSource {
+    fn from(kind: StructureKind) -> Self {
+        Self::Derived(Some(kind))
+    }
+}
+
+impl From<Vec<StructureUnit>> for StructureSource {
+    fn from(units: Vec<StructureUnit>) -> Self {
+        Self::Typed(units)
+    }
+}
+
+impl StructureSource {
+    pub(crate) fn resolve(self, before: &str, after: &str) -> ReviewStructure {
+        match self {
+            Self::Derived(kind) => ReviewStructure::derive(kind, before, after),
+            // A producer that types no unit leaves the list to the text, so no change goes unlisted.
+            Self::Typed(units) if units.is_empty() => ReviewStructure::derive(None, before, after),
+            Self::Typed(units) => ReviewStructure::anchored(units, before, after),
+        }
+    }
+}
+
+/// A forward search through one pane that keeps its UTF-16 position.
+struct Anchor<'a> {
+    text: &'a str,
+    byte: usize,
+    unit: usize,
+}
+
+impl<'a> Anchor<'a> {
+    fn new(text: &'a str) -> Self {
+        Self { text, byte: 0, unit: 0 }
+    }
+
+    fn find(&mut self, needles: &[&str]) -> Range<usize> {
+        for needle in needles {
+            // A shortened location or value ends with an ellipsis that the pane does not have.
+            let needle = needle.trim_end_matches('…').trim();
+            if needle.is_empty() || needle.contains('\u{fffd}') {
+                continue;
+            }
+            let found = self.text[self.byte..].find(needle).map(|at| self.byte + at)
+                .or_else(|| self.text.find(needle));
+            let Some(start) = found else { continue };
+            if start < self.byte {
+                (self.byte, self.unit) = (0, 0);
+            }
+            self.unit += self.text[self.byte..start].encode_utf16().count();
+            self.byte = start;
+            return self.unit..self.unit + needle.encode_utf16().count();
+        }
+        self.unit..self.unit
+    }
+}
+
 impl crate::model_session::PendingDocumentEdit {
+    /// Units typed by the producer of a staged edit, when it types them.
+    #[allow(unreachable_patterns)]
+    pub(crate) fn structure_units(&self) -> Option<Vec<StructureUnit>> {
+        Some(match self {
+            _ => return None,
+        })
+    }
+
     /// The structure a staged edit changes. New edit kinds fall back to reading the approval text.
     #[allow(unreachable_patterns)]
     pub(crate) fn structure_kind(&self) -> Option<StructureKind> {
@@ -795,6 +905,38 @@ mod tests {
         assert!(empty.units().is_empty());
         assert!(empty.rows().is_empty());
         assert_eq!(empty.summary(), "0개");
+    }
+
+    #[test]
+    fn typed_units_are_anchored_forward_by_location_then_value() {
+        let before = "요약\r\n\r\n1구역 · 머리말\r\n왼쪽 정렬\r\n\r\n1구역 · 꼬리말\r\n보통";
+        let after = "요약\r\n\r\n1구역 · 머리말\r\n가운데 정렬\r\n\r\n1구역 · 꼬리말\r\n굵게";
+        let structure = ReviewStructure::anchored([
+            StructureUnit::replace(StructureKind::HeaderFooter, "1구역 · 머리말", "왼쪽 정렬", "가운데 정렬"),
+            StructureUnit::replace(StructureKind::HeaderFooter, "1구역 · 꼬리말", "보통", "굵게"),
+            // No location: found by its value. Not found at all: keeps the previous position.
+            StructureUnit::replace(StructureKind::HeaderFooter, "", "보통", "굵게"),
+            StructureUnit::insert(StructureKind::Note, "각주 9", "새 각주"),
+        ], before, after);
+        let at = |text: &str, needle: &str| utf16(text, needle);
+        assert_eq!(structure.row_target(0), Some((at(before, "1구역 · 머리말"), at(after, "1구역 · 머리말"))));
+        assert_eq!(structure.row_target(1), Some((at(before, "1구역 · 꼬리말"), at(after, "1구역 · 꼬리말"))));
+        assert_eq!(structure.row_target(2), Some((at(before, "보통"), at(after, "굵게"))));
+        assert_eq!(structure.row_target(3), structure.row_target(2));
+        assert_eq!(structure.summary(), "4개 · 머리말·꼬리말 3 · 각주·미주 1");
+        let unit = &structure.units()[0];
+        assert_eq!(unit.before_at.len(), "1구역 · 머리말".encode_utf16().count());
+    }
+
+    #[test]
+    fn a_source_without_typed_units_reads_the_text() {
+        let (before, after) = ("1쪽 · 2행 3열\r\n합계", "1쪽 · 2행 3열\r\n총계");
+        assert_eq!(StructureSource::Typed(Vec::new()).resolve(before, after), ReviewStructure::derive(None, before, after));
+        assert_eq!(StructureSource::from(Some(StructureKind::Table)).resolve(before, after).units()[0].kind, StructureKind::Table);
+        let typed = StructureSource::from(vec![StructureUnit::replace(StructureKind::TableCell, "1쪽 · 2행 3열", "합계", "총계")])
+            .resolve(before, after);
+        assert_eq!(typed.rows(), ["1. [표 셀] 1쪽 · 2행 3열 — 변경: 합계 → 총계"]);
+        assert_eq!(typed.row_target(0), Some((0, 0)));
     }
 
     #[test]

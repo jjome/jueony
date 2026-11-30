@@ -2120,6 +2120,23 @@ impl Document {
         self.inner.import_character_style(&source.inner, style, name)
     }
 
+    /// Imports a paragraph style and appends the basic line border, tab,
+    /// numbering, bullet and shape records it references when the target has
+    /// no equal record. Fonts must already be declared in the target.
+    pub fn import_paragraph_style_with_resources(
+        &mut self, source: &Self, style: u8, name: &str,
+    ) -> Result<u8, EditDocumentError> {
+        self.inner.import_paragraph_style_with_resources(&source.inner, style, name)
+    }
+
+    /// Imports a character style and appends its character shape or basic
+    /// line border when the target has no equal record.
+    pub fn import_character_style_with_resources(
+        &mut self, source: &Self, style: u8, name: &str,
+    ) -> Result<u8, EditDocumentError> {
+        self.inner.import_character_style_with_resources(&source.inner, style, name)
+    }
+
     pub fn set_body_paragraph_style(
         &mut self, paragraph: BodyParagraph, style: u8,
     ) -> Result<AppliedEdit, EditDocumentError> {

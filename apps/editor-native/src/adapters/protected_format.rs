@@ -6,7 +6,7 @@
 //! around these values. Wrapper values and wrapper errors end at this boundary.
 
 use crate::contracts::{DocumentError, DocumentFormat};
-use crate::model::{PageRect, PageTextRun};
+use crate::model::{PageRect, PageTextRun, Paragraph, TextRange};
 
 fn engine_format(format: DocumentFormat) -> rhwp_wrap::DocumentFormat {
     match format {
@@ -100,6 +100,48 @@ pub(crate) fn page(
     }))
 }
 
+/// An authenticated body kept outside Jueony's document registry, export and recovery ports.
+/// It can only report a range, replace confirmed text and re-encode under a password.
+pub(crate) struct ProtectedBody(rhwp_wrap::ProtectedBodyDocument);
+
+impl ProtectedBody {
+    pub(crate) fn authenticate(bytes: &[u8], format: DocumentFormat, password: &[u8]) -> Result<Self, DocumentError> {
+        rhwp_wrap::ProtectedBodyDocument::authenticate(bytes, engine_format(format), password)
+            .map(Self)
+            .map_err(|_| DocumentError::ProtectedDocument)
+    }
+
+    /// Locates the single exact occurrence without returning the authenticated paragraph text.
+    pub(crate) fn unique_range(&self, paragraph: Paragraph, expected: &str) -> Option<TextRange> {
+        let range = self.0.unique_body_range(super::body_paragraph(paragraph), expected)?;
+        Some(TextRange { paragraph, bytes: range.bytes })
+    }
+
+    /// Replaces the range only while it still holds the expected text.
+    pub(crate) fn replace_confirmed(
+        &mut self, range: TextRange, expected: &str, replacement: &str,
+    ) -> Result<(), DocumentError> {
+        let range = rhwp_wrap::TextRange { paragraph: super::body_paragraph(range.paragraph), bytes: range.bytes };
+        self.0.replace_confirmed(range, expected, replacement).map_err(|error| match error {
+            rhwp_wrap::EditDocumentError::InvalidRange | rhwp_wrap::EditDocumentError::ParagraphNotFound =>
+                DocumentError::InvalidRange,
+            _ => DocumentError::EngineFailure,
+        })
+    }
+
+    /// Cipher bytes of the current body in its original format. Publication belongs to the caller.
+    pub(crate) fn encode_encrypted(&self, password: &[u8]) -> Result<Vec<u8>, DocumentError> {
+        self.0.encode_encrypted(password).map_err(encode_error)
+    }
+}
+
+fn encode_error(error: rhwp_wrap::EncodeDocumentError) -> DocumentError {
+    match error {
+        rhwp_wrap::EncodeDocumentError::ContentLoss => DocumentError::ContentLoss,
+        rhwp_wrap::EncodeDocumentError::SerializationFailed => DocumentError::EngineFailure,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -163,6 +205,36 @@ mod tests {
             assert!(first.size.width > 0.0 && first.size.height > 0.0);
             assert!(first.text.iter().all(|run| run.text.is_empty() || run.font_size > 0.0));
             assert!(page(&bytes, format, &PASSWORD, 1).unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn protected_body_replaces_only_confirmed_text_and_reencodes_under_the_password_in_both_formats() {
+        let first = Paragraph { section: 0, index: 0 };
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let bytes = cipher(format);
+            assert!(matches!(ProtectedBody::authenticate(&bytes, format, &WRONG), Err(DocumentError::ProtectedDocument)));
+            let mut body = ProtectedBody::authenticate(&bytes, format, &PASSWORD).unwrap();
+            assert_eq!(body.unique_range(first, "없는 문구"), None);
+            assert_eq!(body.unique_range(first, ""), None);
+            assert_eq!(
+                body.replace_confirmed(TextRange { paragraph: first, bytes: 0..0 }, "다른 문구", "거절"),
+                Err(DocumentError::InvalidRange),
+            );
+            assert_eq!(
+                body.replace_confirmed(TextRange { paragraph: Paragraph { section: 9, index: 0 }, bytes: 0..0 }, "", "거절"),
+                Err(DocumentError::InvalidRange),
+            );
+            body.replace_confirmed(TextRange { paragraph: first, bytes: 0..0 }, "", "합성 본문").unwrap();
+            assert_eq!(body.unique_range(first, "합성 본문"), Some(TextRange { paragraph: first, bytes: 0.."합성 본문".len() }));
+            let saved = body.encode_encrypted(&PASSWORD).unwrap();
+            assert_eq!(verify_password(&saved, format, &PASSWORD), Ok(()));
+            assert_eq!(verify_password(&saved, format, &WRONG), Err(DocumentError::ProtectedDocument));
+            let text = page(&saved, format, &PASSWORD, 0).unwrap().expect("first page").text;
+            assert_eq!(text.iter().map(|run| run.text.as_str()).collect::<String>(), "합성 본문");
+            // The untouched input is still the original protected document.
+            let original = page(&bytes, format, &PASSWORD, 0).unwrap().expect("first page").text;
+            assert_eq!(original.iter().map(|run| run.text.as_str()).collect::<String>(), "");
         }
     }
 }

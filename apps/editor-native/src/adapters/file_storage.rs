@@ -203,9 +203,8 @@ impl ProtectedFileOpen {
     pub fn authenticate_for_copy(self, password: &[u8]) -> Result<ProtectedCopyEditSession, FileError> {
         let source = self.0;
         let bytes = source.file.read_bound().map_err(|error| map_file_error(&error, FileError::ReadFailed))?;
-        let format = protected_copy_format(source.format);
-        let document = rhwp_wrap::ProtectedBodyDocument::authenticate(&bytes, format, password)
-            .map_err(|_| FileError::Document(DocumentError::ProtectedDocument))?;
+        let document = protected_format::ProtectedBody::authenticate(&bytes, source.format, password)
+            .map_err(FileError::Document)?;
         let _verified = source.hold_verified_source()?;
         Ok(ProtectedCopyEditSession { source, document, revision: 0 })
     }
@@ -245,7 +244,7 @@ impl PreparedUnprotectedCopy {
 #[cfg(windows)]
 pub struct ProtectedCopyEditSession {
     source: FileBinding,
-    document: rhwp_wrap::ProtectedBodyDocument,
+    document: protected_format::ProtectedBody,
     revision: u64,
 }
 
@@ -262,12 +261,9 @@ impl ProtectedCopyEditSession {
         &mut self, revision: u64, expected: &str, replacement: &str,
     ) -> Result<u64, FileError> {
         self.check_revision(revision)?;
-        let range = self.document.unique_body_range(rhwp_wrap::BodyParagraph { section: 0, paragraph: 0 }, expected)
+        let range = self.document.unique_range(crate::Paragraph { section: 0, index: 0 }, expected)
             .ok_or(FileError::Document(DocumentError::InvalidRange))?;
-        self.replace_confirmed_body_range(
-            revision, crate::TextRange { paragraph: crate::Paragraph { section: 0, index: 0 }, bytes: range.bytes },
-            expected, replacement,
-        )
+        self.replace_confirmed_body_range(revision, range, expected, replacement)
     }
 
     pub fn replace_confirmed_body_range(
@@ -276,15 +272,7 @@ impl ProtectedCopyEditSession {
         self.check_revision(revision)?;
         self.source.verify_source()?;
         let next = revision.checked_add(1).ok_or(FileError::Document(DocumentError::Unsupported))?;
-        let range = rhwp_wrap::TextRange {
-            paragraph: rhwp_wrap::BodyParagraph { section: range.paragraph.section, paragraph: range.paragraph.index },
-            bytes: range.bytes,
-        };
-        self.document.replace_confirmed(range, expected, replacement)
-            .map_err(|error| FileError::Document(match error {
-                rhwp_wrap::EditDocumentError::InvalidRange | rhwp_wrap::EditDocumentError::ParagraphNotFound => DocumentError::InvalidRange,
-                _ => DocumentError::EngineFailure,
-            }))?;
+        self.document.replace_confirmed(range, expected, replacement).map_err(FileError::Document)?;
         self.revision = next;
         Ok(next)
     }
@@ -327,11 +315,7 @@ impl ProtectedCopyEditSession {
         let source_bytes = self.source.file.read_bound()
             .map_err(|error| map_file_error(&error, FileError::ReadFailed))?;
         protected_format::verify_password(&source_bytes, self.source.format, password).map_err(FileError::Document)?;
-        self.document.encode_encrypted(password)
-            .map_err(|error| FileError::Document(match error {
-                rhwp_wrap::EncodeDocumentError::ContentLoss => DocumentError::ContentLoss,
-                rhwp_wrap::EncodeDocumentError::SerializationFailed => DocumentError::EngineFailure,
-            }))
+        self.document.encode_encrypted(password).map_err(FileError::Document)
     }
 
     fn check_revision(&self, revision: u64) -> Result<(), FileError> {
@@ -339,7 +323,8 @@ impl ProtectedCopyEditSession {
     }
 }
 
-#[cfg(windows)]
+// Only the fixtures below build wrapper documents directly; product code asks the format-bytes adapter.
+#[cfg(all(test, windows))]
 fn protected_copy_format(format: DocumentFormat) -> rhwp_wrap::DocumentFormat {
     match format {
         DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,

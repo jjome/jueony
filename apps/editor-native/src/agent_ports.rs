@@ -236,6 +236,54 @@ impl<F: FnMut(EditPreview<'_>) -> bool> DocumentEditFacade for ApprovedBodyEditF
     }
 }
 
+/// Both document facades over one exclusively borrowed editor, for a host that runs a whole
+/// agent run on one thread. Reads stop at the approved revision; one approved edit may follow.
+pub struct ApprovedDocumentSession<'a, F> {
+    edits: ApprovedBodyEditFacade<'a, F>,
+    context: ApprovedDocumentContext,
+}
+
+impl<'a, F: FnMut(EditPreview<'_>) -> bool> ApprovedDocumentSession<'a, F> {
+    pub fn new(
+        editor: &'a mut Jueony, version: DocumentVersion, scope: Vec<TextRange>, approve: F,
+    ) -> Result<Self, ContextError> {
+        let context = ApprovedDocumentContext::from_user_approval(editor, version, scope.clone())?;
+        Ok(Self { edits: ApprovedBodyEditFacade::new(editor, version, scope, approve), context })
+    }
+}
+
+impl<F> DocumentReadFacade for ApprovedDocumentSession<'_, F> {
+    fn check_current(&self) -> Result<(), ContextError> {
+        self.context.check_current(self.edits.editor)
+    }
+
+    fn list(&self, section: usize, offset: usize) -> Result<ParagraphList, ContextError> {
+        self.context.check_current(self.edits.editor)?;
+        self.context.list(self.edits.editor, section, offset)
+    }
+
+    fn read(&mut self, paragraph: Paragraph, start: usize, count: usize) -> Result<ReadWindow, ContextError> {
+        self.context.check_current(self.edits.editor)?;
+        let window = self.context.read(self.edits.editor, paragraph, start, count)?;
+        Ok(ReadWindow { text: window.text.to_owned(), characters: window.characters, next_offset: window.next_offset })
+    }
+
+    fn check_edit(&self, range: &TextRange) -> Result<(), ContextError> {
+        self.context.check_current(self.edits.editor)?;
+        self.context.check_edit(self.edits.editor, range)
+    }
+
+    fn characters_read(&self) -> usize {
+        self.context.characters_read()
+    }
+}
+
+impl<F: FnMut(EditPreview<'_>) -> bool> DocumentEditFacade for ApprovedDocumentSession<'_, F> {
+    fn resolve(&mut self, edit: &ProposedEdit) -> EditResolution {
+        self.edits.resolve(edit)
+    }
+}
+
 /// One model turn. Implementations send exactly `payload` to the approved destination.
 pub trait AgentModelPort {
     fn turn(&self, payload: &str, cancellation: &Cancellation, timeout: Duration) -> Result<String, ModelFailure>;

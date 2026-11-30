@@ -131,12 +131,21 @@ fn open_in_browser(owner: HWND, url: &str) -> bool {
     launch_default_browser(owner, url)
 }
 
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+thread_local! {
+    static BROWSER_OPENED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
 /// Desktop tests record the link instead of starting a real browser.
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 fn launch_default_browser(_owner: HWND, url: &str) -> bool {
-    tests::BROWSER_OPENED.with_borrow_mut(|opened| opened.push(url.to_owned()));
+    BROWSER_OPENED.with_borrow_mut(|opened| opened.push(url.to_owned()));
     true
 }
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+#[path = "window_google_account_test.rs"]
+mod flow_test;
 
 #[cfg(not(all(test, feature = "native-isolated-desktop-tests")))]
 fn launch_default_browser(owner: HWND, url: &str) -> bool {
@@ -450,11 +459,6 @@ impl WindowState {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[cfg(feature = "native-isolated-desktop-tests")]
-    thread_local! {
-        pub(super) static BROWSER_OPENED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
-    }
 
     fn synthetic_registration() -> GoogleDesktopRegistration {
         GoogleDesktopRegistration::parse(

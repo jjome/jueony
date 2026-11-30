@@ -3317,6 +3317,13 @@ impl RhwpWrap {
         Some((form.text, form.style_fingerprints))
     }
 
+    pub(crate) fn header_footer_view(
+        document: &Document, page: u32, address: HeaderFooterAddress,
+    ) -> Option<(String, Vec<[u8; 32]>)> {
+        let view = document.header_footer_view(page, engine_footer(address))?;
+        Some((view.text, view.style_fingerprints))
+    }
+
     #[cfg(windows)]
     pub(crate) fn root_footnote_story_evidence(
         document: &Document, address: BodyNoteAddress,

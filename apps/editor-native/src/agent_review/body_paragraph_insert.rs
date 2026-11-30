@@ -86,6 +86,20 @@ impl BodyParagraphInsertReview {
         }
     }
 
+    /// The split body paragraph and each paragraph it inserts after it, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        use crate::review_structure::{StructureKind, StructureUnit};
+        let original = self.capture.selected_text();
+        self.expected.iter().enumerate().filter_map(|(offset, text)| {
+            let location = format!("문단 {}", self.paragraph_at(offset).index + 1);
+            match offset {
+                0 if text == original => None,
+                0 => Some(StructureUnit::replace(StructureKind::Paragraph, &location, original, text)),
+                _ => Some(StructureUnit::insert(StructureKind::Paragraph, &location, text)),
+            }
+        }).collect()
+    }
+
     pub(crate) fn approve(self) -> ApprovedBodyParagraphInsert {
         ApprovedBodyParagraphInsert(self)
     }

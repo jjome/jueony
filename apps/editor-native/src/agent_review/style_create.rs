@@ -96,6 +96,14 @@ impl CreateStyleReview {
     pub(crate) fn approve(self) -> ApprovedCreateStyle {
         ApprovedCreateStyle(self)
     }
+
+    /// The new paragraph style and the style whose stored shapes it shares, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        use crate::review_structure::{StructureKind, StructureUnit};
+        let location = format!("새 문단 스타일 {}", self.name);
+        let source = format!("원본 {} (#{}) 모양 공유", self.source.name, self.source.id);
+        vec![StructureUnit::insert(StructureKind::Style, &location, &source)]
+    }
 }
 
 impl ApprovedCreateStyle {

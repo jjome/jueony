@@ -1814,6 +1814,12 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.preview_table_integers(&document.document, first, through)
     }
 
+    pub(crate) fn preview_table_copies(
+        &self, document: &EngineDocument<E>, first: CellParagraph, through: (u16, u16),
+    ) -> Result<Vec<String>, DocumentError> {
+        self.engine.preview_table_copies(&document.document, first, through)
+    }
+
     pub(crate) fn fill_table_integers(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion,
         first: CellParagraph, through: (u16, u16),

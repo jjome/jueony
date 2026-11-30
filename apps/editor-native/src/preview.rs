@@ -330,13 +330,15 @@ pub(crate) struct TableFillSelection {
 pub(crate) enum TableFillKind {
     Integers,
     Dates(TableDateStep),
+    /// Copy the first cell's text, or each row's left cell across a rectangle.
+    Copies,
 }
 
 impl TableFillKind {
     fn minimum_distance(self) -> u16 {
         match self {
             Self::Integers => 2,
-            Self::Dates(_) => 1,
+            Self::Dates(_) | Self::Copies => 1,
         }
     }
 }
@@ -4284,6 +4286,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         let values = match kind {
             TableFillKind::Integers => self.editor.preview_table_integers(selection.version, selection.first, selection.through),
             TableFillKind::Dates(step) => self.editor.preview_table_date_grid(selection.version, selection.top_left(), selection.bottom_right(), step),
+            TableFillKind::Copies => self.editor.preview_table_copies(selection.version, selection.first, selection.through),
         }?;
         Ok(TableFillPreview { kind, editor: self.editor.review_identity(), selection, values })
     }
@@ -4294,6 +4297,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         let values = match kind {
             TableFillKind::Integers => self.editor.preview_table_integers(version, first, through),
             TableFillKind::Dates(step) => self.editor.preview_table_dates(version, first, through, step),
+            TableFillKind::Copies => self.editor.preview_table_copies(version, first, through),
         }?;
         Ok(TableFillPreview { kind, editor: self.editor.review_identity(), selection, values })
     }
@@ -4322,6 +4326,13 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
                 };
                 let receipt = self.editor.edit_table_values(version, edit)?;
                 let TableValueOutcome::DatesFilled(changed) = receipt.outcome else {
+                    return Err(DocumentError::EngineFailure);
+                };
+                (receipt.version, changed)
+            }
+            TableFillKind::Copies => {
+                let receipt = self.editor.edit_table_values(version, TableValueEdit::FillCopies { first, through })?;
+                let TableValueOutcome::CopiesFilled(changed) = receipt.outcome else {
                     return Err(DocumentError::EngineFailure);
                 };
                 (receipt.version, changed)

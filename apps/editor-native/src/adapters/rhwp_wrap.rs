@@ -1508,6 +1508,12 @@ impl DocumentEngine for RhwpWrap {
         document.preview_table_integers(engine_cell(first), through).map_err(edit_error)
     }
 
+    fn preview_table_copies(
+        &self, document: &Document, first: CellParagraph, through: (u16, u16),
+    ) -> Result<Vec<String>, DocumentError> {
+        document.preview_table_copies(engine_cell(first), through).map_err(edit_error)
+    }
+
     fn fill_table_integers(
         &self, document: &mut Document, first: CellParagraph, through: (u16, u16),
     ) -> Result<usize, DocumentError> {
@@ -1550,6 +1556,10 @@ impl DocumentEngine for RhwpWrap {
                 let changed = document.fill_table_date_grid(engine_cell(top_left), bottom_right, engine_table_date_step(step))
                     .map_err(table_date_error)?;
                 Ok((TableValueOutcome::DatesFilled(changed), changed != 0))
+            }
+            TableValueEdit::FillCopies { first, through } => {
+                let changed = document.fill_table_copies(engine_cell(first), through).map_err(edit_error)?;
+                Ok((TableValueOutcome::CopiesFilled(changed), changed != 0))
             }
         }
     }

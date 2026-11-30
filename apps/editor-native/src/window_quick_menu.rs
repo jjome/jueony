@@ -110,6 +110,7 @@ const BLOCK_ITEMS: &[QuickItem] = &[
     Some((MenuCommand::FillTableDatesDayInterval, w!("날짜 채우기 (간격 지정)…"))),
     Some((MenuCommand::FillTableFormulas, w!("수식 채우기…"))),
     Some((MenuCommand::FillTableFormulaValues, w!("계산값 채우기…"))),
+    Some((MenuCommand::FillTableCopies, w!("같은 값 채우기…"))),
     None,
     Some((MenuCommand::DeleteTableRow, w!("선택한 행 삭제\tAlt+Delete"))),
     Some((MenuCommand::DeleteTableColumn, w!("선택한 열 삭제\tAlt+Delete"))),

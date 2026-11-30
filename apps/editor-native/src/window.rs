@@ -1493,6 +1493,7 @@ impl WindowState {
             MenuCommand::TableOuterMargin => self.run_table_outer_margin(hwnd),
             MenuCommand::TableDefaultPadding => self.run_table_padding(hwnd, true),
             MenuCommand::FillTableIntegers => self.run_table_fill(hwnd, TableFillKind::Integers),
+            MenuCommand::FillTableCopies => self.run_table_fill(hwnd, TableFillKind::Copies),
             MenuCommand::FillTableDatesDaily => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Days(1))),
             MenuCommand::FillTableDatesWeekly => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Days(7))),
             MenuCommand::FillTableDatesDayInterval => self.run_table_fill_with_interval(hwnd, None),
@@ -5837,6 +5838,7 @@ impl WindowState {
         let (title, selection_help) = match kind {
             TableFillKind::Integers => (w!("정수 채우기"), "정수 두 개로 시작하는 셀 범위를 선택하세요. 직사각형에서는 각 행의 왼쪽 두 셀을 사용합니다."),
             TableFillKind::Dates(_) => (w!("날짜 채우기"), "행·열은 선택을 시작한 셀에서, 직사각형은 각 행의 왼쪽 셀에서 날짜를 읽습니다. 날짜 형식은 YYYY-MM-DD, YYYY.MM.DD, YYYY년 MM월 DD일 또는 2024년 02월 29일 (목)입니다."),
+            TableFillKind::Copies => (w!("같은 값 채우기"), "행·열은 선택을 시작한 셀의 글자를, 직사각형은 각 행의 왼쪽 셀 글자를 나머지 셀에 복사합니다. 기준 셀은 한 문단의 일반 글자여야 합니다."),
         };
         if self.tsf_is_composing() || self.file_prompt.get() {
             return self.set_notice(hwnd, "현재 셀 채우기를 실행할 수 없습니다.");
@@ -5932,7 +5934,7 @@ impl WindowState {
             TableFillKind::Dates(TableDateStep::Days(amount)) => format!("간격 {amount}일 · "),
             TableFillKind::Dates(TableDateStep::Months(amount)) => format!("간격 {amount}개월 · "),
             TableFillKind::Dates(TableDateStep::Years(amount)) => format!("간격 {amount}년 · "),
-            TableFillKind::Integers => String::new(),
+            TableFillKind::Integers | TableFillKind::Copies => String::new(),
         };
         let question: Vec<_> = format!("{interval}대상 {count}개 셀을 다음 값으로 채울까요?\n\n{sample}{suffix}")
             .encode_utf16().chain([0]).collect();

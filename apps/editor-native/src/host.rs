@@ -1899,6 +1899,12 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.preview_table_integers(self.current_document(version)?, first, through)
     }
 
+    pub(crate) fn preview_table_copies(
+        &self, version: DocumentVersion, first: CellParagraph, through: (u16, u16),
+    ) -> Result<Vec<String>, DocumentError> {
+        self.editing.preview_table_copies(self.current_document(version)?, first, through)
+    }
+
     pub(crate) fn fill_table_integers(
         &mut self, version: DocumentVersion, first: CellParagraph, through: (u16, u16),
     ) -> Result<crate::model::TableIntegerFillReceipt, DocumentError> {

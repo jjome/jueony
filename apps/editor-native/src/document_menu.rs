@@ -361,6 +361,7 @@ pub(crate) enum MenuCommand {
     ArchiveReviewBundle = 1873,
     FillTableDatesWeekly = 1874,
     FillTableDatesDayInterval = 1909,
+    FillTableCopies = 2240,
     DeleteVerticalMergeEmptyRow = 1910,
     InsertVerticalMergeEmptyRow = 1911,
     InsertTrailingRepeatedTitleRow = 1912,
@@ -616,6 +617,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::FillTableFormulas, w!("수식 채우기...")),
         (MenuCommand::FillTableFormulaValues, w!("계산값 채우기...")),
         (MenuCommand::FillTableIntegers, w!("정수 채우기...")),
+        (MenuCommand::FillTableCopies, w!("같은 값 채우기…")),
         (MenuCommand::FillTableDatesDaily, w!("날짜 채우기 (하루씩)...")),
         (MenuCommand::FillTableDatesWeekly, w!("날짜 채우기 (한 주씩)...")),
         (MenuCommand::FillTableDatesDayInterval, w!("날짜 채우기 (일·주·월·년 간격 지정)…")),
@@ -908,6 +910,7 @@ pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_
             && !preview.has_unsaved_changes()
     }));
     MenuCommand::FillTableIntegers.set_available(menu, preview.is_some_and(|preview| preview.can_fill_table(TableFillKind::Integers)));
+    MenuCommand::FillTableCopies.set_available(menu, preview.is_some_and(|preview| preview.can_fill_table(TableFillKind::Copies)));
     let date_available = preview.is_some_and(|preview| preview.can_fill_table(TableFillKind::Dates(TableDateStep::Days(1))));
     for command in [MenuCommand::FillTableDatesDaily, MenuCommand::FillTableDatesWeekly, MenuCommand::FillTableDatesDayInterval,
         MenuCommand::FillTableDatesMonthly, MenuCommand::FillTableDatesYearly] {

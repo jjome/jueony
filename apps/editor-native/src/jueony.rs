@@ -2177,6 +2177,13 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.preview_table_integers(version, first, through)
     }
 
+    /// Read the fixed values that `TableValueEdit::FillCopies` would write, in plan order.
+    pub fn preview_table_copies(
+        &self, version: DocumentVersion, first: CellParagraph, through: (u16, u16),
+    ) -> Result<Vec<String>, DocumentError> {
+        self.host.preview_table_copies(version, first, through)
+    }
+
     /// Fill a line or each row of a flat grid as one versioned edit using two seeds per line.
     pub fn fill_table_integers(
         &mut self, version: DocumentVersion, first: CellParagraph, through: (u16, u16),

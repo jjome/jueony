@@ -52,7 +52,9 @@ pub fn isolated_two_level_nested_table() -> Vec<u8> {
         let _outer = tables.next().unwrap();
         let nested = tables.next().unwrap();
         let host = nested.ancestors().find(|node| node.tag_name().name() == "p").unwrap();
-        let child = |node: roxmltree::Node<'_, '_>, name: &str| node.children().find(|child| child.tag_name().name() == name).unwrap();
+        fn child<'a, 'input>(node: roxmltree::Node<'a, 'input>, name: &str) -> roxmltree::Node<'a, 'input> {
+            node.children().find(|child| child.tag_name().name() == name).unwrap()
+        }
         let cells: Vec<_> = nested.children().filter(|node| node.tag_name().name() == "tr")
             .flat_map(|row| row.children().filter(|node| node.tag_name().name() == "tc")).collect();
         let right = cells.iter().copied().find(|cell| cell.descendants().any(|node| node.text() == Some("오른쪽"))).unwrap();

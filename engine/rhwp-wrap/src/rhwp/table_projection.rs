@@ -3,6 +3,9 @@ use crate::{BodyParagraph, PageRange};
 use std::ops::Range;
 use std::sync::Arc;
 
+/// The most pages a nested caption creation or removal renders and compares.
+const MAX_CAPTION_PAGES: u32 = 64;
+
 /// Binds creation to the inspected document and selected nested table.
 pub struct NestedVerticalCaptionCreation {
     direction: crate::NestedVerticalCaption,
@@ -293,7 +296,7 @@ impl EngineDocument {
     ) -> Result<NestedVerticalCaptionCreation, crate::EditDocumentError> {
         use crate::EditDocumentError::UnsupportedContent;
         let format = self.opened_format.ok_or(UnsupportedContent)?;
-        if page != 0 || self.core.page_count() != 1 || address.path.len() != 2 {
+        if page >= self.core.page_count() || self.core.page_count() > MAX_CAPTION_PAGES || address.path.len() != 2 {
             return Err(UnsupportedContent);
         }
         let (_, path) = super::nested_cell::resolve_leaf_model(&self.core, address)?;
@@ -301,6 +304,7 @@ impl EngineDocument {
         let evidence = self.core.inspect_nested_vertical_caption_creation_native(anchor.section, anchor.paragraph, &path, direction == crate::NestedVerticalCaption::Top)
             .map_err(|_| UnsupportedContent)?;
         let token = evidence["token"].as_str().ok_or(UnsupportedContent)?.to_owned();
+        if evidence["page"] != page { return Err(UnsupportedContent); }
         Ok(NestedVerticalCaptionCreation {
             identity: Arc::clone(&self.page_hide_identity), address: address.clone(), format, token, direction,
         })
@@ -334,6 +338,11 @@ impl EngineDocument {
         let top = approval.direction == crate::NestedVerticalCaption::Top;
         let direction = if top { ::rhwp::model::shape::CaptionDirection::Top } else { ::rhwp::model::shape::CaptionDirection::Bottom };
         let request = serde_json::json!({"token": approval.token, "text": text}).to_string();
+        let pages = self.core.page_count();
+        let other_pages = |doc: &Self| (0..pages).filter(|other| *other != page)
+            .map(|other| doc.layout(PageRange(other..other + 1)).map_err(|_| EditFailed))
+            .collect::<Result<Vec<_>, _>>();
+        let others_before = other_pages(self)?;
         let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
         let result = (|| {
             let Control::Table(parent) = &mut expected.paragraphs[anchor.paragraph].controls[outer.0]
@@ -374,7 +383,7 @@ impl EngineDocument {
             let digest = section_model_digest(&expected);
             let verify = |doc: &Self| {
                 let model = doc.core.document();
-                if doc.core.page_count() != 1 || model.sections.get(anchor.section).map(section_model_digest) != Some(digest)
+                if doc.core.page_count() != pages || model.sections.get(anchor.section).map(section_model_digest) != Some(digest)
                     || other_section_state(model, anchor.section) != neighbors || document_resource_state(model) != resources
                 {
                     return Err(EditFailed);
@@ -382,11 +391,12 @@ impl EngineDocument {
                 Ok(())
             };
             verify(self)?;
+            if other_pages(self)? != others_before { return Err(EditFailed); }
             let reopened = Self::open(&self.encode(approval.format).map_err(|_| EditFailed)?).map_err(|_| EditFailed)?;
             verify(&reopened)?;
-            if self.layout(PageRange(0..1)).map_err(|_| EditFailed)? != reopened.layout(PageRange(0..1)).map_err(|_| EditFailed)?
-                || self.project_table_cells(PageRange(0..1)).map_err(|_| EditFailed)?
-                    != reopened.project_table_cells(PageRange(0..1)).map_err(|_| EditFailed)?
+            if self.layout(PageRange(0..pages)).map_err(|_| EditFailed)? != reopened.layout(PageRange(0..pages)).map_err(|_| EditFailed)?
+                || self.project_table_cells(PageRange(0..pages)).map_err(|_| EditFailed)?
+                    != reopened.project_table_cells(PageRange(0..pages)).map_err(|_| EditFailed)?
             {
                 return Err(EditFailed);
             }
@@ -402,7 +412,7 @@ impl EngineDocument {
     ) -> Result<NestedTopCaptionRemoval, crate::EditDocumentError> {
         use crate::EditDocumentError::UnsupportedContent;
         let format = self.opened_format.ok_or(UnsupportedContent)?;
-        if page != 0 || self.core.page_count() != 1 || address.path.len() != 2 {
+        if page >= self.core.page_count() || self.core.page_count() > MAX_CAPTION_PAGES || address.path.len() != 2 {
             return Err(UnsupportedContent);
         }
         let (_, path) = super::nested_cell::resolve_leaf_model(&self.core, address)?;
@@ -411,6 +421,7 @@ impl EngineDocument {
             .map_err(|_| UnsupportedContent)?;
         let (Some(text), Some(token)) = (evidence["text"].as_str(), evidence["token"].as_str())
             else { return Err(UnsupportedContent); };
+        if evidence["page"] != page { return Err(UnsupportedContent); }
         Ok(NestedTopCaptionRemoval {
             identity: Arc::clone(&self.page_hide_identity), address: address.clone(), format,
             text: text.to_owned(), token: token.to_owned(), direction,
@@ -477,13 +488,18 @@ impl EngineDocument {
         let neighbors = other_section_state(document, anchor.section);
         let resources = document_resource_state(document);
         let request = serde_json::json!({"token": approval.token}).to_string();
+        let pages = self.core.page_count();
+        let other_pages = |doc: &Self| (0..pages).filter(|other| *other != page)
+            .map(|other| doc.layout(PageRange(other..other + 1)).map_err(|_| EditFailed))
+            .collect::<Result<Vec<_>, _>>();
+        let others_before = other_pages(self)?;
         let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
         let result = (|| {
             self.core.remove_nested_vertical_caption_native(anchor.section, anchor.paragraph, &path, &request, approval.direction == crate::NestedVerticalCaption::Top)
                 .map_err(|_| EditFailed)?;
             let verify = |doc: &Self, digest| {
                 let model = doc.core.document();
-                if doc.core.page_count() != 1
+                if doc.core.page_count() != pages
                     || model.sections.get(anchor.section).map(section_model_digest) != Some(digest)
                     || other_section_state(model, anchor.section) != neighbors
                     || document_resource_state(model) != resources
@@ -493,13 +509,14 @@ impl EngineDocument {
                 Ok(())
             };
             verify(self, live_digest)?;
+            if other_pages(self)? != others_before { return Err(EditFailed); }
             let reopened = Self::open(&self.encode(approval.format).map_err(|_| EditFailed)?)
                 .map_err(|_| EditFailed)?;
             verify(&reopened, reopened_digest)?;
-            if self.layout(PageRange(0..1)).map_err(|_| EditFailed)?
-                != reopened.layout(PageRange(0..1)).map_err(|_| EditFailed)?
-                || self.project_table_cells(PageRange(0..1)).map_err(|_| EditFailed)?
-                    != reopened.project_table_cells(PageRange(0..1)).map_err(|_| EditFailed)?
+            if self.layout(PageRange(0..pages)).map_err(|_| EditFailed)?
+                != reopened.layout(PageRange(0..pages)).map_err(|_| EditFailed)?
+                || self.project_table_cells(PageRange(0..pages)).map_err(|_| EditFailed)?
+                    != reopened.project_table_cells(PageRange(0..pages)).map_err(|_| EditFailed)?
             {
                 return Err(EditFailed);
             }

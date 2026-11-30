@@ -979,8 +979,7 @@ impl Host {
     ) -> Result<(), DocumentError> {
         let source = origin.current_document(source)?.engine_document();
         let target = self.current_document(target)?.engine_document();
-        let body = |at: Paragraph| rhwp_wrap::BodyParagraph { section: at.section, paragraph: at.index };
-        if target.matching_cross_document_body_weight_copy_format(source, body(source_paragraph), body(target_paragraph)) == Ok(true) {
+        if RhwpWrap::matching_cross_document_body_weight_copy_format(target, source, source_paragraph, target_paragraph) {
             Ok(())
         } else {
             Err(DocumentError::Unsupported)
@@ -991,8 +990,7 @@ impl Host {
         &self, version: DocumentVersion, source: Paragraph, target: Paragraph,
     ) -> Result<(), DocumentError> {
         let document = self.current_document(version)?.engine_document();
-        let body = |at: Paragraph| rhwp_wrap::BodyParagraph { section: at.section, paragraph: at.index };
-        if document.matching_body_weight_copy_format(body(source), body(target)) == Ok(true) {
+        if RhwpWrap::matching_body_weight_copy_format(document, source, target) {
             Ok(())
         } else {
             Err(DocumentError::Unsupported)
@@ -1000,9 +998,7 @@ impl Host {
     }
 
     pub(crate) fn body_page_paper_source(&self, version: DocumentVersion, page: u32) -> Result<Paragraph, DocumentError> {
-        let paragraph = self.current_document(version)?.engine_document()
-            .body_page_paper_source(page).map_err(|_| DocumentError::Unsupported)?;
-        Ok(Paragraph { section: paragraph.section, index: paragraph.paragraph })
+        RhwpWrap::body_page_paper_source(self.current_document(version)?.engine_document(), page)
     }
 
     pub(crate) fn preview_body_page_paper_paste(

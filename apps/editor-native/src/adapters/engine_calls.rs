@@ -218,6 +218,28 @@ fn section_boundary_error(error: EditDocumentError) -> DocumentError {
 }
 
 impl RhwpWrap {
+    /// Whether two paragraphs of one document share the shape and named style a weight copy needs.
+    /// Every wrapper refusal is the same answer: the copy is not supported.
+    pub(crate) fn matching_body_weight_copy_format(document: &Document, source: Paragraph, target: Paragraph) -> bool {
+        document.matching_body_weight_copy_format(body_paragraph(source), body_paragraph(target)) == Ok(true)
+    }
+
+    /// The same check when the source paragraph lives in another open document.
+    pub(crate) fn matching_cross_document_body_weight_copy_format(
+        target_document: &Document, source_document: &Document, source: Paragraph, target: Paragraph,
+    ) -> bool {
+        target_document.matching_cross_document_body_weight_copy_format(
+            source_document, body_paragraph(source), body_paragraph(target),
+        ) == Ok(true)
+    }
+
+    /// The complete body paragraph of a page that is eligible for original-paper capture.
+    pub(crate) fn body_page_paper_source(document: &Document, page: u32) -> Result<Paragraph, DocumentError> {
+        document.body_page_paper_source(page).map(app_paragraph).map_err(|_| DocumentError::Unsupported)
+    }
+}
+
+impl RhwpWrap {
     /// Whether one body cell can be split into this many rows and columns.
     pub(crate) fn supports_body_cell_subdivision_dimensions(rows: u16, columns: u16) -> bool {
         rhwp_wrap::supports_body_cell_subdivision_dimensions(rows, columns)

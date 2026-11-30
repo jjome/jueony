@@ -673,6 +673,7 @@ mod tests {
     fn table_cell_object_note_and_master_page_units_are_named_by_structure() {
         for (before, after, kind, operation) in [
             ("1쪽 · 2행 3열\r\n합계", "1쪽 · 2행 3열\r\n총계", StructureKind::TableCell, StructureOperation::Replace),
+            ("2행 3열 · 셀 문단 전체 · 굵게", "2행 3열 · 셀 문단 전체 · 보통", StructureKind::TableCell, StructureOperation::Replace),
             ("1쪽 · 2행 3열", "선택한 빈 열 삭제 (3열)", StructureKind::Table, StructureOperation::Delete),
             ("1쪽 · 구역 1 · 문단 1 · 빈 본문 문단", "1쪽 · 구역 1 · 문단 1 · 빈 표 2행 × 2열 · 기본 너비",
                 StructureKind::Table, StructureOperation::Replace),

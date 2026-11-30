@@ -14,6 +14,9 @@ use crate::preview::CellInputFieldFocus;
 
 use super::*;
 
+#[path = "window_rectangle_set_view.rs"]
+mod rectangle_set_view;
+
 use jueony_editor_native::workspaces::{LinkedFileIdentity, ProtectedOriginalSaveApproval};
 
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -1033,17 +1036,18 @@ impl WindowState {
     pub(super) fn view_paragraph_footnote<const PARAGRAPHS: u8>(
         &self, hwnd: HWND, version: DocumentVersion, address: BodyNoteAddress, text: &str,
     ) {
-        use jueony_editor_native::view_preferences::footnote_view::ParagraphFootnoteSelection;
+        use jueony_editor_native::{story_evidence::StoryOwner, view_preferences::footnote_view::ParagraphFootnoteSelection};
 
         let target = |preview: &Preview| {
             let (current, marker) = preview.body_insertion().ok()?;
             let page = preview.page()?.index;
             (current == version && marker.paragraph == address.anchor).then_some((marker, page))
         };
+        let story = StoryOwner::RootFootnote(address);
         let tab = self.active_document_tab();
-        let (preview_owner, marker_page) = {
+        let (preview_owner, marker_page, evidence) = {
             let preview = self.preview.borrow();
-            (preview.story_view_owner(), target(&preview))
+            (preview.story_view_owner(), target(&preview), preview.story_evidence(version, story, text))
         };
         let opened = marker_page.and_then(|(marker, page)| {
             let scope = self.verified_story_view_source()?;
@@ -1052,7 +1056,8 @@ impl WindowState {
             Some((scope, snapshot, marker, page))
         });
         let initial = opened.as_ref().and_then(|((_, source, fingerprint), snapshot, marker, page)| {
-            snapshot.value()?.restore(*fingerprint, source.generation, address, *marker, *page, text)
+            snapshot.value()?.for_evidence(evidence)?
+                .restore(*fingerprint, source.generation, address, *marker, *page, text)
         });
         let result = crate::story_dialog::view_paragraph_footnote::<PARAGRAPHS>(hwnd, text, initial);
 
@@ -1074,7 +1079,8 @@ impl WindowState {
         let same_projection = is_current_owner(&preview) && target(&preview) == Some((marker, page))
             && preview.body_note_for_edit(address.kind).ok().flatten()
                 .is_some_and(|(current, owner, _)| current == version && owner == address)
-            && preview.paragraph_footnote_view::<PARAGRAPHS>(version, address).ok().flatten().as_deref() == Some(text);
+            && preview.paragraph_footnote_view::<PARAGRAPHS>(version, address).ok().flatten().as_deref() == Some(text)
+            && preview.story_evidence(version, story, text) == evidence;
         drop(preview);
         if !same_projection || self.verified_story_view_source().as_ref() != Some(&scope) {
             return;
@@ -1083,20 +1089,25 @@ impl WindowState {
         let Some(selection) = ParagraphFootnoteSelection::<PARAGRAPHS>::capture(
             fingerprint, source.generation, address, marker, page, text, range,
         ) else { return };
+        let selection = match evidence {
+            Some(evidence) => selection.bind_evidence(evidence),
+            None => selection,
+        };
         if let Some(binding) = self.document_view.borrow().as_ref() {
             let _ = binding.store.save_paragraph_footnote(&snapshot, selection);
         }
     }
 
     pub(super) fn view_two_paragraph_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind) -> bool {
-        use jueony_editor_native::view_preferences::TwoParagraphStorySelection;
+        use jueony_editor_native::{story_evidence::StoryOwner, view_preferences::TwoParagraphStorySelection};
 
-        let (capture, preview_owner) = {
+        let (capture, preview_owner, evidence) = {
             let preview = self.preview.borrow();
             let Some(capture) = preview.two_paragraph_header_footer(kind) else { return false };
-            (capture, preview.story_view_owner())
+            let evidence = preview.story_evidence(capture.0, StoryOwner::HeaderFooter(capture.2), &capture.3);
+            (capture, preview.story_view_owner(), evidence)
         };
-        let (_, page, address, text, styles) = &capture;
+        let (version, page, address, text, styles) = &capture;
         let tab = self.active_document_tab();
         let source_scope = || self.verified_story_view_source();
         let opened = source_scope().and_then(|scope| {
@@ -1105,7 +1116,8 @@ impl WindowState {
             Some((scope, snapshot))
         });
         let initial = opened.as_ref().and_then(|((_, source, fingerprint), snapshot)| {
-            snapshot.selection?.restore(*fingerprint, source.generation, *address, *page, text, *styles)
+            snapshot.selection?.for_evidence(evidence)?
+                .restore(*fingerprint, source.generation, *address, *page, text, *styles)
         });
         let title = match kind {
             HeaderFooterKind::Header => "머리말 두 문단 보기",
@@ -1113,6 +1125,9 @@ impl WindowState {
         };
         // The existing EditStory command owns the file prompt guard.
         let result = crate::story_dialog::view_two_paragraph_header_footer(hwnd, title, text, initial);
+        if tab == self.active_document_tab() && Arc::ptr_eq(&preview_owner, &self.preview.borrow().story_view_owner()) {
+            restore_story_owner_focus(hwnd);
+        }
         let range = match result {
             Ok(Some(range)) => range,
             Ok(None) => return true,
@@ -1125,7 +1140,8 @@ impl WindowState {
         let preview = self.preview.borrow();
         let same_projection = tab == self.active_document_tab()
             && Arc::ptr_eq(&preview_owner, &preview.story_view_owner())
-            && preview.two_paragraph_header_footer(kind).as_ref() == Some(&capture);
+            && preview.two_paragraph_header_footer(kind).as_ref() == Some(&capture)
+            && preview.story_evidence(*version, StoryOwner::HeaderFooter(*address), text) == evidence;
         drop(preview);
         if !same_projection || source_scope().as_ref() != Some(&opened_scope) {
             return true;
@@ -1134,8 +1150,80 @@ impl WindowState {
         if let Some(selection) = TwoParagraphStorySelection::capture(
             fingerprint, source.generation, *address, *page, text, *styles, range,
         ) {
+            let selection = match evidence {
+                Some(evidence) => selection.bind_evidence(evidence),
+                None => selection,
+            };
             if let Some(binding) = self.document_view.borrow().as_ref() {
                 let _ = binding.store.save_two_paragraph_story(&snapshot, selection);
+            }
+        }
+        true
+    }
+
+    /// Opens a three- or four-paragraph header or footer read-only and keeps
+    /// the confirmed selection for the same owner, page, text and formats.
+    pub(super) fn view_paragraph_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind) -> bool {
+        use jueony_editor_native::{story_evidence::StoryOwner, view_preferences::ParagraphStorySelection};
+
+        let (capture, preview_owner, evidence) = {
+            let preview = self.preview.borrow();
+            let Some(capture) = preview.paragraph_header_footer(kind) else { return false };
+            let evidence = preview.story_evidence(capture.0, StoryOwner::HeaderFooter(capture.2), &capture.3);
+            (capture, preview.story_view_owner(), evidence)
+        };
+        let (version, page, address, text, styles) = &capture;
+        let tab = self.active_document_tab();
+        let source_scope = || self.verified_story_view_source();
+        let opened = source_scope().and_then(|scope| {
+            let binding = self.document_view.borrow();
+            let snapshot = binding.as_ref()?.store.load_paragraph_story(kind).ok()?;
+            Some((scope, snapshot))
+        });
+        let initial = opened.as_ref().and_then(|((_, source, fingerprint), snapshot)| {
+            snapshot.value()?.restore(*fingerprint, source.generation, *address, *page, text, styles, evidence)
+        });
+        let paragraphs = match (kind, styles.len()) {
+            (HeaderFooterKind::Header, 3) => "머리말 세 문단 보기",
+            (HeaderFooterKind::Header, _) => "머리말 네 문단 보기",
+            (HeaderFooterKind::Footer, 3) => "꼬리말 세 문단 보기",
+            (HeaderFooterKind::Footer, _) => "꼬리말 네 문단 보기",
+        };
+        // The existing EditStory command owns the file prompt guard.
+        let result = crate::story_dialog::view_paragraph_header_footer(hwnd, paragraphs, text, styles, initial);
+        let same_owner = |preview: &Preview| {
+            tab == self.active_document_tab() && Arc::ptr_eq(&preview_owner, &preview.story_view_owner())
+        };
+        if same_owner(&self.preview.borrow()) {
+            restore_story_owner_focus(hwnd);
+        }
+        let range = match result {
+            Ok(Some(range)) => range,
+            Ok(None) => return true,
+            Err(error) => {
+                self.set_notice(hwnd, error.to_string());
+                return true;
+            }
+        };
+        let Some((opened_scope, snapshot)) = opened else { return true };
+        let preview = self.preview.borrow();
+        let same_projection = same_owner(&preview)
+            && preview.paragraph_header_footer(kind).as_ref() == Some(&capture)
+            && preview.story_evidence(*version, StoryOwner::HeaderFooter(*address), text) == evidence;
+        drop(preview);
+        if !same_projection || source_scope().as_ref() != Some(&opened_scope) {
+            return true;
+        }
+        let (_, source, fingerprint) = opened_scope;
+        if let Some(selection) = ParagraphStorySelection::capture(
+            fingerprint, source.generation, *address, *page, text, styles, range,
+        ) {
+            let selection = match evidence {
+                Some(evidence) => selection.bind_evidence(evidence),
+                None => selection,
+            };
+            if let Some(binding) = self.document_view.borrow().as_ref() {
+                let _ = binding.store.save_paragraph_story(&snapshot, selection);
             }
         }
         true
@@ -1488,6 +1576,9 @@ impl DocumentFileSession<'_> {
                 view.restore_scroll(scroll, width, height, preview.sheet());
             }
         }
+        if restore {
+            rectangle_set_view::restore(&store, preview, fingerprint);
+        }
         Some((DocumentViewBinding {
             store, snapshot, source, canonical, workspace, restore_direct_group_focus: Cell::new(restore),
         }, view))
@@ -1550,6 +1641,7 @@ impl DocumentFileSession<'_> {
                 .map(|(_, fingerprint)| fingerprint)
         };
         let view = self.view.get();
+        rectangle_set_view::persist(binding, &preview, fingerprint);
         if preview.mixed_object_owners().is_some() {
             if let Some(fingerprint) = fingerprint.and_then(|content| binding.store.cell_fingerprint_for_content(content).ok()) {
                 let saved = if let Some(selection) = preview.capture_equation_pair_view(fingerprint) {

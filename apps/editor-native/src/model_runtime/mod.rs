@@ -17,12 +17,16 @@ mod candidate_observation;
 mod chat_model_settings;
 #[cfg(windows)]
 mod gemini;
-#[cfg(all(windows, test, feature = "model-loopback-tests"))]
+#[cfg(windows)]
+pub mod google_account;
+#[cfg(windows)]
 mod google_desktop_oauth;
-#[cfg(all(windows, test, feature = "model-loopback-tests"))]
+#[cfg(windows)]
 mod google_desktop_registration;
 #[cfg(windows)]
 mod hyperclova;
+#[cfg(windows)]
+pub mod live_diagnostics;
 #[cfg(windows)]
 mod openai;
 #[cfg(windows)]
@@ -32,6 +36,8 @@ mod reference_data;
 #[cfg(windows)]
 #[path = "../model_credentials.rs"]
 pub mod model_credentials;
+#[cfg(windows)]
+pub mod legacy_connections;
 #[cfg(windows)]
 mod winhttp;
 #[cfg(windows)]
@@ -157,7 +163,7 @@ impl ModelSelection {
     }
 }
 
-pub struct ApiKey(Zeroizing<String>);
+pub struct ApiKey(Zeroizing<String>, Option<Box<str>>);
 
 impl ApiKey {
     pub fn new(value: String) -> Result<Self, ModelFailure> {
@@ -167,7 +173,30 @@ impl ApiKey {
         {
             return Err(ModelFailure::InvalidCredential);
         }
-        Ok(Self(value))
+        Ok(Self(value, None))
+    }
+
+    /// Wraps a short-lived Google account access token with its quota project.
+    /// Only the Gemini transport sends this value, as a bearer credential.
+    #[cfg(windows)]
+    fn google_account_bearer(token: Zeroizing<String>, project: &str) -> Result<Self, ModelFailure> {
+        let valid_project = (6..=30).contains(&project.len())
+            && project.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+        if token.is_empty() || token.len() > 4096 || !token.bytes().all(|byte| byte.is_ascii_graphic())
+            || !valid_project
+        {
+            return Err(ModelFailure::InvalidCredential);
+        }
+        Ok(Self(token, Some(project.into())))
+    }
+
+    /// True for a connected-account access token, which is never written to an API key slot.
+    pub fn is_account_access(&self) -> bool {
+        self.1.is_some()
+    }
+
+    fn quota_project(&self) -> Option<&str> {
+        self.1.as_deref()
     }
 
     fn expose(&self) -> &str {

@@ -198,6 +198,7 @@ fn checked_page(editor: &Jueony, context: RectangleMergeContext) -> Result<(Docu
         && rect.y + rect.height > bounds.y + 0.02;
     if !page.pictures.is_empty() || !page.equations.is_empty() || !page.text_boxes.is_empty()
         || page.basic_rectangle.is_some() || page.basic_rectangle_pair.is_some() || page.basic_rectangle_triple.is_some()
+        || !page.basic_rectangle_set.is_empty()
         || page.tables.iter().filter(|rect| intersects(rect)).count() != 1
         || page.text.iter().any(|run| intersects(&run.bounds) && !contains(bounds, run.bounds))
     {

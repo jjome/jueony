@@ -374,6 +374,20 @@ pub enum TableSpanEdit {
     Split { cell: (u16, u16) },
 }
 
+/// One row or column edit of a one-page table whose merged cells tile its grid exactly.
+/// Merged cells that cross the edited row or column grow or shrink with it and keep their content.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MergedTableEdit {
+    /// Insert a blank row that becomes row `index`. The row count appends a row.
+    InsertRow { index: u16 },
+    /// Delete one row. With `empty_only`, every removed cell must be blank and the bottom row is kept.
+    DeleteRow { row: u16, empty_only: bool },
+    /// Insert a blank column that becomes column `index`. HWP documents only.
+    InsertColumn { index: u16 },
+    /// Delete one column. HWP documents only.
+    DeleteColumn { column: u16, empty_only: bool },
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TableColumnReceipt {
     pub version: DocumentVersion,
@@ -748,6 +762,8 @@ pub struct DocumentPage {
     pub basic_rectangle: Option<PageBasicRectangle>,
     pub basic_rectangle_pair: Option<[PageBasicRectangle; 2]>,
     pub basic_rectangle_triple: Option<[PageBasicRectangle; 3]>,
+    /// Four to thirty-two eligible direct rectangles in address order; empty for every other count.
+    pub basic_rectangle_set: Vec<PageBasicRectangle>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

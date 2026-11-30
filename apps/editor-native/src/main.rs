@@ -25,6 +25,8 @@ mod find_dialog;
 #[cfg(windows)]
 mod folder_picker;
 #[cfg(windows)]
+mod hangul_command_map;
+#[cfg(windows)]
 mod image_file_dialog;
 #[cfg(windows)]
 mod insert_table_dialog;
@@ -34,6 +36,8 @@ mod launch_arguments;
 mod macro_dialog;
 #[cfg(windows)]
 mod macro_library_dialog;
+#[cfg(windows)]
+mod modal_activation;
 #[cfg(windows)]
 mod model_dialog;
 #[cfg(windows)]
@@ -89,7 +93,13 @@ mod reference_source;
 #[cfg(windows)]
 mod render;
 #[cfg(windows)]
+mod review_structure;
+#[cfg(windows)]
+mod screen_fit;
+#[cfg(windows)]
 mod selection;
+#[cfg(windows)]
+mod shortcut_matrix;
 #[cfg(windows)]
 mod story_dialog;
 #[cfg(windows)]

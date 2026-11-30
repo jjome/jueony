@@ -5,7 +5,7 @@ use crate::agent_review::{
     AddBookmarkCall, AgentReviewText, AgentToolCall, AgentToolPortError, BookmarkTarget, DeleteBookmarkCall, DeleteBookmarkTarget,
     RenameBookmarkCall, RenameBookmarkTarget, SplitPrimaryCall, SplitPrimaryTarget, WindowAgentReview,
 };
-use crate::model_dialog::confirm_agent_edit;
+use crate::model_dialog::confirm_structured_agent_edit;
 use jueony_editor_native::TableDateStep;
 use jueony_editor_native::model_runtime::Cancellation;
 use windows::Win32::Foundation::{HWND, WPARAM};
@@ -1530,7 +1530,8 @@ impl WindowState {
             }
         };
         let original_focus = unsafe { GetFocus() };
-        let accepted = confirm_agent_edit(hwnd, &comparison.before, &comparison.after);
+        let accepted = confirm_structured_agent_edit(
+            hwnd, self.model_session.review_structure_kind(id), &comparison.before, &comparison.after);
         let declined = matches!(&accepted, Ok(false));
         restore_review_focus(hwnd, original_focus);
 

@@ -593,7 +593,7 @@ fn log_copy_layout_difference(page: u32, left: &jueony_editor_native::PageLayout
         differences!(left, right, index, size, solid_background, cell_backgrounds,
             paragraph_backgrounds, paragraph_borders, gradient_background, png_background,
             tables, table_cells, merged_cells, pictures, equations, text_boxes,
-            basic_rectangle, basic_rectangle_pair, basic_rectangle_triple);
+            basic_rectangle, basic_rectangle_pair, basic_rectangle_triple, basic_rectangle_set);
         if left.text.len() != right.text.len() { fields.push("text_run_count"); }
         for (left_run, right_run) in left.text.iter().zip(&right.text) {
             differences!(left_run, right_run, text, bounds, baseline_y, font_family,

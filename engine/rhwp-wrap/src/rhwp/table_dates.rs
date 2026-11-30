@@ -57,7 +57,7 @@ impl EngineDocument {
         {
             return Err(InvalidRange);
         }
-        let page = self.flat_fill_grid_page(address).map_err(Edit)?;
+        let page = self.fill_grid_page(address).map_err(Edit)?;
 
         let mut plan = Vec::new();
         for row in top_left.row..=bottom {

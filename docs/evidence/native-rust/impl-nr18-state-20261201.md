@@ -1,0 +1,173 @@
+# NR-18 상태 저장·복원 구현 노트 (G099 · R14 · N017)
+
+기준 `e9481b385` · 브랜치 `claude/nr18-state-c7e606` · 2026-12-01. 이 노트는 구현만 기록한다. 이 worktree에는 `build/`·`upstream/`·`.tools/`가 없어 `cargo` 빌드·검사·테스트와 Windows 실행을 하지 않았다. 아래 테스트 이름은 합본 빌드에서 실행할 표적이며 **아직 한 번도 컴파일·실행되지 않았다.**
+
+## G099 머리말·본문 각주의 소유·서식 지문과 재시작 복원
+
+### 구현한 사용자 동작
+
+머리말·꼬리말이나 본문 각주에서 선택한 범위를 기억했다가 다시 열 때(같은 창, 새 프로세스 모두), 이야기의 **문단별 서식**이나 **소유 본문 문단의 문맥**이 바뀌었으면 이전 선택을 적용하지 않는다. 글자가 같아도 굵기·스타일·문단 모양이 바뀐 이야기는 다른 이야기로 본다. 반대로 같은 문서를 다시 저장해 문단 레코드 번호(HWP 인스턴스 번호, HWPX 문단 ID)만 새로 매겨진 경우에는 선택을 그대로 복원한다.
+
+- 편집 가능한 한 문단 머리말·꼬리말: 기록 생성과 복원에서 같은 증거를 계산한다. 다르면 `DocumentChanged`로 거절한다.
+- 읽기 전용 두 문단 머리말·꼬리말, 본문 각주 2·3·4·5–8문단 보기: 열 때 증거를 읽어 저장 기록과 맞을 때만 처음 선택을 복원하고, 확인할 때 투영·원본과 함께 증거를 다시 대조한 뒤 기록에 묶는다.
+- 한 문단 본문 각주(편집 대화상자): 기록에 증거를 넣고 복원에서 대조한다. 미주는 G099 범위 밖이라 증거를 쓰지 않는다.
+- 두 문단 머리말·꼬리말 보기를 닫은 뒤 같은 탭·같은 미리 보기일 때 편집 창 포커스를 채운다(각주 보기와 같은 규칙).
+- **세·네 문단 머리말·꼬리말(새 동작):** 머리말·꼬리말 편집 명령에서 세·네 문단 이야기는 이전처럼 "구조를 편집할 수 없습니다"로 끝나지 않고 읽기 전용 보기로 열린다. 엔진의 기존 양식 투영(`header_footer_form`, 완전히 그려진 평문 2–4문단과 문단별 서식 지문)을 그대로 쓴다. 확인한 정·역방향 선택을 업무·문서별 `header-paragraphs.json`/`footer-paragraphs.json`에 쪽·소유·텍스트·문단별 서식·파일 세대·이야기 증거와 함께 저장하고, 새 프로세스에서 모두 같을 때만 복원한다. 상속 쪽은 엔진 투영이 원래 선언으로 해석한다.
+
+증거 구성과 출처 분리: 논리 소유자, 소유 본문 문단 텍스트, 이야기 각 문단의 텍스트와 서식 다이제스트(기존 `plain_style`과 같은 스타일·문단 모양·글자 모양 구간)를 SHA-256으로 묶는다. 재생성되는 문단 레코드 번호는 `GeneratedParagraphIdentities`라는 별도 형식으로만 전달하며 지문 계산과 저장 기록에 들어가지 않는다([계약](../../../apps/editor-native/.dosa/story_evidence.md)).
+
+호환: 모든 기록의 `evidence` 필드는 `serde(default)` 선택 필드다. 이전 기록은 기존 검사만으로 복원되고 기존 스키마 번호와 필드 순서는 바꾸지 않았다. 스키마 5 문서 보기 기록에 약 120바이트가 늘어나며 크기 한도(2,048바이트) 안이다.
+
+### 바꾼 파일
+
+| 파일 | 내용 |
+| --- | --- |
+| `engine/rhwp-wrap/src/rhwp/story_evidence.rs` (새 파일) | 루트 각주·머리말·꼬리말의 문단별 서식 다이제스트, 소유 문단 텍스트, 문단 레코드 번호 읽기 |
+| `engine/rhwp-wrap/src/rhwp.rs`, `engine/rhwp-wrap/src/lib.rs` | 모듈 선언·공개 형식 한 줄씩 |
+| `apps/editor-native/src/story_evidence.rs` (새 파일) | `StoryEvidence`, `StoryEvidenceFingerprint`, `GeneratedParagraphIdentities` |
+| `apps/editor-native/src/lib.rs` | `pub mod story_evidence;` |
+| `apps/editor-native/src/adapters/rhwp_wrap.rs`, `host.rs`, `jueony.rs` | 증거 조회 경로(`root_footnote_story_evidence`, `header_footer_story_evidence`) |
+| `apps/editor-native/src/footnote_view.rs` | `BodyNoteView`·`ParagraphFootnoteSelection`에 선택 필드 `evidence` |
+| `apps/editor-native/src/header_footer_view_state.rs` | `TwoParagraphStorySelection`·`StoredHeaderFooterSelection`에 선택 필드 `evidence`, 세·네 문단 기록 `ParagraphStorySelection`과 저장소 |
+| `apps/editor-native/src/view_preferences.rs` | 새 기록 형식 재공개 한 줄(기존 필드·스키마 변경 없음) |
+| `apps/editor-native/src/preview.rs` | `Preview::story_evidence`, `Preview::paragraph_header_footer` 도우미 |
+| `apps/editor-native/src/story_dialog.rs` | 세·네 문단 읽기 전용 보기 함수 |
+| `apps/editor-native/src/window_document_view.rs` | 각주·머리말 보기의 증거 대조·저장, 포커스, 세·네 문단 보기 흐름 |
+| `apps/editor-native/src/window.rs` | 머리말·꼬리말 편집 분기에 세·네 문단 보기 한 줄 |
+| `apps/editor-native/tests/native_g099_story_evidence.rs` (새 파일) | 통합 테스트 |
+| `apps/editor-native/.dosa/story_evidence.md` (새 파일) | 계약 |
+
+### 작성한 테스트(합본 빌드 표적)
+
+- 엔진 `rhwp-wrap`: `g099_story_evidence_rejects_other_owners_and_empty_stories`, `g099_root_footnote_formats_survive_reopening_while_record_identities_stay_apart`(ignored, `JUEONY_G099_EVIDENCE_FIXTURES`에 기존 `JUEONY_G099_EXPORT_TWO_PARAGRAPH_FOOTNOTES`·`..._FOUR_...` 내보내기 시료를 둔다)
+- 앱 라이브러리: `g099_regenerated_paragraph_identities_do_not_change_the_story_fingerprint`, `g099_owner_context_text_and_each_paragraph_format_change_the_story_fingerprint`, `g099_incomplete_story_evidence_is_not_accepted`, `g099_three_and_four_paragraph_story_selection_is_bound_to_owner_page_text_and_formats`
+- 통합(`--test native_g099_story_evidence`): `g099_header_format_change_with_the_same_text_rejects_the_saved_selection_in_both_formats`, `g099_root_footnote_selection_carries_story_evidence_and_reads_earlier_records_in_both_formats`
+- 회귀로 다시 돌릴 기존 Win32 표적(증거 경로를 그대로 지난다): `g099_footnote_selection_restart` 계열, `g099_two_paragraph_header_footer` 계열, `g099_story_boundary` 계열, `g099_mixed_footnote` 계열, `g099_extended_footnote_selection_restarts_in_both_formats`, 상속 두 문단 머리말 시험, `native_header_footer` 통합 시험 두 건
+
+### 못 끝낸 것과 이유
+
+- **5문단 이상 머리말·꼬리말 선택 — 미착수.** 재사용한 엔진 양식 투영이 최대 네 문단만 받는다. 다섯 문단 이상은 기존 안내로 끝난다.
+- **세·네 문단 머리말·꼬리말의 Win32 재시작 표적 — 미작성.** 세·네 문단 머리말 시료 생성기가 없어 실제 창 시험은 쓰지 않았다. 합본에서 엔진 `JUEONY_G099_EXPORT_TWO_PARAGRAPH_FIXTURES` 생성기에 문단을 더한 시료로 기존 `exercise_g099_two_paragraph_header_footer` 패턴을 따라 추가해야 한다.
+- **여러 쪽 문서의 다문단 각주 — 미착수.** 엔진 투영이 한 쪽 문서의 첫 쪽만 받는다. 같은 쪽 각주 여러 개의 기록 덮어쓰기(문서당 한 슬롯)도 그대로다.
+- **혼합 서식 다문단 각주 전용 시료 — 미작성.** 서식 차이를 다른 이야기로 보는 동작은 머리말 굵기 변경 통합 테스트와 지문 단위 테스트로 대신 확인하게 했다.
+- **한글 2024 직접 비교 — 외부 환경 필요.**
+
+## N017 전체 환경의 한글 기본값·저장 수명 실측
+
+### 저장소 근거 정리
+
+한글 2024의 값을 실제로 잰 기록은 저장소에 없다. 근거로 쓸 수 있는 것은 [계획](../../25-hangul-parity-and-state-plan.md) 88–90행이 인용한 한컴 도움말 두 가지다.
+
+1. 환경 설정은 앱의 편집 환경 기본값으로 여러 문서에 적용된다(앱 전체 수명).
+2. 새 문서 기본값은 재실행 후 유지되고 기존 문서에는 소급하지 않는다. 새 문서의 용지·스타일·개요 번호는 바탕문서와 연결된다.
+
+[비교 문서](../../29-hangul-2024-comparison.md)와 [상태 기능 문서](../../features/13-state-and-preferences.md)의 S001–S033은 모두 한글 NOT_RUN이고, [상태 계약 표](../../editor-state-contract.csv)의 기준값은 모두 REFERENCE_PENDING이다. 이전 브라우저 편집기의 값(자동 복구 10분·10초, A4 30/30/20/15mm·함초롬바탕 10pt 등)은 그 코드 주석이 밝히듯 한글 실측이 아니므로 한글 근거로 쓰지 않았다.
+
+### 구현한 내용
+
+사용자 동작은 바뀌지 않는다. 근거가 있는 두 항목은 네이티브 코드가 이미 같은 수명을 쓰고 있어(새 문서 기본값은 프로필 `new-document-defaults.json`, 문서별 보기 저장소에서는 읽기·쓰기를 거절, 기존 파일 열기에는 적용하지 않음) 값을 바꾸지 않고 테스트로 고정했다.
+
+- `environment_defaults.rs`(새 파일): 네이티브가 저장하는 환경 설정 11개의 키, 파일, 기본값, 수명, 한글 근거 상태와 측정 전이를 한 목록으로 둔다. 근거 있는 항목은 `DocumentedLifetime`, 나머지는 `NotMeasured`.
+- 최근 문서 개수 상수가 이 목록의 값을 쓰도록 바꿨다(값 10 그대로).
+- `jueony-workspace environment-defaults`: 목록을 JSON으로 출력한다.
+- `scripts/Measure-HangulEnvironmentDefaults.ps1`(새 파일): 목록으로 측정 시트(CSV)를 새로 만들고, 실측자가 한글 2024에서 채운 시트를 `-Compare`로 네이티브 값과 대조한다. 한글 프로그램·레지스트리·바탕문서는 실행하거나 읽지 않는다(`-HangulPath`를 주면 실행 파일의 버전 정보만 읽는다).
+
+### 실측이 필요한 목록(외부 환경 필요)
+
+| 키 | 네이티브 기본값 · 수명 | 측정 전이 |
+| --- | --- | --- |
+| `view.startup` | 쪽 맞춤 · 프로필 | T05, T13 |
+| `view.document` | 시작 보기 · 업무·문서별 | T04, T05 |
+| `recovery.auto-save` | 켜짐·쉴 때 3초·주기 없음 · 프로필 | T05, T07 |
+| `fonts.recent` | 표시·5개 · 프로필 | T01, T05 |
+| `fonts.representative` | 없음 · 프로필 | T01, T05 |
+| `insert.date-time-format` | date-dots · 프로필 | T01, T05 |
+| `insert.common-snippets` | 없음 · 프로필 | T05, T15 |
+| `style.shortcuts` | 없음 · 업무·문서별 | T03, T05 |
+| `files.recent-documents` | 최대 10개 · 프로필 | T05, T09 |
+| `new-document.paper`, `new-document.fonts` | 엔진 빈 문서 값 · 프로필 | T02, T03, T05(수명은 근거 있음, 한글 기본값 미측정) |
+
+네이티브에 대응 설정이 없는 항목: 리본 탭·스타일 작업 창 표시(`jueony-editor-chrome-v1`, `jueony-style-panel`), 문단 부호·조판 부호·격자·눈금자·상황선 표시, 테마, 대화상자 기억, 창 위치·DPI, 백업 정책. 이들은 네이티브 화면이 아직 상태를 가지지 않거나 다른 세션 담당이라 목록에 넣지 않았다.
+
+실측 절차: `pwsh scripts/Measure-HangulEnvironmentDefaults.ps1 -Executable <jueony-workspace.exe> [-HangulPath <Hwp.exe>]`로 시트를 만든 뒤, 한글 2024 설치본에서 합성 문서로 각 행의 전이를 수행해 `hangul_default_observed`·`hangul_lifetime_observed`(profile/document/window/unknown)·`observed_at`·`evidence_file`을 채우고 `-Compare <채운 시트>`로 대조한다. 차이는 목록을 고치기 전에 동등성 항목으로 기록한다.
+
+### 작성한 테스트(합본 빌드 표적)
+
+- `n017_settings_are_unique_and_name_a_measurement_transition`
+- `n017_documented_hangul_lifetimes_match_the_native_scope`
+- `n017_listed_defaults_are_the_values_the_stores_use`
+- `n017_new_document_defaults_live_in_the_profile_and_reading_them_creates_nothing`
+- 스크립트는 Windows PowerShell 구문 분석만 통과했다. 이 기기에는 PowerShell 7이 없어 `-Compare` 경로도 실행하지 못했다.
+
+### 못 끝낸 것과 이유
+
+- **한글 2024 기본값·수명 실측 — 외부 환경 필요.** 위 목록 전체. 설치본과 실측자가 있어야 한다.
+- **목록 밖 화면 상태의 저장 — 미착수.** 네이티브 화면에 해당 상태가 생긴 뒤 목록에 추가한다.
+
+## R14 기존 상태와 자격증명 호환
+
+### 구현한 사용자 동작
+
+이전 편집기(Node 실행기)에서 "기억"해 둔 모델 API 키를 네이티브 편집기로 가져온다.
+
+1. **AI → 이전 편집기의 모델 키 가져오기…**를 고른다.
+2. 이전 실행기의 연결 파일 `%LOCALAPPDATA%\Jueony\connections.dpapi`를 현재 Windows 계정의 DPAPI로 읽어 연결 이름과 처리 결과만 보여 준다. 키 문자열은 표시하지 않는다. 파일이 없으면 안내만 하고 아무 폴더도 만들지 않는다.
+3. 가져올 키가 있으면 기본 버튼이 **취소**인 확인 창이 열린다. 승인하면 공급자별 네이티브 슬롯(`Jueony\ModelCredentials\*.dpapi`)에 네이티브 형식으로 다시 보호해 저장한다.
+4. 결과를 가져온 키, 이미 있어서 그대로 둔 키, 저장하지 못한 키로 나누어 알린다. 이전 연결 파일은 수정·삭제하지 않는다.
+
+연결별 처리 규칙은 [계약 문서](../../../apps/editor-native/.dosa/model_runtime/legacy_connections.md)의 표와 같다. 요점은 다음과 같다.
+
+- 네이티브 슬롯에 파일이 이미 있으면(손상된 파일 포함) 덮어쓰지 않는다. 게시는 `persist_noclobber`를 쓰는 새 `CredentialStore::set_if_absent`로 하므로 승인 뒤에 다른 창이 저장한 키도 보존된다.
+- 이전 연결의 주소가 공급자의 공식 호스트가 아니면(기관 중계, HTTP, 사용자 정보 포함 주소) 가져오지 않는다. 네이티브는 공식 호스트로만 전송하므로, 사용자가 다른 주소에 쓰려고 넣은 키를 공식 호스트로 보내지 않기 위해서다.
+- 한 공급자에 서로 다른 키가 여러 개면 가져오지 않는다(네이티브는 공급자당 슬롯이 하나다). 같은 키면 한 번만 복사한다.
+- Google 로그인(`oauth`) 연결은 가져오지 않는다. 토큰은 파싱 단계에서 건너뛰어 메모리에 복사하지 않는다.
+- 버전 1이 아닌 형식, 알 수 없는 필드·공급자, 평문 파일, 다른 범위로 보호한 DPAPI 바이트, 1,000,000바이트 초과는 거절하고 양쪽 파일을 그대로 둔다. 평문 대체 경로는 없다.
+- 승인은 미리 보기에 묶인다. 가져올 때 이전 파일을 다시 읽어 보호 바이트의 SHA-256과 연결별 결과가 미리 보기와 같을 때만 쓴다.
+
+### 바꾼 파일
+
+| 파일 | 내용 |
+| --- | --- |
+| `apps/editor-native/src/model_runtime/legacy_connections.rs` (새 파일) | 이전 연결 파일 읽기·분류·미리 보기·승인 가져오기 |
+| `apps/editor-native/src/model_runtime/legacy_connections_tests.rs` (새 파일) | 라이브러리 단위 테스트 7건 |
+| `apps/editor-native/src/window_legacy_model_keys.rs` (새 파일) | 창의 미리 보기·승인 흐름과 테스트 |
+| `apps/editor-native/src/model_credentials.rs` | `CredentialStore::set_if_absent` 추가(기존 함수는 그대로) |
+| `apps/editor-native/src/model_runtime/mod.rs` | `pub mod legacy_connections;` 한 줄 |
+| `apps/editor-native/src/profile_directory.rs` | `ProfileDirectory::legacy_connections_file` 추가 |
+| `apps/editor-native/src/document_menu.rs` | `MenuCommand::ImportLegacyModelKeys = 1971`, AI 메뉴 항목, ID 표 한 줄씩 |
+| `apps/editor-native/src/window.rs` | 명령 분기 한 줄, `mod window_legacy_model_keys` 선언 |
+| `apps/editor-native/src/bin/jueony-workspace.rs` | 읽기 전용 `preview-model-keys` 하위 명령 |
+| `scripts/Test-NativeLegacyModelKeyPreview.ps1` (새 파일) | 합성 대조와 실사용 프로필 opt-in 읽기 전용 확인 |
+| `apps/editor-native/.dosa/model_runtime/legacy_connections.md` (새 파일), `.dosa/model_credentials.md`, `.dosa/profile_directory.md` | 계약 |
+
+### 작성한 테스트(합본 빌드 표적)
+
+라이브러리(`cargo test --lib legacy_connections`):
+
+- `legacy_keys_are_previewed_then_copied_into_empty_native_slots_and_the_source_is_preserved`
+- `an_existing_native_key_is_never_replaced_by_a_legacy_key`
+- `custom_addresses_sign_in_tokens_and_local_connections_are_not_copied`
+- `different_keys_for_one_provider_are_refused_and_identical_keys_are_copied_once`
+- `newer_versions_plaintext_and_damaged_sources_are_rejected_without_any_write`
+- `a_source_or_slot_that_changes_after_the_preview_stops_the_import`
+- `official_addresses_are_matched_by_exact_host_only`
+
+앱 바이너리, 창 없이 실행:
+
+- `r14_profile_review_creates_no_key_folder_until_the_import_is_approved`
+- `r14_preview_and_result_text_name_outcomes_without_key_text`
+
+앱 바이너리, `native-isolated-desktop-tests` 기능의 격리 Win32:
+
+- `r14_legacy_model_keys_menu_previews_cancels_and_imports_without_replacing`
+
+스크립트: `pwsh scripts/Test-NativeLegacyModelKeyPreview.ps1 -Executable <jueony-workspace.exe>`는 합성 파일로 결과 세 가지와 새 버전·평문 거절, 키 문자열 미출력을 확인한다.
+
+모든 테스트는 합성 키와 임시 폴더만 쓴다. 실제 프로필의 `connections.dpapi`와 실제 키는 읽지 않았다.
+
+### 못 끝낸 것과 이유
+
+- **실사용 프로필 검수 — 외부 환경 필요.** 실제 이전 설치가 남긴 `connections.dpapi`로 가져오기를 확인하려면 그 파일을 만든 Windows 계정에서 실행해야 한다. 절차는 `pwsh scripts/Test-NativeLegacyModelKeyPreview.ps1 -Executable <exe> -ConnectionFile "$env:LOCALAPPDATA\Jueony\connections.dpapi" -AcknowledgeRealProfile`로 읽기 전용 결과를 본 뒤 편집기 메뉴에서 승인하는 것이다. 스크립트는 키와 (기본값으로는) 연결 이름을 출력하지 않는다.
+- **구형 열린 탭 세션 이관 — 미착수.** 네이티브 `DocumentTabSession`은 창의 메모리 상태이고 디스크에 저장하는 탭 목록이 없어 옮겨 놓을 대상이 없다. 구형 쪽에도 `activeDocumentId`·`documentOrder`와 문서 레코드를 내보내는 기능이 없고, 기존 가져오기는 이 필드를 거절하도록 이미 검증되어 있다(`tests/native_workspace_import.rs`). 탭 세션 저장 형식(업무·문서 소유, 순서, 활성 탭, 경로·내용 지문)을 먼저 정해야 하며 다른 세션의 탭·셸 작업과 겹치므로 여기서 스키마를 새로 만들지 않았다.
+- **구형 IndexedDB에서 직접 읽기 — 미착수.** 이전 편집기의 업무·채팅·설정은 Chrome/Edge 프로필의 IndexedDB·localStorage에 있어 네이티브가 직접 읽지 않는다. 기존 `jueony-webview-workspace-export` v1 파일 가져오기 경로는 바꾸지 않았다.
+- **Google 로그인 토큰 승계 — 하지 않음(설계상).** 이전 앱 등록에 묶인 갱신 토큰이며 네이티브 릴리스 빌드에는 Google 데스크톱 로그인 슬롯이 없다.

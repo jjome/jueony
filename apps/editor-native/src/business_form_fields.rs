@@ -133,6 +133,16 @@ fn invalid_suggestions() -> BodyFormError {
     BodyFormError::new("승인한 빈 서술형 항목과 제안 응답이 일치하지 않습니다.")
 }
 
+/// Whether a saved value can be offered again as a form field input without editing.
+pub fn valid_form_field_value(value: &str) -> bool { validate_value("", value).is_ok() }
+
+/// Whether a name follows the `{{항목}}` marker naming rule.
+pub fn valid_form_field_name(name: &str) -> bool {
+    name.trim() == name && name.chars().count() <= 40
+        && name.chars().next().is_some_and(char::is_alphanumeric)
+        && name.chars().all(|ch| ch.is_alphanumeric() || matches!(ch, ' ' | '_' | '.' | '(' | ')' | '-'))
+}
+
 impl BodyFormFieldReview {
     pub fn text(&self) -> (&str, &str) { (&self.before, &self.after) }
 
@@ -210,6 +220,17 @@ impl BodyFormFields {
 
     pub fn value_lines(&self) -> String {
         self.fields.keys().map(|field| format!("{field}=")).collect::<Vec<_>>().join("\r\n")
+    }
+
+    /// Discovered field names in input order, with whether each is a `{{본문:항목}}` narrative field.
+    pub fn field_names(&self) -> impl Iterator<Item = (&str, bool)> + '_ {
+        self.fields.iter().map(|(name, narrative)| (name.as_str(), *narrative))
+    }
+
+    /// Input lines that start from saved values for the fields this form still declares.
+    pub fn prefilled_value_lines(&self, saved: &BTreeMap<String, String>) -> String {
+        self.fields.keys().map(|field| format!("{field}={}", saved.get(field).map_or("", String::as_str)))
+            .collect::<Vec<_>>().join("\r\n")
     }
 
     pub fn suggestion_value_lines(&self, input: &BodyFormSuggestionInput) -> String {
@@ -470,10 +491,7 @@ fn discover_markers(text: &str) -> Result<Vec<(&str, bool, Range<usize>)>, BodyF
         let (token, rest) = pending[start + 2..].split_once("}}").ok_or_else(malformed)?;
         let narrative = token.starts_with("본문:");
         let name = token.strip_prefix("본문:").unwrap_or(token);
-        let valid = name.trim() == name && name.chars().count() <= 40
-            && name.chars().next().is_some_and(char::is_alphanumeric)
-            && name.chars().all(|ch| ch.is_alphanumeric() || matches!(ch, ' ' | '_' | '.' | '(' | ')' | '-'));
-        if !valid { return Err(malformed()); }
+        if !valid_form_field_name(name) { return Err(malformed()); }
         discovered.push((name, narrative, offset..offset + token.len() + 4));
         pending = rest;
     }

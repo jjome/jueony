@@ -24,6 +24,11 @@ mod body_paste;
 pub(crate) mod cell_find;
 #[path = "nested_cell_find.rs"]
 pub(crate) mod nested_cell_find;
+#[path = "recipe_extension_edits.rs"]
+mod recipe_extension_edits;
+// N012: undoable character style definition edits.
+#[path = "character_style_definition.rs"]
+mod character_style_definition;
 
 const MAX_BODY_MATCHES: usize = 4096;
 
@@ -1612,6 +1617,16 @@ impl<E: DocumentEngine> Editing<E> {
             return Err(DocumentError::StaleVersion);
         }
         self.record_change(document, |engine, document| engine.delete_empty_table_column(document, table, column))
+    }
+
+    pub(crate) fn edit_merged_table_grid(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress,
+        edit: crate::model::MergedTableEdit,
+    ) -> Result<(DocumentVersion, crate::TableDimensions), DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.edit_merged_table_grid(document, table, edit))
     }
 
     pub(crate) fn can_join_table_with_next(
@@ -3583,54 +3598,34 @@ page: u32, owner: BodyObjectAddress, original: &str, script: Option<&str>,
         }).map(|(version, ())| version)
     }
     pub(crate) fn apply_body_page_paper_paste(
-        &self, target: &mut EngineDocument<crate::adapters::RhwpWrap>, source: &rhwp_wrap::Document,
-        source_page: u32, approved: &rhwp_wrap::BodyPagePaperPaste,
+        &self, target: &mut EngineDocument<crate::adapters::RhwpWrap>,
+        source: &<crate::adapters::RhwpWrap as DocumentEngine>::Document,
+        source_page: u32, approved: &crate::adapters::engine_calls::BodyPagePaperPastePlan,
     ) -> Result<EditReceipt, DocumentError> {
         let (version, caret) = self.record_change(target, |_, document| {
-            document.apply_body_page_paper_paste(source, source_page, approved).map_err(|error| match error {
-                rhwp_wrap::EditDocumentError::InvalidRange => DocumentError::StaleVersion,
-                rhwp_wrap::EditDocumentError::UnsupportedContent => DocumentError::Unsupported,
-                _ => DocumentError::EngineFailure,
-            })
+            crate::adapters::RhwpWrap::apply_body_page_paper_paste(document, source, source_page, approved)
         })?;
-        Ok(EditReceipt {
-            version,
-            caret: TextPosition {
-                paragraph: Paragraph { section: caret.paragraph.section, index: caret.paragraph.paragraph },
-                byte: caret.byte,
-            },
-        })
+        Ok(EditReceipt { version, caret })
     }
 
     pub(crate) fn append_png_body_page(
         &self, doc: &mut EngineDocument<crate::adapters::RhwpWrap>,
-        source: &rhwp_wrap::SinglePngBodyPage, at: TextPosition,
-    ) -> Result<EditReceipt, DocumentError> {
-        self.append_png_page_with(doc, at, |document, at| document.append_single_png_body_page(source, at))
-    }
-
-    pub(crate) fn append_png_page_with(
-        &self, doc: &mut EngineDocument<crate::adapters::RhwpWrap>, at: TextPosition,
-        append: impl FnOnce(&mut rhwp_wrap::Document, rhwp_wrap::TextPosition)
-            -> Result<rhwp_wrap::TextPosition, rhwp_wrap::EditDocumentError>,
+        source: &crate::adapters::engine_calls::PngBodyPageSource, at: TextPosition,
     ) -> Result<EditReceipt, DocumentError> {
         let (version, caret) = self.record_change(doc, |_, document| {
-            let at = rhwp_wrap::TextPosition {
-                paragraph: rhwp_wrap::BodyParagraph { section: at.paragraph.section, paragraph: at.paragraph.index },
-                byte: at.byte,
-            };
-            append(document, at).map_err(|error| match error {
-                rhwp_wrap::EditDocumentError::UnsupportedContent => DocumentError::Unsupported,
-                rhwp_wrap::EditDocumentError::InvalidRange => DocumentError::InvalidRange,
-                _ => DocumentError::EngineFailure,
-            })
+            crate::adapters::RhwpWrap::append_png_body_page(document, source, at)
         })?;
-        Ok(EditReceipt {
-            version, caret: TextPosition {
-                paragraph: Paragraph { section: caret.paragraph.section, index: caret.paragraph.paragraph },
-                byte: caret.byte,
-            },
-        })
+        Ok(EditReceipt { version, caret })
+    }
+
+    pub(crate) fn append_png_page_transfer(
+        &self, doc: &mut EngineDocument<crate::adapters::RhwpWrap>,
+        evidence: &crate::adapters::engine_calls::PngBodyPageTransfer, at: TextPosition,
+    ) -> Result<EditReceipt, DocumentError> {
+        let (version, caret) = self.record_change(doc, |_, document| {
+            crate::adapters::RhwpWrap::append_png_page_transfer(document, evidence, at)
+        })?;
+        Ok(EditReceipt { version, caret })
     }
 }
 

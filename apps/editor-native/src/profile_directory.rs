@@ -18,6 +18,7 @@ pub(crate) enum ProfileArea {
     Workspaces,
     RecentDocuments,
     MacroDefinitions,
+    BusinessTemplates,
     ViewPreferences,
 }
 
@@ -29,6 +30,7 @@ impl ProfileArea {
             Self::Workspaces => "Workspaces",
             Self::RecentDocuments => "RecentDocuments",
             Self::MacroDefinitions => "MacroDefinitions",
+            Self::BusinessTemplates => "BusinessTemplates",
             Self::ViewPreferences => "ViewPreferences",
         }
     }
@@ -110,6 +112,13 @@ impl ProfileDirectory {
             return Err(ProfileError::InvalidDirectory);
         }
         Ok(Self { local_app_data, area, recovery_workspace: None })
+    }
+
+    /// Where the previous launcher kept its remembered model connections. The
+    /// path is only computed; nothing is created and the file may be absent.
+    pub(crate) fn legacy_connections_file(&self) -> PathBuf {
+        self.local_app_data.join("Jueony")
+            .join(jueony_editor_native::model_runtime::legacy_connections::LEGACY_CONNECTIONS_FILE)
     }
 
     pub(crate) fn existing(&self) -> Result<Option<PathBuf>, ProfileError> {

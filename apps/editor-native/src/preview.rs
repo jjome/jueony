@@ -10,6 +10,8 @@ use jueony_editor_native::macro_store::MacroStore as ManualMacroStore;
 mod rectangle_view;
 #[path = "preview/rectangle_set_view.rs"]
 mod rectangle_set_view;
+#[path = "preview/text_box_story_draft.rs"]
+mod text_box_story_draft;
 #[path = "preview/picture_pair_view.rs"]
 mod picture_pair_view;
 pub(crate) use picture_pair_view::MixedObjectOwner;
@@ -1631,7 +1633,8 @@ impl Preview {
                 || self.page().is_some_and(|page| page.index >= 2 && matches!(page.text_boxes.as_slice(), [_]))
                     && self.text_box_view_matches(current)))
             .and_then(|current| DraftTextBoxSelection::capture(owner, &current.original, range))
-            .and_then(|selection| Some((self.version, self.page()?.index, selection)));
+            .and_then(|selection| Some((self.version, self.page()?.index, selection)))
+            .or_else(|| self.story_draft_selection(owner, range));
     }
 
     pub(crate) fn draft_text_box_range(&self, captured: &SelectedCaptionEdit) -> Option<(usize, usize)> {
@@ -1641,6 +1644,7 @@ impl Preview {
             && (self.supports_draft_text_box(captured.owner)
                 || (page >= 2 && self.text_box_view_matches(captured))))
             .then(|| selection.restore(captured.owner, &captured.original)).flatten()
+            .or_else(|| self.story_draft_range(captured))
     }
 
     pub(crate) fn recovered_text_box_caret_acp(&self, owner: BodyObjectAddress) -> Option<u32> {
@@ -6753,7 +6757,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         let selection = self.draft_text_box.filter(|(captured, _, selection)| {
             *captured == version
                 && self.page().is_some_and(|page| self.text_box_focus == Some((version, page.index, selection.owner())))
-                && self.supports_draft_text_box(selection.owner())
+                && (self.supports_draft_text_box(selection.owner()) || self.holds_story_draft(*selection))
         }).map(|(_, _, selection)| selection);
         let display_name = self.file_path().and_then(Path::file_name)
             .map_or_else(|| "제목 없음".to_owned(), |name| name.to_string_lossy().into_owned());
@@ -6976,6 +6980,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
                 self.page = Some(page);
                 self.text_box_focus = Some((version, index, owner));
                 self.draft_text_box = Some((version, index, selection));
+            } else if snapshot.has_verified_integrity_envelope() {
+                // A multi-paragraph story binds its range to every paragraph of the same owner.
+                self.restore_story_draft(version, selection);
             }
         }
         self.show_notice("자동 복구 초안을 열었습니다. 저장할 때 새 이름을 선택하세요.");

@@ -298,3 +298,13 @@ HWP·HWPX의 글자 런에는 스타일 ID가 없다. 런은 글자 모양 ID만
   - `lib.rs` 메서드 하나
   - 앱 N012 파일 네 개(어댑터·편집·호스트·`Jueony::import_outline_paragraph_style_into_section`)
 - **시험 표적.** `rhwp::paragraph_alignment::style_resource_copy::outline_move::tests::n011_outline_definition_moves_into_a_chosen_section_of_a_multi_section_target`
+
+### 4-3 N011 portable 가져오기의 없는 글꼴 선언
+
+- **사용자 동작.** portable v1 파일의 스타일이 대상 문서에 선언되지 않은 글꼴 이름을 쓰면, 그 언어 슬롯에 같은 이름의 글꼴 선언을 추가하고 스타일을 만든다(`import_portable_styles_constructing`, 앱 `Jueony::import_portable_styles_building_shapes`).
+  - 선언은 그 슬롯의 portable 조건 글꼴(대체 글꼴·내장·자산 참조 없음)을 틀로 삼는다. 그 글꼴 고유의 기본 이름·대체 이름·PANOSE 정보는 지운다.
+  - 이름 규칙에 맞지 않는 글꼴 이름(제어 문자 등)은 바꾼 내용 없이 거절한다.
+  - 추가 선언은 저장·재열기 뒤 이름·내장 여부로 대조하고, 만든 스타일의 portable 투영이 파일 값과 같아야 한다.
+- **바꾼 파일.** `portable_construction.rs`(`declare_portable_font`, 글꼴 조회)
+- **시험 표적.** `...::portable_construction::tests::n011_portable_package_builds_missing_paragraph_and_character_shapes_in_both_formats`. 이전의 '없는 글꼴 거절' 단언을 '선언 추가 후 같은 투영'과 '잘못된 이름 거절'로 바꿨다.
+- **남은 것.** 실제 글꼴 파일의 유무와 렌더링 대체는 Windows 글꼴 환경에 달려 있다. 이 동작은 선언만 추가한다.

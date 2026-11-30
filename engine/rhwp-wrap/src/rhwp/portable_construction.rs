@@ -128,6 +128,30 @@ fn portable_array<T: TryFrom<i64> + Copy + Default, const N: usize>(
     Ok(array)
 }
 
+/// Declares a face the package names but the target lacks, in one language
+/// slot. The declaration copies a portable face of that slot (no substitute,
+/// embedding or asset) and drops what belongs to that face alone: its default
+/// and alternative names and its PANOSE type information.
+fn declare_portable_font(planned: &mut DocInfo, language: usize, name: &str) -> Result<usize, EditDocumentError> {
+    let unsupported = EditDocumentError::UnsupportedContent;
+    if !portable_style_label(name, false) || name.trim() != name {
+        return Err(unsupported);
+    }
+    let faces = planned.font_faces.get(language).ok_or(unsupported)?;
+    let template = (0..faces.len())
+        .find(|&id| u16::try_from(id).is_ok_and(|id| portable_font_name(planned, language, id).is_some()))
+        .ok_or(unsupported)?;
+    let mut font = planned.font_faces[language][template].clone();
+    font.name = name.to_owned();
+    font.raw_data = None;
+    font.alt_name = None;
+    font.default_name = None;
+    font.type_info = None;
+    let faces = &mut planned.font_faces[language];
+    faces.push(font);
+    Ok(faces.len() - 1)
+}
+
 /// Builds a basic solid border with a solid unpatterned fill, or reuses an
 /// equal record. Package decorations carry only this shape.
 fn portable_border(planned: &mut DocInfo, decoration: &serde_json::Value) -> Result<u16, EditDocumentError> {
@@ -182,7 +206,10 @@ fn portable_character_record(
     for (language, (slot, name)) in font_ids.iter_mut().zip(names).enumerate() {
         let name = name.as_str().ok_or(unsupported)?;
         let faces = planned.font_faces.get(language).ok_or(unsupported)?;
-        let id = faces.iter().position(|face| face.name == name).ok_or(unsupported)?;
+        let id = match faces.iter().position(|face| face.name == name) {
+            Some(id) => id,
+            None => declare_portable_font(planned, language, name)?,
+        };
         *slot = u16::try_from(id).map_err(|_| unsupported)?;
     }
     let border = match requested.get("decoration") {
@@ -396,10 +423,25 @@ mod tests {
             target.restore_checkpoint(&checkpoint).unwrap();
             assert!(target.encode(format).unwrap() == before);
 
-            // A font name the target does not declare is refused unchanged.
+            // A font name the target does not declare is declared in its slot.
             let mut unknown = style["char"].clone();
-            unknown["fontFamilies"][0] = serde_json::json!("선언되지 않은 글꼴");
-            let refused = crate::PortableStylePackage::Character(definition(unknown));
+            unknown["fontFamilies"][0] = serde_json::json!("Jueony 새 글꼴");
+            let declared = crate::PortableStylePackage::Character(definition(unknown.clone()));
+            let checkpoint = target.checkpoint().unwrap();
+            let ids = target.inner.import_portable_styles_constructing(&declared, None)
+                .unwrap_or_else(|error| panic!("{format:?} font: {error:?}"));
+            let reopened = crate::open_document(&target.encode(format).unwrap()).unwrap();
+            let exported: serde_json::Value = serde_json::from_slice(
+                &reopened.inner.export_portable_styles(ids[0], None).unwrap(),
+            ).unwrap();
+            assert_eq!(exported["styles"][0]["char"], unknown, "{format:?}");
+            target.restore_checkpoint(&checkpoint).unwrap();
+            assert!(target.encode(format).unwrap() == before);
+
+            // A name that is not a valid face name is refused unchanged.
+            let mut invalid = style["char"].clone();
+            invalid["fontFamilies"][0] = serde_json::json!("제어\u{7}문자");
+            let refused = crate::PortableStylePackage::Character(definition(invalid));
             assert_eq!(target.inner.import_portable_styles_constructing(&refused, None), Err(EditDocumentError::UnsupportedContent));
             assert!(target.encode(format).unwrap() == before);
         }

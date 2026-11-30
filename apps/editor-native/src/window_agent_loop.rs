@@ -39,7 +39,7 @@ use super::{ModelPreferences, WindowState, load_window_model_key, read_range_pol
 use crate::agent_edit_controller::{ReviewApplication, ReviewDecision};
 use crate::agent_review::{AgentToolCall, REPLACE_BODY_TOOL, ReadRangeEditOrigin, WindowAgentReview};
 use crate::chat_record::ChatActivationScope;
-use crate::model_dialog::{ApprovedModelRequest, confirm_agent_edit, confirm_scoped_model_request};
+use crate::model_dialog::{ApprovedModelRequest, confirm_scoped_model_request, confirm_structured_agent_edit};
 use crate::model_job::{ModelJob, ModelOutput};
 use crate::workspace_session::WorkspaceSession;
 
@@ -394,7 +394,9 @@ impl WindowState {
             active.proposal = Some((before, edit.replacement));
         }
         let focus = unsafe { GetFocus() };
-        let accepted = confirm_agent_edit(hwnd, &comparison.before, &comparison.after);
+        // The same structure-aware review the regular agent edits use.
+        let accepted = confirm_structured_agent_edit(
+            hwnd, self.model_session.review_structure_kind(id), &comparison.before, &comparison.after);
         restore_focus(hwnd, focus);
         let declined = matches!(accepted, Ok(false));
         match self.model_session.resolve_document_review(id, accepted.map_err(|error| error.to_string())) {

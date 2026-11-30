@@ -30,3 +30,4 @@
 - 한 실행은 서로 다른 문단의 승인 범위 최대 8개(합계 4,000자)를 다룰 수 있다(`AgentLoop::with_ranges`). 여러 범위 제안은 slot마다 읽은 뒤에만 받고, `resolve_batch`로 한꺼번에 승인·적용해 Undo 한 번으로 되돌린다. 창 메뉴는 본문 선택이 한 문단 안이므로 단일 범위만 시작한다.
 - 실행 기록은 별도 「AI 실행 기록 저장」 확인 뒤에만, 실행을 시작한 업무 채팅의 같은 리비전·스냅샷일 때 `ChatThread.agent_runs`(스냅샷 스키마 3)에 남는다.
 - 창은 마지막 실행이 커밋한 범위의 영수증을 파일과 무관하게 보관하고, 「최근 AI 실행 기록…」에서 현재 리비전을 다시 읽어 확인 결과를 보여 준다.
+- 3차: G125·A001은 `ShapedTextPort`, 모든 공급자의 Ctrl+Shift+R 재작성은 `BodyToolPort`로 전송한다. N012 글자 스타일 정의 변경은 사용자가 고른 스타일 하나에 대해 엄격 도구 한 번을 요청하고, 표준 검토(`PendingDocumentEdit::CharacterStyleDefinition`)와 단회 적용을 지난다. [N012 메뉴](../src/window_character_style_agent.rs)

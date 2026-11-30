@@ -254,3 +254,83 @@ fn two_paragraph_story_restart_probe() {
         }
     });
 }
+
+/// `object-stories.hwpx` with `count - 1` plain paragraphs "문단1".. added after "가😀다".
+fn long_story_fixture(count: usize) -> Vec<u8> {
+    rewrite_object_stories_section_from(text_box_fixtures()[1].2, |mut xml| {
+        let end = {
+            let document = roxmltree::Document::parse(&xml).unwrap();
+            let drawing = document.descendants().find(|node| node.tag_name().name() == "drawText").unwrap();
+            drawing.descendants().find(|node| node.tag_name().name() == "p").unwrap().range().end
+        };
+        let added: String = (1..count).map(|index| format!(
+            r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>문단{index}</hp:t></hp:run></hp:p>"#,
+        )).collect();
+        xml.insert_str(end, &added);
+        xml
+    })
+}
+
+#[test]
+fn n014_nine_to_sixteen_paragraph_view_reopens_directed_selection_in_both_formats() {
+    on_caption_desktop("window::window_tabs_test::window_table_caption_test::story_draft_restart_test::n014_nine_to_sixteen_paragraph_view_reopens_directed_selection_in_both_formats", || {
+        use jueony_editor_native::workspaces::WorkspaceCommand;
+        use windows::Win32::UI::WindowsAndMessaging::{PM_REMOVE, PeekMessageW, WM_QUIT};
+        let root = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(root.path(), ProfileArea::ViewPreferences).unwrap();
+        WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap()
+            .apply(WorkspaceCommand::CreateWorkspace { name: "긴 글상자 보기" }).unwrap();
+        let open = |path: &std::path::Path| {
+            let mut quit = MSG::default();
+            let _ = unsafe { PeekMessageW(&mut quit, None, WM_QUIT, WM_QUIT, PM_REMOVE) };
+            let window = Window::create().unwrap();
+            window.state.enable_document_tabs(window.hwnd).unwrap();
+            window.state.load_view_profile(profile.clone());
+            let _ = unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
+            window.state.open_document_path(window.hwnd, path.to_owned());
+            window.draw_initial_frame().unwrap();
+            window
+        };
+        let select = |window: &Window, count: usize| {
+            let item = {
+                let preview = window.state.preview.borrow();
+                let [item] = preview.page().unwrap().text_boxes.as_slice() else { panic!("one direct text box") };
+                *item
+            };
+            assert_eq!(item.restorable_plain_paragraph_count, Some(count), "{item:?}");
+            select_text_box_item(window, item)
+        };
+        let mut writer = jueony_editor_native::open();
+        for count in [9, 12, 16] {
+            let source = writer.open_document(&long_story_fixture(count)).unwrap();
+            let joined = std::iter::once(FIRST.to_owned()).chain((1..count).map(|index| format!("문단{index}")))
+                .collect::<Vec<_>>().join("\r\n");
+            let last_start = joined.rfind("\r\n").unwrap() + 2;
+            // Reverse selection from the end of the last paragraph to the middle of the second.
+            let focus_byte = "가😀다\r\n문".len();
+            let reverse = (joined.encode_utf16().count(), joined[..focus_byte].encode_utf16().count());
+            let byte_reverse = (joined.len(), focus_byte);
+            assert!(last_start < joined.len());
+            for (format, extension, _) in text_box_fixtures() {
+                let bytes = writer.encode_document(source, format).unwrap();
+                let path = root.path().join(format!("long-{count}.{extension}"));
+                std::fs::write(&path, &bytes).unwrap();
+                let window = open(&path);
+                let owner = select(&window, count);
+                let saved = |window: &Window| window.state.open_text_box_selection(true, owner, &joined).unwrap().range;
+                assert_eq!(two_paragraph_modal(&window, Some(reverse), false), Some(reverse), "{count} {format:?}");
+                assert_eq!(saved(&window), None, "{count} {format:?}: cancel keeps no record");
+                assert_eq!(two_paragraph_modal(&window, Some(reverse), true), Some(reverse), "{count} {format:?}");
+                assert_eq!(saved(&window), Some(byte_reverse), "{count} {format:?}");
+                drop(window);
+
+                let window = open(&path);
+                assert_eq!(select(&window, count), owner);
+                assert_eq!(two_paragraph_modal(&window, None, false), Some(reverse), "{count} {format:?}: reopened");
+                assert!(!window.state.preview.borrow().has_unsaved_changes());
+                assert_eq!(std::fs::read(&path).unwrap(), bytes, "{count} {format:?}");
+                drop(window);
+            }
+        }
+    });
+}

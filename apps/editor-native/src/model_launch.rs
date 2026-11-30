@@ -32,3 +32,18 @@ pub(crate) fn read_suggestion(
 ) -> io::Result<ModelJob> {
     ModelJob::spawn_openai_read_suggestion(selection, prompt, consent, key, tab, retry)
 }
+
+/// A001 body draft over the shaped text port.
+pub(crate) fn body_draft(
+    draft: crate::model_job::BodyDraftContext, selection: ModelSelection, prompt: String, consent: NetworkConsent,
+    key: Arc<ApiKey>,
+) -> io::Result<ModelJob> {
+    // G083: the A001 draft takes its provider port from the router.
+    use jueony_editor_native::model_runtime::{ShapedTextPort, TextShape};
+    crate::model_job::ports::openai_shaped("A001").and_then(|port| {
+        ModelJob::spawn_body_draft_with(draft, selection, prompt, consent,
+            move |request, cancellation, timeout| port
+                .generate_shaped(request, &key, cancellation, timeout, TextShape::BodyDraft)
+                .map(|outcome| outcome.text))
+    })
+}

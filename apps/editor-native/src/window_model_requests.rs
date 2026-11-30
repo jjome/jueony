@@ -1354,17 +1354,7 @@ impl WindowState {
                     selection, prompt, consent, Arc::clone(&key), read_tab.map(|tab| tab.get()),
                     command == (ModelCommand::ReadSuggestion { retry: true }),
                 ),
-                None if draft.is_some() => {
-                    // G083: the A001 draft takes its provider port from the router.
-                    use jueony_editor_native::model_runtime::{ShapedTextPort, TextShape};
-                    crate::model_job::ports::openai_shaped("A001").and_then(|port| {
-                        let key = Arc::clone(&key);
-                        ModelJob::spawn_body_draft_with(draft.unwrap(), selection, prompt, consent,
-                            move |request, cancellation, timeout| port
-                                .generate_shaped(request, &key, cancellation, timeout, TextShape::BodyDraft)
-                                .map(|outcome| outcome.text))
-                    })
-                }
+                None if draft.is_some() => crate::model_launch::body_draft(draft.unwrap(), selection, prompt, consent, Arc::clone(&key)),
                 None if layout.is_some() => ModelJob::spawn_openai_layout_audit(
                     layout.unwrap().0, selection, prompt, consent, Arc::clone(&key),
                 ),

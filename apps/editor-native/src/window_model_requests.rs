@@ -1350,7 +1350,7 @@ impl WindowState {
                     selection, prompt, consent, Arc::clone(&key), candidate_rounds, self.active_document_tab().map(|tab| tab.get()),
                     policy_path.map(PathBuf::from),
                 ),
-                None if reading => ModelJob::spawn_openai_read_suggestion(
+                None if reading => crate::model_launch::read_suggestion(
                     selection, prompt, consent, Arc::clone(&key), read_tab.map(|tab| tab.get()),
                     command == (ModelCommand::ReadSuggestion { retry: true }),
                 ),

@@ -25,3 +25,10 @@ pub(crate) fn body_candidates(
 ) -> io::Result<ModelJob> {
     ModelJob::spawn_openai_body_candidates(selection, prompt, consent, key, rounds, tab, policy_path)
 }
+
+/// A read suggestion for the current tab over the plain text port.
+pub(crate) fn read_suggestion(
+    selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>, tab: Option<u64>, retry: bool,
+) -> io::Result<ModelJob> {
+    ModelJob::spawn_openai_read_suggestion(selection, prompt, consent, key, tab, retry)
+}

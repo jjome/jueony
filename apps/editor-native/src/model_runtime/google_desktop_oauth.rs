@@ -17,6 +17,15 @@ const READ_LIMIT: Duration = Duration::from_secs(2);
 const POLL: Duration = Duration::from_millis(10);
 const MAX_HEADER: usize = 8192;
 pub(super) const SYNTHETIC_PROJECT: &str = "synthetic-quota";
+// Fixed pages for the browser tab. The connection closes after the body, so no length is sent.
+const RECEIVED_PAGE: &str = "HTTP/1.1 200 OK\r\nConnection: close\r\nCache-Control: no-store\r\n\
+    Content-Type: text/html; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\n\r\n\
+    <!doctype html><html lang=\"ko\"><meta charset=\"utf-8\"><title>Jueony</title>\
+    <p>Google 계정 확인을 받았습니다. 이 탭을 닫고 Jueony로 돌아가세요.</p></html>";
+const DENIED_PAGE: &str = "HTTP/1.1 200 OK\r\nConnection: close\r\nCache-Control: no-store\r\n\
+    Content-Type: text/html; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\n\r\n\
+    <!doctype html><html lang=\"ko\"><meta charset=\"utf-8\"><title>Jueony</title>\
+    <p>Google 계정 연결을 취소했습니다. 이 탭을 닫아도 됩니다.</p></html>";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Error {
@@ -100,6 +109,24 @@ impl Pending {
         Self::begin(StartupRegistration::synthetic(client_id), |_| true, approved, fill_system_entropy)
     }
 
+    /// Product entry for a configured desktop registration. The caller has already shown the
+    /// four fixed destinations and holds the user's approval for this one attempt.
+    pub(super) fn start_registered(
+        configured: (&str, &str), institution_offline: bool,
+        allows_destination: impl FnMut(&'static str) -> bool, approved: bool,
+    ) -> Result<(Self, String), Error> {
+        let registration = StartupRegistration {
+            configured: Some(configured),
+            selected_project: configured.1,
+            selected_destination: GEMINI_OAUTH_DESTINATION,
+            institution_offline,
+        };
+        let (pending, mut url) = Self::begin(registration, allows_destination, approved, fill_system_entropy)?;
+        // A desktop registration returns a refresh token only for an explicit offline grant.
+        url.push_str("&access_type=offline&prompt=consent");
+        Ok((pending, url))
+    }
+
     // Run on a worker. The caller owns the cancellation signal.
     pub(super) fn wait(mut self, cancelled: impl Fn() -> bool) -> Result<Grant, Error> {
         loop {
@@ -131,11 +158,11 @@ impl Pending {
                     };
                     // Best-effort, fixed response. No request values are reflected.
                     let response = match &result {
-                        Ok(_) | Err(Error::Denied) =>
-                            b"HTTP/1.1 200 OK\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Length: 0\r\n\r\n".as_slice(),
+                        Ok(_) => RECEIVED_PAGE.as_bytes(),
+                        Err(Error::Denied) => DENIED_PAGE.as_bytes(),
                         _ => b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Length: 0\r\n\r\n".as_slice(),
                     };
-                    let _ = stream.write(response);
+                    let _ = stream.write_all(response);
                     if !matches!(&result, Err(Error::InvalidCallback)) {
                         return result;
                     }

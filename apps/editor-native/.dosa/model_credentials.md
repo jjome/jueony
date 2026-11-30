@@ -6,6 +6,7 @@
 
 - `CredentialStore::open`은 호출자가 준비한 전용 폴더를 열고, `set`, `get`, `delete`는 선택한 공급자의 고정 파일에 적용한다. 파일 이름과 DPAPI 추가 엔트로피는 공급자 슬롯에서 결정한다.
 - Windows DPAPI를 현재 사용자 범위로 호출한다. 디스크에는 버전 표시와 DPAPI로 보호된 바이트만 쓴다. 내부 체크섬으로 앱용 데이터와 공급자 범위를 검증하고 복원 결과를 `ApiKey`로 전달한다. [Windows DPAPI 보호](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) · [Windows DPAPI 복원](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptunprotectdata)
+- 연결된 Google 계정의 토큰은 같은 폴더의 등록별 파일(`google-desktop-account-v2-<지문>.dpapi`)에 따로 보관한다. 공급자 키 슬롯은 계정 토큰 저장을 거절한다. [Google 계정 연결](model_runtime/google_account.md)
 - 파일 오류와 손상은 오류 분류로 반환한다. 오류에는 운영 파일 경로, 주소 또는 키 문자열을 담지 않는다. 복원 버퍼는 사용 후 지운 다음 Windows API로 해제한다. [모델 실행 계약](model_runtime/mod.md)
 
 ## 로컬 IPR

@@ -244,6 +244,8 @@ mod comparison_test;
 mod history_comparison;
 #[path = "window_history_summary.rs"]
 mod window_history_summary;
+#[path = "window_google_account.rs"]
+mod window_google_account;
 
 const WINDOW_CLASS: PCWSTR = w!("JueonyNativeWindow");
 // Button and modifier flags in the low word of the mouse message's WPARAM.
@@ -1271,6 +1273,7 @@ unsafe extern "system" fn window_proc(
         }
         WM_NCDESTROY => {
             state.stop_body_drag_edge(hwnd);
+            window_google_account::retire_google_account_link(hwnd);
             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
             state.synthetic_connection.take();
             if let Some(id) = state.model_session.retire_request() {
@@ -1634,6 +1637,8 @@ impl WindowState {
             MenuCommand::DeleteClaudeKey => self.confirm_saved_key_deletion(hwnd, ProviderId::AnthropicMessages),
             MenuCommand::DeleteGeminiKey => self.confirm_saved_key_deletion(hwnd, ProviderId::GeminiGenerateContent),
             MenuCommand::DeleteHyperClovaKey => self.confirm_saved_key_deletion(hwnd, ProviderId::HyperClovaChatCompletions),
+            MenuCommand::ConnectGeminiGoogleAccount => self.connect_google_account(hwnd),
+            MenuCommand::DisconnectGeminiGoogleAccount => self.disconnect_google_account(hwnd),
             MenuCommand::ModelOpenAi => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelClaude => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::AnthropicMessages)),
             MenuCommand::ModelGemini => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::GeminiGenerateContent)),
@@ -3489,7 +3494,9 @@ impl WindowState {
         let (session_model, key) = {
             let preferences = self.model_preferences.borrow();
             preferences.iter().find(|saved| saved.provider == provider).map_or(
-                (None, None), |saved| (Some(saved.model.clone()), Some(Arc::clone(&saved.key))),
+                // A connected-account token is short-lived, so it is read from the store each time.
+                (None, None), |saved| (Some(saved.model.clone()),
+                    Some(Arc::clone(&saved.key)).filter(|key| !key.is_account_access())),
             )
         };
         let preferred = if chat.is_some() {

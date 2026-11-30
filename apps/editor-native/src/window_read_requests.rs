@@ -70,7 +70,7 @@ impl WindowState {
             if unsafe { SetTimer(Some(hwnd), id, 125, None) } == 0 {
                 return Err("AI 작업 상태 확인을 시작할 수 없습니다.");
             }
-            ModelJob::spawn_local_read_seed(&current.chat, approval, review).map_err(|error| {
+            crate::model_launch::local_read_seed(&current.chat, approval, review).map_err(|error| {
                 let _ = unsafe { KillTimer(Some(hwnd), id) };
                 failure = Some(error.to_string());
                 "본문 주소 요청 작업을 시작할 수 없습니다."
@@ -149,7 +149,7 @@ impl WindowState {
             if unsafe { SetTimer(Some(hwnd), id, 125, None) } == 0 {
                 return Err("AI 작업 상태 확인을 시작할 수 없습니다.");
             }
-            ModelJob::spawn_local_read_seed(settings, approval, text).map_err(|error| {
+            crate::model_launch::local_read_seed(settings, approval, text).map_err(|error| {
                 let _ = unsafe { KillTimer(Some(hwnd), id) };
                 failure = Some(error.to_string());
                 "본문 한 문단 읽기 작업을 시작할 수 없습니다."
@@ -342,9 +342,9 @@ impl WindowState {
                 return Err("AI 작업 상태 확인을 시작할 수 없습니다.");
             }
             let job = if let Some(key) = key {
-                ModelJob::spawn_chat_or_rewrite(selection, prompt, consent, key, None, true)
+                crate::model_launch::chat_or_rewrite(selection, prompt, consent, key, None, true)
             } else {
-                ModelJob::spawn_local_read_range_proposal(&proof.scope.chat, consent, prompt)
+                crate::model_launch::local_read_range_proposal(&proof.scope.chat, consent, prompt)
             };
             job.map_err(|_| {
                 let _ = unsafe { KillTimer(Some(hwnd), id) };

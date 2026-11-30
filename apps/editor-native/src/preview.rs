@@ -28,6 +28,9 @@ mod captioned_text_box;
 mod text_box_story_draft;
 #[path = "preview/picture_pair_view.rs"]
 mod picture_pair_view;
+#[path = "preview/protected_conversion.rs"]
+mod protected_conversion;
+pub(crate) use protected_conversion::{ConvertedDrafts, ProtectedConversion};
 pub(crate) use picture_pair_view::MixedObjectOwner;
 #[path = "preview_agent_header_footer.rs"]
 mod agent_header_footer;
@@ -1423,6 +1426,16 @@ impl Preview {
         let (text, styles) = self.editor.header_footer_view(self.version, page, owner)?;
         jueony_editor_native::view_preferences::STORY_VIEW_PARAGRAPHS.contains(&styles.len())
             .then_some((self.version, page, owner, text, styles))
+    }
+
+    /// Reads the only footnote drawn on the displayed page when a direct table
+    /// cell owns it, with its drawn number and each paragraph's format digest.
+    pub(crate) fn cell_footnote_view(
+        &self,
+    ) -> Option<(DocumentVersion, u32, jueony_editor_native::note_editing::CellFootnoteView)> {
+        let page = self.page()?.index;
+        let view = self.editor.page_cell_footnote_view(self.version, page).ok()?;
+        Some((self.version, page, view))
     }
 
     pub(crate) fn header_footer_for_deletion(
@@ -3277,7 +3290,8 @@ impl Preview {
         if self.body_insertion()? != (version, at) {
             return Err(DocumentError::StaleVersion);
         }
-        let version = self.editor.insert_inline_png(version, at, size.0, size.1, png)?;
+        // NR-23 4차: PNG keeps the PNG checks; JPEG, BMP and TIFF use the same insertion checks.
+        let version = self.editor.insert_inline_picture(version, at, size.0, size.1, png)?;
         self.apply_edit(Ok(EditReceipt { version, caret: at }));
         Ok(())
     }
@@ -7172,6 +7186,13 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
                 return Err(error);
             }
         };
+        self.show_document(version, page);
+        Ok(())
+    }
+
+    /// Shows `version` from `page` and drops the view state of the document shown before. The
+    /// caller has already closed that document, or the engine closed it.
+    fn show_document(&mut self, version: DocumentVersion, page: DocumentPage) {
         self.version = version;
         self.linked_original_name = None;
         self.release_recovery_claim();
@@ -7185,7 +7206,6 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         self.cell_focus = None;
         self.page = Some(page);
         self.cancel_pending_input();
-        Ok(())
     }
 
     pub fn save_file(&mut self) -> Result<(), FileError> {

@@ -77,6 +77,12 @@ impl DocumentReads for RhwpWrap {
         RhwpWrap::four_paragraph_footnote_view(document, page, address)
     }
 
+    fn page_cell_footnote_view(
+        &self, document: &Document, page: u32,
+    ) -> Result<crate::note_editing::CellFootnoteView, DocumentError> {
+        RhwpWrap::page_cell_footnote_view(document, page)
+    }
+
     fn two_paragraph_header_footer(
         &self, document: &Document, page: u32, address: HeaderFooterAddress,
     ) -> Option<(String, [[u8; 32]; 2])> {

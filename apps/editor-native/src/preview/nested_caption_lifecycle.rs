@@ -486,6 +486,80 @@ mod tests {
         }
     }
 
+    /// Manual 1834/1826 and AI 1835/1832 change the text of a caption two tables deep.
+    /// The equal-length replacement permutes the same characters, so the centered run keeps its width.
+    #[test]
+    fn n006_caption_text_edits_reach_a_two_level_table_in_both_formats() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut reader = jueony_editor_native::open();
+        let seed = reader.open_document(&fixture::isolated_two_level_nested_table()).unwrap();
+        let workspace = serde_json::from_str("1").unwrap();
+        let thread = serde_json::from_str("1").unwrap();
+        let scope = agent_scope();
+        let cases = [
+            (NestedVerticalCaption::Bottom, "Note", "Notes", "Noet"),
+            (NestedVerticalCaption::Top, "표 설명", "표 설명서", "설명 표"),
+        ];
+        for (direction, caption, manual, agent) in cases {
+            let side = NestedCaptionDirection::Vertical(direction);
+            for (format, ext) in [(DocumentFormat::Hwpx, "hwpx"), (DocumentFormat::Hwp, "hwp")] {
+                let input = folder.path().join(format!("{direction:?}-text.{ext}"));
+                std::fs::write(&input, reader.encode_document(seed, format).unwrap()).unwrap();
+                let mut preview = open_deep_selected(input);
+                let target = preview.capture_nested_caption_target(workspace, thread).unwrap();
+                let address = target.address.clone();
+                assert_eq!(address.path.len(), 3, "{direction:?}/{format:?}");
+                preview.apply_nested_vertical_caption_creation(target, workspace, thread, direction, caption)
+                    .unwrap_or_else(|error| panic!("{direction:?}/{format:?} deep caption: {error:?}"));
+                let created = folder.path().join(format!("{direction:?}-text-created.{ext}"));
+                preview.save_new_file(created.clone()).unwrap();
+                let created_bytes = std::fs::read(&created).unwrap();
+                let base = reader.open_file(created.clone()).unwrap();
+                assert_eq!(reader.read_positioned_nested_caption(base, 0, &address, side), Ok(caption), "{direction:?}/{format:?}");
+                let cells = reader.page_layout(base, 0..1).unwrap().pages[0].table_cells.clone();
+
+                // Manual: the window's caption handle, direction read and end edit.
+                let mut preview = open_deep_selected(created.clone());
+                let original = preview.editor.encode_document(preview.version, format).unwrap();
+                let target = preview.capture_nested_caption_target(workspace, thread).unwrap();
+                let (found, source) = preview.capture_nested_caption_direction(&target, workspace, thread, Some(side))
+                    .map(|(found, source)| (found, source.to_owned()))
+                    .unwrap_or_else(|error| panic!("{direction:?}/{format:?} deep caption read: {error:?}"));
+                assert_eq!((found, source.as_str()), (side, caption));
+                let applied = match direction {
+                    NestedVerticalCaption::Bottom => preview.apply_nested_bottom_caption_end(target, workspace, thread, caption, manual),
+                    NestedVerticalCaption::Top => preview.apply_nested_top_caption_hangul_end(target, workspace, thread, caption, manual),
+                };
+                applied.unwrap_or_else(|error| panic!("{direction:?}/{format:?} manual deep caption edit: {error:?}"));
+                let edited = folder.path().join(format!("{direction:?}-text-manual.{ext}"));
+                preview.save_new_file(edited.clone()).unwrap();
+                let reopened = reader.open_file(edited).unwrap();
+                assert_eq!(reader.read_positioned_nested_caption(reopened, 0, &address, side), Ok(manual), "{direction:?}/{format:?}");
+                assert_eq!(reader.nested_cell_text(reopened, &address), Ok("왼쪽"));
+                assert_eq!(reader.page_layout(reopened, 0..1).unwrap().pages[0].table_cells, cells, "{direction:?}/{format:?}: cells");
+                preview.restore_history(false);
+                assert_eq!(preview.editor.encode_document(preview.version, format).unwrap(), original);
+
+                // AI: the same owner chain binds the equal-length review.
+                let mut preview = open_deep_selected(created.clone());
+                let target = preview.capture_agent_positioned_nested_caption(scope, Some(side))
+                    .unwrap_or_else(|error| panic!("{direction:?}/{format:?} deep agent target: {error:?}"));
+                assert_eq!((target.address.path.len(), target.source()), (3, caption));
+                let review = preview.prepare_agent_positioned_nested_caption(scope, target, agent.into())
+                    .unwrap_or_else(|error| panic!("{direction:?}/{format:?} deep agent copy: {error:?}"));
+                let comparison = review.comparison();
+                assert!(comparison.after.contains("중첩 깊이 2") && comparison.after.contains(agent), "{}", comparison.after);
+                assert_eq!(preview.apply_agent_positioned_nested_caption(scope, review).map_err(|error| error.to_string()), Ok(true));
+                let edited = folder.path().join(format!("{direction:?}-text-agent.{ext}"));
+                preview.save_new_file(edited.clone()).unwrap();
+                let reopened = reader.open_file(edited).unwrap();
+                assert_eq!(reader.read_positioned_nested_caption(reopened, 0, &address, side), Ok(agent), "{direction:?}/{format:?}");
+                assert_eq!(reader.page_layout(reopened, 0..1).unwrap().pages[0].table_cells, cells, "{direction:?}/{format:?}: cells");
+                assert_eq!(std::fs::read(&created).unwrap(), created_bytes);
+            }
+        }
+    }
+
     #[test]
     fn n006_agent_bottom_caption_removal_rejects_a_moved_caret_and_keeps_neighbor_cells_in_both_formats() {
         let folder = tempfile::tempdir().unwrap();

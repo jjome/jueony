@@ -1345,30 +1345,20 @@ impl WindowState {
                 return Err("AI 작업 상태 확인을 시작할 수 없습니다.");
             }
             let job = match openai_edit {
-                Some(target) => ModelJob::spawn_openai_edit(target, selection, prompt, consent, Arc::clone(&key), references),
-                None if candidates => ModelJob::spawn_openai_body_candidates(
+                Some(target) => crate::model_launch::structured_edit(target, selection, prompt, consent, Arc::clone(&key), references),
+                None if candidates => crate::model_launch::body_candidates(
                     selection, prompt, consent, Arc::clone(&key), candidate_rounds, self.active_document_tab().map(|tab| tab.get()),
                     policy_path.map(PathBuf::from),
                 ),
-                None if reading => ModelJob::spawn_openai_read_suggestion(
+                None if reading => crate::model_launch::read_suggestion(
                     selection, prompt, consent, Arc::clone(&key), read_tab.map(|tab| tab.get()),
                     command == (ModelCommand::ReadSuggestion { retry: true }),
                 ),
-                None if draft.is_some() => {
-                    // G083: the A001 draft takes its provider port from the router.
-                    use jueony_editor_native::model_runtime::{ShapedTextPort, TextShape};
-                    crate::model_job::ports::openai_shaped("A001").and_then(|port| {
-                        let key = Arc::clone(&key);
-                        ModelJob::spawn_body_draft_with(draft.unwrap(), selection, prompt, consent,
-                            move |request, cancellation, timeout| port
-                                .generate_shaped(request, &key, cancellation, timeout, TextShape::BodyDraft)
-                                .map(|outcome| outcome.text))
-                    })
-                }
-                None if layout.is_some() => ModelJob::spawn_openai_layout_audit(
+                None if draft.is_some() => crate::model_launch::body_draft(draft.unwrap(), selection, prompt, consent, Arc::clone(&key)),
+                None if layout.is_some() => crate::model_launch::layout_audit(
                     layout.unwrap().0, selection, prompt, consent, Arc::clone(&key),
                 ),
-                None => ModelJob::spawn_chat_or_rewrite(selection, prompt, consent, Arc::clone(&key), references, rewrite),
+                None => crate::model_launch::chat_or_rewrite(selection, prompt, consent, Arc::clone(&key), references, rewrite),
             };
             if job.is_ok() {
                 self.read_suggestion_scope.replace(read_scope);

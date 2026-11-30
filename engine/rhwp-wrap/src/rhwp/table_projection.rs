@@ -284,9 +284,27 @@ fn lower_caption_intersects_object(node: &RenderNode, bounds: crate::Rect) -> bo
         || node.children.iter().any(|child| lower_caption_intersects_object(child, bounds))
 }
 
+/// Splits a resolved nested path into the owner steps above its table, the table's
+/// control and the selected model cell. A body table alone has no nested owner.
+fn nested_owner_steps(path: &[(usize, usize, usize)]) -> Option<(Vec<TableOwnerStep>, usize, usize)> {
+    let (&(control, cell, _), ancestors) = path.split_last()?;
+    if ancestors.is_empty() { return None; }
+    let steps = ancestors.iter().map(|&(control, cell, paragraph)| TableOwnerStep { control, cell, paragraph }).collect();
+    Some((steps, control, cell))
+}
+
+/// Whether `cell` contains the table below `ancestors`: the body table cell, or an owner
+/// cell at any nested level down to the direct parent. At depth one only the parent cell matches.
+fn is_owner_chain_cell(cell: &ProjectedTableCell, anchor: BodyParagraph, ancestors: &[TableOwnerStep]) -> bool {
+    cell.owner.anchor == anchor && ancestors.iter().enumerate().any(|(depth, step)| {
+        cell.owner.ancestors.as_slice() == &ancestors[..depth]
+            && cell.owner.control == step.control && cell.model_cell == step.cell
+    })
+}
+
 fn check_caption_clearance(
     projected: &(crate::PageLayout, TableCellPage, ProjectedRightCaption),
-    ancestor: TableOwnerStep, is_bottom: bool,
+    ancestors: &[TableOwnerStep], is_bottom: bool,
 ) -> Result<(), crate::EditDocumentError> {
     use crate::EditDocumentError::UnsupportedContent;
     let (layout, page, caption) = projected;
@@ -297,8 +315,7 @@ fn check_caption_clearance(
         || text_runs.iter().any(|run| !target(run) && !run.text.trim().is_empty()
             && super::intersect_rects(run.bounds, bounds).is_some())
         || page.cells.iter().any(|cell| {
-            !(cell.owner.anchor == caption.anchor && cell.owner.ancestors.is_empty()
-                && cell.owner.control == ancestor.control && cell.model_cell == ancestor.cell)
+            !is_owner_chain_cell(cell, caption.anchor, ancestors)
                 && super::intersect_rects(cell.bounds, bounds).is_some_and(|overlap| {
                     !is_bottom || !lower_caption_touches_own_cell(caption, cell, overlap)
                 })
@@ -597,14 +614,14 @@ impl EngineDocument {
             return Err(InvalidRange);
         }
         let (_, path) = super::nested_cell::resolve_leaf_model(&self.core, address)?;
-        let [outer, (inner, _, _)] = path.as_slice() else { return Err(InvalidRange); };
-        let ancestor = TableOwnerStep { control: outer.0, cell: outer.1, paragraph: outer.2 };
+        // The owner chain runs from the body table down to the caption's own table, at any depth.
+        let (ancestors, inner, _) = nested_owner_steps(&path).ok_or(InvalidRange)?;
         let layout = |doc: &Self, text| {
             let mut projected = doc.nested_caption_edit_layout(
-                address.anchor, ancestor, *inner, text, end_edit, edit == CaptionEdit::BottomEnd || plain_hangul, None,
+                address.anchor, &ancestors, inner, text, end_edit, edit == CaptionEdit::BottomEnd || plain_hangul, None,
             )?;
             if matches!(edit, CaptionEdit::HangulEnd | CaptionEdit::BottomEnd) {
-                check_caption_clearance(&projected, ancestor, edit == CaptionEdit::BottomEnd)?;
+                check_caption_clearance(&projected, &ancestors, edit == CaptionEdit::BottomEnd)?;
                 let bounds = projected.2.bounds;
                 let run = projected.0.pages[0].text.iter_mut()
                     .find(|run| run.bounds == bounds && run.text.is_empty()).ok_or(UnsupportedContent)?;
@@ -625,16 +642,15 @@ impl EngineDocument {
         let resources = document_resource_state(document);
         let mut updated = document.clone();
         let section = &mut updated.sections[address.anchor.section];
-        let Control::Table(outer) = &mut section.paragraphs[address.anchor.paragraph].controls[ancestor.control]
-            else { return Err(UnsupportedContent); };
-        if plain_hangul && outer.common.locked {
-            return Err(UnsupportedContent);
+        let host = section.paragraphs.get_mut(address.anchor.paragraph).ok_or(UnsupportedContent)?;
+        if plain_hangul {
+            // A plain Hangul end edit refuses a locked table anywhere from the body table down.
+            let shared: &Paragraph = host;
+            if (1..=path.len()).any(|depth| path_table(shared, &path[..depth]).is_none_or(|table| table.common.locked)) {
+                return Err(UnsupportedContent);
+            }
         }
-        let Control::Table(inner_table) = &mut outer.cells[ancestor.cell].paragraphs[ancestor.paragraph].controls[*inner]
-            else { return Err(UnsupportedContent); };
-        if plain_hangul && inner_table.common.locked {
-            return Err(UnsupportedContent);
-        }
+        let inner_table = path_table_mut(host, &path).ok_or(UnsupportedContent)?;
         let caption = inner_table.caption.as_mut().ok_or(UnsupportedContent)?;
         let [paragraph] = caption.paragraphs.as_mut_slice() else { return Err(UnsupportedContent); };
         let shapes = character_shapes(paragraph).ok_or(UnsupportedContent)?;
@@ -691,7 +707,7 @@ impl EngineDocument {
     }
 
     fn nested_caption_edit_layout(
-        &self, anchor: BodyParagraph, ancestor: TableOwnerStep, control: usize, text: &str, end_edit: bool,
+        &self, anchor: BodyParagraph, ancestors: &[TableOwnerStep], control: usize, text: &str, end_edit: bool,
         check_lower_objects: bool,
         evidence: Option<&mut Vec<CaptionRunGeometry>>,
     ) -> Result<(crate::PageLayout, TableCellPage, ProjectedRightCaption), crate::EditDocumentError> {
@@ -704,7 +720,7 @@ impl EngineDocument {
         let mut captions = Vec::new();
         collect_captions_with_mode(self, &tree.root, paper, paper, false, &page.cells, &mut captions, false, end_edit);
         let mut matches = captions.into_iter().filter(|caption|
-            caption.anchor == anchor && caption.ancestors == [ancestor] && caption.control == control);
+            caption.anchor == anchor && caption.ancestors.as_slice() == ancestors && caption.control == control);
         let mut caption = matches.next().ok_or(UnsupportedContent)?;
         if matches.next().is_some() { return Err(UnsupportedContent); }
         if check_lower_objects && lower_caption_intersects_object(&tree.root, caption.bounds) {
@@ -719,8 +735,7 @@ impl EngineDocument {
             if layout.pages[0].text.iter().any(|run| !belongs_to_line(run)
                 && !run.text.trim().is_empty() && super::intersect_rects(run.bounds, bounds).is_some())
                 || page.cells.iter().any(|cell| {
-                    !(cell.owner.anchor == anchor && cell.owner.ancestors.is_empty()
-                        && cell.owner.control == ancestor.control && cell.model_cell == ancestor.cell)
+                    !is_owner_chain_cell(cell, anchor, ancestors)
                         && super::intersect_rects(cell.bounds, bounds).is_some()
                 })
             {
@@ -824,7 +839,7 @@ impl EngineDocument {
         }
         let resolved_format = self.resolved_paragraph_format(paragraph, &[*shape]).ok_or(UnsupportedContent)?;
         let mut runs = Vec::new();
-        self.nested_caption_edit_layout(address.anchor, ancestor, *inner, text, !hangul, false, Some(&mut runs))?;
+        self.nested_caption_edit_layout(address.anchor, &[ancestor], *inner, text, !hangul, false, Some(&mut runs))?;
         Ok(NestedTopCaptionEvidence {
             format, owner: ProjectedTableOwner { anchor: address.anchor, ancestors: vec![ancestor], control: *inner },
             text: text.to_owned(), resolved_format, runs: runs.try_into().map_err(|_| UnsupportedContent)?,
@@ -866,8 +881,8 @@ impl EngineDocument {
         }
         let resolved_format = self.resolved_paragraph_format(paragraph, &[*shape]).ok_or(UnsupportedContent)?;
         let mut runs = Vec::new();
-        let projected = self.nested_caption_edit_layout(address.anchor, ancestor, *inner, text, false, true, Some(&mut runs))?;
-        check_caption_clearance(&projected, ancestor, true)?;
+        let projected = self.nested_caption_edit_layout(address.anchor, &[ancestor], *inner, text, false, true, Some(&mut runs))?;
+        check_caption_clearance(&projected, &[ancestor], true)?;
         let [run] = runs.as_slice() else { return Err(UnsupportedContent); };
         let owner = ProjectedTableOwner { anchor: address.anchor, ancestors: vec![ancestor], control: *inner };
         let mut parent_count = 0;
@@ -907,23 +922,21 @@ impl EngineDocument {
         &self, page: u32, address: &crate::NestedCellAddress, end_edit: bool,
     ) -> Result<(::rhwp::model::shape::CaptionDirection, &str), crate::EditDocumentError> {
         use crate::EditDocumentError::{InvalidRange, UnsupportedContent};
-        if page >= self.core.page_count() || address.path.len() != 2 {
+        if page >= self.core.page_count() || address.path.len() < 2 {
             return Err(InvalidRange);
         }
         let (_, path) = super::nested_cell::resolve_leaf_model(&self.core, address)?;
-        let [(outer_control, parent_cell, parent_paragraph), (inner_control, model_cell, _)] =
-            path.as_slice() else { return Err(InvalidRange); };
-        let ancestor = TableOwnerStep {
-            control: *outer_control, cell: *parent_cell, paragraph: *parent_paragraph,
-        };
+        // Every owner step from the body table down binds the caption, so a table two or more
+        // levels deep is read through its whole chain. Depth one keeps its single step.
+        let (ancestors, inner_control, model_cell) = nested_owner_steps(&path).ok_or(InvalidRange)?;
         let tree = self.core.build_page_render_tree(page).map_err(|_| InvalidRange)?;
         let paper = page_rect(tree.root.bbox);
         let mut cells = Vec::new();
         self.collect_table_cells(&tree.root, page, false, None, Some(paper), &mut cells);
-        let matches_owner = |anchor, ancestors: &[TableOwnerStep], control| {
-            anchor == address.anchor && ancestors == [ancestor] && control == *inner_control
+        let matches_owner = |anchor, owner_ancestors: &[TableOwnerStep], control| {
+            anchor == address.anchor && owner_ancestors == ancestors.as_slice() && control == inner_control
         };
-        if cells.iter().filter(|cell| cell.model_cell == *model_cell
+        if cells.iter().filter(|cell| cell.model_cell == model_cell
             && matches_owner(cell.owner.anchor, &cell.owner.ancestors, cell.owner.control)).count() != 1
         {
             return Err(UnsupportedContent);
@@ -936,9 +949,7 @@ impl EngineDocument {
             return Err(UnsupportedContent);
         }
         let host = super::body_paragraph(&self.core, address.anchor).ok_or(InvalidRange)?;
-        let Some(Control::Table(outer)) = host.controls.get(*outer_control) else { return Err(InvalidRange); };
-        let Some(Control::Table(inner)) = outer.cells[*parent_cell].paragraphs[*parent_paragraph]
-            .controls.get(*inner_control) else { return Err(InvalidRange); };
+        let inner = path_table(host, &path).ok_or(InvalidRange)?;
         let caption = inner.caption.as_ref().ok_or(UnsupportedContent)?;
         let [paragraph] = caption.paragraphs.as_slice() else { return Err(UnsupportedContent); };
         if paragraph.text.contains(char::is_control) {
@@ -1325,8 +1336,9 @@ fn split_top_caption_run<'a>(
     let [first, emoji, tail] = children.as_slice() else { return None; };
     let RenderNodeType::TextRun(first_run) = &first.node_type else { return None; };
     let context = first_run.cell_context.as_ref()?;
-    let [outer, leaf] = context.path.as_slice() else { return None; };
-    if context.in_textbox || outer.text_direction != 0 || leaf.text_direction != 0
+    let (leaf, owners) = context.path.split_last()?;
+    if context.in_textbox || owners.is_empty() || owners.iter().any(|owner| owner.text_direction != 0)
+        || leaf.text_direction != 0
         || leaf.cell_index != super::objects::TABLE_CAPTION_CELL || leaf.cell_para_index != 0
     { return None; }
     let mut bounds = page_rect(first.bbox);
@@ -1376,14 +1388,32 @@ fn collect_nested_right_captions(
     overflow_only: bool, end_edit: bool,
 ) {
     let Some((table, owner)) = engine.resolve_table(rendered, None) else { return; };
-    if !full_flat_grid(table, &owner, cells) { return; }
+    collect_owner_cell_captions(engine, node, table, &owner, paper, clip, cells, captions, overflow_only, end_edit);
+}
+
+/// Captions of the tables placed directly in the cells of `table`. The read and edit projection
+/// also descends into each nested full grid, clipped by every owner cell; the right overflow
+/// projection stays at depth one.
+fn collect_owner_cell_captions(
+    engine: &EngineDocument, node: &RenderNode, table: &Table, owner: &ProjectedTableOwner,
+    paper: crate::Rect, clip: crate::Rect, cells: &[ProjectedTableCell], captions: &mut Vec<ProjectedRightCaption>,
+    overflow_only: bool, end_edit: bool,
+) {
+    if !full_flat_grid(table, owner, cells) { return; }
     for parent in &node.children {
-        let Some(cell) = project_cell(parent, table, &owner) else { continue; };
+        let Some(cell) = project_cell(parent, table, owner) else { continue; };
         let Some(viewport) = super::intersect_rects(paper, cell.bounds) else { continue; };
         let Some(visible) = super::intersect_rects(viewport, clip) else { continue; };
         for line in &parent.children {
-            if let Some(caption) = nested_caption(engine, line, parent, &owner, cell.model_cell, visible, viewport, cells, overflow_only, end_edit) {
+            if let Some(caption) = nested_caption(engine, line, parent, owner, cell.model_cell, visible, viewport, cells, overflow_only, end_edit) {
                 captions.push(caption);
+            }
+        }
+        if overflow_only { continue; }
+        for child in parent.children.iter().filter(|child| child.visible && !child.editor_only) {
+            let RenderNodeType::Table(rendered) = &child.node_type else { continue; };
+            if let Some((nested, nested_owner)) = engine.resolve_table(rendered, Some((owner, cell.model_cell))) {
+                collect_owner_cell_captions(engine, child, nested, &nested_owner, paper, visible, cells, captions, false, end_edit);
             }
         }
     }
@@ -1406,8 +1436,10 @@ fn nested_caption(
     // The line and nested table are siblings of the same physical parent cell.
     // The leaf tag alone identifies only the local paragraph/control.
     let step = TableOwnerStep { control: parent_owner.control, cell: model_cell, paragraph: tag.para_idx };
+    let mut ancestors = parent_owner.ancestors.clone();
+    ancestors.push(step);
     let expected = ProjectedTableOwner {
-        anchor: parent_owner.anchor, ancestors: vec![step], control: tag.control_idx,
+        anchor: parent_owner.anchor, ancestors, control: tag.control_idx,
     };
     let mut tables = parent.children.iter().filter_map(|child| {
         if !child.visible || child.editor_only { return None; }
@@ -1438,10 +1470,13 @@ fn nested_caption(
         let (run, context) = caption_run(node, &paragraph.text)?;
         (page_rect(run.bbox), context)
     };
-    let [outer, leaf] = context.path.as_slice() else { return None; };
+    // The run's cell path must spell the whole owner chain, then the caption's own table.
+    let (leaf, steps) = context.path.split_last()?;
     if context.parent_para_index != parent_owner.anchor.paragraph
-        || outer.control_index != step.control || outer.cell_index != step.cell
-        || outer.cell_para_index != step.paragraph || leaf.control_index != tag.control_idx
+        || steps.len() != expected.ancestors.len()
+        || !steps.iter().zip(&expected.ancestors).all(|(entry, step)| entry.control_index == step.control
+            && entry.cell_index == step.cell && entry.cell_para_index == step.paragraph)
+        || leaf.control_index != tag.control_idx
     { return None; }
     let right = viewport.x + viewport.width;
     if ![bounds.x, bounds.y, bounds.width, bounds.height].into_iter().all(f64::is_finite)

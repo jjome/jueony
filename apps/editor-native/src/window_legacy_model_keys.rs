@@ -2,16 +2,14 @@
 //! Windows profile's key store. The user sees which connections exist and what
 //! will happen to each before anything is written; key text is never shown.
 
-use std::path::Path;
-
 use super::{HWND, ProfileArea, ProfileDirectory, WindowState};
 use crate::model_job::provider_label;
+use crate::credential_session::{import_legacy_keys as import, review_legacy_keys as review};
 use jueony_editor_native::model_runtime::{
     ProviderId,
     legacy_connections::{
-        LegacyKeyImportReceipt, LegacyKeyPreview, LegacyKeyState, import_previewed_legacy_keys, preview_legacy_keys,
+        LegacyKeyImportReceipt, LegacyKeyPreview, LegacyKeyState,
     },
-    model_credentials::CredentialStore,
 };
 use windows::{
     Win32::UI::WindowsAndMessaging::{IDOK, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_OK, MB_OKCANCEL, MessageBoxW},
@@ -80,20 +78,6 @@ fn receipt_notice(receipt: &LegacyKeyImportReceipt) -> String {
     }
     parts.push("이전 연결 파일은 그대로 두었습니다.".to_owned());
     parts.join(" ")
-}
-
-/// Reads both stores without creating the native key folder.
-fn review(location: &ProfileDirectory, source: &Path) -> Result<LegacyKeyPreview, String> {
-    let directory = location.existing().map_err(|error| error.to_string())?;
-    let store = directory.as_deref().map(CredentialStore::open).transpose().map_err(|error| error.to_string())?;
-    preview_legacy_keys(source, store.as_ref()).map_err(|error| error.to_string())
-}
-
-/// Creates the key folder only now, after the user approved protected storage.
-fn import(location: &ProfileDirectory, source: &Path, approved: &LegacyKeyPreview) -> Result<LegacyKeyImportReceipt, String> {
-    let directory = location.ensure().map_err(|error| error.to_string())?;
-    let store = CredentialStore::open(&directory).map_err(|error| error.to_string())?;
-    import_previewed_legacy_keys(source, &store, approved).map_err(|error| error.to_string())
 }
 
 impl WindowState {
@@ -192,7 +176,7 @@ mod tests {
     use std::fs;
 
     use super::{fixture::*, *};
-    use jueony_editor_native::model_runtime::ApiKey;
+    use jueony_editor_native::model_runtime::{ApiKey, model_credentials::CredentialStore};
 
     #[test]
     fn r14_profile_review_creates_no_key_folder_until_the_import_is_approved() {

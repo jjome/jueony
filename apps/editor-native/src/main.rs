@@ -15,6 +15,8 @@ mod clipboard;
 #[cfg(windows)]
 mod comparison_text;
 #[cfg(windows)]
+mod credential_session;
+#[cfg(windows)]
 mod document_menu;
 #[cfg(windows)]
 mod document_tabs;
@@ -46,6 +48,8 @@ mod model_dialog;
 mod n_up;
 #[cfg(windows)]
 mod model_job;
+#[cfg(windows)]
+mod model_launch;
 #[cfg(windows)]
 mod model_session;
 #[cfg(windows)]

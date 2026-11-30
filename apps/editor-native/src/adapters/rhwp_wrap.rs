@@ -2675,11 +2675,20 @@ impl DocumentEngine for RhwpWrap {
     fn inline_png_size(
         &self, document: &Document, owner: BodyObjectAddress,
     ) -> Result<(PageLength, PageLength), DocumentError> {
-        let picture = document.body_png_picture(picture_address(owner)).map_err(picture_error)?;
-        if !picture.inline {
+        let address = picture_address(owner);
+        let (inline, width, height) = match document.body_png_picture(address) {
+            Ok(picture) => (picture.inline, picture.width, picture.height),
+            // NR-23 4차: an inline JPEG, BMP or TIFF that the preview now shows has the same size contract.
+            Err(rhwp_wrap::PictureError::InvalidPng) => {
+                let image = document.body_picture_image(address).map_err(picture_error)?;
+                (image.inline, image.width, image.height)
+            }
+            Err(error) => return Err(picture_error(error)),
+        };
+        if !inline {
             return Err(DocumentError::Unsupported);
         }
-        Ok((PageLength(picture.width.0), PageLength(picture.height.0)))
+        Ok((PageLength(width.0), PageLength(height.0)))
     }
 
     fn resize_inline_png(
@@ -2689,8 +2698,13 @@ impl DocumentEngine for RhwpWrap {
         if previous == size {
             return Ok(false);
         }
-        document.resize_inline_png(picture_address(owner), rhwp_wrap::PageLength(size.0.0), rhwp_wrap::PageLength(size.1.0))
-            .map_err(picture_error)?;
+        let address = picture_address(owner);
+        let (width, height) = (rhwp_wrap::PageLength(size.0.0), rhwp_wrap::PageLength(size.1.0));
+        if document.body_png_picture(address).is_ok() {
+            document.resize_inline_png(address, width, height)
+        } else {
+            document.resize_inline_picture(address, width, height)
+        }.map_err(picture_error)?;
         Ok(true)
     }
 
@@ -3437,6 +3451,16 @@ impl RhwpWrap {
 
     pub(crate) fn extended_root_footnote_view(document: &Document, page: u32, address: BodyNoteAddress) -> Result<String, DocumentError> {
         document.extended_root_footnote_view(page, engine_note(address)).map_err(note_error)
+    }
+
+    pub(crate) fn page_cell_footnote_view(
+        document: &Document, page: u32,
+    ) -> Result<crate::note_editing::CellFootnoteView, DocumentError> {
+        let view = document.page_cell_footnote_view(page).map_err(note_error)?;
+        Ok(crate::note_editing::CellFootnoteView {
+            cell: app_cell(view.cell), control: view.control, number: view.number,
+            text: view.text, style_fingerprints: view.style_fingerprints,
+        })
     }
 
     pub(crate) fn four_paragraph_footnote_view(

@@ -715,11 +715,14 @@ pub(super) fn preview_picture(
     }
     let asset = picture_asset(core, picture.image_attr.bin_data_id)?;
     let data = asset.data.load_limited_shared((*budget).min(MAX_PNG_BYTES))?;
-    if !data.starts_with(PNG_SIGNATURE) {
-        return None;
-    }
-    *budget = budget.checked_sub(data.len())?;
-    Some(PagePicture { address, inline, bounds, png: data.as_ref().to_vec() })
+    // NR-23 4차: an embedded JPEG, BMP or TIFF is shown through the engine's PNG conversion.
+    let png = if data.starts_with(PNG_SIGNATURE) {
+        data.as_ref().to_vec()
+    } else {
+        formats::preview_png(&asset.extension, data.as_ref())?
+    };
+    *budget = budget.checked_sub(data.len().max(png.len()))?;
+    Some(PagePicture { address, inline, bounds, png })
 }
 
 fn picture_asset(core: &DocumentCore, position: u16) -> Option<&::rhwp::model::bin_data::BinDataContent> {

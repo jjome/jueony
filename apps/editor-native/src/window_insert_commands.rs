@@ -6,7 +6,8 @@ impl WindowState {
         let Ok((version, at, setup)) = insertion else {
             return self.set_notice(hwnd, "본문에 캐럿을 놓고 그림을 넣으세요.");
         };
-        let path = match open_png(hwnd) {
+        // NR-23 4차: the picture command takes PNG, JPEG, BMP and TIFF files.
+        let path = match crate::image_file_dialog::open_picture(hwnd) {
             Ok(Some(path)) => path,
             Ok(None) => return,
             Err(error) => return show_file_error(hwnd, &error.to_string()),
@@ -61,7 +62,12 @@ impl WindowState {
     ) {
         let (version, at, setup) = insertion;
         let inserted = read_png(path).and_then(|png| {
-            let size = inline_dimensions(&png, setup)?;
+            // A PNG keeps its header-based size; other formats are measured by the insertion checks.
+            let size = if png.starts_with(b"\x89PNG\r\n\x1a\n") {
+                inline_dimensions(&png, setup)?
+            } else {
+                crate::picture_input::picture_dimensions(&png, setup)?
+            };
             self.preview.borrow_mut().insert_picture(version, at, size, &png)
         });
         match inserted {
@@ -69,9 +75,9 @@ impl WindowState {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
             }
-            Err(DocumentError::ImageLimit) => self.set_notice(hwnd, "PNG는 16MB 이하이고 가로·세로가 4096픽셀 이하여야 합니다."),
-            Err(DocumentError::InvalidImage) => self.set_notice(hwnd, "PNG 그림 파일을 읽을 수 없습니다."),
-            Err(_) => self.set_notice(hwnd, "현재 본문 위치에 PNG 그림을 넣을 수 없습니다."),
+            Err(DocumentError::ImageLimit) => self.set_notice(hwnd, "그림은 16MB 이하이고 가로·세로가 4096픽셀 이하여야 합니다."),
+            Err(DocumentError::InvalidImage) => self.set_notice(hwnd, "PNG·JPEG·BMP·TIFF 그림 파일을 읽을 수 없습니다."),
+            Err(_) => self.set_notice(hwnd, "현재 본문 위치에 그림을 넣을 수 없습니다."),
         }
     }
 }

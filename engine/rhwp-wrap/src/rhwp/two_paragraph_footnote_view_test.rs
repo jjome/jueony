@@ -390,6 +390,99 @@ fn g099_paired_root_footnotes_on_a_later_page_in_both_formats() {
     }
 }
 
+/// Adds a root footnote at body scalar `marker` with one paragraph per entry.
+/// The first entry follows the note's two leading spaces.
+fn add_root_note(document: &mut Document, marker: usize, paragraphs: &[&str]) {
+    let core = &mut document.inner.core;
+    let made: serde_json::Value = serde_json::from_str(&core.insert_footnote_native(0, 0, marker).unwrap()).unwrap();
+    let control = usize::try_from(made["controlIdx"].as_u64().unwrap()).unwrap();
+    core.insert_text_in_footnote_native(0, 0, control, 0, 2, paragraphs[0]).unwrap();
+    // The first split counts the two leading spaces and the number slot.
+    let mut end = paragraphs[0].chars().count() + 3;
+    for (index, text) in paragraphs.iter().enumerate().skip(1) {
+        core.split_paragraph_in_footnote_native(0, 0, control, index - 1, end, None).unwrap();
+        core.insert_text_in_footnote_native(0, 0, control, index, 0, text).unwrap();
+        end = text.chars().count();
+    }
+}
+
+fn root_footnotes(document: &Document) -> Vec<BodyNoteAddress> {
+    document.body_notes(BODY).unwrap().into_iter()
+        .filter(|note| note.kind == BodyNoteKind::Footnote && note.paragraph == 0)
+        .collect()
+}
+
+fn body_seed() -> Document {
+    let mut document = new_document(NewDocument::default()).unwrap();
+    document.inner.core.insert_text_native(0, 0, 0, "본문 표시 위치").unwrap();
+    document
+}
+
+/// Three root footnotes drawn whole on one page are each read by owner; the
+/// single-paragraph note keeps its own view.
+#[test]
+fn g099_three_root_footnotes_on_one_page_in_both_formats() {
+    let unsupported = Err(BodyNoteError::UnsupportedContent);
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let mut seed = paired_note_seed(4);
+        add_root_note(&mut seed, 6, &["셋째 각주"]);
+        let document = open_document(&seed.encode(format).unwrap()).unwrap();
+        let before = document.encode(format).unwrap();
+        let core = &document.inner.core;
+        assert_eq!(core.page_count(), 1, "{format:?}");
+        assert!(core.get_page_footnote_info_native(0, 2).is_ok());
+        assert!(core.get_page_footnote_info_native(0, 3).is_err());
+        let roots = root_footnotes(&document);
+        let [first, second, third] = roots.as_slice() else { panic!("three root footnotes") };
+        assert_eq!((0..3).map(|slot| page_root_footnote_owner(core, 0, slot)).collect::<Vec<_>>(),
+            roots.iter().copied().map(Ok).collect::<Vec<_>>());
+        assert_eq!(document.two_paragraph_footnote_view(0, *first), Ok(Some([NOTE_FIRST, SECOND].join("\r\n"))));
+        assert_eq!(document.two_paragraph_footnote_view(0, *second), Ok(Some([OTHER_FIRST, OTHER_LAST].join("\r\n"))));
+        assert_eq!(document.two_paragraph_footnote_view(0, *third), Ok(None));
+        assert_eq!(document.three_paragraph_footnote_view(0, *first), unsupported);
+        assert_eq!(document.two_paragraph_footnote_view(1, *first), unsupported);
+        assert_eq!(document.encode(format).unwrap(), before);
+    }
+}
+
+/// Two root footnotes sharing a page are read by owner when one of them has
+/// three or more paragraphs, each with the view that fits its own length.
+#[test]
+fn g099_root_footnote_pairs_with_a_longer_note_in_both_formats() {
+    let unsupported = Err(BodyNoteError::UnsupportedContent);
+    let fifth = "다섯째🚀 문단";
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        // Two paragraphs beside three.
+        let mut seed = note_seed();
+        add_root_note(&mut seed, 4, &[&OTHER_FIRST[2..], OTHER_LAST, THIRD]);
+        let document = open_document(&seed.encode(format).unwrap()).unwrap();
+        let before = document.encode(format).unwrap();
+        assert_eq!(document.inner.core.page_count(), 1, "{format:?}");
+        let [first, second]: [BodyNoteAddress; 2] = root_footnotes(&document).try_into().unwrap();
+        assert_eq!(document.two_paragraph_footnote_view(0, first), Ok(Some([NOTE_FIRST, SECOND].join("\r\n"))));
+        assert_eq!(document.three_paragraph_footnote_view(0, second), Ok([OTHER_FIRST, OTHER_LAST, THIRD].join("\r\n")));
+        assert_eq!(document.two_paragraph_footnote_view(0, second), unsupported);
+        assert_eq!(document.four_paragraph_footnote_view(0, second), unsupported);
+        assert_eq!(document.three_paragraph_footnote_view(1, second), unsupported);
+        assert_eq!(document.encode(format).unwrap(), before);
+
+        // Five paragraphs beside four.
+        let mut seed = body_seed();
+        add_root_note(&mut seed, 2, &[FIRST, SECOND, THIRD, FOURTH, fifth]);
+        add_root_note(&mut seed, 4, &[&OTHER_FIRST[2..], OTHER_LAST, THIRD, FOURTH]);
+        let document = open_document(&seed.encode(format).unwrap()).unwrap();
+        let before = document.encode(format).unwrap();
+        assert_eq!(document.inner.core.page_count(), 1, "{format:?}");
+        let [first, second]: [BodyNoteAddress; 2] = root_footnotes(&document).try_into().unwrap();
+        assert_eq!(document.extended_root_footnote_view(0, first), Ok([NOTE_FIRST, SECOND, THIRD, FOURTH, fifth].join("\r\n")));
+        assert_eq!(document.four_paragraph_footnote_view(0, second), Ok([OTHER_FIRST, OTHER_LAST, THIRD, FOURTH].join("\r\n")));
+        assert_eq!(document.extended_root_footnote_view(0, second), unsupported);
+        assert_eq!(document.three_paragraph_footnote_view(0, second), unsupported);
+        assert_eq!(document.extended_root_footnote_view(1, first), unsupported);
+        assert_eq!(document.encode(format).unwrap(), before);
+    }
+}
+
 /// A multi-paragraph root footnote whose marker moves to the second page is
 /// read on that page only, in both formats.
 #[test]
@@ -657,12 +750,20 @@ fn exercise_paired_note(format: DocumentFormat, extension: &str) {
     assert_eq!(ambiguous.body_note_return_position(a), ambiguous.body_note_return_position(b));
     for owner in [a, b] { assert_eq!(ambiguous.two_paragraph_footnote_view(0, owner), unsupported); }
 
+    // A third root footnote no longer hides the pair (see
+    // g099_three_root_footnotes_on_one_page_in_both_formats), but a third
+    // note whose marker shares a position with another makes the page ambiguous.
     let mut extra = paired_note_seed(4);
-    extra.inner.core.insert_footnote_native(0, 0, 6).unwrap();
+    add_root_note(&mut extra, 2, &["셋째 각주"]);
     let extra = open_document(&extra.encode(format).unwrap()).unwrap();
     assert!(extra.inner.core.get_page_footnote_info_native(0, 2).is_ok());
-    let first = extra.body_notes(BODY).unwrap()[0];
-    assert_eq!(extra.two_paragraph_footnote_view(0, first), unsupported);
+    let roots = root_footnotes(&extra);
+    assert_eq!(roots.len(), 3);
+    let positions: Vec<_> = roots.iter().map(|&owner| extra.body_note_return_position(owner).unwrap()).collect();
+    assert!(positions.iter().enumerate().any(|(index, position)| positions[..index].contains(position)));
+    for owner in roots {
+        assert!(matches!(extra.two_paragraph_footnote_view(0, owner), Err(BodyNoteError::UnsupportedContent) | Ok(None)));
+    }
 
     if let Some(directory) = std::env::var_os("JUEONY_G099_EXPORT_PAIRED_TWO_PARAGRAPH_FOOTNOTES") {
         use std::io::Write;

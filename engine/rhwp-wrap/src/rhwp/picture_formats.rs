@@ -1,4 +1,4 @@
-//! [NR-23 N038 3차] Inline body pictures embedded as JPEG or BMP, beside PNG.
+//! [NR-23 N038 3차·4차] Inline body pictures embedded as JPEG, BMP or TIFF, beside PNG.
 //!
 //! The engine's picture insertion and its picture property write take any embedded image
 //! format, and its painter decodes BMP, JPEG, PNG and TIFF (not GIF), so no engine patch
@@ -19,12 +19,24 @@ use crate::{
 };
 
 impl PictureImageFormat {
+    /// NR-23 4차: detects a supported picture format from its bytes and reads its pixel size
+    /// with the same checks as an insertion. A PNG is fully decoded.
+    pub fn measure(bytes: &[u8]) -> Result<(Self, u32, u32), PictureError> {
+        if bytes.len() > MAX_PNG_BYTES {
+            return Err(PictureError::ImageLimit);
+        }
+        let format = Self::of_bytes(bytes).ok_or(PictureError::InvalidPng)?;
+        let (width, height) = format.natural_size()(bytes)?;
+        Ok((format, width, height))
+    }
+
     /// The file extension the picture is stored under.
     pub fn extension(self) -> &'static str {
         match self {
             Self::Png => "png",
             Self::Jpeg => "jpg",
             Self::Bmp => "bmp",
+            Self::Tiff => "tif",
         }
     }
 
@@ -35,6 +47,8 @@ impl PictureImageFormat {
             Some(Self::Jpeg)
         } else if bytes.starts_with(b"BM") {
             Some(Self::Bmp)
+        } else if bytes.starts_with(b"II*\x00") || bytes.starts_with(b"MM\x00*") {
+            Some(Self::Tiff)
         } else {
             None
         }
@@ -45,6 +59,7 @@ impl PictureImageFormat {
             "png" => Some(Self::Png),
             "jpg" | "jpeg" => Some(Self::Jpeg),
             "bmp" => Some(Self::Bmp),
+            "tif" | "tiff" => Some(Self::Tiff),
             _ => None,
         }
     }
@@ -54,8 +69,30 @@ impl PictureImageFormat {
             Self::Png => validate_static_png,
             Self::Jpeg => jpeg_size,
             Self::Bmp => bmp_size,
+            Self::Tiff => tiff_size,
         }
     }
+}
+
+/// NR-23 4차: the PNG the native preview layer paints for an embedded JPEG, BMP or TIFF.
+/// It is the engine's own conversion, and its pixel size must match the picture header.
+/// A PNG is not converted here; the caller shows its bytes as they are.
+pub(super) fn preview_png(extension: &str, bytes: &[u8]) -> Option<Vec<u8>> {
+    use ::rhwp::renderer::image_resolver::{bmp_bytes_to_png_bytes, cmyk_jpeg_bytes_to_png_bytes, tiff_bytes_to_png_bytes};
+    let format = PictureImageFormat::of_bytes(bytes)
+        .filter(|format| PictureImageFormat::of_extension(extension) == Some(*format))?;
+    let size = format.natural_size()(bytes).ok()?;
+    let png = match format {
+        PictureImageFormat::Png => return None,
+        // The engine's JPEG conversion decodes any JPEG to RGB, not only four-component ones.
+        PictureImageFormat::Jpeg => cmyk_jpeg_bytes_to_png_bytes(bytes)?,
+        PictureImageFormat::Bmp => bmp_bytes_to_png_bytes(bytes)?,
+        PictureImageFormat::Tiff => tiff_bytes_to_png_bytes(bytes)?,
+    };
+    let header = png.strip_prefix(b"\x89PNG\r\n\x1a\n")?.get(..16)?;
+    let width = u32::from_be_bytes(header[8..12].try_into().ok()?);
+    let height = u32::from_be_bytes(header[12..16].try_into().ok()?);
+    (&header[..8] == b"\0\0\0\x0dIHDR" && (width, height) == size && png.len() <= MAX_PNG_BYTES).then_some(png)
 }
 
 fn checked_side(width: u32, height: u32) -> Result<(u32, u32), PictureError> {
@@ -142,6 +179,50 @@ fn bmp_size(bytes: &[u8]) -> Result<(u32, u32), PictureError> {
         return Err(invalid);
     }
     checked_side(width, height)
+}
+
+/// NR-23 4차: the pixel size of a TIFF from the width and length tags of its first image
+/// directory. Each tag must hold one SHORT or LONG value.
+fn tiff_size(bytes: &[u8]) -> Result<(u32, u32), PictureError> {
+    let invalid = PictureError::InvalidPng;
+    if bytes.len() > MAX_PNG_BYTES {
+        return Err(PictureError::ImageLimit);
+    }
+    let little = match bytes.get(..4) {
+        Some([0x49, 0x49, 0x2A, 0x00]) => true,
+        Some([0x4D, 0x4D, 0x00, 0x2A]) => false,
+        _ => return Err(invalid),
+    };
+    let u16_at = |at: usize| bytes.get(at..at + 2).map(|b| {
+        if little { u16::from_le_bytes([b[0], b[1]]) } else { u16::from_be_bytes([b[0], b[1]]) }
+    });
+    let u32_at = |at: usize| bytes.get(at..at + 4).map(|b| {
+        let b = [b[0], b[1], b[2], b[3]];
+        if little { u32::from_le_bytes(b) } else { u32::from_be_bytes(b) }
+    });
+    let directory = u32_at(4).ok_or(invalid)? as usize;
+    let entries = usize::from(u16_at(directory).ok_or(invalid)?);
+    if directory < 8 || entries == 0 {
+        return Err(invalid);
+    }
+    let (mut width, mut height) = (None, None);
+    for index in 0..entries {
+        let entry = directory + 2 + index * 12;
+        let tag = u16_at(entry).ok_or(invalid)?;
+        let kind = u16_at(entry + 2).ok_or(invalid)?;
+        let count = u32_at(entry + 4).ok_or(invalid)?;
+        let value = match (kind, count) {
+            (3, 1) => u32::from(u16_at(entry + 8).ok_or(invalid)?),
+            (4, 1) => u32_at(entry + 8).ok_or(invalid)?,
+            _ => continue,
+        };
+        match tag {
+            256 => width = Some(value),
+            257 => height = Some(value),
+            _ => {}
+        }
+    }
+    checked_side(width.ok_or(invalid)?, height.ok_or(invalid)?)
 }
 
 impl EngineDocument {
@@ -337,15 +418,26 @@ mod tests {
         wide[18..22].copy_from_slice(&4097i32.to_le_bytes());
         assert_eq!(bmp_size(&wide), Err(PictureError::ImageLimit));
 
+        let tiff = include_bytes!("../../tests/fixtures/two-by-one.tif");
+        assert_eq!(PictureImageFormat::of_bytes(tiff), Some(PictureImageFormat::Tiff));
+        assert_eq!(tiff_size(tiff), Ok((2, 1)));
+        let mut big_endian = vec![0x4D, 0x4D, 0x00, 0x2A, 0, 0, 0, 8, 0, 2];
+        big_endian.extend_from_slice(&[0x01, 0x00, 0, 3, 0, 0, 0, 1, 0, 5, 0, 0]);
+        big_endian.extend_from_slice(&[0x01, 0x01, 0, 4, 0, 0, 0, 1, 0, 0, 0, 3]);
+        assert_eq!(tiff_size(&big_endian), Ok((5, 3)));
+        assert_eq!(tiff_size(&big_endian[..20]), Err(PictureError::InvalidPng));
+        assert_eq!(PictureImageFormat::of_extension("TIFF"), Some(PictureImageFormat::Tiff));
+
         assert_eq!(PictureImageFormat::of_bytes(b"GIF89a\x02\0\x01\0"), None);
         assert_eq!(PictureImageFormat::of_extension("JPEG"), Some(PictureImageFormat::Jpeg));
     }
 
     #[test]
-    fn jpeg_and_bmp_inline_pictures_insert_resize_and_reopen_in_both_formats() {
+    fn jpeg_bmp_and_tiff_inline_pictures_insert_resize_and_reopen_in_both_formats() {
         let jpeg = include_bytes!("../../tests/fixtures/two-by-one.jpg").to_vec();
         let bmp = encode_bmp(2, 1);
-        for (bytes, format) in [(jpeg, PictureImageFormat::Jpeg), (bmp, PictureImageFormat::Bmp)] {
+        let tiff = include_bytes!("../../tests/fixtures/two-by-one.tif").to_vec();
+        for (bytes, format) in [(jpeg, PictureImageFormat::Jpeg), (bmp, PictureImageFormat::Bmp), (tiff, PictureImageFormat::Tiff)] {
             let mut seed = new_document(NewDocument::default()).unwrap();
             seed.inner.core.insert_text_native(0, 0, 0, "앞뒤").unwrap();
             let at = TextPosition { paragraph: FIRST, byte: "앞".len() };
@@ -354,6 +446,10 @@ mod tests {
             assert_eq!((image.format, image.natural_width_px, image.natural_height_px, image.inline), (format, 2, 1, true));
             assert_eq!(image.digest, bytes_digest(&bytes));
             assert_eq!(seed.body_png_picture(address), Err(PictureError::InvalidPng), "{format:?} is not a PNG");
+            let layout = seed.layout(crate::PageRange(0..1)).unwrap();
+            let [shown] = layout.pages[0].pictures.as_slice() else { panic!("{format:?}: the preview layer shows the picture") };
+            assert_eq!((shown.address, shown.inline), (address, true), "{format:?}");
+            assert_eq!(validate_static_png(&shown.png), Ok((2, 1)), "{format:?}: the engine conversion keeps the pixel grid");
 
             for document_format in FORMATS {
                 let mut document = open_document(&seed.encode(document_format).unwrap()).unwrap();

@@ -189,6 +189,14 @@ pub(crate) fn collect_updated_password(
     collect_password_pair(owner, "보호 원본 새 암호", &UPDATED_PASSWORD_CONTROLS)
 }
 
+/// R05: the password for saving the open plain original as a protected original in place. It is
+/// the password pair dialog of the protected copy, with the original's labels.
+pub(crate) fn collect_original_password(
+    owner: HWND,
+) -> Result<Option<[Zeroizing<Vec<u8>>; 2]>, ModelDialogError> {
+    collect_password_pair(owner, "원본에 암호 걸기", &ORIGINAL_PASSWORD_CONTROLS)
+}
+
 fn collect_password_pair(
     owner: HWND, title: &str, controls: &[Control],
 ) -> Result<Option<[Zeroizing<Vec<u8>>; 2]>, ModelDialogError> {
@@ -2008,6 +2016,13 @@ const UPDATED_PASSWORD_CONTROLS: [Control; 7] = {
     controls[1].text = "새 암호";
     controls[3].text = "새 암호 확인";
     controls[6].text = "변경";
+    controls
+};
+
+const ORIGINAL_PASSWORD_CONTROLS: [Control; 7] = {
+    let mut controls = COPY_PASSWORD_CONTROLS;
+    controls[1].text = "원본 암호";
+    controls[6].text = "암호 걸기";
     controls
 };
 

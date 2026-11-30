@@ -171,6 +171,13 @@ impl Host {
         self.editing.body_pictures(self.current_document(version)?, paragraph)
     }
 
+    pub(crate) fn insert_inline_picture(
+        &mut self, version: DocumentVersion, at: TextPosition, size: (PageLength, PageLength), bytes: &[u8],
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_inline_picture(document, version, at, size, bytes)
+    }
+
     pub(crate) fn resize_inline_picture_with_recording<P>(
         &mut self, version: DocumentVersion, owner: BodyObjectAddress, size: (PageLength, PageLength),
         publish: impl FnOnce() -> Result<(), P>,

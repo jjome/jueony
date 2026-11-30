@@ -376,6 +376,7 @@ impl crate::model_session::PendingDocumentEdit {
             Self::MasterLine(_, review) => review.structure_units(),
             Self::SolidBackground(_, review) => review.structure_units(),
             Self::SectionColumns(review) => review.structure_units(),
+            Self::TableRowSplit(review) => review.structure_units(),
             _ => return None,
         })
     }

@@ -1964,7 +1964,7 @@ impl WindowState {
 
     fn capture_replace_primary_request(&self, hwnd: HWND, single: bool) -> std::result::Result<Option<(crate::agent_review::ReplacePrimaryTarget, String)>, String> {
         let target = self.preview.borrow().merged_paragraph_target()
-            .ok_or("문구를 바꿀 가로 병합 셀을 선택하세요.")?;
+            .ok_or("문구를 바꿀 병합 셀을 선택하세요.")?;
         let input = crate::story_dialog::edit_single_line(
             hwnd, "병합 셀 교체 범위", if single {
                 "문단 번호와 바꿀 한 글자를 입력하세요 (예: 2:둘). 확인한 글자만 전송합니다."

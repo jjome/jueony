@@ -6,7 +6,8 @@ thread_local! {
     static NEW_CAPTION: Cell<&'static str> = const { Cell::new("") };
 }
 
-const CAPTION: &str = "새 캡션 설명";
+// One plain run, as in the existing nested caption fixtures.
+const CAPTION: &str = "Nested note";
 
 unsafe extern "system" fn enter_new_caption(owner: HWND, _: u32, timer: usize, _: u32) {
     let Some(dialog) = owned_popup(owner) else { return };
@@ -79,7 +80,8 @@ fn native_openai_n006_nested_caption_creation_and_removal() {
             }
         };
         let mut reader = jueony_editor_native::open();
-        let empty = reader.open_document(&super::fixture::isolated_captionless_nested_table()).unwrap();
+        let empty_bytes = super::fixture::isolated_captionless_nested_table();
+        let empty = reader.open_document(&empty_bytes).unwrap();
         let address = {
             let found = reader.find_nested_cell_text(empty, "왼쪽").unwrap().matches;
             let [found] = found.as_slice() else { panic!("expected one first nested cell") };
@@ -101,9 +103,10 @@ fn native_openai_n006_nested_caption_creation_and_removal() {
         ];
         for (name, direction, create, label, command, opposite, tool_name, wrong_tool, prompt) in operations {
             assert_eq!(jueony_editor_native::model_runtime::OpenAiResponses::nested_caption_lifecycle_wire(direction, create).0, prompt);
-            // A removal starts from the caption that the same product path creates.
-            let seed = if create { empty } else {
-                reader.create_nested_vertical_caption(empty, 0, &address, direction, CAPTION).unwrap()
+            // A removal starts from the caption that the same product path creates on a fresh copy.
+            let opened = reader.open_document(&empty_bytes).unwrap();
+            let seed = if create { opened } else {
+                reader.create_nested_vertical_caption(opened, 0, &address, direction, CAPTION).unwrap()
             };
             for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
                 let input = reader.encode_document(seed, format).unwrap();

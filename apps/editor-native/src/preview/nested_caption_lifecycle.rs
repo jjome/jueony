@@ -267,6 +267,7 @@ mod tests {
             assert_eq!(std::fs::read(&input).unwrap(), bytes);
 
             // Removal starts from the saved copy that the creation produced.
+            let created_bytes = std::fs::read(&created).unwrap();
             let mut preview = open_selected(created.clone());
             let with_caption = preview.version;
             let with_caption_bytes = preview.editor.encode_document(with_caption, format).unwrap();
@@ -294,12 +295,12 @@ mod tests {
             assert!(only_caption_differs(&cleared.pages[0], &saved.pages[0], caption));
             preview.restore_history(false);
             assert_eq!(preview.editor.encode_document(preview.version, format).unwrap(), with_caption_bytes);
-            assert_eq!(std::fs::read(&created).unwrap(), with_caption_bytes);
+            assert_eq!(std::fs::read(&created).unwrap(), created_bytes);
         }
     }
 
     #[test]
-    fn n006_agent_bottom_caption_removal_keeps_the_sibling_table_caption_in_both_formats() {
+    fn n006_agent_bottom_caption_removal_rejects_a_moved_caret_and_keeps_neighbor_cells_in_both_formats() {
         let folder = tempfile::tempdir().unwrap();
         let mut reader = jueony_editor_native::open();
         let seed = reader.open_document(&fixture::isolated_removable_bottom_caption()).unwrap();

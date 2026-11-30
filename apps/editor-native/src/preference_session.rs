@@ -64,3 +64,40 @@ pub(crate) fn auto_recovery_schedule(
     let store = ViewPreferencesStore::open(&directory)?;
     Ok(store.load_auto_recovery_setting()?.schedule())
 }
+
+/// The saved chat pane width revision, or an empty one before the profile folder exists.
+pub(crate) fn chat_pane_width_snapshot(
+    profile: Option<&ProfileDirectory>,
+) -> Option<jueony_editor_native::view_preferences::ChatPaneWidthSnapshot> {
+    use jueony_editor_native::view_preferences::ChatPaneWidthSnapshot;
+    let Some(profile) = profile else { return Some(ChatPaneWidthSnapshot::default()) };
+    let Some(directory) = profile.existing().ok()? else { return Some(ChatPaneWidthSnapshot::default()) };
+    ViewPreferencesStore::open(&directory).ok()?.load_chat_pane_width_snapshot().ok()
+}
+
+/// Saves the chat pane width over the revision the window observed, when it observed one.
+pub(crate) fn save_chat_pane_width(
+    profile: &ProfileDirectory, width: i32,
+    expected: Option<&jueony_editor_native::view_preferences::ChatPaneWidthSnapshot>,
+) -> Result<(), Box<dyn Error>> {
+    let store = ViewPreferencesStore::open(&profile.ensure()?)?;
+    store.save_chat_pane_width(width, expected)?;
+    Ok(())
+}
+
+/// The saved chat pane visibility, or an empty revision before the profile folder exists.
+pub(crate) fn chat_pane_view(
+    profile: &ProfileDirectory,
+) -> Result<jueony_editor_native::view_preferences::ChatPaneViewSnapshot, Box<dyn Error>> {
+    use jueony_editor_native::view_preferences::ChatPaneViewSnapshot;
+    let Some(directory) = profile.existing()? else { return Ok(ChatPaneViewSnapshot::default()) };
+    Ok(ViewPreferencesStore::open(&directory)?.load_chat_pane_view()?)
+}
+
+/// Saves the chat pane visibility over the observed revision and returns the new revision.
+pub(crate) fn save_chat_pane_view(
+    profile: &ProfileDirectory, expected: &jueony_editor_native::view_preferences::ChatPaneViewSnapshot, value: &str,
+) -> Result<jueony_editor_native::view_preferences::ChatPaneViewSnapshot, Box<dyn Error>> {
+    let store = ViewPreferencesStore::open(&profile.ensure()?)?;
+    Ok(store.save_chat_pane_view(expected, value)?)
+}

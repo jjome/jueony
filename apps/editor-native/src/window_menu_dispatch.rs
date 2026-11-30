@@ -76,6 +76,7 @@ impl WindowState {
             MenuCommand::Save => self.run_file_command(hwnd, FileCommand::Save),
             MenuCommand::SaveAs => self.run_file_command(hwnd, FileCommand::SaveNew),
             MenuCommand::SavePasswordCopy => self.run_file_command(hwnd, FileCommand::SavePasswordCopy),
+            MenuCommand::ProtectOriginal => self.protect_original(hwnd),
             MenuCommand::ExportReviewBundle => self.run_file_command(hwnd, FileCommand::ExportReviewBundle),
             MenuCommand::OpenReviewBundle => self.run_file_command(hwnd, FileCommand::OpenReviewBundle),
             MenuCommand::OpenReviewBundleAttachment => self.run_file_command(hwnd, FileCommand::OpenReviewBundleAttachment),

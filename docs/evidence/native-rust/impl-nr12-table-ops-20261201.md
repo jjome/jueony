@@ -54,17 +54,18 @@
 
 ## N009 표 계산식 Agent 편집·갱신 — 부분 구현
 
-커밋 `69d8b9c15`
+커밋 `69d8b9c15`, 메뉴 문구 `96a49e188`
 
 ### 사용자 동작
 
 - AI 저장 합계 갱신(1845)이 HWPX에서 **선택한 수식 셀 자체**의 저장 수식을 갱신한다. 이전에는 선택 셀 왼쪽의 수식만 대상으로 했다. 선택 셀에 수식이 없으면 기존처럼 왼쪽 셀을 쓴다.
 - 대상 수식이 **직접 참조 AVERAGE**여도 같은 승인·사본 검증 경로로 갱신한다. 사본 검증과 재열기 대조를 SUM 전용 조회에서 직접 수식 조회(`preview_stored_direct_formula_refresh`)로 바꿨다. 적용은 기존 `apply_stored_sum_refresh`가 수식 ID·식·저장값·계산값 일치를 다시 확인한다.
 - HWP는 기존 왼쪽 셀 SUM 갱신 사본 저장을 그대로 쓴다.
+- 메뉴 1845의 이름을 "OpenAI 선택 또는 왼쪽 셀의 저장 수식 갱신 제안…"으로 바꿨다.
 
 ### 바꾼 파일
 
-`apps/editor-native/src/preview_table_calculation.rs`
+`apps/editor-native/src/preview_table_calculation.rs`, `document_menu.rs`(문구 한 줄)
 
 ### 합본 실행 표적
 
@@ -74,19 +75,19 @@
 ### 남은 것과 이유
 
 - AI가 **새 수식 식이나 표시 형식을 제안해 바꾸는 편집**(1918의 AI 판)은 만들지 않았다. 응답 슬롯에 식·형식 문자열을 받는 새 OpenAI 도구 스키마와 메뉴가 필요하다.
-- 메뉴 문구 "왼쪽 셀의 저장 합계 갱신"은 허브 파일 충돌을 피하려고 바꾸지 않았다. 통합 때 "선택 또는 왼쪽 셀"로 고치는 것이 맞다.
 - 선택 셀 갱신과 AVERAGE에 대한 Win32 와이어 시나리오는 추가하지 않았다.
 - 일반 HWP 수식 갱신과 여러 쪽 분할 표는 기존 보호를 유지한다. 한글 2024 계산 결과 대조: **외부 환경 필요**.
 
 ## N010 날짜·수식 자동 채우기 — 부분 구현
 
-커밋 `cd296fb58`
+커밋 `cd296fb58`(병합 표 옆 채우기), `3a8ee4589`(같은 값 채우기)
 
 ### 사용자 동작
 
 - 병합 셀이 있는 표에서 **병합되지 않은 셀만으로 이루어진 직사각형**에 날짜 채우기(하루·한 주·한 달·1년·사용자 간격)와 정수 채우기를 한 번의 편집으로 적용한다. 수동 메뉴와 AI 날짜 채우기(1824·1841) 모두 해당한다. 기준 셀이나 대상이 병합 셀이면 변경 없이 거절한다.
 - 일직선 날짜·정수 채우기는 병합 표에서도 엔진이 이미 받았으나 AI 날짜 채우기가 병합 표를 일괄 거절했다. 이제 같은 쪽·같은 표이면 받는다.
 - AI 날짜 채우기 사본 검증에 병합 셀 영역의 위치·크기 불변 대조를 더했다.
+- **같은 값(고정값) 채우기.** 표 편집 메뉴와 셀 블록 빠른 메뉴에 "같은 값 채우기…"(메뉴 ID 2240)를 추가했다. 행·열 선택은 시작 셀의 글자를 나머지 셀에, 직사각형은 각 행 왼쪽 셀의 글자를 그 행의 나머지 셀에 한 번의 편집으로 복사한다. 미리보기 확인 창, 단일 Undo, 같은 값이면 변경 없음을 기존 채우기 흐름과 같이 쓴다. 기준 셀은 한 문단·제어 문자 없는 1–1000자 글자여야 하고 보호된 대상·병합 셀·잠긴 표는 거절한다. 병합 표에서도 병합되지 않은 셀에는 적용된다. 공개 API는 `Jueony::preview_table_copies`와 `TableValueEdit::FillCopies`(결과 `TableValueOutcome::CopiesFilled`)다.
 
 ### 검증 방식(코드)
 
@@ -94,26 +95,32 @@
 
 ### 바꾼 파일
 
-`engine/rhwp-wrap/src/rhwp/table_fill.rs`, `table_dates.rs`, `table_integers.rs`, `table_rows/span_grid.rs`(시험), `apps/editor-native/src/preview_month_fill_agent.rs`
+- 엔진: `engine/rhwp-wrap/src/rhwp/table_fill.rs`, `table_dates.rs`, `table_integers.rs`, `table_rows/span_grid.rs`(시험), `engine/rhwp-wrap/src/lib.rs`(`preview_table_copies`, `fill_table_copies`)
+- 앱: `preview_month_fill_agent.rs`, `preview.rs`(`TableFillKind::Copies`), `domain/model.rs`, `contracts.rs`, `adapters/rhwp_wrap.rs`, `domain/services/editing.rs`, `host.rs`, `jueony.rs`
+- 메뉴: `document_menu.rs`(명령·항목·사용 가능 판정), `window.rs`(분기 한 줄, 기존 채우기 창의 제목·간격 분기), `window_quick_menu.rs`, `hangul_command_map.rs`(84행 표 자동 채우기 목록·설명)
 
 ### 합본 실행 표적
 
 - 래퍼: `table_rows::span_grid::tests::n010_date_grid_fills_unmerged_cells_beside_merges_in_both_formats`
 - 편집기 통합 `tests/native_merged_table_fill.rs`: `n010_date_grid_below_a_merged_title_fills_once_and_reopens_in_both_formats`, `n010_integer_grid_and_date_line_beside_a_merged_title_in_both_formats`
-- 회귀: `native_openai_n010_*` 네 개, `native_n010_date_grid_menu_round_trips_both_formats`, `table_dates`·`table_fill`·`table_integers` 모듈 시험
+- 편집기 통합 `tests/native_table_copies.rs`: `n010_fixed_value_line_and_rectangle_copies_are_single_edits_in_both_formats`, `n010_fixed_value_copy_beside_a_merged_title_refuses_the_title_in_both_formats`
+- 회귀: `native_openai_n010_*` 네 개, `native_n010_date_grid_menu_round_trips_both_formats`, `table_dates`·`table_fill`·`table_integers` 모듈 시험, `document_menu`의 메뉴 ID 중복 시험, `hangul_command_map::n019_*`, `window_hangul_shortcuts_test::n019_quick_menu_and_edit_menu_follow_body_cell_and_block_state_in_both_formats`
 
 ### 남은 것과 이유
 
-- **고정값 채우기**(기준 셀 문자열을 선택 셀에 복사)는 구현하지 않았다. 새 메뉴 ID와 허브 등록이 필요해 다른 세션과 충돌 위험이 크다.
+- 같은 값 채우기의 실제 Win32 메뉴 시험과 AI 제안 경로는 만들지 않았다.
 - **중첩 표**와 **병합 대표 셀 자체**를 대상으로 하는 채우기는 범위 밖이다.
 - 병합 표 날짜 채우기의 AI Win32 와이어 시나리오는 추가하지 않았다. 기존 네 와이어 시험이 평면 표 회귀를 맡는다.
 - 한글 2024 대조: **외부 환경 필요**.
 
 ## 통합 때 겹칠 수 있는 공유 파일
 
-허브 `window.rs`와 메뉴 등록표(`document_menu.rs`)는 건드리지 않았다. 아래는 끝부분에 메서드 하나를 추가하거나 한 함수 안을 고친 곳이다.
+같은 값 채우기 전에 통합 브랜치 `claude/native-integration-20261201`(`449666f82`)를 합쳤고, 그 위에서 허브 파일을 최소한으로 고쳤다. 아래는 메서드·분기 하나를 추가하거나 한 함수 안을 고친 곳이다.
 
-- `apps/editor-native/src/jueony.rs`, `host.rs`, `contracts.rs`, `adapters/rhwp_wrap.rs`, `domain/services/editing.rs`, `domain/model.rs`, `lib.rs` — 각 한 블록 추가
-- `apps/editor-native/src/preview.rs` — `insert_table_row`, `insert_table_column` 두 함수 본문
+- `apps/editor-native/src/window.rs` — 메뉴 분기 한 줄, `run_table_fill_with_interval`의 두 `match`에 `Copies` 분기
+- `apps/editor-native/src/document_menu.rs` — `FillTableCopies = 2240`, 메뉴 항목 한 줄, 사용 가능 판정 한 줄, 1845 문구
+- `apps/editor-native/src/window_quick_menu.rs`, `hangul_command_map.rs` — 한 줄씩
+- `apps/editor-native/src/jueony.rs`, `host.rs`, `contracts.rs`, `adapters/rhwp_wrap.rs`, `domain/services/editing.rs`, `domain/model.rs`, `lib.rs` — 각 한두 블록 추가
+- `apps/editor-native/src/preview.rs` — `insert_table_row`, `insert_table_column` 본문과 `TableFillKind`·채우기 미리보기·적용 분기
 - `apps/editor-native/src/agent_simple_row.rs`, `agent_empty_row_delete.rs`, `preview_month_fill_agent.rs`, `preview_table_calculation.rs`
-- `engine/rhwp-wrap/src/lib.rs`(타입 하나, 메서드 하나), `rhwp/table_rows.rs`·`table_columns.rs`(모듈 선언), `rhwp/table_fill.rs`, `table_dates.rs`, `table_integers.rs`
+- `engine/rhwp-wrap/src/lib.rs`(타입 하나, 메서드 세 개), `rhwp/table_rows.rs`·`table_columns.rs`(모듈 선언), `rhwp/table_fill.rs`, `table_dates.rs`, `table_integers.rs`

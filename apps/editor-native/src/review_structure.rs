@@ -348,6 +348,7 @@ impl crate::model_session::PendingDocumentEdit {
     #[allow(unreachable_patterns)]
     pub(crate) fn structure_units(&self) -> Option<Vec<StructureUnit>> {
         Some(match self {
+            Self::BodyWeight(review) => review.structure_units(),
             _ => return None,
         })
     }

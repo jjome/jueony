@@ -1390,6 +1390,21 @@ impl DocumentEngine for RhwpWrap {
             .map(|(rows, columns)| TableDimensions { rows, columns }).map_err(edit_error)
     }
 
+    fn edit_merged_table_grid(
+        &self, document: &mut Document, table: TableAddress, edit: crate::model::MergedTableEdit,
+    ) -> Result<TableDimensions, DocumentError> {
+        use crate::model::MergedTableEdit;
+        use rhwp_wrap::SpanGridEdit;
+        let edit = match edit {
+            MergedTableEdit::InsertRow { index } => SpanGridEdit::InsertRow { index },
+            MergedTableEdit::DeleteRow { row, empty_only } => SpanGridEdit::DeleteRow { row, empty_only },
+            MergedTableEdit::InsertColumn { index } => SpanGridEdit::InsertColumn { index },
+            MergedTableEdit::DeleteColumn { column, empty_only } => SpanGridEdit::DeleteColumn { column, empty_only },
+        };
+        document.edit_span_grid(engine_table(table), edit)
+            .map(|(rows, columns)| TableDimensions { rows, columns }).map_err(edit_error)
+    }
+
     fn can_join_table_with_next(&self, document: &Document, front: TableAddress, rear: TableAddress) -> bool {
         document.can_join_table_with_next(engine_table(front), engine_table(rear))
     }

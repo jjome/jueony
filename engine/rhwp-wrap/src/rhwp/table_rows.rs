@@ -11,6 +11,8 @@ use super::preservation::{copy_section_model, document_resource_state, other_sec
 use super::{body_paragraph, body_table, has_unmapped_annotations, intersect_rects, page_rect, EngineDocument};
 use crate::{AppliedTableRowInsertion, EditDocumentError, Rect, TableAddress, TableStructureError};
 
+pub(super) mod span_grid;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RepeatedEmptyRow {
     FirstTitle,

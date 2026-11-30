@@ -1826,6 +1826,14 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.delete_empty_table_column(version, table, column)
     }
 
+    /// Edits one row or column of a one-page table whose merged cells tile its grid exactly.
+    /// Merged cells across the edited row or column grow or shrink with it. Column edits need an HWP document.
+    pub fn edit_merged_table_grid(
+        &mut self, version: DocumentVersion, table: TableAddress, edit: crate::model::MergedTableEdit,
+    ) -> Result<(DocumentVersion, crate::TableDimensions), DocumentError> {
+        self.host.edit_merged_table_grid(version, table, edit)
+    }
+
     pub fn can_join_table_with_next(&self, version: DocumentVersion, front: TableAddress, rear: TableAddress) -> bool {
         self.host.can_join_table_with_next(version, front, rear)
     }

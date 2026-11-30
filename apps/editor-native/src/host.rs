@@ -1771,6 +1771,22 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.delete_empty_table_column(doc, version, table, column)
     }
 
+    pub(crate) fn edit_merged_table_grid(
+        &mut self, version: DocumentVersion, table: TableAddress, edit: crate::model::MergedTableEdit,
+    ) -> Result<(DocumentVersion, crate::TableDimensions), DocumentError> {
+        self.current_document(version)?;
+        // Hold the verified file through the edit, as the plain strip deletion does.
+        let source = self.files.get(&version.document).map(FileBinding::hold_verified_source)
+            .transpose().map_err(|_| DocumentError::StaleVersion)?;
+        if let Some(source) = &source {
+            if source.metadata().map_err(|_| DocumentError::StaleVersion)?.permissions().readonly() {
+                return Err(DocumentError::ProtectedDocument);
+            }
+        }
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.edit_merged_table_grid(doc, version, table, edit)
+    }
+
     pub(crate) fn can_join_table_with_next(&self, version: DocumentVersion, front: TableAddress, rear: TableAddress) -> bool {
         self.current_document(version).is_ok_and(|doc| self.editing.can_join_table_with_next(doc, front, rear))
     }

@@ -1,0 +1,513 @@
+//! Row edits for one-page body tables whose merged cells tile the grid exactly.
+//!
+//! Every column and row has a stored size witnessed by a cell that does not
+//! span that axis, the sizes add up to the table frame, and the rendered cells
+//! sit on those tracks. Each edit therefore has one independently computed
+//! result. The native result, the layout and the same-format readback must all
+//! match it, otherwise the document is restored.
+
+use ::rhwp::model::raw_provenance::record_digest;
+use ::rhwp::model::table::{Cell, Table, TablePageBreak};
+use ::rhwp::DocumentCore;
+
+use super::super::preservation::{copy_section_model, raw_section_can_rebuild};
+use super::super::{body_table, has_unmapped_annotations, EngineDocument};
+use super::{
+    can_preserve_table_header, reopen_hwp_table_geometry, same_table_origin_and_width, simple_table_anchor,
+    table_metadata, title_bands, verify_hwpx_table_geometry, verify_split_page,
+};
+use crate::{DocumentFormat, EditDocumentError, Rect, SpanGridEdit, TableAddress};
+
+/// Per-axis limits keep the readback bounded for large official forms.
+pub(in crate::rhwp) const MAX_ROWS: usize = 128;
+pub(in crate::rhwp) const MAX_COLUMNS: usize = 64;
+
+/// Stored column widths and row heights in HWP units.
+#[derive(Clone, PartialEq, Eq)]
+pub(in crate::rhwp) struct GridTracks {
+    pub(in crate::rhwp) widths: Vec<u32>,
+    pub(in crate::rhwp) heights: Vec<u32>,
+}
+
+fn track_sum(values: &[u32]) -> u64 {
+    values.iter().map(|&value| u64::from(value)).sum()
+}
+
+fn plain_cell(cell: &Cell) -> bool {
+    !cell.cell_protect() && !cell.editable_in_form() && cell.field_name.is_none() && !cell.is_header
+        && cell.text_direction == 0 && cell.line_wrap == 0 && !cell.paragraphs.is_empty()
+        && cell.paragraphs.iter().all(|paragraph| {
+            paragraph.controls.is_empty() && !has_unmapped_annotations(paragraph)
+                && !paragraph.text.chars().any(char::is_control)
+        })
+}
+
+/// Reads the track sizes of a complete rectangular tiling of plain cells.
+/// `None` means that a size is ambiguous or that the table is outside this contract.
+pub(in crate::rhwp) fn grid_tracks(table: &Table, require_span: bool) -> Option<GridTracks> {
+    let (rows, columns) = (usize::from(table.row_count), usize::from(table.col_count));
+    if !(1..=MAX_ROWS).contains(&rows) || !(1..=MAX_COLUMNS).contains(&columns)
+        || table.page_break != TablePageBreak::None || table.repeat_header
+        || table.caption.is_some() || !table.zones.is_empty() || table.cell_spacing != 0
+        || table.common.treat_as_char || table.common.locked || table.common.size_protect
+        || table.common.horizontal_offset != 0 || table.common.vertical_offset != 0
+        || !can_preserve_table_header(table) || table.row_sizes.len() != rows
+        || (require_span && table.cells.iter().all(|cell| (cell.row_span, cell.col_span) == (1, 1)))
+    {
+        return None;
+    }
+    let mut widths = vec![0_u32; columns];
+    let mut heights = vec![0_u32; rows];
+    for cell in &table.cells {
+        if cell.col_span == 1 {
+            let width = widths.get_mut(usize::from(cell.col))?;
+            if cell.width == 0 || (*width != 0 && *width != cell.width) {
+                return None;
+            }
+            *width = cell.width;
+        }
+        if cell.row_span == 1 {
+            let height = heights.get_mut(usize::from(cell.row))?;
+            if cell.height == 0 || (*height != 0 && *height != cell.height) {
+                return None;
+            }
+            *height = cell.height;
+        }
+    }
+    let limit = i32::MAX as u64;
+    if widths.contains(&0) || heights.contains(&0)
+        || track_sum(&widths) != u64::from(table.common.width) || track_sum(&widths) > limit
+        || track_sum(&heights) != u64::from(table.common.height) || track_sum(&heights) * 2 > limit
+    {
+        return None;
+    }
+
+    let mut covered = 0_usize;
+    let mut previous: Option<(u16, u16)> = None;
+    for (index, cell) in table.cells.iter().enumerate() {
+        let (row, column) = (usize::from(cell.row), usize::from(cell.col));
+        let (row_end, column_end) = (row + usize::from(cell.row_span), column + usize::from(cell.col_span));
+        if cell.row_span == 0 || cell.col_span == 0 || row_end > rows || column_end > columns
+            || previous.is_some_and(|before| before >= (cell.row, cell.col))
+            || u64::from(cell.width) != track_sum(&widths[column..column_end])
+            || u64::from(cell.height) != track_sum(&heights[row..row_end])
+            || !plain_cell(cell)
+            || (row..row_end).any(|row| (column..column_end).any(|column| {
+                table.cell_index_at(row as u16, column as u16) != Some(index)
+            }))
+        {
+            return None;
+        }
+        previous = Some((cell.row, cell.col));
+        covered += (row_end - row) * (column_end - column);
+    }
+    let anchored = |row: usize| table.cells.iter().filter(|cell| usize::from(cell.row) == row).count();
+    if covered != rows * columns
+        || table.row_sizes.iter().enumerate().any(|(row, &size)| usize::try_from(size).ok() != Some(anchored(row)))
+    {
+        return None;
+    }
+    Some(GridTracks { widths, heights })
+}
+
+/// Requires every rendered cell to sit exactly on the stored tracks and returns the table frame.
+pub(in crate::rhwp) fn rendered_grid_frame(
+    core: &DocumentCore, address: TableAddress, table: &Table, tracks: &GridTracks,
+) -> Result<Rect, EditDocumentError> {
+    use EditDocumentError::UnsupportedContent;
+    if core.page_count() != 1 {
+        return Err(UnsupportedContent);
+    }
+    let (frame, bands) = title_bands(core, address, table)?;
+    // Render coordinates are in DIPs and table sizes are in 1/7200-inch units.
+    let dip = |units: u64| units as f64 * (96.0 / 7200.0);
+    let same = |actual: f64, expected: f64| (actual - expected).abs() < 0.02;
+    let origin = bands.first().copied().ok_or(UnsupportedContent)?;
+    if bands.len() != table.cells.len() || !same(origin.y, frame.y)
+        || !same(frame.height, dip(track_sum(&tracks.heights)))
+    {
+        return Err(UnsupportedContent);
+    }
+    for (cell, bounds) in table.cells.iter().zip(&bands) {
+        let (row, column) = (usize::from(cell.row), usize::from(cell.col));
+        let (row_end, column_end) = (row + usize::from(cell.row_span), column + usize::from(cell.col_span));
+        if row_end > tracks.heights.len() || column_end > tracks.widths.len()
+            || !same(bounds.x, origin.x + dip(track_sum(&tracks.widths[..column])))
+            || !same(bounds.y, origin.y + dip(track_sum(&tracks.heights[..row])))
+            || !same(bounds.width, dip(track_sum(&tracks.widths[column..column_end])))
+            || !same(bounds.height, dip(track_sum(&tracks.heights[row..row_end])))
+        {
+            return Err(UnsupportedContent);
+        }
+    }
+    Ok(frame)
+}
+
+fn found_cell(table: &Table, row: u16, column: u16) -> Option<&Cell> {
+    table.cell_index_at(row, column).and_then(|index| table.cells.get(index))
+}
+
+/// Checks the model result of inserting one blank row at `index` without trusting the edit itself.
+fn matches_inserted_span_row(before: &Table, after: &Table, index: u16, added: u32, wanted: &GridTracks) -> bool {
+    if after.row_count != before.row_count + 1 || after.col_count != before.col_count
+        || after.common.width != before.common.width
+        || before.common.height.checked_add(added) != Some(after.common.height)
+        || table_metadata(before) != table_metadata(after)
+        || !grid_tracks(after, true).is_some_and(|tracks| tracks == *wanted)
+    {
+        return false;
+    }
+    let mut covered = vec![false; usize::from(before.col_count)];
+    for cell in &before.cells {
+        let mut moved = cell.clone();
+        if cell.row >= index {
+            moved.row += 1;
+        } else if cell.row + cell.row_span > index {
+            // A vertical merge across the boundary grows by the new row.
+            moved.row_span += 1;
+            moved.height += added;
+            for column in cell.col..cell.col + cell.col_span {
+                covered[usize::from(column)] = true;
+            }
+        }
+        if found_cell(after, moved.row, moved.col).is_none_or(|actual| record_digest(actual) != record_digest(&moved)) {
+            return false;
+        }
+    }
+    let blank: Vec<u16> = (0..before.col_count).filter(|&column| !covered[usize::from(column)]).collect();
+    if after.cells.len() != before.cells.len() + blank.len() {
+        return false;
+    }
+    blank.into_iter().all(|column| {
+        let Some(new) = found_cell(after, index, column) else { return false };
+        let width = wanted.widths[usize::from(column)];
+        // The blank cell copies its format from an unmerged cell of the same column.
+        let mut sources = before.cells.iter().filter(|cell| cell.col == column && cell.col_span == 1).peekable();
+        let fallback = if sources.peek().is_none() { before.cells.first() } else { None };
+        (new.row, new.col, new.row_span, new.col_span) == (index, column, 1, 1)
+            && sources.chain(fallback).any(|source| {
+                record_digest(new) == record_digest(&Cell::new_from_template(column, index, width, added, source))
+            })
+    })
+}
+
+/// Checks the model result of deleting row `index`.
+fn matches_deleted_span_row(before: &Table, after: &Table, index: u16, removed: u32, wanted: &GridTracks) -> bool {
+    if after.row_count + 1 != before.row_count || after.col_count != before.col_count
+        || after.common.width != before.common.width
+        || before.common.height.checked_sub(removed) != Some(after.common.height)
+        || table_metadata(before) != table_metadata(after)
+        || !grid_tracks(after, false).is_some_and(|tracks| tracks == *wanted)
+    {
+        return false;
+    }
+    let mut survivors = 0_usize;
+    for cell in &before.cells {
+        if cell.row == index && cell.row_span == 1 {
+            continue;
+        }
+        let mut kept = cell.clone();
+        if cell.row <= index && cell.row + cell.row_span > index {
+            // A vertical merge over the row keeps its content and loses one row.
+            kept.row_span -= 1;
+            kept.height -= removed;
+        } else if cell.row > index {
+            kept.row -= 1;
+        }
+        survivors += 1;
+        if found_cell(after, kept.row, kept.col).is_none_or(|actual| record_digest(actual) != record_digest(&kept)) {
+            return false;
+        }
+    }
+    after.cells.len() == survivors
+}
+
+fn verify_row_edit(
+    core: &DocumentCore, address: TableAddress, format: DocumentFormat, table: &Table, tracks: &GridTracks,
+    old_frame: Rect, inserted_row: Option<u16>,
+) -> Result<(), EditDocumentError> {
+    use EditDocumentError::UnsupportedContent;
+    let frame = rendered_grid_frame(core, address, table, tracks)?;
+    if !same_table_origin_and_width(old_frame, frame) {
+        return Err(UnsupportedContent);
+    }
+    match format {
+        DocumentFormat::Hwp => {
+            let saved = reopen_hwp_table_geometry(core, address, inserted_row)?;
+            let reopened = body_table(&saved.core, address).ok_or(UnsupportedContent)?;
+            if rendered_grid_frame(&saved.core, address, reopened, tracks)? != frame {
+                return Err(UnsupportedContent);
+            }
+            verify_split_page(core, &saved)
+        }
+        DocumentFormat::Hwpx => verify_hwpx_table_geometry(core, &[address], inserted_row),
+    }
+}
+
+impl EngineDocument {
+    fn span_grid_table(&self, address: TableAddress) -> Result<(&Table, GridTracks), EditDocumentError> {
+        use EditDocumentError::{InvalidRange, UnsupportedContent};
+        let table = body_table(&self.core, address).ok_or(InvalidRange)?;
+        let [section] = self.core.document().sections.as_slice() else { return Err(UnsupportedContent) };
+        if !matches!(self.opened_format, Some(DocumentFormat::Hwp | DocumentFormat::Hwpx))
+            || address.anchor.section != 0 || self.core.page_count() != 1
+            || !simple_table_anchor(&self.core, address)
+            || !raw_section_can_rebuild(section, &copy_section_model(section))
+        {
+            return Err(UnsupportedContent);
+        }
+        let tracks = grid_tracks(table, true).ok_or(UnsupportedContent)?;
+        Ok((table, tracks))
+    }
+
+    pub(crate) fn edit_span_grid(
+        &mut self, address: TableAddress, edit: SpanGridEdit,
+    ) -> Result<(u16, u16), EditDocumentError> {
+        match edit {
+            SpanGridEdit::InsertRow { index } => self.insert_span_grid_row(address, index),
+            SpanGridEdit::DeleteRow { row, empty_only } => self.delete_span_grid_row(address, row, empty_only),
+            SpanGridEdit::InsertColumn { index } => self.insert_span_grid_column(address, index),
+            SpanGridEdit::DeleteColumn { column, empty_only } => {
+                self.delete_span_grid_column(address, column, empty_only)
+            }
+        }
+    }
+
+    /// Inserts a blank row that becomes row `index`. The row count appends a row.
+    /// The new row takes the height of the row it displaces, or of the last row when appending.
+    fn insert_span_grid_row(&mut self, address: TableAddress, index: u16) -> Result<(u16, u16), EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
+        let format = self.opened_format.ok_or(UnsupportedContent)?;
+        let (table, tracks) = self.span_grid_table(address)?;
+        if index > table.row_count {
+            return Err(InvalidRange);
+        }
+        if usize::from(table.row_count) >= MAX_ROWS {
+            return Err(UnsupportedContent);
+        }
+        let before = table.clone();
+        let template = index.min(before.row_count - 1);
+        let below = index == before.row_count;
+        let added = tracks.heights[usize::from(template)];
+        let mut heights = tracks.heights.clone();
+        heights.insert(usize::from(index), added);
+        let wanted = GridTracks { widths: tracks.widths.clone(), heights };
+        let mut expected = before.clone();
+        expected.insert_row(template, below).map_err(|_| UnsupportedContent)?;
+        if !matches_inserted_span_row(&before, &expected, index, added, &wanted) {
+            return Err(UnsupportedContent);
+        }
+        let old_frame = rendered_grid_frame(&self.core, address, &before, &tracks)?;
+        let (rows, columns) = (expected.row_count, expected.col_count);
+        let after = expected.clone();
+        self.apply_table_geometry(address, expected, |_| false, |core| {
+            let anchor = address.anchor;
+            core.insert_table_row_native(anchor.section, anchor.paragraph, address.control, template, below)
+                .map_err(|_| EditFailed)?;
+            verify_row_edit(core, address, format, &after, &wanted, old_frame, Some(index))
+        })?;
+        Ok((rows, columns))
+    }
+
+    /// Deletes row `index`. Merged cells over the row keep their content and shrink by its height.
+    /// With `empty_only`, every removed cell must be blank and the bottom row is kept.
+    fn delete_span_grid_row(
+        &mut self, address: TableAddress, index: u16, empty_only: bool,
+    ) -> Result<(u16, u16), EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
+        let format = self.opened_format.ok_or(UnsupportedContent)?;
+        let (table, tracks) = self.span_grid_table(address)?;
+        if index >= table.row_count || (empty_only && index + 1 >= table.row_count) {
+            return Err(InvalidRange);
+        }
+        if table.row_count < 2 || (empty_only && table.cells.iter().any(|cell| {
+            cell.row == index && cell.row_span == 1 && !self.is_empty_title_cell(cell)
+        })) {
+            return Err(UnsupportedContent);
+        }
+        let before = table.clone();
+        let removed = tracks.heights[usize::from(index)];
+        let mut heights = tracks.heights.clone();
+        heights.remove(usize::from(index));
+        let wanted = GridTracks { widths: tracks.widths.clone(), heights };
+        let mut expected = before.clone();
+        expected.delete_row(index).map_err(|_| UnsupportedContent)?;
+        if !matches_deleted_span_row(&before, &expected, index, removed, &wanted) {
+            return Err(UnsupportedContent);
+        }
+        let old_frame = rendered_grid_frame(&self.core, address, &before, &tracks)?;
+        let (rows, columns) = (expected.row_count, expected.col_count);
+        let after = expected.clone();
+        self.apply_table_geometry(address, expected, |_| false, |core| {
+            let anchor = address.anchor;
+            core.delete_table_row_native(anchor.section, anchor.paragraph, address.control, index)
+                .map_err(|_| EditFailed)?;
+            verify_row_edit(core, address, format, &after, &wanted, old_frame, None)
+        })?;
+        Ok((rows, columns))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ::rhwp::model::control::Control;
+    use crate::{BodyParagraph, CellParagraph, NewDocument, PageRange};
+
+    const FIRST: BodyParagraph = BodyParagraph { section: 0, paragraph: 0 };
+    const HEIGHTS: [u32; 3] = [2000, 2400, 2800];
+
+    /// 3×3: the first row is one title cell and the first column of rows 1–2 is one vertical merge.
+    fn fixture() -> EngineDocument {
+        let mut sample = EngineDocument::create(NewDocument::default()).unwrap();
+        sample.core.create_table_native(0, 0, 0, 3, 3).unwrap();
+        let address = sample.tables_in_paragraph(FIRST).unwrap()[0];
+        sample.core.merge_table_cells_native(0, 0, address.control, 0, 0, 0, 2).unwrap();
+        sample.core.merge_table_cells_native(0, 0, address.control, 1, 0, 2, 0).unwrap();
+        for (cell, text) in ["제목🙂", "구분", "가", "나", "다", "라"].into_iter().enumerate() {
+            sample.core.insert_text_in_cell_native(0, 0, address.control, cell, 0, 0, text).unwrap();
+        }
+        let section = &mut sample.core.document_mut().sections[0];
+        section.raw_stream = None;
+        let Control::Table(table) = &mut section.paragraphs[0].controls[address.control] else { panic!() };
+        let owners: Vec<_> = table.cells.iter().map(|cell| (cell.row, cell.col)).collect();
+        assert_eq!(owners, [(0, 0), (1, 0), (1, 1), (1, 2), (2, 1), (2, 2)]);
+        let total: u32 = HEIGHTS.iter().sum();
+        table.common.height = total;
+        if let Some(bytes) = table.raw_ctrl_data.get_mut(16..20) {
+            bytes.copy_from_slice(&total.to_le_bytes());
+        }
+        for cell in &mut table.cells {
+            let rows = usize::from(cell.row)..usize::from(cell.row + cell.row_span);
+            cell.height = HEIGHTS[rows].iter().sum();
+        }
+        sample
+    }
+
+    fn opened(format: DocumentFormat) -> (EngineDocument, TableAddress) {
+        let document = EngineDocument::open(&fixture().encode(format).unwrap()).unwrap();
+        let address = document.tables_in_paragraph(FIRST).unwrap()[0];
+        (document, address)
+    }
+
+    fn text(document: &EngineDocument, table: TableAddress, row: u16, column: u16) -> String {
+        document.cell_paragraph_text(CellParagraph { table, row, column, paragraph: 0 }).unwrap().to_owned()
+    }
+
+    #[test]
+    fn n007_span_grid_row_insert_extends_crossing_merge_and_reverses_in_both_formats() {
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let (mut document, address) = opened(format);
+            let original = document.encode(format).unwrap();
+            let before_page = document.layout(PageRange(0..1)).unwrap().pages.remove(0);
+            let undo = document.checkpoint().unwrap();
+            // Between rows 1 and 2: the left vertical merge crosses the new row.
+            assert_eq!(document.edit_span_grid(address, SpanGridEdit::InsertRow { index: 2 }), Ok((4, 3)), "{format:?}");
+            let inserted = document.encode(format).unwrap();
+            let reopened = EngineDocument::open(&inserted).unwrap();
+            let table = body_table(&reopened.core, address).unwrap();
+            assert_eq!(table.get_raw_row_heights(), [2000, 2400, 2800, 2800], "{format:?}");
+            assert_eq!(table.common.height, 10_000);
+            let merged = &table.cells[table.cell_index_at(1, 0).unwrap()];
+            assert_eq!((merged.row_span, merged.col_span, merged.height), (3, 1, 8000));
+            let title = &table.cells[table.cell_index_at(0, 0).unwrap()];
+            assert_eq!((title.row_span, title.col_span), (1, 3));
+            for (row, column, expected) in [(1, 1, "가"), (1, 2, "나"), (2, 1, ""), (2, 2, ""), (3, 1, "다"), (3, 2, "라")] {
+                assert_eq!(text(&reopened, address, row, column), expected, "{format:?} {row},{column}");
+            }
+            assert_eq!(merged.paragraphs[0].text, "구분");
+            assert_eq!(title.paragraphs[0].text, "제목🙂");
+            assert_eq!(reopened.layout(PageRange(0..1)).unwrap().pages,
+                document.layout(PageRange(0..1)).unwrap().pages, "{format:?}");
+
+            // An occupied row is kept by the Agent-safe deletion, and the blank row reverses the insertion.
+            assert_eq!(document.edit_span_grid(address, SpanGridEdit::DeleteRow { row: 1, empty_only: true }),
+                Err(EditDocumentError::UnsupportedContent));
+            assert_eq!(document.encode(format).unwrap(), inserted);
+            assert_eq!(document.edit_span_grid(address, SpanGridEdit::DeleteRow { row: 2, empty_only: true }), Ok((3, 3)));
+            let restored = document.layout(PageRange(0..1)).unwrap().pages.remove(0);
+            assert_eq!(restored, before_page, "{format:?}");
+            let redo = document.checkpoint().unwrap();
+            document.restore_checkpoint(&undo).unwrap();
+            assert_eq!(document.encode(format).unwrap(), original);
+            document.restore_checkpoint(&redo).unwrap();
+            assert_eq!(document.layout(PageRange(0..1)).unwrap().pages.remove(0), before_page);
+        }
+    }
+
+    #[test]
+    fn n007_span_grid_row_insert_below_horizontal_title_and_append_keep_merges() {
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            for (index, heights) in [(1_u16, [2000, 2400, 2400, 2800]), (3, [2000, 2400, 2800, 2800]), (0, [2000, 2000, 2400, 2800])] {
+                let (mut document, address) = opened(format);
+                assert_eq!(document.edit_span_grid(address, SpanGridEdit::InsertRow { index }), Ok((4, 3)), "{format:?} {index}");
+                let reopened = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
+                let table = body_table(&reopened.core, address).unwrap();
+                assert_eq!(table.get_raw_row_heights(), heights, "{format:?} {index}");
+                let spans: Vec<_> = table.cells.iter().filter(|cell| (cell.row_span, cell.col_span) != (1, 1))
+                    .map(|cell| (cell.row, cell.col, cell.row_span, cell.col_span)).collect();
+                let shift = |row: u16| row + u16::from(row >= index);
+                assert_eq!(spans, [(shift(0), 0, 1, 3), (shift(1), 0, 2, 1)], "{format:?} {index}");
+                // The new row has one blank cell for every column.
+                for column in 0..3 {
+                    assert_eq!(text(&reopened, address, index, column), "", "{format:?} {index}/{column}");
+                }
+                assert_eq!(reopened.layout(PageRange(0..1)).unwrap().pages,
+                    document.layout(PageRange(0..1)).unwrap().pages, "{format:?} {index}");
+            }
+        }
+    }
+
+    #[test]
+    fn n007_span_grid_row_delete_shrinks_merge_and_keeps_its_text() {
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let (mut document, address) = opened(format);
+            // Row 1 anchors the vertical merge. Its two ordinary cells are removed with their text.
+            assert_eq!(document.edit_span_grid(address, SpanGridEdit::DeleteRow { row: 1, empty_only: false }), Ok((2, 3)));
+            let reopened = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
+            let table = body_table(&reopened.core, address).unwrap();
+            assert_eq!(table.get_raw_row_heights(), [2000, 2800], "{format:?}");
+            assert_eq!(table.common.height, 4800);
+            for (column, expected) in ["구분", "다", "라"].into_iter().enumerate() {
+                assert_eq!(text(&reopened, address, 1, column as u16), expected, "{format:?}");
+            }
+            assert_eq!(reopened.layout(PageRange(0..1)).unwrap().pages,
+                document.layout(PageRange(0..1)).unwrap().pages, "{format:?}");
+        }
+    }
+
+    #[test]
+    fn n007_span_grid_rejections_leave_the_document_unchanged() {
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            for case in ["protected", "ambiguous-height", "flat", "range"] {
+                let mut sample = fixture();
+                let address = sample.tables_in_paragraph(FIRST).unwrap()[0];
+                {
+                    let section = &mut sample.core.document_mut().sections[0];
+                    let Control::Table(table) = &mut section.paragraphs[0].controls[address.control] else { panic!() };
+                    match case {
+                        "protected" => table.cells[2].set_cell_protect(true),
+                        "ambiguous-height" => table.cells[3].height += 1,
+                        _ => {}
+                    }
+                }
+                if case == "flat" {
+                    sample = EngineDocument::create(NewDocument::default()).unwrap();
+                    sample.core.create_table_native(0, 0, 0, 3, 3).unwrap();
+                }
+                let mut document = EngineDocument::open(&sample.encode(format).unwrap()).unwrap();
+                let address = document.tables_in_paragraph(FIRST).unwrap()[0];
+                let before = document.encode(format).unwrap();
+                let (insert, delete) = if case == "range" {
+                    (SpanGridEdit::InsertRow { index: 4 }, SpanGridEdit::DeleteRow { row: 3, empty_only: false })
+                } else {
+                    (SpanGridEdit::InsertRow { index: 2 }, SpanGridEdit::DeleteRow { row: 2, empty_only: false })
+                };
+                let wanted = if case == "range" { EditDocumentError::InvalidRange } else { EditDocumentError::UnsupportedContent };
+                assert_eq!(document.edit_span_grid(address, insert), Err(wanted), "{format:?}/{case}");
+                assert_eq!(document.edit_span_grid(address, delete), Err(wanted), "{format:?}/{case}");
+                assert_eq!(document.encode(format).unwrap(), before, "{format:?}/{case}");
+            }
+        }
+    }
+}

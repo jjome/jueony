@@ -74,3 +74,57 @@
 ## 통합 때 겹칠 수 있는 공유 파일
 
 `src/window.rs`(필드·초기화·메뉴 분기·`finish_model_if_ready` 첫 분기), `src/window_agent_review.rs`(`apply_queued_agent_review` 끝), `src/document_menu.rs`(열거형·AI 메뉴 목록·ID 시험 목록, 새 ID 2131·2132), `src/model_job.rs`(`ModelOutput` 변형, 새 함수, 시험), `src/model_runtime/mod.rs`, `src/model_runtime/openai_bookmark.rs` 끝, `src/agent_review.rs` 접근자, `src/lib.rs` 모듈 목록, `src/window_model_agent_test.rs` 모듈 목록. 다른 세션이 `ModelOutput`에 변형을 더하면 `window.rs`의 완료 처리 `match`는 첫 분기만 추가했으므로 그대로 합칠 수 있다.
+
+## 2차 (2026-12-01)
+
+통합 담당 요청 순서(G083 → R10 → N031)대로 진행했다. 각 항목 전에 `claude/native-integration-20261201`을 먼저 병합했다. 이번에도 빌드·시험·GUI 실행은 하지 않았다.
+
+커밋: `a3b36f811` 포트 라우터·엄격 도구 주입 기반 · `e989bcebc` A0xx 구조화 편집 메뉴 · `b9ede1df1` G086 후보 · `93da44c6c` N032 읽기 제안 · `d17b35a3a` Agent 반복 실행의 OpenAI 포트 · `e989de04b` R10 업무 저장 · `766793c66` N031 여러 문단 · `41705b58c` N031 적용 결과 영수증 · 이 절의 커밋.
+
+### G083 · 기존 메뉴를 제공자 Port로 이관
+
+- **포트 라우터.** 새 `src/model_port_router.rs`(`model_job::ports`)만 제공자 어댑터를 만든다. 격리 Win32 시험의 합성 루프백 선택도 여기 한 곳으로 모았다. 작업 코드는 시험과 배포에서 같다. 반환형은 `StrictPort`·`TextPort`·`UsagePort`(`Arc<dyn … + Send + Sync>`)다.
+- **Port 트레이트.** `model_runtime`에 `UsageTextPort`(토큰 사용량을 함께 돌려주는 텍스트 요청)를 추가했다. `ProviderPort`·`StrictToolPort`·`UsageTextPort`에 `Arc<T>` 위임 구현을 넣어 공유 포트를 그대로 쓸 수 있게 했다.
+- **A0xx 구조화 OpenAI 메뉴**(책갈피, 표 행·열, 셀 서식, 구역, 머리말·꼬리말, 스타일, 번호 등 `spawn_openai_edit`를 쓰는 모든 메뉴): `spawn_openai_edit`는 이제 `spawn_openai_edit_with(ports::openai_strict(..), ..)`를 호출한다. 각 명령의 도구 이름·스키마·고정 지시·인수 검사(도구 계약)는 그대로 두었다. 대신 `OpenAiResponses::over_strict_port(port)`로 실제 전송을 주입한 `StrictToolPort`에 맡긴다. 동의·공급자·모델(gpt-4.1-mini) 검사는 포트에 들어가기 전에 계속 실행된다. 메서드를 옮기지 않아 다른 세션의 메뉴 추가와 충돌하지 않는다.
+- **G086 후보 비교**: `spawn_openai_body_candidates` → `spawn_body_candidates_over(ports::openai_usage(..))`. 회차·수렴·취소·사용량 기록 로직은 그대로다.
+- **N032 읽기 제안**: `spawn_openai_read_suggestion`이 `ports::openai_text(..)`를 받는다.
+- **N031 Agent 반복 실행**: OpenAI 엄격 도구·텍스트 포트를 라우터에서 받는다. 창 코드의 시험 전용 분기를 없앴다.
+- **바꾼 파일**: `src/model_port_router.rs`(새), `src/model_job.rs`(모듈 등록과 세 spawn 함수 머리, 시험 2건), `src/model_runtime/mod.rs`, `src/model_runtime/openai.rs`(필드 `strict`, `over_strict_port`, `UsageTextPort` 구현), `src/model_runtime/openai_bookmark.rs`(`send_strict_tool`의 포트 위임 4줄), `src/window_agent_loop.rs`.
+- **시험**
+  - `--test native_g083_agent_ports`: `g083_structured_edit_contracts_run_over_an_injected_strict_tool_port`
+  - 앱 단위: `model_job::tests::g083_body_candidates_run_over_an_injected_usage_port`, `model_job::tests::g083_read_suggestion_accepts_a_shared_router_port`
+  - 회귀: 기존 A0xx·G086·N032 격리 Win32 루프백 시험 전체. 라우터가 같은 루프백 포트를 꺼내므로 전송 바이트는 같아야 한다.
+- **남은 것**: G125 표 넘침 읽기(`generate_layout_observation`), A001 새 문서 초안(`generate_body_draft`), Ctrl+Shift+R 재작성(`generate_body_tools`)과 Claude·Gemini·HyperCLOVA 재작성은 아직 구체 어댑터의 전용 응답 해석을 쓴다. 요청 목록(A0xx·G086·N032)에 없었고, 응답 해석 계약을 포트로 나누는 별도 설계가 필요해 이번에는 옮기지 않았다.
+
+### R10 · 실행 기록의 업무 저장
+
+- **사용자 동작**: Agent 반복 실행이 끝나고(모델 요청이 한 번이라도 있었을 때) 실행을 시작한 업무 채팅이 있으면 별도 확인창 「AI 실행 기록 저장」(기본 아니오)이 횟수와 결과를 보여 준다. 예를 누를 때만 그 채팅에 기록한다. 실행 중 채팅·업무·리비전·스냅샷이 바뀌었으면 묻지 않거나 저장하지 않는다. 저장한 기록은 업무 채팅 보기의 「저장된 AI 단계 실행 기록」에 요약으로 보인다. 기록에는 문서 내용·지시·응답·경로·모델 이름이 없다.
+- **형식**: `workspaces::AgentRunActivity { run: ActivityRunId, record: AgentRunRecord }`. `ChatThread.agent_runs`에 채팅당 최대 64건 보관한다. 같은 실행 ID는 한 번만 저장하고, 내용이 다르면 충돌로 거절한다. 이 기록이 있는 스냅샷은 **스키마 3**으로 쓴다. 스키마 1·2 파일에 기록이 있으면 손상으로 거절하므로, 이전 실행 파일이 새 기록을 잘못 읽지 않는다. 기록이 없으면 이전처럼 1·2로 쓴다.
+- **바꾼 파일**: `src/workspaces/activity_record.rs`(새 레코드·검토·승인·추가 API, 파일 끝), `src/workspaces/model.rs`(필드·추가·검증), `src/workspaces/store.rs`(스키마 3), `src/workspaces/store_tests.rs`(미래 스키마 시험 값 3 → 4), `src/workspaces/mod.rs`, `src/agent_run_record.rs`·`src/agent_context.rs`(serde), `src/workspace_chat_view.rs`(표시), `src/window_agent_loop.rs`(저장 동의).
+- **시험**
+  - `--test native_r10_agent_context`: `r10_agent_run_records_persist_in_their_chat_only_after_approval`
+  - `workspaces::store::tests`의 미래 스키마 시험(값 변경)
+  - Win32 `n031_agent_loop_menu_reads_edits_once_and_verifies_in_both_formats`: 적용 사례의 저장 확인과 저장 내용 대조를 추가했다.
+
+### N031 · 여러 문단, 영수증
+
+- **여러 문단(엔진·호스트 계층)**: `AgentLoop::with_ranges`로 서로 다른 문단의 승인 범위 최대 8개(합계 4,000자)를 한 실행에서 읽는다. 모델은 `{"action":"propose_edit","edits":[{"slot":…,"replacement":…}]}`로 읽은 범위들을 한 번에 제안한다.
+  - `DocumentEditFacade::resolve_batch`가 범위마다 전후를 보여 주고, 하나라도 거절하면 전체를 거절한다.
+  - 승인하면 `replace_text_batch`로 **한 번의 Undo**로 적용하고, 같은 문단 안의 위치 이동을 반영해 범위마다 다시 읽어 확인한다.
+  - 읽지 않은 slot, 범위 밖 slot, 중복 slot, 여러 범위 실행에서 slot 없는 단일 제안은 거절한다.
+  - 요청에는 각 범위의 주소만 `scopes`로 넣는다.
+  - 엄격 도구 스키마에 `edits`를 추가했다. 단일 범위 실행의 요청 모양은 그대로다.
+- **적용 결과 영수증(파일 없는 새 문서 포함)**: 실행이 커밋한 범위들의 위치·전후 글자 수·리비전을 창에 보관한다. 「최근 AI 실행 기록…」은 지금 문서에서 같은 리비전의 범위를 다시 읽어 결과를 보여 준다(그대로 확인됨 / 확인하지 못함 / 그 뒤 바뀜). 디스크 파일을 보지 않으므로 저장하지 않은 새 문서에서도 동작한다.
+- **바꾼 파일**: `src/agent_context.rs`(여러 범위, `SlotEdit`, `ProposeEdits`, 스키마), `src/agent_loop.rs`(`with_ranges`, `ranges`, `committed_all`, `EditsProposed`), `src/agent_ports.rs`(`EditResolution::AppliedBatch`, `resolve_batch`), `src/window_agent_loop.rs`(영수증, 일괄 제안 거절 분기).
+- **시험**
+  - `--test native_n031_agent_loop`: `n031_agent_loop_edits_two_paragraphs_as_one_undo_in_both_formats`, `n031_agent_loop_refuses_unsafe_multi_range_proposals_in_both_formats`
+  - Win32 시험에 적용·Undo 전후 영수증 단언을 추가했다.
+- **못 끝낸 것과 이유**
+  - **창에서 여러 문단 실행**: 편집기의 본문 선택이 한 문단 안으로 정의되어 있다(`Preview::selected_bytes`가 캐럿 문단만 반환). 여러 문단을 고르는 선택 모델과 일괄 승인 창이 없으므로, 창 메뉴는 단일 범위 실행만 시작한다. 일괄 제안이 오면 실행을 닫는다. 엔진·호스트 계층과 시험은 준비됐다.
+  - **표 셀·머리말**: 읽기 문맥(`ApprovedDocumentContext`)과 편집 파사드가 본문 문단만 다룬다. 셀·이야기(머리말·꼬리말) 주소용 읽기 예산·편집 경계를 새로 설계해야 한다.
+  - **서식이 섞인 범위**: 승인 경로(`AgentEditCapture`)와 엔진이 서로 다른 글자 모양을 가로지르는 교체를 보호 범위로 거절한다(A003·N030의 기존 결정). 서식 구간별 대응 규칙 없이 열면 서식이 바뀌므로 열지 않았다.
+  - **외부 환경 필요**: 실계정 다단계 품질, 엄격 도구 스키마(`edits` 배열과 null 허용)를 운영 OpenAI가 받는지 확인.
+
+### 2차 통합 때 겹칠 수 있는 공유 파일
+
+`src/model_job.rs`(spawn 함수 머리 3곳, 모듈 1줄, 시험), `src/model_runtime/{mod.rs, openai.rs, openai_bookmark.rs}`, `src/workspaces/{activity_record.rs 끝, model.rs, store.rs, store_tests.rs 1줄, mod.rs 1줄}`, `src/workspace_chat_view.rs`(`recent_transcript`), `src/agent_*`·`src/window_agent_loop*.rs`(이 세션 전용).

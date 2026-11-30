@@ -90,6 +90,10 @@ pub(super) struct DocumentViewBinding {
     canonical: PathBuf,
     workspace: WorkspaceId,
     restore_direct_group_focus: Cell<bool>,
+    /// N015: the tab, workspace and file generation of an order restored on open, rechecked
+    /// once the first frame has painted.
+    ordered_restore: RefCell<Option<(Option<crate::document_tabs::DocumentTabId>, WorkspaceId,
+        jueony_editor_native::view_preferences::VerifiedViewSource)>>,
 }
 
 pub(super) enum FileSaveOutcome {
@@ -1580,12 +1584,15 @@ impl DocumentFileSession<'_> {
                 view.restore_scroll(scroll, width, height, preview.sheet());
             }
         }
-        if restore {
+        let ordered = restore && {
             let body = snapshot.document_state().and_then(|state| state.selection);
-            rectangle_set_view::restore(&store, preview, fingerprint, body);
-        }
+            rectangle_set_view::restore(&store, preview, fingerprint, body)
+        };
+        let ordered_restore = ordered.then(|| preview.verified_view_source().ok()).flatten()
+            .map(|verified| (self.tab, workspace, verified));
         Some((DocumentViewBinding {
             store, snapshot, source, canonical, workspace, restore_direct_group_focus: Cell::new(restore),
+            ordered_restore: RefCell::new(ordered_restore),
         }, view))
     }
 
@@ -1868,7 +1875,7 @@ mod n016_endnote_view_tests {
             let snapshot = store.load().unwrap();
             DocumentViewBinding {
                 store, snapshot, source: source.to_owned(), canonical: source.canonicalize().unwrap(), workspace,
-                restore_direct_group_focus: Cell::new(false),
+                restore_direct_group_focus: Cell::new(false), ordered_restore: RefCell::new(None),
             }
         };
 

@@ -231,6 +231,7 @@ impl WindowState {
             self.publish_accessible_page(None);
         }
         let _ = unsafe { EndPaint(hwnd, &paint) };
+        self.recheck_ordered_restore_after_paint(hwnd);
     }
 
     pub(super) fn publish_accessible_page(&self, page: Option<(DocumentVersion, &DocumentPage)>) {

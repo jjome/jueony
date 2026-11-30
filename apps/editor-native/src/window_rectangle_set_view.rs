@@ -10,18 +10,19 @@ use jueony_editor_native::view_preferences::{
 
 /// Runs after the ordinary view restore. An object selection restored there wins.
 /// `body` is the caret saved in the same view state; when an earlier clearing write
-/// failed and the body caret moved on, the stale order is not applied over it.
+/// failed and the body caret moved on, the stale order is not applied over it. Returns
+/// whether an order was restored, so the caller rechecks it after the first painted frame.
 pub(super) fn restore(
     store: &ViewPreferencesStore, preview: &mut Preview, content: DocumentContentFingerprint,
     body: Option<StoredBodySelection>,
-) {
+) -> bool {
     if preview.has_unsaved_changes() || preview.has_ordered_object_selection() || preview.has_rectangle_focus()
         || preview.picture_selection_bounds().is_some() || preview.selected_equation().is_some()
         || preview.visible_selected_text_box().is_some() || preview.has_body_span()
     {
-        return;
+        return false;
     }
-    let Ok(fingerprint) = store.cell_fingerprint_for_content(content) else { return };
+    let Ok(fingerprint) = store.cell_fingerprint_for_content(content) else { return false };
     // Group picks do not move the body caret; they are bound to the physical file generation.
     if let Ok(source) = preview.verified_view_source()
         && source.content == content
@@ -29,22 +30,19 @@ pub(super) fn restore(
         && let Some(saved) = snapshot.value().filter(StoredGroupChildOrder::has_target)
         && preview.restore_group_child_order(fingerprint, source.generation, &saved)
     {
-        return;
+        return true;
     }
-    let Some(body) = body else { return };
+    let Some(body) = body else { return false };
     if let Ok(snapshot) = store.load_rectangle_set_view()
         && let Some(saved) = snapshot.value().filter(StoredRectangleSet::has_target)
         && saved.matches_body_caret(&body)
         && preview.restore_rectangle_set_view(fingerprint, &saved)
     {
-        return;
+        return true;
     }
-    if let Ok(snapshot) = store.load_rectangle_object_mix()
-        && let Some(saved) = snapshot.value().filter(StoredRectangleObjectMix::has_target)
-        && saved.matches_body_caret(&body)
-    {
-        preview.restore_rectangle_object_mix(fingerprint, &saved);
-    }
+    store.load_rectangle_object_mix().ok()
+        .and_then(|snapshot| snapshot.value().filter(StoredRectangleObjectMix::has_target))
+        .is_some_and(|saved| saved.matches_body_caret(&body) && preview.restore_rectangle_object_mix(fingerprint, &saved))
 }
 
 /// Keeps the scoped records in step with the selection shown for the clean, saved file.
@@ -124,5 +122,26 @@ fn persist_group(binding: &DocumentViewBinding, preview: &Preview, fingerprint: 
     };
     if let Err(error) = binding.store.save_group_child_order(&snapshot, record) {
         report_view_preferences_error("N015 group child order", "save", &error);
+    }
+}
+
+impl WindowState {
+    /// N015: an order restored on open stays only when the first painted frame still belongs to
+    /// the same tab, workspace and verified file generation. An external process may replace
+    /// the file or switch the workspace between opening and painting.
+    pub(crate) fn recheck_ordered_restore_after_paint(&self, hwnd: HWND) {
+        let before = match self.document_view.try_borrow() {
+            Ok(binding) => binding.as_ref().and_then(|binding| binding.ordered_restore.borrow_mut().take()),
+            Err(_) => return,
+        };
+        let Some(before) = before else { return };
+        let current = self.preview.try_borrow().ok().and_then(|preview| self.mixed_restore_frame_scope(&preview));
+        if current.as_ref() == Some(&before) {
+            return;
+        }
+        if let Ok(mut preview) = self.preview.try_borrow_mut() {
+            preview.clear_rectangle_focus();
+        }
+        invalidate(hwnd);
     }
 }

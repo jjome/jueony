@@ -273,7 +273,7 @@ pub(crate) mod tests {
         let folder: IShellItem = unsafe { SHCreateItemFromParsingName(PCWSTR(source.as_ptr()), None) }.unwrap();
         let filename: Vec<_> = IMAGE.encode_utf16().chain([0]).collect();
         for cancel in [true, false] {
-            let dialog = configured_picker().unwrap();
+            let dialog = configured_picker(&PNG_FILTER, w!("삽입할 PNG 그림 선택")).unwrap();
             unsafe {
                 let options = dialog.GetOptions().unwrap();
                 assert_eq!(options & (FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST), FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST);

@@ -1456,6 +1456,9 @@ mod g039_win32;
 
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 mod tests {
+    mod unused_character_style {
+        include!("window_unused_character_style_test.rs");
+    }
     mod gallery_fixture {
         include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/style_gallery_profile.rs"));
     }
@@ -1921,6 +1924,7 @@ mod tests {
         on_test_desktop("N013Restart", |_| {
             let root = std::path::PathBuf::from(std::env::var_os("JUEONY_N013_RESTART_ROOT").unwrap());
             let source = std::path::PathBuf::from(std::env::var_os("JUEONY_N013_RESTART_SOURCE").unwrap());
+            let digit: u8 = std::env::var("JUEONY_N013_RESTART_DIGIT").unwrap().parse().unwrap();
             let expected: u8 = std::env::var("JUEONY_N013_RESTART_STYLE").unwrap().parse().unwrap();
             let profile = ProfileDirectory::from_local_app_data(&root, ProfileArea::ViewPreferences).unwrap();
             let window = Window::create().unwrap();
@@ -1936,7 +1940,7 @@ mod tests {
             let paragraph = Paragraph { section: 0, index: 0 };
             let mut reader = jueony_editor_native::open();
             let before = state.preview.borrow().page_with_version().unwrap().0;
-            shortcut(state, hwnd, u16::from(b'2'), true, false);
+            shortcut(state, hwnd, u16::from(b'0' + digit), true, false);
             if expected == 0 {
                 assert_eq!(state.preview.borrow().page_with_version().unwrap().0, before);
                 assert!(state.preview.borrow().notice().unwrap().contains("만료"));
@@ -2049,11 +2053,12 @@ mod tests {
                 let input = scratch.path().join(format!("source.{ext}"));
                 let bytes = editor.encode_document(initial, format).unwrap();
                 std::fs::write(&input, &bytes).unwrap();
-                let restart = |scenario: &str, expected: u8| {
+                let restart = |scenario: &str, digit: u8, expected: u8| {
                     let child = std::process::Command::new(std::env::current_exe().unwrap())
                         .args(["n013_native_restart_child", "--nocapture"])
                         .env("JUEONY_N013_RESTART_ROOT", scratch.path())
                         .env("JUEONY_N013_RESTART_SOURCE", &input)
+                        .env("JUEONY_N013_RESTART_DIGIT", digit.to_string())
                         .env("JUEONY_N013_RESTART_STYLE", expected.to_string())
                         .output().unwrap();
                     assert!(child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
@@ -2088,7 +2093,7 @@ mod tests {
 
                 choose(2, 3, true);
                 choose(2, 2, true);
-                restart("confirmed style and Undo", user);
+                restart("confirmed style and Undo", 2, user);
                 // Reopen without restoring any digits, then rename the saved slot's style
                 // before the first key press. The default style must not take over Ctrl+2.
                 state.open_document_path(hwnd, input.clone());
@@ -2115,6 +2120,39 @@ mod tests {
                 let slots = moved.slots(&fingerprint).unwrap();
                 assert!(slots[2].is_none());
                 assert_eq!(slots[3].as_ref().map(|choice| choice.id), Some(user));
+                choose(2, 3, true);
+                let original_pair = prefs.load_style_shortcuts().unwrap().unwrap();
+                let pair = |snapshot: &jueony_editor_native::view_preferences::style_shortcuts::StyleShortcutSnapshot| {
+                    let slots = snapshot.slots(&fingerprint).unwrap();
+                    [2, 3].map(|index| slots[index].as_ref().map(|style| style.id))
+                };
+                assert_eq!(pair(&original_pair), [Some(earlier), Some(user)]);
+                let unedited = version();
+                // With two assigned digits the last rows are Swap, Reset all, Clear.
+                choose(2, 3, false);
+                let swap_prompt = CONFIRMATION.take();
+                assert!(swap_prompt.contains(&format!("Ctrl+2: [{earlier}] N013 먼저 등록한 서식 → [{user}] N013 기업 서식")));
+                assert!(swap_prompt.contains(&format!("Ctrl+3: [{user}] N013 기업 서식 → [{earlier}] N013 먼저 등록한 서식")));
+                assert_eq!(prefs.load_style_shortcuts().unwrap().as_ref(), Some(&original_pair));
+                choose(2, 3, true);
+                let swapped = prefs.load_style_shortcuts().unwrap().unwrap();
+                assert_eq!(pair(&swapped), [Some(user), Some(earlier)]);
+                restart("swapped Ctrl+2 and Undo", 2, user);
+                restart("swapped Ctrl+3 and Undo", 3, earlier);
+                choose(2, 2, false);
+                let reset_prompt = CONFIRMATION.take();
+                assert!(reset_prompt.contains(&format!("Ctrl+2: [{user}] N013 기업 서식 → 기본 동작")));
+                assert!(reset_prompt.contains(&format!("Ctrl+3: [{earlier}] N013 먼저 등록한 서식 → 기본 동작")));
+                assert_eq!(prefs.load_style_shortcuts().unwrap().as_ref(), Some(&swapped));
+                choose(2, 2, true);
+                let cleared = prefs.load_style_shortcuts().unwrap().unwrap();
+                assert!(cleared.slots(&fingerprint).unwrap().iter().all(Option::is_none));
+                let outline = editor.paragraph_style_declarations(initial).unwrap().into_iter()
+                    .find(|(_, name)| name == "개요 1").unwrap().0;
+                restart("cleared Ctrl+2 restores 본문", 2, default);
+                restart("cleared Ctrl+3 restores 개요 1", 3, outline);
+                assert_eq!(version(), unedited);
+                assert_eq!(std::fs::read(&input).unwrap(), bytes);
                 choose(2, 2, true);
                 press(2);
                 read("custom", user);
@@ -2129,7 +2167,7 @@ mod tests {
 
                 choose(2, 2, true);
                 store.apply(WorkspaceCommand::CreateWorkspace { name: "다른 합성 업무" }).unwrap();
-                restart("other workspace uses default and Undo", default);
+                restart("other workspace uses default and Undo", 2, default);
                 press(2);
                 assert_eq!(version(), undone);
                 choose(2, 2, true);
@@ -2150,7 +2188,7 @@ mod tests {
                     editor.paragraph_style_declarations(initial));
                 assert_eq!(reopened.next_paragraph_style(reopened_version, user), Ok(Some(next)));
                 std::fs::write(&input, &changed).unwrap();
-                restart("same name and ID with changed definition is rejected", 0);
+                restart("same name and ID with changed definition is rejected", 2, 0);
                 assert_eq!(std::fs::read(&input).unwrap(), changed);
 
                 if format == DocumentFormat::Hwpx {
@@ -2560,6 +2598,10 @@ mod tests {
                 }
 
                 const RENAMED: &str = "가져온 본문 글자 스타일";
+                // Undo/Redo collapsed the range at its caret, just after 앞.
+                // Select 한🙂 again before checking that the rename preserves it.
+                shortcut(state, hwnd, VK_LEFT.0, false, false);
+                select();
                 let before_rename = version();
                 let style_id = state.preview.borrow().stored_character_styles().unwrap().into_iter()
                     .find(|(_, name)| name == IMPORTED).unwrap().0;
@@ -2717,14 +2759,15 @@ mod tests {
         use crate::file_dialog::modal_test::FORM_SAVE_REQUEST;
         use jueony_editor_native::{CharacterStyleSelection, DocumentError};
 
-        on_test_desktop("N012BodyCharacterStyle", |_| {
+        crate::window::window_tabs_test::on_worker_desktop("n012_native_body_character_style_keeps_exact_stored_shape_and_undo", || {
+            let scratch = tempfile::tempdir().unwrap();
+            crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
             super::STYLE_TEST_ANCHOR.set(Some(super::POINT { x: 64, y: 64 }));
             let window = Window::create().unwrap();
             let hwnd = window.hwnd;
             let state = &window.state;
             let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
             window.draw_initial_frame().unwrap();
-            let scratch = tempfile::tempdir().unwrap();
             let mut editor = jueony_editor_native::open();
             let body = Paragraph { section: 0, index: 0 };
             let at = |byte| TextPosition { paragraph: body, byte };
@@ -2761,6 +2804,11 @@ mod tests {
                 }
 
                 state.open_document_path(hwnd, input.clone());
+                unsafe {
+                    let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetActiveWindow(hwnd);
+                    let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(hwnd));
+                    assert_eq!(windows::Win32::UI::Input::KeyboardAndMouse::GetFocus(), hwnd);
+                }
                 for _ in 0..3 { shortcut(state, hwnd, VK_RIGHT.0, false, false); }
                 for _ in 0..2 { shortcut(state, hwnd, VK_LEFT.0, false, true); }
                 let selection = || state.preview.borrow().capture_character_style_selection().unwrap().0;
@@ -3092,6 +3140,12 @@ mod tests {
         });
     }
 
+    fn rows_for_last_paragraph_style(
+        editor: &jueony_editor_native::Jueony, version: jueony_editor_native::DocumentVersion,
+    ) -> u8 {
+        u8::try_from(editor.character_style_declarations(version).unwrap().len() + 1).unwrap()
+    }
+
     struct StyleDialogAnswers {
         path: Option<String>,
         name: Option<&'static str>,
@@ -3352,7 +3406,7 @@ mod tests {
     #[test]
     fn g038_native_style_order_roundtrips_and_undoes_once() {
         use crate::story_dialog::{STYLE_DOWN, STYLE_UP};
-        on_test_desktop("G038StyleOrder", |_| {
+        crate::window::window_tabs_test::on_worker_desktop("g038_native_style_order_roundtrips_and_undoes_once", || {
             super::STYLE_TEST_ANCHOR.set(Some(super::POINT { x: 64, y: 64 }));
             let window = Window::create().unwrap();
             let hwnd = window.hwnd;
@@ -3457,6 +3511,7 @@ mod tests {
         use crate::file_dialog::modal_test::FORM_SAVE_REQUEST;
         use crate::story_dialog::{STYLE_DOWN, STYLE_UP};
         use jueony_editor_native::{BodyObjectAddress, BodyObjectStory, CellParagraph, CellTextRange, ReplaceCellText};
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, SetActiveWindow, SetFocus};
 
         let mut editor = jueony_editor_native::open();
         let host = Paragraph { section: 0, index: 0 };
@@ -3470,7 +3525,8 @@ mod tests {
         let version = editor.set_next_paragraph_style(version, neighboring_style, caption_style).unwrap();
         let version = editor.paste_body(version, at, at, "\n독립 본문").unwrap().version;
         let version = editor.set_paragraph_style(version, after_table, neighboring_style).unwrap();
-        let version = editor.insert_table(version, at, 1, 2).unwrap();
+        // Leave room inside the body clip for either lateral caption and the complete table.
+        let version = editor.insert_table_with_width(version, at, 1, 2, jueony_editor_native::PageLength(28_000)).unwrap().version;
         // Table creation adds an empty body paragraph immediately after the table.
         assert_eq!(editor.paragraph(version, after_table), Ok(""));
         assert_eq!(editor.paragraph_style(version, after_table), Ok(0));
@@ -3526,6 +3582,11 @@ mod tests {
         let hwnd = window.hwnd;
         let state = &window.state;
         let choose = |button, rows| {
+            unsafe {
+                let _ = SetActiveWindow(hwnd);
+                let _ = SetFocus(Some(hwnd));
+                assert_eq!(GetActiveWindow(), hwnd, "caption style popup owner");
+            }
             STYLE_ORDER_BUTTON.set(Some(button));
             STYLE_ORDER_ROWS_FROM_END.set(rows);
             drive_style_dialogs(hwnd, MenuCommand::ParagraphStyleRename, StyleDialogAnswers {
@@ -3549,6 +3610,14 @@ mod tests {
                 assert_eq!(editor.body_object_text(before, owner, BodyObjectStory::Caption, 0), Ok("Caption1"));
                 let proof = g038_caption_reference(&bytes, direction);
                 assert_eq!(proof.0, caption_style);
+                if matches!(direction, "LEFT" | "RIGHT") {
+                    let page = &layout.pages[0];
+                    let ink = page.text.iter().find(|run| run.text == "Caption1").unwrap().bounds;
+                    let left = page.table_cells[0].bounds;
+                    let right = page.table_cells[1].bounds;
+                    assert!(if direction == "LEFT" { ink.x + ink.width <= left.x + 0.02 }
+                        else { ink.x >= right.x + right.width - 0.02 }, "{ext} {direction}: {ink:?}");
+                }
 
 
                 let input = scratch.join(format!("g038-{direction}-caption.{ext}"));
@@ -3575,6 +3644,7 @@ mod tests {
                 };
                 let readback = |moved| verify(&state.preview.borrow().serialize_for_page_approval_test(format), moved);
                 let previous = current();
+                eprintln!("G038 {format:?} {direction} caption style order");
                 choose(STYLE_UP, 1);
                 assert!(!STYLE_ORDER_REJECTED.take(), "{format:?} direct {direction} caption");
                 assert_eq!(current().revision, previous.revision + 1);
@@ -4236,7 +4306,9 @@ mod tests {
             assert!(state.create_document_tab(hwnd, Some(path.with_file_name(format!("other.{extension}")))));
         }
 
-        on_test_desktop("RenameStyle", |_| {
+        crate::window::window_tabs_test::on_worker_desktop("native_paragraph_style_rename_preserves_links_and_updates_export_name", || {
+            let scratch = tempfile::tempdir().unwrap();
+            crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
             super::STYLE_TEST_ANCHOR.set(Some(super::POINT { x: 64, y: 64 }));
             let window = Window::create().unwrap();
             let hwnd = window.hwnd;
@@ -4244,7 +4316,6 @@ mod tests {
             state.enable_document_tabs(hwnd).unwrap();
             let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
             window.draw_initial_frame().unwrap();
-            let scratch = tempfile::tempdir().unwrap();
             let mut editor = jueony_editor_native::open();
             let first = Paragraph { section: 0, index: 0 };
             let second = Paragraph { index: 1, ..first };
@@ -4272,6 +4343,12 @@ mod tests {
                 assert_eq!(editor.rename_paragraph_style(native, id, "본문"), Err(DocumentError::InvalidRange));
                 assert_eq!(editor.rename_paragraph_style(native, id, " Normal "), Err(DocumentError::InvalidRange));
                 state.open_document_path(hwnd, input.clone());
+                unsafe {
+                    use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetActiveWindow, SetFocus};
+                    let _ = SetActiveWindow(hwnd);
+                    let _ = SetFocus(Some(hwnd));
+                    assert_eq!(GetFocus(), hwnd);
+                }
                 let version = || state.preview.borrow().page_with_version().unwrap().0;
                 let before = version();
                 let rename = |name| drive_style_dialogs(hwnd, MenuCommand::ParagraphStyleRename, StyleDialogAnswers {
@@ -4343,6 +4420,7 @@ mod tests {
                 let current = version();
                 let copy_path = scratch.path().join(format!("renamed-copy-{ext}.hwpx"));
                 FORM_SAVE_REQUEST.set(Some((copy_path.clone(), false)));
+                STYLE_ORDER_ROWS_FROM_END.set(rows_for_last_paragraph_style(&editor, native));
                 drive_style_dialogs(hwnd, MenuCommand::ExportParagraphStyle, StyleDialogAnswers {
                     path: None, name: Some(COPY), name_title: EXPORT_NAME_TITLE, popup_key: None, step: 1,
                 }, 3);
@@ -5541,10 +5619,6 @@ mod tests {
             let paragraph = Paragraph { section: 0, index: 0 };
             let formats = [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")];
             let revision = || state.preview.borrow().page_with_version().unwrap().0;
-            let rows_for_last_paragraph_style = |editor: &jueony_editor_native::Jueony, version| {
-                u8::try_from(editor.character_style_declarations(version).unwrap().len() + 1).unwrap()
-            };
-
             let blank = editor.create_document().unwrap();
             let blank_catalog = editor.paragraph_style_declarations(blank).unwrap();
             let b_name = &blank_catalog.iter().find(|(id, _)| *id == B).unwrap().1;

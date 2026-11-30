@@ -409,7 +409,7 @@ impl WorkspaceStore {
             if !entry.supports_style_import() {
                 return Err(UnsupportedDefinition);
             }
-            let profile: Profile = serde_json::from_slice(bytes).map_err(|_| InvalidDefinition)?;
+            let profile = read_gallery_profile(bytes)?;
             let entry = profile.gallery.into_iter().find(|candidate| candidate.id == entry.id)
                 .ok_or(InvalidDefinition)?;
             styles(&entry.package, true)?;
@@ -484,17 +484,21 @@ impl WorkspaceStore {
     }
 }
 
-fn parse(
-    bytes: &[u8], workspace_id: u64, workspace_revision: u64,
-    workspace_directory: LinkedFileIdentity, source_identity: LinkedFileIdentity,
-) -> Result<StyleGalleryPreview> {
+fn read_gallery_profile(bytes: &[u8]) -> Result<Profile> {
     let source = std::str::from_utf8(bytes).map_err(|_| CorruptJson)?;
     if source.encode_utf16().count() > 2_000_000 {
         return Err(Source(WorkspaceStoreError::TooLarge));
     }
-    let mut profile: Profile = serde_json::from_str(source).map_err(|error| {
+    serde_json::from_str(source.strip_prefix('\u{feff}').unwrap_or(source)).map_err(|error| {
         if error.is_syntax() || error.is_eof() { CorruptJson } else { InvalidDefinition }
-    })?;
+    })
+}
+
+fn parse(
+    bytes: &[u8], workspace_id: u64, workspace_revision: u64,
+    workspace_directory: LinkedFileIdentity, source_identity: LinkedFileIdentity,
+) -> Result<StyleGalleryPreview> {
+    let mut profile = read_gallery_profile(bytes)?;
     if profile.format != "jueony-style-gallery-profile" || profile.version != 1 {
         return Err(UnsupportedVersion);
     }

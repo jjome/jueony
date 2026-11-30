@@ -12,6 +12,16 @@ pub(super) fn owns(step: Step) -> bool {
         || round_two(step)
 }
 
+impl ApprovedManualReplay {
+    /// The body caret after a replayed section split or merge. `None` keeps the caller's refresh.
+    pub fn structure_caret(&self) -> Option<crate::TextPosition> {
+        if !matches!(self.0.plan.steps[0], Step::InsertSectionBreak { .. } | Step::MergeSections { .. }) {
+            return None;
+        }
+        self.0.recipe.structure_caret_after()
+    }
+}
+
 /// 2차 명령: 기록된 대상(문단·구역·캐럿·표)에서만 재생한다.
 fn round_two(step: Step) -> bool {
     matches!(step,

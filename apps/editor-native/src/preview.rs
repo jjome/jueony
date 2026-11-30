@@ -5257,11 +5257,17 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
 
     pub(crate) fn apply_manual_model(&mut self, approved: ApprovedManualReplay, store: &ManualMacroStore, current: &ManualContext, save_as: Option<&str>) -> Result<(), ManualModelError> {
         let inserts_left_column = approved.inserts_left_table_column();
+        let structure_caret = approved.structure_caret();
         let version = match save_as {
             Some(name) => approved.apply_and_save_as(store, &mut self.editor, current, name)?,
             None => approved.apply(store, &mut self.editor, current)?,
         };
         self.cancel_pending_input();
+        if let Some(caret) = structure_caret {
+            // A section split or merge can move or remove the old caret paragraph.
+            self.apply_edit(Ok(EditReceipt { version, caret }));
+            return Ok(());
+        }
         match &current.target {
             ManualTarget::Body(_) => {
                 let caret = self.adjusted_caret(version);

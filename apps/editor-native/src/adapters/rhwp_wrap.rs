@@ -3299,17 +3299,19 @@ impl RhwpWrap {
     }
 
     #[cfg_attr(not(windows), allow(dead_code))]
-    pub(crate) fn root_footnote_format_evidence(
+    pub(crate) fn root_footnote_story_evidence(
         document: &Document, address: BodyNoteAddress,
-    ) -> Option<rhwp_wrap::StoryFormatEvidence> {
-        document.root_footnote_format_evidence(engine_note(address))
+    ) -> Option<crate::story_evidence::StoryEvidence> {
+        let formats = document.root_footnote_format_evidence(engine_note(address))?;
+        engine_calls::story_evidence(crate::story_evidence::StoryOwner::RootFootnote(address), formats)
     }
 
     #[cfg_attr(not(windows), allow(dead_code))]
-    pub(crate) fn header_footer_format_evidence(
+    pub(crate) fn header_footer_story_evidence(
         document: &Document, address: HeaderFooterAddress,
-    ) -> Option<rhwp_wrap::StoryFormatEvidence> {
-        document.header_footer_format_evidence(engine_footer(address))
+    ) -> Option<crate::story_evidence::StoryEvidence> {
+        let formats = document.header_footer_format_evidence(engine_footer(address))?;
+        engine_calls::story_evidence(crate::story_evidence::StoryOwner::HeaderFooter(address), formats)
     }
 
     pub(crate) fn direct_story_form(document: &Document) -> Result<rhwp_wrap::DirectStoryForm, DocumentError> {

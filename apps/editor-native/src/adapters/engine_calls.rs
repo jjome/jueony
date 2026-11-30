@@ -239,6 +239,20 @@ impl RhwpWrap {
     }
 }
 
+/// Converts the wrapper's story reading, keeping its record identities only as provenance.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(super) fn story_evidence(
+    owner: crate::story_evidence::StoryOwner, formats: rhwp_wrap::StoryFormatEvidence,
+) -> Option<crate::story_evidence::StoryEvidence> {
+    use crate::story_evidence::ParagraphRecordIdentity;
+    let identity = |value: rhwp_wrap::ParagraphRecordIdentity| match value {
+        rhwp_wrap::ParagraphRecordIdentity::Semantic => ParagraphRecordIdentity::Semantic,
+        rhwp_wrap::ParagraphRecordIdentity::Instance(instance) => ParagraphRecordIdentity::Instance(instance),
+    };
+    let story = formats.generated_identities.into_iter().map(identity).collect();
+    crate::story_evidence::StoryEvidence::new(owner, formats.host_text, formats.styles, story, identity(formats.host_identity))
+}
+
 impl RhwpWrap {
     /// Whether one body cell can be split into this many rows and columns.
     pub(crate) fn supports_body_cell_subdivision_dimensions(rows: u16, columns: u16) -> bool {

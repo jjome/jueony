@@ -12,6 +12,11 @@ use crate::model::{
 use std::ops::Range;
 use crate::note_editing::{BodyNoteAddress, BodyNoteKind};
 
+// Reads, style queries and approval evidence that extend `DocumentEngine` for the host.
+#[path = "contracts_queries.rs"]
+mod queries;
+pub(crate) use queries::*;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DocumentFormat {
     Hwp,

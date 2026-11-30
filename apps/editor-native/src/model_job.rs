@@ -303,6 +303,9 @@ pub(crate) fn load_saved_key(provider: ProviderId) -> Result<Option<ApiKey>, Box
 #[path = "model_job_google_account.rs"]
 pub(crate) mod google_account;
 
+#[path = "model_port_router.rs"]
+pub(crate) mod ports;
+
 pub(crate) fn remember_key(provider: ProviderId, key: &ApiKey) -> Result<(), Box<dyn std::error::Error>> {
     let location = ProfileDirectory::for_current_user(ProfileArea::ModelCredentials)?;
     let directory = location.ensure()?;
@@ -380,11 +383,15 @@ impl ModelJob {
         target: OpenAiEditRequest, selection: ModelSelection,
         prompt: String, consent: NetworkConsent, key: Arc<ApiKey>, references: Option<ModelReferenceData>,
     ) -> io::Result<Self> {
-        #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
-        let provider = OpenAiResponses::loopback(crate::window::take_openai_edit_test_port()
-            .ok_or_else(|| io::Error::other("missing OpenAI edit loopback port"))?);
-        #[cfg(not(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests")))]
-        let provider = OpenAiResponses::new();
+        Self::spawn_openai_edit_with(ports::openai_strict("OpenAI edit")?, target, selection, prompt, consent, key, references)
+    }
+
+    /// G083: the structured edit menus keep their tool contracts but send through `port`.
+    pub(crate) fn spawn_openai_edit_with(
+        port: ports::StrictPort, target: OpenAiEditRequest, selection: ModelSelection,
+        prompt: String, consent: NetworkConsent, key: Arc<ApiKey>, references: Option<ModelReferenceData>,
+    ) -> io::Result<Self> {
+        let provider = OpenAiResponses::over_strict_port(port);
         Self::start(move |cancellation| {
             let request = Self::approved_request(&selection, &prompt, &consent)?;
             match target {
@@ -557,15 +564,19 @@ impl ModelJob {
         selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
         rounds: Option<usize>, tab: Option<u64>, policy_path: Option<PathBuf>,
     ) -> io::Result<Self> {
-        #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
-        let provider = OpenAiResponses::loopback(crate::window::take_openai_edit_test_port()
-            .ok_or_else(|| io::Error::other("missing OpenAI candidate loopback port"))?);
-        #[cfg(not(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests")))]
-        let provider = OpenAiResponses::new();
+        let port = ports::openai_usage("OpenAI candidate")?;
+        Self::spawn_body_candidates_over(port, selection, prompt, consent, key, rounds, tab, policy_path)
+    }
+
+    /// G083: bounded candidate rounds run over any port that reports token usage.
+    pub(crate) fn spawn_body_candidates_over(
+        port: ports::UsagePort, selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
+        rounds: Option<usize>, tab: Option<u64>, policy_path: Option<PathBuf>,
+    ) -> io::Result<Self> {
+        use jueony_editor_native::model_runtime::UsageTextPort;
         Self::spawn_body_candidates_with(selection, prompt, consent, rounds, tab, policy_path,
-            move |request, cancellation, timeout, max_output_tokens| match max_output_tokens {
-                Some(limit) => provider.generate_candidate_with_usage(request, &key, cancellation, timeout, limit),
-                None => provider.generate_with_usage(request, &key, cancellation, timeout),
+            move |request, cancellation, timeout, max_output_tokens| {
+                port.generate_counted(request, &key, cancellation, timeout, max_output_tokens)
             })
     }
 
@@ -610,12 +621,7 @@ impl ModelJob {
         selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
         tab: Option<u64>, retry: bool,
     ) -> io::Result<Self> {
-        #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
-        let provider = OpenAiResponses::loopback(crate::window::take_openai_edit_test_port()
-            .ok_or_else(|| io::Error::other("missing N032 loopback port"))?);
-        #[cfg(not(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests")))]
-        let provider = OpenAiResponses::new();
-        Self::spawn_read_suggestion_with(provider, selection, prompt, consent, key, tab, retry)
+        Self::spawn_read_suggestion_with(ports::openai_text("N032")?, selection, prompt, consent, key, tab, retry)
     }
 
     fn spawn_read_suggestion_with(
@@ -1587,6 +1593,62 @@ mod tests {
                 else { panic!("an agent turn publishes only its own output") };
             assert_eq!(result, reply.map(str::to_owned));
         }
+    }
+
+    #[test]
+    fn g083_read_suggestion_accepts_a_shared_router_port() {
+        let model = ModelSelection::openai("synthetic-model".into()).unwrap();
+        let port: ports::TextPort = Arc::new(SyntheticProvider(thread::current().id()));
+        let job = ModelJob::spawn_read_suggestion_with(
+            port, model.clone(), "사용자가 입력한 문장".into(), NetworkConsent::from_user_approval(&model),
+            Arc::new(ApiKey::new("synthetic-key".into()).unwrap()), Some(42), false,
+        ).unwrap();
+        let ModelOutput::ReadSuggestion { retry: false, result } = job.finish().unwrap().unwrap()
+            else { panic!("expected a read-only suggestion") };
+        assert_eq!(result.unwrap().text, "합성 결과");
+    }
+
+    #[test]
+    fn g083_body_candidates_run_over_an_injected_usage_port() {
+        use jueony_editor_native::model_runtime::{BODY_CANDIDATE_OUTPUT_TOKENS_PER_CALL, UsageTextPort};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct SyntheticUsage(Arc<AtomicUsize>, std::thread::ThreadId);
+        impl UsageTextPort for SyntheticUsage {
+            fn generate_counted(
+                &self, request: GenerationRequest<'_>, _: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+                max_output_tokens: Option<u32>,
+            ) -> Result<(GenerationOutcome, OpenAiUsage), ModelFailure> {
+                assert_ne!(thread::current().id(), self.1);
+                assert!(!cancellation.is_cancelled());
+                assert!(timeout > Duration::ZERO && timeout <= REQUEST_TIMEOUT);
+                assert_eq!(max_output_tokens, Some(BODY_CANDIDATE_OUTPUT_TOKENS_PER_CALL));
+                assert_eq!(request.prompt, "합성 승인");
+                self.0.fetch_add(1, Ordering::Relaxed);
+                Ok((GenerationOutcome { selection: request.selection.clone(), text: r#""합성 후보""#.into() }, OpenAiUsage::Missing))
+            }
+        }
+
+        let model = ModelSelection::openai("synthetic-model".into()).unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let job = ModelJob::spawn_body_candidates_over(
+            Arc::new(SyntheticUsage(Arc::clone(&calls), thread::current().id())), model.clone(), "합성 승인".into(),
+            NetworkConsent::from_user_approval(&model), Arc::new(ApiKey::new("synthetic-key".into()).unwrap()),
+            Some(2), Some(42), None,
+        ).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while !job.is_finished() {
+            assert!(std::time::Instant::now() < deadline, "synthetic candidate worker did not finish");
+            job.check_candidate_dispatch(true, |tab| {
+                assert_eq!(tab, Some(42));
+                Some(true)
+            });
+            thread::sleep(Duration::from_millis(1));
+        }
+        let summary = job.candidate_summary().unwrap();
+        assert!(matches!(job.finish().unwrap(), Ok(ModelOutput::ConvergedBodyCandidate(text)) if text == "합성 후보"));
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        assert_eq!(summary.calls, [Some(OpenAiUsage::Missing); 2]);
     }
 
     #[test]

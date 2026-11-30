@@ -35,7 +35,7 @@ fn without_evidence<T: serde::Serialize + serde::de::DeserializeOwned>(record: &
 /// Replaces the evidence field with a digest no story produces.
 fn with_foreign_evidence<T: serde::Serialize + serde::de::DeserializeOwned>(record: &T) -> T {
     let mut value = serde_json::to_value(record).unwrap();
-    value.as_object_mut().unwrap().insert("evidence".to_owned(), serde_json::json!([7u8; 32]));
+    value.as_object_mut().unwrap().insert("evidence".to_owned(), serde_json::to_value([7u8; 32]).unwrap());
     serde_json::from_value(value).unwrap()
 }
 

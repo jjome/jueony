@@ -358,6 +358,27 @@ mod tests {
         assert_eq!(in_workspace.foreign_drafts(), Ok(1));
     }
 
+    #[test]
+    fn a_protected_conversion_needs_the_current_pin_and_no_draft_anywhere() {
+        use crate::{DocumentFormat, DraftRecovery, DraftSnapshot};
+        let (_scratch, root, workspace) = root_with_workspace();
+        let writer = RecoveryScopePin::pin(&root, &workspace, key(7)).unwrap();
+        let mut conversion = RecoveryScopePin::pin(&root, &workspace, key(7)).unwrap();
+        conversion.retire_writers().unwrap();
+        assert_eq!(conversion.check_protected_conversion(), Ok(()));
+        assert_eq!(writer.check_protected_conversion(), Err(RecoveryScopeError::Retired));
+
+        let mut editor = crate::open();
+        let version = editor.create_document().unwrap();
+        let snapshot = DraftSnapshot::capture(&editor, version, DocumentFormat::Hwp).unwrap();
+        let id = DraftRecovery::open(&workspace).unwrap().publish(None, &snapshot).unwrap();
+        assert_eq!(conversion.check_protected_conversion(), Err(RecoveryScopeError::DraftsRemain(1)));
+        DraftRecovery::open(&root).unwrap().publish(None, &snapshot).unwrap();
+        assert_eq!(conversion.check_protected_conversion(), Err(RecoveryScopeError::DraftsRemain(2)));
+        assert!(DraftRecovery::open(&workspace).unwrap().discard(&id).unwrap());
+        assert_eq!(conversion.check_protected_conversion(), Err(RecoveryScopeError::DraftsRemain(1)));
+    }
+
     #[cfg(windows)]
     #[test]
     fn the_scope_key_follows_the_bound_file_identity_in_both_formats() {

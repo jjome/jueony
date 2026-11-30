@@ -112,7 +112,15 @@ impl PositionedNestedCaptionReview {
                 more => format!("{first} 외 {more}줄"),
             }
         };
-        vec![StructureUnit::replace(StructureKind::Object, location, &value(&self.target.source), &value(&self.replacement))]
+        // Adding or deleting a whole caption is an insertion or a deletion, not a replacement.
+        let unit = match self.operation {
+            PositionedNestedCaptionOperation::Create =>
+                StructureUnit::insert(StructureKind::Object, location, &value(&self.replacement)),
+            PositionedNestedCaptionOperation::Remove =>
+                StructureUnit::delete(StructureKind::Object, location, &value(&self.target.source)),
+            _ => StructureUnit::replace(StructureKind::Object, location, &value(&self.target.source), &value(&self.replacement)),
+        };
+        vec![unit]
     }
 
     fn apply_to(&self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, DocumentError> {

@@ -528,6 +528,38 @@ mod tests {
         }
     }
 
+    /// `g038_refuses_opaque_style_records_and_special_stories` inserts a 1×1
+    /// table and moves a style at once, and that move is refused: the plan is
+    /// proved against a fresh layout of the planned model, and the live layout
+    /// right after an insertion is not shown to match it. A move must not
+    /// reflow the screen, so that refusal stays. Saved and reopened, the same
+    /// document moves, in both formats, as one undo step.
+    #[test]
+    fn g038_inserted_table_document_moves_after_save_and_reopen() {
+        use crate::{new_document, open_document, BodyParagraph, DocumentEdit, NewDocument, PageRange, TextPosition};
+        const NAME: &str = "사용자 G038";
+        let mut seed = new_document(NewDocument::default()).unwrap();
+        let user = seed.create_paragraph_style(0, NAME).unwrap();
+        let mut inserted = open_document(&seed.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        inserted.apply(DocumentEdit::InsertTable {
+            at: TextPosition { paragraph: BodyParagraph { section: 0, paragraph: 0 }, byte: 0 }, rows: 1, columns: 1,
+        }).unwrap();
+        let saved = inserted.encode(DocumentFormat::Hwpx).unwrap();
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut document = open_document(&open_document(&saved).unwrap().encode(format).unwrap()).unwrap();
+            let before = document.encode(format).unwrap();
+            let layout = document.layout(PageRange(0..1)).unwrap();
+            assert_eq!(layout.pages[0].table_cells.len(), 1, "{format:?}");
+            let checkpoint = document.checkpoint().unwrap();
+            assert_eq!(document.move_paragraph_style(user, 1), Ok(true), "{format:?}");
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert!(reopened.paragraph_style_declarations().contains(&(1, NAME.into())), "{format:?}");
+            assert_eq!(reopened.layout(PageRange(0..1)).unwrap(), layout, "{format:?}");
+            document.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(document.encode(format).unwrap(), before, "{format:?}");
+        }
+    }
+
     /// Numbering heads and bullets name a character shape, not a style. A
     /// paragraph style whose character shape they also draw with
     /// (`ReferencedByResources` for a character style) still moves, and the

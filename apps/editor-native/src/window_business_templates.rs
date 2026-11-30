@@ -57,7 +57,7 @@ impl TemplateScope {
 
     fn templates(&self) -> std::result::Result<Vec<BusinessTemplate>, TemplateError> {
         Ok(match self.location.existing()? {
-            Some(directory) => BusinessTemplateStore::open(&directory)?.list(self.workspace)?,
+            Some(directory) => WorkspaceSession::business_template_store_at(&directory)?.list(self.workspace)?,
             None => Vec::new(),
         })
     }
@@ -84,7 +84,7 @@ impl TemplateScope {
     fn publish<T>(
         &mut self, change: impl FnOnce(&BusinessTemplateStore) -> std::result::Result<T, BusinessTemplateError>,
     ) -> std::result::Result<T, TemplateError> {
-        let store = BusinessTemplateStore::open(&self.location.ensure()?)?;
+        let store = WorkspaceSession::business_template_store_at(&self.location.ensure()?)?;
         self.guarded(|| Ok(change(&store)?))
     }
 }
@@ -294,7 +294,7 @@ impl WindowState {
             return Ok(TemplateStep::Catalog(Some(NONE.to_owned())));
         };
         let macros = WorkspaceSession::macro_store_at(&macro_directory)?;
-        let templates = BusinessTemplateStore::open(&scope.location.ensure()?)?;
+        let templates = WorkspaceSession::business_template_store_at(&scope.location.ensure()?)?;
         let import = MacroFormImport::preview(&templates, &macros, scope.workspace)?;
         if import.rows().is_empty() {
             return Ok(TemplateStep::Catalog(Some(NONE.to_owned())));

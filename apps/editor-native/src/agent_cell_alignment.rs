@@ -6,6 +6,8 @@ use super::{AgentEditError, AgentReviewText, SplitPrimaryTarget, document_error,
 pub(crate) struct CellAlignmentReview {
     owner: SplitPrimaryTarget,
     alignment: ParagraphAlignment,
+    /// The structure list rows, recorded while the previous alignment and cell are known.
+    units: Vec<crate::review_structure::StructureUnit>,
 }
 
 impl CellAlignmentReview {
@@ -45,9 +47,17 @@ impl CellAlignmentReview {
             ParagraphAlignment::Distribute => "배분",
             ParagraphAlignment::Split => "나눔",
         };
-        Ok((Self { owner, alignment }, AgentReviewText {
+        let units = vec![crate::review_structure::StructureUnit::replace(crate::review_structure::StructureKind::TableCell,
+            &format!("{}행 {}열 · 셀 문단 전체", cell.row + 1, cell.column + 1),
+            &format!("{} 정렬", label(original)), &format!("{} 정렬", label(alignment)))];
+        Ok((Self { owner, alignment, units }, AgentReviewText {
             before: describe(label(original)), after: describe(label(alignment)), changed: 1,
         }))
+    }
+
+    /// The cell paragraph alignment the approval changes, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.units.clone()
     }
 
     pub(crate) fn verify(&self, editor: &Jueony, selection: Selection) -> Result<(), AgentEditError> {

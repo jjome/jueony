@@ -158,8 +158,7 @@ impl Host {
         &mut self, paper: Option<SectionPageSetup>, font_ids: Option<[u16; 7]>,
     ) -> Result<DocumentVersion, DocumentError> {
         self.register(|editing, id| {
-            let document = rhwp_wrap::new_document_with_defaults(paper.map(crate::adapters::engine_page_setup), font_ids)
-                .map_err(|_| DocumentError::InvalidRange)?;
+            let document = crate::adapters::engine_calls::BlankTemplate::with_defaults(paper, font_ids)?.into_document();
             editing.create_from(id, document)
         })
     }

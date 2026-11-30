@@ -73,6 +73,49 @@ fn copy_path_layout(expected: &mut Section, actual: &Section, owner: CellTextBox
 }
 
 /// A visible text box in a cell, with the same story rules as body boxes.
+/// Collects cell text boxes in their own pass. The page projection stops hit clips at table
+/// cells, but a text box inside a cell may be painted under its `TableCell` node (as an HWP
+/// round trip lays it out) or apart from it (as the HWPX layout does). Here the clip is the
+/// body and, under a cell, that cell; boxes under more than one cell level are left out.
+pub(super) fn collect_cell_text_boxes(
+    core: &DocumentCore, node: &RenderNode, mut clip: Rect, cells: usize, out: &mut Vec<PageCellTextBox>,
+) {
+    if !node.visible || node.editor_only {
+        return;
+    }
+    let mut cells = cells;
+    match &node.node_type {
+        RenderNodeType::Body { clip_rect: Some(body) } => {
+            let Some(body_clip) = intersect_rects(clip, page_rect(*body)) else { return };
+            clip = body_clip;
+        }
+        RenderNodeType::TableCell(_) => {
+            let Some(cell_clip) = intersect_rects(clip, page_rect(node.bbox)) else { return };
+            clip = cell_clip;
+            cells += 1;
+            if cells > 1 {
+                return;
+            }
+        }
+        RenderNodeType::MasterPage
+        | RenderNodeType::Header
+        | RenderNodeType::Footer
+        | RenderNodeType::FootnoteArea
+        | RenderNodeType::TextBox
+        | RenderNodeType::Group(_) => return,
+        RenderNodeType::Rectangle(rectangle) if rectangle.cell_index.is_some() => {
+            if let Some(boxed) = preview_cell_text_box(core, node, rectangle, clip) {
+                out.push(boxed);
+            }
+            return;
+        }
+        _ => {}
+    }
+    for child in &node.children {
+        collect_cell_text_boxes(core, child, clip, cells, out);
+    }
+}
+
 pub(super) fn preview_cell_text_box(
     core: &DocumentCore, node: &RenderNode, rectangle: &RectangleNode, clip: Rect,
 ) -> Option<PageCellTextBox> {

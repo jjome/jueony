@@ -73,6 +73,28 @@ mod tests {
     use super::page_rect;
     use crate::{open_document, BodyObjectKind, BodyParagraph, PageRange};
 
+    /// Every rendered node whose box holds the point, with its depth, kind and group markers,
+    /// so a failing run shows why no single direct group child was hit.
+    fn nodes_at(document: &crate::Document, x: f64, y: f64) -> String {
+        fn walk(node: &::rhwp::renderer::render_tree::RenderNode, depth: usize, x: f64, y: f64, out: &mut Vec<String>) {
+            let b = page_rect(node.bbox);
+            if x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height {
+                let kind: String = format!("{:?}", node.node_type).chars().take(48).collect();
+                out.push(format!(
+                    "{depth} {kind} visible={} editor_only={} child_source={:?} rectangle_source={:?} bounds={b:?}",
+                    node.visible, node.editor_only, node.direct_group_child_source(), node.direct_group_rectangle_source(),
+                ));
+            }
+            for child in &node.children {
+                walk(child, depth + 1, x, y, out);
+            }
+        }
+        let tree = document.inner.core.build_page_render_tree(0).unwrap();
+        let mut out = Vec::new();
+        walk(&tree.root, 0, x, y, &mut out);
+        out.join("\n")
+    }
+
     #[test]
     fn n015_direct_group_children_are_hit_with_or_without_text_in_both_formats() {
         const FIXTURE: &[u8] = include_bytes!("../../../../apps/editor-native/tests/fixtures/grouped-textbox.hwpx");
@@ -85,7 +107,9 @@ mod tests {
             let layout = document.layout(PageRange(0..1)).unwrap();
             let run = layout.pages[0].text.iter().find(|run| run.text.contains("그룹 표시")).expect("group child run").bounds;
             let on_text = (run.x + run.width / 2.0, run.y + run.height / 2.0);
-            let hit = document.direct_group_shape_hit(0, on_text.0, on_text.1).expect("the text child's shape");
+            let hit = document.direct_group_shape_hit(0, on_text.0, on_text.1).unwrap_or_else(|| panic!(
+                "{format:?}: the text child's shape\n{}", nodes_at(&document, on_text.0, on_text.1),
+            ));
             let text = document.direct_group_text_hit(0, on_text.0, on_text.1).expect("its text run");
             assert_eq!((hit.group, hit.child), (group, text.child), "{format:?}");
             assert!(hit.bounds.x <= run.x && hit.bounds.y <= run.y, "{format:?}: the whole child, not the run");

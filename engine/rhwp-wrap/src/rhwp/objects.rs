@@ -1007,7 +1007,8 @@ pub(super) fn preview_text_box(
         && paragraphs.last().is_some_and(|paragraph| {
             (paragraphs.len() == 2 || !paragraph.text.is_empty()) && plain_text_box_paragraph(paragraph)
         })
-        && paragraphs[1..paragraphs.len() - 1].iter().all(|paragraph| {
+        // The paragraphs between the first and the last; none for one or two paragraphs.
+        && paragraphs.iter().skip(1).take(paragraphs.len().saturating_sub(2)).all(|paragraph| {
             text_box_paragraph_has_plain_content(paragraph) && character_shapes(paragraph).is_some()
         })).then_some(paragraphs.len());
     let bounds = intersect_rects(page_rect(node.bbox), clip)?;

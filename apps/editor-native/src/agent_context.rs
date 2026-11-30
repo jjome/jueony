@@ -65,7 +65,8 @@ pub struct EditScope {
 }
 
 /// Upper bounds for one run. A run ends when any of them is reached.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct RunLimits {
     /// Requests sent to the model, including the final confirmation.
     pub model_turns: usize,

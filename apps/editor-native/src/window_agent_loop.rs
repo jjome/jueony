@@ -32,7 +32,11 @@ use jueony_editor_native::{
 };
 use windows::Win32::Foundation::{HWND, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
-use windows::Win32::UI::WindowsAndMessaging::{IsChild, IsWindow, KillTimer, PostMessageW, SetTimer};
+use windows::Win32::UI::WindowsAndMessaging::{
+    IDYES, IsChild, IsWindow, KillTimer, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_YESNO, MessageBoxW, PostMessageW, SetTimer,
+};
+use windows::core::{PCWSTR, w};
+use jueony_editor_native::workspaces::{ActivityRecordScope, ActivityRunId, AgentRunActivity, WorkspaceStore};
 
 use super::window_agent_review::AGENT_APPLY_MESSAGE;
 use super::{ModelPreferences, WindowState, load_window_model_key, read_range_policy_snapshot, workspace_session_fixture};
@@ -72,6 +76,8 @@ struct ActiveAgentRun {
     /// The original and approved text of the proposal, for the read-back after the commit.
     proposal: Option<(String, String)>,
     replan: bool,
+    /// The chat the run started from, for the separately approved run record (R10).
+    activity: Option<ActivityRecordScope>,
 }
 
 /// What the approval controller did with the run's proposal.
@@ -217,9 +223,10 @@ impl WindowState {
             preferences.push(ModelPreferences { provider: selection.provider(), model: selection.name().to_owned(), key });
         }
         self.last_provider.set(selection.provider());
+        let activity = chat.as_ref().and_then(|chat| chat.activity_scope());
         self.agent_loop.borrow_mut().active = Some(ActiveAgentRun {
             run, context, model, port, tab, workspace, policy, source, started: Instant::now(),
-            turn: None, review: None, proposal: None, replan: false,
+            turn: None, review: None, proposal: None, replan: false, activity,
         });
         self.next_agent_turn(hwnd);
     }
@@ -496,14 +503,48 @@ impl WindowState {
         if let Some(message) = message {
             notice = format!("{message} {notice}");
         }
+        let guarded = !self.file_prompt.replace(true);
         if let (RunEnd::Completed, Some(answer)) = (record.end, active.run.answer()) {
-            let guarded = !self.file_prompt.replace(true);
             self.present_model_response(hwnd, active.model.selection(), answer, None);
-            if guarded {
-                self.end_file_prompt(hwnd);
+        }
+        // R10: the workspace keeps a run only after its own recording approval.
+        if let Some(scope) = active.activity.take().filter(|_| record.model_turns > 0) {
+            if let Some(stored) = self.record_agent_run_in_workspace(hwnd, scope, record) {
+                notice.push(' ');
+                notice.push_str(stored);
             }
         }
+        if guarded {
+            self.end_file_prompt(hwnd);
+        }
         self.set_notice(hwnd, notice);
+    }
+
+    /// Asks once whether to keep the finished run in the chat it started from, then appends it
+    /// only if that chat, its revision and the workspace snapshot are unchanged.
+    fn record_agent_run_in_workspace(
+        &self, hwnd: HWND, scope: ActivityRecordScope, record: AgentRunRecord,
+    ) -> Option<&'static str> {
+        let Ok(run) = ActivityRunId::new() else { return Some("실행 기록을 업무에 저장하지 못했습니다.") };
+        let mut store = WorkspaceStore::open(scope.directory()).ok()?;
+        // A chat switched during the run is no longer the run's chat. Nothing is asked or stored.
+        let review = scope.review_agent_run(&store, AgentRunActivity { run, record }).ok()?;
+        let question = format!(
+            "현재 업무 채팅에 이 AI 실행 기록을 저장할까요?\r\n\r\n{}\r\n\r\n기록에는 횟수와 결과만 있고 문서 내용, 요청 문구, 모델 응답은 없습니다.",
+            describe_record(&review.entry().record).1,
+        );
+        let wide: Vec<u16> = question.encode_utf16().chain([0]).collect();
+        let answer = unsafe {
+            MessageBoxW(Some(hwnd), PCWSTR(wide.as_ptr()), w!("AI 실행 기록 저장"), MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION)
+        };
+        if answer != IDYES {
+            return None;
+        }
+        let saved =review.verify_current(&store).and_then(|()| store.append_approved_agent_run(review.approve()));
+        Some(match saved {
+            Ok(_) => "실행 기록을 현재 업무 채팅에 저장했습니다.",
+            Err(_) => "업무나 채팅이 바뀌어 실행 기록을 저장하지 않았습니다.",
+        })
     }
 
     /// Menu entry: the latest finished run of this window, as counts and outcomes only.

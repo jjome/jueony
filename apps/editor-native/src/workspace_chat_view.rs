@@ -154,6 +154,18 @@ pub(crate) fn recent_transcript(chat: &ChatThread) -> (Vec<u16>, usize) {
             activity.extend(block.encode_utf16());
         }
     }
+    if !chat.agent_runs().is_empty() {
+        let heading = "\r\n\r\n저장된 AI 단계 실행 기록\r\n";
+        if heading.encode_utf16().count() <= MAX_TRANSCRIPT_UNITS - activity.len() {
+            activity.extend(heading.encode_utf16());
+            for (index, entry) in chat.agent_runs().iter().enumerate() {
+                let block = format!("\r\n{}번째 실행\r\n{}\r\n", index + 1, entry.record.summary());
+                let length = block.encode_utf16().count();
+                if length > MAX_TRANSCRIPT_UNITS - activity.len() { break; }
+                activity.extend(block.encode_utf16());
+            }
+        }
+    }
     let (mut transcript, shown) = recent_messages(chat.messages(), MAX_TRANSCRIPT_UNITS - activity.len());
     transcript.extend(activity);
     transcript.push(0);

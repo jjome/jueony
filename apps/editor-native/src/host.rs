@@ -216,12 +216,16 @@ impl Host {
     }
 
     /// Reads one stored paragraph style as canonical portable shapes without publishing a file.
+    /// A document that was never saved must read the same from both save formats.
     #[cfg(windows)]
     pub(crate) fn stored_portable_paragraph_shapes(
         &self, version: DocumentVersion, style: u8,
     ) -> Result<crate::workspaces::PortableShapes, DocumentError> {
+        let Some(format) = self.portable_style_source_format(version) else {
+            return self.stored_portable_paragraph_shapes_before_first_save(version, style);
+        };
         let exported = self.engine().export_portable_paragraph_styles(
-            self.current_document(version)?.engine_document(), &[style], false, self.portable_style_source_format(version),
+            self.current_document(version)?.engine_document(), &[style], false, Some(format),
         )?;
         crate::workspaces::stored_portable_shapes(&exported).map_err(|_| DocumentError::Unsupported)
     }

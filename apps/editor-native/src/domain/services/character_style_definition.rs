@@ -129,3 +129,6 @@ impl Editing<RhwpWrap> {
         })
     }
 }
+
+#[path = "character_style_separation.rs"]
+mod separation;

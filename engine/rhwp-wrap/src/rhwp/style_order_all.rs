@@ -528,21 +528,96 @@ mod tests {
         }
     }
 
+    /// `g038_refuses_opaque_style_records_and_special_stories` inserts a 1×1
+    /// table and moves a style at once, and that move is refused: the plan is
+    /// proved against a fresh layout of the planned model, and the live layout
+    /// right after an insertion is not shown to match it. A move must not
+    /// reflow the screen, so that refusal stays. Saved and reopened, the same
+    /// document moves, in both formats, as one undo step.
     #[test]
-    #[ignore = "exports the G038 all-owner inputs for the isolated HWND checks"]
-    fn g038_export_all_owner_order_fixtures() {
-        use std::io::Write;
-        let folder = std::path::PathBuf::from(std::env::var_os("JUEONY_G038_OWNER_FIXTURES").unwrap());
-        let (_, source) = OWNER_FIXTURES[0];
-        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
-            let (mut document, first, second) = owner_fixture(source, format);
-            let bytes = document.encode(format).unwrap();
-            assert_eq!(document.move_paragraph_style(first, second), Ok(true), "{format:?}");
-            let mut file = std::fs::File::create_new(folder.join(format!("owner-order.{ext}"))).unwrap();
-            file.write_all(&bytes).unwrap();
-            let mut permissions = file.metadata().unwrap().permissions();
-            permissions.set_readonly(true);
-            file.set_permissions(permissions).unwrap();
+    fn g038_inserted_table_document_moves_after_save_and_reopen() {
+        use crate::{new_document, open_document, BodyParagraph, DocumentEdit, NewDocument, PageRange, TextPosition};
+        const NAME: &str = "사용자 G038";
+        let mut seed = new_document(NewDocument::default()).unwrap();
+        let user = seed.create_paragraph_style(0, NAME).unwrap();
+        let mut inserted = open_document(&seed.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        inserted.apply(DocumentEdit::InsertTable {
+            at: TextPosition { paragraph: BodyParagraph { section: 0, paragraph: 0 }, byte: 0 }, rows: 1, columns: 1,
+        }).unwrap();
+        let saved = inserted.encode(DocumentFormat::Hwpx).unwrap();
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut document = open_document(&open_document(&saved).unwrap().encode(format).unwrap()).unwrap();
+            let before = document.encode(format).unwrap();
+            let layout = document.layout(PageRange(0..1)).unwrap();
+            assert_eq!(layout.pages[0].table_cells.len(), 1, "{format:?}");
+            let checkpoint = document.checkpoint().unwrap();
+            assert_eq!(document.move_paragraph_style(user, 1), Ok(true), "{format:?}");
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert!(reopened.paragraph_style_declarations().contains(&(1, NAME.into())), "{format:?}");
+            assert_eq!(reopened.layout(PageRange(0..1)).unwrap(), layout, "{format:?}");
+            document.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(document.encode(format).unwrap(), before, "{format:?}");
+        }
+    }
+
+    /// Numbering heads and bullets name a character shape, not a style. A
+    /// paragraph style whose character shape they also draw with
+    /// (`ReferencedByResources` for a character style) still moves, and the
+    /// heads keep their shape and the paragraph its number.
+    #[test]
+    fn g038_style_order_keeps_numbering_and_bullet_heads_on_the_style_shape() {
+        use crate::{
+            new_document, open_document, BasicNumbering, BasicNumberingPattern, BodyParagraph, DocumentEdit,
+            NewDocument, TextRange,
+        };
+        const TEXT: &str = "번호 문단🙂";
+        const NAME: &str = "G038 번호 스타일";
+        let body = BodyParagraph { section: 0, paragraph: 0 };
+        let mut source = new_document(NewDocument::default()).unwrap();
+        source.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: body, bytes: 0..0 }, replacement: TEXT })
+            .unwrap();
+        let builtin = source.paragraph_style_declarations().into_iter().find(|(id, _)| *id != 0).unwrap().0;
+        let user = source.create_paragraph_style(builtin, NAME).unwrap();
+        source.set_body_paragraph_style(body, user).unwrap();
+        let numbering = source.create_basic_numbering(body, BasicNumbering {
+            pattern: BasicNumberingPattern::Decimal, level: 0, start: 1,
+        }).unwrap();
+        let model = source.inner.core.document_mut();
+        let shape = u32::from(model.doc_info.styles[usize::from(user)].char_shape_id);
+        for head in &mut model.doc_info.numberings[usize::from(numbering - 1)].heads {
+            head.char_shape_id = shape;
+        }
+        model.doc_info.bullets.push(::rhwp::model::style::Bullet { bullet_char: '●', char_shape_id: shape, ..Default::default() });
+        model.doc_info.bullet_count = model.doc_info.bullets.len() as u32;
+        model.doc_info.raw_stream_dirty = true;
+        let source = open_document(&source.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        let heads = |document: &crate::Document| {
+            let info = &document.inner.core.document().doc_info;
+            let numbering: Vec<Vec<u32>> = info.numberings.iter()
+                .map(|numbering| numbering.heads.iter().map(|head| head.char_shape_id).collect()).collect();
+            let bullets: Vec<u32> = info.bullets.iter().map(|bullet| bullet.char_shape_id).collect();
+            (numbering, bullets)
+        };
+        let expected = heads(&source);
+        assert!(expected.1.contains(&shape) && expected.0[usize::from(numbering - 1)].contains(&shape), "{expected:?}");
+
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut document = open_document(&source.encode(format).unwrap()).unwrap();
+            assert_eq!(heads(&document), expected, "{format:?}");
+            let numbered = document.body_paragraph_numbering(body).unwrap();
+            assert!(numbered.is_some(), "{format:?}");
+            let before = document.encode(format).unwrap();
+            let checkpoint = document.checkpoint().unwrap();
+            assert_eq!(document.move_paragraph_style(user, builtin), Ok(true), "{format:?}");
+
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.body_paragraph_style(body), Ok(builtin), "{format:?}");
+            assert!(reopened.paragraph_style_declarations().contains(&(builtin, NAME.into())), "{format:?}");
+            assert_eq!(reopened.body_paragraph_numbering(body), Ok(numbered), "{format:?}");
+            assert_eq!(heads(&reopened), expected, "{format:?}: the heads keep the character shape");
+            assert_eq!(reopened.paragraph_text(body), Ok(TEXT));
+            document.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(document.encode(format).unwrap(), before, "{format:?}");
         }
     }
 }

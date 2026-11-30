@@ -2296,6 +2296,26 @@ impl Document {
         self.inner.dedicate_character_style_shape(style, definition)
     }
 
+    /// Separates a character style that shares its shape with other styles:
+    /// the style gets its own copy and the `picked` ranges, indexes into the
+    /// `listed` linked ranges read with `definition`, move to it in one edit.
+    /// Master page ranges cannot be picked. Nothing picked is a plain
+    /// dedication.
+    pub fn separate_character_style_ranges(
+        &mut self, style: u8, definition: [u8; 32], listed: usize, picked: &[usize],
+    ) -> Result<u16, EditDocumentError> {
+        self.inner.separate_character_style_ranges(style, definition, listed, picked)
+    }
+
+    /// Separates a character style from numbering heads and bullets that draw
+    /// with its shape: all of the style's text moves to its own copy in one
+    /// edit, and the numbering and bullet definitions keep the previous shape.
+    pub fn separate_character_style_from_resources(
+        &mut self, style: u8, definition: [u8; 32],
+    ) -> Result<u16, EditDocumentError> {
+        self.inner.separate_character_style_from_resources(style, definition)
+    }
+
     /// Changes an owned character style definition and moves its linked text
     /// to the new definition in one edit. Shared or externally referenced
     /// definitions and a stale `definition` identity are refused unchanged.

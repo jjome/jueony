@@ -312,6 +312,9 @@ fn byte_at(text: &str, characters: usize) -> usize {
     text.char_indices().nth(characters).map_or(text.len(), |(byte, _)| byte)
 }
 
+#[path = "character_style_separation.rs"]
+mod separation;
+
 /// Every text range that stores `shape`, in story order, and the number of
 /// stored run records those ranges cover.
 fn linked_ranges(document: &EngineModel, shape: u32) -> (Vec<CharacterStyleLinkedRange>, usize) {

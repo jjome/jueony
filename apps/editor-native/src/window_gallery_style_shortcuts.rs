@@ -136,8 +136,11 @@ impl WindowState {
         }
         let reset = if replaces_scope { "이 창의 이전 세션 배정을 비웁니다.\n" } else { "" };
         let lifetime = if saved_scope.is_some() { "이 문서의 현재 저장본에 배정을 저장할까요?" } else { "이번 세션에 적용할까요?" };
+        let unsaved = if self.preview.borrow().file_path().is_none() {
+            "아직 저장하지 않은 문서라 HWP·HWPX 두 저장 형식의 정의가 모두 프로필과 같을 때만 일치로 봅니다.\n"
+        } else { "" };
         let question = format!(
-            "업무: {workspace}\n문서: {document}\n{profile}\n원본 SHA-256: {}\n대상: 현재 문서의 문단 스타일 · 프로필 정의와 대조함\n{changes}{reset}{lifetime}",
+            "업무: {workspace}\n문서: {document}\n{profile}\n원본 SHA-256: {}\n대상: 현재 문서의 문단 스타일 · 프로필 정의와 대조함\n{unsaved}{changes}{reset}{lifetime}",
             review.source_sha256,
         );
         let question: Vec<_> = question.encode_utf16().chain([0]).collect();

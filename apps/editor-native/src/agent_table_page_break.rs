@@ -89,6 +89,16 @@ impl PageBreakReview {
         accepted.then_some(ApprovedPageBreak(self))
     }
 
+    /// The page break mode of the table, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        use crate::review_structure::{StructureKind, StructureUnit};
+        let RepeatTitlesContext { page, cell, .. } = self.context.table;
+        let location = format!("{}쪽 · {}행 {}열 · 제목 {}행", u64::from(page) + 1,
+            u32::from(cell.row) + 1, u32::from(cell.column) + 1, self.before.header_rows);
+        let label = |mode| format!("쪽 나눔 {}", crate::comparison_text::table_page_break_label(mode));
+        vec![StructureUnit::replace(StructureKind::Table, &location, &label(self.before.page_break), &label(self.mode))]
+    }
+
     pub(crate) fn verify(&self, editor: &Jueony, live: PageBreakContext) -> Result<(), AgentEditError> {
         if self.context != live {
             return Err(AgentEditError::ChangedContext);

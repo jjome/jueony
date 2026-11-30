@@ -975,6 +975,10 @@ impl EngineDocument {
         };
         let mut picture_budget = pictures::PAGE_PNG_BYTE_BUDGET;
         collect_preview(&tree.root, &self.core, &mut page, Some(size), include_content, &mut picture_budget);
+        if include_content {
+            // Cell text boxes may lie under table cells, where the hit clip above stops.
+            cell_text_box::collect_cell_text_boxes(&self.core, &tree.root, size, 0, &mut page.cell_text_boxes);
+        }
         Ok(page)
     }
 
@@ -2050,8 +2054,6 @@ fn collect_preview(
                     rotated_story = Some((page.rotated_text_boxes.len(), page.text.len()));
                 }
                 page.rotated_text_boxes.push(rotated);
-            } else if let Some(boxed) = hit_clip.and_then(|clip| cell_text_box::preview_cell_text_box(core, node, rectangle, clip)) {
-                page.cell_text_boxes.push(boxed);
             }
         }
         RenderNodeType::Equation(equation) if include_content => {

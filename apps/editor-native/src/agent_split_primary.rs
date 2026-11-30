@@ -347,12 +347,22 @@ impl ReplacePrimaryTarget {
         let location = format!("{}쪽 · {}행 {}열 · 병합 주 셀 {}번째 문단 · UTF-8 {}–{}",
             u64::from(page) + 1, u32::from(self.paragraph.row) + 1, u32::from(self.paragraph.column) + 1,
             self.paragraph.paragraph + 1, self.range.start, self.range.end);
+        let changed = updated != self.original;
         let comparison = AgentReviewText {
             before: format!("{location}\r\n{}", comparison_fragment(selected)),
             after: format!("{location}\r\n{}", comparison_fragment(replacement)),
-            changed: usize::from(updated != self.original),
+            changed: usize::from(changed),
         };
-        Ok((ReplacePrimaryReview(self, updated), comparison))
+        let review = ReplacePrimaryReview(self, updated);
+        if changed {
+            // Try the edit on a disposable copy, so a proposal that the existing merge cannot keep
+            // (such as a length change in a primary that covers several rows) never reaches approval.
+            let bytes = editor.encode_document(version, format).map_err(|_| AgentEditError::PreflightSave)?;
+            let mut copy = jueony_editor_native::open();
+            let copied = copy.open_document(&bytes).map_err(|_| AgentEditError::PreflightReadback)?;
+            review.edit_document(&mut copy, copied).map_err(|_| AgentEditError::InvalidReplacement)?;
+        }
+        Ok((review, comparison))
     }
 }
 
@@ -929,3 +939,7 @@ fn a032_simple_cell_local_review_round_trip() {
         assert_eq!(std::fs::read(source).unwrap(), bytes);
     }
 }
+
+#[cfg(test)]
+#[path = "n004_spanning_primary_agent_test.rs"]
+mod spanning_primary_agent_test;

@@ -779,7 +779,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ModelReplacePrimaryChar, w!("OpenAI 병합 셀 한 글자 교체 제안…")),
         (MenuCommand::ModelSimpleCellText, w!("OpenAI 선택 셀 문구 교체 제안…")),
         (MenuCommand::ModelSimpleCellTextWithExcel, w!("OpenAI Excel 인용으로 선택 셀 교체 제안…")),
-        (MenuCommand::ModelReplacePrimary, w!("OpenAI 가로 병합 셀 문구 교체 제안…")),
+        (MenuCommand::ModelReplacePrimary, w!("OpenAI 병합 셀 문구 교체 제안…")),
         (MenuCommand::ModelWithReference, w!("참고 자료와 AI 요청")),
         (MenuCommand::ResumeReferenceSearch, w!("원래 요청 탭에서 참고 검색 다시 시작…")),
         (MenuCommand::ModelCitationRewrite, w!("OpenAI 인용으로 선택 본문 바꾸기…")),

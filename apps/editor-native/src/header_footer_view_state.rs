@@ -404,7 +404,7 @@ mod tests {
     }
 
     fn evidence(byte: u8) -> StoryEvidenceFingerprint {
-        serde_json::from_value(serde_json::json!([byte; 32])).unwrap()
+        serde_json::from_value(serde_json::to_value([byte; 32]).unwrap()).unwrap()
     }
 
     #[test]

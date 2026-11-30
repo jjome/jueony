@@ -75,6 +75,19 @@ impl Host {
         self.editing.import_outline_paragraph_style_with_definition(document, version, source_bytes, style, name)
     }
 
+    /// N011: the same into a chosen section of a document with several sections.
+    pub(crate) fn import_outline_paragraph_style_into_section(
+        &mut self, version: DocumentVersion, source_bytes: &[u8], source_section: usize, style: u8, name: &str,
+        target_section: usize,
+    ) -> Result<(DocumentVersion, u8), DocumentError> {
+        #[cfg(windows)]
+        let _source_hold = self.hold_bound_source(version)?;
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.import_outline_paragraph_style_into_section(
+            document, version, source_bytes, source_section, style, name, target_section,
+        )
+    }
+
     /// N011: reads a portable v1 style file and imports it, building the
     /// paragraph and character shapes the document lacks.
     #[cfg(windows)]

@@ -1,5 +1,12 @@
 # NR-11 스타일 정의·저장 표현 구현 기록 (N011, N012)
 
+> **4차 작업 목록**(외부 환경이 아닌 남은 코드 항목, 결과는 맨 끝 '4차' 절):
+> 1. N011 그림 채우기 테두리의 그림 자산 복사. 그림 글머리표는 HWPX 기록기가 원시 머리 없이는 이미지 참조를 쓰지 못해 엔진 확인이 필요하다.
+> 2. N011 여러 구역 문서에서 사용자가 고른 구역으로 개요 정의 이동
+> 3. N011 portable 가져오기에서 대상에 없는 글꼴 이름의 선언 추가
+> 4. N011 portable 가져오기에서 개요 연결 문단 스타일 구성
+> 5. N011 같은 형식 HWPX의 인증되지 않은 번호 정의를 원시 머리째 복사
+
 2026-12-01. 브랜치 `claude/nr11-style-defs-fe15e9`, 기준 `e9481b385`. 구현만 했다. Cargo 빌드·테스트와 Windows 실행은 하지 않았다. 아래 시험 이름은 합본 빌드에서 실행할 표적이다.
 
 ## N011 스타일 가져오기·내보내기
@@ -259,3 +266,70 @@ HWP·HWPX의 글자 런에는 스타일 ID가 없다. 런은 글자 모양 ID만
   - nr11-gallery의 `move_paragraph_style_everywhere`(`3b8a4ae20`)는 좁은 확인이 거절한 문서를 모든 소유자 이동으로 시도한다. 그런데 편집 전 사본 검증이 실패해도 `EditFailed`를 돌려줬다. 문서는 바뀌지 않으므로 계약상 '이동 전 거절'(`UnsupportedContent`)이다.
   - 수정(`61715bddc`): 그 함수의 편집 전 검증 실패 값을 `UnsupportedContent`로 바꿨다. 편집 안의 실패(`atomic_edit`)는 `EditFailed`로 남는다.
   - 1×1 표가 실제로 옮겨져야 하는지(기대값 `Ok(true)`)는 G038 확장 담당(nr11-gallery)이 정할 일이다. 이 문서에서 계획 증명이 실패하는 이유도 그쪽에서 확인해야 한다. 원인 후보는 삽입 직후의 실제 조판과 새 코어에 올린 계획의 조판 비교다.
+
+## 4차 작업
+
+통합 담당의 4차 지시로, 노트에 남은 코드 항목을 이어서 구현했다. 빌드·시험은 하지 않았다.
+
+### 4-1 N011 그림 채우기 테두리의 그림 자산 복사
+
+- **사용자 동작.** 가져오는 스타일의 글자·문단 모양이나 번호·글머리표 머리의 글자 모양이 그림 채우기 테두리를 쓰면, 그 그림(내장 자산)도 대상 문서에 복사한다.
+  - 대상에 같은 확장자·바이트의 자산이 있으면 그것을 쓴다. 같은 스타일을 다시 가져오면 자산과 테두리를 재사용한다.
+  - 스타일이 닿지 않는 그림 테두리는 복사하지 않는다.
+  - 저장·재열기 뒤 추가한 자산의 위치·확장자·바이트를 대조한다.
+- **구현.** `engine/rhwp-wrap/src/rhwp/image_assets.rs`(새 파일, `style_resource_copy`의 자식)에 `prepare_style_source`를 두었다.
+  - 원본 자원 사본에서, 스타일이 닿는 그림 채우기는 계획된 대상 자산 위치로 바꾸고 닿지 않는 그림 채우기는 위치 0으로 둔다. `copy_border`는 위치 0인 그림 채우기를 거절한다.
+  - 자산 등록은 엔진의 `register_embedded_bin_data`와 같은 규칙(내장·기본 압축·로드됨, 저장 ID는 기존 최대값+1)을 래퍼에서 재현했다. 엔진 패치는 필요하지 않았다.
+  - 자원 복사 가져오기, 소유 레코드 가져오기, 개요 이동 경로가 모두 이 사전 단계를 쓴다. 설치 두 곳(`install_copied_styles`, `install_outline_style`)이 BinData 레코드와 자산을 함께 넣고 대조한다.
+- **시험 표적.** `rhwp::paragraph_alignment::style_resource_copy::image_assets::tests::n011_image_filled_border_copies_its_picture_asset_in_four_transfers`
+- **남은 것.** 그림 글머리표는 하지 않았다.
+  - HWPX 기록기는 글머리표의 이미지 참조(`<hh:img binaryItemIDRef>`)를 원시 머리 XML이 있을 때만 쓴다.
+  - HWP는 이미지 ID를 `image_bullet`과 `image_data[3]` 중 어느 필드로 읽는지 판독기와 기록기의 의미가 엇갈린다.
+  - 엔진 모델·기록기 패치와 한글이 만든 실제 그림 글머리표 파일로 의미를 확인해야 한다(외부 표본 필요).
+
+### 4-2 N011 여러 구역 문서의 개요 정의 이동
+
+- **사용자 동작.** 구역이 여러 개인 문서에서 개요 문단 스타일을 가져올 때, 사용자가 원본 구역(옮길 개요 정의)과 대상 구역(받을 구역)을 고른다.
+  - 대상 구역의 어느 문단(모든 이야기 포함)도 개요 문단 모양을 쓰지 않을 때만 그 구역의 개요 정의를 새로 추가한 원본 정의로 바꾼다.
+  - 다른 구역은 자기 개요 정의와 모델·원시 바이트를 그대로 둔다.
+  - 기존 단일 구역 API는 (0, 0) 구역으로 이 경로를 부른다.
+- **바꾼 파일.**
+  - `outline_move.rs`: `import_outline_paragraph_style_into_section`, 구역별 `section_outline_at`. 사용 여부 확인과 설치·재열기 대조를 대상 구역 기준으로 바꿨다.
+  - `lib.rs` 메서드 하나
+  - 앱 N012 파일 네 개(어댑터·편집·호스트·`Jueony::import_outline_paragraph_style_into_section`)
+- **시험 표적.** `rhwp::paragraph_alignment::style_resource_copy::outline_move::tests::n011_outline_definition_moves_into_a_chosen_section_of_a_multi_section_target`
+
+### 4-3 N011 portable 가져오기의 없는 글꼴 선언
+
+- **사용자 동작.** portable v1 파일의 스타일이 대상 문서에 선언되지 않은 글꼴 이름을 쓰면, 그 언어 슬롯에 같은 이름의 글꼴 선언을 추가하고 스타일을 만든다(`import_portable_styles_constructing`, 앱 `Jueony::import_portable_styles_building_shapes`).
+  - 선언은 그 슬롯의 portable 조건 글꼴(대체 글꼴·내장·자산 참조 없음)을 틀로 삼는다. 그 글꼴 고유의 기본 이름·대체 이름·PANOSE 정보는 지운다.
+  - 이름 규칙에 맞지 않는 글꼴 이름(제어 문자 등)은 바꾼 내용 없이 거절한다.
+  - 추가 선언은 저장·재열기 뒤 이름·내장 여부로 대조하고, 만든 스타일의 portable 투영이 파일 값과 같아야 한다.
+- **바꾼 파일.** `portable_construction.rs`(`declare_portable_font`, 글꼴 조회)
+- **시험 표적.** `...::portable_construction::tests::n011_portable_package_builds_missing_paragraph_and_character_shapes_in_both_formats`. 이전의 '없는 글꼴 거절' 단언을 '선언 추가 후 같은 투영'과 '잘못된 이름 거절'로 바꿨다.
+- **남은 것.** 실제 글꼴 파일의 유무와 렌더링 대체는 Windows 글꼴 환경에 달려 있다. 이 동작은 선언만 추가한다.
+
+### 4-4 N011 portable 가져오기의 개요 연결 문단 스타일
+
+- **사용자 동작.** portable v1 파일의 개요 연결 문단 스타일(`para.outline`)이 대상의 어느 모양과도 정확히 맞지 않아도 가져온다. 수준(0–6)에 맞는 개요 머리 문단 모양을 만들어 대상 구역의 개요 정의에 연결한다.
+  - 마지막 투영 검사에는 대상 구역의 인증된 개요 정의가 들어간다. 그래서 파일의 개요 정의가 대상과 다르면 바꾼 내용 없이 거절한다.
+  - 정의까지 옮기려면 문서 간 가져오기의 4-2 경로를 쓴다.
+- **바꾼 파일.** `portable_construction.rs`(개요 수준 읽기, `head_type`·`para_level` 설정, 모듈 설명)
+- **시험 표적.** `...::portable_construction::tests::n011_portable_outline_style_builds_a_shape_linked_to_the_target_outline`
+
+### 4-5 N011 인증되지 않은 번호 정의의 같은 형식 원시 복사
+
+- **사용자 동작.** 엔진 번호 목록이 '편집 가능'으로 인증하지 않은 번호 정의도 같은 형식 문서 사이에서는 가져온다. 예를 들어 HWPX 확장 머리 8–10이 표준 표현(7번째 머리 반복)과 다른 정의다.
+  - HWP는 저장 레코드를, HWPX는 원시 머리 XML과 네임스페이스를 그대로 옮긴다.
+  - 저장 형태에는 원본 문서의 글자 모양 ID가 들어 있으므로, 어느 머리도 글자 모양을 참조하지 않을 때만 허용한다. HWPX는 `charPrIDRef`가 모두 '참조 없음' 값이어야 한다.
+  - 다른 형식 사이나 머리가 글자 모양을 참조하는 경우는 이전처럼 거절한다.
+  - 저장·재열기에서 필드 지문과 함께 원시 레코드·머리가 같은지 대조한다.
+- **바꾼 파일.** `style_resource_copy.rs`(`plan_copied_numbering`, `verbatim_numbering`, 번호 검증)
+- **시험 표적.** `...::style_resource_copy::tests::n011_same_format_hwpx_numbering_with_its_own_extended_heads_copies_them_verbatim`
+
+### 4차 이후 남은 것
+
+- **그림 글머리표**: 4-1에 적은 이유로 엔진 모델·기록기 확인과 한글 원본 표본이 필요하다.
+- **한글 2024 설치본 대조**: 외부 환경 필요.
+- **N012의 Win32 메뉴**: nr11-gallery 담당이다.
+- **G038 1×1 표 이동의 기대값**: nr11-gallery 담당이다.

@@ -67,6 +67,19 @@ impl Jueony {
         self.host.import_outline_paragraph_style_with_definition(version, source_bytes, style, name)
     }
 
+    /// N011: like `import_outline_paragraph_style_with_definition` for
+    /// documents with several sections. The user picks the source section
+    /// whose outline definition moves and the target section that receives
+    /// it; that target section must not number any paragraph with an outline.
+    pub fn import_outline_paragraph_style_into_section(
+        &mut self, version: DocumentVersion, source_bytes: &[u8], source_section: usize, style: u8, name: &str,
+        target_section: usize,
+    ) -> Result<(DocumentVersion, u8), DocumentError> {
+        self.host.import_outline_paragraph_style_into_section(
+            version, source_bytes, source_section, style, name, target_section,
+        )
+    }
+
     /// N011: imports a portable v1 style file as one undoable edit. Unlike
     /// `import_portable_styles`, it builds paragraph shapes, character
     /// shapes, tab definitions and basic borders the document lacks, and

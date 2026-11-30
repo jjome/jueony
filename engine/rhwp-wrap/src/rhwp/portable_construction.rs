@@ -5,9 +5,10 @@
 //! module builds the missing paragraph shape, character shape, tab definition
 //! and basic border from the package values on top of the target's base style,
 //! appends them, and requires the portable projection of every built style to
-//! equal the request before the edit is installed. Fonts are resolved by name
-//! and must already be declared; outline-linked paragraph shapes stay with the
-//! strict import.
+//! equal the request before the edit is installed. Fonts are resolved by name;
+//! a name the target lacks is declared in its language slot. An outline level
+//! links the built shape to the target section outline, whose definition must
+//! project to the package's definition.
 
 use super::*;
 
@@ -128,6 +129,30 @@ fn portable_array<T: TryFrom<i64> + Copy + Default, const N: usize>(
     Ok(array)
 }
 
+/// Declares a face the package names but the target lacks, in one language
+/// slot. The declaration copies a portable face of that slot (no substitute,
+/// embedding or asset) and drops what belongs to that face alone: its default
+/// and alternative names and its PANOSE type information.
+fn declare_portable_font(planned: &mut DocInfo, language: usize, name: &str) -> Result<usize, EditDocumentError> {
+    let unsupported = EditDocumentError::UnsupportedContent;
+    if !portable_style_label(name, false) || name.trim() != name {
+        return Err(unsupported);
+    }
+    let faces = planned.font_faces.get(language).ok_or(unsupported)?;
+    let template = (0..faces.len())
+        .find(|&id| u16::try_from(id).is_ok_and(|id| portable_font_name(planned, language, id).is_some()))
+        .ok_or(unsupported)?;
+    let mut font = planned.font_faces[language][template].clone();
+    font.name = name.to_owned();
+    font.raw_data = None;
+    font.alt_name = None;
+    font.default_name = None;
+    font.type_info = None;
+    let faces = &mut planned.font_faces[language];
+    faces.push(font);
+    Ok(faces.len() - 1)
+}
+
 /// Builds a basic solid border with a solid unpatterned fill, or reuses an
 /// equal record. Package decorations carry only this shape.
 fn portable_border(planned: &mut DocInfo, decoration: &serde_json::Value) -> Result<u16, EditDocumentError> {
@@ -182,7 +207,10 @@ fn portable_character_record(
     for (language, (slot, name)) in font_ids.iter_mut().zip(names).enumerate() {
         let name = name.as_str().ok_or(unsupported)?;
         let faces = planned.font_faces.get(language).ok_or(unsupported)?;
-        let id = faces.iter().position(|face| face.name == name).ok_or(unsupported)?;
+        let id = match faces.iter().position(|face| face.name == name) {
+            Some(id) => id,
+            None => declare_portable_font(planned, language, name)?,
+        };
         *slot = u16::try_from(id).map_err(|_| unsupported)?;
     }
     let border = match requested.get("decoration") {
@@ -248,13 +276,19 @@ fn portable_paragraph_record(
     planned: &mut DocInfo, requested: &serde_json::Value, base: &ParaShape,
 ) -> Result<u16, EditDocumentError> {
     let unsupported = EditDocumentError::UnsupportedContent;
-    if requested.get("outline").is_some() || requested["lineSpacingType"] != "Percent"
+    if requested["lineSpacingType"] != "Percent"
         || requested["spacingBefore"].as_i64() != Some(0) || requested["spacingAfter"].as_i64() != Some(0)
         || requested["singleLine"] != false || requested["borderConnect"] != false || requested["borderIgnoreMargin"] != false
         || base.head_type != HeadType::None || base.numbering_id != 0 || !raw_shape_can_rebuild(base)
     {
         return Err(unsupported);
     }
+    // An outline level links the shape to the target section outline. The
+    // final projection check compares that definition with the package.
+    let outline = match requested.get("outline") {
+        Some(outline) => Some(portable_integer::<u8>(&outline["level"]).ok().filter(|level| *level <= 6).ok_or(unsupported)?),
+        None => None,
+    };
     let alignment = match requested["alignment"].as_str() {
         Some("justify") => Alignment::Justify,
         Some("left") => Alignment::Left,
@@ -322,6 +356,8 @@ fn portable_paragraph_record(
         vertical_align: Some(portable_integer(&requested["verticalAlign"])?),
         english_break_unit: Some(portable_integer(&requested["englishBreakUnit"])?),
         korean_break_unit: Some(portable_integer(&requested["koreanBreakUnit"])?),
+        head_type: Some(if outline.is_some() { HeadType::Outline } else { HeadType::None }),
+        para_level: Some(outline.unwrap_or(0)),
         tab_def_id: Some(tab_id),
         border_fill_id: Some(border),
         border_spacing: Some([0; 4]),
@@ -396,10 +432,80 @@ mod tests {
             target.restore_checkpoint(&checkpoint).unwrap();
             assert!(target.encode(format).unwrap() == before);
 
-            // A font name the target does not declare is refused unchanged.
+            // A font name the target does not declare is declared in its slot.
             let mut unknown = style["char"].clone();
-            unknown["fontFamilies"][0] = serde_json::json!("선언되지 않은 글꼴");
-            let refused = crate::PortableStylePackage::Character(definition(unknown));
+            unknown["fontFamilies"][0] = serde_json::json!("Jueony 새 글꼴");
+            let declared = crate::PortableStylePackage::Character(definition(unknown.clone()));
+            let checkpoint = target.checkpoint().unwrap();
+            let ids = target.inner.import_portable_styles_constructing(&declared, None)
+                .unwrap_or_else(|error| panic!("{format:?} font: {error:?}"));
+            let reopened = crate::open_document(&target.encode(format).unwrap()).unwrap();
+            let exported: serde_json::Value = serde_json::from_slice(
+                &reopened.inner.export_portable_styles(ids[0], None).unwrap(),
+            ).unwrap();
+            assert_eq!(exported["styles"][0]["char"], unknown, "{format:?}");
+            target.restore_checkpoint(&checkpoint).unwrap();
+            assert!(target.encode(format).unwrap() == before);
+
+            // A name that is not a valid face name is refused unchanged.
+            let mut invalid = style["char"].clone();
+            invalid["fontFamilies"][0] = serde_json::json!("제어\u{7}문자");
+            let refused = crate::PortableStylePackage::Character(definition(invalid));
+            assert_eq!(target.inner.import_portable_styles_constructing(&refused, None), Err(EditDocumentError::UnsupportedContent));
+            assert!(target.encode(format).unwrap() == before);
+        }
+    }
+
+    #[test]
+    fn n011_portable_outline_style_builds_a_shape_linked_to_the_target_outline() {
+        for format in FORMATS {
+            let fresh = crate::new_document(NewDocument::default()).unwrap();
+            let blank = crate::open_document(&fresh.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+            let source = crate::open_document(&blank.encode(format).unwrap()).unwrap();
+            let heading = source.paragraph_style_declarations().into_iter()
+                .find(|(_, name)| name == "개요 1").unwrap().0;
+            let package: serde_json::Value = serde_json::from_slice(
+                &source.inner.export_portable_paragraph_styles(&[heading], false, None)
+                    .unwrap_or_else(|error| panic!("{format:?} export: {error:?}")),
+            ).unwrap();
+            let mut style = package["styles"][0].clone();
+            assert!(style["para"].get("outline").is_some(), "{format:?}");
+            style["para"]["alignment"] = serde_json::json!("center");
+            let paragraph = style["para"].clone();
+            let package = crate::PortableStylePackage::Paragraphs(vec![crate::PortableParagraphStyleEntry {
+                definition: crate::PortableParagraphStyleDefinition {
+                    name: "합성 가운데 개요".into(), english_name: String::new(),
+                    paragraph: paragraph.clone(), character: style["char"].clone(),
+                },
+                next_package_index: 0,
+            }]);
+
+            let mut target = crate::open_document(&blank.encode(format).unwrap()).unwrap();
+            let before = target.encode(format).unwrap();
+            let checkpoint = target.checkpoint().unwrap();
+            let ids = target.inner.import_portable_styles_constructing(&package, None)
+                .unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
+            let reopened = crate::open_document(&target.encode(format).unwrap()).unwrap();
+            let info = &reopened.inner.core.document().doc_info;
+            let shape = &info.para_shapes[usize::from(style_shapes(info, ids[0]).unwrap().0)];
+            assert!(shape.head_type == HeadType::Outline, "{format:?}");
+            let exported: serde_json::Value = serde_json::from_slice(
+                &reopened.inner.export_portable_paragraph_styles(&[ids[0]], false, None).unwrap(),
+            ).unwrap();
+            assert_eq!(exported["styles"][0]["para"], paragraph, "{format:?}");
+            target.restore_checkpoint(&checkpoint).unwrap();
+            assert!(target.encode(format).unwrap() == before);
+
+            // A different outline definition cannot be linked and is refused.
+            let mut other = paragraph.clone();
+            other["outline"]["definition"]["start"] = serde_json::json!(9);
+            let refused = crate::PortableStylePackage::Paragraphs(vec![crate::PortableParagraphStyleEntry {
+                definition: crate::PortableParagraphStyleDefinition {
+                    name: "다른 개요".into(), english_name: String::new(),
+                    paragraph: other, character: style["char"].clone(),
+                },
+                next_package_index: 0,
+            }]);
             assert_eq!(target.inner.import_portable_styles_constructing(&refused, None), Err(EditDocumentError::UnsupportedContent));
             assert!(target.encode(format).unwrap() == before);
         }

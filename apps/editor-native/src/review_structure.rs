@@ -352,6 +352,7 @@ impl crate::model_session::PendingDocumentEdit {
             Self::Outline(review) => review.structure_units(),
             Self::NumberingClear(review) => review.structure_units(),
             Self::NumberingClone(review) => review.structure_units(),
+            Self::ParagraphTabs(review) => review.structure_units(),
             _ => return None,
         })
     }

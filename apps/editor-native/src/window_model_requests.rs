@@ -1345,7 +1345,7 @@ impl WindowState {
                 return Err("AI 작업 상태 확인을 시작할 수 없습니다.");
             }
             let job = match openai_edit {
-                Some(target) => ModelJob::spawn_openai_edit(target, selection, prompt, consent, Arc::clone(&key), references),
+                Some(target) => crate::model_launch::structured_edit(target, selection, prompt, consent, Arc::clone(&key), references),
                 None if candidates => ModelJob::spawn_openai_body_candidates(
                     selection, prompt, consent, Arc::clone(&key), candidate_rounds, self.active_document_tab().map(|tab| tab.get()),
                     policy_path.map(PathBuf::from),

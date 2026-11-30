@@ -1,0 +1,19 @@
+//! Model job launch boundary for the editor window (R12).
+//!
+//! The window says what a model should do. This module picks the `ModelJob` and, through the port
+//! router, the provider port. Window code calls these functions inside the launch closure it
+//! gives `ModelSession::start`, so the session still owns the request's lifetime.
+
+use std::{io, sync::Arc};
+
+use jueony_editor_native::model_runtime::{ApiKey, ModelReferenceData, ModelSelection, NetworkConsent};
+
+use crate::model_job::{ModelJob, OpenAiEditRequest};
+
+/// A structured document edit (table, list, style and section menus) over the strict tool port.
+pub(crate) fn structured_edit(
+    target: OpenAiEditRequest, selection: ModelSelection, prompt: String, consent: NetworkConsent,
+    key: Arc<ApiKey>, references: Option<ModelReferenceData>,
+) -> io::Result<ModelJob> {
+    ModelJob::spawn_openai_edit(target, selection, prompt, consent, key, references)
+}

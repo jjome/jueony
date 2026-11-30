@@ -49,6 +49,8 @@ mod n_up;
 #[cfg(windows)]
 mod model_job;
 #[cfg(windows)]
+mod model_launch;
+#[cfg(windows)]
 mod model_session;
 #[cfg(windows)]
 mod page;

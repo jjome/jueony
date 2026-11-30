@@ -403,3 +403,121 @@ fn n031_agent_loop_steps_reject_stale_documents_replays_and_unverified_commits()
         println!("{format:?}: duplicate delivery, replan gate, time, tab, unverified and foreign receipts, no-op, host stop and stale reply closed");
     }
 }
+
+fn second_target() -> TextRange {
+    let start = NEIGHBOR.find("이웃").unwrap();
+    TextRange { paragraph: SECOND, bytes: start..start + "이웃".len() }
+}
+
+fn read_second() -> Result<String, ModelFailure> {
+    let start = NEIGHBOR[..second_target().bytes.start].chars().count();
+    Ok(json!({ "action": "read", "paragraph": SECOND, "start": start, "count": 2 }).to_string())
+}
+
+fn propose_both(first: &str, second: &str) -> Result<String, ModelFailure> {
+    Ok(json!({ "action": "propose_edit", "edits": [
+        { "slot": 0, "replacement": first }, { "slot": 1, "replacement": second },
+    ] }).to_string())
+}
+
+fn two_range_run(limits: RunLimits) -> AgentLoop {
+    AgentLoop::with_ranges(
+        AgentInstruction::new("두 낱말을 다듬어 주세요.").unwrap(),
+        &[(BODY, target()), (NEIGHBOR, second_target())], limits, TAB,
+    ).unwrap()
+}
+
+#[test]
+fn n031_agent_loop_edits_two_paragraphs_as_one_undo_in_both_formats() {
+    // Overlapping or oversized range sets never start a run.
+    let overlapping = TextRange { paragraph: FIRST, bytes: target().bytes.start..target().bytes.end + 1 };
+    assert_eq!(AgentLoop::with_ranges(AgentInstruction::new("요청").unwrap(),
+        &[(BODY, target()), (BODY, overlapping)], RunLimits::DEFAULT, TAB).err(), Some(StartError::InvalidScope));
+    assert_eq!(AgentLoop::with_ranges(AgentInstruction::new("요청").unwrap(), &[], RunLimits::DEFAULT, TAB).err(),
+        Some(StartError::InvalidScope));
+
+    for format in FORMATS {
+        let mut fixture = open_fixture(format);
+        let model = ScriptedModel::new([
+            read_target(), read_second(), propose_both(REPLACEMENT, "옆집"), complete("두 곳을 고쳤습니다."),
+        ]);
+        let mut run = two_range_run(RunLimits::DEFAULT);
+        let reviews = RefCell::new(Vec::new());
+        let mut session = ApprovedDocumentSession::new(
+            &mut fixture.editor, fixture.version, vec![target(), second_target()], |preview| {
+                reviews.borrow_mut().push((preview.before.to_owned(), preview.after.to_owned()));
+                true
+            },
+        ).unwrap();
+        let end = drive(&mut run, &mut session, &model, &Cancellation::default(), TIMEOUT, TAB, || true);
+        assert_eq!((end, run.answer()), (RunEnd::Completed, Some("두 곳을 고쳤습니다.")));
+        assert_eq!(*reviews.borrow(), [(TARGET.to_owned(), REPLACEMENT.to_owned()), ("이웃".to_owned(), "옆집".to_owned())]);
+
+        // Both scopes are disclosed by address only, and only approved text is sent.
+        let payloads = model.payloads.borrow();
+        assert!(payloads[0].contains(r#""scopes""#) && !payloads[0].contains(TARGET) && !payloads[0].contains("이웃"));
+        assert!(payloads[2].contains("이웃"));
+        for payload in payloads.iter() {
+            assert!(!payload.contains("PRIVATE_NEIGHBOR") && !payload.contains("앞 문장"));
+        }
+        assert!(payloads[3].contains(r#""verified":true"#));
+
+        let committed = run.committed_all().to_vec();
+        assert_eq!(committed.len(), 2);
+        assert!(committed.iter().all(|edit| edit.verified()));
+        assert_eq!(committed[0].applied, committed[1].applied);
+        let applied = committed[0].applied;
+        let record = run.record().unwrap();
+        assert!(record.is_consistent());
+        assert_eq!((record.edit, record.tools.as_slice()),
+            (RunEdit::AppliedVerified, [ToolKind::Read, ToolKind::Read, ToolKind::ProposeEdit].as_slice()));
+        assert_eq!(fixture.editor.paragraph(applied, FIRST), Ok(BODY.replace(TARGET, REPLACEMENT).as_str()));
+        assert_eq!(fixture.editor.paragraph(applied, SECOND), Ok(NEIGHBOR.replace("이웃", "옆집").as_str()));
+
+        // Both paragraphs come back with one undo.
+        let undone = fixture.editor.undo(applied).unwrap();
+        assert_eq!(fixture.editor.paragraph(undone, FIRST), Ok(BODY));
+        assert_eq!(fixture.editor.paragraph(undone, SECOND), Ok(NEIGHBOR));
+        assert_eq!(fixture.editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+        assert_eq!(std::fs::read(&fixture.file).unwrap(), fixture.original);
+        println!("{format:?}: two paragraphs read, one batch review, one commit, verified read-back, one undo");
+    }
+}
+
+#[test]
+fn n031_agent_loop_refuses_unsafe_multi_range_proposals_in_both_formats() {
+    let unread_second = Ok(json!({ "action": "propose_edit", "edits": [{ "slot": 1, "replacement": "옆집" }] }).to_string());
+    let foreign_slot = Ok(json!({ "action": "propose_edit", "edits": [{ "slot": 2, "replacement": "옆집" }] }).to_string());
+    let repeated_slot = Ok(json!({ "action": "propose_edit", "edits": [
+        { "slot": 0, "replacement": "가" }, { "slot": 0, "replacement": "나" },
+    ] }).to_string());
+    for format in FORMATS {
+        // (script, reviewer answer, expected end, expected reviews)
+        let cases: Vec<(Vec<Result<String, ModelFailure>>, bool, RunEnd, usize)> = vec![
+            (vec![read_target(), unread_second.clone()], true, RunEnd::UnreadEdit, 0),
+            (vec![foreign_slot.clone()], true, RunEnd::OutsideScope, 0),
+            (vec![repeated_slot.clone()], true, RunEnd::InvalidResponse, 0),
+            // The unnamed single form is ambiguous when a run has two ranges.
+            (vec![read_target(), read_second(), propose(REPLACEMENT)], true, RunEnd::InvalidSequence, 0),
+            // Declining one range of the batch declines all of it.
+            (vec![read_target(), read_second(), propose_both(REPLACEMENT, "옆집")], false, RunEnd::EditDeclined, 1),
+        ];
+        for (index, (script, approve, expected, reviews)) in cases.into_iter().enumerate() {
+            let mut fixture = open_fixture(format);
+            let model = ScriptedModel::new(script);
+            let mut run = two_range_run(RunLimits::DEFAULT);
+            let asked = Cell::new(0);
+            let mut session = ApprovedDocumentSession::new(
+                &mut fixture.editor, fixture.version, vec![target(), second_target()], |_| {
+                    asked.set(asked.get() + 1);
+                    approve
+                },
+            ).unwrap();
+            let end = drive(&mut run, &mut session, &model, &Cancellation::default(), TIMEOUT, TAB, || true);
+            assert_eq!((end, asked.get(), model.unused()), (expected, reviews, 0), "case {index}");
+            assert!(run.committed().is_none() && run.record().unwrap().is_consistent(), "case {index}");
+            assert_unchanged(&mut fixture);
+        }
+        println!("{format:?}: unread slot, foreign slot, repeated slot, unnamed single form and a declined batch changed nothing");
+    }
+}

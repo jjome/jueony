@@ -355,6 +355,13 @@ impl WindowState {
                 }
             }
             LoopStep::EditProposed(edit) => self.review_agent_loop_edit(hwnd, edit),
+            // The window starts single-range runs, so a batch proposal cannot be routed here.
+            LoopStep::EditsProposed(_) => {
+                if let Some(active) = self.agent_loop.borrow_mut().active.as_mut() {
+                    active.run.fail_request();
+                }
+                self.finish_agent_loop(hwnd, None);
+            }
             LoopStep::Finished(_) => self.finish_agent_loop(hwnd, None),
         }
     }

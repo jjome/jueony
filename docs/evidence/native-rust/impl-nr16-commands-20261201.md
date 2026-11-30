@@ -265,3 +265,12 @@ cargo test --offline --locked --jobs 1 --target x86_64-pc-windows-gnu --manifest
 - 엔진 패치 2개는 원본의 `commands/mod.rs`·`commands/object_ops/mod.rs`에 모듈을 한 줄씩 더한다. 같은 줄 근처를 고치는 다른 패치와 적용 순서상 겹칠 수 있다.
 - ID 2185.
 - **키 동작 변경**: 떠 있는 PNG를 고른 동안 화살표·Shift+Home/End·Ctrl+Shift+Home/End·Shift+PageUp/PageDown이 그림 편집이 된다. 그림을 고르지 않았으면 이전과 같다.
+
+### 3차 래퍼 시험 실패 고침 (통합 `97759b045` 실행 결과)
+
+통합 담당이 실제로 돌린 래퍼 시험 3건이 실패했다. 이 세션은 여전히 빌드·시험을 돌리지 않았고, 아래는 엔진 원본(pinned-rhwp)을 읽고 찾은 원인이다.
+
+- `n021_multi_column_break_starts_a_new_column_region_and_reopens`: **시험 잘못.** 거절을 기대한 자리 `"한".len() + 1`(바이트 4)은 `"한 "` 바로 뒤라 글자 경계였다. 그래서 엔진이 실제로 나눴고 `Ok`가 나왔다(엔진 패치와 검증이 HWP에서 통과한다는 뜻이기도 하다). 세 바이트 글자 한가운데인 바이트 1로 바꿨다. `da7ef1c35`.
+- `n021_inline_png_is_not_a_floating_object`: **시험 잘못.** 엔진 `insert_picture_native`는 본문 그림을 떠 있는 개체(글자처럼 취급 끔, 쪽 기준, 어울림)로 넣는다(엔진 주석: 한글 기본값). 시험 원본이 `treatAsChar`를 켜지 않아 인라인 그림이 아니었다. 인라인 원본은 이제 `{"treatAsChar":true}`를 주고, 시험 머리에서 인라인인지 먼저 확인한다. `b7fd8e951`.
+- `n021_floating_png_moves_reorders_and_changes_text_side_in_both_formats`: **래퍼 결함.** 엔진 `apply_picture_props_inner`는 변환 지문(`shape_transform_fingerprint`: 너비·높이·**가로·세로 위치**·현재 크기·회전·대칭)이 바뀌면 `shape_attr.raw_rendering`을 비우고 렌더링 행렬을 `offset_x/offset_y` 평행 이동으로 되돌린다. 예상 모델이 이를 몰라 다이제스트가 어긋났고 `UpdateFailed`가 났다. 예상 클로저가 그림 전체(`&mut Picture`)를 받게 하고 이동 때 같은 초기화를 더했다(`reset_render_matrix`). 글 앞뒤 배치(`textWrap`)는 지문에 없어 그대로다. `21eb6b3fe`.
+- 위 결함으로 이동 뒤 단계(글 앞뒤·순서)는 아직 실제로 실행된 적이 없다. 다시 돌렸을 때 그 단계에서 실패하면 그것이 다음 원인이다.

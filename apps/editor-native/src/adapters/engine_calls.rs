@@ -336,14 +336,8 @@ impl RhwpWrap {
     }
 }
 
-/// What a same-format shadow copy proved before one floating PNG is placed like a character.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct InlinePngPlacementProof {
-    /// UTF-8 byte of the picture's text anchor in its body paragraph.
-    pub(crate) anchor_byte: usize,
-    /// Stored width and height in HWPUNIT.
-    pub(crate) size: (u32, u32),
-}
+// The proof is a contract value so the facade can return it without naming the adapter.
+use crate::contracts::InlinePngPlacementProof;
 
 impl RhwpWrap {
     /// Reopens `saved`, the encoded current document, and checks that its single page holds exactly the

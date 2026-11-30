@@ -32,8 +32,8 @@ impl Editing<RhwpWrap> {
         if document.version() != version {
             return Err(DocumentError::StaleVersion);
         }
-        self.record_optional_change(document, |_, document| {
-            let edit = RhwpWrap::set_character_style_definition(document, style, definition, change)?;
+        self.record_optional_change(document, |engine, document| {
+            let edit = crate::contracts::DocumentApprovals::set_character_style_definition(engine, document, style, definition, change)?;
             Ok((edit, edit.changed))
         })
     }

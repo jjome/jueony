@@ -13,6 +13,16 @@ use crate::HeaderFooterAddress;
 
 /// Read-only body, story and layout queries on an open engine document.
 pub(crate) trait DocumentReads: DocumentEngine {
+    /// A blank document with optional paper and template font IDs. Defaults the template cannot
+    /// take are an invalid range.
+    fn create_with_defaults(
+        &self, paper: Option<crate::SectionPageSetup>, font_ids: Option<[u16; 7]>,
+    ) -> Result<Self::Document, DocumentError>;
+
+    /// Whether bytes that failed to open are a native document that needs a password.
+    #[cfg(windows)]
+    fn is_password_protected(&self, bytes: &[u8]) -> bool;
+
     /// Plain text of an ordered body span. The cut form also requires that one edit can join it.
     fn body_span_text(
         &self, document: &Self::Document, start: TextPosition, end: TextPosition, cut: bool,
@@ -197,4 +207,147 @@ pub(crate) trait DocumentStyleReads: DocumentEngine {
     fn checked_body_outline_binding_level(
         &self, document: &Self::Document, paragraph: crate::Paragraph, bytes: &[u8],
     ) -> Result<u8, DocumentError>;
+}
+
+/// What a same-format shadow copy proved before one floating PNG is placed like a character.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct InlinePngPlacementProof {
+    /// UTF-8 byte of the picture's text anchor in its body paragraph.
+    pub(crate) anchor_byte: usize,
+    /// Stored width and height in HWPUNIT.
+    pub(crate) size: (u32, u32),
+}
+
+/// Fingerprints, evidence and staged copies that a user approves before an edit or a file write.
+/// The evidence types are opaque: the engine checks them again when the approval is used.
+pub(crate) trait DocumentApprovals: DocumentEngine {
+    type PaperPastePlan;
+    type PngPageSource;
+    type PngPageTransfer;
+    type TableForm;
+    type StoryForm;
+    #[cfg(windows)]
+    type HwpSumCopy;
+    #[cfg(windows)]
+    type HwpxRectangleCut;
+    #[cfg(windows)]
+    type HwpxTableCut;
+
+    /// The largest saved HWP that a bound SUM copy reads.
+    #[cfg(windows)]
+    const HWP_SUM_SOURCE_LIMIT: u64;
+    /// The largest saved HWPX package that a bound object cut reads.
+    #[cfg(windows)]
+    const HWPX_PACKAGE_LIMIT: u64;
+
+    fn section_break_fingerprint(&self, document: &Self::Document, at: TextPosition) -> Result<[u8; 32], DocumentError>;
+
+    fn section_merge_fingerprint(&self, document: &Self::Document, right: usize) -> Result<[u8; 32], DocumentError>;
+
+    fn matching_body_weight_copy_format(
+        &self, document: &Self::Document, source: crate::Paragraph, target: crate::Paragraph,
+    ) -> bool;
+
+    fn matching_cross_document_body_weight_copy_format(
+        &self, target_document: &Self::Document, source_document: &Self::Document,
+        source: crate::Paragraph, target: crate::Paragraph,
+    ) -> bool;
+
+    fn body_page_paper_source(&self, document: &Self::Document, page: u32) -> Result<crate::Paragraph, DocumentError>;
+
+    fn preview_body_page_paper_paste(
+        &self, target: &Self::Document, source: &Self::Document, source_page: u32, target_page: u32,
+    ) -> Result<Self::PaperPastePlan, DocumentError>;
+
+    /// Applies an approved paper paste after the engine checks the review again.
+    fn apply_body_page_paper_paste(
+        &self, target: &mut Self::Document, source: &Self::Document, source_page: u32, approved: &Self::PaperPastePlan,
+    ) -> Result<TextPosition, DocumentError>;
+
+    fn inspect_png_body_page(
+        &self, document: &Self::Document, page: u32, owner: crate::BodyObjectAddress,
+    ) -> Result<Self::PngPageSource, DocumentError>;
+
+    fn append_png_body_page(
+        &self, document: &mut Self::Document, source: &Self::PngPageSource, at: TextPosition,
+    ) -> Result<TextPosition, DocumentError>;
+
+    fn export_png_page_transfer(
+        &self, document: &Self::Document, page: u32, owner: crate::BodyObjectAddress,
+    ) -> Result<Self::PngPageTransfer, DocumentError>;
+
+    fn check_png_page_transfer_target(
+        &self, document: &Self::Document, evidence: &Self::PngPageTransfer, at: TextPosition,
+    ) -> Result<(), DocumentError>;
+
+    fn append_png_page_transfer(
+        &self, document: &mut Self::Document, evidence: &Self::PngPageTransfer, at: TextPosition,
+    ) -> Result<TextPosition, DocumentError>;
+
+    fn flat_table_form(&self, document: &Self::Document) -> Result<Self::TableForm, DocumentError>;
+
+    fn direct_story_form(&self, document: &Self::Document) -> Result<Self::StoryForm, DocumentError>;
+
+    /// Proves on a same-format shadow copy of `saved` that the one floating PNG the editor showed
+    /// can be placed inline and survives saving and reopening.
+    fn prove_inline_png_placement(
+        &self, saved: &[u8], format: super::DocumentFormat, owner: crate::BodyObjectAddress,
+        shown_png: &[u8], shown_bounds: [f64; 4], text: &str,
+    ) -> Option<InlinePngPlacementProof>;
+
+    /// Changes an owned character style definition and its linked text in one engine edit.
+    fn set_character_style_definition(
+        &self, document: &mut Self::Document, style: u8, definition: [u8; 32],
+        change: crate::CharacterStyleDefinitionChange,
+    ) -> Result<crate::CharacterStyleDefinitionEdit, DocumentError>;
+
+    #[cfg(windows)]
+    fn prepare_bound_hwp_sum_copy(
+        &self, document: &Self::Document, source: &[u8], target: crate::CellParagraph,
+    ) -> Result<Self::HwpSumCopy, DocumentError>;
+
+    #[cfg(windows)]
+    fn prepare_bound_hwpx_rectangle_cut(
+        &self, document: &Self::Document, original_zip: &[u8], owner: crate::BodyObjectAddress,
+    ) -> Result<Self::HwpxRectangleCut, DocumentError>;
+
+    #[cfg(windows)]
+    fn commit_bound_hwpx_rectangle_cut(
+        &self, document: &mut Self::Document, cut: Self::HwpxRectangleCut, published: &crate::PlainRectangleFragment,
+    ) -> Result<TextPosition, DocumentError>;
+
+    #[cfg(windows)]
+    fn prepare_bound_hwpx_table_cut(
+        &self, document: &Self::Document, original_zip: &[u8], table: TableAddress,
+    ) -> Result<Self::HwpxTableCut, DocumentError>;
+
+    #[cfg(windows)]
+    fn commit_bound_hwpx_table_cut(
+        &self, document: &mut Self::Document, cut: Self::HwpxTableCut, published: &crate::PlainTableFragment,
+    ) -> Result<TextPosition, DocumentError>;
+
+    /// Replaces the script of one inline equation, or deletes it when `script` is None.
+    #[cfg(windows)]
+    fn replace_inline_equation_script(
+        &self, document: &mut Self::Document, format: super::DocumentFormat, page: u32, owner: crate::BodyObjectAddress,
+        original: &str, script: Option<&str>,
+    ) -> Result<bool, DocumentError>;
+
+    #[cfg(windows)]
+    fn replace_group_text_line(
+        &self, document: &mut Self::Document, format: super::DocumentFormat, point: (f64, f64),
+        hit: &crate::DirectGroupTextHit, original: &str, replacement: &str,
+    ) -> Result<bool, DocumentError>;
+
+    /// A detached HWPX review copy with one blank direct story in its second section.
+    #[cfg(windows)]
+    fn encode_blank_story_review_copy(
+        &self, source: &[u8], kind: crate::HeaderFooterKind,
+    ) -> Result<Option<Vec<u8>>, DocumentError>;
+
+    /// A separate password-protected copy of an open document, checked by reopening it.
+    #[cfg(windows)]
+    fn encode_password_protected_copy(
+        &self, document: &Self::Document, format: super::DocumentFormat, password: &[u8],
+    ) -> Result<Vec<u8>, DocumentError>;
 }

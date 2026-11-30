@@ -3583,8 +3583,8 @@ impl Editing<crate::adapters::RhwpWrap> {
         &self, doc: &mut EngineDocument<crate::adapters::RhwpWrap>, format: DocumentFormat,
 page: u32, owner: BodyObjectAddress, original: &str, script: Option<&str>,
     ) -> Result<DocumentVersion, DocumentError> {
-        self.record_optional_change(doc, |_, document| {
-            crate::adapters::RhwpWrap::replace_inline_equation_script(document, format, page, owner, original, script)
+        self.record_optional_change(doc, |engine, document| {
+            crate::contracts::DocumentApprovals::replace_inline_equation_script(engine, document, format, page, owner, original, script)
                 .map(|changed| ((), changed))
         }).map(|(version, ())| version)
     }
@@ -3594,8 +3594,8 @@ page: u32, owner: BodyObjectAddress, original: &str, script: Option<&str>,
         &self, doc: &mut EngineDocument<crate::adapters::RhwpWrap>, format: DocumentFormat,
         point: (f64, f64), hit: &crate::DirectGroupTextHit, original: &str, replacement: &str,
     ) -> Result<DocumentVersion, DocumentError> {
-        self.record_optional_change(doc, |_, document| {
-            crate::adapters::RhwpWrap::replace_group_text_line(document, format, point, hit, original, replacement)
+        self.record_optional_change(doc, |engine, document| {
+            crate::contracts::DocumentApprovals::replace_group_text_line(engine, document, format, point, hit, original, replacement)
                 .map(|changed| ((), changed))
         }).map(|(version, ())| version)
     }
@@ -3613,8 +3613,8 @@ page: u32, owner: BodyObjectAddress, original: &str, script: Option<&str>,
         source: &<crate::adapters::RhwpWrap as DocumentEngine>::Document,
         source_page: u32, approved: &crate::adapters::engine_calls::BodyPagePaperPastePlan,
     ) -> Result<EditReceipt, DocumentError> {
-        let (version, caret) = self.record_change(target, |_, document| {
-            crate::adapters::RhwpWrap::apply_body_page_paper_paste(document, source, source_page, approved)
+        let (version, caret) = self.record_change(target, |engine, document| {
+            crate::contracts::DocumentApprovals::apply_body_page_paper_paste(engine, document, source, source_page, approved)
         })?;
         Ok(EditReceipt { version, caret })
     }
@@ -3623,8 +3623,8 @@ page: u32, owner: BodyObjectAddress, original: &str, script: Option<&str>,
         &self, doc: &mut EngineDocument<crate::adapters::RhwpWrap>,
         source: &crate::adapters::engine_calls::PngBodyPageSource, at: TextPosition,
     ) -> Result<EditReceipt, DocumentError> {
-        let (version, caret) = self.record_change(doc, |_, document| {
-            crate::adapters::RhwpWrap::append_png_body_page(document, source, at)
+        let (version, caret) = self.record_change(doc, |engine, document| {
+            crate::contracts::DocumentApprovals::append_png_body_page(engine, document, source, at)
         })?;
         Ok(EditReceipt { version, caret })
     }
@@ -3633,8 +3633,8 @@ page: u32, owner: BodyObjectAddress, original: &str, script: Option<&str>,
         &self, doc: &mut EngineDocument<crate::adapters::RhwpWrap>,
         evidence: &crate::adapters::engine_calls::PngBodyPageTransfer, at: TextPosition,
     ) -> Result<EditReceipt, DocumentError> {
-        let (version, caret) = self.record_change(doc, |_, document| {
-            crate::adapters::RhwpWrap::append_png_page_transfer(document, evidence, at)
+        let (version, caret) = self.record_change(doc, |engine, document| {
+            crate::contracts::DocumentApprovals::append_png_page_transfer(engine, document, evidence, at)
         })?;
         Ok(EditReceipt { version, caret })
     }

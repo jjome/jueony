@@ -3589,8 +3589,8 @@ impl Document {
         self.inner.nested_cell_text(address)
     }
 
-    /// Reads a fully visible, plain, single-line caption of the depth-one nested
-    /// table that owns the specified cell and is rendered on the specified page.
+    /// Reads a fully visible, plain, single-line caption of the nested table, at any
+    /// depth, that owns the specified cell and is rendered on the specified page.
     pub fn read_nested_table_caption(
         &self, page: u32, address: &NestedCellAddress,
     ) -> Result<&str, EditDocumentError> {

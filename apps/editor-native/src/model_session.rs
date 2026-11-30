@@ -214,6 +214,13 @@ impl ModelSession {
         self.review.borrow().as_ref().is_some_and(|pending| pending.id == id)
     }
 
+    /// The document structure the staged review changes, for the approval window's structure list.
+    pub(crate) fn review_structure_kind(&self, id: usize) -> Option<crate::review_structure::StructureKind> {
+        let slot = self.review.borrow();
+        let pending = slot.as_ref().filter(|pending| pending.id == id)?;
+        pending.review.structure_kind()
+    }
+
     pub(crate) fn confirmed_subdivision_scope(
         &self, id: usize,
     ) -> Option<crate::agent_review::agent_cell_subdivision::SubdivisionScope> {

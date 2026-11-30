@@ -2513,6 +2513,21 @@ impl Document {
         self.inner.fill_table_integers(first, through)
     }
 
+    /// Read the fixed values a copy fill would write, without changing the document.
+    pub fn preview_table_copies(
+        &self, first: CellParagraph, through: (u16, u16),
+    ) -> Result<Vec<String>, EditDocumentError> {
+        self.inner.preview_table_copies(first, through)
+    }
+
+    /// Copy the first cell along one row or column, or each row's left cell across a rectangle,
+    /// in one transaction. Returns the number of cells whose text changed.
+    pub fn fill_table_copies(
+        &mut self, first: CellParagraph, through: (u16, u16),
+    ) -> Result<usize, EditDocumentError> {
+        self.inner.fill_table_copies(first, through)
+    }
+
     /// Read the proposed dates without changing the document.
     pub fn preview_table_dates(
         &self, seed: CellParagraph, through: (u16, u16), step: TableDateStep,

@@ -463,6 +463,8 @@ pub enum TableValueEdit<'a> {
     FillDates { seed: CellParagraph, through: (u16, u16), step: TableDateStep },
     FillDatesTwoRows { top_left: CellParagraph, step: TableDateStep },
     FillDateGrid { top_left: CellParagraph, bottom_right: (u16, u16), step: TableDateStep },
+    /// Copy `first` along one row or column, or each row's left cell across a rectangle.
+    FillCopies { first: CellParagraph, through: (u16, u16) },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -470,6 +472,7 @@ pub enum TableValueOutcome {
     Calculated(String),
     FormulaValuesFilled(usize),
     DatesFilled(usize),
+    CopiesFilled(usize),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

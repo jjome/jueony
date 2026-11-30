@@ -1050,6 +1050,13 @@ pub(crate) trait DocumentEngine {
         &self, document: &Self::Document, first: CellParagraph, through: (u16, u16),
     ) -> Result<Vec<String>, DocumentError>;
 
+    /// The values a fixed-value fill would write, in plan order.
+    fn preview_table_copies(
+        &self, _: &Self::Document, _: CellParagraph, _: (u16, u16),
+    ) -> Result<Vec<String>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn fill_table_integers(
         &self, document: &mut Self::Document, first: CellParagraph, through: (u16, u16),
     ) -> Result<usize, DocumentError>;

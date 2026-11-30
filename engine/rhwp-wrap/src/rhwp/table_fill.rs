@@ -110,6 +110,87 @@ impl EngineDocument {
         })?;
         Ok(changed)
     }
+
+    /// Reads the text that a fixed-value fill would write, in plan order.
+    pub(crate) fn preview_table_copies(
+        &self, first: CellParagraph, through: (u16, u16),
+    ) -> Result<Vec<String>, EditDocumentError> {
+        let (_, plan) = self.copy_plan(first, through)?;
+        Ok(plan.into_iter().map(|(_, value)| value).collect())
+    }
+
+    /// Copies the selection's first cell along a row or column. A rectangle copies each row's
+    /// left cell to the rest of that row. Returns the number of cells whose text changed.
+    pub(crate) fn fill_table_copies(
+        &mut self, first: CellParagraph, through: (u16, u16),
+    ) -> Result<usize, EditDocumentError> {
+        let (page, plan) = self.copy_plan(first, through)?;
+        match page {
+            Some(page) => self.apply_table_grid_fill(first.table, page, &plan),
+            None => self.apply_table_fill(first.table, &plan),
+        }
+    }
+
+    fn copy_plan(
+        &self, first: CellParagraph, through: (u16, u16),
+    ) -> Result<(Option<u32>, Vec<(CellParagraph, String)>), EditDocumentError> {
+        use EditDocumentError::{InvalidRange, UnsupportedContent};
+        const MAX_CELLS: usize = 200;
+        const MAX_SEED_CHARS: usize = 1000;
+        let table = body_table(&self.core, first.table).ok_or(InvalidRange)?;
+        if first.paragraph != 0 || (first.row, first.column) == through
+            || first.row >= table.row_count || first.column >= table.col_count
+            || through.0 >= table.row_count || through.1 >= table.col_count
+        {
+            return Err(InvalidRange);
+        }
+        if table.common.locked || table.common.size_protect {
+            return Err(UnsupportedContent);
+        }
+        // A protected seed may be read. Destinations are checked by `resolve_fill_cell`.
+        let seed_text = |seed: CellParagraph| -> Result<String, EditDocumentError> {
+            let cell = resolve_cell_paragraph(&self.core, seed)?;
+            let text = &cell.paragraph.text;
+            if cell.cell.paragraphs.len() != 1 || has_unmapped_annotations(cell.paragraph)
+                || text.is_empty() || text.chars().count() > MAX_SEED_CHARS || text.chars().any(char::is_control)
+            {
+                return Err(UnsupportedContent);
+            }
+            Ok(text.clone())
+        };
+        let (top, bottom) = (first.row.min(through.0), first.row.max(through.0));
+        let (left, right) = (first.column.min(through.1), first.column.max(through.1));
+        let count = usize::from(bottom - top + 1) * usize::from(right - left + 1);
+        if count > MAX_CELLS {
+            return Err(InvalidRange);
+        }
+        let mut plan = Vec::with_capacity(count);
+        if top != bottom && left != right {
+            let page = self.fill_grid_page(first.table)?;
+            for row in top..=bottom {
+                let text = seed_text(CellParagraph { row, column: left, ..first })?;
+                for column in left + 1..=right {
+                    let target = CellParagraph { row, column, ..first };
+                    resolve_fill_cell(&self.core, target)?;
+                    plan.push((target, text.clone()));
+                }
+            }
+            return Ok((Some(page), plan));
+        }
+        let text = seed_text(first)?;
+        let dr = i32::from(through.0) - i32::from(first.row);
+        let dc = i32::from(through.1) - i32::from(first.column);
+        for index in 1..=dr.abs().max(dc.abs()) {
+            let target = CellParagraph {
+                row: (i32::from(first.row) + dr.signum() * index) as u16,
+                column: (i32::from(first.column) + dc.signum() * index) as u16,
+                ..first
+            };
+            resolve_fill_cell(&self.core, target)?;
+            plan.push((target, text.clone()));
+        }
+        Ok((None, plan))
+    }
 }
 
 pub(super) fn resolve_fill_cell(

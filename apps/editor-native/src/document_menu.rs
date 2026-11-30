@@ -361,6 +361,7 @@ pub(crate) enum MenuCommand {
     ArchiveReviewBundle = 1873,
     FillTableDatesWeekly = 1874,
     FillTableDatesDayInterval = 1909,
+    FillTableCopies = 2240,
     DeleteVerticalMergeEmptyRow = 1910,
     InsertVerticalMergeEmptyRow = 1911,
     InsertTrailingRepeatedTitleRow = 1912,
@@ -616,6 +617,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::FillTableFormulas, w!("수식 채우기...")),
         (MenuCommand::FillTableFormulaValues, w!("계산값 채우기...")),
         (MenuCommand::FillTableIntegers, w!("정수 채우기...")),
+        (MenuCommand::FillTableCopies, w!("같은 값 채우기…")),
         (MenuCommand::FillTableDatesDaily, w!("날짜 채우기 (하루씩)...")),
         (MenuCommand::FillTableDatesWeekly, w!("날짜 채우기 (한 주씩)...")),
         (MenuCommand::FillTableDatesDayInterval, w!("날짜 채우기 (일·주·월·년 간격 지정)…")),
@@ -782,7 +784,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ModelTablePageBreak, w!("OpenAI 표 쪽 나눔 모드 변경 제안…")),
         (MenuCommand::ModelJoinTables, w!("OpenAI 다음 표 붙이기 제안…")),
         (MenuCommand::ModelFormulaFill, w!("OpenAI 선택 표의 수식 채우기 제안…")),
-        (MenuCommand::ModelStoredSum, w!("OpenAI 왼쪽 셀의 저장 합계 갱신 제안…")),
+        (MenuCommand::ModelStoredSum, w!("OpenAI 선택 또는 왼쪽 셀의 저장 수식 갱신 제안…")),
         (MenuCommand::ModelMonthFill, w!("OpenAI 선택 표의 한 달 간격 날짜 채우기 제안…")),
         (MenuCommand::ModelDateIntervalFill, w!("OpenAI 선택 표의 하루·한 주·1년 간격 날짜 채우기 제안…")),
         (MenuCommand::ModelSectionTabs, w!("OpenAI 현재 구역 기본 탭 간격 제안…")),
@@ -908,6 +910,7 @@ pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_
             && !preview.has_unsaved_changes()
     }));
     MenuCommand::FillTableIntegers.set_available(menu, preview.is_some_and(|preview| preview.can_fill_table(TableFillKind::Integers)));
+    MenuCommand::FillTableCopies.set_available(menu, preview.is_some_and(|preview| preview.can_fill_table(TableFillKind::Copies)));
     let date_available = preview.is_some_and(|preview| preview.can_fill_table(TableFillKind::Dates(TableDateStep::Days(1))));
     for command in [MenuCommand::FillTableDatesDaily, MenuCommand::FillTableDatesWeekly, MenuCommand::FillTableDatesDayInterval,
         MenuCommand::FillTableDatesMonthly, MenuCommand::FillTableDatesYearly] {

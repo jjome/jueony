@@ -103,6 +103,27 @@ impl EngineDocument {
     }
 }
 
+/// The `count` integers after two seed texts, with the straight fill's step and zero padding.
+pub(super) fn integer_series(first: &str, second: &str, count: usize) -> Result<Vec<String>, EditDocumentError> {
+    use EditDocumentError::{InvalidRange, UnsupportedContent};
+    if count == 0 || count >= MAX_CELLS as usize {
+        return Err(InvalidRange);
+    }
+    let (initial, initial_padding) = parse_seed(first).ok_or(UnsupportedContent)?;
+    let (next, next_padding) = parse_seed(second).ok_or(UnsupportedContent)?;
+    let step = next - initial;
+    let padding = initial_padding.max(next_padding);
+    (2..=count as i64 + 1).map(|index| {
+        let value = step.checked_mul(index).and_then(|offset| initial.checked_add(offset)).ok_or(InvalidRange)?;
+        let magnitude = value.unsigned_abs();
+        if magnitude > MAX_VALUE {
+            return Err(InvalidRange);
+        }
+        let sign = if value < 0 { "-" } else { "" };
+        Ok(format!("{sign}{magnitude:0padding$}"))
+    }).collect()
+}
+
 fn parse_seed(text: &str) -> Option<(i64, usize)> {
     let digits = text.strip_prefix('-').unwrap_or(text);
     if !(1..=12).contains(&digits.len()) || !digits.bytes().all(|byte| byte.is_ascii_digit()) {

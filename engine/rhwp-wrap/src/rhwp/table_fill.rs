@@ -5,6 +5,8 @@ use super::table_rows::span_grid::{grid_tracks, rendered_grid_frame};
 use super::table_rows::{complete_grid_page, simple_grid_page, simple_table_anchor};
 use crate::{CellParagraph, EditDocumentError, TableAddress};
 
+mod nested;
+
 impl EngineDocument {
     pub(super) fn flat_fill_grid_page(&self, address: TableAddress) -> Result<u32, EditDocumentError> {
         use EditDocumentError::UnsupportedContent;

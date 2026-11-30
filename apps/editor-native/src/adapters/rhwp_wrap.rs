@@ -490,6 +490,14 @@ fn engine_caption_direction(direction: crate::NestedCaptionDirection) -> rhwp_wr
     }
 }
 
+fn engine_nested_fill(fill: crate::model::NestedTableFill) -> rhwp_wrap::NestedTableFill {
+    match fill {
+        crate::model::NestedTableFill::Dates(step) => rhwp_wrap::NestedTableFill::Dates(engine_table_date_step(step)),
+        crate::model::NestedTableFill::Integers => rhwp_wrap::NestedTableFill::Integers,
+        crate::model::NestedTableFill::Copies => rhwp_wrap::NestedTableFill::Copies,
+    }
+}
+
 fn engine_nested_cell(address: &crate::NestedCellAddress) -> rhwp_wrap::NestedCellAddress {
     let path = address.path.iter().map(|step| rhwp_wrap::CellPathStep {
         control: step.control, row: step.row, column: step.column, paragraph: step.paragraph,
@@ -1517,6 +1525,13 @@ impl DocumentEngine for RhwpWrap {
         document.preview_table_integers(engine_cell(first), through).map_err(edit_error)
     }
 
+    fn preview_nested_table_fill(
+        &self, document: &Document, first: &crate::NestedCellAddress, through: (u16, u16), fill: crate::model::NestedTableFill,
+    ) -> Result<Vec<String>, DocumentError> {
+        document.preview_nested_table_fill(&engine_nested_cell(first), through, engine_nested_fill(fill))
+            .map_err(table_date_error)
+    }
+
     fn preview_table_copies(
         &self, document: &Document, first: CellParagraph, through: (u16, u16),
     ) -> Result<Vec<String>, DocumentError> {
@@ -1569,6 +1584,11 @@ impl DocumentEngine for RhwpWrap {
             TableValueEdit::FillCopies { first, through } => {
                 let changed = document.fill_table_copies(engine_cell(first), through).map_err(edit_error)?;
                 Ok((TableValueOutcome::CopiesFilled(changed), changed != 0))
+            }
+            TableValueEdit::FillNested { first, through, fill } => {
+                let changed = document.fill_nested_table(&engine_nested_cell(first), through, engine_nested_fill(fill))
+                    .map_err(table_date_error)?;
+                Ok((TableValueOutcome::NestedFilled(changed), changed != 0))
             }
         }
     }
@@ -3256,6 +3276,16 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
                 bounds: page_rect(item.bounds),
                 fill: item.fill,
                 stroke: item.stroke,
+            }).collect(),
+            rotated_text_boxes: page.rotated_text_boxes.into_iter().map(|item| crate::model::PageRotatedTextBox {
+                owner: BodyObjectAddress {
+                    anchor: Paragraph { section: item.owner.anchor.section, index: item.owner.anchor.paragraph },
+                    control: item.owner.control,
+                },
+                frame: page_rect(item.frame),
+                rotation: item.rotation,
+                bounds: page_rect(item.bounds),
+                story_paragraphs: item.story_paragraphs,
             }).collect(),
             text_boxes: page.text_boxes.into_iter().map(|item| crate::model::PageTextBox {
                 owner: BodyObjectAddress {

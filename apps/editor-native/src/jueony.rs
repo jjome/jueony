@@ -1787,6 +1787,17 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.recovery_scope_key(version)
     }
 
+    /// Saves the bound plain original as a password-protected original at the same path and
+    /// removes its plain drafts, inside the recovery scope pinned for that original. On success the
+    /// plain document is closed; open the file again as a protected file. Returns the receipt and
+    /// how many plain drafts were removed.
+    #[cfg(windows)]
+    pub fn convert_to_protected_original(
+        &mut self, version: DocumentVersion, password: &[u8], confirmation: &[u8], scope: &mut crate::RecoveryScopePin,
+    ) -> Result<(SaveReceipt, usize), crate::ProtectedConversionError> {
+        self.host.convert_to_protected_original(version, password, confirmation, scope)
+    }
+
     pub fn delete_header_footer(
         &mut self, version: DocumentVersion, address: HeaderFooterAddress,
     ) -> Result<DocumentVersion, DocumentError> {
@@ -2210,6 +2221,14 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         &self, version: DocumentVersion, first: CellParagraph, through: (u16, u16),
     ) -> Result<Vec<String>, DocumentError> {
         self.host.preview_table_integers(version, first, through)
+    }
+
+    /// Read the values that `TableValueEdit::FillNested` would write, in plan order.
+    pub fn preview_nested_table_fill(
+        &self, version: DocumentVersion, first: &crate::NestedCellAddress, through: (u16, u16),
+        fill: crate::model::NestedTableFill,
+    ) -> Result<Vec<String>, DocumentError> {
+        self.host.preview_nested_table_fill(version, first, through, fill)
     }
 
     /// Read the fixed values that `TableValueEdit::FillCopies` would write, in plan order.

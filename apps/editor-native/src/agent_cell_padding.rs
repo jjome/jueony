@@ -7,6 +7,8 @@ use super::{AgentEditError, AgentReviewText, SplitPrimaryTarget, document_error,
 pub(crate) struct CellPaddingReview {
     owner: SplitPrimaryTarget,
     units: [i16; 4],
+    /// The structure list rows, recorded while the previous padding and cell are known.
+    structure: Vec<crate::review_structure::StructureUnit>,
 }
 
 pub(crate) struct ApprovedCellPadding(CellPaddingReview);
@@ -54,7 +56,23 @@ impl CellPaddingReview {
                 cell.row + 1, cell.column + 1)
         };
         let before = if current.custom { describe("셀 지정", current.stored) } else { describe("표 기본값 상속", current.table_default) };
-        Ok((Self { owner, units }, AgentReviewText { before, after: describe("셀 지정", units), changed: 1 }))
+        let structure = {
+            use crate::review_structure::{StructureKind, StructureUnit};
+            let location = format!("{}행 {}열", cell.row + 1, cell.column + 1);
+            let effective = if current.custom { current.stored } else { current.table_default };
+            let mode = (!current.custom).then(|| StructureUnit::replace(StructureKind::TableCell, &location, "표 기본값 상속", "셀 지정"));
+            mode.into_iter().chain(["왼쪽", "오른쪽", "위", "아래"].into_iter().zip(effective).zip(units)
+                .filter(|((_, old), new)| old != new)
+                .map(|((side, old), new)| StructureUnit::replace(StructureKind::TableCell, &location,
+                    &format!("{side} {old}"), &format!("{side} {new} HWPUNIT"))))
+                .collect()
+        };
+        Ok((Self { owner, units, structure }, AgentReviewText { before, after: describe("셀 지정", units), changed: 1 }))
+    }
+
+    /// The padding mode and each side that changes in the selected cell, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.structure.clone()
     }
 
     pub(crate) fn verify(&self, editor: &Jueony, selection: Selection) -> Result<(), AgentEditError> {

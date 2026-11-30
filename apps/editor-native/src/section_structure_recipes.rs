@@ -694,6 +694,17 @@ impl DocumentMacro {
         exchange_label(command)
     }
 
+    /// The body caret after replaying a stored section split or merge, whose old caret paragraph may move.
+    pub fn structure_caret_after(&self) -> Option<TextPosition> {
+        let [command] = self.commands.as_slice() else { return None };
+        let start = |section| TextPosition { paragraph: Paragraph { section, index: 0 }, byte: 0 };
+        match command {
+            Command::InsertSectionBreak(change) => change.paragraph.section.checked_add(1).map(start),
+            Command::MergeSections(change) => change.right.checked_sub(1).map(start),
+            _ => None,
+        }
+    }
+
     /// The recorded target of a single round-two structure or nested-object command.
     pub fn recorded_extension_target(&self) -> Option<RecordedTarget> {
         let [command] = self.commands.as_slice() else { return None };
@@ -876,6 +887,8 @@ mod tests {
             let Some(split) = record_and_replay(format, &bytes, SectionStructureRequest::SectionBreak { at }) else { continue };
             split_count += 1;
             assert_eq!(split.recorded_extension_target(), Some(RecordedTarget::Position(at)));
+            let next = TextPosition { paragraph: Paragraph { section: 1, index: 0 }, byte: 0 };
+            assert_eq!(split.structure_caret_after(), Some(next), "{format:?}: the caret moves to the new section");
 
             // A different paragraph text changes the split fingerprint, so the recipe is refused.
             let other = body(format, "다른 본문 내용입니다");
@@ -888,6 +901,8 @@ mod tests {
             if let Some(merged) = record_and_replay(format, &two, SectionStructureRequest::SectionMerge { right: 1 }) {
                 merge_count += 1;
                 assert_eq!(merged.section_structure_recording_label(), Some("앞 구역과 합치기"));
+                let first = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+                assert_eq!(merged.structure_caret_after(), Some(first), "{format:?}: the caret moves to the kept section");
             }
             let first = SectionStructureRequest::SectionMerge { right: 0 };
             let probe = staged.open_document(&two).unwrap();

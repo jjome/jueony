@@ -381,7 +381,8 @@ impl WindowState {
         }
         let focus = unsafe { GetFocus() };
         self.file_prompt.set(true);
-        let accepted = crate::model_dialog::confirm_agent_simple_row(hwnd, &prepared.comparison.before, &prepared.comparison.after, local);
+        let accepted = crate::model_dialog::confirm_agent_simple_row(
+            hwnd, prepared.review.structure_units(), &prepared.comparison.before, &prepared.comparison.after, local);
         self.file_prompt.set(false);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;
@@ -465,7 +466,8 @@ impl WindowState {
         self.file_prompt.set(true);
         let kind = prepared.review.kind();
         let repeated = kind == RowDeletion::RepeatedBody;
-        let accepted = crate::model_dialog::confirm_agent_empty_row_delete(hwnd, &prepared.comparison.before, &prepared.comparison.after, kind, local);
+        let accepted = crate::model_dialog::confirm_agent_empty_row_delete(
+            hwnd, prepared.review.structure_units(), &prepared.comparison.before, &prepared.comparison.after, kind, local);
         self.file_prompt.set(false);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;
@@ -499,7 +501,8 @@ impl WindowState {
         }
         let focus = unsafe { GetFocus() };
         self.file_prompt.set(true);
-        let accepted = crate::model_dialog::confirm_agent_empty_column_delete(hwnd, &prepared.comparison.before, &prepared.comparison.after);
+        let accepted = crate::model_dialog::confirm_agent_empty_column_delete(
+            hwnd, prepared.review.structure_units(), &prepared.comparison.before, &prepared.comparison.after);
         self.file_prompt.set(false);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;
@@ -539,7 +542,8 @@ impl WindowState {
         }
         let focus = unsafe { GetFocus() };
         self.file_prompt.set(true);
-        let accepted = crate::model_dialog::confirm_agent_simple_column(hwnd, &prepared.comparison.before, &prepared.comparison.after);
+        let accepted = crate::model_dialog::confirm_agent_simple_column(
+            hwnd, prepared.review.structure_units(), &prepared.comparison.before, &prepared.comparison.after);
         self.file_prompt.set(false);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;
@@ -576,7 +580,7 @@ impl WindowState {
         let tab = self.active_document_tab();
         let focus = unsafe { GetFocus() };
         self.file_prompt.set(true);
-        let accepted = crate::model_dialog::confirm_agent_cell_width(hwnd, &comparison.before, &comparison.after);
+        let accepted = crate::model_dialog::confirm_agent_cell_width(hwnd, review.structure_units(), &comparison.before, &comparison.after);
         self.file_prompt.set(false);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;
@@ -607,7 +611,7 @@ impl WindowState {
         }
         let focus = unsafe { GetFocus() };
         self.file_prompt.set(true);
-        let accepted = crate::model_dialog::confirm_agent_row_height(hwnd, &comparison.before, &comparison.after);
+        let accepted = crate::model_dialog::confirm_agent_row_height(hwnd, review.structure_units(), &comparison.before, &comparison.after);
         self.file_prompt.set(false);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;
@@ -639,7 +643,7 @@ impl WindowState {
         }
         let focus = unsafe { GetFocus() };
         self.file_prompt.set(true);
-        let accepted = crate::model_dialog::confirm_agent_cell_padding(hwnd, &comparison.before, &comparison.after);
+        let accepted = crate::model_dialog::confirm_agent_cell_padding(hwnd, review.structure_units(), &comparison.before, &comparison.after);
         self.file_prompt.set(false);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;
@@ -741,8 +745,7 @@ impl WindowState {
         }
         let focus = unsafe { GetFocus() };
         self.file_prompt.set(true);
-        let accepted = confirm_structured_agent_edit(
-            hwnd, Some(crate::review_structure::StructureKind::TableCell), &comparison.before, &comparison.after);
+        let accepted = confirm_structured_agent_edit(hwnd, review.structure_units(), &comparison.before, &comparison.after);
         self.file_prompt.set(false);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;
@@ -774,8 +777,7 @@ impl WindowState {
         }
         let focus = unsafe { GetFocus() };
         self.file_prompt.set(true);
-        let accepted = confirm_structured_agent_edit(
-            hwnd, Some(crate::review_structure::StructureKind::TableCell), &comparison.before, &comparison.after);
+        let accepted = confirm_structured_agent_edit(hwnd, review.structure_units(), &comparison.before, &comparison.after);
         self.file_prompt.set(false);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;
@@ -844,8 +846,7 @@ impl WindowState {
         }
         let focus = unsafe { GetFocus() };
         self.file_prompt.set(true);
-        let accepted = confirm_structured_agent_edit(
-            hwnd, Some(crate::review_structure::StructureKind::TableCell), &comparison.before, &comparison.after);
+        let accepted = confirm_structured_agent_edit(hwnd, review.structure_units(), &comparison.before, &comparison.after);
         self.file_prompt.set(false);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;
@@ -907,8 +908,7 @@ impl WindowState {
         }
         let focus = unsafe { GetFocus() };
         self.file_prompt.set(true);
-        let accepted = confirm_structured_agent_edit(
-            hwnd, Some(crate::review_structure::StructureKind::TableCell), &comparison.before, &comparison.after);
+        let accepted = confirm_structured_agent_edit(hwnd, review.structure_units(), &comparison.before, &comparison.after);
         self.file_prompt.set(false);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;
@@ -942,7 +942,7 @@ impl WindowState {
         };
         let focus = unsafe { GetFocus() };
         self.file_prompt.set(true);
-        let accepted = crate::model_dialog::confirm_agent_cell_padding(hwnd, &comparison.before, &comparison.after);
+        let accepted = crate::model_dialog::confirm_agent_cell_padding(hwnd, review.structure_units(), &comparison.before, &comparison.after);
         self.file_prompt.set(false);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;

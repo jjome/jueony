@@ -70,6 +70,85 @@ pub(super) struct EquationScriptChange {
     after: String,
 }
 
+/// The parent cell, paragraph and control that own the next table of a nested-table path.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(deny_unknown_fields))]
+pub(super) struct StoredOwner {
+    row: u16,
+    column: u16,
+    paragraph: u32,
+    control: u32,
+}
+
+/// NR-23 3차: a merge or split in one nested table, bound to its path and nested grid fingerprint.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(deny_unknown_fields))]
+pub(super) struct NestedTableSpanChange {
+    root: TableAddress,
+    owners: Vec<StoredOwner>,
+    anchor_text: String,
+    grid: [u8; 32],
+    merge: bool,
+    start: (u16, u16),
+    end: (u16, u16),
+}
+
+const MAX_NESTED_GRID: u16 = 32;
+const MAX_NESTING: usize = 8;
+
+impl NestedTableSpanChange {
+    fn edit(&self) -> crate::TableSpanEdit {
+        if self.merge {
+            crate::TableSpanEdit::Merge { start: self.start, end: self.end }
+        } else {
+            crate::TableSpanEdit::Split { cell: self.start }
+        }
+    }
+
+    fn path(&self) -> Result<crate::view_preferences::CellTablePath, ReplayError> {
+        use crate::view_preferences::{CellCoordinate, NestedTableOwner};
+        let owners: Vec<_> = self.owners.iter().map(|owner| NestedTableOwner {
+            cell: CellCoordinate { row: owner.row, column: owner.column },
+            paragraph: owner.paragraph,
+            control: owner.control,
+        }).collect();
+        crate::view_preferences::CellTablePath::new(self.root, &owners).map_err(|_| ReplayError::ChangedTableSpan)
+    }
+}
+
+/// Fingerprints which coordinates of one nested table hold a cell, and each cell's first paragraph.
+#[cfg(windows)]
+fn nested_grid(editor: &Jueony, version: DocumentVersion, path: &crate::view_preferences::CellTablePath) -> Result<[u8; 32], ReplayError> {
+    use crate::view_preferences::{CellCoordinate, CellViewResolver};
+    use sha2::{Digest, Sha256};
+    let resolver = editor.cell_view_resolver(version).map_err(recipe_error)?;
+    let mut digest = Sha256::new();
+    let mut cells = 0usize;
+    for row in 0..MAX_NESTED_GRID {
+        for column in 0..MAX_NESTED_GRID {
+            let cell = CellCoordinate { row, column };
+            if !resolver.contains_cell(path, cell) {
+                continue;
+            }
+            cells += 1;
+            let text = resolver.cell_paragraph(path, cell, 0).unwrap_or_default();
+            digest.update(row.to_le_bytes());
+            digest.update(column.to_le_bytes());
+            digest.update((text.len() as u64).to_le_bytes());
+            digest.update(text.as_bytes());
+        }
+    }
+    if cells == 0 {
+        return Err(ReplayError::ChangedTableSpan);
+    }
+    Ok(digest.finalize().into())
+}
+
+#[cfg(not(windows))]
+fn nested_grid(_: &Jueony, _: DocumentVersion, _: &crate::view_preferences::CellTablePath) -> Result<[u8; 32], ReplayError> {
+    Err(ReplayError::ChangedTableSpan)
+}
+
 impl TableSpanChange {
     fn edit(&self) -> crate::TableSpanEdit {
         if self.merge {
@@ -115,6 +194,7 @@ pub enum NestedObjectRequest<'a> {
     TableSpan { table: TableAddress, edit: crate::TableSpanEdit },
     NestedCellText { address: &'a NestedCellAddress, bytes: (usize, usize), replacement: &'a str },
     Equation { page: u32, owner: BodyObjectAddress, script: &'a str },
+    NestedTableSpan { path: &'a crate::view_preferences::CellTablePath, edit: crate::TableSpanEdit },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -122,6 +202,7 @@ enum NestedObjectChange {
     Span(TableSpanChange),
     Nested(NestedCellTextChange),
     Equation(EquationScriptChange),
+    NestedSpan(NestedTableSpanChange),
 }
 
 fn equation_script(editor: &Jueony, version: DocumentVersion, page: u32, owner: BodyObjectAddress) -> Result<String, ReplayError> {
@@ -182,6 +263,7 @@ impl NestedObjectChange {
             Command::EditTableSpan(change) => Self::Span(change.clone()),
             Command::ReplaceNestedCellText(change) => Self::Nested(change.clone()),
             Command::ReplaceEquationScript(change) => Self::Equation(change.clone()),
+            Command::EditNestedTableSpan(change) => Self::NestedSpan(change.clone()),
             _ => return None,
         })
     }
@@ -191,6 +273,7 @@ impl NestedObjectChange {
             Self::Span(change) => Command::EditTableSpan(change),
             Self::Nested(change) => Command::ReplaceNestedCellText(change),
             Self::Equation(change) => Command::ReplaceEquationScript(change),
+            Self::NestedSpan(change) => Command::EditNestedTableSpan(change),
         }
     }
 
@@ -199,6 +282,7 @@ impl NestedObjectChange {
             Self::Span(_) => ReplayError::ChangedTableSpan,
             Self::Nested(_) => ReplayError::ChangedNestedCellText,
             Self::Equation(_) => ReplayError::ChangedEquation,
+            Self::NestedSpan(_) => ReplayError::ChangedTableSpan,
         }
     }
 
@@ -208,6 +292,8 @@ impl NestedObjectChange {
             Self::Span(_) => "표 셀 나누기",
             Self::Nested(_) => "중첩 표 셀 문구",
             Self::Equation(_) => "본문 수식 스크립트",
+            Self::NestedSpan(change) if change.merge => "중첩 표 셀 병합",
+            Self::NestedSpan(_) => "중첩 표 셀 나누기",
         }
     }
 
@@ -216,6 +302,7 @@ impl NestedObjectChange {
             Self::Span(change) => RecordedTarget::Table(change.table),
             Self::Nested(change) => RecordedTarget::Paragraph(change.anchor),
             Self::Equation(change) => RecordedTarget::Paragraph(change.anchor),
+            Self::NestedSpan(change) => RecordedTarget::Paragraph(change.root.anchor),
         }
     }
 
@@ -231,6 +318,14 @@ impl NestedObjectChange {
                 && change.needle() != change.after && plain_line(&change.after, MAX_NESTED_TEXT_BYTES),
             Self::Equation(change) => !change.after.trim().is_empty() && change.after != change.before
                 && plain_line(&change.after, MAX_SCRIPT_BYTES) && change.before.len() <= MAX_SCRIPT_BYTES,
+            Self::NestedSpan(change) => !change.owners.is_empty() && change.owners.len() <= MAX_NESTING
+                && change.start.0 < MAX_NESTED_GRID && change.start.1 < MAX_NESTED_GRID
+                && change.end.0 < MAX_NESTED_GRID && change.end.1 < MAX_NESTED_GRID
+                && if change.merge {
+                    change.start.0 <= change.end.0 && change.start.1 <= change.end.1 && change.start != change.end
+                } else {
+                    change.start == change.end
+                },
         }
     }
 
@@ -279,6 +374,27 @@ impl NestedObjectChange {
                 before: equation_script(editor, version, page, owner)?,
                 after: script.to_owned(),
             }),
+            NestedObjectRequest::NestedTableSpan { path, edit } => {
+                let (merge, start, end) = match edit {
+                    crate::TableSpanEdit::Merge { start, end } => (true, start, end),
+                    crate::TableSpanEdit::Split { cell } => (false, cell, cell),
+                };
+                if !editor.can_edit_nested_table_span(version, path, edit) {
+                    return Err(ReplayError::ChangedTableSpan);
+                }
+                let root = path.root();
+                Self::NestedSpan(NestedTableSpanChange {
+                    root,
+                    owners: path.owners().iter().map(|owner| StoredOwner {
+                        row: owner.cell.row, column: owner.cell.column, paragraph: owner.paragraph, control: owner.control,
+                    }).collect(),
+                    anchor_text: editor.paragraph(version, root.anchor).map_err(recipe_error)?.to_owned(),
+                    grid: nested_grid(editor, version, path)?,
+                    merge,
+                    start,
+                    end,
+                })
+            }
         };
         if !change.valid() {
             return Err(change.error());
@@ -308,6 +424,10 @@ impl NestedObjectChange {
             Self::Equation(change) => Self::capture(editor, version, format, &NestedObjectRequest::Equation {
                 page: change.page, owner: change.owner(), script: &change.after,
             })?,
+            Self::NestedSpan(change) => {
+                let path = change.path()?;
+                Self::capture(editor, version, format, &NestedObjectRequest::NestedTableSpan { path: &path, edit: change.edit() })?
+            }
         };
         if recaptured != *self {
             return Err(self.error());
@@ -320,11 +440,14 @@ impl NestedObjectChange {
             Self::Span(change) => format!("{:?}", cell_geometry(editor, version, change.start_cell())?),
             Self::Nested(change) => editor.nested_cell_text(version, &change.address()).map_err(recipe_error)?.to_owned(),
             Self::Equation(change) => equation_script(editor, version, change.page, change.owner())?,
+            Self::NestedSpan(change) => format!("{:?}", nested_grid(editor, version, &change.path()?)?),
         })
     }
 
     fn edit(&self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, ReplayError> {
         match self {
+            Self::NestedSpan(change) => editor.edit_nested_table_span(version, &change.path()?, change.edit())
+                .map_err(recipe_error),
             Self::Span(change) => editor.edit_table_span(version, change.table, change.edit()).map_err(recipe_error),
             Self::Nested(change) => {
                 let found = nested_match(editor, version, change)?;
@@ -356,8 +479,13 @@ impl NestedObjectChange {
         if self.readback(&copy, reopened)? != after {
             return Err(self.error());
         }
-        if let Self::Span(change) = self {
-            if copy.paragraph(reopened, change.table.anchor).map_err(recipe_error)? != change.anchor_text {
+        let anchor = match self {
+            Self::Span(change) => Some((change.table.anchor, &change.anchor_text)),
+            Self::NestedSpan(change) => Some((change.root.anchor, &change.anchor_text)),
+            _ => None,
+        };
+        if let Some((anchor, text)) = anchor {
+            if copy.paragraph(reopened, anchor).map_err(recipe_error)? != text.as_str() {
                 return Err(self.error());
             }
         }
@@ -391,6 +519,19 @@ impl NestedObjectChange {
                     change.page + 1, change.anchor.section + 1, change.anchor.index + 1, change.control + 1);
                 (format!("{label}\n{}", change.before), format!("{label}\n{}", change.after))
             }
+            Self::NestedSpan(change) => {
+                let root = change.root;
+                let label = format!("구역 {} · 문단 {} · 표 {} · 중첩 깊이 {}",
+                    root.anchor.section + 1, root.anchor.index + 1, root.control + 1, change.owners.len());
+                let cell = |(row, column): (u16, u16)| format!("{}행 {}열", u32::from(row) + 1, u32::from(column) + 1);
+                if change.merge {
+                    (format!("{label}\n중첩 표 {}부터 {}까지 나뉜 셀", cell(change.start), cell(change.end)),
+                        format!("{label}\n중첩 표 {}부터 {}까지 한 셀로 병합", cell(change.start), cell(change.end)))
+                } else {
+                    (format!("{label}\n중첩 표 {}의 병합 셀", cell(change.start)),
+                        format!("{label}\n중첩 표 {}의 병합을 나눔", cell(change.start)))
+                }
+            }
         }
     }
 
@@ -408,6 +549,10 @@ impl NestedObjectChange {
                     .map_err(recipe_error)
             }
             Self::Equation(change) => record_equation(editor, version, change, commit),
+            Self::NestedSpan(change) => {
+                let path = change.path()?;
+                editor.edit_nested_table_span_with_recording(version, &path, change.edit(), commit).map_err(recipe_error)
+            }
         }
     }
 }
@@ -435,6 +580,14 @@ impl NestedObjectProposal {
 
     pub fn label(&self) -> &'static str {
         self.change.label()
+    }
+
+    /// The body caret after a nested-table merge or split: the paragraph that anchors the outer table.
+    pub fn body_caret(&self) -> Option<crate::TextPosition> {
+        match &self.change {
+            NestedObjectChange::NestedSpan(change) => Some(crate::TextPosition { paragraph: change.root.anchor, byte: 0 }),
+            _ => None,
+        }
     }
 
     /// The first cell of a merge or split, where the caret can stay after the table changes.
@@ -563,7 +716,9 @@ mod tests {
         #[cfg(windows)]
         {
             assert!(recipe.is_valid_recording());
-            assert_eq!(recipe.recording_schema(), 41);
+            let nested_span = recipe.nested_object_recording_label().is_some_and(|label| label.starts_with("중첩 표 셀 병합")
+                || label.starts_with("중첩 표 셀 나누기"));
+            assert_eq!(recipe.recording_schema(), if nested_span { 42 } else { 41 });
             assert!(recipe.manual_exchange_label().is_some());
             let json = serde_json::to_vec(&recipe).unwrap();
             assert_eq!(serde_json::from_slice::<DocumentMacro>(&json).unwrap(), recipe);
@@ -652,6 +807,76 @@ mod tests {
             assert!(NestedObjectProposal::preview(&seed, version, format, empty).is_err(), "{format:?}: an empty range is refused");
         }
         assert!(recorded > 0, "nested cell text must be recordable in at least one file format");
+    }
+
+    /// Builds the path of the nested table that holds the first nested match of `needle`, and that match's cell.
+    #[cfg(windows)]
+    fn nested_table_path(
+        editor: &Jueony, version: DocumentVersion, needle: &str,
+    ) -> Option<(crate::view_preferences::CellTablePath, (u16, u16))> {
+        use crate::view_preferences::{CellCoordinate, CellTablePath, NestedTableOwner};
+        let found = editor.find_nested_cell_text(version, needle).ok()?;
+        let address = found.matches.first()?.address().clone();
+        let [outer, inner] = address.path.as_slice() else { return None };
+        let owner = NestedTableOwner {
+            cell: CellCoordinate { row: outer.row, column: outer.column },
+            paragraph: u32::try_from(outer.paragraph).ok()?,
+            control: u32::try_from(inner.control).ok()?,
+        };
+        let root = TableAddress { anchor: address.anchor, control: outer.control };
+        Some((CellTablePath::new(root, &[owner]).ok()?, (inner.row, inner.column)))
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn n038_nested_table_merge_and_split_recipes_record_replay_and_roll_back() {
+        use crate::view_preferences::{CellCoordinate, CellViewResolver};
+        let fixtures: [(&[u8], &str); 2] = [
+            (include_bytes!("../tests/fixtures/g132-nested-span.hwpx"), "왼쪽"),
+            (include_bytes!("../tests/fixtures/nested-cell-search.hwpx"), "한"),
+        ];
+        let (mut merges, mut splits) = (0, 0);
+        for (fixture, needle) in fixtures {
+            for format in FORMATS {
+                let mut seed = open();
+                let source = seed.open_document(fixture).unwrap();
+                let bytes = seed.encode_document(source, format).unwrap();
+                let version = seed.open_document(&bytes).unwrap();
+                let Some((path, (row, column))) = nested_table_path(&seed, version, needle) else { continue };
+                let edit = {
+                    let resolver = seed.cell_view_resolver(version).unwrap();
+                    let right = CellCoordinate { row, column: column + 1 };
+                    let left = column.checked_sub(1).map(|column| CellCoordinate { row, column });
+                    if resolver.contains_cell(&path, right) {
+                        crate::TableSpanEdit::Merge { start: (row, column), end: (row, column + 1) }
+                    } else if let Some(left) = left.filter(|left| resolver.contains_cell(&path, *left)) {
+                        crate::TableSpanEdit::Merge { start: (row, left.column), end: (row, column) }
+                    } else {
+                        continue;
+                    }
+                };
+                let crate::TableSpanEdit::Merge { start, .. } = edit else { unreachable!() };
+                let request = NestedObjectRequest::NestedTableSpan { path: &path, edit };
+                let Some(recipe) = record_and_replay(format, &bytes, request) else { continue };
+                merges += 1;
+                assert_eq!(recipe.nested_object_recording_label(), Some("중첩 표 셀 병합"));
+                assert_eq!(recipe.recorded_extension_target(), Some(RecordedTarget::Paragraph(path.root().anchor)));
+
+                // The merged copy changes the nested grid fingerprint, so the merge recipe no longer applies there.
+                let (staged, staged_version) = recipe.stage(&bytes, &BTreeMap::new()).unwrap();
+                let merged = staged.encode_document(staged_version, format).unwrap();
+                let mut probe = open();
+                let merged_version = probe.open_document(&merged).unwrap();
+                assert!(recipe.preview_recorded_nested_object(&probe, merged_version, format).is_err(), "{format:?}");
+                let split = crate::TableSpanEdit::Split { cell: start };
+                if let Some(recipe) = record_and_replay(format, &merged, NestedObjectRequest::NestedTableSpan { path: &path, edit: split }) {
+                    splits += 1;
+                    assert_eq!(recipe.nested_object_recording_label(), Some("중첩 표 셀 나누기"));
+                }
+            }
+        }
+        assert!(merges > 0, "a nested-table merge must be recordable in at least one fixture and file format");
+        assert!(splits > 0, "a nested-table split must be recordable in at least one fixture and file format");
     }
 
     #[test]

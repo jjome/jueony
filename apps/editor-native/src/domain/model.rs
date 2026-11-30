@@ -485,6 +485,8 @@ pub enum TableValueEdit<'a> {
     FillDateGrid { top_left: CellParagraph, bottom_right: (u16, u16), step: TableDateStep },
     /// Copy `first` along one row or column, or each row's left cell across a rectangle.
     FillCopies { first: CellParagraph, through: (u16, u16) },
+    /// Fill one line or rectangle of a nested table. `first` is the selection's first cell by its full path.
+    FillNested { first: &'a crate::NestedCellAddress, through: (u16, u16), fill: NestedTableFill },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -493,6 +495,18 @@ pub enum TableValueOutcome {
     FormulaValuesFilled(usize),
     DatesFilled(usize),
     CopiesFilled(usize),
+    NestedFilled(usize),
+}
+
+/// What a nested-table fill writes. Rows, columns and rectangles follow the top-level table fills.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NestedTableFill {
+    /// Dates after each line's first cell.
+    Dates(TableDateStep),
+    /// Integers after each line's first two cells.
+    Integers,
+    /// The text of each line's first cell.
+    Copies,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -897,6 +911,31 @@ pub struct DocumentPage {
     pub basic_rectangle_triple: Option<[PageBasicRectangle; 3]>,
     /// Four to thirty-two eligible direct rectangles in address order; empty for every other count.
     pub basic_rectangle_set: Vec<PageBasicRectangle>,
+    /// Direct text boxes painted with a rotation, kept apart from `text_boxes`.
+    pub rotated_text_boxes: Vec<PageRotatedTextBox>,
+}
+
+/// A direct body text box painted as `frame` rotated clockwise by `rotation` degrees about its center.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PageRotatedTextBox {
+    pub owner: BodyObjectAddress,
+    pub frame: PageRect,
+    pub rotation: f64,
+    /// Axis-aligned bounds of the rotated frame, clipped to the body.
+    pub bounds: PageRect,
+    /// One to sixteen paragraphs whose last paragraph is a supported edit target.
+    pub story_paragraphs: Option<usize>,
+}
+
+impl PageRotatedTextBox {
+    /// Whether a page point lies inside the rotated frame.
+    pub fn hits(&self, x: f64, y: f64) -> bool {
+        let (cx, cy) = (self.frame.x + self.frame.width / 2.0, self.frame.y + self.frame.height / 2.0);
+        let (sin, cos) = self.rotation.to_radians().sin_cos();
+        let (dx, dy) = (x - cx, y - cy);
+        let (ux, uy) = (dx * cos + dy * sin, -dx * sin + dy * cos);
+        ux.abs() * 2.0 < self.frame.width && uy.abs() * 2.0 < self.frame.height
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

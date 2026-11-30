@@ -1839,6 +1839,13 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.preview_table_copies(&document.document, first, through)
     }
 
+    pub(crate) fn preview_nested_table_fill(
+        &self, document: &EngineDocument<E>, first: &crate::NestedCellAddress, through: (u16, u16),
+        fill: crate::model::NestedTableFill,
+    ) -> Result<Vec<String>, DocumentError> {
+        self.engine.preview_nested_table_fill(&document.document, first, through, fill)
+    }
+
     pub(crate) fn fill_table_integers(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion,
         first: CellParagraph, through: (u16, u16),

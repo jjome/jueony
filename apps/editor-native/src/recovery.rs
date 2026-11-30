@@ -141,6 +141,39 @@ impl DraftTextBoxSelection {
         (Self::capture_story(owner, paragraphs, self.range)? == self).then_some(self.range)
     }
 
+    /// A range in the last paragraph of a rotated text box with one or more paragraphs. The
+    /// digest also binds the painted rotation in hundredths of a degree, so one-paragraph and
+    /// story readers reject it and an unrotated or re-rotated box never receives it.
+    pub fn capture_rotated(
+        owner: BodyObjectAddress, rotation: f64, paragraphs: &[&str], range: (usize, usize),
+    ) -> Option<Self> {
+        use sha2::{Digest, Sha256};
+        let last = paragraphs.last()?;
+        let centidegrees = (rotation * 100.0).round();
+        if !centidegrees.is_finite() || centidegrees.abs() > f64::from(i32::MAX) || centidegrees == 0.0
+            || paragraphs.len() > Self::MAX_STORY_PARAGRAPHS
+            || !last.is_char_boundary(range.0) || !last.is_char_boundary(range.1)
+            || paragraphs.iter().any(|paragraph| paragraph.chars().any(char::is_control))
+        {
+            return None;
+        }
+        let mut digest = Sha256::new();
+        digest.update(b"jueony.draft.text-box.rotated.v1\0");
+        digest.update((centidegrees as i32).to_le_bytes());
+        digest.update((paragraphs.len() as u32).to_le_bytes());
+        for paragraph in paragraphs {
+            digest.update((paragraph.len() as u64).to_le_bytes());
+            digest.update(paragraph.as_bytes());
+        }
+        let selection = Self { owner, range, text: digest.finalize().into() };
+        selection.encode()?;
+        Some(selection)
+    }
+
+    pub fn restore_rotated(self, owner: BodyObjectAddress, rotation: f64, paragraphs: &[&str]) -> Option<(usize, usize)> {
+        (Self::capture_rotated(owner, rotation, paragraphs, self.range)? == self).then_some(self.range)
+    }
+
     pub(crate) const LENGTH: usize = 52;
 
     pub(crate) fn encode(self) -> Option<[u8; Self::LENGTH]> {
@@ -301,13 +334,21 @@ impl DraftSnapshot {
         // Keep the draft publishable even if its saved source cannot be verified.
         #[cfg(windows)]
         let origin = editor.verified_streaming_view_source(version).ok().map(|source| DraftSourceOrigin(source.generation.0));
+        // The original's identity lets a protected conversion find this plain draft later.
+        #[cfg(windows)]
+        let scope = origin.and_then(|_| editor.recovery_scope_key(version).ok());
         #[cfg(not(windows))]
         let origin = None;
-        Ok(Self(RecoverySnapshot { version, format, bytes, text_box: None, metadata: None, origin }, RecoveryReadEvidence::default(), None))
+        #[cfg(not(windows))]
+        let scope = None;
+        Ok(Self(RecoverySnapshot { version, format, bytes, text_box: None, metadata: None, origin, scope }, RecoveryReadEvidence::default(), None))
     }
 
     /// Legacy, unbound and unverifiable captures can still be restored without this evidence.
     pub fn source_origin(&self) -> Option<DraftSourceOrigin> { self.0.origin }
+
+    /// The original file's identity, recorded only for a draft captured from a verified binding.
+    pub fn source_scope(&self) -> Option<crate::RecoveryScopeKey> { self.0.scope }
 
     pub fn with_text_box_selection(mut self, selection: Option<DraftTextBoxSelection>) -> Self {
         self.0.text_box = selection;
@@ -440,4 +481,28 @@ fn g091_story_selection_binds_every_paragraph_and_keeps_the_record_layout() {
     let single = DraftTextBoxSelection::capture(owner, "나😀끝", range).unwrap();
     assert_eq!(single.restore_story(owner, &story), None);
     assert_ne!(single, selected);
+}
+
+#[cfg(test)]
+#[test]
+fn g091_rotated_selection_binds_rotation_and_rejects_other_record_kinds() {
+    let owner = BodyObjectAddress { anchor: Paragraph { section: 0, index: 0 }, control: 2 };
+    let story = ["가😀다", "나😀끝"];
+    let range = ("나😀".len(), 0);
+    let rotated = DraftTextBoxSelection::capture_rotated(owner, 15.0, &story, range).unwrap();
+    assert_eq!(rotated.restore_rotated(owner, 15.0, &story), Some(range));
+    assert_eq!(rotated.restore_rotated(owner, 15.004, &story), Some(range), "hundredths of a degree");
+    assert_eq!(rotated.restore_rotated(owner, 16.0, &story), None);
+    assert_eq!(rotated.restore_rotated(owner, -15.0, &story), None);
+    assert_eq!(rotated.restore_rotated(owner, 15.0, &["가😀다", "나😀끝!"]), None);
+    assert_eq!(rotated.restore_rotated(BodyObjectAddress { control: 3, ..owner }, 15.0, &story), None);
+    assert_eq!(rotated.restore_story(owner, &story), None);
+    assert_eq!(rotated.restore(owner, "나😀끝"), None);
+    assert!(DraftTextBoxSelection::capture_rotated(owner, 0.0, &story, range).is_none(), "unrotated boxes use the other records");
+    assert!(DraftTextBoxSelection::capture_rotated(owner, f64::NAN, &story, range).is_none());
+    let single = DraftTextBoxSelection::capture_rotated(owner, 15.0, &["가😀다"], (3, 0)).unwrap();
+    assert_eq!(single.restore_rotated(owner, 15.0, &["가😀다"]), Some((3, 0)));
+    assert_eq!(single.restore(owner, "가😀다"), None);
+    assert_eq!(DraftTextBoxSelection::capture(owner, "가😀다", (3, 0)).unwrap().restore_rotated(owner, 15.0, &["가😀다"]), None);
+    assert_eq!(DraftTextBoxSelection::decode(rotated.encode().unwrap()), rotated);
 }

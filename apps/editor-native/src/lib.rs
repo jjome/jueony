@@ -76,7 +76,9 @@ mod protected_page;
 pub use protected_page::ProtectedFirstPage;
 #[path = "adapters/recovery_scope.rs"]
 mod recovery_scope;
-pub use recovery_scope::{RecoveryScopeError, RecoveryScopeKey, RecoveryScopePin};
+pub use recovery_scope::{RecoveryScopeError, RecoveryScopeKey, RecoveryScopePhase, RecoveryScopePin};
+#[cfg(windows)]
+pub use recovery_scope::{ConversionResume, resume_protected_conversions};
 #[path = "adapters/recovery_store.rs"]
 mod recovery_store;
 #[cfg(windows)]
@@ -104,6 +106,8 @@ pub use editing::cell_find::{CellReplacementReceipt, CellSearchFragment, CellSea
 pub use editing::nested_cell_find::{CellPathStep, NestedCellAddress, NestedCellTextMatch, NestedCellTextMatches};
 pub use file_storage::{FileError, PdfReceipt, SaveReceipt};
 pub use host::save::SaveStage;
+#[cfg(windows)]
+pub use host::protected_conversion::ProtectedConversionError;
 #[cfg(all(windows, feature = "native-isolated-desktop-tests"))]
 pub use file_storage::{observe_next_save_final_probe, observe_next_save_publish, observe_next_save_readback};
 #[cfg(windows)]
@@ -125,7 +129,7 @@ pub use recovery::{DraftId, DraftRecovery, DraftRecoveryError, DraftRecoveryMeta
 #[cfg(windows)]
 pub use recovery::{DraftDiscardApproval, DraftRestoreClaim};
 pub use model::{
-    PageBasicRectangle, PageTextBox, RectangleAxis, RectangleSelection, TextBoxStoryRuns,
+    PageBasicRectangle, PageRotatedTextBox, PageTextBox, RectangleAxis, RectangleSelection, TextBoxStoryRuns,
     PageEquation,
     BodyObjectAddress, BodyObjectStory, ReplaceBodyObjectText,
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyScript, BodyTextMatches, BodyUnderline, CellEditReceipt,
@@ -138,7 +142,7 @@ pub use model::{
     SectionLineNumbers, SectionPageSetup, TableAddress, TableCellRegion, TableColumnReceipt, TableColumnSide, TableCreationReceipt,
     TableDimensions, TableRowReceipt, TableSpanEdit, TableDateStep, TablePrecision, TableValueEdit, TableValueOutcome, TableValueReceipt, TableIntegerFillReceipt, TableFormulaFill, TextPosition, TextRange,
 };
-pub use model::MergedTableEdit;
+pub use model::{MergedTableEdit, NestedTableFill};
 /// Whether the edit adds or removes one trailing ASCII letter.
 pub fn is_nested_caption_end_change(source: &str, replacement: &str) -> bool {
     adapters::RhwpWrap::is_nested_caption_end_change(source, replacement)

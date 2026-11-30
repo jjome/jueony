@@ -1017,6 +1017,66 @@ pub(super) fn preview_text_box(
     })
 }
 
+/// A direct text box painted with a pure rotation. Flips, shear or scale in the shape matrix,
+/// grouping, captions, locks and cell placement are left out of this projection.
+pub(super) fn preview_rotated_text_box(
+    core: &DocumentCore, node: &RenderNode, rectangle: &RectangleNode, clip: Rect,
+) -> Option<crate::PageRotatedTextBox> {
+    let transform = rectangle.transform;
+    if transform.horz_flip || transform.vert_flip || !transform.rotation.is_finite()
+        || transform.rotation.rem_euclid(360.0) == 0.0
+        || rectangle.cell_index.is_some() || rectangle.cell_para_index.is_some()
+        || rectangle.outer_table_control_index.is_some()
+        || !matches!(node.control_code, ControlCode::Rectangle(RectangleControlKind::TextBox))
+        || !node.children.iter().any(|child| child.visible && matches!(child.node_type, RenderNodeType::TextBox))
+    {
+        return None;
+    }
+    let anchor = BodyParagraph { section: rectangle.section_index?, paragraph: rectangle.para_index? };
+    let control = rectangle.control_index?;
+    let Control::Shape(shape) = body_paragraph(core, anchor)?.controls.get(control)? else { return None };
+    let ShapeObject::Rectangle(source) = shape.as_ref() else { return None };
+    let drawing = &source.drawing;
+    let text_box = drawing.text_box.as_ref()?;
+    let component = &drawing.shape_attr;
+    // The stored matrix may carry the rotation itself, but never a scale or shear.
+    let orthonormal = (component.render_sx - component.render_sy).abs() < 1e-6
+        && (component.render_b + component.render_c).abs() < 1e-6
+        && (component.render_sx * component.render_sx + component.render_b * component.render_b - 1.0).abs() < 1e-6;
+    if source.common.locked || drawing.caption.is_some() || component.group_level != 0
+        || component.rotation_angle == 0 || component.horz_flip || component.vert_flip || !orthonormal
+    {
+        return None;
+    }
+    let frame = page_rect(node.bbox);
+    let (sin, cos) = transform.rotation.to_radians().sin_cos();
+    let (half_width, half_height) = (
+        (frame.width * cos.abs() + frame.height * sin.abs()) / 2.0,
+        (frame.width * sin.abs() + frame.height * cos.abs()) / 2.0,
+    );
+    let (cx, cy) = (frame.x + frame.width / 2.0, frame.y + frame.height / 2.0);
+    let outer = Rect { x: cx - half_width, y: cy - half_height, width: half_width * 2.0, height: half_height * 2.0 };
+    if ![frame.x, frame.y, frame.width, frame.height, outer.x, outer.y, outer.width, outer.height]
+        .into_iter().all(f64::is_finite) || frame.width <= 0.0 || frame.height <= 0.0
+    {
+        return None;
+    }
+    let bounds = intersect_rects(outer, clip)?;
+    let paragraphs = text_box.paragraphs.as_slice();
+    let story_paragraphs = match paragraphs {
+        [only] => plain_text_box_paragraph(only),
+        [first, last] => !first.text.is_empty() && plain_text_box_paragraph(first) && plain_text_box_paragraph(last),
+        [first, middle @ .., last] => paragraphs.len() <= MAX_TEXT_BOX_STORY_PARAGRAPHS
+            && !first.text.is_empty() && !last.text.is_empty()
+            && plain_text_box_paragraph(first) && plain_text_box_paragraph(last)
+            && middle.iter().all(|paragraph| text_box_paragraph_has_plain_content(paragraph) && character_shapes(paragraph).is_some()),
+        [] => false,
+    }.then_some(paragraphs.len());
+    Some(crate::PageRotatedTextBox {
+        owner: BodyObjectAddress { anchor, control }, frame, rotation: transform.rotation, bounds, story_paragraphs,
+    })
+}
+
 /// The most paragraphs of a direct text box story that carry a restorable selection.
 pub(crate) const MAX_TEXT_BOX_STORY_PARAGRAPHS: usize = 16;
 
@@ -1513,6 +1573,64 @@ mod tests {
                     assert_eq!(rejected.encode(format).unwrap(), unchanged);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn rotated_frame_hits_follow_the_clockwise_page_rotation() {
+        let frame = Rect { x: -50.0, y: -10.0, width: 100.0, height: 20.0 };
+        let rotated = |rotation| crate::PageRotatedTextBox {
+            owner: BodyObjectAddress { anchor: BodyParagraph { section: 0, paragraph: 0 }, control: 0 },
+            frame, rotation, bounds: frame, story_paragraphs: Some(1),
+        };
+        // Clockwise on a y-down page turns the right end of a horizontal bar downward.
+        assert!(rotated(45.0).hits(30.0, 30.0) && !rotated(45.0).hits(30.0, -30.0));
+        assert!(rotated(-45.0).hits(30.0, -30.0) && !rotated(-45.0).hits(30.0, 30.0));
+        assert!(rotated(90.0).hits(0.0, 40.0) && !rotated(90.0).hits(40.0, 0.0));
+        assert!(rotated(0.0).hits(40.0, 0.0) && !rotated(0.0).hits(0.0, 40.0));
+    }
+
+    #[test]
+    fn rotated_direct_text_box_is_projected_apart_from_unrotated_boxes_in_both_formats() {
+        use crate::PageRange;
+        for (format, bytes) in [
+            (DocumentFormat::Hwp, include_bytes!("../../../../apps/editor-native/tests/fixtures/object-stories.hwp").as_slice()),
+            (DocumentFormat::Hwpx, include_bytes!("../../../../apps/editor-native/tests/fixtures/object-stories.hwpx").as_slice()),
+        ] {
+            let plain = open_document(bytes).unwrap();
+            let page = plain.layout(PageRange(0..1)).unwrap().pages.remove(0);
+            let [item] = page.text_boxes.as_slice() else { panic!("{format:?}: one text box") };
+            assert!(page.rotated_text_boxes.is_empty(), "{format:?}");
+            let owner = item.owner;
+            let rotate = |angle, paragraphs: usize, flip: bool| {
+                let mut document = open_document(bytes).unwrap();
+                let mut model = document.inner.core.document().clone();
+                let controls = &mut model.sections[owner.anchor.section].paragraphs[owner.anchor.paragraph].controls;
+                let Control::Shape(shape) = &mut controls[owner.control] else { unreachable!() };
+                let ShapeObject::Rectangle(rectangle) = shape.as_mut() else { unreachable!() };
+                rectangle.drawing.shape_attr.rotation_angle = angle;
+                rectangle.drawing.shape_attr.horz_flip = flip;
+                let story = rectangle.drawing.text_box.as_mut().unwrap();
+                let first = story.paragraphs[0].clone();
+                story.paragraphs = vec![first; paragraphs];
+                document.inner.core.set_document(model);
+                document.layout(PageRange(0..1)).unwrap().pages.remove(0)
+            };
+            for paragraphs in [1, 2, 9, MAX_TEXT_BOX_STORY_PARAGRAPHS] {
+                let page = rotate(15, paragraphs, false);
+                assert!(page.text_boxes.iter().all(|item| item.owner != owner), "{format:?}/{paragraphs}: kept out of text_boxes");
+                let [rotated] = page.rotated_text_boxes.as_slice() else { panic!("{format:?}/{paragraphs}: one rotated box") };
+                assert_eq!(rotated.owner, owner);
+                assert!(rotated.rotation != 0.0 && rotated.story_paragraphs == Some(paragraphs), "{format:?} {rotated:?}");
+                let center = (rotated.frame.x + rotated.frame.width / 2.0, rotated.frame.y + rotated.frame.height / 2.0);
+                assert!(rotated.hits(center.0, center.1), "{format:?}");
+                assert!(!rotated.hits(rotated.bounds.x - 1.0, rotated.bounds.y - 1.0), "{format:?}");
+            }
+            assert!(rotate(15, MAX_TEXT_BOX_STORY_PARAGRAPHS + 1, false).rotated_text_boxes.iter()
+                .all(|rotated| rotated.story_paragraphs.is_none()), "{format:?}");
+            assert!(rotate(15, 1, true).rotated_text_boxes.is_empty(), "{format:?}: flipped boxes stay out");
+            assert!(rotate(0, 2, false).rotated_text_boxes.is_empty(), "{format:?}");
+            assert_eq!(open_document(bytes).unwrap().encode(format).unwrap(), plain.encode(format).unwrap());
         }
     }
 

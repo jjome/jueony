@@ -291,3 +291,47 @@ rhwp-wrap `rhwp::table_spans::tests`:
 - 표가 2쪽 이후에 있는 여러 쪽 시료. 코어는 쪽을 가리지 않지만 시험 시료가 첫 쪽만 다룬다.
 - 깊이 2 이상 캡션 문구 바꾸기(1826·1834·1839·1832·1835·1840). 기존 편집 증명이 깊이 1 전용이다.
 - 한글 2024 비교: 외부 환경 필요.
+
+## 3차 (통합 담당 요청: 수동 캡션 메뉴의 깊이 2 이상 진입)
+
+빌드·시험은 실행하지 않았다. 시작 전에 통합 브랜치를 합쳤다. 엔진 원본은 고치지 않았다. 2차 패치 두 개가 깊은 경로를 이미 처리한다.
+
+| 커밋 | 내용 |
+| --- | --- |
+| `1bf15089b` | 수동 1932·1937·1933·1843의 깊이 N 진입 |
+
+### N006 3차
+
+**구현한 사용자 동작**
+
+- 수동 메뉴로 두 단계 이상 중첩된 표의 위·아래 캡션을 추가하거나 삭제한다. 메뉴는 1932(위쪽 추가), 1937(아래쪽 추가), 1843(위쪽 삭제), 1933(아래쪽 삭제)이다.
+- 대상 핸들 확장:
+  - 창의 캡션 명령은 새 `capture_nested_caption_target`으로 대상을 잡는다. 깊이 1 셀은 기존 방식대로, 깊이 2 이상 셀은 1차의 경로·셀 위치 식별로 묶는다.
+  - `read_nested_table_target`은 같은 판별(`selected_caption_address`)로 다시 확인한다.
+  - 깊이 1 핸들은 깊은 선택과 일치하지 않는다. 깊은 핸들은 같은 낱말의 위 단계 셀로 캐럿이 옮겨가면 무효가 된다.
+- 확인 창 위치 문구는 깊이와 단계별 소유 셀(본문 표 → n단계 중첩 표 → 선택 셀)을 표시한다. 깊이 1 문구는 그대로다.
+- 범위 경계: 셀 읽기(1700)·한 줄 바꾸기(1797)·반복 치환 기록은 깊이 1 핸들(`capture_nested_table_read`)을 계속 쓴다. 깊은 셀 읽기·바꾸기는 1차의 1965·1966이 맡는다.
+- AI 1961–1964도 같은 판별 함수를 쓰도록 정리했다.
+
+**바꾼 파일**
+
+| 파일 | 변경 |
+| --- | --- |
+| `apps/editor-native/src/preview/nested_caption_lifecycle.rs` | `selected_caption_address`, `capture_nested_caption_target`, 시험 |
+| `apps/editor-native/src/preview/nested_table_read.rs` | 깊이 무관 위치 문구, `read_nested_table_target` 재확인 |
+| `apps/editor-native/src/window_selection_read.rs` | 캡션 추가·삭제 처리기의 대상 수집 2줄 |
+| `apps/editor-native/src/window_nested_caption_lifecycle_test.rs` | 깊은 변형 |
+
+**작성한 시험**
+
+- `preview::nested_table_read::nested_caption_lifecycle::tests::n006_manual_caption_target_reaches_a_two_level_table_in_both_formats`: 기본 `cfg(test)`
+- `native-isolated-desktop-tests` 기능:
+  - `window_selection_read::window_nested_caption_lifecycle_test::native_n006_creates_and_deletes_bottom_caption_two_tables_deep`
+  - `window_selection_read::window_nested_caption_lifecycle_test::native_n006_creates_and_deletes_top_caption_two_tables_deep`
+  - 기존 깊이 1 시험 두 개는 같은 함수에 `deep=false`로 남았다.
+
+**남은 것**
+
+- 깊이 2 이상 캡션 문구 바꾸기(1826·1834·1839·1832·1835·1840). 엔진의 기존 캡션 편집 증명(`replace_nested_caption_checked`, 증거 다이제스트)이 깊이 1의 조상 한 단계로 고정돼 있어 별도 엔진 작업이 필요하다.
+- 2쪽 이후에 있는 표를 쓰는 여러 쪽 시료.
+- 한글 2024 비교: 외부 환경 필요.

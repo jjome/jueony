@@ -172,15 +172,28 @@ impl NestedTableReadTarget {
     }
 
     fn location(&self) -> String {
-        let [parent, cell] = self.address.path.as_slice() else { unreachable!("sealed single-level path") };
-        format!("{}쪽 · 구역 {} · 문단 {}의 중첩 표\n부모 셀 {}행 {}열 · 부모 문단 {}\n선택 셀 {}행 {}열 · 문단 {}",
-            u64::from(self.page) + 1, self.address.anchor.section + 1, self.address.anchor.index + 1,
-            u32::from(parent.row) + 1, u32::from(parent.column) + 1, parent.paragraph + 1,
-            u32::from(cell.row) + 1, u32::from(cell.column) + 1, cell.paragraph + 1)
+        let (page, anchor) = (u64::from(self.page) + 1, self.address.anchor);
+        if let [parent, cell] = self.address.path.as_slice() {
+            return format!("{page}쪽 · 구역 {} · 문단 {}의 중첩 표\n부모 셀 {}행 {}열 · 부모 문단 {}\n선택 셀 {}행 {}열 · 문단 {}",
+                anchor.section + 1, anchor.index + 1,
+                u32::from(parent.row) + 1, u32::from(parent.column) + 1, parent.paragraph + 1,
+                u32::from(cell.row) + 1, u32::from(cell.column) + 1, cell.paragraph + 1);
+        }
+        // A caption target two or more tables deep names every owner cell from the body table down.
+        let last = self.address.path.len().saturating_sub(1);
+        let mut lines = vec![format!("{page}쪽 · 구역 {} · 문단 {}의 중첩 표 · 중첩 깊이 {last}",
+            anchor.section + 1, anchor.index + 1)];
+        for (level, step) in self.address.path.iter().enumerate() {
+            let owner = if level == 0 { "본문 표".to_owned() } else { format!("{level}단계 중첩 표") };
+            let role = if level == last { "선택 셀" } else { "부모 셀" };
+            lines.push(format!("{owner} 컨트롤 {} · {role} {}행 {}열 · 문단 {}", step.control + 1,
+                u32::from(step.row) + 1, u32::from(step.column) + 1, step.paragraph + 1));
+        }
+        lines.join("\n")
     }
 
     fn word_location(&self) -> String {
-        let [parent, cell] = self.address.path.as_slice() else { unreachable!("sealed single-level path") };
+        let [parent, cell] = self.address.path.as_slice() else { return self.location() };
         format!("{}\n본문 표 컨트롤 위치 {} · 중첩 표 컨트롤 위치 {}",
             self.location(), parent.control + 1, cell.control + 1)
     }
@@ -599,7 +612,9 @@ impl Preview {
         {
             return Err(DocumentError::StaleVersion);
         }
-        let (page, address) = self.selected_single_nested_read_address().map_err(|_| DocumentError::StaleVersion)?;
+        // A depth-one target never matches a deeper selection, and a deep caption target is
+        // re-bound through its owner chain and painted frames.
+        let (page, address) = self.selected_caption_address().map_err(|_| DocumentError::StaleVersion)?;
         if page != target.page || address != target.address {
             return Err(DocumentError::StaleVersion);
         }

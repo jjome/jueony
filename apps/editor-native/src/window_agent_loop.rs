@@ -60,7 +60,12 @@ pub(super) struct AgentLoopSlot {
     /// The tab and receipts of the latest run's commit. It needs no file, so it also covers
     /// a new document that was never saved.
     last_applied: Option<(u64, Vec<AppliedEdit>)>,
+    /// The N012 character style definition request in flight.
+    style_request: Option<character_style::PendingStyleRequest>,
 }
+
+#[path = "window_character_style_agent.rs"]
+mod character_style;
 
 struct ActiveAgentRun {
     run: AgentLoop,
@@ -97,7 +102,7 @@ impl WindowState {
         if self.file_prompt.get() {
             return;
         }
-        if self.agent_loop.borrow().active.is_some() || self.model_session.has_request() || self.model_session.has_review() {
+        if self.agent_loop_busy() || self.model_session.has_request() || self.model_session.has_review() {
             return self.set_notice(hwnd, "진행 중인 AI 요청을 마치거나 Ctrl+Shift+M으로 취소한 뒤 다시 실행하세요.");
         }
         if !self.document_read_input_ready() {
@@ -234,9 +239,14 @@ impl WindowState {
         self.next_agent_turn(hwnd);
     }
 
-    /// Whether `id` is the model request carrying the open run's turn.
+    /// Whether `id` is the model request carrying the open run's turn or the N012 request.
     pub(super) fn is_agent_loop_turn(&self, id: usize) -> bool {
         self.agent_loop.try_borrow().is_ok_and(|slot| slot.active.as_ref().is_some_and(|active| active.turn == Some(id)))
+            || self.is_character_style_turn(id)
+    }
+
+    fn agent_loop_busy(&self) -> bool {
+        self.agent_loop.try_borrow().map_or(true, |slot| slot.active.is_some() || slot.style_request.is_some())
     }
 
     fn next_agent_turn(&self, hwnd: HWND) {
@@ -315,6 +325,9 @@ impl WindowState {
         &self, hwnd: HWND, id: usize, result: std::thread::Result<Result<ModelOutput, ModelFailure>>,
         cancelled: bool, invalidated: bool,
     ) {
+        if self.is_character_style_turn(id) {
+            return self.finish_character_style_request(hwnd, id, result, cancelled, invalidated);
+        }
         let reply = match result {
             Ok(Ok(ModelOutput::AgentTurn(reply))) => reply,
             Ok(Ok(_)) | Err(_) => Err(ModelFailure::InvalidResponse),

@@ -1355,16 +1355,14 @@ impl WindowState {
                     command == (ModelCommand::ReadSuggestion { retry: true }),
                 ),
                 None if draft.is_some() => {
-                    use jueony_editor_native::model_runtime::OpenAiResponses;
-                    #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
-                    let provider = take_openai_edit_test_port().map(OpenAiResponses::loopback)
-                        .ok_or_else(|| std::io::Error::other("missing A001 loopback port"));
-                    #[cfg(not(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests")))]
-                    let provider = Ok(OpenAiResponses::new());
-                    provider.and_then(|provider| {
+                    // G083: the A001 draft takes its provider port from the router.
+                    use jueony_editor_native::model_runtime::{ShapedTextPort, TextShape};
+                    crate::model_job::ports::openai_shaped("A001").and_then(|port| {
                         let key = Arc::clone(&key);
                         ModelJob::spawn_body_draft_with(draft.unwrap(), selection, prompt, consent,
-                            move |request, cancellation, timeout| provider.generate_body_draft(request, &key, cancellation, timeout))
+                            move |request, cancellation, timeout| port
+                                .generate_shaped(request, &key, cancellation, timeout, TextShape::BodyDraft)
+                                .map(|outcome| outcome.text))
                     })
                 }
                 None if layout.is_some() => ModelJob::spawn_openai_layout_audit(

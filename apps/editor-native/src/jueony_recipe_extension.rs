@@ -130,6 +130,13 @@ impl Jueony {
         self.host.edit_table_span_with_recording(version, table, edit, publish)
     }
 
+    pub(crate) fn edit_nested_table_span_with_recording<P>(
+        &mut self, version: DocumentVersion, path: &crate::view_preferences::CellTablePath,
+        edit: crate::model::TableSpanEdit, publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.host.edit_nested_table_span_with_recording(version, path, edit, publish)
+    }
+
     pub(crate) fn replace_nested_cell_match_with_recording<P>(
         &mut self, found: crate::NestedCellTextMatch, needle: &str, replacement: &str,
         publish: impl FnOnce() -> Result<(), P>,

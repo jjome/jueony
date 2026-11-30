@@ -940,6 +940,75 @@ mod tests {
         }
     }
 
+    // The three tests below separate the differences between
+    // `resize_inline_png_preserves_the_selected_preview_in_both_formats` (passing) and the
+    // integration test `inline_png_selection_and_resize_preserve_source_and_neighbor_text_styles`
+    // (failing with `UpdateFailed`): a 2×1 PNG, bold and italic neighbor runs, and an insertion
+    // into a document that was already reopened. Each keeps the same resize contract.
+
+    fn encode_wide_pixels() -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, 2, 1);
+        encoder.set_color(png::ColorType::Rgb);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[8, 64, 255, 7, 12, 184]).unwrap();
+        writer.finish().unwrap();
+        bytes
+    }
+
+    fn resize_after_reopen(seed: &crate::Document, at: TextPosition, png: &[u8], insert_after_reopen: bool) {
+        let (width, height) = (PageLength(2_250), PageLength(1_500));
+        for format in FORMATS {
+            let mut document = open_document(&seed.encode(format).unwrap()).unwrap();
+            let target = if insert_after_reopen {
+                let target = document.insert_inline_png(at, PageLength(1_800), PageLength(1_200), png).unwrap();
+                document = open_document(&document.encode(format).unwrap()).unwrap();
+                target
+            } else {
+                document.pictures_in_paragraph(at.paragraph).unwrap()[0]
+            };
+            assert_eq!(document.resize_inline_png(target, width, height), Ok(()), "{format:?}");
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            let picture = reopened.body_png_picture(target).unwrap();
+            assert_eq!((picture.width, picture.height, picture.png.as_slice()), (width, height, png), "{format:?}");
+        }
+    }
+
+    #[test]
+    fn resize_inline_png_accepts_a_wide_png_in_plain_text() {
+        let mut seed = new_document(NewDocument::default()).unwrap();
+        seed.inner.core.insert_text_native(0, 0, 0, "앞🙂뒤").unwrap();
+        let at = TextPosition { paragraph: FIRST, byte: "앞🙂".len() };
+        let png = encode_wide_pixels();
+        seed.insert_inline_png(at, PageLength(1_800), PageLength(1_200), &png).unwrap();
+        resize_after_reopen(&seed, at, &png, false);
+    }
+
+    #[test]
+    fn resize_inline_png_accepts_an_insertion_into_a_reopened_document() {
+        let mut seed = new_document(NewDocument::default()).unwrap();
+        seed.inner.core.insert_text_native(0, 0, 0, "앞🙂뒤").unwrap();
+        let at = TextPosition { paragraph: FIRST, byte: "앞🙂".len() };
+        resize_after_reopen(&seed, at, &encode_pixel([0, 9, 245]), true);
+    }
+
+    #[test]
+    fn resize_inline_png_accepts_bold_and_italic_neighbor_runs() {
+        use crate::{CharacterFormat, FontSlant, FontWeight, TextRange};
+        let mut seed = new_document(NewDocument::default()).unwrap();
+        seed.inner.core.insert_text_native(0, 0, 0, "앞🙂뒤").unwrap();
+        seed.set_body_character_format(TextRange { paragraph: FIRST, bytes: 0.."앞".len() }, CharacterFormat {
+            weight: Some(FontWeight::Bold), slant: None,
+        }).unwrap();
+        seed.set_body_character_format(TextRange { paragraph: FIRST, bytes: "앞🙂".len().."앞🙂뒤".len() }, CharacterFormat {
+            weight: None, slant: Some(FontSlant::Italic),
+        }).unwrap();
+        let at = TextPosition { paragraph: FIRST, byte: "앞🙂".len() };
+        let png = encode_pixel([0, 9, 245]);
+        seed.insert_inline_png(at, PageLength(1_800), PageLength(1_200), &png).unwrap();
+        resize_after_reopen(&seed, at, &png, false);
+    }
+
     #[test]
     fn nonfitting_inline_picture_rolls_back_asset_registration_and_paragraph() {
         let mut document = new_document(NewDocument::default()).unwrap();

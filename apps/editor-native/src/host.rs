@@ -28,6 +28,9 @@ use crate::note_editing::{BodyNoteAddress, BodyNoteCreationReceipt, BodyNoteEdit
 
 type EngineDocument = OpenDocument<<RhwpWrap as DocumentEngine>::Document, <RhwpWrap as DocumentEngine>::Checkpoint>;
 
+#[path = "host_recipe_extension.rs"]
+mod recipe_extension;
+
 #[cfg(windows)]
 pub enum PreparedFileOpen {
     Plain(PreparedPlainFile),

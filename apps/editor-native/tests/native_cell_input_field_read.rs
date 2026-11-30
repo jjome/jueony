@@ -162,13 +162,13 @@ fn verify_cell_view_boundary(root: &std::path::Path, publish: bool) {
         }
 
         let saved_field = field_view.value().unwrap();
-        assert_eq!(saved_field.restore(fingerprint, &field), Some(reverse));
+        assert_eq!(saved_field.clone().restore(fingerprint, &field), Some(reverse));
         let neighbor_field = editor.cell_input_field(version, CellInputFieldAddress {
             paragraph: CellParagraph { column: 0, ..paragraph }, control: 0, field_id: 10,
         }).unwrap();
         assert_eq!(neighbor_field.value, field.value);
         assert_eq!(neighbor_field.bytes, field.bytes);
-        assert_eq!(saved_field.restore(fingerprint, &neighbor_field), None);
+        assert_eq!(saved_field.clone().restore(fingerprint, &neighbor_field), None);
         assert!(CellInputFieldView::capture(fingerprint, &field, (4, 0)).is_none());
 
         let saved = snapshot.cell_selection().unwrap();
@@ -179,7 +179,7 @@ fn verify_cell_view_boundary(root: &std::path::Path, publish: bool) {
             ViewPreferencesStore::open_document(&views, workspace, &other_path).unwrap(),
         ] {
             let swapped = scope.cell_document_fingerprint(&bytes).unwrap();
-            assert_eq!(saved_field.restore(swapped, &field), None);
+            assert_eq!(saved_field.clone().restore(swapped, &field), None);
             assert!(matches!(saved.restore(swapped, &resolver), Err(ViewPreferencesError::DocumentChanged)));
         }
         let changed = store.cell_document_fingerprint(&[]).unwrap();

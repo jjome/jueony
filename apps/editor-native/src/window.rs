@@ -1659,6 +1659,7 @@ impl WindowState {
             MenuCommand::DeleteClaudeKey => self.confirm_saved_key_deletion(hwnd, ProviderId::AnthropicMessages),
             MenuCommand::DeleteGeminiKey => self.confirm_saved_key_deletion(hwnd, ProviderId::GeminiGenerateContent),
             MenuCommand::DeleteHyperClovaKey => self.confirm_saved_key_deletion(hwnd, ProviderId::HyperClovaChatCompletions),
+            MenuCommand::ImportLegacyModelKeys => self.import_legacy_model_keys(hwnd),
             MenuCommand::ModelOpenAi => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelClaude => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::AnthropicMessages)),
             MenuCommand::ModelGemini => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::GeminiGenerateContent)),
@@ -9890,6 +9891,8 @@ mod tests {
 mod window_page_number_position;
 #[path = "window_recovery_preferences.rs"]
 mod window_recovery_preferences;
+#[path = "window_legacy_model_keys.rs"]
+mod window_legacy_model_keys;
 
 #[path = "window_line_numbers.rs"]
 mod window_line_numbers;

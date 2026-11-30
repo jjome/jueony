@@ -154,6 +154,12 @@ impl FileBinding {
         self.file.check_write_outcome().map_err(|error| map_file_error(&error, FileError::WriteFailed))
     }
 
+    /// The bound file's identity without its content, for pinning its recovery scope.
+    #[cfg(windows)]
+    pub(crate) fn recovery_scope_key(&self) -> Option<[u8; 32]> {
+        self.file.recovery_scope_key()
+    }
+
     pub(crate) fn verify_source(&self) -> Result<(), FileError> {
         self.file.read_bound().map(|_| ()).map_err(|error| map_file_error(&error, FileError::ReadFailed))
     }

@@ -3103,6 +3103,15 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         Ok(file.history_stamp())
     }
 
+    /// The identity of the bound original, checked against the file before it is returned.
+    #[cfg(windows)]
+    pub(crate) fn recovery_scope_key(&self, version: DocumentVersion) -> Result<crate::RecoveryScopeKey, FileError> {
+        self.current_document(version).map_err(FileError::Document)?;
+        let file = self.files.get(&version.document).ok_or(FileError::NoFileBinding)?;
+        file.verify_source()?;
+        file.recovery_scope_key().map(crate::RecoveryScopeKey).ok_or(FileError::NoFileBinding)
+    }
+
     #[cfg(windows)]
     pub(crate) fn bound_file_format(&self, version: DocumentVersion) -> Result<DocumentFormat, FileError> {
         self.current_document(version).map_err(FileError::Document)?;

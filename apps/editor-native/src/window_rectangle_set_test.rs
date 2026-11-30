@@ -145,3 +145,85 @@ fn n015_rectangle_set_reopens_click_order_in_both_formats() {
         crate::profile_directory::MACRO_TEST_PROFILE.set(None);
     });
 }
+
+fn rectangle_set_records(root: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    let mut pending = vec![root.to_owned()];
+    while let Some(directory) = pending.pop() {
+        for entry in std::fs::read_dir(directory).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.file_name().is_some_and(|name| name.to_string_lossy().ends_with(".rectangle-set.json")) {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+#[test]
+fn n015_stale_rectangle_set_does_not_override_a_later_body_caret() {
+    on_worker_desktop("n015_stale_rectangle_set_does_not_override_a_later_body_caret", || {
+        use jueony_editor_native::{DocumentFormat, open};
+        use jueony_editor_native::workspaces::WorkspaceCommand;
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap()
+            .apply(WorkspaceCommand::CreateWorkspace { name: "해제 실패" }).unwrap();
+        let mut editor = open();
+        let seed = editor.open_document(SIX_RECTANGLES).unwrap();
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        state.enable_document_tabs(hwnd).unwrap();
+        state.load_view_profile(profile);
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let path = scratch.path().join(format!("stale.{extension}"));
+            let other = scratch.path().join(format!("other.{extension}"));
+            let bytes = editor.encode_document(seed, format).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            std::fs::write(&other, &bytes).unwrap();
+            let before = rectangle_set_records(scratch.path());
+            state.open_document_path(hwnd, path.clone());
+            let set = state.preview.borrow().page().unwrap().basic_rectangle_set.clone();
+            picture_boundary_click(&window, set[3].bounds, false);
+            picture_boundary_click(&window, set[1].bounds, true);
+            state.open_document_path(hwnd, path.clone());
+            assert_eq!(set_highlights(&window), [set[3].owner, set[1].owner], "{format:?}");
+            let added: Vec<_> = rectangle_set_records(scratch.path()).into_iter()
+                .filter(|record| !before.contains(record)).collect();
+            let [record] = added.as_slice() else { panic!("{format:?}: one new record, got {added:?}") };
+            let selected = std::fs::read(record).unwrap();
+
+            // Click after the last character of the body run so the caret leaves byte 0.
+            let run = state.preview.borrow().page().unwrap().text[0].bounds;
+            let tail = jueony_editor_native::PageRect { x: run.x + run.width * 0.8, width: run.width * 0.2, ..run };
+            picture_boundary_click(&window, tail, false);
+            assert!(set_highlights(&window).is_empty(), "{format:?}");
+            // A reader that denies replacement makes the clearing write fail during the transition.
+            let lock = std::fs::OpenOptions::new().read(true).share_mode(1).open(record).unwrap();
+            state.open_document_path(hwnd, other.clone());
+            drop(lock);
+            assert_eq!(std::fs::read(record).unwrap(), selected, "{format:?}");
+
+            state.open_document_path(hwnd, path.clone());
+            assert!(set_highlights(&window).is_empty(), "{format:?}: stale order replaced the saved caret");
+            assert!(!state.preview.borrow().has_rectangle_focus(), "{format:?}");
+            // The next transition clears the stale record.
+            state.open_document_path(hwnd, other.clone());
+            state.open_document_path(hwnd, path.clone());
+            assert!(set_highlights(&window).is_empty(), "{format:?}");
+            assert_ne!(std::fs::read(record).unwrap(), selected, "{format:?}");
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        }
+        drop(window);
+        crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+    });
+}

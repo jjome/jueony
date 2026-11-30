@@ -3,9 +3,13 @@
 use super::*;
 use jueony_editor_native::view_preferences::{DocumentContentFingerprint, rectangle_set_view::StoredRectangleSet};
 
-/// Runs after the ordinary view restore. An object selection restored there wins,
-/// so a record that could not be cleared never replaces a newer selection.
-pub(super) fn restore(store: &ViewPreferencesStore, preview: &mut Preview, content: DocumentContentFingerprint) {
+/// Runs after the ordinary view restore. An object selection restored there wins.
+/// `body` is the caret saved in the same view state; when an earlier clearing write
+/// failed and the body caret moved on, the stale order is not applied over it.
+pub(super) fn restore(
+    store: &ViewPreferencesStore, preview: &mut Preview, content: DocumentContentFingerprint,
+    body: Option<jueony_editor_native::view_preferences::StoredBodySelection>,
+) {
     if preview.has_unsaved_changes() || preview.has_ordered_object_selection() || preview.has_rectangle_focus()
         || preview.picture_selection_bounds().is_some() || preview.selected_equation().is_some()
         || preview.visible_selected_text_box().is_some() || preview.has_body_span()
@@ -14,6 +18,9 @@ pub(super) fn restore(store: &ViewPreferencesStore, preview: &mut Preview, conte
     }
     let Ok(snapshot) = store.load_rectangle_set_view() else { return };
     let Some(saved) = snapshot.value().filter(StoredRectangleSet::has_target) else { return };
+    if !body.is_some_and(|body| saved.matches_body_caret(&body)) {
+        return;
+    }
     let Ok(fingerprint) = store.cell_fingerprint_for_content(content) else { return };
     preview.restore_rectangle_set_view(fingerprint, &saved);
 }

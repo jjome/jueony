@@ -1577,7 +1577,8 @@ impl DocumentFileSession<'_> {
             }
         }
         if restore {
-            rectangle_set_view::restore(&store, preview, fingerprint);
+            let body = snapshot.document_state().and_then(|state| state.selection);
+            rectangle_set_view::restore(&store, preview, fingerprint, body);
         }
         Some((DocumentViewBinding {
             store, snapshot, source, canonical, workspace, restore_direct_group_focus: Cell::new(restore),

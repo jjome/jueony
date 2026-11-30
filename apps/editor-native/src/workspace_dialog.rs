@@ -853,6 +853,7 @@ fn review_workspace_import(
     use WorkspaceDialogError::{Storage, Windows};
 
     let preview = WorkspaceStore::preview_legacy_profile(source).map_err(Storage)?;
+    let open_documents = WorkspaceStore::preview_legacy_documents(source).map_err(Storage)?;
     let add_copies = store.has_workspace_snapshot();
     let chats: usize = preview.workspaces.iter().map(|workspace| workspace.chats).sum();
     let messages: usize = preview.workspaces.iter().map(|workspace| workspace.messages).sum();
@@ -869,6 +870,11 @@ fn review_workspace_import(
     } else {
         "\n\n이 프로필에 이전 업무를 가져옵니다."
     });
+    if open_documents > 0 {
+        body.push_str(&format!(
+            "\n열려 있던 문서 {open_documents}개는 각 업무의 저장하지 않은 복구 문서로 가져옵니다. 원래 파일 위치는 이전 편집기에 기록되어 있지 않아 저장할 때 위치를 고릅니다.",
+        ));
+    }
     let body: Vec<_> = body.encode_utf16().chain([0]).collect();
     let result = unsafe {
         MessageBoxW(Some(owner), PCWSTR(body.as_ptr()), w!("이전 업무 가져오기 미리 보기"),
@@ -880,12 +886,23 @@ fn review_workspace_import(
     if result != IDOK {
         return Ok(false);
     }
-    if add_copies {
-        store.add_previewed_legacy_workspaces(source, &preview.sha256).map_err(Storage)
-    } else {
-        store.import_previewed_legacy_profile(source, &preview.sha256).map_err(Storage)?;
-        Ok(true)
+    let (added, opened) = store.import_previewed_legacy_with_documents(source, &preview.sha256).map_err(Storage)?;
+    if !opened.is_empty() {
+        use crate::profile_directory::{ProfileArea, ProfileDirectory};
+        let receipt = ProfileDirectory::for_current_user(ProfileArea::Recovery).ok()
+            .map(|profile| crate::legacy_documents::publish_legacy_drafts(&profile, &opened));
+        let expected: usize = opened.iter().map(|workspace| workspace.documents.len()).sum();
+        let failed = receipt.map_or(expected, |receipt| receipt.failed);
+        if failed > 0 {
+            let notice: Vec<_> = format!("열려 있던 문서 {failed}개를 복구 문서로 옮기지 못했습니다. 업무와 채팅은 가져왔습니다.")
+                .encode_utf16().chain([0]).collect();
+            unsafe {
+                MessageBoxW(Some(owner), PCWSTR(notice.as_ptr()), w!("이전 업무 가져오기"),
+                    windows::Win32::UI::WindowsAndMessaging::MB_OK)
+            };
+        }
     }
+    Ok(added || !add_copies)
 }
 
 const LABEL: u16 = u16::MAX;

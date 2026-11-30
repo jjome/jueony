@@ -206,3 +206,43 @@
 - 5문단 머리말 엔진 시험은 머리말 여백을 14,000 HWPUNIT로 넓혀 다섯 줄이 머리말 영역 안에 그려지게 했다. 기본 여백에서는 영역 밖 글줄을 기존 규칙대로 거절하므로 보기가 열리지 않는다(실행으로 확인 필요).
 - 같은 쪽 두 각주(쌍)의 여러 쪽 문서, 9문단 이상 이야기, 표 셀 안 각주는 미착수다.
 - 3–8문단 머리말과 둘째 쪽 각주의 Win32 재시작 표적은 시료 생성기가 없어 쓰지 않았다.
+
+### R14 2차
+
+#### 판단: 이전 편집기 IndexedDB 직접 읽기
+
+직접 읽기는 구현하지 않았다. 이전 편집기의 업무·채팅·열린 문서는 Chrome/Edge 프로필의 IndexedDB(`jueony-workspaces`, 저장소 `state`·`documents`)에 있다. 네이티브가 이를 읽으려면 브라우저별 LevelDB 파일, 압축, V8 구조화 직렬화를 모두 해석해야 하고, 브라우저가 실행 중이면 잠긴 파일을 읽게 된다. 근거는 다음과 같다.
+
+- 열린 문서 레코드의 `fileConnection`은 브라우저 `FileSystemFileHandle`의 구조화 복제본과 지문뿐이다. 파일 경로가 없고 브라우저 밖에서는 핸들을 되살릴 수 없다. 데스크톱 호스트의 핸들은 IndexedDB에 저장되지 않는다는 주석도 있다(`dad61690f^:apps/editor/src/adapters/files/file-connection.ts`).
+- 따라서 직접 읽어도 얻는 것은 문서 바이트와 탭 순서다. 이것은 명시적 내보내기 파일로 같은 형태를 전달할 수 있다.
+
+그래서 기존 내보내기 경로를 버전 2로 넓혔다. 버전 2를 만드는 이전 편집기 쪽 내보내기는 이 저장소에 없다. 이전 설치에서 내보내기 파일을 만드는 일은 외부 환경이 필요하다.
+
+#### 구현한 사용자 동작
+
+- **네이티브 탭 기록과 다시 열기(새 동작).** 탭을 열고, 바꾸고, 닫을 때 현재 업무에 속한 저장된 문서의 탭 순서와 활성 문서를 업무별 파일에 기록한다. **업무 → 이전에 열었던 문서 다시 열기**로 아직 열지 않은 문서를 순서대로 열고, 기록된 활성 문서로 돌아간다. 없는 파일은 건너뛰고 그 수를 알린다. 시작할 때 자동으로 열지는 않는다(실행 인수와 복구 확인 흐름과 겹치지 않게 하기 위해서다).
+- **이전 편집기의 `activeDocumentId`·`documentOrder` 이관.** 내보내기 버전 2에서는 업무에 `activeDocumentId`와 `documentOrder`를, 최상위에 `documents`(id, workspaceId, name, format `hwp|hwpx`, base64 bytes, 소문자 SHA-256, dirty)를 둘 수 있다. 업무 가져오기의 미리 보기에 문서 수가 나온다. 승인하면 업무·채팅을 가져온 뒤 각 문서를 그 업무의 저장하지 않은 복구 문서로 만든다. 순서는 기록 시각으로 지키고, 활성 문서를 가장 최근으로 둔다. 문서 수가 64개를 넘거나 SHA-256·형식 서명·base64가 맞지 않거나, 순서나 활성 문서가 그 업무 소유가 아니거나, 알 수 없는 필드가 있으면 아무것도 가져오지 않는다. 버전 1은 기존처럼 이 필드를 거절한다.
+
+#### 바꾼 파일
+
+- `apps/editor-native/src/workspaces/open_tabs.rs`(새 파일), `workspaces/mod.rs`: `OpenTabStore`, `OpenTabList`
+- `apps/editor-native/src/workspaces/legacy_import.rs`: 버전 2 파싱, `append_with_documents`, base64·서명 검사. v1 경로의 동작은 바꾸지 않았다.
+- `apps/editor-native/src/workspaces/store.rs`: `import_previewed_legacy_with_documents`, `preview_legacy_documents`
+- `apps/editor-native/src/legacy_documents.rs`(새 파일), `main.rs`: 문서를 복구 문서로 만든다.
+- `apps/editor-native/src/profile_directory.rs`: `for_recovery_workspace`
+- `apps/editor-native/src/workspace_dialog.rs`: 미리 보기 문구, 가져오기 경로를 새 메서드로 바꿈, 복구 문서 게시
+- `apps/editor-native/src/window_open_tabs.rs`(새 파일), `window.rs`(모듈 한 줄), `window_tabs.rs`(`refresh_active_tab` 끝에 한 줄), `document_tab_session.rs`(`parked_document`), `window_document_view.rs`(`tab_entry`), `document_menu.rs`(`ReopenPreviousTabs = 1972`), `window_menu_dispatch.rs`(분기 한 줄)
+- `apps/editor-native/.dosa/workspaces/open_tabs.md`(새 파일)
+
+#### 작성·변경한 테스트(합본 빌드 표적)
+
+- 라이브러리: `r14_open_tabs_round_trip_per_workspace_and_keep_exact_paths`, `r14_invalid_lists_and_newer_or_damaged_records_are_refused_without_rewrite`
+- 앱 바이너리: `r14_capture_times_keep_tab_order_and_make_the_active_document_newest`, `r14_legacy_documents_become_drafts_of_their_imported_workspace_only`
+- 통합(`--test native_legacy_documents_import`): `r14_base64_fixture_encoder_matches_known_values`, `r14_version_two_export_imports_open_documents_in_tab_order_with_the_active_one`, `r14_version_two_documents_are_checked_before_anything_is_imported`
+- **변경한 기존 단언:** `tests/native_workspace_import.rs`의 "미래 내보내기 버전" 대조를 `exportVersion 2`에서 `3`으로 옮겼다. 버전 2가 이번에 정의되었기 때문이다. 같은 시험의 "v1에 탭 필드가 있으면 거절" 단언은 그대로 통과해야 한다.
+
+#### 남은 것
+
+- 탭 기록과 다시 열기의 Win32 시험은 쓰지 않았다(합본에서 기존 탭 시험 패턴으로 추가해야 한다).
+- 이전 편집기에서 버전 2 파일을 만드는 내보내기: 외부 환경 필요.
+- 복구 관리자가 기록 시각 순서로 보여 주는지는 확인하지 않았다.

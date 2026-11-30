@@ -1939,6 +1939,13 @@ mod n016_endnote_view_tests {
 }
 
 impl DocumentViewBinding {
+    /// The file this tab was opened from, when it belongs to `workspace`.
+    pub(super) fn tab_entry(&self, workspace: WorkspaceId) -> Option<&std::path::Path> {
+        (self.workspace == workspace).then_some(self.source.as_path())
+    }
+}
+
+impl DocumentViewBinding {
     fn bound_story_fingerprint(
         &self, preview: &Preview,
     ) -> Option<(CellDocumentFingerprint, jueony_editor_native::view_preferences::ViewSourceGeneration)> {

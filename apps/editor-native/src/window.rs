@@ -2550,6 +2550,8 @@ mod window_page_number_position;
 mod window_recovery_preferences;
 #[path = "window_legacy_model_keys.rs"]
 mod window_legacy_model_keys;
+#[path = "window_open_tabs.rs"]
+mod window_open_tabs;
 
 #[path = "window_line_numbers.rs"]
 mod window_line_numbers;

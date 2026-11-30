@@ -676,14 +676,19 @@ impl ModelJob {
         target: crate::preview::agent_layout_audit::LayoutAuditTarget,
         selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
     ) -> io::Result<Self> {
-        #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
-        let provider = OpenAiResponses::loopback(crate::window::take_openai_edit_test_port()
-            .ok_or_else(|| io::Error::other("missing G125 loopback port"))?);
-        #[cfg(not(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests")))]
-        let provider = OpenAiResponses::new();
+        Self::spawn_layout_audit_over(ports::openai_shaped("G125")?, target, selection, prompt, consent, key)
+    }
+
+    /// G083: the G125 layout observation runs over any port that returns the observation shape.
+    pub(crate) fn spawn_layout_audit_over(
+        port: ports::ShapedPort, target: crate::preview::agent_layout_audit::LayoutAuditTarget,
+        selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
+    ) -> io::Result<Self> {
+        use jueony_editor_native::model_runtime::{ShapedTextPort, TextShape};
         Self::start(move |cancellation| {
             let request = Self::approved_request(&selection, &prompt, &consent)?;
-            provider.generate_layout_observation(request, &key, cancellation, REQUEST_TIMEOUT)
+            port.generate_shaped(request, &key, cancellation, REQUEST_TIMEOUT, TextShape::LayoutObservation)
+                .and_then(|outcome| Self::complete_text(&selection, outcome))
                 .map(|result| ModelOutput::LayoutAudit(target, result))
         })
     }
@@ -730,34 +735,38 @@ impl ModelJob {
         provider: OpenAiResponses, selection: ModelSelection, prompt: String,
         consent: NetworkConsent, key: Arc<ApiKey>, timeout: Duration,
     ) -> io::Result<Self> {
+        Self::spawn_body_tool_rewrite(Arc::new(provider), selection, prompt, consent, key, timeout)
+    }
+
+    /// G083: one body replacement tool round over any provider's body tool port.
+    /// The completion keeps the provider's wire bytes for its own local decoder.
+    pub(crate) fn spawn_body_tool_rewrite(
+        port: ports::BodyToolsPort, selection: ModelSelection, prompt: String,
+        consent: NetworkConsent, key: Arc<ApiKey>, timeout: Duration,
+    ) -> io::Result<Self> {
+        use jueony_editor_native::model_runtime::BodyToolPort;
         Self::spawn_tool_rewrite_with(selection, prompt, consent, move |request, cancellation| {
-            provider.generate_body_tools(request, &key, cancellation, timeout)
+            port.send_body_tools(request, &key, cancellation, timeout)
         })
     }
 
     pub(crate) fn spawn_anthropic_rewrite(
         provider: AnthropicMessages, selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
     ) -> io::Result<Self> {
-        Self::spawn_tool_rewrite_with(selection, prompt, consent, move |request, cancellation| {
-            provider.generate_body_tools(request, &key, cancellation, REQUEST_TIMEOUT)
-        })
+        Self::spawn_body_tool_rewrite(Arc::new(provider), selection, prompt, consent, key, REQUEST_TIMEOUT)
     }
 
     pub(crate) fn spawn_gemini_rewrite(
         provider: GeminiGenerateContent, selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
     ) -> io::Result<Self> {
-        Self::spawn_tool_rewrite_with(selection, prompt, consent, move |request, cancellation| {
-            provider.generate_body_tools(request, &key, cancellation, REQUEST_TIMEOUT)
-        })
+        Self::spawn_body_tool_rewrite(Arc::new(provider), selection, prompt, consent, key, REQUEST_TIMEOUT)
     }
 
     pub(crate) fn spawn_hyperclova_rewrite(
         provider: HyperClovaChatCompletions, selection: ModelSelection, prompt: String,
         consent: NetworkConsent, key: Arc<ApiKey>,
     ) -> io::Result<Self> {
-        Self::spawn_tool_rewrite_with(selection, prompt, consent, move |request, cancellation| {
-            provider.generate_body_tools(request, &key, cancellation, REQUEST_TIMEOUT)
-        })
+        Self::spawn_body_tool_rewrite(Arc::new(provider), selection, prompt, consent, key, REQUEST_TIMEOUT)
     }
 
     pub(crate) fn spawn_tool_rewrite_with(
@@ -802,7 +811,9 @@ impl ModelJob {
             if window_model_agent_test::fixture_active() {
                 return Err(io::Error::other("missing synthetic HyperCLOVA transport"));
             }
-            return Self::spawn_hyperclova_rewrite(HyperClovaChatCompletions::new(), selection, prompt, consent, key);
+            return Self::spawn_body_tool_rewrite(
+                ports::body_tools(ProviderId::HyperClovaChatCompletions)?, selection, prompt, consent, key, REQUEST_TIMEOUT,
+            );
         }
         #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
         if selection.provider() == ProviderId::GeminiGenerateContent {
@@ -820,15 +831,17 @@ impl ModelJob {
             if let Some(port) = window_model_agent_test::fixture_port() {
                 return window_model_agent_test::spawn_gemini_fixture(port, selection, prompt, consent);
             }
-            return Self::spawn_gemini_rewrite(GeminiGenerateContent::new(), selection, prompt, consent, key);
+            return Self::spawn_body_tool_rewrite(
+                ports::body_tools(ProviderId::GeminiGenerateContent)?, selection, prompt, consent, key, REQUEST_TIMEOUT,
+            );
         }
         if rewrite && selection.provider() == ProviderId::OpenAiResponses {
             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
             if window_model_agent_test::fixture_active() {
                 return window_model_agent_test::spawn_openai_fixture(selection, prompt, consent);
             }
-            return Self::spawn_openai_rewrite(
-                OpenAiResponses::new(), selection, prompt, consent, key, REQUEST_TIMEOUT,
+            return Self::spawn_body_tool_rewrite(
+                ports::body_tools(ProviderId::OpenAiResponses)?, selection, prompt, consent, key, REQUEST_TIMEOUT,
             );
         }
         if rewrite && selection.provider() == ProviderId::AnthropicMessages {
@@ -840,7 +853,9 @@ impl ModelJob {
                 }
                 return Err(io::Error::other("missing synthetic Claude transport"));
             }
-            return Self::spawn_anthropic_rewrite(AnthropicMessages::new(), selection, prompt, consent, key);
+            return Self::spawn_body_tool_rewrite(
+                ports::body_tools(ProviderId::AnthropicMessages)?, selection, prompt, consent, key, REQUEST_TIMEOUT,
+            );
         }
         #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
         if selection.provider() == ProviderId::AnthropicMessages {
@@ -1599,6 +1614,73 @@ mod tests {
                 else { panic!("an agent turn publishes only its own output") };
             assert_eq!(result, reply.map(str::to_owned));
         }
+    }
+
+    #[test]
+    fn g083_rewrites_and_shaped_requests_run_over_injected_ports() {
+        use jueony_editor_native::model_runtime::{BodyToolPort, ShapedTextPort, TextShape};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct SyntheticTools(Arc<AtomicUsize>);
+        impl BodyToolPort for SyntheticTools {
+            fn send_body_tools(
+                &self, request: GenerationRequest<'_>, _: &ApiKey, _: &Cancellation, timeout: Duration,
+            ) -> Result<Vec<u8>, ModelFailure> {
+                assert!(request.consent.is_some_and(|consent| consent.permits(request.selection)));
+                assert_eq!((request.prompt, timeout), ("합성 재작성", REQUEST_TIMEOUT));
+                self.0.fetch_add(1, Ordering::Relaxed);
+                Ok(b"provider-wire-bytes".to_vec())
+            }
+        }
+        struct SyntheticShape(TextShape);
+        impl ShapedTextPort for SyntheticShape {
+            fn generate_shaped(
+                &self, request: GenerationRequest<'_>, _: &ApiKey, _: &Cancellation, _: Duration, shape: TextShape,
+            ) -> Result<GenerationOutcome, ModelFailure> {
+                assert_eq!(shape, self.0);
+                Ok(GenerationOutcome { selection: request.selection.clone(), text: "합성 초안".into() })
+            }
+        }
+
+        let key = || Arc::new(ApiKey::new("synthetic-key".into()).unwrap());
+        for (model, expected) in [
+            (ModelSelection::openai("synthetic-model".into()).unwrap(), "openai"),
+            (ModelSelection::anthropic("synthetic-model".into()).unwrap(), "anthropic"),
+            (ModelSelection::gemini("synthetic-model".into()).unwrap(), "gemini"),
+        ] {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let job = ModelJob::spawn_body_tool_rewrite(
+                Arc::new(SyntheticTools(Arc::clone(&calls))), model.clone(), "합성 재작성".into(),
+                NetworkConsent::from_user_approval(&model), key(), REQUEST_TIMEOUT,
+            ).unwrap();
+            let output = job.finish().unwrap().unwrap();
+            let bytes = match (expected, output) {
+                ("openai", ModelOutput::OpenAiRewrite(bytes))
+                | ("anthropic", ModelOutput::AnthropicRewrite(bytes))
+                | ("gemini", ModelOutput::GeminiRewrite(bytes)) => bytes,
+                _ => panic!("{expected}: the rewrite kept the wrong provider decoder"),
+            };
+            assert_eq!(bytes, b"provider-wire-bytes");
+            assert_eq!(calls.load(Ordering::Relaxed), 1);
+
+            // Consent for another model never reaches the port.
+            let other = ModelSelection::openai("other-model".into()).unwrap();
+            let job = ModelJob::spawn_body_tool_rewrite(
+                Arc::new(SyntheticTools(Arc::clone(&calls))), model.clone(), "합성 재작성".into(),
+                NetworkConsent::from_user_approval(&other), key(), REQUEST_TIMEOUT,
+            ).unwrap();
+            assert!(matches!(job.finish().unwrap(), Err(ModelFailure::ConsentRequired)));
+            assert_eq!(calls.load(Ordering::Relaxed), 1);
+        }
+
+        // A shared shaped port passes the requested shape through unchanged.
+        let shaped: ports::ShapedPort = Arc::new(SyntheticShape(TextShape::LayoutObservation));
+        let model = ModelSelection::openai("synthetic-model".into()).unwrap();
+        let consent = NetworkConsent::from_user_approval(&model);
+        let request = GenerationRequest { selection: &model, prompt: "합성 관찰", consent: Some(&consent) };
+        let outcome = shaped.generate_shaped(request, &key(), &Cancellation::default(), REQUEST_TIMEOUT, TextShape::LayoutObservation)
+            .unwrap();
+        assert_eq!((outcome.selection, outcome.text.as_str()), (model, "합성 초안"));
     }
 
     #[test]

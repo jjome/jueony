@@ -349,6 +349,19 @@ impl ModelSession {
         })
     }
 
+    /// N012: pins the named style, its link and every linked range, preflights the change on a
+    /// same-format copy and stages it for the regular review and single apply.
+    pub(crate) fn prepare_character_style_definition(
+        &self, preview: &Preview, tab: Option<crate::document_tabs::DocumentTabId>,
+        call: &crate::agent_review::character_style_definition::CharacterStyleDefinitionCall,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            let tab = tab.ok_or("현재 문서 탭이 없습니다.")?;
+            let (review, comparison) = preview.review_character_style_definition(tab, call).map_err(|error| error.to_string())?;
+            Ok((PendingDocumentEdit::CharacterStyleDefinition(review), comparison))
+        })
+    }
+
     pub(crate) fn prepare_style_rename(
         &self, preview: &Preview, tab: Option<crate::document_tabs::DocumentTabId>,
         target: crate::agent_review::style_rename::RenameReview, comparison: AgentReviewText,
@@ -887,6 +900,10 @@ impl ModelSession {
             PendingDocumentEdit::StyleRename(target) => tab.and_then(crate::document_tabs::DocumentTabId::new)
                 .ok_or_else(|| "현재 문서 탭이 없습니다.".to_owned())
                 .and_then(|tab| preview.apply_reviewed_style_rename(tab, target.approve_fixed()).map_err(|error| error.to_string()))
+                .map(|()| true),
+            PendingDocumentEdit::CharacterStyleDefinition(review) => tab.and_then(crate::document_tabs::DocumentTabId::new)
+                .ok_or_else(|| "현재 문서 탭이 없습니다.".to_owned())
+                .and_then(|tab| preview.apply_character_style_definition(tab, review.approve()).map_err(|error| error.to_string()))
                 .map(|()| true),
             PendingDocumentEdit::Subdivision(review) => preview.apply_agent_subdivision(review.approve())
                 .map(|()| true).map_err(|error| error.to_string()),

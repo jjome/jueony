@@ -128,3 +128,54 @@
 ### 2차 통합 때 겹칠 수 있는 공유 파일
 
 `src/model_job.rs`(spawn 함수 머리 3곳, 모듈 1줄, 시험), `src/model_runtime/{mod.rs, openai.rs, openai_bookmark.rs}`, `src/workspaces/{activity_record.rs 끝, model.rs, store.rs, store_tests.rs 1줄, mod.rs 1줄}`, `src/workspace_chat_view.rs`(`recent_transcript`), `src/agent_*`·`src/window_agent_loop*.rs`(이 세션 전용).
+
+## 3차 (2026-12-01)
+
+통합 담당의 3차 지시: G083 남은 메뉴의 Port 이관과 N012 Agent 연결. 메뉴마다 통합 브랜치를 먼저 병합하고 커밋했다. 빌드·시험·GUI 실행은 하지 않았다.
+
+커밋: `72be3878a` 포트 추가 · `429eec338` G125 · `d397bfd95` A001 · `b97e8beab` OpenAI 재작성 · `415ed2625` Claude 재작성 · `bab316b00` Gemini 재작성 · `4e37d83ed` HyperCLOVA 재작성 · `0099a980b` N012 연결 · 이 절의 커밋.
+
+### G083 · 남은 메뉴의 제공자 Port 이관
+
+- **새 Port**(`src/model_runtime/ports.rs`, `mod.rs`에서 재노출)
+  - `ShapedTextPort` + `TextShape::{BodyDraft, LayoutObservation}`: 정해진 모양의 텍스트 응답 하나.
+  - `BodyToolPort`: 본문 교체 도구 한 회차. 공급자 고유의 응답 바이트를 그대로 돌려주고, 해석은 기존 로컬 디코더가 한다.
+  - 네 어댑터(OpenAI·Claude·Gemini·HyperCLOVA)가 기존 메서드로 이를 구현한다. `Arc` 위임 구현도 있다.
+- **라우터**(`src/model_port_router.rs`): `openai_shaped(..)`와 `body_tools(provider)`를 추가했다.
+- **G125 표 넘침 읽기**: `spawn_openai_layout_audit` → `spawn_layout_audit_over(ports::openai_shaped("G125"))`. 응답의 모델이 승인한 모델과 다르면 거절하는 검사(`complete_text`)를 함께 적용한다.
+- **A001 새 문서 초안**: `window_model_requests.rs`의 시험 전용 분기를 없애고 `ports::openai_shaped("A001")`의 `TextShape::BodyDraft`로 요청한다.
+- **Ctrl+Shift+R 재작성**: `spawn_body_tool_rewrite(port, ..)`를 새로 두었다. 기존 `spawn_{openai,anthropic,gemini,hyperclova}_rewrite`는 이 함수로 위임하는 얇은 함수가 됐다. `spawn_chat_or_rewrite`의 배포 경로 네 곳은 `ports::body_tools(ProviderId::…)`를 받는다. 격리 시험의 합성 전송 선택 분기는 그대로다.
+- **남은 직접 생성**: `spawn_request`(일반 질문)는 여전히 네 어댑터를 직접 만들어 기존 `ProviderPort`로 넘긴다. 이미 Port 경계를 지나며 이번 목록에 없어서 두었다.
+- **바꾼 파일**: `src/model_runtime/ports.rs`(새), `src/model_runtime/mod.rs`(2줄), `src/model_port_router.rs`, `src/model_job.rs`(G125·재작성 함수와 시험 1건), `src/window_model_requests.rs`(A001 분기).
+- **시험**
+  - 앱 단위: `model_job::tests::g083_rewrites_and_shaped_requests_run_over_injected_ports`
+  - 회귀: 기존 G125·A001·OpenAI/Claude/Gemini/HyperCLOVA 재작성 격리 Win32 루프백 시험. 같은 어댑터가 Port 뒤에 있으므로 전송 바이트는 같아야 한다.
+
+### N012 · 글자 스타일 정의 변경 Agent 연결
+
+nr11-style-defs가 남긴 공개 API(`agent_review::character_style_definition::{CharacterStyleDefinitionCall::parse, CharacterStyleDefinitionReview::{capture, check, approve, structure_units}, ApprovedCharacterStyleDefinition::apply}`)를 그대로 썼다. 그 파일은 고치지 않았다.
+
+- **사용자 동작**: AI 메뉴 「OpenAI 글자 스타일 정의 변경 제안…」(ID 2133)
+  1. 소유 레코드를 가진 글자 스타일 목록을 보여 주고, 사용자가 이름을 입력해 고른다. 대상은 모델이 아니라 사용자가 정한다.
+  2. 기존 전송 확인 창에서 지시를 고치고 승인한다. 보내는 것은 스타일 이름과 요청 문구뿐이고, 본문과 파일 이름은 보내지 않는다. 승인 뒤 탭·리비전·기관 정책을 다시 확인한다.
+  3. 포트 라우터의 OpenAI 엄격 도구 `set_character_style_definition`(모든 속성 필수, 바꾸지 않을 속성은 null)으로 한 번 요청한다. 기존 모델 작업 슬롯에서 실행되므로 Ctrl+Shift+M 취소와 창 종료 처리가 그대로 적용된다.
+  4. 응답의 `style`이 고른 이름과 다르면 버린다. null을 빼고 nr11의 `CharacterStyleDefinitionCall::parse`로 검사한다.
+  5. `prepare_character_style_definition`이 같은 형식 사본에서 사전 검증하고 표준 검토 대기열에 올린다. 승인 창은 기존 구조 목록 창을 쓰고 스타일 구조 단위를 보여 준다. 승인하면 `AGENT_APPLY_MESSAGE` → `apply_document_review` → `apply_character_style_definition`으로 한 번 적용하고 Undo 한 번으로 되돌린다.
+- **바꾼 파일**
+  - `src/window_character_style_agent.rs`(새, `window_agent_loop.rs`의 자식 모듈)
+  - `src/preview/character_style_agent.rs`(새, `preview.rs` 모듈 선언 2줄)
+  - `src/model_session.rs`(`PendingDocumentEdit::CharacterStyleDefinition`, 승인 분기)
+  - `src/agent_edit_controller.rs`(준비 함수와 적용 분기)
+  - `src/review_structure.rs`(구조 단위·종류 2곳)
+  - `src/window_agent_loop.rs`(요청 슬롯과 완료 라우팅)
+  - `src/document_menu.rs`(메뉴 1개), `src/window_menu_dispatch.rs`(1줄)
+- **작업 종류**: 별도 `ModelOutput` 변형이나 `ModelCommand`를 만들지 않았다. 대신 1차의 `ModelOutput::AgentTurn`(`ModelJob::spawn_agent_turn`)을 엄격 도구 포트와 함께 썼다. 공유 파일 `window_model_requests.rs`·`window_model_completion.rs`의 큰 `match`를 건드리지 않기 위해서다.
+- **시험**
+  - 앱 단위: `window::window_agent_loop::character_style::tests::n012_strict_reply_is_bound_to_the_locally_chosen_style`
+  - nr11 시험: `agent_review::character_style_definition::tests::*`(검토·사전 검증·단회 적용)
+  - 회귀: `document_menu::tests::win32_menu_ids_match_only_genuine_menu_commands`
+- **못 한 것**: 이 메뉴의 격리 Win32 루프백 시험은 작성하지 않았다. 정의 편집 공개 API와 검토는 nr11 시험이 양형식으로 다루고, 이 세션은 연결 코드와 응답 해석 시험만 썼다. 실계정 확인은 외부 환경이 필요하다.
+
+### 3차 통합 때 겹칠 수 있는 공유 파일
+
+`src/model_job.rs`(재작성·G125 함수, 시험), `src/window_model_requests.rs`(A001 분기), `src/model_session.rs`(`PendingDocumentEdit`에 변형 추가 — 다른 세션이 이 `enum`을 전부 나열하는 `match`를 새로 쓰면 이 변형을 넣어야 한다), `src/agent_edit_controller.rs`, `src/review_structure.rs`, `src/document_menu.rs`(ID 2133), `src/window_menu_dispatch.rs`, `src/preview.rs`(모듈 선언).

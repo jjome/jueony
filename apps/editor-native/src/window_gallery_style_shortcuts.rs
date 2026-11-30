@@ -40,7 +40,7 @@ pub(super) fn declared_status_text(status: &DeclaredShortcutStatus) -> String {
         DeclaredShortcutStatus::DocumentStyleAmbiguous => "문서 스타일 이름이 모호함".into(),
         DeclaredShortcutStatus::ReservedStyle => "기본 스타일의 번호는 바꿀 수 없음".into(),
         DeclaredShortcutStatus::DefinitionUnverified => "문서 스타일의 전체 정의를 확인할 수 없음".into(),
-        DeclaredShortcutStatus::DefinitionDiffers => "같은 이름 · 다른 정의".into(),
+        DeclaredShortcutStatus::DefinitionDiffers => "같은 이름 · 다른 정의 (서식, 영문 이름 또는 다음 스타일)".into(),
     }
 }
 

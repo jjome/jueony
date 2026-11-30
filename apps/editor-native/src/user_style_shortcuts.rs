@@ -58,6 +58,7 @@ pub enum DeclaredShortcutStatus {
     ReservedStyle,
     /// The stored definition cannot be expressed as a portable definition for comparison.
     DefinitionUnverified,
+    /// The shapes, the English name or the next style differ from the profile definition.
     DefinitionDiffers,
 }
 
@@ -539,6 +540,14 @@ mod tests {
             assert_eq!(ready, vec![DeclaredShortcut {
                 digit: 2, style_name: "기관 제목".into(), status: DeclaredShortcutStatus::Ready(choice.clone()),
             }], "{format:?}: the imported definition must match the profile it came from");
+
+            // The same local name with another English name is another definition.
+            let mut renamed = gallery.clone();
+            renamed["gallery"][0]["package"]["styles"][0]["englishName"] = json!("SyntheticOtherTitle");
+            let renamed = write("english", &renamed);
+            let renamed_review = store.preview_style_gallery(workspace.get(), &renamed).unwrap();
+            let differs = UserStyleShortcuts::review_declared(&editor, &mut store, version, &renamed_review, &renamed).unwrap();
+            assert_eq!(differs[0].status, DeclaredShortcutStatus::DefinitionDiffers, "{format:?}: English name");
 
             let alignment = &mut gallery["gallery"][0]["package"]["styles"][0]["para"]["alignment"];
             *alignment = json!(if *alignment == "center" { "left" } else { "center" });

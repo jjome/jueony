@@ -484,12 +484,16 @@ impl WorkspaceStore {
     }
 }
 
-/// The paragraph and character shapes of one definition, canonicalized the same
-/// way for a profile entry and for a definition exported from a stored document.
+/// One paragraph style definition apart from its local name: the shapes, the English
+/// name and the name of its next style. It is canonicalized the same way for a profile
+/// entry and for a definition exported from a stored document.
 #[derive(Debug, PartialEq)]
 pub(crate) struct PortableShapes {
     paragraph: Value,
     character: Value,
+    english_name: String,
+    /// The next style's NFC name inside the same package; a self link names the style itself.
+    next_name: String,
 }
 
 /// What a number declaration of a reviewed profile names inside that profile.
@@ -516,37 +520,54 @@ impl GalleryShortcutDeclaration {
     }
 }
 
-fn canonical_shapes(style: &Style) -> PortableShapes {
+fn canonical_shapes(package: &Package, index: usize) -> Result<PortableShapes> {
+    let style = package.styles.get(index).ok_or(InvalidDefinition)?;
+    let next = package.styles.get(style.next).ok_or(InvalidDefinition)?;
     let definition = portable_paragraph_definition(Style {
         name: style.name.clone(), english_name: style.english_name.clone(), style_type: style.style_type,
         next: style.next, char: style.char.clone(), para: style.para.clone(),
     });
-    PortableShapes { paragraph: definition.paragraph, character: definition.character }
+    Ok(PortableShapes {
+        paragraph: definition.paragraph, character: definition.character,
+        english_name: nfc(&style.english_name)?, next_name: nfc(&next.name)?,
+    })
 }
 
-/// Canonical shapes of the first style in an engine-exported portable paragraph package.
+/// The definition of the first style in an engine-exported portable paragraph package.
 pub(crate) fn stored_portable_shapes(exported: &[u8]) -> Result<PortableShapes> {
     let package = parse_portable_styles(exported, PortableStyleScope::Paragraphs)?;
     styles(&package, true)?;
-    package.styles.first().map(canonical_shapes).ok_or(InvalidDefinition)
+    canonical_shapes(&package, 0)
 }
 
 fn declared_shortcut_definitions(profile: Profile) -> Result<Vec<GalleryShortcutDeclaration>> {
-    let definitions: Vec<&Style> = profile.gallery.iter().flat_map(|entry| &entry.package.styles).collect();
+    let definitions: Vec<(&Package, usize)> = profile.gallery.iter()
+        .flat_map(|entry| (0..entry.package.styles.len()).map(move |index| (&entry.package, index)))
+        .collect();
     let mut declarations = Vec::with_capacity(profile.shortcuts.len());
     for shortcut in &profile.shortcuts {
         let style_name = nfc(&shortcut.style_name)?;
         let mut named = Vec::new();
-        for style in &definitions {
-            if nfc(&style.name)? == style_name {
-                named.push(*style);
+        for &(package, index) in &definitions {
+            if nfc(&package.styles[index].name)? == style_name {
+                named.push((package, index));
             }
         }
         let definition = match named.as_slice() {
             [] => GalleryShortcutDefinition::Missing,
-            [style] if style.style_type != 0 => GalleryShortcutDefinition::CharacterStyle,
-            [style] if validate_shapes(&style.char, &style.para, true).is_err() => GalleryShortcutDefinition::Unsupported,
-            [style] => GalleryShortcutDefinition::Paragraph(canonical_shapes(style)),
+            [(package, index)] => {
+                let style = &package.styles[*index];
+                if style.style_type != 0 {
+                    GalleryShortcutDefinition::CharacterStyle
+                } else if validate_shapes(&style.char, &style.para, true).is_err() {
+                    GalleryShortcutDefinition::Unsupported
+                } else {
+                    match canonical_shapes(package, *index) {
+                        Ok(shapes) => GalleryShortcutDefinition::Paragraph(shapes),
+                        Err(_) => GalleryShortcutDefinition::Unsupported,
+                    }
+                }
+            }
             _ => GalleryShortcutDefinition::Ambiguous,
         };
         declarations.push(GalleryShortcutDeclaration { slot: shortcut.slot, style_name, definition });

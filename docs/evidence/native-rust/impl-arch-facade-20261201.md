@@ -110,25 +110,84 @@ cargo test --manifest-path apps/editor-native/Cargo.toml --test n012_character_s
 
 합본에서 다시 볼 기존 회귀: `business_form` 양식 채우기 시험(`business_form.rs`, `window_form_copy_test.rs`), `document_compare`의 저장 SUM 비교, `workspaces` 스타일 갤러리·이식 스타일 가져오기 시험, `macro_replay`의 PNG 배치 기록, `recovery_process_test.rs`·`window_protected_open_test.rs`의 저장 관찰자 시험, `automatic_history.rs`·`document_history_tests.rs`의 저장·이력 시험.
 
+## 3차 (통합 브랜치를 항목마다 합치며)
+
+통합 담당의 3차 목록을 이어서 했다. 항목마다 시작 전에 `claude/native-integration-20261201`을 합쳤다(`dbbb2128f`, `3f9193518`, 나머지는 이미 최신). 이번에도 빌드·시험은 실행하지 않았다.
+
+### R04 (NR-03) · host의 엔진 호출을 `DocumentEngine` 확장 계약으로
+
+host가 `engine_document()`로 엔진 문서 핸들을 어댑터 연관 함수에 넘기던 호출을 계약 메서드로 올렸다. 긴 `DocumentEngine` 선언을 건드리지 않도록 새 `contracts_queries.rs`에 `DocumentEngine`을 상위 트레이트로 하는 세 계약을 두고, 구현은 새 `adapters/engine_queries.rs`가 기존 어댑터 함수로 위임한다. host는 `Editing::engine()`으로 주입된 엔진을 얻어 `self.engine().메서드(문서, …)`로 부른다. 편집 서비스의 어댑터 직접 호출도 `record_change` 등의 엔진 인자로 같은 계약을 부른다.
+
+| 커밋 | 묶음 | 메서드 |
+| --- | --- | --- |
+| `ca53404ed` | `DocumentReads` | 본문 범위 글자·구역 간 투영·본문 가장자리 2·쪽 뒤 캐럿·A036/A038 꼬리·각주 보기 4·머리말 보기 2·SUM 비교 표·줄 범위 3·그룹 글상자 5·표 제목 배치 확인·이야기 근거 2 |
+| `cc45cec2a` | `DocumentStyleReads` (연관 타입 `SumRefreshPlan`) | 저장 SUM·수식 미리보기 2·저장 수식 2·글자 스타일 연결·문단 스타일 소유자·모양 ID 2·인라인 PNG 지문·스타일 기본값 2·이식 스타일 내보내기 2·개요 번호 묶음 2 |
+| `238a65b64` | `DocumentApprovals` (연관 타입 8종, 연관 상수 2종) | 구역 지문 2·굵기 복사 서식 2·용지 원본 문단·쪽 용지 붙이기 미리보기·적용·PNG 쪽 추가 2·전송 3·양식 투영 2·PNG 배치 증명·글자 스타일 정의 변경·HWP 합계 사본·HWPX 잘라내기 4·그룹 글상자 줄 교체·수식 교체·빈 이야기 검토 사본·암호 사본 인코딩, 그리고 `DocumentReads`에 새 문서 생성과 보호 판별 |
+| `3660eff59`, `a30205384` | 합본에서 새로 들어온 호출 | 머리말 보기, 소유 글자 스타일 3종, 레시피 수식 교체 기록 |
+
+PNG 배치 기록은 이제 `Jueony::prove_inline_png_placement`(crate 내부)를 거친다. 증명 값 `InlinePngPlacementProof`는 계약 쪽 타입이다. `apps/editor-native/src`의 제품 코드에서 어댑터 밖의 `RhwpWrap::함수(` 호출은 `lib.rs`의 문서 없는 판정 함수 5개뿐이다.
+
+### R04 (NR-03) · 파일 포트 결과를 계약으로, 저장소 시험 대역 정리
+
+| 커밋 | 내용 |
+| --- | --- |
+| `29667088d` | `FileError`·`SaveReceipt`·`PdfReceipt`를 새 `contracts_file.rs`로 옮겼다. `file_storage.rs`는 이를 재공개해 기존 경로가 그대로 컴파일된다. `apps/editor/native-storage-tests`의 대역 `contracts`가 같은 파일을 포함한다 |
+| `c3b55e1fe` | 암호 보호 원본 세션 4종과 그 시험을 `file_storage.rs`에서 새 `adapters/protected_file.rs`로 옮겼다(Windows 전용 모듈). 바인딩에는 `read_bound_bytes`·`check_write_outcome`·`write_verified`·`take_next_save_readback`만 crate 범위로 열었다. 저장소 시험 크레이트에 `view_preferences`(지문·세대·검증 보기 원본)와 `workspaces`(이름 바꾸기 호출 모양) 대역을 넣어, 1차 노트에 적은 Windows 컴파일 불가 원인(보호 세션의 `crate::ProtectedFirstPage`·`protected_format`·`crate::open` 참조와 대역 부족)을 없앴다 |
+
+### R05 (NR-17) · 사본 저장과 이력 복원을 저장 유스케이스로
+
+| 커밋 | 내용 |
+| --- | --- |
+| `872681bd6` | `host_save.rs`에 `save_copy`를 추가했다. 단계는 새 대상(Disk) → 요구 형식(Encode) → 인코딩(Encode) → 파생 원본 보류(Disk) → 검증 게시(Disk·Readback)다. 스타일 사본 2종(보류 없음), 암호 사본(인코딩 뒤 원본 보류), HWP 합계 사본(스테이징 때 잡은 보류를 넘겨받음), 빈 이야기 검토 사본(원본에서 먼저 인코딩한 뒤 잡아 둔 보류를 넘겨받음)이 이를 거친다. 업무 이력 복원은 `save_to_binding`으로 게시하고 그 후속 값으로 파일 지문을 받는다. 오류 순서와 반환값은 옮기기 전과 같다 |
+
+### R05 (NR-17) · 평문 원본의 암호 전환: 복구 저장소 범위 고정부터
+
+[기존 판정](nr-17-r05-recovery-fence-product-scope.md)대로 원본의 유일한 복구 위치와 작성기 세대를 실행 계약으로 고정하는 것부터 했다. 전환 저장 자체와 평문 복구본 정리는 아래 이유로 아직 하지 않았다.
+
+| 커밋 | 내용 |
+| --- | --- |
+| `606e0d0b5` | 새 `adapters/recovery_scope.rs`의 `RecoveryScopePin`. 원본 식별 `RecoveryScopeKey`(볼륨 일련번호+파일 ID, 내용 제외)는 공유 `storage.rs`의 `recovery_scope_key`와 `Jueony::recovery_scope_key`(바인딩 재확인 뒤)로 얻는다. 같은 원본을 다른 저장소로 고정하면 `Moved`, 작성기는 `publish_if_current`(공유 잠금) 안에서만 게시, `retire_writers`(배타 잠금)가 세대를 올려 이전 작성기를 `Retired`로 막는다. `foreign_drafts`는 고정 저장소 밖 초안을 센다. 고정 기록은 SHA-256으로 묶어 원자 교체로 쓴다 |
+| `66e08bbab`, `991c84a8d` | `check_protected_conversion`: 현재 세대이고 루트 아래 어느 저장소에도 초안이 없을 때만 통과(`DraftsRemain(n)`). 초안 레코드에 파일 식별이 없어 어떤 초안이든 이 원본의 평문 사본일 수 있으므로 보수적으로 막는다 |
+
+### 3차에 작성한 시험
+
+```powershell
+cargo test --manifest-path apps/editor-native/Cargo.toml --lib recovery_scope::tests
+cargo test --manifest-path apps/editor-native/Cargo.toml --lib host::save::tests
+cargo test --manifest-path apps/editor/native-storage-tests/Cargo.toml
+```
+
+| 시험 | 확인 내용 |
+| --- | --- |
+| `a_file_stays_pinned_to_one_store_across_pins` | 같은 저장소 재고정은 같은 세대, 다른 저장소 `Moved`, 루트 밖·중첩 저장소 `InvalidStore`, 다른 원본은 독립 |
+| `retiring_writers_refuses_every_holder_of_the_old_generation` | 세대를 올리면 이전 작성기의 게시 함수가 실행되지 않고 `Retired`, 이전 작성기는 세대도 못 올림 |
+| `a_changed_pin_record_is_refused_as_corrupt` | 기록 한 바이트 변조 시 게시·재고정 모두 `Corrupt` |
+| `drafts_in_other_stores_are_counted_and_the_pinned_store_is_not` | 루트·업무 저장소별 다른 저장소 초안 수 |
+| `a_protected_conversion_needs_the_current_pin_and_no_draft_anywhere` | 현재 세대·초안 없음에서만 통과, 고정 저장소·다른 저장소 초안 수, 폐기 뒤 감소 |
+| `the_scope_key_follows_the_bound_file_identity_in_both_formats` (Windows) | HWP·HWPX에서 같은 바인딩은 같은 키, 다른 파일은 다른 키, 같은 바이트 교체본은 `ExternalChange`, 미저장 문서는 `NoFileBinding` |
+| `copy_saves_check_the_target_before_encoding_and_hold_the_source_until_publication` | 양형식 사본 단계: 형식 불일치·기존 대상은 인코딩 전 거절, 인코딩 실패·원본 변경은 대상 미생성, 인코딩 뒤 보류 순서, 성공 시 바이트·결과 |
+
+1·2차 시험과 `file_storage`·`protected_file`로 옮긴 기존 보호 세션 시험 4건은 그대로다. 저장소 시험 크레이트의 Windows 실행은 이번이 처음이 될 수 있어, 대역 모양이 어긋나면 그 크레이트만 실패한다.
+
 ## 못 끝낸 것
 
 R04:
 
 | 남은 지점 | 위치 | 이유 |
 | --- | --- | --- |
-| host가 `engine_document()`로 엔진 문서 핸들을 어댑터 연관 함수에 넘기는 구조 | `host.rs` 전반 | 래퍼 타입 이름은 사라졌다. 이 호출들을 `DocumentEngine` 메서드로 올리면 계약 크기가 크게 늘어 범위 밖으로 두었다 |
-| 시험 코드의 래퍼 직접 사용 | `window_*_test.rs`, `preview_agent_header_footer.rs`, `domain/services/editing.rs` 끝의 시험, `tests/` | 시료 생성용이라 옮기지 않았다 |
-| `FileError`·`SaveReceipt`가 파일 어댑터에 정의돼 있음 | `adapters/file_storage.rs` | 계약 쪽으로 옮기면 `apps/editor/native-storage-tests`의 대역 구성도 바꿔야 해서 남겼다 |
+| 계약 메서드가 엔진 문서 핸들을 인자로 받음 | `contracts_queries.rs` | host는 이제 계약만 부르지만 여전히 엔진 문서를 꺼내 넘긴다. 문서 저장소 자체를 계약 뒤로 숨기려면 `OpenDocument`와 이력 구조를 바꿔야 해서 범위 밖으로 두었다 |
+| 승인 근거의 구체 타입 이름이 host·facade 서명에 남음 | `host.rs`, `jueony.rs`의 `engine_calls::…`, `form_projection::…`, `BoundHwp*` | 연관 타입과 같은 타입이라 동작에는 차이가 없다. host가 조립 위치이므로 남겼다 |
+| 시험 코드의 래퍼 직접 사용 | `window_*_test.rs` 등 | 시료 생성용 |
 
 R05:
 
-- 평문 원본을 암호 원본으로 바꾸는 저장과 그때의 평문 복구본 정리. [기존 판정](nr-17-r05-recovery-fence-product-scope.md)대로 복구 저장소 범위 고정이 먼저다.
-- 새 파일을 바인딩하지 않는 사본 저장(스타일 사본 2종, 암호 사본, HWP 합계 사본, 빈 이야기 검토 사본)과 이력 복원(`restore_bound_history`)은 저장 유스케이스를 거치지 않는다. 원본 잠금을 인코딩과 게시 사이에 쥐는 등 순서가 저마다 달라 그대로 두었다. 모두 `FileBinding::save`의 검증 게시는 쓴다.
-- `apps/editor/native-storage-tests`는 Windows에서 1차 이전부터 컴파일되지 않는 상태 그대로다(대역 타입 부족).
+- 평문 원본을 같은 경로의 암호 원본으로 바꾸는 저장과 평문 복구본 정리. 범위 고정과 전환 판정은 만들었지만, (1) 초안 레코드에 원본 식별이 없어 고정 저장소 안에서도 이 원본의 초안만 골라 지울 수 없고, (2) 자동 복구 작성기(`auto_recovery.rs`)와 창 캡처가 아직 `publish_if_current`를 쓰지 않는다. (2)를 연결하면 같은 원본을 다른 업무 창에서 열 때 둘째 창의 초안 게시가 거절되어 사용자 안내가 필요하다. 다음 순서는 초안 스키마에 `RecoveryScopeKey` 추가 → 작성기 연결과 안내 → 전환 유스케이스(고정·세대 올림·판정·암호 인코딩·`save_to_binding`·해당 초안 정리)다.
+- 웹 편집기와 범위 고정 이전 네이티브 바이너리는 고정 기록을 모르므로 [기존 판정](nr-17-r05-recovery-fence-product-scope.md)의 한계가 그대로다.
 
 ## 통합 때 볼 것
 
-- 2차 충돌 가능 공유 파일: `domain/model.rs`(`CharacterStyleSelection` 뒤 5개 타입, `ComparisonSourceCell` 뒤 6개 타입), `lib.rs`(`SaveStage`·글자 스타일 타입 재공개 2곳), `host.rs`(저장 함수 4개 본문, 모듈 선언 3줄, 스타일 내보내기 5곳), `contracts.rs`(`import_portable_styles` 1곳), `adapters/rhwp_wrap.rs`(모듈 선언, 양식 2곳, 이야기 근거 2곳, 스타일 가져오기 1곳), `business_form_fields.rs`, `workspaces/style_gallery_preview.rs`, `document_compare.rs`(2줄), `story_evidence.rs`, N012 세 파일과 `tests/n012_character_style_definition.rs`.
-- 다른 브랜치가 다음을 새로 쓰면 컴파일되지 않는다: `StoryEvidence::from_engine`, `Host::root_footnote_format_evidence`·`header_footer_format_evidence`(이름이 `*_story_evidence`로 바뀜), 래퍼 `CharacterStyleDefinitionChange`로 Jueony 함수 호출, `FlatTableForm`·`DirectStoryForm` 필드 직접 접근, `rhwp_wrap::PortableStylePackage`를 host·편집 서비스에 넘기기, `Host::encode_bound_save`.
-- 1차 주의 사항도 유효하다: `Editing::append_png_page_with` 제거, `RhwpWrap` 연관 함수 이름 중복. 이름 목록은 [계약 문서](../../../apps/editor-native/.dosa/adapters/engine_calls.md)에 있다.
+- 3차 충돌 가능 공유 파일: `host.rs`(호출 60여 곳을 `self.engine().…`으로, 사본 저장 5곳, 이력 복원, `engine()` 접근자, `recovery_scope_key`), `domain/services/editing.rs`(`engine()` 접근자, 끝부분 서비스 5곳), `domain/services/character_style_definition.rs`(4곳), `domain/services/recipe_extension_edits.rs`(1곳), `contracts.rs`(모듈 선언 2묶음), `adapters/rhwp_wrap.rs`(모듈 선언), `adapters/engine_calls.rs`, `adapters/file_storage.rs`(보호 세션 약 560줄 이동, 접근자 3개), `lib.rs`(모듈 선언·재공개), `jueony.rs`(함수 2개), `png_placement_recording.rs`, `host_character_style_definition.rs`, `apps/editor/src-tauri/src/storage.rs`(함수 1개), `apps/editor/native-storage-tests/lib.rs`.
+- 다른 브랜치가 새로 쓰면 컴파일되지 않는 것: `file_storage::{ProtectedFileOpen, …}` 같은 보호 세션 경로(이제 `protected_file`, crate 루트 재공개는 그대로), 어댑터의 `InlinePngPlacementProof`(이제 `crate::contracts`), 보호 세션 코드 안의 `FileBinding` 비공개 필드 접근.
+- host에 어댑터 연관 함수를 새로 부르는 코드가 들어오면 컴파일은 되지만 경계가 다시 열린다. 같은 이름의 계약 메서드를 세 계약 중 하나에 추가해 부르면 된다.
+- 1·2차 주의 사항도 유효하다.
 - 커밋 작성자는 명령 단위로 `Claude <noreply@anthropic.com>`을 지정했다. 저장소 설정은 바꾸지 않았다.

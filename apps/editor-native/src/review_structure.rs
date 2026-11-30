@@ -390,6 +390,8 @@ impl crate::model_session::PendingDocumentEdit {
             Self::Subdivision(review) => review.structure_units(),
             Self::SectionMerge(_, review) => review.structure_units(),
             Self::PositionedNestedCaption(review) => review.structure_units(),
+            Self::SectionBreak(target) => target.structure_units(),
+            Self::ReplaceBody(review) => return review.structure_units(),
             _ => return None,
         })
     }

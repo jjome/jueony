@@ -173,3 +173,7 @@
 - `apps/editor-native/src/preview_table_calculation.rs`, `preview_month_fill_agent.rs`, `agent_simple_column.rs`, `agent_empty_column_delete.rs`
 - 시험 파일: `window_agent_simple_column_wire_test.rs`, `window_agent_stored_sum_winhttp_test.rs`, `window_tabs_test.rs`(새 함수 하나)
 - 엔진: `rhwp/table_columns.rs`(`HwpxColumnIds`의 `derived`), `rhwp/table_columns/span_grid.rs`, `rhwp/table_rows/span_grid.rs`, `rhwp/table_fill.rs`, `engine/patches/`의 새 패치
+
+### 2차 수정: HWP 병합 표 열 삽입의 EditFailed
+
+통합 담당이 `0a98896ef`에서 래퍼 `n007_span_grid_hwp_column_insert_extends_title_merge_and_reverses`가 `Err(EditFailed)`로 실패함을 알렸다. 새 엔진 패치와는 무관하다(HWP 경로는 일반 HWP 저장을 쓴다). 원인은 고정 엔진의 `insert_table_column_native`·`delete_table_column_native`가 너비가 바뀐 병합 대표 셀(이 시험의 제목 셀)의 문단을 새 너비로 다시 조판해 줄 기록(`line_segs`, `source_line_seg_vertical_pos`)을 바꾸는데, 독립 계획(`Table::insert_column`)에는 그 변경이 없어 셀 다이제스트가 달랐던 것이다. 이제 HWP·HWPX 두 경로 모두 편집 직후 너비가 바뀐 병합 대표 셀의 줄 기록만 실제 결과에서 계획으로 옮기고, 나머지 모든 필드는 그대로 대조한다. 기존 `apply_table_geometry`의 다시 조판한 셀 처리와 같은 규칙이다. 같은 시험과 HWPX 열 시험, 편집기 `n007_column_insert_extends_title_merge_and_reverses_in_both_formats`를 다시 실행하면 된다.

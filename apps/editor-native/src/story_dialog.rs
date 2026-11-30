@@ -223,6 +223,23 @@ pub(crate) fn view_paragraph_footnote<const PARAGRAPHS: u8>(
     Ok(confirmed.and_then(|_| utf16_selection(text, units)).filter(|&range| valid(range)))
 }
 
+/// Read-only view of a three- or four-paragraph header or footer.
+pub(crate) fn view_paragraph_header_footer(
+    owner: HWND, title: &str, text: &str, styles: &[[u8; 32]], initial: Option<(usize, usize)>,
+) -> Result<Option<(usize, usize)>, StoryDialogError> {
+    use jueony_editor_native::view_preferences::ParagraphStorySelection;
+    let valid = |range| ParagraphStorySelection::range_is_valid(text, styles, range);
+    if !valid((0, 0)) {
+        return Err(StoryDialogError::InvalidText);
+    }
+    let (confirmed, units) = show_native_text(
+        owner, title, "읽기 전용 · 확인하면 선택 위치를 기억합니다.",
+        text, true, Some(initial.filter(|&range| valid(range)).unwrap_or((0, 0))),
+        SelectionCapture::Paragraphs(styles.len() as u8), None, true,
+    )?;
+    Ok(confirmed.and_then(|_| utf16_selection(text, units)).filter(|&range| valid(range)))
+}
+
 pub(crate) fn view_two_paragraph_header_footer(
     owner: HWND, title: &str, text: &str, initial: Option<(usize, usize)>,
 ) -> Result<Option<(usize, usize)>, StoryDialogError> {

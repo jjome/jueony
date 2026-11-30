@@ -15,6 +15,7 @@ mod columns;
 mod header_footer;
 pub use header_footer::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget};
 pub(crate) mod header_footer_view;
+pub(crate) mod story_evidence;
 mod master_page;
 mod page_background;
 mod page_background_png;

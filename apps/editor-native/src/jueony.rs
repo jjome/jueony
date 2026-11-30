@@ -1729,6 +1729,25 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.header_footer_form(version, page, address)
     }
 
+    /// Reads what identifies a root footnote as a story. Regenerated paragraph
+    /// record identities are returned as provenance apart from that evidence.
+    #[cfg(windows)]
+    pub fn root_footnote_story_evidence(
+        &self, version: DocumentVersion, address: crate::note_editing::BodyNoteAddress,
+    ) -> Option<crate::story_evidence::StoryEvidence> {
+        let formats = self.host.root_footnote_format_evidence(version, address)?;
+        crate::story_evidence::StoryEvidence::from_engine(crate::story_evidence::StoryOwner::RootFootnote(address), formats)
+    }
+
+    /// Reads what identifies a declared header or footer as a story.
+    #[cfg(windows)]
+    pub fn header_footer_story_evidence(
+        &self, version: DocumentVersion, address: HeaderFooterAddress,
+    ) -> Option<crate::story_evidence::StoryEvidence> {
+        let formats = self.host.header_footer_format_evidence(version, address)?;
+        crate::story_evidence::StoryEvidence::from_engine(crate::story_evidence::StoryOwner::HeaderFooter(address), formats)
+    }
+
     pub(crate) fn direct_story_form(&self, version: DocumentVersion) -> Result<rhwp_wrap::DirectStoryForm, DocumentError> {
         self.host.direct_story_form(version)
     }

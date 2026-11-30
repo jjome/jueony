@@ -181,6 +181,8 @@ pub(crate) const SHORTCUT_MATRIX: &[ShortcutRow] = &[
     row("Alt+Shift+Enter", "구역 나누기", Some(M::InsertSectionBreak), Same, [R, X, X, X, P, X, X], ""),
     row("Ctrl+Shift+Enter", "단 나누기", Some(M::InsertColumnBreak), Same, [R, X, X, X, X, X, X],
         "다단으로 설정한 구역에서만 나눈다."),
+    row("Ctrl+Alt+Enter", "다단 설정 나누기", Some(M::InsertMultiColumnBreak), Differs, [R, X, X, X, X, X, X],
+        "캐럿 뒤를 새 단 영역으로 나눈다. 한글의 단 설정 창 대신 같은 너비 단의 수·간격만 묻는다."),
     // 이동과 선택
     row("← / → / Shift+← / Shift+→", "글자 이동·선택", None, Same, [R, R, R, R, R, R, D],
         "셀 블록에서는 블록을 옮기거나 넓힌다. 글자처럼 놓인 PNG를 고르면 Shift+화살표가 크기를 1mm씩 바꾼다."),
@@ -295,6 +297,7 @@ mod tests {
         let structural = [
             "Ctrl+N,T", "Ctrl+N,I", "Ctrl+N,M", "Ctrl+N,N", "Ctrl+N,E", "Ctrl+N,P", "Ctrl+N,S", "Ctrl+N,H",
             "Ctrl+Enter / Ctrl+J", "Alt+Shift+Enter", "Ctrl+K,N", "Ctrl+K,B", "Ctrl+K,D",
+            "Ctrl+Shift+Enter", "Ctrl+Alt+Enter",
         ];
         for keys in structural {
             let row = SHORTCUT_MATRIX.iter().find(|row| row.keys == keys).unwrap_or_else(|| panic!("{keys} is missing"));

@@ -80,6 +80,12 @@ impl ProfileDirectory {
         Self { area: ProfileArea::Recovery, recovery_workspace: Some(workspace), ..self.clone() }
     }
 
+    /// The profile's recovery root, which holds the default store, the workspace stores and
+    /// the recovery scope pins.
+    pub(crate) fn recovery_root(&self) -> Self {
+        Self { area: ProfileArea::Recovery, recovery_workspace: None, ..self.clone() }
+    }
+
     /// Pins a window's recovery root to the active workspace when that window starts.
     pub(crate) fn scope_recovery(self) -> Result<Self, ProfileError> {
         let Some(workspaces) = self.with_area(ProfileArea::Workspaces).existing()? else { return Ok(self) };

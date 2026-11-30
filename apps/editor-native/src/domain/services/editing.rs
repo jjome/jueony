@@ -798,6 +798,28 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(EditReceipt { version, caret })
     }
 
+    pub(crate) fn region_columns_at(
+        &self, document: &EngineDocument<E>, at: Paragraph,
+    ) -> Result<(u8, PageLength), DocumentError> {
+        self.engine.region_columns_at(&document.document, at)
+    }
+
+    pub(crate) fn can_insert_multi_column_break(&self, document: &EngineDocument<E>, at: TextPosition) -> bool {
+        self.engine.can_insert_multi_column_break(&document.document, at)
+    }
+
+    pub(crate) fn insert_multi_column_break(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, count: u8, gap: PageLength,
+    ) -> Result<EditReceipt, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, caret) = self.record_change(document, |engine, document| {
+            engine.insert_multi_column_break(document, at, count, gap)
+        })?;
+        Ok(EditReceipt { version, caret })
+    }
+
     pub(crate) fn split_paragraph(
         &self,
         document: &mut EngineDocument<E>,

@@ -41,10 +41,11 @@ pub(crate) enum RecipeExtensionKind {
     NestedCellText,
     EquationScript,
     NestedTableSpan,
+    RectangleFill,
 }
 
 /// The commands offered when a definition has no recording yet, in menu order.
-pub(crate) const RECIPE_EXTENSION_KINDS: [(RecipeExtensionKind, &str); 21] = [
+pub(crate) const RECIPE_EXTENSION_KINDS: [(RecipeExtensionKind, &str); 22] = [
     (RecipeExtensionKind::PageBorder, "구역 쪽 테두리 표시 범위"),
     (RecipeExtensionKind::OddBackground, "구역 홀수 쪽 배경"),
     (RecipeExtensionKind::EvenBackground, "구역 짝수 쪽 배경"),
@@ -66,6 +67,7 @@ pub(crate) const RECIPE_EXTENSION_KINDS: [(RecipeExtensionKind, &str); 21] = [
     (RecipeExtensionKind::TextBoxText, "글상자 첫 문단"),
     (RecipeExtensionKind::CaptionText, "개체 캡션 첫 문단"),
     (RecipeExtensionKind::EquationScript, "현재 쪽 수식 바꾸기"),
+    (RecipeExtensionKind::RectangleFill, "사각형·글상자 채우기"),
 ];
 
 impl RecipeExtensionKind {
@@ -86,6 +88,7 @@ impl RecipeExtensionKind {
             Self::NestedCellText => "찾을 문구 => 바꿀 문구 (중첩 표 셀에서 한 곳만 일치해야 함)",
             Self::EquationScript => "현재 쪽의 수식 하나에 넣을 스크립트",
             Self::NestedTableSpan => "병합 또는 나누기 (중첩 표 셀 보기에서 같은 행의 셀 블록이나 나눌 셀을 먼저 고름)",
+            Self::RectangleFill => "#RRGGBB 또는 없음 (클릭해 고른 사각형, 고르지 않으면 현재 쪽의 사각형·글상자 하나)",
             Self::PngBackground | Self::SectionBreak | Self::SectionMerge => "",
         }
     }
@@ -102,7 +105,8 @@ impl RecipeExtensionKind {
 
     fn is_round_two(self) -> bool {
         matches!(self, Self::PageNumber | Self::PageHide | Self::Gradient | Self::PngBackground | Self::SectionBreak
-            | Self::SectionMerge | Self::TableSpan | Self::NestedCellText | Self::EquationScript | Self::NestedTableSpan)
+            | Self::SectionMerge | Self::TableSpan | Self::NestedCellText | Self::EquationScript | Self::NestedTableSpan
+            | Self::RectangleFill)
     }
 }
 
@@ -492,7 +496,7 @@ mod tests {
         let shown = format_recipe_border(SectionPageBorderPolicy { both: included, ..current });
         assert_eq!(shown, "모든쪽 머리말포함 꼬리말포함");
         assert!(parse_recipe_border(&shown, current).is_some());
-        assert_eq!(RECIPE_EXTENSION_KINDS.len(), 21);
+        assert_eq!(RECIPE_EXTENSION_KINDS.len(), 22);
         assert!(RECIPE_EXTENSION_KINDS.iter().all(|(kind, label)| !label.is_empty() && kind.prompt().is_empty() != kind.needs_input()));
         let mut kinds: Vec<_> = RECIPE_EXTENSION_KINDS.iter().map(|(kind, _)| format!("{kind:?}")).collect();
         kinds.sort();

@@ -3409,6 +3409,22 @@ impl Document {
         self.inner.can_insert_column_break(at)
     }
 
+    /// Equal-width column count and gap (HWPUNIT) of the column region holding a body paragraph.
+    pub fn region_columns_at(&self, at: BodyParagraph) -> Result<(u8, PageLength), EditDocumentError> {
+        self.inner.region_columns_at(at)
+    }
+
+    /// Splits a body paragraph and starts a new equal-width column region with the rest.
+    pub fn insert_multi_column_break(
+        &mut self, at: TextPosition, count: u8, gap: PageLength,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.insert_multi_column_break(at, count, gap)
+    }
+
+    pub fn can_insert_multi_column_break(&self, at: TextPosition) -> bool {
+        self.inner.can_insert_multi_column_break(at)
+    }
+
     /// Splits inside a plain body paragraph and starts a new section with the
     /// current section's page setup. The resulting caret is at the new start.
     /// Read-only fingerprint of the exact section accepted by manual section splitting.

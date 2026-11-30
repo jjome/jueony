@@ -947,6 +947,23 @@ impl Host {
         self.editing.insert_column_break(document, version, at)
     }
 
+    pub(crate) fn region_columns_at(
+        &self, version: DocumentVersion, at: Paragraph,
+    ) -> Result<(u8, crate::PageLength), DocumentError> {
+        self.editing.region_columns_at(self.current_document(version)?, at)
+    }
+
+    pub(crate) fn can_insert_multi_column_break(&self, version: DocumentVersion, at: TextPosition) -> bool {
+        self.current_document(version).is_ok_and(|document| self.editing.can_insert_multi_column_break(document, at))
+    }
+
+    pub(crate) fn insert_multi_column_break(
+        &mut self, version: DocumentVersion, at: TextPosition, count: u8, gap: crate::PageLength,
+    ) -> Result<EditReceipt, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_multi_column_break(document, version, at, count, gap)
+    }
+
     pub(crate) fn split_paragraph(
         &mut self,
         version: DocumentVersion,

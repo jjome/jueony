@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use crate::{document_tabs::DocumentTabId, preview::BodyFormattingTarget};
 
-use super::{HWND, Preview, ProfileArea, WindowState, WorkspaceId, WorkspaceStore};
+use super::{HWND, Preview, ProfileArea, WindowState, WorkspaceId};
 
 const ALIGNMENTS: [&str; 4] = ["왼쪽", "오른쪽", "가운데", "소수점"];
 
@@ -286,7 +286,7 @@ impl WindowState {
         let profile = self.view_profile.borrow();
         let Some(profile) = profile.as_ref() else { return Ok(None) };
         let Some(directory) = profile.with_area(ProfileArea::Workspaces).existing()? else { return Ok(None) };
-        let store = WorkspaceStore::open(&directory)?;
+        let store = crate::workspace_session::WorkspaceSession::store_at(&directory)?;
         let state = store.state();
         Ok(Some((state.active_workspace(), state.revision())))
     }

@@ -665,6 +665,21 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// Equal-width column count and gap (HWPUNIT) of the column region holding a body paragraph.
+    fn region_columns_at(&self, _document: &Self::Document, _at: Paragraph) -> Result<(u8, PageLength), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn can_insert_multi_column_break(&self, _document: &Self::Document, _at: TextPosition) -> bool {
+        false
+    }
+
+    fn insert_multi_column_break(
+        &self, _document: &mut Self::Document, _at: TextPosition, _count: u8, _gap: PageLength,
+    ) -> Result<TextPosition, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn split_paragraph(
         &self,
         document: &mut Self::Document,

@@ -863,6 +863,22 @@ impl Jueony {
         self.host.insert_column_break(version, at)
     }
 
+    /// Equal-width column count and gap (HWPUNIT) of the column region holding a body paragraph.
+    pub fn region_columns_at(&self, version: DocumentVersion, at: Paragraph) -> Result<(u8, PageLength), DocumentError> {
+        self.host.region_columns_at(version, at)
+    }
+
+    pub fn can_insert_multi_column_break(&self, version: DocumentVersion, at: TextPosition) -> bool {
+        self.host.can_insert_multi_column_break(version, at)
+    }
+
+    /// Splits a body paragraph and starts a new equal-width column region with the rest.
+    pub fn insert_multi_column_break(
+        &mut self, version: DocumentVersion, at: TextPosition, count: u8, gap: PageLength,
+    ) -> Result<EditReceipt, DocumentError> {
+        self.host.insert_multi_column_break(version, at, count, gap)
+    }
+
     pub fn split_paragraph(&mut self, version: DocumentVersion, at: TextPosition) -> Result<EditReceipt, DocumentError> {
         self.host.split_paragraph(version, at)
     }

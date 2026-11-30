@@ -109,6 +109,31 @@ impl Preview {
         }
     }
 
+    /// NR-23 3차: the rectangle a fill command targets. A clicked plain rectangle wins; otherwise
+    /// the current page must paint exactly one plain rectangle or text box.
+    fn recipe_rectangle(&self) -> Result<(DocumentVersion, u32, jueony_editor_native::BodyObjectAddress), Refusal> {
+        let version = self.version;
+        let page = self.current_page_index()?;
+        if let Some((rectangle, _)) = self.selected_rectangle() {
+            return Ok((version, page, rectangle.owner));
+        }
+        let layout = self.editor.page_layout(version, page..page + 1).map_err(|_| REFUSED)?;
+        let shown = layout.pages.into_iter().next().ok_or(REFUSED)?;
+        let mut owners: Vec<_> = shown.basic_rectangle.iter()
+            .chain(shown.basic_rectangle_pair.iter().flatten())
+            .chain(shown.basic_rectangle_triple.iter().flatten())
+            .chain(shown.basic_rectangle_set.iter())
+            .map(|rectangle| rectangle.owner)
+            .chain(shown.text_boxes.iter().map(|text_box| text_box.owner))
+            .collect();
+        owners.dedup();
+        match owners.as_slice() {
+            [owner] => Ok((version, page, *owner)),
+            [] => Err("현재 쪽에 채우기를 바꿀 사각형이나 글상자가 없습니다."),
+            _ => Err("현재 쪽에 사각형이 여럿 있습니다. 바꿀 사각형을 클릭해 고르세요."),
+        }
+    }
+
     fn structure_review(&self, version: DocumentVersion, request: SectionStructureRequest<'_>) -> Result<RecipeExtensionReview, Refusal> {
         SectionStructureProposal::preview(&self.editor, version, self.preferred_format(), request)
             .map(RecipeExtensionReview::Structure).map_err(|_| REFUSED)
@@ -135,6 +160,9 @@ impl Preview {
             Kind::EquationScript => self.recipe_section().ok()
                 .and_then(|(version, _)| self.single_equation(version).ok())
                 .map(|(_, equation)| equation.script),
+            Kind::RectangleFill => self.recipe_rectangle().ok()
+                .and_then(|(version, _, owner)| editor.body_rectangle_fill(version, owner).ok())
+                .map(format_recipe_color),
             _ => None,
         };
         value.unwrap_or_default()
@@ -207,6 +235,11 @@ impl Preview {
                 let path = path.clone();
                 self.nested_review(self.version, NestedObjectRequest::NestedTableSpan { path: &path, edit })
             }
+            Kind::RectangleFill => {
+                let fill = parse_recipe_color(input).ok_or(INVALID)?;
+                let (version, page, owner) = self.recipe_rectangle()?;
+                self.nested_review(version, NestedObjectRequest::RectangleFill { page, owner, fill })
+            }
             _ => Err(REFUSED),
         }
     }
@@ -219,6 +252,11 @@ impl Preview {
                 recipe.preview_recorded_section_structure(&self.editor, version, format)
                     .map(RecipeExtensionReview::Structure).map_err(|_| CHANGED)
             }));
+        }
+        if recipe.nested_object_recording_label() == Some("사각형 채우기") {
+            // The recorded page and rectangle are checked again; a clicked rectangle needs no body caret.
+            return Some(recipe.preview_recorded_nested_object(&self.editor, self.version, format)
+                .map(RecipeExtensionReview::NestedObject).map_err(|_| CHANGED));
         }
         if recipe.nested_object_recording_label().is_some() {
             return Some(self.recipe_section().and_then(|(version, _)| {

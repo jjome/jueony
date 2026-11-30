@@ -33,6 +33,48 @@ impl Preview {
         changed
     }
 
+    /// 다단 설정 나누기(Ctrl+Alt+Enter)의 대상 캐럿과 그 자리 단 영역의 단 수·간격.
+    /// 같은 너비 단이 아닌 영역은 단 수를 읽을 수 없어 한 단으로 제안한다.
+    pub(crate) fn multi_column_break_target(
+        &self,
+    ) -> Result<((DocumentVersion, TextPosition), (u8, PageLength)), DocumentError> {
+        let (version, at) = self.page_break_position()?;
+        if !self.editor.can_insert_multi_column_break(version, at) {
+            return Err(DocumentError::Unsupported);
+        }
+        let columns = self.editor.region_columns_at(version, at.paragraph).unwrap_or((1, PageLength(0)));
+        Ok(((version, at), columns))
+    }
+
+    pub(crate) fn can_insert_multi_column_break(&self) -> bool {
+        self.multi_column_break_target().is_ok()
+    }
+
+    /// 단 수를 묻는 동안 캐럿·문서가 그대로였을 때만 캐럿 뒤를 새 단 영역으로 나눈다.
+    pub(crate) fn insert_captured_multi_column_break(
+        &mut self, target: (DocumentVersion, TextPosition), count: u8, gap: PageLength,
+    ) -> bool {
+        if self.page_break_position().ok() != Some(target) {
+            self.show_notice("단 수를 고르는 동안 캐럿이나 문서가 바뀌어 다단 설정을 나누지 않았습니다.");
+            return false;
+        }
+        match self.editor.insert_multi_column_break(target.0, target.1, count, gap) {
+            Ok(receipt) => {
+                self.cancel_pending_input();
+                self.apply_edit(Ok(receipt));
+                true
+            }
+            Err(DocumentError::InvalidRange) => {
+                self.show_notice("단 수와 간격이 본문 폭에 맞지 않습니다.");
+                false
+            }
+            Err(error) => {
+                self.apply_edit(Err(error));
+                false
+            }
+        }
+    }
+
     /// 선택한 한 문단 본문의 진하게·기울임·밑줄·취소선·첨자를 끈다(Alt+Shift+C).
     pub(crate) fn set_plain_selected_character_shape(&mut self) {
         if self.cell_focus.is_some() || self.cell_view_active() || self.block_selection_active()

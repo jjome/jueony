@@ -104,7 +104,7 @@ impl WindowState {
                 directory.existing().map_err(io::Error::other)?
             }
         };
-        profile.map(|directory| jueony_editor_native::workspaces::WorkspaceStore::open(&directory))
+        profile.map(|directory| crate::workspace_session::WorkspaceSession::store_at(&directory))
             .transpose().map_err(io::Error::other)
     }
 

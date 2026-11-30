@@ -6,11 +6,16 @@
 
 use std::{io, sync::Arc};
 
-use jueony_editor_native::model_runtime::{OpenAiResponses, ProviderPort, StrictToolPort, UsageTextPort};
+use jueony_editor_native::model_runtime::{
+    AnthropicMessages, BodyToolPort, GeminiGenerateContent, HyperClovaChatCompletions, OpenAiResponses, ProviderId,
+    ProviderPort, ShapedTextPort, StrictToolPort, UsageTextPort,
+};
 
 pub(crate) type StrictPort = Arc<dyn StrictToolPort + Send + Sync>;
 pub(crate) type TextPort = Arc<dyn ProviderPort + Send + Sync>;
 pub(crate) type UsagePort = Arc<dyn UsageTextPort + Send + Sync>;
+pub(crate) type ShapedPort = Arc<dyn ShapedTextPort + Send + Sync>;
+pub(crate) type BodyToolsPort = Arc<dyn BodyToolPort + Send + Sync>;
 
 /// The OpenAI Responses adapter of this build. `purpose` names the job in a missing-port error.
 fn openai(purpose: &str) -> io::Result<OpenAiResponses> {
@@ -38,4 +43,23 @@ pub(crate) fn openai_text(purpose: &str) -> io::Result<TextPort> {
 /// OpenAI text with reported token usage (bounded candidate rounds).
 pub(crate) fn openai_usage(purpose: &str) -> io::Result<UsagePort> {
     openai(purpose).map(|provider| Arc::new(provider) as UsagePort)
+}
+
+/// OpenAI text in a fixed reply shape (A001 body draft, G125 layout observation).
+pub(crate) fn openai_shaped(purpose: &str) -> io::Result<ShapedPort> {
+    openai(purpose).map(|provider| Arc::new(provider) as ShapedPort)
+}
+
+/// The official body replacement tool port of `provider` (Ctrl+Shift+R rewrite).
+/// The isolated tests keep choosing their synthetic transports in `ModelJob::spawn_chat_or_rewrite`.
+pub(crate) fn body_tools(provider: ProviderId) -> io::Result<BodyToolsPort> {
+    Ok(match provider {
+        ProviderId::OpenAiResponses => Arc::new(OpenAiResponses::new()),
+        ProviderId::AnthropicMessages => Arc::new(AnthropicMessages::new()),
+        ProviderId::GeminiGenerateContent => Arc::new(GeminiGenerateContent::new()),
+        ProviderId::HyperClovaChatCompletions => Arc::new(HyperClovaChatCompletions::new()),
+        ProviderId::OpenAiCompatibleLoopback(_) => {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "the local model has no body replacement tool"));
+        }
+    })
 }

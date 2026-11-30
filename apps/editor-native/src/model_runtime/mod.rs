@@ -334,6 +334,11 @@ pub trait StrictToolPort {
     ) -> Result<String, ModelFailure>;
 }
 
+#[cfg(windows)]
+mod ports;
+#[cfg(windows)]
+pub use ports::{BodyToolPort, ShapedTextPort, TextShape};
+
 /// Text generation that also reports the provider's token usage (G086 bounded candidates).
 #[cfg(windows)]
 pub trait UsageTextPort {

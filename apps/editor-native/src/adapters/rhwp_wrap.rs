@@ -32,6 +32,8 @@ pub(crate) mod protected_format;
 pub(crate) mod engine_calls;
 #[path = "form_projection.rs"]
 pub(crate) mod form_projection;
+#[path = "engine_queries.rs"]
+mod engine_queries;
 
 pub(crate) struct RhwpWrap;
 

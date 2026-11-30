@@ -239,23 +239,45 @@ impl EngineDocument {
         let mut bullet = id.checked_sub(1).and_then(|index| from.bullets.get(usize::from(index)))
             .ok_or(unsupported)?.clone();
         // Character and check bullets carry their glyphs inline. A picture
-        // bullet needs its binary asset and is refused.
-        if bullet.image_bullet != 0 || bullet.image_data != [0; 4]
+        // bullet arrives here only from `prepare_style_source`, which planned
+        // its asset and rewrote its stored HWPX XML; any other picture bullet
+        // has a negative image ID there and is refused.
+        let picture = bullet.image_bullet > 0;
+        if bullet.image_bullet < 0 || (!picture && bullet.image_data != [0; 4])
+            || (picture && (formats != (DocumentFormat::Hwpx, DocumentFormat::Hwpx) || bullet.raw_para_head.is_none()))
             || (bullet.char_shape_id != u32::MAX && bullet.char_shape_id as usize >= from.char_shapes.len())
         {
             return Err(unsupported);
         }
         bullet.raw_data = None;
-        bullet.raw_para_head = None;
-        bullet.raw_para_head_namespaces = None;
+        if !picture {
+            bullet.raw_para_head = None;
+            bullet.raw_para_head_namespaces = None;
+        }
+        let source_shape = bullet.char_shape_id;
         if bullet.char_shape_id != u32::MAX {
             let shape = u16::try_from(bullet.char_shape_id).map_err(|_| unsupported)?;
             bullet.char_shape_id = u32::from(copy_character_shape(from, planned, shape, formats)?);
         }
+        if picture {
+            // The stored bullet XML names its character shape as well.
+            let heads = bullet.raw_para_head.as_deref().ok_or(unsupported)?;
+            let source_reference = format!("charPrIDRef=\"{source_shape}\"");
+            if heads.matches("charPrIDRef=").count() != 1 || heads.matches(&source_reference).count() != 1 {
+                return Err(unsupported);
+            }
+            let heads = heads.replace(&source_reference, &format!("charPrIDRef=\"{}\"", bullet.char_shape_id));
+            bullet.raw_para_head = Some(heads);
+        }
         // Bullets keep no counter. An equal definition is interchangeable.
         let wanted = bullet_fingerprint(&bullet);
         if let Some(index) = planned.bullets.iter().position(|candidate| {
-            candidate.image_bullet == 0 && candidate.image_data == [0; 4] && bullet_fingerprint(candidate) == wanted
+            bullet_fingerprint(candidate) == wanted
+                && if picture {
+                    candidate.raw_para_head == bullet.raw_para_head
+                } else {
+                    candidate.image_bullet == 0 && candidate.image_data == [0; 4]
+                }
         }) {
             return u16::try_from(index + 1).map_err(|_| unsupported);
         }
@@ -631,7 +653,10 @@ fn verify_copied_resources(
         });
     let bullets = planned.bullets[original.bullets..].iter()
         .zip(&saved.bullets[original.bullets..])
-        .all(|(expected, actual)| bullet_fingerprint(expected) == bullet_fingerprint(actual));
+        .all(|(expected, actual)| {
+            bullet_fingerprint(expected) == bullet_fingerprint(actual)
+                && (expected.image_bullet == 0 || expected.raw_para_head == actual.raw_para_head)
+        });
     let paragraphs = planned.para_shapes[original.para_shapes..].iter()
         .zip(&saved.para_shapes[original.para_shapes..])
         .all(|(expected, actual)| same_target_shape(actual, expected));

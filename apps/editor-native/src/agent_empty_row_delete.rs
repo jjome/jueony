@@ -91,6 +91,8 @@ impl EmptyRowDeleteReview {
         } else if let Some(options) = title_options {
             before.push_str(&format!("\r\n마지막 제목 행: 빈 셀 · 반복 제목 {}행", options.header_rows));
             format!("마지막 빈 제목 행 삭제 · 앞 제목 행 유지 · 반복 제목 {}행", options.header_rows - 1)
+        } else if super::agent_simple_row::table_has_merged_cells(editor, selection)? {
+            format!("선택한 빈 행 삭제 ({}행)\r\n병합 셀 구조 유지 · 삭제 행을 지나는 세로 병합은 한 행 줄어듦", u32::from(row) + 1)
         } else {
             format!("선택한 빈 행 삭제 ({}행)", u32::from(row) + 1)
         };
@@ -113,7 +115,14 @@ fn delete_row(
     editor: &mut Jueony, version: DocumentVersion, cell: CellParagraph, kind: RowDeletion,
 ) -> Result<DocumentVersion, AgentEditError> {
     let result = match kind {
-        RowDeletion::Empty => editor.delete_empty_table_row(version, cell.table, cell.row),
+        RowDeletion::Empty => match editor.delete_empty_table_row(version, cell.table, cell.row) {
+            // A merged table is outside the simple port. Its verified grid edit keeps every span.
+            Err(jueony_editor_native::DocumentError::Unsupported) => editor.edit_merged_table_grid(
+                version, cell.table,
+                jueony_editor_native::MergedTableEdit::DeleteRow { row: cell.row, empty_only: true },
+            ),
+            result => result,
+        },
         RowDeletion::RepeatedBody => editor.delete_repeated_first_body_row(version, cell.table, cell.row),
         RowDeletion::VerticalMerge => editor.delete_table_strip(version, cell, true),
         RowDeletion::FirstTitle => editor.delete_empty_first_title_row(version, cell.table, cell.row),

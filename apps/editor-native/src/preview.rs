@@ -4596,13 +4596,21 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         if !matches!(self.view_source(), Ok(_) | Err(FileError::NoFileBinding)) {
             return self.show_notice("디스크의 원본 파일이 바뀌어 행을 넣지 않았습니다.");
         }
-        let Ok(receipt) = self.editor.insert_table_row(self.version, address.table, row) else {
-            return self.show_notice("현재 표에 행을 넣을 수 없습니다.");
+        let (version, table) = match self.editor.insert_table_row(self.version, address.table, row) {
+            Ok(receipt) => (receipt.version, receipt.table),
+            // A merged table keeps every span through its verified grid edit.
+            Err(DocumentError::Unsupported) => match self.editor.edit_merged_table_grid(
+                self.version, address.table, jueony_editor_native::MergedTableEdit::InsertRow { index: row },
+            ) {
+                Ok((version, _)) => (version, address.table),
+                Err(_) => return self.show_notice("현재 표에 행을 넣을 수 없습니다."),
+            },
+            Err(_) => return self.show_notice("현재 표에 행을 넣을 수 없습니다."),
         };
         let paragraph = CellParagraph {
-            table: receipt.table, row: if below { address.row } else { next_row }, ..address
+            table, row: if below { address.row } else { next_row }, ..address
         };
-        self.finish_table_structure(receipt.version, CellTextPosition { paragraph, ..caret }, "표에 빈 행을 넣었습니다.");
+        self.finish_table_structure(version, CellTextPosition { paragraph, ..caret }, "표에 빈 행을 넣었습니다.");
     }
 
     pub(crate) fn insert_table_column(&mut self, side: TableColumnSide) {
@@ -4613,19 +4621,29 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         if !matches!(self.view_source(), Ok(_) | Err(FileError::NoFileBinding)) {
             return self.show_notice("디스크의 원본 파일이 바뀌어 열을 넣지 않았습니다.");
         }
-        let receipt = match self.editor.insert_table_column(self.version, source.table, source.column, side) {
-            Ok(receipt) => receipt,
+        let (version, table, inserted_column) = match self.editor.insert_table_column(self.version, source.table, source.column, side) {
+            Ok(receipt) => (receipt.version, receipt.table, receipt.inserted_column),
             Err(DocumentError::TableColumnWouldChangeLayout) => {
                 return self.show_notice("빈 열을 넣으면 표나 주변 배치가 바뀝니다. 여유가 있는 표에서 시도하세요.");
+            }
+            // A merged HWP table keeps every span through its verified grid edit.
+            Err(DocumentError::Unsupported) => {
+                let index = source.column.saturating_add(u16::from(side == TableColumnSide::Right));
+                match self.editor.edit_merged_table_grid(
+                    self.version, source.table, jueony_editor_native::MergedTableEdit::InsertColumn { index },
+                ) {
+                    Ok((version, _)) => (version, source.table, index),
+                    Err(_) => return self.show_notice("현재 표에 열을 넣을 수 없습니다."),
+                }
             }
             Err(_) => return self.show_notice("현재 표에 열을 넣을 수 없습니다."),
         };
         let paragraph = CellParagraph {
-            table: receipt.table,
-            column: source.column + u16::from(receipt.inserted_column <= source.column),
+            table,
+            column: source.column + u16::from(inserted_column <= source.column),
             ..source
         };
-        self.finish_table_structure(receipt.version, CellTextPosition { paragraph, ..caret }, "표에 빈 열을 넣었습니다.");
+        self.finish_table_structure(version, CellTextPosition { paragraph, ..caret }, "표에 빈 열을 넣었습니다.");
     }
 
     fn finish_table_structure(&mut self, version: DocumentVersion, caret: CellTextPosition, notice: &str) {

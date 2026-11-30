@@ -646,6 +646,20 @@ pub enum TableColumnSide {
     Right,
 }
 
+/// One row or column edit of a one-page body table whose merged cells tile its grid exactly.
+/// Merged cells that cross the edited row or column grow or shrink with it and keep their content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpanGridEdit {
+    /// Insert a blank row that becomes row `index`. The row count appends a row.
+    InsertRow { index: u16 },
+    /// Delete one row. With `empty_only`, every removed cell must be blank and the bottom row is kept.
+    DeleteRow { row: u16, empty_only: bool },
+    /// Insert a blank column that becomes column `index`. HWP documents only.
+    InsertColumn { index: u16 },
+    /// Delete one column. HWP documents only.
+    DeleteColumn { column: u16, empty_only: bool },
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AppliedTableColumnInsertion {
     pub table: TableAddress,
@@ -2805,6 +2819,12 @@ impl Document {
         side: TableColumnSide,
     ) -> Result<AppliedTableColumnInsertion, TableColumnInsertionError> {
         self.inner.insert_table_column(table, selected_column, side)
+    }
+
+    /// Edits one row or column of a verified merged table and returns its new row and column counts.
+    /// The stored sizes, the layout and a same-format readback must agree, otherwise nothing changes.
+    pub fn edit_span_grid(&mut self, table: TableAddress, edit: SpanGridEdit) -> Result<(u16, u16), EditDocumentError> {
+        self.inner.edit_span_grid(table, edit)
     }
 
     /// Creates a plain body table with equal-as-possible columns whose widths sum

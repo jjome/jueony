@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 use crate::{
     TextRange,
     agent_context::{
-        AgentAction, AgentContextBuilder, AgentInstruction, BudgetLeft, EditScope, RunLimits, TurnObservation,
-        decode_action,
+        AgentAction, AgentContextBuilder, AgentInstruction, BudgetLeft, EditScope, RunLimits, StoryLabel,
+        TurnObservation, decode_action,
     },
     agent_ports::{AgentModelPort, AppliedEdit, DocumentEditFacade, DocumentReadFacade, EditResolution, ProposedEdit},
     agent_run_record::{AgentRunRecord, RunEdit, RunEnd, ToolKind},
@@ -136,6 +136,23 @@ impl AgentLoop {
             calls: Vec::new(), tools: Vec::new(), model_turns: 0, input_characters: 0, read_characters: 0,
             replanned: false, retry_pending: false, committed: Vec::new(), edit: RunEdit::None, end: None, answer: None,
         })
+    }
+
+    /// A run over one story — a table cell, header or footer — instead of body paragraphs.
+    /// `targets` are in story coordinates: section 0, paragraph index inside the story. The host
+    /// supplies a story read facade (`agent_story::StoryReadFacade`) and routes the proposal to
+    /// that story's own approval path.
+    pub fn with_story(
+        instruction: AgentInstruction, story: StoryLabel, targets: &[(&str, TextRange)], limits: RunLimits, tab: u64,
+    ) -> Result<Self, StartError> {
+        let mut run = Self::with_ranges(instruction, targets, limits, tab)?;
+        run.builder.set_story(story).map_err(|_| StartError::InvalidScope)?;
+        Ok(run)
+    }
+
+    /// The story of a story run; `None` for a body run.
+    pub fn story(&self) -> Option<&StoryLabel> {
+        self.builder.story()
     }
 
     /// The first approved range in the UTF-8 coordinates of the approved revision.

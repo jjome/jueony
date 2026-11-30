@@ -160,11 +160,11 @@ impl ApprovedDocumentContext {
     }
 }
 
-fn length(windows: &[Range<usize>]) -> usize {
+pub(crate) fn length(windows: &[Range<usize>]) -> usize {
     windows.iter().map(|window| window.len()).sum()
 }
 
-fn merge_window(previous: &[Range<usize>], window: Range<usize>) -> Vec<Range<usize>> {
+pub(crate) fn merge_window(previous: &[Range<usize>], window: Range<usize>) -> Vec<Range<usize>> {
     let mut sorted = previous.to_vec();
     sorted.push(window);
     sorted.sort_unstable_by_key(|range| range.start);

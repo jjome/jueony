@@ -26,6 +26,8 @@ pub mod agent_loop;
 #[cfg(windows)]
 pub mod agent_scope;
 #[cfg(windows)]
+pub mod agent_story;
+#[cfg(windows)]
 pub mod document_read_seed;
 pub mod selection_read;
 #[path = "domain/services/editing.rs"]

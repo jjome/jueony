@@ -126,3 +126,75 @@ pub(crate) trait DocumentReads: DocumentEngine {
         &self, document: &Self::Document, address: HeaderFooterAddress,
     ) -> Option<crate::story_evidence::StoryEvidence>;
 }
+
+/// Stored style, formula and character style queries on an open engine document.
+pub(crate) trait DocumentStyleReads: DocumentEngine {
+    /// Engine evidence for one stored SUM or direct formula refresh that a user approves.
+    type SumRefreshPlan;
+
+    fn preview_stored_sum_refresh(
+        &self, document: &Self::Document, source: crate::CellParagraph, include_average: bool,
+    ) -> Result<Self::SumRefreshPlan, DocumentError>;
+
+    fn preview_stored_formula_edit(
+        &self, document: &Self::Document, source: crate::CellParagraph, expression: &str, format: &str,
+    ) -> Result<Self::SumRefreshPlan, DocumentError>;
+
+    /// The stored expression, precision and cached value of a cell formula.
+    fn stored_formula_parts<'a>(
+        &self, document: &'a Self::Document, source: crate::CellParagraph,
+    ) -> Option<(&'a str, &'a str, &'a str)>;
+
+    fn stored_table_formula<'a>(&self, document: &'a Self::Document, source: crate::CellParagraph) -> Option<&'a str>;
+
+    /// Whether a named character style owns its shape and which text stores it.
+    fn character_style_link(&self, document: &Self::Document, style: u8) -> Result<crate::CharacterStyleLink, DocumentError>;
+
+    #[cfg(windows)]
+    fn paragraph_style_owners(&self, document: &Self::Document, style: u8) -> Result<crate::ParagraphStyleOwners, DocumentError>;
+
+    /// Paragraph and character shape IDs a paragraph style declares.
+    #[cfg(windows)]
+    fn paragraph_style_shape_ids(&self, document: &Self::Document, style: u8) -> Result<(u16, u16), DocumentError>;
+
+    /// Style, paragraph shape and character shape of the primary paragraph of a merged cell.
+    #[cfg(windows)]
+    fn merged_primary_paragraph_shape_ids(
+        &self, document: &Self::Document, target: crate::CellParagraph,
+    ) -> Result<(u8, u16, u32), DocumentError>;
+
+    /// The payload fingerprint and stored size of a direct inline PNG.
+    #[cfg(windows)]
+    fn inline_png_view_stamp(
+        &self, document: &Self::Document, owner: crate::BodyObjectAddress,
+    ) -> Option<(crate::view_preferences::DocumentContentFingerprint, crate::PageLength, crate::PageLength)>;
+
+    #[cfg(windows)]
+    fn stored_paragraph_style_basics(&self, document: &Self::Document, style: u8) -> Result<crate::ParagraphStyleBasics, DocumentError>;
+
+    #[cfg(windows)]
+    fn match_paragraph_style_basics(
+        &self, document: &Self::Document, expected: &crate::ParagraphStyleBasics, fonts: [&str; 7],
+    ) -> Result<(), DocumentError>;
+
+    /// A Jueony style package with the given paragraph style roots. `saved_format` is the bound file's format.
+    #[cfg(windows)]
+    fn export_portable_paragraph_styles(
+        &self, document: &Self::Document, roots: &[u8], pair_only: bool, saved_format: Option<super::DocumentFormat>,
+    ) -> Result<Vec<u8>, DocumentError>;
+
+    /// A Jueony style package for one paragraph or character style.
+    #[cfg(windows)]
+    fn export_portable_styles(
+        &self, document: &Self::Document, style: u8, saved_format: Option<super::DocumentFormat>,
+    ) -> Result<Vec<u8>, DocumentError>;
+
+    #[cfg(windows)]
+    fn export_body_outline_binding(&self, document: &Self::Document, paragraph: crate::Paragraph) -> Result<Vec<u8>, DocumentError>;
+
+    /// The outline level a portable binding gives one body paragraph, checked against this document.
+    #[cfg(windows)]
+    fn checked_body_outline_binding_level(
+        &self, document: &Self::Document, paragraph: crate::Paragraph, bytes: &[u8],
+    ) -> Result<u8, DocumentError>;
+}

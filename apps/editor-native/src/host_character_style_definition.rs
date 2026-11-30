@@ -1,7 +1,7 @@
 //! N012: host binding for the stored link of a named character style.
 
 use super::Host;
-use crate::contracts::DocumentError;
+use crate::contracts::{DocumentError, DocumentStyleReads};
 #[cfg(windows)]
 use crate::file_storage::{FileBinding, FileError};
 use crate::model::DocumentVersion;
@@ -10,7 +10,7 @@ impl Host {
     pub(crate) fn character_style_link(
         &self, version: DocumentVersion, style: u8,
     ) -> Result<crate::CharacterStyleLink, DocumentError> {
-        crate::adapters::RhwpWrap::character_style_link(self.current_document(version)?.engine_document(), style)
+        self.engine().character_style_link(self.current_document(version)?.engine_document(), style)
     }
 
     pub(crate) fn dedicate_character_style_shape(

@@ -155,3 +155,87 @@ impl DocumentReads for RhwpWrap {
         RhwpWrap::header_footer_story_evidence(document, address)
     }
 }
+
+impl crate::contracts::DocumentStyleReads for RhwpWrap {
+    type SumRefreshPlan = StoredSumPlan;
+
+    fn preview_stored_sum_refresh(
+        &self, document: &Document, source: CellParagraph, include_average: bool,
+    ) -> Result<StoredSumPlan, DocumentError> {
+        RhwpWrap::preview_stored_sum_refresh(document, source, include_average)
+    }
+
+    fn preview_stored_formula_edit(
+        &self, document: &Document, source: CellParagraph, expression: &str, format: &str,
+    ) -> Result<StoredSumPlan, DocumentError> {
+        RhwpWrap::preview_stored_formula_edit(document, source, expression, format)
+    }
+
+    fn stored_formula_parts<'a>(&self, document: &'a Document, source: CellParagraph) -> Option<(&'a str, &'a str, &'a str)> {
+        RhwpWrap::stored_formula_parts(document, source)
+    }
+
+    fn stored_table_formula<'a>(&self, document: &'a Document, source: CellParagraph) -> Option<&'a str> {
+        RhwpWrap::stored_table_formula(document, source)
+    }
+
+    fn character_style_link(&self, document: &Document, style: u8) -> Result<crate::CharacterStyleLink, DocumentError> {
+        RhwpWrap::character_style_link(document, style)
+    }
+
+    #[cfg(windows)]
+    fn paragraph_style_owners(&self, document: &Document, style: u8) -> Result<crate::ParagraphStyleOwners, DocumentError> {
+        RhwpWrap::paragraph_style_owners(document, style)
+    }
+
+    #[cfg(windows)]
+    fn paragraph_style_shape_ids(&self, document: &Document, style: u8) -> Result<(u16, u16), DocumentError> {
+        RhwpWrap::paragraph_style_shape_ids(document, style)
+    }
+
+    #[cfg(windows)]
+    fn merged_primary_paragraph_shape_ids(&self, document: &Document, target: CellParagraph) -> Result<(u8, u16, u32), DocumentError> {
+        merged_primary_paragraph_shape_ids(document, target)
+    }
+
+    #[cfg(windows)]
+    fn inline_png_view_stamp(
+        &self, document: &Document, owner: BodyObjectAddress,
+    ) -> Option<(crate::view_preferences::DocumentContentFingerprint, PageLength, PageLength)> {
+        RhwpWrap::inline_png_view_stamp(document, owner)
+    }
+
+    #[cfg(windows)]
+    fn stored_paragraph_style_basics(&self, document: &Document, style: u8) -> Result<crate::ParagraphStyleBasics, DocumentError> {
+        RhwpWrap::stored_paragraph_style_basics(document, style)
+    }
+
+    #[cfg(windows)]
+    fn match_paragraph_style_basics(
+        &self, document: &Document, expected: &crate::ParagraphStyleBasics, fonts: [&str; 7],
+    ) -> Result<(), DocumentError> {
+        RhwpWrap::match_paragraph_style_basics(document, expected, fonts)
+    }
+
+    #[cfg(windows)]
+    fn export_portable_paragraph_styles(
+        &self, document: &Document, roots: &[u8], pair_only: bool, saved_format: Option<DocumentFormat>,
+    ) -> Result<Vec<u8>, DocumentError> {
+        RhwpWrap::export_portable_paragraph_styles(document, roots, pair_only, saved_format)
+    }
+
+    #[cfg(windows)]
+    fn export_portable_styles(&self, document: &Document, style: u8, saved_format: Option<DocumentFormat>) -> Result<Vec<u8>, DocumentError> {
+        RhwpWrap::export_portable_styles(document, style, saved_format)
+    }
+
+    #[cfg(windows)]
+    fn export_body_outline_binding(&self, document: &Document, paragraph: Paragraph) -> Result<Vec<u8>, DocumentError> {
+        RhwpWrap::export_body_outline_binding(document, paragraph)
+    }
+
+    #[cfg(windows)]
+    fn checked_body_outline_binding_level(&self, document: &Document, paragraph: Paragraph, bytes: &[u8]) -> Result<u8, DocumentError> {
+        RhwpWrap::checked_body_outline_binding_level(document, paragraph, bytes)
+    }
+}

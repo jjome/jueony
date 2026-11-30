@@ -693,7 +693,7 @@ impl Jueony {
         self.host.comparison_source_table(version, max_cells)
     }
 
-    pub(crate) fn comparison_source_sum_table(&self, version: DocumentVersion, max_cells: usize) -> Option<rhwp_wrap::ComparisonSourceTable<'_>> {
+    pub(crate) fn comparison_source_sum_table(&self, version: DocumentVersion, max_cells: usize) -> Option<crate::model::ComparisonSumTable<'_>> {
         self.host.comparison_source_sum_table(version, max_cells)
     }
 

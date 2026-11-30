@@ -283,6 +283,28 @@ impl RhwpWrap {
     }
 }
 
+impl RhwpWrap {
+    /// The single direct table and its stored SUM fields, read for a version comparison.
+    pub(crate) fn comparison_source_sum_table(
+        document: &Document, max_cells: usize,
+    ) -> Option<crate::model::ComparisonSumTable<'_>> {
+        use crate::model::{ComparisonStoredSum, ComparisonSumCell, ComparisonSumTable};
+
+        let source = document.comparison_source_sum_table(max_cells)?;
+        Some(ComparisonSumTable {
+            address: app_table(source.address),
+            dimensions: source.dimensions,
+            cells: source.cells.into_iter().map(|cell| ComparisonSumCell {
+                start: cell.start,
+                paragraphs: cell.paragraphs,
+                stored_sum: cell.stored_sum.map(|sum| ComparisonStoredSum {
+                    field_id: sum.field_id, expression: sum.expression, precision: sum.precision, value: sum.value,
+                }),
+            }).collect(),
+        })
+    }
+}
+
 /// Converts the wrapper's story reading, keeping its record identities only as provenance.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(super) fn story_evidence(

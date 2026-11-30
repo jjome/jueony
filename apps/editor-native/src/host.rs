@@ -790,8 +790,8 @@ impl Host {
         Ok(self.editing.comparison_source_table(self.current_document(version)?, max_cells))
     }
 
-    pub(crate) fn comparison_source_sum_table(&self, version: DocumentVersion, max_cells: usize) -> Option<rhwp_wrap::ComparisonSourceTable<'_>> {
-        self.current_document(version).ok()?.engine_document().comparison_source_sum_table(max_cells)
+    pub(crate) fn comparison_source_sum_table(&self, version: DocumentVersion, max_cells: usize) -> Option<crate::model::ComparisonSumTable<'_>> {
+        RhwpWrap::comparison_source_sum_table(self.current_document(version).ok()?.engine_document(), max_cells)
     }
 
     pub(crate) fn flat_table_form(&self, version: DocumentVersion) -> Result<rhwp_wrap::FlatTableForm, DocumentError> {

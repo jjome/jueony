@@ -359,6 +359,27 @@ pub(crate) struct ComparisonSourceCell<'a> {
     pub paragraphs: Vec<&'a str>,
 }
 
+/// A comparison table whose cells may hold one stored SUM field.
+pub(crate) struct ComparisonSumTable<'a> {
+    pub address: TableAddress,
+    pub dimensions: (u16, u16),
+    pub cells: Vec<ComparisonSumCell<'a>>,
+}
+
+pub(crate) struct ComparisonSumCell<'a> {
+    pub start: (u16, u16),
+    pub paragraphs: Vec<&'a str>,
+    pub stored_sum: Option<ComparisonStoredSum<'a>>,
+}
+
+/// The stored expression, precision and cached value of one SUM field.
+pub(crate) struct ComparisonStoredSum<'a> {
+    pub field_id: u32,
+    pub expression: &'a str,
+    pub precision: &'a str,
+    pub value: &'a str,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TableDimensions {
     pub rows: u16,

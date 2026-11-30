@@ -15,6 +15,8 @@ pub mod form_link;
 pub mod form_copy;
 #[path = "business_template_drafts.rs"]
 pub mod drafts;
+#[path = "business_template_fields.rs"]
+pub mod form_fields;
 #[path = "business_template_store.rs"]
 mod store;
 #[path = "business_template_review.rs"]

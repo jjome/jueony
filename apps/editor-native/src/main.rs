@@ -37,6 +37,8 @@ mod macro_dialog;
 #[cfg(windows)]
 mod macro_library_dialog;
 #[cfg(windows)]
+mod modal_activation;
+#[cfg(windows)]
 mod model_dialog;
 #[cfg(windows)]
 mod n_up;
@@ -90,6 +92,10 @@ mod reference_selection_dialog;
 mod reference_source;
 #[cfg(windows)]
 mod render;
+#[cfg(windows)]
+mod review_structure;
+#[cfg(windows)]
+mod screen_fit;
 #[cfg(windows)]
 mod selection;
 #[cfg(windows)]

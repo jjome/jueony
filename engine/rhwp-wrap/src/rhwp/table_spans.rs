@@ -31,7 +31,9 @@ impl EngineDocument {
             return Err(UnsupportedContent);
         }
         let index = table.cell_index_at(target.row, target.column).ok_or(InvalidRange)?;
-        let vertical = !field_tail && self.opened_format == Some(DocumentFormat::Hwpx)
+        // A primary covering more than one row is limited to equal-length edits that a
+        // same-format reopen proves; see `replace_merged_primary_paragraph`.
+        let vertical = !field_tail && self.opened_format.is_some()
             && self.core.page_count() == 1 && vertical_primary_shape(table, target);
         let cell = table.cells.get(index).filter(|cell| (cell.row, cell.col) == (target.row, target.column)
             && ((cell.row_span == 1 && cell.col_span > 1) || vertical)
@@ -142,7 +144,10 @@ impl EngineDocument {
                 if vertical_primary_frame(core, target, original_page)? != frame {
                     return Err(EditFailed);
                 }
-                let output = core.export_hwpx_native_with_report().map_err(|_| EditFailed)?;
+                let output = match format {
+                    Some(DocumentFormat::Hwp) => core.export_hwp_with_adapter_snapshot_with_report(),
+                    _ => core.export_hwpx_native_with_report(),
+                }.map_err(|_| EditFailed)?;
                 if !output.content_loss().is_empty() { return Err(EditFailed); }
                 let reopened = EngineDocument::open(&output.into_bytes()).map_err(|_| EditFailed)?;
                 let (_, _, saved, page) = reopened.merged_primary_source(target)?;
@@ -784,12 +789,12 @@ fn complete_grid(core: &DocumentCore, address: TableAddress, table: &Table) -> R
     Ok(grid_page(core, address, table)?.is_some())
 }
 
+/// A primary cell that covers more than one row: a vertical or a rectangular merge.
+/// Any of its paragraphs is addressable. The edit itself keeps the length and proves the page frame.
 fn vertical_primary_shape(table: &Table, target: CellParagraph) -> bool {
-    (table.row_count, table.col_count, target.row, target.column, target.paragraph) == (2, 2, 0, 0, 0)
-        && matches!(table.cells.as_slice(), [owner, top, bottom]
-            if (owner.row, owner.col, owner.row_span, owner.col_span, owner.paragraphs.len()) == (0, 0, 2, 1, 1)
-                && (top.row, top.col, top.row_span, top.col_span) == (0, 1, 1, 1)
-                && (bottom.row, bottom.col, bottom.row_span, bottom.col_span) == (1, 1, 1, 1))
+    table.cell_index_at(target.row, target.column).and_then(|index| table.cells.get(index))
+        .is_some_and(|owner| (owner.row, owner.col) == (target.row, target.column)
+            && owner.row_span > 1 && owner.col_span >= 1 && target.paragraph < owner.paragraphs.len())
 }
 
 fn vertical_primary_frame(core: &DocumentCore, target: CellParagraph, page: u32) -> Result<[u8; 32], EditDocumentError> {
@@ -803,7 +808,8 @@ fn vertical_primary_frame(core: &DocumentCore, target: CellParagraph, page: u32)
             let mut matches = 0;
             for child in &mut node.children {
                 if matches!(&child.node_type, RenderNodeType::TableCell(cell)
-                    if (cell.row, cell.col, cell.row_span, cell.col_span) == (0, 0, 2, 1) && !cell.page_fragment)
+                    if (cell.row as u64, cell.col as u64) == (target.row as u64, target.column as u64)
+                        && cell.row_span as u64 > 1 && !cell.page_fragment)
                 {
                     child.children.clear();
                     matches += 1;
@@ -1234,3 +1240,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "table_spans_followup_tests.rs"]
+mod followup_tests;

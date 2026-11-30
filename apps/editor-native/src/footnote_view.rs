@@ -1,7 +1,15 @@
 use super::*;
 use crate::note_editing::{BodyNoteAddress, BodyNoteKind};
+use crate::story_evidence::StoryEvidenceFingerprint;
 
 const MAX_NOTE_BYTES: u64 = 2048;
+
+/// Decides whether a saved selection may be compared with the current story.
+/// A record written before story evidence existed carries none and passes;
+/// a record that carries evidence needs the same evidence read again.
+fn evidence_still_matches(stored: Option<StoryEvidenceFingerprint>, current: Option<StoryEvidenceFingerprint>) -> bool {
+    stored.is_none_or(|stored| current == Some(stored))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -24,9 +32,22 @@ pub struct BodyNoteView {
     marker_byte: usize,
     anchor: usize,
     focus: usize,
+    /// Owner, context, text and format digest of a root footnote story.
+    /// Endnotes carry none; records written before it existed carry none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    evidence: Option<StoryEvidenceFingerprint>,
 }
 
 pub type FootnoteView = BodyNoteView;
+
+fn root_footnote_evidence(
+    editor: &crate::Jueony, version: crate::DocumentVersion, address: BodyNoteAddress, text: &str,
+) -> Option<StoryEvidenceFingerprint> {
+    if address.kind != BodyNoteKind::Footnote {
+        return None;
+    }
+    editor.root_footnote_story_evidence(version, address)?.fingerprint(text)
+}
 
 fn paragraph_footnote_extension<const PARAGRAPHS: u8>() -> Result<&'static str, ViewPreferencesError> {
     match PARAGRAPHS {
@@ -57,9 +78,24 @@ pub struct ParagraphFootnoteSelection<const PARAGRAPHS: u8> {
     page: u32,
     text: DocumentContentFingerprint,
     range: (usize, usize),
+    /// Owner, context, text and per-paragraph format digest of the footnote story.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    evidence: Option<StoryEvidenceFingerprint>,
 }
 
 impl<const PARAGRAPHS: u8> ParagraphFootnoteSelection<PARAGRAPHS> {
+    /// Binds the selection to the story evidence read when it was made.
+    pub fn bind_evidence(mut self, evidence: StoryEvidenceFingerprint) -> Self {
+        self.evidence = Some(evidence);
+        self
+    }
+
+    /// Hands the record on to `restore` only while the story evidence matches.
+    /// `restore` itself rejects a record that still carries evidence.
+    pub fn for_evidence(mut self, current: Option<StoryEvidenceFingerprint>) -> Option<Self> {
+        evidence_still_matches(self.evidence.take(), current).then_some(self)
+    }
+
     pub fn range_is_valid(text: &str, range: (usize, usize)) -> bool {
         match PARAGRAPHS {
             2 => {
@@ -102,6 +138,7 @@ impl<const PARAGRAPHS: u8> ParagraphFootnoteSelection<PARAGRAPHS> {
         };
         Some(Self {
             fingerprint, generation, owner, page, text: DocumentContentFingerprint::of(text.as_bytes()), range,
+            evidence: None,
         })
     }
 
@@ -158,6 +195,7 @@ impl BodyNoteView {
             kind: kind_tag(address.kind), generation: None,
             fingerprint, section: address.anchor.section, paragraph: address.anchor.index, control: address.control,
             marker_byte: marker.byte, anchor: range.0, focus: range.1,
+            evidence: root_footnote_evidence(editor, version, address, text),
         })
     }
 
@@ -182,7 +220,13 @@ impl BodyNoteView {
         {
             return None;
         }
-        (Self::capture_note(fingerprint, editor, version, address, range)? == self).then_some(range)
+        let mut current = Self::capture_note(fingerprint, editor, version, address, range)?;
+        if !evidence_still_matches(self.evidence, current.evidence) {
+            return None;
+        }
+        // A record from before story evidence is compared on everything else.
+        current.evidence = self.evidence;
+        (current == self).then_some(range)
     }
 
     /// Restore only when the original marker is on the currently displayed page.

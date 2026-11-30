@@ -1,0 +1,402 @@
+//! G083 — the three public boundaries an agent run crosses.
+//!
+//! * [`DocumentReadFacade`] answers read-only lookups for one approved document revision.
+//! * [`DocumentEditFacade`] routes one proposed edit through local approval and reports what happened.
+//! * [`AgentModelPort`] runs one model turn. It receives assembled text and returns reply text.
+//!
+//! A run owns none of the three. The document side has no provider handle and the provider side
+//! has no editor, file path, workspace or window handle.
+
+use std::{ops::Range, sync::Arc, time::Duration};
+
+use sha2::{Digest, Sha256};
+
+use crate::{
+    DocumentError, DocumentVersion, Jueony, Paragraph, ReplaceText, TextRange,
+    document_context::{ApprovedDocumentContext, ContextError, ParagraphList},
+    model_runtime::{
+        ApiKey, Cancellation, GenerationRequest, ModelFailure, ModelSelection, NetworkConsent,
+        OpenAiCompatibleLoopback, ProviderId, ProviderPort, StrictTool, StrictToolPort,
+    },
+};
+
+/// Text returned by one read, in Unicode scalar offsets of its paragraph.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReadWindow {
+    pub text: String,
+    pub characters: Range<usize>,
+    pub next_offset: Option<usize>,
+}
+
+/// Read-only lookups bound to the revision the user approved.
+pub trait DocumentReadFacade {
+    /// Fails once the approved editor or revision is no longer the live one.
+    fn check_current(&self) -> Result<(), ContextError>;
+
+    /// Returns addresses only. Listing spends no text budget and authorizes no edit.
+    fn list(&self, section: usize, offset: usize) -> Result<ParagraphList, ContextError>;
+
+    fn read(&mut self, paragraph: Paragraph, start: usize, count: usize) -> Result<ReadWindow, ContextError>;
+
+    /// Whether `range` lies in the approved edit scope and inside text this run has read.
+    fn check_edit(&self, range: &TextRange) -> Result<(), ContextError>;
+
+    /// Unicode scalars spent from the read budget so far.
+    fn characters_read(&self) -> usize;
+}
+
+/// The read facade over the native engine and one explicit user approval.
+pub struct ApprovedReadFacade<'a> {
+    editor: &'a Jueony,
+    context: &'a mut ApprovedDocumentContext,
+}
+
+impl<'a> ApprovedReadFacade<'a> {
+    pub fn new(editor: &'a Jueony, context: &'a mut ApprovedDocumentContext) -> Self {
+        Self { editor, context }
+    }
+}
+
+impl DocumentReadFacade for ApprovedReadFacade<'_> {
+    fn check_current(&self) -> Result<(), ContextError> {
+        self.context.check_current(self.editor)
+    }
+
+    fn list(&self, section: usize, offset: usize) -> Result<ParagraphList, ContextError> {
+        self.context.check_current(self.editor)?;
+        self.context.list(self.editor, section, offset)
+    }
+
+    fn read(&mut self, paragraph: Paragraph, start: usize, count: usize) -> Result<ReadWindow, ContextError> {
+        self.context.check_current(self.editor)?;
+        let window = self.context.read(self.editor, paragraph, start, count)?;
+        Ok(ReadWindow { text: window.text.to_owned(), characters: window.characters, next_offset: window.next_offset })
+    }
+
+    fn check_edit(&self, range: &TextRange) -> Result<(), ContextError> {
+        self.context.check_current(self.editor)?;
+        self.context.check_edit(self.editor, range)
+    }
+
+    fn characters_read(&self) -> usize {
+        self.context.characters_read()
+    }
+}
+
+/// One literal replacement of a body range, in the UTF-8 coordinates of the approved revision.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProposedEdit {
+    pub range: TextRange,
+    pub replacement: String,
+}
+
+/// Size and digest of a text. It confirms an applied edit without retaining the text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextStamp {
+    pub bytes: usize,
+    pub characters: usize,
+    pub sha256: [u8; 32],
+}
+
+impl TextStamp {
+    pub fn of(text: &str) -> Self {
+        Self { bytes: text.len(), characters: text.chars().count(), sha256: Sha256::digest(text.as_bytes()).into() }
+    }
+}
+
+/// One committed edit and the result of reading it back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppliedEdit {
+    pub original: DocumentVersion,
+    pub applied: DocumentVersion,
+    /// The replaced range in the original revision.
+    pub range: TextRange,
+    pub before: TextStamp,
+    /// Stamp of the replacement the user approved.
+    pub approved: TextStamp,
+    /// Stamp of the same range read from the applied revision. `None` if it could not be read.
+    pub read_back: Option<TextStamp>,
+}
+
+impl AppliedEdit {
+    /// True only when the applied revision holds exactly the approved replacement.
+    pub fn verified(&self) -> bool {
+        self.read_back == Some(self.approved)
+    }
+}
+
+/// What the host learned after routing a proposal through local approval.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EditResolution {
+    /// The user declined or closed the review. The document is unchanged.
+    Declined,
+    /// The approval path refused before any change: stale revision, changed text,
+    /// protected range, or a failed copy check. The document is unchanged.
+    Rejected,
+    /// The approved text equals the current text. No revision or undo entry was created.
+    Unchanged,
+    /// Exactly one undo unit was committed.
+    Applied(AppliedEdit),
+}
+
+/// Routes one proposal through local review. Only an explicit approval may change the document,
+/// and one approval is at most one undo unit.
+pub trait DocumentEditFacade {
+    fn resolve(&mut self, edit: &ProposedEdit) -> EditResolution;
+}
+
+/// The exact text a reviewer sees before deciding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EditPreview<'a> {
+    pub version: DocumentVersion,
+    pub range: &'a TextRange,
+    pub before: &'a str,
+    pub after: &'a str,
+}
+
+/// The edit facade for hosts without a review window. `approve` stands in for the reviewer and
+/// sees the exact before and after text. The window editor keeps its own approval controller and
+/// reports the same [`EditResolution`].
+pub struct ApprovedBodyEditFacade<'a, F> {
+    editor: &'a mut Jueony,
+    identity: Arc<()>,
+    version: DocumentVersion,
+    scope: Vec<TextRange>,
+    approve: F,
+    committed: bool,
+}
+
+impl<'a, F: FnMut(EditPreview<'_>) -> bool> ApprovedBodyEditFacade<'a, F> {
+    /// `scope` lists the ranges the user allowed this run to replace at `version`.
+    pub fn new(editor: &'a mut Jueony, version: DocumentVersion, scope: Vec<TextRange>, approve: F) -> Self {
+        let identity = editor.review_identity();
+        Self { editor, identity, version, scope, approve, committed: false }
+    }
+
+    fn capture(&self, edit: &ProposedEdit) -> Result<(String, [u8; 32]), DocumentError> {
+        if !self.scope.contains(&edit.range) {
+            return Err(DocumentError::InvalidRange);
+        }
+        self.editor.check_document_edit_policy(self.version)?;
+        if !self.editor.tables(self.version, edit.range.paragraph)?.is_empty() {
+            return Err(DocumentError::Unsupported);
+        }
+        let paragraph = self.editor.paragraph(self.version, edit.range.paragraph)?;
+        let before = paragraph.get(edit.range.bytes.clone()).ok_or(DocumentError::InvalidRange)?;
+        if before.chars().any(char::is_control) || edit.replacement.chars().any(char::is_control) {
+            return Err(DocumentError::Unsupported);
+        }
+        if !edit.range.bytes.is_empty()
+            && !self.editor.body_range_has_single_character_shape(self.version, edit.range.clone())?
+        {
+            return Err(DocumentError::Unsupported);
+        }
+        Ok((before.to_owned(), Sha256::digest(paragraph.as_bytes()).into()))
+    }
+}
+
+impl<F: FnMut(EditPreview<'_>) -> bool> DocumentEditFacade for ApprovedBodyEditFacade<'_, F> {
+    fn resolve(&mut self, edit: &ProposedEdit) -> EditResolution {
+        // One facade serves one approved revision. A second proposal needs a new approval scope.
+        if self.committed || !Arc::ptr_eq(&self.identity, &self.editor.review_identity()) {
+            return EditResolution::Rejected;
+        }
+        let Ok((before, digest)) = self.capture(edit) else { return EditResolution::Rejected };
+        let preview = EditPreview { version: self.version, range: &edit.range, before: &before, after: &edit.replacement };
+        if !(self.approve)(preview) {
+            return EditResolution::Declined;
+        }
+        // The reviewer may have taken time. Compare the paragraph again before the single commit.
+        let unchanged_context = self.editor.paragraph(self.version, edit.range.paragraph).is_ok_and(|paragraph| {
+            <[u8; 32]>::from(Sha256::digest(paragraph.as_bytes())) == digest
+                && paragraph.get(edit.range.bytes.clone()) == Some(before.as_str())
+        });
+        if !unchanged_context {
+            return EditResolution::Rejected;
+        }
+        if before == edit.replacement {
+            return EditResolution::Unchanged;
+        }
+        let applied = match self.editor.replace_text(ReplaceText {
+            version: self.version, range: edit.range.clone(), replacement: &edit.replacement,
+        }) {
+            Ok(applied) if applied != self.version => applied,
+            Ok(_) => return EditResolution::Unchanged,
+            Err(_) => return EditResolution::Rejected,
+        };
+        self.committed = true;
+        let approved = TextStamp::of(&edit.replacement);
+        let read_back = edit.range.bytes.start.checked_add(approved.bytes).and_then(|end| {
+            self.editor.paragraph(applied, edit.range.paragraph).ok()?.get(edit.range.bytes.start..end)
+        }).map(TextStamp::of);
+        EditResolution::Applied(AppliedEdit {
+            original: self.version, applied, range: edit.range.clone(),
+            before: TextStamp::of(&before), approved, read_back,
+        })
+    }
+}
+
+/// Both document facades over one exclusively borrowed editor, for a host that runs a whole
+/// agent run on one thread. Reads stop at the approved revision; one approved edit may follow.
+pub struct ApprovedDocumentSession<'a, F> {
+    edits: ApprovedBodyEditFacade<'a, F>,
+    context: ApprovedDocumentContext,
+}
+
+impl<'a, F: FnMut(EditPreview<'_>) -> bool> ApprovedDocumentSession<'a, F> {
+    pub fn new(
+        editor: &'a mut Jueony, version: DocumentVersion, scope: Vec<TextRange>, approve: F,
+    ) -> Result<Self, ContextError> {
+        let context = ApprovedDocumentContext::from_user_approval(editor, version, scope.clone())?;
+        Ok(Self { edits: ApprovedBodyEditFacade::new(editor, version, scope, approve), context })
+    }
+}
+
+impl<F> DocumentReadFacade for ApprovedDocumentSession<'_, F> {
+    fn check_current(&self) -> Result<(), ContextError> {
+        self.context.check_current(self.edits.editor)
+    }
+
+    fn list(&self, section: usize, offset: usize) -> Result<ParagraphList, ContextError> {
+        self.context.check_current(self.edits.editor)?;
+        self.context.list(self.edits.editor, section, offset)
+    }
+
+    fn read(&mut self, paragraph: Paragraph, start: usize, count: usize) -> Result<ReadWindow, ContextError> {
+        self.context.check_current(self.edits.editor)?;
+        let window = self.context.read(self.edits.editor, paragraph, start, count)?;
+        Ok(ReadWindow { text: window.text.to_owned(), characters: window.characters, next_offset: window.next_offset })
+    }
+
+    fn check_edit(&self, range: &TextRange) -> Result<(), ContextError> {
+        self.context.check_current(self.edits.editor)?;
+        self.context.check_edit(self.edits.editor, range)
+    }
+
+    fn characters_read(&self) -> usize {
+        self.context.characters_read()
+    }
+}
+
+impl<F: FnMut(EditPreview<'_>) -> bool> DocumentEditFacade for ApprovedDocumentSession<'_, F> {
+    fn resolve(&mut self, edit: &ProposedEdit) -> EditResolution {
+        self.edits.resolve(edit)
+    }
+}
+
+/// One model turn. Implementations send exactly `payload` to the approved destination.
+pub trait AgentModelPort {
+    fn turn(&self, payload: &str, cancellation: &Cancellation, timeout: Duration) -> Result<String, ModelFailure>;
+}
+
+impl<T: AgentModelPort + ?Sized> AgentModelPort for Arc<T> {
+    fn turn(&self, payload: &str, cancellation: &Cancellation, timeout: Duration) -> Result<String, ModelFailure> {
+        (**self).turn(payload, cancellation, timeout)
+    }
+}
+
+/// The model, consent and key one run was approved for.
+pub struct ApprovedModel {
+    selection: ModelSelection,
+    consent: NetworkConsent,
+    key: Option<Arc<ApiKey>>,
+}
+
+impl ApprovedModel {
+    /// `consent` must come from the user's review of this exact model and destination.
+    pub fn new(selection: ModelSelection, consent: NetworkConsent, key: Option<Arc<ApiKey>>) -> Result<Self, ModelFailure> {
+        if !consent.permits(&selection) {
+            return Err(ModelFailure::ConsentRequired);
+        }
+        Ok(Self { selection, consent, key })
+    }
+
+    pub fn selection(&self) -> &ModelSelection {
+        &self.selection
+    }
+
+    /// The request a turn would send. Callers use it for policy checks before a turn starts.
+    pub fn request<'a>(&'a self, payload: &'a str) -> GenerationRequest<'a> {
+        GenerationRequest { selection: &self.selection, prompt: payload, consent: Some(&self.consent) }
+    }
+
+    fn key(&self) -> Result<&ApiKey, ModelFailure> {
+        self.key.as_deref().ok_or(ModelFailure::InvalidCredential)
+    }
+}
+
+/// Runs a turn through any provider that returns text.
+pub struct TextTurnPort<P> {
+    provider: P,
+    model: Arc<ApprovedModel>,
+}
+
+impl<P: ProviderPort> TextTurnPort<P> {
+    pub fn new(provider: P, model: Arc<ApprovedModel>) -> Self {
+        Self { provider, model }
+    }
+}
+
+impl<P: ProviderPort> AgentModelPort for TextTurnPort<P> {
+    fn turn(&self, payload: &str, cancellation: &Cancellation, timeout: Duration) -> Result<String, ModelFailure> {
+        let outcome = self.provider.generate(self.model.request(payload), self.model.key()?, cancellation, timeout)?;
+        if &outcome.selection != self.model.selection() {
+            return Err(ModelFailure::InvalidResponse);
+        }
+        Ok(outcome.text)
+    }
+}
+
+/// A strict tool definition owned by the caller for the life of a run.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OwnedStrictTool {
+    pub name: String,
+    pub description: String,
+    pub parameters: serde_json::Value,
+}
+
+/// Runs a turn as one strict tool call. The reply is that call's JSON arguments.
+pub struct StrictTurnPort<P> {
+    provider: P,
+    model: Arc<ApprovedModel>,
+    tool: OwnedStrictTool,
+}
+
+impl<P: StrictToolPort> StrictTurnPort<P> {
+    pub fn new(provider: P, model: Arc<ApprovedModel>, tool: OwnedStrictTool) -> Self {
+        Self { provider, model, tool }
+    }
+}
+
+impl<P: StrictToolPort> AgentModelPort for StrictTurnPort<P> {
+    fn turn(&self, payload: &str, cancellation: &Cancellation, timeout: Duration) -> Result<String, ModelFailure> {
+        let tool = StrictTool {
+            name: &self.tool.name, description: &self.tool.description, parameters: self.tool.parameters.clone(),
+        };
+        self.provider.call_strict_tool(self.model.request(payload), None, tool, self.model.key()?, cancellation, timeout)
+    }
+}
+
+/// Runs a turn through the user's approved OpenAI-compatible model on 127.0.0.1. It takes no key.
+pub struct LoopbackTurnPort {
+    model: Arc<ApprovedModel>,
+}
+
+impl LoopbackTurnPort {
+    pub fn new(model: Arc<ApprovedModel>) -> Result<Self, ModelFailure> {
+        if !matches!(model.selection().provider(), ProviderId::OpenAiCompatibleLoopback(_)) {
+            return Err(ModelFailure::InvalidModel);
+        }
+        Ok(Self { model })
+    }
+}
+
+impl AgentModelPort for LoopbackTurnPort {
+    fn turn(&self, payload: &str, cancellation: &Cancellation, timeout: Duration) -> Result<String, ModelFailure> {
+        let outcome = OpenAiCompatibleLoopback::generate(self.model.request(payload), None, cancellation, timeout)?;
+        if &outcome.selection != self.model.selection() {
+            return Err(ModelFailure::InvalidResponse);
+        }
+        Ok(outcome.text)
+    }
+}

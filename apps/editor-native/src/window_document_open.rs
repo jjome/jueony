@@ -1,0 +1,113 @@
+use super::*;
+
+impl WindowState {
+    pub(super) fn open_file(&self, hwnd: HWND) {
+        self.open_file_with_picker(hwnd, file_dialog::open_document);
+    }
+
+    pub(super) fn open_file_with_picker(
+        &self, hwnd: HWND,
+        select: impl FnOnce(HWND) -> std::result::Result<Option<PathBuf>, file_dialog::FileDialogError>,
+    ) {
+        let tab = self.active_document_tab();
+        let version = self.preview.borrow().document_version();
+        let path = match select(hwnd) {
+            Ok(Some(path)) => path,
+            Ok(None) => return,
+            Err(error) => return show_file_error(hwnd, &error.to_string()),
+        };
+        if self.active_document_tab() != tab || !self.preview.borrow().is_current_version(version) {
+            self.set_notice(hwnd, "파일 선택 중 현재 문서가 바뀌었습니다. 파일을 다시 선택하세요.");
+            return;
+        }
+        use jueony_editor_native::PreparedFileOpen;
+        let prepared = self.preview.borrow().prepare_file_open(path);
+        match prepared {
+            Ok(PreparedFileOpen::Protected(selected)) => self.show_protected_file_metadata(hwnd, selected),
+            Ok(PreparedFileOpen::Plain(selected)) => {
+                if !self.confirm_document_change(hwnd) {
+                    return;
+                }
+                if self.active_document_tab() != tab || !self.preview.borrow().is_current_version(version) {
+                    return self.set_notice(hwnd, "열기 확인 중 현재 문서가 바뀌었습니다. 파일을 다시 선택하세요.");
+                }
+                let result = self.document_file_session().attach_prepared_file(selected, self.document_viewport(hwnd));
+                if result == Err(FileError::ExternalChange) {
+                    show_file_error(hwnd, "열기 확인 중 선택한 파일이 변경되었습니다. 파일을 다시 선택하세요.");
+                } else {
+                    self.finish_open_document(hwnd, result);
+                }
+            }
+            Err(error) => show_file_error(hwnd, file_error_message(error)),
+        }
+    }
+
+    pub(super) fn show_protected_file_metadata(&self, hwnd: HWND, selected: jueony_editor_native::ProtectedFileOpen) {
+        use crate::model_dialog::ProtectedOpenAction;
+        let input = match crate::model_dialog::collect_open_password(hwnd) {
+            Ok(Some(ProtectedOpenAction::Authenticate(input))) => input,
+            Ok(Some(ProtectedOpenAction::ChangePassword)) => return self.change_protected_original_password(hwnd, selected),
+            Ok(Some(ProtectedOpenAction::UnprotectedCopy)) => return self.save_unprotected_copy(hwnd, selected),
+            Ok(None) => return,
+            Err(_) => return show_file_error(hwnd, "문서 암호 입력 창을 열 수 없습니다."),
+        };
+        if input.edit_copy {
+            self.edit_protected_file_copy(hwnd, selected, input.password);
+            return;
+        }
+        if let Some(number) = input.preview {
+            let page = selected.authenticate_page(input.password.as_slice(), number);
+            drop(input);
+            match page {
+                Ok(page) => {
+                    if let Err(error) = crate::model_dialog::show_protected_first_page(hwnd, &page) {
+                        show_file_error(hwnd, file_error_message(error));
+                    }
+                }
+                Err(FileError::Document(jueony_editor_native::DocumentError::ProtectedDocument)) =>
+                    show_file_error(hwnd, "암호를 확인할 수 없거나 보호 문서가 손상되었습니다."),
+                Err(FileError::Document(jueony_editor_native::DocumentError::InvalidPageRange)) =>
+                    show_file_error(hwnd, "요청한 쪽이 문서 범위를 벗어났습니다. 1쪽부터 문서의 마지막 쪽까지 선택하세요."),
+                Err(error) => show_file_error(hwnd, file_error_message(error)),
+            }
+            return;
+        }
+        let session = selected.authenticate(input.password.as_slice());
+        drop(input);
+        let session = match session {
+            Ok(session) => session,
+            Err(FileError::Document(jueony_editor_native::DocumentError::ProtectedDocument)) =>
+                return show_file_error(hwnd, "암호를 확인할 수 없거나 보호 문서가 손상되었습니다."),
+            Err(error) => return show_file_error(hwnd, file_error_message(error)),
+        };
+        let pages = match session.page_count() {
+            Ok(pages) => pages,
+            Err(error) => return show_file_error(hwnd, file_error_message(error)),
+        };
+        let format = match session.format() {
+            jueony_editor_native::DocumentFormat::Hwp => "HWP",
+            jueony_editor_native::DocumentFormat::Hwpx => "HWPX",
+        };
+        let message: Vec<_> = format!("형식 {format}\n페이지 {pages}쪽\n\n읽기 전용 정보입니다. 본문은 열리지 않았습니다.")
+            .encode_utf16().chain([0]).collect();
+        unsafe { MessageBoxW(Some(hwnd), PCWSTR(message.as_ptr()), w!("보호 문서 정보"), MB_OK | MB_ICONINFORMATION) };
+    }
+
+    pub(super) fn open_document_path(&self, hwnd: HWND, path: PathBuf) {
+        self.paint_picture_pair_before_view_persist(hwnd);
+        let result = self.document_file_session().open(path, self.document_viewport(hwnd));
+        self.finish_open_document(hwnd, result);
+    }
+
+    pub(super) fn finish_open_document(&self, hwnd: HWND, result: std::result::Result<(), FileError>) {
+        match result {
+            Ok(()) => {
+                self.stamp_open_tab_scopes();
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+                self.record_recent_document(hwnd);
+            }
+            Err(error) => show_file_error(hwnd, file_error_message(error)),
+        }
+    }
+}

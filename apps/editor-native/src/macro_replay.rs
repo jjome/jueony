@@ -53,6 +53,17 @@ pub mod empty_table_row_recording;
 pub use simple_table_column_recording::{ApprovedSimpleTableColumn, SimpleTableColumnRecipe, SimpleTableColumnReview};
 pub use simple_table_row_recording::{SimpleTableRowRecipe, SimpleTableRowReview, ApprovedSimpleTableRow};
 use rectangle_resize_recording::RectangleResize;
+#[path = "section_page_recipes.rs"]
+mod section_page_recipes;
+pub use section_page_recipes::{
+    ApprovedMasterLineCreation, ApprovedSectionPageBorder, ApprovedSectionParityBackground,
+    MasterLineCreationProposal, SectionPageBorderProposal, SectionParityBackgroundProposal,
+};
+use section_page_recipes::{MasterLineCreation, SectionPageBorderChange, SectionParityBackgroundChange};
+#[path = "table_object_recipes.rs"]
+mod table_object_recipes;
+pub use table_object_recipes::{ApprovedTableObjectEdit, TableObjectProposal, TableObjectRequest, TableObjectTarget};
+use table_object_recipes::{CellFillChange, CellPaddingChange, CellSizeChange, ObjectTextChange, TableMarginsChange};
 use sha2::{Digest, Sha256};
 
 use crate::{DocumentFormat, DocumentVersion, Jueony, Paragraph, ReplaceText, SectionPageSetup, TextRange};
@@ -94,6 +105,13 @@ pub enum ReplayError {
     ChangedInlinePng,
     ChangedRectangle,
     MissingMatch,
+    ChangedSectionPageBorder,
+    ChangedSectionParityBackground,
+    ChangedCellFill,
+    ChangedCellPadding,
+    ChangedCellSize,
+    ChangedTableMargins,
+    ChangedObjectText,
 }
 
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
@@ -149,6 +167,14 @@ enum Command {
     InsertLeftTableColumn(SimpleTableColumnRecipe),
     DeleteEmptyTableColumn(SimpleTableColumnRecipe),
     DeleteEmptyTableRow(empty_table_row_recording::EmptyTableRowRecipe),
+    SetSectionPageBorder(SectionPageBorderChange),
+    SetSectionParityBackground(SectionParityBackgroundChange),
+    CreateMasterLine(MasterLineCreation),
+    SetCellFill(CellFillChange),
+    SetCellPadding(CellPaddingChange),
+    SetCellSize(CellSizeChange),
+    SetTableMargins(TableMarginsChange),
+    ReplaceObjectText(ObjectTextChange),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1449,6 +1475,9 @@ impl DocumentMacro {
             Command::AlignParagraph { .. } => 15,
             Command::InsertBlankTable(_) => 6,
             Command::ReplaceCellParagraph(change) => if change.geometry.is_some() { 4 } else { 3 },
+            Command::SetSectionPageBorder(_) | Command::SetSectionParityBackground(_) | Command::CreateMasterLine(_) => 38,
+            Command::SetCellFill(_) | Command::SetCellPadding(_) | Command::SetCellSize(_)
+            | Command::SetTableMargins(_) | Command::ReplaceObjectText(_) => 39,
         }).max().unwrap_or(1)
     }
 
@@ -1526,6 +1555,10 @@ impl DocumentMacro {
                 crate::ParagraphAlignment::Distribute => Some("배분 정렬"),
                 _ => None,
             },
+            [Command::SetSectionPageBorder(_)] => Some("구역 쪽 테두리 표시"),
+            [Command::SetSectionParityBackground(_)] => Some("구역 홀짝 쪽 배경"),
+            [Command::CreateMasterLine(_)] => Some("바탕쪽 한 줄 만들기"),
+            [command] => table_object_recipes::exchange_label(command),
             _ => None,
         }
     }
@@ -1574,6 +1607,12 @@ impl DocumentMacro {
                 Command::CenterTableCell(change) => self.commands.len() == 1 && self.variables.is_empty() && change.valid(),
                 Command::AlignTableCell(change) => self.commands.len() == 1 && self.variables.is_empty() && change.valid(),
                 Command::SetCellVerticalAlignment(change) => self.commands.len() == 1 && self.variables.is_empty() && change.valid(),
+                Command::SetSectionPageBorder(change) => self.commands.len() == 1 && self.variables.is_empty() && change.valid(),
+                Command::SetSectionParityBackground(change) => self.commands.len() == 1 && self.variables.is_empty() && change.valid(),
+                Command::CreateMasterLine(creation) => self.commands.len() == 1 && self.variables.is_empty() && creation.valid(),
+                Command::SetCellFill(_) | Command::SetCellPadding(_) | Command::SetCellSize(_)
+                | Command::SetTableMargins(_) | Command::ReplaceObjectText(_) =>
+                    self.commands.len() == 1 && self.variables.is_empty() && table_object_recipes::valid_command(command),
             })
     }
 
@@ -1667,6 +1706,12 @@ impl DocumentMacro {
                 Command::SetCellBold(_) => return Err(ReplayError::ChangedCellBold),
                 Command::CenterTableCell(_) | Command::AlignTableCell(_) => return Err(ReplayError::ChangedCellCenter),
                 Command::SetCellVerticalAlignment(_) => return Err(ReplayError::ChangedCellVerticalAlignment),
+                Command::SetSectionPageBorder(change) => change.apply_to_copy(&mut editor, version)?,
+                Command::SetSectionParityBackground(change) => change.apply_to_copy(&mut editor, version)?,
+                Command::CreateMasterLine(creation) => creation.apply_to_copy(&mut editor, version)?,
+                Command::SetCellFill(_) | Command::SetCellPadding(_) | Command::SetCellSize(_)
+                | Command::SetTableMargins(_) | Command::ReplaceObjectText(_) =>
+                    table_object_recipes::apply_command_to_copy(command, &mut editor, version)?,
             };
         }
         Ok((editor, version))

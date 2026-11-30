@@ -78,7 +78,7 @@ impl Preview {
         if page != 0 || destinations > 24 {
             return Err(AgentEditError::InvalidRange);
         }
-        validate_flat_table(&self.editor, version, first.table)?;
+        validate_date_fill_table(&self.editor, version, first.table)?;
         let source = source(&self.editor, version)?;
         let format = self.preferred_format();
         let proposal = self.preview_manual_table_fill(kind).map_err(document_error)?;
@@ -155,6 +155,12 @@ impl Preview {
                         return Err(AgentEditError::PreflightReadback);
                     }
                 }
+                // Merged cells beside the fill keep their place and size on the copy.
+                let before = self.editor.page_layout(version, page..page + 1).map_err(document_error)?;
+                let after = copy.page_layout(receipt.version, page..page + 1).map_err(document_error)?;
+                if before.pages.first().map(|shown| &shown.merged_cells) != after.pages.first().map(|shown| &shown.merged_cells) {
+                    return Err(AgentEditError::PreflightReadback);
+                }
                 if selection.is_grid() {
                     let layout = self.editor.page_layout(version, page..page + 1).map_err(document_error)?;
                     let [page] = layout.pages.as_slice() else { return Err(AgentEditError::PreflightReadback); };
@@ -201,6 +207,27 @@ pub(super) fn checked_cell(editor: &Jueony, version: DocumentVersion, cell: Cell
         .map_err(document_error)?;
     if caret.page_index != 0 { return Err(AgentEditError::ChangedContext); }
     editor.cell_paragraph(version, cell).map_err(document_error)
+}
+
+/// Date fills may also run beside merged cells. Every seed and destination is still read as an
+/// unmerged cell, and the engine accepts only a one-page table whose merged cells tile its grid.
+fn validate_date_fill_table(editor: &Jueony, version: DocumentVersion, table: TableAddress) -> Result<(), AgentEditError> {
+    let layout = editor.page_layout(version, 0..1).map_err(document_error)?;
+    let [page] = layout.pages.as_slice() else { return Err(AgentEditError::InvalidRange); };
+    if page.merged_cells.is_empty() {
+        return validate_flat_table(editor, version, table);
+    }
+    if layout.total_pages != 1 || page.tables.len() != 1
+        || page.table_cells.iter().chain(&page.merged_cells).any(|region| region.table != table)
+    {
+        return Err(AgentEditError::InvalidRange);
+    }
+    for region in &page.table_cells {
+        editor.cell_paragraph(version, CellParagraph {
+            table, row: region.row, column: region.column, paragraph: 0,
+        }).map_err(document_error)?;
+    }
+    Ok(())
 }
 
 pub(super) fn validate_flat_table(editor: &Jueony, version: DocumentVersion, table: TableAddress) -> Result<(), AgentEditError> {

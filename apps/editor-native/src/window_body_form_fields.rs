@@ -67,6 +67,18 @@ impl WindowState {
         self.show_form_copy_result(hwnd, result);
     }
 
+    /// Starts the same reviewed local suggestion for a form that another flow already opened.
+    /// Returns whether a request is now pending; the answer continues in the ordinary form review.
+    pub(super) fn start_body_form_suggestions(
+        &self, hwnd: HWND, source: PathBuf, form: BodyFormFields, input: BodyFormSuggestionInput,
+    ) -> std::result::Result<bool, Box<dyn std::error::Error>> {
+        let context = self.form_context()?;
+        let Some((id, scope)) = self.request_form_suggestions(hwnd, &context, &form, &input)? else { return Ok(false) };
+        self.pending_form_suggestions.replace(Some(PendingFormSuggestions { id, scope, source, form, input }));
+        self.set_notice(hwnd, "빈 서술형 항목 제안을 기다립니다. Ctrl+Shift+M으로 취소할 수 있습니다.");
+        Ok(true)
+    }
+
     fn request_form_suggestions(
         &self, hwnd: HWND, context: &FormContext, form: &BodyFormFields, input: &BodyFormSuggestionInput,
     ) -> std::result::Result<Option<(usize, FormSuggestionScope)>, Box<dyn std::error::Error>> {

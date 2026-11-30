@@ -33,6 +33,12 @@ pub mod final_two_line_approval;
 #[path = "workspace_history_restore.rs"]
 pub mod workspace_history_restore;
 
+#[path = "jueony_recipe_extension.rs"]
+mod recipe_extension;
+// N012: public API for a named character style's stored link.
+#[path = "jueony_character_style_definition.rs"]
+mod character_style_definition;
+
 pub struct Jueony {
     host: Host,
     identity: Arc<()>,
@@ -78,7 +84,7 @@ pub struct BodyPagePaperPastePreview {
     source: DocumentVersion,
     source_page: u32,
     target: DocumentVersion,
-    plan: rhwp_wrap::BodyPagePaperPaste,
+    plan: crate::adapters::engine_calls::BodyPagePaperPastePlan,
 }
 
 impl BodyPagePaperPastePreview {
@@ -125,11 +131,11 @@ pub struct PngBodyPageAppendPreview {
     owner: Arc<()>,
     version: DocumentVersion,
     at: TextPosition,
-    source: rhwp_wrap::SinglePngBodyPage,
+    source: crate::adapters::engine_calls::PngBodyPageSource,
 }
 
 impl PngBodyPageAppendPreview {
-    pub fn text(&self) -> &str { &self.source.text }
+    pub fn text(&self) -> &str { self.source.text() }
     pub fn destination(&self) -> (DocumentVersion, TextPosition) { (self.version, self.at) }
 }
 
@@ -173,7 +179,7 @@ pub struct PngBodyPageTransferPreview {
     owner: BodyObjectAddress,
     destination: DocumentVersion,
     at: TextPosition,
-    evidence: rhwp_wrap::PortablePngBodyPage,
+    evidence: crate::adapters::engine_calls::PngBodyPageTransfer,
 }
 
 impl Jueony {
@@ -1348,6 +1354,7 @@ impl Jueony {
         if page.pictures.len() != 1 || page.pictures[0].owner != Some(source)
             || !page.tables.is_empty() || !page.text_boxes.is_empty() || !page.equations.is_empty()
             || page.basic_rectangle.is_some() || page.basic_rectangle_pair.is_some() || page.basic_rectangle_triple.is_some()
+            || !page.basic_rectangle_set.is_empty()
         {
             return Err(DocumentError::Unsupported);
         }
@@ -1358,7 +1365,7 @@ impl Jueony {
         &self, version: DocumentVersion, page: u32, owner: BodyObjectAddress,
     ) -> Result<(), DocumentError> {
         let source = self.host.inspect_png_body_page(version, page, owner)?;
-        if source.text.encode_utf16().count() > 512 { return Err(DocumentError::Unsupported); }
+        if source.text().encode_utf16().count() > 512 { return Err(DocumentError::Unsupported); }
         Ok(())
     }
 
@@ -1378,7 +1385,7 @@ impl Jueony {
     ) -> Result<PngBodyPageAppendPreview, DocumentError> {
         let source = self.host.inspect_png_body_page(version, page, owner)?;
         let count = self.page_layout(version, page..page + 1)?.total_pages as usize;
-        if at.paragraph.section != source.owner.anchor.section
+        if at.paragraph.section != source.section()
             || at.paragraph.index.checked_add(1) != Some(count)
             || self.paragraph(version, at.paragraph)?.len() != at.byte
         {
@@ -1722,6 +1729,25 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.header_footer_form(version, page, address)
     }
 
+    /// Reads what identifies a root footnote as a story. Regenerated paragraph
+    /// record identities are returned as provenance apart from that evidence.
+    #[cfg(windows)]
+    pub fn root_footnote_story_evidence(
+        &self, version: DocumentVersion, address: crate::note_editing::BodyNoteAddress,
+    ) -> Option<crate::story_evidence::StoryEvidence> {
+        let formats = self.host.root_footnote_format_evidence(version, address)?;
+        crate::story_evidence::StoryEvidence::from_engine(crate::story_evidence::StoryOwner::RootFootnote(address), formats)
+    }
+
+    /// Reads what identifies a declared header or footer as a story.
+    #[cfg(windows)]
+    pub fn header_footer_story_evidence(
+        &self, version: DocumentVersion, address: HeaderFooterAddress,
+    ) -> Option<crate::story_evidence::StoryEvidence> {
+        let formats = self.host.header_footer_format_evidence(version, address)?;
+        crate::story_evidence::StoryEvidence::from_engine(crate::story_evidence::StoryOwner::HeaderFooter(address), formats)
+    }
+
     pub(crate) fn direct_story_form(&self, version: DocumentVersion) -> Result<rhwp_wrap::DirectStoryForm, DocumentError> {
         self.host.direct_story_form(version)
     }
@@ -1824,6 +1850,14 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         &mut self, version: DocumentVersion, table: TableAddress, column: u16,
     ) -> Result<(DocumentVersion, crate::TableDimensions), DocumentError> {
         self.host.delete_empty_table_column(version, table, column)
+    }
+
+    /// Edits one row or column of a one-page table whose merged cells tile its grid exactly.
+    /// Merged cells across the edited row or column grow or shrink with it. Column edits need an HWP document.
+    pub fn edit_merged_table_grid(
+        &mut self, version: DocumentVersion, table: TableAddress, edit: crate::model::MergedTableEdit,
+    ) -> Result<(DocumentVersion, crate::TableDimensions), DocumentError> {
+        self.host.edit_merged_table_grid(version, table, edit)
     }
 
     pub fn can_join_table_with_next(&self, version: DocumentVersion, front: TableAddress, rear: TableAddress) -> bool {

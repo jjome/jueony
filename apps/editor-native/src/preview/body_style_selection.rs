@@ -231,6 +231,29 @@ impl Preview {
         keys.replace(&self.editor, store, self.version, change)
     }
 
+    /// Resolves the number declarations of a reviewed institution profile for this document.
+    pub(crate) fn review_gallery_style_shortcuts(
+        &self, store: &mut WorkspaceStore, review: &jueony_editor_native::workspaces::StyleGalleryPreview,
+        source: &std::path::Path,
+    ) -> Result<Vec<jueony_editor_native::user_style_shortcuts::DeclaredShortcut>, ShortcutError> {
+        UserStyleShortcuts::review_declared(&self.editor, store, self.version, review, source)
+    }
+
+    pub(crate) fn replace_declared_user_style_shortcuts(
+        &self, keys: &mut UserStyleShortcuts, store: &mut WorkspaceStore,
+        expected: &[Option<StyleChoice>; 10], declared: &[(u8, StyleChoice)],
+    ) -> Result<(), ShortcutError> {
+        keys.replace_declared(&self.editor, store, self.version, expected, declared)
+    }
+
+    /// Applies a just-imported paragraph style only while the opened file is still the bound source.
+    pub(crate) fn apply_imported_body_style_selection(
+        &mut self, captured: BodyStyleSelection, style_id: u8,
+    ) -> Result<(), DocumentError> {
+        let _source = self.editor.hold_verified_source(self.version).map_err(|_| DocumentError::StaleVersion)?;
+        self.apply_body_style_selection(captured, style_id)
+    }
+
     pub(crate) fn apply_user_style_shortcut(
         &mut self, keys: &mut UserStyleShortcuts, store: &mut WorkspaceStore, digit: u8,
     ) -> Result<(), ShortcutError> {

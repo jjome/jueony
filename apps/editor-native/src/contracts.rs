@@ -953,6 +953,13 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// Edits one row or column of a verified merged table. On failure the document is unchanged.
+    fn edit_merged_table_grid(
+        &self, _: &mut Self::Document, _: TableAddress, _: crate::model::MergedTableEdit,
+    ) -> Result<TableDimensions, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn can_join_table_with_next(&self, _: &Self::Document, _: TableAddress, _: TableAddress) -> bool {
         false
     }

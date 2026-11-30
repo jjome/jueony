@@ -1,0 +1,184 @@
+use super::*;
+
+impl WindowState {
+    pub(super) fn pdf_output_scope(&self) -> (Option<crate::document_tabs::DocumentTabId>, u64, DocumentVersion) {
+        (
+            self.active_document_tab(),
+            self.manual_model_tab_epoch.get(),
+            self.preview.borrow().document_version(),
+        )
+    }
+
+    pub(super) fn export_pdf(&self, hwnd: HWND) {
+        let scope = self.pdf_output_scope();
+        let path = match file_dialog::save_new_pdf(hwnd) {
+            Ok(Some(path)) => path,
+            Ok(None) => return,
+            Err(error) => return show_file_error(hwnd, &error.to_string()),
+        };
+        if self.pdf_output_scope() != scope {
+            return self.set_notice(hwnd, "PDF 저장 중 문서가 바뀌었습니다. 다시 시도하세요.");
+        }
+        let source_result = self.preview.borrow().hold_pdf_output_source();
+        let _source = match source_result {
+            Ok(source) => source,
+            Err(error) => return show_file_error(hwnd, file_error_message(error)),
+        };
+        let result = self.preview.borrow_mut().export_pdf(path);
+        match result {
+            Ok(()) => invalidate(hwnd),
+            Err(error) => show_file_error(hwnd, file_error_message(error)),
+        }
+    }
+
+    pub(super) fn print_document(&self, hwnd: HWND, mode: NUpMode, choose_order: bool, scale: PrintScale) {
+        if self.print_job.borrow().is_some() {
+            return;
+        }
+        let scope = self.pdf_output_scope();
+        let pages = self.preview.borrow().page_count();
+        let page_count = match pages {
+            Ok(count) => count,
+            Err(error) => return show_file_error(hwnd, &format!("문서 쪽을 확인할 수 없습니다. {error:?}")),
+        };
+        let settings = if choose_order {
+            select_printer_with_order(hwnd, page_count)
+        } else {
+            select_printer(hwnd, page_count).map(|settings| settings.map(|settings| (settings, PageOrder::default())))
+        };
+        let (settings, order) = match settings {
+            Ok(Some(approved)) => approved,
+            Ok(None) => return,
+            Err(error) => return show_file_error(hwnd, &format!("인쇄 설정을 열 수 없습니다. {error:?}")),
+        };
+        if self.pdf_output_scope() != scope || self.print_job.borrow().is_some() {
+            return self.set_notice(hwnd, "인쇄 설정 중 문서 또는 인쇄 작업이 바뀌었습니다.");
+        }
+        let source_result = self.preview.borrow().hold_pdf_output_source();
+        let source = match source_result {
+            Ok(source) => source,
+            Err(error) => return show_file_error(hwnd, file_error_message(error)),
+        };
+        let pdf = self.preview.borrow().print_pdf(settings.pages());
+        drop(source);
+        let pdf = match pdf {
+            Ok(bytes) => bytes,
+            Err(error) => return show_file_error(hwnd, &format!("인쇄할 쪽을 만들 수 없습니다. {error:?}")),
+        };
+        let title = match mode {
+            NUpMode::One => "Jueony 문서".into(),
+            NUpMode::Two | NUpMode::Four => format!("Jueony 문서 ({}쪽씩)", mode.pages_per_sheet()),
+        };
+        self.queue_print(hwnd, || start_print_with_options(pdf, settings, title, mode, order, scale));
+    }
+
+    pub(super) fn queue_print(
+        &self, hwnd: HWND,
+        start: impl FnOnce() -> std::io::Result<JoinHandle<std::result::Result<QueuedPrintJob, PrintWorkflowError>>>,
+    ) {
+        if unsafe { SetTimer(Some(hwnd), PRINT_POLL_TIMER, 100, None) } == 0 {
+            return show_file_error(hwnd, "인쇄 작업 상태 확인을 시작할 수 없습니다.");
+        }
+        match start() {
+            Ok(job) => {
+                self.print_job.replace(Some(job));
+                self.preview.borrow_mut().show_notice("인쇄 큐로 문서를 전송 중입니다.");
+                invalidate(hwnd);
+            }
+            Err(error) => {
+                let _ = unsafe { KillTimer(Some(hwnd), PRINT_POLL_TIMER) };
+                show_file_error(hwnd, &format!("인쇄 작업을 시작할 수 없습니다. {error}"));
+            }
+        }
+    }
+
+    pub(super) fn preview_print(&self, hwnd: HWND) {
+        let scope = self.pdf_output_scope();
+        let Ok(count) = self.preview.borrow().page_count() else {
+            return self.set_notice(hwnd, "인쇄 미리보기를 위한 문서 쪽을 읽을 수 없습니다.");
+        };
+        if count == 0 {
+            return self.set_notice(hwnd, "미리 볼 쪽이 없습니다.");
+        }
+        let input = match crate::story_dialog::edit_single_line(
+            hwnd, "인쇄 미리보기 범위", "문서 쪽 번호 또는 범위 (예: 1,3,5 또는 1-5)", &format!("1-{count}"),
+        ) {
+            Ok(Some(input)) => input,
+            Ok(None) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        let Some(pages) = crate::print_dialog::parse_page_list(&input, count) else {
+            return self.set_notice(hwnd, "문서에 있는 쪽 번호나 오름차순 범위를 입력하세요.");
+        };
+        let order = match crate::print_dialog::select_page_order(hwnd, "미리 보기") {
+            Ok(Some(order)) => order,
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, "쪽 순서 설정을 열 수 없습니다."),
+        };
+        let pages = match crate::print_workflow::ordered_pages(pages, order) {
+            Ok(pages) => pages,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        if self.pdf_output_scope() != scope {
+            return self.set_notice(hwnd, "인쇄 미리보기 설정 중 문서가 바뀌었습니다.");
+        }
+        let source_result = self.preview.borrow().hold_pdf_output_source();
+        let source = match source_result {
+            Ok(source) => source,
+            Err(error) => return show_file_error(hwnd, file_error_message(error)),
+        };
+        let pdf = self.preview.borrow().print_preview_pdf(&pages);
+        drop(source);
+        let Ok(pdf) = pdf else {
+            return self.set_notice(hwnd, "인쇄 미리보기를 위한 문서 쪽을 만들 수 없습니다.");
+        };
+        match show_print_preview(hwnd, pdf, pages) {
+            Ok(Some((pdf, settings, layout))) => {
+                if self.pdf_output_scope() != scope || self.print_job.borrow().is_some() {
+                    return self.set_notice(hwnd, "인쇄 미리보기 중 문서 또는 인쇄 작업이 바뀌었습니다.");
+                }
+                let source = match self.preview.borrow().hold_pdf_output_source() {
+                    Ok(source) => source,
+                    Err(error) => return show_file_error(hwnd, file_error_message(error)),
+                };
+                self.queue_print(hwnd, || start_print_preview(pdf, settings, layout, "Jueony 인쇄 미리보기".into()));
+                drop(source);
+            }
+            Ok(None) => {}
+            Err(error) => self.set_notice(hwnd, error.to_string()),
+        }
+    }
+
+    pub(super) fn finish_print_if_ready(&self, hwnd: HWND) {
+        if self.file_prompt.get() {
+            return;
+        }
+        if !self.print_job.borrow().as_ref().is_some_and(JoinHandle::is_finished) {
+            return;
+        }
+        let Some(job) = self.print_job.borrow_mut().take() else { return };
+        let _ = unsafe { KillTimer(Some(hwnd), PRINT_POLL_TIMER) };
+        match job.join() {
+            Ok(Ok(result)) => {
+                debug_assert_ne!(result.id, 0);
+                let message = if result.pages > result.sheets {
+                    format!("인쇄 큐에 전송했습니다. 문서 {}쪽을 {}면에 배치했습니다.", result.pages, result.sheets)
+                } else if result.clipped_pages == 0 {
+                    "문서를 인쇄 큐에 전송했습니다.".to_owned()
+                } else {
+                    "문서를 인쇄 큐에 전송했습니다. 일부 쪽이 인쇄 가능 영역을 벗어납니다.".to_owned()
+                };
+                self.preview.borrow_mut().show_notice(message);
+            }
+            Ok(Err(error)) => {
+                self.preview.borrow_mut().show_notice("인쇄 큐 전송 중 오류가 발생했습니다.");
+                show_file_error(hwnd, &error.to_string());
+            }
+            Err(_) => {
+                self.preview.borrow_mut().show_notice("인쇄 작업이 중단됐습니다.");
+                show_file_error(hwnd, "인쇄 작업에서 예상치 못한 오류가 발생했습니다.");
+            }
+        }
+        invalidate(hwnd);
+    }
+}

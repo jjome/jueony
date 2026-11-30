@@ -104,6 +104,8 @@ pub(crate) enum ModelOutput {
     OpenAiRewrite(Vec<u8>),
     OpenAiBodyCandidates(Vec<String>),
     ReadSuggestion { retry: bool, result: Result<GenerationOutcome, ModelFailure> },
+    /// One turn of an N031 agent run. Failures stay inside so the run can decide what follows.
+    AgentTurn(Result<String, ModelFailure>),
     LayoutAudit(crate::preview::agent_layout_audit::LayoutAuditTarget, GenerationOutcome),
     LocalSelectionSummary(crate::window::LocalSelectionSummaryScope, GenerationOutcome),
     LocalFormSuggestions(jueony_editor_native::business_form::BodyFormSuggestions),
@@ -226,6 +228,7 @@ impl OpenAiEditRequest {
             Self::MonthFill(target) if target.is_month_shortcut() => OpenAiResponses::MONTH_FILL_PROMPT,
             Self::MonthFill(_) => OpenAiResponses::DATE_INTERVAL_FILL_PROMPT,
             Self::SectionTabs(_) => OpenAiResponses::SECTION_TABS_PROMPT,
+            Self::PositionedNestedCaption(review) if review.lifecycle_prompt().is_some() => review.lifecycle_prompt().unwrap_or_default(),
             Self::PositionedNestedCaption(review) => match review.direction() {
                 jueony_editor_native::NestedCaptionDirection::Vertical(jueony_editor_native::NestedVerticalCaption::Top) => OpenAiResponses::NESTED_TOP_CAPTION_PROMPT,
                 jueony_editor_native::NestedCaptionDirection::Vertical(jueony_editor_native::NestedVerticalCaption::Bottom) => OpenAiResponses::NESTED_BOTTOM_CAPTION_PROMPT,
@@ -290,8 +293,15 @@ pub(crate) fn load_saved_key(provider: ProviderId) -> Result<Option<ApiKey>, Box
     let location = ProfileDirectory::for_current_user(ProfileArea::ModelCredentials)?;
     let Some(directory) = location.existing()? else { return Ok(None) };
     let key = CredentialStore::open(&directory)?.get(provider)?;
+    // A stored Gemini key keeps priority. Without one, a connected Google account is used.
+    if key.is_none() && provider == ProviderId::GeminiGenerateContent {
+        return google_account::saved_access(&directory);
+    }
     Ok(key)
 }
+
+#[path = "model_job_google_account.rs"]
+pub(crate) mod google_account;
 
 pub(crate) fn remember_key(provider: ProviderId, key: &ApiKey) -> Result<(), Box<dyn std::error::Error>> {
     let location = ProfileDirectory::for_current_user(ProfileArea::ModelCredentials)?;
@@ -462,6 +472,12 @@ impl ModelJob {
                 }
                 OpenAiEditRequest::SectionTabs(target) => provider.generate_section_tabs(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiSectionTabs(target)),
+                OpenAiEditRequest::PositionedNestedCaption(review) if review.lifecycle().is_some() => {
+                    let result = review.lifecycle().map_or(Ok(()), |(direction, create)| {
+                        provider.generate_nested_caption_lifecycle(request, &key, cancellation, REQUEST_TIMEOUT, direction, create)
+                    });
+                    result.map(|()| ModelOutput::OpenAiPositionedNestedCaption(review))
+                },
                 OpenAiEditRequest::PositionedNestedCaption(review) => {
                     let result = match review.direction() {
                         jueony_editor_native::NestedCaptionDirection::Vertical(jueony_editor_native::NestedVerticalCaption::Top) => provider.generate_nested_top_caption(request, &key, cancellation, REQUEST_TIMEOUT),
@@ -612,6 +628,20 @@ impl ModelJob {
                 .and_then(|request| provider.generate(request, &key, cancellation, REQUEST_TIMEOUT))
                 .and_then(|outcome| Self::complete_text(&selection, outcome));
             Ok(ModelOutput::ReadSuggestion { retry, result })
+        })?;
+        let (_, ready) = mpsc::channel();
+        job.candidate_dispatch = Some(CandidateDispatch { tab, ready, invalidated: Arc::new(Mutex::new(false)), summary: None });
+        Ok(job)
+    }
+
+    /// Runs one agent turn on a worker. The port already holds the approved model and consent,
+    /// so the worker receives the assembled payload and nothing from the document or window.
+    /// `tab` lets the window invalidate the turn when its target changes.
+    pub(crate) fn spawn_agent_turn(
+        port: impl jueony_editor_native::agent_ports::AgentModelPort + Send + 'static, payload: String, tab: Option<u64>,
+    ) -> io::Result<Self> {
+        let mut job = Self::start(move |cancellation| {
+            Ok(ModelOutput::AgentTurn(port.turn(&payload, cancellation, REQUEST_TIMEOUT)))
         })?;
         let (_, ready) = mpsc::channel();
         job.candidate_dispatch = Some(CandidateDispatch { tab, ready, invalidated: Arc::new(Mutex::new(false)), summary: None });
@@ -1514,6 +1544,48 @@ mod tests {
                 else { panic!("expected a read-only suggestion") };
             assert_eq!(observed, retry);
             assert_eq!(result.unwrap().text, "합성 결과");
+        }
+    }
+
+    #[test]
+    fn n031_agent_turn_runs_the_port_off_thread_and_keeps_failures_and_the_tab_guard() {
+        use jueony_editor_native::agent_ports::AgentModelPort;
+
+        struct SyntheticTurn(std::thread::ThreadId, Result<&'static str, ModelFailure>);
+        impl AgentModelPort for SyntheticTurn {
+            fn turn(&self, payload: &str, cancellation: &Cancellation, timeout: Duration) -> Result<String, ModelFailure> {
+                assert_ne!(thread::current().id(), self.0);
+                assert_eq!(payload, "조립한 전송 내용");
+                assert!(!cancellation.is_cancelled());
+                assert_eq!(timeout, REQUEST_TIMEOUT);
+                self.1.map(str::to_owned)
+            }
+        }
+
+        for (reply, valid) in [
+            (Ok(r#"{"action":"complete"}"#), true),
+            (Err(ModelFailure::HttpStatus(503)), true),
+            (Ok(r#"{"action":"complete"}"#), false),
+        ] {
+            let job = ModelJob::spawn_agent_turn(
+                SyntheticTurn(thread::current().id(), reply), "조립한 전송 내용".into(), Some(42),
+            ).unwrap();
+            assert!(job.has_bound_selection());
+            let deadline = std::time::Instant::now() + Duration::from_secs(3);
+            while !job.is_finished() {
+                assert!(std::time::Instant::now() < deadline, "synthetic agent turn did not finish");
+                thread::sleep(Duration::from_millis(1));
+            }
+            // The window invalidates a finished turn whose tab or selection changed.
+            job.check_candidate_dispatch(false, |tab| {
+                assert_eq!(tab, Some(42));
+                Some(valid)
+            });
+            assert_eq!(job.candidate_invalidated(), !valid);
+            assert!(job.candidate_summary().is_none());
+            let ModelOutput::AgentTurn(result) = job.finish().unwrap().unwrap()
+                else { panic!("an agent turn publishes only its own output") };
+            assert_eq!(result, reply.map(str::to_owned));
         }
     }
 

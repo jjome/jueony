@@ -8,6 +8,11 @@ use crate::agent_review::{AgentEditError, preflight_document, verify_copy};
 use crate::agent_review::{AgentReviewText, document_error, next_paragraph_style::NextStyleScope, verify_bound_source};
 #[path = "nested_word_hwp_readback.rs"]
 mod nested_word_hwp_readback;
+#[path = "nested_caption_lifecycle.rs"]
+mod nested_caption_lifecycle;
+#[path = "deep_nested_target.rs"]
+mod deep_nested_target;
+pub(crate) use nested_caption_lifecycle::NestedCaptionCommand;
 
 use super::{DocumentError, DocumentVersion, Preview, body_style_selection};
 
@@ -54,6 +59,10 @@ enum PositionedNestedCaptionOperation {
     EqualLength,
     TopHangulEnd,
     BottomAsciiEnd,
+    /// Adds a caption where none exists. The target source is empty.
+    Create,
+    /// Deletes the whole stored caption. The replacement is empty.
+    Remove,
 }
 
 impl PositionedNestedCaptionTarget {
@@ -72,6 +81,7 @@ impl PositionedNestedCaptionReview {
             target.page + 1, target.address.anchor.section + 1, target.address.anchor.index + 1,
             u32::from(parent.row) + 1, u32::from(parent.column) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1);
         let describe = |text: &str| {
+            if text.is_empty() { return format!("{owner}\n캡션 없음"); }
             let lines = text.split('\n').count();
             let characters = text.chars().filter(|&ch| ch != '\n' && ch != '\r').count();
             format!("{owner}\n캡션 문구: {lines}줄 · {characters}자\n{text}")
@@ -91,6 +101,16 @@ impl PositionedNestedCaptionReview {
             }
             PositionedNestedCaptionOperation::BottomAsciiEnd => {
                 editor.change_nested_bottom_caption_end(version, page, address, source, replacement)
+            }
+            PositionedNestedCaptionOperation::Create | PositionedNestedCaptionOperation::Remove => {
+                let NestedCaptionDirection::Vertical(direction) = target.direction else {
+                    return Err(DocumentError::Unsupported);
+                };
+                if matches!(self.operation, PositionedNestedCaptionOperation::Create) {
+                    editor.create_nested_vertical_caption(version, page, address, direction, replacement)
+                } else {
+                    editor.remove_nested_vertical_caption(version, page, address, direction, source)
+                }
             }
         }
     }
@@ -220,7 +240,15 @@ impl Preview {
         {
             return Err(AgentEditError::ChangedContext);
         }
-        let current = self.capture_agent_positioned_nested_caption(scope, Some(expected.direction))?;
+        let current = match (&review.operation, expected.direction) {
+            (PositionedNestedCaptionOperation::Create, NestedCaptionDirection::Vertical(direction)) =>
+                self.capture_agent_nested_caption_lifecycle(scope, direction, true)?,
+            (PositionedNestedCaptionOperation::Remove, NestedCaptionDirection::Vertical(direction)) =>
+                self.capture_agent_nested_caption_lifecycle(scope, direction, false)?,
+            (PositionedNestedCaptionOperation::Create | PositionedNestedCaptionOperation::Remove, _) =>
+                return Err(AgentEditError::ChangedContext),
+            _ => self.capture_agent_positioned_nested_caption(scope, Some(expected.direction))?,
+        };
         if current.page != expected.page || current.address != expected.address || current.byte != expected.byte
             || current.source != expected.source || current.layout != expected.layout || current.file != expected.file
         {

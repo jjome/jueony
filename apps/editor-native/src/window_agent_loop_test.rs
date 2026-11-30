@@ -1,0 +1,200 @@
+//! N031 regular-menu agent loop over a synthetic OpenAI loopback in both native formats.
+use super::*;
+use jueony_editor_native::agent_run_record::{RunEdit, RunEnd, ToolKind};
+use serde_json::{Value, json};
+use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, GetWindowTextW, MSG};
+
+thread_local! {
+    /// Read approval, replan approval, edit review, final answer.
+    static LOOP_DIALOGS: Cell<[usize; 4]> = const { Cell::new([0; 4]) };
+    static DECLINE_EDIT: Cell<bool> = const { Cell::new(false) };
+}
+
+const BODY: &str = "뷁ABCD꿻";
+const EDITED: &str = "뷁WXYZ꿻";
+
+unsafe extern "system" fn answer_agent_loop_dialog(owner: HWND, _: u32, _: usize, _: u32) {
+    let Some(dialog) = owned_popup(owner) else { return };
+    let mut title = [0u16; 128];
+    let len = unsafe { GetWindowTextW(dialog, &mut title) }.max(0) as usize;
+    let mut seen = LOOP_DIALOGS.get();
+    let action = match String::from_utf16_lossy(&title[..len]).as_str() {
+        "문서 읽기 승인" => { seen[0] += 1; IDOK }
+        "본문 읽기 제안 재계획" => { seen[1] += 1; IDOK }
+        "AI 본문 변경 확인" => { seen[2] += 1; if DECLINE_EDIT.get() { IDCANCEL } else { IDOK } }
+        "OpenAI 응답" => { seen[3] += 1; IDCANCEL }
+        _ => return,
+    };
+    LOOP_DIALOGS.set(seen);
+    unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(action.0 as usize)), None); }
+}
+
+/// One strict `agent_step` call in the Responses wire shape.
+fn step(call: &str, arguments: Value) -> (&'static str, Vec<u8>) {
+    let mut full = json!({
+        "action": null, "section": null, "offset": null, "paragraph": null,
+        "start": null, "count": null, "replacement": null, "answer": null,
+    });
+    for (field, value) in arguments.as_object().unwrap() {
+        full[field] = value.clone();
+    }
+    ("200 OK", json!({"status":"completed","output":[{
+        "type":"function_call","status":"completed","call_id":call,"name":"agent_step",
+        "arguments":full.to_string(),
+    }]}).to_string().into_bytes())
+}
+
+#[test]
+#[ignore = "requires an inactive Win32 desktop and localhost WinHTTP"]
+fn n031_agent_loop_menu_reads_edits_once_and_verifies_in_both_formats() {
+    use super::window_institution_policy_test::set_institutional_policy_fixture;
+    use jueony_editor_native::workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore};
+    on_test_desktop("N031AgentLoop", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profile = crate::profile_directory::ProfileDirectory::for_current_user(
+            crate::profile_directory::ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let mut store = WorkspaceStore::open(&profile).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) = store.apply(
+            WorkspaceCommand::CreateWorkspace { name: "합성 AI 실행 업무" }).unwrap() else { panic!("workspace") };
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let owner = window.hwnd;
+        state.enable_document_tabs(owner).unwrap();
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        window.draw_initial_frame().unwrap();
+        let provider = ProviderId::OpenAiResponses;
+        let model = jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL;
+        let selection = ModelSelection::openai(model.into()).unwrap();
+        let thread = store.state().workspace(workspace).unwrap().active_thread();
+        store.set_chat_model(workspace, thread, store.state().revision(), Some(selection.clone())).unwrap();
+        state.model_preferences.borrow_mut().push(ModelPreferences {
+            provider, model: model.into(), key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+        });
+        let policy = scratch.path().join("allow.json");
+        std::fs::write(&policy, json!({"version":1,"rules":[{
+            "provider":"open_ai","model":model,"destination":selection.destination(),"uploads":["prompt","selected_body"]
+        }]}).to_string()).unwrap();
+        let mut seed = jueony_editor_native::open();
+        let blank = seed.create_document().unwrap();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let filled = seed.replace_text(ReplaceText { version: blank, range: TextRange { paragraph, bytes: 0..0 },
+            replacement: BODY }).unwrap();
+
+        let read = step("step-read", json!({"action":"read","paragraph":{"section":0,"index":0},"start":1,"count":4}));
+        let propose = step("step-edit", json!({"action":"propose_edit","replacement":"WXYZ"}));
+        let complete = step("step-done", json!({"action":"complete","answer":"선택 범위를 한 번 고쳤습니다."}));
+        let unavailable = ("503 Service Unavailable", Vec::new());
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let original = seed.encode_document(filled, format).unwrap();
+            for case in ["applied", "replan", "declined", "cancelled", "stale-selection"] {
+                let file = scratch.path().join(format!("agent-loop-{case}.{ext}"));
+                std::fs::write(&file, &original).unwrap();
+                assert!(state.create_document_tab(owner, Some(file.clone())));
+                {
+                    use crate::selection::Direction::{Left, Right};
+                    let mut preview = state.preview.borrow_mut();
+                    for _ in 0..8 { preview.move_horizontal(Left, false); }
+                    preview.move_horizontal(Right, false);
+                    for _ in 0..4 { preview.move_horizontal(Right, true); }
+                }
+                let original_version = state.preview.borrow().document_version();
+                let responses = match case {
+                    "applied" => vec![read.clone(), propose.clone(), complete.clone()],
+                    "replan" => vec![unavailable.clone(), read.clone(), propose.clone(), complete.clone()],
+                    "declined" => vec![read.clone(), propose.clone()],
+                    _ => vec![read.clone()],
+                };
+                let rounds = responses.len();
+                LOOP_DIALOGS.set([0; 4]);
+                DECLINE_EDIT.set(case == "declined");
+                let timer = unsafe { SetTimer(Some(owner), 773, 20, Some(answer_agent_loop_dialog)) };
+                assert_ne!(timer, 0);
+                set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
+                let (port, wire, server) = openai_server_with_statuses(responses, false, None);
+                OPENAI_WIRE.set(Some(port));
+                println!("{ext}/{case}: read approval and one transmission consent");
+                with_review_driver(owner, provider, Some(model), None, None, || menu(owner, MenuCommand::ModelAgentLoop));
+                assert!(state.has_active_agent_run(), "{ext}/{case}: {:?}", state.preview.borrow().notice());
+                let poll = || {
+                    wait_for_worker(state);
+                    let id = state.model_session.test_worker().unwrap().id;
+                    unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(id)), None); }
+                };
+                let mut payloads = Vec::new();
+                for round in 0..rounds {
+                    let body: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
+                    assert_eq!(body["tool_choice"], json!({"type":"function","name":"agent_step"}), "{ext}/{case}/{round}");
+                    assert_eq!(body["tools"][0]["strict"], json!(true));
+                    payloads.push(body["input"].as_str().unwrap().to_owned());
+                    if round == 0 && case == "cancelled" {
+                        assert!(state.model_session.cancel_request());
+                    }
+                    if round == 0 && case == "stale-selection" {
+                        state.preview.borrow_mut().move_horizontal(crate::selection::Direction::Left, false);
+                    }
+                    poll();
+                    let edit_round = if case == "replan" { 2 } else { 1 };
+                    if round == edit_round {
+                        let mut msg = MSG::default();
+                        let queued = unsafe {
+                            PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE)
+                        }.as_bool();
+                        assert_eq!(queued, case != "declined", "{ext}/{case}: apply queue");
+                        if queued { unsafe { DispatchMessageW(&msg); } }
+                    }
+                }
+                server.join().unwrap();
+                unsafe { let _ = KillTimer(Some(owner), timer); }
+                set_institutional_policy_fixture(None);
+
+                // Only approved text left the editor, and never the neighbours or the file name.
+                for payload in &payloads {
+                    assert!(!payload.contains('뷁') && !payload.contains('꿻') && !payload.contains("agent-loop-"), "{payload}");
+                }
+                assert!(payloads[0].contains(r#""kind":"start""#) && !payloads[0].contains("ABCD"));
+                let record = state.last_agent_run_record().unwrap();
+                assert!(record.is_consistent(), "{record:?}");
+                assert!(!state.has_active_agent_run());
+                assert!(!state.model_session.has_request() && !state.model_session.has_review());
+                let text = state.preview.borrow().text_snapshot().unwrap().text.to_owned();
+                match case {
+                    "applied" | "replan" => {
+                        let read_round = usize::from(case == "replan");
+                        assert!(payloads[read_round + 1].contains(r#""kind":"read""#) && payloads[read_round + 1].contains("ABCD"));
+                        let last = payloads.last().unwrap();
+                        assert!(last.contains(r#""kind":"applied""#) && last.contains(r#""verified":true"#));
+                        assert!(!last.contains("ABCD") && !last.contains("WXYZ"));
+                        assert_eq!((record.end, record.edit, record.model_turns), (RunEnd::Completed, RunEdit::AppliedVerified, rounds));
+                        assert_eq!(record.tools, [ToolKind::Read, ToolKind::ProposeEdit]);
+                        assert_eq!(record.replanned, case == "replan");
+                        assert_eq!(LOOP_DIALOGS.get(), [1, usize::from(case == "replan"), 1, 1]);
+                        assert_eq!(text, EDITED);
+                        // The existing read-range receipt and its one-step undo apply to the run's edit.
+                        assert!(state.model_session.read_range_receipt.borrow().is_some());
+                        menu(owner, MenuCommand::Undo);
+                        assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, BODY);
+                    }
+                    "declined" => {
+                        assert_eq!((record.end, record.edit), (RunEnd::EditDeclined, RunEdit::Declined));
+                        assert_eq!(LOOP_DIALOGS.get(), [1, 0, 1, 0]);
+                        assert_eq!(text, BODY);
+                    }
+                    "cancelled" => {
+                        assert_eq!((record.end, record.edit, record.read_characters), (RunEnd::Cancelled, RunEdit::None, 0));
+                        assert_eq!(text, BODY);
+                    }
+                    _ => {
+                        assert_eq!((record.end, record.edit, record.read_characters), (RunEnd::Stale, RunEdit::None, 0));
+                        assert_eq!(text, BODY);
+                    }
+                }
+                if !matches!(case, "applied" | "replan") {
+                    assert!(state.preview.borrow().is_current_version(original_version));
+                }
+                assert_eq!(std::fs::read(&file).unwrap(), original);
+                println!("{ext}/{case}: verified {record:?}");
+            }
+        }
+    });
+}

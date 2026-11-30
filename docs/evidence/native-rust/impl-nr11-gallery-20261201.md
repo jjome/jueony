@@ -1,0 +1,158 @@
+# NR-11 앱 쪽 구현 · N013 스타일마당, G038 순서 이동, N022 여백 복합키
+
+2026-12-01 · 브랜치 `claude/nr11-gallery-a91dd2` (기준 `e9481b385`). **구현만 했고 빌드·시험은 실행하지 않았다.** 이 worktree에는 `build/`·`upstream/`·`.tools/`가 없다. 시그니처는 기존 코드를 읽어 맞췄다. 아래 시험은 통합 담당의 합본 빌드에서 처음 실행할 표적이다. 래퍼(`engine/rhwp-wrap`)는 수정하지 않았다.
+
+| ID | 상태 | 요약 |
+| --- | --- | --- |
+| N013 | 구현 완료 · 미검증 | 1899 가져오기만/바로 적용 구분, 원본 교체 거절. 새 메뉴 1705로 프로필 번호 선언 일괄 적용 |
+| G038 | 구현 완료 · 미검증 | 순서 이동 뒤 같은 스타일로 관리 창을 다시 열어 연속 이동. 이동마다 한 편집과 한 Undo |
+| N022 | 부분 구현 | Ctrl+F7/F8 방향을 프로필 설정(메뉴 1706)으로 선택. 한글 2024 대조 하니스는 외부 환경 필요 |
+
+## N013 스타일마당과 사용자 번호키 재할당
+
+### 사용자 동작
+
+- **가져오기만과 바로 적용의 구분**(메뉴 1899 `ImportStyleGallery`). 가져오기를 승인하면 정의 추가가 한 편집이다. 이어지는 목록에서 '가져오기만 완료'를 고르거나 목록을 닫으면 본문을 바꾸지 않고 "기관 스타일 정의만 가져왔습니다"를 표시한다. 기존에는 가져오기 알림만 남아 본문 적용 여부가 드러나지 않았다. 적용을 고르면 두 번째 편집으로 선택 문단에 적용하므로 Undo가 적용과 가져오기를 하나씩 되돌린다.
+- **원본 교체 거절**. 바로 적용 직전에 열린 문서의 원본 파일을 다시 확인한다(`hold_verified_source`). 목록이 열린 동안 원본이나 선택이 바뀌면 적용하지 않는다. "가져온 정의는 문서에 남아 있습니다"라고 알린다. 승인 창이 열린 동안 프로필 JSON이 바뀌는 경우는 기존 `with_reviewed_gallery_source`의 바이트·파일 ID 대조로 거절한다. 새 시험이 이 경로를 실창에서 다시 확인한다.
+- **프로필 번호 선언 일괄 적용**(새 메뉴 1705 '기관 프로필 번호 선언 적용…'). 프로필 JSON을 고르면 선언(`shortcuts`)마다 다음을 확인한다.
+  - 프로필 안에서 그 이름의 정의가 하나인지
+  - 정의가 문단 스타일이고 가져오기 지원 범위 안인지
+  - 같은 스타일을 두 번호에 선언하지 않았는지
+  - 문서에 그 이름의 문단 스타일이 하나인지, 기본 스타일이 아닌지
+  - 문서의 저장 정의가 프로필 정의와 같은지. 서식·영문 이름·다음 스타일 이름을 비교한다. 저장 정의는 엔진의 휴대용 내보내기로 읽고, 프로필과 같은 정규화를 거친다.
+- 선언 하나라도 해결되지 않으면 읽기 전용 검토 창에 선언별 사유를 보여 주고 아무 번호도 바꾸지 않는다(전부 또는 전무). 모두 해결되면 확인 창에 업무·문서·기관·프로필 ID·원본 SHA-256·번호별 변경 전후를 보여 준다.
+- 승인한 뒤에는 프로필을 다시 읽어 선언 해석 결과가 같은지 확인한다. 승인 도중 프로필이 교체되면 거절한다. 이어서 번호를 한 번에 바꾼다. 선언된 스타일이 다른 번호에 있었다면 그 번호는 기본 동작으로 돌아간다. 선언하지 않은 번호는 유지한다.
+- 저장된 문서에서는 기존 번호 배정과 같은 저장소(문서·업무·SHA-256 결속)에 저장해 재시작 뒤에도 복원한다. 변경 사항이 없으면 "이미 모두 적용되어 있습니다"로 끝낸다.
+- 미리보기(1701)의 안내 문구를 "번호 선언은 '기관 프로필 번호 선언 적용…'에서 확인한 뒤에만 배정합니다."로 바꿨다.
+
+### 바꾼 파일
+
+- `apps/editor-native/src/workspaces/style_gallery_preview.rs`: `PortableShapes`, `GalleryShortcutDefinition`, `GalleryShortcutDeclaration`, `stored_portable_shapes`, `WorkspaceStore::with_reviewed_gallery_shortcuts`
+- `apps/editor-native/src/workspaces/mod.rs`: crate 내부 재수출 한 줄
+- `apps/editor-native/src/user_style_shortcuts.rs`
+  - 타입 `DeclaredShortcutStatus`, `DeclaredShortcut`, 함수 `declared_slots`
+  - `UserStyleShortcuts::review_declared`, `replace_declared`
+  - `ShortcutError::ProfileChanged`, `ProfileUnavailable`
+- `apps/editor-native/src/host.rs`: `stored_portable_paragraph_shapes`. 파일을 쓰지 않는 내보내기 비교다.
+- `apps/editor-native/src/preview/body_style_selection.rs`: `review_gallery_style_shortcuts`, `replace_declared_user_style_shortcuts`, `apply_imported_body_style_selection`
+- `apps/editor-native/src/window_body_style.rs`: 가져오기 뒤 목록의 알림, 원본 확인 적용, 미리보기 문구, 새 모듈 선언
+- 새 파일
+  - `apps/editor-native/src/window_gallery_style_shortcuts.rs`: 메뉴 1705 흐름
+  - `apps/editor-native/src/window_gallery_style_shortcuts_test.rs`
+- `apps/editor-native/src/document_menu.rs`·`window.rs`: 1705 등록과 분기 한 줄씩
+
+### 합본 빌드에서 실행할 시험
+
+- 라이브러리 `user_style_shortcuts::tests`
+  - `n013_declared_digits_bind_atomically_and_release_moved_styles`: 오래된 슬롯, 중복 스타일·번호, 기본 스타일 거절. 거절 시 배정 불변.
+  - `n013_profile_declarations_resolve_against_stored_definitions_in_both_formats`: 엔진 내보내기로 만든 프로필에서 확인한다.
+    - 가져오기 전에는 '문서에 없음', 가져온 뒤에는 '일치'
+    - 영문 이름 또는 정렬이 다르면 '다른 정의'
+    - 중복 선언·없는 이름을 판정하고, 승인 뒤 교체된 프로필은 `ProfileChanged`
+    - 일괄 배정 키를 적용해 확인
+- 앱 `native-isolated-desktop-tests` `window::window_body_style::gallery_style_shortcuts::tests`
+  - `n013_gallery_import_only_and_apply_are_separate_edits_in_both_formats`: HWP·HWPX에서 다음을 확인한다.
+    - 승인 취소, 승인 중 프로필 교체 거절
+    - 가져오기만 한 경우 한 편집과 알림, 저장·재열기, 한 Undo
+    - 바로 적용한 경우 두 편집, 저장·재열기, Undo 두 단계와 Redo
+    - 변경된 문서에서는 파일 선택 창이 열리지 않고, 원본·프로필 바이트는 그대로
+  - `n013_gallery_declared_digits_apply_in_one_approval_in_both_formats`: HWP·HWPX에서 다음을 확인한다.
+    - 스타일이 없는 문서의 검토 목록, 선언 없는 프로필, 같은 이름의 다른 정의 거절
+    - 확인 창 내용과 거절, 승인 중 프로필 교체 거절
+    - 승인 후 저장소 기록, 재실행 시 '이미 적용'
+    - Ctrl+2 적용·Undo, 재열기 후 복원 적용, 저장·재열기
+- 회귀 표적
+  - `n013_saved_gallery_basics_leave_spacing_color_and_next_unconfirmed`: 바뀐 문구를 단언한다.
+  - `n013_native_gallery_preview_is_read_only`, `n013_native_user_style_digits_require_confirmation_and_preserve_scope`, `n013_session_*`
+  - `document_menu::tests::win32_menu_ids_match_only_genuine_menu_commands`
+
+### 남은 것
+
+- 빌드·실행 미확인. 특히 저장 정의의 휴대용 내보내기와 프로필 정의가 같은 형식의 가져오기·재열기 뒤 정확히 같아지는지는 실행으로만 확인할 수 있다. 엔진 내보내기의 정규화가 다르면 `DefinitionDiffers`가 나온다. 시험 `n013_profile_declarations_resolve_…`가 이 경로를 먼저 드러낸다.
+- 빈 새 문서(저장 전)의 기관 스타일 적용은 기존 계획대로 별도 형식 계약이 필요하다. 1899는 저장된 깨끗한 문서에서만 동작한다.
+- 한글 2024와의 결과 비교는 외부 환경 필요.
+
+## G038 스타일 순서 이동과 참조 재배치
+
+### 사용자 동작
+
+- '문단 스타일 관리…'(1582)에서 위·아래로 이동하면 기존에는 창이 닫혔다. 이제 같은 스타일의 새 위치로 관리 창이 다시 열려 한 스타일을 여러 칸 연속 이동할 수 있다.
+- 다시 열린 창은 그때의 문서 리비전·서식 대상·인접 정의를 새로 캡처하고 다음 스타일 표시도 갱신한다. 이동마다 기존 래퍼 `move_paragraph_style` 경로를 지나 한 편집과 한 Undo가 된다. 취소하거나 IME 조합이 시작되면 다시 열지 않는다.
+- 기존 소유 범위(본문·직속 특수 영역·평면 표·중첩 리프·사각 글상자)와 보호 거절은 래퍼가 그대로 판정한다.
+
+### 바꾼 파일
+
+- `apps/editor-native/src/window_body_style.rs`
+  - `rename_body_style`의 반복과 `choose_style_rename(…, preselected, …)`
+  - 시험 도우미 `STYLE_ORDER_CHAIN`·`STYLE_ORDER_REOPENED`. 기존 시험에서 다시 열린 관리 창은 자동으로 닫힌다.
+
+### 합본 빌드에서 실행할 시험
+
+- `window::window_body_style::tests::g038_native_style_manager_reopens_for_consecutive_moves`: HWP·HWPX에서 확인한다.
+  - 두 번 연속 아래로 이동
+  - 다시 열린 창의 스타일 이름·ID
+  - 리비전 +2, 단계별 저장·재열기
+  - 이름·ID 교환, 다음 스타일 링크, 두 문단 참조
+  - Undo 두 단계와 그 이상의 Undo 무변경, Redo 두 단계, 원본 불변
+- 회귀: `g038_native_style_order_roundtrips_and_undoes_once`와 `g038_native_*` 전부. 이동 뒤 다시 열린 창을 타이머가 닫는지 확인한다.
+
+### 남은 것
+
+- 체크리스트가 적은 남은 범위(레거시 순회의 캡션·복합·혼합 특수 영역 전체, 한글 비교)는 래퍼 소유 판정 확장이 필요하다. 래퍼 수정은 이번 지시 범위 밖이라 하지 않았다. 한글 비교는 외부 환경 필요.
+
+## N022 문단 여백 복합키의 한글 차이 해결
+
+### 사용자 동작
+
+- 공개 단축키 표는 Ctrl+F7을 양쪽 여백 감소로 적는다. 한글 2024 설치본이 저장한 기존 증거는 증가로 기록한다. 이 차이를 '문단 양쪽 여백 키 방향 (Ctrl+F7/F8)…'(새 메뉴 1706)에서 고른다.
+- 확인 창에 현재와 바뀔 방향을 보여 준다. 승인하면 프로필의 `paragraph-margin-keys.json`에 저장한다. 재시작 뒤에도 같은 방향을 쓴다.
+- 기본값은 기존 동작(설치본: Ctrl+F7 증가)이다. 다른 복합키(Ctrl+Alt+F5–F8, Ctrl+F5/F6, Ctrl+Shift+G/D/F/I)와 열린 문서는 바뀌지 않는다.
+- 손상된 설정 파일은 선택으로 읽지 않고 기본 방향을 쓴다. 메뉴도 덮어쓰지 않고 오류를 알린다. 확인 창이 열린 동안 다른 창이 설정을 바꿨으면 저장하지 않는다.
+- 키 표를 순수 함수 `measure_for_chord`로 분리해 창 없이 한글 저장 결과와 키별로 대조할 수 있게 했다.
+
+### 바꾼 파일
+
+- `apps/editor-native/src/window_paragraph_measure.rs`: `BothMarginKeys`, `measure_for_chord`. `measure_shortcut`의 시그니처는 그대로다.
+- 새 파일
+  - `apps/editor-native/src/window_paragraph_margin_keys.rs`: 설정 저장·캐시·메뉴 흐름
+  - `apps/editor-native/src/window_paragraph_margin_hancom_test.rs`
+- `apps/editor-native/src/window_paragraph_measure_test.rs`: 시험 추가
+- `apps/editor-native/src/document_menu.rs`·`window.rs`: 1706 등록과 분기 한 줄씩
+
+### 합본 빌드에서 실행할 시험
+
+- 앱 기본 시험 `window::window_paragraph_measure::margin_keys::tests::n022_both_margin_key_setting_roundtrips_and_rejects_damaged_files`
+- 앱 `native-isolated-desktop-tests` `window::window_paragraph_measure::tests::n022_both_margin_key_direction_is_a_profile_setting`: HWP·HWPX에서 확인한다.
+  - 기본 Ctrl+F7 증가, 거절 시 설정 무생성
+  - 공개 표 방향 저장 뒤 Ctrl+F7 감소·Ctrl+F8 증가, 문서 리비전 불변
+  - 한쪽·첫 줄 키 불변과 Undo 세 단계
+  - 재읽기, 손상 설정 보존, 두 번 전환 후 기본 복귀, 원본 불변
+- 회귀: `g021_paragraph_measure_keys_roundtrip_and_preserve_input_target`, `n022_three_selected_body_paragraph_margins_are_one_edit_per_chord`, `n022_pdf_shortcut_keeps_priority_over_left_margin_alias`, `n022_margin_chords_preserve_table_cell_and_body`
+
+### 외부 환경 필요: 한글 2024 대조 하니스
+
+`window::window_paragraph_measure::margin_keys::hancom`의 두 시험은 `#[ignore]`이다. 실행하려면 `JUEONY_N022_HANCOM_DIR`가 필요하다.
+
+1. `n022_hancom_margin_fixture_writer --include-ignored`가 `input.hwp`·`input.hwpx`를 쓴다. 첫 문단의 왼쪽·오른쪽 여백은 10pt, 첫 줄은 5pt다. 다음 문단도 함께 들어 있다.
+2. 한글 2024에서 입력을 열고 첫 문단에 캐럿을 둔다. 복합키 하나를 한 번 누르고 `<키>.<확장자>`로 저장한다(예 `ctrl-f7.hwpx`). 키마다 입력을 다시 연다. 키 이름은 파일의 `CHORDS` 12개다.
+3. `n022_hancom_saved_chords_match_native_measures --include-ignored`가 저장본마다 여백·첫 줄 변화량을 네이티브 키 표와 비교한다. 본문과 앞뒤 간격의 불변도 확인하고, 한글이 쓴 Ctrl+F7/F8 방향을 출력한다. 어긋나는 키는 모두 나열하고 실패한다. 첫 줄의 '한 글자' 단위가 1pt와 다르면 여기서 드러난다.
+
+실제 한글 설치본·물리 키 입력은 이 환경에 없어 실행하지 않았다. 결과에 따라 기본 방향을 바꾸거나 첫 줄 단위를 고치는 일이 남는다.
+
+## 커밋
+
+| 커밋 | 내용 |
+| --- | --- |
+| `021dbb8f9` | N013 번호 선언 일괄 적용(1705)과 1899 가져오기만/바로 적용 구분 |
+| `ad4ad5f4c` | G038 순서 이동 뒤 관리 창 재열기 |
+| `63ef5a426` | N013 정의 대조에 영문 이름·다음 스타일 포함 |
+| `de6774b75` | N022 Ctrl+F7/F8 방향 프로필 설정(1706) |
+| `51e96ce24` | N022 한글 2024 opt-in 대조 하니스 |
+
+## 통합 때 충돌할 수 있는 공유 파일
+
+- `apps/editor-native/src/document_menu.rs`: `MenuCommand` 1705·1706과 편집 메뉴 두 줄(`ImportStyleGallery`, `ParagraphSpacingAfter` 바로 뒤)
+- `apps/editor-native/src/window.rs`: 메뉴 분기 두 줄(`ImportStyleGallery` 분기 바로 뒤)
+- `apps/editor-native/src/host.rs`: `next_paragraph_style` 바로 위 함수 하나
+- `apps/editor-native/src/preview/body_style_selection.rs`: `apply_user_style_shortcut` 바로 위 메서드 세 개
+- `apps/editor-native/src/window_paragraph_measure.rs`: 키 표 분리. 이 파일을 다른 세션이 건드렸다면 직접 대조가 필요하다.

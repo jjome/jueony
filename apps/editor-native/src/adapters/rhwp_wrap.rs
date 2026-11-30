@@ -25,6 +25,11 @@ pub use cell_view::DocumentCellViewResolver;
 #[cfg(windows)]
 #[path = "hwpx_rectangle_package.rs"]
 mod hwpx_rectangle_package;
+#[cfg(windows)]
+#[path = "protected_format.rs"]
+pub(crate) mod protected_format;
+#[path = "engine_calls.rs"]
+pub(crate) mod engine_calls;
 
 pub(crate) struct RhwpWrap;
 
@@ -1102,13 +1107,15 @@ impl DocumentEngine for RhwpWrap {
     fn import_paragraph_style(
         &self, document: &mut Document, source: &Document, style: u8, name: &str,
     ) -> Result<u8, DocumentError> {
-        document.import_paragraph_style(source, style, name).map_err(edit_error)
+        // N011: reuse exact target resources first, then append the missing
+        // basic border, tab, numbering, bullet and shape records.
+        document.import_paragraph_style_with_resources(source, style, name).map_err(edit_error)
     }
 
     fn import_character_style(
         &self, document: &mut Document, source: &Document, style: u8, name: &str,
     ) -> Result<u8, DocumentError> {
-        document.import_character_style(source, style, name).map_err(edit_error)
+        document.import_character_style_with_resources(source, style, name).map_err(edit_error)
     }
 
     fn set_paragraph_style(
@@ -1387,6 +1394,21 @@ impl DocumentEngine for RhwpWrap {
         &self, document: &mut Document, table: TableAddress, column: u16,
     ) -> Result<TableDimensions, DocumentError> {
         document.delete_empty_table_column(engine_table(table), column)
+            .map(|(rows, columns)| TableDimensions { rows, columns }).map_err(edit_error)
+    }
+
+    fn edit_merged_table_grid(
+        &self, document: &mut Document, table: TableAddress, edit: crate::model::MergedTableEdit,
+    ) -> Result<TableDimensions, DocumentError> {
+        use crate::model::MergedTableEdit;
+        use rhwp_wrap::SpanGridEdit;
+        let edit = match edit {
+            MergedTableEdit::InsertRow { index } => SpanGridEdit::InsertRow { index },
+            MergedTableEdit::DeleteRow { row, empty_only } => SpanGridEdit::DeleteRow { row, empty_only },
+            MergedTableEdit::InsertColumn { index } => SpanGridEdit::InsertColumn { index },
+            MergedTableEdit::DeleteColumn { column, empty_only } => SpanGridEdit::DeleteColumn { column, empty_only },
+        };
+        document.edit_span_grid(engine_table(table), edit)
             .map(|(rows, columns)| TableDimensions { rows, columns }).map_err(edit_error)
     }
 
@@ -3193,6 +3215,15 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
                 fill: item.fill,
                 stroke: item.stroke,
             })),
+            basic_rectangle_set: page.basic_rectangle_set.into_iter().map(|item| crate::model::PageBasicRectangle {
+                owner: BodyObjectAddress {
+                    anchor: Paragraph { section: item.owner.anchor.section, index: item.owner.anchor.paragraph },
+                    control: item.owner.control,
+                },
+                bounds: page_rect(item.bounds),
+                fill: item.fill,
+                stroke: item.stroke,
+            }).collect(),
             text_boxes: page.text_boxes.into_iter().map(|item| crate::model::PageTextBox {
                 owner: BodyObjectAddress {
                     anchor: Paragraph { section: item.owner.anchor.section, index: item.owner.anchor.paragraph },
@@ -3265,6 +3296,20 @@ impl RhwpWrap {
     ) -> Option<(String, Vec<[u8; 32]>)> {
         let form = document.header_footer_form(page, engine_footer(address))?;
         Some((form.text, form.style_fingerprints))
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn root_footnote_format_evidence(
+        document: &Document, address: BodyNoteAddress,
+    ) -> Option<rhwp_wrap::StoryFormatEvidence> {
+        document.root_footnote_format_evidence(engine_note(address))
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn header_footer_format_evidence(
+        document: &Document, address: HeaderFooterAddress,
+    ) -> Option<rhwp_wrap::StoryFormatEvidence> {
+        document.header_footer_format_evidence(engine_footer(address))
     }
 
     pub(crate) fn direct_story_form(document: &Document) -> Result<rhwp_wrap::DirectStoryForm, DocumentError> {

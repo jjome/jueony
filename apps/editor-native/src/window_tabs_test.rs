@@ -245,11 +245,23 @@ fn native_merged_primary_paragraph_replacement_round_trips_both_formats() {
             std::fs::write(&unsupported, &unsupported_bytes).unwrap();
             state.open_document_path(hwnd, unsupported.clone());
             click_table_cell(&window, 0, 0, true);
+            // N004: a primary that covers two rows accepts only an equal-length paragraph edit.
             let unsupported_version = state.preview.borrow().page_with_version().unwrap().0;
             drive_single_line_dialogs(&window, MenuCommand::EditMergedPrimaryParagraph,
-                &[("병합 셀 문단 선택", Some("1"), None)]);
+                &[("병합 셀 문단 선택", Some("2"), None), ("병합 셀 문단 교체", Some("원래보다 긴 문장"), None)]);
+            assert_eq!(state.preview.borrow().notice(), Some("이 문단에 교체 내용을 적용할 수 없습니다."), "{ext}");
             command(hwnd, MenuCommand::Undo);
             assert_eq!(state.preview.borrow().page_with_version().unwrap().0, unsupported_version);
+            drive_single_line_dialogs(&window, MenuCommand::EditMergedPrimaryParagraph,
+                &[("병합 셀 문단 선택", Some("2"), None), ("병합 셀 문단 교체", Some("교체"), None)]);
+            assert_eq!(state.preview.borrow().page_with_version().unwrap().0.revision,
+                unsupported_version.revision + 1, "{ext}: vertical primary edit");
+            let vertical_copy = scratch.path().join(format!("vertical-copy.{ext}"));
+            state.preview.borrow_mut().save_new_file(vertical_copy.clone()).unwrap();
+            let reopened = editor.open_file(vertical_copy).unwrap();
+            assert_eq!(editor.merged_primary_paragraph(reopened, cell(0, 0, 0)), Ok("유지"), "{ext}");
+            assert_eq!(editor.merged_primary_paragraph(reopened, cell(0, 0, 1)), Ok("교체"), "{ext}");
+            assert_eq!(editor.cell_paragraph(reopened, cell(0, 1, 0)), Ok("원래"), "{ext}");
             assert_eq!(std::fs::read(unsupported).unwrap(), unsupported_bytes);
 
             let input = scratch.path().join(format!("input.{ext}"));
@@ -6388,6 +6400,9 @@ fn n014_group_child_click_highlights_current_frame_in_both_formats() {
 
 #[path = "window_group_text_box_view_test.rs"]
 mod group_text_box_view_test;
+
+#[path = "window_rectangle_set_test.rs"]
+mod rectangle_set_test;
 
 #[test]
 fn n014_group_text_hit_keeps_direct_rectangle_edit_closed_in_both_formats() {

@@ -187,11 +187,11 @@ pub(crate) fn view_text_box_paragraph_selection(
     owner: HWND, text: &str, initial: Option<(usize, usize)>,
 ) -> Result<Option<(usize, usize)>, StoryDialogError> {
     use jueony_editor_native::view_preferences::text_box_view::TextBoxView;
-    if !TextBoxView::paragraph_range_is_valid(text, (0, 0)) {
+    if !TextBoxView::story_range_is_valid(text, (0, 0)) {
         return Err(StoryDialogError::InvalidText);
     }
     let lines = text.split("\r\n").count() as u8;
-    let valid = |range| TextBoxView::paragraph_range_is_valid(text, range);
+    let valid = |range| TextBoxView::story_range_is_valid(text, range);
     let (confirmed, units) = show_native_text(
         owner, "글상자 문단 보기", "읽기 전용 · 확인하면 선택 위치를 기억합니다.",
         text, true, initial.filter(|&range| valid(range)), SelectionCapture::Paragraphs(lines), None, true,
@@ -219,6 +219,23 @@ pub(crate) fn view_paragraph_footnote<const PARAGRAPHS: u8>(
         owner, title, "읽기 전용 · 확인하면 선택 위치를 기억합니다.",
         text, true, Some(initial.filter(|&range| valid(range)).unwrap_or((0, 0))),
         SelectionCapture::Paragraphs(if PARAGRAPHS == 0 { text.split("\r\n").count() as u8 } else { PARAGRAPHS }), None, true,
+    )?;
+    Ok(confirmed.and_then(|_| utf16_selection(text, units)).filter(|&range| valid(range)))
+}
+
+/// Read-only view of a three- or four-paragraph header or footer.
+pub(crate) fn view_paragraph_header_footer(
+    owner: HWND, title: &str, text: &str, styles: &[[u8; 32]], initial: Option<(usize, usize)>,
+) -> Result<Option<(usize, usize)>, StoryDialogError> {
+    use jueony_editor_native::view_preferences::ParagraphStorySelection;
+    let valid = |range| ParagraphStorySelection::range_is_valid(text, styles, range);
+    if !valid((0, 0)) {
+        return Err(StoryDialogError::InvalidText);
+    }
+    let (confirmed, units) = show_native_text(
+        owner, title, "읽기 전용 · 확인하면 선택 위치를 기억합니다.",
+        text, true, Some(initial.filter(|&range| valid(range)).unwrap_or((0, 0))),
+        SelectionCapture::Paragraphs(styles.len() as u8), None, true,
     )?;
     Ok(confirmed.and_then(|_| utf16_selection(text, units)).filter(|&range| valid(range)))
 }
@@ -777,7 +794,8 @@ fn native_template(
         (height, fields)
     } else if read_only && multiline && tracked {
         let extra = match capture {
-            SelectionCapture::Paragraphs(lines @ 5..=8) => 12 * u16::from(lines - 4),
+            // One edit line per paragraph, up to the sixteen-paragraph text box story.
+            SelectionCapture::Paragraphs(lines @ 5..=16) => 12 * u16::from(lines - 4),
             _ => 0,
         };
         (144 + extra, vec![

@@ -1,0 +1,405 @@
+#![cfg(windows)]
+
+use std::{cell::{Cell, RefCell}, collections::VecDeque, path::PathBuf, time::Duration};
+
+use jueony_editor_native::{
+    DocumentError, DocumentFormat, DocumentVersion, Jueony, Paragraph, ReplaceText, TextPosition, TextRange, open,
+    agent_context::{AgentInstruction, RunLimits},
+    agent_loop::{AgentLoop, LoopStep, StartError, TurnRefusal, drive},
+    agent_ports::{
+        AgentModelPort, AppliedEdit, ApprovedDocumentSession, ApprovedReadFacade, DocumentReadFacade, EditResolution,
+        TextStamp,
+    },
+    agent_run_record::{RunEdit, RunEnd, RunRecordPort, SessionRunRecords, ToolKind},
+    document_context::ApprovedDocumentContext,
+    document_read_loop::ModelPlanApproval,
+    model_runtime::{Cancellation, ModelFailure},
+};
+use serde_json::json;
+
+const FIRST: Paragraph = Paragraph { section: 0, index: 0 };
+const SECOND: Paragraph = Paragraph { section: 0, index: 1 };
+const BODY: &str = "앞 문장 🧩 가운데 e\u{301} 끝";
+const NEIGHBOR: &str = "PRIVATE_NEIGHBOR 이웃 문단";
+const TARGET: &str = "가운데";
+const REPLACEMENT: &str = "한가운데";
+const FORMATS: [DocumentFormat; 2] = [DocumentFormat::Hwp, DocumentFormat::Hwpx];
+const TAB: u64 = 7;
+const TIMEOUT: Duration = Duration::from_secs(5);
+const UNAVAILABLE: ModelFailure = ModelFailure::HttpStatus(503);
+
+struct Fixture {
+    editor: Jueony,
+    version: DocumentVersion,
+    file: PathBuf,
+    original: Vec<u8>,
+    _scratch: tempfile::TempDir,
+}
+
+fn open_fixture(format: DocumentFormat) -> Fixture {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut seed = open();
+    let blank = seed.create_document().unwrap();
+    let at = TextPosition { paragraph: FIRST, byte: 0 };
+    let filled = seed.paste_body(blank, at, at, &format!("{BODY}\n{NEIGHBOR}")).unwrap().version;
+    let file = scratch.path().join(match format {
+        DocumentFormat::Hwp => "loop.hwp",
+        DocumentFormat::Hwpx => "loop.hwpx",
+    });
+    let original = seed.encode_document(filled, format).unwrap();
+    std::fs::write(&file, &original).unwrap();
+    let mut editor = open();
+    let version = editor.open_file(file.clone()).unwrap();
+    Fixture { editor, version, file, original, _scratch: scratch }
+}
+
+fn target() -> TextRange {
+    let start = BODY.find(TARGET).unwrap();
+    TextRange { paragraph: FIRST, bytes: start..start + TARGET.len() }
+}
+
+fn first_character() -> usize {
+    BODY[..target().bytes.start].chars().count()
+}
+
+fn new_run(limits: RunLimits) -> AgentLoop {
+    AgentLoop::new(AgentInstruction::new("이 낱말을 다듬어 주세요.").unwrap(), BODY, target(), limits, TAB).unwrap()
+}
+
+fn read(start: usize, count: usize) -> Result<String, ModelFailure> {
+    Ok(json!({ "action": "read", "paragraph": FIRST, "start": start, "count": count }).to_string())
+}
+
+fn read_target() -> Result<String, ModelFailure> {
+    read(first_character(), TARGET.chars().count())
+}
+
+fn propose(replacement: &str) -> Result<String, ModelFailure> {
+    Ok(json!({ "action": "propose_edit", "replacement": replacement }).to_string())
+}
+
+fn complete(answer: &str) -> Result<String, ModelFailure> {
+    Ok(json!({ "action": "complete", "answer": answer }).to_string())
+}
+
+struct ScriptedModel {
+    replies: RefCell<VecDeque<Result<String, ModelFailure>>>,
+    payloads: RefCell<Vec<String>>,
+    cancel_during_turn: Cell<Option<usize>>,
+}
+
+impl ScriptedModel {
+    fn new(replies: impl IntoIterator<Item = Result<String, ModelFailure>>) -> Self {
+        Self { replies: RefCell::new(replies.into_iter().collect()), payloads: RefCell::default(), cancel_during_turn: Cell::new(None) }
+    }
+
+    fn turns(&self) -> usize {
+        self.payloads.borrow().len()
+    }
+
+    fn unused(&self) -> usize {
+        self.replies.borrow().len()
+    }
+}
+
+impl AgentModelPort for ScriptedModel {
+    fn turn(&self, payload: &str, cancellation: &Cancellation, timeout: Duration) -> Result<String, ModelFailure> {
+        assert_eq!(timeout, TIMEOUT);
+        if self.cancel_during_turn.get() == Some(self.turns()) {
+            cancellation.cancel();
+        }
+        self.payloads.borrow_mut().push(payload.to_owned());
+        self.replies.borrow_mut().pop_front().expect("the run asked for a turn the script does not have")
+    }
+}
+
+/// Runs one scripted loop to its end with the given reviewer decision.
+fn run_script(
+    fixture: &mut Fixture, limits: RunLimits, model: &ScriptedModel, approve: bool, cancellation: &Cancellation,
+) -> (AgentLoop, usize) {
+    let reviews = Cell::new(0);
+    let mut run = new_run(limits);
+    let mut session = ApprovedDocumentSession::new(&mut fixture.editor, fixture.version, vec![target()], |preview| {
+        assert_eq!((preview.before, preview.range), (TARGET, &target()));
+        reviews.set(reviews.get() + 1);
+        approve
+    }).unwrap();
+    let end = drive(&mut run, &mut session, model, cancellation, TIMEOUT, TAB, || true);
+    assert_eq!(run.end(), Some(end));
+    (run, reviews.get())
+}
+
+fn assert_unchanged(fixture: &mut Fixture) {
+    assert_eq!(fixture.editor.paragraph(fixture.version, FIRST), Ok(BODY));
+    assert_eq!(fixture.editor.paragraph(fixture.version, SECOND), Ok(NEIGHBOR));
+    assert_eq!(fixture.editor.undo(fixture.version), Err(DocumentError::HistoryUnavailable));
+    assert_eq!(std::fs::read(&fixture.file).unwrap(), fixture.original);
+}
+
+#[test]
+fn n031_agent_loop_observes_acts_once_and_verifies_in_both_formats() {
+    for format in FORMATS {
+        let mut fixture = open_fixture(format);
+        let model = ScriptedModel::new([read_target(), propose(REPLACEMENT), complete("한 낱말을 다듬었습니다.")]);
+        let (run, reviews) = run_script(&mut fixture, RunLimits::DEFAULT, &model, true, &Cancellation::default());
+        assert_eq!(run.end(), Some(RunEnd::Completed));
+        assert_eq!(run.answer(), Some("한 낱말을 다듬었습니다."));
+        assert_eq!((reviews, model.turns(), model.unused()), (1, 3, 0));
+
+        // Observe: the first request carries the address, the second only the approved text.
+        let payloads = model.payloads.borrow();
+        assert!(payloads[0].contains(r#""kind":"start""#) && !payloads[0].contains(TARGET));
+        assert!(payloads[1].contains(r#""kind":"read""#) && payloads[1].contains(TARGET));
+        // Verify: the last request reports the read-back result and no document text.
+        assert!(payloads[2].contains(r#""kind":"applied""#) && payloads[2].contains(r#""verified":true"#));
+        assert!(!payloads[2].contains(TARGET) && !payloads[2].contains(REPLACEMENT));
+        for payload in payloads.iter() {
+            assert!(!payload.contains("PRIVATE_NEIGHBOR") && !payload.contains("앞 문장") && !payload.contains("loop.hw"));
+        }
+
+        // Act: exactly one committed edit, read back as approved.
+        let applied = run.committed().unwrap().clone();
+        assert!(applied.verified());
+        assert_eq!((applied.original, &applied.range), (fixture.version, &target()));
+        assert_eq!((applied.before, applied.approved), (TextStamp::of(TARGET), TextStamp::of(REPLACEMENT)));
+        let expected = BODY.replace(TARGET, REPLACEMENT);
+        assert_eq!(fixture.editor.paragraph(applied.applied, FIRST), Ok(expected.as_str()));
+        assert_eq!(fixture.editor.paragraph(applied.applied, SECOND), Ok(NEIGHBOR));
+
+        let record = run.record().unwrap();
+        assert!(record.is_consistent());
+        assert_eq!((record.model_turns, record.tools.as_slice(), record.edit, record.replanned),
+            (3, [ToolKind::Read, ToolKind::ProposeEdit].as_slice(), RunEdit::AppliedVerified, false));
+        assert_eq!(record.read_characters, TARGET.chars().count());
+        assert_eq!(record.input_characters, payloads.iter().map(|payload| payload.chars().count()).sum::<usize>());
+        let mut records = SessionRunRecords::default();
+        assert_eq!(records.record(&record), Ok(()));
+
+        // The whole run is one undo unit and the file on disk was never written.
+        let undone = fixture.editor.undo(applied.applied).unwrap();
+        assert_eq!(fixture.editor.paragraph(undone, FIRST), Ok(BODY));
+        assert_eq!(fixture.editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+        assert_eq!(std::fs::read(&fixture.file).unwrap(), fixture.original);
+        println!("{format:?}: address-only start, approved read, one reviewed commit, verified read-back, one undo");
+    }
+}
+
+#[test]
+fn n031_agent_loop_closes_without_change_on_refusals_and_limits_in_both_formats() {
+    let turns = |model_turns| RunLimits { model_turns, ..RunLimits::DEFAULT };
+    let first = first_character();
+    for format in FORMATS {
+        // (script, limits, reviewer answer, expected end, expected reviews, expected model turns)
+        let cases: Vec<(Vec<Result<String, ModelFailure>>, RunLimits, bool, RunEnd, usize, usize)> = vec![
+            (vec![read_target(), propose(REPLACEMENT)], RunLimits::DEFAULT, false, RunEnd::EditDeclined, 1, 2),
+            (vec![propose(REPLACEMENT)], RunLimits::DEFAULT, true, RunEnd::UnreadEdit, 0, 1),
+            (vec![read(first, 2), propose(REPLACEMENT)], RunLimits::DEFAULT, true, RunEnd::UnreadEdit, 0, 2),
+            (vec![read(first - 1, 2)], RunLimits::DEFAULT, true, RunEnd::OutsideScope, 0, 1),
+            (vec![read(first + 1, 3)], RunLimits::DEFAULT, true, RunEnd::OutsideScope, 0, 1),
+            (vec![read(first, 0)], RunLimits::DEFAULT, true, RunEnd::OutsideScope, 0, 1),
+            (vec![Ok(json!({ "action": "read", "paragraph": SECOND, "start": 0, "count": 2 }).to_string())],
+                RunLimits::DEFAULT, true, RunEnd::OutsideScope, 0, 1),
+            (vec![Ok(json!({ "action": "list", "section": 1, "offset": 0 }).to_string())],
+                RunLimits::DEFAULT, true, RunEnd::OutsideScope, 0, 1),
+            (vec![read(first, 1), read(first, 1)], RunLimits::DEFAULT, true, RunEnd::Duplicate, 0, 2),
+            (vec![read(first, 1), read(first + 1, 1)], RunLimits { tool_calls: 1, ..RunLimits::DEFAULT }, true, RunEnd::ToolLimit, 0, 2),
+            (vec![read(first, 1), read(first + 1, 1)], turns(2), true, RunEnd::TurnLimit, 0, 2),
+            (vec![], RunLimits { input_characters: 10, ..RunLimits::DEFAULT }, true, RunEnd::InputLimit, 0, 0),
+            (vec![Ok("가운데를 다듬었습니다.".into())], RunLimits::DEFAULT, true, RunEnd::InvalidResponse, 0, 1),
+            (vec![Ok(json!({ "action": "replace_body_text", "slot": 0, "replacement": "가" }).to_string())],
+                RunLimits::DEFAULT, true, RunEnd::InvalidResponse, 0, 1),
+            (vec![Err(ModelFailure::Refused)], RunLimits::DEFAULT, true, RunEnd::Refused, 0, 1),
+            (vec![Err(ModelFailure::TimedOut)], RunLimits::DEFAULT, true, RunEnd::RequestFailed, 0, 1),
+            (vec![Err(ModelFailure::Cancelled)], RunLimits::DEFAULT, true, RunEnd::Cancelled, 0, 1),
+            (vec![Err(UNAVAILABLE), read_target(), Err(UNAVAILABLE)], RunLimits::DEFAULT, true, RunEnd::RetryLimit, 0, 3),
+            (vec![complete("바꿀 곳이 없습니다.")], RunLimits::DEFAULT, true, RunEnd::Completed, 0, 1),
+        ];
+        let count = cases.len();
+        for (index, (script, limits, approve, expected, reviews, model_turns)) in cases.into_iter().enumerate() {
+            let mut fixture = open_fixture(format);
+            let model = ScriptedModel::new(script);
+            let (run, asked) = run_script(&mut fixture, limits, &model, approve, &Cancellation::default());
+            assert_eq!((run.end(), asked, model.turns(), model.unused()), (Some(expected), reviews, model_turns, 0), "case {index}");
+            assert!(run.committed().is_none(), "case {index}");
+            let record = run.record().unwrap();
+            assert!(record.is_consistent() && !record.edit.changed_document(), "case {index}: {record:?}");
+            assert_eq!(record.model_turns, model_turns, "case {index}");
+            for payload in model.payloads.borrow().iter() {
+                assert!(!payload.contains("PRIVATE_NEIGHBOR"), "case {index}");
+            }
+            assert_unchanged(&mut fixture);
+        }
+
+        // A stop requested before the first request sends nothing.
+        let mut fixture = open_fixture(format);
+        let stopped = Cancellation::default();
+        stopped.cancel();
+        let model = ScriptedModel::new([]);
+        let (run, _) = run_script(&mut fixture, RunLimits::DEFAULT, &model, true, &stopped);
+        assert_eq!((run.end(), model.turns()), (Some(RunEnd::Cancelled), 0));
+        // A stop that arrives with the reply discards the reply before any tool runs.
+        let model = ScriptedModel::new([read_target()]);
+        model.cancel_during_turn.set(Some(0));
+        let (run, _) = run_script(&mut fixture, RunLimits::DEFAULT, &model, true, &Cancellation::default());
+        assert_eq!((run.end(), run.record().unwrap().read_characters), (Some(RunEnd::Cancelled), 0));
+        // A declined replan ends the run with the one failed request on record.
+        let model = ScriptedModel::new([Err(UNAVAILABLE)]);
+        let mut run = new_run(RunLimits::DEFAULT);
+        let mut session = ApprovedDocumentSession::new(&mut fixture.editor, fixture.version, vec![target()], |_| true).unwrap();
+        assert_eq!(drive(&mut run, &mut session, &model, &Cancellation::default(), TIMEOUT, TAB, || false), RunEnd::Cancelled);
+        assert_eq!((model.turns(), run.record().unwrap().replanned), (1, true));
+        assert_unchanged(&mut fixture);
+        println!("{format:?}: {count} refusals, limits and failures plus three stops left text, history and file unchanged");
+    }
+}
+
+#[test]
+fn n031_agent_loop_keeps_one_commit_when_the_run_stops_after_it_in_both_formats() {
+    for format in FORMATS {
+        // (script after the commit, limits, expected end, expected model turns)
+        for (after, limits, expected, model_turns) in [
+            (vec![Err(UNAVAILABLE)], RunLimits::DEFAULT, RunEnd::RequestFailed, 3),
+            (vec![Err(ModelFailure::Cancelled)], RunLimits::DEFAULT, RunEnd::Cancelled, 3),
+            (vec![propose("두 번째 제안")], RunLimits::DEFAULT, RunEnd::InvalidSequence, 3),
+            (vec![read_target()], RunLimits::DEFAULT, RunEnd::InvalidSequence, 3),
+            (vec![], RunLimits { model_turns: 2, ..RunLimits::DEFAULT }, RunEnd::TurnLimit, 2),
+        ] {
+            let mut fixture = open_fixture(format);
+            let script: Vec<_> = [read_target(), propose(REPLACEMENT)].into_iter().chain(after).collect();
+            let model = ScriptedModel::new(script);
+            let (run, reviews) = run_script(&mut fixture, limits, &model, true, &Cancellation::default());
+            assert_eq!((run.end(), reviews, model.turns(), model.unused()), (Some(expected), 1, model_turns, 0));
+            assert_eq!(run.answer(), None);
+
+            // The commit and its receipt survive the stop, and nothing was applied twice.
+            let applied = run.committed().unwrap().clone();
+            assert!(applied.verified());
+            let record = run.record().unwrap();
+            assert!(record.is_consistent());
+            assert_eq!((record.edit, record.replanned), (RunEdit::AppliedVerified, false));
+            assert_eq!(record.tools.iter().filter(|tool| **tool == ToolKind::ProposeEdit).count(), 1);
+            let expected_text = BODY.replace(TARGET, REPLACEMENT);
+            assert_eq!(fixture.editor.paragraph(applied.applied, FIRST), Ok(expected_text.as_str()));
+            let undone = fixture.editor.undo(applied.applied).unwrap();
+            assert_eq!(fixture.editor.paragraph(undone, FIRST), Ok(BODY));
+            assert_eq!(fixture.editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+            assert_eq!(std::fs::read(&fixture.file).unwrap(), fixture.original);
+        }
+        println!("{format:?}: provider failure, stop, second edit, further read and turn limit after the commit kept one undoable edit");
+    }
+}
+
+#[test]
+fn n031_agent_loop_steps_reject_stale_documents_replays_and_unverified_commits() {
+    assert_eq!(AgentLoop::new(AgentInstruction::new("요청").unwrap(), BODY, target(),
+        RunLimits { model_turns: 1, ..RunLimits::DEFAULT }, TAB).err(), Some(StartError::InvalidLimits));
+    for bytes in [0..0, 1..4, 0..BODY.len() + 1] {
+        let range = TextRange { paragraph: FIRST, bytes };
+        assert_eq!(AgentLoop::new(AgentInstruction::new("요청").unwrap(), BODY, range, RunLimits::DEFAULT, TAB).err(),
+            Some(StartError::InvalidScope));
+    }
+
+    for format in FORMATS {
+        let mut fixture = open_fixture(format);
+        let version = fixture.version;
+        let initial = ModelPlanApproval::Initial;
+        let context = |editor: &Jueony| ApprovedDocumentContext::from_user_approval(editor, version, vec![target()]).unwrap();
+        let reply = read_target().unwrap();
+
+        // The same reply delivered twice runs the tool once and then closes the run.
+        let mut approved = context(&fixture.editor);
+        let mut facade = ApprovedReadFacade::new(&fixture.editor, &mut approved);
+        let mut run = new_run(RunLimits::DEFAULT);
+        run.begin_turn(&facade, false, TAB, Duration::ZERO, initial).unwrap();
+        assert_eq!(run.begin_turn(&facade, false, TAB, Duration::ZERO, initial), Err(TurnRefusal::Ended(RunEnd::InvalidSequence)));
+        let mut run = new_run(RunLimits::DEFAULT);
+        run.begin_turn(&facade, false, TAB, Duration::ZERO, initial).unwrap();
+        assert_eq!(run.receive_reply(&mut facade, false, TAB, Ok(&reply)), LoopStep::Observed(ToolKind::Read));
+        assert_eq!(run.progress().read_characters, 3);
+        assert_eq!(run.receive_reply(&mut facade, false, TAB, Ok(&reply)), LoopStep::Finished(RunEnd::InvalidSequence));
+        assert_eq!(facade.characters_read(), 3);
+        // A closed run answers every later call with the same end.
+        assert_eq!(run.edit_resolved(EditResolution::Declined), LoopStep::Finished(RunEnd::InvalidSequence));
+        assert_eq!(run.cancel(), RunEnd::InvalidSequence);
+
+        // A replan needs the explicit approval, and an approval without a failure is refused.
+        let mut run = new_run(RunLimits::DEFAULT);
+        run.begin_turn(&facade, false, TAB, Duration::ZERO, initial).unwrap();
+        assert_eq!(run.receive_reply(&mut facade, false, TAB, Err(UNAVAILABLE)), LoopStep::ReplanAvailable);
+        assert_eq!(run.begin_turn(&facade, false, TAB, Duration::ZERO, initial), Err(TurnRefusal::ReplanApprovalRequired));
+        assert!(run.begin_turn(&facade, false, TAB, Duration::ZERO, ModelPlanApproval::Replan).is_ok());
+        let mut run = new_run(RunLimits::DEFAULT);
+        assert_eq!(run.begin_turn(&facade, false, TAB, Duration::ZERO, ModelPlanApproval::Replan),
+            Err(TurnRefusal::Ended(RunEnd::InvalidSequence)));
+
+        // Time and tab are checked before anything is sent.
+        let mut run = new_run(RunLimits::DEFAULT);
+        assert_eq!(run.begin_turn(&facade, false, TAB, Duration::from_secs(180), initial), Err(TurnRefusal::Ended(RunEnd::TimeLimit)));
+        let mut run = new_run(RunLimits::DEFAULT);
+        assert_eq!(run.begin_turn(&facade, false, TAB + 1, Duration::ZERO, initial), Err(TurnRefusal::Ended(RunEnd::Stale)));
+        assert_eq!(run.record().unwrap().model_turns, 0);
+
+        // An unverified commit ends the run at once: no further request and no retry.
+        let mut run = new_run(RunLimits::DEFAULT);
+        run.begin_turn(&facade, false, TAB, Duration::ZERO, initial).unwrap();
+        run.receive_reply(&mut facade, false, TAB, Ok(&reply));
+        run.begin_turn(&facade, false, TAB, Duration::ZERO, initial).unwrap();
+        let LoopStep::EditProposed(edit) = run.receive_reply(&mut facade, false, TAB, Ok(&propose(REPLACEMENT).unwrap()))
+        else { panic!("a fully read range must accept one proposal") };
+        assert_eq!((&edit.range, edit.replacement.as_str()), (&target(), REPLACEMENT));
+        assert!(run.is_awaiting_edit());
+        // While the proposal waits for review the run sends nothing.
+        assert_eq!(run.begin_turn(&facade, false, TAB, Duration::ZERO, initial), Err(TurnRefusal::Ended(RunEnd::InvalidSequence)));
+        let unread_receipt = |read_back| AppliedEdit {
+            original: version, applied: version, range: target(), before: TextStamp::of(TARGET),
+            approved: TextStamp::of(REPLACEMENT), read_back,
+        };
+        let mut run = new_run(RunLimits::DEFAULT);
+        run.begin_turn(&facade, false, TAB, Duration::ZERO, initial).unwrap();
+        // The context already holds the read from above, so the proposal is covered.
+        let LoopStep::EditProposed(_) = run.receive_reply(&mut facade, false, TAB, Ok(&propose(REPLACEMENT).unwrap()))
+        else { panic!("read coverage belongs to the approved context") };
+        assert_eq!(run.edit_resolved(EditResolution::Applied(unread_receipt(None))), LoopStep::Finished(RunEnd::Unverified));
+        assert_eq!(run.begin_turn(&facade, false, TAB, Duration::ZERO, initial), Err(TurnRefusal::Ended(RunEnd::Unverified)));
+        let record = run.record().unwrap();
+        assert!(record.is_consistent());
+        assert_eq!((record.edit, record.model_turns), (RunEdit::AppliedUnverified, 1));
+        // A receipt for a different text or range does not verify this proposal either.
+        for receipt in [
+            unread_receipt(Some(TextStamp::of("다른 문구"))),
+            AppliedEdit { range: TextRange { paragraph: SECOND, bytes: 0..3 }, ..unread_receipt(Some(TextStamp::of(REPLACEMENT))) },
+        ] {
+            let mut run = new_run(RunLimits::DEFAULT);
+            run.begin_turn(&facade, false, TAB, Duration::ZERO, initial).unwrap();
+            run.receive_reply(&mut facade, false, TAB, Ok(&propose(REPLACEMENT).unwrap()));
+            assert_eq!(run.edit_resolved(EditResolution::Applied(receipt)), LoopStep::Finished(RunEnd::Unverified));
+        }
+        // An approved no-op completes without a commit, and a host stop leaves a consistent record.
+        let mut run = new_run(RunLimits::DEFAULT);
+        run.begin_turn(&facade, false, TAB, Duration::ZERO, initial).unwrap();
+        run.receive_reply(&mut facade, false, TAB, Ok(&propose(REPLACEMENT).unwrap()));
+        assert_eq!(run.edit_resolved(EditResolution::Unchanged), LoopStep::Finished(RunEnd::Completed));
+        assert_eq!(run.record().unwrap().edit, RunEdit::Unchanged);
+        let mut run = new_run(RunLimits::DEFAULT);
+        run.begin_turn(&facade, false, TAB, Duration::ZERO, initial).unwrap();
+        run.receive_reply(&mut facade, false, TAB, Ok(&propose(REPLACEMENT).unwrap()));
+        assert_eq!(run.mark_stale(), RunEnd::Stale);
+        assert!(run.record().unwrap().is_consistent());
+        assert_eq!(run.edit_resolved(EditResolution::Declined), LoopStep::Finished(RunEnd::Stale));
+
+        // A manual edit while a reply is pending makes the reply stale before any tool runs.
+        let mut approved = context(&fixture.editor);
+        let mut run = new_run(RunLimits::DEFAULT);
+        run.begin_turn(&ApprovedReadFacade::new(&fixture.editor, &mut approved), false, TAB, Duration::ZERO, initial).unwrap();
+        let end = NEIGHBOR.len();
+        let edited = fixture.editor.replace_text(ReplaceText {
+            version, range: TextRange { paragraph: SECOND, bytes: end..end }, replacement: " 수동 편집",
+        }).unwrap();
+        let mut stale = ApprovedReadFacade::new(&fixture.editor, &mut approved);
+        assert_eq!(run.receive_reply(&mut stale, false, TAB, Ok(&reply)), LoopStep::Finished(RunEnd::Stale));
+        assert_eq!(stale.characters_read(), 0);
+        assert_eq!(fixture.editor.paragraph(edited, FIRST), Ok(BODY));
+        assert_eq!(std::fs::read(&fixture.file).unwrap(), fixture.original);
+        println!("{format:?}: duplicate delivery, replan gate, time, tab, unverified and foreign receipts, no-op, host stop and stale reply closed");
+    }
+}

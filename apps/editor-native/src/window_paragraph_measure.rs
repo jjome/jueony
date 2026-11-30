@@ -4,7 +4,10 @@ use windows::Win32::UI::{
     WindowsAndMessaging::WM_SYSKEYDOWN,
 };
 
-#[derive(Clone, Copy)]
+#[path = "window_paragraph_margin_keys.rs"]
+mod margin_keys;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ParagraphMeasure {
     Left(i32),
     Right(i32),
@@ -12,21 +15,36 @@ pub(super) enum ParagraphMeasure {
     FirstLine(i32),
 }
 
-pub(super) fn measure_shortcut(message: u32, input: WPARAM) -> Option<ParagraphMeasure> {
-    if !matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN) || !pressed(VK_CONTROL.0) {
-        return None;
-    }
+/// N022: which of Ctrl+F7 and Ctrl+F8 widens both paragraph margins. Hancom's published
+/// shortcut table and the files an installed Hancom 2024 saved disagree on this one pair,
+/// so the direction is a profile setting. Every other chord has one direction.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum BothMarginKeys {
+    /// Ctrl+F7 widens and Ctrl+F8 narrows, as recorded from an installed Hancom 2024.
+    #[default]
+    InstalledHancom,
+    /// Ctrl+F7 narrows and Ctrl+F8 widens, as Hancom's published shortcut table lists them.
+    PublishedTable,
+}
+
+/// The paragraph measure of one Ctrl chord. It is pure so that the whole table can be
+/// checked without a window and compared with a Hancom installation key by key.
+pub(super) fn measure_for_chord(alt: bool, shift: bool, key: u16, both: BothMarginKeys) -> Option<ParagraphMeasure> {
     // HWP stores paragraph geometry in 200 units per point.
     let point = 200;
-    match (pressed(VK_MENU.0), pressed(VK_SHIFT.0), input.0 as u16) {
+    let widen_both = match both {
+        BothMarginKeys::InstalledHancom => point,
+        BothMarginKeys::PublishedTable => -point,
+    };
+    match (alt, shift, key) {
         (true, false, key) if key == VK_F5.0 => Some(ParagraphMeasure::Left(-point)),
         (true, false, key) if key == VK_F6.0 => Some(ParagraphMeasure::Left(point)),
         (true, false, key) if key == VK_F7.0 => Some(ParagraphMeasure::Right(point)),
         (true, false, key) if key == VK_F8.0 => Some(ParagraphMeasure::Right(-point)),
         (false, false, key) if key == VK_F5.0 => Some(ParagraphMeasure::FirstLine(-point)),
         (false, false, key) if key == VK_F6.0 => Some(ParagraphMeasure::FirstLine(point)),
-        (false, false, key) if key == VK_F7.0 => Some(ParagraphMeasure::Both(point)),
-        (false, false, key) if key == VK_F8.0 => Some(ParagraphMeasure::Both(-point)),
+        (false, false, key) if key == VK_F7.0 => Some(ParagraphMeasure::Both(widen_both)),
+        (false, false, key) if key == VK_F8.0 => Some(ParagraphMeasure::Both(-widen_both)),
         // Ctrl+Shift+E and Ctrl+Shift+O already belong to Export PDF and Open.
         (false, true, key) if key == VK_G.0 => Some(ParagraphMeasure::Left(point)),
         (false, true, key) if key == VK_D.0 => Some(ParagraphMeasure::Right(point)),
@@ -36,9 +54,24 @@ pub(super) fn measure_shortcut(message: u32, input: WPARAM) -> Option<ParagraphM
     }
 }
 
+/// Recognizes a paragraph measure chord. The amount uses the default direction of
+/// Ctrl+F7 and Ctrl+F8; `handle_paragraph_measure` applies the profile setting.
+pub(super) fn measure_shortcut(message: u32, input: WPARAM) -> Option<ParagraphMeasure> {
+    if !matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN) || !pressed(VK_CONTROL.0) {
+        return None;
+    }
+    measure_for_chord(pressed(VK_MENU.0), pressed(VK_SHIFT.0), input.0 as u16, BothMarginKeys::default())
+}
+
 impl WindowState {
     pub(super) fn handle_paragraph_measure(&self, hwnd: HWND, message: u32, input: WPARAM) -> bool {
         let Some(measure) = measure_shortcut(message, input) else { return false };
+        // Only Ctrl+F7 and Ctrl+F8 produce a both-margins measure.
+        let measure = match measure {
+            ParagraphMeasure::Both(delta) if self.both_margin_keys() == BothMarginKeys::PublishedTable =>
+                ParagraphMeasure::Both(-delta),
+            measure => measure,
+        };
         self.apply_paragraph_measure(hwnd, measure);
         true
     }

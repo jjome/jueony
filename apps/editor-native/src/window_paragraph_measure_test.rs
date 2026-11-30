@@ -647,3 +647,131 @@ fn n022_margin_chords_preserve_table_cell_and_body() {
         }
     });
 }
+
+#[test]
+fn n022_both_margin_key_direction_is_a_profile_setting() {
+    use crate::profile_directory::{ProfileArea, ProfileDirectory};
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, IDNO, IDYES, KillTimer, SendMessageW, SetTimer, WM_COMMAND};
+    use windows::core::{PCWSTR, w};
+
+    thread_local! {
+        static ANSWER: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    }
+    unsafe extern "system" fn reply(_: HWND, _: u32, _: usize, _: u32) {
+        let title: Vec<_> = margin_keys::KEYS_TITLE.encode_utf16().chain([0]).collect();
+        let Ok(question) = (unsafe { FindWindowExW(None, None, w!("#32770"), PCWSTR(title.as_ptr())) }) else { return };
+        let Some(accept) = ANSWER.take() else { return };
+        let button = if accept { IDYES } else { IDNO };
+        unsafe { SendMessageW(question, WM_COMMAND, Some(WPARAM(button.0 as usize)), None); }
+    }
+
+    on_test_desktop("N022BothMarginKeys", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let settings = profile.ensure().unwrap().join("paragraph-margin-keys.json");
+        state.load_view_profile(profile);
+
+        let mut seed = open();
+        let blank = seed.create_document().unwrap();
+        let text = seed.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph: BODY, bytes: 0..0 }, replacement: TEXT,
+        }).unwrap();
+        let mut geometry = seed.paragraph_geometry(text, BODY).unwrap();
+        geometry.margin_left = 1000;
+        geometry.margin_right = 1400;
+        geometry.indent = 0;
+        let source = seed.set_paragraph_geometry(text, BODY, geometry).unwrap();
+        let version = || state.preview.borrow().text_snapshot().unwrap().version;
+        let toggle = |accept: bool| {
+            ANSWER.set(Some(accept));
+            assert_ne!(unsafe { SetTimer(Some(hwnd), 878, 100, Some(reply)) }, 0);
+            send_command(hwnd, MenuCommand::ParagraphBothMarginKeys);
+            let _ = unsafe { KillTimer(Some(hwnd), 878) };
+            assert!(ANSWER.take().is_none(), "the direction question was not shown");
+        };
+        let stored = || serde_json::from_slice::<serde_json::Value>(&std::fs::read(&settings).unwrap()).unwrap();
+
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let _ = std::fs::remove_file(&settings);
+            margin_keys::forget_cached();
+            let bytes = seed.encode_document(source, format).unwrap();
+            let input = scratch.path().join(format!("both-margins.{ext}"));
+            std::fs::write(&input, &bytes).unwrap();
+            state.open_document_path(hwnd, input.clone());
+            // Left margin, right margin and first-line position of the saved first paragraph.
+            let margins = |label: &str| {
+                let path = scratch.path().join(format!("{label}.{ext}"));
+                state.preview.borrow_mut().save_new_file(path.clone()).unwrap();
+                let mut reader = open();
+                let saved = reader.open_file(path).unwrap();
+                let geometry = reader.paragraph_geometry(saved, BODY).unwrap();
+                assert_eq!(reader.paragraph(saved, BODY), Ok(TEXT), "{label}");
+                (geometry.margin_left, geometry.margin_right, geometry.indent)
+            };
+            assert_eq!(state.both_margin_keys(), BothMarginKeys::InstalledHancom);
+            assert_eq!(margins("opened"), (1000, 1400, 0), "{ext}");
+
+            // Default direction: Ctrl+F7 widens both margins by one point.
+            assert!(chord(hwnd, VK_F7.0, false, false, false, true));
+            assert_eq!(margins("default-f7"), (1200, 1600, 0), "{ext}");
+            send_command(hwnd, MenuCommand::Undo);
+
+            // Declining the question keeps the direction and writes no setting.
+            toggle(false);
+            assert!(!settings.exists(), "{ext}");
+            assert_eq!(state.both_margin_keys(), BothMarginKeys::InstalledHancom);
+
+            // Accepting stores the published-table direction and leaves the document alone.
+            let before = version();
+            toggle(true);
+            assert_eq!(version(), before, "{ext}: the setting is not a document edit");
+            assert_eq!(stored(), serde_json::json!({ "version": 1, "bothMargins": "published-table" }));
+            assert!(state.preview.borrow().notice().unwrap().contains("Ctrl+F7 양쪽 여백 줄임"), "{ext}");
+            assert!(chord(hwnd, VK_F7.0, false, false, false, true));
+            assert_eq!(margins("published-f7"), (800, 1200, 0), "{ext}");
+            send_command(hwnd, MenuCommand::Undo);
+            assert!(chord(hwnd, VK_F8.0, false, false, false, true));
+            assert_eq!(margins("published-f8"), (1200, 1600, 0), "{ext}");
+            send_command(hwnd, MenuCommand::Undo);
+
+            // The one-side and first-line chords keep their single direction.
+            assert!(chord(hwnd, VK_F6.0, true, false, false, true));
+            assert!(chord(hwnd, VK_F7.0, true, false, false, true));
+            assert!(chord(hwnd, VK_F6.0, false, false, false, true));
+            assert_eq!(margins("published-sides"), (1200, 1600, 200), "{ext}");
+            for _ in 0..3 {
+                send_command(hwnd, MenuCommand::Undo);
+            }
+            assert_eq!(margins("published-sides-undo"), (1000, 1400, 0), "{ext}");
+
+            // A window that reads the profile again uses the stored direction.
+            margin_keys::forget_cached();
+            assert_eq!(state.both_margin_keys(), BothMarginKeys::PublishedTable);
+
+            // A damaged setting is not read as a choice, and the menu does not overwrite it.
+            std::fs::write(&settings, b"{").unwrap();
+            margin_keys::forget_cached();
+            assert_eq!(state.both_margin_keys(), BothMarginKeys::InstalledHancom);
+            send_command(hwnd, MenuCommand::ParagraphBothMarginKeys);
+            assert!(state.preview.borrow().notice().unwrap().contains("읽을 수 없습니다"), "{ext}");
+            assert_eq!(std::fs::read(&settings).unwrap(), b"{");
+            std::fs::remove_file(&settings).unwrap();
+            margin_keys::forget_cached();
+
+            // Choosing twice returns to the default direction.
+            toggle(true);
+            toggle(true);
+            assert_eq!(stored(), serde_json::json!({ "version": 1, "bothMargins": "installed-hancom" }));
+            assert_eq!(state.both_margin_keys(), BothMarginKeys::InstalledHancom);
+            assert!(chord(hwnd, VK_F7.0, false, false, false, true));
+            assert_eq!(margins("restored-f7"), (1200, 1600, 0), "{ext}");
+            assert_eq!(std::fs::read(&input).unwrap(), bytes, "{ext}: the opened file is not rewritten");
+            println!("N022 {ext}: Ctrl+F7/F8 direction stored with the profile; other chords unchanged");
+        }
+    });
+}

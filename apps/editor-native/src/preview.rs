@@ -68,6 +68,8 @@ mod agent_body_weight;
 mod agent_body_paragraph_format;
 #[path = "preview/body_style_selection.rs"]
 pub(crate) mod body_style_selection;
+#[path = "preview/character_style_agent.rs"]
+mod character_style_agent;
 #[path = "preview/nested_table_read.rs"]
 pub(crate) mod nested_table_read;
 

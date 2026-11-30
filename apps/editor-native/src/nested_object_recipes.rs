@@ -93,6 +93,68 @@ pub(super) struct NestedTableSpanChange {
     end: (u16, u16),
 }
 
+/// NR-23 3차: the plain fill of one direct body rectangle shown on a recorded page.
+/// `None` is no fill; a color is an opaque solid fill without a pattern.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(deny_unknown_fields))]
+pub(super) struct RectangleFillChange {
+    page: u32,
+    anchor: Paragraph,
+    control: usize,
+    anchor_text: String,
+    hwpx: bool,
+    before: Option<[u8; 3]>,
+    after: Option<[u8; 3]>,
+}
+
+impl RectangleFillChange {
+    fn owner(&self) -> BodyObjectAddress {
+        BodyObjectAddress { anchor: self.anchor, control: self.control }
+    }
+
+    fn format(&self) -> DocumentFormat {
+        if self.hwpx { DocumentFormat::Hwpx } else { DocumentFormat::Hwp }
+    }
+}
+
+fn fill_text(fill: Option<[u8; 3]>) -> String {
+    match fill {
+        Some([r, g, b]) => format!("단색 #{r:02X}{g:02X}{b:02X}"),
+        None => "채우기 없음".to_owned(),
+    }
+}
+
+/// Confirms the rectangle is painted on the recorded page as a plain rectangle or a text box.
+fn rectangle_on_page(editor: &Jueony, version: DocumentVersion, page: u32, owner: BodyObjectAddress) -> Result<(), ReplayError> {
+    let layout = editor.page_layout(version, page..page + 1).map_err(recipe_error)?;
+    let page = layout.pages.first().ok_or(ReplayError::ChangedRectangle)?;
+    let shown = page.basic_rectangle.iter()
+        .chain(page.basic_rectangle_pair.iter().flatten())
+        .chain(page.basic_rectangle_triple.iter().flatten())
+        .chain(page.basic_rectangle_set.iter())
+        .any(|rectangle| rectangle.owner == owner)
+        || page.text_boxes.iter().any(|text_box| text_box.owner == owner);
+    if shown { Ok(()) } else { Err(ReplayError::ChangedRectangle) }
+}
+
+fn rectangle_fill(editor: &Jueony, version: DocumentVersion, owner: BodyObjectAddress) -> Result<Option<[u8; 3]>, ReplayError> {
+    editor.body_rectangle_fill(version, owner).map_err(|error| match error {
+        DocumentError::Unsupported | DocumentError::InvalidRange => ReplayError::ChangedRectangle,
+        error => recipe_error(error),
+    })
+}
+
+/// Applies the reviewed fill without a recording, as one undoable edit.
+fn set_rectangle_fill(editor: &mut Jueony, version: DocumentVersion, change: &RectangleFillChange) -> Result<DocumentVersion, ReplayError> {
+    match editor.set_body_rectangle_fill_with_recording(
+        version, change.format(), change.owner(), change.before, change.after, || Ok::<(), std::convert::Infallible>(()),
+    ) {
+        Ok(Ok(version)) => Ok(version),
+        Ok(Err(never)) => match never {},
+        Err(error) => Err(recipe_error(error)),
+    }
+}
+
 const MAX_NESTED_GRID: u16 = 32;
 const MAX_NESTING: usize = 8;
 
@@ -195,6 +257,7 @@ pub enum NestedObjectRequest<'a> {
     NestedCellText { address: &'a NestedCellAddress, bytes: (usize, usize), replacement: &'a str },
     Equation { page: u32, owner: BodyObjectAddress, script: &'a str },
     NestedTableSpan { path: &'a crate::view_preferences::CellTablePath, edit: crate::TableSpanEdit },
+    RectangleFill { page: u32, owner: BodyObjectAddress, fill: Option<[u8; 3]> },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -203,6 +266,7 @@ enum NestedObjectChange {
     Nested(NestedCellTextChange),
     Equation(EquationScriptChange),
     NestedSpan(NestedTableSpanChange),
+    RectangleFill(RectangleFillChange),
 }
 
 fn equation_script(editor: &Jueony, version: DocumentVersion, page: u32, owner: BodyObjectAddress) -> Result<String, ReplayError> {
@@ -264,6 +328,7 @@ impl NestedObjectChange {
             Command::ReplaceNestedCellText(change) => Self::Nested(change.clone()),
             Command::ReplaceEquationScript(change) => Self::Equation(change.clone()),
             Command::EditNestedTableSpan(change) => Self::NestedSpan(change.clone()),
+            Command::SetRectangleFill(change) => Self::RectangleFill(change.clone()),
             _ => return None,
         })
     }
@@ -274,6 +339,7 @@ impl NestedObjectChange {
             Self::Nested(change) => Command::ReplaceNestedCellText(change),
             Self::Equation(change) => Command::ReplaceEquationScript(change),
             Self::NestedSpan(change) => Command::EditNestedTableSpan(change),
+            Self::RectangleFill(change) => Command::SetRectangleFill(change),
         }
     }
 
@@ -283,6 +349,7 @@ impl NestedObjectChange {
             Self::Nested(_) => ReplayError::ChangedNestedCellText,
             Self::Equation(_) => ReplayError::ChangedEquation,
             Self::NestedSpan(_) => ReplayError::ChangedTableSpan,
+            Self::RectangleFill(_) => ReplayError::ChangedRectangle,
         }
     }
 
@@ -294,6 +361,7 @@ impl NestedObjectChange {
             Self::Equation(_) => "본문 수식 스크립트",
             Self::NestedSpan(change) if change.merge => "중첩 표 셀 병합",
             Self::NestedSpan(_) => "중첩 표 셀 나누기",
+            Self::RectangleFill(_) => "사각형 채우기",
         }
     }
 
@@ -303,6 +371,7 @@ impl NestedObjectChange {
             Self::Nested(change) => RecordedTarget::Paragraph(change.anchor),
             Self::Equation(change) => RecordedTarget::Paragraph(change.anchor),
             Self::NestedSpan(change) => RecordedTarget::Paragraph(change.root.anchor),
+            Self::RectangleFill(change) => RecordedTarget::Paragraph(change.anchor),
         }
     }
 
@@ -326,6 +395,7 @@ impl NestedObjectChange {
                 } else {
                     change.start == change.end
                 },
+            Self::RectangleFill(change) => change.before != change.after,
         }
     }
 
@@ -395,6 +465,18 @@ impl NestedObjectChange {
                     end,
                 })
             }
+            NestedObjectRequest::RectangleFill { page, owner, fill } => {
+                rectangle_on_page(editor, version, page, owner)?;
+                Self::RectangleFill(RectangleFillChange {
+                    page,
+                    anchor: owner.anchor,
+                    control: owner.control,
+                    anchor_text: editor.paragraph(version, owner.anchor).map_err(recipe_error)?.to_owned(),
+                    hwpx: format == DocumentFormat::Hwpx,
+                    before: rectangle_fill(editor, version, owner)?,
+                    after: fill,
+                })
+            }
         };
         if !change.valid() {
             return Err(change.error());
@@ -409,6 +491,11 @@ impl NestedObjectChange {
         if let Self::Equation(change) = self {
             if change.hwpx != (format == DocumentFormat::Hwpx) {
                 return Err(ReplayError::ChangedEquation);
+            }
+        }
+        if let Self::RectangleFill(change) = self {
+            if change.hwpx != (format == DocumentFormat::Hwpx) {
+                return Err(ReplayError::ChangedRectangle);
             }
         }
         let recaptured = match self {
@@ -428,6 +515,9 @@ impl NestedObjectChange {
                 let path = change.path()?;
                 Self::capture(editor, version, format, &NestedObjectRequest::NestedTableSpan { path: &path, edit: change.edit() })?
             }
+            Self::RectangleFill(change) => Self::capture(editor, version, format, &NestedObjectRequest::RectangleFill {
+                page: change.page, owner: change.owner(), fill: change.after,
+            })?,
         };
         if recaptured != *self {
             return Err(self.error());
@@ -441,6 +531,7 @@ impl NestedObjectChange {
             Self::Nested(change) => editor.nested_cell_text(version, &change.address()).map_err(recipe_error)?.to_owned(),
             Self::Equation(change) => equation_script(editor, version, change.page, change.owner())?,
             Self::NestedSpan(change) => format!("{:?}", nested_grid(editor, version, &change.path()?)?),
+            Self::RectangleFill(change) => fill_text(rectangle_fill(editor, version, change.owner())?),
         })
     }
 
@@ -455,6 +546,7 @@ impl NestedObjectChange {
                     .map(|receipt| receipt.version).map_err(recipe_error)
             }
             Self::Equation(change) => replace_equation(editor, version, change),
+            Self::RectangleFill(change) => set_rectangle_fill(editor, version, change),
         }
     }
 
@@ -482,6 +574,7 @@ impl NestedObjectChange {
         let anchor = match self {
             Self::Span(change) => Some((change.table.anchor, &change.anchor_text)),
             Self::NestedSpan(change) => Some((change.root.anchor, &change.anchor_text)),
+            Self::RectangleFill(change) => Some((change.anchor, &change.anchor_text)),
             _ => None,
         };
         if let Some((anchor, text)) = anchor {
@@ -532,6 +625,12 @@ impl NestedObjectChange {
                         format!("{label}\n중첩 표 {}의 병합을 나눔", cell(change.start)))
                 }
             }
+            Self::RectangleFill(change) => {
+                let kind = if change.hwpx { "HWPX" } else { "HWP" };
+                let label = format!("{}쪽 · 구역 {} · 문단 {} · 사각형 {} · {kind}",
+                    change.page + 1, change.anchor.section + 1, change.anchor.index + 1, change.control + 1);
+                (format!("{label}\n{}", fill_text(change.before)), format!("{label}\n{}", fill_text(change.after)))
+            }
         }
     }
 
@@ -553,6 +652,9 @@ impl NestedObjectChange {
                 let path = change.path()?;
                 editor.edit_nested_table_span_with_recording(version, &path, change.edit(), commit).map_err(recipe_error)
             }
+            Self::RectangleFill(change) => editor.set_body_rectangle_fill_with_recording(
+                version, change.format(), change.owner(), change.before, change.after, commit,
+            ).map_err(recipe_error),
         }
     }
 }
@@ -648,6 +750,7 @@ pub(super) fn apply_command_to_copy(
     let change = NestedObjectChange::from_command(command).ok_or(ReplayError::ChangedTableSpan)?;
     let format = match &change {
         NestedObjectChange::Equation(equation) => equation.format(),
+        NestedObjectChange::RectangleFill(fill) => fill.format(),
         _ => DocumentFormat::Hwpx,
     };
     change.apply(editor, version, format)
@@ -718,7 +821,8 @@ mod tests {
             assert!(recipe.is_valid_recording());
             let nested_span = recipe.nested_object_recording_label().is_some_and(|label| label.starts_with("중첩 표 셀 병합")
                 || label.starts_with("중첩 표 셀 나누기"));
-            assert_eq!(recipe.recording_schema(), if nested_span { 42 } else { 41 });
+            let rectangle_fill = recipe.nested_object_recording_label() == Some("사각형 채우기");
+            assert_eq!(recipe.recording_schema(), if rectangle_fill { 43 } else if nested_span { 42 } else { 41 });
             assert!(recipe.manual_exchange_label().is_some());
             let json = serde_json::to_vec(&recipe).unwrap();
             assert_eq!(serde_json::from_slice::<DocumentMacro>(&json).unwrap(), recipe);
@@ -903,6 +1007,36 @@ mod tests {
         }
         if cfg!(windows) {
             assert!(recorded > 0, "an equation script must be recordable in at least one file format");
+        }
+    }
+
+    /// NR-23 3차: a plain rectangle's fill is recorded, rolled back on a failed publication,
+    /// replayed on a separate copy and kept after a same-format reopen, in both file formats.
+    #[test]
+    fn n038_rectangle_fill_recipe_records_replays_and_rolls_back() {
+        let source = include_bytes!("../tests/fixtures/basic-rectangle.hwpx");
+        for format in FORMATS {
+            let mut seed = open();
+            let version = seed.open_document(source).unwrap();
+            let bytes = seed.encode_document(version, format).unwrap();
+            let version = seed.open_document(&bytes).unwrap();
+            let shape = seed.page_layout(version, 0..1).unwrap().pages[0].basic_rectangle.expect("fixture rectangle");
+            let before = seed.body_rectangle_fill(version, shape.owner).unwrap();
+            assert_eq!(before, shape.fill, "{format:?}: the model fill is the painted fill");
+            let fill = Some(if before == Some([0xFF, 0xF2, 0xCC]) { [0xDD, 0xEB, 0xF7] } else { [0xFF, 0xF2, 0xCC] });
+            let request = NestedObjectRequest::RectangleFill { page: 0, owner: shape.owner, fill };
+            let recipe = record_and_replay(format, &bytes, request).expect("a plain rectangle fill is recordable");
+            assert_eq!(recipe.nested_object_recording_label(), Some("사각형 채우기"));
+            let other = if format == DocumentFormat::Hwp { DocumentFormat::Hwpx } else { DocumentFormat::Hwp };
+            assert!(matches!(recipe.preview_recorded_nested_object(&seed, version, other), Err(ReplayError::ChangedRectangle)),
+                "{format:?}: the other file format needs its own recording");
+
+            let same = NestedObjectRequest::RectangleFill { page: 0, owner: shape.owner, fill: before };
+            assert!(NestedObjectProposal::preview(&seed, version, format, same).is_err(), "{format:?}: an unchanged fill is refused");
+            let missing = BodyObjectAddress { control: shape.owner.control + 64, ..shape.owner };
+            let absent = NestedObjectRequest::RectangleFill { page: 0, owner: missing, fill };
+            assert!(NestedObjectProposal::preview(&seed, version, format, absent).is_err(), "{format:?}: a missing rectangle is refused");
+            assert_eq!(seed.undo(version), Err(DocumentError::HistoryUnavailable), "{format:?}: reviews edit nothing");
         }
     }
 }

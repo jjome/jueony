@@ -349,6 +349,7 @@ impl crate::model_session::PendingDocumentEdit {
     pub(crate) fn structure_units(&self) -> Option<Vec<StructureUnit>> {
         Some(match self {
             Self::BodyWeight(review) => review.structure_units(),
+            Self::Outline(review) => review.structure_units(),
             _ => return None,
         })
     }

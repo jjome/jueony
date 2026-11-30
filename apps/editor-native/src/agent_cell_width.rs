@@ -17,6 +17,8 @@ pub(crate) struct CellWidthReview {
     owner: SplitPrimaryTarget,
     height: PageLength,
     width: PageLength,
+    /// The structure list rows, recorded while the previous width and cell are known.
+    units: Vec<crate::review_structure::StructureUnit>,
 }
 
 pub(crate) struct ApprovedCellWidth(CellWidthReview);
@@ -81,10 +83,18 @@ impl CellWidthReview {
             after: format!("{location} · 너비 {:.3} mm", f64::from(width.0) * 25.4 / 7200.0),
             changed: 2,
         };
-        Ok((Self { owner, height, width }, review))
+        let millimetres = |length: PageLength| format!("너비 {:.3} mm", f64::from(length.0) * 25.4 / 7200.0);
+        let units = vec![crate::review_structure::StructureUnit::replace(crate::review_structure::StructureKind::Table,
+            &location, &millimetres(original), &millimetres(width))];
+        Ok((Self { owner, height, width, units }, review))
     }
 
     pub(crate) fn approve(self) -> ApprovedCellWidth { ApprovedCellWidth(self) }
+
+    /// The width of the selected column, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.units.clone()
+    }
 }
 
 impl ApprovedCellWidth {

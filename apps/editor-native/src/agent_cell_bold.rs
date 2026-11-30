@@ -6,6 +6,8 @@ use super::{AgentEditError, AgentReviewText, SplitPrimaryTarget, document_error,
 pub(crate) struct CellBoldReview {
     owner: SplitPrimaryTarget,
     value: CellCharacterFormat,
+    /// The structure list rows, recorded while the previous format and cell are known.
+    units: Vec<crate::review_structure::StructureUnit>,
 }
 
 impl CellBoldReview {
@@ -53,9 +55,16 @@ impl CellBoldReview {
             CellCharacterFormat::TextColor([red, green, blue]) => format!("글자색 #{red:02X}{green:02X}{blue:02X}"),
         };
         let describe = |value| format!("{}행 {}열 · 셀 문단 전체 · {}", cell.row + 1, cell.column + 1, state(value));
-        Ok((Self { owner, value }, AgentReviewText {
+        let units = vec![crate::review_structure::StructureUnit::replace(crate::review_structure::StructureKind::TableCell,
+            &format!("{}행 {}열 · 셀 문단 전체", cell.row + 1, cell.column + 1), &state(original), &state(value))];
+        Ok((Self { owner, value, units }, AgentReviewText {
             before: describe(original), after: describe(value), changed: 1,
         }))
+    }
+
+    /// The cell character format the approval changes, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.units.clone()
     }
 
     pub(crate) fn is_bold_change(&self) -> bool { matches!(self.value, CellCharacterFormat::Bold(_)) }

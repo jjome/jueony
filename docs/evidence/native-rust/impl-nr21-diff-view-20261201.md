@@ -93,3 +93,35 @@
 - 이전 이름을 저장하지 않는 스타일 이름 변경과 다음 스타일 변경은 단위의 이전 값이 비어 있다(창의 칸에는 이름이 있다). 문단 스타일 적용은 이름 대신 스타일 번호를 보인다. 이름을 얻으려면 편집기를 넘겨야 해 디스패치 시그니처를 바꾸지 않았다.
 - UIA `Select`가 목록 선택을 바꾼 뒤 두 칸까지 따라가는지는 단언하지 않았다. Win32 목록 프록시가 부모에 선택 알림을 보내는지 확인하지 못했다. 키보드 이동은 1차 시험이 두 칸 이동까지 단언한다.
 - 생산자 문자열 형식이 바뀌면 단위 위치 찾기가 직전 위치로 물러난다. 목록은 계속 보이지만 해당 항목 이동은 덜 정확해진다.
+
+## 3차
+
+2026-12-01 · 각 커밋 직전에 통합 브랜치를 합쳤다. 빌드·시험은 실행하지 않았다.
+
+2차에 남긴 직접 표·셀 승인 11곳도 생산자 단위를 넘긴다. 이전 값과 셀 주소는 `prepare`에서만 알 수 있으므로, 각 생산자가 그 자리에서 단위를 만들어 자기 검토 구조체의 새 필드에 담고 `structure_units()`로 돌려준다. `prepare` 반환형과 `Prepared*` 튜플은 바꾸지 않았다. 전용 확인 함수가 있는 7곳(`confirm_agent_cell_width`·`row_height`·`cell_padding`·`simple_row`·`simple_column`·`empty_row_delete`·`empty_column_delete`)은 `owner` 다음에 `source` 매개변수를 받으며, 호출부는 모두 `window_agent_review.rs`다.
+
+| 생산자 | 커밋 | 단위 |
+| --- | --- | --- |
+| `agent_cell_bold.rs` | `918ce7ef7` | 셀 문단 전체의 이전·새 글자 서식 |
+| `agent_cell_alignment.rs` | `2ccdeecf9` | 셀 문단 정렬 |
+| `agent_cell_fill.rs` | `0e44d5729` | 셀 배경 추가·변경·제거 |
+| `agent_cell_vertical_alignment.rs` | `bb4aeb16b` | 셀 세로 정렬 |
+| `agent_cell_width.rs` | `e02d9a60c` | 선택한 열 전체 너비(mm) |
+| `agent_row_height.rs` | `e819e0dae` | 선택한 행 전체 높이(mm) |
+| `agent_cell_padding.rs` | `fd09d3a1e` | 표 기본값 상속→셀 지정, 바뀐 쪽마다 한 단위 |
+| `agent_simple_row.rs` | `75b207d6c` | 삽입 행, 반복 제목 수, 세로 병합 높이 |
+| `agent_simple_column.rs` | `a35eda522` | 삽입 열과 지나는 가로 병합 |
+| `agent_empty_row_delete.rs` | `2a5308a44` | 삭제 행(종류별), 반복 제목 수, 세로 병합 높이 |
+| `agent_empty_column_delete.rs` | `cdc4e25fe` | 삭제 열과 지나는 가로 병합 |
+
+이제 승인 창에 목록을 붙인 모든 호출 경로가 생산자 단위를 넘긴다. 예외는 호출부가 아직 없는 `confirm_agent_master_line`(`#[allow(dead_code)]`)이며, 등록된 바탕쪽 승인 경로는 2차부터 생산자 단위를 쓴다.
+
+### 합본 빌드에서 확인할 것
+
+- 새 시험은 없다. 기존 표적이 바뀐 확인 함수를 지난다: `window_agent_review_test`, `agent_review::cell_width_tests`·`row_height_tests`·`cell_padding_tests`, 셀 서식·행·열 승인을 여는 Win32 시험(`window_tabs_test` 안의 Agent 표 시험)과 1·2차 목록 시험.
+- `SimpleRowReview`·`EmptyRowDeleteReview` 등에 필드가 늘었으므로, 다른 세션이 이 구조체를 리터럴로 만드는 코드를 추가했다면 합본에서 컴파일 오류가 난다. 현재 브랜치에는 각 파일 밖 생성자가 없다.
+
+### 남은 것
+
+- 단위의 위치·값 문구는 승인 문자열과 따로 만든다. 생산자 문자열 형식이 바뀌면 이동 위치는 직전 단위 위치로 물러날 수 있다.
+- 스타일 이름 변경·다음 스타일 단위의 이전 값이 비어 있는 점(2차)은 그대로다.

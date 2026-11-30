@@ -328,12 +328,17 @@ pub(crate) fn confirm_style_rename(
     confirm_text_change(owner, "문단 스타일 이름 변경 확인", before, after, &AGENT_EDIT_CONTROLS)
 }
 
-pub(crate) fn confirm_agent_simple_row(owner: HWND, before: &str, after: &str, local: bool) -> Result<bool, ModelDialogError> {
+pub(crate) fn confirm_agent_simple_row(
+    owner: HWND, source: impl Into<crate::review_structure::StructureSource>, before: &str, after: &str, local: bool,
+) -> Result<bool, ModelDialogError> {
     let title = if local { "표에 빈 행 추가 확인" } else { "AI 빈 행 추가 확인" };
-    change_outline::confirm(owner, title, before, after, &AGENT_EDIT_CONTROLS, Some(crate::review_structure::StructureKind::Table))
+    change_outline::confirm(owner, title, before, after, &AGENT_EDIT_CONTROLS, source)
 }
 
-pub(crate) fn confirm_agent_empty_row_delete(owner: HWND, before: &str, after: &str, kind: crate::agent_review::agent_empty_row_delete::RowDeletion, local: bool) -> Result<bool, ModelDialogError> {
+pub(crate) fn confirm_agent_empty_row_delete(
+    owner: HWND, source: impl Into<crate::review_structure::StructureSource>, before: &str, after: &str,
+    kind: crate::agent_review::agent_empty_row_delete::RowDeletion, local: bool,
+) -> Result<bool, ModelDialogError> {
     use crate::agent_review::agent_empty_row_delete::RowDeletion;
     let title = match kind {
         RowDeletion::Empty => "AI 빈 행 삭제 확인",
@@ -344,27 +349,37 @@ pub(crate) fn confirm_agent_empty_row_delete(owner: HWND, before: &str, after: &
         RowDeletion::LastTitle if local => "마지막 빈 반복 제목 행 삭제 확인",
         RowDeletion::LastTitle => "AI 반복 제목 표 마지막 빈 제목 행 삭제 확인",
     };
-    change_outline::confirm(owner, title, before, after, &AGENT_EDIT_CONTROLS, Some(crate::review_structure::StructureKind::Table))
+    change_outline::confirm(owner, title, before, after, &AGENT_EDIT_CONTROLS, source)
 }
 
-pub(crate) fn confirm_agent_empty_column_delete(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
-    change_outline::confirm(owner, "AI 빈 열 삭제 확인", before, after, &AGENT_EDIT_CONTROLS, Some(crate::review_structure::StructureKind::Table))
+pub(crate) fn confirm_agent_empty_column_delete(
+    owner: HWND, source: impl Into<crate::review_structure::StructureSource>, before: &str, after: &str,
+) -> Result<bool, ModelDialogError> {
+    change_outline::confirm(owner, "AI 빈 열 삭제 확인", before, after, &AGENT_EDIT_CONTROLS, source)
 }
 
-pub(crate) fn confirm_agent_simple_column(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
-    change_outline::confirm(owner, "AI 빈 열 추가 확인", before, after, &AGENT_EDIT_CONTROLS, Some(crate::review_structure::StructureKind::Table))
+pub(crate) fn confirm_agent_simple_column(
+    owner: HWND, source: impl Into<crate::review_structure::StructureSource>, before: &str, after: &str,
+) -> Result<bool, ModelDialogError> {
+    change_outline::confirm(owner, "AI 빈 열 추가 확인", before, after, &AGENT_EDIT_CONTROLS, source)
 }
 
-pub(crate) fn confirm_agent_cell_width(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
-    change_outline::confirm(owner, "AI 열 너비 변경 확인", before, after, &AGENT_EDIT_CONTROLS, Some(crate::review_structure::StructureKind::Table))
+pub(crate) fn confirm_agent_cell_width(
+    owner: HWND, source: impl Into<crate::review_structure::StructureSource>, before: &str, after: &str,
+) -> Result<bool, ModelDialogError> {
+    change_outline::confirm(owner, "AI 열 너비 변경 확인", before, after, &AGENT_EDIT_CONTROLS, source)
 }
 
-pub(crate) fn confirm_agent_row_height(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
-    change_outline::confirm(owner, "AI 행 높이 변경 확인", before, after, &AGENT_EDIT_CONTROLS, Some(crate::review_structure::StructureKind::Table))
+pub(crate) fn confirm_agent_row_height(
+    owner: HWND, source: impl Into<crate::review_structure::StructureSource>, before: &str, after: &str,
+) -> Result<bool, ModelDialogError> {
+    change_outline::confirm(owner, "AI 행 높이 변경 확인", before, after, &AGENT_EDIT_CONTROLS, source)
 }
 
-pub(crate) fn confirm_agent_cell_padding(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
-    change_outline::confirm(owner, "AI 셀 안 여백 변경 확인", before, after, &AGENT_EDIT_CONTROLS, Some(crate::review_structure::StructureKind::TableCell))
+pub(crate) fn confirm_agent_cell_padding(
+    owner: HWND, source: impl Into<crate::review_structure::StructureSource>, before: &str, after: &str,
+) -> Result<bool, ModelDialogError> {
+    change_outline::confirm(owner, "AI 셀 안 여백 변경 확인", before, after, &AGENT_EDIT_CONTROLS, source)
 }
 
 pub(crate) fn inspect_agent_candidate(

@@ -9,6 +9,8 @@ pub(crate) struct SimpleColumnReview {
     merged_source: Option<jueony_editor_native::view_preferences::VerifiedViewSource>,
     /// The selected unmerged cell belongs to a table with merged cells elsewhere.
     span_grid: bool,
+    /// The structure list rows, recorded while the selected cell is known.
+    units: Vec<crate::review_structure::StructureUnit>,
 }
 
 /// Whether the selection is an unmerged cell of a table that shows merged cells on the selected page.
@@ -71,11 +73,23 @@ impl SimpleColumnReview {
             after,
             changed: 1,
         };
-        let review_token = Self { owner, column, merged_source, span_grid };
+        let units = {
+            use crate::review_structure::{StructureKind, StructureUnit};
+            let location = format!("{}쪽 · {}행 {}열", u64::from(page) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1);
+            let merge = if span_grid { " · 지나는 가로 병합 한 열 확장" } else { "" };
+            vec![StructureUnit::insert(StructureKind::Table, &location,
+                &format!("오른쪽에 빈 열 ({}열){merge}", u32::from(column) + 2))]
+        };
+        let review_token = Self { owner, column, merged_source, span_grid, units };
         if review_token.merged_source.is_some() {
             review_token.verify(editor, selection)?;
         }
         Ok((review_token, review))
+    }
+
+    /// The inserted column, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        self.units.clone()
     }
 
     pub(crate) fn verify(&self, editor: &Jueony, selection: Selection) -> Result<(), AgentEditError> {

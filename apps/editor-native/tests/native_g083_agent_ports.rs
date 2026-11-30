@@ -1,0 +1,243 @@
+#![cfg(windows)]
+
+use std::{cell::{Cell, RefCell}, rc::Rc, sync::Arc, time::Duration};
+
+use jueony_editor_native::{
+    DocumentError, DocumentFormat, DocumentVersion, Jueony, Paragraph, ReplaceText, TextPosition, TextRange, open,
+    agent_ports::{
+        AgentModelPort, ApprovedBodyEditFacade, ApprovedModel, ApprovedReadFacade, DocumentEditFacade,
+        DocumentReadFacade, EditResolution, LoopbackTurnPort, OwnedStrictTool, ProposedEdit, StrictTurnPort,
+        TextStamp, TextTurnPort,
+    },
+    document_context::{ApprovedDocumentContext, ContextError},
+    model_runtime::{
+        ApiKey, Cancellation, GenerationOutcome, GenerationRequest, ModelFailure, ModelReferenceData, ModelSelection,
+        NetworkConsent, ProviderPort, StrictTool, StrictToolPort,
+    },
+};
+
+const FIRST: Paragraph = Paragraph { section: 0, index: 0 };
+const SECOND: Paragraph = Paragraph { section: 0, index: 1 };
+const BODY: &str = "앞 문장 🧩 가운데 e\u{301} 끝";
+const NEIGHBOR: &str = "이웃 문단";
+const FORMATS: [DocumentFormat; 2] = [DocumentFormat::Hwp, DocumentFormat::Hwpx];
+
+fn reopened(format: DocumentFormat, scratch: &std::path::Path) -> (Jueony, DocumentVersion, std::path::PathBuf, Vec<u8>) {
+    let mut seed = open();
+    let blank = seed.create_document().unwrap();
+    let at = TextPosition { paragraph: FIRST, byte: 0 };
+    let filled = seed.paste_body(blank, at, at, &format!("{BODY}\n{NEIGHBOR}")).unwrap().version;
+    let file = scratch.join(match format {
+        DocumentFormat::Hwp => "ports.hwp",
+        DocumentFormat::Hwpx => "ports.hwpx",
+    });
+    let original = seed.encode_document(filled, format).unwrap();
+    std::fs::write(&file, &original).unwrap();
+    let mut editor = open();
+    let version = editor.open_file(file.clone()).unwrap();
+    (editor, version, file, original)
+}
+
+fn middle() -> TextRange {
+    let start = BODY.find("가운데").unwrap();
+    TextRange { paragraph: FIRST, bytes: start..start + "가운데".len() }
+}
+
+#[test]
+fn g083_read_facade_serves_only_the_approved_revision_in_both_formats() {
+    for format in FORMATS {
+        let scratch = tempfile::tempdir().unwrap();
+        let (mut editor, version, file, original) = reopened(format, scratch.path());
+        let scope = middle();
+        let first_character = BODY[..scope.bytes.start].chars().count();
+        let mut context = ApprovedDocumentContext::from_user_approval(&editor, version, vec![scope.clone()]).unwrap();
+        {
+            let mut read = ApprovedReadFacade::new(&editor, &mut context);
+            assert_eq!(read.check_current(), Ok(()));
+            assert_eq!(read.list(0, 0).unwrap().paragraphs, [FIRST, SECOND]);
+            assert_eq!(read.characters_read(), 0);
+            assert_eq!(read.check_edit(&scope), Err(ContextError::UnreadRange));
+
+            let window = read.read(FIRST, first_character, 3).unwrap();
+            assert_eq!(window.text, "가운데");
+            assert_eq!(window.characters, first_character..first_character + 3);
+            assert_eq!(read.characters_read(), 3);
+            assert_eq!(read.check_edit(&scope), Ok(()));
+
+            // Reading a neighbour does not widen the edit scope.
+            read.read(SECOND, 0, 2).unwrap();
+            assert_eq!(read.check_edit(&TextRange { paragraph: SECOND, bytes: 0.."이웃".len() }),
+                Err(ContextError::OutsideEditScope));
+            assert_eq!(read.read(FIRST, 0, 0), Err(ContextError::InvalidRange));
+        }
+
+        let mut foreign = open();
+        foreign.open_file(file.clone()).unwrap();
+        assert_eq!(ApprovedReadFacade::new(&foreign, &mut context).check_current(), Err(ContextError::WrongEditor));
+
+        let updated = editor.replace_text(ReplaceText { version, range: scope.clone(), replacement: "중앙" }).unwrap();
+        let mut stale = ApprovedReadFacade::new(&editor, &mut context);
+        let stale_error = Err(ContextError::Document(DocumentError::StaleVersion));
+        assert_eq!(stale.check_current(), stale_error);
+        assert_eq!(stale.list(0, 0).map(|_| ()), stale_error);
+        assert_eq!(stale.read(FIRST, 0, 1).map(|_| ()), stale_error);
+        assert_eq!(stale.check_edit(&scope), stale_error);
+        assert_ne!(updated, version);
+        assert_eq!(std::fs::read(&file).unwrap(), original);
+        println!("{format:?}: list, budgeted read, read-coverage edit check; foreign editor and stale revision closed");
+    }
+}
+
+#[test]
+fn g083_edit_facade_requires_approval_and_commits_one_undo_unit_in_both_formats() {
+    for format in FORMATS {
+        let scratch = tempfile::tempdir().unwrap();
+        let (mut editor, version, file, original) = reopened(format, scratch.path());
+        let scope = middle();
+        let edit = ProposedEdit { range: scope.clone(), replacement: "한가운데 🙂".into() };
+
+        // A decline shows the exact text and leaves no revision or history.
+        let shown = RefCell::new(Vec::new());
+        let declined = ApprovedBodyEditFacade::new(&mut editor, version, vec![scope.clone()], |preview| {
+            shown.borrow_mut().push((preview.before.to_owned(), preview.after.to_owned(), preview.version));
+            false
+        }).resolve(&edit);
+        assert_eq!(declined, EditResolution::Declined);
+        assert_eq!(*shown.borrow(), [("가운데".to_owned(), "한가운데 🙂".to_owned(), version)]);
+        assert_eq!(editor.paragraph(version, FIRST), Ok(BODY));
+        assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+
+        // Refusals never reach the reviewer.
+        let asked = Cell::new(0);
+        let count = |_: jueony_editor_native::agent_ports::EditPreview<'_>| { asked.set(asked.get() + 1); true };
+        for refused in [
+            ProposedEdit { range: TextRange { paragraph: SECOND, bytes: 0.."이웃".len() }, replacement: "옆".into() },
+            ProposedEdit { range: TextRange { paragraph: FIRST, bytes: 0..scope.bytes.end }, replacement: "넓힘".into() },
+            ProposedEdit { range: scope.clone(), replacement: "줄\n바꿈".into() },
+        ] {
+            let result = ApprovedBodyEditFacade::new(&mut editor, version, vec![scope.clone()], count).resolve(&refused);
+            assert_eq!(result, EditResolution::Rejected);
+        }
+        assert_eq!(asked.get(), 0);
+
+        // An approved no-op is not a commit.
+        let same = ProposedEdit { range: scope.clone(), replacement: "가운데".into() };
+        assert_eq!(ApprovedBodyEditFacade::new(&mut editor, version, vec![scope.clone()], |_| true).resolve(&same),
+            EditResolution::Unchanged);
+        assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+
+        let mut facade = ApprovedBodyEditFacade::new(&mut editor, version, vec![scope.clone()], |_| true);
+        let EditResolution::Applied(applied) = facade.resolve(&edit) else { panic!("approved edit must apply") };
+        // The same facade cannot commit twice.
+        assert_eq!(facade.resolve(&edit), EditResolution::Rejected);
+        assert!(applied.verified());
+        assert_eq!(applied.original, version);
+        assert_eq!(applied.range, scope);
+        assert_eq!(applied.before, TextStamp::of("가운데"));
+        assert_eq!(applied.approved, TextStamp::of("한가운데 🙂"));
+        let expected = BODY.replace("가운데", "한가운데 🙂");
+        assert_eq!(editor.paragraph(applied.applied, FIRST), Ok(expected.as_str()));
+        assert_eq!(editor.paragraph(applied.applied, SECOND), Ok(NEIGHBOR));
+
+        // The old approval cannot be replayed against the new revision.
+        assert_eq!(ApprovedBodyEditFacade::new(&mut editor, version, vec![scope.clone()], count).resolve(&edit),
+            EditResolution::Rejected);
+        assert_eq!(asked.get(), 0);
+
+        // One undo restores the whole edit, and redo returns to it.
+        let undone = editor.undo(applied.applied).unwrap();
+        assert_eq!(editor.paragraph(undone, FIRST), Ok(BODY));
+        assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+        let redone = editor.redo(undone).unwrap();
+        assert_eq!(editor.paragraph(redone, FIRST), Ok(expected.as_str()));
+        assert_eq!(std::fs::read(&file).unwrap(), original);
+        println!("{format:?}: decline, scope and control-text refusal, no-op, single commit, replay refusal, one undo and redo");
+    }
+}
+
+struct RecordingProvider {
+    prompts: Rc<RefCell<Vec<String>>>,
+    reply_as: ModelSelection,
+}
+
+impl ProviderPort for RecordingProvider {
+    fn generate(
+        &self, request: GenerationRequest<'_>, _: &ApiKey, _: &Cancellation, timeout: Duration,
+    ) -> Result<GenerationOutcome, ModelFailure> {
+        assert!(request.consent.is_some_and(|consent| consent.permits(request.selection)));
+        assert_eq!(timeout, Duration::from_secs(7));
+        self.prompts.borrow_mut().push(request.prompt.to_owned());
+        Ok(GenerationOutcome { selection: self.reply_as.clone(), text: "합성 응답".into() })
+    }
+}
+
+struct RecordingStrictProvider(Rc<RefCell<Vec<(String, String, serde_json::Value)>>>);
+
+impl StrictToolPort for RecordingStrictProvider {
+    fn call_strict_tool(
+        &self, request: GenerationRequest<'_>, references: Option<ModelReferenceData>, tool: StrictTool<'_>,
+        _: &ApiKey, _: &Cancellation, _: Duration,
+    ) -> Result<String, ModelFailure> {
+        assert!(references.is_none());
+        assert!(request.consent.is_some_and(|consent| consent.permits(request.selection)));
+        self.0.borrow_mut().push((request.prompt.to_owned(), tool.name.to_owned(), tool.parameters));
+        Ok(r#"{"action":"complete"}"#.into())
+    }
+}
+
+#[test]
+fn g083_model_ports_send_only_the_payload_under_the_approved_model() {
+    let model = ModelSelection::openai("synthetic-model".into()).unwrap();
+    let other = ModelSelection::openai("other-model".into()).unwrap();
+    let key = || Some(Arc::new(ApiKey::new("synthetic-key".into()).unwrap()));
+    let cancel = Cancellation::default();
+    let timeout = Duration::from_secs(7);
+
+    // Consent for another model never becomes a port.
+    assert!(matches!(ApprovedModel::new(model.clone(), NetworkConsent::from_user_approval(&other), key()),
+        Err(ModelFailure::ConsentRequired)));
+
+    let approved = Arc::new(ApprovedModel::new(model.clone(), NetworkConsent::from_user_approval(&model), key()).unwrap());
+    let prompts = Rc::new(RefCell::new(Vec::new()));
+    let provider = RecordingProvider { prompts: Rc::clone(&prompts), reply_as: model.clone() };
+    let port = TextTurnPort::new(provider, Arc::clone(&approved));
+    assert_eq!(port.turn("승인한 전송 내용", &cancel, timeout), Ok("합성 응답".into()));
+    assert_eq!(*prompts.borrow(), ["승인한 전송 내용"]);
+
+    // A reply attributed to a different model is not accepted as this run's turn.
+    let foreign = TextTurnPort::new(
+        RecordingProvider { prompts: Rc::clone(&prompts), reply_as: other.clone() }, Arc::clone(&approved),
+    );
+    assert_eq!(foreign.turn("승인한 전송 내용", &cancel, timeout), Err(ModelFailure::InvalidResponse));
+
+    // A hosted model without a key fails before the provider is entered.
+    struct Unreachable;
+    impl ProviderPort for Unreachable {
+        fn generate(
+            &self, _: GenerationRequest<'_>, _: &ApiKey, _: &Cancellation, _: Duration,
+        ) -> Result<GenerationOutcome, ModelFailure> {
+            panic!("a turn without a key reached the provider");
+        }
+    }
+    let keyless = Arc::new(ApprovedModel::new(model.clone(), NetworkConsent::from_user_approval(&model), None).unwrap());
+    assert_eq!(TextTurnPort::new(Unreachable, keyless).turn("내용", &cancel, timeout),
+        Err(ModelFailure::InvalidCredential));
+
+    let tool = OwnedStrictTool {
+        name: "agent_step".into(), description: "합성 도구".into(),
+        parameters: serde_json::json!({"type":"object","additionalProperties":false}),
+    };
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let strict = StrictTurnPort::new(RecordingStrictProvider(Rc::clone(&calls)), Arc::clone(&approved), tool.clone());
+    let shared: Arc<dyn AgentModelPort> = Arc::new(strict);
+    assert_eq!(shared.turn("도구 전송 내용", &cancel, timeout), Ok(r#"{"action":"complete"}"#.into()));
+    assert_eq!(*calls.borrow(), [("도구 전송 내용".to_owned(), tool.name.clone(), tool.parameters.clone())]);
+
+    // The loopback port refuses hosted destinations at construction.
+    assert!(matches!(LoopbackTurnPort::new(Arc::clone(&approved)), Err(ModelFailure::InvalidModel)));
+    let port = std::num::NonZeroU16::new(43210).unwrap();
+    let local = ModelSelection::openai_compatible_loopback("synthetic-local".into(), port).unwrap();
+    let local = Arc::new(ApprovedModel::new(local.clone(), NetworkConsent::from_user_approval(&local), None).unwrap());
+    assert!(LoopbackTurnPort::new(local).is_ok());
+    println!("text, strict-tool and loopback ports: approved model only, payload only, foreign reply and missing key refused");
+}

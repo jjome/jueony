@@ -1851,7 +1851,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     }
 
     /// Edits one row or column of a one-page table whose merged cells tile its grid exactly.
-    /// Merged cells across the edited row or column grow or shrink with it. Column edits need an HWP document.
+    /// Merged cells across the edited row or column grow or shrink with it.
     pub fn edit_merged_table_grid(
         &mut self, version: DocumentVersion, table: TableAddress, edit: crate::model::MergedTableEdit,
     ) -> Result<(DocumentVersion, crate::TableDimensions), DocumentError> {

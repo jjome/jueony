@@ -134,6 +134,17 @@ impl Preview {
         }
     }
 
+    /// NR-23 3차: the only picture anchored in the body paragraph that holds the caret.
+    fn recipe_picture(&self) -> Result<(DocumentVersion, jueony_editor_native::BodyObjectAddress), Refusal> {
+        let (version, at) = self.body_insertion().map_err(|_| "인라인 그림이 있는 본문 문단에 선택 없이 커서를 두세요.")?;
+        let pictures = self.editor.body_pictures(version, at.paragraph).map_err(|_| REFUSED)?;
+        match pictures.as_slice() {
+            [owner] => Ok((version, *owner)),
+            [] => Err("커서가 있는 문단에 그림이 없습니다."),
+            _ => Err("이 문단에 그림이 여러 개 있습니다. 그림이 하나인 문단에서 기록하세요."),
+        }
+    }
+
     fn structure_review(&self, version: DocumentVersion, request: SectionStructureRequest<'_>) -> Result<RecipeExtensionReview, Refusal> {
         SectionStructureProposal::preview(&self.editor, version, self.preferred_format(), request)
             .map(RecipeExtensionReview::Structure).map_err(|_| REFUSED)
@@ -163,6 +174,9 @@ impl Preview {
             Kind::RectangleFill => self.recipe_rectangle().ok()
                 .and_then(|(version, _, owner)| editor.body_rectangle_fill(version, owner).ok())
                 .map(format_recipe_color),
+            Kind::InlinePicture => self.recipe_picture().ok()
+                .and_then(|(version, owner)| editor.inline_picture_size(version, owner).ok())
+                .map(|(width, height)| format!("{} {}", width.0, height.0)),
             _ => None,
         };
         value.unwrap_or_default()
@@ -239,6 +253,11 @@ impl Preview {
                 let fill = parse_recipe_color(input).ok_or(INVALID)?;
                 let (version, page, owner) = self.recipe_rectangle()?;
                 self.nested_review(version, NestedObjectRequest::RectangleFill { page, owner, fill })
+            }
+            Kind::InlinePicture => {
+                let size = parse_recipe_size(input).ok_or(INVALID)?;
+                let (version, owner) = self.recipe_picture()?;
+                self.nested_review(version, NestedObjectRequest::InlinePicture { owner, size })
             }
             _ => Err(REFUSED),
         }

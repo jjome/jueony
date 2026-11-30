@@ -53,3 +53,15 @@
 | `ReplaceEquationScript`(41) | 쪽, 수식 개체 주소, 앵커 원문, 형식, 원래·새 스크립트 | 같은 형식·쪽·개체이고 원래 스크립트가 같을 때 |
 
 2차 명령은 기록된 대상에서만 재생한다(다른 구역으로 옮기지 않는다). 검토는 같은 형식 사본에 적용·저장·재열기해 결과를 확인하고, 기록 게시 실패는 체크포인트로 되돌린다. 마스킹 AI 단계 이름은 `set_page_number_position`, `set_page_hide`, `set_section_gradient`, `set_section_png_background`, `insert_section_break`, `merge_sections`, `edit_table_span`, `replace_nested_cell_text`, `replace_equation_script`이며, 현재 캐럿 대상(문단·구역·캐럿·표)이 기록된 대상과 같을 때만 적용한다.
+
+## 3차 명령
+
+[중첩 표·사각형·그림 명령](../src/nested_object_recipes.rs) · [사각형 채움 래퍼](../../../engine/rhwp-wrap/src/rhwp/rectangle_fill.rs) · [JPEG·BMP 그림 래퍼](../../../engine/rhwp-wrap/src/rhwp/picture_formats.rs)
+
+| 명령(기록 스키마) | 기록하는 대상과 기준값 | 재생 조건 |
+| --- | --- | --- |
+| `EditNestedTableSpan`(42) | 최상위 표 주소, 중첩 경로의 소유 셀·문단·개체 번호(깊이 8까지), 앵커 원문, 중첩 표 격자 지문, 병합 범위 또는 나눌 셀 | 경로를 다시 만들 수 있고 원문·지문이 같으며 엔진이 병합·나누기를 허용할 때 |
+| `SetRectangleFill`(43) | 쪽, 사각형 개체 주소, 앵커 원문, 형식, 이전·새 단색 채움 또는 채우기 없음 | 같은 형식이고 기록된 쪽에 평범한 사각형이나 글상자로 그려지며 이전 채움이 같을 때 |
+| `ResizeInlinePicture`(43) | 앵커 문단과 원문, 그림 개체 번호, 저장 확장자(`png`·`jpg`·`bmp`), 내장 바이트 digest, 이전·새 크기 | 같은 그림·확장자·바이트이고 이전 크기가 같을 때 |
+
+사각형 채움은 좌표·크기·변환을 다시 쓰지 않는 엔진 포트(`set_direct_rectangle_solid_fill_native`)를 쓰고, 무늬·그러데이션·그림·반투명 채움은 거절한다. 그림 크기는 JPEG·BMP도 PNG와 같은 구역 모델·자원·그림 상자 검사를 거친다. 마스킹 AI 단계 이름은 `edit_nested_table_span`, `set_rectangle_fill`, `resize_inline_picture`이며, 캐럿 문단이 기록된 앵커 문단과 같을 때만 적용한다. AI 재생으로 구역을 나누거나 합치면 캐럿을 새 구역 또는 남은 앞 구역의 첫 문단으로 옮긴다.

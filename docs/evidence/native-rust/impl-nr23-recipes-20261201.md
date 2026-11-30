@@ -140,3 +140,54 @@
 - `macro_replay.rs`: 모듈 선언 두 개, `ReplayError` 6개·`Command` 9개 변형, `recording_schema`·`manual_exchange_label`·`is_valid_recording`·`stage` 분기.
 - `manual_macro_model.rs`: `Step` 끝 변형 9개.
 - `window.rs`·`macro_library_dialog.rs`·`model_dialog.rs`·`preview.rs`는 2차에서 바꾸지 않았다.
+
+## 3차 (통합 담당 3차 요청과 그림 시험 실패 수정 요청)
+
+항목마다 시작 전에 통합 브랜치를 합치고 항목이 끝나면 커밋했다. 빌드와 시험은 실행하지 않았다. 이 PC의 NVMe 재설정 때문에 통합 담당이 빌드를 멈췄으므로 아래 시험은 모두 작성만 했다.
+
+### 그림 통합 시험 실패 (`tests/pictures.rs::inline_png_selection_and_resize_preserve_source_and_neighbor_text_styles`) — 원인 미확정, 추적 실행 대기
+
+- 계약 판단: 시험의 기대가 맞다. 굵게·기울임 이웃 문단의 인라인 PNG를 다시 연 문서에서 크기 조절하고, 저장·재열기 뒤 크기와 이웃 서식이 남아야 한다. 이 계약은 통과하는 단위 시험 `resize_inline_png_preserves_the_selected_preview_in_both_formats`와 같으므로 의도된 거절이 아닌 결함으로 보고 시험은 고치지 않았다.
+- 정적 분석에서 원인이 아님을 확인한 것: `load_limited_shared`(한도 포함 비교), `crop`·`crop_reference_size`, `content_inset`, 그림 밴드 재투영(떠 있는 그림만 해당), `recompose_section`, `apply_with_rollback`, 엔진 `set_picture_properties_native`의 페이지 트리 캐시 무효화(호출함).
+- 의심 지점: `d65ed4cbb`("Require a visible PNG after inline picture resize")가 크기 조절 뒤 미리보기 검사(`fits_body_picture(..., Some(&png))`)를 더하면서 단위 시험 `rhwp::pictures::`만 돌렸고 통합 시험은 돌리지 않았다.
+- 실패 시험과 통과 시험의 차이는 2×1 PNG, 굵게·기울임 이웃 문자열, 다시 연 문서에 넣은 그림, 래퍼 `DocumentEdit::ReplaceText`로 넣은 본문, 크기 조절 직전의 `layout`·`picture_at` 호출이다. 앞의 세 가지를 하나씩 떼어 낸 단위 시험을 추가했다.
+- 커밋
+  - `9e14dda4c`: 크기 조절 검사를 이름 붙은 항목(size, asset, image_dimensions, section_model, resources, other_sections, 미리보기)으로 나누고, 환경 변수 `RHWP_WRAP_TRACE_PICTURE_RESIZE`가 있을 때만 거절 항목과 달라진 문단 필드를 stderr에 쓴다.
+  - `895f51fc3`: `resize_inline_png_accepts_a_wide_png_in_plain_text`, `…_accepts_an_insertion_into_a_reopened_document`, `…_accepts_bold_and_italic_neighbor_runs`.
+- 요청한 실행(PowerShell): `$env:RHWP_WRAP_TRACE_PICTURE_RESIZE='1'; cargo test --manifest-path engine/rhwp-wrap/Cargo.toml --test pictures inline_png_selection_and_resize_preserve_source_and_neighbor_text_styles -- --nocapture`와 위 세 단위 시험. 출력으로 거절 항목이 정해지면 수정한다. 정적 분석만으로 원인 하나를 고를 수 없어 후보 수정은 커밋하지 않았다.
+- 주의: 3차에서 만든 JPEG·BMP 크기 조절(`picture_formats.rs::resize_inline_picture`)도 같은 모델 검사를 쓴다. 원인을 고칠 때 두 곳을 함께 고쳐야 한다.
+
+### G088 3차 — AI 재생 구역 나누기·합치기 캐럿 — 구현 완료(검증 대기)
+
+- `55b12ffda`: `SectionStructureChange::structure_caret_after()`가 구역 나누기 뒤에는 새 구역 첫 문단, 합치기 뒤에는 남은 앞 구역 첫 문단을 돌려준다. `ApprovedManualReplay::structure_caret()`가 이 두 단계에만 값을 주고, `preview.rs::apply_manual_model`은 이 값이 있으면 `apply_edit`으로 캐럿을 옮긴다(셀 초점은 `publish_body_edit`가 해제). 다른 AI 재생 단계는 이전처럼 갱신만 한다.
+- 시험: 기존 나누기·합치기 기록 시험에 캐럿 위치 확인을 더했다.
+
+### N038 3차 — 구현 완료(검증 대기)
+
+1. 중첩 표 셀 병합·나누기 — `82be8a564`, 기록 스키마 42
+   - `CellTablePath`는 Windows 보기 상태 타입이라 기록에는 최상위 표 주소와 경로의 소유 셀·문단·개체 번호(`StoredOwner`)를 저장하고, 재생 때 `CellTablePath::new`로 다시 만든다(깊이 8까지).
+   - 중첩 표 격자 지문: 32×32 좌표마다 셀이 있는지와 첫 문단 원문을 SHA-256으로 묶는다(`nested_grid`). 엔진 `can_edit_nested_table_span`이 허용하고 지문·앵커 원문이 같을 때만 재생한다. 적용 뒤 캐럿은 바깥 표의 앵커 문단으로 옮긴다.
+   - 업무 메뉴 "중첩 표 셀 병합·나누기"(`병합`·`나누기`, 중첩 표 셀 보기에서 고른 블록), AI 단계 `edit_nested_table_span`.
+   - 시험: `n038_nested_table_merge_and_split_recipes_record_replay_and_roll_back`(`g132-nested-span.hwpx`, `nested-cell-search.hwpx`).
+2. 사각형 채움 — `7713e3062`(엔진 패치), `137834133`(래퍼), `98a509219`(recipe), 기록 스키마 43
+   - 엔진 패치 `engine/patches/` + z 233개 + `-nr23-rect-fill.patch`: `direct_rectangle_solid_fill_native`(읽기)와 `set_direct_rectangle_solid_fill_native`(쓰기). 채움 종류와 단색 붓만 바꾸고 `x_coords`·`y_coords`, 크기, `shape_attr`의 현재·원래 크기, 회전·뒤집기, `raw_rendering`은 건드리지 않는다. 무늬·그러데이션·그림·반투명 채움은 거절하고, 읽은 값(`expected`)이 현재와 다르면 거절한다. 엔진 시험 `direct_rectangle_solid_fill_keeps_vertices_and_transform`을 패치에 넣었다.
+   - 패치 이름: 지시는 z 240개였지만 `engine/patches/` 아래 파일 이름이 240 + 21 = 261자가 되어 NTFS의 파일 이름 한도(255자)를 넘어 만들 수 없다(`cp`는 "File name too long", `checkout-index`는 "Invalid argument"). 그래서 z 233개로 정확히 255자에 맞췄다. 이름순으로 현재 가장 긴 z 222개 패치(`-g099-cell-footnote.patch`) 뒤에 온다. nr16-commands 세션도 255자를 넘지 않아야 하며, 두 세션이 모두 이 길이를 쓰면 접미사 이름순(`-n…` < `-nr23…` 등)으로 순서가 정해진다.
+   - 래퍼 `rhwp/rectangle_fill.rs`: `Document::body_rectangle_fill`, `Document::set_body_rectangle_fill(format, owner, expected, fill)`. 편집 전에 복사한 구역 모델에 같은 채움을 써서 digest를 예측하고, 편집 뒤 현재 모델과 같은 형식 재열기 모델을 예측값·자원·다른 구역·쪽 수와 비교한다. 다르면 체크포인트로 되돌린다. `lib.rs`는 고치지 않았다.
+   - recipe `SetRectangleFill`: 쪽, 개체 주소, 앵커 원문, 형식, 이전·새 채움(`None`은 채우기 없음). 기록된 쪽에 평범한 사각형이나 글상자로 그려지고 이전 채움이 같을 때만 재생한다. 업무 메뉴 "사각형·글상자 채우기"(`#RRGGBB` 또는 `없음`), 클릭으로 고른 사각형, 고르지 않았으면 현재 쪽의 사각형·글상자 하나가 대상이다. AI 단계 `set_rectangle_fill`.
+   - 시험: 래퍼 `direct_rectangle_fill_changes_only_the_fill_in_both_formats`, recipe `n038_rectangle_fill_recipe_records_replays_and_rolls_back`(`basic-rectangle.hwpx`, 양형식).
+3. PNG 이외 그림 — `459cd29fd`(래퍼), `338038c3e`(recipe), 기록 스키마 43
+   - 엔진 패치는 필요 없다. 엔진의 `insert_picture_native`와 `set_picture_properties_native`는 형식과 무관하고, 엔진 그리기는 `image` crate의 `bmp`·`jpeg`·`png`·`tiff`만 디코딩한다(GIF 없음). PNG 제한은 래퍼에만 있었다(`validate_static_png`, `preview_picture`의 PNG 서명, `inserted_png_matches`의 확장자).
+   - 래퍼: `insert_inline_png`의 본문을 `insert_inline_image(…, extension, natural_size)`로 옮겨 PNG와 같은 삽입 검사를 쓴다. 새 `rhwp/picture_formats.rs`는 JPEG(기준·확장·점진 Huffman 프레임, 무손실·산술 부호화는 거절)와 BMP(무압축·RLE·비트필드) 머리글에서 픽셀 크기를 읽고, `Document::insert_inline_picture`, `body_picture_image`, `resize_inline_picture`를 더한다. PNG 크기 조절은 기존 `resize_inline_png`로 넘기고, JPEG·BMP는 그림 상자와 내장 바이트 digest를 확인한다. 공개 형식 `PictureImageFormat`, `BodyPictureImage`는 `lib.rs`의 `BodyPngPicture` 바로 뒤에 더했다. 시험 fixture `engine/rhwp-wrap/tests/fixtures/two-by-one.jpg`(2×1 기준 JPEG, Windows `System.Drawing`으로 생성).
+   - recipe `ResizeInlinePicture`: 앵커 문단과 원문, 개체 번호, 저장 확장자(`png`·`jpg`·`bmp`), 내장 바이트 digest, 이전·새 크기. 같은 그림·형식·바이트·크기일 때만 재생한다. 업무 메뉴 "문단 그림 크기 (PNG·JPEG·BMP)"(`너비 높이` HWPUNIT, 캐럿 문단의 그림 하나), AI 단계 `resize_inline_picture`.
+   - 시험: 래퍼 `picture_headers_measure_jpeg_and_bmp_and_refuse_other_bytes`, `jpeg_and_bmp_inline_pictures_insert_resize_and_reopen_in_both_formats`, recipe `n038_inline_jpeg_and_bmp_resize_recipes_record_replay_and_roll_back`.
+   - 남은 것: 앱의 그림 삽입 메뉴는 여전히 PNG 파일만 받는다(래퍼 `insert_inline_picture`는 준비됨). 네이티브 미리보기의 그림 층은 `PagePicture.png`만 그리므로 JPEG·BMP 그림의 화면 표시와 클릭 선택은 확인하지 않았다. GIF·TIFF는 넣지 않았다.
+
+### 3차에서 바꾼 공유 파일
+
+- `engine/patches/` + z 233개 + `-nr23-rect-fill.patch`(새 파일).
+- `engine/rhwp-wrap/src/rhwp.rs`: `mod rectangle_fill;` 한 줄. `engine/rhwp-wrap/src/lib.rs`: `PictureImageFormat`, `BodyPictureImage` 정의를 `BodyPngPicture` 뒤에 추가.
+- `engine/rhwp-wrap/src/rhwp/pictures.rs`: `mod formats;`, `insert_inline_png` → `insert_inline_image` 위임, `inserted_png_matches` → `inserted_asset_matches`, 크기 조절 추적 함수와 단위 시험.
+- `macro_store.rs`: `LATEST_RECORDING_SCHEMA` 41→42→43. 다른 세션의 새 명령은 44 이상을 쓴다.
+- `macro_replay.rs`: `Command` 끝 변형 `EditNestedTableSpan`, `SetRectangleFill`, `ResizeInlinePicture`와 `recording_schema`·`is_valid_recording`·`stage` 분기, `use` 한 줄.
+- `manual_macro_model.rs`: `Step` 끝 변형 3개. `preview.rs`: `apply_manual_model`의 구조 캐럿 블록.
+- 나머지는 이 세션의 파일이다(`nested_object_recipes.rs`, `section_structure_recipes.rs`, `manual_recipe_extension.rs`, `preview_recipe_extension.rs`, `preview_recipe_round_two.rs`, `recipe_extension_edits.rs`, `host_recipe_extension.rs`, `jueony_recipe_extension.rs`). `window.rs`, `macro_library_dialog.rs`, `macro_dialog.rs`는 3차에서 바꾸지 않았다.

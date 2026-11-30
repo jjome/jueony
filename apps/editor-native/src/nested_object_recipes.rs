@@ -155,6 +155,46 @@ fn set_rectangle_fill(editor: &mut Jueony, version: DocumentVersion, change: &Re
     }
 }
 
+/// NR-23 3차: the size of one inline PNG, JPEG or BMP picture, bound to its stored format and
+/// the digest of its embedded bytes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(deny_unknown_fields))]
+pub(super) struct InlinePictureResizeChange {
+    anchor: Paragraph,
+    control: usize,
+    anchor_text: String,
+    extension: String,
+    digest: [u8; 32],
+    before: (crate::PageLength, crate::PageLength),
+    after: (crate::PageLength, crate::PageLength),
+}
+
+impl InlinePictureResizeChange {
+    fn owner(&self) -> BodyObjectAddress {
+        BodyObjectAddress { anchor: self.anchor, control: self.control }
+    }
+}
+
+const PICTURE_EXTENSIONS: [&str; 3] = ["png", "jpg", "bmp"];
+
+fn inline_picture(
+    editor: &Jueony, version: DocumentVersion, owner: BodyObjectAddress,
+) -> Result<(&'static str, [u8; 32], (crate::PageLength, crate::PageLength)), ReplayError> {
+    editor.inline_picture(version, owner).map_err(|error| match error {
+        DocumentError::Unsupported | DocumentError::InvalidRange | DocumentError::InvalidImage => ReplayError::ChangedInlinePng,
+        error => recipe_error(error),
+    })
+}
+
+/// Resizes the reviewed picture without a recording, as one undoable edit.
+fn resize_picture(editor: &mut Jueony, version: DocumentVersion, change: &InlinePictureResizeChange) -> Result<DocumentVersion, ReplayError> {
+    match editor.resize_inline_picture_with_recording(version, change.owner(), change.after, || Ok::<(), std::convert::Infallible>(())) {
+        Ok(Ok(version)) => Ok(version),
+        Ok(Err(never)) => match never {},
+        Err(error) => Err(recipe_error(error)),
+    }
+}
+
 const MAX_NESTED_GRID: u16 = 32;
 const MAX_NESTING: usize = 8;
 
@@ -258,6 +298,7 @@ pub enum NestedObjectRequest<'a> {
     Equation { page: u32, owner: BodyObjectAddress, script: &'a str },
     NestedTableSpan { path: &'a crate::view_preferences::CellTablePath, edit: crate::TableSpanEdit },
     RectangleFill { page: u32, owner: BodyObjectAddress, fill: Option<[u8; 3]> },
+    InlinePicture { owner: BodyObjectAddress, size: (crate::PageLength, crate::PageLength) },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -267,6 +308,7 @@ enum NestedObjectChange {
     Equation(EquationScriptChange),
     NestedSpan(NestedTableSpanChange),
     RectangleFill(RectangleFillChange),
+    Picture(InlinePictureResizeChange),
 }
 
 fn equation_script(editor: &Jueony, version: DocumentVersion, page: u32, owner: BodyObjectAddress) -> Result<String, ReplayError> {
@@ -329,6 +371,7 @@ impl NestedObjectChange {
             Command::ReplaceEquationScript(change) => Self::Equation(change.clone()),
             Command::EditNestedTableSpan(change) => Self::NestedSpan(change.clone()),
             Command::SetRectangleFill(change) => Self::RectangleFill(change.clone()),
+            Command::ResizeInlinePicture(change) => Self::Picture(change.clone()),
             _ => return None,
         })
     }
@@ -340,6 +383,7 @@ impl NestedObjectChange {
             Self::Equation(change) => Command::ReplaceEquationScript(change),
             Self::NestedSpan(change) => Command::EditNestedTableSpan(change),
             Self::RectangleFill(change) => Command::SetRectangleFill(change),
+            Self::Picture(change) => Command::ResizeInlinePicture(change),
         }
     }
 
@@ -350,6 +394,7 @@ impl NestedObjectChange {
             Self::Equation(_) => ReplayError::ChangedEquation,
             Self::NestedSpan(_) => ReplayError::ChangedTableSpan,
             Self::RectangleFill(_) => ReplayError::ChangedRectangle,
+            Self::Picture(_) => ReplayError::ChangedInlinePng,
         }
     }
 
@@ -362,6 +407,7 @@ impl NestedObjectChange {
             Self::NestedSpan(change) if change.merge => "중첩 표 셀 병합",
             Self::NestedSpan(_) => "중첩 표 셀 나누기",
             Self::RectangleFill(_) => "사각형 채우기",
+            Self::Picture(_) => "인라인 그림 크기",
         }
     }
 
@@ -372,6 +418,7 @@ impl NestedObjectChange {
             Self::Equation(change) => RecordedTarget::Paragraph(change.anchor),
             Self::NestedSpan(change) => RecordedTarget::Paragraph(change.root.anchor),
             Self::RectangleFill(change) => RecordedTarget::Paragraph(change.anchor),
+            Self::Picture(change) => RecordedTarget::Paragraph(change.anchor),
         }
     }
 
@@ -396,6 +443,8 @@ impl NestedObjectChange {
                     change.start == change.end
                 },
             Self::RectangleFill(change) => change.before != change.after,
+            Self::Picture(change) => change.after.0.0 > 0 && change.after.1.0 > 0 && change.before != change.after
+                && PICTURE_EXTENSIONS.contains(&change.extension.as_str()),
         }
     }
 
@@ -477,6 +526,18 @@ impl NestedObjectChange {
                     after: fill,
                 })
             }
+            NestedObjectRequest::InlinePicture { owner, size } => {
+                let (extension, digest, before) = inline_picture(editor, version, owner)?;
+                Self::Picture(InlinePictureResizeChange {
+                    anchor: owner.anchor,
+                    control: owner.control,
+                    anchor_text: editor.paragraph(version, owner.anchor).map_err(recipe_error)?.to_owned(),
+                    extension: extension.to_owned(),
+                    digest,
+                    before,
+                    after: size,
+                })
+            }
         };
         if !change.valid() {
             return Err(change.error());
@@ -518,6 +579,9 @@ impl NestedObjectChange {
             Self::RectangleFill(change) => Self::capture(editor, version, format, &NestedObjectRequest::RectangleFill {
                 page: change.page, owner: change.owner(), fill: change.after,
             })?,
+            Self::Picture(change) => Self::capture(editor, version, format, &NestedObjectRequest::InlinePicture {
+                owner: change.owner(), size: change.after,
+            })?,
         };
         if recaptured != *self {
             return Err(self.error());
@@ -532,6 +596,7 @@ impl NestedObjectChange {
             Self::Equation(change) => equation_script(editor, version, change.page, change.owner())?,
             Self::NestedSpan(change) => format!("{:?}", nested_grid(editor, version, &change.path()?)?),
             Self::RectangleFill(change) => fill_text(rectangle_fill(editor, version, change.owner())?),
+            Self::Picture(change) => format!("{:?}", inline_picture(editor, version, change.owner())?),
         })
     }
 
@@ -547,6 +612,7 @@ impl NestedObjectChange {
             }
             Self::Equation(change) => replace_equation(editor, version, change),
             Self::RectangleFill(change) => set_rectangle_fill(editor, version, change),
+            Self::Picture(change) => resize_picture(editor, version, change),
         }
     }
 
@@ -575,6 +641,7 @@ impl NestedObjectChange {
             Self::Span(change) => Some((change.table.anchor, &change.anchor_text)),
             Self::NestedSpan(change) => Some((change.root.anchor, &change.anchor_text)),
             Self::RectangleFill(change) => Some((change.anchor, &change.anchor_text)),
+            Self::Picture(change) => Some((change.anchor, &change.anchor_text)),
             _ => None,
         };
         if let Some((anchor, text)) = anchor {
@@ -631,6 +698,13 @@ impl NestedObjectChange {
                     change.page + 1, change.anchor.section + 1, change.anchor.index + 1, change.control + 1);
                 (format!("{label}\n{}", fill_text(change.before)), format!("{label}\n{}", fill_text(change.after)))
             }
+            Self::Picture(change) => {
+                let label = format!("구역 {} · 문단 {} · 그림 {} · {}", change.anchor.section + 1, change.anchor.index + 1,
+                    change.control + 1, change.extension.to_ascii_uppercase());
+                let size = |(width, height): (crate::PageLength, crate::PageLength)|
+                    format!("너비 {} · 높이 {} (HWPUNIT)", width.0, height.0);
+                (format!("{label}\n{}", size(change.before)), format!("{label}\n{}", size(change.after)))
+            }
         }
     }
 
@@ -655,6 +729,8 @@ impl NestedObjectChange {
             Self::RectangleFill(change) => editor.set_body_rectangle_fill_with_recording(
                 version, change.format(), change.owner(), change.before, change.after, commit,
             ).map_err(recipe_error),
+            Self::Picture(change) => editor.resize_inline_picture_with_recording(version, change.owner(), change.after, commit)
+                .map_err(recipe_error),
         }
     }
 }
@@ -821,8 +897,8 @@ mod tests {
             assert!(recipe.is_valid_recording());
             let nested_span = recipe.nested_object_recording_label().is_some_and(|label| label.starts_with("중첩 표 셀 병합")
                 || label.starts_with("중첩 표 셀 나누기"));
-            let rectangle_fill = recipe.nested_object_recording_label() == Some("사각형 채우기");
-            assert_eq!(recipe.recording_schema(), if rectangle_fill { 43 } else if nested_span { 42 } else { 41 });
+            let round_three = matches!(recipe.nested_object_recording_label(), Some("사각형 채우기" | "인라인 그림 크기"));
+            assert_eq!(recipe.recording_schema(), if round_three { 43 } else if nested_span { 42 } else { 41 });
             assert!(recipe.manual_exchange_label().is_some());
             let json = serde_json::to_vec(&recipe).unwrap();
             assert_eq!(serde_json::from_slice::<DocumentMacro>(&json).unwrap(), recipe);
@@ -1037,6 +1113,65 @@ mod tests {
             let absent = NestedObjectRequest::RectangleFill { page: 0, owner: missing, fill };
             assert!(NestedObjectProposal::preview(&seed, version, format, absent).is_err(), "{format:?}: a missing rectangle is refused");
             assert_eq!(seed.undo(version), Err(DocumentError::HistoryUnavailable), "{format:?}: reviews edit nothing");
+        }
+    }
+
+    /// A bottom-up 24-bit 2×1 bitmap.
+    fn two_by_one_bmp() -> Vec<u8> {
+        let mut bytes = b"BM".to_vec();
+        bytes.extend_from_slice(&62u32.to_le_bytes());
+        bytes.extend_from_slice(&[0; 4]);
+        bytes.extend_from_slice(&54u32.to_le_bytes());
+        bytes.extend_from_slice(&40u32.to_le_bytes());
+        bytes.extend_from_slice(&2i32.to_le_bytes());
+        bytes.extend_from_slice(&1i32.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&24u16.to_le_bytes());
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes.extend_from_slice(&8u32.to_le_bytes());
+        bytes.extend_from_slice(&[0; 16]);
+        bytes.extend_from_slice(&[255, 64, 8, 184, 12, 7, 0, 0]);
+        bytes
+    }
+
+    /// NR-23 3차: an inline JPEG or BMP picture's size is recorded, rolled back on a failed
+    /// publication, replayed on a separate copy and kept after a reopen, in both file formats.
+    #[test]
+    fn n038_inline_jpeg_and_bmp_resize_recipes_record_replay_and_roll_back() {
+        let jpeg = include_bytes!("../../../engine/rhwp-wrap/tests/fixtures/two-by-one.jpg").to_vec();
+        let first = rhwp_wrap::BodyParagraph { section: 0, paragraph: 0 };
+        for (picture, extension) in [(jpeg, "jpg"), (two_by_one_bmp(), "bmp")] {
+            let mut seed = rhwp_wrap::new_document(rhwp_wrap::NewDocument::default()).unwrap();
+            seed.apply(rhwp_wrap::DocumentEdit::ReplaceText {
+                range: rhwp_wrap::TextRange { paragraph: first, bytes: 0..0 },
+                replacement: "앞뒤",
+            }).unwrap();
+            let at = rhwp_wrap::TextPosition { paragraph: first, byte: "앞".len() };
+            seed.insert_inline_picture(at, rhwp_wrap::PageLength(1_800), rhwp_wrap::PageLength(1_200), &picture).unwrap();
+            for format in FORMATS {
+                let stored = match format {
+                    DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
+                    DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
+                };
+                let mut editor = open();
+                let version = editor.open_document(&seed.encode(stored).unwrap()).unwrap();
+                let bytes = editor.encode_document(version, format).unwrap();
+                let pictures = editor.body_pictures(version, Paragraph { section: 0, index: 0 }).unwrap();
+                let [owner] = pictures.as_slice() else { panic!("{extension} {format:?}: one picture") };
+                let owner = *owner;
+                let (kind, _, before) = editor.inline_picture(version, owner).unwrap();
+                assert_eq!((kind, before), (extension, (PageLength(1_800), PageLength(1_200))), "{format:?}");
+                assert_eq!(editor.inline_picture_size(version, owner), Ok(before));
+
+                let size = (PageLength(2_250), PageLength(1_500));
+                let request = NestedObjectRequest::InlinePicture { owner, size };
+                let recipe = record_and_replay(format, &bytes, request).expect("an inline picture resize is recordable");
+                assert_eq!(recipe.nested_object_recording_label(), Some("인라인 그림 크기"));
+                let zero = NestedObjectRequest::InlinePicture { owner, size: (PageLength(0), PageLength(1_500)) };
+                assert!(NestedObjectProposal::preview(&editor, version, format, zero).is_err(), "{format:?}: a zero width is refused");
+                let same = NestedObjectRequest::InlinePicture { owner, size: before };
+                assert!(NestedObjectProposal::preview(&editor, version, format, same).is_err(), "{format:?}: an unchanged size is refused");
+            }
         }
     }
 }

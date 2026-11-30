@@ -157,4 +157,25 @@ impl Host {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_body_rectangle_fill_with_recording(document, version, format, owner, expected, fill, publish)
     }
+
+    /// NR-23 3차: the extension, embedded-byte digest and size of one inline picture.
+    pub(crate) fn inline_picture(
+        &self, version: DocumentVersion, owner: BodyObjectAddress,
+    ) -> Result<(&'static str, [u8; 32], (PageLength, PageLength)), DocumentError> {
+        self.editing.inline_picture(self.current_document(version)?, owner)
+    }
+
+    pub(crate) fn body_pictures(
+        &self, version: DocumentVersion, paragraph: Paragraph,
+    ) -> Result<Vec<BodyObjectAddress>, DocumentError> {
+        self.editing.body_pictures(self.current_document(version)?, paragraph)
+    }
+
+    pub(crate) fn resize_inline_picture_with_recording<P>(
+        &mut self, version: DocumentVersion, owner: BodyObjectAddress, size: (PageLength, PageLength),
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.resize_inline_picture_with_recording(document, version, owner, size, publish)
+    }
 }

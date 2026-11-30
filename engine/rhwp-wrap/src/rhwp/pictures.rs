@@ -28,6 +28,9 @@ mod placement;
 #[path = "floating_picture.rs"]
 mod floating;
 
+#[path = "picture_formats.rs"]
+mod formats;
+
 impl EngineDocument {
     pub(crate) fn inspect_single_png_body_page(
         &self, page: u32, owner: PictureAddress,
@@ -537,6 +540,20 @@ impl EngineDocument {
         height: PageLength,
         bytes: &[u8],
     ) -> Result<PictureAddress, PictureError> {
+        self.insert_inline_image(at, width, height, bytes, "png", validate_static_png)
+    }
+
+    /// Inserts one embedded inline picture whose bytes `natural_size` validates and measures.
+    /// The checks after the engine insertion are the same for every image format.
+    pub(super) fn insert_inline_image(
+        &mut self,
+        at: TextPosition,
+        width: PageLength,
+        height: PageLength,
+        bytes: &[u8],
+        extension: &'static str,
+        natural_size: fn(&[u8]) -> Result<(u32, u32), PictureError>,
+    ) -> Result<PictureAddress, PictureError> {
         let paragraph = structurally_editable_paragraph(&self.core, at.paragraph).map_err(|error| match error {
             EditDocumentError::ParagraphNotFound => PictureError::ParagraphNotFound,
             _ => PictureError::UnsupportedContent,
@@ -559,7 +576,7 @@ impl EngineDocument {
         if width.0 == 0 || width.0 > area.width() as u32 || height.0 == 0 || height.0 > area.height() as u32 {
             return Err(PictureError::InvalidSize);
         }
-        let (natural_width, natural_height) = validate_static_png(bytes)?;
+        let (natural_width, natural_height) = natural_size(bytes)?;
         if document.bin_data_content.len() >= usize::from(u16::MAX)
             || document.bin_data_content.iter().any(|asset| asset.id == u16::MAX)
             || document.doc_info.bin_data_list.iter().any(|asset| asset.storage_id == u16::MAX)
@@ -578,7 +595,7 @@ impl EngineDocument {
         let mut address = None;
         self.atomic_edit(|core| {
             core.insert_picture_native(section, paragraph, start, &[], bytes, width.0, height.0,
-                natural_width, natural_height, "png", "", None, None)
+                natural_width, natural_height, extension, "", None, None)
                 .map_err(|_| EditDocumentError::EditFailed)?;
             let parent = body_paragraph(core, at.paragraph).ok_or(EditDocumentError::EditFailed)?;
             let control = parent.controls.iter().position(|node| matches!(node, Control::Picture(_)))
@@ -596,7 +613,7 @@ impl EngineDocument {
                 || !reconstructed_section_matches(expected, &core.document().sections[section], target)
                 || other_section_state(core.document(), section) != neighbors
                 || resource_state_without_new_asset(core.document()).as_ref() != Some(&resource_state)
-                || !inserted_png_matches(core, new_asset_position, bytes)
+                || !inserted_asset_matches(core, new_asset_position, bytes, extension)
                 || !fits_body_layout(core, target, (width, height))?
             {
                 return Err(EditDocumentError::EditFailed);
@@ -709,10 +726,10 @@ fn picture_asset(core: &DocumentCore, position: u16) -> Option<&::rhwp::model::b
     core.document().bin_data_content.get(usize::from(position.checked_sub(1)?))
 }
 
-fn inserted_png_matches(core: &DocumentCore, position: u16, bytes: &[u8]) -> bool {
+fn inserted_asset_matches(core: &DocumentCore, position: u16, bytes: &[u8], extension: &str) -> bool {
     let Some(asset) = picture_asset(core, position) else { return false };
     let Some(record) = core.document().doc_info.bin_data_list.last() else { return false };
-    record.data_type == BinDataType::Embedding && record.storage_id == asset.id && asset.extension == "png"
+    record.data_type == BinDataType::Embedding && record.storage_id == asset.id && asset.extension == extension
         && asset.data.load_limited_shared(MAX_PNG_BYTES).is_some_and(|data| data.as_ref() == bytes)
 }
 

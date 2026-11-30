@@ -89,6 +89,10 @@ impl CredentialStore {
     /// Publishes ciphertext only, after testing decryption from the staged file.
     pub fn set(&self, provider: ProviderId, key: &ApiKey) -> Result<(), CredentialError> {
         let slot = Slot::for_provider(provider).ok_or(CredentialError::InvalidEntry)?;
+        // A connected-account access token belongs to its registration slot, never to a key slot.
+        if key.is_account_access() {
+            return Err(CredentialError::InvalidEntry);
+        }
         self.publish(slot.filename, slot.entropy, key.expose().as_bytes())
     }
 
@@ -332,6 +336,9 @@ impl Drop for DpapiOutput {
 fn file_error(error: io::Error) -> CredentialError {
     CredentialError::File(error.kind(), error.raw_os_error())
 }
+
+#[path = "model_credentials_google_account.rs"]
+pub mod google_account_store;
 
 #[cfg(test)]
 #[path = "model_credentials_google_slot_test.rs"]

@@ -291,8 +291,15 @@ pub(crate) fn load_saved_key(provider: ProviderId) -> Result<Option<ApiKey>, Box
     let location = ProfileDirectory::for_current_user(ProfileArea::ModelCredentials)?;
     let Some(directory) = location.existing()? else { return Ok(None) };
     let key = CredentialStore::open(&directory)?.get(provider)?;
+    // A stored Gemini key keeps priority. Without one, a connected Google account is used.
+    if key.is_none() && provider == ProviderId::GeminiGenerateContent {
+        return google_account::saved_access(&directory);
+    }
     Ok(key)
 }
+
+#[path = "model_job_google_account.rs"]
+pub(crate) mod google_account;
 
 pub(crate) fn remember_key(provider: ProviderId, key: &ApiKey) -> Result<(), Box<dyn std::error::Error>> {
     let location = ProfileDirectory::for_current_user(ProfileArea::ModelCredentials)?;

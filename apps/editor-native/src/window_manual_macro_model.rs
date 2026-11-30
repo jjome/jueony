@@ -82,7 +82,8 @@ impl WindowState {
             let fixed_prompt = prepared.request_preview().map_err(|_| CHANGED)?;
             let provider = self.last_provider.get();
             let (model, key) = self.model_preferences.borrow().iter().find(|entry| entry.provider == provider)
-                .map_or((None, None), |entry| (Some(entry.model.clone()), Some(Arc::clone(&entry.key))));
+                .map_or((None, None), |entry| (Some(entry.model.clone()),
+                    Some(Arc::clone(&entry.key)).filter(|key| !key.is_account_access())));
             let key = match key { Some(key) => Some(key), None => load_window_model_key(provider)?.map(Arc::new) };
             let Some(approved) = confirm_model_request(hwnd, provider, model.as_deref(), key.is_some(), Some(&fixed_prompt))? else {
                 return Ok(());

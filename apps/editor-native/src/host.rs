@@ -6,7 +6,7 @@ use crate::model::{ParagraphTabs};
 use crate::adapters::{RhwpWrap, StoredSumPlan};
 #[cfg(windows)]
 use crate::adapters::{BoundHwpSumCopy, BoundHwpxRectangleCut, BoundHwpxTableCut};
-use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
+use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat, DocumentReads, DocumentStyleReads};
 use crate::editing::{Editing, OpenDocument};
 use crate::factory;
 use crate::file_storage::pdf_file::write_new_pdf;
@@ -73,20 +73,20 @@ pub(crate) struct Host {
 impl Host {
     pub(crate) fn a038_hwp_empty_tail(&self, version: DocumentVersion, table: TableAddress) -> bool {
         self.current_document(version).is_ok_and(|doc| {
-            doc.engine_document().a038_hwp_empty_tail(crate::adapters::engine_table(table))
+            self.engine().a038_hwp_empty_tail(doc.engine_document(), table)
         })
     }
 
     pub(crate) fn a036_hwp_empty_tail(&self, version: DocumentVersion, table: TableAddress) -> bool {
         self.current_document(version).is_ok_and(|doc| {
-            doc.engine_document().a036_hwp_empty_tail(crate::adapters::engine_table(table))
+            self.engine().a036_hwp_empty_tail(doc.engine_document(), table)
         })
     }
 
     pub(crate) fn preview_stored_sum_refresh(
         &self, version: DocumentVersion, source: CellParagraph, include_average: bool,
     ) -> Result<StoredSumPlan, DocumentError> {
-        RhwpWrap::preview_stored_sum_refresh(self.current_document(version)?.engine_document(), source, include_average)
+        self.engine().preview_stored_sum_refresh(self.current_document(version)?.engine_document(), source, include_average)
     }
 
     pub(crate) fn apply_stored_sum_refresh(
@@ -100,46 +100,50 @@ impl Host {
     pub(crate) fn preview_stored_formula_edit(
         &self, version: DocumentVersion, source: CellParagraph, expression: &str, format: &str,
     ) -> Result<StoredSumPlan, DocumentError> {
-        RhwpWrap::preview_stored_formula_edit(self.current_document(version)?.engine_document(), source, expression, format)
+        self.engine().preview_stored_formula_edit(self.current_document(version)?.engine_document(), source, expression, format)
     }
 
     pub(crate) fn stored_formula_parts(&self, version: DocumentVersion, source: CellParagraph) -> Option<(&str, &str, &str)> {
-        RhwpWrap::stored_formula_parts(self.current_document(version).ok()?.engine_document(), source)
+        self.engine().stored_formula_parts(self.current_document(version).ok()?.engine_document(), source)
     }
 
     pub(crate) fn stored_table_formula(&self, version: DocumentVersion, source: CellParagraph) -> Option<&str> {
-        RhwpWrap::stored_table_formula(self.current_document(version).ok()?.engine_document(), source)
+        self.engine().stored_table_formula(self.current_document(version).ok()?.engine_document(), source)
     }
     #[cfg(windows)]
     pub(crate) fn paragraph_style_owners(
         &self, version: DocumentVersion, id: u8,
     ) -> Result<crate::ParagraphStyleOwners, DocumentError> {
-        crate::adapters::RhwpWrap::paragraph_style_owners(self.current_document(version)?.engine_document(), id)
+        self.engine().paragraph_style_owners(self.current_document(version)?.engine_document(), id)
     }
     #[cfg(windows)]
     pub(crate) fn paragraph_style_shape_ids(&self, version: DocumentVersion, style: u8) -> Result<(u16, u16), DocumentError> {
-        crate::adapters::RhwpWrap::paragraph_style_shape_ids(self.current_document(version)?.engine_document(), style)
+        self.engine().paragraph_style_shape_ids(self.current_document(version)?.engine_document(), style)
     }
 
     #[cfg(windows)]
     pub(crate) fn merged_primary_paragraph_shape_ids(
         &self, version: DocumentVersion, target: CellParagraph,
     ) -> Result<(u8, u16, u32), DocumentError> {
-        crate::adapters::merged_primary_paragraph_shape_ids(self.current_document(version)?.engine_document(), target)
+        self.engine().merged_primary_paragraph_shape_ids(self.current_document(version)?.engine_document(), target)
     }
 
     #[cfg(windows)]
     pub(crate) fn inline_png_view_stamp(
         &self, version: DocumentVersion, owner: BodyObjectAddress,
     ) -> Result<Option<(crate::view_preferences::DocumentContentFingerprint, PageLength, PageLength)>, DocumentError> {
-        Ok(crate::adapters::RhwpWrap::inline_png_view_stamp(self.current_document(version)?.engine_document(), owner))
+        Ok(self.engine().inline_png_view_stamp(self.current_document(version)?.engine_document(), owner))
     }
     #[cfg(windows)]
     pub(crate) fn verify_table_title_layout(&self, version: DocumentVersion, table: TableAddress, page: u32) -> Result<(), DocumentError> {
-        self.current_document(version)?.engine_document()
-            .verify_table_title_layout(crate::adapters::engine_table(table), page)
-            .map_err(|_| DocumentError::Unsupported)
+        self.engine().verify_table_title_layout(self.current_document(version)?.engine_document(), table, page)
     }
+
+    /// The injected document engine. Host reads go through its contract methods.
+    fn engine(&self) -> &RhwpWrap {
+        self.editing.engine()
+    }
+
     pub(crate) fn open() -> Self {
         Self {
             editing: Editing::new(factory::give()),
@@ -192,14 +196,14 @@ impl Host {
         &self, version: DocumentVersion, paragraph: Paragraph,
     ) -> Result<crate::ParagraphStyleBasics, DocumentError> {
         let id = self.paragraph_style(version, paragraph)?;
-        crate::adapters::RhwpWrap::stored_paragraph_style_basics(self.current_document(version)?.engine_document(), id)
+        self.engine().stored_paragraph_style_basics(self.current_document(version)?.engine_document(), id)
     }
 
     #[cfg(windows)]
     pub(crate) fn match_paragraph_style_basics(
         &self, version: DocumentVersion, expected: &crate::ParagraphStyleBasics, fonts: [&str; 7],
     ) -> Result<(), DocumentError> {
-        crate::adapters::RhwpWrap::match_paragraph_style_basics(
+        self.engine().match_paragraph_style_basics(
             self.current_document(version)?.engine_document(), expected, fonts,
         )
     }
@@ -209,7 +213,7 @@ impl Host {
     pub(crate) fn stored_portable_paragraph_shapes(
         &self, version: DocumentVersion, style: u8,
     ) -> Result<crate::workspaces::PortableShapes, DocumentError> {
-        let exported = RhwpWrap::export_portable_paragraph_styles(
+        let exported = self.engine().export_portable_paragraph_styles(
             self.current_document(version)?.engine_document(), &[style], false, self.portable_style_source_format(version),
         )?;
         crate::workspaces::stored_portable_shapes(&exported).map_err(|_| DocumentError::Unsupported)
@@ -591,7 +595,7 @@ impl Host {
                 FileError::PermissionDenied => DocumentError::ProtectedDocument,
                 _ => DocumentError::EngineFailure,
             })?;
-        let level = RhwpWrap::checked_body_outline_binding_level(document.engine_document(), paragraph, &bytes)?;
+        let level = self.engine().checked_body_outline_binding_level(document.engine_document(), paragraph, &bytes)?;
         self.set_paragraph_outline(version, paragraph, Some(level))
     }
 
@@ -762,29 +766,21 @@ impl Host {
     pub(crate) fn body_span_clipboard_text(
         &self, version: DocumentVersion, start: TextPosition, end: TextPosition, cut: bool,
     ) -> Result<String, DocumentError> {
-        RhwpWrap::body_span_text(self.current_document(version)?.document(), start, end, cut)
+        self.engine().body_span_text(self.current_document(version)?.document(), start, end, cut)
     }
 
     pub(crate) fn single_section_body_edge(&self, version: DocumentVersion, end: bool) -> Option<TextPosition> {
-        let edge = self.current_document(version).ok()?.document().single_section_body_edge(end)?;
-        Some(TextPosition {
-            paragraph: Paragraph { section: edge.paragraph.section, index: edge.paragraph.paragraph },
-            byte: edge.byte,
-        })
+        self.engine().single_section_body_edge(self.current_document(version).ok()?.document(), end)
     }
 
     pub(crate) fn body_document_edge(&self, version: DocumentVersion, end: bool) -> Option<TextPosition> {
-        let edge = self.current_document(version).ok()?.document().body_document_edge(end)?;
-        Some(TextPosition {
-            paragraph: Paragraph { section: edge.paragraph.section, index: edge.paragraph.paragraph },
-            byte: edge.byte,
-        })
+        self.engine().body_document_edge(self.current_document(version).ok()?.document(), end)
     }
 
     pub(crate) fn read_body_section_projection(
         &self, version: DocumentVersion, page: u32, start: TextPosition, end: TextPosition,
     ) -> Result<(String, Vec<crate::CellSearchFragment>), DocumentError> {
-        RhwpWrap::read_body_section_projection(self.current_document(version)?.document(), page, start, end)
+        self.engine().read_body_section_projection(self.current_document(version)?.document(), page, start, end)
     }
 
     pub(crate) fn comparison_source_table(&self, version: DocumentVersion, max_cells: usize) -> Result<Option<crate::model::ComparisonSourceTable<'_>>, DocumentError> {
@@ -792,7 +788,7 @@ impl Host {
     }
 
     pub(crate) fn comparison_source_sum_table(&self, version: DocumentVersion, max_cells: usize) -> Option<crate::model::ComparisonSumTable<'_>> {
-        RhwpWrap::comparison_source_sum_table(self.current_document(version).ok()?.engine_document(), max_cells)
+        self.engine().comparison_source_sum_table(self.current_document(version).ok()?.engine_document(), max_cells)
     }
 
     pub(crate) fn flat_table_form(&self, version: DocumentVersion) -> Result<crate::adapters::form_projection::TableFormProjection, DocumentError> {
@@ -851,8 +847,10 @@ impl Host {
         displayed: u32, validate: impl Fn(PageLayout, u32) -> Result<crate::DocumentPage, DocumentError>,
     ) -> Result<(DocumentVersion, Option<crate::DocumentPage>), DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        // Borrow only the engine field: the document map is mutably borrowed here.
+        let engine = self.editing.engine();
         self.editing.replace_batch_projected(doc, version, requests, |candidate| {
-            RhwpWrap::page_after_caret(candidate, caret, displayed)
+            engine.page_after_caret(candidate, caret, displayed)
                 .and_then(|(rect, layout)| validate(layout, rect.map_or(displayed, |rect| rect.page_index)))
                 .or_else(|_| validate(RhwpWrap.layout(candidate, 0..1)?, 0))
         })
@@ -871,21 +869,21 @@ impl Host {
     pub(crate) fn body_line_range(
         &self, version: DocumentVersion, page: u32, at: TextPosition,
     ) -> Option<std::ops::Range<usize>> {
-        RhwpWrap::body_line_range(self.current_document(version).ok()?.engine_document(), page, at)
+        self.engine().body_line_range(self.current_document(version).ok()?.engine_document(), page, at)
     }
 
     #[cfg(windows)]
     pub(crate) fn visible_body_line_end(
         &self, version: DocumentVersion, page: u32, at: TextPosition,
     ) -> Option<(std::ops::Range<usize>, Option<crate::BodyCaretRect>)> {
-        RhwpWrap::visible_body_line_end(self.current_document(version).ok()?.engine_document(), page, at)
+        self.engine().visible_body_line_end(self.current_document(version).ok()?.engine_document(), page, at)
     }
 
     #[cfg(windows)]
     pub(crate) fn viewport_body_line(
         &self, version: DocumentVersion, page: u32, viewport: [f64; 4], end: bool,
     ) -> Option<(TextPosition, usize, Option<crate::BodyCaretRect>)> {
-        RhwpWrap::viewport_body_line(self.current_document(version).ok()?.engine_document(), page, viewport, end)
+        self.engine().viewport_body_line(self.current_document(version).ok()?.engine_document(), page, viewport, end)
     }
 
     pub(crate) fn body_span_fragments(
@@ -1404,23 +1402,23 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     pub(crate) fn two_paragraph_footnote_view(
         &self, version: DocumentVersion, page: u32, address: BodyNoteAddress,
     ) -> Result<Option<String>, DocumentError> {
-        RhwpWrap::two_paragraph_footnote_view(self.current_document(version)?.document(), page, address)
+        self.engine().two_paragraph_footnote_view(self.current_document(version)?.document(), page, address)
     }
 
     pub(crate) fn three_paragraph_footnote_view(
         &self, version: DocumentVersion, page: u32, address: BodyNoteAddress,
     ) -> Result<String, DocumentError> {
-        RhwpWrap::three_paragraph_footnote_view(self.current_document(version)?.document(), page, address)
+        self.engine().three_paragraph_footnote_view(self.current_document(version)?.document(), page, address)
     }
 
     pub(crate) fn extended_root_footnote_view(&self, version: DocumentVersion, page: u32, address: BodyNoteAddress) -> Result<String, DocumentError> {
-        RhwpWrap::extended_root_footnote_view(self.current_document(version)?.document(), page, address)
+        self.engine().extended_root_footnote_view(self.current_document(version)?.document(), page, address)
     }
 
     pub(crate) fn four_paragraph_footnote_view(
         &self, version: DocumentVersion, page: u32, address: BodyNoteAddress,
     ) -> Result<String, DocumentError> {
-        RhwpWrap::four_paragraph_footnote_view(self.current_document(version)?.document(), page, address)
+        self.engine().four_paragraph_footnote_view(self.current_document(version)?.document(), page, address)
     }
 
     pub(crate) fn body_note_view_text(&self, version: DocumentVersion, address: BodyNoteAddress) -> Result<&str, DocumentError> {
@@ -1588,27 +1586,27 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     pub(crate) fn two_paragraph_header_footer(
         &self, version: DocumentVersion, page: u32, address: HeaderFooterAddress,
     ) -> Option<(String, [[u8; 32]; 2])> {
-        RhwpWrap::two_paragraph_header_footer(self.current_document(version).ok()?.document(), page, address)
+        self.engine().two_paragraph_header_footer(self.current_document(version).ok()?.document(), page, address)
     }
 
     pub(crate) fn header_footer_form(
         &self, version: DocumentVersion, page: u32, address: HeaderFooterAddress,
     ) -> Option<(String, Vec<[u8; 32]>)> {
-        RhwpWrap::header_footer_form(self.current_document(version).ok()?.document(), page, address)
+        self.engine().header_footer_form(self.current_document(version).ok()?.document(), page, address)
     }
 
     #[cfg(windows)]
     pub(crate) fn root_footnote_story_evidence(
         &self, version: DocumentVersion, address: BodyNoteAddress,
     ) -> Option<crate::story_evidence::StoryEvidence> {
-        RhwpWrap::root_footnote_story_evidence(self.current_document(version).ok()?.document(), address)
+        self.engine().root_footnote_story_evidence(self.current_document(version).ok()?.document(), address)
     }
 
     #[cfg(windows)]
     pub(crate) fn header_footer_story_evidence(
         &self, version: DocumentVersion, address: HeaderFooterAddress,
     ) -> Option<crate::story_evidence::StoryEvidence> {
-        RhwpWrap::header_footer_story_evidence(self.current_document(version).ok()?.document(), address)
+        self.engine().header_footer_story_evidence(self.current_document(version).ok()?.document(), address)
     }
 
     pub(crate) fn direct_story_form(&self, version: DocumentVersion) -> Result<crate::adapters::form_projection::StoryFormProjection, DocumentError> {
@@ -2557,41 +2555,41 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     pub(crate) fn page_after_caret(
         &self, version: DocumentVersion, at: TextPosition, displayed: u32,
     ) -> Result<(Option<BodyCaretRect>, PageLayout), DocumentError> {
-        RhwpWrap::page_after_caret(self.current_document(version)?.document(), at, displayed)
+        self.engine().page_after_caret(self.current_document(version)?.document(), at, displayed)
     }
 
     #[cfg(windows)]
     pub(crate) fn group_text_hit(&self, version: DocumentVersion, page: u32, x: f64, y: f64)
         -> Option<crate::GroupTextHit> {
-        RhwpWrap::group_text_hit(self.current_document(version).ok()?.document(), page, x, y)
+        self.engine().group_text_hit(self.current_document(version).ok()?.document(), page, x, y)
     }
 
     #[cfg(windows)]
     pub(crate) fn nested_group_text_hit(
         &self, version: DocumentVersion, page: u32, x: f64, y: f64,
     ) -> Option<crate::NestedGroupTextHit> {
-        RhwpWrap::nested_group_text_hit(self.current_document(version).ok()?.document(), page, x, y)
+        self.engine().nested_group_text_hit(self.current_document(version).ok()?.document(), page, x, y)
     }
 
     #[cfg(windows)]
     pub(crate) fn direct_group_text_hit(
         &self, version: DocumentVersion, page: u32, x: f64, y: f64,
     ) -> Option<crate::DirectGroupTextHit> {
-        RhwpWrap::direct_group_text_hit(self.current_document(version).ok()?.document(), page, x, y)
+        self.engine().direct_group_text_hit(self.current_document(version).ok()?.document(), page, x, y)
     }
 
     #[cfg(windows)]
     pub(crate) fn nested_group_text_view(
         &self, version: DocumentVersion, page: u32, x: f64, y: f64,
     ) -> Option<(crate::NestedGroupTextHit, String)> {
-        RhwpWrap::nested_group_text_view(self.current_document(version).ok()?.document(), page, x, y)
+        self.engine().nested_group_text_view(self.current_document(version).ok()?.document(), page, x, y)
     }
 
     #[cfg(windows)]
     pub(crate) fn direct_group_text_view(
         &self, version: DocumentVersion, page: u32, x: f64, y: f64,
     ) -> Option<(crate::DirectGroupTextHit, String)> {
-        RhwpWrap::direct_group_text_view(self.current_document(version).ok()?.document(), page, x, y)
+        self.engine().direct_group_text_view(self.current_document(version).ok()?.document(), page, x, y)
     }
 
     pub(crate) fn layout(&self, version: DocumentVersion, pages: Range<u32>) -> Result<PageLayout, DocumentError> {
@@ -2923,7 +2921,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         &self, version: DocumentVersion, style: u8, path: &std::path::Path,
     ) -> Result<(), FileError> {
         self.publish_portable_json(version, path, |document| {
-            let bytes = RhwpWrap::export_portable_paragraph_styles(document, &[style], true, self.portable_style_source_format(version))
+            let bytes = self.engine().export_portable_paragraph_styles(document, &[style], true, self.portable_style_source_format(version))
                 .map_err(FileError::Document)?;
             crate::workspaces::read_portable_paragraph_pair(&bytes)
                 .map_err(|_| FileError::Document(DocumentError::EngineFailure))?;
@@ -2936,7 +2934,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         &self, version: DocumentVersion, style: u8, path: &std::path::Path,
     ) -> Result<(), FileError> {
         self.publish_portable_json(version, path, |document| {
-            let bytes = RhwpWrap::export_portable_paragraph_styles(document, &[style], false, self.portable_style_source_format(version))
+            let bytes = self.engine().export_portable_paragraph_styles(document, &[style], false, self.portable_style_source_format(version))
                 .map_err(FileError::Document)?;
             crate::workspaces::read_portable_paragraph_styles(&bytes)
                 .map_err(|_| FileError::Document(DocumentError::EngineFailure))?;
@@ -2949,7 +2947,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         &self, version: DocumentVersion, roots: &[u8], path: &std::path::Path,
     ) -> Result<(), FileError> {
         self.publish_portable_json(version, path, |document| {
-            let bytes = RhwpWrap::export_portable_paragraph_styles(document, roots, false, self.portable_style_source_format(version))
+            let bytes = self.engine().export_portable_paragraph_styles(document, roots, false, self.portable_style_source_format(version))
                 .map_err(FileError::Document)?;
             crate::workspaces::read_portable_paragraph_styles(&bytes)
                 .map_err(|_| FileError::Document(DocumentError::EngineFailure))?;
@@ -2962,7 +2960,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         &self, version: DocumentVersion, style: u8, path: &std::path::Path,
     ) -> Result<(), FileError> {
         self.publish_portable_json(version, path, |document| {
-            let bytes = RhwpWrap::export_portable_styles(document, style, self.portable_style_source_format(version))
+            let bytes = self.engine().export_portable_styles(document, style, self.portable_style_source_format(version))
                 .map_err(FileError::Document)?;
             crate::workspaces::read_portable_styles(&bytes)
                 .map_err(|_| FileError::Document(DocumentError::EngineFailure))?;
@@ -2975,7 +2973,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         &self, version: DocumentVersion, paragraph: Paragraph, path: &std::path::Path,
     ) -> Result<(), FileError> {
         self.publish_portable_json(version, path, |document| {
-            RhwpWrap::export_body_outline_binding(document, paragraph).map_err(FileError::Document)
+            self.engine().export_body_outline_binding(document, paragraph).map_err(FileError::Document)
         })
     }
 

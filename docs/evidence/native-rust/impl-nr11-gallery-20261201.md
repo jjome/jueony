@@ -278,3 +278,37 @@ nr11-style-defs가 만든 공개 API(`character_style_link`, `dedicate_character
 - 회귀: `n013_gallery_import_only_and_apply_are_separate_edits_in_both_formats`. 변경된 저장 문서 거절 문구를 바꿨다.
 
 **남은 것.** 메뉴 1705(번호 선언 일괄 적용)는 저장한 문서만 지원한다. 저장 전 문서는 저장 정의를 형식 없이 휴대용 정의로 내보낼 수 없어 선언마다 '전체 정의 확인 불가'로 거절되고 번호 배정은 바뀌지 않는다. 첫 저장 뒤 다시 실행하면 된다. 한글 2024 대조는 외부 환경 필요.
+
+### G038 · 통합 시험 실패 6건 정리 (2026-12-01)
+
+통합 담당이 `claude/native-integration-20261201`(`f17014f43`)에서 래퍼 전체 시험을 돌렸다. 기준 커밋에서 통과하던 기존 G038 시험 6건이 실패했다. 6건 모두 이동이 `Ok(true)`로 끝났는데, 시험은 거절(`Err(UnsupportedContent)`)을 기대했다. 원인은 2차의 전체 순회 경로다. 거절 대상을 하나씩 보고 둘로 나눴다.
+
+**의도하지 않은 개방 → 코드 수정** (`41a20231b`). 다음 4건(시험 함수 기준, 실패 표적은 형식별로 나뉘어 더 많다)의 거절 대상은 보호된 개체다.
+
+| 시험 | 거절 대상 |
+| --- | --- |
+| `rhwp::objects::tests::g038_direct_rectangle_style_order_hwp`·`_hwpx` | 잠긴 사각 글상자 |
+| `rhwp::paragraph_alignment::tests::g038_flat_cell_style_order_roundtrips_hwp`·`_hwpx` | 잠긴 1×1 표 |
+| `rhwp::paragraph_alignment::tests::g038_flat_grid_style_order_roundtrips_hwp`·`_hwpx` | 보호 셀이 있는 1×2 표 |
+
+기존 소유 판정은 잠긴 개체와 보호 셀을 거절한다. 2차 경로는 보호 여부를 보지 않고 그 안의 스타일 참조까지 바꿔 저장 내용을 고쳤다. 사용자가 편집을 막은 영역이므로 이는 잘못이다. 이제 순회가 각 참조에 보호 여부를 함께 넘긴다. 보호로 보는 곳은 다음과 같다.
+
+- 잠긴 표(`common.locked`), 보호 셀(`cell_protect`)
+- 잠긴 도형·묶음 자식·그림·차트·OLE와 그 글상자·캡션
+- 위의 안쪽에 있는 중첩 표와 다른 개체
+
+보호 영역 안의 참조를 이동이 바꾸게 되면 계획 단계에서 거절한다. 이동과 무관한 스타일만 보호 영역에 있으면 이동한다. 위 시험들의 단언은 그대로다.
+
+- 추가 시험 `rhwp::style_order_all::tests::g038_all_owner_walk_keeps_locked_objects_and_protected_cells`: 보호 셀, 잠긴 표, 잠긴 사각형 각각에서 무관한 참조는 통과하고 바뀌는 참조는 거절됨을 확인한다.
+- `g038_all_owner_style_order_*`의 시료 준비는 보호 영역에 시험 스타일을 지정하지 않는다.
+
+**의도한 확장 → 시험 수정** (`4d4f7738a`). `rhwp::header_footer::tests::g038_direct_odd_header_style_order_hwpx`·`g038_direct_odd_footer_style_order_hwpx`의 거절 대상은 공용 `fixture()` 문서다. 두 구역에 홀수 머리말(굵게·기울임 혼합), 짝수 꼬리말, 둘째 구역 머리말이 함께 있다. 2차에서 열기로 한 '혼합 특수 영역'에 해당하므로 HWPX 이동 성공은 의도한 결과다. HWPX 단언을 다음으로 바꿨다.
+
+- 이동 `Ok(true)`
+- 저장·재열기 뒤 스타일 1·2의 이름 교환과 다음 스타일 링크 재배치
+- 세 머리말·꼬리말 주소와 원문 유지, 쪽 조판 유지
+- 체크포인트 한 번 복원으로 원래 바이트
+
+같은 문서의 HWP는 통합 실행에서 여전히 거절됐으므로 거절 단언(`Err(UnsupportedContent)`과 바이트 불변)을 유지했다.
+
+nr11-style-defs가 맡은 `g038_refuses_opaque_style_records_and_special_stories`는 건드리지 않았다. 이번 수정은 거절만 늘리므로 그 시험의 거절 기대를 바꾸지 않는다. 시험은 실행하지 않았다(통합 담당이 다시 실행).

@@ -164,3 +164,16 @@ N037 모델별 평가와 비교
 - 에이전트 실행은 최대 180초라 갱신 여유를 120초에서 300초로 늘렸다. 창이 받은 계정 토큰은 실행 내내 유효하다.
 
 추가로 겹치는 파일: `window_agent_loop.rs`(1줄, nr21-agent-loop 소유), `model_credentials.rs`의 `set_if_absent`(3줄).
+
+## 2차: N024 메뉴 흐름 Win32 격리 시험
+
+통합 브랜치 `0a98896ef`를 합친 뒤 작성했다. 빌드·시험은 이번에도 실행하지 않았고 구문 검사만 통과했다.
+
+- 새 시험 `window::window_google_account::flow_test::n024_google_account_menu_connects_cancels_restarts_and_disconnects`(`src/window_google_account_test.rs`). `native-isolated-desktop-tests`와 `model-loopback-tests`를 함께 켠 bin 시험 빌드에서 `--ignored`로 돈다. 기존 `on_ignored_worker_desktop`으로 격리 자식 프로세스와 별도 데스크톱에서 실행한다.
+- 실제 메뉴 처리 함수(`connect_google_account`, `disconnect_google_account`), 실제 Win32 메시지 상자(타이머가 제목으로 찾아 예·아니요를 누르고 본문을 기록), 편집기의 작업 스레드, 127.0.0.1 일회용 수신 포트를 그대로 쓴다. 브라우저는 시험이 대신해 돌아오는 주소로 요청을 보낸다. Google 토큰·철회 주소는 127.0.0.1의 대역 서버로 바꾼다. 외부 요청은 없다.
+- 확인하는 11단계: 주소 확인 창 거절(브라우저·수신 포트 없음, 확인 창에 등록 ID·프로젝트·권한·네 주소가 있고 비밀값은 없음), 브라우저 대기 중 편집기에서 취소(수신 포트 닫힘), 동의 화면 거부, 다른 창이 먼저 연결했을 때 늦은 결과의 무저장과 Google 철회, 정상 연결(교환 요청 내용, DPAPI 기록, 암호문에 토큰·비밀값 없음, Gemini 키 없이 계정 사용, 키 슬롯 미기록), 탭이 바뀐 뒤 도착한 결과의 무저장과 철회, 창을 닫고 새 창에서 다시 연결하지 않고 사용(재실행), 해제 거절, 철회 실패(503) 뒤 로컬 삭제 거절, 철회 확인 뒤 기록 삭제와 Gemini 자격증명 없음, 연결이 없을 때의 안내.
+- 시험 주입점: `model_runtime::google_account::route_to_loopback_for_desktop_tests`. 두 시험 기능을 함께 켠 빌드에만 있고 제품 빌드에는 없다. 창의 작업 스레드까지 닿아야 해서 프로세스 범위 값이며, 격리 자식 프로세스에서만 설정한다. `OAuthEndpoint::loopback`의 cfg를 같은 조건으로 넓혔다.
+- 바꾼 파일: 새 `src/window_google_account_test.rs`, `src/window_google_account.rs`(브라우저 기록을 모듈 수준으로 옮기고 시험 모듈 선언), `src/model_runtime/google_account.rs`(`token_route`/`revoke_route`와 주입점), `src/model_runtime/google_oauth_transport.rs`(cfg 한 줄), `.dosa/model_runtime/google_account.md`. `window.rs`와 `document_menu.rs`는 건드리지 않았다.
+- 실행 명령(합본 체크아웃): `cargo test --manifest-path apps/editor-native/Cargo.toml --bin jueony-editor-native --features native-isolated-desktop-tests,model-loopback-tests -- --ignored n024_google_account_menu_connects_cancels_restarts_and_disconnects`
+
+상태는 그대로다. N024는 구현 완료이고 합본 빌드·시험과 실계정 검증이 남았다. 이 시험이 통과하면 메뉴 흐름의 연결·취소·거부·재실행·해제를 외부 요청 없이 확인한 것이 된다. 실제 Google 동의 화면, Google TLS 교환, 실제 철회는 여전히 실계정 절차로 확인해야 한다. N025~N028과 N037은 하네스 준비, 외부 환경 필요다.

@@ -37,6 +37,25 @@ impl PageHideTarget {
         AgentReviewText { before, after, changed: 1 }
     }
 
+    /// Each page element whose hiding changes on the current page, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        use crate::review_structure::{StructureKind, StructureUnit};
+        let anchor = self.plan.paragraph();
+        let location = format!("{}쪽 · {}구역 · 본문 {}문단", self.plan.page() + 1, anchor.section + 1, anchor.index + 1);
+        let (current, proposed) = (self.plan.flags(), self.flags);
+        let value = |name: &str, hidden: bool| format!("{name} {}", if hidden { "감춤" } else { "표시" });
+        [
+            ("머리말", current.header, proposed.header),
+            ("꼬리말", current.footer, proposed.footer),
+            ("바탕쪽", current.master_page, proposed.master_page),
+            ("테두리", current.border, proposed.border),
+            ("채우기", current.fill, proposed.fill),
+            ("쪽 번호", current.page_number, proposed.page_number),
+        ].into_iter().filter(|(_, old, new)| old != new)
+            .map(|(name, old, new)| StructureUnit::replace(StructureKind::Page, &location, &value(name, old), &value(name, new)))
+            .collect()
+    }
+
     pub(crate) fn preflight(&self, editor: &Jueony) -> Result<(), AgentEditError> {
         let page = self.plan.page();
         preflight_document(editor, self.version, DocumentFormat::Hwpx,

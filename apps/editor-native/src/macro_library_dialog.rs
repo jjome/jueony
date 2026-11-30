@@ -192,7 +192,7 @@ pub(crate) enum MacroLibraryAction {
     RunBackground(usize),
     SaveBlankTable(usize),
     RunBlankTable(usize),
-    BasicDraft(jueony_editor_native::business_form::BasicDraft),
+    BasicDraft(jueony_editor_native::business_template::drafts::BasicDraft),
     Delete(usize),
     DeleteRecording(usize),
     Rename(usize),
@@ -324,7 +324,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     let result = match (id, notification) {
         (DEFINITIONS, LBN_SELCHANGE) => refresh_selection(window, state),
         (DRAFT_LETTER | DRAFT_PLAN | DRAFT_RESULTS, 0) => {
-            use jueony_editor_native::business_form::BasicDraft;
+            use jueony_editor_native::business_template::drafts::BasicDraft;
             let kind = match id {
                 DRAFT_LETTER => BasicDraft::OfficialLetter,
                 DRAFT_PLAN => BasicDraft::Plan,

@@ -54,6 +54,29 @@ impl SectionPaperReview {
         AgentReviewText { before: describe(self.before), after: describe(self.after), changed: 1 }
     }
 
+    /// Each paper, orientation and margin value of the section that changes, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        use crate::review_structure::{StructureKind, StructureUnit};
+        let location = format!("{}구역", self.section + 1);
+        let fields = |setup: SectionPageSetup| {
+            let margins = setup.margins;
+            [
+                format!("용지 {} × {} HWPUNIT", setup.paper_width.0, setup.paper_height.0),
+                format!("방향 {}", match setup.orientation {
+                    PageOrientation::Portrait => "세로",
+                    PageOrientation::Landscape => "가로",
+                }),
+                format!("왼쪽 {}", margins.left.0), format!("오른쪽 {}", margins.right.0),
+                format!("위 {}", margins.top.0), format!("아래 {}", margins.bottom.0),
+                format!("머리말 {}", margins.header.0), format!("꼬리말 {}", margins.footer.0),
+                format!("제본 {}", margins.gutter.0),
+            ]
+        };
+        fields(self.before).into_iter().zip(fields(self.after)).filter(|(old, new)| old != new)
+            .map(|(old, new)| StructureUnit::replace(StructureKind::Section, &location, &old, &new))
+            .collect()
+    }
+
     pub(crate) fn check(
         &self, editor: &Jueony, current: DocumentVersion, section: usize,
     ) -> Result<(), AgentEditError> {

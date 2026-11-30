@@ -37,6 +37,7 @@ pub(crate) const RELINK: u16 = 709;
 pub(crate) const REMOVE: u16 = 710;
 pub(crate) const SAMPLE: u16 = 711;
 pub(crate) const FILL_IN_TAB: u16 = 712;
+pub(crate) const IMPORT_MACRO_FORMS: u16 = 713;
 pub(crate) const LINES: u16 = 720;
 const LINES_LABEL: u16 = 721;
 const LINES_STATUS: u16 = 722;
@@ -67,6 +68,7 @@ pub(crate) struct TemplateRow {
 pub(crate) enum BusinessTemplateAction {
     Register,
     CreateSample,
+    ImportMacroForms,
     Fill(usize),
     FillInTab(usize),
     EditDefaults(usize),
@@ -93,7 +95,7 @@ pub(crate) fn show_catalog(
     const TAB: u32 = WS_TABSTOP.0;
     const READ_ONLY: u32 = TAB | WS_BORDER.0 | WS_VSCROLL.0 | (ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY) as u32;
     const LIST_STYLE: u32 = TAB | WS_BORDER.0 | WS_VSCROLL.0 | (LBS_NOINTEGRALHEIGHT | LBS_NOTIFY) as u32;
-    let controls: [ControlSpec<'_>; 15] = [
+    let controls: [ControlSpec<'_>; 16] = [
         (LABEL, STATIC, [12, 10, 28, 12], 0, "업무"),
         (WORKSPACE, STATIC, [42, 10, 346, 12], 0, ""),
         (TEMPLATES, LIST, [12, 26, 150, 150], LIST_STYLE, ""),
@@ -108,6 +110,7 @@ pub(crate) fn show_catalog(
         (RELABEL, BUTTON, [206, 217, 84, 17], TAB, "이름·기관·종류…"),
         (REMOVE, BUTTON, [294, 217, 94, 17], TAB, "템플릿 삭제…"),
         (SAMPLE, BUTTON, [12, 238, 130, 17], TAB, "합성 연습 양식 만들기…"),
+        (IMPORT_MACRO_FORMS, BUTTON, [146, 238, 144, 17], TAB, "매크로 정의 양식 가져오기…"),
         (CANCEL, BUTTON, [318, 238, 70, 17], TAB | BS_DEFPUSHBUTTON as u32, "닫기"),
     ];
     let template = native_template(CATALOG_TITLE, 400, 262, &controls);
@@ -152,6 +155,7 @@ unsafe extern "system" fn catalog_proc(window: HWND, message: u32, word: WPARAM,
         (TEMPLATES, LBN_SELCHANGE) => refresh_catalog(window, state),
         (REGISTER, 0) => close_with(window, state, BusinessTemplateAction::Register),
         (SAMPLE, 0) => close_with(window, state, BusinessTemplateAction::CreateSample),
+        (IMPORT_MACRO_FORMS, 0) => close_with(window, state, BusinessTemplateAction::ImportMacroForms),
         (FILL | FILL_IN_TAB | DEFAULTS | VIEW | RELABEL | RELINK | REMOVE, 0) => choose_displayed(window, state, id),
         _ => return 0,
     };

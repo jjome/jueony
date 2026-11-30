@@ -993,15 +993,16 @@ pub(super) fn preview_text_box(
         && paragraphs[1..paragraphs.len() - 1].iter().all(|paragraph| {
             text_box_paragraph_has_plain_content(paragraph) && character_shapes(paragraph).is_some()
         })).then_some(paragraphs.len());
-    // A captioned rectangle follows the same story rules for two to sixteen paragraphs. The
-    // caption is a separate story; only the selection and last-paragraph edit use these flags.
+    // A captioned rectangle follows the same story rules for one to sixteen paragraphs. The
+    // caption is a separate story; only the selection and last-paragraph edit use these flags,
+    // so a one-paragraph captioned box keeps the plain F2 and TSF flags unset.
     let captioned_story_paragraphs = (matches!(node.control_code, ControlCode::Rectangle(RectangleControlKind::TextBox))
         && !rectangle.common.locked && drawing.caption.is_some()
         && component.group_level == 0 && component.rotation_angle == 0
         && !component.horz_flip && !component.vert_flip
         && component.render_sx == 1.0 && component.render_sy == 1.0
         && [component.render_tx, component.render_ty, component.render_b, component.render_c] == [0.0; 4]
-        && (2..=MAX_TEXT_BOX_STORY_PARAGRAPHS).contains(&paragraphs.len())
+        && (1..=MAX_TEXT_BOX_STORY_PARAGRAPHS).contains(&paragraphs.len())
         && paragraphs.first().is_some_and(|paragraph| !paragraph.text.is_empty() && plain_text_box_paragraph(paragraph))
         && paragraphs.last().is_some_and(|paragraph| {
             (paragraphs.len() == 2 || !paragraph.text.is_empty()) && plain_text_box_paragraph(paragraph)
@@ -1668,7 +1669,7 @@ mod tests {
                 let page = document.layout(PageRange(0..1)).unwrap().pages.remove(0);
                 page.text_boxes.into_iter().find(|item| item.owner == owner)
             };
-            for paragraphs in [2, 3, 9, MAX_TEXT_BOX_STORY_PARAGRAPHS] {
+            for paragraphs in [1, 2, 3, 9, MAX_TEXT_BOX_STORY_PARAGRAPHS] {
                 let captioned = edited(paragraphs, true, 0).unwrap_or_else(|| panic!("{format:?}/{paragraphs}: captioned box"));
                 assert_eq!(captioned.captioned_story_paragraphs, Some(paragraphs), "{format:?}");
                 assert!(!captioned.restorable_selection && !captioned.restorable_second_paragraph
@@ -1677,7 +1678,7 @@ mod tests {
                 let uncaptioned = edited(paragraphs, false, 0).unwrap();
                 assert!(uncaptioned.captioned_story_paragraphs.is_none(), "{format:?}/{paragraphs}");
             }
-            for (paragraphs, rotation) in [(1, 0), (MAX_TEXT_BOX_STORY_PARAGRAPHS + 1, 0)] {
+            for (paragraphs, rotation) in [(MAX_TEXT_BOX_STORY_PARAGRAPHS + 1, 0)] {
                 let item = edited(paragraphs, true, rotation);
                 assert!(item.is_none_or(|item| item.captioned_story_paragraphs.is_none()), "{format:?}/{paragraphs}");
             }

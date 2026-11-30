@@ -32,7 +32,17 @@ pub(crate) fn read_png(path: &Path) -> Result<Vec<u8>, DocumentError> {
 pub(crate) fn inline_dimensions(png: &[u8], setup: SectionPageSetup) -> Result<(PageLength, PageLength), DocumentError> {
     let mut decoder = png::Decoder::new(Cursor::new(png));
     let info = decoder.read_header_info().map_err(|_| DocumentError::InvalidImage)?;
-    let (width, height) = (info.width, info.height);
+    pixel_dimensions(info.width, info.height, setup)
+}
+
+/// NR-23 4차: the inserted size of a PNG, JPEG, BMP or TIFF picture, measured with the
+/// checks the inline picture insertion uses.
+pub(crate) fn picture_dimensions(bytes: &[u8], setup: SectionPageSetup) -> Result<(PageLength, PageLength), DocumentError> {
+    let (width, height) = jueony_editor_native::Jueony::inline_picture_pixels(bytes)?;
+    pixel_dimensions(width, height, setup)
+}
+
+fn pixel_dimensions(width: u32, height: u32, setup: SectionPageSetup) -> Result<(PageLength, PageLength), DocumentError> {
     if width > MAX_SIDE || height > MAX_SIDE {
         return Err(DocumentError::ImageLimit);
     }

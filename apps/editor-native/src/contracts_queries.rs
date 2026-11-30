@@ -66,6 +66,11 @@ pub(crate) trait DocumentReads: DocumentEngine {
         &self, document: &Self::Document, page: u32, address: BodyNoteAddress,
     ) -> Result<String, DocumentError>;
 
+    /// The only footnote drawn on a page when a direct table cell owns it.
+    fn page_cell_footnote_view(
+        &self, document: &Self::Document, page: u32,
+    ) -> Result<crate::note_editing::CellFootnoteView, DocumentError>;
+
     /// The text and paragraph style fingerprints of a two-paragraph header or footer on a page.
     fn two_paragraph_header_footer(
         &self, document: &Self::Document, page: u32, address: HeaderFooterAddress,

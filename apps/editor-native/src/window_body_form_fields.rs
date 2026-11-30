@@ -113,7 +113,7 @@ impl WindowState {
             if unsafe { SetTimer(Some(hwnd), timer, 125, None) } == 0 {
                 return Err("양식 제안 상태 확인을 시작할 수 없습니다.");
             }
-            ModelJob::spawn_local_form_suggestions(names, selection, prompt, consent).map_err(|_| {
+            crate::model_launch::local_form_suggestions(names, selection, prompt, consent).map_err(|_| {
                 let _ = unsafe { KillTimer(Some(hwnd), timer) };
                 "로컬 양식 제안을 시작할 수 없습니다."
             })

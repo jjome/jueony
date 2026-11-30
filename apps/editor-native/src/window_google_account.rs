@@ -19,7 +19,7 @@ use jueony_editor_native::{
             GoogleDesktopRegistration, REGISTRATION_PATH_VARIABLE, revoke_account,
         },
         model_credentials::google_account_store::{
-            GoogleAccountRecord, GoogleAccountStore, GoogleRegistrationSlot, SlotFingerprint,
+            GoogleAccountRecord, GoogleRegistrationSlot, SlotFingerprint,
         },
     },
     workspaces::WorkspaceId,
@@ -39,7 +39,6 @@ use super::WindowState;
 use crate::{
     document_tabs::DocumentTabId,
     model_job::google_account::institution_policy_configured,
-    profile_directory::{ProfileArea, ProfileDirectory},
 };
 
 const LINK_TIMER: usize = 0x4E32_3024;
@@ -161,26 +160,6 @@ fn launch_default_browser(owner: HWND, url: &str) -> bool {
     launched > 32
 }
 
-fn open_account_store(create: bool) -> Result<Option<(PathBuf, GoogleAccountStore)>, Box<dyn std::error::Error>> {
-    let location = ProfileDirectory::for_current_user(ProfileArea::ModelCredentials)?;
-    let directory = if create { Some(location.ensure()?) } else { location.existing()? };
-    let Some(directory) = directory else { return Ok(None) };
-    let store = GoogleAccountStore::open(&directory)?;
-    Ok(Some((directory, store)))
-}
-
-fn save_connection(
-    directory: &Path, slot: GoogleRegistrationSlot, seen: SlotFingerprint, record: &GoogleAccountRecord,
-) -> Result<bool, GoogleAccountError> {
-    Ok(GoogleAccountStore::open(directory)?.write_if_unchanged(slot, seen, record)?)
-}
-
-fn remove_connection(
-    directory: &Path, slot: GoogleRegistrationSlot, seen: SlotFingerprint,
-) -> Result<bool, GoogleAccountError> {
-    Ok(GoogleAccountStore::open(directory)?.delete_if_unchanged(slot, seen)?)
-}
-
 /// A grant that will not be saved should not stay valid at Google either.
 fn withdraw_unsaved(record: GoogleAccountRecord) {
     let _ = thread::Builder::new().name("jueony-google-account-withdraw".into())
@@ -276,7 +255,7 @@ impl WindowState {
         if self.google_account_scope(hwnd).as_ref() != Some(&scope) {
             return self.set_notice(hwnd, "확인하는 동안 탭이나 업무가 바뀌어 Google 계정 연결을 시작하지 않았습니다.");
         }
-        let (directory, seen) = match open_account_store(true) {
+        let (directory, seen) = match crate::credential_session::open_google_account_store(true) {
             Ok(Some((directory, store))) => match store.fingerprint(registration.slot()) {
                 Ok(seen) => (directory, seen),
                 Err(error) => return self.set_notice(hwnd, GoogleAccountError::from(error).to_string()),
@@ -325,7 +304,7 @@ impl WindowState {
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
         let slot = registration.slot();
-        let (directory, store) = match open_account_store(false) {
+        let (directory, store) = match crate::credential_session::open_google_account_store(false) {
             Ok(Some(opened)) => opened,
             Ok(None) => return self.set_notice(hwnd, NOT_CONNECTED),
             Err(error) => return self.set_notice(hwnd, error.to_string()),
@@ -378,7 +357,7 @@ impl WindowState {
     }
 
     fn finish_local_removal(&self, hwnd: HWND, directory: &Path, slot: GoogleRegistrationSlot, seen: SlotFingerprint) {
-        let message = match remove_connection(directory, slot, seen) {
+        let message = match crate::credential_session::remove_google_connection(directory, slot, seen) {
             Ok(true) => "이 PC에 저장된 Google 계정 연결을 삭제했습니다.".to_owned(),
             Ok(false) => GoogleAccountError::Changed.to_string(),
             Err(error) => error.to_string(),
@@ -408,7 +387,7 @@ impl WindowState {
                         withdraw_unsaved(record);
                         "연결을 시작한 탭이나 업무가 바뀌어 Google 계정 연결을 저장하지 않았습니다. 다시 연결하세요.".to_owned()
                     }
-                    Ok(record) => match save_connection(&directory, slot, seen, &record) {
+                    Ok(record) => match crate::credential_session::save_google_connection(&directory, slot, seen, &record) {
                         Ok(true) if record.refresh_token().is_some() => {
                             "Google 계정을 Gemini에 연결했습니다. 만료되면 다음 요청 때 자동으로 갱신합니다.".to_owned()
                         }
@@ -429,7 +408,7 @@ impl WindowState {
             LinkWork::Disconnect(worker) => {
                 match worker.join().unwrap_or(Err(GoogleAccountError::Unavailable)) {
                     Ok(()) => {
-                        let message = match remove_connection(&directory, slot, seen) {
+                        let message = match crate::credential_session::remove_google_connection(&directory, slot, seen) {
                             Ok(true) => "Google 계정 연결을 해제하고 저장된 토큰을 삭제했습니다.".to_owned(),
                             Ok(false) => GoogleAccountError::Changed.to_string(),
                             Err(error) => error.to_string(),

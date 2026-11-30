@@ -65,11 +65,11 @@ pub(crate) const RECIPE_EXTENSION_KINDS: [(RecipeExtensionKind, &str); 23] = [
     (RecipeExtensionKind::TableSpan, "표 셀 병합·나누기"),
     (RecipeExtensionKind::NestedCellText, "중첩 표 셀 문구 바꾸기"),
     (RecipeExtensionKind::NestedTableSpan, "중첩 표 셀 병합·나누기"),
-    (RecipeExtensionKind::TextBoxText, "글상자 첫 문단"),
-    (RecipeExtensionKind::CaptionText, "개체 캡션 첫 문단"),
+    (RecipeExtensionKind::TextBoxText, "글상자 문단"),
+    (RecipeExtensionKind::CaptionText, "개체 캡션 문단"),
     (RecipeExtensionKind::EquationScript, "현재 쪽 수식 바꾸기"),
     (RecipeExtensionKind::RectangleFill, "사각형·글상자 채우기"),
-    (RecipeExtensionKind::InlinePicture, "문단 그림 크기 (PNG·JPEG·BMP)"),
+    (RecipeExtensionKind::InlinePicture, "문단 그림 크기 (PNG·JPEG·BMP·TIFF)"),
 ];
 
 impl RecipeExtensionKind {
@@ -82,7 +82,7 @@ impl RecipeExtensionKind {
             Self::CellPadding => "왼쪽 오른쪽 위 아래 (HWPUNIT), 표 기본값은 기본",
             Self::CellSize => "너비 높이 (HWPUNIT)",
             Self::TableOuterMargin | Self::TableDefaultPadding => "왼쪽 오른쪽 위 아래 (HWPUNIT)",
-            Self::TextBoxText | Self::CaptionText => "첫 문단을 바꿀 한 줄",
+            Self::TextBoxText | Self::CaptionText => "첫 문단을 바꿀 한 줄 (다른 문단은 '문단 2: 바꿀 한 줄'처럼 1부터 번호를 붙임)",
             Self::PageNumber => "위 또는 아래 (쪽 가운데)",
             Self::PageHide => "감출 항목: 머리말 꼬리말 바탕쪽 테두리 채우기 쪽번호 (없음은 모두 표시)",
             Self::Gradient => "#시작색 #끝색 각도(0–359), 홀수 또는 짝수를 덧붙이면 해당 쪽만",
@@ -154,6 +154,22 @@ pub(crate) fn parse_recipe_padding(input: &str) -> Option<Option<[i16; 4]>> {
 }
 
 /// A cell width and height in HWPUNIT.
+const MAX_OBJECT_PARAGRAPH: usize = 64;
+
+/// NR-23 4차: `문단 N: 문구` targets the Nth paragraph (from 1) of a text box or caption.
+/// Any other text replaces the first paragraph. A paragraph number out of range is refused.
+pub(crate) fn parse_object_text(input: &str) -> Option<(usize, &str)> {
+    if let Some((number, text)) = input.strip_prefix("문단 ").and_then(|rest| rest.split_once(':')) {
+        if let Ok(number) = number.trim().parse::<usize>() {
+            if !(1..=MAX_OBJECT_PARAGRAPH).contains(&number) {
+                return None;
+            }
+            return Some((number - 1, text.strip_prefix(' ').unwrap_or(text)));
+        }
+    }
+    Some((0, input))
+}
+
 pub(crate) fn parse_recipe_size(input: &str) -> Option<(PageLength, PageLength)> {
     let mut parts = input.split(|ch: char| matches!(ch, ',' | 'x' | 'X' | '×') || ch.is_whitespace())
         .filter(|token| !token.is_empty());
@@ -356,8 +372,9 @@ impl Preview {
             }
             Kind::TextBoxText | Kind::CaptionText => {
                 let story = if kind == Kind::TextBoxText { BodyObjectStory::TextBox } else { BodyObjectStory::Caption };
+                let (paragraph, text) = parse_object_text(input).ok_or(INVALID)?;
                 let (version, owner) = self.recipe_object(story, None)?;
-                let request = TableObjectRequest::ObjectText { owner, story, paragraph: 0, text: input };
+                let request = TableObjectRequest::ObjectText { owner, story, paragraph, text };
                 RecipeExtensionReview::TableObject(
                     TableObjectProposal::preview(editor, version, format, request).map_err(|_| REFUSED)?,
                 )
@@ -458,6 +475,16 @@ impl Preview {
 mod tests {
     use super::*;
     use jueony_editor_native::PageBorderInclusion;
+
+    #[test]
+    fn nr23_object_text_input_chooses_a_paragraph_only_with_the_documented_prefix() {
+        assert_eq!(parse_object_text("새 제목"), Some((0, "새 제목")));
+        assert_eq!(parse_object_text("문단 2: 둘째 줄"), Some((1, "둘째 줄")));
+        assert_eq!(parse_object_text("문단 3:셋째"), Some((2, "셋째")));
+        assert_eq!(parse_object_text("문단 정리: 그대로"), Some((0, "문단 정리: 그대로")));
+        assert_eq!(parse_object_text("문단 0: 없음"), None);
+        assert_eq!(parse_object_text("문단 65: 너무 뒤"), None);
+    }
 
     #[test]
     fn nr23_recipe_inputs_parse_only_the_documented_notation() {

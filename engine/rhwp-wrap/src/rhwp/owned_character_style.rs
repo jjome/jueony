@@ -69,8 +69,10 @@ impl EngineDocument {
             return Err(unsupported);
         }
         let mut planned = self.core.document().doc_info.clone();
-        let original = OriginalCounts::of(&planned);
-        let chars = copy_character_shape(from, &mut planned, declaration.char_shape_id, formats)?;
+        let shape = declaration.char_shape_id;
+        let mut original = OriginalCounts::of(&planned);
+        let prepared = self.prepare_style_source(source, style, &mut planned, &mut original)?;
+        let chars = copy_character_shape(&prepared, &mut planned, shape, formats)?;
         let chars = dedicated_record(&mut planned, chars, original.char_shapes)?;
         self.install_copied_style(planned, original, name, 1, 0, chars, Some(0))
     }

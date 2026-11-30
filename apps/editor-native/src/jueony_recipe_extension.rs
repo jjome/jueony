@@ -169,7 +169,7 @@ impl Jueony {
         self.host.set_body_rectangle_fill_with_recording(version, format, owner, expected, fill, publish)
     }
 
-    /// NR-23 3차: the stored extension (`png`, `jpg` or `bmp`), embedded-byte digest and size of one inline picture.
+    /// NR-23 3차: the stored extension (`png`, `jpg`, `bmp` or `tif`), embedded-byte digest and size of one inline picture.
     pub(crate) fn inline_picture(
         &self, version: DocumentVersion, owner: BodyObjectAddress,
     ) -> Result<(&'static str, [u8; 32], (PageLength, PageLength)), DocumentError> {
@@ -186,6 +186,23 @@ impl Jueony {
     /// The direct pictures anchored in one body paragraph, in control order.
     pub fn body_pictures(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Vec<BodyObjectAddress>, DocumentError> {
         self.host.body_pictures(version, paragraph)
+    }
+
+    /// NR-23 4차: inserts a PNG, JPEG, BMP or TIFF as an inline picture at `at`, as one undoable edit.
+    pub fn insert_inline_picture(
+        &mut self, version: DocumentVersion, at: TextPosition, width: PageLength, height: PageLength, bytes: &[u8],
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.insert_inline_picture(version, at, (width, height), bytes)
+    }
+
+    /// The pixel size of a PNG, JPEG, BMP or TIFF file, checked as an inline picture insertion checks it.
+    pub fn inline_picture_pixels(bytes: &[u8]) -> Result<(u32, u32), DocumentError> {
+        use rhwp_wrap::PictureError::*;
+        rhwp_wrap::PictureImageFormat::measure(bytes).map(|(_, width, height)| (width, height)).map_err(|error| match error {
+            ImageLimit => DocumentError::ImageLimit,
+            InvalidPng | ImageLoadFailed => DocumentError::InvalidImage,
+            _ => DocumentError::Unsupported,
+        })
     }
 
     /// Resizes one inline picture of any supported format only after its recording is published.

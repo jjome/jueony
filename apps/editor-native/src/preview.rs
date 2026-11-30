@@ -20,10 +20,17 @@ mod group_draft;
 mod cell_text_box;
 #[path = "preview/rotated_text_box.rs"]
 mod rotated_text_box;
+#[path = "preview/draft_pages.rs"]
+mod draft_pages;
+#[path = "preview/captioned_text_box.rs"]
+mod captioned_text_box;
 #[path = "preview/text_box_story_draft.rs"]
 mod text_box_story_draft;
 #[path = "preview/picture_pair_view.rs"]
 mod picture_pair_view;
+#[path = "preview/protected_conversion.rs"]
+mod protected_conversion;
+pub(crate) use protected_conversion::{ConvertedDrafts, ProtectedConversion};
 pub(crate) use picture_pair_view::MixedObjectOwner;
 #[path = "preview_agent_header_footer.rs"]
 mod agent_header_footer;
@@ -213,6 +220,8 @@ pub struct Preview {
     rectangle_object_mix: Option<(DocumentVersion, u32, Vec<usize>)>,
     /// N014 text box in a direct table cell, read and viewed through its cell path.
     cell_text_box_focus: Option<(DocumentVersion, u32, jueony_editor_native::CellTextBoxAddress)>,
+    /// G091 the range left by the last cell text box edit, published with unsaved recovery drafts.
+    cell_text_box_draft: Option<(DocumentVersion, u32, jueony_editor_native::CellTextBoxAddress, DraftTextBoxSelection)>,
     /// N015 click points and hits of text-bearing children in one direct group.
     group_child_order: Option<(DocumentVersion, u32, Vec<((f64, f64), jueony_editor_native::DirectGroupTextHit)>)>,
     /// N014·G091 the group child edited last, published with unsaved recovery drafts.
@@ -462,6 +471,7 @@ impl Preview {
             rectangle_triple_focus: None,
             rectangle_object_mix: None,
             cell_text_box_focus: None,
+            cell_text_box_draft: None,
             group_child_order: None,
             group_draft: None,
             restored_group_child: None,
@@ -1420,6 +1430,16 @@ impl Preview {
             .then_some((self.version, page, owner, text, styles))
     }
 
+    /// Reads the only footnote drawn on the displayed page when a direct table
+    /// cell owns it, with its drawn number and each paragraph's format digest.
+    pub(crate) fn cell_footnote_view(
+        &self,
+    ) -> Option<(DocumentVersion, u32, jueony_editor_native::note_editing::CellFootnoteView)> {
+        let page = self.page()?.index;
+        let view = self.editor.page_cell_footnote_view(self.version, page).ok()?;
+        Some((self.version, page, view))
+    }
+
     pub(crate) fn header_footer_for_deletion(
         &self, kind: HeaderFooterKind,
     ) -> Result<Option<HeaderFooterSelection>, DocumentError> {
@@ -1559,7 +1579,7 @@ impl Preview {
                 && self.selected_text_box_for_edit().is_ok_and(|current| current == *captured);
         }
         if captured.paragraph == 0 {
-            return self.text_box_view_matches(captured);
+            return self.text_box_view_matches(captured) || self.captioned_single_view_matches(captured);
         }
         self.page().is_some_and(|page| {
             let mut matching = page.text_boxes.iter().filter(|item| item.owner == captured.owner);
@@ -1618,7 +1638,7 @@ impl Preview {
 
     fn supports_draft_text_box(&self, owner: BodyObjectAddress) -> bool {
         self.page().is_some_and(|page| match page.index {
-            0 => self.page_has_unique_restorable_text_box(owner),
+            0 => self.page_has_unique_restorable_text_box(owner) || self.page_has_unique_captioned_single(owner),
             1 => matches!(page.text_boxes.as_slice(), [item]
                 if item.owner == owner && item.restorable_selection)
                 && self.draft_text_box_second_page(owner).is_some(),
@@ -3272,7 +3292,8 @@ impl Preview {
         if self.body_insertion()? != (version, at) {
             return Err(DocumentError::StaleVersion);
         }
-        let version = self.editor.insert_inline_png(version, at, size.0, size.1, png)?;
+        // NR-23 4차: PNG keeps the PNG checks; JPEG, BMP and TIFF use the same insertion checks.
+        let version = self.editor.insert_inline_picture(version, at, size.0, size.1, png)?;
         self.apply_edit(Ok(EditReceipt { version, caret: at }));
         Ok(())
     }
@@ -6933,7 +6954,8 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             captured_at_ms,
         };
         let mut snapshot = DraftSnapshot::capture(&self.editor, version, self.preferred_format())?
-            .with_text_box_selection(selection.or_else(|| self.group_draft_selection(version))).with_metadata(metadata);
+            .with_text_box_selection(selection.or_else(|| self.cell_text_box_draft_selection(version))
+                .or_else(|| self.group_draft_selection(version))).with_metadata(metadata);
         if let Some((captured, page, selection)) = self.draft_text_box
             && self.has_unsaved_changes() && self.version == version && captured == version
             && page >= 2 && self.page().is_some_and(|current| current.index == page)
@@ -7148,7 +7170,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
                 if !self.restore_story_draft(version, selection) {
                     // A rotated box binds its range to the painted rotation as well; a group
                     // child binds it to its child path. Each reader rejects the others' digests.
-                    if !self.restore_rotated_draft(version, selection) {
+                    if !self.restore_rotated_draft(version, selection) && !self.restore_cell_text_box_draft(version, selection) {
                         self.restore_group_draft(version, selection);
                     }
                 }
@@ -7169,11 +7191,19 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
                 return Err(error);
             }
         };
+        self.show_document(version, page);
+        Ok(())
+    }
+
+    /// Shows `version` from `page` and drops the view state of the document shown before. The
+    /// caller has already closed that document, or the engine closed it.
+    fn show_document(&mut self, version: DocumentVersion, page: DocumentPage) {
         self.version = version;
         self.linked_original_name = None;
         self.release_recovery_claim();
         self.draft_text_box = None;
         self.group_draft = None;
+        self.cell_text_box_draft = None;
         self.restored_group_child = None;
         self.caret = START;
         self.bookmark_history = bookmark_navigation::BookmarkHistory::default();
@@ -7181,7 +7211,6 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         self.cell_focus = None;
         self.page = Some(page);
         self.cancel_pending_input();
-        Ok(())
     }
 
     pub fn save_file(&mut self) -> Result<(), FileError> {

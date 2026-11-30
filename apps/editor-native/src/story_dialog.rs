@@ -98,6 +98,17 @@ pub(crate) fn edit_tracked_single_line(
     Ok((edited, utf16_selection(original, units)))
 }
 
+/// G091·N014: a group line edit that opens with `initial` and returns the selection in the
+/// confirmed line, which is the original line when it was not changed.
+pub(crate) fn edit_tracked_group_line(
+    owner: HWND, title: &str, label: &str, original: &str, initial: Option<(usize, usize)>,
+) -> Result<(Option<String>, Option<(usize, usize)>), StoryDialogError> {
+    let (edited, units) = show_native_text(owner, title, label, original, false, initial,
+        SelectionCapture::Edited, None, false)?;
+    let range = edited.as_deref().and_then(|text| utf16_selection(text, units));
+    Ok((edited, range))
+}
+
 pub(crate) fn inspect_cell_input_field(
     owner: HWND, original: &str, selection: (usize, usize),
 ) -> Result<Option<(usize, usize)>, StoryDialogError> {
@@ -247,6 +258,27 @@ pub(crate) fn view_paragraph_header_footer(
         owner, title, "읽기 전용 · 확인하면 선택 위치를 기억합니다.",
         text, true, Some(initial.filter(|&range| valid(range)).unwrap_or((0, 0))),
         SelectionCapture::Paragraphs(styles.len() as u8), None, true,
+    )?;
+    Ok(confirmed.and_then(|_| utf16_selection(text, units)).filter(|&range| valid(range)))
+}
+
+/// Read-only view of a footnote owned by a direct table cell, of one to sixteen paragraphs.
+pub(crate) fn view_cell_footnote(
+    owner: HWND, text: &str, paragraphs: usize, initial: Option<(usize, usize)>,
+) -> Result<Option<(usize, usize)>, StoryDialogError> {
+    use jueony_editor_native::view_preferences::footnote_view::CellFootnoteSelection;
+    let valid = |range| CellFootnoteSelection::range_is_valid(text, range);
+    if paragraphs != text.split("\r\n").count() || !valid((0, 0)) {
+        return Err(StoryDialogError::InvalidText);
+    }
+    if paragraphs == 1 {
+        return Ok(confirm_read_only_selection(owner, "표 셀 각주 보기", text, initial)?.filter(|&range| valid(range)));
+    }
+    let lines = u8::try_from(paragraphs).map_err(|_| StoryDialogError::InvalidText)?;
+    let (confirmed, units) = show_native_text(
+        owner, "표 셀 각주 보기", "읽기 전용 · 확인하면 선택 위치를 기억합니다.",
+        text, true, Some(initial.filter(|&range| valid(range)).unwrap_or((0, 0))),
+        SelectionCapture::Paragraphs(lines), None, true,
     )?;
     Ok(confirmed.and_then(|_| utf16_selection(text, units)).filter(|&range| valid(range)))
 }

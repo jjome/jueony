@@ -19,11 +19,10 @@
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use jueony_editor_native::{
-    agent_context::{AGENT_STEP_TOOL, AGENT_STEP_TOOL_DESCRIPTION, AgentInstruction, RunLimits, step_tool_parameters},
+    agent_context::{AgentInstruction, RunLimits},
     agent_loop::{AgentLoop, LoopStep, TurnRefusal},
     agent_ports::{
-        AgentModelPort, AppliedEdit, ApprovedModel, ApprovedReadFacade, EditResolution, LoopbackTurnPort,
-        OwnedStrictTool, ProposedEdit, StrictTurnPort, TextStamp, TextTurnPort,
+        AgentModelPort, AppliedEdit, ApprovedModel, ApprovedReadFacade, EditResolution, ProposedEdit, TextStamp,
     },
     agent_run_record::{AgentRunRecord, RunEdit, RunEnd, RunRecordPort, SessionRunRecords, ToolKind},
     document_context::ApprovedDocumentContext,
@@ -49,7 +48,7 @@ use crate::agent_edit_controller::{ReviewApplication, ReviewDecision};
 use crate::agent_review::{AgentToolCall, REPLACE_BODY_TOOL, ReadRangeEditOrigin, WindowAgentReview};
 use crate::chat_record::ChatActivationScope;
 use crate::model_dialog::{ApprovedModelRequest, confirm_scoped_model_request, confirm_structured_agent_edit};
-use crate::model_job::{ModelJob, ModelOutput, ports};
+use crate::model_job::ModelOutput;
 use crate::workspace_session::WorkspaceSession;
 
 type TurnPort = Arc<dyn AgentModelPort + Send + Sync>;
@@ -230,7 +229,7 @@ impl WindowState {
             Ok(model) => Arc::new(model),
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
-        let port = match agent_turn_port(&model) {
+        let port = match crate::model_launch::agent_turn_port(&model) {
             Ok(port) => port,
             Err(message) => return self.set_notice(hwnd, message),
         };
@@ -326,7 +325,7 @@ impl WindowState {
                 return Err("AI 작업 상태 확인을 시작할 수 없습니다.");
             }
             turn = Some(id);
-            ModelJob::spawn_agent_turn(port, payload, Some(tab)).map_err(|_| {
+            crate::model_launch::agent_turn(port, payload, Some(tab)).map_err(|_| {
                 let _ = unsafe { KillTimer(Some(hwnd), id) };
                 "AI 실행 요청을 시작할 수 없습니다."
             })
@@ -728,35 +727,6 @@ impl WindowState {
     fn current_chat_scope(&self) -> Option<ChatActivationScope> {
         WorkspaceSession::model_context(workspace_session_fixture()).ok().flatten().map(|chat| chat.activation_scope())
     }
-}
-
-fn agent_turn_port(model: &Arc<ApprovedModel>) -> Result<TurnPort, &'static str> {
-    fn shared(port: impl AgentModelPort + Send + Sync + 'static) -> TurnPort {
-        Arc::new(port)
-    }
-    let model_for_port = Arc::clone(model);
-    Ok(match model.selection().provider() {
-        ProviderId::OpenAiResponses if model.selection().name() == OPENAI_BOOKMARK_MODEL => {
-            // The model must answer each turn as one strict function call.
-            let tool = OwnedStrictTool {
-                name: AGENT_STEP_TOOL.to_owned(), description: AGENT_STEP_TOOL_DESCRIPTION.to_owned(),
-                parameters: step_tool_parameters(),
-            };
-            let port = ports::openai_strict("agent loop").map_err(|_| "OpenAI 연결을 준비할 수 없습니다.")?;
-            shared(StrictTurnPort::new(port, model_for_port, tool))
-        }
-        ProviderId::OpenAiResponses => {
-            let port = ports::openai_text("agent loop").map_err(|_| "OpenAI 연결을 준비할 수 없습니다.")?;
-            shared(TextTurnPort::new(port, model_for_port))
-        }
-        provider @ (ProviderId::AnthropicMessages | ProviderId::GeminiGenerateContent | ProviderId::HyperClovaChatCompletions) => {
-            let port = ports::hosted_text(provider).map_err(|_| "AI 공급자 연결을 준비할 수 없습니다.")?;
-            shared(TextTurnPort::new(port, model_for_port))
-        }
-        ProviderId::OpenAiCompatibleLoopback(_) => {
-            shared(LoopbackTurnPort::new(model_for_port).map_err(|_| "로컬 모델 설정을 확인하세요.")?)
-        }
-    })
 }
 
 fn restore_focus(owner: HWND, previous: HWND) {

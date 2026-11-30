@@ -751,9 +751,10 @@ pub enum PictureImageFormat {
     Png,
     Jpeg,
     Bmp,
+    Tiff,
 }
 
-/// [NR-23 N038] One embedded PNG, JPEG or BMP body picture, identified by its format,
+/// [NR-23 N038] One embedded PNG, JPEG, BMP or TIFF body picture, identified by its format,
 /// pixel size and a digest of the embedded bytes that a resize must keep.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BodyPictureImage {
@@ -2448,6 +2449,16 @@ impl Document {
         self.inner.import_outline_paragraph_style_with_definition(&source.inner, style, name)
     }
 
+    /// Like `import_outline_paragraph_style_with_definition` for documents
+    /// with several sections: the outline definition of the source section
+    /// moves into the chosen target section. Refused while any paragraph of
+    /// that target section uses an outline shape; other sections keep theirs.
+    pub fn import_outline_paragraph_style_into_section(
+        &mut self, source: &Self, source_section: usize, style: u8, name: &str, target_section: usize,
+    ) -> Result<u8, EditDocumentError> {
+        self.inner.import_outline_paragraph_style_into_section(&source.inner, source_section, style, name, target_section)
+    }
+
     /// Imports a portable v1 character style onto a record of its own.
     pub fn import_owned_portable_character_style(
         &mut self, style: &PortableParagraphStyleDefinition, saved_format: Option<DocumentFormat>,
@@ -3589,8 +3600,8 @@ impl Document {
         self.inner.nested_cell_text(address)
     }
 
-    /// Reads a fully visible, plain, single-line caption of the depth-one nested
-    /// table that owns the specified cell and is rendered on the specified page.
+    /// Reads a fully visible, plain, single-line caption of the nested table, at any
+    /// depth, that owns the specified cell and is rendered on the specified page.
     pub fn read_nested_table_caption(
         &self, page: u32, address: &NestedCellAddress,
     ) -> Result<&str, EditDocumentError> {

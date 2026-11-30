@@ -428,8 +428,9 @@ pub(crate) const HANGUL_COMMANDS: &[HangulCommand] = &[
     missing(126, A::Page, "원고지·라벨", "", X::Document, "원고지와 라벨 문서를 만들지 않는다."),
     mapped(127, A::Page, "쪽 삭제", "", X::Document, &[M::RemoveBodyPage], "편집 메뉴", C::Editable, V::Full, ""),
     // 보안
-    mapped(128, A::Security, "문서 암호 설정·변경·해제", "", X::Document, &[M::SavePasswordCopy], "파일 메뉴", C::Always, V::Partial,
-        "암호를 건 사본만 저장한다."),
+    mapped(128, A::Security, "문서 암호 설정·변경·해제", "", X::Document, &[M::SavePasswordCopy, M::ProtectOriginal], "파일 메뉴",
+        C::Always, V::Partial,
+        "원본에 암호 걸기와 암호 사본을 지원한다. 변경과 해제는 보호 문서를 열 때 고르고, 해제는 평문 사본으로만 저장한다."),
     missing(129, A::Security, "배포용 문서 저장·편집", "", X::Document, "배포용 문서를 만들지 않는다."),
     missing(130, A::Security, "개인정보 보호·해제", "", X::Document, "개인정보 찾아 가리기가 없다."),
     missing(131, A::Security, "문서 보안 설정", "", X::Document, "보안 수준 설정이 없다."),

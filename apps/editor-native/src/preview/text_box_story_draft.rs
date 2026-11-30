@@ -278,6 +278,56 @@ mod tests {
         }
     }
 
+    #[test]
+    fn captioned_one_paragraph_text_box_keeps_its_edit_selection_and_draft_without_f2_in_both_formats() {
+        let fixture = captioned_story_fixture(&[]);
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let scratch = tempfile::tempdir().unwrap();
+            let source = scratch.path().join(format!("captioned-one.{extension}"));
+            let drafts = scratch.path().join("drafts");
+            std::fs::create_dir(&drafts).unwrap();
+            let mut writer = jueony_editor_native::open();
+            let seed = writer.open_document(&fixture).unwrap();
+            let bytes = writer.encode_document(seed, format).unwrap();
+            std::fs::write(&source, &bytes).unwrap();
+            let mut preview = Preview::new().unwrap();
+            preview.open_file(source.clone()).unwrap();
+            let item = {
+                let [item] = preview.page().unwrap().text_boxes.as_slice() else { panic!("{format:?}: one text box") };
+                *item
+            };
+            assert_eq!(item.captioned_story_paragraphs, Some(1), "{format:?} {item:?}");
+            assert!(!item.restorable_selection, "{format:?}: the plain one-paragraph flags stay unset");
+            let center = (item.bounds.x + item.bounds.width / 2.0, item.bounds.y + item.bounds.height / 4.0);
+            assert!(preview.begin_text_drag(center.0, center.1).is_some(), "{format:?}");
+            let capture = preview.selected_text_box_for_edit().unwrap();
+            assert_eq!((capture.paragraph, capture.original.as_str()), (0, "가😀다"), "{format:?}");
+            assert!(preview.saved_text_box_view_matches(&capture), "{format:?}");
+            assert!(!preview.text_box_view_matches(&capture), "{format:?}: not the plain view path");
+            assert!(preview.visible_selected_text_box().is_none(), "{format:?}: no F2 caret");
+            assert!(preview.selected_text_box_paragraphs().is_none(), "{format:?}: no story view for one paragraph");
+            let owner = capture.owner();
+
+            assert_eq!(preview.apply_selected_text_box_text(capture, "가😀다!"), Ok(true), "{format:?}");
+            let range = (0, "가😀".len());
+            preview.remember_draft_text_box(owner, range);
+            let current = preview.selected_text_box_for_edit().unwrap();
+            assert_eq!(preview.draft_text_box_range(&current), Some(range), "{format:?}");
+            let snapshot = preview.recovery_snapshot(preview.version).unwrap();
+            assert_eq!(snapshot.text_box_selection().and_then(|selection| selection.restore(owner, "가😀다!")),
+                Some(range), "{format:?}");
+            let store = DraftRecovery::open(&drafts).unwrap();
+            let id = store.publish(None, &snapshot).unwrap();
+            let mut restored = Preview::new().unwrap();
+            restored.restore_untitled(&DraftRecovery::open(&drafts).unwrap().read(&id).unwrap().unwrap()).unwrap();
+            let capture = restored.selected_text_box_for_edit().unwrap();
+            assert_eq!((capture.owner(), capture.original.as_str()), (owner, "가😀다!"), "{format:?}");
+            assert_eq!(restored.draft_text_box_range(&capture), Some(range), "{format:?}");
+            assert!(restored.visible_selected_text_box().is_none(), "{format:?}: still no F2 caret after recovery");
+            assert_eq!(std::fs::read(&source).unwrap(), bytes, "{format:?}");
+        }
+    }
+
     /// `object-stories.hwpx` holds one direct text box with the paragraph "가😀다".
     /// Each entry of `added` is the run markup of one more paragraph in that box.
     fn story_fixture(added: &[String]) -> Vec<u8> {

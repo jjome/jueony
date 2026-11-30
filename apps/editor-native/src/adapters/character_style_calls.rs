@@ -40,6 +40,15 @@ impl RhwpWrap {
         document.import_outline_paragraph_style_with_definition(source, style, name).map_err(edit_error)
     }
 
+    /// N011: the same for documents with several sections, into a chosen section.
+    pub(crate) fn import_outline_paragraph_style_into_section(
+        document: &mut Document, source: &Document, source_section: usize, style: u8, name: &str,
+        target_section: usize,
+    ) -> Result<u8, DocumentError> {
+        document.import_outline_paragraph_style_into_section(source, source_section, style, name, target_section)
+            .map_err(edit_error)
+    }
+
     /// N011: imports a checked portable package, building the shapes the target lacks.
     #[cfg(windows)]
     pub(crate) fn import_portable_styles_constructing(

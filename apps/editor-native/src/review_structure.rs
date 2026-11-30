@@ -355,6 +355,7 @@ impl crate::model_session::PendingDocumentEdit {
             Self::ParagraphTabs(review) => review.structure_units(),
             Self::ParagraphDecoration(review) => review.structure_units(),
             Self::BasicListCreate(review) => review.structure_units(),
+            Self::ApplyStyle(review) => review.structure_units(),
             _ => return None,
         })
     }

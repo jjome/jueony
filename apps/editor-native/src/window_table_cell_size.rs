@@ -1682,11 +1682,13 @@ pub(super) mod tests {
                 state.open_document_path(hwnd, input.clone());
                 select();
                 let stale = state.preview.borrow().equal_columns_target().unwrap();
+                let stale_rows = state.preview.borrow().equal_rows_target().unwrap();
                 let original_path = scratch.path().join(format!("original-moved.{extension}"));
                 std::fs::rename(&input, &original_path).unwrap();
                 std::fs::write(&input, &original).unwrap();
                 let unchanged = stamp();
                 assert_eq!(state.preview.borrow_mut().apply_equal_columns(stale), Err(DocumentError::StaleVersion));
+                assert_eq!(state.preview.borrow_mut().apply_equal_rows(stale_rows), Err(DocumentError::StaleVersion));
                 command(hwnd, MenuCommand::Undo);
                 assert_eq!(stamp(), unchanged);
                 assert_eq!(layout(), before);

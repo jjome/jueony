@@ -94,3 +94,70 @@ pub(super) fn resolve_fill_cell(
     }
     Ok(cell)
 }
+
+#[cfg(test)]
+#[test]
+fn straight_table_values_preserve_read_only_seeds_size_protection_and_protected_targets() {
+    use crate::{BodyParagraph, CellTextRange, DocumentFormat, NewDocument, TableCalculationError, TableNumberFormat, TablePrecision};
+
+    let mut source = EngineDocument::create(NewDocument::default()).unwrap();
+    source.core.create_table_native(0, 0, 0, 2, 3).unwrap();
+    let table = source.tables_in_paragraph(BodyParagraph { section: 0, paragraph: 0 }).unwrap()[0];
+    let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+    for (column, text) in [(0, "10"), (1, "12"), (2, "keep")] {
+        source.replace_cell_text(CellTextRange { paragraph: cell(0, column), bytes: 0..0 }, text).unwrap();
+    }
+    let number = TableNumberFormat { precision: TablePrecision::Integer, group_thousands: false };
+    let blocked = EditDocumentError::UnsupportedContent;
+    let blocked_formula = TableCalculationError::Edit(blocked);
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let plain = source.encode(format).unwrap();
+        for (size_protect, protected_column) in [
+            (true, None), (false, Some(0)), (false, Some(1)), (false, Some(2)),
+        ] {
+            let mut fixture = EngineDocument::open(&plain).unwrap();
+            let section = &mut fixture.core.document_mut().sections[0];
+            section.raw_stream = None;
+            let Control::Table(model) = &mut section.paragraphs[0].controls[table.control] else { unreachable!() };
+            model.common.size_protect = size_protect;
+            if let Some(column) = protected_column {
+                let index = model.cell_index_at(0, column).unwrap();
+                model.cells[index].set_cell_protect(true);
+            }
+            let mut document = EngineDocument::open(&fixture.encode(format).unwrap()).unwrap();
+            let check_protection = |document: &EngineDocument| {
+                let model = body_table(&document.core, table).unwrap();
+                assert_eq!(model.common.size_protect, size_protect);
+                for column in 0..3 {
+                    assert_eq!(model.cells[model.cell_index_at(0, column).unwrap()].cell_protect(), protected_column == Some(column));
+                }
+            };
+            check_protection(&document);
+            let target = cell(0, 2);
+            if protected_column == Some(2) {
+                let before = document.encode(format).unwrap();
+                assert_eq!(document.preview_table_integers(cell(0, 0), (0, 2)), Err(blocked));
+                assert_eq!(document.fill_table_integers(cell(0, 0), (0, 2)), Err(blocked));
+                assert_eq!(document.preview_table_calculation(target, "=A1", number), Err(blocked_formula));
+                assert_eq!(document.calculate_table_cell(target, "=A1", number), Err(blocked_formula));
+                assert_eq!(document.preview_table_formulas(target, (0, 2), "=A1"), Err(blocked_formula));
+                assert_eq!(document.fill_table_formulas(target, (0, 2), "=A1", number), Err(blocked_formula));
+                assert_eq!(document.cell_paragraph_text(target).unwrap(), "keep");
+                assert_eq!(document.encode(format).unwrap(), before);
+                continue;
+            }
+            assert_eq!(document.preview_table_integers(cell(0, 0), (0, 2)).unwrap(), ["14"]);
+            assert_eq!(document.fill_table_integers(cell(0, 0), (0, 2)), Ok(1));
+            assert_eq!(document.cell_paragraph_text(target).unwrap(), "14");
+            assert_eq!(document.calculate_table_cell(target, "=A1+B1", number).unwrap(), "22");
+            assert_eq!(document.fill_table_formulas(cell(1, 0), (1, 1), "=A1", number), Ok(2));
+            let saved = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
+            check_protection(&saved);
+            for (column, value) in [(0, "10"), (1, "12"), (2, "22")] {
+                assert_eq!(saved.cell_paragraph_text(cell(0, column)).unwrap(), value);
+            }
+            assert_eq!(saved.stored_formula_parts(cell(1, 0)), Some(("=A1", "%.0f", "10")));
+            assert_eq!(saved.stored_formula_parts(cell(1, 1)), Some(("=B1", "%.0f", "12")));
+        }
+    }
+}

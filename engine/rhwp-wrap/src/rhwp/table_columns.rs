@@ -223,6 +223,8 @@ impl EngineDocument {
             for (row, id) in [(0, first), (1, second)] {
                 let index = table.cell_index_at(row, 1).ok_or(EditFailed)?;
                 let [paragraph] = table.cells[index].paragraphs.as_mut_slice() else { return Err(EditFailed); };
+                // The cell template sets the HWP5 list-end bit. HWPX paragraphs do not carry it.
+                paragraph.char_count_msb = false;
                 paragraph.raw_header_extra = [0; 6].into_iter().chain(id.to_le_bytes()).collect();
             }
             Ok(())

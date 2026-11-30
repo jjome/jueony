@@ -4195,6 +4195,8 @@ fn native_date_fill_rejections_preserve_files_and_table_history_in_both_formats(
                 attempt(&window, DuringReview::None, false);
                 select_dates(&window);
                 assert!(edit_menu_enabled(hwnd, MenuCommand::FillTableDatesMonthly));
+                assert!(matches!(state.preview.borrow().preview_manual_table_fill(TableFillKind::Dates(TableDateStep::Months(1))),
+                    Err(DocumentError::InvalidTableDate)), "{ext} {name}");
                 attempt(&window, DuringReview::None, false);
                 assert!(state.preview.borrow().notice().unwrap().contains("날짜 범위"));
                 command(hwnd, MenuCommand::Undo);
@@ -4223,10 +4225,11 @@ fn native_date_fill_rejections_preserve_files_and_table_history_in_both_formats(
             let original = current();
             assert!(state.create_document_tab(hwnd, Some(first.0.clone())));
             select_dates(&window);
-            assert_eq!(current(), original, "the two tabs must exercise colliding local versions");
+            assert_eq!(current().revision, original.revision);
+            assert_ne!(current().document, original.document);
             attempt(&window, DuringReview::SwitchTab, true);
             assert_eq!(state.active_document_tab(), other_tab);
-            assert!(state.preview.borrow().notice().unwrap().contains("선택이 바뀌었습니다"));
+            assert!(state.preview.borrow().notice().unwrap().contains("문서 탭이 바뀌었습니다"));
             let other_plan = state.preview.borrow()
                 .preview_table_fill(TableFillKind::Dates(TableDateStep::Months(1))).unwrap();
             assert_eq!(other_plan.values, ["2024-03-29", "2024-04-29"]);

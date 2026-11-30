@@ -110,6 +110,23 @@ fn native_n007_hwp_disjoint_column_manual_menu() {
     use jueony_editor_native::{CellParagraph, CellTextRange, PageLength, ReplaceCellText, TableSpanEdit, TextPosition};
     use std::fs;
 
+    fn column_paragraph_ids(bytes: &[u8]) -> std::collections::BTreeMap<(u16, u16), u32> {
+        use std::io::{Cursor, Read};
+        let mut input = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mut section = String::new();
+        input.by_name("Contents/section0.xml").unwrap().read_to_string(&mut section).unwrap();
+        let xml = roxmltree::Document::parse(&section).unwrap();
+        xml.descendants().filter(|node| node.has_tag_name("tc")).map(|cell| {
+            let address = cell.children().find(|node| node.has_tag_name("cellAddr")).unwrap();
+            let row = address.attribute("rowAddr").unwrap().parse().unwrap();
+            let col = address.attribute("colAddr").unwrap().parse().unwrap();
+            let mut paragraphs = cell.descendants().filter(|node| node.has_tag_name("p"));
+            let id = paragraphs.next().unwrap().attribute("id").unwrap().parse().unwrap();
+            assert!(paragraphs.next().is_none());
+            ((row, col), id)
+        }).collect()
+    }
+
     window_tabs_test::on_worker_desktop("native_n007_hwp_disjoint_column_manual_menu", || {
         let window = Window::create().unwrap();
         let owner = window.hwnd;
@@ -141,7 +158,7 @@ fn native_n007_hwp_disjoint_column_manual_menu() {
         let binary = editor.encode_document(merged, DocumentFormat::Hwp).unwrap();
         let stamp = || state.preview.borrow().page_with_version().unwrap().0;
         let click = |column, merged| window_tabs_test::click_table_cell(&window, 0, column, merged);
-        for (name, bytes) in [("unsupported.hwpx", &xml), ("protected.hwp", &protected)] {
+        for (name, bytes) in [("hwp5-origin.hwpx", &xml), ("protected.hwp", &protected)] {
             let path = folder.path().join(name);
             fs::write(&path, bytes).unwrap();
             assert!(state.create_document_tab(owner, Some(path.clone())));
@@ -154,57 +171,95 @@ fn native_n007_hwp_disjoint_column_manual_menu() {
             assert_eq!(&fs::read(path).unwrap(), bytes);
         }
 
-        let source = folder.path().join("original.hwp");
-        fs::write(&source, &binary).unwrap();
-        assert!(state.create_document_tab(owner, Some(source.clone())));
-        let original = stamp();
-        let original_page = state.preview.borrow().page().unwrap().clone();
-        click(1, false);
-        menu(owner, MenuCommand::InsertColumnLeft);
-        assert_eq!(stamp().revision, original.revision + 1);
-        let added_page = state.preview.borrow().page().unwrap().clone();
-        assert_eq!(added_page.merged_cells, original_page.merged_cells);
-        assert_eq!(added_page.table_cells.len(), 4);
-        let added_file = folder.path().join("added.hwp");
-        state.preview.borrow_mut().save_new_file(added_file.clone()).unwrap();
-        let added_bytes = fs::read(&added_file).unwrap();
-        let saved = editor.open_file(added_file.clone()).unwrap();
-        assert_eq!(editor.cell_paragraph(saved, cell(0, 1)), Ok(""));
-        assert_eq!(editor.cell_paragraph(saved, cell(1, 1)), Ok(""));
-        assert_eq!(editor.cell_paragraph(saved, cell(0, 2)), Ok("위"));
-        assert_eq!(editor.cell_paragraph(saved, cell(1, 2)), Ok("아래"));
-        assert_eq!(editor.page_layout(saved, 0..1).unwrap().pages[0], added_page);
-        menu(owner, MenuCommand::Undo);
-        assert_eq!(state.preview.borrow().page().unwrap(), &original_page);
-        let undone = stamp();
-        menu(owner, MenuCommand::Undo);
-        assert_eq!(stamp(), undone);
+        let ordinary = {
+            let mut input = zip::ZipArchive::new(std::io::Cursor::new(&xml)).unwrap();
+            let marker = "META-INF/rhwp-hwp5-origin";
+            assert!(input.by_name(marker).is_ok());
+            let mut output = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            for index in 0..input.len() {
+                let entry = input.by_index(index).unwrap();
+                if entry.name() != marker { output.raw_copy_file(entry).unwrap(); }
+            }
+            output.finish().unwrap().into_inner()
+        };
+        for (ext, bytes) in [("hwp", &binary), ("hwpx", &ordinary)] {
+            let source = folder.path().join(format!("original.{ext}"));
+            fs::write(&source, bytes).unwrap();
+            assert!(state.create_document_tab(owner, Some(source.clone())));
+            let original = stamp();
+            let original_page = state.preview.borrow().page().unwrap().clone();
+            click(1, false);
+            menu(owner, MenuCommand::InsertColumnLeft);
+            assert_eq!(stamp().revision, original.revision + 1, "{ext}: {:?}; direct insertion: {:?}; source cell IDs: {:?}",
+                state.preview.borrow().notice(), {
+                    let probe = editor.open_document(bytes).unwrap();
+                    editor.insert_table_column(probe, table, 1, jueony_editor_native::TableColumnSide::Left).err()
+                }, (ext == "hwpx").then(|| column_paragraph_ids(bytes)));
+            let added_page = state.preview.borrow().page().unwrap().clone();
+            assert_eq!(added_page.merged_cells, original_page.merged_cells);
+            assert_eq!(added_page.table_cells.len(), 4);
+            let added_file = folder.path().join(format!("added.{ext}"));
+            state.preview.borrow_mut().save_new_file(added_file.clone()).unwrap();
+            let added_bytes = fs::read(&added_file).unwrap();
+            let saved = editor.open_file(added_file.clone()).unwrap();
+            assert_eq!(editor.cell_paragraph(saved, cell(0, 1)), Ok(""));
+            assert_eq!(editor.cell_paragraph(saved, cell(1, 1)), Ok(""));
+            assert_eq!(editor.cell_paragraph(saved, cell(0, 2)), Ok("위"));
+            assert_eq!(editor.cell_paragraph(saved, cell(1, 2)), Ok("아래"));
+            assert_eq!(editor.page_layout(saved, 0..1).unwrap().pages[0], added_page);
+            menu(owner, MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().page().unwrap(), &original_page);
+            let undone = stamp();
+            menu(owner, MenuCommand::Undo);
+            assert_eq!(stamp(), undone);
 
-        // Open the actual saved bytes in a separate tab before reverse deletion.
-        let reopened_path = folder.path().join("reopened.hwp");
-        fs::write(&reopened_path, &added_bytes).unwrap();
-        assert!(state.create_document_tab(owner, Some(reopened_path.clone())));
-        assert_eq!(state.preview.borrow().page().unwrap(), &added_page);
-        let reopened = stamp();
-        for (column, merged) in [(0, true), (2, false)] {
-            click(column, merged);
+            // Open the actual saved bytes in a separate tab before reverse deletion.
+            let reopened_path = folder.path().join(format!("reopened.{ext}"));
+            fs::write(&reopened_path, &added_bytes).unwrap();
+            assert!(state.create_document_tab(owner, Some(reopened_path.clone())));
+            assert_eq!(state.preview.borrow().page().unwrap(), &added_page);
+            let reopened = stamp();
+            for (column, merged) in [(0, true), (2, false)] {
+                click(column, merged);
+                menu(owner, MenuCommand::DeleteTableColumn);
+                assert_eq!(stamp(), reopened);
+            }
+            click(1, false);
             menu(owner, MenuCommand::DeleteTableColumn);
-            assert_eq!(stamp(), reopened);
+            assert_eq!(stamp().revision, reopened.revision + 1);
+            assert_eq!(state.preview.borrow().page().unwrap(), &original_page);
+            menu(owner, MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().page().unwrap(), &added_page);
+            let undone = stamp();
+            menu(owner, MenuCommand::Undo);
+            assert_eq!(stamp(), undone);
+            menu(owner, MenuCommand::Redo);
+            assert_eq!(state.preview.borrow().page().unwrap(), &original_page);
+            let restored_file = folder.path().join(format!("restored.{ext}"));
+            state.preview.borrow_mut().save_new_file(restored_file.clone()).unwrap();
+            let restored = editor.open_file(restored_file.clone()).unwrap();
+            assert_eq!(editor.page_layout(restored, 0..1).unwrap().pages[0], original_page);
+            assert_eq!(editor.cell_paragraph(restored, cell(0, 1)), Ok("위"));
+            assert_eq!(editor.cell_paragraph(restored, cell(1, 1)), Ok("아래"));
+            if ext == "hwpx" {
+                let source_ids = column_paragraph_ids(bytes);
+                let added_ids = column_paragraph_ids(&added_bytes);
+                assert_eq!(source_ids.len(), 3);
+                assert_eq!(added_ids.len(), 5);
+                for ((row, column), id) in &source_ids {
+                    let moved = if *column == 1 { 2 } else { 0 };
+                    assert_eq!(added_ids[&(*row, moved)], *id);
+                }
+                let old_ids: std::collections::HashSet<_> = source_ids.values().collect();
+                let new = [added_ids[&(0, 1)], added_ids[&(1, 1)]];
+                assert_ne!(new[0], new[1]);
+                assert!(new.iter().all(|id| !old_ids.contains(id)));
+                assert_eq!(column_paragraph_ids(&fs::read(restored_file).unwrap()), source_ids);
+            }
+            assert_eq!(fs::read(reopened_path).unwrap(), added_bytes);
+            assert_eq!(fs::read(added_file).unwrap(), added_bytes);
+            assert_eq!(&fs::read(source).unwrap(), bytes);
         }
-        click(1, false);
-        menu(owner, MenuCommand::DeleteTableColumn);
-        assert_eq!(stamp().revision, reopened.revision + 1);
-        assert_eq!(state.preview.borrow().page().unwrap(), &original_page);
-        menu(owner, MenuCommand::Undo);
-        assert_eq!(state.preview.borrow().page().unwrap(), &added_page);
-        let undone = stamp();
-        menu(owner, MenuCommand::Undo);
-        assert_eq!(stamp(), undone);
-        menu(owner, MenuCommand::Redo);
-        assert_eq!(state.preview.borrow().page().unwrap(), &original_page);
-        assert_eq!(fs::read(reopened_path).unwrap(), added_bytes);
-        assert_eq!(fs::read(added_file).unwrap(), added_bytes);
-        assert_eq!(fs::read(source).unwrap(), binary);
         FIXTURE.take();
     });
 }

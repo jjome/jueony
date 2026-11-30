@@ -1208,15 +1208,18 @@ mod tests {
             driver.borrow().as_ref().map_or((None, true), |driver| (Some(driver.mode), driver.cancel))
         });
         if matches!(mode, Some(Mode::EditStoredFormula)) {
+            let mut title = [0_u16; 64];
+            let title_len = unsafe { GetWindowTextW(dialog, &mut title) }.max(0) as usize;
             let field = unsafe { GetDlgItem(Some(dialog), dialog::FORMULA.into()) }.unwrap();
             let mut initial = [0_u16; 64];
             let length = unsafe { GetWindowTextW(field, &mut initial) }.max(0) as usize;
             let format = unsafe { GetDlgItem(Some(dialog), dialog::ONE_DECIMAL.into()) }.ok();
-            let observed = String::from_utf16_lossy(&initial[..length]) == "=SUM(A1:A2)"
+            let observed = owner_disabled && String::from_utf16_lossy(&title[..title_len]) == "왼쪽 저장 수식과 표시 형식 편집"
+                && String::from_utf16_lossy(&initial[..length]) == "=SUM(A1:A2)"
                 && set(w!("=AVERAGE(A1:A2)")) && format.is_some_and(|button| {
                     unsafe { SendMessageW(button, windows::Win32::UI::WindowsAndMessaging::BM_CLICK, None, None) };
                     press(dialog::PREVIEW.into());
-                    label().is_some_and(|text| text == "저장값 → 결과  3 → 10.5")
+                    label().is_some_and(|text| text == "저장값 → 결과  1행 2열 · 3 → 10.5")
                 });
             DRIVER.with(|driver| {
                 if let Some(driver) = driver.borrow_mut().as_mut() { driver.observed = observed; }

@@ -710,6 +710,10 @@ impl EngineDocument {
         let anchor = source.table.anchor;
         let document = self.core.document();
         let section = &document.sections[anchor.section];
+        let originally_without_rows = body_table(&self.core, source.table)
+            .and_then(|table| table.cells.get(index))
+            .and_then(|cell| cell.paragraphs.first())
+            .is_some_and(|paragraph| paragraph.serializable_line_segs().is_empty());
         let mut expected = copy_section_model(section);
         let mask = [(source, String::new())];
         if !raw_section_can_rebuild(section, &expected) { return Err(UnsupportedContent); }
@@ -764,10 +768,26 @@ impl EngineDocument {
                     // emits the typed parameters, which reopening caches again.
                     let Control::Table(table) = &mut expected_saved.paragraphs[anchor.paragraph].controls[source.table.control]
                         else { return Err(EditFailed); };
-                    let [Control::Field(field)] = table.cells[index].paragraphs[0].controls.as_mut_slice()
+                    let paragraph = &mut table.cells[index].paragraphs[0];
+                    let [Control::Field(field)] = paragraph.controls.as_mut_slice()
                         else { return Err(EditFailed); };
                     if field.raw_parameters_xml.is_some() || field.parameters.is_empty() { return Err(EditFailed); }
                     field.raw_parameters_xml = Some(field.parameters.render_xml("parameters"));
+                    // Editing the field reflows the result. HWPX omits its generated row
+                    // when the source cell carried no row cache. Require identical paint
+                    // before accepting this difference in the saved target paragraph.
+                    if originally_without_rows && matches!(paragraph.line_segs.as_slice(), [row]
+                        if row.tag & ::rhwp::model::paragraph::LineSeg::TAG_IMPLEMENTATION_PROPERTY != 0)
+                        && body_table(&saved.core, source.table).and_then(|table| table.cells.get(index))
+                            .and_then(|cell| cell.paragraphs.first()).is_some_and(|p| p.line_segs.is_empty())
+                    {
+                        if core.render_page_svg_native(0).map_err(|_| EditFailed)?
+                            != saved.core.render_page_svg_native(0).map_err(|_| EditFailed)?
+                        {
+                            return Err(EditFailed);
+                        }
+                        paragraph.line_segs.clear();
+                    }
                 }
                 if saved.stored_formula_parts_with_id(source)
                     != Some((current.field_id, current.expression.as_str(), format, current.calculated.as_str()))

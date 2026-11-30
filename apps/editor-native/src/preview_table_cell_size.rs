@@ -999,19 +999,13 @@ impl Preview {
     pub(crate) fn apply_equal_columns(
         &mut self, (target, rows, columns): (TableCellTarget, u16, (u16, u16)),
     ) -> Result<bool, DocumentError> {
-        self.apply_to_table_cell(target, |editor, version, cell| {
-            match editor.view_source(version) {
-                Ok(_) | Err(FileError::NoFileBinding) => {}
-                Err(_) => return Err(DocumentError::StaleVersion),
-            }
-            editor.equalize_columns(version, cell.table, rows, columns)
-        })
+        self.apply_table_geometry(target, |editor, version, cell| editor.equalize_columns(version, cell.table, rows, columns))
     }
 
     pub(crate) fn apply_equal_rows(
         &mut self, (target, columns, rows): (TableCellTarget, u16, (u16, u16)),
     ) -> Result<bool, DocumentError> {
-        self.apply_to_table_cell(target, |editor, version, cell| editor.equalize_rows(version, cell.table, columns, rows))
+        self.apply_table_geometry(target, |editor, version, cell| editor.equalize_rows(version, cell.table, columns, rows))
     }
 
     pub(crate) fn table_cell_size_target(&self) -> Option<(TableCellTarget, (PageLength, PageLength))> {
@@ -1067,13 +1061,7 @@ impl Preview {
     pub(crate) fn apply_table_outer_margin(
         &mut self, target: TableCellTarget, margin: [i16; 4],
     ) -> Result<bool, DocumentError> {
-        self.apply_to_table_cell(target, |editor, version, cell| {
-            match editor.view_source(version) {
-                Ok(_) | Err(FileError::NoFileBinding) => {}
-                Err(_) => return Err(DocumentError::StaleVersion),
-            }
-            editor.set_table_outer_margin(version, cell.table, margin)
-        })
+        self.apply_table_geometry(target, |editor, version, cell| editor.set_table_outer_margin(version, cell.table, margin))
     }
 
     pub(crate) fn table_default_padding_target(&self) -> Option<(TableCellTarget, [i16; 4])> {
@@ -1091,26 +1079,29 @@ impl Preview {
     pub(crate) fn apply_table_cell_size(
         &mut self, target: TableCellTarget, size: (PageLength, PageLength),
     ) -> Result<bool, DocumentError> {
-        self.apply_to_table_cell(target, |editor, version, cell| {
-            // The same path can name a different table after an external save.
-            match editor.view_source(version) {
-                Ok(_) | Err(FileError::NoFileBinding) => {}
-                Err(_) => return Err(DocumentError::StaleVersion),
-            }
-            editor.set_table_cell_size(version, cell, size)
-        })
+        self.apply_table_geometry(target, |editor, version, cell| editor.set_table_cell_size(version, cell, size))
     }
 
     pub(crate) fn apply_table_cell_padding(
         &mut self, target: TableCellTarget, padding: Option<[i16; 4]>,
     ) -> Result<bool, DocumentError> {
-        self.apply_to_table_cell(target, |editor, version, cell| editor.set_table_cell_padding(version, cell, padding))
+        self.apply_table_geometry(target, |editor, version, cell| editor.set_table_cell_padding(version, cell, padding))
     }
 
     pub(crate) fn apply_table_default_padding(
         &mut self, target: TableCellTarget, padding: [i16; 4],
     ) -> Result<bool, DocumentError> {
-        self.apply_to_table_cell(target, |editor, version, cell| editor.set_table_default_padding(version, cell.table, padding))
+        self.apply_table_geometry(target, |editor, version, cell| editor.set_table_default_padding(version, cell.table, padding))
+    }
+
+    fn apply_table_geometry(
+        &mut self, target: TableCellTarget,
+        edit: impl FnOnce(&mut jueony_editor_native::Jueony, DocumentVersion, CellParagraph) -> Result<DocumentVersion, DocumentError>,
+    ) -> Result<bool, DocumentError> {
+        self.apply_to_table_cell(target, |editor, version, cell| {
+            crate::agent_review::verify_bound_source(editor, version).map_err(|_| DocumentError::StaleVersion)?;
+            edit(editor, version, cell)
+        })
     }
 
     pub(crate) fn verify_table_cell_target(&self, target: &TableCellTarget) -> Result<(), DocumentError> {

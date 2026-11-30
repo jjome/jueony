@@ -6938,6 +6938,9 @@ impl WindowState {
         let proposal = self.preview.borrow().preview_manual_table_fill(kind);
         let proposal = match proposal {
             Ok(proposal) => proposal,
+            Err(DocumentError::InvalidTableDate) => return self.set_notice(
+                hwnd, "시작 날짜의 형식과 날짜 범위를 확인하세요. 시작 날짜와 채울 날짜는 1년부터 9999년 사이의 실제 날짜여야 합니다.",
+            ),
             Err(_) => return self.set_notice(hwnd, selection_help),
         };
         let count = proposal.values.len();
@@ -6959,8 +6962,11 @@ impl WindowState {
             return self.set_notice(hwnd, "셀 채우기를 취소했습니다.");
         }
         if answer == IDYES && !self.tsf_is_composing() && !self.file_prompt.get() {
-            if !review_scope_is_current() || !self.active_document_allows_cell_edit() {
-                return self.set_notice(hwnd, "현재 업무, 표 또는 원본 보호 상태가 바뀌었습니다.");
+            if !review_scope_is_current() {
+                return self.set_notice(hwnd, "현재 업무나 문서 탭이 바뀌었습니다. 다시 미리 보세요.");
+            }
+            if !self.active_document_allows_cell_edit() {
+                return self.set_notice(hwnd, "보호된 문서에는 셀 채우기를 적용할 수 없습니다.");
             }
             self.run_edit_key(hwnd, |preview| {
                 if !review_scope_is_current() {

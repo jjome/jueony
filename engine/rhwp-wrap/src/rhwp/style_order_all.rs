@@ -10,7 +10,7 @@
 
 use ::rhwp::model::{
     control::Control,
-    document::{Document as EngineModel, Section},
+    document::{Document as EngineModel, Section, SectionDef},
     paragraph::Paragraph,
     raw_provenance::{doc_info_model_digest, section_model_digest},
     shape::{Caption, ShapeObject},
@@ -219,6 +219,91 @@ fn doc_info_without_styles(model: &EngineModel) -> [u8; 32] {
     doc_info_model_digest(&info, &model.doc_properties)
 }
 
+/// Every section definition of a section: its own and the copies its paragraphs carry.
+fn section_definitions_mut(section: &mut Section) -> Vec<&mut SectionDef> {
+    let mut definitions = vec![&mut section.section_def];
+    for paragraph in &mut section.paragraphs {
+        for control in &mut paragraph.controls {
+            if let Control::SectionDef(definition) = control {
+                definitions.push(&mut **definition);
+            }
+        }
+    }
+    definitions
+}
+
+/// A section's model digest without the raw lists of sealed HWP master pages. The
+/// engine writes a changed sealed master page from its model, so the raw list of the
+/// saved plan is a new rendering of the remapped model; the master page models stay
+/// in the digest and must match.
+fn comparable_section_digest(section: &Section) -> [u8; 32] {
+    let mut section = section.clone();
+    for definition in section_definitions_mut(&mut section) {
+        if definition.raw_master_pages_seal.is_some() {
+            if let Some(start) = definition.raw_master_pages_start() {
+                definition.extra_child_records.truncate(start);
+            }
+        }
+    }
+    section_model_digest(&section)
+}
+
+/// Whether the move renumbers a style reference on any master page.
+fn master_page_references_change(model: &EngineModel, new_ids: &[u8; 256]) -> bool {
+    let mut changes = false;
+    {
+        let mut visit = |slot: Slot<'_>| -> Result<(), EditDocumentError> {
+            let old = match slot {
+                Slot::Paragraph(style, _, _) => usize::from(*style),
+                Slot::Ruby(style, _) => usize::from(*style),
+            };
+            changes |= new_ids.get(old).is_some_and(|new| usize::from(*new) != old);
+            Ok(())
+        };
+        for section in &model.sections {
+            let mut section = section.clone();
+            for definition in section_definitions_mut(&mut section) {
+                for page in &mut definition.master_pages {
+                    let _ = walk_paragraphs(&mut page.paragraphs, false, &mut visit);
+                }
+            }
+        }
+    }
+    changes
+}
+
+/// Makes every sealed master page of the model read as changed, so the next save
+/// writes it from the model, and drops the raw streams of those sections.
+fn force_master_page_rewrite(model: &mut EngineModel) {
+    for section in &mut model.sections {
+        let mut forced = false;
+        for definition in section_definitions_mut(section) {
+            if let Some(seal) = definition.raw_master_pages_seal.as_mut() {
+                seal[0] ^= 0xff;
+                forced = true;
+            }
+        }
+        if forced {
+            section.raw_stream = None;
+            section.raw_provenance = None;
+        }
+    }
+}
+
+/// The raw master page lists of every section definition, as stored records.
+fn raw_master_lists(model: &EngineModel) -> Vec<Vec<(u16, u16, Vec<u8>)>> {
+    let mut lists = Vec::new();
+    for section in &model.sections {
+        let mut section = section.clone();
+        for definition in section_definitions_mut(&mut section) {
+            let start = definition.raw_master_pages_start().unwrap_or(definition.extra_child_records.len());
+            lists.push(definition.extra_child_records[start..].iter()
+                .map(|raw| (raw.tag_id, raw.level, raw.data.clone())).collect());
+        }
+    }
+    lists
+}
+
 impl EngineDocument {
     /// Moves a paragraph style and remaps every style reference the native model holds.
     /// `move_paragraph_style` uses this only after its narrower owner checks decline.
@@ -271,6 +356,18 @@ impl EngineDocument {
         // Saving the plan must equal saving the unchanged document with the same remap.
         let saved = reopen(&staged)?;
         let baseline = reopen(&stage(document)?)?;
+        // An HWP master page whose references change is written from its model, not
+        // from its raw list (engine patch `g038-hwp-master`). Rewriting the unchanged
+        // saved models must give back the saved raw lists byte for byte, so the model
+        // carries everything those lists hold.
+        if hwp && master_page_references_change(baseline.inner.core.document(), &new_ids) {
+            let mut forced = baseline.inner.core.document().clone();
+            force_master_page_rewrite(&mut forced);
+            let rewritten = reopen(&stage(&forced)?)?;
+            if raw_master_lists(rewritten.inner.core.document()) != raw_master_lists(baseline.inner.core.document()) {
+                return Err(failed);
+            }
+        }
         let mut expected = baseline.inner.core.document().clone();
         if expected.doc_info.styles.len() != count {
             return Err(failed);
@@ -281,7 +378,7 @@ impl EngineDocument {
         if style_references(actual).map_err(|_| failed)? != expected_references
             || actual.sections.len() != expected.sections.len()
             || actual.sections.iter().zip(&expected.sections)
-                .any(|(saved, expected)| section_model_digest(saved) != section_model_digest(expected))
+                .any(|(saved, expected)| comparable_section_digest(saved) != comparable_section_digest(expected))
             || style_signatures(actual) != style_signatures(&expected)
             || doc_info_without_styles(actual) != doc_info_without_styles(&expected)
         {
@@ -525,6 +622,72 @@ mod tests {
             let mut renumbered = model_with(guarded(1));
             assert_eq!(remap_sections(&mut renumbered, &new_ids, 4, true),
                 Err(EditDocumentError::UnsupportedContent), "{name}");
+        }
+    }
+
+    /// A master page read from an HWP file is a raw list in its section definition.
+    /// With the engine patch `g038-hwp-master` the renumbered reference reaches the
+    /// file, a second move works on the rewritten list, and moving back gives the
+    /// original raw list byte for byte. HWPX writes master pages from the model.
+    #[test]
+    fn g038_hwp_master_page_references_reach_the_file() {
+        use crate::{new_document, open_document, BodyParagraph, DocumentEdit, NewDocument, TextRange};
+        const FRONT: &str = "G038 바탕쪽 앞";
+        const BACK: &str = "G038 바탕쪽 뒤";
+        const MASTER: &str = r##"{"text":"바탕쪽 글","x":0,"y":0,"fontSize":1000,"color":"#000000","bold":false}"##;
+        let body = BodyParagraph { section: 0, paragraph: 0 };
+        let mut source = new_document(NewDocument::default()).unwrap();
+        source.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: body, bytes: 0..0 }, replacement: "본문" })
+            .unwrap();
+        let front = source.create_paragraph_style(0, FRONT).unwrap();
+        let back = source.create_paragraph_style(0, BACK).unwrap();
+        assert_eq!(back, front + 1);
+        let mut seed = open_document(&source.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        seed.inner.core.set_master_page_text_native(0, "both", MASTER).unwrap();
+        let section = &mut seed.inner.core.document_mut().sections[0];
+        for definition in section_definitions_mut(section) {
+            for page in &mut definition.master_pages {
+                for paragraph in &mut page.paragraphs {
+                    paragraph.style_id = back;
+                }
+            }
+        }
+        section.raw_stream = None;
+        let master_styles = |document: &crate::Document| -> Vec<u8> {
+            let mut section = document.inner.core.document().sections[0].clone();
+            let styles: Vec<u8> = section_definitions_mut(&mut section).into_iter().flat_map(|definition| {
+                definition.master_pages.iter()
+                    .flat_map(|page| page.paragraphs.iter().map(|paragraph| paragraph.style_id))
+                    .collect::<Vec<_>>()
+            }).collect();
+            styles
+        };
+        let only = |styles: Vec<u8>, style: u8| !styles.is_empty() && styles.iter().all(|found| *found == style);
+
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut document = open_document(&seed.encode(format).unwrap()).unwrap();
+            assert!(only(master_styles(&document), back), "{format:?}: {:?}", master_styles(&document));
+            let sealed = document.inner.core.document().sections[0].section_def.raw_master_pages_seal.is_some();
+            assert_eq!(sealed, format == DocumentFormat::Hwp, "{format:?}: only HWP keeps a raw master list");
+            let raw_before = raw_master_lists(document.inner.core.document());
+            let before = document.encode(format).unwrap();
+            let checkpoint = document.checkpoint().unwrap();
+
+            assert_eq!(document.move_paragraph_style(back, front), Ok(true), "{format:?}");
+            assert!(only(master_styles(&document), front), "{format:?}");
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert!(only(master_styles(&reopened), front), "{format:?}: the renumbered reference reaches the file");
+            assert!(reopened.paragraph_style_declarations().contains(&(front, BACK.into())), "{format:?}");
+            assert!(reopened.paragraph_style_declarations().contains(&(back, FRONT.into())), "{format:?}");
+
+            // The live master page is now written from its model; a second move works too.
+            assert_eq!(document.move_paragraph_style(front, back), Ok(true), "{format:?} back");
+            let restored = open_document(&document.encode(format).unwrap()).unwrap();
+            assert!(only(master_styles(&restored), back), "{format:?} back");
+            assert_eq!(raw_master_lists(restored.inner.core.document()), raw_before, "{format:?}: the same raw list");
+
+            document.restore_checkpoint(&checkpoint).unwrap();
+            assert!(document.encode(format).unwrap() == before, "{format:?}: one undo step");
         }
     }
 

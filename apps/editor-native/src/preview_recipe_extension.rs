@@ -7,10 +7,14 @@ use jueony_editor_native::macro_replay::{
     MasterLineCreationProposal, SectionPageBorderProposal, SectionParityBackgroundProposal, TableObjectProposal,
     TableObjectRequest, TableObjectTarget,
 };
+use jueony_editor_native::macro_replay::{NestedObjectProposal, SectionStructureProposal};
 use jueony_editor_native::macro_store::MacroStoreError;
 use jueony_editor_native::{
     BackgroundParity, BodyObjectAddress, BodyObjectStory, PageBorderPages, SectionPageBorderPolicy,
 };
+
+#[path = "preview_recipe_round_two.rs"]
+mod round_two;
 
 type Refusal = &'static str;
 
@@ -27,21 +31,39 @@ pub(crate) enum RecipeExtensionKind {
     TableDefaultPadding,
     TextBoxText,
     CaptionText,
+    PageNumber,
+    PageHide,
+    Gradient,
+    PngBackground,
+    SectionBreak,
+    SectionMerge,
+    TableSpan,
+    NestedCellText,
+    EquationScript,
 }
 
 /// The commands offered when a definition has no recording yet, in menu order.
-pub(crate) const RECIPE_EXTENSION_KINDS: [(RecipeExtensionKind, &str); 11] = [
+pub(crate) const RECIPE_EXTENSION_KINDS: [(RecipeExtensionKind, &str); 20] = [
     (RecipeExtensionKind::PageBorder, "구역 쪽 테두리 표시 범위"),
     (RecipeExtensionKind::OddBackground, "구역 홀수 쪽 배경"),
     (RecipeExtensionKind::EvenBackground, "구역 짝수 쪽 배경"),
+    (RecipeExtensionKind::Gradient, "구역 그러데이션 배경"),
+    (RecipeExtensionKind::PngBackground, "구역 첫 쪽 PNG 배경"),
     (RecipeExtensionKind::MasterLine, "바탕쪽 한 줄 새로 만들기"),
+    (RecipeExtensionKind::PageNumber, "쪽 번호 위치"),
+    (RecipeExtensionKind::PageHide, "현재 쪽 감추기"),
+    (RecipeExtensionKind::SectionBreak, "캐럿 위치에서 구역 나누기"),
+    (RecipeExtensionKind::SectionMerge, "현재 구역을 앞 구역과 합치기"),
     (RecipeExtensionKind::CellFill, "표 셀 배경"),
     (RecipeExtensionKind::CellPadding, "표 셀 안 여백"),
     (RecipeExtensionKind::CellSize, "표 셀 크기"),
     (RecipeExtensionKind::TableOuterMargin, "표 바깥 여백"),
     (RecipeExtensionKind::TableDefaultPadding, "표 기본 안 여백"),
+    (RecipeExtensionKind::TableSpan, "표 셀 병합·나누기"),
+    (RecipeExtensionKind::NestedCellText, "중첩 표 셀 문구 바꾸기"),
     (RecipeExtensionKind::TextBoxText, "글상자 첫 문단"),
     (RecipeExtensionKind::CaptionText, "개체 캡션 첫 문단"),
+    (RecipeExtensionKind::EquationScript, "현재 쪽 수식 바꾸기"),
 ];
 
 impl RecipeExtensionKind {
@@ -55,7 +77,29 @@ impl RecipeExtensionKind {
             Self::CellSize => "너비 높이 (HWPUNIT)",
             Self::TableOuterMargin | Self::TableDefaultPadding => "왼쪽 오른쪽 위 아래 (HWPUNIT)",
             Self::TextBoxText | Self::CaptionText => "첫 문단을 바꿀 한 줄",
+            Self::PageNumber => "위 또는 아래 (쪽 가운데)",
+            Self::PageHide => "감출 항목: 머리말 꼬리말 바탕쪽 테두리 채우기 쪽번호 (없음은 모두 표시)",
+            Self::Gradient => "#시작색 #끝색 각도(0–359), 홀수 또는 짝수를 덧붙이면 해당 쪽만",
+            Self::TableSpan => "병합 시작행 시작열 끝행 끝열, 또는 나누기 행 열 (1부터)",
+            Self::NestedCellText => "찾을 문구 => 바꿀 문구 (중첩 표 셀에서 한 곳만 일치해야 함)",
+            Self::EquationScript => "현재 쪽의 수식 하나에 넣을 스크립트",
+            Self::PngBackground | Self::SectionBreak | Self::SectionMerge => "",
         }
+    }
+
+    /// Whether the window asks for a typed value before the review.
+    pub(crate) fn needs_input(self) -> bool {
+        !matches!(self, Self::PngBackground | Self::SectionBreak | Self::SectionMerge)
+    }
+
+    /// Whether the window asks for a PNG file before the review.
+    pub(crate) fn needs_png(self) -> bool {
+        self == Self::PngBackground
+    }
+
+    fn is_round_two(self) -> bool {
+        matches!(self, Self::PageNumber | Self::PageHide | Self::Gradient | Self::PngBackground | Self::SectionBreak
+            | Self::SectionMerge | Self::TableSpan | Self::NestedCellText | Self::EquationScript)
     }
 }
 
@@ -155,6 +199,8 @@ pub(crate) enum RecipeExtensionReview {
     Parity(SectionParityBackgroundProposal),
     Master(MasterLineCreationProposal),
     TableObject(TableObjectProposal),
+    Structure(SectionStructureProposal),
+    NestedObject(NestedObjectProposal),
 }
 
 impl RecipeExtensionReview {
@@ -164,6 +210,8 @@ impl RecipeExtensionReview {
             Self::Parity(proposal) => proposal.review_text(),
             Self::Master(proposal) => proposal.review_text(),
             Self::TableObject(proposal) => proposal.review_text(),
+            Self::Structure(proposal) => proposal.review_text(),
+            Self::NestedObject(proposal) => proposal.review_text(),
         }
     }
 }
@@ -202,6 +250,9 @@ impl Preview {
     /// The current value in the notation the recording prompt accepts, or an empty string.
     pub(crate) fn recipe_extension_initial(&self, kind: RecipeExtensionKind) -> String {
         use RecipeExtensionKind as Kind;
+        if kind.is_round_two() {
+            return self.round_two_initial(kind);
+        }
         let editor = &self.editor;
         let units = |values: [i16; 4]| values.map(|value| value.to_string()).join(" ");
         let value = match kind {
@@ -236,17 +287,22 @@ impl Preview {
                     editor.body_object_text(version, owner, story, 0).ok().map(str::to_owned)
                 })
             }
+            _ => None,
         };
         value.unwrap_or_default()
     }
 
     /// Reviews a new command on the current target. Nothing is edited.
+    /// `png` holds the approved file bytes for the PNG background command.
     pub(crate) fn preview_recipe_extension_record(
-        &self, kind: RecipeExtensionKind, input: &str,
+        &self, kind: RecipeExtensionKind, input: &str, png: Option<&[u8]>,
     ) -> Result<RecipeExtensionReview, Refusal> {
         use RecipeExtensionKind as Kind;
         const INVALID: Refusal = "입력 형식을 확인하세요.";
         const REFUSED: Refusal = "현재 대상에서 이 명령을 기록할 수 없습니다. 값이 이미 같거나 지원하지 않는 대상입니다.";
+        if kind.is_round_two() {
+            return self.preview_round_two_record(kind, input, png);
+        }
         let format = self.preferred_format();
         let editor = &self.editor;
         Ok(match kind {
@@ -296,6 +352,7 @@ impl Preview {
                     TableObjectProposal::preview(editor, version, format, request).map_err(|_| REFUSED)?,
                 )
             }
+            _ => return Err(REFUSED),
         })
     }
 
@@ -304,6 +361,9 @@ impl Preview {
         const CHANGED: Refusal = "기록한 대상과 현재 대상이 다릅니다. 같은 구역·셀·개체와 기록 당시의 값을 확인하세요.";
         let format = self.preferred_format();
         let editor = &self.editor;
+        if let Some(review) = self.preview_round_two_replay(recipe) {
+            return review;
+        }
         if recipe.is_section_page_border_recording() {
             let (version, section) = self.recipe_section()?;
             return recipe.preview_section_page_border_at_selected_section(editor, version, section)
@@ -342,6 +402,15 @@ impl Preview {
         let cell_caret = self.cell_focus.map(|focus| focus.caret);
         let cell_target = matches!(&review, RecipeExtensionReview::TableObject(proposal)
             if matches!(proposal.target(), TableObjectTarget::Cell(_)));
+        // A split or merge can remove the old caret paragraph, and a span edit can remove the old cell.
+        let body_caret = match &review {
+            RecipeExtensionReview::Structure(proposal) => proposal.caret_after(),
+            _ => None,
+        };
+        let span_caret = match &review {
+            RecipeExtensionReview::NestedObject(proposal) => proposal.table_caret(),
+            _ => None,
+        };
         let editor = &mut self.editor;
         let outcome = match (review, publish) {
             (RecipeExtensionReview::Border(proposal), Some(publish)) => proposal.approve().record(editor, version, publish)?,
@@ -352,14 +421,21 @@ impl Preview {
             (RecipeExtensionReview::TableObject(proposal), Some(publish)) =>
                 proposal.approve().record(editor, version, publish)?,
             (RecipeExtensionReview::TableObject(proposal), None) => Ok(proposal.approve().apply(editor, version)?),
+            (RecipeExtensionReview::Structure(proposal), Some(publish)) => proposal.approve().record(editor, version, publish)?,
+            (RecipeExtensionReview::Structure(proposal), None) => Ok(proposal.approve().apply(editor, version)?),
+            (RecipeExtensionReview::NestedObject(proposal), Some(publish)) =>
+                proposal.approve().record(editor, version, publish)?,
+            (RecipeExtensionReview::NestedObject(proposal), None) => Ok(proposal.approve().apply(editor, version)?),
         };
         let updated = match outcome {
             Ok(updated) => updated,
             Err(error) => return Ok(Err(error)),
         };
         self.cancel_pending_input();
-        match (cell_target, cell_caret) {
-            (true, Some(caret)) => self.finish_table_structure(updated, caret, "승인한 표 명령을 적용했습니다."),
+        match (body_caret, span_caret, cell_target, cell_caret) {
+            (Some(caret), ..) if self.cell_focus.is_none() => self.apply_edit(Ok(EditReceipt { version: updated, caret })),
+            (_, Some(caret), _, Some(_)) => self.finish_table_structure(updated, caret, "승인한 표 명령을 적용했습니다."),
+            (_, _, true, Some(caret)) => self.finish_table_structure(updated, caret, "승인한 표 명령을 적용했습니다."),
             _ => self.refresh_story_page(updated),
         }
         Ok(Ok(()))
@@ -411,7 +487,11 @@ mod tests {
         let shown = format_recipe_border(SectionPageBorderPolicy { both: included, ..current });
         assert_eq!(shown, "모든쪽 머리말포함 꼬리말포함");
         assert!(parse_recipe_border(&shown, current).is_some());
-        assert_eq!(RECIPE_EXTENSION_KINDS.len(), 11);
-        assert!(RECIPE_EXTENSION_KINDS.iter().all(|(kind, label)| !label.is_empty() && !kind.prompt().is_empty()));
+        assert_eq!(RECIPE_EXTENSION_KINDS.len(), 20);
+        assert!(RECIPE_EXTENSION_KINDS.iter().all(|(kind, label)| !label.is_empty() && kind.prompt().is_empty() != kind.needs_input()));
+        let mut kinds: Vec<_> = RECIPE_EXTENSION_KINDS.iter().map(|(kind, _)| format!("{kind:?}")).collect();
+        kinds.sort();
+        kinds.dedup();
+        assert_eq!(kinds.len(), RECIPE_EXTENSION_KINDS.len(), "each command appears once in the menu");
     }
 }

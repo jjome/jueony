@@ -1759,6 +1759,15 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.direct_story_form(version)
     }
 
+    /// Proves on a same-format shadow copy that a floating PNG can be placed inline. `saved` is the
+    /// encoded revision and `text` its anchor paragraph, both read from this editor.
+    pub(crate) fn prove_inline_png_placement(
+        &self, saved: &[u8], format: DocumentFormat, owner: BodyObjectAddress,
+        shown_png: &[u8], shown_bounds: [f64; 4], text: &str,
+    ) -> Option<crate::contracts::InlinePngPlacementProof> {
+        self.host.prove_inline_png_placement(saved, format, owner, shown_png, shown_bounds, text)
+    }
+
     pub fn delete_header_footer(
         &mut self, version: DocumentVersion, address: HeaderFooterAddress,
     ) -> Result<DocumentVersion, DocumentError> {

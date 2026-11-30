@@ -64,6 +64,18 @@ use section_page_recipes::{MasterLineCreation, SectionPageBorderChange, SectionP
 mod table_object_recipes;
 pub use table_object_recipes::{ApprovedTableObjectEdit, TableObjectProposal, TableObjectRequest, TableObjectTarget};
 use table_object_recipes::{CellFillChange, CellPaddingChange, CellSizeChange, ObjectTextChange, TableMarginsChange};
+#[path = "section_structure_recipes.rs"]
+mod section_structure_recipes;
+pub use section_structure_recipes::{
+    ApprovedSectionStructureEdit, RecordedTarget, SectionStructureProposal, SectionStructureRequest,
+};
+use section_structure_recipes::{
+    PageHideChange, PageNumberChange, SectionBreakChange, SectionGradientChange, SectionMergeChange, SectionPngChange,
+};
+#[path = "nested_object_recipes.rs"]
+mod nested_object_recipes;
+pub use nested_object_recipes::{ApprovedNestedObjectEdit, NestedObjectProposal, NestedObjectRequest};
+use nested_object_recipes::{EquationScriptChange, NestedCellTextChange, TableSpanChange};
 use sha2::{Digest, Sha256};
 
 use crate::{DocumentFormat, DocumentVersion, Jueony, Paragraph, ReplaceText, SectionPageSetup, TextRange};
@@ -112,6 +124,12 @@ pub enum ReplayError {
     ChangedCellSize,
     ChangedTableMargins,
     ChangedObjectText,
+    ChangedPageNumber,
+    ChangedPageHide,
+    ChangedSectionStructure,
+    ChangedTableSpan,
+    ChangedNestedCellText,
+    ChangedEquation,
 }
 
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
@@ -175,6 +193,15 @@ enum Command {
     SetCellSize(CellSizeChange),
     SetTableMargins(TableMarginsChange),
     ReplaceObjectText(ObjectTextChange),
+    SetPageNumberPosition(PageNumberChange),
+    SetPageHide(PageHideChange),
+    SetSectionGradient(SectionGradientChange),
+    SetSectionPngBackground(SectionPngChange),
+    InsertSectionBreak(SectionBreakChange),
+    MergeSections(SectionMergeChange),
+    EditTableSpan(TableSpanChange),
+    ReplaceNestedCellText(NestedCellTextChange),
+    ReplaceEquationScript(EquationScriptChange),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1478,6 +1505,9 @@ impl DocumentMacro {
             Command::SetSectionPageBorder(_) | Command::SetSectionParityBackground(_) | Command::CreateMasterLine(_) => 38,
             Command::SetCellFill(_) | Command::SetCellPadding(_) | Command::SetCellSize(_)
             | Command::SetTableMargins(_) | Command::ReplaceObjectText(_) => 39,
+            Command::SetPageNumberPosition(_) | Command::SetPageHide(_) | Command::SetSectionGradient(_)
+            | Command::SetSectionPngBackground(_) | Command::InsertSectionBreak(_) | Command::MergeSections(_) => 40,
+            Command::EditTableSpan(_) | Command::ReplaceNestedCellText(_) | Command::ReplaceEquationScript(_) => 41,
         }).max().unwrap_or(1)
     }
 
@@ -1558,7 +1588,9 @@ impl DocumentMacro {
             [Command::SetSectionPageBorder(_)] => Some("구역 쪽 테두리 표시"),
             [Command::SetSectionParityBackground(_)] => Some("구역 홀짝 쪽 배경"),
             [Command::CreateMasterLine(_)] => Some("바탕쪽 한 줄 만들기"),
-            [command] => table_object_recipes::exchange_label(command),
+            [command] => table_object_recipes::exchange_label(command)
+                .or_else(|| section_structure_recipes::exchange_label(command))
+                .or_else(|| nested_object_recipes::exchange_label(command)),
             _ => None,
         }
     }
@@ -1613,6 +1645,11 @@ impl DocumentMacro {
                 Command::SetCellFill(_) | Command::SetCellPadding(_) | Command::SetCellSize(_)
                 | Command::SetTableMargins(_) | Command::ReplaceObjectText(_) =>
                     self.commands.len() == 1 && self.variables.is_empty() && table_object_recipes::valid_command(command),
+                Command::SetPageNumberPosition(_) | Command::SetPageHide(_) | Command::SetSectionGradient(_)
+                | Command::SetSectionPngBackground(_) | Command::InsertSectionBreak(_) | Command::MergeSections(_) =>
+                    self.commands.len() == 1 && self.variables.is_empty() && section_structure_recipes::valid_command(command),
+                Command::EditTableSpan(_) | Command::ReplaceNestedCellText(_) | Command::ReplaceEquationScript(_) =>
+                    self.commands.len() == 1 && self.variables.is_empty() && nested_object_recipes::valid_command(command),
             })
     }
 
@@ -1712,6 +1749,11 @@ impl DocumentMacro {
                 Command::SetCellFill(_) | Command::SetCellPadding(_) | Command::SetCellSize(_)
                 | Command::SetTableMargins(_) | Command::ReplaceObjectText(_) =>
                     table_object_recipes::apply_command_to_copy(command, &mut editor, version)?,
+                Command::SetPageNumberPosition(_) | Command::SetPageHide(_) | Command::SetSectionGradient(_)
+                | Command::SetSectionPngBackground(_) | Command::InsertSectionBreak(_) | Command::MergeSections(_) =>
+                    section_structure_recipes::apply_command_to_copy(command, &mut editor, version)?,
+                Command::EditTableSpan(_) | Command::ReplaceNestedCellText(_) | Command::ReplaceEquationScript(_) =>
+                    nested_object_recipes::apply_command_to_copy(command, &mut editor, version)?,
             };
         }
         Ok((editor, version))

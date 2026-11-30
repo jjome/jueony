@@ -28,6 +28,24 @@ impl SectionColumnsReview {
         };
         AgentReviewText { before: label(current), after: label(self.next), changed: 1 }
     }
+
+    /// The column count and gap of the current section that change, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        use crate::review_structure::{StructureKind, StructureUnit};
+        let (section, (count, gap)) = self.target.initial();
+        let (next_count, next_gap) = self.next;
+        let location = format!("{section}구역 · {}쪽", self.target.page + 1);
+        let mut units = Vec::new();
+        if count != next_count {
+            units.push(StructureUnit::replace(StructureKind::Section, &location,
+                &format!("동일 너비 {count}단"), &format!("동일 너비 {next_count}단")));
+        }
+        if gap != next_gap {
+            units.push(StructureUnit::replace(StructureKind::Section, &location,
+                &format!("단 간격 {} HWPUNIT", gap.0), &format!("단 간격 {} HWPUNIT", next_gap.0)));
+        }
+        units
+    }
 }
 
 impl Preview {

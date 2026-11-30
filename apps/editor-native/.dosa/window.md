@@ -22,18 +22,37 @@ AI 메뉴에서 OpenAI·Claude·Gemini·HyperCLOVA X를 고른다. `Ctrl+Shift+M
 
 `Ctrl+O`는 파일 열기, `Ctrl+S`는 현재 파일 저장, `Ctrl+Shift+S`는 새 파일 이름으로 저장한다. 파일 바인딩이 없는 문서는 `Ctrl+S`로 새 이름을 고른다. 미저장 변경이 있는 문서를 열거나 창을 닫을 때 저장·폐기·취소를 확인한다. 취소와 실패는 현재 문서와 파일 바인딩에 영향을 주지 않는다. [파일 경로 선택](file_dialog.md)
 
+## 코드 위치
+
+[window.rs](../src/window.rs)는 셸이다. 창 클래스 등록과 생성(`run`, `Window::start`, `Window::create`, `draw_initial_frame`), `window_proc`의 메시지 연결, `WindowState` 필드와 조립, 작은 공통 도우미만 둔다. 기능 동작은 `WindowState`(또는 `Window`)에 대한 `impl` 블록을 하위 모듈로 나누어 둔다. 하위 모듈은 `use super::*`로 셸의 항목을 쓰고, 메서드는 `pub(super)`로 `window` 모듈 안에서만 보인다.
+
+| 책임 | 모듈 |
+| --- | --- |
+| 메시지·메뉴·파일 명령 분배 | [message_dispatch](../src/window_message_dispatch.rs) · [menu_dispatch](../src/window_menu_dispatch.rs) · [file_commands](../src/window_file_commands.rs) |
+| 키·마우스·TSF 입력 | [key_input](../src/window_key_input.rs) · [key_routes](../src/window_key_routes.rs) · [body_navigation_keys](../src/window_body_navigation_keys.rs) · [edit_clipboard](../src/window_edit_clipboard.rs) · [read_only_section](../src/window_read_only_section.rs) · [pointer_drag](../src/window_pointer_drag.rs) · [rectangle_caret](../src/window_rectangle_caret.rs) · [group_highlight](../src/window_group_highlight.rs) · [tsf_binding](../src/window_tsf_binding.rs) |
+| 그리기와 보기 | [paint](../src/window_paint.rs) · [view_zoom](../src/window_view_zoom.rs) · [view_profile](../src/window_view_profile.rs) |
+| 찾기 | [find](../src/window_find.rs) |
+| 문서 파일 | [document_open](../src/window_document_open.rs) · [document_save](../src/window_document_save.rs) · [recent_documents](../src/window_recent_documents.rs) · [text_import](../src/window_text_import.rs) · [print_output](../src/window_print_output.rs) · [recovery_session](../src/window_recovery_session.rs) · [new_document_defaults](../src/window_new_document_defaults.rs) |
+| 본문·개체·표·구역 명령 | [body_commands](../src/window_body_commands.rs) · [body_notes](../src/window_body_notes.rs) · [body_bookmarks](../src/window_body_bookmarks.rs) · [body_memos](../src/window_body_memos.rs) · [body_input_field](../src/window_body_input_field.rs) · [header_footer](../src/window_header_footer.rs) · [object_commands](../src/window_object_commands.rs) · [object_caption](../src/window_object_caption.rs) · [insert_commands](../src/window_insert_commands.rs) · [table_commands](../src/window_table_commands.rs) · [section_design](../src/window_section_design.rs) · [section_structure](../src/window_section_structure.rs) |
+| 업무·매크로·AI | [workspaces](../src/window_workspaces.rs) · [chat_history](../src/window_chat_history.rs) · [document_audit](../src/window_document_audit.rs) · [macro_library](../src/window_macro_library.rs) · [model_keys](../src/window_model_keys.rs) · [model_requests](../src/window_model_requests.rs) · [model_completion](../src/window_model_completion.rs) · [read_requests](../src/window_read_requests.rs) · [reference_requests](../src/window_reference_requests.rs) · [local_model](../src/window_local_model.rs) · [local_audit](../src/window_local_audit.rs) · [header_footer_agent](../src/window_header_footer_agent.rs) · [section_agent](../src/window_section_agent.rs) |
+| 소유 대화상자의 활성화와 배치 | [modal_activation](../src/modal_activation.rs) · [screen_fit](../src/screen_fit.rs) |
+
+위 표는 셸에서 나눈 모듈이다. 이 밖의 `window_*.rs`는 기능별로 따로 만든 모듈이며 같은 방식으로 `WindowState`에 메서드를 더한다.
+
 ## 로컬 IPR
 
 | 의도 | 의사 코드 | 구현 |
 | --- | --- | --- |
-| 유효한 첫 표시부터 시작한다 | DPI를 구성한 후 창을 등록하고 만든다. 첫 Direct2D 프레임을 확인한 뒤 Windows 메시지를 계속 처리한다. | `run`, `Window::create`, `draw_initial_frame` |
-| 창의 보기와 확정 입력을 반영한다 | 크기·포커스·보기 값이 바뀌면 다시 그린다. 키 메시지는 TSF가 먼저 살피고, 조합 외 `WM_CHAR`는 현재 문단으로 전달한다. DPI 변경 시 Windows가 보낸 권장 창 크기를 적용한다. | `window_proc`, `WindowState` |
-| 본문·셀 끌기 중 마우스를 추적한다 | 유효한 편집 위치 클릭에서 마우스를 캡처하고, 버튼을 놓거나 포커스·캡처를 잃으면 끌기를 끝낸다. 새 선택을 TSF에 동기화한다. | `WindowState::begin_text_drag`, `extend_text_drag`, `cancel_text_drag` |
-| 검색 창의 명령을 현재 편집기에 전달한다 | 대화상자에 들어온 키를 해당 창에서 처리한다. 알림의 문자열을 검증한 뒤 현재 본문에서 명령을 실행하고 선택을 TSF에 반영한다. 검색 결과가 화면에서 벗어나면 쪽 맞춤으로 표시한다. | `route_find_dialog`, `find_notification`, `reveal_search_match` |
-| 표시된 좌표를 운영체제에 알린다 | 렌더러가 실제로 그린 캐럿을 DPI와 창 화면 원점으로 변환한다. 스크롤로 화면에서 벗어난 좌표를 표시하고, 최신 화면을 그리지 못하면 이전 좌표를 지운다. | `publish_tsf_viewport`, `screen_caret` |
-| 조합을 마친 뒤 파일이나 이력을 바꾼다 | 현재 조합을 끝내고 문단 버전을 검증해 적용한다. 파일 창과 이력을 다룬 뒤 현재 문단을 TSF에 동기화한다. | `WindowState::drain_tsf`, `run_file_command` |
-| 저장 선택과 변경 확인을 마친다 | 대화상자가 메시지를 처리하는 동안 한 파일 명령만 진행한다. 파일 열기 또는 닫기 전에 미저장 변경을 확인한다. 저장이 취소되거나 실패하면 열린 문서를 유지한다. | `WindowState::run_file_command`, `save_file`, `confirm_document_change` |
-| 메시지 수명에 맞게 자원을 정리한다 | 창이 해제될 때 Win32 슬롯을 비운다. 소유자는 마지막 메시지까지 상태를 유지하고 창과 클래스를 정리한다. | `WM_NCDESTROY`, `Drop for Window` |
+| 유효한 첫 표시부터 시작한다 | DPI를 구성한 후 창을 등록하고 만든다. 첫 창 크기는 96 DPI 기준 크기를 모니터 배율로 키워 작업 영역 안에 둔다. 첫 Direct2D 프레임을 확인한 뒤 Windows 메시지를 계속 처리한다. | [window.rs](../src/window.rs) `run`, `Window::create`, `draw_initial_frame` · [screen_fit.rs](../src/screen_fit.rs) `fit_startup_window` · [window_message_dispatch.rs](../src/window_message_dispatch.rs) `dispatch_message` |
+| 창의 보기와 확정 입력을 반영한다 | 크기·포커스·보기 값이 바뀌면 다시 그린다. 키 메시지는 TSF가 먼저 살피고, 조합 외 `WM_CHAR`는 현재 문단으로 전달한다. DPI 변경 시 Windows가 보낸 권장 창 크기를 적용한다. | [window.rs](../src/window.rs) `window_proc`, `WindowState` · [window_key_input.rs](../src/window_key_input.rs) `key`, `character`, `wheel` · [window_paint.rs](../src/window_paint.rs) `paint` |
+| 모달이 떠 있는 동안 입력을 그 대화상자로 보낸다 | 비활성 소유 창이 활성화되면 증거를 관찰해 판정한 뒤, 실제 입력을 받는 소유 모달을 한 번 활성화한다. 입력 전마다 증거를 다시 읽고 어긋나면 거절한다. | [modal_activation.rs](../src/modal_activation.rs) `route_owner_message`, `bind_modal`, `BoundModal::send` |
+| 창과 소유 대화상자를 작업 영역 안에 둔다 | 창의 최소 크기를 배율에 맞춘다. 작업 영역보다 큰 자체 대화상자는 영역 안으로 줄이고 스크롤과 포커스 따라가기를 붙인다. | [screen_fit.rs](../src/screen_fit.rs) `route_owner_message`, `fit_frame` |
+| 본문·셀 끌기 중 마우스를 추적한다 | 유효한 편집 위치 클릭에서 마우스를 캡처하고, 버튼을 놓거나 포커스·캡처를 잃으면 끌기를 끝낸다. 새 선택을 TSF에 동기화한다. | [window_pointer_drag.rs](../src/window_pointer_drag.rs) `begin_text_drag`, `extend_text_drag`, `cancel_text_drag` |
+| 검색 창의 명령을 현재 편집기에 전달한다 | 대화상자에 들어온 키를 해당 창에서 처리한다. 알림의 문자열을 검증한 뒤 현재 본문에서 명령을 실행하고 선택을 TSF에 반영한다. 검색 결과가 화면에서 벗어나면 쪽 맞춤으로 표시한다. | [window_find.rs](../src/window_find.rs) `route_find_dialog`, `find_notification`, `reveal_search_match` |
+| 표시된 좌표를 운영체제에 알린다 | 렌더러가 실제로 그린 캐럿을 DPI와 창 화면 원점으로 변환한다. 스크롤로 화면에서 벗어난 좌표를 표시하고, 최신 화면을 그리지 못하면 이전 좌표를 지운다. | [window_paint.rs](../src/window_paint.rs) `publish_tsf_viewport` · [window.rs](../src/window.rs) `screen_caret` |
+| 조합을 마친 뒤 파일이나 이력을 바꾼다 | 현재 조합을 끝내고 문단 버전을 검증해 적용한다. 파일 창과 이력을 다룬 뒤 현재 문단을 TSF에 동기화한다. | [window_tsf_binding.rs](../src/window_tsf_binding.rs) `drain_tsf` · [window_file_commands.rs](../src/window_file_commands.rs) `run_file_command` |
+| 저장 선택과 변경 확인을 마친다 | 대화상자가 메시지를 처리하는 동안 한 파일 명령만 진행한다. 파일 열기 또는 닫기 전에 미저장 변경을 확인한다. 저장이 취소되거나 실패하면 열린 문서를 유지한다. | [window_file_commands.rs](../src/window_file_commands.rs) `run_file_command`, `begin_file_prompt` · [window_document_save.rs](../src/window_document_save.rs) `save_file`, `confirm_document_change` |
+| 메시지 수명에 맞게 자원을 정리한다 | 창이 해제될 때 Win32 슬롯을 비운다. 소유자는 마지막 메시지까지 상태를 유지하고 창과 클래스를 정리한다. | [window.rs](../src/window.rs) `WM_NCDESTROY`, `Drop for Window` |
 
 표시, 확정 문자 메시지, 창 크기와 확대율 변경, UI Automation의 최상위 창 탐색, TSF 문단과 캐럿 동기화는 Windows 바탕화면에서 `cargo test -- --ignored`로 확인한다. 접근성의 문서 본문 요소와 실제 다중 모니터 DPI 이동은 별도로 검증한다. [TSF 어댑터](tsf.md) · [Windows DPI 변경 메시지](https://learn.microsoft.com/en-us/windows/win32/hidpi/wm-dpichanged)
 

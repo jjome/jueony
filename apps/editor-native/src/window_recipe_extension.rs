@@ -27,11 +27,24 @@ impl WindowState {
                 self.file_prompt.set(false);
                 let Some(index) = picked? else { return Ok(None) };
                 let (kind, label) = RECIPE_EXTENSION_KINDS[index];
-                let initial = self.preview.borrow().recipe_extension_initial(kind);
-                let Some(input) = crate::story_dialog::edit_single_line(hwnd, label, kind.prompt(), &initial)? else {
-                    return Ok(None);
+                // The recipe keeps the approved PNG bytes, so a later change to the file cannot alter it.
+                let png = if kind.needs_png() {
+                    let Some(path) = open_png(hwnd).map_err(|error| error.to_string())? else { return Ok(None) };
+                    Some(crate::picture_input::read_local_background_png(&path)
+                        .map_err(|_| "고정 로컬 드라이브에서 1 MiB 이하의 PNG 파일을 선택하세요.")?)
+                } else {
+                    None
                 };
-                self.preview.borrow().preview_recipe_extension_record(kind, &input)?
+                let input = if kind.needs_input() {
+                    let initial = self.preview.borrow().recipe_extension_initial(kind);
+                    let Some(input) = crate::story_dialog::edit_single_line(hwnd, label, kind.prompt(), &initial)? else {
+                        return Ok(None);
+                    };
+                    input
+                } else {
+                    String::new()
+                };
+                self.preview.borrow().preview_recipe_extension_record(kind, &input, png.as_deref())?
             }
         };
         let recording = saved.is_none();

@@ -6702,7 +6702,10 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         Ok(())
     }
 
-    #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+    /// Places the cell caret through the same check a click uses. Isolated
+    /// desktop tests only; the cell footnote view test needs it without the
+    /// model loopback feature.
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     pub(crate) fn select_simple_cell_text_for_test(&mut self, caret: CellTextPosition, anchor: usize) {
         assert_eq!(self.set_cell_selection(caret, anchor), Some(true));
     }

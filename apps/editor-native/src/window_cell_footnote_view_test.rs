@@ -1,7 +1,7 @@
 //! G099: the menu view of a table cell footnote keeps its directed selection
 //! for the same cell owner, page, number, text, formats and file across a
-//! restart, and a page with several cell footnotes and no caret in a cell
-//! opens nothing.
+//! restart. A page with several cell footnotes opens nothing without a caret
+//! in a cell, and with the caret in a footnote cell opens that cell's note.
 
 use super::*;
 use jueony_editor_native::workspaces::WorkspaceCommand;
@@ -13,7 +13,7 @@ const PROBE: &str = "window::window_footnote_test::cell_footnote_view_test::g099
 const TEXT: &str = "  가🙂다\r\n라😀끝";
 /// A reverse selection, in EDIT units, from before "끝" back to after "가".
 const RANGE: (usize, usize) = (11, 3);
-const FILES: [&str; 2] = ["cell-two-paragraph-note", "cell-pair-notes"];
+const FILES: [&str; 3] = ["cell-two-paragraph-note", "cell-pair-notes", "cell-pair-notes-with-text"];
 
 #[test]
 #[ignore = "run with the cell footnote fixtures the wrapper test cell_footnote_view exports"]
@@ -38,7 +38,9 @@ fn g099_cell_footnote_view_restores_its_selection_after_restart_in_both_formats(
             let stderr = String::from_utf8_lossy(&child.stderr);
             assert!(child.status.success() && stdout.contains("1 passed")
                 && stderr.contains("hwp: cell footnote selection restored; replacement refused")
-                && stderr.contains("hwpx: cell footnote selection restored; replacement refused"), "{stdout} {stderr}");
+                && stderr.contains("hwpx: cell footnote selection restored; replacement refused")
+                && stderr.contains("hwp: caret cell footnote selection restored per cell")
+                && stderr.contains("hwpx: caret cell footnote selection restored per cell"), "{stdout} {stderr}");
             for (path, source, bytes) in originals {
                 assert_eq!(std::fs::read(path).unwrap(), bytes);
                 assert_eq!(std::fs::read(source).unwrap(), bytes);
@@ -134,6 +136,42 @@ fn exercise_cell_footnote_view(root: &std::path::Path, restarted: bool) {
         assert_eq!(state.active_document_tab(), tab);
         assert_eq!(std::fs::read(&pair).unwrap(), pair_bytes);
         close_tab();
+
+        // Each footnote cell also holds a plain paragraph. With the caret
+        // there, placed through the same check a click uses, the view opens
+        // that cell's note and keeps one record per cell owner.
+        let with_text = root.join(format!("{}.{ext}", FILES[2]));
+        let text_bytes = std::fs::read(&with_text).unwrap();
+        let views = {
+            let mut reader = jueony_editor_native::open();
+            let source = reader.open_document(&text_bytes).unwrap();
+            reader.page_cell_footnote_views(source, 0).unwrap()
+        };
+        let [left, right] = views.as_slice() else { panic!("two cell footnotes") };
+        let place = |owner: jueony_editor_native::CellParagraph| {
+            let plain = jueony_editor_native::CellParagraph { paragraph: 1, ..owner };
+            state.preview.borrow_mut()
+                .select_simple_cell_text_for_test(jueony_editor_native::CellTextPosition { paragraph: plain, byte: 0 }, 0);
+        };
+        open(&with_text);
+        assert_eq!(displayed(), None, "{ext}: no caret in a cell");
+        place(right.cell);
+        assert_eq!(displayed(), Some((0, 2, TEXT.to_owned(), 0, 1)), "{ext}");
+        if !restarted {
+            assert_eq!(show(None, false), (0, 0));
+            assert_eq!(show(Some(RANGE), true), RANGE);
+        }
+        assert_eq!(show(None, false), RANGE);
+        place(left.cell);
+        assert_eq!(displayed(), Some((0, 1, TEXT.to_owned(), 0, 0)));
+        assert_eq!(show(None, false), (0, 0), "{ext}: the left cell's note has its own record");
+        place(right.cell);
+        assert_eq!(show(None, false), RANGE);
+        assert_eq!(std::fs::read(&with_text).unwrap(), text_bytes);
+        close_tab();
+        if restarted {
+            eprintln!("{ext}: caret cell footnote selection restored per cell");
+        }
     }
     unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
     assert!(!unsafe { IsWindow(Some(hwnd)).as_bool() });

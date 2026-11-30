@@ -7,11 +7,28 @@ use jueony_editor_native::{NestedCaptionDirection, NestedVerticalCaption};
 use crate::preview::nested_table_read::nested_caption_label;
 use super::{WindowState, WorkspaceSession, workspace_session_fixture};
 
+#[path = "window_nested_caption_lifecycle.rs"]
+mod window_nested_caption_lifecycle;
+#[path = "window_deep_nested_cell.rs"]
+mod window_deep_nested_cell;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_nested_caption_lifecycle_test.rs"]
+mod window_nested_caption_lifecycle_test;
+
 impl WindowState {
-    pub(super) fn capture_agent_positioned_nested_caption_request(&self, hwnd: HWND, vertical: Option<NestedVerticalCaption>)
-        -> Result<Option<crate::preview::nested_table_read::PositionedNestedCaptionReview>, crate::agent_review::AgentEditError>
+    pub(super) fn capture_agent_positioned_nested_caption_request(
+        &self, hwnd: HWND, request: crate::preview::nested_table_read::NestedCaptionCommand,
+    ) -> Result<Option<crate::preview::nested_table_read::PositionedNestedCaptionReview>, crate::agent_review::AgentEditError>
     {
         use crate::agent_review::AgentEditError;
+        use crate::preview::nested_table_read::NestedCaptionCommand;
+        let vertical = match request {
+            NestedCaptionCommand::Replace(vertical) => vertical,
+            NestedCaptionCommand::Create(direction) =>
+                return self.capture_agent_nested_caption_lifecycle_request(hwnd, direction, true),
+            NestedCaptionCommand::Remove(direction) =>
+                return self.capture_agent_nested_caption_lifecycle_request(hwnd, direction, false),
+        };
         if self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
             return Err(AgentEditError::ChangedContext);
         }
@@ -66,6 +83,9 @@ impl WindowState {
     pub(super) fn confirm_local_selection_read(&self, hwnd: HWND) {
         if self.file_prompt.get() || !self.document_read_input_ready() {
             return;
+        }
+        if self.preview.borrow().has_deep_nested_selection() {
+            return self.confirm_deep_nested_read(hwnd);
         }
         if self.preview.borrow().has_nested_read_selection() {
             return self.confirm_local_nested_read(hwnd, nested_workspace_directory());

@@ -674,6 +674,37 @@ impl OpenAiResponses {
             "Propose the locally configured nested table upper caption replacement at slot 0.")
     }
 
+    pub const NESTED_TOP_CAPTION_CREATE_PROMPT: &'static str = "로컬에서 선택한 중첩 표의 위쪽 캡션 추가를 제안하세요.";
+    pub const NESTED_BOTTOM_CAPTION_CREATE_PROMPT: &'static str = "로컬에서 선택한 중첩 표의 아래쪽 캡션 추가를 제안하세요.";
+    pub const NESTED_TOP_CAPTION_DELETE_PROMPT: &'static str = "로컬에서 선택한 중첩 표의 위쪽 캡션 삭제를 제안하세요.";
+    pub const NESTED_BOTTOM_CAPTION_DELETE_PROMPT: &'static str = "로컬에서 선택한 중첩 표의 아래쪽 캡션 삭제를 제안하세요.";
+
+    /// The fixed prompt, tool name and tool description for adding or deleting one nested table caption.
+    pub fn nested_caption_lifecycle_wire(
+        direction: crate::NestedVerticalCaption, create: bool,
+    ) -> (&'static str, &'static str, &'static str) {
+        use crate::NestedVerticalCaption::{Bottom, Top};
+        match (direction, create) {
+            (Top, true) => (Self::NESTED_TOP_CAPTION_CREATE_PROMPT, "create_nested_top_caption",
+                "Propose adding the locally written upper caption to the selected nested table at slot 0."),
+            (Bottom, true) => (Self::NESTED_BOTTOM_CAPTION_CREATE_PROMPT, "create_nested_bottom_caption",
+                "Propose adding the locally written lower caption to the selected nested table at slot 0."),
+            (Top, false) => (Self::NESTED_TOP_CAPTION_DELETE_PROMPT, "delete_nested_top_caption",
+                "Propose deleting the locally confirmed upper caption of the selected nested table at slot 0."),
+            (Bottom, false) => (Self::NESTED_BOTTOM_CAPTION_DELETE_PROMPT, "delete_nested_bottom_caption",
+                "Propose deleting the locally confirmed lower caption of the selected nested table at slot 0."),
+        }
+    }
+
+    pub fn generate_nested_caption_lifecycle(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+        direction: crate::NestedVerticalCaption, create: bool,
+    ) -> Result<(), ModelFailure> {
+        let (prompt, tool, description) = Self::nested_caption_lifecycle_wire(direction, create);
+        if request.prompt != prompt { return Err(ModelFailure::InvalidPrompt); }
+        self.send_single_slot_tool(request, key, cancellation, timeout, tool, description)
+    }
+
     pub const TABLE_ROW_SPLIT_PROMPT: &'static str = "로컬에서 확인한 행 경계에서 표를 나누도록 제안하세요.";
 
     pub fn generate_table_row_split(

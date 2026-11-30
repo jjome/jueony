@@ -226,6 +226,7 @@ impl OpenAiEditRequest {
             Self::MonthFill(target) if target.is_month_shortcut() => OpenAiResponses::MONTH_FILL_PROMPT,
             Self::MonthFill(_) => OpenAiResponses::DATE_INTERVAL_FILL_PROMPT,
             Self::SectionTabs(_) => OpenAiResponses::SECTION_TABS_PROMPT,
+            Self::PositionedNestedCaption(review) if review.lifecycle_prompt().is_some() => review.lifecycle_prompt().unwrap_or_default(),
             Self::PositionedNestedCaption(review) => match review.direction() {
                 jueony_editor_native::NestedCaptionDirection::Vertical(jueony_editor_native::NestedVerticalCaption::Top) => OpenAiResponses::NESTED_TOP_CAPTION_PROMPT,
                 jueony_editor_native::NestedCaptionDirection::Vertical(jueony_editor_native::NestedVerticalCaption::Bottom) => OpenAiResponses::NESTED_BOTTOM_CAPTION_PROMPT,
@@ -462,6 +463,12 @@ impl ModelJob {
                 }
                 OpenAiEditRequest::SectionTabs(target) => provider.generate_section_tabs(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiSectionTabs(target)),
+                OpenAiEditRequest::PositionedNestedCaption(review) if review.lifecycle().is_some() => {
+                    let result = review.lifecycle().map_or(Ok(()), |(direction, create)| {
+                        provider.generate_nested_caption_lifecycle(request, &key, cancellation, REQUEST_TIMEOUT, direction, create)
+                    });
+                    result.map(|()| ModelOutput::OpenAiPositionedNestedCaption(review))
+                },
                 OpenAiEditRequest::PositionedNestedCaption(review) => {
                     let result = match review.direction() {
                         jueony_editor_native::NestedCaptionDirection::Vertical(jueony_editor_native::NestedVerticalCaption::Top) => provider.generate_nested_top_caption(request, &key, cancellation, REQUEST_TIMEOUT),

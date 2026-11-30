@@ -293,3 +293,6 @@ fn native_openai_n006_nested_top_caption() {
         FIXTURE.take();
     });
 }
+
+#[path = "window_agent_nested_caption_lifecycle_wire_test.rs"]
+mod lifecycle;

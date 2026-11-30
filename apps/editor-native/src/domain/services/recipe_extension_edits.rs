@@ -213,4 +213,42 @@ impl Editing<crate::adapters::RhwpWrap> {
             crate::contracts::DocumentApprovals::replace_inline_equation_script(engine, doc, format, page, owner, original, script)
         }, publish)
     }
+
+    /// NR-23 3차: the plain fill of one direct body rectangle, `None` when it has no fill.
+    pub(crate) fn body_rectangle_fill(
+        &self, document: &EngineDocument<crate::adapters::RhwpWrap>, owner: BodyObjectAddress,
+    ) -> Result<Option<[u8; 3]>, DocumentError> {
+        document.document().body_rectangle_fill(rectangle_owner(owner)).map_err(rectangle_fill_error)
+    }
+
+    /// Sets or clears a direct body rectangle's plain fill without rewriting its vertices or transform.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn set_body_rectangle_fill_with_recording<P>(
+        &self, document: &mut EngineDocument<crate::adapters::RhwpWrap>, version: DocumentVersion, format: DocumentFormat,
+        owner: BodyObjectAddress, expected: Option<[u8; 3]>, fill: Option<[u8; 3]>, publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        let format = match format {
+            DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
+            DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
+        };
+        self.publish_recorded_edit(document, version, |_, doc| {
+            doc.set_body_rectangle_fill(format, rectangle_owner(owner), expected, fill).map_err(rectangle_fill_error)
+        }, publish)
+    }
+}
+
+fn rectangle_owner(owner: BodyObjectAddress) -> rhwp_wrap::BodyObjectAddress {
+    rhwp_wrap::BodyObjectAddress {
+        anchor: rhwp_wrap::BodyParagraph { section: owner.anchor.section, paragraph: owner.anchor.index },
+        control: owner.control,
+    }
+}
+
+fn rectangle_fill_error(error: rhwp_wrap::EditDocumentError) -> DocumentError {
+    use rhwp_wrap::EditDocumentError::*;
+    match error {
+        ParagraphNotFound | InvalidRange | InvalidTableSize => DocumentError::InvalidRange,
+        UnsupportedContent => DocumentError::Unsupported,
+        EditFailed | RecoveryFailed => DocumentError::EngineFailure,
+    }
 }

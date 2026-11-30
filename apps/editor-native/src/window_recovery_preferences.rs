@@ -1,19 +1,13 @@
-use super::{HWND, ProfileArea, ProfileDirectory, ViewPreferencesStore, WindowState};
+use super::{HWND, ProfileArea, ProfileDirectory, WindowState};
 use jueony_editor_native::view_preferences::AutoRecoverySchedule;
 
 #[path = "recovery_preferences_dialog.rs"]
 mod dialog;
 
-fn load(profile: &ProfileDirectory) -> Result<AutoRecoverySchedule, Box<dyn std::error::Error>> {
-    let Some(directory) = profile.existing()? else { return Ok(AutoRecoverySchedule::DEFAULT); };
-    let store = ViewPreferencesStore::open(&directory)?;
-    Ok(store.load_auto_recovery_setting()?.schedule())
-}
-
 impl WindowState {
     pub(super) fn load_auto_recovery_settings(&self, hwnd: HWND, recovery: &ProfileDirectory) {
         let profile = recovery.with_area(ProfileArea::ViewPreferences);
-        match load(&profile) {
+        match crate::preference_session::auto_recovery_schedule(&profile) {
             Ok(schedule) => self.auto_recovery_schedule.set(schedule),
             Err(_) => {
                 self.auto_recovery_schedule.set(AutoRecoverySchedule::DEFAULT.paused());
@@ -33,7 +27,7 @@ impl WindowState {
         let profile = self.auto_recovery_profile();
         let opened = || -> Result<_, Box<dyn std::error::Error>> {
             let directory = profile.as_ref().ok_or(crate::profile_directory::ProfileError::InvalidDirectory)?.ensure()?;
-            let store = ViewPreferencesStore::open(&directory)?;
+            let store = crate::preference_session::at(&directory)?;
             let expected = store.load_auto_recovery_setting_for_edit()?;
             Ok((directory, store, expected))
         };
@@ -64,6 +58,7 @@ impl WindowState {
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 mod tests {
     use super::*;
+    use jueony_editor_native::view_preferences::ViewPreferencesStore;
     use crate::profile_directory::MACRO_TEST_PROFILE;
     use crate::window::{MenuCommand, Window, window_tabs_test::on_worker_desktop};
     use jueony_editor_native::{DraftRecovery, Paragraph};

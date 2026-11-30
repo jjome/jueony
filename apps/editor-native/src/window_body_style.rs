@@ -164,7 +164,7 @@ impl WindowState {
             directory
         };
         let path = file.canonicalize().map_err(|_| STYLE_PROFILE_ERROR)?;
-        let store = ViewPreferencesStore::open_document(&directory, id, &path).map_err(|_| STYLE_PROFILE_ERROR)?;
+        let store = crate::preference_session::document(&directory, id, &path).map_err(|_| STYLE_PROFILE_ERROR)?;
         let snapshot = store.load_style_shortcuts().map_err(|_| STYLE_PROFILE_ERROR)?;
         if snapshot.is_none() && !for_save {
             return Ok(None);
@@ -184,8 +184,7 @@ impl WindowState {
 
     fn user_style_workspace(&self) -> Option<WorkspaceStore> {
         let profile = self.view_profile.borrow();
-        let directory = profile.as_ref()?.with_area(super::ProfileArea::Workspaces).existing().ok()??;
-        WorkspaceStore::open(&directory).ok()
+        crate::workspace_session::WorkspaceSession::existing_store(profile.as_ref()?)
     }
 
     pub(super) fn preview_style_gallery(&self, hwnd: HWND) {

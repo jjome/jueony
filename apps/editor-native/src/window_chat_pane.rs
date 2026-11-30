@@ -574,19 +574,14 @@ impl WindowState {
     }
 
     fn chat_width_snapshot(&self) -> Option<ChatPaneWidthSnapshot> {
-        let profile = self.view_profile.borrow();
-        let Some(profile) = profile.as_ref() else { return Some(ChatPaneWidthSnapshot::default()) };
-        let Some(directory) = profile.existing().ok()? else { return Some(ChatPaneWidthSnapshot::default()) };
-        ViewPreferencesStore::open(&directory).ok()?.load_chat_pane_width_snapshot().ok()
+        crate::preference_session::chat_pane_width_snapshot(self.view_profile.borrow().as_ref())
     }
 
     fn save_chat_width(&self, owner: HWND, expected: Option<&ChatPaneWidthSnapshot>) {
         let save = || -> std::result::Result<(), Box<dyn std::error::Error>> {
             let profile = self.view_profile.borrow();
             let Some(profile) = profile.as_ref() else { return Ok(()) };
-            let store = ViewPreferencesStore::open(&profile.ensure()?)?;
-            store.save_chat_pane_width(self.chat_pane.width.get(), expected)?;
-            Ok(())
+            crate::preference_session::save_chat_pane_width(profile, self.chat_pane.width.get(), expected)
         };
         if let Err(error) = save() {
             self.set_notice(owner, format!("채팅 영역 너비는 현재 창에만 적용했습니다. {error}"));
@@ -602,10 +597,7 @@ impl WindowState {
     }
 
     pub(super) fn observe_chat_pane_view(&self, profile: &ProfileDirectory) {
-        let snapshot = (|| -> std::result::Result<_, Box<dyn std::error::Error>> {
-            let Some(directory) = profile.existing()? else { return Ok(ChatPaneViewSnapshot::default()) };
-            Ok(ViewPreferencesStore::open(&directory)?.load_chat_pane_view()?)
-        })();
+        let snapshot = crate::preference_session::chat_pane_view(profile);
         self.chat_pane.saved_view.replace(snapshot.ok());
     }
 
@@ -615,8 +607,7 @@ impl WindowState {
             let Some(profile) = profile.as_ref() else { return Ok(()) };
             let mut snapshot = self.chat_pane.saved_view.borrow_mut();
             let expected = snapshot.as_ref().ok_or(ViewPreferencesError::CorruptSnapshot)?;
-            let store = ViewPreferencesStore::open(&profile.ensure()?)?;
-            *snapshot = Some(store.save_chat_pane_view(expected, self.chat_pane.view.get().setting())?);
+            *snapshot = Some(crate::preference_session::save_chat_pane_view(profile, expected, self.chat_pane.view.get().setting())?);
             Ok(())
         };
         if let Err(error) = save() {

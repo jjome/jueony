@@ -16,6 +16,8 @@ use super::*;
 
 #[path = "window_rectangle_set_view.rs"]
 mod rectangle_set_view;
+#[path = "window_cell_text_box_view.rs"]
+mod cell_text_box_view;
 
 use jueony_editor_native::workspaces::{LinkedFileIdentity, ProtectedOriginalSaveApproval};
 
@@ -618,6 +620,9 @@ impl WindowState {
         if group_is_selected {
             return self.view_group_text_box(hwnd);
         }
+        if self.view_cell_text_box(hwnd) {
+            return;
+        }
         let Some((capture, text)) = self.preview.borrow().selected_text_box_paragraphs() else {
             return self.set_notice(hwnd, "평문 두 문단에서 여덟 문단까지 있는 본문 글상자를 선택하세요.");
         };
@@ -729,8 +734,7 @@ impl WindowState {
 
     fn cell_endnote_read_workspace(&self) -> Option<WorkspaceStore> {
         let profile = self.view_profile.borrow();
-        let workspace_dir = profile.as_ref()?.with_area(ProfileArea::Workspaces).existing().ok()??;
-        WorkspaceStore::open(&workspace_dir).ok()
+        crate::workspace_session::WorkspaceSession::existing_store(profile.as_ref()?)
     }
 
     fn cell_endnote_read_request(&self, preview: &Preview, workspace: &WorkspaceStore) -> Option<CellEndnoteReadRequest> {
@@ -977,8 +981,7 @@ impl WindowState {
         &self, binding: &DocumentViewBinding, preview: &Preview,
     ) -> Option<(CellDocumentFingerprint, jueony_editor_native::view_preferences::ViewSourceGeneration)> {
         let profile = self.view_profile.borrow();
-        let workspaces = profile.as_ref()?.with_area(ProfileArea::Workspaces);
-        let active = WorkspaceStore::open(&workspaces.ensure().ok()?).ok()?.state().active_workspace();
+        let active = crate::workspace_session::WorkspaceSession::ensured_active_workspace(profile.as_ref()?)?;
         if active != Some(binding.workspace) || preview.has_unsaved_changes()
             || preview.file_path() != Some(binding.source.as_path())
         {
@@ -1281,9 +1284,8 @@ impl WindowState {
 
     fn is_active_view_workspace(&self, workspace: WorkspaceId) -> bool {
         self.view_profile.borrow().as_ref()
-            .and_then(|profile| profile.with_area(ProfileArea::Workspaces).existing().ok().flatten())
-            .and_then(|directory| WorkspaceStore::open(&directory).ok())
-            .is_some_and(|store| store.state().active_workspace() == Some(workspace))
+            .and_then(crate::workspace_session::WorkspaceSession::existing_active_workspace)
+            == Some(workspace)
     }
 
     pub(super) fn mixed_restore_frame_scope(
@@ -1425,7 +1427,7 @@ impl DocumentFileSession<'_> {
 
     fn unprotected_copy_workspace(&self) -> std::result::Result<Option<UnprotectedCopyWorkspace>, FileError> {
         self.file_policy_directory()?.map(|directory| {
-            let store = WorkspaceStore::open(&directory).map_err(|_| FileError::PermissionDenied)?;
+            let store = crate::workspace_session::WorkspaceSession::store_at(&directory).map_err(|_| FileError::PermissionDenied)?;
             Ok(UnprotectedCopyWorkspace {
                 directory, active: store.state().active_workspace().map(|id| id.get()), revision: store.state().revision(),
             })
@@ -1438,9 +1440,8 @@ impl DocumentFileSession<'_> {
         match (scope, self.file_policy_directory()?) {
             (None, None) => Ok(None),
             (Some(scope), Some(directory)) if scope.directory == directory => {
-                WorkspaceStore::open(&directory).and_then(|mut store| {
-                    store.guard_workspace_activation_snapshot(scope.active, scope.revision)
-                }).map(Some).map_err(|_| FileError::ExternalChange)
+                crate::workspace_session::WorkspaceSession::guard_activation_snapshot(&directory, scope.active, scope.revision)
+                    .map(Some).map_err(|_| FileError::ExternalChange)
             }
             _ => Err(FileError::ExternalChange),
         }
@@ -1449,7 +1450,7 @@ impl DocumentFileSession<'_> {
     fn authorize_protected_original(&self, path: &Path) -> std::result::Result<ProtectedOriginalAuthorization, FileError> {
         let canonical = path.canonicalize().map_err(|_| FileError::ExternalChange)?;
         let (policy_directory, workspace) = match self.file_policy_directory()? {
-            Some(directory) => WorkspaceStore::with_protected_original_policy(&directory, |store, identity| {
+            Some(directory) => crate::workspace_session::WorkspaceSession::with_protected_original_policy(&directory, |store, identity| {
                 Ok((Some((directory.clone(), identity)), store.prepare_protected_original_save(&canonical)?))
             })?,
             None => (None, None),
@@ -1468,7 +1469,7 @@ impl DocumentFileSession<'_> {
         let current_directory = self.file_policy_directory()?;
         match (current_directory, policy_directory) {
             (Some(directory), Some((approved_path, approved_identity))) if directory == approved_path =>
-                WorkspaceStore::with_protected_original_policy(&directory, |store, identity| {
+                crate::workspace_session::WorkspaceSession::with_protected_original_policy(&directory, |store, identity| {
                     if identity != approved_identity { return Err(FileError::ExternalChange); }
                     store.commit_protected_original_save(&canonical, workspace, write)
                 }),
@@ -1484,7 +1485,7 @@ impl DocumentFileSession<'_> {
     ) -> std::result::Result<(), FileError> {
         use jueony_editor_native::workspaces::{WorkspaceMutations, save_owner};
         let Some(directory) = self.file_policy_directory()? else { return save(path) };
-        let store = WorkspaceStore::open(&directory).map_err(|_| FileError::PermissionDenied)?;
+        let store = crate::workspace_session::WorkspaceSession::store_at(&directory).map_err(|_| FileError::PermissionDenied)?;
         let workspaces = store.state().workspaces();
         if !workspaces.iter().any(|workspace| workspace.work_root().is_some()) {
             return save(path);
@@ -1522,11 +1523,10 @@ impl DocumentFileSession<'_> {
         let profile = profile.as_ref()?;
         let source = preview.file_path()?.to_path_buf();
         let workspace = workspace.or_else(|| {
-            let workspace_dir = profile.with_area(ProfileArea::Workspaces).existing().ok()??;
-            WorkspaceStore::open(&workspace_dir).ok()?.state().active_workspace()
+            crate::workspace_session::WorkspaceSession::existing_active_workspace(profile)
         })?;
         let (canonical, fingerprint) = preview.view_source().ok()?;
-        let store = ViewPreferencesStore::open_document(&profile.ensure().ok()?, workspace, &canonical).ok()?;
+        let store = crate::preference_session::document(&profile.ensure().ok()?, workspace, &canonical).ok()?;
         let snapshot = store.load().ok()?;
         let mut view = self.startup_view.get();
         if let Some(state) = snapshot.document_state().filter(|_| restore) {
@@ -1615,9 +1615,7 @@ impl DocumentFileSession<'_> {
         let Some(binding) = binding.as_mut() else { return };
         let preview = self.preview.borrow();
         let active = self.profile.borrow().as_ref()
-            .and_then(|profile| profile.with_area(ProfileArea::Workspaces).existing().ok().flatten())
-            .and_then(|directory| WorkspaceStore::open(&directory).ok())
-            .and_then(|store| store.state().active_workspace());
+            .and_then(crate::workspace_session::WorkspaceSession::existing_active_workspace);
         if preview.file_path() != Some(binding.source.as_path()) || active != Some(binding.workspace) {
             return;
         }

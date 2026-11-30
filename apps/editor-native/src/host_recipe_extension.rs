@@ -141,4 +141,20 @@ impl Host {
             document, version, format, page, owner, original, script, publish,
         )
     }
+
+    /// NR-23 3차: the plain fill of one direct body rectangle in the current version.
+    pub(crate) fn body_rectangle_fill(
+        &self, version: DocumentVersion, owner: BodyObjectAddress,
+    ) -> Result<Option<[u8; 3]>, DocumentError> {
+        self.editing.body_rectangle_fill(self.current_document(version)?, owner)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn set_body_rectangle_fill_with_recording<P>(
+        &mut self, version: DocumentVersion, format: DocumentFormat, owner: BodyObjectAddress,
+        expected: Option<[u8; 3]>, fill: Option<[u8; 3]>, publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_body_rectangle_fill_with_recording(document, version, format, owner, expected, fill, publish)
+    }
 }

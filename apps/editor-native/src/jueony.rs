@@ -1747,6 +1747,21 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.replace_body_object_text(request)
     }
 
+    /// One paragraph of a text box in a cell paragraph of a direct body table.
+    pub fn cell_text_box_text(
+        &self, version: DocumentVersion, owner: crate::CellTextBoxAddress, paragraph: usize,
+    ) -> Result<&str, DocumentError> {
+        self.host.cell_text_box_text(version, owner, paragraph)
+    }
+
+    /// Replaces a UTF-8 range in one plain paragraph of a cell text box and records one edit if it changes.
+    pub fn replace_cell_text_box_text(
+        &mut self, version: DocumentVersion, owner: crate::CellTextBoxAddress, paragraph: usize,
+        bytes: std::ops::Range<usize>, replacement: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.replace_cell_text_box_text(version, owner, paragraph, bytes, replacement)
+    }
+
     pub fn header_footer_text(&self, version: DocumentVersion, address: HeaderFooterAddress) -> Result<&str, DocumentError> {
         self.host.header_footer_text(version, address)
     }

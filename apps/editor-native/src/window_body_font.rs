@@ -118,23 +118,17 @@ impl WindowState {
     }
 
     fn load_recent_fonts(&self) -> std::result::Result<RecentFonts, Box<dyn std::error::Error>> {
-        let profile = self.view_profile.borrow();
-        let Some(profile) = profile.as_ref() else { return Ok(RecentFonts::default()) };
-        let Some(directory) = profile.existing()? else { return Ok(RecentFonts::default()) };
-        Ok(ViewPreferencesStore::open(&directory)?.load_recent_fonts()?)
+        crate::preference_session::recent_fonts(self.view_profile.borrow().as_ref())
     }
 
     fn load_representative_fonts(&self) -> std::result::Result<Option<RepresentativeFontSnapshot>, Box<dyn std::error::Error>> {
-        let profile = self.view_profile.borrow();
-        let Some(profile) = profile.as_ref() else { return Ok(None) };
-        let Some(directory) = profile.existing()? else { return Ok(None) };
-        Ok(ViewPreferencesStore::open(&directory)?.load_representative_fonts()?)
+        crate::preference_session::representative_fonts(self.view_profile.borrow().as_ref())
     }
 
     fn font_preferences_store(&self) -> std::result::Result<ViewPreferencesStore, Box<dyn std::error::Error>> {
         let profile = self.view_profile.borrow();
         let profile = profile.as_ref().ok_or(crate::profile_directory::ProfileError::InvalidDirectory)?;
-        Ok(ViewPreferencesStore::open(&profile.ensure()?)?)
+        crate::preference_session::ensure(profile)
     }
 
     fn choose_recent_font_display(&self, hwnd: HWND, recent: RecentFonts) {

@@ -1628,6 +1628,20 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.replace_body_object_text(doc, request)
     }
 
+    pub(crate) fn cell_text_box_text(
+        &self, version: DocumentVersion, owner: crate::CellTextBoxAddress, paragraph: usize,
+    ) -> Result<&str, DocumentError> {
+        self.editing.cell_text_box_text(self.current_document(version)?, owner, paragraph)
+    }
+
+    pub(crate) fn replace_cell_text_box_text(
+        &mut self, version: DocumentVersion, owner: crate::CellTextBoxAddress, paragraph: usize,
+        bytes: std::ops::Range<usize>, replacement: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_cell_text_box_text(doc, version, owner, paragraph, bytes, replacement)
+    }
+
     pub(crate) fn header_footer_text(&self, version: DocumentVersion, address: HeaderFooterAddress) -> Result<&str, DocumentError> {
         self.editing.header_footer_text(self.current_document(version)?, address)
     }

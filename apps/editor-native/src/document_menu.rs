@@ -925,7 +925,7 @@ pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_
         preview.capture_character_style_selection().is_ok()
     }));
     MenuCommand::ViewTextBoxParagraphs.set_available(menu, preview.is_some_and(|preview| {
-        preview.selected_text_box_paragraphs().is_some()
+        preview.selected_text_box_paragraphs().is_some() || preview.selected_cell_text_box_view().is_some()
     }));
     MenuCommand::EditCellBlockFocus.set_available(menu,
         allows_edit && preview.is_some_and(Preview::can_edit_direct_cell_block_focus));

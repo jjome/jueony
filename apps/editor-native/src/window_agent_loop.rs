@@ -554,7 +554,7 @@ impl WindowState {
         &self, hwnd: HWND, scope: ActivityRecordScope, record: AgentRunRecord,
     ) -> Option<&'static str> {
         let Ok(run) = ActivityRunId::new() else { return Some("실행 기록을 업무에 저장하지 못했습니다.") };
-        let mut store = WorkspaceStore::open(scope.directory()).ok()?;
+        let mut store = WorkspaceSession::store_at(scope.directory()).ok()?;
         // A chat switched during the run is no longer the run's chat. Nothing is asked or stored.
         let review = scope.review_agent_run(&store, AgentRunActivity { run, record }).ok()?;
         let question = format!(

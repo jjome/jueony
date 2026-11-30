@@ -770,6 +770,64 @@ mod tests {
         assert!(exchanged > 0, "cell fill must be exchangeable in at least one file format");
     }
 
+    /// Finds the first non-empty paragraph of a caption or text box in the leading body paragraphs.
+    fn object_story(editor: &Jueony, version: DocumentVersion, story: BodyObjectStory) -> Option<(BodyObjectAddress, usize, String)> {
+        (0..8).find_map(|index| {
+            let anchor = Paragraph { section: 0, index };
+            let owners = editor.body_object_owners(version, anchor, story).ok()?;
+            owners.into_iter().find_map(|owner| (0..4).find_map(|paragraph| {
+                let text = editor.body_object_text(version, owner, story, paragraph).ok()?;
+                (!text.is_empty()).then(|| (owner, paragraph, text.to_owned()))
+            }))
+        })
+    }
+
+    /// `object-stories` holds a direct table with a caption and a direct text box, each with "가😀다".
+    #[test]
+    fn n038_object_text_recipes_record_and_replay_on_caption_and_text_box_fixtures() {
+        let fixtures = [
+            (DocumentFormat::Hwp, include_bytes!("../tests/fixtures/object-stories.hwp").as_slice()),
+            (DocumentFormat::Hwpx, include_bytes!("../tests/fixtures/object-stories.hwpx").as_slice()),
+        ];
+        for story in [BodyObjectStory::Caption, BodyObjectStory::TextBox] {
+            let mut recorded = 0;
+            for (format, fixture) in fixtures {
+                let mut seed = open();
+                let source = seed.open_document(fixture).unwrap();
+                let bytes = seed.encode_document(source, format).unwrap();
+                let version = seed.open_document(&bytes).unwrap();
+                let Some((owner, paragraph, before)) = object_story(&seed, version, story) else { continue };
+                let other_story = if story == BodyObjectStory::Caption { BodyObjectStory::TextBox } else { BodyObjectStory::Caption };
+                let other = object_story(&seed, version, other_story);
+                let request = TableObjectRequest::ObjectText { owner, story, paragraph, text: "가한글𐐷다" };
+                let Some(recipe) = record_and_replay(format, &bytes, request, None) else { continue };
+                recorded += 1;
+                assert!(recipe.is_object_text_recording(), "{format:?} {story:?}");
+                assert_eq!(recipe.recorded_object_text_target(), Some((owner, story, paragraph)));
+                assert_eq!(recipe.table_object_recording_label(),
+                    Some(if story == BodyObjectStory::Caption { "개체 캡션 문단" } else { "글상자 문단" }));
+
+                // The staged copy changes only the recorded paragraph; the other object keeps its text.
+                let (staged, staged_version) = recipe.stage(&bytes, &BTreeMap::new()).unwrap();
+                assert_eq!(staged.body_object_text(staged_version, owner, story, paragraph).unwrap(), "가한글𐐷다");
+                if let Some((other_owner, other_paragraph, other_text)) = other {
+                    assert_eq!(staged.body_object_text(staged_version, other_owner, other_story, other_paragraph).unwrap(),
+                        other_text, "{format:?} {story:?}: the other object is kept");
+                }
+
+                // A copy whose object already reads differently is refused before any edit.
+                let mut changed = open();
+                let base = changed.open_document(&bytes).unwrap();
+                let altered = changed.replace_body_object_text(ReplaceBodyObjectText {
+                    version: base, owner, story, paragraph, bytes: 0..before.len(), replacement: "다른 문구",
+                }).unwrap();
+                assert!(recipe.preview_recorded_table_object(&changed, altered, format, TableObjectTarget::Object(owner)).is_err(),
+                    "{format:?} {story:?}: a different object text is refused");
+            }
+            assert!(recorded > 0, "{story:?} text must be recordable in at least one file format");
+        }
+    }
+
     #[test]
     fn n038_object_text_recipe_refuses_a_missing_object_without_editing() {
         for format in FORMATS {

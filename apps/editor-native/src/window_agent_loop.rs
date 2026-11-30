@@ -25,8 +25,7 @@ use jueony_editor_native::{
     document_context::ApprovedDocumentContext,
     document_read_loop::ModelPlanApproval,
     model_runtime::{
-        AnthropicMessages, GeminiGenerateContent, HyperClovaChatCompletions, ModelFailure, OPENAI_BOOKMARK_MODEL,
-        ProviderId, institutional_policy::check_configured_request,
+        ModelFailure, OPENAI_BOOKMARK_MODEL, ProviderId, institutional_policy::check_configured_request,
     },
     view_preferences::DocumentContentFingerprint,
 };
@@ -676,9 +675,10 @@ fn agent_turn_port(model: &Arc<ApprovedModel>) -> Result<TurnPort, &'static str>
             let port = ports::openai_text("agent loop").map_err(|_| "OpenAI 연결을 준비할 수 없습니다.")?;
             shared(TextTurnPort::new(port, model_for_port))
         }
-        ProviderId::AnthropicMessages => shared(TextTurnPort::new(AnthropicMessages::new(), model_for_port)),
-        ProviderId::GeminiGenerateContent => shared(TextTurnPort::new(GeminiGenerateContent::new(), model_for_port)),
-        ProviderId::HyperClovaChatCompletions => shared(TextTurnPort::new(HyperClovaChatCompletions::new(), model_for_port)),
+        provider @ (ProviderId::AnthropicMessages | ProviderId::GeminiGenerateContent | ProviderId::HyperClovaChatCompletions) => {
+            let port = ports::hosted_text(provider).map_err(|_| "AI 공급자 연결을 준비할 수 없습니다.")?;
+            shared(TextTurnPort::new(port, model_for_port))
+        }
         ProviderId::OpenAiCompatibleLoopback(_) => {
             shared(LoopbackTurnPort::new(model_for_port).map_err(|_| "로컬 모델 설정을 확인하세요.")?)
         }

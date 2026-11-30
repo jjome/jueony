@@ -251,6 +251,23 @@ impl RecoveryScopePin {
         if blocking == 0 { Ok(plain) } else { Err(RecoveryScopeError::DraftsRemain(blocking)) }
     }
 
+    /// Checks, without changing anything, whether this original could be converted now, so a
+    /// caller can explain a refusal before asking for a password. Returns how many plain drafts of
+    /// this original a conversion would remove. The conversion surveys again after it has stopped
+    /// every writer, so a draft published after this check is still found.
+    pub fn conversion_check(&self) -> Result<usize, RecoveryScopeError> {
+        let directory = self.root.join(PIN_DIRECTORY);
+        let gate = open_gate(&directory)?;
+        gate.lock_shared().map_err(file_error)?;
+        match self.current(&directory)?.phase {
+            RecoveryScopePhase::Open => {}
+            RecoveryScopePhase::Converting => return Err(RecoveryScopeError::Converting),
+            RecoveryScopePhase::Protected => return Err(RecoveryScopeError::Protected),
+        }
+        drop(gate);
+        self.conversion_survey().map(|plain| plain.len())
+    }
+
     /// Removes the surveyed plain drafts from the pinned store during a conversion. Returns how
     /// many could not be removed; a draft that is already gone counts as removed.
     pub(crate) fn discard_plain_drafts(&self, drafts: &[RecoveryId]) -> Result<usize, RecoveryScopeError> {
@@ -660,10 +677,12 @@ mod tests {
         let other_root = draft(&root, Some(key(10)));
         let mut pin = RecoveryScopePin::pin(&root, &workspace, key(9)).unwrap();
         assert_eq!(pin.conversion_survey(), Ok(vec![plain.clone()]));
+        assert_eq!(pin.conversion_check(), Ok(1));
 
         // A draft of this original outside the pinned store blocks the conversion.
         let outside = draft(&root, Some(key(9)));
         assert_eq!(pin.conversion_survey(), Err(RecoveryScopeError::DraftsRemain(1)));
+        assert_eq!(pin.conversion_check(), Err(RecoveryScopeError::DraftsRemain(1)));
         assert!(RecoveryStore::open(&root).unwrap().discard(&outside).unwrap());
         // So does a draft whose original is unknown, even in the pinned store.
         let unknown = draft(&workspace, None);
@@ -673,6 +692,10 @@ mod tests {
         let surveyed = pin.conversion_survey().unwrap();
         assert_eq!(pin.discard_plain_drafts(&surveyed), Err(RecoveryScopeError::NotConverting));
         pin.begin_conversion(&scratch.path().join("원본.hwp")).unwrap();
+        // The check reads the record, so another holder of the same pin sees the conversion too.
+        let observer = RecoveryScopePin::pin(&root, &workspace, key(9)).unwrap();
+        assert_eq!(observer.conversion_check(), Err(RecoveryScopeError::Converting));
+        assert_eq!(pin.conversion_check(), Err(RecoveryScopeError::Converting));
         assert_eq!(pin.discard_plain_drafts(&surveyed), Ok(0));
         assert_eq!(pin.discard_plain_drafts(&surveyed), Ok(0), "an already removed draft counts as removed");
         assert_eq!(drafts_in(&workspace), vec![other_file]);

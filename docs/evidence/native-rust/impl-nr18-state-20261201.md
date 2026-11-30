@@ -1,0 +1,71 @@
+# NR-18 상태 저장·복원 구현 노트 (G099 · R14 · N017)
+
+기준 `e9481b385` · 브랜치 `claude/nr18-state-c7e606` · 2026-12-01. 이 노트는 구현만 기록한다. 이 worktree에는 `build/`·`upstream/`·`.tools/`가 없어 `cargo` 빌드·검사·테스트와 Windows 실행을 하지 않았다. 아래 테스트 이름은 합본 빌드에서 실행할 표적이며 **아직 한 번도 컴파일·실행되지 않았다.**
+
+## R14 기존 상태와 자격증명 호환
+
+### 구현한 사용자 동작
+
+이전 편집기(Node 실행기)에서 "기억"해 둔 모델 API 키를 네이티브 편집기로 가져온다.
+
+1. **AI → 이전 편집기의 모델 키 가져오기…**를 고른다.
+2. 이전 실행기의 연결 파일 `%LOCALAPPDATA%\Jueony\connections.dpapi`를 현재 Windows 계정의 DPAPI로 읽어 연결 이름과 처리 결과만 보여 준다. 키 문자열은 표시하지 않는다. 파일이 없으면 안내만 하고 아무 폴더도 만들지 않는다.
+3. 가져올 키가 있으면 기본 버튼이 **취소**인 확인 창이 열린다. 승인하면 공급자별 네이티브 슬롯(`Jueony\ModelCredentials\*.dpapi`)에 네이티브 형식으로 다시 보호해 저장한다.
+4. 결과를 가져온 키, 이미 있어서 그대로 둔 키, 저장하지 못한 키로 나누어 알린다. 이전 연결 파일은 수정·삭제하지 않는다.
+
+연결별 처리 규칙은 [계약 문서](../../../apps/editor-native/.dosa/model_runtime/legacy_connections.md)의 표와 같다. 요점은 다음과 같다.
+
+- 네이티브 슬롯에 파일이 이미 있으면(손상된 파일 포함) 덮어쓰지 않는다. 게시는 `persist_noclobber`를 쓰는 새 `CredentialStore::set_if_absent`로 하므로 승인 뒤에 다른 창이 저장한 키도 보존된다.
+- 이전 연결의 주소가 공급자의 공식 호스트가 아니면(기관 중계, HTTP, 사용자 정보 포함 주소) 가져오지 않는다. 네이티브는 공식 호스트로만 전송하므로, 사용자가 다른 주소에 쓰려고 넣은 키를 공식 호스트로 보내지 않기 위해서다.
+- 한 공급자에 서로 다른 키가 여러 개면 가져오지 않는다(네이티브는 공급자당 슬롯이 하나다). 같은 키면 한 번만 복사한다.
+- Google 로그인(`oauth`) 연결은 가져오지 않는다. 토큰은 파싱 단계에서 건너뛰어 메모리에 복사하지 않는다.
+- 버전 1이 아닌 형식, 알 수 없는 필드·공급자, 평문 파일, 다른 범위로 보호한 DPAPI 바이트, 1,000,000바이트 초과는 거절하고 양쪽 파일을 그대로 둔다. 평문 대체 경로는 없다.
+- 승인은 미리 보기에 묶인다. 가져올 때 이전 파일을 다시 읽어 보호 바이트의 SHA-256과 연결별 결과가 미리 보기와 같을 때만 쓴다.
+
+### 바꾼 파일
+
+| 파일 | 내용 |
+| --- | --- |
+| `apps/editor-native/src/model_runtime/legacy_connections.rs` (새 파일) | 이전 연결 파일 읽기·분류·미리 보기·승인 가져오기 |
+| `apps/editor-native/src/model_runtime/legacy_connections_tests.rs` (새 파일) | 라이브러리 단위 테스트 7건 |
+| `apps/editor-native/src/window_legacy_model_keys.rs` (새 파일) | 창의 미리 보기·승인 흐름과 테스트 |
+| `apps/editor-native/src/model_credentials.rs` | `CredentialStore::set_if_absent` 추가(기존 함수는 그대로) |
+| `apps/editor-native/src/model_runtime/mod.rs` | `pub mod legacy_connections;` 한 줄 |
+| `apps/editor-native/src/profile_directory.rs` | `ProfileDirectory::legacy_connections_file` 추가 |
+| `apps/editor-native/src/document_menu.rs` | `MenuCommand::ImportLegacyModelKeys = 1971`, AI 메뉴 항목, ID 표 한 줄씩 |
+| `apps/editor-native/src/window.rs` | 명령 분기 한 줄, `mod window_legacy_model_keys` 선언 |
+| `apps/editor-native/src/bin/jueony-workspace.rs` | 읽기 전용 `preview-model-keys` 하위 명령 |
+| `scripts/Test-NativeLegacyModelKeyPreview.ps1` (새 파일) | 합성 대조와 실사용 프로필 opt-in 읽기 전용 확인 |
+| `apps/editor-native/.dosa/model_runtime/legacy_connections.md` (새 파일), `.dosa/model_credentials.md`, `.dosa/profile_directory.md` | 계약 |
+
+### 작성한 테스트(합본 빌드 표적)
+
+라이브러리(`cargo test --lib legacy_connections`):
+
+- `legacy_keys_are_previewed_then_copied_into_empty_native_slots_and_the_source_is_preserved`
+- `an_existing_native_key_is_never_replaced_by_a_legacy_key`
+- `custom_addresses_sign_in_tokens_and_local_connections_are_not_copied`
+- `different_keys_for_one_provider_are_refused_and_identical_keys_are_copied_once`
+- `newer_versions_plaintext_and_damaged_sources_are_rejected_without_any_write`
+- `a_source_or_slot_that_changes_after_the_preview_stops_the_import`
+- `official_addresses_are_matched_by_exact_host_only`
+
+앱 바이너리, 창 없이 실행:
+
+- `r14_profile_review_creates_no_key_folder_until_the_import_is_approved`
+- `r14_preview_and_result_text_name_outcomes_without_key_text`
+
+앱 바이너리, `native-isolated-desktop-tests` 기능의 격리 Win32:
+
+- `r14_legacy_model_keys_menu_previews_cancels_and_imports_without_replacing`
+
+스크립트: `pwsh scripts/Test-NativeLegacyModelKeyPreview.ps1 -Executable <jueony-workspace.exe>`는 합성 파일로 결과 세 가지와 새 버전·평문 거절, 키 문자열 미출력을 확인한다.
+
+모든 테스트는 합성 키와 임시 폴더만 쓴다. 실제 프로필의 `connections.dpapi`와 실제 키는 읽지 않았다.
+
+### 못 끝낸 것과 이유
+
+- **실사용 프로필 검수 — 외부 환경 필요.** 실제 이전 설치가 남긴 `connections.dpapi`로 가져오기를 확인하려면 그 파일을 만든 Windows 계정에서 실행해야 한다. 절차는 `pwsh scripts/Test-NativeLegacyModelKeyPreview.ps1 -Executable <exe> -ConnectionFile "$env:LOCALAPPDATA\Jueony\connections.dpapi" -AcknowledgeRealProfile`로 읽기 전용 결과를 본 뒤 편집기 메뉴에서 승인하는 것이다. 스크립트는 키와 (기본값으로는) 연결 이름을 출력하지 않는다.
+- **구형 열린 탭 세션 이관 — 미착수.** 네이티브 `DocumentTabSession`은 창의 메모리 상태이고 디스크에 저장하는 탭 목록이 없어 옮겨 놓을 대상이 없다. 구형 쪽에도 `activeDocumentId`·`documentOrder`와 문서 레코드를 내보내는 기능이 없고, 기존 가져오기는 이 필드를 거절하도록 이미 검증되어 있다(`tests/native_workspace_import.rs`). 탭 세션 저장 형식(업무·문서 소유, 순서, 활성 탭, 경로·내용 지문)을 먼저 정해야 하며 다른 세션의 탭·셸 작업과 겹치므로 여기서 스키마를 새로 만들지 않았다.
+- **구형 IndexedDB에서 직접 읽기 — 미착수.** 이전 편집기의 업무·채팅·설정은 Chrome/Edge 프로필의 IndexedDB·localStorage에 있어 네이티브가 직접 읽지 않는다. 기존 `jueony-webview-workspace-export` v1 파일 가져오기 경로는 바꾸지 않았다.
+- **Google 로그인 토큰 승계 — 하지 않음(설계상).** 이전 앱 등록에 묶인 갱신 토큰이며 네이티브 릴리스 빌드에는 Google 데스크톱 로그인 슬롯이 없다.

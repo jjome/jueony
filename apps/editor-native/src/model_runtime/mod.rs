@@ -33,6 +33,8 @@ mod reference_data;
 #[path = "../model_credentials.rs"]
 pub mod model_credentials;
 #[cfg(windows)]
+pub mod legacy_connections;
+#[cfg(windows)]
 mod winhttp;
 #[cfg(windows)]
 pub use anthropic::AnthropicMessages;

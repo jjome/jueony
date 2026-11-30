@@ -21,7 +21,7 @@ impl WindowState {
         let profile = self.view_profile.try_borrow().ok()?.clone()?;
         let directory = profile.with_area(ProfileArea::Workspaces).existing().ok().flatten()?;
         let workspace = crate::workspace_session::WorkspaceSession::store_at(&directory).ok()?.state().active_workspace()?;
-        Some((OpenTabStore::open(&directory, workspace).ok()?, workspace))
+        Some((crate::workspace_session::WorkspaceSession::open_tab_store_at(&directory, workspace).ok()?, workspace))
     }
 
     /// Saved documents of `workspace` in tab order, and the active one.

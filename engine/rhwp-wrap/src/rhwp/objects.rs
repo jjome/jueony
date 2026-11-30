@@ -1062,8 +1062,17 @@ pub(super) fn preview_rotated_text_box(
         return None;
     }
     let bounds = intersect_rects(outer, clip)?;
-    let paragraphs = text_box.paragraphs.as_slice();
-    let story_paragraphs = match paragraphs {
+    let story_paragraphs = story_paragraph_count(&text_box.paragraphs);
+    Some(crate::PageRotatedTextBox {
+        owner: BodyObjectAddress { anchor, control }, frame, rotation: transform.rotation, bounds, story_paragraphs,
+    })
+}
+
+/// Paragraph count of a one- to sixteen-paragraph story whose last paragraph is a supported
+/// edit target: the first and last paragraphs keep one character shape and the first is not
+/// empty when there are two or more; paragraphs between them are only read.
+pub(super) fn story_paragraph_count(paragraphs: &[Paragraph]) -> Option<usize> {
+    match paragraphs {
         [only] => plain_text_box_paragraph(only),
         [first, last] => !first.text.is_empty() && plain_text_box_paragraph(first) && plain_text_box_paragraph(last),
         [first, middle @ .., last] => paragraphs.len() <= MAX_TEXT_BOX_STORY_PARAGRAPHS
@@ -1071,10 +1080,7 @@ pub(super) fn preview_rotated_text_box(
             && plain_text_box_paragraph(first) && plain_text_box_paragraph(last)
             && middle.iter().all(|paragraph| text_box_paragraph_has_plain_content(paragraph) && character_shapes(paragraph).is_some()),
         [] => false,
-    }.then_some(paragraphs.len());
-    Some(crate::PageRotatedTextBox {
-        owner: BodyObjectAddress { anchor, control }, frame, rotation: transform.rotation, bounds, story_paragraphs,
-    })
+    }.then_some(paragraphs.len())
 }
 
 /// The most paragraphs of a direct text box story that carry a restorable selection.

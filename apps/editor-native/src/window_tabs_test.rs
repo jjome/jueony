@@ -6479,6 +6479,9 @@ mod group_text_box_view_test;
 #[path = "window_rectangle_set_test.rs"]
 mod rectangle_set_test;
 
+#[path = "window_cell_text_box_test.rs"]
+mod cell_text_box_test;
+
 #[test]
 fn n014_group_text_hit_keeps_direct_rectangle_edit_closed_in_both_formats() {
     on_worker_desktop("n014_group_text_hit_keeps_direct_rectangle_edit_closed_in_both_formats", || {

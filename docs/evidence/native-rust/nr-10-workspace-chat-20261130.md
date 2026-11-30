@@ -10,3 +10,9 @@
 - `native_popup_displays_inherited_folder_and_only_the_direct_action` 통과. 수정 금지 상태에 따른 메뉴와 쓰기 가능한 문서의 복사 명령을 확인했다.
 
 원시 결과는 주 작업 폴더의 `build/session-resume/run2/normal-results.json`과 `run3/normal-results.json`에 있다. 재실행한 저장본 복사 시험의 표준 출력 SHA-256은 `2c4a62131a448862fe87166a83e7767be795d1faa1c343672490363e52d57ced`다.
+
+## 로컬 AI 응답과 채팅 저장
+
+별도 전송 승인을 거쳐 합성 HWP·HWPX 발췌를 로컬 루프백 서버에 전달했다. 읽기 전용 원본 탭 확인 후 요청 탭으로 복귀하는 흐름도 검사했다. 응답 검토에서 채팅 저장 결정까지 같은 모달 잠금을 유지했다. 저장을 취소한 경우 업무 프로필의 파일 바이트가 같았고, 승인한 경우 해당 질문과 응답만 지정된 채팅에 기록됐다.
+
+`native_local_reference_wire_rejects_stale_sources_and_keeps_roles_separate`가 종료 코드 0으로 통과했다. 재실행 전 시험이 원본 열기 버튼을 찾는 위치를 실제 제품의 자료 검색 창으로 수정했다. 외부 모델 계정이나 실제 사용자 문서를 쓰지 않았다. 표준 출력 SHA-256은 `79856b095bb66fb031cac0fb31ba435cfe1b3ecf3845fa04696d220724c05249`다.

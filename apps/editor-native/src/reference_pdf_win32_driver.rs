@@ -291,6 +291,15 @@ fn exercise(dialog: HWND, search_already_started: bool) -> bool {
         if text(control(dialog, 110)) != scenario.needle {
             return false;
         }
+        if OPEN_NATIVE_ORIGINAL.replace(false) {
+            let button = control(dialog, 120);
+            if button.is_invalid() || !unsafe { windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(button) }.as_bool() {
+                return false;
+            }
+            PASSED.set(PASSED.get() + 1);
+            command(dialog, 120, 0);
+            return true;
+        }
         if let Some((inspect, review)) = SELECTED_SEARCH.take() {
             let accept = inspect(dialog);
             if accept && let Some(review) = review {
@@ -358,11 +367,7 @@ fn exercise(dialog: HWND, search_already_started: bool) -> bool {
             return false;
         }
         PASSED.set(PASSED.get() + 1);
-        if OPEN_NATIVE_ORIGINAL.replace(false) {
-            command(dialog, 120, 0);
-        } else {
-            command(dialog, if DRIVE.with_borrow_mut(|driver| (driver.as_mut().unwrap().1)()) { IDOK.0 } else { IDCANCEL.0 }, 0);
-        }
+        command(dialog, if DRIVE.with_borrow_mut(|driver| (driver.as_mut().unwrap().1)()) { IDOK.0 } else { IDCANCEL.0 }, 0);
         return true;
     } else {
         return false;

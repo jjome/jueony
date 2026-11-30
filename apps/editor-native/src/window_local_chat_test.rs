@@ -6,6 +6,7 @@ thread_local! {
     static BEFORE_CONNECTION_APPROVAL: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     static BEFORE_LOCAL_SEND_APPROVAL: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     static SAVE: Cell<Option<(&'static str, bool, Instant)>> = const { Cell::new(None) };
+    static CHAT_SAVE_DECISION: Cell<Option<bool>> = const { Cell::new(None) };
     static SEED_DIALOG: Cell<Option<(u16, u8, u8, Instant)>> = const { Cell::new(None) };
     static BEFORE_SEED_SEND: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     static FOLLOWUP: RefCell<Option<FollowupDriver>> = const { RefCell::new(None) };
@@ -1363,15 +1364,20 @@ unsafe extern "system" fn drive_local_response(owner: HWND, _: u32, timer: usize
             "OpenAI 호환 (로컬) 응답" => {
                 let mut text = [0u16; 128];
                 let length = unsafe { GetDlgItemTextW(dialog, 106, &mut text) } as usize;
-                SAVE.set(Some((expected, String::from_utf16_lossy(&text[..length]) == expected, deadline)));
+                let checked = CHAT_SAVE_DECISION.get().is_none() || unsafe {
+                    (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState)
+                        .as_ref().is_some_and(|state| state.file_prompt.get())
+                };
+                SAVE.set(Some((expected, checked && String::from_utf16_lossy(&text[..length]) == expected, deadline)));
                 unsafe { let _ = SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDCANCEL.0 as usize)), None); }
                 return;
             }
             "업무 채팅에 저장" => {
                 let state = unsafe { (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState).as_ref() };
                 let guarded = state.is_some_and(|state| state.file_prompt.get());
-                let approve = seen && guarded;
-                if approve { SAVE.set(None); }
+                let reviewed = seen && guarded;
+                let approve = reviewed && CHAT_SAVE_DECISION.get().unwrap_or(true);
+                if reviewed { SAVE.set(None); }
                 unsafe {
                     let _ = KillTimer(Some(owner), timer);
                     let _ = SendMessageW(dialog, WM_COMMAND, Some(WPARAM(if approve { IDYES.0 } else { IDNO.0 } as usize)), None);
@@ -1729,10 +1735,13 @@ fn native_local_reference_wire_rejects_stale_sources_and_keeps_roles_separate() 
         alternate.set_nonblocking(true).unwrap();
         let version = state.preview.borrow().document_version();
         let response = json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":ANSWER}}]});
-        for (label, excerpt, _) in &samples {
-            let (port, observed, server) = synthetic_model_server(vec![("200 OK", response.to_string().into_bytes())], false, None, true);
+        for ((label, excerpt, _), save) in [(&samples[0], None), (&samples[1], Some(false)), (&samples[1], Some(true))] {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let port = listener.local_addr().unwrap().port();
             if *excerpt == HWP {
                 let request_tab = state.active_document_tab();
+                let tab_count = state.tabs.borrow().as_ref().unwrap().session.entries().len();
                 pdf_driver::OPEN_NATIVE_ORIGINAL.set(true);
                 let (_, visited) = pdf_driver::with_background_search(|| {
                     pdf_driver::drive_reference(owner, scenario(label, excerpt), || panic!("citation approved before return"), || {
@@ -1746,9 +1755,12 @@ fn native_local_reference_wire_rejects_stale_sources_and_keeps_roles_separate() 
                 });
                 assert_eq!(visited, 2);
                 assert_ne!(state.active_document_tab(), request_tab);
+                assert_eq!(state.tabs.borrow().as_ref().unwrap().session.entries().len(), tab_count + 1);
                 assert!(state.preview.borrow().content_read_only());
+                assert_eq!(state.preview.borrow().linked_original_name(), Some(*label));
                 assert!(state.reference_search_return.borrow().is_some());
                 assert!(!state.model_session.has_request());
+                assert!(matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
                 let (_, visited) = pdf_driver::with_background_search(|| {
                     pdf_driver::drive_reference(owner, scenario(label, excerpt), || true, || {
                         DRIVER.set(Some((port, 0, true, true, Instant::now() + Duration::from_secs(20))));
@@ -1766,6 +1778,9 @@ fn native_local_reference_wire_rejects_stale_sources_and_keeps_roles_separate() 
             } else {
                 invoke_reference(port, scenario(label, excerpt), Box::new(|| true));
             }
+            // The listening socket queues an approved connection while the dialogs return.
+            let (_, observed, server) = synthetic_model_server_on(listener,
+                vec![("200 OK", response.to_string().into_bytes())], false, None, true, String::new());
             let request: Value = serde_json::from_slice(&observed.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
             let reference = request["messages"][0]["content"][1]["text"].as_str().unwrap();
             assert_eq!(request, json!({"model":"synthetic-local","stream":false, "max_tokens":2048,"messages":[{"role":"user","content":[
@@ -1778,8 +1793,11 @@ fn native_local_reference_wire_rejects_stale_sources_and_keeps_roles_separate() 
                 }]
             }));
             server.join().unwrap();
-            if *excerpt == HWPX {
+            if let Some(approve_save) = save {
                 wait_for_worker(state);
+                let profile = scratch.path().join("workspaces.json");
+                let before = std::fs::read(&profile).unwrap();
+                CHAT_SAVE_DECISION.set(Some(approve_save));
                 SAVE.set(Some((ANSWER, false, Instant::now() + Duration::from_secs(5))));
                 let timer = unsafe { SetTimer(Some(owner), 133, 25, Some(drive_local_response)) };
                 assert_ne!(timer, 0);
@@ -1787,8 +1805,12 @@ fn native_local_reference_wire_rejects_stale_sources_and_keeps_roles_separate() 
                     let _ = SendMessageW(owner, WM_TIMER, Some(WPARAM(state.model_session.test_worker().unwrap().id)), None);
                     let _ = KillTimer(Some(owner), timer);
                 }
-                assert!(SAVE.take().is_none());
+                CHAT_SAVE_DECISION.take();
+                assert!(SAVE.take().is_none(), "response and save dialogs must both hold the guard");
                 assert!(!state.file_prompt.get());
+                if !approve_save {
+                    assert_eq!(std::fs::read(&profile).unwrap(), before);
+                }
             } else {
                 let (id, worker) = state.model_session.take_test_worker().unwrap();
                 unsafe { let _ = KillTimer(Some(owner), id); }

@@ -245,6 +245,9 @@ impl WindowState {
     }
 
     pub(super) fn edit_selected_text_box(&self, hwnd: HWND) {
+        if self.edit_selected_cell_text_box(hwnd) {
+            return;
+        }
         let tab = self.active_document_tab();
         let capture = self.preview.borrow().selected_text_box_for_edit();
         let Ok(capture) = capture else {

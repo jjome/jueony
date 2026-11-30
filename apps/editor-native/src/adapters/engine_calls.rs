@@ -78,6 +78,44 @@ impl RhwpWrap {
     }
 }
 
+/// Engine-owned identity of one complete plain body page carrying a single embedded direct PNG.
+#[derive(Debug)]
+pub(crate) struct PngBodyPageSource(rhwp_wrap::SinglePngBodyPage);
+
+impl PngBodyPageSource {
+    /// Text of the page's complete body paragraph.
+    pub(crate) fn text(&self) -> &str { &self.0.text }
+    /// Section that owns the PNG's anchor paragraph.
+    pub(crate) fn section(&self) -> usize { self.0.owner.anchor.section }
+}
+
+impl RhwpWrap {
+    pub(crate) fn inspect_png_body_page(
+        document: &Document, page: u32, owner: BodyObjectAddress,
+    ) -> Result<PngBodyPageSource, DocumentError> {
+        document.inspect_single_png_body_page(page, picture_address(owner))
+            .map(PngBodyPageSource)
+            .map_err(|_| DocumentError::Unsupported)
+    }
+
+    /// Appends the approved paragraph and PNG on a new final page in one transaction.
+    pub(crate) fn append_png_body_page(
+        document: &mut Document, source: &PngBodyPageSource, at: TextPosition,
+    ) -> Result<TextPosition, DocumentError> {
+        document.append_single_png_body_page(&source.0, engine_position(at))
+            .map(app_position)
+            .map_err(png_page_error)
+    }
+}
+
+fn png_page_error(error: EditDocumentError) -> DocumentError {
+    match error {
+        EditDocumentError::UnsupportedContent => DocumentError::Unsupported,
+        EditDocumentError::InvalidRange => DocumentError::InvalidRange,
+        _ => DocumentError::EngineFailure,
+    }
+}
+
 #[cfg(windows)]
 impl RhwpWrap {
     /// A detached HWPX review copy with one blank direct story in its second section.

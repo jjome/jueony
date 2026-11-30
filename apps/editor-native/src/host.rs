@@ -1333,15 +1333,12 @@ impl Host {
 
     pub(crate) fn inspect_png_body_page(
         &self, version: DocumentVersion, page: u32, owner: BodyObjectAddress,
-    ) -> Result<rhwp_wrap::SinglePngBodyPage, DocumentError> {
-        let anchor = rhwp_wrap::BodyParagraph { section: owner.anchor.section, paragraph: owner.anchor.index };
-        self.current_document(version)?.engine_document().inspect_single_png_body_page(
-            page, rhwp_wrap::PictureAddress { anchor, control: owner.control },
-        ).map_err(|_| DocumentError::Unsupported)
+    ) -> Result<crate::adapters::engine_calls::PngBodyPageSource, DocumentError> {
+        RhwpWrap::inspect_png_body_page(self.current_document(version)?.engine_document(), page, owner)
     }
 
     pub(crate) fn append_png_body_page(
-        &mut self, version: DocumentVersion, source: &rhwp_wrap::SinglePngBodyPage, at: TextPosition,
+        &mut self, version: DocumentVersion, source: &crate::adapters::engine_calls::PngBodyPageSource, at: TextPosition,
     ) -> Result<EditReceipt, DocumentError> {
         self.current_document(version)?;
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;

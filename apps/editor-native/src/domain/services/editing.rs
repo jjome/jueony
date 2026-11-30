@@ -3595,9 +3595,12 @@ page: u32, owner: BodyObjectAddress, original: &str, script: Option<&str>,
 
     pub(crate) fn append_png_body_page(
         &self, doc: &mut EngineDocument<crate::adapters::RhwpWrap>,
-        source: &rhwp_wrap::SinglePngBodyPage, at: TextPosition,
+        source: &crate::adapters::engine_calls::PngBodyPageSource, at: TextPosition,
     ) -> Result<EditReceipt, DocumentError> {
-        self.append_png_page_with(doc, at, |document, at| document.append_single_png_body_page(source, at))
+        let (version, caret) = self.record_change(doc, |_, document| {
+            crate::adapters::RhwpWrap::append_png_body_page(document, source, at)
+        })?;
+        Ok(EditReceipt { version, caret })
     }
 
     pub(crate) fn append_png_page_with(

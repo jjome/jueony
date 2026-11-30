@@ -125,11 +125,11 @@ pub struct PngBodyPageAppendPreview {
     owner: Arc<()>,
     version: DocumentVersion,
     at: TextPosition,
-    source: rhwp_wrap::SinglePngBodyPage,
+    source: crate::adapters::engine_calls::PngBodyPageSource,
 }
 
 impl PngBodyPageAppendPreview {
-    pub fn text(&self) -> &str { &self.source.text }
+    pub fn text(&self) -> &str { self.source.text() }
     pub fn destination(&self) -> (DocumentVersion, TextPosition) { (self.version, self.at) }
 }
 
@@ -1358,7 +1358,7 @@ impl Jueony {
         &self, version: DocumentVersion, page: u32, owner: BodyObjectAddress,
     ) -> Result<(), DocumentError> {
         let source = self.host.inspect_png_body_page(version, page, owner)?;
-        if source.text.encode_utf16().count() > 512 { return Err(DocumentError::Unsupported); }
+        if source.text().encode_utf16().count() > 512 { return Err(DocumentError::Unsupported); }
         Ok(())
     }
 
@@ -1378,7 +1378,7 @@ impl Jueony {
     ) -> Result<PngBodyPageAppendPreview, DocumentError> {
         let source = self.host.inspect_png_body_page(version, page, owner)?;
         let count = self.page_layout(version, page..page + 1)?.total_pages as usize;
-        if at.paragraph.section != source.owner.anchor.section
+        if at.paragraph.section != source.section()
             || at.paragraph.index.checked_add(1) != Some(count)
             || self.paragraph(version, at.paragraph)?.len() != at.byte
         {

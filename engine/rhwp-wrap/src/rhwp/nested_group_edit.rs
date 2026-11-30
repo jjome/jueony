@@ -170,6 +170,56 @@ mod tests {
         seed.encode(format).unwrap()
     }
 
+    /// The first stage of [`super::EngineDocument::replace_nested_group_text_line`] that refuses
+    /// the edit, so a failing run names it.
+    fn refusal(
+        document: &crate::Document, format: DocumentFormat, point: (f64, f64), hit: &crate::NestedGroupTextHit,
+        original: &str, replacement: &str,
+    ) -> String {
+        use ::rhwp::document_core::{
+            FillTemplateRequest, ParagraphBlockPathStep as Step, TemplateBinding, TemplateFillTarget, TemplateScope,
+        };
+        let engine = &document.inner;
+        if engine.core.page_count() != 1 || engine.core.document().sections.len() != 1 {
+            return format!("guard: {} pages, {} sections", engine.core.page_count(), engine.core.document().sections.len());
+        }
+        match engine.nested_group_text_view(0, point.0, point.1) {
+            Some((current, text)) if &current == hit && text == original => {}
+            other => return format!("guard: view {other:?}"),
+        }
+        let before = open_document(&engine.encode(format).unwrap()).unwrap();
+        let live = engine.layout(PageRange(0..1)).ok();
+        let saved = before.inner.layout(PageRange(0..1)).ok();
+        if live != saved {
+            let runs = |layout: &Option<crate::PageLayout>| layout.as_ref()
+                .map(|layout| layout.pages.iter().map(|page| page.text.len()).collect::<Vec<_>>());
+            return format!("layout: live and saved copies differ (text runs {:?} vs {:?})", runs(&live), runs(&saved));
+        }
+        let host = hit.group.anchor.paragraph;
+        let [outer, child] = hit.children;
+        let request = FillTemplateRequest {
+            scope: TemplateScope { section_index: 0, start: host, end: host + 1, limits: Default::default() },
+            bindings: vec![TemplateBinding {
+                key: "text".into(),
+                target: TemplateFillTarget::TextRange {
+                    path: vec![Step::Paragraph(0), Step::Control(hit.group.control), Step::Shape,
+                        Step::GroupChild(outer), Step::GroupChild(child), Step::TextBox, Step::Paragraph(0)],
+                    start: 0, end: original.chars().count(),
+                },
+            }],
+            record: [("text".into(), replacement.to_owned())].into(),
+        };
+        if let Err(error) = engine.core.preview_fill_template_native(&request) {
+            return format!("preview fill: {error:?}");
+        }
+        let baseline = engine.core.document();
+        let expected = super::super::preservation::copy_section_model(&baseline.sections[0]);
+        if !super::super::preservation::raw_section_can_rebuild(&baseline.sections[0], &expected) {
+            return "raw section cannot be rebuilt".to_owned();
+        }
+        "no refusal before the fill; the fill or its readback failed".to_owned()
+    }
+
     fn check_nested_line_edit(format: DocumentFormat) {
         const EDITED: &str = "그룹🙂 변경";
         let mut document = open_document(&nested_fixture(format)).unwrap();
@@ -194,7 +244,9 @@ mod tests {
         assert_eq!(document.replace_nested_group_text_line(format, point, &hit, TEXT, TEXT), Ok(false), "{format:?}");
         assert_eq!(document.encode(format).unwrap(), before, "{format:?}: refusals leave the document");
 
-        assert_eq!(document.replace_nested_group_text_line(format, point, &hit, TEXT, EDITED), Ok(true), "{format:?}");
+        let stage = refusal(&document, format, point, &hit, TEXT, EDITED);
+        assert_eq!(document.replace_nested_group_text_line(format, point, &hit, TEXT, EDITED), Ok(true),
+            "{format:?}: {stage}");
         assert_eq!(document.nested_group_text_view(0, point.0, point.1), Some((hit.clone(), EDITED.to_owned())));
         assert!(document.direct_group_text_view(0, point.0, point.1).is_none(), "{format:?}");
         let saved = document.encode(format).unwrap();

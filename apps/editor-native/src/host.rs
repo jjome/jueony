@@ -794,7 +794,7 @@ impl Host {
         RhwpWrap::comparison_source_sum_table(self.current_document(version).ok()?.engine_document(), max_cells)
     }
 
-    pub(crate) fn flat_table_form(&self, version: DocumentVersion) -> Result<rhwp_wrap::FlatTableForm, DocumentError> {
+    pub(crate) fn flat_table_form(&self, version: DocumentVersion) -> Result<crate::adapters::form_projection::TableFormProjection, DocumentError> {
         RhwpWrap::flat_table_form(self.current_document(version)?.document())
     }
 
@@ -1610,7 +1610,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         RhwpWrap::header_footer_story_evidence(self.current_document(version).ok()?.document(), address)
     }
 
-    pub(crate) fn direct_story_form(&self, version: DocumentVersion) -> Result<rhwp_wrap::DirectStoryForm, DocumentError> {
+    pub(crate) fn direct_story_form(&self, version: DocumentVersion) -> Result<crate::adapters::form_projection::StoryFormProjection, DocumentError> {
         RhwpWrap::direct_story_form(self.current_document(version)?.document())
     }
 

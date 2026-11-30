@@ -30,6 +30,8 @@ mod hwpx_rectangle_package;
 pub(crate) mod protected_format;
 #[path = "engine_calls.rs"]
 pub(crate) mod engine_calls;
+#[path = "form_projection.rs"]
+pub(crate) mod form_projection;
 
 pub(crate) struct RhwpWrap;
 
@@ -108,8 +110,8 @@ impl RhwpWrap {
         document.commit_bound_hwpx_table_cut(cut.0, &published.0).map(app_position).map_err(edit_error)
     }
 
-    pub(crate) fn flat_table_form(document: &Document) -> Result<rhwp_wrap::FlatTableForm, DocumentError> {
-        document.flat_table_form().map_err(edit_error)
+    pub(crate) fn flat_table_form(document: &Document) -> Result<form_projection::TableFormProjection, DocumentError> {
+        document.flat_table_form().map(form_projection::TableFormProjection).map_err(edit_error)
     }
 
     #[cfg(windows)]
@@ -3314,8 +3316,8 @@ impl RhwpWrap {
         engine_calls::story_evidence(crate::story_evidence::StoryOwner::HeaderFooter(address), formats)
     }
 
-    pub(crate) fn direct_story_form(document: &Document) -> Result<rhwp_wrap::DirectStoryForm, DocumentError> {
-        document.direct_story_form().map_err(edit_error)
+    pub(crate) fn direct_story_form(document: &Document) -> Result<form_projection::StoryFormProjection, DocumentError> {
+        document.direct_story_form().map(form_projection::StoryFormProjection).map_err(edit_error)
     }
 
     pub(crate) fn page_after_caret(

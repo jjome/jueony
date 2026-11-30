@@ -697,7 +697,7 @@ impl Jueony {
         self.host.comparison_source_sum_table(version, max_cells)
     }
 
-    pub(crate) fn flat_table_form(&self, version: DocumentVersion) -> Result<rhwp_wrap::FlatTableForm, DocumentError> {
+    pub(crate) fn flat_table_form(&self, version: DocumentVersion) -> Result<crate::adapters::form_projection::TableFormProjection, DocumentError> {
         self.host.flat_table_form(version)
     }
 
@@ -1746,7 +1746,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.header_footer_story_evidence(version, address)
     }
 
-    pub(crate) fn direct_story_form(&self, version: DocumentVersion) -> Result<rhwp_wrap::DirectStoryForm, DocumentError> {
+    pub(crate) fn direct_story_form(&self, version: DocumentVersion) -> Result<crate::adapters::form_projection::StoryFormProjection, DocumentError> {
         self.host.direct_story_form(version)
     }
 

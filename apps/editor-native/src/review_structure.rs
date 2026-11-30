@@ -386,6 +386,7 @@ impl crate::model_session::PendingDocumentEdit {
             Self::RectangleMerge(_, review) => review.structure_units(),
             Self::RepeatTitles(_, review) => review.structure_units(),
             Self::TablePageBreak(_, review) => review.structure_units(),
+            Self::JoinTables(review) => review.structure_units(),
             _ => return None,
         })
     }

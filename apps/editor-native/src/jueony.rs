@@ -173,7 +173,7 @@ pub struct PngBodyPageTransferPreview {
     owner: BodyObjectAddress,
     destination: DocumentVersion,
     at: TextPosition,
-    evidence: rhwp_wrap::PortablePngBodyPage,
+    evidence: crate::adapters::engine_calls::PngBodyPageTransfer,
 }
 
 impl Jueony {

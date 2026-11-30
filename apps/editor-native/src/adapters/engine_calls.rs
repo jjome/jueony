@@ -108,6 +108,42 @@ impl RhwpWrap {
     }
 }
 
+/// Engine-owned evidence for moving one PNG body page into another open document.
+/// Equal evidence means the source page, its formatting and its projection are unchanged.
+#[derive(Debug, PartialEq)]
+pub(crate) struct PngBodyPageTransfer(rhwp_wrap::PortablePngBodyPage);
+
+impl PngBodyPageTransfer {
+    pub(crate) fn is_two_paragraph(&self) -> bool { self.0.is_two_paragraph() }
+}
+
+impl RhwpWrap {
+    pub(crate) fn export_png_page_transfer(
+        document: &Document, page: u32, owner: BodyObjectAddress,
+    ) -> Result<PngBodyPageTransfer, DocumentError> {
+        document.export_png_body_page(page, picture_address(owner))
+            .map(PngBodyPageTransfer)
+            .map_err(|_| DocumentError::Unsupported)
+    }
+
+    /// Whether the destination caret can take the exported page without changing its layout.
+    pub(crate) fn check_png_page_transfer_target(
+        document: &Document, evidence: &PngBodyPageTransfer, at: TextPosition,
+    ) -> Result<(), DocumentError> {
+        document.check_portable_png_body_page(&evidence.0, engine_position(at))
+            .map_err(|_| DocumentError::Unsupported)
+    }
+
+    /// Appends the exported page at the destination caret in one transaction.
+    pub(crate) fn append_png_page_transfer(
+        document: &mut Document, evidence: &PngBodyPageTransfer, at: TextPosition,
+    ) -> Result<TextPosition, DocumentError> {
+        document.append_portable_png_body_page(&evidence.0, engine_position(at))
+            .map(app_position)
+            .map_err(png_page_error)
+    }
+}
+
 fn png_page_error(error: EditDocumentError) -> DocumentError {
     match error {
         EditDocumentError::UnsupportedContent => DocumentError::Unsupported,

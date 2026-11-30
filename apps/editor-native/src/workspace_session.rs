@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use jueony_editor_native::{
     macro_store::{MacroDefinition, MacroStore, MacroStoreError, final_two_line::FinalTwoLineRecording},
-    workspaces::{ThreadId, Workspace, WorkspaceId, WorkspaceStore},
+    workspaces::{ThreadId, Workspace, WorkspaceId, WorkspaceStore, WorkspaceStoreError},
 };
 
 use crate::chat_record::ChatModelContext;
@@ -102,5 +102,50 @@ impl WorkspaceSession {
     pub(crate) fn model_context(directory: Option<PathBuf>) -> Result<Option<ChatModelContext>, Box<dyn Error>> {
         let Some(session) = Self::existing(directory)? else { return Ok(None) };
         Ok(ChatModelContext::from_store(session.directory, session.store)?)
+    }
+}
+
+/// Workspace store access for the editor window (R12). The window asks here instead of opening
+/// the store itself.
+impl WorkspaceSession {
+    /// The store in a workspace folder that the caller already resolved.
+    pub(crate) fn store_at(directory: &std::path::Path) -> Result<WorkspaceStore, WorkspaceStoreError> {
+        WorkspaceStore::open(directory)
+    }
+
+    /// The store in the workspace folder next to a profile area, when that folder exists.
+    pub(crate) fn existing_store(profile: &ProfileDirectory) -> Option<WorkspaceStore> {
+        let workspace_dir = profile.with_area(ProfileArea::Workspaces).existing().ok()??;
+        WorkspaceStore::open(&workspace_dir).ok()
+    }
+
+    /// The active workspace in the workspace folder next to a profile area, when the folder exists.
+    pub(crate) fn existing_active_workspace(profile: &ProfileDirectory) -> Option<WorkspaceId> {
+        Self::existing_store(profile)?.state().active_workspace()
+    }
+
+    /// The active workspace after creating the workspace folder next to a profile area. The outer
+    /// `None` means that the folder or the store could not be opened.
+    pub(crate) fn ensured_active_workspace(profile: &ProfileDirectory) -> Option<Option<WorkspaceId>> {
+        let workspaces = profile.with_area(ProfileArea::Workspaces);
+        Some(WorkspaceStore::open(&workspaces.ensure().ok()?).ok()?.state().active_workspace())
+    }
+
+    /// Holds the workspace activation snapshot that an unprotected copy was approved against.
+    pub(crate) fn guard_activation_snapshot(
+        directory: &std::path::Path, active: Option<u64>, revision: u64,
+    ) -> Result<std::fs::File, WorkspaceStoreError> {
+        WorkspaceStore::open(directory).and_then(|mut store| {
+            store.guard_workspace_activation_snapshot(active, revision)
+        })
+    }
+
+    /// Runs one protected original operation while the workspace folder stays held.
+    pub(crate) fn with_protected_original_policy<R>(
+        directory: &std::path::Path,
+        operation: impl FnOnce(&mut WorkspaceStore, jueony_editor_native::workspaces::LinkedFileIdentity)
+            -> Result<R, jueony_editor_native::FileError>,
+    ) -> Result<R, jueony_editor_native::FileError> {
+        WorkspaceStore::with_protected_original_policy(directory, operation)
     }
 }

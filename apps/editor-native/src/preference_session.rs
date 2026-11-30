@@ -16,6 +16,13 @@ pub(crate) fn at(directory: &Path) -> Result<ViewPreferencesStore, ViewPreferenc
     ViewPreferencesStore::open(directory)
 }
 
+/// The view state store of one document in one workspace, inside a resolved profile folder.
+pub(crate) fn document(
+    directory: &Path, workspace: jueony_editor_native::workspaces::WorkspaceId, canonical_document: &Path,
+) -> Result<ViewPreferencesStore, ViewPreferencesError> {
+    ViewPreferencesStore::open_document(directory, workspace, canonical_document)
+}
+
 /// The store in the profile folder, creating the folder first.
 pub(crate) fn ensure(profile: &ProfileDirectory) -> Result<ViewPreferencesStore, Box<dyn Error>> {
     Ok(ViewPreferencesStore::open(&profile.ensure()?)?)

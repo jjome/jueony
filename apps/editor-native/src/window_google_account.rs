@@ -160,12 +160,6 @@ fn launch_default_browser(owner: HWND, url: &str) -> bool {
     launched > 32
 }
 
-fn save_connection(
-    directory: &Path, slot: GoogleRegistrationSlot, seen: SlotFingerprint, record: &GoogleAccountRecord,
-) -> Result<bool, GoogleAccountError> {
-    Ok(GoogleAccountStore::open(directory)?.write_if_unchanged(slot, seen, record)?)
-}
-
 fn remove_connection(
     directory: &Path, slot: GoogleRegistrationSlot, seen: SlotFingerprint,
 ) -> Result<bool, GoogleAccountError> {
@@ -399,7 +393,7 @@ impl WindowState {
                         withdraw_unsaved(record);
                         "연결을 시작한 탭이나 업무가 바뀌어 Google 계정 연결을 저장하지 않았습니다. 다시 연결하세요.".to_owned()
                     }
-                    Ok(record) => match save_connection(&directory, slot, seen, &record) {
+                    Ok(record) => match crate::credential_session::save_google_connection(&directory, slot, seen, &record) {
                         Ok(true) if record.refresh_token().is_some() => {
                             "Google 계정을 Gemini에 연결했습니다. 만료되면 다음 요청 때 자동으로 갱신합니다.".to_owned()
                         }

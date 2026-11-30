@@ -3,9 +3,12 @@
 //! The window does not open the model key store or the Google account store itself. It asks this
 //! session, which keeps both stores under the current Windows account's model credential area.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use jueony_editor_native::model_runtime::model_credentials::google_account_store::GoogleAccountStore;
+use jueony_editor_native::model_runtime::{
+    google_account::GoogleAccountError,
+    model_credentials::google_account_store::{GoogleAccountRecord, GoogleAccountStore, GoogleRegistrationSlot, SlotFingerprint},
+};
 
 use crate::profile_directory::{ProfileArea, ProfileDirectory};
 
@@ -17,4 +20,11 @@ pub(crate) fn open_google_account_store(create: bool) -> Result<Option<(PathBuf,
     let Some(directory) = directory else { return Ok(None) };
     let store = GoogleAccountStore::open(&directory)?;
     Ok(Some((directory, store)))
+}
+
+/// Saves a Google connection only if the slot still holds the record the window saw.
+pub(crate) fn save_google_connection(
+    directory: &Path, slot: GoogleRegistrationSlot, seen: SlotFingerprint, record: &GoogleAccountRecord,
+) -> Result<bool, GoogleAccountError> {
+    Ok(GoogleAccountStore::open(directory)?.write_if_unchanged(slot, seen, record)?)
 }

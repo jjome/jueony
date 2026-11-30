@@ -721,42 +721,54 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
-        let Ok((version, declarations)) = self.preview.borrow().stored_body_styles() else {
-            return self.set_notice(hwnd, "문서의 문단 스타일을 확인할 수 없습니다.");
-        };
-        if declarations.iter().all(|(id, _)| *id == 0) {
-            return self.set_notice(hwnd, "이름을 바꿀 문단 스타일이 없습니다.");
-        }
-        let Some(scope) = self.capture_formatting_target(hwnd) else { return };
-        self.file_prompt.set(true);
-        let chosen = choose_style_rename(hwnd, &declarations, |id| {
-            let preview = self.preview.try_borrow().map_err(|_| "문서 또는 선택이 변경되었습니다.")?;
-            if !self.formatting_target_matches(&preview, &scope) {
-                return Err("문서 또는 선택이 변경되었습니다.");
+        // G038: after an order move the manager reopens on the moved style with the new
+        // revision and neighbors, so a style can travel several positions. Every step
+        // stays one edit and one Undo, checked against the document as it is then.
+        let mut reopened: Option<u8> = None;
+        loop {
+            let Ok((version, declarations)) = self.preview.borrow().stored_body_styles() else {
+                return self.set_notice(hwnd, "문서의 문단 스타일을 확인할 수 없습니다.");
+            };
+            if declarations.iter().all(|(id, _)| *id == 0) {
+                return self.set_notice(hwnd, "이름을 바꿀 문단 스타일이 없습니다.");
             }
-            preview.next_body_style_for_rename(version, id).map_err(|_| "다음 스타일을 읽을 수 없습니다.")
-        }, |from, to| {
-            use jueony_editor_native::DocumentError;
-            let stale = "문서 또는 선택이 변경되었습니다.";
-            let mut preview = self.preview.try_borrow_mut().map_err(|_| stale)?;
-            if self.tsf_is_composing() || !self.formatting_target_matches(&preview, &scope) {
-                return Err(stale);
+            let Some(scope) = self.capture_formatting_target(hwnd) else { return };
+            let moved = std::cell::Cell::new(None);
+            self.file_prompt.set(true);
+            let chosen = choose_style_rename(hwnd, &declarations, reopened.take(), |id| {
+                let preview = self.preview.try_borrow().map_err(|_| "문서 또는 선택이 변경되었습니다.")?;
+                if !self.formatting_target_matches(&preview, &scope) {
+                    return Err("문서 또는 선택이 변경되었습니다.");
+                }
+                preview.next_body_style_for_rename(version, id).map_err(|_| "다음 스타일을 읽을 수 없습니다.")
+            }, |from, to| {
+                use jueony_editor_native::DocumentError;
+                let stale = "문서 또는 선택이 변경되었습니다.";
+                let mut preview = self.preview.try_borrow_mut().map_err(|_| stale)?;
+                if self.tsf_is_composing() || !self.formatting_target_matches(&preview, &scope) {
+                    return Err(stale);
+                }
+                preview.move_body_style(version, from, to).map_err(|error| match error {
+                    DocumentError::StaleVersion | DocumentError::InvalidRange =>
+                        "문서 또는 스타일 순서가 변경되었습니다.",
+                    _ => "현재 문서에서 이 스타일을 이동할 수 없습니다.",
+                })?;
+                preview.show_notice("문단 스타일 순서를 변경했습니다.");
+                self.sync_active_tsf(&mut preview);
+                super::invalidate(hwnd);
+                // Adjacent definitions were exchanged: the moved style now has the neighbor's ID.
+                moved.set(Some(to.0));
+                Ok(())
+            });
+            self.file_prompt.set(false);
+            match chosen {
+                Ok(Some((id, name))) => return self.confirm_current_style_rename(hwnd, scope, id, &name),
+                Ok(None) => match moved.take() {
+                    Some(id) if !self.tsf_is_composing() && self.drain_tsf(hwnd, false) => reopened = Some(id),
+                    _ => return,
+                },
+                Err(message) => return self.set_notice(hwnd, message),
             }
-            preview.move_body_style(version, from, to).map_err(|error| match error {
-                DocumentError::StaleVersion | DocumentError::InvalidRange =>
-                    "문서 또는 스타일 순서가 변경되었습니다.",
-                _ => "현재 문서에서 이 스타일을 이동할 수 없습니다.",
-            })?;
-            preview.show_notice("문단 스타일 순서를 변경했습니다.");
-            self.sync_active_tsf(&mut preview);
-            super::invalidate(hwnd);
-            Ok(())
-        });
-        self.file_prompt.set(false);
-        match chosen {
-            Ok(Some((id, name))) => self.confirm_current_style_rename(hwnd, scope, id, &name),
-            Ok(None) => {}
-            Err(message) => self.set_notice(hwnd, message),
         }
     }
 
@@ -1299,16 +1311,24 @@ const EXPORT_NAME_TITLE: &str = "문단 스타일 사본 이름";
 const RENAME_STYLE_TITLE: &str = "문단 스타일 관리";
 const MAX_STYLE_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
 
+/// Shows the style manager for the style chosen from the list, or directly for
+/// `preselected` when the manager reopens after an order move.
 fn choose_style_rename(
-    hwnd: HWND, declarations: &[(u8, String)],
+    hwnd: HWND, declarations: &[(u8, String)], preselected: Option<u8>,
     next_style: impl Fn(u8) -> Result<Option<u8>, &'static str>,
     move_style: impl Fn(&(u8, String), &(u8, String)) -> Result<(), &'static str>,
 ) -> Result<Option<(u8, String)>, &'static str> {
-    let point = style_menu_position()?;
-    let visible: Vec<_> = declarations.iter().filter(|(id, _)| *id != 0).cloned().collect();
-    let chosen = crate::preview::body_font_menu::choose_declaration(hwnd, point.x, point.y, &visible, None)
-        .map_err(|_| "문단 스타일 메뉴를 열 수 없습니다.")?;
-    let Some(id) = chosen else { return Ok(None) };
+    let id = match preselected {
+        Some(id) => id,
+        None => {
+            let point = style_menu_position()?;
+            let visible: Vec<_> = declarations.iter().filter(|(id, _)| *id != 0).cloned().collect();
+            let chosen = crate::preview::body_font_menu::choose_declaration(hwnd, point.x, point.y, &visible, None)
+                .map_err(|_| "문단 스타일 메뉴를 열 수 없습니다.")?;
+            let Some(id) = chosen else { return Ok(None) };
+            id
+        }
+    };
     let row = declarations.iter().position(|(entry, _)| *entry == id)
         .ok_or("선택한 스타일을 찾을 수 없습니다.")?;
     let original = &declarations[row];
@@ -3170,6 +3190,10 @@ mod tests {
         static STYLE_ORDER_BUTTON: std::cell::Cell<Option<u16>> = const { std::cell::Cell::new(None) };
         static STYLE_ORDER_ROWS_FROM_END: std::cell::Cell<u8> = const { std::cell::Cell::new(1) };
         static STYLE_ORDER_REJECTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        // Buttons to press, in order, on the manager each time it reopens after a move.
+        static STYLE_ORDER_CHAIN: RefCell<std::collections::VecDeque<u16>> = const { RefCell::new(std::collections::VecDeque::new()) };
+        // The label of every manager that reopened after a move.
+        static STYLE_ORDER_REOPENED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
         static STYLE_DIALOG_INITIAL: RefCell<String> = const { RefCell::new(String::new()) };
         static STYLE_DIALOG_CONTEXT: RefCell<String> = const { RefCell::new(String::new()) };
         static STYLE_DIALOG_BEFORE_REPLY: std::cell::Cell<Option<fn(HWND)>> = const { std::cell::Cell::new(None) };
@@ -3207,6 +3231,26 @@ mod tests {
                     SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button)), None);
                     if accept {
                         SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button)), None);
+                    }
+                }
+                return;
+            }
+        }
+        // G038: after an order move the manager reopens on the moved style. A scripted command
+        // makes one move, so the reopened manager gets the next chained button or is closed.
+        if STYLE_DIALOG_ANSWERS.with(|answers| answers.borrow().as_ref().is_some_and(|answer| {
+            answer.step >= 3 && answer.name_title == super::RENAME_STYLE_TITLE
+        })) {
+            let title: Vec<_> = super::RENAME_STYLE_TITLE.encode_utf16().chain([0]).collect();
+            if let Ok(manager) = unsafe { FindWindowExW(None, None, w!("#32770"), PCWSTR(title.as_ptr())) } {
+                let mut label = [0u16; 256];
+                let length = unsafe { windows::Win32::UI::WindowsAndMessaging::GetDlgItemTextW(manager, 609, &mut label) };
+                STYLE_ORDER_REOPENED.with(|seen| seen.borrow_mut().push(String::from_utf16_lossy(&label[..length as usize])));
+                let next = STYLE_ORDER_CHAIN.with(|chain| chain.borrow_mut().pop_front());
+                unsafe {
+                    match next {
+                        Some(button) => { SendMessageW(manager, WM_COMMAND, Some(WPARAM(button.into())), None); }
+                        None => { SendMessageW(manager, WM_CLOSE, None, None); }
                     }
                 }
                 return;
@@ -3515,6 +3559,96 @@ mod tests {
                 assert_eq!(std::fs::read(input).unwrap(), bytes);
             }
             assert_g038_caption_style_order(&window, scratch.path());
+        });
+    }
+
+    #[test]
+    fn g038_native_style_manager_reopens_for_consecutive_moves() {
+        use crate::story_dialog::STYLE_DOWN;
+        on_test_desktop("G038ConsecutiveMoves", |_| {
+            super::STYLE_TEST_ANCHOR.set(Some(super::POINT { x: 64, y: 64 }));
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+            window.draw_initial_frame().unwrap();
+            let scratch = tempfile::tempdir().unwrap();
+            let mut editor = jueony_editor_native::open();
+            let first = Paragraph { section: 0, index: 0 };
+            let second = Paragraph { index: 1, ..first };
+            let at = TextPosition { paragraph: first, byte: 0 };
+            let blank = editor.create_document().unwrap();
+            let (added, moving) = editor.create_paragraph_style(blank, 0, "G038 가").unwrap();
+            let (added, middle) = editor.create_paragraph_style(added, 0, "G038 나").unwrap();
+            let (added, last) = editor.create_paragraph_style(added, 0, "G038 다").unwrap();
+            assert_eq!((middle, last), (moving + 1, moving + 2));
+            // The last style continues with the moving one, so its link must follow both moves.
+            let linked = editor.set_next_paragraph_style(added, last, moving).unwrap();
+            let body = editor.paste_body(linked, at, at, "첫 문단🙂\n다른 문단").unwrap().version;
+            let body = editor.set_paragraph_style(body, first, moving).unwrap();
+            let body = editor.set_paragraph_style(body, second, last).unwrap();
+            let canonical = editor.encode_document(body, DocumentFormat::Hwpx).unwrap();
+            let body = editor.open_document(&canonical).unwrap();
+
+            for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+                let input = scratch.path().join(format!("consecutive.{ext}"));
+                let bytes = editor.encode_document(body, format).unwrap();
+                std::fs::write(&input, &bytes).unwrap();
+                state.open_document_path(hwnd, input.clone());
+                let version = || state.preview.borrow().page_with_version().unwrap().0;
+                // Where the moving, middle and last styles are after `steps` moves down.
+                let verify = |label: &str, steps: u8| {
+                    let (moving_id, middle_id, last_id) = match steps {
+                        0 => (moving, middle, last),
+                        1 => (middle, moving, last),
+                        _ => (last, moving, middle),
+                    };
+                    let path = scratch.path().join(format!("{label}.{ext}"));
+                    state.preview.borrow_mut().save_new_file(path.clone()).unwrap();
+                    let mut reader = jueony_editor_native::open();
+                    let saved = reader.open_file(path).unwrap();
+                    let declarations = reader.paragraph_style_declarations(saved).unwrap();
+                    for expected in [(moving_id, "G038 가"), (middle_id, "G038 나"), (last_id, "G038 다")] {
+                        assert!(declarations.contains(&(expected.0, expected.1.into())), "{format:?} {label}: {declarations:?}");
+                    }
+                    assert_eq!(reader.next_paragraph_style(saved, last_id), Ok(Some(moving_id)), "{format:?} {label}");
+                    assert_eq!(reader.paragraph_style(saved, first), Ok(moving_id), "{format:?} {label}");
+                    assert_eq!(reader.paragraph_style(saved, second), Ok(last_id), "{format:?} {label}");
+                    assert_eq!(reader.paragraph(saved, first), Ok("첫 문단🙂"));
+                    assert_eq!(reader.paragraph(saved, second), Ok("다른 문단"));
+                };
+
+                let before = version();
+                STYLE_ORDER_REOPENED.take();
+                STYLE_ORDER_CHAIN.with(|chain| chain.borrow_mut().push_back(STYLE_DOWN));
+                STYLE_ORDER_BUTTON.set(Some(STYLE_DOWN));
+                // The three user styles close the list: the moving style is the third row from its end.
+                STYLE_ORDER_ROWS_FROM_END.set(3);
+                drive_style_dialogs(hwnd, MenuCommand::ParagraphStyleRename, StyleDialogAnswers {
+                    path: None, name: None, name_title: super::RENAME_STYLE_TITLE, popup_key: None, step: 1,
+                }, 3);
+                assert!(!STYLE_ORDER_REJECTED.take(), "{format:?}");
+                assert!(STYLE_ORDER_CHAIN.with(|chain| chain.borrow().is_empty()), "{format:?}: the reopened manager was not shown");
+                let reopened = STYLE_ORDER_REOPENED.take();
+                // The manager reopened on the moved style after each move; the last one was only closed.
+                assert_eq!(reopened.len(), 2, "{format:?}: {reopened:?}");
+                assert!(reopened[0].starts_with(&format!("G038 가 (#{middle})")), "{format:?}: {reopened:?}");
+                assert!(reopened[1].starts_with(&format!("G038 가 (#{last})")), "{format:?}: {reopened:?}");
+                assert_eq!(version().revision, before.revision + 2, "{format:?}: every move is its own edit");
+                verify("moved-twice", 2);
+                send_command(hwnd, MenuCommand::Undo);
+                verify("undo-once", 1);
+                send_command(hwnd, MenuCommand::Undo);
+                verify("undo-twice", 0);
+                let restored = version();
+                send_command(hwnd, MenuCommand::Undo);
+                assert_eq!(version(), restored, "{format:?}: two moves leave exactly two Undo steps");
+                send_command(hwnd, MenuCommand::Redo);
+                send_command(hwnd, MenuCommand::Redo);
+                verify("redo-twice", 2);
+                assert_eq!(std::fs::read(&input).unwrap(), bytes);
+                println!("G038 {ext}: manager reopened on the moved style for two consecutive moves");
+            }
         });
     }
 

@@ -107,6 +107,10 @@ mod window_table_cell_padding;
 mod window_body_style;
 #[path = "window_paste_choice.rs"]
 mod window_paste_choice;
+#[path = "window_hangul_shortcuts.rs"]
+mod window_hangul_shortcuts;
+#[path = "window_quick_menu.rs"]
+mod window_quick_menu;
 #[path = "window_common_snippets.rs"]
 mod window_common_snippets;
 #[path = "window_special_input.rs"]
@@ -804,6 +808,9 @@ pub fn run(launch: LaunchArguments) -> Result<()> {
 
 impl Window {
     fn dispatch_message(&self, message: &MSG) {
+        if self.state.route_hangul_shortcut(self.hwnd, message) {
+            return;
+        }
         if self.state.route_find_shortcut(self.hwnd, message) {
             self.state.cancel_page_number_prefix(self.hwnd);
             self.state.cancel_calendar_prefix();
@@ -901,6 +908,7 @@ fn independent_section_selection_menu(command: MenuCommand) -> bool {
         | FindBodyBookmark | PreviousBodyBookmark | NextBodyBookmark | BackBodyBookmark | ForwardBodyBookmark
         | FindBodyMemo | PreviousBodyMemo | NextBodyMemo | PreviousFootnote | NextFootnote
         | PreviousEndnote | NextEndnote | AuditCells | CompareBody
+        | ZoomIn | ZoomOut | NextDocumentTab | PreviousDocumentTab | ShowShortcutMatrix | ShowHangulCommandMap
     )
 }
 
@@ -1145,6 +1153,7 @@ unsafe extern "system" fn window_proc(
         state.find_prefix.set(None);
         state.cancel_page_number_prefix(hwnd);
         state.cancel_calendar_prefix();
+        window_hangul_shortcuts::cancel_hangul_chord();
     }
     if state.group_highlight_blocks_input(message)
         && let Some(result) = state.route_group_highlight_input(hwnd, message, wparam, lparam)
@@ -1228,7 +1237,8 @@ unsafe extern "system" fn window_proc(
         WM_CONTEXTMENU if state.equation_context_menu(hwnd, wparam, lparam)
             || state.picture_context_menu(hwnd, wparam, lparam)
             || state.text_box_read_context_menu(hwnd, wparam, lparam)
-            || state.table_cell_size_context_menu(hwnd, wparam, lparam) => (),
+            || state.table_cell_size_context_menu(hwnd, wparam, lparam)
+            || state.quick_context_menu(hwnd, wparam, lparam) => (),
         WM_KEYDOWN if state.rectangle_caret_key(hwnd, wparam, lparam) => (),
         WM_CHAR if state.rectangle_caret.get().is_some() => state.rectangle_caret_character(hwnd, wparam, lparam),
         windows::Win32::UI::WindowsAndMessaging::WM_SYSKEYDOWN if state.rectangle_caret.get().is_some() =>
@@ -1804,6 +1814,11 @@ impl WindowState {
             MenuCommand::ModelWithReference => self.run_model_command(hwnd, ModelCommand::WithReference, None),
             MenuCommand::ResumeReferenceSearch => self.resume_reference_search(hwnd),
             MenuCommand::ModelCitationRewrite => self.run_model_command(hwnd, ModelCommand::CitationRewrite, Some(ProviderId::OpenAiResponses)),
+            MenuCommand::PasteChoice | MenuCommand::DeleteSelection | MenuCommand::FindNext | MenuCommand::ToggleCellBlock
+            | MenuCommand::ExpandBlockSelection | MenuCommand::BodySuperscript | MenuCommand::BodySubscript
+            | MenuCommand::BodySizeLarger | MenuCommand::BodySizeSmaller | MenuCommand::ZoomIn | MenuCommand::ZoomOut
+            | MenuCommand::NextDocumentTab | MenuCommand::PreviousDocumentTab | MenuCommand::ShowShortcutMatrix
+            | MenuCommand::ShowHangulCommandMap => self.run_hangul_menu_command(hwnd, command),
         }
         true
     }
@@ -5796,6 +5811,7 @@ impl WindowState {
             preview.read_only_footnote_dialog_text(version, address).is_some()
                 || self.active_document_allows_cell_edit()
         }));
+        self.refresh_hangul_edit_items(menu, preview.as_deref());
         true
     }
 

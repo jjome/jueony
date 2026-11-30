@@ -17,3 +17,11 @@ pub(crate) fn structured_edit(
 ) -> io::Result<ModelJob> {
     ModelJob::spawn_openai_edit(target, selection, prompt, consent, key, references)
 }
+
+/// Bounded body candidate rounds over a port that reports token usage.
+pub(crate) fn body_candidates(
+    selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
+    rounds: Option<usize>, tab: Option<u64>, policy_path: Option<std::path::PathBuf>,
+) -> io::Result<ModelJob> {
+    ModelJob::spawn_openai_body_candidates(selection, prompt, consent, key, rounds, tab, policy_path)
+}

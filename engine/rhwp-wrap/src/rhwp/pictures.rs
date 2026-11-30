@@ -521,10 +521,18 @@ impl EngineDocument {
                 ("other_sections", other_section_state(document, section) != neighbors),
             ];
             let failed: Vec<_> = model_checks.iter().filter(|(_, failed)| *failed).map(|(name, _)| *name).collect();
-            let visible = failed.is_empty() && fits_body_picture(core, address, (width, height), Some(&original.png))?;
-            if !visible {
+            // A box that is the wrong size or outside the body fails inside the check; trace it too.
+            let fits = if failed.is_empty() {
+                fits_body_picture(core, address, (width, height), Some(&original.png))
+            } else {
+                Ok(false)
+            };
+            if fits != Ok(true) {
                 trace_resize_rejection(&failed, &expected, &actual);
-                return Err(EditDocumentError::EditFailed);
+                if failed.is_empty() {
+                    trace_picture_preview(core, address, (width, height), &original.png);
+                }
+                return Err(fits.err().unwrap_or(EditDocumentError::EditFailed));
             }
             Ok(())
         }).map_err(|error| match error {
@@ -795,6 +803,66 @@ fn trace_resize_rejection(failed: &[&str], expected: &Section, actual: &Section)
         if !differing.is_empty() {
             eprintln!("  paragraph {index} fields {differing:?}");
         }
+    }
+}
+
+/// Opt-in diagnosis of a rejected preview check: prints, for every render node of the picture,
+/// the values `check_picture_box` and `preview_picture` read, and what the preview returns.
+fn trace_picture_preview(core: &DocumentCore, address: PictureAddress, size: (PageLength, PageLength), png: &[u8]) {
+    if std::env::var_os("RHWP_WRAP_TRACE_PICTURE_RESIZE").is_none() {
+        return;
+    }
+    let (PageLength(width), PageLength(height)) = size;
+    eprintln!("  requested {width}x{height} HU = {:.2}x{:.2} pt, source PNG {} bytes",
+        f64::from(width) / 75.0, f64::from(height) / 75.0, png.len());
+    if let Ok(picture) = body_picture(core, address) {
+        eprintln!("  model common {}x{} current {}x{} original {}x{} crop {:?} img_dim {:?} padding {:?}",
+            picture.common.width, picture.common.height,
+            picture.shape_attr.current_width, picture.shape_attr.current_height,
+            picture.shape_attr.original_width, picture.shape_attr.original_height,
+            picture.render_crop_rect(), picture.img_dim,
+            (picture.padding.left, picture.padding.top, picture.padding.right, picture.padding.bottom));
+    }
+    for index in 0..core.page_count() {
+        match core.build_page_render_tree(index) {
+            Ok(tree) => trace_picture_nodes(core, &tree.root, address, png, None, index),
+            Err(_) => eprintln!("  page {index}: no render tree"),
+        }
+    }
+}
+
+fn trace_picture_nodes(
+    core: &DocumentCore, node: &RenderNode, address: PictureAddress, png: &[u8], body: Option<Rect>, page: u32,
+) {
+    let body = match &node.node_type {
+        RenderNodeType::Body { clip_rect } => {
+            let bounds = page_rect(node.bbox);
+            let clip = clip_rect.as_ref().map(|clip| page_rect(*clip));
+            eprintln!("  page {page}: body {bounds:?} clip {clip:?}");
+            clip.and_then(|clip| intersect_rects(bounds, clip)).or(Some(bounds))
+        }
+        RenderNodeType::Image(image) if image.section_index == Some(address.anchor.section)
+            && image.para_index == Some(address.anchor.paragraph)
+            && image.control_index == Some(address.control) => {
+                eprintln!("  page {page}: image visible {} editor_only {} bbox {:?} paint {:?} crop {:?} reference {:?}",
+                    node.visible, node.editor_only, page_rect(node.bbox), page_rect(image.paint_bbox(&node.bbox)),
+                    image.crop, image.original_size_hu);
+                eprintln!("    fill {:?} transform {} effect {:?} opacity {} brightness {} contrast {} header_footer {} cell {:?}",
+                    image.fill_mode, image.transform.has_transform(), image.effect, image.opacity, image.brightness,
+                    image.contrast, image.header_footer_ref.is_some(), image.cell_index);
+                if let Some(body) = body {
+                    let mut budget = png.len();
+                    let preview = preview_picture(core, node, image, body, &mut budget);
+                    eprintln!("    preview {:?}", preview.map(|picture| {
+                        (picture.address, picture.inline, picture.bounds, picture.png.len(), picture.png == png)
+                    }));
+                }
+                return;
+            }
+        _ => body,
+    };
+    for child in &node.children {
+        trace_picture_nodes(core, child, address, png, body, page);
     }
 }
 

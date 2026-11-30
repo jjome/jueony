@@ -230,6 +230,8 @@
    - GIF: 엔진 `Cargo.toml`의 `image` 기능이 `bmp`, `jpeg`, `png`, `tiff`뿐이라 GIF를 그릴 수 없다. 엔진 의존성 기능을 바꾸는 결정과 빌드가 필요해 넣지 않았다.
    - 빌드·시험·Windows 실제 창 검증(특히 새 그림 선택 창과 미리보기의 JPEG·BMP·TIFF 표시): 외부 환경 필요.
    - 그림 통합 시험 `inline_png_selection_and_resize_preserve_source_and_neighbor_text_styles`: 추적 출력 대기. 원인을 고칠 때 `picture_formats.rs::resize_inline_picture`도 같이 고쳐야 한다.
+   - 통합 실행(`97759b045`) 결과 세 요인 시험 가운데 `resize_inline_png_accepts_a_wide_png_in_plain_text`만 HWP에서 `UpdateFailed`로 실패했다. 다시 연 문서·굵게/기울임 이웃 요인은 통과했으므로 원인은 HWP로 저장·재열기한 2×1 PNG다. 정적 분석으로 확인한 것: 크기 조절은 `common`·`current` 크기만 바꾸고 자르기(`crop`)·`img_dim`·테두리 좌표는 그대로 두며, 1×1과 2×1의 그림 상자 크기는 같다(1800×1200 → 2250×1500). HWP 직렬화는 `img_dim`을 원본 크기 자리에 그대로 쓴다. 여기까지로는 원인 하나를 고를 수 없다.
+   - `f855b7b10`: 그림 상자 검사 안에서 실패해 `?`로 빠져나가던 거절도 추적하도록 바꾸고(이전 추적은 이 경우 아무것도 쓰지 않았다), 미리보기 검사가 실패하면 그림의 모델 값(`common`·`current`·`original` 크기, 자르기, `img_dim`, 안쪽 여백)과 쪽별 렌더 노드 값(상자·그리기 상자·자르기·기준 크기·채움·변환·효과·본문 클립)과 미리보기 결과를 쓴다. 추적 실행은 이 커밋을 합친 뒤에 해야 한다.
 
 ### 4차에서 바꾼 공유 파일
 

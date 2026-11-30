@@ -319,10 +319,10 @@ impl EngineDocument {
                 ("other_sections", other_section_state(document, section) != neighbors),
             ];
             let failed: Vec<_> = model_checks.iter().filter(|(_, failed)| *failed).map(|(name, _)| *name).collect();
-            let visible = failed.is_empty() && fits_body_picture(core, address, (width, height), None)?;
-            if !visible {
+            let fits = if failed.is_empty() { fits_body_picture(core, address, (width, height), None) } else { Ok(false) };
+            if fits != Ok(true) {
                 trace_resize_rejection(&failed, &expected, &actual);
-                return Err(EditDocumentError::EditFailed);
+                return Err(fits.err().unwrap_or(EditDocumentError::EditFailed));
             }
             Ok(())
         }).map_err(|error| match error {

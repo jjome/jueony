@@ -99,6 +99,34 @@ impl SectionBreakTarget {
     pub(crate) fn comparison(&self) -> AgentReviewText {
         AgentReviewText { before: self.text.before.clone(), after: self.text.after.clone(), changed: self.text.changed }
     }
+
+    /// The new section that starts at the caret, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        use crate::review_structure::{StructureKind, StructureUnit};
+        let location = format!("{}쪽 · {}구역", self.page + 1, self.at.paragraph.section + 1);
+        vec![StructureUnit::insert(StructureKind::Section, &location, "새 구역")]
+    }
+}
+
+impl WindowAgentReview {
+    /// Each target range of the body tool batch, for the structure list. `None` once the round
+    /// is no longer under review.
+    pub(crate) fn structure_units(&self) -> Option<Vec<crate::review_structure::StructureUnit>> {
+        use crate::review_structure::{StructureKind, StructureOperation, StructureUnit};
+        let previews = self.port.previews(&self.round).ok()?;
+        Some(previews.map(|edit| {
+            let range = edit.range;
+            let location = format!("본문 · 구역 {} · 문단 {} · 원본 UTF-8 {}–{}",
+                range.paragraph.section + 1, range.paragraph.index + 1, range.bytes.start, range.bytes.end);
+            let operation = match (edit.before, edit.after) {
+                (before, after) if before == after => StructureOperation::Unchanged,
+                ("", _) => StructureOperation::Insert,
+                (_, "") => StructureOperation::Delete,
+                _ => StructureOperation::Replace,
+            };
+            StructureUnit::new(StructureKind::Paragraph, operation, &location, edit.before, edit.after)
+        }).collect())
+    }
 }
 
 #[path = "agent_review/body_paragraph_insert.rs"]
@@ -130,6 +158,10 @@ pub(crate) mod style_apply;
 #[cfg(windows)]
 #[path = "agent_review/style_rename.rs"]
 pub(crate) mod style_rename;
+// N012: Agent review of a character style definition edit.
+#[cfg(windows)]
+#[path = "agent_review/character_style_definition.rs"]
+pub(crate) mod character_style_definition;
 #[cfg(all(test, windows, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
 pub(crate) use style_rename_tests::exercise_style_rename;
 

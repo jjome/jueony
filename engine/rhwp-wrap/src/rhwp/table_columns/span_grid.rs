@@ -230,7 +230,7 @@ impl EngineDocument {
         } else {
             widths.remove(usize::from(index));
         }
-        let wanted = GridTracks { widths, heights: tracks.heights.clone() };
+        let wanted = GridTracks { widths, heights: tracks.heights.clone(), headings: tracks.headings };
         let mut expected = before.clone();
         if insert {
             expected.insert_column(selected, right)

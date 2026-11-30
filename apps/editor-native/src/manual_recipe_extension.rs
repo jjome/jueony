@@ -9,6 +9,40 @@ pub(super) fn owns(step: Step) -> bool {
         Step::SetSectionPageBorder { .. } | Step::SetSectionParityBackground { .. } | Step::CreateMasterLine { .. }
         | Step::SetCellFill { .. } | Step::SetCellPadding { .. } | Step::SetCellSize { .. }
         | Step::SetTableMargins { .. } | Step::ReplaceObjectText { .. })
+        || round_two(step)
+}
+
+/// 2차 명령: 기록된 대상(문단·구역·캐럿·표)에서만 재생한다.
+fn round_two(step: Step) -> bool {
+    matches!(step,
+        Step::SetPageNumberPosition { .. } | Step::SetPageHide { .. } | Step::SetSectionGradient { .. }
+        | Step::SetSectionPngBackground { .. } | Step::InsertSectionBreak { .. } | Step::MergeSections { .. }
+        | Step::EditTableSpan { .. } | Step::ReplaceNestedCellText { .. } | Step::ReplaceEquationScript { .. })
+}
+
+fn round_two_step(command: &Command, target: &ManualTarget, slot: u8) -> Option<Step> {
+    Some(match (command, target) {
+        (Command::SetPageNumberPosition(_), ManualTarget::Alignment(_)) => Step::SetPageNumberPosition { slot },
+        (Command::SetPageHide(_), ManualTarget::SectionPaper(_)) => Step::SetPageHide { slot },
+        (Command::SetSectionGradient(_), ManualTarget::SectionPaper(_)) => Step::SetSectionGradient { slot },
+        (Command::SetSectionPngBackground(_), ManualTarget::SectionPaper(_)) => Step::SetSectionPngBackground { slot },
+        (Command::InsertSectionBreak(_), ManualTarget::MasterLine(_)) => Step::InsertSectionBreak { slot },
+        (Command::MergeSections(_), ManualTarget::SectionPaper(_)) => Step::MergeSections { slot },
+        (Command::EditTableSpan(_), ManualTarget::Table(_)) => Step::EditTableSpan { slot },
+        (Command::ReplaceNestedCellText(_), ManualTarget::Alignment(_)) => Step::ReplaceNestedCellText { slot },
+        (Command::ReplaceEquationScript(_), ManualTarget::Alignment(_)) => Step::ReplaceEquationScript { slot },
+        _ => return None,
+    })
+}
+
+fn same_target(recorded: RecordedTarget, target: &ManualTarget) -> bool {
+    match (recorded, target) {
+        (RecordedTarget::Paragraph(paragraph), ManualTarget::Alignment(current)) => paragraph == *current,
+        (RecordedTarget::Section(section), ManualTarget::SectionPaper(current)) => section == *current,
+        (RecordedTarget::Position(at), ManualTarget::MasterLine(current)) => at == *current,
+        (RecordedTarget::Table(table), ManualTarget::Table(cell)) => table == cell.table,
+        _ => false,
+    }
 }
 
 /// Maps a stored recipe to its plan step when the current target can receive it.
@@ -27,6 +61,7 @@ pub(super) fn step(recipe: &DocumentMacro, target: &ManualTarget, slot: u8) -> O
         ([Command::SetCellSize(_)], ManualTarget::Table(_)) => Step::SetCellSize { slot },
         ([Command::SetTableMargins(_)], ManualTarget::Table(_)) => Step::SetTableMargins { slot },
         ([Command::ReplaceObjectText(_)], ManualTarget::Alignment(_)) => Step::ReplaceObjectText { slot },
+        ([command], target) => return round_two_step(command, target, slot),
         _ => return None,
     })
 }
@@ -36,6 +71,8 @@ enum Review {
     Parity(SectionParityBackgroundProposal),
     Master(MasterLineCreationProposal),
     TableObject(TableObjectProposal),
+    Structure(SectionStructureProposal),
+    NestedObject(NestedObjectProposal),
 }
 
 fn review(
@@ -65,6 +102,17 @@ fn review(
             recipe.preview_recorded_table_object(editor, version, format, TableObjectTarget::Object(owner))
                 .map(Review::TableObject)
         }
+        (step, target) if round_two(step) => {
+            let recorded = recipe.recorded_extension_target().ok_or(ManualModelError::InvalidPlan)?;
+            if !same_target(recorded, target) {
+                return Err(ManualModelError::ChangedContext);
+            }
+            if recipe.section_structure_recording_label().is_some() {
+                recipe.preview_recorded_section_structure(editor, version, format).map(Review::Structure)
+            } else {
+                recipe.preview_recorded_nested_object(editor, version, format).map(Review::NestedObject)
+            }
+        }
         _ => return Err(ManualModelError::InvalidPlan),
     };
     proposal.map_err(ManualModelError::Replay)
@@ -89,6 +137,8 @@ pub(super) fn review_text(
         Review::Parity(proposal) => proposal.review_text(),
         Review::Master(proposal) => proposal.review_text(),
         Review::TableObject(proposal) => proposal.review_text(),
+        Review::Structure(proposal) => proposal.review_text(),
+        Review::NestedObject(proposal) => proposal.review_text(),
     })
 }
 
@@ -106,6 +156,8 @@ pub(super) fn apply(
                 .map_err(ManualModelError::Replay)?;
         }
         Review::TableObject(proposal) => proposal.approve().apply(editor, version),
+        Review::Structure(proposal) => proposal.approve().apply(editor, version),
+        Review::NestedObject(proposal) => proposal.approve().apply(editor, version),
     };
     applied.map_err(ManualModelError::Replay)
 }
@@ -121,6 +173,8 @@ pub(super) fn apply_and_save<P>(
         Review::Parity(proposal) => proposal.approve().record(editor, version, publish),
         Review::Master(proposal) => proposal.approve().apply(editor, version, Some(publish)),
         Review::TableObject(proposal) => proposal.approve().record(editor, version, publish),
+        Review::Structure(proposal) => proposal.approve().record(editor, version, publish),
+        Review::NestedObject(proposal) => proposal.approve().record(editor, version, publish),
     };
     saved.map_err(ManualModelError::Replay)
 }
@@ -140,6 +194,15 @@ mod tests {
             (Step::SetCellSize { slot: 1 }, "set_cell_size"),
             (Step::SetTableMargins { slot: 1 }, "set_table_margins"),
             (Step::ReplaceObjectText { slot: 1 }, "replace_object_text"),
+            (Step::SetPageNumberPosition { slot: 1 }, "set_page_number_position"),
+            (Step::SetPageHide { slot: 1 }, "set_page_hide"),
+            (Step::SetSectionGradient { slot: 1 }, "set_section_gradient"),
+            (Step::SetSectionPngBackground { slot: 1 }, "set_section_png_background"),
+            (Step::InsertSectionBreak { slot: 1 }, "insert_section_break"),
+            (Step::MergeSections { slot: 1 }, "merge_sections"),
+            (Step::EditTableSpan { slot: 1 }, "edit_table_span"),
+            (Step::ReplaceNestedCellText { slot: 1 }, "replace_nested_cell_text"),
+            (Step::ReplaceEquationScript { slot: 1 }, "replace_equation_script"),
         ];
         for (step, command) in steps {
             assert!(owns(step), "{command}");
@@ -149,5 +212,21 @@ mod tests {
         }
         assert!(!owns(Step::SetCellBold { slot: 1 }));
         assert!(!owns(Step::SetSectionPageSetup { slot: 1 }));
+    }
+
+    #[test]
+    fn nr23_round_two_steps_run_only_on_their_recorded_target() {
+        let paragraph = Paragraph { section: 1, index: 2 };
+        let at = crate::TextPosition { paragraph, byte: 3 };
+        let table = crate::TableAddress { anchor: paragraph, control: 0 };
+        let cell = CellParagraph { table, row: 0, column: 1, paragraph: 0 };
+        assert!(same_target(RecordedTarget::Paragraph(paragraph), &ManualTarget::Alignment(paragraph)));
+        assert!(!same_target(RecordedTarget::Paragraph(paragraph), &ManualTarget::Alignment(Paragraph { index: 3, ..paragraph })));
+        assert!(same_target(RecordedTarget::Section(1), &ManualTarget::SectionPaper(1)));
+        assert!(!same_target(RecordedTarget::Section(1), &ManualTarget::SectionPaper(0)));
+        assert!(same_target(RecordedTarget::Position(at), &ManualTarget::MasterLine(at)));
+        assert!(!same_target(RecordedTarget::Position(at), &ManualTarget::MasterLine(crate::TextPosition { byte: 0, ..at })));
+        assert!(same_target(RecordedTarget::Table(table), &ManualTarget::Table(cell)));
+        assert!(!same_target(RecordedTarget::Table(table), &ManualTarget::SectionPaper(1)));
     }
 }

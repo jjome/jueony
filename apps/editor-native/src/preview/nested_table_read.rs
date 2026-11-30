@@ -89,6 +89,23 @@ impl PositionedNestedCaptionReview {
         AgentReviewText { before: describe(&target.source), after: describe(&self.replacement), changed: 1 }
     }
 
+    /// The caption of the nested table cell and its text, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        use crate::review_structure::{StructureKind, StructureUnit};
+        // The first line of each side of the approval text is the caption's owner.
+        let text = self.comparison();
+        let location = text.before.lines().next().unwrap_or_default();
+        let value = |caption: &str| {
+            let mut lines = caption.lines();
+            let first = lines.next().unwrap_or_default().to_owned();
+            match lines.count() {
+                0 => first,
+                more => format!("{first} 외 {more}줄"),
+            }
+        };
+        vec![StructureUnit::replace(StructureKind::Object, location, &value(&self.target.source), &value(&self.replacement))]
+    }
+
     fn apply_to(&self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, DocumentError> {
         let target = &self.target;
         let (page, address, source, replacement) = (target.page, &target.address, &target.source, &self.replacement);

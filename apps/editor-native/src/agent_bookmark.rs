@@ -169,6 +169,18 @@ impl BookmarkReview {
         ApprovedBookmarkReview(self)
     }
 
+    /// The added or renamed point bookmark, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        use crate::review_structure::{StructureKind, StructureUnit};
+        let at = self.target.at;
+        let location = format!("본문 · 구역 {} · 문단 {} · UTF-8 위치 {}", at.paragraph.section + 1,
+            at.paragraph.index + 1, at.byte);
+        vec![match &self.previous {
+            Some(bookmark) => StructureUnit::replace(StructureKind::Bookmark, &location, &bookmark.name, &self.name),
+            None => StructureUnit::insert(StructureKind::Bookmark, &location, &self.name),
+        }]
+    }
+
     fn edit(&self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, AgentEditError> {
         if let Some(previous) = &self.previous {
             let mut expected = editor.body_bookmarks(version).map_err(document_error)?;
@@ -258,6 +270,15 @@ impl DeleteBookmarkTarget {
 impl DeleteBookmarkReview {
     pub(crate) fn approve(self) -> ApprovedDeleteBookmarkReview {
         ApprovedDeleteBookmarkReview(self)
+    }
+
+    /// The deleted point bookmark, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        use crate::review_structure::{StructureKind, StructureUnit};
+        let at = self.0.point.at;
+        let location = format!("본문 · 구역 {} · 문단 {} · UTF-8 위치 {}", at.paragraph.section + 1,
+            at.paragraph.index + 1, at.byte);
+        vec![StructureUnit::delete(StructureKind::Bookmark, &location, &self.0.bookmark.name)]
     }
 }
 

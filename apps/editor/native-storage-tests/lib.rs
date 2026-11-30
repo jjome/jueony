@@ -19,6 +19,13 @@ mod contracts {
     pub struct DocumentError;
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     pub enum DocumentFormat { Hwp, Hwpx }
+
+    // The real file port results, so the adapter under test reports exactly what the editor sees.
+    // Inline module paths in this root file are relative to `contracts/`.
+    #[allow(dead_code)]
+    #[path = "../../../editor-native/src/contracts_file.rs"]
+    mod file;
+    pub use file::{FileError, PdfReceipt, SaveReceipt};
 }
 
 #[cfg(test)]
@@ -29,11 +36,48 @@ mod model {
     pub struct DocumentVersion { pub document: DocumentId, pub revision: u64 }
 }
 
+// The Windows binding reports verified view sources; these stand-ins have the editor's shapes.
 #[cfg(all(test, windows))]
+#[allow(dead_code)]
 mod view_preferences {
-    pub struct DocumentContentFingerprint;
+    use std::path::PathBuf;
+
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub struct DocumentContentFingerprint([u8; 32]);
     impl DocumentContentFingerprint {
-        pub fn of(_: &[u8]) -> Self { Self }
+        pub fn of(bytes: &[u8]) -> Self {
+            use sha2::{Digest, Sha256};
+            Self(Sha256::digest(bytes).into())
+        }
+        pub fn from_sha256(digest: [u8; 32]) -> Self { Self(digest) }
+    }
+
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub struct ViewSourceGeneration(pub [u8; 32]);
+
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    pub struct VerifiedViewSource {
+        pub path: PathBuf,
+        pub content: DocumentContentFingerprint,
+        pub generation: ViewSourceGeneration,
+    }
+}
+
+// Workspace renames are tested in the editor crate. The binding only needs the call's shape here.
+#[cfg(all(test, windows))]
+#[allow(dead_code)]
+mod workspaces {
+    use std::{fs::File, io, path::{Path, PathBuf}};
+
+    pub struct WorkspaceStore;
+    pub struct PreparedDocumentRename;
+
+    impl WorkspaceStore {
+        pub fn commit_document_rename_checked(
+            &mut self, _: PreparedDocumentRename, _: impl FnOnce(&File, &Path, &Path) -> io::Result<()>,
+        ) -> io::Result<PathBuf> {
+            Err(io::Error::other("workspace renames are outside the storage test crate"))
+        }
     }
 }
 

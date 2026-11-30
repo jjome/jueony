@@ -41,7 +41,7 @@ impl PngPlacementProposal {
         let text = editor.paragraph(version, owner.anchor).map_err(|_| changed())?;
         // The adapter checks the saved picture against what was shown, then proves the inline
         // placement on a same-format shadow copy that is saved and reopened.
-        let proof = crate::adapters::RhwpWrap::prove_inline_png_placement(
+        let proof = editor.prove_inline_png_placement(
             &original, format, owner, &selected.png, bounds(), text,
         ).ok_or_else(changed)?;
         let size = proof.size;

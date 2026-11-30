@@ -16,6 +16,10 @@ use crate::note_editing::{BodyNoteAddress, BodyNoteKind};
 #[path = "contracts_queries.rs"]
 mod queries;
 pub(crate) use queries::*;
+// The verified file port's errors and receipts.
+#[path = "contracts_file.rs"]
+mod file;
+pub use file::{FileError, PdfReceipt, SaveReceipt};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DocumentFormat {

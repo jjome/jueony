@@ -6,7 +6,7 @@ use crate::model::{ParagraphTabs};
 use crate::adapters::{RhwpWrap, StoredSumPlan};
 #[cfg(windows)]
 use crate::adapters::{BoundHwpSumCopy, BoundHwpxRectangleCut, BoundHwpxTableCut};
-use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat, DocumentReads, DocumentStyleReads};
+use crate::contracts::{DocumentApprovals, DocumentEngine, DocumentError, DocumentFormat, DocumentReads, DocumentStyleReads};
 use crate::editing::{Editing, OpenDocument};
 use crate::factory;
 use crate::file_storage::pdf_file::write_new_pdf;
@@ -171,7 +171,7 @@ impl Host {
         &mut self, paper: Option<SectionPageSetup>, font_ids: Option<[u16; 7]>,
     ) -> Result<DocumentVersion, DocumentError> {
         self.register(|editing, id| {
-            let document = crate::adapters::engine_calls::BlankTemplate::with_defaults(paper, font_ids)?.into_document();
+            let document = editing.engine().create_with_defaults(paper, font_ids)?;
             editing.create_from(id, document)
         })
     }
@@ -627,9 +627,9 @@ impl Host {
     #[cfg(windows)]
     pub(crate) fn prepare_file_open(&self, path: PathBuf) -> Result<PreparedFileOpen, FileError> {
         let (file, bytes) = FileBinding::open_existing(path)?;
-        match RhwpWrap.open(&bytes) {
+        match self.engine().open(&bytes) {
             Ok(document) => Ok(PreparedFileOpen::Plain(PreparedPlainFile { file, document })),
-            Err(DocumentError::ProtectedDocument) if crate::adapters::protected_format::is_password_protected(&bytes) =>
+            Err(DocumentError::ProtectedDocument) if self.engine().is_password_protected(&bytes) =>
                 Ok(PreparedFileOpen::Protected(crate::ProtectedFileOpen::from_bound(file))),
             Err(error) => Err(FileError::Document(error)),
         }
@@ -697,12 +697,12 @@ impl Host {
         if file.format() != DocumentFormat::Hwp { return Err(FileError::FormatMismatch); }
         let _policy = document.hold_edit_policy().map_err(FileError::Document)?;
         let source = file.hold_verified_source()?;
-        if source.metadata().map_err(|_| FileError::ReadFailed)?.len() > BoundHwpSumCopy::MAX_SOURCE_BYTES {
+        if source.metadata().map_err(|_| FileError::ReadFailed)?.len() > <RhwpWrap as DocumentApprovals>::HWP_SUM_SOURCE_LIMIT {
             return Err(FileError::Document(DocumentError::Unsupported));
         }
         let binding = file.verified_streaming_view_source()?;
         let (_, original) = file.verified_history_source(version).map_err(|_| FileError::ExternalChange)?;
-        let copy = RhwpWrap::prepare_bound_hwp_sum_copy(document.engine_document(), &original, target)
+        let copy = self.engine().prepare_bound_hwp_sum_copy(document.engine_document(), &original, target)
             .map_err(FileError::Document)?;
         Ok((source, binding, copy))
     }
@@ -792,7 +792,7 @@ impl Host {
     }
 
     pub(crate) fn flat_table_form(&self, version: DocumentVersion) -> Result<crate::adapters::form_projection::TableFormProjection, DocumentError> {
-        RhwpWrap::flat_table_form(self.current_document(version)?.document())
+        self.engine().flat_table_form(self.current_document(version)?.document())
     }
 
     pub(crate) fn source_locations(
@@ -852,7 +852,7 @@ impl Host {
         self.editing.replace_batch_projected(doc, version, requests, |candidate| {
             engine.page_after_caret(candidate, caret, displayed)
                 .and_then(|(rect, layout)| validate(layout, rect.map_or(displayed, |rect| rect.page_index)))
-                .or_else(|_| validate(RhwpWrap.layout(candidate, 0..1)?, 0))
+                .or_else(|_| validate(engine.layout(candidate, 0..1)?, 0))
         })
     }
 
@@ -972,7 +972,7 @@ impl Host {
     pub(crate) fn section_break_fingerprint(
         &self, version: DocumentVersion, at: TextPosition,
     ) -> Result<[u8; 32], DocumentError> {
-        RhwpWrap::section_break_fingerprint(self.current_document(version)?.engine_document(), at)
+        self.engine().section_break_fingerprint(self.current_document(version)?.engine_document(), at)
     }
 
     pub(crate) fn insert_section_break(
@@ -1006,7 +1006,7 @@ impl Host {
     ) -> Result<(), DocumentError> {
         let source = origin.current_document(source)?.engine_document();
         let target = self.current_document(target)?.engine_document();
-        if RhwpWrap::matching_cross_document_body_weight_copy_format(target, source, source_paragraph, target_paragraph) {
+        if self.engine().matching_cross_document_body_weight_copy_format(target, source, source_paragraph, target_paragraph) {
             Ok(())
         } else {
             Err(DocumentError::Unsupported)
@@ -1017,7 +1017,7 @@ impl Host {
         &self, version: DocumentVersion, source: Paragraph, target: Paragraph,
     ) -> Result<(), DocumentError> {
         let document = self.current_document(version)?.engine_document();
-        if RhwpWrap::matching_body_weight_copy_format(document, source, target) {
+        if self.engine().matching_body_weight_copy_format(document, source, target) {
             Ok(())
         } else {
             Err(DocumentError::Unsupported)
@@ -1025,14 +1025,14 @@ impl Host {
     }
 
     pub(crate) fn body_page_paper_source(&self, version: DocumentVersion, page: u32) -> Result<Paragraph, DocumentError> {
-        RhwpWrap::body_page_paper_source(self.current_document(version)?.engine_document(), page)
+        self.engine().body_page_paper_source(self.current_document(version)?.engine_document(), page)
     }
 
     pub(crate) fn preview_body_page_paper_paste(
         &self, origin: &Self, source: DocumentVersion, source_page: u32, target: DocumentVersion, target_page: u32,
     ) -> Result<crate::adapters::engine_calls::BodyPagePaperPastePlan, DocumentError> {
         let source = origin.current_document(source)?.engine_document();
-        RhwpWrap::preview_body_page_paper_paste(
+        self.engine().preview_body_page_paper_paste(
             self.current_document(target)?.engine_document(), source, source_page, target_page,
         )
     }
@@ -1083,7 +1083,7 @@ impl Host {
     pub(crate) fn section_merge_fingerprint(
         &self, version: DocumentVersion, right: usize,
     ) -> Result<[u8; 32], DocumentError> {
-        RhwpWrap::section_merge_fingerprint(self.current_document(version)?.engine_document(), right)
+        self.engine().section_merge_fingerprint(self.current_document(version)?.engine_document(), right)
     }
 
     pub(crate) fn merge_section_boundary(
@@ -1123,7 +1123,7 @@ impl Host {
         let document = self.current_document(version)?;
         let _policy = document.hold_edit_policy()?;
         let (source, bytes) = self.bound_hwpx_cut_source(version)?;
-        let cut = RhwpWrap::prepare_bound_hwpx_rectangle_cut(document.document(), &bytes, owner)?;
+        let cut = self.engine().prepare_bound_hwpx_rectangle_cut(document.document(), &bytes, owner)?;
         Ok((source, cut))
     }
 
@@ -1134,7 +1134,7 @@ impl Host {
         let source = file.hold_verified_source().map_err(|_| DocumentError::StaleVersion)?;
         let metadata = source.metadata().map_err(|_| DocumentError::StaleVersion)?;
         if metadata.permissions().readonly() { return Err(DocumentError::ProtectedDocument); }
-        if metadata.len() > RhwpWrap::HWPX_RECTANGLE_ZIP_LIMIT { return Err(DocumentError::Unsupported); }
+        if metadata.len() > <RhwpWrap as DocumentApprovals>::HWPX_PACKAGE_LIMIT { return Err(DocumentError::Unsupported); }
         let (_, bytes) = file.verified_history_source(version).map_err(|_| DocumentError::StaleVersion)?;
         file.validate_format(&bytes).map_err(|_| DocumentError::Unsupported)?;
         Ok((source, bytes))
@@ -1147,8 +1147,8 @@ impl Host {
         if self.files.get(&version.document).is_some_and(|file| file.format() == DocumentFormat::Hwpx) {
             let (_source, cut) = self.stage_bound_hwpx_rectangle_cut(version, owner)?;
             let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
-            return self.editing.commit_object_cut(doc, version, |_, document| {
-                RhwpWrap::commit_bound_hwpx_rectangle_cut(document, cut, fragment)
+            return self.editing.commit_object_cut(doc, version, |engine, document| {
+                engine.commit_bound_hwpx_rectangle_cut(document, cut, fragment)
             });
         }
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
@@ -1203,7 +1203,7 @@ impl Host {
         let document = self.current_document(version)?;
         let _policy = document.hold_edit_policy()?;
         let (source, bytes) = self.bound_hwpx_cut_source(version)?;
-        let cut = RhwpWrap::prepare_bound_hwpx_table_cut(document.document(), &bytes, table)?;
+        let cut = self.engine().prepare_bound_hwpx_table_cut(document.document(), &bytes, table)?;
         Ok((source, cut))
     }
 
@@ -1214,8 +1214,8 @@ impl Host {
         if self.files.get(&version.document).is_some_and(|file| file.format() == DocumentFormat::Hwpx) {
             let (_source, cut) = self.stage_bound_hwpx_table_cut(version, table)?;
             let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
-            return self.editing.commit_object_cut(doc, version, |_, document| {
-                RhwpWrap::commit_bound_hwpx_table_cut(document, cut, fragment)
+            return self.editing.commit_object_cut(doc, version, |engine, document| {
+                engine.commit_bound_hwpx_table_cut(document, cut, fragment)
             });
         }
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
@@ -1281,13 +1281,13 @@ impl Host {
     pub(crate) fn export_png_page_transfer(
         &self, version: DocumentVersion, page: u32, owner: BodyObjectAddress,
     ) -> Result<crate::adapters::engine_calls::PngBodyPageTransfer, DocumentError> {
-        RhwpWrap::export_png_page_transfer(self.current_document(version)?.engine_document(), page, owner)
+        self.engine().export_png_page_transfer(self.current_document(version)?.engine_document(), page, owner)
     }
 
     pub(crate) fn check_png_page_transfer_target(
         &self, version: DocumentVersion, evidence: &crate::adapters::engine_calls::PngBodyPageTransfer, at: TextPosition,
     ) -> Result<(), DocumentError> {
-        RhwpWrap::check_png_page_transfer_target(self.current_document(version)?.engine_document(), evidence, at)
+        self.engine().check_png_page_transfer_target(self.current_document(version)?.engine_document(), evidence, at)
     }
 
     pub(crate) fn append_png_page_transfer(
@@ -1301,7 +1301,7 @@ impl Host {
     pub(crate) fn inspect_png_body_page(
         &self, version: DocumentVersion, page: u32, owner: BodyObjectAddress,
     ) -> Result<crate::adapters::engine_calls::PngBodyPageSource, DocumentError> {
-        RhwpWrap::inspect_png_body_page(self.current_document(version)?.engine_document(), page, owner)
+        self.engine().inspect_png_body_page(self.current_document(version)?.engine_document(), page, owner)
     }
 
     pub(crate) fn append_png_body_page(
@@ -1574,8 +1574,8 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         }
         if preflight {
             let bytes = self.editing.encode(self.current_document(version)?, format)?;
-            let mut copy = RhwpWrap.open(&bytes).map_err(|_| DocumentError::InvalidDocument)?;
-            return RhwpWrap::replace_group_text_line(&mut copy, format, point, hit, original, replacement)
+            let mut copy = self.engine().open(&bytes).map_err(|_| DocumentError::InvalidDocument)?;
+            return self.engine().replace_group_text_line(&mut copy, format, point, hit, original, replacement)
                 .map(|changed| (version, changed));
         }
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
@@ -1609,7 +1609,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     pub(crate) fn header_footer_view(
         &self, version: DocumentVersion, page: u32, address: HeaderFooterAddress,
     ) -> Option<(String, Vec<[u8; 32]>)> {
-        RhwpWrap::header_footer_view(self.current_document(version).ok()?.document(), page, address)
+        self.engine().header_footer_view(self.current_document(version).ok()?.document(), page, address)
     }
 
     #[cfg(windows)]
@@ -1627,7 +1627,14 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     }
 
     pub(crate) fn direct_story_form(&self, version: DocumentVersion) -> Result<crate::adapters::form_projection::StoryFormProjection, DocumentError> {
-        RhwpWrap::direct_story_form(self.current_document(version)?.document())
+        self.engine().direct_story_form(self.current_document(version)?.document())
+    }
+
+    pub(crate) fn prove_inline_png_placement(
+        &self, saved: &[u8], format: DocumentFormat, owner: BodyObjectAddress,
+        shown_png: &[u8], shown_bounds: [f64; 4], text: &str,
+    ) -> Option<crate::contracts::InlinePngPlacementProof> {
+        self.engine().prove_inline_png_placement(saved, format, owner, shown_png, shown_bounds, text)
     }
 
     pub(crate) fn direct_page_header_footer(
@@ -3057,7 +3064,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
             return Err(FileError::FormatMismatch.into());
         }
         let mut target = FileBinding::new_target(path)?;
-        let bytes = crate::adapters::protected_format::encode_protected_copy(document.engine_document(), format, password)
+        let bytes = self.engine().encode_password_protected_copy(document.engine_document(), format, password)
             .map_err(FileError::Document)?;
         let _source_guard = source.hold_verified_source()?;
         Ok(target.save(version, &bytes)?)
@@ -3201,7 +3208,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
             return Err(FileError::ExternalChange);
         }
         let (_, original) = file.verified_history_source(version).map_err(|_| FileError::ReadFailed)?;
-        let Some(bytes) = RhwpWrap::encode_blank_story_review_copy(&original, kind).map_err(FileError::Document)?
+        let Some(bytes) = self.engine().encode_blank_story_review_copy(&original, kind).map_err(FileError::Document)?
         else {
             return Ok(false);
         };

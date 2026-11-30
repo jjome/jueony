@@ -145,12 +145,44 @@
 
 이번 회차의 마지막 세 건은 고르기 전에, 기준에서 앞뒤에 있는 메서드가 다른 추출 대상이 아닌지 확인했다.
 
-**남은 것.** 완료 기준인 “shell은 조립·화면 연결만 소유, UI의 DB·LLM·WASM 직접 호출 없음”에는 아직 이르지 못했다. 다음 부분은 다른 세션이 같은 시간에 고치고 있을 가능성이 커서 옮기지 않았다.
+### 2차: 남은 추출 전체
 
-- 메뉴 명령 분배 `menu_command`, 키 분배 `key`, `dispatch_message`, 편집 메뉴 준비 `prepare_edit_menu`, 파일 명령 분배 `run_file_command`
-- 모델·Agent 요청과 완료(`start_model_request`, `finish_model_if_ready` 등 약 2,000줄): NR-21
-- 매크로 목록(`open_macro_library_in` 약 1,700줄): NR-23
-- 표 명령(`run_table_fill` 등): NR-12
-- 그리기 `paint`
+통합 담당이 정한 순서대로 진행했다: 그리기 → 메시지·키 분배 → 메뉴·파일 명령 분배 → 표 명령 → 매크로 목록 → 모델·Agent. 추출마다 바로 앞에서 `claude/native-integration-20261201`을 합쳤다. 첫 merge는 `0a98896ef`로 fast-forward였고, 이후 추출 직전 merge는 모두 “Already up to date”였다. 옮긴 직후 바로 커밋했다. 예를 들어 `dispatch_message`의 첫 줄인 다른 세션의 `route_hangul_shortcut` 호출도 그대로 함께 옮겨졌다.
 
-또한 `.dosa/window.md`가 `window.rs` 함수로 소개하는 `route_find_dialog`, `find_notification`, `reveal_search_match`, `begin_text_drag`, `extend_text_drag`, `cancel_text_drag`, `drain_tsf`는 이제 위 하위 모듈에 있다. 다른 세션과의 충돌을 줄이려고 계약 문서는 고치지 않았다.
+`window.rs`는 `0a98896ef`의 9,055줄에서 2,585줄이 되었다. 남은 것은 창 등록·생성(`run`, `Window::start`, `create`, `create_with_menu`, `draw_initial_frame`), `window_proc`, `Drop for Window`, `WindowState` 필드와 조립, 공통 도우미(`attach_tsf`, `set_notice`, `tsf_is_composing`, `cell_has_focus`, `cell_view_active`, `end_document_read_modal`, `document_read_input_ready`)와 자유 함수, 기존 `tests` 모듈이다.
+
+추출 스크립트에 두 가지를 더했다. 하나는 `impl Window` 블록에서도 옮기는 기능이다. 다른 하나는 메서드를 모두 옮겨 비게 된 `impl` 블록을 빈 줄 하나와 함께 지우는 기능이다. `dispatch_message`만 있던 `impl Window` 블록이 이에 해당한다. 그 밖의 방식과 바이트 비교 확인은 1회차와 같다. 새 파일 20개 모두 `super::`·`self::` 경로가 없고, 표준 매크로와 `w!`만 쓰며, 비공개로 남은 메서드가 없다. 1,700줄이 넘는 `open_macro_library_in`과 1,280줄인 `start_model_request`는 메서드 안에 네 칸 들여쓰기 줄이 없어서 끝 판정이 정확함을 따로 확인했다.
+
+| 커밋 | 새 파일 | `window.rs` 줄 수 | 옮긴 메서드 |
+| --- | --- | --- | --- |
+| `6f5372661` | `window_paint.rs` | −251 | `publish_tsf_viewport`, `paint`, `publish_accessible_page`, `clear_tsf_viewport` |
+| `f3119401b` | `window_message_dispatch.rs` | −61 | `Window::dispatch_message` |
+| `76f0dff67` | `window_key_input.rs` | −271 | `wheel`, `character`, `key` |
+| `cbe349b9e` | `window_menu_dispatch.rs` | −539 | `route_canvas_file_shortcut`, `menu_command`, `prepare_edit_menu` |
+| `914cc0595` | `window_file_commands.rs` | −146 | `run_file_command`, `begin_file_prompt`, `end_file_prompt` |
+| `c87f98162` | `window_table_commands.rs` | −165 | `run_table_fill`, `run_table_fill_with_interval`, `run_table_span_command`, `edit_table_row`, `edit_table_column` |
+| `37216025f` | `window_body_commands.rs` | −63 | `insert_page_break`, `run_character_format`, `align_body_paragraph`, `navigate_document_page` |
+| `8cee57a58` | `window_macro_library.rs` | −1,774 | `run_body_macro`, `apply_reviewed_macro`, `open_macro_library`, `open_macro_library_in` |
+| `0b7088548` | `window_workspaces.rs` | −43 | `open_workspaces` |
+| `5a9b5a191` | `window_model_keys.rs` | −49 | `confirm_saved_key_deletion` |
+| `55ee01176` | `window_read_requests.rs` | −423 | `start_read_seed_request`, `start_seed_paragraph_request`, `read_paragraph_scope_is_current`, `review_read_paragraph_selection`, `keep_current_read_proof`, `start_read_paragraph_edit`, `verified_read_range_text`, `undo_verified_read_range_edit`, `show_verified_read_range_result` |
+| `8d35e4342` | `window_reference_requests.rs` | −334 | `reference_tab_is_owned`, `discard_stale_reference_registration`, `resume_reference_search`, `select_active_tab_reference`, `with_dirty_reference_pair`, `verify_open_pair_disk`, `verify_open_reference_set`, `approve_reference_request` |
+| `97d853aa8` | `window_local_model.rs` | −133 | `local_connection_scope`, `start_local_connection_check`, `start_local_model_request` |
+| `0fe54063b` | `window_model_requests.rs` | −1,401 | `run_model_command`, `capture_replace_primary_request`, `start_model_request`, `body_candidate_target_is_current`, `read_suggestion_is_current`, `model_workspace_environment` |
+| `a079d83e0` | `window_local_audit.rs` | −260 | `model_layout_audit_environment`, `model_layout_audit_is_current`, `review_layout_body_prompt`, `start_local_layout_audit`, `local_selection_summary_is_current`, `start_local_selection_summary`, `review_local_selection_summary`, `reopen_approved_local_summary`, `review_model_layout_audit` |
+| `2c3df7bc8` | `window_model_completion.rs` | −430 | `check_candidate_dispatch_target`, `finish_model_if_ready`, `present_model_response` |
+| `a1b0b5be0` | `window_section_agent.rs` | −78 | `capture_agent_master_line_request`, `capture_agent_solid_background_request`, `change_section_tabs` |
+| `b33f335b3` | `window_object_caption.rs` | −40 | `edit_selected_object_caption` |
+| `f7fe1afae` | `window_body_input_field.rs` | −56 | `edit_body_input_field` |
+| `94a0f33e0` | `window_chat_history.rs` | −13 | `open_chat_history` |
+
+마지막 네 건은 통합 담당 목록에 없었다. 셸에 기능 명령이 남지 않도록 같은 방식으로 옮겼다.
+
+**가져갈 때.** 남은 코드가 한 구역에 이어져 있어 이번 커밋들은 대부분 앞 커밋과 문맥이 이어진다. `0a98896ef` 위에서 앞에서부터 순서대로 쌓으면 어느 지점에서 멈춰도 깨끗하고, 끝까지 쌓은 트리는 최종 트리와 같다. 하나만 빼도 나머지가 깨끗한 커밋은 `f3119401b`(메시지 분배), `2c3df7bc8`(모델 완료), `94a0f33e0`(채팅 기록) 셋이다. 다른 커밋을 빼면 다음 커밋에서 문맥 충돌이 난다. 통합 담당은 `f0e437b74`에서 이미 `94a0f33e0`까지 합쳤다. 그 뒤의 merge(`a9004a7bb`까지)는 `window.rs`와 이번 새 파일을 바꾸지 않았다.
+
+**계약 문서.** `adc56b4fc`에서 [`.dosa/window.md`](../../../apps/editor-native/.dosa/window.md)에 “코드 위치” 절을 더했다. 셸과 나눈 모듈 48개를 책임별 표로 정리하고, 로컬 IPR 표의 구현 열은 실제 파일 링크로 바꾸었다. N020 `modal_activation`과 N023 `screen_fit`의 소유 창 처리도 IPR 행으로 추가했다. 링크 51개는 모두 실제 파일을 가리킨다.
+
+**남은 것.**
+
+- 셸 파일은 조립·화면 연결만 갖게 되었다. 하지만 완료 기준의 “UI의 DB·LLM·WASM 직접 호출 없음”은 코드를 옮기는 것만으로는 바뀌지 않는다. `window*.rs`에서 시험 파일만 빼고 파일 안의 시험 모듈은 포함해 세면, `WorkspaceStore::open` 63곳(18개 파일), `ViewPreferencesStore::open` 34곳, `ModelJob::` 18곳, `MacroStore::` 9곳에서 여전히 직접 호출한다. 이 호출들을 기존 `WorkspaceSession`·`ModelSession`·문서 세션 뒤로 옮기는 일이 R12의 다음 단계다. 각 영역 세션(NR-18, NR-21, NR-23)과 동시에 바꾸면 충돌이 크다.
+- 업무 전환·닫기·복구·포커스 흐름 유지는 합본 빌드에서 기존 시험으로 확인해야 한다. 이번에는 컴파일도 하지 않았다.

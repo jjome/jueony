@@ -54,6 +54,25 @@ pub struct CellFootnoteView {
     pub style_fingerprints: Vec<[u8; 32]>,
 }
 
+impl CellFootnoteView {
+    /// Chooses the cell footnote a page view opens: the first one owned by the
+    /// caret's cell paragraph, then the first one in the caret's cell,
+    /// otherwise the only cell footnote on the page.
+    pub fn choose(views: Vec<Self>, caret: Option<crate::CellParagraph>) -> Option<Self> {
+        if let Some(caret) = caret {
+            let same_cell = |view: &Self| {
+                (view.cell.table, view.cell.row, view.cell.column) == (caret.table, caret.row, caret.column)
+            };
+            let exact = views.iter().position(|view| view.cell == caret);
+            if let Some(index) = exact.or_else(|| views.iter().position(same_cell)) {
+                return views.into_iter().nth(index);
+            }
+        }
+        let [only] = <[_; 1]>::try_from(views).ok()?;
+        Some(only)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BodyNoteCreationReceipt {
     pub version: DocumentVersion,

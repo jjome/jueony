@@ -70,6 +70,16 @@ impl BlankTableReview {
             changed: 1 }
     }
 
+    /// The new empty table in an empty body paragraph, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        use crate::review_structure::{StructureKind, StructureUnit};
+        let location = format!("{}쪽 · 구역 {} · 문단 {}", self.page + 1, self.at.paragraph.section + 1,
+            self.at.paragraph.index + 1);
+        let width = self.width.map_or_else(|| "기본 너비".into(), |width| format!("{} HWPUNIT", width.0));
+        vec![StructureUnit::insert(StructureKind::Table, &location,
+            &format!("빈 표 {}행 × {}열 · {width}", self.dimensions.rows, self.dimensions.columns))]
+    }
+
     fn insert(&self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, AgentEditError> {
         let proposal = self.recipe.preview_blank_table(editor, version, self.at)
             .map_err(|_| AgentEditError::ProtectedRange)?;

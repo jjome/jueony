@@ -334,6 +334,57 @@ pub trait StrictToolPort {
     ) -> Result<String, ModelFailure>;
 }
 
+/// Text generation that also reports the provider's token usage (G086 bounded candidates).
+#[cfg(windows)]
+pub trait UsageTextPort {
+    /// `max_output_tokens` caps one bounded candidate request. `None` keeps the adapter default.
+    fn generate_counted(
+        &self,
+        request: GenerationRequest<'_>,
+        key: &ApiKey,
+        cancellation: &Cancellation,
+        timeout: Duration,
+        max_output_tokens: Option<u32>,
+    ) -> Result<(GenerationOutcome, OpenAiUsage), ModelFailure>;
+}
+
+// A shared port is the port it points to. Jobs receive ports as `Arc<dyn … + Send + Sync>`.
+impl<T: ProviderPort + ?Sized> ProviderPort for Arc<T> {
+    fn generate(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<GenerationOutcome, ModelFailure> {
+        (**self).generate(request, key, cancellation, timeout)
+    }
+
+    #[cfg(windows)]
+    fn generate_with_references(
+        &self, request: GenerationRequest<'_>, references: ModelReferenceData, key: &ApiKey,
+        cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<GenerationOutcome, ModelFailure> {
+        (**self).generate_with_references(request, references, key, cancellation, timeout)
+    }
+}
+
+#[cfg(windows)]
+impl<T: StrictToolPort + ?Sized> StrictToolPort for Arc<T> {
+    fn call_strict_tool(
+        &self, request: GenerationRequest<'_>, references: Option<ModelReferenceData>, tool: StrictTool<'_>,
+        key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<String, ModelFailure> {
+        (**self).call_strict_tool(request, references, tool, key, cancellation, timeout)
+    }
+}
+
+#[cfg(windows)]
+impl<T: UsageTextPort + ?Sized> UsageTextPort for Arc<T> {
+    fn generate_counted(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+        max_output_tokens: Option<u32>,
+    ) -> Result<(GenerationOutcome, OpenAiUsage), ModelFailure> {
+        (**self).generate_counted(request, key, cancellation, timeout, max_output_tokens)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ModelFailure {
     InvalidModel,

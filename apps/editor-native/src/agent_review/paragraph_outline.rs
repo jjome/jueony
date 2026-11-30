@@ -54,6 +54,19 @@ impl OutlineReview {
             after: format!("{heading}\n{}", label(self.level)), changed: 1 }
     }
 
+    /// The outline level of one body paragraph, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        use crate::review_structure::{StructureKind, StructureOperation, StructureUnit};
+        let location = format!("구역 {} 문단 {}", self.at.paragraph.section + 1, self.at.paragraph.index + 1);
+        let label = |level: Option<u8>| level.map_or_else(String::new, |level| format!("개요 {} 수준", level + 1));
+        let operation = match (self.outline.level, self.level) {
+            (None, Some(_)) => StructureOperation::Insert,
+            (Some(_), None) => StructureOperation::Delete,
+            _ => StructureOperation::Replace,
+        };
+        vec![StructureUnit::new(StructureKind::List, operation, &location, &label(self.outline.level), &label(self.level))]
+    }
+
     pub(crate) fn approve(self) -> ApprovedOutline { ApprovedOutline(self) }
 
     pub(crate) fn preflight(&self, editor: &Jueony) -> Result<(), AgentEditError> {

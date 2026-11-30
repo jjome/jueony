@@ -6,7 +6,7 @@ use crate::macro_dialog::{BodyFormInput, read_body_form_values};
 use jueony_editor_native::DocumentFormat;
 use jueony_editor_native::business_template::{
     BusinessTemplate, BusinessTemplateError, BusinessTemplateKind, BusinessTemplateStore, InspectedForm,
-    TemplateLabel, TemplateReviewSheet, save_synthetic_official_letter,
+    MacroFormImport, TemplateLabel, TemplateReviewSheet, save_synthetic_official_letter,
 };
 
 #[path = "business_template_dialog.rs"]
@@ -201,6 +201,7 @@ impl WindowState {
                 let saved = save_synthetic_official_letter(target).map_err(file_error_message)?;
                 self.register_business_template(hwnd, scope, saved.path)
             }
+            ImportMacroForms => self.import_macro_definition_forms(hwnd, scope),
             Fill(index) => self.fill_business_template(hwnd, scope, listed(index)?, false),
             FillInTab(index) => self.fill_business_template(hwnd, scope, listed(index)?, true),
             EditDefaults(index) => self.edit_business_template_defaults(hwnd, scope, listed(index)?, None),
@@ -278,6 +279,75 @@ impl WindowState {
         Ok(TemplateStep::Catalog(Some(format!(
             "‘{}’ 템플릿을 등록했습니다. 목록에서 선택해 기관 기본값을 저장하거나 양식을 채우세요.", shown(registered.name()),
         ))))
+    }
+
+    /// Lists forms that this workspace's macro definitions link and adds the usable ones as templates.
+    /// "예" keeps the definition links; "아니요" releases them after copying the definition file.
+    fn import_macro_definition_forms(
+        &self, hwnd: HWND, scope: &mut TemplateScope,
+    ) -> std::result::Result<TemplateStep, TemplateError> {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            IDNO, IDYES, MB_DEFBUTTON3, MB_ICONINFORMATION, MB_OK, MB_YESNOCANCEL, MessageBoxW,
+        };
+        const NONE: &str = "이 업무에 양식을 연결한 매크로 정의가 없습니다.";
+        let Some(macro_directory) = scope.location.with_area(ProfileArea::MacroDefinitions).existing()? else {
+            return Ok(TemplateStep::Catalog(Some(NONE.to_owned())));
+        };
+        let macros = jueony_editor_native::macro_store::MacroStore::open(&macro_directory)?;
+        let templates = BusinessTemplateStore::open(&scope.location.ensure()?)?;
+        let import = MacroFormImport::preview(&templates, &macros, scope.workspace)?;
+        if import.rows().is_empty() {
+            return Ok(TemplateStep::Catalog(Some(NONE.to_owned())));
+        }
+        let mut summary = format!(
+            "‘{}’ 업무에서 양식을 연결한 매크로 정의 {}개를 확인했습니다.\n\n",
+            shown(&scope.workspace_name), import.rows().len(),
+        );
+        for row in import.rows().iter().take(10) {
+            summary.push_str(&format!(
+                "· {} — {}\n   {}\n", shown(&row.name), row.outcome.label(), shown(&row.path.to_string_lossy()),
+            ));
+        }
+        if import.rows().len() > 10 {
+            summary.push_str(&format!("… 외 {}개\n", import.rows().len() - 10));
+        }
+        let message = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<_>>();
+        if import.ready() == 0 {
+            summary.push_str("\n업무 템플릿으로 가져올 수 있는 양식이 없습니다. {{항목}} 자리표식이 있는 양식만 가져올 수 있습니다.");
+            let text = message(&summary);
+            let _ = unsafe { MessageBoxW(Some(hwnd), windows::core::PCWSTR(text.as_ptr()),
+                windows::core::w!("매크로 정의 양식 가져오기"), MB_OK | MB_ICONINFORMATION) };
+            return Ok(TemplateStep::Catalog(None));
+        }
+        summary.push_str(&format!(
+            "\n가져올 수 있는 양식 {}개를 정의 이름으로 업무 템플릿 목록에 추가합니다.\n\n예: 정의의 양식 연결을 그대로 둡니다. 정의 파일은 바꾸지 않습니다.\n아니요: 목록에 추가한 뒤 가져온 정의의 양식 연결을 해제합니다. 해제 전 정의 파일 사본을 업무 템플릿 폴더에 보관합니다.\n취소: 아무것도 바꾸지 않습니다.",
+            import.ready(),
+        ));
+        let text = message(&summary);
+        let answer = unsafe { MessageBoxW(Some(hwnd), windows::core::PCWSTR(text.as_ptr()),
+            windows::core::w!("매크로 정의 양식 가져오기"), MB_YESNOCANCEL | MB_DEFBUTTON3 | MB_ICONINFORMATION) };
+        if answer == IDYES {
+            let imported = scope.guarded(|| Ok(templates.merge_macro_forms(&macros, &import)?))?;
+            return Ok(TemplateStep::Catalog(Some(format!(
+                "매크로 정의의 양식 {}개를 업무 템플릿으로 가져왔습니다. 정의의 양식 연결은 그대로입니다.", imported.len(),
+            ))));
+        }
+        if answer != IDNO {
+            return Ok(TemplateStep::Catalog(None));
+        }
+        let moved = scope.guarded(|| Ok(templates.move_macro_forms(&macros, &macro_directory, &import)?))?;
+        let mut notice = format!(
+            "매크로 정의의 양식 {}개를 업무 템플릿으로 옮기고 정의 {}개의 연결을 해제했습니다.",
+            moved.imported.len(), moved.detached.len(),
+        );
+        if let Some(backup) = &moved.backup {
+            notice.push_str(&format!(" 이전 정의 파일 사본: {}", shown(&backup.to_string_lossy())));
+        }
+        if !moved.kept.is_empty() {
+            let kept: Vec<_> = moved.kept.iter().map(|name| shown(name)).collect();
+            notice.push_str(&format!(" 그사이 바뀌어 연결을 유지한 정의: {}", kept.join(", ")));
+        }
+        Ok(TemplateStep::Catalog(Some(notice)))
     }
 
     fn edit_business_template_defaults(

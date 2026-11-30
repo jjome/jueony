@@ -115,3 +115,23 @@ HWP·HWPX의 글자 런에는 스타일 ID가 없다. 런은 글자 모양 ID만
 
 - 표 셀 편집 뒤 구역 모델 지문이 엔진의 셀 재조판으로 달라지면, `n012_definition_edit_reaches_a_linked_range_in_a_table_cell`은 안전하게 거절(EditFailed)로 끝나 시험이 실패한다.
 - HWP 저장 뒤 새로 추가한 탭·번호 레코드의 지문이 저장 표현 차이로 달라지면, 자원 복사가 `EditFailed`로 거절된다.
+
+## 2차 작업
+
+통합 담당의 2차 지시에 따라 1차의 '못 끝낸 것' 중 코드로 할 수 있는 항목을 이어서 구현했다. 항목마다 통합 브랜치를 먼저 합친 뒤 시작했다. 이번에도 빌드·실행은 하지 않았다.
+
+### N012-2a 새로 만든·가져온 글자 스타일의 소유 레코드
+
+- **사용자 동작.** 선택한 본문으로 만든 글자 스타일은 처음부터 자기 글자 모양 레코드를 가진다. 다른 문서에서 가져오거나 portable v1 파일에서 가져온 글자 스타일도 같다. 그래서 첫 정의 변경 전에 따로 소유 레코드를 부여할 필요가 없다.
+- **선택 범위 연결.** `link_selection`을 켜면 스타일을 만드는 같은 편집(한 번의 Undo 단계)에서 선택 범위가 새 레코드로 옮겨져 첫 연결 범위가 된다.
+- **기존 동작 유지.** 기존 `create_body_character_style`·`import_character_style`은 레코드를 공유하는 동작 그대로 둔다. 메뉴는 nr11-gallery가 `window_body_style.rs`에서 새 API로 연결한다.
+- **래퍼.** `engine/rhwp-wrap/src/rhwp/owned_character_style.rs`(새 파일, `style_resource_copy.rs`의 자식 모듈). `lib.rs`에 `Document::create_owned_body_character_style(range, name, link_selection)`, `import_owned_character_style`, `import_owned_portable_character_style`를 추가했다.
+  - 같은 레코드가 이미 있으면 그 사본을 새로 추가해 선언한다. 문서 간 가져오기는 1차의 자원 복사 경로를 쓴다.
+  - 문서 간 가져오기는 두 문서의 형식을 알아야 한다. 저장한 적 없는 새 문서가 대상이면 거절한다.
+- **앱.**
+  - `adapters/character_style_calls.rs`(새 파일, `rhwp_wrap.rs`에 모듈 선언 세 줄)
+  - 기존 N012 파일 세 개에 편집·호스트·공개 API를 추가했다: `Jueony::create_owned_body_character_style`, `import_owned_character_style`, `import_owned_portable_character_style(version, path)`
+- **시험 표적.**
+  - `rhwp::paragraph_alignment::style_resource_copy::owned_character_style::tests::n012_created_character_style_owns_its_record_and_links_the_selection`
+  - `...::n012_imported_character_styles_own_their_records_in_both_formats`
+  - 앱 `--test n012_character_style_definition n012_owned_style_from_selection_is_linked_in_one_undo_step_in_both_formats`

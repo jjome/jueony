@@ -655,9 +655,9 @@ pub enum SpanGridEdit {
     InsertRow { index: u16 },
     /// Delete one row. With `empty_only`, every removed cell must be blank and the bottom row is kept.
     DeleteRow { row: u16, empty_only: bool },
-    /// Insert a blank column that becomes column `index`. HWP documents only.
+    /// Insert a blank column that becomes column `index`. HWPX keeps every surviving paragraph ID.
     InsertColumn { index: u16 },
-    /// Delete one column. HWP documents only.
+    /// Delete one column. With `empty_only`, every removed cell must be blank and the last column is kept.
     DeleteColumn { column: u16, empty_only: bool },
 }
 
@@ -2250,6 +2250,29 @@ impl Document {
         &mut self, source: &Self, style: u8, name: &str,
     ) -> Result<u8, EditDocumentError> {
         self.inner.import_character_style_with_resources(&source.inner, style, name)
+    }
+
+    /// Creates a character style from a uniformly formatted body selection on
+    /// a character-shape record of its own. With `link_selection` the
+    /// selection is moved to that record in the same edit.
+    pub fn create_owned_body_character_style(
+        &mut self, range: TextRange, name: &str, link_selection: bool,
+    ) -> Result<u8, EditDocumentError> {
+        self.inner.create_owned_body_character_style(range, name, link_selection)
+    }
+
+    /// Imports a character style from another document onto a record of its own.
+    pub fn import_owned_character_style(
+        &mut self, source: &Self, style: u8, name: &str,
+    ) -> Result<u8, EditDocumentError> {
+        self.inner.import_owned_character_style(&source.inner, style, name)
+    }
+
+    /// Imports a portable v1 character style onto a record of its own.
+    pub fn import_owned_portable_character_style(
+        &mut self, style: &PortableParagraphStyleDefinition, saved_format: Option<DocumentFormat>,
+    ) -> Result<u8, EditDocumentError> {
+        self.inner.import_owned_portable_character_style(style, saved_format)
     }
 
     pub fn set_body_paragraph_style(

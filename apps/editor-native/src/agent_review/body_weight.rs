@@ -190,6 +190,15 @@ impl BodyWeightReview {
         AgentReviewText { before: format!("{target}\n{}", self.before_label), after: format!("{target}\n{}", self.after_label), changed: 1 }
     }
 
+    /// The selected range of one body paragraph and its character format, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        use crate::review_structure::{StructureKind, StructureUnit};
+        let range = self.context.range();
+        let location = format!("구역 {} · 문단 {} · 선택 범위 {}–{} (UTF-8 바이트)",
+            range.paragraph.section + 1, range.paragraph.index + 1, range.bytes.start, range.bytes.end);
+        vec![StructureUnit::replace(StructureKind::Paragraph, &location, &self.before_label, &self.after_label)]
+    }
+
     pub(crate) fn check(&self, editor: &Jueony, context: &BodyWeightContext) -> Result<(), AgentEditError> {
         if !Arc::ptr_eq(&self.owner, &editor.review_identity()) || self.context.version.document != context.version.document {
             return Err(AgentEditError::StaleDocument);

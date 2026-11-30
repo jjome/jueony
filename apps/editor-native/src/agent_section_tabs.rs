@@ -48,6 +48,14 @@ impl SectionTabsReview {
         AgentReviewText { before: describe(self.before), after: describe(self.after), changed: 1 }
     }
 
+    /// The default tab spacing of the section, for the structure list.
+    pub(crate) fn structure_units(&self) -> Vec<crate::review_structure::StructureUnit> {
+        use crate::review_structure::{StructureKind, StructureUnit};
+        let spacing = |value: PageLength| format!("기본 탭 간격 {} HWPUNIT", value.0);
+        vec![StructureUnit::replace(StructureKind::Section, &format!("{}구역", self.section + 1),
+            &spacing(self.before), &spacing(self.after))]
+    }
+
     pub(crate) fn authorize(self, confirmed: bool) -> Option<ApprovedSectionTabs> {
         confirmed.then_some(ApprovedSectionTabs(self))
     }

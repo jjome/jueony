@@ -1,0 +1,70 @@
+diff --git a/src/serializer/hwpx/mod.rs b/src/serializer/hwpx/mod.rs
+--- a/src/serializer/hwpx/mod.rs
++++ b/src/serializer/hwpx/mod.rs
+@@ -178,7 +178,66 @@ pub fn serialize_hwpx_with_bound_disjoint_column_ids(
+         ids.insert(std::ptr::from_ref(paragraph) as usize, *id);
+     }
+     serialize_hwpx_with_checked_body_ids(doc, RowProjection::Legacy(None), Some(body_ids), Some(ids))
+ }
++
++/// Save one direct table whose every cell paragraph keeps a caller-verified HWPX ID.
++/// Keys are the current cell address and paragraph index, so merged and widened grids
++/// keep the IDs of surviving paragraphs. The caller owns source binding, fresh-ID
++/// allocation and same-format readback.
++pub fn serialize_hwpx_with_bound_table_cell_ids(
++    doc: &Document, body_ids: &[u32], cell_ids: &[(u16, u16, usize, u32)],
++) -> Result<SerializedDocument, SerializeError> {
++    use crate::model::control::Control;
++    use crate::model::paragraph::Paragraph;
++
++    let unsupported = || SerializeError::UnsupportedInput("BOUND_HWPX_TABLE_CELL_IDS".into());
++    let [section] = doc.sections.as_slice() else { return Err(unsupported()); };
++    if section.paragraphs.is_empty() || section.paragraphs.len() != body_ids.len()
++        || !section.section_def.master_pages.is_empty() || !section.section_def.extra_child_records.is_empty()
++    {
++        return Err(unsupported());
++    }
++    let mut used = HashSet::new();
++    let mut table = None;
++    let read_id = |paragraph: &Paragraph| {
++        let bytes = paragraph.raw_header_extra.get(6..10)?;
++        Some(u32::from_le_bytes(bytes.try_into().ok()?))
++    };
++    for (paragraph, &id) in section.paragraphs.iter().zip(body_ids) {
++        if read_id(paragraph) != Some(id) || !used.insert(id) { return Err(unsupported()); }
++        for control in &paragraph.controls {
++            match control {
++                Control::SectionDef(definition) if definition.master_pages.is_empty()
++                    && definition.extra_child_records.is_empty() => {}
++                Control::ColumnDef(_) => {}
++                Control::Table(target) if table.is_none() => table = Some(target),
++                _ => return Err(unsupported()),
++            }
++        }
++    }
++    let table = table.ok_or_else(unsupported)?;
++    let paragraphs: usize = table.cells.iter().map(|cell| cell.paragraphs.len()).sum();
++    if table.caption.is_some() || table.common.locked || table.common.size_protect
++        || table.cells.is_empty() || cell_ids.len() != paragraphs
++    {
++        return Err(unsupported());
++    }
++    let mut ids = std::collections::HashMap::new();
++    for cell in &table.cells {
++        if cell.row_span == 0 || cell.col_span == 0 || cell.paragraphs.is_empty() {
++            return Err(unsupported());
++        }
++        for (index, paragraph) in cell.paragraphs.iter().enumerate() {
++            let [(_, _, _, id)] = cell_ids.iter().filter(|&&(r, c, p, _)| (r, c, p) == (cell.row, cell.col, index))
++                .collect::<Vec<_>>()[..] else { return Err(unsupported()); };
++            if !paragraph.controls.is_empty() || read_id(paragraph) != Some(*id) || !used.insert(*id) {
++                return Err(unsupported());
++            }
++            ids.insert(std::ptr::from_ref(paragraph) as usize, *id);
++        }
++    }
++    serialize_hwpx_with_checked_body_ids(doc, RowProjection::Legacy(None), Some(body_ids), Some(ids))
++}
+ 
+ fn serialize_hwpx_with_checked_body_ids(
+     doc: &Document, projection: RowProjection<'_, '_>, body_ids: Option<&[u32]>,

@@ -282,9 +282,12 @@ pub(crate) const HANGUL_COMMANDS: &[HangulCommand] = &[
     missing(51, A::View, "격자 설정", "", X::Document, "격자가 없다."),
     missing(52, A::View, "개체 이동 안내선", "", X::Document, "개체 안내선이 없다."),
     missing(53, A::View, "문서 보기 색", "", X::Document, "보기 색 설정이 없다."),
-    missing(54, A::View, "기본 도구 상자", "Ctrl+F1", X::Document, "리본과 도구 상자 없이 메뉴 줄과 빠른 메뉴를 쓴다."),
-    missing(55, A::View, "서식 도구 상자", "", X::Document, "리본과 도구 상자 없이 메뉴 줄과 빠른 메뉴를 쓴다."),
-    missing(56, A::View, "도구 상자 사용자 설정", "", X::Document, "도구 상자가 없다."),
+    mapped(54, A::View, "기본 도구 상자", "Ctrl+F1", X::Document, &[M::ToggleBasicToolbar], "보기 메뉴", C::Always, V::Partial,
+        "떠 있는 글자 단추 도구 상자다. 리본·아이콘과 Ctrl+F1 키는 없다."),
+    mapped(55, A::View, "서식 도구 상자", "", X::Document, &[M::ToggleFormatToolbar], "보기 메뉴", C::Always, V::Partial,
+        "떠 있는 글자 단추 도구 상자다. 글꼴 이름·크기 입력 상자는 없다."),
+    mapped(56, A::View, "도구 상자 사용자 설정", "", X::Document, &[M::CustomizeToolbars], "보기 메뉴", C::Always, V::Partial,
+        "단추마다 보이기만 켜고 끈다. 순서 바꾸기와 새 도구 상자 만들기는 없다."),
     mapped(57, A::View, "스타일 작업 창", "", X::Document, &[M::ParagraphStyle, M::CharacterStyle], "편집 메뉴 / Ctrl+1~0",
         C::BodyText, V::Partial, "작업 창 대신 스타일 선택 메뉴를 연다."),
     mapped(58, A::View, "탐색 작업 창", "Ctrl+F", X::Document, &[M::WorkspaceNavigationPane], "업무 메뉴", C::Always, V::Partial,
@@ -650,7 +653,8 @@ mod tests {
             MenuCommand::NextDocumentTab, MenuCommand::PreviousDocumentTab, MenuCommand::ShowShortcutMatrix,
             MenuCommand::ShowHangulCommandMap, MenuCommand::SelectBlockColumns, MenuCommand::SelectBlockRows,
             MenuCommand::QuickHangingIndent, MenuCommand::NormalCharacterShape, MenuCommand::InsertColumnBreak,
-            MenuCommand::PreviousCaretPosition, MenuCommand::NextCaretPosition,
+            MenuCommand::PreviousCaretPosition, MenuCommand::NextCaretPosition, MenuCommand::ToggleBasicToolbar,
+            MenuCommand::ToggleFormatToolbar, MenuCommand::CustomizeToolbars,
         ];
         for (offset, command) in added.into_iter().enumerate() {
             assert_eq!(command as usize, 2160 + offset, "{command:?}");

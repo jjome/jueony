@@ -359,6 +359,9 @@ impl WindowState {
             MenuCommand::InsertColumnBreak => self.insert_column_break(hwnd),
             MenuCommand::PreviousCaretPosition => self.jump_caret_history(hwnd, true),
             MenuCommand::NextCaretPosition => self.jump_caret_history(hwnd, false),
+            MenuCommand::ToggleBasicToolbar => self.toggle_toolbar(hwnd, super::window_toolbar::Toolbar::Basic),
+            MenuCommand::ToggleFormatToolbar => self.toggle_toolbar(hwnd, super::window_toolbar::Toolbar::Format),
+            MenuCommand::CustomizeToolbars => self.customize_toolbars(hwnd),
             _ => {}
         }
     }
@@ -439,6 +442,20 @@ impl WindowState {
             };
         }
         states
+    }
+
+    /// 임의 명령 목록의 켜짐 상태. 도구 상자가 빠른 메뉴와 같은 판정을 쓰도록 한다.
+    pub(super) fn command_states(&self, commands: &[MenuCommand]) -> Option<Vec<bool>> {
+        if self.file_prompt.get() {
+            return Some(vec![false; commands.len()]);
+        }
+        let items: Vec<QuickItem> = commands.iter().map(|command| Some((*command, w!("·")))).collect();
+        let popup = QuickPopup::build(&items).ok()?;
+        let context = self.preview.try_borrow().ok()
+            .and_then(|preview| self.quick_context(&preview))
+            .unwrap_or(QuickContext::Body);
+        self.refresh_quick_popup(&popup, context, &items);
+        Some(commands.iter().map(|command| popup.enabled(*command)).collect())
     }
 
     /// 메뉴 줄의 편집 메뉴와 같은 판정으로 항목을 켜고 끈다.

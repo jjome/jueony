@@ -182,7 +182,8 @@ pub(crate) const SHORTCUT_MATRIX: &[ShortcutRow] = &[
     row("Ctrl+Shift+Enter", "단 나누기", Some(M::InsertColumnBreak), Same, [R, X, X, X, X, X, X],
         "다단으로 설정한 구역에서만 나눈다."),
     // 이동과 선택
-    row("← / → / Shift+← / Shift+→", "글자 이동·선택", None, Same, [R, R, R, R, R, R, D], "셀 블록에서는 블록을 옮기거나 넓힌다."),
+    row("← / → / Shift+← / Shift+→", "글자 이동·선택", None, Same, [R, R, R, R, R, R, D],
+        "셀 블록에서는 블록을 옮기거나 넓힌다. 글자처럼 놓인 PNG를 고르면 Shift+화살표가 크기를 1mm씩 바꾼다."),
     row("↑ / ↓", "화면 이동·블록 줄 확장", None, Differs, [R, R, R, R, X, R, D],
         "본문 블록(F3)에서는 줄 단위로 넓히고 셀 블록에서는 블록을 옮긴다."),
     row("Home / End", "줄 처음·끝", None, Same, [R, P, P, P, X, X, D], ""),

@@ -8,6 +8,11 @@
 //! 3. Follow-up: the caller receives the receipt and the verified bytes, for example to record
 //!    workspace history. It never runs for a save that was not verified.
 //!
+//! Separate copies that keep every binding as it was (style copies, the password-protected copy,
+//! the bound HWP SUM copy and the blank story review copy) use `save_copy`, which adds a stage that
+//! holds the original between encoding and publication. A workspace history restore publishes the
+//! selected snapshot through `save_to_binding` before the document is rebound to it.
+//!
 //! A failure names the stage it stopped at. An encoding or disk refusal leaves the current file
 //! and its binding exactly as they were. An unverified publication may have replaced the file,
 //! so the file port refuses later writes to that binding until the file is opened again.
@@ -90,6 +95,28 @@ pub(crate) fn save_to_new_file<R>(
     let receipt = target.save(version, &bytes)?;
     let result = follow_up(&receipt, &bytes, stamp(&target));
     Ok((target, receipt, result))
+}
+
+/// Publishes a separate new file and leaves the binding of every open document as it was.
+///
+/// The stages run in this order: prepare a target that must not exist (Disk), check that it has
+/// the format the copy requires (Encode), encode (Encode), take the hold on the original the copy
+/// derives from (Disk), publish with readback (Disk or Readback). The hold stays until the
+/// publication finished, so a copy of an original that changed in the meantime is never written.
+/// A hold the caller already took before its own checks is passed in and kept the same way.
+pub(crate) fn save_copy<R>(
+    path: PathBuf, version: DocumentVersion, required: Option<DocumentFormat>,
+    encode: impl FnOnce(DocumentFormat) -> Result<(Vec<u8>, R), DocumentError>,
+    hold_source: impl FnOnce() -> Result<Option<std::fs::File>, FileError>,
+) -> Result<(SaveReceipt, R), FileError> {
+    let mut target = FileBinding::new_target(path)?;
+    if required.is_some_and(|format| format != target.format()) {
+        return Err(FileError::FormatMismatch);
+    }
+    let (bytes, result) = encode(target.format()).map_err(FileError::Document)?;
+    let _source = hold_source()?;
+    let receipt = target.save(version, &bytes)?;
+    Ok((receipt, result))
 }
 
 impl Host {
@@ -198,6 +225,57 @@ mod tests {
             #[cfg(not(windows))]
             let _ = (before, after);
             assert_eq!(host.paragraph(again, start.paragraph).unwrap(), "다시 저장 순서");
+        }
+    }
+
+    #[test]
+    fn copy_saves_check_the_target_before_encoding_and_hold_the_source_until_publication() {
+        use std::cell::RefCell;
+        let scratch = tempfile::tempdir().unwrap();
+        let version = DocumentVersion { document: crate::model::DocumentId(9), revision: 0 };
+        for (format, extension, bytes) in [
+            (DocumentFormat::Hwp, "hwp", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1 copy".as_slice()),
+            (DocumentFormat::Hwpx, "hwpx", b"PK\x03\x04 copy".as_slice()),
+        ] {
+            let path = |stem: &str| scratch.path().join(format!("{stem}.{extension}"));
+            let other = if format == DocumentFormat::Hwp { DocumentFormat::Hwpx } else { DocumentFormat::Hwp };
+            let never = |_: DocumentFormat| -> Result<(Vec<u8>, ()), DocumentError> { panic!("encoded for a refused target") };
+
+            // A target of the wrong format is refused at the encode stage before encoding.
+            let wrong = save_copy(path("wrong"), version, Some(other), never, || Ok(None)).map(drop);
+            assert_eq!(wrong, Err(FileError::FormatMismatch));
+            assert_eq!(FileError::FormatMismatch.save_stage(), SaveStage::Encode);
+            assert!(!path("wrong").exists());
+
+            // An existing target is refused at the disk stage and keeps its bytes.
+            fs::write(path("taken"), b"existing").unwrap();
+            assert_eq!(save_copy(path("taken"), version, None, never, || Ok(None)).map(drop), Err(FileError::TargetExists));
+            assert_eq!(fs::read(path("taken")).unwrap(), b"existing");
+
+            // A refused encoding writes nothing.
+            let refused = save_copy(path("loss"), version, Some(format),
+                |_| -> Result<(Vec<u8>, ()), DocumentError> { Err(DocumentError::ContentLoss) }, || Ok(None));
+            assert_eq!(refused.map(drop), Err(FileError::Document(DocumentError::ContentLoss)));
+            assert!(!path("loss").exists());
+
+            // A changed original refuses the publication after encoding and before any write.
+            let order = RefCell::new(Vec::new());
+            let changed = save_copy(path("changed"), version, Some(format), |_| {
+                order.borrow_mut().push("encode");
+                Ok((bytes.to_vec(), ()))
+            }, || { order.borrow_mut().push("hold"); Err(FileError::ExternalChange) });
+            assert_eq!(changed.map(drop), Err(FileError::ExternalChange));
+            assert_eq!(*order.borrow(), ["encode", "hold"]);
+            assert!(!path("changed").exists());
+
+            // A verified copy returns the encoder's result and publishes exactly its bytes.
+            let held = fs::File::create(path("original")).unwrap();
+            let (receipt, value) = save_copy(path("copy"), version, Some(format), |encoded| {
+                assert_eq!(encoded, format);
+                Ok((bytes.to_vec(), 7_u8))
+            }, || Ok(Some(held))).unwrap();
+            assert_eq!((receipt.path, receipt.format, value), (path("copy"), format, 7));
+            assert_eq!(fs::read(path("copy")).unwrap(), bytes);
         }
     }
 }

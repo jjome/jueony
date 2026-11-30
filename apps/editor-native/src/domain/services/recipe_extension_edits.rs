@@ -197,8 +197,8 @@ impl Editing<crate::adapters::RhwpWrap> {
         &self, document: &mut EngineDocument<crate::adapters::RhwpWrap>, version: DocumentVersion, format: DocumentFormat,
         page: u32, owner: BodyObjectAddress, original: &str, script: Option<&str>, publish: impl FnOnce() -> Result<(), P>,
     ) -> Result<Result<DocumentVersion, P>, DocumentError> {
-        self.publish_recorded_edit(document, version, |_, doc| {
-            crate::adapters::RhwpWrap::replace_inline_equation_script(doc, format, page, owner, original, script)
+        self.publish_recorded_edit(document, version, |engine, doc| {
+            crate::contracts::DocumentApprovals::replace_inline_equation_script(engine, doc, format, page, owner, original, script)
         }, publish)
     }
 }

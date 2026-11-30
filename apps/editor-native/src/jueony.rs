@@ -1777,6 +1777,13 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.prove_inline_png_placement(saved, format, owner, shown_png, shown_bounds, text)
     }
 
+    /// The identity of a bound document's original file, for pinning its recovery scope with
+    /// `RecoveryScopePin`. The file is checked against its binding first.
+    #[cfg(windows)]
+    pub fn recovery_scope_key(&self, version: DocumentVersion) -> Result<crate::RecoveryScopeKey, FileError> {
+        self.host.recovery_scope_key(version)
+    }
+
     pub fn delete_header_footer(
         &mut self, version: DocumentVersion, address: HeaderFooterAddress,
     ) -> Result<DocumentVersion, DocumentError> {

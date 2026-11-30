@@ -74,6 +74,9 @@ mod recovery;
 mod protected_page;
 #[cfg(windows)]
 pub use protected_page::ProtectedFirstPage;
+#[path = "adapters/recovery_scope.rs"]
+mod recovery_scope;
+pub use recovery_scope::{RecoveryScopeError, RecoveryScopeKey, RecoveryScopePin};
 #[path = "adapters/recovery_store.rs"]
 mod recovery_store;
 #[cfg(windows)]

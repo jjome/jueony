@@ -6,6 +6,7 @@
 //! around these values. Wrapper values and wrapper errors end at this boundary.
 
 use crate::contracts::{DocumentError, DocumentFormat};
+use crate::model::{PageRect, PageTextRun};
 
 fn engine_format(format: DocumentFormat) -> rhwp_wrap::DocumentFormat {
     match format {
@@ -56,6 +57,49 @@ pub(crate) fn unprotected_copy(bytes: &[u8], format: DocumentFormat, password: &
         })
 }
 
+/// Authenticates protected bytes and reads only their page count.
+pub(crate) fn page_count(bytes: &[u8], format: DocumentFormat, password: &[u8]) -> Result<u32, DocumentError> {
+    use rhwp_wrap::OpenDocumentError;
+
+    rhwp_wrap::password_protected_page_count(bytes, engine_format(format), password)
+        .map_err(|error| match error {
+            OpenDocumentError::ProtectedDocument | OpenDocumentError::OpenFailed => DocumentError::ProtectedDocument,
+            _ => DocumentError::InvalidDocument,
+        })
+}
+
+/// One authenticated page reduced to what the read-only preview paints.
+/// The runs hold plaintext: the owner wipes them when the preview is dropped.
+pub(crate) struct ProtectedPage {
+    /// Zero-based page index.
+    pub(crate) index: u32,
+    pub(crate) size: PageRect,
+    pub(crate) text: Vec<PageTextRun>,
+}
+
+/// Projects one zero-based page, or None when it lies outside the authenticated document.
+pub(crate) fn page(
+    bytes: &[u8], format: DocumentFormat, password: &[u8], index: u32,
+) -> Result<Option<ProtectedPage>, DocumentError> {
+    let page = rhwp_wrap::password_protected_page(bytes, engine_format(format), password, index)
+        .map_err(|_| DocumentError::ProtectedDocument)?;
+    Ok(page.map(|page| ProtectedPage {
+        index: page.index,
+        size: super::page_rect(page.size),
+        // The run text is moved, so the projection adds no further plaintext copy.
+        text: page.text.into_iter().map(|run| PageTextRun {
+            text: run.text,
+            bounds: super::page_rect(run.bounds),
+            baseline_y: run.baseline_y,
+            font_family: run.font_family,
+            font_size: run.font_size,
+            font_weight: super::app_weight(run.font_weight),
+            font_slant: super::app_slant(run.font_slant),
+            underline: super::app_underline(run.underline),
+        }).collect(),
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -104,6 +148,21 @@ mod tests {
             let reopened = rhwp_wrap::open_document(&plain).unwrap();
             assert!(!reopened.encode(engine_format(format)).unwrap().is_empty());
             assert!(matches!(rhwp_wrap::open_document(&bytes), Err(rhwp_wrap::OpenDocumentError::ProtectedDocument)));
+        }
+    }
+
+    #[test]
+    fn page_projection_authenticates_and_separates_a_missing_page_in_both_formats() {
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let bytes = cipher(format);
+            assert_eq!(page_count(&bytes, format, &WRONG), Err(DocumentError::ProtectedDocument));
+            assert_eq!(page_count(&bytes, format, &PASSWORD), Ok(1));
+            assert!(matches!(page(&bytes, format, &WRONG, 0), Err(DocumentError::ProtectedDocument)));
+            let first = page(&bytes, format, &PASSWORD, 0).unwrap().expect("first page");
+            assert_eq!(first.index, 0);
+            assert!(first.size.width > 0.0 && first.size.height > 0.0);
+            assert!(first.text.iter().all(|run| run.text.is_empty() || run.font_size > 0.0));
+            assert!(page(&bytes, format, &PASSWORD, 1).unwrap().is_none());
         }
     }
 }

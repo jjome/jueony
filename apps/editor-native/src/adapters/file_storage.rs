@@ -364,17 +364,7 @@ impl ProtectedFileReadSession {
     }
 
     fn from_bound(source: FileBinding, bytes: &[u8], password: &[u8]) -> Result<Self, FileError> {
-        use rhwp_wrap::OpenDocumentError;
-        let format = match source.format() {
-            DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
-            DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
-        };
-        let page_count = rhwp_wrap::password_protected_page_count(bytes, format, password)
-            .map_err(|error| match error {
-                OpenDocumentError::ProtectedDocument | OpenDocumentError::OpenFailed =>
-                    FileError::Document(DocumentError::ProtectedDocument),
-                _ => FileError::Document(DocumentError::InvalidDocument),
-            })?;
+        let page_count = protected_format::page_count(bytes, source.format(), password).map_err(FileError::Document)?;
         let _verified = source.hold_verified_source()?;
         Ok(Self { source: std::sync::Arc::new(source), page_count })
     }
@@ -400,12 +390,7 @@ fn project_protected_page(
     source: std::sync::Arc<FileBinding>, password: &[u8], number: std::num::NonZeroU32,
 ) -> Result<crate::ProtectedFirstPage, FileError> {
     let bytes = source.file.read_bound().map_err(|error| map_file_error(&error, FileError::ReadFailed))?;
-    let format = match source.format() {
-        DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
-        DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
-    };
-    let page = rhwp_wrap::password_protected_page(&bytes, format, password, number.get() - 1)
-        .map_err(|_| FileError::Document(DocumentError::ProtectedDocument))?;
+    let page = protected_format::page(&bytes, source.format(), password, number.get() - 1).map_err(FileError::Document)?;
     let _verified = source.hold_verified_source()?;
     let page = page.ok_or(FileError::Document(DocumentError::InvalidPageRange))?;
     crate::ProtectedFirstPage::new(source, page)

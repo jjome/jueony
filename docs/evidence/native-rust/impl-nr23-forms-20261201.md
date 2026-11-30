@@ -94,3 +94,63 @@
 - `apps/editor-native/src/profile_directory.rs`: `ProfileArea`의 `MacroDefinitions` 다음.
 - `apps/editor-native/src/lib.rs`: `business_form` 다음 줄.
 - `apps/editor-native/src/business_form_fields.rs`, `window_body_form_fields.rs`: 함수 추가.
+
+## 2차
+
+2026-12-01 · 통합 브랜치 `claude/native-integration-20261201`을 항목마다 먼저 합친 뒤 구현했다. 1차와 마찬가지로 빌드·시험·Windows 실행은 하지 않았고 시험은 작성만 했다. 1차 "못 끝낸 것"의 코드 항목 세 개를 처리했다.
+
+### R11 매크로 대화상자의 타입 경로
+
+| 커밋 | 내용 | 바꾼 파일 |
+| --- | --- | --- |
+| `efe3fe5eb` | 매크로 입력 창이 초안을 `business_template::drafts::BasicDraft`, 양식 항목을 `business_template::form_fields::{BodyFormFields, BodyFormSuggestionInput}`로 부른다 | `macro_dialog.rs`(6줄 경로만), 새 `business_template_fields.rs`, `business_template.rs` |
+| `017c016ac` | 매크로 목록 창이 초안을 `business_template::drafts::BasicDraft`로 부른다 | `macro_library_dialog.rs`(2줄 경로만) |
+
+두 파일은 nr23-recipes도 확장 중이어서 파일마다 직전에 통합 브랜치를 합치고 바로 커밋했다. 타입 자체는 같고 경로만 바뀌어 동작은 그대로다. 이제 매크로 쪽 제품 코드에서 `business_form`을 직접 부르는 곳은 없다. 시험 코드(`macro_replay.rs`, `preview.rs`)의 `business_form::BusinessForm`은 1차처럼 그대로 두었다.
+
+### R11 정의에 연결한 양식과 업무 템플릿 목록의 이관
+
+커밋 `b87d29815`. 사용자는 **업무 → 기관 양식 업무 템플릿... → 매크로 정의 양식 가져오기…**에서 현재 업무의 매크로 정의 가운데 양식을 연결한 것과 각 결과를 본다.
+
+- 가져올 수 있음: `{{항목}}`이 있고 연결한 뒤 바뀌지 않은 양식. 정의 이름·기관 없음·기타 종류로 추가한다.
+- 건너뜀: 자리표식이 없는 양식(정의의 등록 양식으로만 계속 사용), 같은 이름의 다른 템플릿, 이미 같은 파일로 등록된 이름, 바뀐 파일, 없는 파일, 읽을 수 없는 파일, 템플릿 이름으로 쓸 수 없는 정의 이름.
+- **예(합치기)**: 목록에 한 번에 추가한다. 매크로 정의 파일은 쓰지 않는다.
+- **아니요(옮기기)**: 정의 파일을 바이트 그대로 업무 템플릿 폴더의 `business-templates-<업무 ID>.macro-definitions-backup-<번호>.json`에 먼저 보관하고, 목록에 추가한 뒤 가져온 정의의 연결만 해제한다. 그사이 바뀐 정의는 연결을 유지하고 알림에 이름을 남긴다. 이전 백업은 덮어쓰지 않고 번호를 늘린다.
+- **취소**: 아무것도 바꾸지 않는다.
+
+미리 본 정의 목록이 적용 직전에 바뀌었으면 합치기·옮기기 모두 통째로 거절하고 사본도 만들지 않는다. 양식 파일은 연결이 게시될 때까지 잡아 둔다.
+
+바꾼 파일: 새 `business_template_migration.rs`, `business_template_store.rs`(`register_all`, 오류 두 종류, 모듈 안 접근자), `business_template.rs`, `business_template_dialog.rs`(단추 713), `window_business_templates.rs`, `.dosa/business_template.md`. 매크로 파일은 고치지 않았고 기존 `MacroStore::list`·`set_local_template`만 부른다.
+
+시험(작성만):
+
+| 시험 | 내용 |
+| --- | --- |
+| `business_template::tests::r11_macro_definition_forms_merge_into_templates_without_writing_definitions` | 가져오기·자리표식 없음·바뀐 파일·이름 충돌·연결 없는 정의의 구분, 합치기 뒤 정의 파일 바이트와 연결 보존, 재실행 무추가, 미리 본 뒤 정의 변경 거절 |
+| `business_template::tests::r11_macro_definition_forms_move_after_keeping_a_copy_of_the_definition_file` | 옮기기의 바이트 사본, 가져온 정의만 연결 해제, 다른 정의 유지, 재실행 무사본, 미리 본 뒤 변경 시 사본·해제 없음 |
+
+### N040 새 탭 열기와 로컬 제안의 Win32 시험
+
+커밋 `5bfd3e903`. `window_business_templates_test.rs`에 실제 메뉴 시험 두 개를 추가했다(`native-isolated-desktop-tests`, `#[ignore]`).
+
+| 시험 | 내용 |
+| --- | --- |
+| `native_business_template_fills_into_an_untitled_tab_in_both_formats` | HWP·HWPX에서 **채워서 새 탭에 열기**의 검토 취소 무출력, 승인 뒤 제목 없는 같은 형식 탭·알림의 결과 지문, 저장 대화상자 미호출, 새 탭 저장·재열기 본문, 원래 미저장 탭과 원본 보존 |
+| `native_business_template_suggests_a_blank_narrative_field_through_the_local_review` (`model-loopback-tests`도 필요) | 템플릿 입력 창의 미리 채운 기본값, 빈 서술형 항목의 로컬 제안 요청(메모·모델·전송 확인), 전송 문구에 항목 이름과 메모만 있음, 모의 응답 뒤 기존 양식 검토의 제안 문구, 같은 형식 사본 저장·재열기, 대기 요청 정리, 원래 탭과 원본 보존 |
+
+시험 보조 함수 `run`을 `drive_steps`로 일반화했다. 1차 시험 `native_business_template_registers_prefills_reviews_and_saves_both_formats`의 동작은 같다.
+
+### 2차 뒤 남은 것
+
+- **외부 자료 필요**: 실제 기관 공식 양식 원본과 사용 조건. 받으면 등록·채우기·검토를 그 양식으로 검수한다.
+- **외부 환경 필요**: 기관 전자결재 연동과 공식 보존소 제출, 한글 2024 독립 비교, 실제 로컬 모델 공급자.
+- 합본 빌드에서 1·2차 시험 실행.
+
+### 2차 ID별 상태
+
+- N040: 부분. 로컬에서 만들 수 있는 흐름과 시험은 모두 작성했다. 남은 것은 외부 자료·환경과 실행 검증이다.
+- R11: 구현 완료(미검증). 매크로 제품 코드는 업무 템플릿 경계만 부르고, 정의에 연결한 양식을 목록으로 합치거나 옮기는 경로가 있다.
+
+### 2차 공유 파일
+
+`macro_dialog.rs`(가져오기 줄과 `BasicDraft` 경로 5곳), `macro_library_dialog.rs`(`MacroLibraryAction::BasicDraft` 변형의 타입 경로, 초안 단추 분기의 `use` 한 줄). 그 밖의 변경은 이 세션의 새 파일 안에 있다.

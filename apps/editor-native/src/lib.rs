@@ -134,6 +134,11 @@ pub(crate) fn supports_nested_hangul_caption_text(text: &str) -> bool {
     adapters::RhwpWrap::supports_nested_hangul_caption_text(text)
 }
 
+/// Whether one body cell can be split into this many rows and columns.
+pub fn supports_body_cell_subdivision_dimensions(rows: u16, columns: u16) -> bool {
+    adapters::RhwpWrap::supports_body_cell_subdivision_dimensions(rows, columns)
+}
+
 pub use model::{NestedCaptionDirection, NestedVerticalCaption};
 pub use model::{BasicNumbering, BasicNumberingPattern, ParagraphOutline};
 pub use model::{PageBorderInclusion, PageBorderPages, SectionPageBorderPolicy};

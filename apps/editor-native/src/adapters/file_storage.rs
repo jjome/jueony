@@ -3,6 +3,9 @@ use crate::model::DocumentVersion;
 use crate::native_storage::{BoundDocumentSourceConflict, DocumentFile, UnverifiedDocumentCommit};
 #[cfg(windows)]
 use crate::native_storage::AtomicSaveUnavailable;
+// Format bytes of protected documents come from the engine adapter; this file owns only the file lifetime.
+#[cfg(windows)]
+use crate::adapters::protected_format;
 use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
 
@@ -140,8 +143,7 @@ impl ProtectedFileOpen {
     /// Authenticates the selected file without consuming the selection or registering a document.
     pub fn verify_current_password(&self, password: &[u8]) -> Result<(), FileError> {
         let bytes = self.0.file.read_bound().map_err(|error| map_file_error(&error, FileError::ReadFailed))?;
-        rhwp_wrap::verify_password_protected_copy(&bytes, protected_copy_format(self.0.format), password)
-            .map_err(|_| FileError::Document(DocumentError::ProtectedDocument))?;
+        protected_format::verify_password(&bytes, self.0.format, password).map_err(FileError::Document)?;
         let _verified = self.0.hold_verified_source()?;
         Ok(())
     }
@@ -164,21 +166,17 @@ impl ProtectedFileOpen {
         &mut self, old_password: &[u8], new_password: &[u8], confirmation: &[u8],
         write: impl FnOnce(&mut DocumentFile, &[u8]) -> std::io::Result<()>,
     ) -> Result<(), PasswordChangeError> {
-        use rhwp_wrap::ChangeDocumentPasswordError;
         let source = &mut self.0;
         source.file.check_write_outcome().map_err(|error| map_file_error(&error, FileError::WriteFailed))?;
         if new_password != confirmation {
             return Err(PasswordChangeError::InvalidConfirmation);
         }
         let bytes = source.file.read_bound().map_err(|error| map_file_error(&error, FileError::ReadFailed))?;
-        let encrypted = rhwp_wrap::change_document_password(
-            &bytes, protected_copy_format(source.format), old_password, new_password,
-        ).map_err(|error| match error {
-            ChangeDocumentPasswordError::InvalidNewPassword => PasswordChangeError::InvalidNewPassword,
-            ChangeDocumentPasswordError::AuthenticationFailed => FileError::Document(DocumentError::ProtectedDocument).into(),
-            ChangeDocumentPasswordError::ContentLoss => FileError::Document(DocumentError::ContentLoss).into(),
-            ChangeDocumentPasswordError::VerificationFailed => FileError::Document(DocumentError::EngineFailure).into(),
-        })?;
+        let encrypted = protected_format::change_password(&bytes, source.format, old_password, new_password)
+            .map_err(|refusal| match refusal {
+                protected_format::PasswordChangeRefusal::InvalidNewPassword => PasswordChangeError::InvalidNewPassword,
+                protected_format::PasswordChangeRefusal::Document(error) => FileError::Document(error).into(),
+            })?;
         source.write_verified(&encrypted, write).map_err(Into::into)
     }
 
@@ -205,9 +203,8 @@ impl ProtectedFileOpen {
     pub fn authenticate_for_copy(self, password: &[u8]) -> Result<ProtectedCopyEditSession, FileError> {
         let source = self.0;
         let bytes = source.file.read_bound().map_err(|error| map_file_error(&error, FileError::ReadFailed))?;
-        let format = protected_copy_format(source.format);
-        let document = rhwp_wrap::ProtectedBodyDocument::authenticate(&bytes, format, password)
-            .map_err(|_| FileError::Document(DocumentError::ProtectedDocument))?;
+        let document = protected_format::ProtectedBody::authenticate(&bytes, source.format, password)
+            .map_err(FileError::Document)?;
         let _verified = source.hold_verified_source()?;
         Ok(ProtectedCopyEditSession { source, document, revision: 0 })
     }
@@ -228,16 +225,11 @@ impl PreparedUnprotectedCopy {
 
     /// Authenticates the bound source and publishes a new plain file without replacing any target.
     pub fn publish_approved(mut self, password: &[u8]) -> Result<PathBuf, FileError> {
-        use rhwp_wrap::UnprotectedCopyEncodingError;
         let encrypted = self.source.file.read_bound()
             .map_err(|error| map_file_error(&error, FileError::ReadFailed))?;
-        let plaintext = zeroize::Zeroizing::new(rhwp_wrap::encode_unprotected_document_copy(
-            &encrypted, protected_copy_format(self.source.format), password,
-        ).map_err(|error| FileError::Document(match error {
-            UnprotectedCopyEncodingError::AuthenticationFailed => DocumentError::ProtectedDocument,
-            UnprotectedCopyEncodingError::ContentLoss => DocumentError::ContentLoss,
-            UnprotectedCopyEncodingError::VerificationFailed => DocumentError::EngineFailure,
-        }))?);
+        let plaintext = zeroize::Zeroizing::new(
+            protected_format::unprotected_copy(&encrypted, self.source.format, password).map_err(FileError::Document)?,
+        );
         let _source = self.source.hold_verified_source()?;
         self.target.write_verified(plaintext.as_slice(), DocumentFile::write).map_err(|error| match error {
             // A no-clobber target was absent when the approval was prepared.
@@ -252,7 +244,7 @@ impl PreparedUnprotectedCopy {
 #[cfg(windows)]
 pub struct ProtectedCopyEditSession {
     source: FileBinding,
-    document: rhwp_wrap::ProtectedBodyDocument,
+    document: protected_format::ProtectedBody,
     revision: u64,
 }
 
@@ -269,12 +261,9 @@ impl ProtectedCopyEditSession {
         &mut self, revision: u64, expected: &str, replacement: &str,
     ) -> Result<u64, FileError> {
         self.check_revision(revision)?;
-        let range = self.document.unique_body_range(rhwp_wrap::BodyParagraph { section: 0, paragraph: 0 }, expected)
+        let range = self.document.unique_range(crate::Paragraph { section: 0, index: 0 }, expected)
             .ok_or(FileError::Document(DocumentError::InvalidRange))?;
-        self.replace_confirmed_body_range(
-            revision, crate::TextRange { paragraph: crate::Paragraph { section: 0, index: 0 }, bytes: range.bytes },
-            expected, replacement,
-        )
+        self.replace_confirmed_body_range(revision, range, expected, replacement)
     }
 
     pub fn replace_confirmed_body_range(
@@ -283,15 +272,7 @@ impl ProtectedCopyEditSession {
         self.check_revision(revision)?;
         self.source.verify_source()?;
         let next = revision.checked_add(1).ok_or(FileError::Document(DocumentError::Unsupported))?;
-        let range = rhwp_wrap::TextRange {
-            paragraph: rhwp_wrap::BodyParagraph { section: range.paragraph.section, paragraph: range.paragraph.index },
-            bytes: range.bytes,
-        };
-        self.document.replace_confirmed(range, expected, replacement)
-            .map_err(|error| FileError::Document(match error {
-                rhwp_wrap::EditDocumentError::InvalidRange | rhwp_wrap::EditDocumentError::ParagraphNotFound => DocumentError::InvalidRange,
-                _ => DocumentError::EngineFailure,
-            }))?;
+        self.document.replace_confirmed(range, expected, replacement).map_err(FileError::Document)?;
         self.revision = next;
         Ok(next)
     }
@@ -333,13 +314,8 @@ impl ProtectedCopyEditSession {
     fn reauthenticated_encrypted_bytes(&self, password: &[u8]) -> Result<Vec<u8>, FileError> {
         let source_bytes = self.source.file.read_bound()
             .map_err(|error| map_file_error(&error, FileError::ReadFailed))?;
-        rhwp_wrap::verify_password_protected_copy(&source_bytes, protected_copy_format(self.source.format), password)
-            .map_err(|_| FileError::Document(DocumentError::ProtectedDocument))?;
-        self.document.encode_encrypted(password)
-            .map_err(|error| FileError::Document(match error {
-                rhwp_wrap::EncodeDocumentError::ContentLoss => DocumentError::ContentLoss,
-                rhwp_wrap::EncodeDocumentError::SerializationFailed => DocumentError::EngineFailure,
-            }))
+        protected_format::verify_password(&source_bytes, self.source.format, password).map_err(FileError::Document)?;
+        self.document.encode_encrypted(password).map_err(FileError::Document)
     }
 
     fn check_revision(&self, revision: u64) -> Result<(), FileError> {
@@ -347,7 +323,8 @@ impl ProtectedCopyEditSession {
     }
 }
 
-#[cfg(windows)]
+// Only the fixtures below build wrapper documents directly; product code asks the format-bytes adapter.
+#[cfg(all(test, windows))]
 fn protected_copy_format(format: DocumentFormat) -> rhwp_wrap::DocumentFormat {
     match format {
         DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
@@ -372,17 +349,7 @@ impl ProtectedFileReadSession {
     }
 
     fn from_bound(source: FileBinding, bytes: &[u8], password: &[u8]) -> Result<Self, FileError> {
-        use rhwp_wrap::OpenDocumentError;
-        let format = match source.format() {
-            DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
-            DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
-        };
-        let page_count = rhwp_wrap::password_protected_page_count(bytes, format, password)
-            .map_err(|error| match error {
-                OpenDocumentError::ProtectedDocument | OpenDocumentError::OpenFailed =>
-                    FileError::Document(DocumentError::ProtectedDocument),
-                _ => FileError::Document(DocumentError::InvalidDocument),
-            })?;
+        let page_count = protected_format::page_count(bytes, source.format(), password).map_err(FileError::Document)?;
         let _verified = source.hold_verified_source()?;
         Ok(Self { source: std::sync::Arc::new(source), page_count })
     }
@@ -408,12 +375,7 @@ fn project_protected_page(
     source: std::sync::Arc<FileBinding>, password: &[u8], number: std::num::NonZeroU32,
 ) -> Result<crate::ProtectedFirstPage, FileError> {
     let bytes = source.file.read_bound().map_err(|error| map_file_error(&error, FileError::ReadFailed))?;
-    let format = match source.format() {
-        DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
-        DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
-    };
-    let page = rhwp_wrap::password_protected_page(&bytes, format, password, number.get() - 1)
-        .map_err(|_| FileError::Document(DocumentError::ProtectedDocument))?;
+    let page = protected_format::page(&bytes, source.format(), password, number.get() - 1).map_err(FileError::Document)?;
     let _verified = source.hold_verified_source()?;
     let page = page.ok_or(FileError::Document(DocumentError::InvalidPageRange))?;
     crate::ProtectedFirstPage::new(source, page)

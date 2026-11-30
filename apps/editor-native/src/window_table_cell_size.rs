@@ -21,7 +21,7 @@ pub(super) fn parse_manual_subdivision(choice: &str) -> Option<(u16, u16)> {
         return None;
     };
     let (rows, columns) = (u16::from(*rows - b'0'), u16::from(*columns - b'0'));
-    rhwp_wrap::supports_body_cell_subdivision_dimensions(rows, columns).then_some((rows, columns))
+    jueony_editor_native::supports_body_cell_subdivision_dimensions(rows, columns).then_some((rows, columns))
 }
 
 impl WindowState {

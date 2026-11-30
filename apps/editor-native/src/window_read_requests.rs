@@ -342,7 +342,7 @@ impl WindowState {
                 return Err("AI 작업 상태 확인을 시작할 수 없습니다.");
             }
             let job = if let Some(key) = key {
-                ModelJob::spawn_chat_or_rewrite(selection, prompt, consent, key, None, true)
+                crate::model_launch::chat_or_rewrite(selection, prompt, consent, key, None, true)
             } else {
                 ModelJob::spawn_local_read_range_proposal(&proof.scope.chat, consent, prompt)
             };

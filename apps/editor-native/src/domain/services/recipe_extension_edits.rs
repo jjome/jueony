@@ -171,6 +171,18 @@ impl<E: DocumentEngine> Editing<E> {
         }, publish)
     }
 
+    /// NR-23 3차: merges or splits cells of one nested table and publishes its recording in the same edit.
+    pub(crate) fn edit_nested_table_span_with_recording<P>(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion,
+        path: &crate::view_preferences::CellTablePath, edit: crate::model::TableSpanEdit,
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.publish_recorded_edit(document, version, |engine, doc| {
+            engine.edit_nested_table_span(doc, path, edit)?;
+            Ok(true)
+        }, publish)
+    }
+
     /// Replaces one verified nested-cell match and publishes its recording in the same edit.
     pub(crate) fn replace_nested_cell_match_with_recording<P>(
         &self, document: &mut EngineDocument<E>, found: crate::NestedCellTextMatch, needle: &str, replacement: &str,

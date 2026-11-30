@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use jueony_editor_native::model_runtime::{
     google_account::GoogleAccountError,
-    legacy_connections::{LegacyKeyPreview, preview_legacy_keys},
+    legacy_connections::{LegacyKeyImportReceipt, LegacyKeyPreview, import_previewed_legacy_keys, preview_legacy_keys},
     model_credentials::{
         CredentialStore,
         google_account_store::{GoogleAccountRecord, GoogleAccountStore, GoogleRegistrationSlot, SlotFingerprint},
@@ -45,4 +45,11 @@ pub(crate) fn review_legacy_keys(location: &ProfileDirectory, source: &Path) -> 
     let directory = location.existing().map_err(|error| error.to_string())?;
     let store = directory.as_deref().map(CredentialStore::open).transpose().map_err(|error| error.to_string())?;
     preview_legacy_keys(source, store.as_ref()).map_err(|error| error.to_string())
+}
+
+/// Creates the key folder only now, after the user approved protected storage.
+pub(crate) fn import_legacy_keys(location: &ProfileDirectory, source: &Path, approved: &LegacyKeyPreview) -> Result<LegacyKeyImportReceipt, String> {
+    let directory = location.ensure().map_err(|error| error.to_string())?;
+    let store = CredentialStore::open(&directory).map_err(|error| error.to_string())?;
+    import_previewed_legacy_keys(source, &store, approved).map_err(|error| error.to_string())
 }

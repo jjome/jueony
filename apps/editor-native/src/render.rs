@@ -135,6 +135,8 @@ pub struct Frame<'a> {
     pub selected_rectangle_triple: [Option<jueony_editor_native::BodyObjectAddress>; 3],
     /// Click order on a page that exposes four to thirty-two rectangles; the last one is active.
     pub selected_rectangle_set: &'a [jueony_editor_native::BodyObjectAddress],
+    /// N015 mixed rectangle, picture and equation bounds in click order; the last one is active.
+    pub selected_object_bounds: &'a [jueony_editor_native::PageRect],
     pub selected_rectangle: Option<jueony_editor_native::BodyObjectAddress>,
     pub(crate) selected_text_box: Option<SelectedTextBoxFrame>,
     pub(crate) text_box_caret: Option<(SelectedTextBoxFrame, u32)>,
@@ -544,6 +546,10 @@ impl Surface {
                             None => {}
                         }
                     }
+                }
+                for (index, &bounds) in frame.selected_object_bounds.iter().enumerate() {
+                    let width = if index + 1 == frame.selected_object_bounds.len() { 2.0 } else { 1.0 };
+                    self.target.DrawRectangle(&document_rect(bounds, &page), &self.focus, width, None::<&ID2D1StrokeStyle>);
                 }
                 if let Some([first, active]) = frame.selected_picture_pair {
                     for (bounds, width) in [(first, 1.0), (active, 2.0)] {

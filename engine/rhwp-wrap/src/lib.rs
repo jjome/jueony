@@ -3265,6 +3265,15 @@ impl Document {
         self.inner.can_insert_page_break(at)
     }
 
+    /// Splits a body paragraph in a multi-column region and starts the rest in the next column.
+    pub fn insert_column_break(&mut self, at: TextPosition) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.insert_column_break(at)
+    }
+
+    pub fn can_insert_column_break(&self, at: TextPosition) -> bool {
+        self.inner.can_insert_column_break(at)
+    }
+
     /// Splits inside a plain body paragraph and starts a new section with the
     /// current section's page setup. The resulting caret is at the new start.
     /// Read-only fingerprint of the exact section accepted by manual section splitting.
@@ -3613,6 +3622,11 @@ impl Document {
 
     pub fn set_body_script(&mut self, range: TextRange, script: BodyScript) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.set_body_script(range, script)
+    }
+
+    /// Turns off bold, italic, underline, strikethrough and scripts in one body range.
+    pub fn set_plain_body_character_shape(&mut self, range: TextRange) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_plain_body_character_shape(range)
     }
 
     /// Read the effective base font size in hundredths of a point.

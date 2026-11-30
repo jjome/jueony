@@ -7,7 +7,7 @@ use super::super::{
     window_tabs_test::click_table_cell,
 };
 use jueony_editor_native::{DocumentFormat, PageLength, Paragraph, open};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState, VK_F5};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState, VK_F5, VK_OEM_PLUS};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetMenu, GetMenuState, GetSubMenu, MF_BYCOMMAND, MF_GRAYED, PM_REMOVE, PeekMessageW, SW_SHOWNOACTIVATE,
     SendMessageW, ShowWindow,
@@ -286,6 +286,152 @@ fn n021_table_strip_keys_open_the_choice_menu_and_insert_once_in_both_formats() 
             unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None) };
             assert_eq!(cells(), 4, "{ext}: two Undo steps restore the table");
             println!("{ext}: Alt+Insert and Alt+Delete opened the strip menu and edited the table once");
+        }
+    });
+}
+
+fn paragraphs_source(format: DocumentFormat) -> Vec<u8> {
+    let mut seed = open();
+    let blank = seed.create_document().unwrap();
+    let at = TextPosition { paragraph: BODY, byte: 0 };
+    let mut version = seed.paste_body(blank, at, at, "가나다라첫째둘째셋째넷째").unwrap().version;
+    // 네 문단: "가나다라첫째" "둘째" "셋째" "넷째"
+    for (index, byte) in [(0, "가나다라첫째".len()), (1, "둘째".len()), (2, "셋째".len())] {
+        let split = TextPosition { paragraph: Paragraph { index, ..BODY }, byte };
+        version = seed.split_paragraph(version, split).unwrap().version;
+    }
+    seed.encode_document(version, format).unwrap()
+}
+
+fn reopen(path: &Path) -> (jueony_editor_native::Jueony, jueony_editor_native::DocumentVersion) {
+    let mut reader = open();
+    let version = reader.open_document(&std::fs::read(path).unwrap()).unwrap();
+    (reader, version)
+}
+
+fn save(window: &Window) {
+    unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Save as usize)), None) };
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn n021_second_round_body_keys_in_both_formats() {
+    on_test_desktop("N021SecondRoundBody", |_| {
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        let scratch = tempfile::tempdir().unwrap();
+        let place = |paragraph: usize, byte: usize| {
+            state.preview.borrow_mut().return_from_story(TextPosition { paragraph: Paragraph { index: paragraph, ..BODY }, byte });
+        };
+        let caret_paragraph = || match state.preview.borrow().text_snapshot().unwrap().paragraph {
+            jueony_editor_native::DocumentSourceLocation::Body(paragraph) => paragraph.index,
+            other => panic!("caret left the body: {other:?}"),
+        };
+        let revision = || state.preview.borrow().document_version().revision;
+        for (format, ext) in FORMATS {
+            let path = scratch.path().join(format!("second.{ext}"));
+            std::fs::write(&path, paragraphs_source(format)).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            focus(&window);
+
+            // Ctrl+= / Ctrl+Shift+=: 멀리 옮긴 캐럿만 기록하고 앞뒤로 오간다.
+            place(0, 0);
+            key(&window, WM_KEYDOWN, VK_SHIFT.0, (false, false, true), 0, 0);
+            place(3, 0);
+            key(&window, WM_KEYDOWN, VK_SHIFT.0, (false, false, true), 0, 0);
+            press(&window, VK_OEM_PLUS.0, (true, false, false));
+            assert_eq!(caret_paragraph(), 0, "{ext}: Ctrl+= returns to the previous position");
+            press(&window, VK_OEM_PLUS.0, (true, false, true));
+            assert_eq!(caret_paragraph(), 3, "{ext}: Ctrl+Shift+= goes forward again");
+            press(&window, VK_OEM_PLUS.0, (true, false, true));
+            assert_eq!(caret_paragraph(), 3, "{ext}: nothing further forward");
+            assert_eq!(take_chars(hwnd), 0);
+
+            // Shift+Tab: 첫 줄 캐럿 위치에서 둘째 줄부터 내어 쓴다.
+            place(0, "가나".len());
+            let before = revision();
+            press(&window, VK_TAB.0, (false, false, true));
+            assert_eq!(revision(), before + 1, "{ext}: one hanging-indent edit");
+            assert_eq!(take_chars(hwnd), 0, "{ext}: Shift+Tab is not a tab character");
+            save(&window);
+            let (reader, saved) = reopen(&path);
+            let geometry = reader.paragraph_geometry(saved, BODY).unwrap();
+            assert!(geometry.indent < 0 && geometry.margin_left >= 0, "{ext}: {geometry:?}");
+
+            // Alt+Shift+C: 선택의 진하게를 끈다.
+            state.preview.borrow_mut().find_body("나다", FindDirection::Forward).unwrap();
+            press(&window, VK_B.0, (true, false, false));
+            press(&window, VK_C.0, (false, true, true));
+            save(&window);
+            let (reader, saved) = reopen(&path);
+            let inside = TextPosition { paragraph: BODY, byte: "가".len() };
+            assert_eq!(reader.body_character_format_at(saved, inside).unwrap().weight,
+                jueony_editor_native::FontWeight::Regular, "{ext}: Alt+Shift+C cleared bold");
+
+            // Ctrl+Shift+Enter: 한 단 구역은 바꾸지 않고, 2단 구역에서는 다음 단으로 보낸다.
+            place(1, "둘".len());
+            let before = revision();
+            press(&window, VK_RETURN.0, (true, false, true));
+            assert_eq!(revision(), before, "{ext}: one-column section keeps the text");
+            unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::SectionTwoColumns as usize)), None) };
+            place(1, "둘".len());
+            let before = revision();
+            press(&window, VK_RETURN.0, (true, false, true));
+            assert_eq!(revision(), before + 1, "{ext}: column break applied once");
+            assert_eq!(take_chars(hwnd), 0);
+            save(&window);
+            let (reader, saved) = reopen(&path);
+            assert_eq!(reader.paragraph(saved, Paragraph { index: 1, ..BODY }), Ok("둘"));
+            assert_eq!(reader.paragraph(saved, Paragraph { index: 2, ..BODY }), Ok("째"));
+            println!("{ext}: caret history, quick hanging indent, plain shape and column break ran once each");
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn n021_top_level_cell_block_lines_merge_and_split_in_both_formats() {
+    on_test_desktop("N021CellBlockLines", |_| {
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        let scratch = tempfile::tempdir().unwrap();
+        let merged = || state.preview.borrow().page().unwrap().merged_cells.len();
+        for (format, ext) in FORMATS {
+            let path = scratch.path().join(format!("lines.{ext}"));
+            std::fs::write(&path, table_source(format)).unwrap();
+            let bytes = std::fs::read(&path).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            focus(&window);
+            click_table_cell(&window, 0, 0, false);
+            key(&window, WM_KEYDOWN, VK_F5.0, (false, false, false), 0, 0);
+            assert!(state.preview.borrow().direct_cell_block_for_size_shortcut(), "{ext}");
+
+            // F7은 칸 전체, M은 최상위 표 블록 병합이다. 용지 설정 창은 열리지 않는다.
+            press(&window, VK_F7.0, (false, false, false));
+            press(&window, VK_M.0, (false, false, false));
+            assert_eq!(merged(), 1, "{ext}: F7 then M merged the first column");
+            assert_eq!(take_chars(hwnd), 0, "{ext}: M is not typed in a cell block");
+            assert!(state.preview.borrow().direct_cell_block_for_size_shortcut(), "{ext}: the merged cell stays selected");
+
+            // 한 칸 블록의 S는 병합 셀을 나눈다.
+            press(&window, VK_S.0, (false, false, false));
+            assert_eq!(merged(), 0, "{ext}: S split the merged cell");
+
+            // F8은 줄 전체를 잡는다.
+            click_table_cell(&window, 0, 0, false);
+            key(&window, WM_KEYDOWN, VK_F5.0, (false, false, false), 0, 0);
+            press(&window, VK_F8.0, (false, false, false));
+            press(&window, VK_M.0, (false, false, false));
+            assert_eq!(merged(), 1, "{ext}: F8 then M merged the first row");
+
+            for _ in 0..3 {
+                unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None) };
+            }
+            assert_eq!(merged(), 0, "{ext}: three Undo steps restore the grid");
+            assert_eq!(std::fs::read(&path).unwrap(), bytes, "{ext}: the source file is untouched");
+            println!("{ext}: F7/F8 block lines, M merge and S split edited the top-level table once each");
         }
     });
 }

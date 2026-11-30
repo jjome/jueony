@@ -75,6 +75,11 @@ impl ProfileDirectory {
         Self { area, recovery_workspace: None, ..self.clone() }
     }
 
+    /// The recovery folder of one workspace, which need not be the active one.
+    pub(crate) fn for_recovery_workspace(&self, workspace: u64) -> Self {
+        Self { area: ProfileArea::Recovery, recovery_workspace: Some(workspace), ..self.clone() }
+    }
+
     /// Pins a window's recovery root to the active workspace when that window starts.
     pub(crate) fn scope_recovery(self) -> Result<Self, ProfileError> {
         let Some(workspaces) = self.with_area(ProfileArea::Workspaces).existing()? else { return Ok(self) };

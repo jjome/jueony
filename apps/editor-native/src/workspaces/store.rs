@@ -343,6 +343,36 @@ impl WorkspaceStore {
         })
     }
 
+    /// Imports reviewed legacy workspaces into an empty profile, or adds them
+    /// under new IDs while keeping the current active workspace, and returns
+    /// the documents each imported workspace had open (export version 2).
+    pub fn import_previewed_legacy_with_documents(
+        &mut self, source: &Path, sha256: &str,
+    ) -> Result<(bool, Vec<super::LegacyWorkspaceDocuments>), WorkspaceStoreError> {
+        let (_source, bytes) = read_legacy_source(source)?;
+        if sha256 != legacy_digest(&bytes) {
+            return Err(WorkspaceStoreError::LegacySourceChanged);
+        }
+        let fresh = self.snapshot_bytes.is_none();
+        self.update(|next| {
+            if fresh {
+                *next = WorkspaceState::default();
+            }
+            let initial_count = next.workspaces().len();
+            let documents = super::legacy_import::append_with_documents(&bytes, next)?;
+            let added = next.workspaces().len() != initial_count;
+            Ok(((added, documents), added || fresh))
+        })
+    }
+
+    /// Counts the open documents an export carries, after the same checks as an import.
+    pub fn preview_legacy_documents(source: &Path) -> Result<usize, WorkspaceStoreError> {
+        let (_source, bytes) = read_legacy_source(source)?;
+        let mut scratch = WorkspaceState::default();
+        let documents = super::legacy_import::append_with_documents(&bytes, &mut scratch)?;
+        Ok(documents.iter().map(|workspace| workspace.documents.len()).sum())
+    }
+
     /// Validates an export and summarizes its supported fields without opening a destination.
     pub fn preview_legacy_profile(source: &Path) -> Result<LegacyProfilePreview, WorkspaceStoreError> {
         let (_source, bytes) = read_legacy_source(source)?;

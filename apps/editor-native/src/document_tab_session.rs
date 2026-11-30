@@ -176,6 +176,10 @@ impl DocumentTabSession {
         self.parked.iter().find(|(key, _)| *key == id).map(|(_, tab)| &tab.preview)
     }
 
+    pub(super) fn parked_document(&self, id: DocumentTabId) -> Option<&TabDocument> {
+        self.parked.iter().find(|(key, _)| *key == id).map(|(_, tab)| tab)
+    }
+
     fn parked_index(&self, id: DocumentTabId) -> Result<usize, DocumentTabsError> {
         self.parked.iter().position(|(parked, _)| *parked == id).ok_or(DocumentTabsError::UnknownSelection)
     }

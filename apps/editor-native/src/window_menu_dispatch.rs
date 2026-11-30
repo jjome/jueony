@@ -338,6 +338,7 @@ impl WindowState {
             MenuCommand::WorkspaceChat => self.run_file_command(hwnd, FileCommand::ChatHistory),
             MenuCommand::WorkspaceNavigationPane => self.toggle_workspace_pane(hwnd),
             MenuCommand::RefreshWorkspaceDocuments => self.refresh_work_tree_from_menu(hwnd),
+            MenuCommand::ReopenPreviousTabs => self.reopen_previous_tabs(hwnd),
             MenuCommand::OpenWorkspaceReference => self.open_selected_workspace_reference(hwnd),
             MenuCommand::WorkspaceChatPane => self.toggle_chat_pane(hwnd),
             MenuCommand::DocumentFocusView => self.toggle_document_focus(hwnd),

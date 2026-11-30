@@ -33,6 +33,8 @@ mod insert_table_dialog;
 #[cfg(windows)]
 mod launch_arguments;
 #[cfg(windows)]
+mod legacy_documents;
+#[cfg(windows)]
 mod macro_dialog;
 #[cfg(windows)]
 mod macro_library_dialog;

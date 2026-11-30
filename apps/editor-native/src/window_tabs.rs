@@ -494,6 +494,7 @@ impl WindowState {
         self.sync_active_tsf(&mut self.preview.borrow_mut());
         let _ = unsafe { SetFocus(Some(hwnd)) };
         self.refresh_file_view(hwnd);
+        self.persist_open_tabs();
     }
 }
 

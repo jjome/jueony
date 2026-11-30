@@ -206,3 +206,83 @@
 - 5문단 머리말 엔진 시험은 머리말 여백을 14,000 HWPUNIT로 넓혀 다섯 줄이 머리말 영역 안에 그려지게 했다. 기본 여백에서는 영역 밖 글줄을 기존 규칙대로 거절하므로 보기가 열리지 않는다(실행으로 확인 필요).
 - 같은 쪽 두 각주(쌍)의 여러 쪽 문서, 9문단 이상 이야기, 표 셀 안 각주는 미착수다.
 - 3–8문단 머리말과 둘째 쪽 각주의 Win32 재시작 표적은 시료 생성기가 없어 쓰지 않았다.
+
+### R14 2차
+
+#### 판단: 이전 편집기 IndexedDB 직접 읽기
+
+직접 읽기는 구현하지 않았다. 이전 편집기의 업무·채팅·열린 문서는 Chrome/Edge 프로필의 IndexedDB(`jueony-workspaces`, 저장소 `state`·`documents`)에 있다. 네이티브가 이를 읽으려면 브라우저별 LevelDB 파일, 압축, V8 구조화 직렬화를 모두 해석해야 하고, 브라우저가 실행 중이면 잠긴 파일을 읽게 된다. 근거는 다음과 같다.
+
+- 열린 문서 레코드의 `fileConnection`은 브라우저 `FileSystemFileHandle`의 구조화 복제본과 지문뿐이다. 파일 경로가 없고 브라우저 밖에서는 핸들을 되살릴 수 없다. 데스크톱 호스트의 핸들은 IndexedDB에 저장되지 않는다는 주석도 있다(`dad61690f^:apps/editor/src/adapters/files/file-connection.ts`).
+- 따라서 직접 읽어도 얻는 것은 문서 바이트와 탭 순서다. 이것은 명시적 내보내기 파일로 같은 형태를 전달할 수 있다.
+
+그래서 기존 내보내기 경로를 버전 2로 넓혔다. 버전 2를 만드는 이전 편집기 쪽 내보내기는 이 저장소에 없다. 이전 설치에서 내보내기 파일을 만드는 일은 외부 환경이 필요하다.
+
+#### 구현한 사용자 동작
+
+- **네이티브 탭 기록과 다시 열기(새 동작).** 탭을 열고, 바꾸고, 닫을 때 현재 업무에 속한 저장된 문서의 탭 순서와 활성 문서를 업무별 파일에 기록한다. **업무 → 이전에 열었던 문서 다시 열기**로 아직 열지 않은 문서를 순서대로 열고, 기록된 활성 문서로 돌아간다. 없는 파일은 건너뛰고 그 수를 알린다. 시작할 때 자동으로 열지는 않는다(실행 인수와 복구 확인 흐름과 겹치지 않게 하기 위해서다).
+- **이전 편집기의 `activeDocumentId`·`documentOrder` 이관.** 내보내기 버전 2에서는 업무에 `activeDocumentId`와 `documentOrder`를, 최상위에 `documents`(id, workspaceId, name, format `hwp|hwpx`, base64 bytes, 소문자 SHA-256, dirty)를 둘 수 있다. 업무 가져오기의 미리 보기에 문서 수가 나온다. 승인하면 업무·채팅을 가져온 뒤 각 문서를 그 업무의 저장하지 않은 복구 문서로 만든다. 순서는 기록 시각으로 지키고, 활성 문서를 가장 최근으로 둔다. 문서 수가 64개를 넘거나 SHA-256·형식 서명·base64가 맞지 않거나, 순서나 활성 문서가 그 업무 소유가 아니거나, 알 수 없는 필드가 있으면 아무것도 가져오지 않는다. 버전 1은 기존처럼 이 필드를 거절한다.
+
+#### 바꾼 파일
+
+- `apps/editor-native/src/workspaces/open_tabs.rs`(새 파일), `workspaces/mod.rs`: `OpenTabStore`, `OpenTabList`
+- `apps/editor-native/src/workspaces/legacy_import.rs`: 버전 2 파싱, `append_with_documents`, base64·서명 검사. v1 경로의 동작은 바꾸지 않았다.
+- `apps/editor-native/src/workspaces/store.rs`: `import_previewed_legacy_with_documents`, `preview_legacy_documents`
+- `apps/editor-native/src/legacy_documents.rs`(새 파일), `main.rs`: 문서를 복구 문서로 만든다.
+- `apps/editor-native/src/profile_directory.rs`: `for_recovery_workspace`
+- `apps/editor-native/src/workspace_dialog.rs`: 미리 보기 문구, 가져오기 경로를 새 메서드로 바꿈, 복구 문서 게시
+- `apps/editor-native/src/window_open_tabs.rs`(새 파일), `window.rs`(모듈 한 줄), `window_tabs.rs`(`refresh_active_tab` 끝에 한 줄), `document_tab_session.rs`(`parked_document`), `window_document_view.rs`(`tab_entry`), `document_menu.rs`(`ReopenPreviousTabs = 1972`), `window_menu_dispatch.rs`(분기 한 줄)
+- `apps/editor-native/.dosa/workspaces/open_tabs.md`(새 파일)
+
+#### 작성·변경한 테스트(합본 빌드 표적)
+
+- 라이브러리: `r14_open_tabs_round_trip_per_workspace_and_keep_exact_paths`, `r14_invalid_lists_and_newer_or_damaged_records_are_refused_without_rewrite`
+- 앱 바이너리: `r14_capture_times_keep_tab_order_and_make_the_active_document_newest`, `r14_legacy_documents_become_drafts_of_their_imported_workspace_only`
+- 통합(`--test native_legacy_documents_import`): `r14_base64_fixture_encoder_matches_known_values`, `r14_version_two_export_imports_open_documents_in_tab_order_with_the_active_one`, `r14_version_two_documents_are_checked_before_anything_is_imported`
+- **변경한 기존 단언:** `tests/native_workspace_import.rs`의 "미래 내보내기 버전" 대조를 `exportVersion 2`에서 `3`으로 옮겼다. 버전 2가 이번에 정의되었기 때문이다. 같은 시험의 "v1에 탭 필드가 있으면 거절" 단언은 그대로 통과해야 한다.
+
+#### 남은 것
+
+- 탭 기록과 다시 열기의 Win32 시험은 쓰지 않았다(합본에서 기존 탭 시험 패턴으로 추가해야 한다).
+- 이전 편집기에서 버전 2 파일을 만드는 내보내기: 외부 환경 필요.
+- 복구 관리자가 기록 시각 순서로 보여 주는지는 확인하지 않았다.
+
+### N017 2차
+
+#### 대상 판단
+
+목록 밖 화면 상태 가운데 네이티브에 화면이 이미 있는 것만 다뤘다.
+
+| 상태 | 네이티브 화면 | 처리 |
+| --- | --- | --- |
+| 편집 창 위치·크기·최대화(창 위치·DPI) | 있음. 시작 맞춤만 있고 저장은 없었다. | 이번에 저장·복원 |
+| 왼쪽 업무 패널 표시 | 있음(`업무 → 업무 패널`). 저장은 없었다. | 이번에 저장·복원 |
+| 문서 옆 채팅 기록·집중 보기·채팅 너비 | 있음 | 이미 저장됨(`chat-pane-view-v1.txt`, `chat-pane-width-v1.txt`) |
+| 리본, 스타일 작업 창, 문단 부호·조판 부호, 격자·눈금자, 테마 | 없음(`hangul_command_map.rs`에 미구현 또는 부분으로 표시) | 화면이 생긴 뒤 다룰 일이다 |
+| 상황선 | 페이지 아래 상태 표시만 있고 켜고 끄는 기능이 없다 | 저장할 상태가 없다 |
+
+#### 구현한 사용자 동작
+
+- 편집 창을 닫으면 보통 위치·크기와 최대화 여부를 프로필에 기록하고, 다음 시작 때 숨긴 창에 적용한 뒤 보통 크기 또는 최대화로 표시한다. 기록된 틀이 어느 모니터에도 걸치지 않으면(모니터를 뺀 경우 등) 무시하고 기존 시작 맞춤을 쓴다. 크기 200×160 미만, 32,767 초과, DPI 48–960 밖의 값은 저장하지도 읽지도 않는다.
+- 업무 패널을 열거나 닫으면 그 상태를 기록하고, 다음 시작 때 열린 상태였으면 다시 연다.
+- 두 값 모두 환경 목록(`environment_defaults.rs`)과 측정 시트에 "미측정" 항목으로 추가했다.
+
+#### 바꾼 파일
+
+- `apps/editor-native/src/screen_state.rs`(새 파일), `lib.rs`: `ScreenStateStore`, `WindowPlacementState`
+- `apps/editor-native/src/window_screen_state.rs`(새 파일)
+- `apps/editor-native/src/window.rs`: 모듈 한 줄, 시작 때 창 위치 적용(두 줄 추가, `ShowWindow` 인수 한 줄 변경), 업무 패널 복원 한 줄, `WM_DESTROY`에 기록 한 줄
+- `apps/editor-native/src/window_chat_pane.rs`: `toggle_workspace_pane` 끝에 저장 한 줄, `workspace_pane_shown`
+- `apps/editor-native/src/environment_defaults.rs`, `.dosa/environment_defaults.md`
+
+#### 작성한 테스트(합본 빌드 표적)
+
+- `n017_window_placement_and_workspace_pane_survive_a_new_store_and_default_when_absent`
+- `n017_invalid_frames_and_newer_or_damaged_files_are_refused_without_rewrite`
+- 기존 `n017_settings_are_unique_and_name_a_measurement_transition`가 새 항목 두 개도 검사한다.
+
+#### 남은 것
+
+- 실제 창 닫기와 재시작에서 위치·최대화·업무 패널이 돌아오는지 보는 Win32 시험은 쓰지 않았다. 창을 닫을 때 기록하므로 프로세스를 다시 띄우는 시험이 필요하다.
+- 다른 DPI 모니터로 옮겨진 창의 복원은 Windows의 `WM_DPICHANGED` 처리에 맡겼고, 물리 다중 모니터 확인은 외부 환경이 필요하다.
+- 한글 2024의 같은 상태 수명은 미측정이다(측정 시트에 추가).

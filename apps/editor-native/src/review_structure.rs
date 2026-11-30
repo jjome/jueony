@@ -374,6 +374,7 @@ impl crate::model_session::PendingDocumentEdit {
             Self::HeaderFooterCreation(review) => review.structure_units(),
             Self::HeaderFooterDeletion(review) => review.structure_units(),
             Self::MasterLine(_, review) => review.structure_units(),
+            Self::SolidBackground(_, review) => review.structure_units(),
             _ => return None,
         })
     }

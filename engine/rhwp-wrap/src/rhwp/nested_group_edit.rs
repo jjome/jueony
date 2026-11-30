@@ -146,13 +146,30 @@ mod tests {
     const TEXT: &str = "그룹🙂 표시";
 
     /// The grouped fixture with its first text child moved one group level down, saved in `format`.
+    /// The fixture with its first paragraph split right before the group, so the group starts a
+    /// plain second paragraph. Template fills refuse the first paragraph, which carries the
+    /// section and column definitions.
+    fn group_in_second_paragraph() -> crate::Document {
+        (1..=8).find_map(|offset| {
+            let mut seed = open_document(FIXTURE).unwrap();
+            seed.inner.core.split_paragraph_native(0, 0, offset, None).ok()?;
+            let paragraphs = &seed.inner.core.document().sections[0].paragraphs;
+            let is_definition = |control: &Control| matches!(control, Control::SectionDef(_) | Control::ColumnDef(_));
+            let is_group = |control: &Control| matches!(control, Control::Shape(shape) if matches!(shape.as_ref(), ShapeObject::Group(_)));
+            let first = &paragraphs.first()?.controls;
+            let second = &paragraphs.get(1)?.controls;
+            (!first.iter().any(is_group) && second.iter().any(is_group) && !second.iter().any(is_definition))
+                .then_some(seed)
+        }).expect("a split that moves only the group into the second paragraph")
+    }
+
     fn nested_fixture(format: DocumentFormat) -> Vec<u8> {
-        let anchor = BodyParagraph { section: 0, paragraph: 0 };
-        let mut seed = open_document(FIXTURE).unwrap();
+        let anchor = BodyParagraph { section: 0, paragraph: 1 };
+        let mut seed = group_in_second_paragraph();
         let group = seed.body_objects(anchor).unwrap().into_iter()
             .find(|object| object.kind == BodyObjectKind::Group).unwrap().address;
         let section = &mut seed.inner.core.document_mut().sections[0];
-        let Control::Shape(shape) = &mut section.paragraphs[0].controls[group.control] else { panic!("group control"); };
+        let Control::Shape(shape) = &mut section.paragraphs[anchor.paragraph].controls[group.control] else { panic!("group control"); };
         let ShapeObject::Group(outer) = shape.as_mut() else { panic!("root group"); };
         let mut leaf = outer.children[0].clone();
         let nested_attr = leaf.shape_attr().clone();

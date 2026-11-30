@@ -1,9 +1,4 @@
-    let image_without_asset = match &border.fill.image {
-        Some(image) => image.bin_data_id == 0,
-        None => border.fill.fill_type == FillType::Image,
-    };
-    if image_without_asset
-        || border.raw_data.as_ref().is_some_and(|raw| *raw != serialize_border_fill(border))//! N011: copies one stored style together with the referenced resources that
+//! N011: copies one stored style together with the referenced resources that
 //! the target document does not have yet.
 //!
 //! The strict import in the parent module only reuses target resources and

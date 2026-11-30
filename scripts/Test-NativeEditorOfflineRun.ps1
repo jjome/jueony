@@ -197,6 +197,8 @@ try {
             Add-Check "cli-export-pdf-$($document.format)" ($export.exitCode -eq 0 -and $signature -ceq '%PDF-') @{
                 exitCode = $export.exitCode
                 sha256 = if (Test-Path -LiteralPath $pdf) { Get-Sha256 $pdf } else { $null }
+                # A missing local fallback font is recorded for the font review, as in Verify-NativeRelease.ps1.
+                fontFallbackWarning = $export.stderr -match '(?m)^WARN: fallback monospace font .+ not found\.'
             }
         }
     } else {
@@ -270,12 +272,17 @@ try {
     }
 }
 
-$kitAfter = & (Join-Path $PSScriptRoot 'Test-NativeEditorInstitutionKit.ps1') -KitDirectory $kit `
-    -Declaration $Declaration -ExpectedDeclarationSha256 $ExpectedDeclarationSha256
-$installedAfter = & (Join-Path $kit 'Package-NativeEditor.ps1') -VerifyDirectory $install.Directory `
-    -ExpectedManifestSha256 $endpointAudit.PackageManifestSha256
-Add-Check 'kit-and-install-preserved' ($kitAfter.Status -ceq 'OfflineAssetsVerified' -and
-    $installedAfter.ManifestSha256 -ceq $endpointAudit.PackageManifestSha256) $null
+$preserved = $false
+$preservedError = $null
+try {
+    $kitAfter = & (Join-Path $PSScriptRoot 'Test-NativeEditorInstitutionKit.ps1') -KitDirectory $kit `
+        -Declaration $Declaration -ExpectedDeclarationSha256 $ExpectedDeclarationSha256
+    $installedAfter = & (Join-Path $kit 'Package-NativeEditor.ps1') -VerifyDirectory $install.Directory `
+        -ExpectedManifestSha256 $endpointAudit.PackageManifestSha256
+    $preserved = $kitAfter.Status -ceq 'OfflineAssetsVerified' -and
+        $installedAfter.ManifestSha256 -ceq $endpointAudit.PackageManifestSha256
+} catch { $preservedError = $_.Exception.Message }
+Add-Check 'kit-and-install-preserved' $preserved @{ error = $preservedError }
 $networkAfter = Get-NetworkState
 $offline = !$networkBefore.networkAvailable -and !$networkAfter.networkAvailable -and
     !$networkBefore.nonLoopbackInterfacesUp.Count -and !$networkAfter.nonLoopbackInterfacesUp.Count

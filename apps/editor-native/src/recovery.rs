@@ -301,13 +301,21 @@ impl DraftSnapshot {
         // Keep the draft publishable even if its saved source cannot be verified.
         #[cfg(windows)]
         let origin = editor.verified_streaming_view_source(version).ok().map(|source| DraftSourceOrigin(source.generation.0));
+        // The original's identity lets a protected conversion find this plain draft later.
+        #[cfg(windows)]
+        let scope = origin.and_then(|_| editor.recovery_scope_key(version).ok());
         #[cfg(not(windows))]
         let origin = None;
-        Ok(Self(RecoverySnapshot { version, format, bytes, text_box: None, metadata: None, origin }, RecoveryReadEvidence::default(), None))
+        #[cfg(not(windows))]
+        let scope = None;
+        Ok(Self(RecoverySnapshot { version, format, bytes, text_box: None, metadata: None, origin, scope }, RecoveryReadEvidence::default(), None))
     }
 
     /// Legacy, unbound and unverifiable captures can still be restored without this evidence.
     pub fn source_origin(&self) -> Option<DraftSourceOrigin> { self.0.origin }
+
+    /// The original file's identity, recorded only for a draft captured from a verified binding.
+    pub fn source_scope(&self) -> Option<crate::RecoveryScopeKey> { self.0.scope }
 
     pub fn with_text_box_selection(mut self, selection: Option<DraftTextBoxSelection>) -> Self {
         self.0.text_box = selection;

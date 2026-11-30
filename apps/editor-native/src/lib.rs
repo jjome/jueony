@@ -41,6 +41,8 @@ pub mod macro_recipe;
 pub mod macro_replay;
 pub mod business_form;
 #[cfg(windows)]
+pub mod business_template;
+#[cfg(windows)]
 pub mod business_review_bundle;
 #[cfg(windows)]
 pub mod macro_store;

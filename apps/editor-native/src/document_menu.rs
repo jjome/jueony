@@ -365,6 +365,7 @@ pub(crate) enum MenuCommand {
     SaveHwpSumCopy = 1879,
     OpenReviewBundleAttachment = 1880,
     FillBodyFormFields = 1882,
+    BusinessTemplates = 1960,
     NewDocumentPaperDefaults = 1875,
     ExportNewDocumentDefaults = 1877,
     ImportNewDocumentDefaults = 1878,
@@ -663,6 +664,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::WorkspaceChatPane, w!("문서 옆 채팅 기록")),
         (MenuCommand::MacroReplace, w!("본문 반복 치환")),
         (MenuCommand::MacroLibrary, w!("업무 반복 치환 정의")),
+        (MenuCommand::BusinessTemplates, w!("기관 양식 업무 템플릿...")),
     ]),
     (w!("AI(&A)"), &[
         (MenuCommand::ModelPrompt, w!("AI 요청 열기\tCtrl+Shift+M")),

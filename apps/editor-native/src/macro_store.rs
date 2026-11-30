@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 
-use crate::business_form::{BusinessFormTemplate, LocalBusinessFormBinding};
+use crate::business_template::form_link::{self, BusinessFormTemplate, LocalBusinessFormBinding};
 use crate::macro_recipe::{BodyReplacementRecipe, MacroRecipeError};
 use crate::macro_replay::DocumentMacro;
 use crate::workspaces::{CheckedDirectory, LinkedFileIdentity, LinkedFolderError, WorkspaceId};
@@ -373,8 +373,7 @@ impl MacroStore {
         if selected.workspace() != workspace {
             return Err(MacroStoreError::WrongWorkspace);
         }
-        let _source = reviewed.map(|(form, binding)| form.hold_local_binding(binding)).transpose()
-            .map_err(|_| MacroStoreError::ChangedTemplate)?;
+        let _source = form_link::hold_reviewed(reviewed).map_err(|_| MacroStoreError::ChangedTemplate)?;
         let binding = reviewed.map(|(_, binding)| binding.clone());
         let (entry, snapshot) = self.update(workspace, |definitions, snapshot| {
             let index = definitions.binary_search_by(|entry| entry.name.as_str().cmp(selected.name()))
@@ -749,7 +748,7 @@ fn decode_definitions(bytes: Option<&[u8]>, workspace: WorkspaceId, allow_local_
         || saved.definitions.windows(2).any(|pair| pair[0].name >= pair[1].name)
         || saved.definitions.iter().any(|entry| {
             !valid_name(&entry.name) || BodyReplacementRecipe::new(&entry.needle_template, &entry.replacement_template).is_err()
-                || entry.local_template.as_ref().is_some_and(|template| !template.valid())
+                || entry.local_template.as_ref().is_some_and(|template| !form_link::storable(template))
         })
     {
         return Err(MacroStoreError::CorruptSnapshot);

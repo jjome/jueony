@@ -68,6 +68,8 @@ mod window_business_review_bundle;
 mod window_business_review_reader;
 #[path = "window_body_form_fields.rs"]
 mod window_body_form_fields;
+#[path = "window_business_templates.rs"]
+mod window_business_templates;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_business_review_bundle_test.rs"]
 mod window_business_review_bundle_test;
@@ -281,6 +283,7 @@ enum FileCommand {
     OpenReviewBundleAttachment,
     ArchiveReviewBundle,
     FillBodyFormFields,
+    BusinessTemplates,
     PageSetup,
     AllSectionsPageSetup,
     SectionRangePageSetup,
@@ -884,7 +887,7 @@ fn independent_section_selection_menu(command: MenuCommand) -> bool {
     matches!(command,
         New | Open | NewTab | OpenInNewTab | CloseTab | Close | Save | SaveAs | SavePasswordCopy
         | ExportPdf | ExportReviewBundle | OpenReviewBundle | OpenReviewBundleAttachment | ArchiveReviewBundle
-        | FillBodyFormFields | Print | PrintFit | PrintOrdered | PrintTwoUp | PrintFourUp | PrintPreview
+        | FillBodyFormFields | BusinessTemplates | Print | PrintFit | PrintOrdered | PrintTwoUp | PrintFourUp | PrintPreview
         | Find | PreviousPage | NextPage | FitPage | FitWidth | ActualSize | SetZoomPercent
         | SaveStartupView | ResetStartupView | ExportStartupView | ImportStartupView | DocumentFocusView | AutoRecoverySettings | NewDocumentPaperDefaults
         | NewDocumentFontDefaults | ExportNewDocumentDefaults | ImportNewDocumentDefaults
@@ -1395,6 +1398,7 @@ impl WindowState {
             MenuCommand::OpenReviewBundleAttachment => self.run_file_command(hwnd, FileCommand::OpenReviewBundleAttachment),
             MenuCommand::ArchiveReviewBundle => self.run_file_command(hwnd, FileCommand::ArchiveReviewBundle),
             MenuCommand::FillBodyFormFields => self.run_file_command(hwnd, FileCommand::FillBodyFormFields),
+            MenuCommand::BusinessTemplates => self.run_file_command(hwnd, FileCommand::BusinessTemplates),
             MenuCommand::ImportDocxCopy => self.run_file_command(hwnd, FileCommand::ImportDocxCopy),
             MenuCommand::ImportPdfCopy => self.run_file_command(hwnd, FileCommand::ImportPdfCopy),
             MenuCommand::ImportPdfOcrCopy => self.run_file_command(hwnd, FileCommand::ImportPdfOcrCopy),
@@ -6049,6 +6053,7 @@ impl WindowState {
             FileCommand::OpenReviewBundleAttachment => self.open_business_review_bundle(hwnd, true),
             FileCommand::ArchiveReviewBundle => self.archive_business_review_bundle(hwnd),
             FileCommand::FillBodyFormFields => self.fill_body_form_fields(hwnd),
+            FileCommand::BusinessTemplates => self.open_business_templates(hwnd),
             FileCommand::ImportDocxCopy => self.import_docx_copy(hwnd),
             FileCommand::ImportPdfCopy => self.import_pdf_copy(hwnd),
             FileCommand::ImportPdfOcrCopy => self.import_pdf_ocr_copy(hwnd),
@@ -7991,7 +7996,7 @@ impl WindowState {
                 }
                 MacroLibraryAction::CopyForm(index) | MacroLibraryAction::CopyFormFromFile(index)
                 | MacroLibraryAction::CopyFormStory(index) | MacroLibraryAction::RegisteredForm(index) => {
-                    use jueony_editor_native::{business_form::BusinessFormTemplate, macro_replay::{DocumentMacro, VariableType}};
+                    use jueony_editor_native::business_template::{form_copy, form_link};
                     let registered = matches!(action, MacroLibraryAction::RegisteredForm(_));
                     let from_file = matches!(action, MacroLibraryAction::CopyFormFromFile(_)) || registered;
                     let story_page = if matches!(action, MacroLibraryAction::CopyFormStory(_)) {
@@ -8031,8 +8036,7 @@ impl WindowState {
                             RegisteredFormAction::Relink => {
                                 let Some(path) = file_dialog::open_document(hwnd).map_err(|error| error.to_string())?
                                     else { return Ok(None) };
-                                let form = BusinessFormTemplate::open(path).map_err(file_error_message)?;
-                                let binding = form.local_binding().map_err(file_error_message)?;
+                                let (form, binding) = form_link::inspect_candidate(path).map_err(file_error_message)?;
                                 if !crate::model_dialog::confirm_local_template_binding(
                                     hwnd, definition.name(), current.map(|value| value.path()), Some(binding.path()),
                                 )? { return Ok(None); }
@@ -8063,7 +8067,7 @@ impl WindowState {
                                 check_context(&mut workspaces)?;
                                 let preview = {
                                     let _workspace = workspaces.guard_workspace_activation(workspace.get(), revision)?;
-                                    let template = BusinessFormTemplate::open_registered(binding)
+                                    let template = form_link::open_linked(binding)
                                         .map_err(|_| "등록한 양식 파일이 변경되었습니다. 등록 양식에서 다시 연결하세요.")?;
                                     let bytes = template.registered_view_bytes(binding).map_err(file_error_message)?;
                                     let name = binding.path().file_name().ok_or("등록 양식의 이름을 확인할 수 없습니다.")?
@@ -8083,14 +8087,14 @@ impl WindowState {
                     }
                     let (source_path, active_source, template) = if registered {
                         let binding = definition.local_template().ok_or("업무 정의에 사용할 양식을 먼저 등록하세요.")?;
-                        let template = BusinessFormTemplate::open_registered(binding)
+                        let template = form_link::open_linked(binding)
                             .map_err(|_| "등록한 양식 파일이 변경되었습니다. 등록 양식에서 다시 연결하세요.")?;
                         (binding.path().to_owned(), None, template)
                     } else if from_file {
                         let Some(source) = file_dialog::open_document(hwnd).map_err(|error| error.to_string())?
                             else { return Ok(None) };
                         check_context(&mut workspaces)?;
-                        let template = BusinessFormTemplate::open(source.clone()).map_err(file_error_message)?;
+                        let template = form_copy::open_source(source.clone()).map_err(file_error_message)?;
                         (source, None, template)
                     } else {
                         let preview = self.preview.borrow();
@@ -8098,7 +8102,7 @@ impl WindowState {
                             return Ok(Some("양식 원본을 먼저 파일로 저장하세요."));
                         }
                         let (source, fingerprint) = preview.view_source().map_err(file_error_message)?;
-                        let template = BusinessFormTemplate::open(source.clone()).map_err(file_error_message)?;
+                        let template = form_copy::open_source(source.clone()).map_err(file_error_message)?;
                         (source, Some((fingerprint, preview.preferred_format())), template)
                     };
                     let format = template.format();
@@ -8152,13 +8156,9 @@ impl WindowState {
                         check_active_source(&mut workspaces)?;
                         review.approve()
                     } else {
-                        let mut recipe = DocumentMacro::default();
-                        for name in input.variables.keys() {
-                            recipe.declare_variable(name, VariableType::Text).map_err(|_| "양식 변수 이름을 확인하세요.")?;
-                        }
-                        recipe.add_replacement(&input.needle_template, &input.replacement_template)
-                            .map_err(|_| "양식 치환 정의를 확인하세요.")?;
-                        let form = template.with_recipe(recipe);
+                        let form = form_copy::replacement_form(
+                            template, &input.needle_template, &input.replacement_template, &input.variables,
+                        )?;
                         let check_file_source = || -> std::result::Result<(), Box<dyn std::error::Error>> {
                             if from_file {
                                 form.verify_source().map_err(|_| "양식 원본이 변경되었습니다. 다시 여세요.")?;

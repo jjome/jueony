@@ -160,7 +160,7 @@ pub fn supports_body_cell_subdivision_dimensions(rows: u16, columns: u16) -> boo
 
 pub use model::{
     CharacterStyleDefinitionChange, CharacterStyleDefinitionEdit, CharacterStyleLink, CharacterStyleLinkedRange,
-    CharacterStyleOwnership,
+    CharacterStyleOwnership, CharacterStyleStory,
 };
 
 pub use model::{NestedCaptionDirection, NestedVerticalCaption};

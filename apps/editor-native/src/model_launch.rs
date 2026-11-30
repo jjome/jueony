@@ -94,3 +94,11 @@ pub(crate) fn local_text(
 ) -> io::Result<ModelJob> {
     ModelJob::spawn_local_text(current, approval, prompt, references)
 }
+
+/// A G125 layout observation on the local model.
+pub(crate) fn local_layout_audit(
+    target: crate::preview::agent_layout_audit::LayoutAuditTarget,
+    selection: ModelSelection, prompt: String, consent: NetworkConsent,
+) -> io::Result<ModelJob> {
+    ModelJob::spawn_local_layout_audit(target, selection, prompt, consent)
+}

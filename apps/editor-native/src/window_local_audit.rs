@@ -102,7 +102,7 @@ impl WindowState {
             if unsafe { SetTimer(Some(hwnd), id, 125, None) } == 0 {
                 return Err("표 넘침 제안 상태 확인을 시작할 수 없습니다.");
             }
-            ModelJob::spawn_local_layout_audit(target, selection, prompt, consent).map_err(|error| {
+            crate::model_launch::local_layout_audit(target, selection, prompt, consent).map_err(|error| {
                 let _ = unsafe { KillTimer(Some(hwnd), id) };
                 failure = Some(error.to_string());
                 "로컬 표 넘침 제안을 시작할 수 없습니다."

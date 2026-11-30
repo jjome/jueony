@@ -156,3 +156,55 @@
 - `apps/editor-native/src/host.rs`: `next_paragraph_style` 바로 위 함수 하나
 - `apps/editor-native/src/preview/body_style_selection.rs`: `apply_user_style_shortcut` 바로 위 메서드 세 개
 - `apps/editor-native/src/window_paragraph_measure.rs`: 키 표 분리. 이 파일을 다른 세션이 건드렸다면 직접 대조가 필요하다.
+
+## 2차 (2026-12-01)
+
+통합 담당의 2차 지시로 노트의 남은 범위 중 코드로 할 수 있는 항목을 이어서 구현했다. 항목마다 `claude/native-integration-20261201`을 먼저 합쳤다. 이번에도 빌드·시험은 실행하지 않았다.
+
+### G038 · 모든 소유 영역의 스타일 순서 이동 (구현 완료 · 미검증)
+
+**사용자 동작.** '문단 스타일 관리…'의 위·아래 이동이 기존 소유 유형 밖의 문서에서도 동작한다. 기존에 하나씩 증명한 소유 판정(본문, 직속 머리말·꼬리말, 각주, 미주, 평면 표, 중첩 리프, 사각 글상자)이 모두 '지원 밖'이라고 답하면 전체 순회 경로로 넘어간다. 대상은 다음과 같다.
+
+- 모든 표 셀과 표 캡션(중첩 표 포함)
+- 도형 글상자와 도형 캡션, 묶음 개체의 자식(재귀), 그림·차트·OLE 캡션
+- 머리말·꼬리말, 각주·미주
+- 숨은 설명, 메모 필드의 본문 문단
+- 바탕쪽 문단(구역 정의와 구역 정의 컨트롤 양쪽)
+- 덧말의 글자 스타일 참조(`styleIDRef`)
+
+한 매핑으로 스타일 정의 순서, 다음 스타일 링크, 위의 모든 참조를 바꾼다. 이동은 한 편집과 한 Undo다.
+
+**검증 방식.** 다음을 모두 만족할 때만 적용한다.
+
+1. 계획 문서의 조판이 현재 문서와 같다.
+2. 현재 문서와 계획 문서를 각각 같은 형식으로 저장·재열기한다. 앞의 것에 같은 재배치를 적용한 결과와 뒤의 것이 다음에서 같다.
+   - 순회한 참조 열(스타일 ID와 문단 원문)
+   - 구역별 모델 다이제스트(원시 캐시 제외)
+   - 스타일 필드
+   - 스타일을 뺀 DocInfo 다이제스트
+   - 쪽 수와 조판
+3. 적용 뒤 문서의 구역 다이제스트와 스타일 필드가 계획과 같다.
+
+순회가 보지 못하는 참조나 저장기가 모델에서 쓰지 않는 영역은 2에서 어긋나 거절된다. 예를 들어 HWP 바탕쪽이 원시 레코드로만 저장되는 경우다. 해석하지 못한 컨트롤(`Control::Unknown`)과 스타일 표 범위 밖의 참조는 계획 단계에서 거절한다. 참조가 바뀌는 HWP 구역은 원시 스트림을 모델에서 다시 만들 수 있어야 한다. 암호·배포 문서와 HWP3 조판은 거절한다.
+
+**바꾼 파일**
+
+- 새 파일 `engine/rhwp-wrap/src/rhwp/style_order_all.rs`: 순회, 재배치, 검증, `EngineDocument::move_paragraph_style_everywhere`
+- `engine/rhwp-wrap/src/rhwp.rs`: `mod style_order_all;` 한 줄
+- `engine/rhwp-wrap/src/rhwp/paragraph_alignment.rs`: `move_paragraph_style`의 사각 글상자 판정이 '지원 밖'이면 새 경로를 호출하는 분기 하나. 다른 판정 순서와 기존 경로는 그대로다.
+- `apps/editor-native/src/window_body_style.rs`: 실창 시험 하나
+
+**합본 빌드에서 실행할 시험**
+
+- 래퍼 `rhwp::style_order_all::tests`
+  - `g038_all_owner_style_order_hwpx`, `g038_all_owner_style_order_hwp`: 시료 다섯 개(`object-stories`, `grouped-textbox`, `picture-caption`, `g132-nested-span-parent-caption`, `story`)를 각 형식으로 연다. 두 스타일을 모든 문단 목록에 번갈아 지정하고, 본문 문단 수보다 참조가 많음을 확인한다. 이동 뒤 참조 교환, 선언·다음 링크, 재열기를 확인한다. 되돌려 이동해 원래 참조와 스타일 필드도 확인한다.
+  - `g038_all_owner_walk_covers_comments_memos_master_pages_and_ruby`: 합성 모델에서 바탕쪽·숨은 설명·메모·덧말의 순회 순서와 재배치, 범위 밖 덧말 참조 거절을 확인한다.
+  - `g038_export_all_owner_order_fixtures`(`#[ignore]`, `JUEONY_G038_OWNER_FIXTURES`): 앱 시험용 `owner-order.{hwp,hwpx}`를 쓴다.
+- 앱 `window::window_body_style::tests::g038_native_all_owner_style_order_in_both_formats`(`#[ignore]`, 위 시료 필요): 실제 관리 창에서 아래로 이동하고 확인한다.
+  - 리비전 +1, 재열린 관리 창 한 번
+  - 직렬화 바이트 기준 Undo·Redo
+  - 다른 이름으로 저장 뒤 재열기, 선언·다음 링크·본문 참조
+  - 원본 불변
+- 회귀: 래퍼와 앱의 `g038_*` 전부. 새 분기는 기존 판정이 모두 '지원 밖'일 때만 탄다.
+
+**남은 것.** 바탕쪽은 HWP에서 원시 레코드(`extra_child_records`)로 저장되어 모델 변경이 파일에 실리지 않을 수 있다. 그 경우 검증 2에서 거절된다. 바탕쪽을 HWP 원시 레코드까지 고쳐 쓰는 일은 엔진 저장기 범위다. 덧말·숨은 설명·메모가 든 실제 HWP/HWPX 시료로는 아직 확인하지 않았다(합성 모델 시험만 있음). 한글 2024 직접 비교는 외부 환경 필요.

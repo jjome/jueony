@@ -1,0 +1,477 @@
+//! G038: moving a paragraph style in a document whose style references reach beyond
+//! the owners `paragraph_alignment` proves one by one.
+//!
+//! The legacy WebView move visited every table cell and caption, text boxes and groups,
+//! hidden comments, memo fields, master pages and ruby references. This walk covers the
+//! same paragraph lists of the native model, remaps every reference with one mapping and
+//! accepts the edit only when a same-format save and reopen of the plan equals a reopened
+//! copy of the unchanged document with that same mapping applied. Anything the walk
+//! cannot see, or the writer does not emit from the model, fails that comparison.
+
+use ::rhwp::model::{
+    control::Control,
+    document::{Document as EngineModel, Section},
+    paragraph::Paragraph,
+    raw_provenance::{doc_info_model_digest, section_model_digest},
+    shape::{Caption, ShapeObject},
+};
+use ::rhwp::serializer::doc_info::serialize_style;
+
+use super::EngineDocument;
+use super::preservation::{copy_section_model, raw_section_can_rebuild};
+use crate::EditDocumentError;
+
+/// One stored style reference in document order, after the walk has seen it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum StyleReference {
+    Paragraph { style: u8, text: String },
+    Ruby { style: u16 },
+}
+
+/// A style reference the walk hands to its visitor.
+enum Slot<'a> {
+    Paragraph(&'a mut u8, &'a str),
+    Ruby(&'a mut u16),
+}
+
+type Visit<'v> = dyn FnMut(Slot<'_>) -> Result<(), EditDocumentError> + 'v;
+
+fn walk_section(section: &mut Section, visit: &mut Visit<'_>) -> Result<(), EditDocumentError> {
+    for page in &mut section.section_def.master_pages {
+        walk_paragraphs(&mut page.paragraphs, &mut *visit)?;
+    }
+    walk_paragraphs(&mut section.paragraphs, visit)
+}
+
+fn walk_paragraphs(paragraphs: &mut [Paragraph], visit: &mut Visit<'_>) -> Result<(), EditDocumentError> {
+    for paragraph in paragraphs {
+        visit(Slot::Paragraph(&mut paragraph.style_id, paragraph.text.as_str()))?;
+        for control in &mut paragraph.controls {
+            walk_control(control, &mut *visit)?;
+        }
+    }
+    Ok(())
+}
+
+fn walk_caption(caption: Option<&mut Caption>, visit: &mut Visit<'_>) -> Result<(), EditDocumentError> {
+    match caption {
+        Some(caption) => walk_paragraphs(&mut caption.paragraphs, visit),
+        None => Ok(()),
+    }
+}
+
+fn walk_control(control: &mut Control, visit: &mut Visit<'_>) -> Result<(), EditDocumentError> {
+    match control {
+        Control::Table(table) => {
+            for cell in &mut table.cells {
+                walk_paragraphs(&mut cell.paragraphs, &mut *visit)?;
+            }
+            walk_caption(table.caption.as_mut(), visit)
+        }
+        Control::Shape(shape) => walk_shape(shape, visit),
+        Control::Picture(picture) => walk_caption(picture.caption.as_mut(), visit),
+        Control::Header(header) => walk_paragraphs(&mut header.paragraphs, visit),
+        Control::Footer(footer) => walk_paragraphs(&mut footer.paragraphs, visit),
+        Control::Footnote(note) => walk_paragraphs(&mut note.paragraphs, visit),
+        Control::Endnote(note) => walk_paragraphs(&mut note.paragraphs, visit),
+        Control::HiddenComment(comment) => walk_paragraphs(&mut comment.paragraphs, visit),
+        Control::Field(field) => walk_paragraphs(&mut field.memo_paragraphs, visit),
+        Control::Ruby(ruby) => visit(Slot::Ruby(&mut ruby.style_id_ref)),
+        Control::SectionDef(definition) => {
+            for page in &mut definition.master_pages {
+                walk_paragraphs(&mut page.paragraphs, &mut *visit)?;
+            }
+            Ok(())
+        }
+        // An unparsed control may hold paragraph lists this walk cannot see.
+        Control::Unknown(_) => Err(EditDocumentError::UnsupportedContent),
+        _ => Ok(()),
+    }
+}
+
+fn walk_shape(shape: &mut ShapeObject, visit: &mut Visit<'_>) -> Result<(), EditDocumentError> {
+    match shape {
+        ShapeObject::Group(group) => {
+            for child in &mut group.children {
+                walk_shape(child, &mut *visit)?;
+            }
+            return walk_caption(group.caption.as_mut(), visit);
+        }
+        ShapeObject::Picture(picture) => return walk_caption(picture.caption.as_mut(), visit),
+        ShapeObject::Chart(chart) => walk_caption(chart.caption.as_mut(), &mut *visit)?,
+        ShapeObject::Ole(ole) => walk_caption(ole.caption.as_mut(), &mut *visit)?,
+        _ => {}
+    }
+    if let Some(drawing) = shape.drawing_mut() {
+        if let Some(text_box) = drawing.text_box.as_mut() {
+            walk_paragraphs(&mut text_box.paragraphs, &mut *visit)?;
+        }
+        walk_caption(drawing.caption.as_mut(), visit)?;
+    }
+    Ok(())
+}
+
+/// The new ID of every style after moving `from` to `to`.
+fn moved_style_ids(count: usize, from: usize, to: usize) -> [u8; 256] {
+    let mut order: Vec<usize> = (0..count).collect();
+    let moved = order.remove(from);
+    order.insert(to, moved);
+    let mut new_ids = [0; 256];
+    for (new, &old) in order.iter().enumerate() {
+        new_ids[old] = new as u8;
+    }
+    new_ids
+}
+
+fn reorder_styles(model: &mut EngineModel, from: usize, to: usize, new_ids: &[u8; 256], hwp: bool) {
+    let styles = &mut model.doc_info.styles;
+    let moved = styles.remove(from);
+    styles.insert(to, moved);
+    for style in styles.iter_mut() {
+        let next = new_ids[usize::from(style.next_style_id)];
+        if style.next_style_id != next {
+            style.next_style_id = next;
+            style.raw_data = if hwp { Some(serialize_style(style)) } else { None };
+        }
+    }
+    model.doc_info.raw_stream_dirty = true;
+}
+
+/// Remaps every style reference of every section. With `rebuild_raw`, a section whose
+/// references change must be rebuildable from its model, and its raw stream is dropped.
+fn remap_sections(
+    model: &mut EngineModel, new_ids: &[u8; 256], count: usize, rebuild_raw: bool,
+) -> Result<Vec<StyleReference>, EditDocumentError> {
+    let unsupported = EditDocumentError::UnsupportedContent;
+    let mut references = Vec::new();
+    for section in &mut model.sections {
+        let rebuildable = !rebuild_raw || raw_section_can_rebuild(section, &copy_section_model(section));
+        let mut changed = false;
+        walk_section(section, &mut |slot: Slot<'_>| -> Result<(), EditDocumentError> {
+            match slot {
+                Slot::Paragraph(style, text) => {
+                    let old = usize::from(*style);
+                    if old >= count {
+                        return Err(unsupported);
+                    }
+                    *style = new_ids[old];
+                    changed |= usize::from(*style) != old;
+                    references.push(StyleReference::Paragraph { style: *style, text: text.to_owned() });
+                }
+                Slot::Ruby(style) => {
+                    let old = usize::from(*style);
+                    if old >= count {
+                        return Err(unsupported);
+                    }
+                    *style = u16::from(new_ids[old]);
+                    changed |= usize::from(*style) != old;
+                    references.push(StyleReference::Ruby { style: *style });
+                }
+            }
+            Ok(())
+        })?;
+        if changed && rebuild_raw {
+            if !rebuildable {
+                return Err(unsupported);
+            }
+            section.raw_stream = None;
+            section.raw_provenance = None;
+        }
+    }
+    Ok(references)
+}
+
+fn style_references(model: &EngineModel) -> Result<Vec<StyleReference>, EditDocumentError> {
+    let mut sections = model.sections.clone();
+    let mut references = Vec::new();
+    for section in &mut sections {
+        walk_section(section, &mut |slot: Slot<'_>| -> Result<(), EditDocumentError> {
+            references.push(match slot {
+                Slot::Paragraph(style, text) => StyleReference::Paragraph { style: *style, text: text.to_owned() },
+                Slot::Ruby(style) => StyleReference::Ruby { style: *style },
+            });
+            Ok(())
+        })?;
+    }
+    Ok(references)
+}
+
+/// Every saved field of the styles except their raw record caches.
+fn style_signatures(model: &EngineModel) -> Vec<(String, String, u8, u8, i16, u16, u16, bool)> {
+    model.doc_info.styles.iter().map(|style| (
+        style.local_name.clone(), style.english_name.clone(), style.style_type, style.next_style_id,
+        style.lang_id, style.para_shape_id, style.char_shape_id, style.lock_form,
+    )).collect()
+}
+
+/// The rest of DocInfo, which a style move must leave as it was.
+fn doc_info_without_styles(model: &EngineModel) -> [u8; 32] {
+    let mut info = model.doc_info.clone();
+    info.styles.clear();
+    doc_info_model_digest(&info, &model.doc_properties)
+}
+
+impl EngineDocument {
+    /// Moves a paragraph style and remaps every style reference the native model holds.
+    /// `move_paragraph_style` uses this only after its narrower owner checks decline.
+    pub(super) fn move_paragraph_style_everywhere(&mut self, from: u8, to: u8) -> Result<bool, EditDocumentError> {
+        let unsupported = EditDocumentError::UnsupportedContent;
+        let failed = EditDocumentError::EditFailed;
+        let format = self.opened_format.ok_or(unsupported)?;
+        self.check_style_reference_resources()?;
+        let document = self.core.document();
+        let count = document.doc_info.styles.len();
+        let (from, to) = (usize::from(from), usize::from(to));
+        if from == 0 || to == 0 || from >= count || to >= count
+            || document.doc_info.styles[from].style_type != 0 || document.doc_info.styles[to].style_type != 0
+        {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        if from == to {
+            return Ok(false);
+        }
+        if document.header.encrypted || document.header.distribution
+            || document.layout_profile().hwp3_native_layout()
+        {
+            return Err(unsupported);
+        }
+        let hwp = format == crate::DocumentFormat::Hwp;
+        let new_ids = moved_style_ids(count, from, to);
+        let mut planned = document.clone();
+        reorder_styles(&mut planned, from, to, &new_ids, hwp);
+        remap_sections(&mut planned, &new_ids, count, true)?;
+
+        // The plan must lay out exactly like the current document.
+        let pages = 0..self.core.page_count();
+        let before = self.layout(crate::PageRange(pages.clone())).map_err(|_| failed)?;
+        let stage = |model: &EngineModel| -> Result<crate::Document, EditDocumentError> {
+            let mut staged = crate::new_document(crate::NewDocument::default()).map_err(|_| failed)?;
+            staged.inner.core.set_document(model.clone());
+            Ok(staged)
+        };
+        let reopen = |staged: &crate::Document| -> Result<crate::Document, EditDocumentError> {
+            crate::open_document(&staged.encode(format).map_err(|_| failed)?).map_err(|_| failed)
+        };
+        let staged = stage(&planned)?;
+        if staged.inner.layout(crate::PageRange(pages)).map_err(|_| failed)? != before {
+            return Err(failed);
+        }
+
+        // Saving the plan must equal saving the unchanged document with the same remap.
+        let saved = reopen(&staged)?;
+        let baseline = reopen(&stage(document)?)?;
+        let mut expected = baseline.inner.core.document().clone();
+        if expected.doc_info.styles.len() != count {
+            return Err(failed);
+        }
+        reorder_styles(&mut expected, from, to, &new_ids, hwp);
+        let expected_references = remap_sections(&mut expected, &new_ids, count, false).map_err(|_| failed)?;
+        let actual = saved.inner.core.document();
+        if style_references(actual).map_err(|_| failed)? != expected_references
+            || actual.sections.len() != expected.sections.len()
+            || actual.sections.iter().zip(&expected.sections)
+                .any(|(saved, expected)| section_model_digest(saved) != section_model_digest(expected))
+            || style_signatures(actual) != style_signatures(&expected)
+            || doc_info_without_styles(actual) != doc_info_without_styles(&expected)
+        {
+            return Err(failed);
+        }
+        let saved_pages = saved.inner.core.page_count();
+        if saved_pages != baseline.inner.core.page_count()
+            || saved.inner.layout(crate::PageRange(0..saved_pages)).map_err(|_| failed)?
+                != baseline.inner.layout(crate::PageRange(0..saved_pages)).map_err(|_| failed)?
+        {
+            return Err(failed);
+        }
+
+        let planned_sections: Vec<_> = planned.sections.iter().map(section_model_digest).collect();
+        let planned_styles = style_signatures(&planned);
+        self.atomic_edit(move |core| {
+            core.set_document(planned);
+            let actual = core.document();
+            if actual.sections.iter().map(section_model_digest).collect::<Vec<_>>() != planned_sections
+                || style_signatures(actual) != planned_styles
+            {
+                return Err(EditDocumentError::EditFailed);
+            }
+            Ok(true)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::DocumentFormat;
+    use ::rhwp::model::{
+        control::{Field, HiddenComment, Ruby},
+        header_footer::MasterPage,
+    };
+
+    /// Saved documents whose stories reach beyond the owners proved one by one.
+    const OWNER_FIXTURES: [(&str, &[u8]); 5] = [
+        // Body table with a caption and a rectangle text box.
+        ("object-stories", include_bytes!("../../../../apps/editor-native/tests/fixtures/object-stories.hwpx")),
+        // A group holding a text box.
+        ("grouped-textbox", include_bytes!("../../../../apps/editor-native/tests/fixtures/grouped-textbox.hwpx")),
+        // A picture caption.
+        ("picture-caption", include_bytes!("../../../../apps/editor-native/tests/fixtures/picture-caption.hwpx")),
+        // A table caption over a table with a nested table.
+        ("nested-parent-caption", include_bytes!("../../../../apps/editor-native/tests/fixtures/g132-nested-span-parent-caption.hwpx")),
+        // A header, a footer and notes.
+        ("story", include_bytes!("../../../../apps/editor-native/tests/fixtures/story.hwpx")),
+    ];
+
+    const FIRST_NAME: &str = "G038 소유 앞";
+    const SECOND_NAME: &str = "G038 소유 뒤";
+
+    /// Adds two adjacent paragraph styles, makes every paragraph list of the fixture
+    /// reference them in turn, and reopens the result in `format`.
+    fn owner_fixture(source: &[u8], format: DocumentFormat) -> (EngineDocument, u8, u8) {
+        let mut seed = EngineDocument::open(source).unwrap();
+        let model = seed.core.document_mut();
+        let styles = &mut model.doc_info.styles;
+        let first = u8::try_from(styles.len()).unwrap();
+        let second = first + 1;
+        for (name, next) in [(FIRST_NAME, second), (SECOND_NAME, first)] {
+            let mut style = styles[0].clone();
+            style.local_name = name.into();
+            style.english_name = String::new();
+            style.next_style_id = next;
+            style.raw_data = None;
+            styles.push(style);
+        }
+        model.doc_info.raw_stream_dirty = true;
+        for section in &mut model.sections {
+            let mut index = 0usize;
+            walk_section(section, &mut |slot: Slot<'_>| -> Result<(), EditDocumentError> {
+                if let Slot::Paragraph(style, _) = slot {
+                    *style = if index % 2 == 0 { first } else { second };
+                    index += 1;
+                }
+                Ok(())
+            }).unwrap();
+            section.raw_stream = None;
+            section.raw_provenance = None;
+        }
+        let canonical = EngineDocument::open(&seed.encode(format).unwrap()).unwrap();
+        (canonical, first, second)
+    }
+
+    fn swapped(references: &[StyleReference], first: u8, second: u8) -> Vec<StyleReference> {
+        let swap = |style: u8| if style == first { second } else if style == second { first } else { style };
+        references.iter().map(|reference| match reference {
+            StyleReference::Paragraph { style, text } => StyleReference::Paragraph { style: swap(*style), text: text.clone() },
+            StyleReference::Ruby { style } => StyleReference::Ruby {
+                style: u8::try_from(*style).map_or(*style, |style| u16::from(swap(style))),
+            },
+        }).collect()
+    }
+
+    fn assert_owner_order(name: &str, source: &[u8], format: DocumentFormat) {
+        let (mut document, first, second) = owner_fixture(source, format);
+        let before = style_references(document.core.document()).unwrap();
+        let body: usize = document.core.document().sections.iter().map(|section| section.paragraphs.len()).sum();
+        let referenced = before.iter().filter(|reference| matches!(reference,
+            StyleReference::Paragraph { style, .. } if *style == first || *style == second)).count();
+        assert!(referenced > body, "{name} {format:?}: {referenced} references, {body} body paragraphs");
+        let unchanged = document.encode(format).unwrap();
+
+        assert_eq!(document.move_paragraph_style(first, second), Ok(true), "{name} {format:?}");
+        let expected = swapped(&before, first, second);
+        assert_eq!(style_references(document.core.document()).unwrap(), expected, "{name} {format:?}");
+        let declarations = document.paragraph_style_declarations();
+        assert!(declarations.contains(&(second, FIRST_NAME.into())), "{name} {format:?}: {declarations:?}");
+        assert!(declarations.contains(&(first, SECOND_NAME.into())), "{name} {format:?}: {declarations:?}");
+        let styles = &document.core.document().doc_info.styles;
+        assert_eq!((styles[usize::from(second)].next_style_id, styles[usize::from(first)].next_style_id), (first, second));
+
+        let reopened = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
+        assert_eq!(style_references(reopened.core.document()).unwrap(), expected, "{name} {format:?} reopened");
+        // Moving back restores every reference and the saved bytes of the definitions.
+        assert_eq!(document.move_paragraph_style(second, first), Ok(true), "{name} {format:?} back");
+        assert_eq!(style_references(document.core.document()).unwrap(), before, "{name} {format:?} back");
+        let restored = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
+        let original = EngineDocument::open(&unchanged).unwrap();
+        assert_eq!(style_references(restored.core.document()).unwrap(),
+            style_references(original.core.document()).unwrap(), "{name} {format:?} restored");
+        assert_eq!(style_signatures(restored.core.document()), style_signatures(original.core.document()));
+    }
+
+    #[test]
+    fn g038_all_owner_style_order_hwpx() {
+        for (name, source) in OWNER_FIXTURES {
+            assert_owner_order(name, source, DocumentFormat::Hwpx);
+        }
+    }
+
+    #[test]
+    fn g038_all_owner_style_order_hwp() {
+        for (name, source) in OWNER_FIXTURES {
+            assert_owner_order(name, source, DocumentFormat::Hwp);
+        }
+    }
+
+    #[test]
+    fn g038_all_owner_walk_covers_comments_memos_master_pages_and_ruby() {
+        let paragraph = |style: u8| {
+            let mut paragraph = Paragraph::default();
+            paragraph.style_id = style;
+            paragraph
+        };
+        let ruby = |style: u16| {
+            let mut ruby = Ruby::default();
+            ruby.style_id_ref = style;
+            Control::Ruby(ruby)
+        };
+        let mut host = paragraph(1);
+        host.controls.push(ruby(2));
+        let mut comment = HiddenComment::default();
+        comment.paragraphs.push(paragraph(2));
+        host.controls.push(Control::HiddenComment(Box::new(comment)));
+        let mut memo = Field::default();
+        memo.memo_paragraphs = vec![paragraph(1), paragraph(3)];
+        host.controls.push(Control::Field(memo));
+        let mut master = MasterPage::default();
+        master.paragraphs.push(paragraph(2));
+        let mut section = Section::default();
+        section.section_def.master_pages.push(master);
+        section.paragraphs = vec![host, paragraph(0)];
+        let mut model = EngineModel::default();
+        model.sections.push(section);
+        // Moving style 1 to position 2 exchanges 1 and 2; 0 and 3 keep their IDs.
+        let new_ids = moved_style_ids(4, 1, 2);
+        assert_eq!(&new_ids[..4], &[0, 2, 1, 3]);
+        let references = remap_sections(&mut model, &new_ids, 4, true).unwrap();
+        let paragraph_styles: Vec<_> = references.iter().map(|reference| match reference {
+            StyleReference::Paragraph { style, .. } => (0, u16::from(*style)),
+            StyleReference::Ruby { style } => (1, *style),
+        }).collect();
+        // Master page first, then the host, its ruby, comment, memo paragraphs, and the next paragraph.
+        assert_eq!(paragraph_styles, vec![(0, 1), (0, 2), (1, 1), (0, 1), (0, 2), (0, 3), (0, 0)]);
+        assert_eq!(style_references(&model).unwrap(), references);
+
+        // A reference past the style table stops the plan before anything is accepted.
+        let mut broken = model.clone();
+        broken.sections[0].paragraphs[1].controls.push(ruby(9));
+        assert_eq!(remap_sections(&mut broken, &new_ids, 4, true), Err(EditDocumentError::UnsupportedContent));
+    }
+
+    #[test]
+    #[ignore = "exports the G038 all-owner inputs for the isolated HWND checks"]
+    fn g038_export_all_owner_order_fixtures() {
+        use std::io::Write;
+        let folder = std::path::PathBuf::from(std::env::var_os("JUEONY_G038_OWNER_FIXTURES").unwrap());
+        let (_, source) = OWNER_FIXTURES[0];
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let (mut document, first, second) = owner_fixture(source, format);
+            let bytes = document.encode(format).unwrap();
+            assert_eq!(document.move_paragraph_style(first, second), Ok(true), "{format:?}");
+            let mut file = std::fs::File::create_new(folder.join(format!("owner-order.{ext}"))).unwrap();
+            file.write_all(&bytes).unwrap();
+            let mut permissions = file.metadata().unwrap().permissions();
+            permissions.set_readonly(true);
+            file.set_permissions(permissions).unwrap();
+        }
+    }
+}

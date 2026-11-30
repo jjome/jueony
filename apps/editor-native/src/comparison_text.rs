@@ -79,6 +79,9 @@ pub(crate) fn comparison_text(comparison: &DocumentComparison) -> (String, Strin
             && comparison.paragraph_tab_changes().is_empty()
             && comparison.paragraph_spacing_after_changes().is_empty()
             && comparison.paragraph_margin_changes().is_empty()
+            && comparison.first_page_margin_changes().is_empty()
+            && comparison.first_page_orientation_change().is_none()
+            && comparison.first_page_paper_size_change().is_none()
             && comparison.section_column_changes().is_empty()
             && comparison.section_border_policy_changes().is_empty()
             && comparison.direct_story_text_changes().is_empty()
@@ -579,6 +582,37 @@ mod tests {
                 assert!(display.contains("표 행 높이 변경"), "{format:?}: {display}");
                 assert!(display.contains(&format!("1행 · 저장 높이 {:.3} mm", f64::from(height.0) * 25.4 / 7200.0)));
                 assert!(!display.contains("2행 · 저장 높이"), "{format:?}: unchanged adjacent row");
+            }
+        }
+    }
+
+    #[test]
+    fn page_only_changes_do_not_claim_that_nothing_changed() {
+        use jueony_editor_native::{PageOrientation, document_compare::compare_documents_with_flat_table};
+
+        let at = Paragraph { section: 0, index: 0 };
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut seed = open();
+            let blank = seed.create_document().unwrap();
+            let version = seed.replace_text(ReplaceText {
+                version: blank, range: TextRange { paragraph: at, bytes: 0..0 }, replacement: "같은 본문",
+            }).unwrap();
+            let mut setup = seed.section_page_setup(version, 0).unwrap();
+            setup.orientation = PageOrientation::Portrait;
+            let portrait = seed.set_section_page_setup(version, 0, setup).unwrap();
+            let original = seed.encode_document(portrait, format).unwrap();
+            setup.orientation = PageOrientation::Landscape;
+            let landscape = seed.set_section_page_setup(portrait, 0, setup).unwrap();
+            let revised = seed.encode_document(landscape, format).unwrap();
+            let (mut before, mut after) = (open(), open());
+            let left = before.open_document(&original).unwrap();
+            let right = after.open_document(&revised).unwrap();
+            let report = compare_documents_with_flat_table(&before, left, &after, right).unwrap();
+            assert!(report.first_page_orientation_change().is_some(), "{format:?}");
+            let (left, right) = comparison_text(&report);
+            for column in [&left, &right] {
+                assert!(column.starts_with("비교한 일반 본문 텍스트에 변경이 없습니다."), "{format:?}: {column}");
+                assert!(column.contains("1구역 1쪽 · 용지 방향 변경"), "{format:?}: {column}");
             }
         }
     }

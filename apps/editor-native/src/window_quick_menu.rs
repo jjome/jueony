@@ -357,6 +357,7 @@ impl WindowState {
             MenuCommand::QuickHangingIndent => self.run_body_format_shortcut(hwnd, Preview::quick_hanging_indent),
             MenuCommand::NormalCharacterShape => self.run_body_format_shortcut(hwnd, Preview::set_plain_selected_character_shape),
             MenuCommand::InsertColumnBreak => self.insert_column_break(hwnd),
+            MenuCommand::InsertMultiColumnBreak => self.insert_multi_column_break(hwnd),
             MenuCommand::PreviousCaretPosition => self.jump_caret_history(hwnd, true),
             MenuCommand::NextCaretPosition => self.jump_caret_history(hwnd, false),
             MenuCommand::ToggleBasicToolbar => self.toggle_toolbar(hwnd, super::window_toolbar::Toolbar::Basic),
@@ -377,6 +378,46 @@ impl WindowState {
         self.cancel_text_drag(hwnd);
         self.run_body_format_shortcut(hwnd, |preview| {
             if preview.insert_column_break() {
+                let mut view = self.view.get();
+                view.reset_scroll();
+                self.view.set(view);
+            }
+        });
+    }
+
+    /// Ctrl+Alt+Enter: 캐럿 뒤를 새 단 영역으로 나눈다. 단 수와 간격을 묻고, 지금 영역이
+    /// 다단이면 한 단을, 한 단이면 두 단을 먼저 제안한다.
+    fn insert_multi_column_break(&self, hwnd: HWND) {
+        if self.tsf_is_composing() {
+            return self.set_notice(hwnd, "한글 조합을 마친 뒤 다단 설정을 나누세요.");
+        }
+        if !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "보호된 문서에서는 다단 설정을 나눌 수 없습니다.");
+        }
+        self.cancel_text_drag(hwnd);
+        let captured = self.preview.borrow().multi_column_break_target();
+        let Ok((target, (count, gap))) = captured else {
+            return self.set_notice(hwnd, "개체나 필드가 없는 본문 문단에 캐럿을 놓고 다단 설정을 나누세요.");
+        };
+        let proposal = if count >= 2 {
+            (1, jueony_editor_native::PageLength(0))
+        } else {
+            (2, if gap.0 == 0 { jueony_editor_native::PageLength(1200) } else { gap })
+        };
+        let value = crate::story_dialog::edit_single_line(
+            hwnd, "다단 설정 나누기", "새 단 영역의 단 수(1–255), 간격(HWPUNIT, 1단이면 0)",
+            &format!("{}, {}", proposal.0, proposal.1.0),
+        );
+        let value = match value {
+            Ok(Some(value)) => value,
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, "다단 설정 나누기 창을 열 수 없습니다."),
+        };
+        let Some((count, gap)) = parse_section_columns(&value) else {
+            return self.set_notice(hwnd, "단 수와 간격을 쉼표로 구분한 정수로 입력하세요. 1단의 간격은 0입니다.");
+        };
+        self.run_body_format_shortcut(hwnd, |preview| {
+            if preview.insert_captured_multi_column_break(target, count, gap) {
                 let mut view = self.view.get();
                 view.reset_scroll();
                 self.view.set(view);
@@ -406,13 +447,14 @@ impl WindowState {
     }
 
     /// 편집 메뉴와 빠른 메뉴가 함께 쓰는 새 항목의 활성 상태.
-    pub(super) fn hangul_edit_item_states(&self, preview: Option<&Preview>) -> [(MenuCommand, bool); 16] {
+    pub(super) fn hangul_edit_item_states(&self, preview: Option<&Preview>) -> [(MenuCommand, bool); 17] {
         let mut states = [
             MenuCommand::PasteChoice, MenuCommand::DeleteSelection, MenuCommand::FindNext, MenuCommand::ToggleCellBlock,
             MenuCommand::ExpandBlockSelection, MenuCommand::BodySuperscript, MenuCommand::BodySubscript,
             MenuCommand::BodySizeLarger, MenuCommand::BodySizeSmaller, MenuCommand::SelectBlockColumns,
             MenuCommand::SelectBlockRows, MenuCommand::QuickHangingIndent, MenuCommand::NormalCharacterShape,
             MenuCommand::InsertColumnBreak, MenuCommand::PreviousCaretPosition, MenuCommand::NextCaretPosition,
+            MenuCommand::InsertMultiColumnBreak,
         ].map(|command| (command, false));
         let Some(preview) = preview else { return states };
         let facts = CommandFacts { modal: false, ..self.command_facts(preview) };
@@ -436,6 +478,7 @@ impl WindowState {
                 MenuCommand::QuickHangingIndent => holds(*command) && preview.can_quick_hanging_indent(),
                 MenuCommand::NormalCharacterShape => holds(*command),
                 MenuCommand::InsertColumnBreak => holds(*command) && preview.can_insert_column_break(),
+                MenuCommand::InsertMultiColumnBreak => holds(*command) && preview.can_insert_multi_column_break(),
                 MenuCommand::PreviousCaretPosition => history(true),
                 MenuCommand::NextCaretPosition => history(false),
                 _ => holds(*command),

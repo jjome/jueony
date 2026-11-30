@@ -495,7 +495,8 @@ impl WindowState {
             | MenuCommand::ShowHangulCommandMap | MenuCommand::SelectBlockColumns | MenuCommand::SelectBlockRows
             | MenuCommand::QuickHangingIndent | MenuCommand::NormalCharacterShape | MenuCommand::InsertColumnBreak
             | MenuCommand::PreviousCaretPosition | MenuCommand::NextCaretPosition | MenuCommand::ToggleBasicToolbar
-            | MenuCommand::ToggleFormatToolbar | MenuCommand::CustomizeToolbars => self.run_hangul_menu_command(hwnd, command),
+            | MenuCommand::ToggleFormatToolbar | MenuCommand::CustomizeToolbars
+            | MenuCommand::InsertMultiColumnBreak => self.run_hangul_menu_command(hwnd, command),
         }
         true
     }

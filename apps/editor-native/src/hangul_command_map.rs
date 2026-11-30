@@ -418,8 +418,9 @@ pub(crate) const HANGUL_COMMANDS: &[HangulCommand] = &[
         C::BodyText, V::Partial, "다단으로 설정한 구역에서만 나눈다. 한 단 구역은 쪽 나누기를 쓴다."),
     mapped(122, A::Page, "단 설정", "", X::Document, &[M::SectionColumnsDialog, M::SectionTwoColumns, M::SectionOneColumn],
         "파일 메뉴", C::Editable, V::Full, ""),
-    missing(123, A::Page, "단 설정 나누기", "Ctrl+Alt+Enter", X::Document,
-        "엔진에 새 단 정의를 문단 중간에 넣는 기능이 없다(단 나누기와 달리 원본 엔진 패치가 필요하다)."),
+    mapped(123, A::Page, "단 설정 나누기", "Ctrl+Alt+Enter", X::Document, &[M::InsertMultiColumnBreak],
+        "Ctrl+Alt+Enter / 편집 메뉴", C::BodyText, V::Partial,
+        "캐럿 뒤를 새 단 영역으로 나누고 같은 너비 단의 수·간격만 묻는다. 단 너비·구분선 창은 없다."),
     mapped(124, A::Page, "구역 설정", "Ctrl+N,G", X::Document, &[M::SectionDefaultTabs, M::SectionRangePageSetup], "파일 메뉴",
         C::Editable, V::Partial, "구역 창이 없고 기본 탭과 구역 범위 용지만 바꾼다."),
     mapped(125, A::Page, "구역 나누기", "Alt+Shift+Enter", X::Document,
@@ -662,7 +663,7 @@ mod tests {
             MenuCommand::ShowHangulCommandMap, MenuCommand::SelectBlockColumns, MenuCommand::SelectBlockRows,
             MenuCommand::QuickHangingIndent, MenuCommand::NormalCharacterShape, MenuCommand::InsertColumnBreak,
             MenuCommand::PreviousCaretPosition, MenuCommand::NextCaretPosition, MenuCommand::ToggleBasicToolbar,
-            MenuCommand::ToggleFormatToolbar, MenuCommand::CustomizeToolbars,
+            MenuCommand::ToggleFormatToolbar, MenuCommand::CustomizeToolbars, MenuCommand::InsertMultiColumnBreak,
         ];
         for (offset, command) in added.into_iter().enumerate() {
             assert_eq!(command as usize, 2160 + offset, "{command:?}");

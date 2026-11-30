@@ -454,6 +454,50 @@ fn n021_second_round_body_keys_in_both_formats() {
 
 #[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
+fn n021_third_round_multi_column_break_applies_only_to_the_captured_caret_in_both_formats() {
+    on_test_desktop("N021MultiColumnBreak", |_| {
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        let scratch = tempfile::tempdir().unwrap();
+        let place = |paragraph: usize, byte: usize| {
+            state.preview.borrow_mut().return_from_story(TextPosition { paragraph: Paragraph { index: paragraph, ..BODY }, byte });
+        };
+        let revision = || state.preview.borrow().document_version().revision;
+        for (format, ext) in FORMATS {
+            let path = scratch.path().join(format!("multi-column.{ext}"));
+            std::fs::write(&path, paragraphs_source(format)).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            focus(&window);
+
+            place(0, "가나다라".len());
+            assert!(edit_menu_enabled(&window, MenuCommand::InsertMultiColumnBreak), "{ext}");
+            let (target, columns) = state.preview.borrow().multi_column_break_target().unwrap();
+            assert_eq!(columns, (1, PageLength(0)), "{ext}: a fresh document has one column");
+            // 단 수를 묻는 동안 캐럿이 옮겨지면 나누지 않는다.
+            place(1, 0);
+            let before = revision();
+            assert!(!state.preview.borrow_mut().insert_captured_multi_column_break(target, 2, PageLength(1200)));
+            assert_eq!(revision(), before, "{ext}: a moved caret keeps the document");
+            place(0, "가나다라".len());
+            let (target, _) = state.preview.borrow().multi_column_break_target().unwrap();
+            assert!(state.preview.borrow_mut().insert_captured_multi_column_break(target, 2, PageLength(1200)), "{ext}");
+            assert_eq!(revision(), before + 1, "{ext}: one multi-column break edit");
+            assert_eq!(take_chars(hwnd), 0);
+            save(&window);
+            let (reader, saved) = reopen(&path);
+            assert_eq!(reader.paragraph(saved, BODY), Ok("가나다라"));
+            assert_eq!(reader.paragraph(saved, Paragraph { index: 1, ..BODY }), Ok("첫째"));
+            assert_eq!(reader.region_columns_at(saved, BODY), Ok((1, PageLength(0))), "{ext}");
+            assert_eq!(reader.region_columns_at(saved, Paragraph { index: 1, ..BODY }), Ok((2, PageLength(1200))), "{ext}");
+            assert_eq!(reader.region_columns_at(saved, Paragraph { index: 4, ..BODY }), Ok((2, PageLength(1200))), "{ext}");
+            println!("{ext}: multi-column break kept the earlier region and started a two-column region");
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
 fn n021_top_level_cell_block_lines_merge_and_split_in_both_formats() {
     on_test_desktop("N021CellBlockLines", |_| {
         let window = Window::create().unwrap();

@@ -37,6 +37,8 @@ pub(super) enum HangulAlias {
     QuickIndent,
     /// 다단 구역의 단 나누기(Ctrl+Shift+Enter).
     ColumnBreak,
+    /// 캐럿 뒤를 새 단 영역으로 나눈다(Ctrl+Alt+Enter).
+    MultiColumnBreak,
     /// 이전(`true`)·다음 커서 위치(Ctrl+= / Ctrl+Shift+=).
     CaretHistory(bool),
     /// 최상위 셀 블록을 칸 전체(`true`, F7)·줄 전체(F8)로 넓힌다.
@@ -66,6 +68,7 @@ pub(super) fn hangul_alias(message: u32, key: u16, control: bool, alt: bool, shi
         (false, true, true) if system && key == VK_RETURN.0 => HangulAlias::Menu(MenuCommand::InsertSectionBreak),
         (false, true, true) if system && key == VK_C.0 => HangulAlias::Menu(MenuCommand::NormalCharacterShape),
         (true, false, true) if key == VK_RETURN.0 => HangulAlias::ColumnBreak,
+        (true, true, false) if key == VK_RETURN.0 => HangulAlias::MultiColumnBreak,
         (true, false, false) if key == VK_OEM_PLUS.0 => HangulAlias::CaretHistory(true),
         (true, false, true) if key == VK_OEM_PLUS.0 => HangulAlias::CaretHistory(false),
         (false, false, true) if !system && key == VK_TAB.0 => HangulAlias::QuickIndent,
@@ -434,6 +437,8 @@ impl WindowState {
             HangulAlias::QuickIndent if preview.can_quick_hanging_indent() => MenuCommand::QuickHangingIndent,
             HangulAlias::ColumnBreak if !preview.cell_has_focus() && !preview.cell_view_active() =>
                 MenuCommand::InsertColumnBreak,
+            HangulAlias::MultiColumnBreak if !preview.cell_has_focus() && !preview.cell_view_active() =>
+                MenuCommand::InsertMultiColumnBreak,
             HangulAlias::CaretHistory(back) if !read_only_view => {
                 if back { MenuCommand::PreviousCaretPosition } else { MenuCommand::NextCaretPosition }
             }
@@ -546,6 +551,9 @@ mod key_tests {
         assert_eq!(hangul_alias(down, VK_TAB.0, false, false, true), Some(HangulAlias::QuickIndent));
         assert_eq!(hangul_alias(system, VK_C.0, false, true, true), Some(HangulAlias::Menu(MenuCommand::NormalCharacterShape)));
         assert_eq!(hangul_alias(down, VK_RETURN.0, true, false, true), Some(HangulAlias::ColumnBreak));
+        // 3차: 다단 설정 나누기.
+        assert_eq!(hangul_alias(down, VK_RETURN.0, true, true, false), Some(HangulAlias::MultiColumnBreak));
+        assert_eq!(hangul_alias(down, VK_RETURN.0, true, true, true), None);
         assert_eq!(hangul_alias(down, VK_OEM_PLUS.0, true, false, false), Some(HangulAlias::CaretHistory(true)));
         assert_eq!(hangul_alias(down, VK_OEM_PLUS.0, true, false, true), Some(HangulAlias::CaretHistory(false)));
         assert_eq!(hangul_alias(down, VK_F7.0, false, false, false), Some(HangulAlias::BlockLine(true)));

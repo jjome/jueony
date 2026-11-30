@@ -31,4 +31,5 @@
 - 4차: 실행 범위는 저장 글자 모양이 섞여도 된다. 승인한 교체는 `agent_scope::ShapeRuns::split`이 구간마다 나눠 새 글자가 자기 구간 안에 들어가게 쓰고, 그럴 수 없는 제안(구간 시작에 끼워 넣기, 구간을 넘는 길이 변경)은 적용 전에 거절한다. 표 셀·글상자·병합 셀 초점에서는 실행하지 않는다. [여러 문단 검토](../src/agent_review/multi_range.rs)
 - 실행 기록은 별도 「AI 실행 기록 저장」 확인 뒤에만, 실행을 시작한 업무 채팅의 같은 리비전·스냅샷일 때 `ChatThread.agent_runs`(스냅샷 스키마 3)에 남는다.
 - 창은 마지막 실행이 커밋한 범위의 영수증을 파일과 무관하게 보관하고, 「최근 AI 실행 기록…」에서 현재 리비전을 다시 읽어 확인 결과를 보여 준다.
+- 5차: 일반 표 셀의 선택이나, 본문 캐럿만 있을 때 표시 쪽의 직접 선언 한 줄 머리말·꼬리말은 이야기 실행이 된다(`AgentLoop::with_story`). 주소는 이야기 안 문단 번호이며 매 턴 내용이 이를 밝힌다. 읽기는 `agent_story::StoryReadFacade`가 승인 범위 안에서만 허용하고, 제안은 그 이야기의 기존 검토(`SimpleCellText`·`HeaderFooterText`)로 같은 승인 창에 올라 한 번 적용·되돌린다. 한 실행은 이야기 하나·범위 하나이며 중첩 표 셀은 지원하지 않는다. [이야기 실행](../src/window_story_agent.rs)
 - 3차: G125·A001은 `ShapedTextPort`, 모든 공급자의 Ctrl+Shift+R 재작성은 `BodyToolPort`로 전송한다. N012 글자 스타일 정의 변경은 사용자가 고른 스타일 하나에 대해 엄격 도구 한 번을 요청하고, 표준 검토(`PendingDocumentEdit::CharacterStyleDefinition`)와 단회 적용을 지난다. [N012 메뉴](../src/window_character_style_agent.rs)

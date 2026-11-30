@@ -280,3 +280,91 @@ nr11-style-defs가 남긴 공개 API(`agent_review::character_style_definition::
 - `src/lib.rs`: 모듈 선언 2줄.
 - `src/window_agent_loop.rs`
 - `tests/native_r10_context_boundary.rs`: 끝에 시험 1건 추가.
+
+## 5차 (2026-12-01)
+
+통합 담당의 5차 지시: 4차에 남긴 표 셀 범위 실행과 머리말·꼬리말 범위 실행. 시작 전(`92963ad0e`, 빨리 감기)과 창 연결 커밋 전(`b3370fc93`)에 통합 브랜치를 병합했다. 빌드·시험·GUI 실행은 하지 않았다. 아래 시험은 작성만 했다.
+
+커밋: `2b7eae71d` 실행 계약(라이브러리) · `d40fdb16b` 창의 표 셀·머리말 실행 · 이 절의 커밋. 표 셀과 머리말·꼬리말은 한 포착·전달 모듈(`window_story_agent.rs`)을 같이 써서 창 쪽은 커밋 하나로 묶었다.
+
+### 이야기(story) 실행 계약 (라이브러리)
+
+실행 엔진(`AgentLoop`)은 문서를 `DocumentReadFacade`로만 보고 주소를 `Paragraph`·`TextRange`로 다룬다. 엔진은 고치지 않고, 이야기 실행은 같은 타입을 **이야기 좌표**로 쓴다. `Paragraph { section: 0, index: i }`는 그 표 셀·머리말 안의 i번째 문단이다.
+
+- `agent_context::{StoryKind, StoryLabel}`: 이야기 종류(표 셀·머리말·꼬리말)와 문서 글이 없는 위치 이름. 위치 이름은 120자 이하이고 제어 문자는 넣을 수 없다.
+- `AgentContextBuilder::set_story`: 매 턴 내용에 `"story": {kind, location, addresses}`를 넣는다. 주소가 본문 문단이 아니라 이야기 안 문단 번호라는 설명을 함께 보낸다. 본문 실행의 내용은 바뀌지 않는다.
+- `AgentLoop::with_story(instruction, story, targets, limits, tab)`: 범위 하나짜리 이야기 실행.
+- `agent_story::{ApprovedStoryContext, StoryReadFacade}`(새 모듈)
+  - 승인한 리비전의 이야기 글을 받아 읽는다. 조회할 때마다 같은 편집기·같은 리비전인지 먼저 확인하므로, 읽는 글은 늘 실제 글과 같다.
+  - 읽기 예산·겹침 계산·"읽은 뒤에만 편집"·편집 범위 규칙은 본문(`ApprovedDocumentContext`)과 같다.
+  - 목록은 이야기 안 문단 주소만 준다. 엔진이 읽기를 승인 범위 안으로 묶으므로 승인 범위 밖 글은 읽을 수 없다.
+- `document_context.rs`: `length`·`merge_window`를 `pub(crate)`로만 바꿨다.
+- 시험: `native_n031_agent_loop::n031_story_run_names_its_story_and_reads_only_the_approved_cell_text` — 내용에 story 표시, 읽기 전 글 없음, 범위 밖 문단·본문 구역 읽기와 읽기 전 제안 거절, 리비전 변경 시 Stale, 적용 관찰.
+
+### 표 셀 범위 실행
+
+- **시작 조건**: 일반 표 셀(직접 표, 병합되지 않음)의 한 문단 안에서 글자를 선택한 상태(셀 초점)에서 「AI로 선택 범위 읽고 고치기(단계 실행)…」를 실행한다.
+- **포착**: 기존 셀 편집 승인 경로의 `SimpleCellTextTarget`을 `capture_simple_cell_text`로 잡는다. 거절 조건은 그 경로 그대로다.
+  - 중첩 표, 병합 셀, 개체가 든 문단, 4,000자 초과, 표시 쪽과 다른 쪽, 읽기 전용 원본, 셀 편집이 보호된 탭.
+- **승인 두 번**
+  - 「문서 읽기 승인」에 위치(쪽·구역·문단의 표·행·열·셀 문단)와 선택 글을 보여 준다.
+  - 전송 확인에는 「선택한 표 셀(…)」로 범위를 밝힌다. 승인 뒤 `check_simple_cell_text`로 같은 선택인지 다시 확인한다.
+- **이야기**: 셀 문단 하나이고, 실행 범위는 선택 부분이다. 모델은 선택 밖 글을 읽을 수 없다.
+- **제안 → 승인 → 적용**
+  1. 기존 셀 명령처럼 업무 보호(`month_fill_workspace`)를 묶는다.
+  2. `prepare_simple_cell_text` → `PendingDocumentEdit::SimpleCellText`로 올린다.
+  3. 같은 「AI 본문 변경 확인」 구조 목록 창(구조 단위 「표 셀」)에서 승인받는다.
+  4. `AGENT_APPLY_MESSAGE` → `apply_simple_cell_text`로 적용한다. 같은 형식 사본 저장·재열기 검증을 거치고 Undo는 한 번이다.
+  5. 적용 뒤 실제 셀 문단에서 승인 문구를 다시 읽어 실행에 돌려준다.
+
+### 머리말·꼬리말 범위 실행
+
+- **시작 조건**: 본문에 선택 없이 캐럿만 있고 셀 초점이 없을 때, 표시 쪽에 구역이 직접 선언한 전체 쪽 머리말·꼬리말이 있으면 이야기 실행이 된다.
+  - 기존 이야기 편집 승인 경로(`capture_header_footer_text_target`)가 받는 것: 한 줄, 평이한 한 문단, 서식 구간 하나.
+  - 둘 다 있으면 기존 선택 창(예=머리말, 아니요=꼬리말)이 「AI 실행 대상」 제목으로 묻는다.
+  - 받을 수 있는 머리말·꼬리말이 없으면 지금처럼 본문 선택을 요구한다.
+- **범위**: 기존 검토가 한 줄 이야기 전체를 바꾸므로 실행 범위도 그 줄 전체다.
+- **제안 → 승인 → 적용**
+  1. `prepare_header_footer_text_review` → `prepare_header_footer_text`로 `PendingDocumentEdit::HeaderFooterText`에 올린다.
+  2. 같은 승인 창(구조 단위 「머리말·꼬리말」)에서 승인받는다.
+  3. `apply_header_footer_text_review`로 적용한다. 엔진의 원자적 한 줄 교체가 자기 검사를 하고, Undo는 한 번이다. 이 경로에는 원래 같은 형식 사본 사전 검증이 없다. 두 줄로 넘치면 적용 단계에서 실패한다(기존 동작).
+  4. 적용 뒤 실제 머리말·꼬리말을 다시 읽는다.
+- **바뀐 동작**: 기존 머리말 메뉴는 모델에 글을 보내지 않았다. 이 실행은 「문서 읽기 승인」과 전송 확인을 따로 받은 뒤에만 머리말·꼬리말 글을 보낸다.
+
+### 창 쪽 구조
+
+- `window_agent_loop.rs`
+  - `RunContext::{Body, Story}`와 `RunScope::{Body, Story}`로 본문·이야기 실행의 공통 단계(업무·기관 정책·전송 확인·모델·턴·기록)를 나눠 쓴다.
+  - 승인 창 단계는 `confirm_agent_loop_review`로 모았다.
+  - 이야기 실행은 본문 선택 가드를 묶지 않는다. 대신 이야기 facade의 리비전 확인과 탭 확인이 턴을 막는다.
+  - 「최근 AI 실행 기록」의 본문 영수증은 본문 실행만 남긴다.
+- `window_story_agent.rs`(새): 포착·읽기 승인·현재성 확인·제안 전달·되읽기.
+- `preview/agent_multi_range.rs`: 셀·머리말 포착과 실제 글 되읽기. `preview.rs`는 고치지 않았다.
+- 시험(Win32 루프백, 격리 데스크톱): `n031_agent_loop_menu_edits_a_table_cell_and_a_header_through_their_reviews_in_both_formats`
+  - 표 셀·머리말 각각을 HWP·HWPX 두 형식으로 실행한다.
+  - 내용에 story 표시가 있고, 선택 밖 글(이웃 셀·셀 나머지)·파일 이름을 보내지 않는지 본다.
+  - 읽기 승인·변경 확인·응답·기록 창이 각 한 번인지, 기록 `[Read, ProposeEdit]`·검증 성공인지 본다.
+  - 같은 형식 재열기 결과와 Undo 한 번 뒤 원문 복귀, 원본 파일 불변을 본다.
+
+### 하지 않은 것
+
+- **중첩 표 셀**(`NestedCellAddress`·`CellTablePath` 셀 경로)
+  - 중첩 셀 글에는 Agent 승인 경로(`PendingDocumentEdit`)가 없다.
+  - 있는 것은 모델 없는 지역 낱말 교체(영문·숫자 낱말, 64자 이하, 메시지 상자 승인)뿐이다.
+  - 재사용하려면 중첩 표 영역(다른 ID)에 새 검토 종류가 필요해서 만들지 않았다. 셀 보기 초점에서는 실행이 지금처럼 `OtherStory`로 거절된다.
+- **본문·표 셀·머리말을 한 일괄 승인에 섞기**
+  - 두 기존 검토는 대상 하나만 갖는다.
+  - 셀 검토는 실제 셀 선택을, 머리말 검토는 접힌 본문 캐럿을 요구해서 동시에 성립할 수 없다.
+  - 서로 다른 이야기를 Undo 한 번으로 묶으려면 엔진의 이야기 간 일괄 편집이 필요하다.
+  - 그래서 이야기 실행은 한 번에 이야기 하나·범위 하나이고, 승인 창은 같은 구조 목록 창을 쓴다.
+- 병합 셀, 홀수·짝수 쪽 머리말, 여러 문단 머리말은 기존 검토가 거절하는 그대로 두었다.
+
+### 5차 통합 때 겹칠 수 있는 공유 파일
+
+- `src/agent_context.rs`: `StoryKind`·`StoryLabel`, 빌더의 `story` 필드와 `build`의 story 추가.
+- `src/agent_loop.rs`: `with_story`·`story`.
+- `src/document_context.rs`: 함수 2개 공개 범위.
+- `src/lib.rs`: `agent_story` 모듈 선언.
+- `src/preview/agent_multi_range.rs`
+- `src/window_agent_loop.rs`: `start_agent_loop` 재구성, `RunContext`·`RunScope`, `confirm_agent_loop_review`.
+- `src/window_story_agent.rs`(새)

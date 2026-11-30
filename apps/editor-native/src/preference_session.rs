@@ -54,3 +54,13 @@ pub(crate) fn new_document_defaults_setting(profile: &ProfileDirectory) -> Optio
     let expected = store.load_new_document_defaults_setting().ok()?;
     Some((directory, store, expected))
 }
+
+/// The saved automatic recovery schedule, or the default before the profile folder exists.
+pub(crate) fn auto_recovery_schedule(
+    profile: &ProfileDirectory,
+) -> Result<jueony_editor_native::view_preferences::AutoRecoverySchedule, Box<dyn Error>> {
+    use jueony_editor_native::view_preferences::AutoRecoverySchedule;
+    let Some(directory) = profile.existing()? else { return Ok(AutoRecoverySchedule::DEFAULT); };
+    let store = ViewPreferencesStore::open(&directory)?;
+    Ok(store.load_auto_recovery_setting()?.schedule())
+}

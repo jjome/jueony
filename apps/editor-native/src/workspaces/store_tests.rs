@@ -426,8 +426,8 @@ fn corrupt_or_oversized_snapshots_are_rejected_without_resetting_state() {
         assert_eq!(fs::read(&path).unwrap(), bytes);
     }
 
-    fs::write(&path, br#"{"schema":3,"future_state":{}}"#).unwrap();
-    assert!(matches!(WorkspaceStore::open(trial.path()), Err(WorkspaceStoreError::UnsupportedSchema(3))));
+    fs::write(&path, br#"{"schema":4,"future_state":{}}"#).unwrap();
+    assert!(matches!(WorkspaceStore::open(trial.path()), Err(WorkspaceStoreError::UnsupportedSchema(4))));
     File::create(&path).unwrap().set_len(MAX_SNAPSHOT_BYTES as u64 + 1).unwrap();
     assert!(matches!(store.refresh(), Err(WorkspaceStoreError::TooLarge)));
     assert_eq!(store.state(), &expected);

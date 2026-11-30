@@ -73,18 +73,20 @@ impl Preview {
         &self, tab: Option<u64>, workspace: RepeatedRowWorkspace,
     ) -> Result<StoredSumReview, AgentEditError> {
         let target = self.calculation_target().ok_or(AgentEditError::InvalidRange)?;
-        let cell = target.left_cell().ok_or(AgentEditError::ProtectedRange)?;
         let binding = source(&self.editor, target.version)?;
-        let plan = match self.preferred_format() {
+        let (cell, plan) = match self.preferred_format() {
             DocumentFormat::Hwpx => {
-                let (_, approval) = self.adjacent_sum_refresh(&target).ok_or(AgentEditError::ProtectedRange)?;
+                // The selected formula cell itself, otherwise the stored formula immediately to its left.
+                // Direct SUM and AVERAGE references share the same reviewed refresh plan.
+                let (cell, approval) = self.stored_formula_edit_source(&target).ok_or(AgentEditError::ProtectedRange)?;
                 if approval.calculated() == approval.stored() { return Err(AgentEditError::InvalidRange); }
-                StoredSumPlan::UpdateHwpx(approval)
+                (cell, StoredSumPlan::UpdateHwpx(approval))
             }
             DocumentFormat::Hwp => {
+                let cell = target.left_cell().ok_or(AgentEditError::ProtectedRange)?;
                 let binding = self.editor.verified_streaming_view_source(target.version).map_err(|_| AgentEditError::SourceChanged)?;
                 let approval = self.preview_hwp_sum_copy(&target).map_err(|_| AgentEditError::ProtectedRange)?;
-                StoredSumPlan::SaveHwpCopy { binding, approval }
+                (cell, StoredSumPlan::SaveHwpCopy { binding, approval })
             }
         };
         Ok(StoredSumReview { tab, workspace, target, binding, cell, plan })
@@ -122,7 +124,7 @@ impl Preview {
         preflight_document(
             &self.editor, version, DocumentFormat::Hwpx,
             |copy, version| {
-                let plan = copy.preview_stored_sum_refresh(version, review.cell).map_err(document_error)?;
+                let plan = copy.preview_stored_direct_formula_refresh(version, review.cell).map_err(document_error)?;
                 if (plan.field_id(), plan.expression(), plan.stored(), plan.calculated())
                     != (approval.field_id(), approval.expression(), approval.stored(), approval.calculated())
                 {
@@ -142,8 +144,8 @@ impl Preview {
                 if before.stored_formula_parts(version, review.cell) != after.stored_formula_parts(reopened, review.cell) {
                     return Err(AgentEditError::PreflightReadback);
                 }
-                let original = before.preview_stored_sum_refresh(version, review.cell).map_err(document_error)?;
-                let plan = after.preview_stored_sum_refresh(reopened, review.cell).map_err(document_error)?;
+                let original = before.preview_stored_direct_formula_refresh(version, review.cell).map_err(document_error)?;
+                let plan = after.preview_stored_direct_formula_refresh(reopened, review.cell).map_err(document_error)?;
                 if plan.field_id() != original.field_id() || plan.expression() != original.expression()
                     || plan.stored() != original.stored() || plan.calculated() != original.calculated()
                 {

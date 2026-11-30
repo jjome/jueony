@@ -113,6 +113,8 @@ mod window_paste_choice;
 mod window_hangul_shortcuts;
 #[path = "window_quick_menu.rs"]
 mod window_quick_menu;
+#[path = "window_toolbar.rs"]
+mod window_toolbar;
 #[path = "window_common_snippets.rs"]
 mod window_common_snippets;
 #[path = "window_special_input.rs"]
@@ -888,6 +890,7 @@ fn independent_section_selection_menu(command: MenuCommand) -> bool {
         | FindBodyMemo | PreviousBodyMemo | NextBodyMemo | PreviousFootnote | NextFootnote
         | PreviousEndnote | NextEndnote | AuditCells | CompareBody
         | ZoomIn | ZoomOut | NextDocumentTab | PreviousDocumentTab | ShowShortcutMatrix | ShowHangulCommandMap
+        | ToggleBasicToolbar | ToggleFormatToolbar | CustomizeToolbars
     )
 }
 

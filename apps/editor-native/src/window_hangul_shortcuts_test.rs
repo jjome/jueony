@@ -290,6 +290,69 @@ fn n021_table_strip_keys_open_the_choice_menu_and_insert_once_in_both_formats() 
     });
 }
 
+const PNG: &[u8] = &[
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1,
+    0, 0, 0, 1, 8, 2, 0, 0, 0, 144, 119, 83, 222, 0, 0, 0, 12, 73, 68, 65, 84,
+    120, 156, 99, 48, 41, 155, 2, 0, 2, 32, 1, 63, 212, 17, 101, 144, 0, 0, 0,
+    0, 73, 69, 78, 68, 174, 66, 96, 130,
+];
+
+fn click_page_point(window: &Window, (x, y): (f64, f64)) {
+    let state = &window.state;
+    let hwnd = window.hwnd;
+    let size = state.document_client_size(hwnd).unwrap();
+    let tabs = state.tab_height.get();
+    let point = {
+        let preview = state.preview.borrow();
+        ClientPoint::visible_page_point((size.width, size.height - tabs), dpi(hwnd), state.view.get(), preview.sheet(), (x, y))
+            .expect("the picture is visible")
+    };
+    let client_x = point.x + state.document_client_left(hwnd);
+    let client_y = point.y + tabs as i32;
+    let position = LPARAM(((client_y as u16 as isize) << 16) | client_x as u16 as isize);
+    unsafe {
+        SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(position));
+        SendMessageW(hwnd, WM_LBUTTONUP, None, Some(position));
+    }
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn n021_shift_arrows_resize_the_selected_inline_png_once_per_press_in_both_formats() {
+    on_test_desktop("N021PictureNudge", |_| {
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        let scratch = tempfile::tempdir().unwrap();
+        let mut seed = open();
+        let blank = seed.create_document().unwrap();
+        let at = TextPosition { paragraph: BODY, byte: 0 };
+        let seeded = seed.insert_inline_png(blank, at, PageLength(7200), PageLength(7200), PNG).unwrap();
+        for (format, ext) in FORMATS {
+            let path = scratch.path().join(format!("picture.{ext}"));
+            std::fs::write(&path, seed.encode_document(seeded, format).unwrap()).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            focus(&window);
+            let bounds = state.preview.borrow().page().unwrap().pictures[0].bounds;
+            click_page_point(&window, (bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0));
+            let size = || state.preview.borrow().picture_resize_for_edit().map(|capture| capture.size);
+            assert_eq!(size(), Ok((PageLength(7200), PageLength(7200))), "{ext}: the picture is selected");
+
+            press(&window, VK_RIGHT.0, (false, false, true));
+            assert_eq!(size(), Ok((PageLength(7483), PageLength(7200))), "{ext}: Shift+Right widened by 1mm");
+            press(&window, VK_UP.0, (false, false, true));
+            assert_eq!(size(), Ok((PageLength(7483), PageLength(6917))), "{ext}: Shift+Up lowered by 1mm");
+            for _ in 0..2 {
+                unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None) };
+            }
+            let bounds = state.preview.borrow().page().unwrap().pictures[0].bounds;
+            click_page_point(&window, (bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0));
+            assert_eq!(size(), Ok((PageLength(7200), PageLength(7200))), "{ext}: two Undo steps restore the size");
+            println!("{ext}: Shift+Right and Shift+Up resized the selected PNG by one step each");
+        }
+    });
+}
+
 fn paragraphs_source(format: DocumentFormat) -> Vec<u8> {
     let mut seed = open();
     let blank = seed.create_document().unwrap();

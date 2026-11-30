@@ -5,6 +5,9 @@ use super::*;
 /// 문단 거리 단위(1/14400 인치)와 DIP(1/96 인치)의 비.
 const UNITS_PER_DIP: f64 = 150.0;
 const MEASURE_LIMIT: i32 = 999 * 200;
+/// 그림 크기의 아래·위 한계(1mm·1m, HWP 단위).
+const PICTURE_NUDGE_MIN: u32 = 283;
+const PICTURE_NUDGE_MAX: u32 = 283_465;
 
 impl Preview {
     pub(crate) fn can_insert_column_break(&self) -> bool {
@@ -110,6 +113,25 @@ impl Preview {
         self.block_selection = None;
         self.clear_wrapped_line_end();
         Some(destination)
+    }
+
+    pub(crate) fn can_nudge_selected_picture(&self) -> bool {
+        self.picture_resize_for_edit().is_ok()
+    }
+
+    /// 선택한 글자처럼 놓인 PNG의 너비(`dx`)·높이(`dy`)를 HWP 단위만큼 바꾼다(Shift+화살표).
+    pub(crate) fn nudge_selected_picture(&mut self, dx: i32, dy: i32) -> Result<bool, DocumentError> {
+        let capture = self.picture_resize_for_edit()?;
+        let resize = |length: PageLength, delta: i32| -> Result<PageLength, DocumentError> {
+            let next = i64::from(length.0) + i64::from(delta);
+            if !(i64::from(PICTURE_NUDGE_MIN)..=i64::from(PICTURE_NUDGE_MAX)).contains(&next) {
+                return Err(DocumentError::Unsupported);
+            }
+            Ok(PageLength(next as u32))
+        };
+        let (width, height) = capture.size;
+        let size = (resize(width, dx)?, resize(height, dy)?);
+        self.apply_picture_resize(capture, size)
     }
 
     /// 커서 위치 이력이 기록할 현재 본문 캐럿. 표·개체·읽기 선택에서는 `None`.

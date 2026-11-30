@@ -119,3 +119,75 @@ cargo test --offline --locked --jobs 1 --target x86_64-pc-windows-gnu --manifest
 ## 통합 때 충돌할 수 있는 공유 파일
 
 `apps/editor-native/src/window.rs`(위 7곳), `document_menu.rs`(enum 15줄과 편집·보기 메뉴 15줄, ID 2160~2174), `main.rs`(2줄), `window_paste_choice.rs`(1줄), `.dosa/document_menu.md`(끝 절). 다른 세션 노트 기준으로 nr23-forms(1960), nr12-nested(1961~1969), nr18-state(1970~1979), nr11-gallery(1705~1709)와 ID가 겹치지 않는다.
+
+## 2차
+
+통합 담당의 2차 지시에 따라 1차 노트의 남은 항목 중 코드로 할 수 있는 것을 이어서 구현했다. 항목마다 `claude/native-integration-20261201`을 먼저 합쳤다. 빌드·시험은 여전히 실행하지 않았다.
+
+| 커밋 | 내용 |
+| --- | --- |
+| `0f938cb5a` | N021: 최상위 셀 블록 M·S, F7·F8, Shift+Tab, Alt+Shift+C, Ctrl+Shift+Enter, Ctrl+=·Ctrl+Shift+= |
+| `e6e33a290` | 통합 병합. R12가 `menu_command`를 `window_menu_dispatch.rs`로 옮겨 그쪽에 메뉴 갈래를 다시 넣었다 |
+| `63e6c8a15` | N021: 선택한 글자처럼 놓인 PNG의 Shift+화살표 크기 조절 |
+| `bbdb5257d` | N019: 기본·서식 도구 상자와 도구 상자 사용자 설정 |
+| `7815e41a2` | N019: 대응표 '없음' 7개를 기존 기능에 연결 |
+
+메뉴 ID는 2175~2184를 더 썼다(공유 노트에 2160~2199를 이 세션 대역으로 적었다).
+
+### N021 2차 · 빠진 키
+
+사용자 동작:
+
+- **최상위 표 셀 블록**: F5 블록에서 **M**은 블록 범위를 병합하고, 한 칸 블록의 **S**는 병합 셀을 나눈다. 기존에는 병합 시작 셀 지정과 셀 캐럿이 필요했다. 병합·나누기 뒤에는 결과 셀이 한 칸 블록으로 남는다. **F7**은 블록의 칸 전체, **F8**은 줄 전체를 잡는다(표시 중인 쪽의 셀 영역 기준). 셀 블록 밖의 F7은 그대로 용지 설정이다. 셀 블록 빠른 메뉴와 편집 메뉴에도 칸·줄 전체 블록이 있다.
+- **Shift+Tab 빠른 내어쓰기**: 본문 문단 첫 줄의 캐럿 위치를 기준으로 둘째 줄부터 그 위치에 맞춘다. 첫 줄 시작은 그대로 두고 왼쪽 여백과 내어쓰기 값을 한 번의 편집으로 바꾼다. 표 셀의 Shift+Tab은 이전 셀 이동 그대로다.
+- **Alt+Shift+C 보통 모양**: 한 문단 선택의 진하게·기울임·밑줄·취소선·위아래 첨자를 한 번의 편집으로 끈다. 글꼴·크기·색은 그대로다. 래퍼의 기존 원자 서식 편집과 결과 확인을 쓴다.
+- **Ctrl+Shift+Enter 단 나누기**: 다단 구역에서 캐럿 뒤를 다음 단으로 보낸다. 래퍼에 쪽 나누기와 같은 예상 구역 모델 비교·원자 되돌리기를 둔 `insert_column_break`를 새로 만들었다(엔진 원본의 `insert_column_break_native` 사용). 한 단 구역에서는 알림만 하고 바꾸지 않는다.
+- **Ctrl+= / Ctrl+Shift+= 이전·다음 커서 위치**: 두 문단 이상 떨어지거나 구역을 넘은 본문 캐럿 이동(찾기, 클릭, 책갈피·쪽 이동 등)을 창·문서별로 32개까지 기록하고 앞뒤로 오간다. 사라진 위치는 건너뛴다.
+- **Shift+화살표 개체 크기**: 글자처럼 놓인 PNG를 골랐을 때 Shift+←→는 너비, Shift+↑↓는 높이를 1mm씩 바꾼다. 기존 그림 크기 편집(원본 확인·한 번 Undo)을 쓴다. 그림을 고르지 않았으면 기존 선택 확장이다.
+- 편집 메뉴에 칸 전체 블록·줄 전체 블록·빠른 내어쓰기·보통 모양·단 나누기·이전/다음 커서 위치 항목을 더했다. 같은 판정으로 켜고 끈다.
+
+바꾼 파일: 새 파일 `apps/editor-native/src/preview/cell_block_span.rs`, `preview/hangul_editing.rs`, `engine/rhwp-wrap/src/rhwp/column_break.rs`, `rhwp/plain_character_shape.rs`. 줄 추가: `preview.rs`(모듈 2줄, `can_edit_table_span`·`edit_table_span`에 블록 갈래 각 3줄), `engine/rhwp-wrap/src/lib.rs`·`rhwp.rs`, 앱 파사드 `contracts.rs`(기본 구현이 있는 메서드 3개)·`adapters/rhwp_wrap.rs`·`domain/services/editing.rs`·`host.rs`·`jueony.rs`, `document_menu.rs`, `window_menu_dispatch.rs`(메뉴 갈래), 내 파일 `window_hangul_shortcuts.rs`·`window_quick_menu.rs`·`hangul_command_map.rs`·`shortcut_matrix.rs`.
+
+작성한 시험:
+
+- 래퍼 단위: `rhwp::column_break::tests::n021_column_break_starts_the_rest_in_the_next_column_and_reopens`, `rhwp::column_break::tests::n021_plain_shape_clears_attributes_in_one_edit_and_keeps_neighbors` (`--manifest-path engine/rhwp-wrap/Cargo.toml n021_`)
+- 앱 단위: `window::window_hangul_shortcuts::key_tests::n021_caret_history_records_only_jumps_and_walks_both_directions`, 기존 `n021_hangul_alias_keys_resolve_only_with_exact_modifiers`(새 키 포함), `preview::hangul_editing::tests::n021_hanging_indent_units_follow_paragraph_distance_scale`
+- 격리 Win32: `window::window_hangul_shortcuts::tests::n021_second_round_body_keys_in_both_formats`, `…::n021_top_level_cell_block_lines_merge_and_split_in_both_formats`, `…::n021_shift_arrows_resize_the_selected_inline_png_once_per_press_in_both_formats`
+
+```powershell
+cargo test --offline --locked --jobs 1 --target x86_64-pc-windows-gnu --manifest-path engine/rhwp-wrap/Cargo.toml n021_
+```
+
+못 끝낸 것:
+
+- **Ctrl+Alt+Enter 다단 설정 나누기**: 엔진에 문단 중간에 새 단 정의를 넣는 원본 API가 없다. `engine/patches/`에 새 패치를 만들려면 패치를 적용할 엔진 원본(`upstream/`, gitignore)이 필요한데 이 worktree에 없어 문맥을 만들 수 없다. **외부 환경(엔진 원본 작업트리) 필요**.
+- **떠 있는 개체 이동(화살표)·개체 순서(Shift+PageUp/Down)·글 앞뒤 배치(Shift+Home/End)**: 래퍼와 원본에 개체 위치·순서·배치를 바꾸는 API가 없어 같은 이유로 남겼다. 글자처럼 놓인 PNG의 크기 키만 구현했다.
+- 단 나누기의 HWP 나누기 비트(`0x08`)는 문서 규격에서 가져왔고 엔진 원본으로 확인하지 못했다. 다르면 래퍼 확인 단계가 편집을 되돌리고 알림만 남는다. 합본의 래퍼 시험이 첫 확인이다.
+- **동작 변경(사용자 확인 권장)**: 본문의 Ctrl+=는 이제 화면 확대가 아니라 이전 커서 위치다(Ctrl+N 연속키와 같은 한글 우선 방침). 화면 확대는 Ctrl+숫자판 +, 보기 메뉴로 남고, 읽기 선택에서는 Ctrl+=가 그대로 확대다.
+- 빠른 내어쓰기는 첫 줄 캐럿에서만 받는다. 칸·줄 전체 블록은 최상위 표와 표시 중인 쪽 범위다.
+
+### N019 2차 · 도구 상자와 대응표 연결
+
+사용자 동작:
+
+- **보기 › 기본 도구 상자 / 서식 도구 상자**: 편집 창이 소유한 떠 있는 도구 상자를 연다(다시 누르거나 닫기 단추로 숨긴다, 메뉴에 확인 표시). 기본: 새 문서·열기·저장·미리 보기·인쇄·되돌리기·다시 실행·오려 두기·복사·붙이기·찾기·바꾸기·표·그림·수식·문자표·쪽 나누기. 서식: 문단/글자 스타일·진하게·기울임·밑줄·위/아래 첨자·보통 모양·크게·작게·정렬 4종·문단 번호·글머리표·내어쓰기.
+- 도구 상자는 활성화하지 않는 창의 표준 도구 모음이라 단추를 눌러도 문서 포커스와 캐럿이 그대로다. 단추는 메뉴 줄과 같은 `WM_COMMAND`를 편집 창에 보내므로 대상·보호·조합·대화상자 검사가 같다. 단추 켜짐은 0.4초마다 빠른 메뉴와 같은 판정으로 새로 고친다.
+- **보기 › 도구 상자 사용자 설정…**: 두 도구 상자의 단추 목록에서 하나를 골라 보이기를 켜고 끈다. 프로필의 `toolbar-layout.txt`(숨긴 명령 ID 한 줄씩)에 저장하고 열린 도구 상자를 다시 만든다. 저장에 실패하면 이번 실행에만 적용한다고 알린다.
+- 처음에는 도구 상자를 숨겨 두어 기존 문서 영역 좌표·배치와 기존 시험이 바뀌지 않는다.
+- 대응표: B054·B055·B056을 도구 상자에, B003·B004(기관 양식 업무 템플릿·AI 새 문서 초안), B059(책갈피 이동), B066(스캔 PDF OCR), B133(저장 이력·본문 비교), B141(기관 양식 항목 채우기), B150(도구 상자·스타일 번호)을 기존 기능에 연결했다. 이제 대응 55 · 부분 55 · 키 전용 4 · 없음 68이다. 다른 세션이 만든 기능은 대응표에 연결만 했다.
+
+바꾼 파일: 새 파일 `apps/editor-native/src/window_toolbar.rs`. 줄 추가: `window.rs`(모듈 선언 2줄, `independent_section_selection_menu`에 1줄), `window_menu_dispatch.rs`(메뉴 갈래), `document_menu.rs`(enum 3줄·보기 메뉴 3줄), `window_quick_menu.rs`(`command_states`, 메뉴 연결), `hangul_command_map.rs`.
+
+작성한 시험:
+
+- 앱 단위: `window::window_toolbar::tests::n019_toolbar_buttons_are_installed_menu_commands_once_per_toolbar`, `…::n019_toolbar_layout_round_trips_and_ignores_unknown_lines`, 갱신한 `hangul_command_map::tests::n019_new_menu_ids_stay_in_the_reserved_range_and_are_installed`(2160~2184)
+- 격리 Win32: `window::window_toolbar::desktop_tests::n019_toolbars_toggle_without_focus_forward_menu_commands_and_keep_customization` — 두 도구 상자 열기·확인 표시·포커스 유지·단추 수, 단추의 `WM_COMMAND` 전달, 닫기와 다시 열기, 사용자 설정 저장·재읽기·숨긴 단추 제외
+
+못 끝낸 것:
+
+- 리본·아이콘 단추와 Ctrl+F1, 도구 상자 단추 순서 바꾸기·새 도구 상자 만들기는 없다(대응표에 부분으로 적음). 서식 도구 상자에 글꼴 이름·크기 입력 상자는 없다.
+- 실제 Windows에서 도구 상자를 눌렀을 때 활성화·포커스가 그대로인지, 고DPI 배치와 화면 낭독기 이름은 합본 GUI 검수가 필요하다. 한글 2024 대조는 **외부 환경 필요**.
+
+### 2차 공유 파일
+
+1차 목록에 더해 `preview.rs`(모듈 2줄·블록 갈래), `contracts.rs`·`adapters/rhwp_wrap.rs`·`domain/services/editing.rs`·`host.rs`·`jueony.rs`(단 나누기·보통 모양 메서드), `engine/rhwp-wrap/src/lib.rs`·`rhwp.rs`(모듈 2줄·공개 메서드 3개), `window_menu_dispatch.rs`(메뉴 갈래). ID 2175~2184.

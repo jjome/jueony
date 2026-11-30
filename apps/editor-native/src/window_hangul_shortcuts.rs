@@ -41,6 +41,8 @@ pub(super) enum HangulAlias {
     CaretHistory(bool),
     /// 최상위 셀 블록을 칸 전체(`true`, F7)·줄 전체(F8)로 넓힌다.
     BlockLine(bool),
+    /// 선택한 그림의 너비·높이를 한 단계 바꾼다(Shift+화살표).
+    ObjectResize(i8, i8),
 }
 
 pub(super) fn hangul_alias(message: u32, key: u16, control: bool, alt: bool, shift: bool) -> Option<HangulAlias> {
@@ -71,6 +73,10 @@ pub(super) fn hangul_alias(message: u32, key: u16, control: bool, alt: bool, shi
         (false, false, false) if !system && key == VK_S.0 => HangulAlias::BlockSplit,
         (false, false, false) if !system && key == VK_F7.0 => HangulAlias::BlockLine(true),
         (false, false, false) if !system && key == VK_F8.0 => HangulAlias::BlockLine(false),
+        (false, false, true) if !system && key == VK_LEFT.0 => HangulAlias::ObjectResize(-1, 0),
+        (false, false, true) if !system && key == VK_RIGHT.0 => HangulAlias::ObjectResize(1, 0),
+        (false, false, true) if !system && key == VK_UP.0 => HangulAlias::ObjectResize(0, -1),
+        (false, false, true) if !system && key == VK_DOWN.0 => HangulAlias::ObjectResize(0, 1),
         _ => return None,
     })
 }
@@ -270,6 +276,22 @@ impl WindowState {
         }
     }
 
+    /// Shift+화살표: 선택한 글자처럼 놓인 PNG를 1mm씩 줄이거나 늘린다. 한 번에 한 편집이다.
+    fn nudge_selected_picture(&self, hwnd: HWND, dx: i8, dy: i8) {
+        const STEP: i32 = 283;
+        if self.tsf_is_composing() {
+            return;
+        }
+        if !self.active_document_allows_cell_edit() {
+            return self.set_notice(hwnd, "보호된 문서의 그림 크기는 바꿀 수 없습니다.");
+        }
+        self.run_edit_key(hwnd, |preview| {
+            if preview.nudge_selected_picture(i32::from(dx) * STEP, i32::from(dy) * STEP).is_err() {
+                preview.show_notice("선택한 그림의 크기를 더 바꿀 수 없습니다.");
+            }
+        });
+    }
+
     fn hangul_shortcut_ready(&self, hwnd: HWND) -> bool {
         self.canvas_context_ready(hwnd) && !self.file_prompt.get() && self.paint_error.get().is_none()
     }
@@ -368,6 +390,14 @@ impl WindowState {
         let Some(alias) = hangul_alias(message.message, key, control, alt, pressed(VK_SHIFT.0)) else { return false };
         if !self.hangul_shortcut_ready(hwnd) || !self.document_read_input_ready() {
             return false;
+        }
+        if let HangulAlias::ObjectResize(dx, dy) = alias {
+            // 그림을 고르지 않았으면 Shift+화살표는 기존 선택 확장이다. 자동 반복은 계속 조절한다.
+            if !self.preview.try_borrow().is_ok_and(|preview| preview.can_nudge_selected_picture()) {
+                return false;
+            }
+            self.nudge_selected_picture(hwnd, dx, dy);
+            return true;
         }
         let Some(command) = self.hangul_alias_command(alias) else { return false };
         if message.lParam.0 & PREVIOUS_KEY_STATE == 0 {
@@ -520,6 +550,9 @@ mod key_tests {
         assert_eq!(hangul_alias(down, VK_OEM_PLUS.0, true, false, true), Some(HangulAlias::CaretHistory(false)));
         assert_eq!(hangul_alias(down, VK_F7.0, false, false, false), Some(HangulAlias::BlockLine(true)));
         assert_eq!(hangul_alias(down, VK_F8.0, false, false, false), Some(HangulAlias::BlockLine(false)));
+        assert_eq!(hangul_alias(down, VK_LEFT.0, false, false, true), Some(HangulAlias::ObjectResize(-1, 0)));
+        assert_eq!(hangul_alias(down, VK_DOWN.0, false, false, true), Some(HangulAlias::ObjectResize(0, 1)));
+        assert_eq!(hangul_alias(down, VK_LEFT.0, false, false, false), None, "plain arrows keep moving the caret");
         assert_eq!(hangul_alias(down, VK_TAB.0, false, false, false), None, "plain Tab stays with the cell and text paths");
         assert_eq!(hangul_alias(down, VK_TAB.0, true, false, true), None, "Ctrl+Shift+Tab switches document tabs");
         assert_eq!(hangul_alias(down, VK_F7.0, true, false, false), None);

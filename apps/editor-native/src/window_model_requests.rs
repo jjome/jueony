@@ -1355,7 +1355,7 @@ impl WindowState {
                     command == (ModelCommand::ReadSuggestion { retry: true }),
                 ),
                 None if draft.is_some() => crate::model_launch::body_draft(draft.unwrap(), selection, prompt, consent, Arc::clone(&key)),
-                None if layout.is_some() => ModelJob::spawn_openai_layout_audit(
+                None if layout.is_some() => crate::model_launch::layout_audit(
                     layout.unwrap().0, selection, prompt, consent, Arc::clone(&key),
                 ),
                 None => ModelJob::spawn_chat_or_rewrite(selection, prompt, consent, Arc::clone(&key), references, rewrite),

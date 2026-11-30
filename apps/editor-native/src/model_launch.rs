@@ -47,3 +47,11 @@ pub(crate) fn body_draft(
                 .map(|outcome| outcome.text))
     })
 }
+
+/// G125 layout observation over the shaped text port.
+pub(crate) fn layout_audit(
+    target: crate::preview::agent_layout_audit::LayoutAuditTarget,
+    selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
+) -> io::Result<ModelJob> {
+    ModelJob::spawn_openai_layout_audit(target, selection, prompt, consent, key)
+}

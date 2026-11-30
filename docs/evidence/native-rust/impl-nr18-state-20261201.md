@@ -402,3 +402,36 @@
 - 캐럿을 셀 각주가 있는 셀에 둔 상태의 Win32 시험은 쓰지 않았다. 각주만 든 셀 문단에 시험용으로 캐럿을 넣는 공개 훅이 `model-loopback-tests` 기능에만 있다. 선택 규칙 자체는 단위 시험으로 확인한다.
 - 한 쪽에 각주가 17개 이상이거나, 다음 쪽으로 이어지는 각주(조각)나 글상자 안 각주가 있으면 읽지 않는다.
 - `hangul_command_map.rs`의 "각주" 행에는 새 명령을 넣지 않았다(4차와 같은 이유).
+
+## 6차
+
+통합 담당의 6차 요청(5차 노트에 남긴 "셀 각주가 있는 셀에 캐럿을 둔 상태의 Win32 시험")에 대한 기록이다. 시작 전에 `claude/native-integration-20261201`을 합쳤다(`f6c65a8a4`까지). 빌드·테스트는 실행하지 않았다.
+
+### 판단
+
+- 엔진은 컨트롤이 든 셀 문단에 캐럿을 두지 않는다(`resolve_cell_paragraph`가 컨트롤 있는 문단을 `UnsupportedContent`로 거부). 그래서 각주만 든 셀 문단에는 사용자도 캐럿을 둘 수 없다. 실제로 캐럿이 놓이는 곳은 같은 셀의 다른 평문 문단이며, 5차 선택 규칙의 "같은 셀의 첫 각주" 단계가 이 경우를 받는다.
+- 그래서 시험 원본에 각 셀을 [각주를 가진 빈 문단, 평문 문단 "셀 글"]로 만들고, 평문 문단에 캐럿을 둔다.
+- 캐럿 훅은 새로 만들지 않고 기존 시험 전용 훅 `Preview::select_simple_cell_text_for_test`의 조건을 `#[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]`에서 `#[cfg(all(test, feature = "native-isolated-desktop-tests"))]`로 넓혔다. 이 훅은 클릭과 같은 검사(`set_cell_selection`)를 거치므로 제품이 받지 않는 위치에는 캐럿을 두지 않는다. 제품 코드에는 노출되지 않는다. 기존 호출자(모두 두 기능을 켠 시험)는 그대로 동작한다.
+
+### 구현한 것(`6d1ca536e`)
+
+- 엔진 시험(`tests/cell_footnote_view.rs`):
+  - 도우미 `table_with_cell_notes_and_text`. 셀마다 준비된 원본의 `insert_text_in_cell_native`와 `split_paragraph_in_cell_native`(0 위치 분할)로 빈 문단과 평문 문단을 만든 뒤 빈 문단에 각주를 넣는다.
+  - 시험 `g099_cell_footnotes_beside_plain_cell_paragraphs_in_both_formats`. 두 셀의 각주가 셀·번호(1, 2)대로 읽히고, 평문 문단은 읽히고, 각주 문단은 셀 문단으로 읽히지 않는지 본다. `JUEONY_G099_CELL_FOOTNOTE_FIXTURES`가 있으면 `cell-pair-notes-with-text.{hwp,hwpx}`를 내보낸다.
+- Win32 시험(`window_cell_footnote_view_test.rs`, 5차 시험에 이어 붙임):
+  - 캐럿이 셀에 없으면 아무것도 열지 않는다.
+  - 오른쪽 셀 평문 문단에 캐럿을 두면 오른쪽 셀 각주(번호 2)를 연다. 범위를 저장한다.
+  - 왼쪽 셀로 옮기면 왼쪽 셀 각주(번호 1)를 열고 기록이 따로이므로 처음 위치에서 연다.
+  - 다시 오른쪽으로 오면 저장한 범위가 돌아온다.
+  - 프로세스를 다시 띄운 뒤에도 오른쪽 범위가 복원되고 왼쪽은 처음 위치다. 원본 파일은 바뀌지 않는다.
+  - 부모 시험은 자식 프로세스 출력에서 두 형식 모두의 "caret cell footnote selection restored per cell"을 확인한다.
+
+### 실행 순서(통합 담당용)
+
+1. 빈 절대 경로 폴더를 `JUEONY_G099_CELL_FOOTNOTE_FIXTURES`로 두고 엔진 `--test cell_footnote_view`를 돌려 원본 여섯 개(`cell-two-paragraph-note`, `cell-pair-notes`, `cell-pair-notes-with-text` × hwp/hwpx)를 만든다.
+2. 같은 변수로 앱 `native-isolated-desktop-tests` 기능 시험 `g099_cell_footnote_view_restores_its_selection_after_restart_in_both_formats`를 `--ignored`로 돌린다.
+
+### 남은 것
+
+- 한 셀 문단에 각주가 둘 이상이면 그 셀의 첫 각주만 메뉴로 열린다(다음 각주로 넘기는 명령 없음).
+- 한 쪽에 각주가 17개 이상이거나, 다음 쪽으로 이어지는 각주(조각)나 글상자 안 각주가 있으면 읽지 않는다.

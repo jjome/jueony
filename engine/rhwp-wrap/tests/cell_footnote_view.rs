@@ -82,6 +82,26 @@ fn body_note_beside_cell_note(format_seed: &[u8], note: &Control) -> (rhwp::mode
     (model, table)
 }
 
+const CELL_TEXT: &str = "셀 글";
+
+/// Like `table_with_cell_notes`, but each cell keeps a plain paragraph
+/// `CELL_TEXT` after the empty paragraph that owns the note. A caret can stand
+/// only in that plain paragraph, since a paragraph with a control takes none.
+fn table_with_cell_notes_and_text(format_seed: &[u8], note: &Control, columns: u16) -> (rhwp::model::document::Document, rhwp_wrap::TableAddress) {
+    let mut document = open_document(format_seed).unwrap();
+    let position = TextPosition { paragraph: BODY, byte: 0 };
+    let table = document.insert_table_with_width(position, 1, columns, PageLength(20_000)).unwrap().table;
+    let mut core = DocumentCore::from_bytes(&document.encode(DocumentFormat::Hwp).unwrap()).unwrap();
+    for cell in 0..usize::from(columns) {
+        core.insert_text_in_cell_native(0, table.anchor.paragraph, table.control, cell, 0, 0, CELL_TEXT).unwrap();
+        // Splitting at the start leaves an empty paragraph for the note before the text.
+        core.split_paragraph_in_cell_native(0, table.anchor.paragraph, table.control, cell, 0, 0, None).unwrap();
+    }
+    let mut model = core.document().clone();
+    put_cell_notes(&mut model, table, note, false, 1);
+    (model, table)
+}
+
 /// Writes a fixture for the Win32 cell footnote tests when the export folder is named.
 fn export_fixture(name: &str, bytes: &[u8]) {
     use std::io::Write;
@@ -183,5 +203,33 @@ fn g099_cell_footnotes_beside_another_note_in_protected_cells_or_in_the_body_are
         let note = body.add_body_note(TextPosition { paragraph: BODY, byte: "본".len() }, BodyNoteKind::Footnote).unwrap();
         assert_eq!(note.kind, BodyNoteKind::Footnote);
         assert_eq!(body.page_cell_footnote_view(0), unsupported);
+    }
+}
+
+/// Footnote cells that also hold a plain paragraph keep that paragraph
+/// readable for a caret, and their notes are read by owner as before.
+#[test]
+fn g099_cell_footnotes_beside_plain_cell_paragraphs_in_both_formats() {
+    let format_seed = new_document(NewDocument::default()).unwrap().encode(DocumentFormat::Hwp).unwrap();
+    let note = two_paragraph_footnote(&format_seed);
+    let text = [NOTE_FIRST, SECOND].join("\r\n");
+    let (model, table) = table_with_cell_notes_and_text(&format_seed, &note, 2);
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let extension = if format == DocumentFormat::Hwp { "hwp" } else { "hwpx" };
+        let document = open_document(&saved(&model, format)).unwrap();
+        let before = document.encode(format).unwrap();
+        let views = document.page_cell_footnote_views(0).unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
+        assert_eq!(views.iter().map(|view| (view.cell, view.control, view.number)).collect::<Vec<_>>(), vec![
+            (CellParagraph { table, row: 0, column: 0, paragraph: 0 }, 0, 1),
+            (CellParagraph { table, row: 0, column: 1, paragraph: 0 }, 0, 2),
+        ]);
+        assert!(views.iter().all(|view| view.text == text));
+        for column in [0, 1] {
+            let plain = CellParagraph { table, row: 0, column, paragraph: 1 };
+            assert_eq!(document.cell_paragraph_text(plain).ok(), Some(CELL_TEXT), "{format:?}");
+            assert!(document.cell_paragraph_text(CellParagraph { paragraph: 0, ..plain }).is_err());
+        }
+        assert_eq!(document.encode(format).unwrap(), before);
+        export_fixture(&format!("cell-pair-notes-with-text.{extension}"), &before);
     }
 }

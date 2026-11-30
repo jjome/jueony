@@ -782,7 +782,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ModelTablePageBreak, w!("OpenAI 표 쪽 나눔 모드 변경 제안…")),
         (MenuCommand::ModelJoinTables, w!("OpenAI 다음 표 붙이기 제안…")),
         (MenuCommand::ModelFormulaFill, w!("OpenAI 선택 표의 수식 채우기 제안…")),
-        (MenuCommand::ModelStoredSum, w!("OpenAI 왼쪽 셀의 저장 합계 갱신 제안…")),
+        (MenuCommand::ModelStoredSum, w!("OpenAI 선택 또는 왼쪽 셀의 저장 수식 갱신 제안…")),
         (MenuCommand::ModelMonthFill, w!("OpenAI 선택 표의 한 달 간격 날짜 채우기 제안…")),
         (MenuCommand::ModelDateIntervalFill, w!("OpenAI 선택 표의 하루·한 주·1년 간격 날짜 채우기 제안…")),
         (MenuCommand::ModelSectionTabs, w!("OpenAI 현재 구역 기본 탭 간격 제안…")),

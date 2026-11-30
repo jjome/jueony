@@ -4533,6 +4533,8 @@ impl WindowState {
             result if self.is_agent_loop_turn(id) => {
                 self.continue_agent_loop(hwnd, id, result, cancellation.is_cancelled(), candidate_invalidated);
             }
+            // A turn whose run already ended is discarded. Nothing is shown or applied.
+            Ok(Ok(ModelOutput::AgentTurn(_))) => self.set_notice(hwnd, "AI 실행이 이미 끝나 늦게 도착한 응답을 버렸습니다."),
             _ if candidate_invalidated => self.set_notice(hwnd, "검토 대상 문서 또는 선택 범위가 바뀌었습니다."),
             _ if cancellation.is_cancelled() => self.set_notice(hwnd, "AI 요청을 취소했습니다."),
             _ if stale_paragraph_reply => self.set_notice(hwnd, "읽은 문단, 원본 또는 업무·채팅 범위가 바뀌어 응답을 표시하지 않았습니다."),
